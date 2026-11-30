@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Status | **APPROVED (Checkpoint B, 2026-11-30) and created:** 10 agents in `.claude/agents/`, 7 rules in `.claude/rules/`, 6 skills in `.claude/skills/`, permission denies in `.claude/settings.json`. Hooks in §4 that depend on tools not yet installed (Gitleaks, `psc-pack`, Mermaid CLI) are Phase 1 tasks. |
+| Status | **APPROVED (Checkpoint B, 2026-11-30) and created:** 10 agents in `.claude/agents/`, 7 rules in `.claude/rules/`, 6 skills in `.claude/skills/`, permission denies in `.claude/settings.json`. Increment 1.1 activated the git pre-commit hook (`.githooks/pre-commit`: Gitleaks + licensed-path block) and the Claude PostToolUse hook (Mermaid render on architecture edits). The pack-validate hook follows `psc-pack` in increment 1.4. |
 | Version | 0.1 · 2026-11-30 |
 | Sources | P13-S63 (22 development roles), CLAUDE.md §8, TEST_STRATEGY |
 | Note | These are **development** helpers for Claude Code. They are not the platform's runtime agents (P05-S25), which run in LangGraph. |

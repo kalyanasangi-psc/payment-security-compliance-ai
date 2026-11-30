@@ -37,3 +37,4 @@
 | [ADR-0028](ADR-0028-sessions-tokens-step-up.md) | Browser sessions (BFF), token types and transaction-bound step-up | Proposed | 0009 |
 | [ADR-0029](ADR-0029-ai-output-sinks-safe-rendering.md) | AI output sinks and safe rendering | Proposed | 0025 |
 | [ADR-0030](ADR-0030-kms-key-policies-lifecycle.md) | KMS key policies, lifecycle and destruction guard | Proposed | 0008 |
+| [ADR-0031](ADR-0031-toolchain-version-baseline.md) | Toolchain and runtime version baseline | Approved | — |

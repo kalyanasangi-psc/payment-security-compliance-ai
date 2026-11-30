@@ -69,3 +69,21 @@ Proposed increments (each planned in Plan Mode, small reviewable changes, securi
 | 1.7 | Infrastructure: one cell in dev (IaC), KMS policies, DR drill | Gate #22 drill report |
 
 Pre-requisites still open: B-03 launch geography (needed for 1.7), ADR-0014 IaC licence (needed for 1.7), Docker Desktop for local development, AWS dev account approval (cost, CLAUDE.md §10).
+
+### Increment 1.1 — Repository scaffolding, toolchain and CI gates: **Done (2026-11-30)**
+
+| Item | Result |
+|---|---|
+| Toolchain (Homebrew) | Temurin 25.0.5.1, Gradle 9.9.3, Node 26.13.1, uv 0.13.10 (Python 3.13.18), Gitleaks 8.30.1, Semgrep 1.187.0, Trivy 0.76.2, Syft 1.57.2, Colima 0.10.3, Docker CLI 29.10.1 |
+| Versions | ADR-0031 approved; Spring Boot 4.2.0; TypeScript 6.0.3 and ArchUnit (no Modulith milestone) — see ADR-0031 notes |
+| Skeletons | `backend/` (fail-closed security baseline, 5 module boundaries, dependency locking, CycloneDX), `ai-orchestrator/`, `evidence-collection/`, `frontend/` |
+| Gates | `Makefile` + `Jenkinsfile`: lint, test, secrets, SAST (self-authored Semgrep rules), SCA incl. dev deps, licence gate (690 packages across Java/Python/npm), SBOM, Mermaid check |
+| Hooks | `.githooks/pre-commit` (Gitleaks, licensed-path block); Claude PostToolUse Mermaid check |
+
+**Commands run and results:** `make bootstrap && make ci` → exit 0. Tests: backend 6/6 (context, 3 security-baseline, 2 ArchUnit rules); ai-orchestrator 1 passed + 1 declared skip (pending 1.6); evidence-collection 1/1; frontend 1/1. Gitleaks: no leaks (history + tree). Semgrep: 0 findings. Trivy: 0 HIGH/CRITICAL in 5 lockfiles (incl. `backend/gradle.lockfile`). Licence gate: 690 packages, 0 disallowed, weak-copyleft notices listed (logback, jakarta.annotation, lightningcss, pathspec, test/build tools). Mermaid: 42/42.
+
+**Negative checks (each gate fails on bad input):** Gitleaks on a synthetic token → exit 1; Semgrep on `shell=True` → exit 1; broken Mermaid block → exit 1; pre-commit hook with a staged synthetic token → exit 1; ArchUnit with an injected cross-module `internal` access → test failure.
+
+**Not run:** pre-commit block of a licensed path (the sandbox denies writing into `knowledge-base/authoritative/`; run manually if needed); Jenkins server execution (no server yet); container-based tests (none yet; Colima installed, not started).
+
+**Open:** licence policy's weak-copyleft category needs legal confirmation; Jenkins server and Git remote; Spring Modulith adoption when 2.2 is GA.

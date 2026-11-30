@@ -71,3 +71,28 @@ Key question for every tool: **may we run it as part of a multi-tenant commercia
 1. Legal review of Nmap NPSL, Semgrep rules licence, Greenbone feed, Burp/Nessus service-provider terms and Terraform BUSL. These are the highest-impact items.
 2. Record the confirmed licence, version and review date per tool in the Security Tool Capability Registry (§41 "Licensing requirements").
 3. CI licence-compliance gate (§66) uses this register as its allowlist.
+
+## 5. Development tooling and dependency licence policy (increment 1.1, 2026-11-30)
+
+| Tool | Licence (from package metadata) | Use |
+|---|---|---|
+| Homebrew | BSD-2-Clause | Package manager (workstation) |
+| Eclipse Temurin 25 | GPL-2.0 with Classpath Exception | JDK |
+| Node.js 26 | MIT | Frontend and docs tooling runtime |
+| uv | MIT OR Apache-2.0 | Python toolchain |
+| Gitleaks | MIT | Secret scanning |
+| Semgrep CE | LGPL-2.1 (engine) | SAST with **self-authored rules only** (`ci-cd/semgrep/`); registry rules not used until their licence is verified |
+| Trivy | Apache-2.0 | SCA, misconfiguration and secret scanning |
+| Syft | Apache-2.0 | SBOM (Python, frontend) |
+| CycloneDX Gradle plugin | Apache-2.0 | SBOM with licences (backend) |
+| Colima | MIT | Local container runtime (Docker Desktop not used — subscription terms) |
+| Docker CLI | Apache-2.0 | Container client |
+| Mermaid CLI | MIT (bundles Chromium via Puppeteer, Apache-2.0) | Diagram render check |
+| license-checker-rseidelsohn, pip-licenses | BSD-3-Clause, MIT | Licence gate readers |
+
+**Licence gate policy** (`ci-cd/licence-policy.json`, enforced by `make licences`):
+- **Allowed:** permissive licences (MIT, BSD, Apache-2.0, ISC, PSF, Unlicense, CC0, Zlib, …) plus OFL-1.1 and CC-BY-3.0/4.0 (fonts and data files in tooling).
+- **Allowed with notice — pending legal confirmation:** weak copyleft used unmodified as separate libraries (EPL-1.0/2.0, LGPL-2.1, MPL-2.0, GPL-2.0 with Classpath Exception). Current runtime cases: logback (EPL-2.0 OR LGPL-2.1), jakarta.annotation-api (EPL-2.0 OR GPL-2.0-with-CE), lightningcss (MPL-2.0, frontend build), pathspec (MPL-2.0, Python dev). Licence notices must ship with distributed artefacts.
+- **Restricted (fail in shipped code, warning in internal tooling):** strong copyleft (GPL without exception, LGPL-3.0, EUPL, OSL, CDDL).
+- **Forbidden (always fail):** AGPL, SSPL, BUSL-1.1, Commons Clause, non-commercial Creative Commons.
+- **Unknown licences fail** unless an exception with reason and approver is added to `ci-cd/licence-exceptions.json`.

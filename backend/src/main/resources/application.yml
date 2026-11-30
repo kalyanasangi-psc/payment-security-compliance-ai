@@ -1,0 +1,15 @@
+spring:
+  application:
+    name: psc-core
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health
+  endpoint:
+    health:
+      show-details: never
+server:
+  error:
+    include-stacktrace: never
+    include-message: never

@@ -1,0 +1,16 @@
+# Gitleaks configuration (increment 1.1). Extends the default rule set.
+title = "psc gitleaks config"
+
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Generated or vendored paths"
+paths = [
+  '''(^|/)node_modules/''',
+  '''(^|/)\.venv/''',
+  '''(^|/)build/''',
+  '''(^|/)dist/''',
+  '''(^|/)uv\.lock$''',
+  '''(^|/)package-lock\.json$''',
+]

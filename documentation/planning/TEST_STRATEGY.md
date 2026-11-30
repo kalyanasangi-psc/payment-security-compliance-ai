@@ -58,9 +58,26 @@ Bedrock calls in local tests use the fake LLM by default; real-model runs are ex
 
 ## 5. Development standards (summary)
 
-- Java 21, Spring Boot 3; Python 3.12+ for services (3.9 on the workstation is for tooling only); TypeScript strict mode.
+- Java 25 (Temurin LTS), Spring Boot 4.2.x; Python 3.13 via uv for services; Node 26 LTS; TypeScript strict mode (ADR-0031).
 - OpenAPI-first; generated clients; no hand-written DTO duplication.
 - Every state change through the transition service; no direct status writes.
 - No secrets in code; Gitleaks pre-commit and CI.
 - Small reviewable changes; security-sensitive paths (identity, tenancy, guardrails, testing, keys) require independent review (CLAUDE.md §8).
 - Detailed coding standards per language go into `.claude/rules/` after Checkpoint B (DEV_SUBAGENTS.md).
+
+## 6. Commands (increment 1.1)
+
+| Purpose | Command |
+|---|---|
+| Install hooks and dependencies | `make bootstrap` |
+| Everything | `make ci` |
+| Lint (Spotless, Checkstyle, ruff, mypy --strict, tsc, ESLint, script lint) | `make lint` |
+| Tests (JUnit + ArchUnit, pytest, Vitest) | `make test` |
+| Secret scan | `make secrets` |
+| SAST | `make sast` |
+| Vulnerabilities, misconfiguration, secrets (incl. dev dependencies) | `make sca` |
+| Licence gate | `make licences` |
+| SBOMs (`build/sbom/`) | `make sbom` |
+| Mermaid render check | `make docs-check` |
+
+Local containers: `colima start` (needed from increment 1.2 for Testcontainers).

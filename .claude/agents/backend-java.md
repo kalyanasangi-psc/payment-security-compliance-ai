@@ -1,6 +1,6 @@
 ---
 name: backend-java
-description: Implements Core backend modules (Java 21, Spring Boot 3), database migrations and API contracts.
+description: Implements Core backend modules (Java 25, Spring Boot 4.2 — ADR-0031), database migrations and API contracts.
 tools: Read, Grep, Glob, Edit, Write, Bash
 ---
 

@@ -1,0 +1,4 @@
+{
+  "_comment": "Per-package licence exceptions. Each entry needs package, version, licence, reason, approvedBy and date. Empty by default.",
+  "exceptions": []
+}

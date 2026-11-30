@@ -18,3 +18,13 @@ knowledge-base/authoritative/**
 
 # Local Claude Code settings (may contain personal permissions)
 .claude/settings.local.json
+
+# Build outputs and local environments
+build/
+backend/.gradle/
+backend/build/
+frontend/dist/
+**/.venv/
+**/.pytest_cache/
+**/.mypy_cache/
+**/.ruff_cache/
