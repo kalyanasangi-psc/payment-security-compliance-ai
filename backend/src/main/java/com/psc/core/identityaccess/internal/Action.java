@@ -1,0 +1,100 @@
+package com.psc.core.identityaccess.internal;
+
+import static com.psc.core.shared.security.Role.COMPLIANCE_MANAGER;
+import static com.psc.core.shared.security.Role.ORG_ADMIN;
+import static com.psc.core.shared.security.Role.PRODUCT_OWNER;
+import static com.psc.core.shared.security.Role.READONLY_AUDITOR;
+import static com.psc.core.shared.security.Role.SECURITY_MANAGER;
+
+import com.psc.core.shared.security.Role;
+import java.util.EnumSet;
+import java.util.Optional;
+import java.util.Set;
+
+/**
+ * Permission matrix for the operations implemented so far (FR-IAM-02, OpenAPI {@code x-authz}).
+ * Names equal the OpenAPI {@code x-authz.action}; contract tests check names and step-up flags.
+ * Actions not listed here are denied.
+ */
+enum Action {
+  START_LOGIN("startLogin", Access.PUBLIC, Set.of(), false),
+  COMPLETE_LOGIN("completeLogin", Access.PUBLIC, Set.of(), false),
+  GET_CSRF_TOKEN("getCsrfToken", Access.SIGNED_IN, Set.of(), false),
+  REFRESH_SESSION("refreshSession", Access.SIGNED_IN, Set.of(), false),
+  LOGOUT("logout", Access.SIGNED_IN, Set.of(), false),
+  // Entering a non-home tenant needs step-up; the controller enforces that case (ADR-0028).
+  SWITCH_ACTIVE_MEMBERSHIP("switchActiveMembership", Access.SIGNED_IN, Set.of(), false),
+  LIST_MY_MEMBERSHIPS("listMyMemberships", Access.SIGNED_IN, Set.of(), false),
+  LIST_ORGANIZATIONS("listOrganizations", Access.ROLES, Roles.TENANT, false),
+  CREATE_ORGANIZATION("createOrganization", Access.ROLES, Set.of(ORG_ADMIN), false),
+  LIST_PRODUCTS("listProducts", Access.ROLES, Roles.TENANT, false),
+  CREATE_PRODUCT("createProduct", Access.ROLES, Set.of(ORG_ADMIN, COMPLIANCE_MANAGER), false),
+  LIST_ENVIRONMENTS("listEnvironments", Access.ROLES, Roles.TENANT, false),
+  CREATE_ENVIRONMENT(
+      "createEnvironment",
+      Access.ROLES,
+      Set.of(ORG_ADMIN, COMPLIANCE_MANAGER, PRODUCT_OWNER, SECURITY_MANAGER),
+      false),
+  LIST_TENANT_MEMBERSHIPS(
+      "listTenantMemberships",
+      Access.ROLES,
+      Set.of(ORG_ADMIN, COMPLIANCE_MANAGER, READONLY_AUDITOR),
+      false),
+  GRANT_MEMBERSHIP("grantMembership", Access.ROLES, Set.of(ORG_ADMIN), true),
+  REVOKE_MEMBERSHIP("revokeMembership", Access.ROLES, Set.of(ORG_ADMIN), true),
+  LIST_AUDIT_EVENTS(
+      "listAuditEvents",
+      Access.ROLES,
+      Set.of(ORG_ADMIN, COMPLIANCE_MANAGER, SECURITY_MANAGER, READONLY_AUDITOR),
+      false);
+
+  /** Who may call an action. */
+  enum Access {
+    PUBLIC,
+    SIGNED_IN,
+    ROLES
+  }
+
+  private static final class Roles {
+    /** Customer-tenant roles; platform administrators and support staff use the admin listener. */
+    static final Set<Role> TENANT =
+        EnumSet.complementOf(EnumSet.of(Role.PLATFORM_ADMIN, Role.SUPPORT_ENGINEER));
+  }
+
+  private final String operation;
+  private final Access access;
+  private final Set<Role> roles;
+  private final boolean stepUp;
+
+  Action(String operation, Access access, Set<Role> roles, boolean stepUp) {
+    this.operation = operation;
+    this.access = access;
+    this.roles = Set.copyOf(roles);
+    this.stepUp = stepUp;
+  }
+
+  String operation() {
+    return operation;
+  }
+
+  Access access() {
+    return access;
+  }
+
+  Set<Role> roles() {
+    return roles;
+  }
+
+  boolean stepUp() {
+    return stepUp;
+  }
+
+  static Optional<Action> byOperation(String operation) {
+    for (Action action : values()) {
+      if (action.operation.equals(operation)) {
+        return Optional.of(action);
+      }
+    }
+    return Optional.empty();
+  }
+}

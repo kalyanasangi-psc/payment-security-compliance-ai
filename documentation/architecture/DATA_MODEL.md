@@ -128,6 +128,23 @@ Columns: owner module · T = tenant-scoped · versioning · retention class (§5
 
 Total: the 52 entities of P12-S59 plus 11 supporting entities (10 marked *added*, 1 *projection*).
 
+### 2.9 Physical notes (increment 1.2)
+
+Implemented in `backend/src/main/resources/db/migration/` (Flyway, schema `psc`):
+
+| Aspect | Implementation |
+|---|---|
+| Roles | `psc_owner` owns objects and runs migrations; `psc_app` is the runtime role (NOSUPERUSER, NOBYPASSRLS, not owner). Production roles are created by IaC; `backend/src/test/resources/db/init/00-roles.sql` is local/test only |
+| Platform tables (no tenant RLS) | `tenant`, `identity_provider` (`issuer`, `idp_key` → tenant), `platform_audit_event`, `oauth_login_request`, `SPRING_SESSION*` |
+| `app_user` (FORCE RLS, policy `tenant_scoped_users`) | Unique `(identity_provider_id, subject)`; email is never a join key. Visible only as self (`app.user_id`), as a member of the active tenant, or as a user of the active tenant's IdPs; inserts only for an IdP of the active tenant |
+| Tenant tables (ENABLE + FORCE RLS, policy `tenant_isolation` on `app.tenant_id` for USING and WITH CHECK) | `membership`, `invitation`, `organization`, `product`, `environment`, `idempotency_key`, `audit_event`; children reference parents by composite `(tenant_id, id)` keys |
+| Tenant and user settings | Set only by `TenantAwareTransactionManager` with `set_config('app.tenant_id' / 'app.user_id', ?, true)` at transaction start; empty when no context (policies then match no rows). `TenantJdbc` refuses statements if the bound tenant changed inside the transaction |
+| Cross-tenant read | `user_memberships()` SECURITY DEFINER (owner), no parameter: reads `app.user_id`; minimal columns; active tenants and validity windows only; `is_home` recomputed from the user's IdP tenant |
+| Home membership | At most one per user (partial unique index) and only in the tenant of the user's IdP (trigger `membership_home_check`); entering any other tenant needs step-up |
+| Housekeeping | `purge_login_requests(batch)`, `purge_idempotency_keys(batch)` (SECURITY DEFINER, bounded) run by a scheduled job; idempotency keys kept 24 h |
+| Audit | `audit_event` / `platform_audit_event` insert-only: triggers reject UPDATE, DELETE and TRUNCATE for every role; `psc_app` has INSERT/SELECT only |
+| Membership scope | `membership.scope` is explicit and CHECK-constrained: `{"type":"tenant"}` (default) or `{"type":"products","productIds":[1..500 ids]}`; anything else is rejected, and unparseable values grant no products (fail closed). Tenant-wide lists (audit events, members) and creates of organizations/products need a tenant-wide membership |
+
 ## 3. Assessment status model (P06-S33)
 
 Seven independent dimensions per requirement, plus the assessment lifecycle. Each dimension changes only through Core's transition service (ADR-0025).

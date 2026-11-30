@@ -1,0 +1,95 @@
+package com.psc.core.audit;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+import com.psc.core.support.Fixtures;
+import com.psc.core.support.Fixtures.Tenant;
+import com.psc.core.support.IntegrationTest;
+import com.psc.core.support.Json;
+import com.psc.core.support.Users;
+import java.sql.Connection;
+import java.sql.SQLException;
+import java.util.UUID;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Value;
+
+/** Audit events are written for each action and cannot be changed (ADR-0017). */
+class AuditTrailTest extends IntegrationTest {
+
+  @Value("${local.server.port}")
+  private int port;
+
+  @Test
+  void actionsAndRefusalsAreAudited() {
+    Tenant tenant = Fixtures.tenant("aud");
+    Users.SignedIn admin = Users.signIn(port, tenant, "org_admin");
+    admin.browser().post("/api/v1/organizations", "{\"name\":\"Audited\"}");
+    admin.browser().post("/api/v1/memberships", "{}");
+    Users.SignedIn auditor = Users.signIn(port, tenant, "readonly_auditor");
+    auditor.browser().post("/api/v1/organizations", "{\"name\":\"Denied\"}");
+    admin.browser().post("/api/v1/auth/logout", "");
+
+    assertThat(events(tenant, "login", "success")).isEqualTo(2);
+    assertThat(events(tenant, "createOrganization", "success")).isEqualTo(1);
+    assertThat(events(tenant, "createOrganization", "denied")).isEqualTo(1);
+    assertThat(events(tenant, "grantMembership", "denied")).isEqualTo(1);
+    assertThat(events(tenant, "logout", "success")).isEqualTo(1);
+
+    String body = auditor.browser().get("/api/v1/audit-events?limit=2").body();
+    assertThat(Json.read(body).path("items")).hasSize(2);
+    assertThat(Json.read(body).path("nextCursor").isTextual()).isTrue();
+  }
+
+  @Test
+  void deniedLoginIsAudited() {
+    Tenant tenant = Fixtures.tenant("audl");
+    new com.psc.core.support.Browser(port)
+        .login("x-" + UUID.randomUUID(), Fixtures.claims(tenant, "nobody@example.test", true));
+    assertThat(events(tenant, "login", "denied")).isEqualTo(1);
+  }
+
+  @Test
+  void auditRowsCannotBeChangedByAppOrOwner() throws Exception {
+    Tenant tenant = Fixtures.tenant("audx");
+    Fixtures.exec(
+        "INSERT INTO psc.audit_event (tenant_id, action, outcome) VALUES (?, 'seed', 'success')",
+        tenant.id());
+    Fixtures.exec(
+        "INSERT INTO psc.platform_audit_event (action, outcome) VALUES ('seed', 'success')");
+    try (Connection app = Fixtures.asApp()) {
+      app.setAutoCommit(false);
+      app.createStatement()
+          .execute("SELECT set_config('app.tenant_id', '" + tenant.id() + "', true)");
+      assertThatThrownBy(
+              () -> app.createStatement().executeUpdate("UPDATE audit_event SET action = 'x'"))
+          .isInstanceOf(SQLException.class);
+      app.rollback();
+      app.createStatement()
+          .execute("SELECT set_config('app.tenant_id', '" + tenant.id() + "', true)");
+      assertThatThrownBy(() -> app.createStatement().executeUpdate("DELETE FROM audit_event"))
+          .isInstanceOf(SQLException.class);
+      app.rollback();
+    }
+    try (Connection owner = Fixtures.asOwner()) {
+      assertThatThrownBy(
+              () -> owner.createStatement().executeUpdate("DELETE FROM psc.platform_audit_event"))
+          .hasMessageContaining("insert-only");
+      assertThatThrownBy(() -> owner.createStatement().executeUpdate("TRUNCATE psc.audit_event"))
+          .hasMessageContaining("insert-only");
+    }
+    try (Connection superuser = Fixtures.superuser()) {
+      assertThatThrownBy(() ->
+              superuser.createStatement().executeUpdate("UPDATE psc.audit_event SET action = 'x'"))
+          .hasMessageContaining("insert-only");
+    }
+  }
+
+  private static long events(Tenant tenant, String action, String outcome) {
+    return Fixtures.count(
+        "SELECT count(*) FROM psc.audit_event WHERE tenant_id = ? AND action = ? AND outcome = ?",
+        tenant.id(),
+        action,
+        outcome);
+  }
+}

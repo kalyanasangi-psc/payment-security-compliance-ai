@@ -2,6 +2,7 @@ package com.psc.core;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import com.psc.core.support.IntegrationTest;
 import java.io.IOException;
 import java.net.URI;
 import java.net.http.HttpClient;
@@ -9,11 +10,9 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Value;
-import org.springframework.boot.test.context.SpringBootTest;
 
 /** The baseline must be fail-closed: health is public, everything else is denied. */
-@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
-class SecurityBaselineTest {
+class SecurityBaselineTest extends IntegrationTest {
 
   @Value("${local.server.port}")
   private int port;

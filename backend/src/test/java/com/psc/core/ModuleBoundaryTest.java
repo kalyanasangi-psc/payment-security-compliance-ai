@@ -1,6 +1,7 @@
 package com.psc.core;
 
 import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.classes;
+import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.methods;
 import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.noClasses;
 
 import com.tngtech.archunit.core.domain.Dependency;
@@ -44,6 +45,57 @@ class ModuleBoundaryTest {
           .callConstructor(ProcessBuilder.class, String[].class)
           .orShould()
           .callConstructor(ProcessBuilder.class, List.class);
+
+  /** Only persistence packages touch JDBC; everything else goes through repositories. */
+  @ArchTest
+  static final ArchRule jdbcOnlyInPersistencePackages =
+      noClasses()
+          .that()
+          .resideOutsideOfPackage("..persistence..")
+          .should()
+          .dependOnClassesThat()
+          .haveFullyQualifiedName("org.springframework.jdbc.core.simple.JdbcClient")
+          .orShould()
+          .dependOnClassesThat()
+          .haveFullyQualifiedName("org.springframework.jdbc.core.JdbcTemplate")
+          .orShould()
+          .dependOnClassesThat()
+          .haveFullyQualifiedName(
+              "org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate")
+          .orShould()
+          .dependOnClassesThat()
+          .haveFullyQualifiedName("javax.sql.DataSource")
+          .orShould()
+          .dependOnClassesThat()
+          .haveFullyQualifiedName("com.psc.core.shared.persistence.TenantJdbc")
+          .because("tenant context is applied by the transaction manager (ADR-0021)");
+
+  /** Only identity-access binds a tenant context (from the server-side session). */
+  @ArchTest
+  static final ArchRule onlyIdentityAccessBindsTenantContext =
+      noClasses()
+          .that()
+          .resideOutsideOfPackages(
+              "com.psc.core.identityaccess.internal..", "com.psc.core.shared.security..")
+          .should()
+          .callMethodWhere(
+              com.tngtech.archunit.base.DescribedPredicate.describe(
+                  "binds a TenantContext",
+                  call ->
+                      call.getTargetOwner()
+                              .isEquivalentTo(
+                                  com.psc.core.shared.security.TenantContextHolder.class)
+                          && List.of("bind", "callAs", "callInTenant").contains(call.getName())))
+          .because("tenant context comes only from authenticated sessions (ADR-0008)");
+
+  /** Every request mapping declares its authorization action (x-authz). */
+  @ArchTest
+  static final ArchRule everyEndpointDeclaresAuthz =
+      methods()
+          .that()
+          .areMetaAnnotatedWith(org.springframework.web.bind.annotation.RequestMapping.class)
+          .should()
+          .beAnnotatedWith(com.psc.core.shared.security.Authz.class);
 
   private static ArchCondition<JavaClass> notDependOnOtherModulesInternals() {
     return new ArchCondition<>("not depend on another module's internal package") {

@@ -1,0 +1,17 @@
+# Local development only (TEST_STRATEGY section 2). Synthetic credentials; never reused elsewhere.
+# Start: docker compose up -d   (with Colima running). Then run Core with the "local" settings
+# printed in README (increment 1.2 section). Images pinned by digest.
+name: psc-local
+services:
+  postgres:
+    image: postgres@sha256:64c8b0d31e4ab6ea665e8426ea406a94bf52de3c05b3a4a8bf713704eefa9328
+    environment:
+      POSTGRES_PASSWORD: local-superuser-only
+    ports: ["127.0.0.1:5432:5432"]
+    volumes:
+      - ./backend/src/test/resources/db/init:/docker-entrypoint-initdb.d:ro
+  oidc:
+    image: ghcr.io/navikt/mock-oauth2-server@sha256:95966a61e512c003daa3c884623665c2bbf04f46f85ce97d7ee659384d804202
+    environment:
+      JSON_CONFIG: '{"interactiveLogin":true}'
+    ports: ["127.0.0.1:8090:8080"]

@@ -23,3 +23,17 @@ make ci
 ```
 
 `make ci` runs lint, tests, secret scan, SAST, SCA/config scan, licence gate, SBOM generation and the Mermaid render check. The `Jenkinsfile` runs the same targets. Synthetic data only (CLAUDE.md §6).
+
+## Running Core locally (increment 1.2)
+
+Synthetic data and local-only credentials only.
+
+```bash
+colima start && docker compose up -d
+```
+
+```bash
+cd backend && PSC_DB_URL=jdbc:postgresql://127.0.0.1:5432/psc PSC_DB_APP_PASSWORD=psc_app_local_only PSC_DB_OWNER_PASSWORD=psc_owner_local_only PSC_OIDC_CLIENT_ID=psc-core-local PSC_OIDC_CLIENT_SECRET=local-only PSC_OIDC_ISSUER_URI=http://localhost:8090/local PSC_CRYPTO_MODE=local-dev PSC_IDENTITY_IDP_RESOLUTION=issuer-claim ./gradlew bootRun
+```
+
+Tenants, identity providers and invitations are inserted as fixtures until the admin APIs exist (see `backend/src/test/java/com/psc/core/support/Fixtures.java`). The mock IdP login page accepts any subject; put `{"idp":"<idp_key>","email":"…","email_verified":true}` in the claims box. The session cookie is `Secure`, so browsers send it only over HTTPS or to `localhost`.

@@ -80,4 +80,21 @@ Bedrock calls in local tests use the fake LLM by default; real-model runs are ex
 | SBOMs (`build/sbom/`) | `make sbom` |
 | Mermaid render check | `make docs-check` |
 
-Local containers: `colima start` (needed from increment 1.2 for Testcontainers).
+Local containers: `colima start` (required from increment 1.2). Backend integration tests start PostgreSQL 18 and mock-oauth2-server with Testcontainers (images pinned by digest in `backend/src/test/java/com/psc/core/support/Containers.java`); the Gradle test task points Testcontainers at the Colima socket when `DOCKER_HOST` is unset. `compose.yaml` runs the same two images for manual local runs.
+
+### 6.1 Backend suites (increment 1.2)
+
+| Suite | Class | Proves |
+|---|---|---|
+| Schema guard | `tenancy/SchemaGuardTest` | Every table with `tenant_id` has RLS enabled + forced + the `tenant_isolation` policy (USING and WITH CHECK); no other policy reaches `psc_app`/PUBLIC (policies are OR-ed); `app_user` forced RLS; SECURITY DEFINER functions owned by `psc_owner`, pinned `search_path`, no PUBLIC execute; key privileges absent; `psc_app` is not superuser, owner or BYPASSRLS |
+| Database isolation | `tenancy/DatabaseIsolationTest` | As `psc_app`: no/empty tenant setting → 0 rows; tenant A sees no B rows; writes and updates into another tenant rejected; the setting does not survive the transaction |
+| API isolation | `tenancy/ApiIsolationTest` | Tenant B gets 404/empty for A's objects on every endpoint; role matrix; unknown roles grant nothing; product-scoped ABAC; idempotency replay/reuse; input validation; OpenAPI response schemas |
+| Session | `identityaccess/SessionFlowTest`, `SessionExpiryTest`, `SessionIdleTest`, `LoginThrottleTest` | Cookie flags; CSRF; PKCE + nonce on the authorization request; login binding cookie required, single use, expiry; anonymous callback failures not audited; global pending-login cap (429); session-id rotation (re-login, refresh, home switch); logout revocation; suspended tenant ends the session; admission rules (uninvited, unverified email, unknown IdP, same email other IdP, invitation bound to another IdP, forged tenant/role claims); revoked membership ends session; step-up refusals; no tokens/email in the session store; absolute and idle expiry |
+| Audit | `audit/AuditTrailTest` | Events for login, creates, refusals, logout; read API pagination; UPDATE/DELETE/TRUNCATE rejected for app, owner and superuser |
+| Identity database | `identityaccess/IdentityDatabaseTest` | `user_memberships()` returns only the `app.user_id` user's rows and takes no argument; `app_user` visible only within the active tenant; no user creation for another tenant's IdP; scope must be explicit (empty, unknown-key and other-type scopes rejected); home membership only in the IdP tenant and only once |
+| Permission matrix | `identityaccess/RolePermissionMatrixTest` | All 10 customer roles × 8 tenant operations against an independent copy of the approved matrix (FR-IAM-02) |
+| Guard units | `GuardrailUnitTest`, `LocalDevEncryptorTest`, `shared/persistence/TenantJdbcGuardTest` | Session deserialization allowlist; dev-only components refuse non-`local`/`test` profiles; AES-GCM purpose binding and tamper detection; no SQL outside a transaction or after a tenant switch inside one |
+| Contract | `identityaccess/internal/AuthzContractTest` | Each `@Authz` method maps to its OpenAPI operation, action names and step-up flags match the permission matrix |
+| Architecture | `ModuleBoundaryTest` | Module internals; no process execution; JDBC only in `..persistence..`; only identity-access binds tenant context; every endpoint has `@Authz` |
+
+Negative checks run once and reverted: a scratch migration that disables forced RLS on `organization` fails the schema-guard, database- and API-isolation suites; a scratch permissive `USING (true)` policy for `psc_app` fails the schema guard and database isolation; removing one `@Authz` fails the architecture test; a probe file calling `set_config` fails Semgrep.

@@ -1,0 +1,105 @@
+package com.psc.core.identityaccess.internal;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.psc.core.shared.security.Authz;
+import com.psc.core.support.OpenApiSchemas;
+import com.tngtech.archunit.core.domain.JavaClasses;
+import com.tngtech.archunit.core.domain.JavaMethod;
+import com.tngtech.archunit.core.importer.ClassFileImporter;
+import com.tngtech.archunit.core.importer.ImportOption;
+import java.lang.reflect.Method;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.Iterator;
+import java.util.List;
+import java.util.Map;
+import org.junit.jupiter.api.Test;
+import org.springframework.core.annotation.AnnotatedElementUtils;
+import org.springframework.web.bind.annotation.RequestMapping;
+
+/**
+ * Implemented operations agree with {@code openapi-core.yaml}: method + path map to the operation
+ * whose {@code x-authz.action} equals {@link Authz}, and step-up flags match the permission matrix.
+ */
+class AuthzContractTest {
+
+  private record Operation(String id, String action, boolean stepUp) {}
+
+  private static Map<String, Operation> operations() {
+    Map<String, Operation> result = new HashMap<>();
+    JsonNode paths = OpenApiSchemas.root().path("paths");
+    for (Iterator<Map.Entry<String, JsonNode>> it = paths.properties().iterator(); it.hasNext(); ) {
+      Map.Entry<String, JsonNode> path = it.next();
+      for (Iterator<Map.Entry<String, JsonNode>> ops = path.getValue().properties().iterator();
+          ops.hasNext(); ) {
+        Map.Entry<String, JsonNode> op = ops.next();
+        JsonNode authz = op.getValue().path("x-authz");
+        if (!authz.isMissingNode()) {
+          result.put(
+              op.getKey().toUpperCase() + " " + path.getKey(),
+              new Operation(
+                  op.getValue().path("operationId").asText(),
+                  authz.path("action").asText(),
+                  authz.path("stepUp").asBoolean()));
+        }
+      }
+    }
+    return result;
+  }
+
+  @Test
+  void everyAuthzMethodMatchesItsOpenApiOperation() {
+    Map<String, Operation> spec = operations();
+    JavaClasses classes =
+        new ClassFileImporter()
+            .withImportOption(ImportOption.Predefined.DO_NOT_INCLUDE_TESTS)
+            .importPackages("com.psc.core");
+    List<String> problems = new ArrayList<>();
+    int checked = 0;
+    for (var javaClass : classes) {
+      for (JavaMethod javaMethod : javaClass.getMethods()) {
+        if (!javaMethod.isAnnotatedWith(Authz.class)) {
+          continue;
+        }
+        Method method = javaMethod.reflect();
+        RequestMapping type =
+            AnnotatedElementUtils.findMergedAnnotation(
+                method.getDeclaringClass(), RequestMapping.class);
+        RequestMapping mapping =
+            AnnotatedElementUtils.findMergedAnnotation(method, RequestMapping.class);
+        String prefix = type == null || type.path().length == 0 ? "" : type.path()[0];
+        String suffix = mapping.path().length == 0 ? "" : mapping.path()[0];
+        String path = (prefix + suffix).replaceFirst("^/api/v1", "");
+        String key = mapping.method()[0].name() + " " + path;
+        Operation op = spec.get(key);
+        String action = method.getAnnotation(Authz.class).value();
+        checked++;
+        if (op == null) {
+          problems.add(key + " is not in openapi-core.yaml");
+          continue;
+        }
+        if (!op.action().equals(action) || !op.id().equals(action)) {
+          problems.add(key + ": @Authz(" + action + ") but x-authz.action " + op.action());
+        }
+        Action matrix = Action.byOperation(action).orElse(null);
+        if (matrix == null) {
+          problems.add(key + ": " + action + " missing from the permission matrix");
+        } else if (matrix.stepUp() != op.stepUp()) {
+          problems.add(key + ": step-up flag differs from x-authz.stepUp");
+        }
+      }
+    }
+    assertThat(checked).isGreaterThanOrEqualTo(14);
+    assertThat(problems).isEmpty();
+  }
+
+  @Test
+  void everyMatrixEntryExistsInOpenApi() {
+    List<String> actions = operations().values().stream().map(Operation::action).toList();
+    for (Action action : Action.values()) {
+      assertThat(actions).as(action.operation()).contains(action.operation());
+    }
+  }
+}

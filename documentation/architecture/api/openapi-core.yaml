@@ -56,6 +56,19 @@ paths:
       responses:
         '302': { description: Session cookie set; redirect to the app }
         '400': { $ref: '#/components/responses/BadRequest' }
+  /auth/csrf:
+    get:
+      tags: [session]
+      operationId: getCsrfToken
+      x-authz: { action: getCsrfToken, resource: auth, listener: customer, scope: active-tenant + membership scope, stepUp: false, sod: 'none' }
+      description: Returns the session-bound CSRF token to send as X-CSRF-Token on state-changing requests (ADR-0028). Rotated on login, refresh and tenant switch.
+      responses:
+        '200':
+          description: CSRF token
+          content:
+            application/json:
+              schema: { type: object, required: [token], properties: { token: { type: string, maxLength: 256 } }, additionalProperties: false }
+        '401': { $ref: '#/components/responses/Unauthorized' }
   /auth/refresh:
     post:
       tags: [session]

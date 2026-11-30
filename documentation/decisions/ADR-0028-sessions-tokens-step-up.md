@@ -24,3 +24,10 @@
 
 **Security.** Removes token theft via XSS, ID-token misuse, replayable step-up and token confusion.
 **Requirement impact.** FR-IAM-01, FR-IAM-10, FR-IAM-11.
+
+**Implementation notes (increment 1.2, 2026-11-30).**
+- Sessions: Spring Session JDBC in PostgreSQL (`SPRING_SESSION*` tables); cookie `__Host-psc-session` (HttpOnly, Secure, SameSite=Strict, Path=/); idle 30 min; absolute 12 h checked on every request; session id and CSRF token rotated on login, refresh and tenant switch. Session attributes hold only user, tenant and membership ids, the CSRF token and the IdP tokens encrypted by `EnvelopeEncryptor` (`LocalDevEncryptor`, AES-256-GCM with an in-memory key, dev/test only and refused under production profiles; KMS implementation in increment 1.7). ID tokens are not kept.
+- SameSite=Strict vs the IdP redirect: the session cookie is not sent on the cross-site callback, so pending authorization requests (PKCE verifier, nonce) are stored in `oauth_login_request`, found by SHA-256 of `state`, bound to the browser by a separate `__Host-psc-login` cookie (SameSite=Lax, 10 min, hash stored), encrypted, and consumed on first use.
+- CSRF: session-bound token from `GET /auth/csrf` (new operation `getCsrfToken`), sent as `X-CSRF-Token`.
+- Refresh: `POST /auth/refresh` performs the IdP refresh-token grant; refusal revokes the session. Refresh-token reuse detection and the `jti` denylist (§2) remain for the Cognito/KMS work in 1.7.
+- Step-up (§5): WebAuthn is increment 1.2b. Until then every `stepUp: true` operation and entry into a non-home tenant returns `403 STEP_UP_REQUIRED` (fail closed).

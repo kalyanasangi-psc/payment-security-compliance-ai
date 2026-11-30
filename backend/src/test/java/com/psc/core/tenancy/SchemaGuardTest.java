@@ -1,0 +1,158 @@
+package com.psc.core.tenancy;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+import com.psc.core.support.Fixtures;
+import com.psc.core.support.IntegrationTest;
+import java.sql.Connection;
+import java.sql.ResultSet;
+import java.util.ArrayList;
+import java.util.List;
+import org.junit.jupiter.api.Test;
+
+/** Every tenant table is protected by forced row-level security; the app role cannot bypass it. */
+class SchemaGuardTest extends IntegrationTest {
+
+  @Test
+  void everyTableWithTenantIdHasForcedRlsAndTheTenantPolicy() throws Exception {
+    List<String> failures = new ArrayList<>();
+    List<String> tables = new ArrayList<>();
+    try (Connection c = Fixtures.superuser();
+        ResultSet rs =
+            c.createStatement()
+                .executeQuery(
+                    "SELECT cl.relname, cl.relrowsecurity, cl.relforcerowsecurity,"
+                        + " EXISTS (SELECT 1 FROM pg_policy p WHERE p.polrelid = cl.oid"
+                        + "   AND p.polname = 'tenant_isolation'"
+                        + "   AND pg_get_expr(p.polqual, p.polrelid) LIKE '%app.tenant_id%'"
+                        + "   AND pg_get_expr(p.polwithcheck, p.polrelid) LIKE '%app.tenant_id%')"
+                        + " FROM pg_class cl JOIN pg_namespace n ON n.oid = cl.relnamespace"
+                        + " JOIN pg_attribute a ON a.attrelid = cl.oid AND a.attname = 'tenant_id'"
+                        + " WHERE n.nspname = 'psc' AND cl.relkind = 'r'"
+                        + " AND cl.relname NOT IN ('identity_provider')")) {
+      while (rs.next()) {
+        tables.add(rs.getString(1));
+        if (!rs.getBoolean(2) || !rs.getBoolean(3) || !rs.getBoolean(4)) {
+          failures.add(rs.getString(1));
+        }
+      }
+    }
+    assertThat(tables)
+        .contains(
+            "membership",
+            "invitation",
+            "organization",
+            "product",
+            "environment",
+            "idempotency_key",
+            "audit_event");
+    assertThat(failures).as("tables without forced RLS + tenant policy").isEmpty();
+  }
+
+  @Test
+  void appRoleIsNotOwnerSuperuserOrBypassRls() throws Exception {
+    try (Connection c = Fixtures.superuser();
+        ResultSet rs =
+            c.createStatement()
+                .executeQuery(
+                    "SELECT rolsuper, rolbypassrls, rolcreaterole, rolcreatedb,"
+                        + " (SELECT count(*) FROM pg_class cl JOIN pg_namespace n"
+                        + "   ON n.oid = cl.relnamespace WHERE n.nspname = 'psc'"
+                        + "   AND pg_get_userbyid(cl.relowner) = 'psc_app')"
+                        + " FROM pg_roles WHERE rolname = 'psc_app'")) {
+      assertThat(rs.next()).isTrue();
+      assertThat(rs.getBoolean(1)).as("superuser").isFalse();
+      assertThat(rs.getBoolean(2)).as("bypassrls").isFalse();
+      assertThat(rs.getBoolean(3)).as("createrole").isFalse();
+      assertThat(rs.getBoolean(4)).as("createdb").isFalse();
+      assertThat(rs.getLong(5)).as("objects owned by psc_app").isZero();
+    }
+  }
+
+  /** Policies are OR-ed: no policy other than tenant_isolation may apply to psc_app or PUBLIC. */
+  @Test
+  void noPermissivePolicyAppliesToTheAppRole() throws Exception {
+    List<String> extra = new ArrayList<>();
+    try (Connection c = Fixtures.superuser();
+        ResultSet rs =
+            c.createStatement()
+                .executeQuery(
+                    "SELECT cl.relname || '.' || p.polname FROM pg_policy p"
+                        + " JOIN pg_class cl ON cl.oid = p.polrelid"
+                        + " JOIN pg_namespace n ON n.oid = cl.relnamespace"
+                        + " WHERE n.nspname = 'psc'"
+                        + " AND NOT (cl.relname <> 'app_user' AND p.polname = 'tenant_isolation')"
+                        + " AND NOT (cl.relname = 'app_user' AND p.polname = 'tenant_scoped_users')"
+                        + " AND (0 = ANY(p.polroles)"
+                        + "      OR 'psc_app'::regrole::oid = ANY(p.polroles))")) {
+      while (rs.next()) {
+        extra.add(rs.getString(1));
+      }
+    }
+    assertThat(extra).as("extra policies reachable by psc_app").isEmpty();
+  }
+
+  @Test
+  void appUserHasForcedRls() throws Exception {
+    try (Connection c = Fixtures.superuser();
+        ResultSet rs =
+            c.createStatement()
+                .executeQuery(
+                    "SELECT relrowsecurity, relforcerowsecurity FROM pg_class"
+                        + " WHERE oid = 'psc.app_user'::regclass")) {
+      assertThat(rs.next()).isTrue();
+      assertThat(rs.getBoolean(1)).isTrue();
+      assertThat(rs.getBoolean(2)).isTrue();
+    }
+  }
+
+  /** SECURITY DEFINER functions: owned by psc_owner, pinned search_path, no PUBLIC execute. */
+  @Test
+  void securityDefinerFunctionsAreLockedDown() throws Exception {
+    List<String> failures = new ArrayList<>();
+    int found = 0;
+    try (Connection c = Fixtures.superuser();
+        ResultSet rs =
+            c.createStatement()
+                .executeQuery(
+                    "SELECT p.proname, pg_get_userbyid(p.proowner),"
+                        + " coalesce(array_to_string(p.proconfig, ','), ''),"
+                        + " has_function_privilege('public', p.oid, 'EXECUTE')"
+                        + " FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace"
+                        + " WHERE n.nspname = 'psc' AND p.prosecdef")) {
+      while (rs.next()) {
+        found++;
+        String name = rs.getString(1);
+        if (!"psc_owner".equals(rs.getString(2))) {
+          failures.add(name + " owner");
+        }
+        if (!rs.getString(3).contains("search_path=psc, pg_temp")) {
+          failures.add(name + " search_path");
+        }
+        if (rs.getBoolean(4)) {
+          failures.add(name + " executable by PUBLIC");
+        }
+      }
+    }
+    assertThat(found).isGreaterThanOrEqualTo(4);
+    assertThat(failures).isEmpty();
+  }
+
+  @Test
+  void appRoleHasOnlyTheExpectedWritePrivileges() throws Exception {
+    try (Connection c = Fixtures.superuser();
+        ResultSet rs =
+            c.createStatement()
+                .executeQuery(
+                    "SELECT has_table_privilege('psc_app', 'psc.audit_event', 'UPDATE'),"
+                        + " has_table_privilege('psc_app', 'psc.audit_event', 'DELETE'),"
+                        + " has_table_privilege('psc_app', 'psc.tenant', 'INSERT'),"
+                        + " has_table_privilege('psc_app', 'psc.identity_provider', 'INSERT'),"
+                        + " has_table_privilege('psc_app', 'psc.membership', 'DELETE')")) {
+      assertThat(rs.next()).isTrue();
+      for (int i = 1; i <= 5; i++) {
+        assertThat(rs.getBoolean(i)).as("privilege " + i).isFalse();
+      }
+    }
+  }
+}

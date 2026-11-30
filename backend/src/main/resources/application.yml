@@ -1,6 +1,42 @@
 spring:
   application:
     name: psc-core
+  # Request bodies follow OpenAPI additionalProperties: false.
+  jackson:
+    deserialization:
+      fail-on-unknown-properties: true
+  # Runtime role psc_app: not the owner, NOBYPASSRLS (ADR-0008). Values come from the environment.
+  datasource:
+    url: ${PSC_DB_URL}
+    username: ${PSC_DB_APP_USER:psc_app}
+    password: ${PSC_DB_APP_PASSWORD}
+  # Migrations run as the owner role psc_owner.
+  flyway:
+    url: ${PSC_DB_URL}
+    user: ${PSC_DB_OWNER_USER:psc_owner}
+    password: ${PSC_DB_OWNER_PASSWORD}
+    schemas: psc
+    default-schema: psc
+    create-schemas: false
+  session:
+    jdbc:
+      initialize-schema: never
+      table-name: SPRING_SESSION
+  security:
+    oauth2:
+      client:
+        registration:
+          psc:
+            client-id: ${PSC_OIDC_CLIENT_ID}
+            client-secret: ${PSC_OIDC_CLIENT_SECRET}
+            authorization-grant-type: authorization_code
+            client-authentication-method: client_secret_basic
+            # Fixed absolute URI per environment in deployed cells; {baseUrl} only for local runs.
+            redirect-uri: ${PSC_OIDC_REDIRECT_URI:{baseUrl}/api/v1/auth/callback}
+            scope: openid,email
+        provider:
+          psc:
+            issuer-uri: ${PSC_OIDC_ISSUER_URI}
 management:
   endpoints:
     web:
@@ -10,6 +46,25 @@ management:
     health:
       show-details: never
 server:
+  # Behind the ALB only (trusted internal proxies; Tomcat RemoteIpValve). HSTS is set at the edge.
+  forward-headers-strategy: native
   error:
     include-stacktrace: never
     include-message: never
+  servlet:
+    session:
+      # Idle timeout (ADR-0028); absolute lifetime is psc.session.absolute-lifetime.
+      timeout: 30m
+      cookie:
+        name: __Host-psc-session
+        http-only: true
+        secure: true
+        same-site: strict
+        path: /
+psc:
+  session:
+    absolute-lifetime: 12h
+  portal:
+    url: /
+  login:
+    max-pending: 10000

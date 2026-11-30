@@ -87,3 +87,26 @@ Pre-requisites still open: B-03 launch geography (needed for 1.7), ADR-0014 IaC 
 **Not run:** pre-commit block of a licensed path (the sandbox denies writing into `knowledge-base/authoritative/`; run manually if needed); Jenkins server execution (no server yet); container-based tests (none yet; Colima installed, not started).
 
 **Open:** licence policy's weak-copyleft category needs legal confirmation; Jenkins server and Git remote; Spring Modulith adoption when 2.2 is GA.
+
+### Increment 1.2 — Tenancy, identity, BFF sessions, RLS, audit: **Implemented, not committed (2026-11-30)**
+
+| Item | Result |
+|---|---|
+| Schema | Flyway V1 (tenancy, identity, memberships, invitations, organizations, products, environments, idempotency, audit) and V2 (Spring Session JDBC, pending login requests); roles `psc_owner` / `psc_app`; FORCE RLS fail-closed on all tenant tables and `app_user`; insert-only audit; see DATA_MODEL §2.9 |
+| Tenant context | Server-side session only → `TenantContextFilter` (membership re-read per request) → `TenantAwareTransactionManager` (`app.tenant_id`, `app.user_id`, transaction-local) → `TenantJdbc` (transaction and tenant-change guards) |
+| Identity and sessions | OIDC code + PKCE + nonce via Core (BFF); IdP→tenant mapping server-side; invitation-bound admission, no JIT, no email linking; `__Host-psc-session` (HttpOnly, Secure, SameSite=Strict); login binding cookie for the cross-site callback; CSRF header; rotation on login/refresh/switch; idle 30 min, absolute 12 h; IdP tokens encrypted (dev encryptor) |
+| Authorization | `@Authz` on every endpoint (ArchUnit), fail-closed interceptor, permission matrix for 12 roles, explicit product scope (ABAC), 404 outside scope; step-up operations and non-home switch return `STEP_UP_REQUIRED` until 1.2b |
+| APIs | startLogin, completeLogin, getCsrfToken (new in OpenAPI), refreshSession, logout, switchActiveMembership, listMyMemberships, listTenantMemberships, grant/revokeMembership (step-up refusal), list/create organizations, products, environments, listAuditEvents |
+| Dependencies | Flyway 12.11.0, Spring Session JDBC 4.2.0, Spring Security OAuth2 Client 7.2.0, PostgreSQL JDBC 42.7.14, Testcontainers 2.0.5, networknt json-schema-validator 1.5.6; images postgres:18 and mock-oauth2-server pinned by digest |
+| Security review | `review/SECURITY_REVIEW_INCREMENT_1.2.md`: 0 critical/high; 7 medium, 7 low and test gaps fixed and re-tested; remaining items deferred to 1.2b/1.7 as listed there |
+
+**Requirements touched:** FR-TEN-01, FR-TEN-03, FR-TEN-06 (partial: provisioning APIs later); FR-IAM-01, 02, 03, 04, 07, 08, 10 (step-up part of FR-IAM-10/11 in 1.2b); FR-AUD (insert path, read API; Merkle batching in 1.3).
+
+**Commands run and results:** `colima start`; `make ci` → exit 0 (lint, 75 backend tests + other components, Gitleaks, Semgrep, Trivy, licence gate 746 packages / 0 not allowed, SBOMs, Mermaid 42/42). Backend suites: schema guard 6, database isolation 5, identity database 6, API isolation 8, session flow 25, session expiry 1, idle 1, login throttle 1, permission matrix 1, audit 3, contract 2, guard units 7, architecture 5, baseline 3, context 1.
+
+**Negative checks (run once, reverted):** scratch migration disabling forced RLS on `organization` → schema guard, database and API isolation fail; scratch permissive `USING (true)` policy for `psc_app` → schema guard and database isolation fail; removing one `@Authz` → ArchUnit fails; probe file calling `set_config` → Semgrep fails.
+
+**Not run / not covered:** concurrent idempotency race and IdP refresh failure (no deterministic test); manual browser walk-through with `docker compose` (README section added, not exercised); Jenkins server run.
+
+**Next:** commit on request; increment 1.2b (WebAuthn step-up); 1.3 (assessment lifecycle and transition guards).
+

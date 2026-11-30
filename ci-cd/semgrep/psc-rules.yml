@@ -52,6 +52,21 @@ rules:
       - pattern: '@RequestParam("tenantId") $T $V'
       - pattern: '@PathVariable("tenantId") $T $V'
       - pattern: '@RequestHeader("X-Tenant-Id") $T $V'
+  - id: psc-java-tenant-setting-only-in-tx-manager
+    languages: [java]
+    severity: ERROR
+    message: "Only TenantAwareTransactionManager sets app.tenant_id (ADR-0008, ADR-0021)."
+    pattern-regex: "app\\.tenant_id|set_config"
+    paths:
+      include: ["backend/src/main/java/"]
+      exclude: ["backend/src/main/java/com/psc/core/shared/persistence/TenantAwareTransactionManager.java"]
+  - id: psc-sql-set-config-only-in-migrations
+    languages: [generic]
+    severity: ERROR
+    message: "Application SQL must not set app.tenant_id; only RLS policies in migrations read it."
+    pattern-regex: "set_config\\s*\\(\\s*'app\\.tenant_id'"
+    paths:
+      include: ["backend/src/main/resources/"]
   - id: psc-ts-dangerously-set-inner-html
     languages: [typescript, javascript]
     severity: ERROR
