@@ -1,0 +1,2613 @@
+{
+  "title": "Internal agent tool contracts (AI service -> Core)",
+  "status": "DRAFT v0.1 - pending Checkpoint B",
+  "conventions": {
+    "transport": "HTTPS + mTLS (Private CA) to Core /internal/tools/{name}",
+    "authorization": "OBO token required on every call; tenant, ABAC scope, assessment and allowed tools come only from the token (ADR-0018)",
+    "idempotency": "Idempotency-Key per call; replays return the original result",
+    "errors": "problem+json with stable code: NOT_FOUND, FORBIDDEN, INVALID_INPUT, GUARDRAIL_REJECTED, VERSION_IMMUTABLE, QUOTA_EXCEEDED, TIMEOUT",
+    "limits": "Per-run tool-call cap 500 (LLD 5.1)"
+  },
+  "tools": [
+    {
+      "name": "get_customer_environment_profile",
+      "mapsTo": "get_customer_environment_profile",
+      "category": "read",
+      "description": "Confirmed Customer Environment Profile for the assessment environment",
+      "permissions": [
+        "assessment:read"
+      ],
+      "sideEffects": "none",
+      "idempotent": true,
+      "humanApprovalRequired": false,
+      "timeoutMs": 10000,
+      "inputSchema": {
+        "type": "object",
+        "required": [],
+        "properties": {
+          "version": {
+            "type": "integer",
+            "minimum": 1
+          }
+        },
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object"
+      },
+      "errors": [
+        "NOT_FOUND",
+        "FORBIDDEN",
+        "INVALID_INPUT"
+      ]
+    },
+    {
+      "name": "get_customer_architecture",
+      "mapsTo": "get_customer_architecture",
+      "category": "read",
+      "description": "Architecture version with labelled, sourced facts (customer-architecture schema)",
+      "permissions": [
+        "architecture:read"
+      ],
+      "sideEffects": "none",
+      "idempotent": true,
+      "humanApprovalRequired": false,
+      "timeoutMs": 10000,
+      "inputSchema": {
+        "type": "object",
+        "required": [],
+        "properties": {
+          "architectureVersionId": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object"
+      },
+      "errors": [
+        "NOT_FOUND",
+        "FORBIDDEN",
+        "INVALID_INPUT"
+      ]
+    },
+    {
+      "name": "get_requirement",
+      "mapsTo": "get_pci_requirement",
+      "category": "read",
+      "description": "Requirement from the pinned pack catalogue. Generic name because the platform is standard-agnostic (CLAUDE.md §4); replaces get_pci_requirement",
+      "permissions": [
+        "catalogue:read"
+      ],
+      "sideEffects": "none",
+      "idempotent": true,
+      "humanApprovalRequired": false,
+      "timeoutMs": 10000,
+      "inputSchema": {
+        "type": "object",
+        "required": [
+          "packId",
+          "requirementId"
+        ],
+        "properties": {
+          "packId": {
+            "type": "string",
+            "maxLength": 128
+          },
+          "requirementId": {
+            "type": "string",
+            "maxLength": 128
+          }
+        },
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object"
+      },
+      "errors": [
+        "NOT_FOUND",
+        "FORBIDDEN",
+        "INVALID_INPUT"
+      ]
+    },
+    {
+      "name": "get_applicable_requirements",
+      "mapsTo": "get_applicable_requirements",
+      "category": "read",
+      "description": "Deterministically enumerated requirements with applicability for the pinned assessment version",
+      "permissions": [
+        "assessment:read"
+      ],
+      "sideEffects": "none",
+      "idempotent": true,
+      "humanApprovalRequired": false,
+      "timeoutMs": 10000,
+      "inputSchema": {
+        "type": "object",
+        "required": [],
+        "properties": {
+          "packId": {
+            "type": "string",
+            "maxLength": 128
+          },
+          "status": {
+            "enum": [
+              "undetermined",
+              "applicable",
+              "conditionally_applicable",
+              "not_applicable_pending_approval",
+              "not_applicable"
+            ]
+          },
+          "page": {
+            "type": "object",
+            "properties": {
+              "limit": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 200
+              },
+              "cursor": {
+                "type": "string",
+                "maxLength": 512
+              }
+            },
+            "additionalProperties": false
+          }
+        },
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object"
+            }
+          },
+          "nextCursor": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
+      "errors": [
+        "NOT_FOUND",
+        "FORBIDDEN",
+        "INVALID_INPUT"
+      ]
+    },
+    {
+      "name": "search_customer_documents",
+      "mapsTo": "search_customer_documents",
+      "category": "read",
+      "description": "Core retrieval over tenant evidence; tenant and ABAC scope from the OBO token (ADR-0005)",
+      "permissions": [
+        "evidence:search"
+      ],
+      "sideEffects": "none",
+      "idempotent": true,
+      "humanApprovalRequired": false,
+      "timeoutMs": 5000,
+      "inputSchema": {
+        "type": "object",
+        "required": [
+          "query",
+          "queryEmbedding"
+        ],
+        "properties": {
+          "query": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 2000
+          },
+          "queryEmbedding": {
+            "type": "array",
+            "items": {
+              "type": "number"
+            }
+          },
+          "requirementIds": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "maxLength": 128
+            }
+          },
+          "k": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 50
+          }
+        },
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "required": [
+          "chunks"
+        ],
+        "properties": {
+          "chunks": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "evidenceVersionId",
+                "location",
+                "text"
+              ],
+              "properties": {
+                "evidenceVersionId": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "location": {
+                  "type": "string",
+                  "maxLength": 256
+                },
+                "text": {
+                  "type": "string",
+                  "maxLength": 20000
+                },
+                "score": {
+                  "type": "number"
+                }
+              },
+              "additionalProperties": false
+            }
+          }
+        },
+        "additionalProperties": false
+      },
+      "errors": [
+        "NOT_FOUND",
+        "FORBIDDEN",
+        "INVALID_INPUT"
+      ]
+    },
+    {
+      "name": "search_authoritative_knowledge",
+      "mapsTo": "search_authoritative_knowledge",
+      "category": "read",
+      "description": "Retrieval over the authoritative knowledge store at the pinned knowledge version; text only where the licence permits",
+      "permissions": [
+        "knowledge:search"
+      ],
+      "sideEffects": "none",
+      "idempotent": true,
+      "humanApprovalRequired": false,
+      "timeoutMs": 5000,
+      "inputSchema": {
+        "type": "object",
+        "required": [
+          "query",
+          "queryEmbedding"
+        ],
+        "properties": {
+          "query": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 2000
+          },
+          "queryEmbedding": {
+            "type": "array",
+            "items": {
+              "type": "number"
+            }
+          },
+          "packId": {
+            "type": "string",
+            "maxLength": 128
+          },
+          "k": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 50
+          }
+        },
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "required": [
+          "chunks"
+        ],
+        "properties": {
+          "chunks": {
+            "type": "array",
+            "items": {
+              "type": "object"
+            }
+          }
+        },
+        "additionalProperties": false
+      },
+      "errors": [
+        "NOT_FOUND",
+        "FORBIDDEN",
+        "INVALID_INPUT"
+      ]
+    },
+    {
+      "name": "get_evidence",
+      "mapsTo": "get_evidence",
+      "category": "read",
+      "description": "Evidence record version with provenance; content only as DLP-cleaned excerpts",
+      "permissions": [
+        "evidence:read"
+      ],
+      "sideEffects": "none",
+      "idempotent": true,
+      "humanApprovalRequired": false,
+      "timeoutMs": 10000,
+      "inputSchema": {
+        "type": "object",
+        "required": [
+          "evidenceId"
+        ],
+        "properties": {
+          "evidenceId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "version": {
+            "type": "integer",
+            "minimum": 1
+          }
+        },
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object"
+      },
+      "errors": [
+        "NOT_FOUND",
+        "FORBIDDEN",
+        "INVALID_INPUT"
+      ]
+    },
+    {
+      "name": "get_aws_inventory",
+      "mapsTo": "get_aws_inventory",
+      "category": "read",
+      "description": "AWS resource inventory facts. Reads already-collected evidence; collection itself uses request_collection",
+      "permissions": [
+        "evidence:read"
+      ],
+      "sideEffects": "none",
+      "idempotent": true,
+      "humanApprovalRequired": false,
+      "timeoutMs": 10000,
+      "inputSchema": {
+        "type": "object",
+        "required": [
+          "environmentId"
+        ],
+        "properties": {
+          "environmentId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "connectionId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "page": {
+            "type": "object",
+            "properties": {
+              "limit": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 200
+              },
+              "cursor": {
+                "type": "string",
+                "maxLength": 512
+              }
+            },
+            "additionalProperties": false
+          }
+        },
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "required": [
+          "facts",
+          "evidenceIds"
+        ],
+        "properties": {
+          "facts": {
+            "type": "array",
+            "items": {
+              "type": "object"
+            }
+          },
+          "evidenceIds": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        },
+        "additionalProperties": false
+      },
+      "errors": [
+        "NOT_FOUND",
+        "FORBIDDEN",
+        "INVALID_INPUT"
+      ]
+    },
+    {
+      "name": "get_api_gateway_config",
+      "mapsTo": "get_api_gateway_config",
+      "category": "read",
+      "description": "API Gateway configuration facts. Reads already-collected evidence; collection itself uses request_collection",
+      "permissions": [
+        "evidence:read"
+      ],
+      "sideEffects": "none",
+      "idempotent": true,
+      "humanApprovalRequired": false,
+      "timeoutMs": 10000,
+      "inputSchema": {
+        "type": "object",
+        "required": [
+          "environmentId"
+        ],
+        "properties": {
+          "environmentId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "connectionId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "page": {
+            "type": "object",
+            "properties": {
+              "limit": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 200
+              },
+              "cursor": {
+                "type": "string",
+                "maxLength": 512
+              }
+            },
+            "additionalProperties": false
+          }
+        },
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "required": [
+          "facts",
+          "evidenceIds"
+        ],
+        "properties": {
+          "facts": {
+            "type": "array",
+            "items": {
+              "type": "object"
+            }
+          },
+          "evidenceIds": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        },
+        "additionalProperties": false
+      },
+      "errors": [
+        "NOT_FOUND",
+        "FORBIDDEN",
+        "INVALID_INPUT"
+      ]
+    },
+    {
+      "name": "get_iam_policies",
+      "mapsTo": "get_iam_policies",
+      "category": "read",
+      "description": "IAM policy facts (no secret values). Reads already-collected evidence; collection itself uses request_collection",
+      "permissions": [
+        "evidence:read"
+      ],
+      "sideEffects": "none",
+      "idempotent": true,
+      "humanApprovalRequired": false,
+      "timeoutMs": 10000,
+      "inputSchema": {
+        "type": "object",
+        "required": [
+          "environmentId"
+        ],
+        "properties": {
+          "environmentId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "connectionId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "page": {
+            "type": "object",
+            "properties": {
+              "limit": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 200
+              },
+              "cursor": {
+                "type": "string",
+                "maxLength": 512
+              }
+            },
+            "additionalProperties": false
+          }
+        },
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "required": [
+          "facts",
+          "evidenceIds"
+        ],
+        "properties": {
+          "facts": {
+            "type": "array",
+            "items": {
+              "type": "object"
+            }
+          },
+          "evidenceIds": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        },
+        "additionalProperties": false
+      },
+      "errors": [
+        "NOT_FOUND",
+        "FORBIDDEN",
+        "INVALID_INPUT"
+      ]
+    },
+    {
+      "name": "get_security_group_rules",
+      "mapsTo": "get_security_group_rules",
+      "category": "read",
+      "description": "Security group and NACL facts. Reads already-collected evidence; collection itself uses request_collection",
+      "permissions": [
+        "evidence:read"
+      ],
+      "sideEffects": "none",
+      "idempotent": true,
+      "humanApprovalRequired": false,
+      "timeoutMs": 10000,
+      "inputSchema": {
+        "type": "object",
+        "required": [
+          "environmentId"
+        ],
+        "properties": {
+          "environmentId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "connectionId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "page": {
+            "type": "object",
+            "properties": {
+              "limit": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 200
+              },
+              "cursor": {
+                "type": "string",
+                "maxLength": 512
+              }
+            },
+            "additionalProperties": false
+          }
+        },
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "required": [
+          "facts",
+          "evidenceIds"
+        ],
+        "properties": {
+          "facts": {
+            "type": "array",
+            "items": {
+              "type": "object"
+            }
+          },
+          "evidenceIds": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        },
+        "additionalProperties": false
+      },
+      "errors": [
+        "NOT_FOUND",
+        "FORBIDDEN",
+        "INVALID_INPUT"
+      ]
+    },
+    {
+      "name": "get_s3_security_config",
+      "mapsTo": "get_s3_security_config",
+      "category": "read",
+      "description": "S3 encryption, access and logging facts. Reads already-collected evidence; collection itself uses request_collection",
+      "permissions": [
+        "evidence:read"
+      ],
+      "sideEffects": "none",
+      "idempotent": true,
+      "humanApprovalRequired": false,
+      "timeoutMs": 10000,
+      "inputSchema": {
+        "type": "object",
+        "required": [
+          "environmentId"
+        ],
+        "properties": {
+          "environmentId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "connectionId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "page": {
+            "type": "object",
+            "properties": {
+              "limit": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 200
+              },
+              "cursor": {
+                "type": "string",
+                "maxLength": 512
+              }
+            },
+            "additionalProperties": false
+          }
+        },
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "required": [
+          "facts",
+          "evidenceIds"
+        ],
+        "properties": {
+          "facts": {
+            "type": "array",
+            "items": {
+              "type": "object"
+            }
+          },
+          "evidenceIds": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        },
+        "additionalProperties": false
+      },
+      "errors": [
+        "NOT_FOUND",
+        "FORBIDDEN",
+        "INVALID_INPUT"
+      ]
+    },
+    {
+      "name": "get_cloudtrail_config",
+      "mapsTo": "get_cloudtrail_config",
+      "category": "read",
+      "description": "CloudTrail and logging facts. Reads already-collected evidence; collection itself uses request_collection",
+      "permissions": [
+        "evidence:read"
+      ],
+      "sideEffects": "none",
+      "idempotent": true,
+      "humanApprovalRequired": false,
+      "timeoutMs": 10000,
+      "inputSchema": {
+        "type": "object",
+        "required": [
+          "environmentId"
+        ],
+        "properties": {
+          "environmentId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "connectionId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "page": {
+            "type": "object",
+            "properties": {
+              "limit": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 200
+              },
+              "cursor": {
+                "type": "string",
+                "maxLength": 512
+              }
+            },
+            "additionalProperties": false
+          }
+        },
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "required": [
+          "facts",
+          "evidenceIds"
+        ],
+        "properties": {
+          "facts": {
+            "type": "array",
+            "items": {
+              "type": "object"
+            }
+          },
+          "evidenceIds": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        },
+        "additionalProperties": false
+      },
+      "errors": [
+        "NOT_FOUND",
+        "FORBIDDEN",
+        "INVALID_INPUT"
+      ]
+    },
+    {
+      "name": "get_jenkins_pipeline_config",
+      "mapsTo": "get_jenkins_pipeline_config",
+      "category": "read",
+      "description": "CI pipeline security facts. Reads already-collected evidence; collection itself uses request_collection",
+      "permissions": [
+        "evidence:read"
+      ],
+      "sideEffects": "none",
+      "idempotent": true,
+      "humanApprovalRequired": false,
+      "timeoutMs": 10000,
+      "inputSchema": {
+        "type": "object",
+        "required": [
+          "environmentId"
+        ],
+        "properties": {
+          "environmentId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "connectionId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "page": {
+            "type": "object",
+            "properties": {
+              "limit": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 200
+              },
+              "cursor": {
+                "type": "string",
+                "maxLength": 512
+              }
+            },
+            "additionalProperties": false
+          }
+        },
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "required": [
+          "facts",
+          "evidenceIds"
+        ],
+        "properties": {
+          "facts": {
+            "type": "array",
+            "items": {
+              "type": "object"
+            }
+          },
+          "evidenceIds": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        },
+        "additionalProperties": false
+      },
+      "errors": [
+        "NOT_FOUND",
+        "FORBIDDEN",
+        "INVALID_INPUT"
+      ]
+    },
+    {
+      "name": "get_code_analysis_findings",
+      "mapsTo": "get_code_analysis_findings",
+      "category": "read",
+      "description": "Imported SAST/SCA findings (metadata; no code bodies by default). Reads already-collected evidence; collection itself uses request_collection",
+      "permissions": [
+        "evidence:read"
+      ],
+      "sideEffects": "none",
+      "idempotent": true,
+      "humanApprovalRequired": false,
+      "timeoutMs": 10000,
+      "inputSchema": {
+        "type": "object",
+        "required": [
+          "environmentId"
+        ],
+        "properties": {
+          "environmentId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "connectionId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "page": {
+            "type": "object",
+            "properties": {
+              "limit": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 200
+              },
+              "cursor": {
+                "type": "string",
+                "maxLength": 512
+              }
+            },
+            "additionalProperties": false
+          }
+        },
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "required": [
+          "facts",
+          "evidenceIds"
+        ],
+        "properties": {
+          "facts": {
+            "type": "array",
+            "items": {
+              "type": "object"
+            }
+          },
+          "evidenceIds": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        },
+        "additionalProperties": false
+      },
+      "errors": [
+        "NOT_FOUND",
+        "FORBIDDEN",
+        "INVALID_INPUT"
+      ]
+    },
+    {
+      "name": "get_sbom_report",
+      "mapsTo": "get_sbom_report",
+      "category": "read",
+      "description": "SBOM summary. Reads already-collected evidence; collection itself uses request_collection",
+      "permissions": [
+        "evidence:read"
+      ],
+      "sideEffects": "none",
+      "idempotent": true,
+      "humanApprovalRequired": false,
+      "timeoutMs": 10000,
+      "inputSchema": {
+        "type": "object",
+        "required": [
+          "environmentId"
+        ],
+        "properties": {
+          "environmentId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "connectionId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "page": {
+            "type": "object",
+            "properties": {
+              "limit": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 200
+              },
+              "cursor": {
+                "type": "string",
+                "maxLength": 512
+              }
+            },
+            "additionalProperties": false
+          }
+        },
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "required": [
+          "facts",
+          "evidenceIds"
+        ],
+        "properties": {
+          "facts": {
+            "type": "array",
+            "items": {
+              "type": "object"
+            }
+          },
+          "evidenceIds": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        },
+        "additionalProperties": false
+      },
+      "errors": [
+        "NOT_FOUND",
+        "FORBIDDEN",
+        "INVALID_INPUT"
+      ]
+    },
+    {
+      "name": "get_vulnerability_report",
+      "mapsTo": "get_vulnerability_report",
+      "category": "read",
+      "description": "Imported vulnerability scan findings. Reads already-collected evidence; collection itself uses request_collection",
+      "permissions": [
+        "evidence:read"
+      ],
+      "sideEffects": "none",
+      "idempotent": true,
+      "humanApprovalRequired": false,
+      "timeoutMs": 10000,
+      "inputSchema": {
+        "type": "object",
+        "required": [
+          "environmentId"
+        ],
+        "properties": {
+          "environmentId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "connectionId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "page": {
+            "type": "object",
+            "properties": {
+              "limit": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 200
+              },
+              "cursor": {
+                "type": "string",
+                "maxLength": 512
+              }
+            },
+            "additionalProperties": false
+          }
+        },
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "required": [
+          "facts",
+          "evidenceIds"
+        ],
+        "properties": {
+          "facts": {
+            "type": "array",
+            "items": {
+              "type": "object"
+            }
+          },
+          "evidenceIds": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        },
+        "additionalProperties": false
+      },
+      "errors": [
+        "NOT_FOUND",
+        "FORBIDDEN",
+        "INVALID_INPUT"
+      ]
+    },
+    {
+      "name": "get_available_security_tools",
+      "mapsTo": "get_available_security_tools",
+      "category": "read",
+      "description": "Tools from the registry with confirmed licences and approved profiles",
+      "permissions": [
+        "testing:read"
+      ],
+      "sideEffects": "none",
+      "idempotent": true,
+      "humanApprovalRequired": false,
+      "timeoutMs": 10000,
+      "inputSchema": {
+        "type": "object",
+        "required": [],
+        "properties": {
+          "testId": {
+            "type": "string",
+            "maxLength": 128
+          }
+        },
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "required": [
+          "tools"
+        ],
+        "properties": {
+          "tools": {
+            "type": "array",
+            "items": {
+              "type": "object"
+            }
+          }
+        },
+        "additionalProperties": false
+      },
+      "errors": [
+        "NOT_FOUND",
+        "FORBIDDEN",
+        "INVALID_INPUT"
+      ]
+    },
+    {
+      "name": "get_approved_test_targets",
+      "mapsTo": "get_approved_test_targets",
+      "category": "read",
+      "description": "Targets with valid ownership proofs (ADR-0022)",
+      "permissions": [
+        "testing:read"
+      ],
+      "sideEffects": "none",
+      "idempotent": true,
+      "humanApprovalRequired": false,
+      "timeoutMs": 10000,
+      "inputSchema": {
+        "type": "object",
+        "required": [
+          "environmentId"
+        ],
+        "properties": {
+          "environmentId": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "required": [
+          "targets"
+        ],
+        "properties": {
+          "targets": {
+            "type": "array",
+            "items": {
+              "type": "object"
+            }
+          }
+        },
+        "additionalProperties": false
+      },
+      "errors": [
+        "NOT_FOUND",
+        "FORBIDDEN",
+        "INVALID_INPUT"
+      ]
+    },
+    {
+      "name": "get_security_test_status",
+      "mapsTo": "get_security_test_status",
+      "category": "read",
+      "description": "Job status",
+      "permissions": [
+        "testing:read"
+      ],
+      "sideEffects": "none",
+      "idempotent": true,
+      "humanApprovalRequired": false,
+      "timeoutMs": 10000,
+      "inputSchema": {
+        "type": "object",
+        "required": [
+          "jobId"
+        ],
+        "properties": {
+          "jobId": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "required": [
+          "status"
+        ],
+        "properties": {
+          "status": {
+            "enum": [
+              "queued",
+              "running",
+              "completed",
+              "failed",
+              "cancelled",
+              "blocked"
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
+      "errors": [
+        "NOT_FOUND",
+        "FORBIDDEN",
+        "INVALID_INPUT"
+      ]
+    },
+    {
+      "name": "get_security_test_results",
+      "mapsTo": "get_security_test_results",
+      "category": "read",
+      "description": "Normalised results after the ingestion pipeline",
+      "permissions": [
+        "testing:read"
+      ],
+      "sideEffects": "none",
+      "idempotent": true,
+      "humanApprovalRequired": false,
+      "timeoutMs": 10000,
+      "inputSchema": {
+        "type": "object",
+        "required": [
+          "jobId"
+        ],
+        "properties": {
+          "jobId": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "required": [
+          "findings",
+          "evidenceIds",
+          "limitations"
+        ],
+        "properties": {
+          "findings": {
+            "type": "array",
+            "items": {
+              "type": "object"
+            }
+          },
+          "evidenceIds": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          "limitations": {
+            "type": "string",
+            "maxLength": 4000
+          }
+        },
+        "additionalProperties": false
+      },
+      "errors": [
+        "NOT_FOUND",
+        "FORBIDDEN",
+        "INVALID_INPUT"
+      ]
+    },
+    {
+      "name": "validate_test_coverage",
+      "mapsTo": "validate_test_coverage",
+      "category": "read",
+      "description": "Deterministic test coverage for the assessment",
+      "permissions": [
+        "assessment:read"
+      ],
+      "sideEffects": "none",
+      "idempotent": true,
+      "humanApprovalRequired": false,
+      "timeoutMs": 10000,
+      "inputSchema": {
+        "type": "object",
+        "required": [],
+        "properties": {
+          "packId": {
+            "type": "string",
+            "maxLength": 128
+          }
+        },
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "required": [
+          "required",
+          "completed",
+          "blocked",
+          "missing"
+        ],
+        "properties": {
+          "required": {
+            "type": "integer"
+          },
+          "completed": {
+            "type": "integer"
+          },
+          "blocked": {
+            "type": "integer"
+          },
+          "missing": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "maxLength": 128
+            }
+          }
+        },
+        "additionalProperties": false
+      },
+      "errors": [
+        "NOT_FOUND",
+        "FORBIDDEN",
+        "INVALID_INPUT"
+      ]
+    },
+    {
+      "name": "validate_compliance_rule",
+      "mapsTo": "validate_compliance_rule",
+      "category": "read",
+      "description": "Evaluate pinned rules for a requirement against current facts; no status change",
+      "permissions": [
+        "rules:evaluate"
+      ],
+      "sideEffects": "none",
+      "idempotent": true,
+      "humanApprovalRequired": false,
+      "timeoutMs": 10000,
+      "inputSchema": {
+        "type": "object",
+        "required": [
+          "requirementId"
+        ],
+        "properties": {
+          "requirementId": {
+            "type": "string",
+            "maxLength": 128
+          },
+          "ruleTypes": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "maxLength": 64
+            }
+          }
+        },
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "required": [
+          "results"
+        ],
+        "properties": {
+          "results": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "ruleId",
+                "ruleVersion",
+                "result"
+              ],
+              "properties": {
+                "ruleId": {
+                  "type": "string",
+                  "maxLength": 128
+                },
+                "ruleVersion": {
+                  "type": "string",
+                  "maxLength": 32
+                },
+                "result": {
+                  "type": "string",
+                  "maxLength": 32
+                },
+                "rationale": {
+                  "type": "string",
+                  "maxLength": 2000
+                },
+                "evaluationId": {
+                  "type": "string",
+                  "format": "uuid"
+                }
+              },
+              "additionalProperties": false
+            }
+          }
+        },
+        "additionalProperties": false
+      },
+      "errors": [
+        "NOT_FOUND",
+        "FORBIDDEN",
+        "INVALID_INPUT"
+      ]
+    },
+    {
+      "name": "save_customer_facts",
+      "mapsTo": "save_customer_facts",
+      "category": "propose",
+      "description": "Record extracted facts with label and sources; never verified_fact unless from a collector or customer confirmation",
+      "permissions": [
+        "architecture:propose"
+      ],
+      "sideEffects": "appends customer_fact rows",
+      "idempotent": true,
+      "humanApprovalRequired": false,
+      "timeoutMs": 10000,
+      "inputSchema": {
+        "type": "object",
+        "required": [
+          "facts"
+        ],
+        "properties": {
+          "facts": {
+            "type": "array",
+            "items": {
+              "type": "object"
+            }
+          }
+        },
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "required": [
+          "saved"
+        ],
+        "properties": {
+          "saved": {
+            "type": "integer"
+          }
+        },
+        "additionalProperties": false
+      },
+      "errors": [
+        "NOT_FOUND",
+        "FORBIDDEN",
+        "INVALID_INPUT"
+      ]
+    },
+    {
+      "name": "propose_architecture_version",
+      "mapsTo": "propose_architecture_version",
+      "category": "propose",
+      "description": "Propose a new architecture version from facts",
+      "permissions": [
+        "architecture:propose"
+      ],
+      "sideEffects": "creates unconfirmed architecture version",
+      "idempotent": true,
+      "humanApprovalRequired": false,
+      "timeoutMs": 10000,
+      "inputSchema": {
+        "type": "object",
+        "required": [
+          "model"
+        ],
+        "properties": {
+          "model": {
+            "type": "object"
+          }
+        },
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "required": [
+          "architectureVersionId"
+        ],
+        "properties": {
+          "architectureVersionId": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        "additionalProperties": false
+      },
+      "errors": [
+        "NOT_FOUND",
+        "FORBIDDEN",
+        "INVALID_INPUT"
+      ]
+    },
+    {
+      "name": "propose_profile",
+      "mapsTo": "propose_profile",
+      "category": "propose",
+      "description": "Submit the Customer Environment Profile for customer confirmation",
+      "permissions": [
+        "architecture:propose"
+      ],
+      "sideEffects": "creates review task",
+      "idempotent": true,
+      "humanApprovalRequired": true,
+      "timeoutMs": 10000,
+      "inputSchema": {
+        "type": "object",
+        "required": [
+          "architectureVersionId"
+        ],
+        "properties": {
+          "architectureVersionId": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "required": [
+          "reviewId"
+        ],
+        "properties": {
+          "reviewId": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        "additionalProperties": false
+      },
+      "errors": [
+        "NOT_FOUND",
+        "FORBIDDEN",
+        "INVALID_INPUT"
+      ]
+    },
+    {
+      "name": "propose_scope_decision",
+      "mapsTo": "propose_scope_decision",
+      "category": "propose",
+      "description": "Scope decision with justification; guard G9; approval required",
+      "permissions": [
+        "scope:propose"
+      ],
+      "sideEffects": "transition service",
+      "idempotent": true,
+      "humanApprovalRequired": true,
+      "timeoutMs": 10000,
+      "inputSchema": {
+        "type": "object",
+        "required": [
+          "componentRef",
+          "category",
+          "justification",
+          "citations"
+        ],
+        "properties": {
+          "componentRef": {
+            "type": "string",
+            "maxLength": 128
+          },
+          "category": {
+            "type": "string",
+            "maxLength": 128
+          },
+          "justification": {
+            "type": "string",
+            "maxLength": 4000
+          },
+          "citations": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "kind",
+                "ref"
+              ],
+              "properties": {
+                "kind": {
+                  "enum": [
+                    "evidence",
+                    "catalogue",
+                    "knowledge",
+                    "rule_evaluation"
+                  ]
+                },
+                "ref": {
+                  "type": "string",
+                  "maxLength": 256
+                }
+              },
+              "additionalProperties": false
+            }
+          }
+        },
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "required": [
+          "verdict",
+          "resultingValue"
+        ],
+        "properties": {
+          "verdict": {
+            "enum": [
+              "allowed",
+              "downgraded",
+              "escalated",
+              "rejected"
+            ]
+          },
+          "resultingValue": {
+            "type": "string",
+            "maxLength": 64
+          },
+          "reviewId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "violations": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "code",
+                "message"
+              ],
+              "properties": {
+                "code": {
+                  "type": "string",
+                  "maxLength": 64
+                },
+                "message": {
+                  "type": "string",
+                  "maxLength": 500
+                }
+              },
+              "additionalProperties": false
+            }
+          }
+        },
+        "additionalProperties": false
+      },
+      "errors": [
+        "GUARDRAIL_REJECTED",
+        "VERSION_IMMUTABLE",
+        "FORBIDDEN",
+        "INVALID_INPUT"
+      ]
+    },
+    {
+      "name": "propose_applicability",
+      "mapsTo": "propose_applicability",
+      "category": "propose",
+      "description": "Applicability per requirement; N/A needs approval (guards G7, G8)",
+      "permissions": [
+        "applicability:propose"
+      ],
+      "sideEffects": "transition service",
+      "idempotent": true,
+      "humanApprovalRequired": false,
+      "timeoutMs": 10000,
+      "inputSchema": {
+        "type": "object",
+        "required": [
+          "requirementId",
+          "status",
+          "justification",
+          "citations"
+        ],
+        "properties": {
+          "requirementId": {
+            "type": "string",
+            "maxLength": 128
+          },
+          "status": {
+            "enum": [
+              "applicable",
+              "conditionally_applicable",
+              "not_applicable",
+              "undetermined"
+            ]
+          },
+          "justification": {
+            "type": "string",
+            "maxLength": 4000
+          },
+          "citations": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "kind",
+                "ref"
+              ],
+              "properties": {
+                "kind": {
+                  "enum": [
+                    "evidence",
+                    "catalogue",
+                    "knowledge",
+                    "rule_evaluation"
+                  ]
+                },
+                "ref": {
+                  "type": "string",
+                  "maxLength": 256
+                }
+              },
+              "additionalProperties": false
+            }
+          }
+        },
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "required": [
+          "verdict",
+          "resultingValue"
+        ],
+        "properties": {
+          "verdict": {
+            "enum": [
+              "allowed",
+              "downgraded",
+              "escalated",
+              "rejected"
+            ]
+          },
+          "resultingValue": {
+            "type": "string",
+            "maxLength": 64
+          },
+          "reviewId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "violations": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "code",
+                "message"
+              ],
+              "properties": {
+                "code": {
+                  "type": "string",
+                  "maxLength": 64
+                },
+                "message": {
+                  "type": "string",
+                  "maxLength": 500
+                }
+              },
+              "additionalProperties": false
+            }
+          }
+        },
+        "additionalProperties": false
+      },
+      "errors": [
+        "GUARDRAIL_REJECTED",
+        "VERSION_IMMUTABLE",
+        "FORBIDDEN",
+        "INVALID_INPUT"
+      ]
+    },
+    {
+      "name": "propose_evidence_requirements",
+      "mapsTo": "propose_evidence_requirements",
+      "category": "propose",
+      "description": "Evidence requirements from pack definitions for gaps not covered by existing evidence",
+      "permissions": [
+        "evidence:plan"
+      ],
+      "sideEffects": "creates evidence requirements",
+      "idempotent": true,
+      "humanApprovalRequired": false,
+      "timeoutMs": 10000,
+      "inputSchema": {
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "definitionId",
+                "requirementIds"
+              ],
+              "properties": {
+                "definitionId": {
+                  "type": "string",
+                  "maxLength": 128
+                },
+                "requirementIds": {
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "maxLength": 128
+                  }
+                },
+                "targetComponentRefs": {
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "maxLength": 128
+                  }
+                }
+              },
+              "additionalProperties": false
+            }
+          }
+        },
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "required": [
+          "created"
+        ],
+        "properties": {
+          "created": {
+            "type": "integer"
+          }
+        },
+        "additionalProperties": false
+      },
+      "errors": [
+        "NOT_FOUND",
+        "FORBIDDEN",
+        "INVALID_INPUT"
+      ]
+    },
+    {
+      "name": "request_collection",
+      "mapsTo": "request_collection",
+      "category": "side_effect",
+      "description": "Request read-only collection through a verified connection; Core authorizes and queues; no ARNs or URLs from the model",
+      "permissions": [
+        "evidence:collect"
+      ],
+      "sideEffects": "queues collection job",
+      "idempotent": true,
+      "humanApprovalRequired": false,
+      "timeoutMs": 5000,
+      "inputSchema": {
+        "type": "object",
+        "required": [
+          "connectionId",
+          "capability"
+        ],
+        "properties": {
+          "connectionId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "capability": {
+            "type": "string",
+            "maxLength": 128
+          }
+        },
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "required": [
+          "jobId"
+        ],
+        "properties": {
+          "jobId": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        "additionalProperties": false
+      },
+      "errors": [
+        "FORBIDDEN",
+        "CONNECTION_NOT_VERIFIED",
+        "QUOTA_EXCEEDED"
+      ]
+    },
+    {
+      "name": "save_draft_document",
+      "mapsTo": "save_draft_document",
+      "category": "propose",
+      "description": "Store an AI-prepared draft (trust level T0); never implementation evidence",
+      "permissions": [
+        "evidence:draft"
+      ],
+      "sideEffects": "creates draft evidence record",
+      "idempotent": true,
+      "humanApprovalRequired": false,
+      "timeoutMs": 10000,
+      "inputSchema": {
+        "type": "object",
+        "required": [
+          "title",
+          "kind",
+          "content"
+        ],
+        "properties": {
+          "title": {
+            "type": "string",
+            "maxLength": 200
+          },
+          "kind": {
+            "enum": [
+              "policy",
+              "procedure",
+              "diagram",
+              "control_description",
+              "questionnaire",
+              "summary"
+            ]
+          },
+          "content": {
+            "type": "string",
+            "maxLength": 200000
+          }
+        },
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "required": [
+          "evidenceId"
+        ],
+        "properties": {
+          "evidenceId": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        "additionalProperties": false
+      },
+      "errors": [
+        "NOT_FOUND",
+        "FORBIDDEN",
+        "INVALID_INPUT"
+      ]
+    },
+    {
+      "name": "create_security_test_plan",
+      "mapsTo": "create_security_test_plan",
+      "category": "propose",
+      "description": "Plan using catalogue test ids and approved target ids only",
+      "permissions": [
+        "testing:plan"
+      ],
+      "sideEffects": "creates draft plan",
+      "idempotent": true,
+      "humanApprovalRequired": false,
+      "timeoutMs": 10000,
+      "inputSchema": {
+        "type": "object",
+        "required": [
+          "tests"
+        ],
+        "properties": {
+          "tests": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "testId",
+                "targetIds",
+                "profileId"
+              ],
+              "properties": {
+                "testId": {
+                  "type": "string",
+                  "maxLength": 128
+                },
+                "targetIds": {
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "format": "uuid"
+                  }
+                },
+                "profileId": {
+                  "type": "string",
+                  "maxLength": 128
+                }
+              },
+              "additionalProperties": false
+            }
+          }
+        },
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "required": [
+          "testPlanId"
+        ],
+        "properties": {
+          "testPlanId": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        "additionalProperties": false
+      },
+      "errors": [
+        "TARGET_NOT_PROVEN",
+        "TOOL_NOT_LICENSED",
+        "INVALID_INPUT"
+      ]
+    },
+    {
+      "name": "request_test_approval",
+      "mapsTo": "request_test_approval",
+      "category": "side_effect",
+      "description": "Create signatory and approver review tasks for a plan",
+      "permissions": [
+        "testing:plan"
+      ],
+      "sideEffects": "creates review tasks",
+      "idempotent": true,
+      "humanApprovalRequired": true,
+      "timeoutMs": 10000,
+      "inputSchema": {
+        "type": "object",
+        "required": [
+          "testPlanId"
+        ],
+        "properties": {
+          "testPlanId": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "required": [
+          "reviewIds"
+        ],
+        "properties": {
+          "reviewIds": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        },
+        "additionalProperties": false
+      },
+      "errors": [
+        "NOT_FOUND",
+        "FORBIDDEN",
+        "INVALID_INPUT"
+      ]
+    },
+    {
+      "name": "submit_security_test",
+      "mapsTo": "submit_security_test",
+      "category": "side_effect",
+      "description": "Submit an authorized plan for signing and execution; fails unless approvals and proofs are valid; cannot widen scope",
+      "permissions": [
+        "testing:submit"
+      ],
+      "sideEffects": "signed jobs queued to the testing account",
+      "idempotent": true,
+      "humanApprovalRequired": true,
+      "timeoutMs": 10000,
+      "inputSchema": {
+        "type": "object",
+        "required": [
+          "testPlanId"
+        ],
+        "properties": {
+          "testPlanId": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "required": [
+          "jobIds"
+        ],
+        "properties": {
+          "jobIds": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        },
+        "additionalProperties": false
+      },
+      "errors": [
+        "NOT_AUTHORIZED",
+        "OUTSIDE_WINDOW",
+        "TARGET_NOT_PROVEN",
+        "FORBIDDEN"
+      ]
+    },
+    {
+      "name": "cancel_security_test",
+      "mapsTo": "cancel_security_test",
+      "category": "side_effect",
+      "description": "Cancel a job via the control queue",
+      "permissions": [
+        "testing:submit"
+      ],
+      "sideEffects": "job cancelled",
+      "idempotent": true,
+      "humanApprovalRequired": false,
+      "timeoutMs": 10000,
+      "inputSchema": {
+        "type": "object",
+        "required": [
+          "jobId",
+          "reason"
+        ],
+        "properties": {
+          "jobId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "reason": {
+            "type": "string",
+            "maxLength": 500
+          }
+        },
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "required": [
+          "status"
+        ],
+        "properties": {
+          "status": {
+            "type": "string",
+            "maxLength": 32
+          }
+        },
+        "additionalProperties": false
+      },
+      "errors": [
+        "NOT_FOUND",
+        "FORBIDDEN",
+        "INVALID_INPUT"
+      ]
+    },
+    {
+      "name": "save_draft_finding",
+      "mapsTo": "save_draft_finding",
+      "category": "propose",
+      "description": "Propose a finding status with rationale and citations; the transition service decides (ADR-0025)",
+      "permissions": [
+        "finding:propose"
+      ],
+      "sideEffects": "transition service",
+      "idempotent": true,
+      "humanApprovalRequired": false,
+      "timeoutMs": 10000,
+      "inputSchema": {
+        "type": "object",
+        "required": [
+          "requirementId",
+          "proposedStatus",
+          "rationale",
+          "citations"
+        ],
+        "properties": {
+          "requirementId": {
+            "type": "string",
+            "maxLength": 128
+          },
+          "proposedStatus": {
+            "enum": [
+              "satisfied",
+              "not_satisfied",
+              "insufficient_evidence",
+              "missing_evidence",
+              "conflicting_evidence",
+              "specialist_review_required",
+              "assessor_review_required",
+              "blocked"
+            ]
+          },
+          "rationale": {
+            "type": "string",
+            "maxLength": 8000
+          },
+          "citations": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "kind",
+                "ref"
+              ],
+              "properties": {
+                "kind": {
+                  "enum": [
+                    "evidence",
+                    "catalogue",
+                    "knowledge",
+                    "rule_evaluation"
+                  ]
+                },
+                "ref": {
+                  "type": "string",
+                  "maxLength": 256
+                }
+              },
+              "additionalProperties": false
+            }
+          }
+        },
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "required": [
+          "verdict",
+          "resultingValue"
+        ],
+        "properties": {
+          "verdict": {
+            "enum": [
+              "allowed",
+              "downgraded",
+              "escalated",
+              "rejected"
+            ]
+          },
+          "resultingValue": {
+            "type": "string",
+            "maxLength": 64
+          },
+          "reviewId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "violations": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "code",
+                "message"
+              ],
+              "properties": {
+                "code": {
+                  "type": "string",
+                  "maxLength": 64
+                },
+                "message": {
+                  "type": "string",
+                  "maxLength": 500
+                }
+              },
+              "additionalProperties": false
+            }
+          }
+        },
+        "additionalProperties": false
+      },
+      "errors": [
+        "GUARDRAIL_REJECTED",
+        "VERSION_IMMUTABLE",
+        "FORBIDDEN",
+        "INVALID_INPUT"
+      ]
+    },
+    {
+      "name": "propose_remediation",
+      "mapsTo": "propose_remediation",
+      "category": "propose",
+      "description": "Remediation recommendation for a finding",
+      "permissions": [
+        "finding:propose"
+      ],
+      "sideEffects": "creates draft remediation",
+      "idempotent": true,
+      "humanApprovalRequired": false,
+      "timeoutMs": 10000,
+      "inputSchema": {
+        "type": "object",
+        "required": [
+          "findingId",
+          "recommendation",
+          "priority",
+          "closureEvidence"
+        ],
+        "properties": {
+          "findingId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "recommendation": {
+            "type": "string",
+            "maxLength": 8000
+          },
+          "priority": {
+            "enum": [
+              "critical",
+              "high",
+              "medium",
+              "low"
+            ]
+          },
+          "closureEvidence": {
+            "type": "string",
+            "maxLength": 2000
+          }
+        },
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "required": [
+          "remediationId"
+        ],
+        "properties": {
+          "remediationId": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        "additionalProperties": false
+      },
+      "errors": [
+        "NOT_FOUND",
+        "FORBIDDEN",
+        "INVALID_INPUT"
+      ]
+    },
+    {
+      "name": "propose_verification_result",
+      "mapsTo": "propose_verification_result",
+      "category": "propose",
+      "description": "Verification graph output; disagreement or insufficiency escalates",
+      "permissions": [
+        "verification:propose"
+      ],
+      "sideEffects": "verification record; may create review task",
+      "idempotent": true,
+      "humanApprovalRequired": false,
+      "timeoutMs": 10000,
+      "inputSchema": {
+        "type": "object",
+        "required": [
+          "subjectRef",
+          "outcome",
+          "reasons"
+        ],
+        "properties": {
+          "subjectRef": {
+            "type": "string",
+            "maxLength": 128
+          },
+          "outcome": {
+            "enum": [
+              "agree",
+              "disagree",
+              "insufficient"
+            ]
+          },
+          "reasons": {
+            "type": "string",
+            "maxLength": 8000
+          }
+        },
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "required": [
+          "verificationId"
+        ],
+        "properties": {
+          "verificationId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "reviewId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
+      "errors": [
+        "NOT_FOUND",
+        "FORBIDDEN",
+        "INVALID_INPUT"
+      ]
+    },
+    {
+      "name": "generate_compliance_report",
+      "mapsTo": "generate_compliance_report",
+      "category": "side_effect",
+      "description": "Assemble report data; only accepted conclusions shown as final; mandatory label",
+      "permissions": [
+        "report:generate"
+      ],
+      "sideEffects": "report job",
+      "idempotent": true,
+      "humanApprovalRequired": false,
+      "timeoutMs": 30000,
+      "inputSchema": {
+        "type": "object",
+        "required": [
+          "templateId",
+          "format"
+        ],
+        "properties": {
+          "templateId": {
+            "type": "string",
+            "maxLength": 128
+          },
+          "format": {
+            "enum": [
+              "pdf",
+              "docx",
+              "xlsx",
+              "json"
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "required": [
+          "jobId"
+        ],
+        "properties": {
+          "jobId": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        "additionalProperties": false
+      },
+      "errors": [
+        "NOT_FOUND",
+        "FORBIDDEN",
+        "INVALID_INPUT"
+      ]
+    },
+    {
+      "name": "request_human_review",
+      "mapsTo": "request_human_review",
+      "category": "side_effect",
+      "description": "Escalate an ambiguous or high-risk item",
+      "permissions": [
+        "review:request"
+      ],
+      "sideEffects": "creates review task",
+      "idempotent": true,
+      "humanApprovalRequired": false,
+      "timeoutMs": 10000,
+      "inputSchema": {
+        "type": "object",
+        "required": [
+          "subjectRef",
+          "reason"
+        ],
+        "properties": {
+          "subjectRef": {
+            "type": "string",
+            "maxLength": 128
+          },
+          "reason": {
+            "type": "string",
+            "maxLength": 2000
+          }
+        },
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "required": [
+          "reviewId"
+        ],
+        "properties": {
+          "reviewId": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        "additionalProperties": false
+      },
+      "errors": [
+        "NOT_FOUND",
+        "FORBIDDEN",
+        "INVALID_INPUT"
+      ]
+    },
+    {
+      "name": "complete_run",
+      "mapsTo": "complete_run",
+      "category": "side_effect",
+      "description": "Signal graph-segment completion to the Core lifecycle",
+      "permissions": [
+        "run:complete"
+      ],
+      "sideEffects": "advances lifecycle if conditions are met",
+      "idempotent": true,
+      "humanApprovalRequired": false,
+      "timeoutMs": 10000,
+      "inputSchema": {
+        "type": "object",
+        "required": [
+          "outcome"
+        ],
+        "properties": {
+          "outcome": {
+            "enum": [
+              "completed",
+              "interrupted",
+              "failed"
+            ]
+          },
+          "summary": {
+            "type": "string",
+            "maxLength": 2000
+          }
+        },
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "required": [
+          "nextState"
+        ],
+        "properties": {
+          "nextState": {
+            "type": "string",
+            "maxLength": 64
+          }
+        },
+        "additionalProperties": false
+      },
+      "errors": [
+        "NOT_FOUND",
+        "FORBIDDEN",
+        "INVALID_INPUT"
+      ]
+    }
+  ]
+}
