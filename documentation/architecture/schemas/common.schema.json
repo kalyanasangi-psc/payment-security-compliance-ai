@@ -1,0 +1,60 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.example.invalid/psc/v1/common.schema.json",
+  "title": "Common definitions",
+  "description": "DRAFT v0.1 (Step 5). Shared types used by all platform and pack schemas.",
+  "$defs": {
+    "identifier": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$" },
+    "uuid": { "type": "string", "format": "uuid" },
+    "semver": { "type": "string", "pattern": "^(0|[1-9]\\d*)\\.(0|[1-9]\\d*)\\.(0|[1-9]\\d*)(-[0-9A-Za-z.-]+)?$" },
+    "semverRange": { "type": "string", "minLength": 1, "maxLength": 64, "description": "npm-style range, e.g. '>=1.2.0 <2.0.0'" },
+    "date": { "type": "string", "format": "date" },
+    "dateTime": { "type": "string", "format": "date-time" },
+    "sha256": { "type": "string", "pattern": "^[a-f0-9]{64}$" },
+    "shortText": { "type": "string", "minLength": 1, "maxLength": 500 },
+    "longText": { "type": "string", "minLength": 1, "maxLength": 20000 },
+    "sourceRef": {
+      "type": "object",
+      "description": "Pointer to an authoritative source. Never contains reproduced licensed text.",
+      "required": ["documentId", "documentVersion", "location"],
+      "properties": {
+        "documentId": { "$ref": "#/$defs/identifier" },
+        "documentVersion": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "location": { "type": "string", "minLength": 1, "maxLength": 200, "description": "Section, requirement or page reference" }
+      },
+      "additionalProperties": false
+    },
+    "approval": {
+      "type": "object",
+      "required": ["status"],
+      "properties": {
+        "status": { "enum": ["draft", "in_review", "approved", "rejected", "superseded"] },
+        "approvers": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["principalId", "role", "approvedAt"],
+            "properties": {
+              "principalId": { "$ref": "#/$defs/identifier" },
+              "role": { "type": "string", "maxLength": 100 },
+              "qualification": { "type": "string", "maxLength": 200 },
+              "approvedAt": { "$ref": "#/$defs/dateTime" }
+            },
+            "additionalProperties": false
+          }
+        }
+      },
+      "allOf": [
+        { "if": { "properties": { "status": { "const": "approved" } } },
+          "then": { "required": ["approvers"], "properties": { "approvers": { "minItems": 2 } } } }
+      ],
+      "additionalProperties": false
+    },
+    "factLabel": { "enum": ["verified_fact", "customer_declaration", "ai_inference", "unknown", "contradiction"] },
+    "trustLevel": { "enum": ["T0_ai_generated_draft", "T1_customer_declaration", "T2_manual_upload", "T3_automated_scanner", "T4_direct_system_api", "T5_signed_report", "T6_assessor_observation", "T7_laboratory_report"], "description": "Ordered; minimum levels are set by pack sufficiency rules (ADR-0025)." },
+    "procedureType": { "enum": ["document_review", "configuration_evidence", "interview", "observation", "test"] },
+    "collectionMethod": { "enum": ["automatic", "manual_upload", "prepared_from_verified_information", "interview", "observation", "specialist_testing", "laboratory_evaluation"] },
+    "dataClassification": { "enum": ["public", "internal", "confidential", "restricted"] },
+    "localizedLabel": { "type": "object", "required": ["en"], "properties": { "en": { "$ref": "#/$defs/shortText" } }, "additionalProperties": { "$ref": "#/$defs/shortText" } }
+  }
+}

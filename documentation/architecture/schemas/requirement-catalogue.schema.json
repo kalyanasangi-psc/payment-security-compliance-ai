@@ -1,0 +1,60 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.example.invalid/psc/v1/requirement-catalogue.schema.json",
+  "title": "Authoritative requirement catalogue",
+  "description": "DRAFT v0.1. Source: P02-S07, P04-S15, P06-S30, ADR-0025. Deterministic enumeration source; independent of RAG. Normative text only if the manifest licence permits; otherwise a sourceRef and an expert-approved paraphrase.",
+  "type": "object",
+  "required": ["schemaVersion", "packId", "packVersion", "standardVersion", "fullTextPermitted", "requirements"],
+  "properties": {
+    "schemaVersion": { "const": "1.0" },
+    "packId": { "$ref": "common.schema.json#/$defs/identifier" },
+    "packVersion": { "$ref": "common.schema.json#/$defs/semver" },
+    "standardVersion": { "type": "string", "maxLength": 32 },
+    "fullTextPermitted": { "type": "boolean" },
+    "requirements": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/requirement" } }
+  },
+  "allOf": [
+    { "if": { "properties": { "fullTextPermitted": { "const": false } } },
+      "then": { "properties": { "requirements": { "items": { "not": { "required": ["normativeText"] } } } } } }
+  ],
+  "additionalProperties": false,
+  "$defs": {
+    "requirement": {
+      "type": "object",
+      "required": ["requirementId", "level", "shortTitle", "sourceRef", "critical", "testingProcedures"],
+      "properties": {
+        "requirementId": { "$ref": "common.schema.json#/$defs/identifier" },
+        "parentId": { "$ref": "common.schema.json#/$defs/identifier" },
+        "level": { "type": "integer", "minimum": 1, "maximum": 6 },
+        "shortTitle": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "sourceRef": { "$ref": "common.schema.json#/$defs/sourceRef" },
+        "normativeText": { "$ref": "common.schema.json#/$defs/longText" },
+        "paraphrase": {
+          "type": "object",
+          "required": ["text", "approval"],
+          "properties": { "text": { "$ref": "common.schema.json#/$defs/longText" }, "approval": { "$ref": "common.schema.json#/$defs/approval" } },
+          "additionalProperties": false
+        },
+        "critical": { "type": "boolean", "description": "Expert-approved tag; critical requirements always get independent verification and a zero false-compliance target (ADR-0025, NFR-AIQ-02)." },
+        "assessable": { "type": "boolean", "default": true, "description": "False for headings that only group sub-requirements." },
+        "effectiveFrom": { "$ref": "common.schema.json#/$defs/date" },
+        "testingProcedures": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["procedureId", "sourceRef", "procedureTypes"],
+            "properties": {
+              "procedureId": { "$ref": "common.schema.json#/$defs/identifier" },
+              "sourceRef": { "$ref": "common.schema.json#/$defs/sourceRef" },
+              "procedureTypes": { "type": "array", "minItems": 1, "uniqueItems": true, "items": { "$ref": "common.schema.json#/$defs/procedureType" } }
+            },
+            "additionalProperties": false
+          }
+        },
+        "tags": { "type": "array", "items": { "type": "string", "maxLength": 64 } }
+      },
+      "allOf": [ { "if": { "properties": { "assessable": { "const": false } } }, "else": { "properties": { "testingProcedures": { "minItems": 1 } } } } ],
+      "additionalProperties": false
+    }
+  }
+}

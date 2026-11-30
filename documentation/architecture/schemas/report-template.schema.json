@@ -1,0 +1,28 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.example.invalid/psc/v1/report-template.schema.json",
+  "title": "Report template",
+  "description": "DRAFT v0.1. Source: P11-S57 (20 report types, mandatory labels), C-09, FR-REP-05.",
+  "type": "object",
+  "required": ["schemaVersion", "templateId", "reportType", "formats", "sections", "label", "officialTemplate"],
+  "properties": {
+    "schemaVersion": { "const": "1.0" },
+    "templateId": { "$ref": "common.schema.json#/$defs/identifier" },
+    "reportType": { "enum": ["customer_environment_profile", "architecture_assessment", "payment_data_flow", "scope_assessment", "requirement_applicability_matrix", "requirement_coverage", "evidence_requirement", "evidence_collection_status", "evidence_coverage", "security_test_requirement", "security_test_execution", "security_testing_findings", "security_testing_coverage", "evidence_validation", "compliance_gap_assessment", "remediation_plan", "executive_management", "multi_standard_compliance", "continuous_compliance", "assessor_review"] },
+    "formats": { "type": "array", "minItems": 1, "uniqueItems": true, "items": { "enum": ["pdf", "docx", "xlsx", "json"] } },
+    "sections": { "type": "array", "minItems": 1, "items": { "type": "object", "required": ["sectionId", "title", "dataSource"], "properties": { "sectionId": { "$ref": "common.schema.json#/$defs/identifier" }, "title": { "$ref": "common.schema.json#/$defs/localizedLabel" }, "dataSource": { "type": "string", "maxLength": 100 } }, "additionalProperties": false } },
+    "label": { "enum": ["ai_generated_draft", "customer_reviewed", "internal_readiness", "qualified_assessor_reviewed", "formally_approved"] },
+    "officialTemplate": {
+      "type": "object",
+      "required": ["isOfficial"],
+      "properties": {
+        "isOfficial": { "type": "boolean" },
+        "rightsConfirmed": { "type": "boolean" },
+        "draftWatermarkUntilSignOff": { "type": "boolean" }
+      },
+      "allOf": [ { "if": { "properties": { "isOfficial": { "const": true } } }, "then": { "required": ["rightsConfirmed", "draftWatermarkUntilSignOff"], "properties": { "rightsConfirmed": { "const": true }, "draftWatermarkUntilSignOff": { "const": true } } } } ],
+      "additionalProperties": false
+    }
+  },
+  "additionalProperties": false
+}

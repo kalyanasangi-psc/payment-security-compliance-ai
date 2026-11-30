@@ -1,0 +1,93 @@
+{
+   "approval" : {
+      "approvers" : [
+         {
+            "approvedAt" : "2026-11-30T10:00:00Z",
+            "principalId" : "reviewer-a",
+            "qualification" : "Synthetic reviewer A",
+            "role" : "pack_reviewer"
+         },
+         {
+            "approvedAt" : "2026-11-30T10:05:00Z",
+            "principalId" : "reviewer-b",
+            "qualification" : "Synthetic reviewer B",
+            "role" : "pack_reviewer"
+         }
+      ],
+      "status" : "approved"
+   },
+   "assessmentTypes" : [
+      {
+         "name" : "Readiness assessment",
+         "typeId" : "readiness"
+      }
+   ],
+   "compatibility" : {
+      "platformApi" : ">=1.0.0 <2.0.0",
+      "rulesRuntime" : ">=1.0.0 <2.0.0"
+   },
+   "contents" : {
+      "evidenceDefinitions" : "evidence-definitions.json",
+      "reportTemplates" : [
+         "reports/gap.json"
+      ],
+      "requirementCatalogue" : "catalogue.json",
+      "rules" : [
+         "rules/applicability.json",
+         "rules/sufficiency.json"
+      ],
+      "scopeCategories" : [
+         {
+            "categoryId" : "core",
+            "inScope" : "yes",
+            "label" : {
+               "en" : "Core system"
+            }
+         },
+         {
+            "categoryId" : "investigate",
+            "inScope" : "investigate",
+            "label" : {
+               "en" : "Needs investigation"
+            }
+         }
+      ],
+      "statusMapping" : "status-mapping.json",
+      "testDefinitions" : "test-definitions.json",
+      "uiConfiguration" : "ui.json",
+      "workflowExtensions" : [
+         "workflow/key-ceremony-review.json"
+      ]
+   },
+   "displayName" : {
+      "en" : "Synthetic Demo Standard 1 (test only)"
+   },
+   "executableExtensions" : [],
+   "licensing" : {
+      "fullTextPermitted" : true,
+      "redistributionPermitted" : true,
+      "reference" : "Synthetic test content, no licence restrictions",
+      "usageRights" : "open_licence"
+   },
+   "packId" : "sds-1",
+   "packVersion" : "0.1.0",
+   "schemaVersion" : "1.0",
+   "sourceRegister" : {
+      "documents" : [
+         {
+            "documentId" : "SDS-STD",
+            "documentVersion" : "1.0",
+            "kind" : "standard"
+         }
+      ],
+      "registerEntryId" : "SRC-SDS-1",
+      "status" : "blocked"
+   },
+   "standard" : {
+      "effectiveDate" : "2026-01-01",
+      "kind" : "attestation",
+      "name" : "Synthetic Demo Standard",
+      "standardId" : "SDS",
+      "version" : "1.0"
+   }
+}

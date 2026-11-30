@@ -1,0 +1,20 @@
+.DS_Store
+*.log
+.venv/
+__pycache__/
+node_modules/
+.env
+.env.*
+*.pem
+*.key
+# Never commit customer evidence or secrets
+customer-evidence/
+secrets/
+
+# Licensed authoritative standards: do not commit until redistribution rights are confirmed
+knowledge-base/authoritative/**
+!knowledge-base/authoritative/**/
+!knowledge-base/authoritative/**/README.md
+
+# Local Claude Code settings (may contain personal permissions)
+.claude/settings.local.json

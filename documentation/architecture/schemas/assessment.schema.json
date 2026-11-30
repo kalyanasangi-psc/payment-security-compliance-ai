@@ -1,0 +1,67 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.example.invalid/psc/v1/assessment.schema.json",
+  "title": "Assessment version (export / API view)",
+  "description": "DRAFT v0.1. Source: P06-S33 (separate status dimensions), P02-S07 (version pinning), ADR-0025 (lifecycle, guarded transitions, rules runtime). Statuses are written only by Core's transition service.",
+  "type": "object",
+  "required": ["schemaVersion", "assessmentId", "versionNo", "environmentId", "architectureVersionId", "packs", "pins", "lifecycleState", "requirements"],
+  "properties": {
+    "schemaVersion": { "const": "1.0" },
+    "assessmentId": { "$ref": "common.schema.json#/$defs/uuid" },
+    "versionNo": { "type": "integer", "minimum": 1 },
+    "supersedesVersionNo": { "type": "integer", "minimum": 1 },
+    "environmentId": { "$ref": "common.schema.json#/$defs/uuid" },
+    "architectureVersionId": { "$ref": "common.schema.json#/$defs/uuid" },
+    "packs": { "type": "array", "minItems": 1, "items": { "type": "object", "required": ["packId", "packVersion", "advisory"], "properties": { "packId": { "$ref": "common.schema.json#/$defs/identifier" }, "packVersion": { "$ref": "common.schema.json#/$defs/semver" }, "advisory": { "type": "boolean", "description": "True if the pinned pack version is under a defect advisory (FR-PACK-10)." } }, "additionalProperties": false } },
+    "pins": {
+      "type": "object",
+      "required": ["rulesRuntime", "knowledgeVersion", "workflowVersion", "promptSetVersion", "modelConfiguration", "dlpRecogniserVersion"],
+      "properties": {
+        "rulesRuntime": { "$ref": "common.schema.json#/$defs/semver" },
+        "knowledgeVersion": { "type": "string", "maxLength": 64 },
+        "workflowVersion": { "$ref": "common.schema.json#/$defs/semver" },
+        "promptSetVersion": { "$ref": "common.schema.json#/$defs/semver" },
+        "modelConfiguration": { "type": "string", "maxLength": 128 },
+        "dlpRecogniserVersion": { "$ref": "common.schema.json#/$defs/semver" }
+      },
+      "additionalProperties": false
+    },
+    "lifecycleState": { "$ref": "#/$defs/lifecycleState" },
+    "requirements": { "type": "array", "items": { "$ref": "#/$defs/requirementStatus" } }
+  },
+  "additionalProperties": false,
+  "$defs": {
+    "lifecycleState": { "enum": ["created", "discovery", "profile_confirmation", "scoping", "scope_review", "applicability", "planning", "collection", "testing_authorization", "pending_test_results", "validation", "verification", "gap_analysis", "reporting", "remediation", "final_review", "approved_readiness", "monitoring", "cancelled"] },
+    "applicabilityStatus": { "enum": ["undetermined", "applicable", "conditionally_applicable", "not_applicable_pending_approval", "not_applicable"] },
+    "collectionStatus": { "enum": ["not_requested", "requested", "partially_collected", "collected", "blocked"] },
+    "validationStatus": { "enum": ["not_validated", "sufficient", "insufficient", "missing", "outdated", "conflicting", "invalid", "specialist_review_required"] },
+    "testingStatus": { "enum": ["not_required", "planned", "awaiting_authorization", "authorized", "running", "pending_results", "completed", "blocked", "cancelled"] },
+    "findingStatus": { "enum": ["not_assessed", "assessment_in_progress", "satisfied", "not_satisfied", "insufficient_evidence", "missing_evidence", "conflicting_evidence", "not_applicable", "undetermined", "blocked", "specialist_review_required", "assessor_review_required"] },
+    "remediationStatus": { "enum": ["none", "open", "in_progress", "closure_submitted", "closed", "accepted_risk_not_permitted"] },
+    "approvalStatus": { "enum": ["not_required", "pending", "accepted", "rejected", "superseded"] },
+    "requirementStatus": {
+      "type": "object",
+      "required": ["requirementId", "packId", "applicability", "evidenceCollection", "evidenceValidation", "testing", "finding", "remediation", "approval"],
+      "properties": {
+        "requirementId": { "$ref": "common.schema.json#/$defs/identifier" },
+        "packId": { "$ref": "common.schema.json#/$defs/identifier" },
+        "critical": { "type": "boolean" },
+        "applicability": { "$ref": "#/$defs/applicabilityStatus" },
+        "evidenceCollection": { "$ref": "#/$defs/collectionStatus" },
+        "evidenceValidation": { "$ref": "#/$defs/validationStatus" },
+        "testing": { "$ref": "#/$defs/testingStatus" },
+        "finding": { "$ref": "#/$defs/findingStatus" },
+        "remediation": { "$ref": "#/$defs/remediationStatus" },
+        "approval": { "$ref": "#/$defs/approvalStatus" },
+        "humanAcceptance": { "type": "object", "required": ["acceptedBy", "acceptedAt"], "properties": { "acceptedBy": { "$ref": "common.schema.json#/$defs/identifier" }, "acceptedAt": { "$ref": "common.schema.json#/$defs/dateTime" } }, "additionalProperties": false },
+        "verificationId": { "$ref": "common.schema.json#/$defs/uuid" }
+      },
+      "allOf": [
+        { "if": { "properties": { "finding": { "const": "satisfied" } } }, "then": { "properties": { "applicability": { "enum": ["applicable", "conditionally_applicable"] }, "evidenceValidation": { "const": "sufficient" } } } },
+        { "if": { "properties": { "finding": { "const": "satisfied" }, "critical": { "const": true } }, "required": ["finding", "critical"] }, "then": { "required": ["verificationId"] } },
+        { "if": { "properties": { "finding": { "const": "not_applicable" } } }, "then": { "properties": { "applicability": { "const": "not_applicable" } } } }
+      ],
+      "additionalProperties": false
+    }
+  }
+}

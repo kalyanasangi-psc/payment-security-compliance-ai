@@ -1,0 +1,18 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.example.invalid/psc/v1/status-mapping.schema.json",
+  "title": "Internal-to-official status mapping",
+  "description": "DRAFT v0.1. Source: P06-S33, A-02, FR-ASM-05. Only where the standard permits; unmapped statuses keep internal names with a label.",
+  "type": "object",
+  "required": ["schemaVersion", "packId", "mappings"],
+  "properties": {
+    "schemaVersion": { "const": "1.0" },
+    "packId": { "$ref": "common.schema.json#/$defs/identifier" },
+    "mappings": { "type": "array", "items": { "type": "object", "required": ["internalStatus", "officialTerm", "sourceRef"], "properties": {
+      "internalStatus": { "$ref": "assessment.schema.json#/$defs/findingStatus" },
+      "officialTerm": { "type": "string", "maxLength": 100 },
+      "conditions": { "type": "string", "maxLength": 1000 },
+      "sourceRef": { "$ref": "common.schema.json#/$defs/sourceRef" } }, "additionalProperties": false } }
+  },
+  "additionalProperties": false
+}

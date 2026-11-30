@@ -1,0 +1,3 @@
+{ "schemaVersion": "1.0", "templateId": "sds-gap", "reportType": "compliance_gap_assessment", "formats": ["pdf", "json"],
+  "sections": [ { "sectionId": "summary", "title": { "en": "Summary" }, "dataSource": "gap_summary" }, { "sectionId": "findings", "title": { "en": "Findings" }, "dataSource": "findings" } ],
+  "label": "internal_readiness", "officialTemplate": { "isOfficial": false } }

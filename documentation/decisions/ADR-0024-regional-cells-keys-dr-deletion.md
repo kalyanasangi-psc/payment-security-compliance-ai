@@ -1,0 +1,24 @@
+# ADR-0024 — Regional cells, tenant keys, disaster recovery and honest deletion
+
+| Status | Proposed · 2026-11-30 (resolves AR-06, AR-07, AR-30) |
+|---|---|
+| Sources | P09-S47, P09-S49, P15-S69 #22, M-01, M-05, B-03 |
+
+**Decision.**
+1. **Regional cells.** The deployable unit is a **cell**: the complete stack in one region. A small **global tenant directory** (tenant id → home cell, residency geography; no customer content) routes users. Launch with one cell; residency is enforced by placing a tenant in a cell inside its geography.
+2. **Model geography.** Tenant model policy lists an allowed **geography** and the permitted Bedrock inference-profile types: in-region, geographic cross-region (same geography), global. **Global is denied by default.** B-03 must confirm that the required Claude models are available within each launch geography before HLD sign-off.
+3. **Keys.** Per-tenant KMS multi-region keys with one replica in the cell's DR region (same geography). Crypto-shred schedules deletion of primary and replica.
+4. **DR targets (proposals).**
+
+| Failure | Mechanism | RTO | RPO |
+|---|---|---|---|
+| AZ / component | Multi-AZ RDS/Aurora, EKS across 3 AZs | 1 h | ≤ 15 min (PITR); near zero for Multi-AZ |
+| Region loss | Cross-region snapshot copy hourly + S3 cross-region replication (evidence bucket only) under replica keys; IaC rebuild | 12 h | 1 h (≤ 1 min if Aurora Global Database is chosen at Step 7, HLD-O7) |
+
+5. **Identity DR.** Federated users are unaffected after the pool is rebuilt and IdPs re-registered from configuration in IaC. Local users must reset passwords and re-enrol MFA (Cognito cannot export password hashes); this is stated in the customer DR runbook.
+6. **Deletion attestation** states the actual sequence: (a) logical deletion of all rows and partitions; (b) crypto-shred of the tenant keys (primary and replica) after the 7-day minimum KMS waiting period; (c) expiry of snapshots and backups within 35 days; (d) audit metadata retained per ADR-0017. The attestation gives the date by which no copy remains.
+7. **DR drill** (restore into the DR region using replica keys) is a **Phase 1 exit criterion**, because key and backup design is fixed in Phase 1.
+
+**Alternatives.** Single-region keys with re-encryption on copy (more moving parts); active-active multi-region (post-GA).
+**Cost.** Replica keys, snapshot copies, replication; Aurora Global optional.
+**Requirement impact.** FR-TEN-02, FR-TEN-05, NFR-AVL-03/04/05, NFR-PRV-01/04.

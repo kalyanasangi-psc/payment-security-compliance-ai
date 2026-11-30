@@ -1,0 +1,10 @@
+{
+  "schemaVersion": "1.0", "evidenceId": "9a9a9a9a-0000-4000-8000-000000000001", "evidenceVersion": 1, "tenantId": "11111111-0000-4000-8000-000000000001",
+  "sourceSystem": "aws", "sourceAccount": "000000000000", "sourceResource": "rds:demo-tx-store", "collectionMethod": "automatic",
+  "collector": { "identity": "aws-collector", "version": "1.0.0" }, "collectedAt": "2026-11-30T08:00:00Z", "validUntil": "2027-02-28T08:00:00Z",
+  "integrityHash": "0000000000000000000000000000000000000000000000000000000000000000",
+  "classification": "confidential", "trustLevel": "T4_direct_system_api", "trustRationale": "Collected via read-only STS role from linked account",
+  "pipeline": { "malwareScan": "clean", "parserVersion": "1.0.0", "dlp": { "recogniserVersion": "1.0.0", "outcome": "clean", "redactionCount": 0 } },
+  "transformations": [ { "step": "normalize", "tool": "aws-normalizer", "version": "1.0.0", "at": "2026-11-30T08:00:05Z" } ],
+  "mappings": { "requirements": [ { "packId": "sds-1", "requirementId": "SDS-1.1", "evidenceDefinitionId": "SDS-EV-ENC" } ], "findings": [] }
+}

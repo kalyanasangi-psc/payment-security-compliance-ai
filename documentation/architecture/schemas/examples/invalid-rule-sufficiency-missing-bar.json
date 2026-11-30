@@ -1,0 +1,80 @@
+{
+   "applicabilityCondition" : "true",
+   "approval" : {
+      "status" : "in_review"
+   },
+   "effectiveDate" : "2026-01-01",
+   "expectedResult" : "sufficient",
+   "failureRationale" : "Configuration evidence does not show encryption at rest for every in-scope store.",
+   "humanReview" : {
+      "reason" : "Critical requirement",
+      "required" : true,
+      "reviewerRole" : "internal_assessor"
+   },
+   "inputFacts" : [
+      "evidence.encryption_config.encrypted"
+   ],
+   "logic" : {
+      "hitPolicy" : "first",
+      "inputs" : [
+         "evidence.encryption_config.encrypted"
+      ],
+      "kind" : "decision_table",
+      "outputs" : [
+         "result"
+      ],
+      "rows" : [
+         {
+            "then" : [
+               "sufficient"
+            ],
+            "when" : [
+               "== true"
+            ]
+         },
+         {
+            "then" : [
+               "insufficient"
+            ],
+            "when" : [
+               "-"
+            ]
+         }
+      ]
+   },
+   "origin" : "ai_drafted",
+   "regressionCases" : [
+      {
+         "caseId" : "c1",
+         "expected" : "sufficient",
+         "facts" : {
+            "evidence" : {
+               "encryption_config" : {
+                  "encrypted" : true
+               }
+            }
+         }
+      }
+   ],
+   "requiredEvidence" : [
+      "SDS-EV-ENC"
+   ],
+   "requirementIds" : [
+      "SDS-1.1"
+   ],
+   "ruleId" : "SDS-R-SUF-1.1",
+   "ruleType" : "evidence_sufficiency",
+   "ruleVersion" : "1.0.0",
+   "rulesRuntime" : ">=1.0.0 <2.0.0",
+   "schemaVersion" : "1.0",
+   "sourceRef" : {
+      "documentId" : "SDS-STD",
+      "documentVersion" : "1.0",
+      "location" : "1.1.a"
+   },
+   "standardId" : "SDS",
+   "standardVersion" : "1.0",
+   "testingProcedureRefs" : [
+      "SDS-1.1.a"
+   ]
+}

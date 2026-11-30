@@ -1,0 +1,17 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.example.invalid/psc/v1/ui-configuration.schema.json",
+  "title": "Pack UI configuration",
+  "description": "DRAFT v0.1. Source: P02-S07 (UI configurations; no frontend code changes for a simple pack). Data only; no scripts or HTML.",
+  "type": "object",
+  "required": ["schemaVersion", "packId"],
+  "properties": {
+    "schemaVersion": { "const": "1.0" },
+    "packId": { "$ref": "common.schema.json#/$defs/identifier" },
+    "terminology": { "type": "object", "additionalProperties": { "$ref": "common.schema.json#/$defs/localizedLabel" } },
+    "requirementGrouping": { "type": "array", "items": { "type": "object", "required": ["groupId", "label", "requirementPrefix"], "properties": { "groupId": { "$ref": "common.schema.json#/$defs/identifier" }, "label": { "$ref": "common.schema.json#/$defs/localizedLabel" }, "requirementPrefix": { "type": "string", "maxLength": 32 } }, "additionalProperties": false } },
+    "dashboardWidgets": { "type": "array", "items": { "enum": ["coverage", "applicability", "evidence_status", "testing_status", "gaps", "remediation", "scope_categories"] } },
+    "disclaimers": { "type": "array", "items": { "$ref": "common.schema.json#/$defs/localizedLabel" } }
+  },
+  "additionalProperties": false
+}

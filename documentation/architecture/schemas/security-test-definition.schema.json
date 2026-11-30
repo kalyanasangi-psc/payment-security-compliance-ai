@@ -1,0 +1,51 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.example.invalid/psc/v1/security-test-definition.schema.json",
+  "title": "Security test catalogue entries",
+  "description": "DRAFT v0.1. Source: P08-S40 (25 fields, 7 execution modes), P08-S45, ADR-0012, ADR-0022.",
+  "type": "object",
+  "required": ["schemaVersion", "tests"],
+  "properties": {
+    "schemaVersion": { "const": "1.0" },
+    "packId": { "$ref": "common.schema.json#/$defs/identifier" },
+    "tests": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/test" } }
+  },
+  "additionalProperties": false,
+  "$defs": {
+    "test": {
+      "type": "object",
+      "required": ["testId", "applicableStandards", "applicableRequirements", "testingProcedureRefs", "objective", "methodology", "targetComponentType", "applicabilityCondition", "networkPerspective", "requiredAccess", "requiredCredentials", "requiredEnvironment", "supportedTools", "approvedProfiles", "prerequisites", "expectedEvidence", "coverageCriteria", "frequency", "retesting", "automationFeasibility", "testerQualifications", "assessorInvolvement", "laboratoryInvolvement", "safetyClass", "approvalRequirements", "executionModes"],
+      "properties": {
+        "testId": { "$ref": "common.schema.json#/$defs/identifier" },
+        "applicableStandards": { "type": "array", "minItems": 1, "items": { "$ref": "common.schema.json#/$defs/identifier" } },
+        "applicableRequirements": { "type": "array", "minItems": 1, "items": { "$ref": "common.schema.json#/$defs/identifier" } },
+        "testingProcedureRefs": { "type": "array", "items": { "$ref": "common.schema.json#/$defs/identifier" } },
+        "objective": { "$ref": "common.schema.json#/$defs/shortText" },
+        "methodology": { "$ref": "common.schema.json#/$defs/shortText" },
+        "targetComponentType": { "type": "string", "maxLength": 64 },
+        "applicabilityCondition": { "type": "string", "maxLength": 4000, "description": "CEL over architecture facts" },
+        "networkPerspective": { "enum": ["internet", "customer_internal", "segmentation_boundary", "cloud_api", "none"] },
+        "requiredAccess": { "type": "string", "maxLength": 300 },
+        "requiredCredentials": { "enum": ["none", "authenticated_user", "privileged", "api_token"] },
+        "requiredEnvironment": { "enum": ["production", "production_like", "test", "any"] },
+        "supportedTools": { "type": "array", "items": { "$ref": "common.schema.json#/$defs/identifier" } },
+        "approvedProfiles": { "type": "array", "minItems": 1, "items": { "type": "object", "required": ["profileId", "intrusive"], "properties": { "profileId": { "$ref": "common.schema.json#/$defs/identifier" }, "intrusive": { "type": "boolean" }, "maxRatePerSecond": { "type": "integer", "minimum": 1 } }, "additionalProperties": false } },
+        "prerequisites": { "type": "array", "items": { "$ref": "common.schema.json#/$defs/shortText" } },
+        "expectedEvidence": { "type": "array", "items": { "$ref": "common.schema.json#/$defs/identifier" } },
+        "coverageCriteria": { "$ref": "common.schema.json#/$defs/shortText" },
+        "frequency": { "enum": ["once", "quarterly", "annual", "on_significant_change", "on_demand"] },
+        "retesting": { "$ref": "common.schema.json#/$defs/shortText" },
+        "automationFeasibility": { "enum": ["full", "partial", "none"] },
+        "testerQualifications": { "type": "array", "items": { "type": "string", "maxLength": 100 } },
+        "assessorInvolvement": { "enum": ["none", "review", "required"] },
+        "laboratoryInvolvement": { "enum": ["none", "required"] },
+        "safetyClass": { "enum": ["passive", "non_destructive_active", "intrusive"] },
+        "approvalRequirements": { "type": "array", "minItems": 1, "items": { "enum": ["testing_signatory", "plan_approver", "platform_testing_operations"] } },
+        "executionModes": { "type": "array", "minItems": 1, "uniqueItems": true, "items": { "enum": ["automated", "automated_with_human_validation", "ai_assisted_specialist", "manual_qualified_assessor", "recognized_laboratory", "customer_provided_evidence", "third_party_integration"] } },
+        "limitations": { "type": "string", "maxLength": 1000, "description": "Must state that automated testing does not replace ASV scans, qualified penetration tests or laboratory evaluations where relevant (FR-TEST-13)." }
+      },
+      "allOf": [ { "if": { "properties": { "safetyClass": { "const": "intrusive" } } }, "then": { "properties": { "approvalRequirements": { "contains": { "const": "platform_testing_operations" } } } } } ],
+      "additionalProperties": false
+    }
+  }
+}

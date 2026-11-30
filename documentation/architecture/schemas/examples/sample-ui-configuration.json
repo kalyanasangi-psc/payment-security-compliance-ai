@@ -1,0 +1,3 @@
+{ "schemaVersion": "1.0", "packId": "sds-1", "terminology": { "requirement": { "en": "Control" } },
+  "requirementGrouping": [ { "groupId": "g1", "label": { "en": "Data protection" }, "requirementPrefix": "SDS-1" } ],
+  "dashboardWidgets": ["coverage", "applicability", "gaps"], "disclaimers": [ { "en": "Readiness assessment only. Not a certification." } ] }

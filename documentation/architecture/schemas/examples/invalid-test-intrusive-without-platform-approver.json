@@ -1,0 +1,56 @@
+{
+   "packId" : "sds-1",
+   "schemaVersion" : "1.0",
+   "tests" : [
+      {
+         "applicabilityCondition" : "component.public == true",
+         "applicableRequirements" : [
+            "SDS-1.1"
+         ],
+         "applicableStandards" : [
+            "SDS"
+         ],
+         "approvalRequirements" : [
+            "testing_signatory",
+            "plan_approver"
+         ],
+         "approvedProfiles" : [
+            {
+               "intrusive" : false,
+               "maxRatePerSecond" : 5,
+               "profileId" : "tls-default"
+            }
+         ],
+         "assessorInvolvement" : "review",
+         "automationFeasibility" : "full",
+         "coverageCriteria" : "All public endpoints in scope",
+         "executionModes" : [
+            "automated_with_human_validation"
+         ],
+         "expectedEvidence" : [
+            "SDS-EV-ENC"
+         ],
+         "frequency" : "quarterly",
+         "laboratoryInvolvement" : "none",
+         "limitations" : "Automated scan; does not replace qualified penetration testing.",
+         "methodology" : "TLS configuration scan",
+         "networkPerspective" : "internet",
+         "objective" : "Confirm public endpoints offer only strong TLS configurations",
+         "prerequisites" : [
+            "Target ownership proof valid"
+         ],
+         "requiredAccess" : "Public network reachability",
+         "requiredCredentials" : "none",
+         "requiredEnvironment" : "production_like",
+         "retesting" : "After remediation",
+         "safetyClass" : "intrusive",
+         "supportedTools" : [
+            "testssl"
+         ],
+         "targetComponentType" : "api",
+         "testId" : "SDS-T-TLS",
+         "testerQualifications" : [],
+         "testingProcedureRefs" : []
+      }
+   ]
+}

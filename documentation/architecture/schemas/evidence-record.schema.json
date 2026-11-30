@@ -1,0 +1,59 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.example.invalid/psc/v1/evidence-record.schema.json",
+  "title": "Evidence record version with provenance",
+  "description": "DRAFT v0.1. Source: P04-S21 (23 provenance fields, trust characteristics), ADR-0010 (pipeline, DLP), A-03 (trust level; hash is not authenticity).",
+  "type": "object",
+  "required": ["schemaVersion", "evidenceId", "evidenceVersion", "tenantId", "sourceSystem", "collectionMethod", "collector", "collectedAt", "integrityHash", "classification", "trustLevel", "pipeline", "transformations", "mappings"],
+  "properties": {
+    "schemaVersion": { "const": "1.0" },
+    "evidenceId": { "$ref": "common.schema.json#/$defs/uuid" },
+    "evidenceVersion": { "type": "integer", "minimum": 1 },
+    "tenantId": { "$ref": "common.schema.json#/$defs/uuid", "description": "Set by Core from the authenticated context; never accepted from clients." },
+    "sourceSystem": { "type": "string", "maxLength": 128 },
+    "sourceAccount": { "type": "string", "maxLength": 128 },
+    "sourceResource": { "type": "string", "maxLength": 512 },
+    "collectionMethod": { "$ref": "common.schema.json#/$defs/collectionMethod" },
+    "collector": { "type": "object", "required": ["identity", "version"], "properties": { "identity": { "type": "string", "maxLength": 128 }, "version": { "type": "string", "maxLength": 64 } }, "additionalProperties": false },
+    "collectedAt": { "$ref": "common.schema.json#/$defs/dateTime" },
+    "createdAt": { "$ref": "common.schema.json#/$defs/dateTime" },
+    "validUntil": { "$ref": "common.schema.json#/$defs/dateTime" },
+    "integrityHash": { "$ref": "common.schema.json#/$defs/sha256" },
+    "signature": { "type": "object", "properties": { "present": { "type": "boolean" }, "verified": { "type": "boolean" }, "signer": { "type": "string", "maxLength": 256 } }, "additionalProperties": false },
+    "classification": { "$ref": "common.schema.json#/$defs/dataClassification" },
+    "productVersion": { "type": "string", "maxLength": 64 },
+    "environmentVersion": { "type": "string", "maxLength": 64 },
+    "assessmentScope": { "type": "array", "items": { "$ref": "common.schema.json#/$defs/uuid" } },
+    "trustLevel": { "$ref": "common.schema.json#/$defs/trustLevel" },
+    "trustRationale": { "type": "string", "maxLength": 1000 },
+    "pipeline": {
+      "type": "object",
+      "required": ["malwareScan", "dlp"],
+      "properties": {
+        "malwareScan": { "enum": ["clean", "rejected"] },
+        "parserVersion": { "type": "string", "maxLength": 64 },
+        "dlp": { "type": "object", "required": ["recogniserVersion", "outcome"], "properties": { "recogniserVersion": { "$ref": "common.schema.json#/$defs/semver" }, "outcome": { "enum": ["clean", "redacted", "rejected"] }, "redactionCount": { "type": "integer", "minimum": 0 }, "categories": { "type": "array", "items": { "type": "string", "maxLength": 64 } } }, "additionalProperties": false },
+        "originalHashIfRejected": { "$ref": "common.schema.json#/$defs/sha256" },
+        "rejectionReason": { "type": "string", "maxLength": 500 }
+      },
+      "additionalProperties": false
+    },
+    "transformations": { "type": "array", "items": { "type": "object", "required": ["step", "tool", "version", "at"], "properties": { "step": { "enum": ["parse", "ocr", "redact", "normalize", "chunk", "embed"] }, "tool": { "type": "string", "maxLength": 64 }, "version": { "type": "string", "maxLength": 64 }, "at": { "$ref": "common.schema.json#/$defs/dateTime" } }, "additionalProperties": false } },
+    "approvals": { "type": "array", "items": { "type": "object", "required": ["principalId", "decision", "at"], "properties": { "principalId": { "$ref": "common.schema.json#/$defs/identifier" }, "decision": { "enum": ["accepted", "rejected"] }, "at": { "$ref": "common.schema.json#/$defs/dateTime" } }, "additionalProperties": false } },
+    "mappings": {
+      "type": "object",
+      "required": ["requirements", "findings"],
+      "properties": {
+        "requirements": { "type": "array", "items": { "type": "object", "required": ["packId", "requirementId"], "properties": { "packId": { "$ref": "common.schema.json#/$defs/identifier" }, "requirementId": { "$ref": "common.schema.json#/$defs/identifier" }, "evidenceDefinitionId": { "$ref": "common.schema.json#/$defs/identifier" } }, "additionalProperties": false } },
+        "findings": { "type": "array", "items": { "$ref": "common.schema.json#/$defs/uuid" } }
+      },
+      "additionalProperties": false
+    },
+    "isDraftDocument": { "type": "boolean", "description": "AI-prepared drafts are T0 and never satisfy sufficiency rules." }
+  },
+  "allOf": [
+    { "if": { "properties": { "isDraftDocument": { "const": true } }, "required": ["isDraftDocument"] }, "then": { "properties": { "trustLevel": { "const": "T0_ai_generated_draft" } } } },
+    { "if": { "properties": { "pipeline": { "properties": { "dlp": { "properties": { "outcome": { "const": "rejected" } } } } } } }, "then": { "properties": { "pipeline": { "required": ["originalHashIfRejected", "rejectionReason"] } } } }
+  ],
+  "additionalProperties": false
+}

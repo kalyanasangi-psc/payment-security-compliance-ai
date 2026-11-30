@@ -1,0 +1,22 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.example.invalid/psc/v1/workflow-extension.schema.json",
+  "title": "Declarative workflow extension",
+  "description": "DRAFT v0.1. Source: P02-S07, P05-S26 ('Allow standard-specific workflow extensions'), ADR-0025. Extensions may add steps or approvals at fixed hook points; they cannot remove mandatory gates.",
+  "type": "object",
+  "required": ["schemaVersion", "extensionId", "hookPoint", "action"],
+  "properties": {
+    "schemaVersion": { "const": "1.0" },
+    "extensionId": { "$ref": "common.schema.json#/$defs/identifier" },
+    "hookPoint": { "enum": ["after_profile_confirmed", "before_scope_approval", "after_applicability", "before_test_authorization", "before_validation", "before_report", "before_final_review"] },
+    "condition": { "type": "string", "maxLength": 4000, "description": "CEL over assessment facts" },
+    "action": {
+      "oneOf": [
+        { "type": "object", "required": ["kind", "role", "reason"], "properties": { "kind": { "const": "additional_approval" }, "role": { "type": "string", "maxLength": 100 }, "reason": { "$ref": "common.schema.json#/$defs/shortText" } }, "additionalProperties": false },
+        { "type": "object", "required": ["kind", "taskType", "description"], "properties": { "kind": { "const": "specialist_review" }, "taskType": { "enum": ["cryptographic", "hsm", "mobile", "laboratory", "physical_observation"] }, "description": { "$ref": "common.schema.json#/$defs/shortText" } }, "additionalProperties": false },
+        { "type": "object", "required": ["kind", "factKeys"], "properties": { "kind": { "const": "require_facts" }, "factKeys": { "type": "array", "minItems": 1, "items": { "type": "string" } } }, "additionalProperties": false }
+      ]
+    }
+  },
+  "additionalProperties": false
+}

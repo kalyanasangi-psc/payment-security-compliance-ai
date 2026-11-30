@@ -1,0 +1,56 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.example.invalid/psc/v1/rule.schema.json",
+  "title": "Declarative normative rule",
+  "description": "DRAFT v0.1. Source: P06-S31 (17 mandatory fields), ADR-0007 (CEL + decision tables), ADR-0025 (sufficiency bar, rules runtime).",
+  "type": "object",
+  "required": ["schemaVersion", "ruleId", "ruleVersion", "ruleType", "standardId", "standardVersion", "requirementIds", "testingProcedureRefs", "sourceRef", "applicabilityCondition", "inputFacts", "logic", "expectedResult", "failureRationale", "requiredEvidence", "humanReview", "effectiveDate", "approval", "regressionCases", "rulesRuntime"],
+  "properties": {
+    "schemaVersion": { "const": "1.0" },
+    "ruleId": { "$ref": "common.schema.json#/$defs/identifier" },
+    "ruleVersion": { "$ref": "common.schema.json#/$defs/semver" },
+    "ruleType": { "enum": ["scope", "applicability", "evidence_requirement", "test_requirement", "configuration_validation", "evidence_sufficiency", "evidence_freshness", "cross_evidence_consistency", "cross_standard_dependency", "assessment_approval", "remediation_verification"] },
+    "standardId": { "$ref": "common.schema.json#/$defs/identifier" },
+    "standardVersion": { "type": "string", "maxLength": 32 },
+    "requirementIds": { "type": "array", "minItems": 1, "items": { "$ref": "common.schema.json#/$defs/identifier" } },
+    "testingProcedureRefs": { "type": "array", "items": { "$ref": "common.schema.json#/$defs/identifier" } },
+    "sourceRef": { "$ref": "common.schema.json#/$defs/sourceRef" },
+    "applicabilityCondition": { "type": "string", "maxLength": 4000, "description": "CEL expression over typed facts; 'true' if always applicable." },
+    "inputFacts": { "type": "array", "items": { "type": "string", "pattern": "^[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)*$" } },
+    "logic": {
+      "oneOf": [
+        { "type": "object", "required": ["kind", "expression"], "properties": { "kind": { "const": "cel" }, "expression": { "type": "string", "minLength": 1, "maxLength": 8000 } }, "additionalProperties": false },
+        { "type": "object", "required": ["kind", "hitPolicy", "inputs", "outputs", "rows"],
+          "properties": {
+            "kind": { "const": "decision_table" },
+            "hitPolicy": { "enum": ["first", "unique", "priority"] },
+            "inputs": { "type": "array", "minItems": 1, "items": { "type": "string" } },
+            "outputs": { "type": "array", "minItems": 1, "items": { "type": "string" } },
+            "rows": { "type": "array", "minItems": 1, "items": { "type": "object", "required": ["when", "then"], "properties": { "when": { "type": "array", "items": { "type": "string", "description": "CEL unary test or '-'" } }, "then": { "type": "array" } }, "additionalProperties": false } }
+          }, "additionalProperties": false }
+      ]
+    },
+    "expectedResult": { "enum": ["pass", "fail", "applicable", "not_applicable", "in_scope", "out_of_scope", "investigate", "sufficient", "insufficient", "review"] },
+    "failureRationale": { "$ref": "common.schema.json#/$defs/shortText" },
+    "requiredEvidence": { "type": "array", "items": { "$ref": "common.schema.json#/$defs/identifier" }, "description": "Evidence definition ids" },
+    "sufficiency": {
+      "type": "object",
+      "description": "Required when ruleType = evidence_sufficiency (ADR-0025).",
+      "required": ["minTrustLevel", "requiredProcedureTypes"],
+      "properties": {
+        "minTrustLevel": { "$ref": "common.schema.json#/$defs/trustLevel" },
+        "requiredProcedureTypes": { "type": "array", "minItems": 1, "uniqueItems": true, "items": { "$ref": "common.schema.json#/$defs/procedureType" } },
+        "maxEvidenceAgeDays": { "type": "integer", "minimum": 1 }
+      },
+      "additionalProperties": false
+    },
+    "humanReview": { "type": "object", "required": ["required"], "properties": { "required": { "type": "boolean" }, "reviewerRole": { "type": "string", "maxLength": 100 }, "reason": { "type": "string", "maxLength": 500 } }, "additionalProperties": false },
+    "effectiveDate": { "$ref": "common.schema.json#/$defs/date" },
+    "approval": { "$ref": "common.schema.json#/$defs/approval" },
+    "origin": { "enum": ["expert_authored", "ai_drafted"], "description": "AI-drafted rules cannot be approved without qualified reviewers (FR-RULE-04)." },
+    "regressionCases": { "type": "array", "minItems": 1, "items": { "type": "object", "required": ["caseId", "facts", "expected"], "properties": { "caseId": { "$ref": "common.schema.json#/$defs/identifier" }, "facts": { "type": "object" }, "expected": { "type": "string" } }, "additionalProperties": false } },
+    "rulesRuntime": { "$ref": "common.schema.json#/$defs/semverRange" }
+  },
+  "allOf": [ { "if": { "properties": { "ruleType": { "const": "evidence_sufficiency" } } }, "then": { "required": ["sufficiency"] } } ],
+  "additionalProperties": false
+}

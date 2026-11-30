@@ -1,0 +1,12 @@
+{
+  "schemaVersion": "1.0", "assessmentId": "5d1a2c3b-0000-4000-8000-000000000001", "versionNo": 1,
+  "environmentId": "0b3f6d0e-7c1a-4f61-9a43-1f1f6f0a0002", "architectureVersionId": "0b3f6d0e-7c1a-4f61-9a43-1f1f6f0a0001",
+  "packs": [ { "packId": "sds-1", "packVersion": "0.1.0", "advisory": false } ],
+  "pins": { "rulesRuntime": "1.0.0", "knowledgeVersion": "kv-2026-11-30", "workflowVersion": "1.0.0", "promptSetVersion": "1.0.0", "modelConfiguration": "mc-demo-1", "dlpRecogniserVersion": "1.0.0" },
+  "lifecycleState": "validation",
+  "requirements": [
+    { "requirementId": "SDS-1.1", "packId": "sds-1", "critical": true, "applicability": "applicable", "evidenceCollection": "collected", "evidenceValidation": "sufficient", "testing": "completed", "finding": "satisfied", "remediation": "none", "approval": "accepted",
+      "humanAcceptance": { "acceptedBy": "reviewer-c", "acceptedAt": "2026-11-30T12:00:00Z" }, "verificationId": "7e7e7e7e-0000-4000-8000-000000000009" },
+    { "requirementId": "SDS-1.2", "packId": "sds-1", "critical": false, "applicability": "applicable", "evidenceCollection": "requested", "evidenceValidation": "missing", "testing": "not_required", "finding": "missing_evidence", "remediation": "none", "approval": "not_required" }
+  ]
+}

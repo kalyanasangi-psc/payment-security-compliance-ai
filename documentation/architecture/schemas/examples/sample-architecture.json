@@ -1,0 +1,14 @@
+{
+  "schemaVersion": "1.0", "architectureVersionId": "0b3f6d0e-7c1a-4f61-9a43-1f1f6f0a0001", "environmentId": "0b3f6d0e-7c1a-4f61-9a43-1f1f6f0a0002",
+  "versionNo": 1, "createdAt": "2026-11-30T09:00:00Z",
+  "elements": [
+    { "elementId": "app-gw", "type": "application", "name": "Demo payment gateway API", "facts": [
+      { "key": "exposure.public", "value": true, "label": "verified_fact", "sources": [ { "kind": "collector_output", "ref": "ev-0001" } ] } ] },
+    { "elementId": "db-tx", "type": "database", "name": "Demo transaction store", "facts": [
+      { "key": "encryption.at_rest", "value": true, "label": "customer_declaration", "sources": [ { "kind": "chat_message", "ref": "msg-17" } ] } ] }
+  ],
+  "relationships": [ { "relationshipId": "r1", "from": "app-gw", "to": "db-tx", "type": "communicates_with", "facts": [] } ],
+  "dataFlows": [ { "flowId": "f1", "kind": "payment", "dataTypes": ["truncated_pan", "token"], "path": ["app-gw", "db-tx"], "facts": [
+    { "key": "flow.description", "value": "Tokenized authorization record stored", "label": "ai_inference", "sources": [ { "kind": "ai_inference_run", "ref": "run-5" } ] } ] } ],
+  "trustBoundaries": [ { "boundaryId": "tb-core", "name": "Demo core network", "members": ["app-gw", "db-tx"] } ]
+}

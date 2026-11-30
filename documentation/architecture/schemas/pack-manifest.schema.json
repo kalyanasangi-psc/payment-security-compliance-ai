@@ -1,0 +1,103 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.example.invalid/psc/v1/pack-manifest.schema.json",
+  "title": "Compliance Standard Pack manifest",
+  "description": "DRAFT v0.1. Source: P02-S07 §7.1–7.3, FR-PACK-01…11, ADR-0007, ADR-0025. Declarative only; executable extensions are rejected by the platform until enabled by ADR.",
+  "type": "object",
+  "required": ["schemaVersion", "packId", "packVersion", "standard", "assessmentTypes", "sourceRegister", "licensing", "contents", "compatibility", "approval"],
+  "properties": {
+    "schemaVersion": { "const": "1.0" },
+    "packId": { "$ref": "common.schema.json#/$defs/identifier" },
+    "packVersion": { "$ref": "common.schema.json#/$defs/semver" },
+    "displayName": { "$ref": "common.schema.json#/$defs/localizedLabel" },
+    "standard": {
+      "type": "object",
+      "required": ["standardId", "name", "version", "effectiveDate"],
+      "properties": {
+        "standardId": { "$ref": "common.schema.json#/$defs/identifier" },
+        "name": { "$ref": "common.schema.json#/$defs/shortText" },
+        "version": { "type": "string", "maxLength": 32 },
+        "effectiveDate": { "$ref": "common.schema.json#/$defs/date" },
+        "retirementDate": { "$ref": "common.schema.json#/$defs/date" },
+        "transitionPeriods": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["description", "from", "to"],
+            "properties": {
+              "description": { "$ref": "common.schema.json#/$defs/shortText" },
+              "from": { "$ref": "common.schema.json#/$defs/date" },
+              "to": { "$ref": "common.schema.json#/$defs/date" },
+              "requirementIds": { "type": "array", "items": { "$ref": "common.schema.json#/$defs/identifier" } }
+            },
+            "additionalProperties": false
+          }
+        },
+        "kind": { "enum": ["certification", "attestation", "regulatory", "benchmark", "functional_evaluation"], "description": "P02-S06: distinguish certification, attestation, regulatory compliance, benchmarks and functional evaluation." }
+      },
+      "additionalProperties": false
+    },
+    "assessmentTypes": { "type": "array", "minItems": 1, "items": { "type": "object", "required": ["typeId", "name"], "properties": { "typeId": { "$ref": "common.schema.json#/$defs/identifier" }, "name": { "$ref": "common.schema.json#/$defs/shortText" } }, "additionalProperties": false } },
+    "sourceRegister": {
+      "type": "object",
+      "description": "Link to STANDARDS_DEPENDENCY_REGISTER. CI rejects packs whose source status is not Available (FR-PACK-09).",
+      "required": ["registerEntryId", "status", "documents"],
+      "properties": {
+        "registerEntryId": { "$ref": "common.schema.json#/$defs/identifier" },
+        "status": { "const": "available" },
+        "documents": { "type": "array", "minItems": 1, "items": { "type": "object", "required": ["documentId", "documentVersion", "kind"], "properties": { "documentId": { "$ref": "common.schema.json#/$defs/identifier" }, "documentVersion": { "type": "string", "maxLength": 64 }, "kind": { "enum": ["standard", "testing_procedures", "program_guide", "faq", "applicability_criteria", "reporting_template", "assessor_requirements", "laboratory_requirements", "guidance"] }, "sha256": { "$ref": "common.schema.json#/$defs/sha256" } }, "additionalProperties": false } }
+      },
+      "additionalProperties": false
+    },
+    "licensing": {
+      "type": "object",
+      "required": ["usageRights", "fullTextPermitted", "reference"],
+      "properties": {
+        "usageRights": { "enum": ["licensed_commercial_use", "reference_ids_only", "public_domain", "open_licence"] },
+        "fullTextPermitted": { "type": "boolean", "description": "If false, catalogue entries must not carry normative text (requirement-catalogue schema enforces)." },
+        "redistributionPermitted": { "type": "boolean" },
+        "attribution": { "type": "string", "maxLength": 500 },
+        "reference": { "$ref": "common.schema.json#/$defs/shortText" }
+      },
+      "additionalProperties": false
+    },
+    "contents": {
+      "type": "object",
+      "description": "Relative paths inside the signed bundle.",
+      "required": ["requirementCatalogue", "rules", "evidenceDefinitions", "statusMapping"],
+      "properties": {
+        "requirementCatalogue": { "type": "string" },
+        "rules": { "type": "array", "minItems": 1, "items": { "type": "string" } },
+        "evidenceDefinitions": { "type": "string" },
+        "testDefinitions": { "type": "string" },
+        "discovery": { "type": "string", "description": "Required customer facts and discovery questions" },
+        "scopeCategories": { "type": "array", "items": { "type": "object", "required": ["categoryId", "label"], "properties": { "categoryId": { "$ref": "common.schema.json#/$defs/identifier" }, "label": { "$ref": "common.schema.json#/$defs/localizedLabel" }, "inScope": { "enum": ["yes", "no", "investigate"] } }, "additionalProperties": false } },
+        "statusMapping": { "type": "string" },
+        "workflowExtensions": { "type": "array", "items": { "type": "string" } },
+        "uiConfiguration": { "type": "string" },
+        "reportTemplates": { "type": "array", "items": { "type": "string" } },
+        "crossStandardMappings": { "type": "string" },
+        "remediationGuidance": { "type": "string" },
+        "assessorApprovalRequirements": { "type": "string" },
+        "laboratoryRequirements": { "type": "string" },
+        "regressionDataset": { "type": "string" },
+        "aiEvaluationDataset": { "type": "string" }
+      },
+      "additionalProperties": false
+    },
+    "dependencies": { "type": "array", "items": { "type": "object", "required": ["packId", "versionRange"], "properties": { "packId": { "$ref": "common.schema.json#/$defs/identifier" }, "versionRange": { "$ref": "common.schema.json#/$defs/semverRange" } }, "additionalProperties": false } },
+    "compatibility": {
+      "type": "object",
+      "required": ["platformApi", "rulesRuntime"],
+      "properties": {
+        "platformApi": { "$ref": "common.schema.json#/$defs/semverRange" },
+        "rulesRuntime": { "$ref": "common.schema.json#/$defs/semverRange" }
+      },
+      "additionalProperties": false
+    },
+    "executableExtensions": { "type": "array", "maxItems": 0, "description": "Designed but disabled (U-05, FR-PACK-07). Must be empty until an ADR enables extensions." },
+    "migrationFrom": { "type": "array", "items": { "type": "object", "required": ["fromVersion", "notes"], "properties": { "fromVersion": { "$ref": "common.schema.json#/$defs/semver" }, "notes": { "$ref": "common.schema.json#/$defs/longText" } }, "additionalProperties": false } },
+    "approval": { "$ref": "common.schema.json#/$defs/approval" }
+  },
+  "additionalProperties": false
+}

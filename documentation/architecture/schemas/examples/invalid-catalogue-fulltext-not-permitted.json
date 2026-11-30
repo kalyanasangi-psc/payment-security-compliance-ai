@@ -1,0 +1,75 @@
+{
+   "fullTextPermitted" : false,
+   "packId" : "sds-1",
+   "packVersion" : "0.1.0",
+   "requirements" : [
+      {
+         "assessable" : false,
+         "critical" : false,
+         "level" : 1,
+         "requirementId" : "SDS-1",
+         "shortTitle" : "Protect demo data",
+         "sourceRef" : {
+            "documentId" : "SDS-STD",
+            "documentVersion" : "1.0",
+            "location" : "1"
+         },
+         "testingProcedures" : []
+      },
+      {
+         "critical" : true,
+         "level" : 2,
+         "normativeText" : "Demo data stores are encrypted at rest.",
+         "parentId" : "SDS-1",
+         "requirementId" : "SDS-1.1",
+         "shortTitle" : "Encrypt demo data at rest",
+         "sourceRef" : {
+            "documentId" : "SDS-STD",
+            "documentVersion" : "1.0",
+            "location" : "1.1"
+         },
+         "testingProcedures" : [
+            {
+               "procedureId" : "SDS-1.1.a",
+               "procedureTypes" : [
+                  "configuration_evidence",
+                  "document_review"
+               ],
+               "sourceRef" : {
+                  "documentId" : "SDS-STD",
+                  "documentVersion" : "1.0",
+                  "location" : "1.1.a"
+               }
+            }
+         ]
+      },
+      {
+         "critical" : false,
+         "level" : 2,
+         "parentId" : "SDS-1",
+         "requirementId" : "SDS-1.2",
+         "shortTitle" : "Review keys annually",
+         "sourceRef" : {
+            "documentId" : "SDS-STD",
+            "documentVersion" : "1.0",
+            "location" : "1.2"
+         },
+         "testingProcedures" : [
+            {
+               "procedureId" : "SDS-1.2.a",
+               "procedureTypes" : [
+                  "interview",
+                  "document_review"
+               ],
+               "sourceRef" : {
+                  "documentId" : "SDS-STD",
+                  "documentVersion" : "1.0",
+                  "location" : "1.2.a"
+               }
+            }
+         ]
+      }
+   ],
+   "schemaVersion" : "1.0",
+   "standardVersion" : "1.0"
+}

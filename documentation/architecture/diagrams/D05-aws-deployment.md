@@ -1,0 +1,71 @@
+# D05 — AWS Physical Deployment Architecture (one regional cell)
+
+| Status | DRAFT rev 2 — updated after architecture review · 2026-11-30 |
+|---|---|
+| Traceability | P03-S11, P08-S43, P08-S44; ADR-0008, ADR-0010, ADR-0011, ADR-0012, ADR-0021, ADR-0024; region TBD (B-03) |
+
+```mermaid
+flowchart TB
+    USR["Users"] --> CF["CloudFront static portal"]
+    USR --> WAF["AWS WAF"]
+    OPS["Operators"] --> WAFA["WAF admin rules"]
+    DIR["Global tenant directory<br/>tenant to cell, no content"]
+    WAF --> ALB["ALB customer listener"]
+    WAFA --> ALBA["ALB admin listener"]
+    subgraph PROD["Cell production account"]
+        subgraph VPC["Core VPC, 3 AZ"]
+            ALB --> EKS
+            ALBA --> EKS
+            subgraph EKS["EKS - node group per unit, default-deny NetworkPolicy"]
+                NCORE["Core"]
+                NAI["AI"]
+                NEV["Evidence + DLP"]
+                NTC["Testing control"]
+                NCOL["Collectors - egress tier"]
+            end
+            RDS[("RDS / Aurora PostgreSQL Multi-AZ<br/>business DB + checkpoint DB")]
+            VPCE["VPC endpoints: S3, SQS, KMS, Secrets, Bedrock, Logs"]
+            NFW["Network Firewall, per-workload allowlist"]
+            PROXY["SSRF-safe egress proxy"]
+        end
+        PARSE["Fargate parser tasks<br/>no role, no egress"]
+        S3Q[("S3 quarantine + intermediate<br/>unversioned, 24 h")]
+        S3E[("S3 evidence, tenant MRK keys")]
+        KMS["KMS multi-region tenant keys"]
+        SM["Secrets Manager connector secrets"]
+        SQS[("SQS + DLQs")]
+        COG["Cognito customer pool"]
+    end
+    subgraph TEST["Cell testing account"]
+        TQ[("Job + control queues")]
+        WMG["Worker manager"]
+        FG["Fargate tasks per job, own SG, no role"]
+        EC2["Ephemeral EC2 per job, IMDSv2"]
+        TFW["Network Firewall + DNS Firewall, static IPs"]
+        RQ[("Results quarantine")]
+        TVPC["Per-tenant testing VPCs, Phase 4b"]
+    end
+    subgraph SHARED["Shared accounts"]
+        CI["CI: Jenkins + ECR"]
+        SIGN["Pack-signing service"]
+        LOG["Log archive + audit anchors, Object Lock"]
+        WF["Workforce IdP"]
+    end
+    NCORE --> RDS
+    NAI --> RDS
+    NCORE --> S3E
+    NEV --> S3E
+    PARSE --> S3Q
+    NCOL --> PROXY --> NFW
+    NCORE --> TQ
+    TQ --> WMG --> FG
+    WMG --> EC2
+    FG --> TFW --> INET["Authorized public targets"]
+    FG --> RQ
+    TVPC --> VPN["VPN / peering / TGW to customer"]
+    NAI --> VPCE --> BED["Amazon Bedrock"]
+    CI --> EKS
+    EKS --> LOG
+    S3E -.->|"replication to DR region"| DR["DR region, same geography"]
+    RDS -.->|"hourly snapshot copy"| DR
+```

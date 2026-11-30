@@ -1,0 +1,73 @@
+# Commercial and Open-Source Licensing Dependency Register
+
+| Field | Value |
+|---|---|
+| Status | **DRAFT — pending legal review** |
+| Version | 0.1 · 2026-11-30 |
+| Source requirements | §41 (P08-S41), §42, §51, §11; §69 gate 25; CLAUDE.md §3, §7 |
+
+**Not legal advice.** Licence identifiers below come from general knowledge as of drafting and are marked *verify*. Licences change: several projects in this space have moved to AGPL or source-available terms. Confirm each item from the project's current LICENSE file or the vendor's EULA, and record the confirmed version and date before enablement.
+
+Key question for every tool: **may we run it as part of a multi-tenant commercial SaaS on behalf of third parties, and may we ship it inside worker images we operate (or, in future, distribute to customers)?**
+
+## 1. Security testing tools (§41)
+
+| Tool | Category | Licence (verify) | SaaS / service-provider concern | Initial recommendation |
+|---|---|---|---|---|
+| OWASP ZAP | DAST / API | Apache-2.0 | Low | Phase 4a candidate |
+| Burp Suite DAST (ex-Enterprise) | DAST | Commercial | Licence must permit testing third-party targets from our SaaS. Per-agent cost. | Customer-owned integration first; own licence only after review |
+| Nmap | Network discovery | Nmap Public Source License (NPSL) | NPSL restricts some commercial embedding and redistribution. An OEM licence may be needed for SaaS. **High priority to verify.** | Hold until verified |
+| Nessus (Tenable) | Vuln assessment | Commercial EULA | Use on behalf of third parties and MSSP terms differ by product. | Prefer customer-owned Tenable API integration |
+| Greenbone / OpenVAS | Vuln assessment | GPL components; feed terms differ (Community vs Enterprise) | Commercial use of the community feed may be restricted. | Verify; likely Enterprise feed needed |
+| MobSF | Mobile | GPL-3.0 | Running unmodified as a separate process is generally fine. Distribution triggers GPL obligations. | Candidate; isolate as a separate container |
+| Semgrep CE | SAST | Engine LGPL-2.1. **Registry rules have their own licence that may prohibit SaaS/competing use.** | Rules licence is the key risk. | Use engine with self-authored or permissively licensed rules, or customer-owned Semgrep |
+| Checkmarx, Veracode | SAST | Commercial | Customer-owned only | Integration via customer API |
+| Trivy | SCA / container | Apache-2.0 | Low (vuln DB terms to verify) | Candidate |
+| OSV-Scanner | SCA | Apache-2.0 | Low | Candidate |
+| Syft | SBOM | Apache-2.0 | Low | Candidate |
+| Prowler | Cloud | Apache-2.0 | Low | Candidate (runs with tenant STS creds in worker) |
+| Steampipe | Cloud | AGPL-3.0 (verify) | AGPL network-use clause | Avoid unless legal approves |
+| Checkov | IaC | Apache-2.0 | Low | Candidate |
+| Gitleaks | Secrets | MIT | Low. Must never store found secret values (P09-S49). | Candidate |
+| testssl.sh | TLS | GPL-2.0 | Separate-process use | Candidate |
+| JADX | Reverse engineering | Apache-2.0 | Customer authorization for reverse engineering their app | Specialist workflow only |
+| Ghidra | Reverse engineering | Apache-2.0 | Same | Specialist workflow only |
+
+## 2. Platform components (§11, §29, §51)
+
+| Component | Licence (verify) | Note |
+|---|---|---|
+| LangGraph (library) | MIT | The hosted LangGraph Platform/LangSmith is commercial and **not** required (CLAUDE.md §3) |
+| LlamaIndex | MIT | Optional (U-03) |
+| Docling | MIT | Model weights may carry their own licences; verify |
+| BGE-M3 | MIT | Self-host on GPU/CPU, or use Bedrock-hosted embedding instead; data-egress trade-off |
+| pgvector | PostgreSQL licence | — |
+| Drools | Apache-2.0 | — |
+| OPA | Apache-2.0 | — |
+| Pydantic | MIT | — |
+| Microsoft Presidio | MIT | — |
+| NeMo Guardrails | Apache-2.0 | Evaluate value vs complexity |
+| Guardrails AI | Apache-2.0 | Hub validators have mixed licences |
+| LLM Guard | MIT | — |
+| ClamAV | GPL-2.0 | Separate process; signature DB terms |
+| Promptfoo | MIT | Dev/CI evaluation |
+| Ragas | Apache-2.0 | Dev/CI evaluation |
+| DeepEval | Apache-2.0 | Dev/CI evaluation |
+| Spring Boot / Spring Security | Apache-2.0 | — |
+| React | MIT | Enterprise UI library to be chosen (licence check, e.g. MUI X Pro is commercial) |
+| Jenkins | MIT | Plugins vary |
+| Terraform | **BUSL-1.1** since v1.6 (verify) | BUSL restricts offering competing services; internal IaC use is generally fine. OpenTofu (MPL-2.0) is an alternative. Needs an ADR. |
+
+## 3. Model providers and cloud services
+
+| Service | Terms to verify |
+|---|---|
+| AWS Bedrock — Anthropic Claude | Bedrock service terms; model EULA; data not used for training; regional availability; cross-region inference profiles (which can move data across regions); abuse-monitoring retention |
+| Direct Anthropic API / OpenAI | Disabled pending approval (REQUIREMENTS_REVIEW C-01) |
+| AWS penetration testing policy | Testing *from* AWS against customer targets, and testing customers' AWS resources: verify the current AWS policy on permitted services and simulated events (§45 "Compliance with cloud provider testing policies") |
+
+## 4. Actions
+
+1. Legal review of Nmap NPSL, Semgrep rules licence, Greenbone feed, Burp/Nessus service-provider terms and Terraform BUSL. These are the highest-impact items.
+2. Record the confirmed licence, version and review date per tool in the Security Tool Capability Registry (§41 "Licensing requirements").
+3. CI licence-compliance gate (§66) uses this register as its allowlist.

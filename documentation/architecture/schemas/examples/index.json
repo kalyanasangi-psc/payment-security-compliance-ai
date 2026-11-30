@@ -1,0 +1,21 @@
+[
+  { "file": "sample-pack.manifest.json", "schema": "pack-manifest.schema.json", "expect": "valid" },
+  { "file": "sample-catalogue.json", "schema": "requirement-catalogue.schema.json", "expect": "valid" },
+  { "file": "sample-rule-applicability.json", "schema": "rule.schema.json", "expect": "valid" },
+  { "file": "sample-rule-sufficiency.json", "schema": "rule.schema.json", "expect": "valid" },
+  { "file": "sample-evidence-definitions.json", "schema": "evidence-definition.schema.json", "expect": "valid" },
+  { "file": "sample-test-definitions.json", "schema": "security-test-definition.schema.json", "expect": "valid" },
+  { "file": "sample-workflow-extension.json", "schema": "workflow-extension.schema.json", "expect": "valid" },
+  { "file": "sample-ui-configuration.json", "schema": "ui-configuration.schema.json", "expect": "valid" },
+  { "file": "sample-report-template.json", "schema": "report-template.schema.json", "expect": "valid" },
+  { "file": "sample-status-mapping.json", "schema": "status-mapping.schema.json", "expect": "valid" },
+  { "file": "sample-architecture.json", "schema": "customer-architecture.schema.json", "expect": "valid" },
+  { "file": "sample-assessment.json", "schema": "assessment.schema.json", "expect": "valid" },
+  { "file": "sample-evidence-record.json", "schema": "evidence-record.schema.json", "expect": "valid" },
+  { "file": "sample-event.json", "schema": "common-event.schema.json", "expect": "valid" },
+  { "file": "invalid-catalogue-fulltext-not-permitted.json", "schema": "requirement-catalogue.schema.json", "expect": "invalid" },
+  { "file": "invalid-manifest-blocked-source.json", "schema": "pack-manifest.schema.json", "expect": "invalid" },
+  { "file": "invalid-assessment-satisfied-without-sufficient-evidence.json", "schema": "assessment.schema.json", "expect": "invalid" },
+  { "file": "invalid-test-intrusive-without-platform-approver.json", "schema": "security-test-definition.schema.json", "expect": "invalid" },
+  { "file": "invalid-rule-sufficiency-missing-bar.json", "schema": "rule.schema.json", "expect": "invalid" }
+]

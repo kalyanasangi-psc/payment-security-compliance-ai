@@ -1,0 +1,302 @@
+# Data Model
+
+| Field | Value |
+|---|---|
+| Status | **DRAFT — pending approval at Checkpoint B.** Logical model; physical DDL and migrations come in Phase 1. |
+| Version | 0.1 · 2026-11-30 |
+| Sources | P12-S59 (52 entities), P06-S33 (status model), P04-S21 (provenance), P09-S47/S49 (tenancy, privacy), M-06 (retention); ADR-0005, ADR-0008, ADR-0009, ADR-0017, ADR-0019, ADR-0021, ADR-0024, ADR-0025 |
+| Schemas | Interchange schemas in `architecture/schemas/` (assessment, evidence-record, customer-architecture, common-event) |
+| Summary ERD | D22 |
+
+## 1. Conventions
+
+- **Store:** PostgreSQL in Core (business, evidence metadata, knowledge, audit, LLM trace store) and a separate checkpoint database owned by the AI service (ADR-0003, ADR-0021). Objects in S3.
+- **Keys:** UUID v7 primary keys (time-ordered). Natural ids (requirement ids, rule ids) are unique within their pack version.
+- **Tenancy:** every tenant-owned table has `tenant_id NOT NULL`, **FORCE RLS** with a fail-closed policy (`tenant_id = current_setting('app.tenant_id', true)::uuid`, which yields no rows when unset). Only Core sets the setting (ADR-0008, ADR-0021).
+- **Versioning styles:** **Immutable-versioned** (new row per version; old rows never updated) · **Append-only** (insert only) · **Mutable with history** (current row + history table via trigger) · **Reference** (platform data, versioned by pack/knowledge release).
+- **Encryption:** storage encryption everywhere; columns marked **E** are envelope-encrypted with the tenant data key (ADR-0008).
+- **Audit:** every state change emits an `audit_event` and, where relevant, a domain event through the outbox (ADR-0002, ADR-0017).
+
+## 2. Entity catalogue
+
+Columns: owner module · T = tenant-scoped · versioning · retention class (§5) · classification (§6).
+
+### 2.1 Tenancy, identity, commercial
+
+| Entity | Owner | T | Versioning | Retention | Class. | Key attributes |
+|---|---|---|---|---|---|---|
+| Tenant | tenancy | — | Mutable with history | R-TEN | Internal | id, name, geography, home_cell, dr_region, kms_key_arn, status |
+| Organization | tenancy | ✓ | Mutable with history | R-TEN | Internal | id, tenant_id, name, idp_ids |
+| User | identity-access | — | Mutable with history | R-TEN | Confidential | id, subject, idp_id, email (E), status |
+| Role | identity-access | — | Reference | — | Internal | 12 roles of P09-S48 |
+| Membership *(added, ADR-0009)* | identity-access | ✓ | Mutable with history | R-AUD | Internal | user_id, tenant_id, scope (org/product/env/assessment), roles, valid_from, valid_to, granted_by, kind (member, external_assessor, lab, partner, support) |
+| Subscription | commercial | ✓ | Mutable with history | R-COM | Internal | plan, term, status |
+| Entitlement | commercial | ✓ | Mutable with history | R-COM | Internal | pack_ids, assessment quota, features, testing credits |
+| Usage Record | commercial | ✓ | Append-only | R-COM | Internal | metric, quantity, period, cost |
+| Quota Counter *(added, ADR-0026)* | commercial | ✓ | Mutable | — | Internal | key, window, count, lease_until |
+
+### 2.2 Customer environment and architecture
+
+| Entity | Owner | T | Versioning | Retention | Class. | Key attributes |
+|---|---|---|---|---|---|---|
+| Product | tenancy | ✓ | Mutable with history | R-ASM | Confidential | id, org_id, name, type |
+| Environment | tenancy | ✓ | Mutable with history | R-ASM | Confidential | id, product_id, kind (prod, test…) |
+| Architecture Version | architecture-model | ✓ | Immutable-versioned | R-ASM | Restricted | env_id, version_no, previous_id, confirmed_by/at |
+| Component | architecture-model | ✓ | Immutable-versioned (per arch version) | R-ASM | Restricted | element_id, type (16 types), name, component_version |
+| Component Relationship | architecture-model | ✓ | Immutable-versioned | R-ASM | Restricted | from, to, type |
+| Payment Data Flow | architecture-model | ✓ | Immutable-versioned | R-ASM | Restricted | kind, data_types (no values), path |
+| Trust Boundary | architecture-model | ✓ | Immutable-versioned | R-ASM | Restricted | name, members |
+| Customer Fact | architecture-model | ✓ | Append-only (superseded flag) | R-ASM | Restricted | subject_ref, key, value (JSONB), **label** (verified/declaration/inference/unknown/contradiction), sources |
+| Connection *(added, ADR-0023)* | connections | ✓ | Mutable with history | R-ASM | Confidential | provider, base_url, allowlist, secret_arn, external_id, verified_at |
+| Chat Message *(added, ADR-0003)* | assessment-lifecycle | ✓ | Append-only | R-ASM | Restricted | thread_id, role, content (**E**, DLP-cleaned) |
+
+### 2.3 Standards, packs, knowledge, rules
+
+| Entity | Owner | T | Versioning | Retention | Class. | Key attributes |
+|---|---|---|---|---|---|---|
+| Compliance Standard | pack-registry | — | Reference | R-REF | Internal | standard_id, name, kind |
+| Compliance Pack | pack-registry | — | Reference | R-REF | Internal | pack_id |
+| Pack Version | pack-registry | — | Immutable-versioned | R-REF | Internal | version, state (draft…published/advisory/withdrawn), bundle_digest, signature, licensing |
+| Pack Advisory *(added, ADR-0025)* | pack-registry | — | Append-only | R-REF | Internal | pack_version_id, severity, description, raised_by, affected_requirements |
+| Requirement | pack-registry | — | Reference (per pack version) | R-REF | Licensed* | requirement_id, parent_id, level, short_title, source_ref, critical, normative_text (only if licensed), paraphrase |
+| Testing Procedure | pack-registry | — | Reference | R-REF | Licensed* | procedure_id, procedure_types, source_ref |
+| Common Control | common-controls | — | Reference | R-REF | Internal | control_id, description (source open, B-06) |
+| Requirement Mapping | common-controls | — | Reference | R-REF | Internal | requirement → control / requirement, approval |
+| Rule | rules-runtime | — | Reference | R-REF | Internal | rule_id, type |
+| Rule Version | rules-runtime | — | Immutable-versioned | R-REF | Internal | 17 P06-S31 fields, logic, approval, regression cases |
+| Rules Runtime Version *(added, ADR-0025)* | rules-runtime | — | Immutable-versioned | R-REF | Internal | version, function library digest, fact-resolver schema digest |
+| Knowledge Document | knowledge | — | Immutable-versioned | R-REF | Licensed* | source, version, dates, licence, hash, approval |
+| Prompt Version | ai (registered in Core) | — | Immutable-versioned | R-REF | Internal | prompt_id, version, template digest, approval |
+| Model Configuration | ai (registered in Core) | — | Immutable-versioned | R-REF | Internal | provider, model_id, parameters, geography policy |
+| Workflow Version | assessment-lifecycle | — | Immutable-versioned | R-REF | Internal | graph versions, state-machine version |
+
+\* Licensed: access restricted by the knowledge licence (B-01); never exported to tenants beyond what the licence allows.
+
+### 2.4 Assessments and decisions
+
+| Entity | Owner | T | Versioning | Retention | Class. | Key attributes |
+|---|---|---|---|---|---|---|
+| Assessment | assessment-lifecycle | ✓ | Mutable (pointer to current version) | R-ASM | Confidential | env_id, name, current_version_id |
+| Assessment Version | assessment-lifecycle | ✓ | Immutable-versioned | R-ASM | Confidential | version_no, supersedes, lifecycle_state, pins (pack, rules runtime, knowledge, workflow, prompts, model, DLP) |
+| Scope Decision | compliance-intelligence | ✓ | Append-only (supersession chain) | R-ASM | Restricted | component_ref, category, decision, justification, evidence_refs, proposed_by, guardrail_result, approval_id |
+| Applicability Decision | compliance-intelligence | ✓ | Append-only | R-ASM | Confidential | requirement_id, status, justification, rule_evaluations, approval_id |
+| Requirement Status *(projection, ADR-0025)* | assessment-lifecycle | ✓ | Mutable, every change via transition service + history | R-ASM | Confidential | 7 status dimensions (§3), human_acceptance, verification_id |
+| Human Review | review-approval | ✓ | Append-only | R-ASM | Confidential | subject_ref, reviewer, decision, rationale, step_up_evidence |
+| Approval | review-approval | ✓ | Append-only; granted approvals immutable | R-ASM | Confidential | kind (pending request / forward authorization / granted), validity window, approver, SoD check |
+| Verification Result | verification | ✓ | Append-only | R-ASM | Confidential | original AI conclusion, deterministic result, verification graph result, human decision, rationale |
+
+### 2.5 Evidence
+
+| Entity | Owner | T | Versioning | Retention | Class. | Key attributes |
+|---|---|---|---|---|---|---|
+| Evidence Requirement | evidence-planning | ✓ | Append-only per assessment version | R-ASM | Confidential | definition_id, requirement/procedure, owner, due_date, status |
+| Evidence Record | evidence-metadata | ✓ | Mutable pointer | R-EVD | Confidential | current_version_id |
+| Evidence Version | evidence-metadata | ✓ | Immutable-versioned | R-EVD | Restricted | object_key, hash, trust_level, classification, validity |
+| Evidence Provenance | evidence-metadata | ✓ | Immutable (1:1 version) | R-EVD | Confidential | 23 P04-S21 fields, pipeline (scan, parser, DLP version/outcome) |
+| Evidence Mapping | evidence-metadata | ✓ | Append-only | R-EVD | Confidential | evidence_version → requirement / definition / finding, per-standard validation (reuse) |
+| Evidence Chunk *(added, ADR-0005)* | retrieval | ✓ (partitioned) | Immutable | R-EVD | Restricted | evidence_version_id, text, tsvector, embedding, embedding_model_version |
+| Evidence Collection Job | evidence-planning | ✓ | Mutable with history | R-OPS | Internal | connection_id, capability, status, idempotency_key |
+
+### 2.6 Security testing
+
+| Entity | Owner | T | Versioning | Retention | Class. | Key attributes |
+|---|---|---|---|---|---|---|
+| Security Test Definition | test-catalogue | — | Reference | R-REF | Internal | 25 P08-S40 fields |
+| Security Tool | tool-registry | — | Reference | R-REF | Internal | 12 P08-S41 attributes, confirmed licence |
+| Target Ownership Proof *(added, ADR-0022)* | test-planning | ✓ | Append-only | R-AUD | Confidential | target, method, evidence, verified_at, expires_at |
+| Security Test Plan | test-planning | ✓ | Immutable-versioned | R-ASM | Confidential | tests, targets, profiles, windows |
+| Security Test Authorization | authorization | ✓ | Append-only | R-AUD | Confidential | signatory, approvers, signed document hash, validity, intrusive approval |
+| Security Test Job | job-manager | ✓ | Mutable with history | R-ASM | Confidential | signed job digest, status, tool version, timestamps |
+| Security Test Result | result intake | ✓ | Immutable | R-ASM | Restricted | evidence_version_id (raw after DLP), normalised summary, coverage, limitations |
+| Security Finding | findings-remediation | ✓ | Mutable with history | R-ASM | Confidential | severity, target, normalised data, mapping |
+
+### 2.7 Findings, remediation, reports
+
+| Entity | Owner | T | Versioning | Retention | Class. | Key attributes |
+|---|---|---|---|---|---|---|
+| Compliance Finding | findings-remediation | ✓ | Mutable with history | R-ASM | Confidential | 15 P11-S57 fields |
+| Remediation | findings-remediation | ✓ | Mutable with history | R-ASM | Confidential | 9 P05-S25 fields, closure evidence, retest |
+| Report | reporting | ✓ | Immutable-versioned | R-RPT | Confidential | type, label, format, object_key, pins snapshot |
+
+### 2.8 Platform, audit, operations
+
+| Entity | Owner | T | Versioning | Retention | Class. | Key attributes |
+|---|---|---|---|---|---|---|
+| Audit Event | audit | ✓ / platform | Append-only | R-AUD | Confidential | actor, action, subject, outcome, correlation_id, merkle batch |
+| Outbox Event *(added, ADR-0002)* | each module | ✓ | Append-only, purged after relay | R-OPS | Internal | common-event payload |
+| LLM Trace *(added, ADR-0013)* | ai (stored in Core) | ✓ | Append-only | R-LLM | Restricted | prompt/response (**E**), model, tokens, cost |
+
+Total: the 52 entities of P12-S59 plus 11 supporting entities (10 marked *added*, 1 *projection*).
+
+## 3. Assessment status model (P06-S33)
+
+Seven independent dimensions per requirement, plus the assessment lifecycle. Each dimension changes only through Core's transition service (ADR-0025).
+
+| Dimension | Values |
+|---|---|
+| Applicability | undetermined · applicable · conditionally_applicable · not_applicable_pending_approval · not_applicable |
+| Evidence collection | not_requested · requested · partially_collected · collected · blocked |
+| Evidence validation | not_validated · sufficient · insufficient · missing · outdated · conflicting · invalid · specialist_review_required |
+| Security testing | not_required · planned · awaiting_authorization · authorized · running · pending_results · completed · blocked · cancelled |
+| Finding | not_assessed · assessment_in_progress · satisfied · not_satisfied · insufficient_evidence · missing_evidence · conflicting_evidence · not_applicable · undetermined · blocked · specialist_review_required · assessor_review_required |
+| Remediation | none · open · in_progress · closure_submitted · closed |
+| Approval | not_required · pending · accepted · rejected · superseded |
+
+### 3.1 Finding transitions (guarded)
+
+```mermaid
+stateDiagram-v2
+    [*] --> not_assessed
+    not_assessed --> assessment_in_progress
+    assessment_in_progress --> missing_evidence: no mapped evidence
+    assessment_in_progress --> insufficient_evidence: below trust level or procedure types
+    assessment_in_progress --> conflicting_evidence: contradiction detected
+    assessment_in_progress --> not_satisfied: rule fail confirmed
+    assessment_in_progress --> specialist_review_required
+    assessment_in_progress --> assessor_review_required: declaration or AI only
+    assessment_in_progress --> satisfied: guardrail pass + sufficient evidence
+    assessment_in_progress --> blocked: access or authorization missing
+    missing_evidence --> assessment_in_progress: evidence added
+    insufficient_evidence --> assessment_in_progress: evidence added
+    conflicting_evidence --> assessment_in_progress: resolved
+    specialist_review_required --> assessment_in_progress
+    assessor_review_required --> assessment_in_progress
+    blocked --> assessment_in_progress: access granted
+    not_satisfied --> assessment_in_progress: remediation closure submitted
+    satisfied --> assessment_in_progress: new evidence invalidates
+```
+
+Guard rules (enforced in the transition service and mirrored in `assessment.schema.json`):
+
+1. `satisfied` requires applicability `applicable` or `conditionally_applicable` (resolved before reporting), validation `sufficient` per the pack sufficiency rule, and — for critical requirements — a verification record. It is shown in issued reports only after per-requirement human acceptance.
+2. `not_applicable` requires applicability `not_applicable` with a granted approval. Missing evidence can never produce it.
+3. No transition from `missing_evidence` directly to `not_satisfied`: missing evidence is not a confirmed failure.
+4. `blocked` is never treated as passed for coverage.
+5. Any change after an assessment version is approved creates a **new assessment version**.
+
+### 3.2 Assessment lifecycle
+
+created → discovery → profile_confirmation → scoping → scope_review → applicability → planning → collection → testing_authorization → pending_test_results → validation → verification → gap_analysis → reporting → remediation → final_review → approved_readiness → monitoring (and cancelled). Back-edges follow D06. Completion (`approved_readiness`) is blocked while coverage gaps, unresolved conditional applicability or pending approvals remain (FR-ASM-07, FR-COV-03).
+
+## 4. Domain ERDs
+
+Summary of all entities: **D22**. Detailed relationships by domain:
+
+### 4.1 Tenancy and architecture
+
+```mermaid
+erDiagram
+    TENANT ||--o{ ORGANIZATION : has
+    TENANT ||--o{ MEMBERSHIP : grants
+    USER ||--o{ MEMBERSHIP : holds
+    MEMBERSHIP }o--o{ ROLE : assigns
+    ORGANIZATION ||--o{ PRODUCT : owns
+    PRODUCT ||--o{ ENVIRONMENT : deploys
+    ENVIRONMENT ||--o{ ARCHITECTURE_VERSION : versions
+    ENVIRONMENT ||--o{ CONNECTION : integrates
+    ARCHITECTURE_VERSION ||--o{ COMPONENT : contains
+    ARCHITECTURE_VERSION ||--o{ COMPONENT_RELATIONSHIP : contains
+    ARCHITECTURE_VERSION ||--o{ PAYMENT_DATA_FLOW : contains
+    ARCHITECTURE_VERSION ||--o{ TRUST_BOUNDARY : contains
+    ENVIRONMENT ||--o{ CUSTOMER_FACT : describes
+    TENANT ||--o{ SUBSCRIPTION : buys
+    SUBSCRIPTION ||--o{ ENTITLEMENT : grants
+    TENANT ||--o{ USAGE_RECORD : meters
+```
+
+### 4.2 Packs, assessments and decisions
+
+```mermaid
+erDiagram
+    COMPLIANCE_STANDARD ||--o{ COMPLIANCE_PACK : implemented_by
+    COMPLIANCE_PACK ||--o{ PACK_VERSION : versions
+    PACK_VERSION ||--o{ PACK_ADVISORY : flagged_by
+    PACK_VERSION ||--o{ REQUIREMENT : defines
+    REQUIREMENT ||--o{ TESTING_PROCEDURE : has
+    PACK_VERSION ||--o{ RULE_VERSION : contains
+    RULE ||--o{ RULE_VERSION : versions
+    ENVIRONMENT ||--o{ ASSESSMENT : assessed
+    ASSESSMENT ||--o{ ASSESSMENT_VERSION : versions
+    ASSESSMENT_VERSION }o--o{ PACK_VERSION : pins
+    ASSESSMENT_VERSION }o--|| RULES_RUNTIME_VERSION : pins
+    ASSESSMENT_VERSION }o--|| WORKFLOW_VERSION : pins
+    ASSESSMENT_VERSION ||--o{ SCOPE_DECISION : records
+    ASSESSMENT_VERSION ||--o{ APPLICABILITY_DECISION : records
+    ASSESSMENT_VERSION ||--o{ REQUIREMENT_STATUS : projects
+    REQUIREMENT ||--o{ REQUIREMENT_STATUS : about
+    ASSESSMENT_VERSION ||--o{ HUMAN_REVIEW : reviewed_in
+    HUMAN_REVIEW ||--o{ APPROVAL : results_in
+    REQUIREMENT_STATUS ||--o{ VERIFICATION_RESULT : verified_by
+```
+
+### 4.3 Evidence, testing and findings
+
+```mermaid
+erDiagram
+    ASSESSMENT_VERSION ||--o{ EVIDENCE_REQUIREMENT : needs
+    EVIDENCE_RECORD ||--o{ EVIDENCE_VERSION : versions
+    EVIDENCE_VERSION ||--|| EVIDENCE_PROVENANCE : has
+    EVIDENCE_VERSION ||--o{ EVIDENCE_CHUNK : indexed_as
+    EVIDENCE_REQUIREMENT ||--o{ EVIDENCE_MAPPING : satisfied_by
+    EVIDENCE_VERSION ||--o{ EVIDENCE_MAPPING : supports
+    CONNECTION ||--o{ EVIDENCE_COLLECTION_JOB : runs
+    ASSESSMENT_VERSION ||--o{ SECURITY_TEST_PLAN : has
+    SECURITY_TEST_DEFINITION ||--o{ SECURITY_TEST_PLAN : planned_in
+    SECURITY_TEST_PLAN ||--o{ TARGET_OWNERSHIP_PROOF : requires
+    SECURITY_TEST_PLAN ||--o{ SECURITY_TEST_AUTHORIZATION : authorized_by
+    SECURITY_TEST_PLAN ||--o{ SECURITY_TEST_JOB : executes
+    SECURITY_TOOL ||--o{ SECURITY_TEST_JOB : used_by
+    SECURITY_TEST_JOB ||--o{ SECURITY_TEST_RESULT : produces
+    SECURITY_TEST_RESULT ||--|| EVIDENCE_VERSION : stored_as
+    SECURITY_TEST_RESULT ||--o{ SECURITY_FINDING : yields
+    ASSESSMENT_VERSION ||--o{ COMPLIANCE_FINDING : produces
+    COMPLIANCE_FINDING ||--o{ REMEDIATION : tracked_by
+    ASSESSMENT_VERSION ||--o{ REPORT : publishes
+```
+
+## 5. Retention model (M-06, NFR-PRV-03 — proposals)
+
+| Class | Applies to | Default | Tenant-configurable | After tenant deletion |
+|---|---|---|---|---|
+| R-TEN | Tenant, organization, user | Life of tenant | No | Logical delete; metadata in audit |
+| R-ASM | Assessments, decisions, architecture, plans, findings, chat | Assessment cycle + 3 years | Yes (min cycle + 1 y) | Logical delete + crypto-shred (ADR-0024) |
+| R-EVD | Evidence records, versions, chunks | Assessment cycle + 3 years | Yes | Logical delete + crypto-shred |
+| R-RPT | Reports | 7 years | Yes (min 3 y) | Exported, then deleted |
+| R-AUD | Audit events, memberships, authorizations, ownership proofs | 7 years | No | Reduced to non-content metadata, kept 7 years (ADR-0017) |
+| R-LLM | LLM traces | 30 days | No (shorter allowed) | Crypto-shred |
+| R-OPS | Jobs, outbox | 90 days | No | Deleted |
+| R-COM | Subscription, usage | 7 years (financial records) | No | Retained for accounting, no evidence content |
+| R-REF | Packs, rules, knowledge, prompts | Indefinite (history preserved) | — | Not tenant data |
+| Checkpoints | LangGraph state | ≤ 30 days after workflow closure | No | Crypto-shred |
+| Quarantine | Untrusted uploads | ≤ 24 h, unversioned, no backup | No | — |
+
+Backups and snapshots expire within 35 days, which bounds every "deleted" claim (ADR-0024). Values need legal confirmation (NFR-OP-02).
+
+## 6. Classification model
+
+| Class | Meaning | Examples | Controls |
+|---|---|---|---|
+| Public | Published material | Marketing, public docs | None beyond integrity |
+| Internal | Platform operational data | Pack metadata, usage, quotas | Authenticated access |
+| Confidential | Customer business data | Assessments, findings, evidence metadata, reports | Tenant RLS + ABAC, tenant key for objects |
+| Restricted | Customer technical detail and content | Architecture models (CDE maps), evidence content and chunks, chat, LLM traces, test results | Confidential controls + DLP before storage, column encryption where non-searchable, no export to logs, need-to-know |
+| Prohibited (never stored) | PCI-prohibited and secret data | Full PAN (by default), SAD, PINs, PIN blocks, private/secret keys, passwords, tokens, production transaction payloads | Rejected or redacted by DLP before persistence (ADR-0010) |
+| Licensed | Third-party copyrighted standards | Normative text, testing procedures | Licence-bound access; never returned beyond licence terms |
+
+## 7. Integrity constraints (highlights)
+
+- `tenant_id` of every child equals its parent's (composite foreign keys include `tenant_id`).
+- `assessment_version.pins` reference existing published or superseded pack versions and rules-runtime versions; withdrawn versions cannot be newly pinned.
+- `approval` rows with kind `granted` cannot be updated (trigger); supersession creates a new row in a new assessment version.
+- `requirement_status` updates only through the transition-service role (DB grant), with a history row per change.
+- `evidence_version` with trust level `T0_ai_generated_draft` cannot appear in a sufficiency rule's evidence set.
+- `audit_event`: INSERT only for application roles.
+
+## 8. Open items
+
+| ID | Item |
+|---|---|
+| DM-O1 | Physical partitioning of `evidence_chunk` beyond ~1,000 tenants (ADR-0005) |
+| DM-O2 | Retention values need legal confirmation (NFR-OP-02) |
+| DM-O3 | Common Control Library structure depends on B-06 |
+| DM-O4 | Aurora vs RDS (HLD-O7) affects storage and backup mechanics, not the logical model |

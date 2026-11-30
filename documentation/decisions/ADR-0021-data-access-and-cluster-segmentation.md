@@ -1,0 +1,25 @@
+# ADR-0021 — Data-access boundaries and core cluster segmentation
+
+| Status | Proposed · 2026-11-30 (resolves AR-01, AR-20) |
+|---|---|
+| Sources | P09-S47, P09-S53, P05-S27, R-04, R-07 |
+
+**Decision.**
+1. **Who may hold database credentials**
+
+| Unit | Business / evidence / knowledge DB | Checkpoint DB | Notes |
+|---|---|---|---|
+| Core backend | Read/write, sets tenant context | — | Only unit that sets `app.tenant_id` |
+| AI orchestration | **None** — all data through Core tools | Read/write (own DB) | ADR-0003, ADR-0005 |
+| Evidence collection (DLP stage) | None — writes through Core evidence API | — | ADR-0010 |
+| Testing control plane | None — through Core API | — | |
+| Workers / parsers | None | — | No IAM role |
+
+2. **EKS segmentation** in the core cluster: a node group per unit (Core, AI, Evidence/DLP, Testing control, Collectors) with taints; **default-deny NetworkPolicy** (VPC CNI network policy) with explicit flows only; **security groups for pods** so only Core pods and the AI checkpoint role reach RDS on their own databases.
+3. **Egress control:** all core-VPC internet egress passes AWS Network Firewall with a per-workload domain allowlist. Bedrock is reachable only through its VPC endpoint, whose security group admits only AI pods and whose endpoint policy restricts to approved model ARNs. Collectors use the dedicated egress tier of ADR-0023.
+4. The web portal is static (CloudFront + S3). There is no "portal-api"; APIs are served by Core (AR-20).
+
+**Alternatives.** Separate clusters per unit (higher ops cost; revisit if a unit needs a different security posture).
+**Security.** The most injection-exposed service cannot reach tenant data except through Core's authorization.
+**Cost.** Extra node groups; Network Firewall endpoints.
+**Requirement impact.** FR-IAM-04, FR-KNOW-03, NFR-SEC-01.
