@@ -2,8 +2,8 @@
 
 | Field | Value |
 |---|---|
-| Current phase | **Phase 0 — Architecture and Planning** (no production code permitted until approval; CLAUDE.md §12) |
-| Architecture approval | **Not granted** |
+| Current phase | **Phase 0 complete → Phase 1 (Core Platform Foundation) authorised.** Phase 2 needs B-01/B-02; synthetic data only (CLAUDE.md §6). |
+| Architecture approval | **Granted 2026-11-30** by the product owner (Checkpoint B; `planning/APPROVAL_DECISIONS.md`) |
 | Last updated | 2026-11-30 |
 
 ## Phase 0 progress
@@ -17,7 +17,7 @@
 | 4 | HLD, ADRs, 26 Mermaid diagrams (`architecture/HLD.md`, `decisions/ADR-0001…0027`, `architecture/diagrams/D01…D26`) | Done (draft, pending Checkpoint B). All 26 diagrams parsed and rendered with mermaid 10.9.1 in the in-app browser (1 syntax fix in D11). All FR/NFR/ADR/section references resolve. Open: ADR-0006 embedding model, ADR-0014 IaC licence; ADR-0011 is a deviation needing approval.  **Independent review 2026-11-30: 37 findings (2 Critical, 13 High) all resolved in design — HLD v0.2, ADR-0001…0027, FRS v0.2 (189 FRs), NFRS v0.2 (77 NFRs), diagrams rev 2 re-rendered 26/26. See `review/ARCHITECTURE_REVIEW.md`.** |
 | 5 | Pack framework/SDK spec, JSON Schemas, data model/ERD (`architecture/COMPLIANCE_PACK_FRAMEWORK.md`, `COMPLIANCE_PACK_SDK.md`, `DATA_MODEL.md`, `architecture/schemas/` 14 schemas + 19 examples, `compliance-packs/pci-dss/README.md` skeleton) | Done (draft, pending Checkpoint B). Schemas validated with Ajv 8.17.1: 14/14 meta-valid and compiling; 14/14 valid examples pass, 5/5 invalid rejected. 5 new Mermaid diagrams render. PCI DSS content BLOCKED (B-01). |
 | 6 | LLD, OpenAPI skeleton, internal tool contracts, security architecture, threat model (`architecture/LLD.md`, `api/openapi-core.yaml` 58 operations, `api/agent-tools.json` + `INTERNAL_TOOL_CONTRACTS.md` 41 tools, `SECURITY_ARCHITECTURE.md`, `THREAT_MODEL.md` 50 threats) | Done (draft, pending independent security review and Checkpoint B). OpenAPI valid against OAS 3.1 meta-schema (Ajv; `$dynamicRef` neutralised, schema objects compiled strictly: 127/127); 222 refs resolve; no tenant parameters; 82 tool schemas compile; all 28 P12-S60 tools covered. |
-| 7 | RTM, roadmap, estimates, risk register, release gates, dev subagent specs, approval decisions | Not started |
+| 7 | RTM, roadmap, estimates, risk register, release gates, dev subagent specs, approval decisions (`requirements/REQUIREMENT_TRACEABILITY_MATRIX.csv` + `.md` 2,490/2,490 statements; `planning/` ROADMAP, ESTIMATES, RISK_REGISTER, RELEASE_GATES, TEST_STRATEGY, CUSTOMER_RESPONSIBILITY_MATRIX, DEV_SUBAGENTS, APPROVAL_DECISIONS) | Done (draft). **Checkpoint B package ready. Independent security review done 2026-11-30: 27 findings (1 Critical, 8 High) all resolved in design (`review/SECURITY_REVIEW.md`): ADR-0028…0030 added, 10 ADRs revised, OpenAPI v0.2 (74 operations), 44 agent tools, FRS v0.3 (193), threat model v0.2 (58 threats); re-validated; the five verify items confirmed against AWS docs and LangGraph source (ADR revisions applied). Ready for Checkpoint B decisions.** |
 
 ## Blockers
 
@@ -40,6 +40,7 @@ In-scope packs: PCI DSS (reference), MPoC, PIN, Secure SLC, Secure Software. **P
 | SD-01 | Exclude PCI TSP and PCI 3DS Core packs | 2026-11-30 |
 | SD-02 | Master requirements revised to v1.2 (TSP/3DS removed); v1.1 retained | 2026-11-30 |
 | CP-A | Checkpoint A: all review proposals accepted (C, M, A, U items; ID scheme) | 2026-11-30 |
+| CP-B | Checkpoint B: architecture, contracts, security design, RTM, roadmap, estimates, gates and policy defaults PD-01…PD-06 approved; PD-07 (TSP/3DS) unchanged as deferred | 2026-11-30 |
 
 ## Open decisions
 
@@ -50,3 +51,21 @@ See `review/REQUIREMENTS_REVIEW.md` §7 (outcomes) and blockers B-01, B-02, B-03
 | ID | Blocker | Resolution |
 |---|---|---|
 | B-04 | Xcode Command Line Tools not installed | Installed 2026-11-30 (CLT for Xcode 26.6; git 2.50.1, Python 3.9.6). Git repository initialised. |
+
+## Phase 1 — Core Platform Foundation (authorised 2026-11-30)
+
+Development setup created: `.claude/agents/` (10), `.claude/rules/` (7), `.claude/skills/` (6), `.claude/settings.json` (denies access to licensed standards and edits to the requirements baseline).
+
+Proposed increments (each planned in Plan Mode, small reviewable changes, security review for sensitive paths):
+
+| # | Increment | Exit evidence |
+|---|---|---|
+| 1.1 | Repository scaffolding per HLD §5; build tooling (Gradle, uv/pytest, Vite); CI skeleton with secret scan, SAST, SCA, SBOM; Gitleaks and `.claude` hooks | Green CI on an empty skeleton |
+| 1.2 | Core: tenancy, memberships, BFF sessions (ADR-0028), tenant context + FORCE RLS, audit insert path | Isolation and session suites pass |
+| 1.3 | Core: assessment lifecycle, transition service with guards G1–G15, review queue | Guard test suite passes |
+| 1.4 | Pack registry, schemas, `psc-pack` CLI, sample SDS-1 pack, rules runtime (CEL pilot) | Sample pack installs and assesses with no core change |
+| 1.5 | Evidence pipeline: quarantine, scanner, microVM parser, DLP service | Malicious-file and DLP corpora pass |
+| 1.6 | AI service: LangGraph runtime, gateway (Bedrock, fake LLM locally), Core tool API, output sinks | Injection and tool-abuse suites pass on synthetic data |
+| 1.7 | Infrastructure: one cell in dev (IaC), KMS policies, DR drill | Gate #22 drill report |
+
+Pre-requisites still open: B-03 launch geography (needed for 1.7), ADR-0014 IaC licence (needed for 1.7), Docker Desktop for local development, AWS dev account approval (cost, CLAUDE.md §10).

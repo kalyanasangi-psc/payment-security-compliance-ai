@@ -16,9 +16,9 @@
 | [ADR-0007](ADR-0007-rules-engine-cel.md) | Normative rules in Java with CEL + decision tables | Proposed | — |
 | [ADR-0008](ADR-0008-tenancy-pool-rls-cmk.md) | Pool tenancy with RLS and per-tenant KMS keys | Proposed | — |
 | [ADR-0009](ADR-0009-identity-cognito-abac.md) | Identity: IdP-bound tenants, memberships, workforce IdP for operators |  Proposed | — |
-| [ADR-0010](ADR-0010-dlp-parser-sandbox.md) | Untrusted content pipeline: quarantine, microVM parser, independent DLP |  Proposed | — |
+| [ADR-0010](ADR-0010-dlp-parser-sandbox.md) | Untrusted content pipeline: quarantine, microVM parser (incl. OCR), independent DLP |  Proposed | — |
 | [ADR-0011](ADR-0011-edge-alb-waf.md) | Edge: ALB + WAF instead of API Gateway + NGINX | Proposed | — |
-| [ADR-0012](ADR-0012-testing-workers-isolation.md) | Testing workers: signed jobs, no return path, per-task network control |  Proposed | — |
+| [ADR-0012](ADR-0012-testing-workers-isolation.md) | Testing workers: signed jobs, out-of-task egress proxy, stateless kill switch |  Proposed | — |
 | [ADR-0013](ADR-0013-observability-otel.md) | OpenTelemetry → ADOT → CloudWatch with scrubbing | Proposed | — |
 | [ADR-0014](ADR-0014-iac-terraform-opentofu.md) | IaC tool: Terraform or OpenTofu | Proposed — **decision open** (legal) | Licence review |
 | [ADR-0015](ADR-0015-cicd-jenkins-signing.md) | Jenkins with ephemeral agents; signed artefacts and packs | Proposed | — |
@@ -28,9 +28,12 @@
 | [ADR-0019](ADR-0019-architecture-model-postgresql.md) | Customer architecture model in PostgreSQL, no graph DB | Proposed | — |
 | [ADR-0020](ADR-0020-reference-architecture-deviations.md) | Recorded deviations from the master reference architecture | Proposed | Checkpoint A |
 | [ADR-0021](ADR-0021-data-access-and-cluster-segmentation.md) | Data-access boundaries and core cluster segmentation | Proposed | 0003, 0005, 0008 |
-| [ADR-0022](ADR-0022-target-ownership-and-test-authorization.md) | Target ownership verification and two-person test authorization | Proposed | 0012, B-05 |
+| [ADR-0022](ADR-0022-target-ownership-and-test-authorization.md) | Target authority model (hostname vs IP) and two-person authorization | Proposed | 0012, B-05 |
 | [ADR-0023](ADR-0023-connectors-credentials-egress.md) | Outbound connectors: credentials, SSRF-safe egress, sandboxed rendering | Proposed | 0021 |
 | [ADR-0024](ADR-0024-regional-cells-keys-dr-deletion.md) | Regional cells, tenant keys, DR and honest deletion | Proposed | B-03, HLD-O7 |
 | [ADR-0025](ADR-0025-assessment-lifecycle-guarded-transitions.md) | Assessment lifecycle state machine and guarded transitions | Proposed | 0003, 0007 |
 | [ADR-0026](ADR-0026-tenant-quotas-fairness.md) | Per-tenant quotas, rate limits and fair sharing | Proposed | 0004 |
 | [ADR-0027](ADR-0027-platform-pci-scope-and-real-data-gates.md) | Platform PCI/TPSP scope and gates before real customer data | Proposed | — |
+| [ADR-0028](ADR-0028-sessions-tokens-step-up.md) | Browser sessions (BFF), token types and transaction-bound step-up | Proposed | 0009 |
+| [ADR-0029](ADR-0029-ai-output-sinks-safe-rendering.md) | AI output sinks and safe rendering | Proposed | 0025 |
+| [ADR-0030](ADR-0030-kms-key-policies-lifecycle.md) | KMS key policies, lifecycle and destruction guard | Proposed | 0008 |

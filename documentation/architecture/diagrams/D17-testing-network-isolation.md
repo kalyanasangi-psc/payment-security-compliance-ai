@@ -13,11 +13,16 @@ flowchart LR
     subgraph TACC["Testing account - no network route to core"]
         JQ[("Job queue")]
         CQ[("Control queue: cancel, revoke, kill")]
-        WM["Worker manager<br/>verifies signatures offline"]
+        subgraph MGMT["Management VPC - no route from tenant VPCs"]
+            WM["Worker manager<br/>verifies signatures offline, fails closed"]
+            BG["Break-glass Lambda"]
+        end
+        NACL["NACL deny and stateless firewall drop<br/>kill switch"]
         subgraph PUBV["Phase 4a: public testing VPC"]
-            T1["Task job 1, SG allows only its pinned IPs, no role"]
-            T2["Task job 2, own SG"]
-            PX["Per-job egress proxy sidecars<br/>host allowlist, redirect checks"]
+            T1["Worker task job 1<br/>SG to proxy 1 only, no role"]
+            T2["Worker task job 2<br/>SG to proxy 2 only"]
+            PX["Proxy task job 1<br/>SG to pinned targets, Host and SNI allowlist"]
+            PX2["Proxy task job 2"]
             FW["Network Firewall + DNS Firewall<br/>outer deny of private ranges"]
             NAT["NAT, static egress IPs"]
         end
@@ -41,7 +46,9 @@ flowchart LR
     WM --> WB
     WM --> STQ
     T1 --> PX --> FW --> NAT --> PUB["Authorized public targets"]
-    T2 --> PX
+    T2 --> PX2 --> FW
+    BG -.-> NACL
+    WM -.-> NACL
     WA --> VPNA --> CA["Customer A private targets"]
     WB --> VPNB --> CB["Customer B private targets"]
     T1 --> RQ

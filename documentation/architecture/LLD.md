@@ -3,7 +3,7 @@
 | Field | Value |
 |---|---|
 | Status | **DRAFT — pending approval at Checkpoint B.** No production code. |
-| Version | 0.1 · 2026-11-30 |
+| Version | 0.2 · 2026-11-30 — revised after the security review (SR-xx) |
 | Inputs | HLD v0.2, ADR-0001…0027, FRS v0.2, NFRS v0.2, DATA_MODEL v0.1, schemas in `architecture/schemas/` |
 | Contracts | `api/openapi-core.yaml` (external REST), `api/agent-tools.json` + `INTERNAL_TOOL_CONTRACTS.md` (AI → Core tools) |
 | Companions | `SECURITY_ARCHITECTURE.md`, `THREAT_MODEL.md` |
@@ -15,7 +15,11 @@
 | Concern | Design |
 |---|---|
 | API style | REST/JSON, OpenAPI 3.1, path prefix `/api/v1`. Breaking changes only in a new major version; deprecation ≥ 6 months (NFR-MNT-04). |
-| Tenant context | Never a request parameter. Derived from the platform token (active tenant + membership scope) or the OBO token (ADR-0009, ADR-0018). Any `tenantId` in a body is ignored and logged. |
+| Sessions | BFF: server-side session cookie (`__Host-`, HttpOnly, Secure, SameSite=Strict) + `X-CSRF-Token` on state-changing requests; no bearer tokens in the browser; separate token types per listener (ADR-0028) |
+| Tenant context | Never a request parameter. Derived from the session (active tenant + membership scope) or the certificate-bound OBO token (ADR-0009, ADR-0018). Any `tenantId` in a body is ignored and logged. |
+| Scope errors | Objects outside the caller's scope return **404**, never 403 (no existence oracle). |
+| Authorization metadata | Every operation carries `x-authz` (action, resource, listener, scope, stepUp, sod); the permission-matrix tests are generated from it. |
+| Step-up | Transaction-bound WebAuthn over a single-use challenge (ADR-0028) on the operations flagged `stepUp: true`. |
 | Errors | RFC 9457 `application/problem+json` with `type`, `title`, `status`, `detail`, `instance`, `code` (stable machine code), `correlationId`, optional `violations[]` (guardrail or validation reasons). No stack traces or evidence content. |
 | Idempotency | All POST that create or change state accept `Idempotency-Key` (UUID). Keys stored 24 h per principal + route; replay returns the original response. Agent tools carry an idempotency key per call. |
 | Concurrency | Mutable resources expose `ETag`; updates require `If-Match` (412 on mismatch). |
@@ -94,6 +98,8 @@ propose(assessmentVersionId, requirementId, dimension, proposedValue, basis, act
 | G11 Remediation closure needs validated closure evidence + reviewer | remediation → closed | ESCALATE |
 | G12 Assessment completion: coverage complete, no conditional applicability, no pending approvals, no pack advisory | lifecycle → approved_readiness | REJECT with blocking list |
 | G13 Restricted vocabulary in rationale ("certified", "PCI compliant") | any free text | REJECT |
+| G14 A requirement whose required test is `blocked` cannot be Satisfied; `blocked` findings must reference a Core-recorded blocked test; the testing dimension is written only by Core | finding, testing | REJECT |
+| G15 SoD: acceptor is not the run initiator, proposal author, or uploader/collector of cited evidence (ADR-0018 rev 3) | acceptance, approvals | REJECT |
 
 ## 4. Assessment lifecycle state machine
 
@@ -118,6 +124,8 @@ Core owns state; graphs are workers. `RunCoordinator` starts or resumes a graph 
 | approved_readiness | Version becomes immutable | — | Monitoring enabled → monitoring |
 | monitoring | Event subscriptions | Core-started targeted runs | Material change → new assessment version |
 
+Exit conditions in the table are **Core-computed predicates** over business state; the AI's `complete_run` outcome is advisory and never advances the lifecycle by itself (SR-11). Completion (`approved_readiness`) is allowed with blocked tests only when each is listed as a limitation in the report and none of the affected requirements is Satisfied (G14).
+
 Interrupts are implemented as Core review tasks; graphs end their run at an interrupt and are resumed by Core when the task is decided. Pending human-approval requests expire per FR-REV-03 (a).
 
 ## 5. AI orchestration service
@@ -126,7 +134,7 @@ Interrupts are implemented as Core review tasks; graphs end their run at an inte
 
 | Step | Detail |
 |---|---|
-| Start | `POST /internal/runs` from Core (mTLS) with `{graph, graphVersion, threadId, assessmentVersionId, input, oboToken}`. The token is held in memory for the run only. |
+| Start | `POST /internal/runs` from Core (mTLS) with `{graph, graphVersion, threadId, assessmentVersionId, input}` plus the OBO token in a separate field that the framework stores **only** in an in-memory map keyed by thread id — never in LangGraph `configurable`, state, metadata or checkpoint writes. Every tool call carries `X-Run-Thread-Id`; Core rejects a mismatch with the token's thread. OBO lifetime 15 min, certificate-bound, re-minted on resume or via `refresh_obo` (ADR-0018 rev 3). |
 | Resume | `POST /internal/runs/{threadId}/resume` with the decision payload and a fresh OBO token. |
 | Cancel | `POST /internal/runs/{threadId}/cancel`; graph stops at the next node boundary. |
 | Completion | AI service calls `complete_run` tool; Core advances the lifecycle. |
@@ -169,7 +177,7 @@ GatewayResponse { output (schema-validated), citations[], model, modelVersion, p
 
 | Step | Rule |
 |---|---|
-| Policy | Allowed providers and geography from tenant model policy; global inference profile denied unless allowed (ADR-0024) |
+| Policy | Allowed providers and geography from tenant model policy; global inference profile denied unless allowed (ADR-0024). Bedrock model-invocation logging kept disabled by SCP/Config; external tracing SDKs blocked (ADR-0013 rev 3) |
 | Budget | Atomic decrement of assessment and tenant budgets; fair-share semaphore (ADR-0026) |
 | Minimisation | Only task-scoped context; evidence content passes the DLP service first; evidence never in the system role |
 | Output | JSON-schema validation; up to 2 repair retries; then fail with `OUTPUT_INVALID` |
@@ -206,10 +214,10 @@ The authoritative repository uses the same algorithm over `knowledge_chunk` filt
 |---|---|---|
 | `ingest.received` | S3 event → scanner | `{objectKey, tenant, uploadId, source}` |
 | `ingest.scanned` | scanner → parser launcher | `{uploadId, verdict}` |
-| `ingest.parsed` | parser task → DLP service | `{uploadId, parseOutputKey, parserVersion}` |
+| `ingest.parsed` | parser task (incl. OCR and embedded/hidden-content extraction) → DLP service | `{uploadId, parseOutputKey, parserVersion}` — the DLP service receives text and structured output only |
 | `ingest.cleaned` | DLP → Core evidence API (HTTP) | Evidence record + provenance |
 
-Retries: each stage retries 3 times with backoff, then DLQ + operator alert; the upload status becomes `failed` (visible to the uploader). Parser tasks time out after 10 minutes.
+The evidence API derives tenant and assessment from the server-side upload/job record keyed by `uploadId`/`jobId` and enforces one-time stage transitions; any tenant value in a message is ignored (ADR-0010 rev 3). Retries: each stage retries 3 times with backoff, then DLQ + operator alert; the upload status becomes `failed` (visible to the uploader). Parser tasks time out after 10 minutes.
 
 ### 8.2 Collector interface
 
@@ -220,7 +228,7 @@ interface Collector:
   collect(job: {connectionId, capability, scope, idempotencyKey}) -> CollectionResult  # output objects written to quarantine
 ```
 
-Collectors run on the collector node group, reach customers only through the SSRF-safe proxy, read secrets by connection with session tags (ADR-0023), and write output into quarantine like any upload.
+Each collection job runs as its own short-lived task with a per-job identity and **receives** short-lived credentials from Core (assumed with the connection's external ID and `sts:SourceIdentity`, or a short-lived OAuth access token); collectors cannot read Secrets Manager or tenant keys. They reach customers only through the SSRF-safe proxy with the canonical dual-stack deny list, and write output into quarantine like any upload (ADR-0023 rev 2).
 
 ## 9. Security testing
 
@@ -229,34 +237,45 @@ Collectors run on the collector node group, reach customers only through the SSR
 ```text
 header  { alg: ES256, kid: <job-signing key id> }
 claims  { jti, iss: "psc-authorization", aud: "psc-worker-manager:<cell>",
-          tenant, assessmentVersionId, planId, testId, toolId, toolVersion, profileId,
-          targets: [{ host?, ip, ports: [..], proofId }],
-          window: { notBefore, notAfter }, rate: { rps, concurrency },
-          intrusive: bool, approvals: [principalIds], credentialRef?, resultsPrefix,
+          tenant, assessmentVersionId, planId, planDigest, authzRecordId, authzDocSha256,
+          testId, toolId, toolVersion, imageDigest, profileId,
+          targets: [{ kind: l7_host|ip, host?, ip, ports: [..], proofId }],
+          window: { notBefore, notAfter }, rate: { rps, concurrency }, maxRuntimeSec, maxRequests,
+          intrusive: bool, approvals: [principalIds], credentialJwe?, resultsPrefix: results/<tenant>/<jobId>/,
           iat, exp }
 ```
 
-### 9.2 Worker manager loop (testing account)
+`credentialJwe` is the scan credential re-encrypted by Core to the worker manager's ephemeral per-job public key; the JWS covers its hash (ADR-0012 §9).
+
+### 9.2 Worker manager loop (testing account, management VPC)
 
 ```text
+every 15 s: fetch signed revocation list; if missing or older than 60 s → fail closed (start nothing, stop running jobs)
 on job message:
-  verify JWS (public key pinned), aud, exp, window, jti not seen, jti not in revocation list
-  create per-task security group: egress only to targets[].ip:ports (+ proxy)
-  launch task (Fargate or ephemeral EC2) with no role; env: presigned PUT for resultsPrefix only
-  report status RUNNING to status queue
-  watch: control queue (cancel/kill), revocation list (every 15 s), window end, max runtime
-on kill/cancel: swap task SG → deny-all; stop task; invalidate presigned URL (short TTL); report CANCELLED
-on completion: report COMPLETED with result object keys; delete per-job credentials and SG
+  verify JWS (pinned JWKS), aud, exp, window; DynamoDB conditional put on jti (TTL = exp; same message idempotent)
+  re-check ownership proofs for IP targets via AWS-linked accounts where applicable (ADR-0022)
+  create proxy SG and worker SG; revoke default IPv4/IPv6 egress; add pinned rules
+    (worker SG → proxy only; proxy SG → targets[].ip:ports only); read back and compare with the job → mismatch = Blocked
+  launch per-job egress proxy task (Host/SNI allowlist, no off-allowlist redirects, rate, concurrency, maxRequests)
+  launch worker task (no task role; execution role pulls imageDigest only); presigned POST (key prefix = resultsPrefix, TTL 5 min, re-issued)
+  report RUNNING to status queue
+  watch: control queue, revocation list, window end, maxRuntimeSec
+on cancel/kill: subnet NACL deny + Network Firewall stateless drop rule for job addresses (stateful changes affect only new flows); bucket-policy deny on resultsPrefix;
+                StopTask; report CANCELLED
+on completion: report COMPLETED with result keys under resultsPrefix only; delete SGs, proxy task, credentials
+break-glass (independent): Core-account EventBridge → testing-account Lambda applies firewall/NACL deny and stops tasks
 ```
 
-### 9.3 Adapter interface (inside the job task)
+### 9.3 Adapter interface (inside the worker task)
 
 ```text
 interface ToolAdapter:
   capabilities(); validateTarget(target); validateProfile(profileId)
-  run(job) -> RawResult            # tool invoked with fixed argument templates; no free-form arguments
+  run(job) -> RawResult            # fixed argument templates; traffic only via the job's proxy (or pinned IPs for raw-socket tools)
   normalize(raw) -> NormalizedFindings
 ```
+
+Core accepts results only under the job's `resultsPrefix`, runs them through the full ingestion pipeline, and assigns trust level T3; platform scan results alone cannot satisfy a critical requirement.
 
 ## 10. Verification, reporting, notifications
 
@@ -277,7 +296,7 @@ interface ToolAdapter:
 
 ## 12. Audit batcher
 
-Every 5 minutes: per tenant, collect new `audit_event` rows by sequence, compute Merkle root, chain with previous root, write `audit_batch`, put `{tenant, fromSeq, toSeq, root, prevRoot}` to the Object Lock bucket in the log-archive account. Platform chain for platform events. Daily verifier recomputes and alerts (ADR-0017).
+Every 5 minutes: per tenant, take events committed up to the **snapshot horizon** (oldest in-progress transaction at batch time), build leaves as salted per-field commitments that also cover `requirement_status` history, `approval` rows and issued-report digests, compute the Merkle root, chain it with the previous root, and write `{tenant, fromSeq, toSeq, root, prevRoot}` to the Object Lock bucket in the log-archive account with a deterministic key and `If-None-Match: *`. A platform chain covers platform events. The verifier runs **in the log-archive account** against a read-only replica; pgaudit records owner and break-glass sessions to Object Lock storage (ADR-0017 rev 3).
 
 ## 13. Failure handling matrix
 
@@ -298,4 +317,4 @@ Every 5 minutes: per tenant, collect new `audit_event` rows by sequence, compute
 | LLD-O1 | cel-java licence and maturity check (ADR-0007) |
 | LLD-O2 | Exact token-budget defaults per plan (Step 7 estimates) |
 | LLD-O3 | Discovery fact catalogue format (`discovery.json`) — first draft with the PCI DSS pack once B-01 clears |
-| LLD-O4 | SSE vs WebSocket for chat streaming through Core (SSE proposed) |
+| LLD-O4 | Closed: SSE through Core with single-use stream tickets (ADR-0028) |

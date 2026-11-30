@@ -25,3 +25,5 @@
 **Compliance.** Prohibited data is never persisted beyond a 24 h unversioned quarantine; nothing reaches backups.
 **Cost.** One Fargate task per file; acceptable at NFR-PERF-07 volumes (to cost at Step 7).
 **Requirement impact.** FR-ING-02…05, FR-TEST-11, NFR-PRV-02; resolves C-07.
+
+**Rev 3 · 2026-11-30 (SR-17, SR-27).** **All** binary handling — OCR, embedded-object and hidden-content extraction — runs in the parser microVM stage; the DLP service receives only text and structured output (supersedes the OCR mention under stage 4). The evidence API derives the tenant and the target assessment from the server-side upload or job record keyed by `uploadId`/`jobId`, enforces one-time stage transitions (received → scanned → parsed → cleaned), and ignores any tenant value in queue messages. Raw security-test output is stored only after DLP with redaction markers; prohibited items found by tests are kept as hash + location only.

@@ -4,7 +4,10 @@
   "conventions": {
     "transport": "HTTPS + mTLS (Private CA) to Core /internal/tools/{name}",
     "authorization": "OBO token required on every call; tenant, ABAC scope, assessment and allowed tools come only from the token (ADR-0018)",
-    "idempotency": "Idempotency-Key per call; replays return the original result",
+    "idempotency": "Idempotency-Key scoped to (tenant, run, tool, key) with a request-body hash; replay with the same body returns the original result, a different body returns 409",
+    "outputs": "Tool results are wrapped as {trust: untrusted_tenant_content | platform, data}; tenant-derived content is always marked untrusted",
+    "responseCaps": "64 KB per call, 2 MB per run segment",
+    "aiCallable": "Tools with aiCallable=false are not in any OBO scope; they are listed for P12-S60 traceability",
     "errors": "problem+json with stable code: NOT_FOUND, FORBIDDEN, INVALID_INPUT, GUARDRAIL_REJECTED, VERSION_IMMUTABLE, QUOTA_EXCEEDED, TIMEOUT",
     "limits": "Per-run tool-call cap 500 (LLD 5.1)"
   },
@@ -39,7 +42,9 @@
         "NOT_FOUND",
         "FORBIDDEN",
         "INVALID_INPUT"
-      ]
+      ],
+      "aiCallable": true,
+      "perRunLimit": null
     },
     {
       "name": "get_customer_architecture",
@@ -71,13 +76,15 @@
         "NOT_FOUND",
         "FORBIDDEN",
         "INVALID_INPUT"
-      ]
+      ],
+      "aiCallable": true,
+      "perRunLimit": null
     },
     {
       "name": "get_requirement",
       "mapsTo": "get_pci_requirement",
       "category": "read",
-      "description": "Requirement from the pinned pack catalogue. Generic name because the platform is standard-agnostic (CLAUDE.md §4); replaces get_pci_requirement",
+      "description": "Requirement from the pinned pack catalogue. Generic name because the platform is standard-agnostic (CLAUDE.md §4); replaces get_pci_requirement. packId must be one of the assessment's pinned packs",
       "permissions": [
         "catalogue:read"
       ],
@@ -110,7 +117,9 @@
         "NOT_FOUND",
         "FORBIDDEN",
         "INVALID_INPUT"
-      ]
+      ],
+      "aiCallable": true,
+      "perRunLimit": null
     },
     {
       "name": "get_applicable_requirements",
@@ -184,13 +193,15 @@
         "NOT_FOUND",
         "FORBIDDEN",
         "INVALID_INPUT"
-      ]
+      ],
+      "aiCallable": true,
+      "perRunLimit": null
     },
     {
       "name": "search_customer_documents",
       "mapsTo": "search_customer_documents",
       "category": "read",
-      "description": "Core retrieval over tenant evidence; tenant and ABAC scope from the OBO token (ADR-0005)",
+      "description": "Core retrieval over tenant evidence; tenant and ABAC scope from the OBO token; Core computes the query embedding; excludes T0 drafts by default (ADR-0005, SR-10, SR-11)",
       "permissions": [
         "evidence:search"
       ],
@@ -201,20 +212,13 @@
       "inputSchema": {
         "type": "object",
         "required": [
-          "query",
-          "queryEmbedding"
+          "query"
         ],
         "properties": {
           "query": {
             "type": "string",
             "minLength": 1,
             "maxLength": 2000
-          },
-          "queryEmbedding": {
-            "type": "array",
-            "items": {
-              "type": "number"
-            }
           },
           "requirementIds": {
             "type": "array",
@@ -226,7 +230,7 @@
           "k": {
             "type": "integer",
             "minimum": 1,
-            "maximum": 50
+            "maximum": 20
           }
         },
         "additionalProperties": false
@@ -239,12 +243,14 @@
         "properties": {
           "chunks": {
             "type": "array",
+            "maxItems": 20,
             "items": {
               "type": "object",
               "required": [
                 "evidenceVersionId",
                 "location",
-                "text"
+                "text",
+                "trust"
               ],
               "properties": {
                 "evidenceVersionId": {
@@ -257,10 +263,13 @@
                 },
                 "text": {
                   "type": "string",
-                  "maxLength": 20000
+                  "maxLength": 4000
                 },
                 "score": {
                   "type": "number"
+                },
+                "trust": {
+                  "const": "untrusted_tenant_content"
                 }
               },
               "additionalProperties": false
@@ -273,13 +282,15 @@
         "NOT_FOUND",
         "FORBIDDEN",
         "INVALID_INPUT"
-      ]
+      ],
+      "aiCallable": true,
+      "perRunLimit": 200
     },
     {
       "name": "search_authoritative_knowledge",
       "mapsTo": "search_authoritative_knowledge",
       "category": "read",
-      "description": "Retrieval over the authoritative knowledge store at the pinned knowledge version; text only where the licence permits",
+      "description": "Retrieval over the authoritative knowledge store at the pinned knowledge version; packId must be pinned to the assessment; text only where the licence permits",
       "permissions": [
         "knowledge:search"
       ],
@@ -290,20 +301,13 @@
       "inputSchema": {
         "type": "object",
         "required": [
-          "query",
-          "queryEmbedding"
+          "query"
         ],
         "properties": {
           "query": {
             "type": "string",
             "minLength": 1,
             "maxLength": 2000
-          },
-          "queryEmbedding": {
-            "type": "array",
-            "items": {
-              "type": "number"
-            }
           },
           "packId": {
             "type": "string",
@@ -312,7 +316,7 @@
           "k": {
             "type": "integer",
             "minimum": 1,
-            "maximum": 50
+            "maximum": 20
           }
         },
         "additionalProperties": false
@@ -325,6 +329,7 @@
         "properties": {
           "chunks": {
             "type": "array",
+            "maxItems": 20,
             "items": {
               "type": "object"
             }
@@ -336,7 +341,9 @@
         "NOT_FOUND",
         "FORBIDDEN",
         "INVALID_INPUT"
-      ]
+      ],
+      "aiCallable": true,
+      "perRunLimit": 200
     },
     {
       "name": "get_evidence",
@@ -374,7 +381,9 @@
         "NOT_FOUND",
         "FORBIDDEN",
         "INVALID_INPUT"
-      ]
+      ],
+      "aiCallable": true,
+      "perRunLimit": null
     },
     {
       "name": "get_aws_inventory",
@@ -447,7 +456,9 @@
         "NOT_FOUND",
         "FORBIDDEN",
         "INVALID_INPUT"
-      ]
+      ],
+      "aiCallable": true,
+      "perRunLimit": null
     },
     {
       "name": "get_api_gateway_config",
@@ -520,7 +531,9 @@
         "NOT_FOUND",
         "FORBIDDEN",
         "INVALID_INPUT"
-      ]
+      ],
+      "aiCallable": true,
+      "perRunLimit": null
     },
     {
       "name": "get_iam_policies",
@@ -593,7 +606,9 @@
         "NOT_FOUND",
         "FORBIDDEN",
         "INVALID_INPUT"
-      ]
+      ],
+      "aiCallable": true,
+      "perRunLimit": null
     },
     {
       "name": "get_security_group_rules",
@@ -666,7 +681,9 @@
         "NOT_FOUND",
         "FORBIDDEN",
         "INVALID_INPUT"
-      ]
+      ],
+      "aiCallable": true,
+      "perRunLimit": null
     },
     {
       "name": "get_s3_security_config",
@@ -739,7 +756,9 @@
         "NOT_FOUND",
         "FORBIDDEN",
         "INVALID_INPUT"
-      ]
+      ],
+      "aiCallable": true,
+      "perRunLimit": null
     },
     {
       "name": "get_cloudtrail_config",
@@ -812,7 +831,9 @@
         "NOT_FOUND",
         "FORBIDDEN",
         "INVALID_INPUT"
-      ]
+      ],
+      "aiCallable": true,
+      "perRunLimit": null
     },
     {
       "name": "get_jenkins_pipeline_config",
@@ -885,7 +906,9 @@
         "NOT_FOUND",
         "FORBIDDEN",
         "INVALID_INPUT"
-      ]
+      ],
+      "aiCallable": true,
+      "perRunLimit": null
     },
     {
       "name": "get_code_analysis_findings",
@@ -958,7 +981,9 @@
         "NOT_FOUND",
         "FORBIDDEN",
         "INVALID_INPUT"
-      ]
+      ],
+      "aiCallable": true,
+      "perRunLimit": null
     },
     {
       "name": "get_sbom_report",
@@ -1031,7 +1056,9 @@
         "NOT_FOUND",
         "FORBIDDEN",
         "INVALID_INPUT"
-      ]
+      ],
+      "aiCallable": true,
+      "perRunLimit": null
     },
     {
       "name": "get_vulnerability_report",
@@ -1104,7 +1131,9 @@
         "NOT_FOUND",
         "FORBIDDEN",
         "INVALID_INPUT"
-      ]
+      ],
+      "aiCallable": true,
+      "perRunLimit": null
     },
     {
       "name": "get_available_security_tools",
@@ -1148,7 +1177,9 @@
         "NOT_FOUND",
         "FORBIDDEN",
         "INVALID_INPUT"
-      ]
+      ],
+      "aiCallable": true,
+      "perRunLimit": null
     },
     {
       "name": "get_approved_test_targets",
@@ -1194,7 +1225,9 @@
         "NOT_FOUND",
         "FORBIDDEN",
         "INVALID_INPUT"
-      ]
+      ],
+      "aiCallable": true,
+      "perRunLimit": null
     },
     {
       "name": "get_security_test_status",
@@ -1244,7 +1277,9 @@
         "NOT_FOUND",
         "FORBIDDEN",
         "INVALID_INPUT"
-      ]
+      ],
+      "aiCallable": true,
+      "perRunLimit": null
     },
     {
       "name": "get_security_test_results",
@@ -1303,7 +1338,9 @@
         "NOT_FOUND",
         "FORBIDDEN",
         "INVALID_INPUT"
-      ]
+      ],
+      "aiCallable": true,
+      "perRunLimit": null
     },
     {
       "name": "validate_test_coverage",
@@ -1360,7 +1397,9 @@
         "NOT_FOUND",
         "FORBIDDEN",
         "INVALID_INPUT"
-      ]
+      ],
+      "aiCallable": true,
+      "perRunLimit": null
     },
     {
       "name": "validate_compliance_rule",
@@ -1441,13 +1480,15 @@
         "NOT_FOUND",
         "FORBIDDEN",
         "INVALID_INPUT"
-      ]
+      ],
+      "aiCallable": true,
+      "perRunLimit": null
     },
     {
       "name": "save_customer_facts",
       "mapsTo": "save_customer_facts",
       "category": "propose",
-      "description": "Record extracted facts with label and sources; never verified_fact unless from a collector or customer confirmation",
+      "description": "Record extracted facts. Label, trust and verification state are assigned by Core (ai_inference or customer_declaration), never by the model; sources must belong to the assessment",
       "permissions": [
         "architecture:propose"
       ],
@@ -1463,8 +1504,61 @@
         "properties": {
           "facts": {
             "type": "array",
+            "maxItems": 200,
             "items": {
-              "type": "object"
+              "type": "object",
+              "required": [
+                "subjectRef",
+                "key",
+                "value",
+                "sources"
+              ],
+              "properties": {
+                "subjectRef": {
+                  "type": "string",
+                  "maxLength": 128
+                },
+                "key": {
+                  "type": "string",
+                  "pattern": "^[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)*$",
+                  "maxLength": 128
+                },
+                "value": {
+                  "type": [
+                    "string",
+                    "number",
+                    "boolean",
+                    "null"
+                  ],
+                  "maxLength": 2000
+                },
+                "sources": {
+                  "type": "array",
+                  "minItems": 1,
+                  "maxItems": 10,
+                  "items": {
+                    "type": "object",
+                    "required": [
+                      "kind",
+                      "ref"
+                    ],
+                    "properties": {
+                      "kind": {
+                        "enum": [
+                          "chat_message",
+                          "evidence_record"
+                        ]
+                      },
+                      "ref": {
+                        "type": "string",
+                        "maxLength": 128
+                      }
+                    },
+                    "additionalProperties": false
+                  }
+                }
+              },
+              "additionalProperties": false
             }
           }
         },
@@ -1486,13 +1580,15 @@
         "NOT_FOUND",
         "FORBIDDEN",
         "INVALID_INPUT"
-      ]
+      ],
+      "aiCallable": true,
+      "perRunLimit": 50
     },
     {
       "name": "propose_architecture_version",
       "mapsTo": "propose_architecture_version",
       "category": "propose",
-      "description": "Propose a new architecture version from facts",
+      "description": "Propose a new architecture version. Structure only; facts are referenced by id and keep the labels Core assigned",
       "permissions": [
         "architecture:propose"
       ],
@@ -1503,11 +1599,112 @@
       "inputSchema": {
         "type": "object",
         "required": [
-          "model"
+          "elements",
+          "relationships"
         ],
         "properties": {
-          "model": {
-            "type": "object"
+          "elements": {
+            "type": "array",
+            "maxItems": 2000,
+            "items": {
+              "type": "object",
+              "required": [
+                "elementId",
+                "type",
+                "name"
+              ],
+              "properties": {
+                "elementId": {
+                  "type": "string",
+                  "maxLength": 128
+                },
+                "type": {
+                  "enum": [
+                    "business_function",
+                    "payment_function",
+                    "application",
+                    "service",
+                    "api",
+                    "database",
+                    "mobile_application",
+                    "sdk",
+                    "cloud_resource",
+                    "network_component",
+                    "hsm",
+                    "secure_element",
+                    "cryptographic_component",
+                    "external_system",
+                    "third_party_service_provider",
+                    "deployment_environment"
+                  ]
+                },
+                "name": {
+                  "type": "string",
+                  "maxLength": 200
+                },
+                "factRefs": {
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "format": "uuid"
+                  }
+                }
+              },
+              "additionalProperties": false
+            }
+          },
+          "relationships": {
+            "type": "array",
+            "maxItems": 5000,
+            "items": {
+              "type": "object",
+              "required": [
+                "from",
+                "to",
+                "type"
+              ],
+              "properties": {
+                "from": {
+                  "type": "string",
+                  "maxLength": 128
+                },
+                "to": {
+                  "type": "string",
+                  "maxLength": 128
+                },
+                "type": {
+                  "enum": [
+                    "depends_on",
+                    "communicates_with",
+                    "authenticates_to",
+                    "cryptographic_dependency",
+                    "security_impacting",
+                    "hosted_on",
+                    "managed_by"
+                  ]
+                },
+                "factRefs": {
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "format": "uuid"
+                  }
+                }
+              },
+              "additionalProperties": false
+            }
+          },
+          "dataFlows": {
+            "type": "array",
+            "items": {
+              "type": "object"
+            }
+          },
+          "trustBoundaries": {
+            "type": "array",
+            "items": {
+              "type": "object"
+            }
           }
         },
         "additionalProperties": false
@@ -1529,7 +1726,9 @@
         "NOT_FOUND",
         "FORBIDDEN",
         "INVALID_INPUT"
-      ]
+      ],
+      "aiCallable": true,
+      "perRunLimit": null
     },
     {
       "name": "propose_profile",
@@ -1573,7 +1772,9 @@
         "NOT_FOUND",
         "FORBIDDEN",
         "INVALID_INPUT"
-      ]
+      ],
+      "aiCallable": true,
+      "perRunLimit": null
     },
     {
       "name": "propose_scope_decision",
@@ -1690,7 +1891,9 @@
         "VERSION_IMMUTABLE",
         "FORBIDDEN",
         "INVALID_INPUT"
-      ]
+      ],
+      "aiCallable": true,
+      "perRunLimit": null
     },
     {
       "name": "propose_applicability",
@@ -1811,7 +2014,9 @@
         "VERSION_IMMUTABLE",
         "FORBIDDEN",
         "INVALID_INPUT"
-      ]
+      ],
+      "aiCallable": true,
+      "perRunLimit": null
     },
     {
       "name": "propose_evidence_requirements",
@@ -1881,13 +2086,15 @@
         "NOT_FOUND",
         "FORBIDDEN",
         "INVALID_INPUT"
-      ]
+      ],
+      "aiCallable": true,
+      "perRunLimit": null
     },
     {
       "name": "request_collection",
       "mapsTo": "request_collection",
       "category": "side_effect",
-      "description": "Request read-only collection through a verified connection; Core authorizes and queues; no ARNs or URLs from the model",
+      "description": "Request read-only collection through a verified connection of the assessment environment; capability must be one the connection advertises; Core authorizes and queues; no ARNs or URLs from the model",
       "permissions": [
         "evidence:collect"
       ],
@@ -1930,13 +2137,15 @@
         "FORBIDDEN",
         "CONNECTION_NOT_VERIFIED",
         "QUOTA_EXCEEDED"
-      ]
+      ],
+      "aiCallable": true,
+      "perRunLimit": 50
     },
     {
       "name": "save_draft_document",
       "mapsTo": "save_draft_document",
       "category": "propose",
-      "description": "Store an AI-prepared draft (trust level T0); never implementation evidence",
+      "description": "Store an AI-prepared draft (trust level T0): DLP-checked, excluded from evidence retrieval by default, never implementation evidence; lineage of source evidence recorded",
       "permissions": [
         "evidence:draft"
       ],
@@ -1949,7 +2158,8 @@
         "required": [
           "title",
           "kind",
-          "content"
+          "content",
+          "sourceEvidenceIds"
         ],
         "properties": {
           "title": {
@@ -1968,7 +2178,15 @@
           },
           "content": {
             "type": "string",
-            "maxLength": 200000
+            "maxLength": 50000
+          },
+          "sourceEvidenceIds": {
+            "type": "array",
+            "maxItems": 100,
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            }
           }
         },
         "additionalProperties": false
@@ -1990,7 +2208,9 @@
         "NOT_FOUND",
         "FORBIDDEN",
         "INVALID_INPUT"
-      ]
+      ],
+      "aiCallable": true,
+      "perRunLimit": 20
     },
     {
       "name": "create_security_test_plan",
@@ -2059,7 +2279,9 @@
         "TARGET_NOT_PROVEN",
         "TOOL_NOT_LICENSED",
         "INVALID_INPUT"
-      ]
+      ],
+      "aiCallable": true,
+      "perRunLimit": null
     },
     {
       "name": "request_test_approval",
@@ -2106,15 +2328,17 @@
         "NOT_FOUND",
         "FORBIDDEN",
         "INVALID_INPUT"
-      ]
+      ],
+      "aiCallable": true,
+      "perRunLimit": null
     },
     {
       "name": "submit_security_test",
       "mapsTo": "submit_security_test",
       "category": "side_effect",
-      "description": "Submit an authorized plan for signing and execution; fails unless approvals and proofs are valid; cannot widen scope",
+      "description": "NOT callable by the AI (SR-11). Core submits an authorized plan for signing when the lifecycle enters pending_test_results; listed for P12-S60 traceability",
       "permissions": [
-        "testing:submit"
+        "core-only"
       ],
       "sideEffects": "signed jobs queued to the testing account",
       "idempotent": true,
@@ -2154,15 +2378,17 @@
         "OUTSIDE_WINDOW",
         "TARGET_NOT_PROVEN",
         "FORBIDDEN"
-      ]
+      ],
+      "aiCallable": false,
+      "perRunLimit": null
     },
     {
       "name": "cancel_security_test",
       "mapsTo": "cancel_security_test",
       "category": "side_effect",
-      "description": "Cancel a job via the control queue",
+      "description": "NOT callable by the AI (SR-11). Humans cancel via the API (cancelTestJob); listed for P12-S60 traceability",
       "permissions": [
-        "testing:submit"
+        "human-or-core-only"
       ],
       "sideEffects": "job cancelled",
       "idempotent": true,
@@ -2203,7 +2429,9 @@
         "NOT_FOUND",
         "FORBIDDEN",
         "INVALID_INPUT"
-      ]
+      ],
+      "aiCallable": false,
+      "perRunLimit": null
     },
     {
       "name": "save_draft_finding",
@@ -2328,7 +2556,9 @@
         "VERSION_IMMUTABLE",
         "FORBIDDEN",
         "INVALID_INPUT"
-      ]
+      ],
+      "aiCallable": true,
+      "perRunLimit": null
     },
     {
       "name": "propose_remediation",
@@ -2391,13 +2621,15 @@
         "NOT_FOUND",
         "FORBIDDEN",
         "INVALID_INPUT"
-      ]
+      ],
+      "aiCallable": true,
+      "perRunLimit": null
     },
     {
       "name": "propose_verification_result",
       "mapsTo": "propose_verification_result",
       "category": "propose",
-      "description": "Verification graph output; disagreement or insufficiency escalates",
+      "description": "Verification graph output for the conclusion the run was started for (subject bound by Core, SR-10); disagreement or insufficiency escalates",
       "permissions": [
         "verification:propose"
       ],
@@ -2408,15 +2640,10 @@
       "inputSchema": {
         "type": "object",
         "required": [
-          "subjectRef",
           "outcome",
           "reasons"
         ],
         "properties": {
-          "subjectRef": {
-            "type": "string",
-            "maxLength": 128
-          },
           "outcome": {
             "enum": [
               "agree",
@@ -2454,7 +2681,9 @@
         "NOT_FOUND",
         "FORBIDDEN",
         "INVALID_INPUT"
-      ]
+      ],
+      "aiCallable": true,
+      "perRunLimit": null
     },
     {
       "name": "generate_compliance_report",
@@ -2507,13 +2736,15 @@
         "NOT_FOUND",
         "FORBIDDEN",
         "INVALID_INPUT"
-      ]
+      ],
+      "aiCallable": true,
+      "perRunLimit": null
     },
     {
       "name": "request_human_review",
       "mapsTo": "request_human_review",
       "category": "side_effect",
-      "description": "Escalate an ambiguous or high-risk item",
+      "description": "Escalate an ambiguous or high-risk item; deduplicated per subject; reason shown as untrusted text",
       "permissions": [
         "review:request"
       ],
@@ -2534,7 +2765,7 @@
           },
           "reason": {
             "type": "string",
-            "maxLength": 2000
+            "maxLength": 500
           }
         },
         "additionalProperties": false
@@ -2556,13 +2787,15 @@
         "NOT_FOUND",
         "FORBIDDEN",
         "INVALID_INPUT"
-      ]
+      ],
+      "aiCallable": true,
+      "perRunLimit": 10
     },
     {
       "name": "complete_run",
       "mapsTo": "complete_run",
       "category": "side_effect",
-      "description": "Signal graph-segment completion to the Core lifecycle",
+      "description": "Signal graph-segment completion. Advisory only: Core evaluates its own exit predicates for the lifecycle state (LLD §4) and ignores the model outcome for advancement",
       "permissions": [
         "run:complete"
       ],
@@ -2607,7 +2840,195 @@
         "NOT_FOUND",
         "FORBIDDEN",
         "INVALID_INPUT"
-      ]
+      ],
+      "aiCallable": true,
+      "perRunLimit": null
+    },
+    {
+      "name": "post_assistant_message",
+      "mapsTo": "post_assistant_message",
+      "category": "propose",
+      "description": "Assistant chat reply. Core applies DLP, restricted vocabulary and markup sanitisation, then streams in checked segments (ADR-0029)",
+      "permissions": [
+        "chat:post"
+      ],
+      "sideEffects": "stores and streams a chat message",
+      "idempotent": true,
+      "humanApprovalRequired": false,
+      "timeoutMs": 10000,
+      "inputSchema": {
+        "type": "object",
+        "required": [
+          "text"
+        ],
+        "properties": {
+          "text": {
+            "type": "string",
+            "maxLength": 8000
+          }
+        },
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "required": [
+          "messageId",
+          "dlpOutcome"
+        ],
+        "properties": {
+          "messageId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "dlpOutcome": {
+            "enum": [
+              "clean",
+              "redacted",
+              "rejected"
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
+      "errors": [
+        "NOT_FOUND",
+        "FORBIDDEN",
+        "INVALID_INPUT"
+      ],
+      "aiCallable": true,
+      "perRunLimit": 100
+    },
+    {
+      "name": "ask_clarification",
+      "mapsTo": "ask_clarification",
+      "category": "propose",
+      "description": "Clarification question to the customer, linked to a required fact",
+      "permissions": [
+        "chat:post"
+      ],
+      "sideEffects": "stores a clarification question",
+      "idempotent": true,
+      "humanApprovalRequired": false,
+      "timeoutMs": 10000,
+      "inputSchema": {
+        "type": "object",
+        "required": [
+          "question",
+          "factKey"
+        ],
+        "properties": {
+          "question": {
+            "type": "string",
+            "maxLength": 1000
+          },
+          "factKey": {
+            "type": "string",
+            "maxLength": 128
+          }
+        },
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "required": [
+          "questionId"
+        ],
+        "properties": {
+          "questionId": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        "additionalProperties": false
+      },
+      "errors": [
+        "NOT_FOUND",
+        "FORBIDDEN",
+        "INVALID_INPUT"
+      ],
+      "aiCallable": true,
+      "perRunLimit": 50
+    },
+    {
+      "name": "submit_report_narrative",
+      "mapsTo": "submit_report_narrative",
+      "category": "propose",
+      "description": "Narrative section for a draft report; Core sanitises (no images, no external references) and stores it as AI-generated draft text",
+      "permissions": [
+        "report:generate"
+      ],
+      "sideEffects": "stores narrative section",
+      "idempotent": true,
+      "humanApprovalRequired": false,
+      "timeoutMs": 10000,
+      "inputSchema": {
+        "type": "object",
+        "required": [
+          "reportJobId",
+          "sectionId",
+          "text",
+          "citations"
+        ],
+        "properties": {
+          "reportJobId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "sectionId": {
+            "type": "string",
+            "maxLength": 128
+          },
+          "text": {
+            "type": "string",
+            "maxLength": 20000
+          },
+          "citations": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "kind",
+                "ref"
+              ],
+              "properties": {
+                "kind": {
+                  "enum": [
+                    "evidence",
+                    "catalogue",
+                    "knowledge",
+                    "rule_evaluation"
+                  ]
+                },
+                "ref": {
+                  "type": "string",
+                  "maxLength": 256
+                }
+              },
+              "additionalProperties": false
+            }
+          }
+        },
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "required": [
+          "accepted"
+        ],
+        "properties": {
+          "accepted": {
+            "type": "boolean"
+          }
+        },
+        "additionalProperties": false
+      },
+      "errors": [
+        "NOT_FOUND",
+        "FORBIDDEN",
+        "INVALID_INPUT"
+      ],
+      "aiCallable": true,
+      "perRunLimit": 50
     }
   ]
 }

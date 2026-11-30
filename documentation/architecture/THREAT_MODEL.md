@@ -3,7 +3,7 @@
 | Field | Value |
 |---|---|
 | Status | **DRAFT — pending independent security review and Checkpoint B** |
-| Version | 0.1 · 2026-11-30 |
+| Version | 0.2 · 2026-11-30 — revised after the independent security review (`review/SECURITY_REVIEW.md`) |
 | Method | STRIDE per trust boundary (D20) + AI/agentic threats + abuse cases + compliance-integrity threats. Ratings are design-time judgements, not measurements. |
 | Inputs | HLD v0.2, D20, LLD, SECURITY_ARCHITECTURE, REQUIREMENTS_REVIEW §6 (R-01…R-14), ARCHITECTURE_REVIEW |
 | Rating | Likelihood (L/M/H) × Impact (L/M/H/VH) → inherent risk; **residual** after listed mitigations |
@@ -36,7 +36,7 @@
 
 | ID | Boundary | STRIDE | Threat | L | I | Mitigations | Residual |
 |---|---|---|---|---|---|---|---|
-| TM-01 | TB0→TB1 | S | Stolen or replayed platform token | M | H | Short-lived tokens, refresh rotation, step-up for privileged actions, anomaly alerts (ADR-0009) | L |
+| TM-01 | TB0→TB1 | S | Stolen or replayed session | M | H | BFF HttpOnly/SameSite cookies + CSRF; no bearer tokens in browser; ≤ 10 min access tokens; rotating refresh with reuse detection; logout/revocation; step-up for privileged actions (ADR-0028) | L |
 | TM-02 | TB0→TB1 | S/E | Malicious customer IdP asserts another tenant or victim email | M | VH | IdP→tenant mapping in Core; tenant/email claims ignored; no auto-linking (ADR-0009) | L |
 | TM-03 | TB0→TB1 | E | Broken object-level authorization (IDOR) across tenants or scopes | M | VH | Tenant from token; ABAC on every resource; FORCE RLS fail-closed; isolation + intra-tenant suites (ADR-0008, ADR-0021) | L |
 | TM-04 | TB0→TB1 | D | Volumetric or expensive-request abuse | M | M | WAF rate rules; per-tenant/user quotas; fair share (ADR-0026) | L |
@@ -47,19 +47,19 @@
 | TM-09 | TB2 | I | "Deleted" prohibited data survives in versions or backups | M | H | Unversioned quarantine, no backup/replication, 24 h expiry (ADR-0010) | L |
 | TM-10 | TB3↔TB4 | S | AI service impersonates Core or vice versa | L | H | mTLS with Private CA; OBO tokens signed by Core (ADR-0018) | L |
 | TM-11 | TB3↔TB4 | E | AI service (via injection or RCE) reads other tenants' data | M | VH | No tenant-data DB credentials in AI; Core enforces token scope on every tool; checkpoints content-free and tenant-encrypted (ADR-0021, ADR-0003) | L |
-| TM-12 | TB4 | I | OBO tokens or evidence leak through checkpoints/traces | M | H | Tokens never persisted; checkpoints hold references; LLM traces encrypted per tenant, 30 days (ADR-0003, ADR-0013) | L |
+| TM-12 | TB4 | I | OBO tokens or evidence leak through checkpoints/traces | M | H | Tokens only in an in-memory map, never in config/state/metadata/writes; token-at-rest scan covers metadata and writes tables (*verify* pinned LangGraph); checkpoints reference-only and encrypted; traces encrypted per tenant (ADR-0003, ADR-0018 rev 3) | L (after verification) |
 | TM-13 | TB4→TB5 | I | Excess data sent to model provider; cross-region processing | M | H | Minimisation; DLP before gateway; geography policy; global profiles denied by default (ADR-0004, ADR-0024) | L |
 | TM-14 | TB4→TB5 | D | Model outage or quota exhaustion | M | M | Fail closed for AI tasks, non-AI functions continue; fair share; approved fallback only within policy | M |
 | TM-15 | TB3→TB4C→TB7 | E | SSRF via customer-supplied connector URLs (IMDS, internal services) | H | H | Egress tier + SSRF-safe proxy, DNS pinning, redirect checks, per-connection allowlist (ADR-0023) | L |
 | TM-16 | TB3→TB7 | E | Confused deputy: tenant A makes platform assume tenant B's role | M | VH | Unique external ID per connection; account-id check; role ARN never from LLM; session tags (FR-COL-03) | L |
-| TM-17 | TB3 | I | Connector secrets read across tenants | L | VH | Secret per connection under tenant key; collector role with session-tag conditions (ADR-0023) | L |
+| TM-17 | TB3 | I | Connector secrets read across tenants | M | VH | Collectors have no secret or tenant-key access; Core hands short-lived per-job credentials; KMS conditions on secret ARN and ViaService (ADR-0023 rev 2) | L |
 | TM-18 | TB3→TB6 | S/T | Forged or replayed test job | L | VH | KMS-signed JWS; pinned public key; `jti` replay cache; window and expiry checks (ADR-0012) | L |
 | TM-19 | TB6→TB3 | E | Compromised scanner pivots into core | M | VH | No network route; no task role; results via presigned PUT into quarantine (ADR-0012) | L |
 | TM-20 | TB6→TB3 | T | Hostile target returns malicious content in scanner output | H | M | Results go through scan → parse → DLP like uploads (ADR-0010, ADR-0012) | L |
-| TM-21 | TB6→TB7 | E | Job reaches non-authorized hosts (redirects, DNS rebinding, tool crawling) | M | VH | Per-task SG to pinned IPs; per-job egress proxy; outer firewall; signed target list (ADR-0012) | L |
+| TM-21 | TB6→TB7 | E | Job reaches non-authorized hosts (redirects, DNS rebinding, tool crawling, proxy bypass) | M | VH | Worker SG allows only the per-job proxy task; proxy SG allows only pinned targets; Host/SNI allowlist and redirect checks in the proxy; default SG rules revoked and read back; outer firewall (ADR-0012 rev 3) | L |
 | TM-22 | TB6 | I | Cross-tenant leakage between concurrent jobs | M | H | Per-task SG, no shared task storage, per-tenant scanner instances for server-type tools, per-tenant VPCs in 4b (ADR-0012) | L |
 | TM-23 | TB8→TB3 | E | Operator accesses tenant evidence without approval | M | H | Workforce IdP; admin listener; JIT tenant-approved support memberships; audit (ADR-0009) | L |
-| TM-24 | TB8 | T | Audit tampering by privileged insider | L | H | Insert-only grants; Merkle anchors in separate account with Object Lock; break-glass alerts (ADR-0017) | L |
+| TM-24 | TB8 | T | Audit tampering by privileged insider | M | H | Snapshot-horizon Merkle batches covering status history, approvals and report digests; conditional anchors in log archive; verifier outside Core; pgaudit; SCP on log deletion (ADR-0017 rev 3) | M (5-minute fabrication window remains, detectable) |
 | TM-25 | TB8 (CI) | T/E | Malicious image or pack via CI compromise | M | VH | Image signing key separate from pack-signing service with two approvers; admission verifies signer identity (ADR-0015) | L |
 | TM-26 | Edge→Admin | E | Admin APIs reached via customer hostname | L | VH | Admin APIs only on admin listener with workforce tokens (ADR-0011) | L |
 | TM-27 | Email/notifications | I | Evidence content leaked in notifications | M | M | Templates exclude evidence; DLP on rendered text (FR-NOT-03) | L |
@@ -80,6 +80,24 @@
 | TM-37 | Unsafe output (certification claims, misleading labels) | M | H | Output guardrails; restricted vocabulary (G13); mandatory report labels | L |
 | TM-38 | Model/prompt regression silently lowers accuracy | M | H | Pinned model and prompt versions; regression gates on change (NFR-AIQ-12) | L |
 
+### 4.1 Additional threats (security review)
+
+| ID | Threat | L | I | Mitigations | Residual |
+|---|---|---|---|---|---|
+| TM-46 | Denial-of-wallet via chat, run fan-out and trial tenants | H | M | Per-tenant budgets, fair share, per-run tool limits, chat rate limits, trial quotas (ADR-0026) | L |
+| TM-47 | SSE connection exhaustion | M | M | Single-use stream tickets; per-user stream cap; idle timeouts; WAF rate rules (ADR-0028) | L |
+| TM-48 | Step-up enrolment or account-recovery takeover (incl. MFA reset by support) | M | H | Enrolment needs existing credential or tenant-admin-approved recovery with out-of-band check and 24 h cool-down; support cannot reset (ADR-0028) | L |
+| TM-49 | Phishing through platform email or notifications with tenant- or AI-controlled text | M | M | Templates without free text links; AI text rendered as plain text; review reasons marked untrusted (ADR-0029) | L |
+| TM-50 | Malicious or defective pack content (CEL cost, template injection, workflow extensions) | L | H | Two approvers; CEL cost limits; render sandbox; declarative extensions only; executable extensions disabled | L |
+| TM-51 | Operator workstation or workforce IdP compromise → intrusive approval, assessor verification, pack install | M | VH | Workforce IdP with hardware-backed MFA; transaction-bound step-up; two-person rules on these actions; admin listener with IP rules | L |
+| TM-52 | Compromised testing account forges results to create false compliance | L | H | Results only under the job's prefix; full ingestion pipeline; T3 trust cap; platform results cannot alone satisfy critical requirements (ADR-0012 rev 3) | L |
+| TM-53 | Platform compromise as a pivot into every customer AWS account | L | VH | Per-cell assumer roles; per-job short-lived sessions with SourceIdentity; AssumeRole anomaly alarms; collectors hold no standing credentials (ADR-0023 rev 2) | M |
+| TM-54 | Cross-tenant timing side channels (prompt-cache latency, existence oracles) | L | M | 404 outside scope; no cross-tenant prompt caching (cache keys include tenant content only within a tenant); constant-shape errors | L |
+| TM-55 | Insider edits to business tables outside the audit chain | L | H | Status history, approvals and report digests hashed into audit leaves; pgaudit on owner sessions (ADR-0017 rev 3) | L |
+| TM-56 | Destruction or disabling of tenant KMS keys | L | VH | SCP guard; two-person offboarding role; CloudTrail alarms (ADR-0030) | L |
+| TM-57 | Model-output rendering exfiltration (markdown images, links, DOCX fields, Mermaid labels) | H | H | Typed sinks with sanitisation; no images or auto-fetch; strict CSP and Trusted Types; DOCX/PDF stripped of external refs (ADR-0029) | L |
+| TM-58 | Token confusion between OBO, session and workforce tokens | M | H | Separate keys, `aud`/`typ` per listener, certificate binding for OBO (ADR-0028) | L |
+
 ## 5. Compliance-integrity threats
 
 | ID | Threat | L | I | Mitigations | Residual |
@@ -96,10 +114,10 @@
 
 | ID | Abuse case | Mitigations | Residual |
 |---|---|---|---|
-| AB-01 | Tenant uses the platform to scan a third party ("attack-as-a-service") | Ownership proofs per target type; re-verification at execution; signatory + approver; platform approver for intrusive; static IPs published with guidance (ADR-0022) | L |
+| AB-01 | Tenant uses the platform to scan a third party ("attack-as-a-service") | Target authority model: hostname proofs authorize only L7 tests to that Host/SNI; IP targets need AWS-linked ownership or RDAP + letter + platform review; shared-edge deny list; re-verification at execution (ADR-0022 rev 2) | L |
 | AB-02 | Tenant uploads real cardholder data "for analysis" | Client warnings; DLP rejects; no override (C-06) | L |
 | AB-03 | Partner/reseller harvests data across managed tenants | One active tenant per token; memberships time-limited and scoped; audit | L |
-| AB-04 | Assessor exports evidence beyond assignment | Assignment-scoped membership; signed exports logged; time limits | L |
+| AB-04 | Assessor exports evidence beyond assignment | Scoped export body (version, requirements, recipient, purpose); step-up; rate limit; tenant-admin notification; per-recipient watermark; ≤ 5 min download URLs (OpenAPI createSignedExport/getExport) | L |
 | AB-05 | Trial accounts used for free scanning at scale | Entitlements, testing credits, quotas; ownership proofs still required | L |
 
 ## 7. Top residual risks
@@ -115,7 +133,7 @@
 ## 8. Assumptions and exclusions
 
 - AWS shared-responsibility controls (physical, hypervisor) are relied upon.
-- Customer IdP security is the customer's responsibility; the platform limits the effect of IdP compromise to that tenant.
+- Customer IdP security is the customer's responsibility. A customer IdP compromise is limited to that tenant; an assessor or partner firm's IdP could reach the tenants where its users hold memberships, which is limited by platform WebAuthn on tenant entry, per-tenant approval and re-attestation (ADR-0009 rev 3).
 - Customer-side software does not exist in the initial product (C-03).
 - Physical security evaluation is out of scope for automated testing (A-10).
 - This model must be revisited at each phase gate and after any ADR change.

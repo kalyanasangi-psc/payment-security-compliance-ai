@@ -9,3 +9,5 @@
 **Security / Compliance.** No evidence in logs; LLM traces under tenant keys (crypto-shred applies).
 **Cost.** CloudWatch ingestion; sample traces, keep error traces.
 **Requirement impact.** P12-S62, NFR-SEC-12.
+
+**Rev 3 · 2026-11-30 (SR-24).** Bedrock **model-invocation logging** is kept disabled by an SCP/Config rule (or pointed only at a tenant-keyed, access-controlled destination after approval). Tracing SDK environment variables for external SaaS (e.g. LangSmith) are blocked by a CI check and a Network Firewall deny. The LLM trace store is readable only by the AI evaluation pipeline on synthetic tenants and by JIT, tenant-approved support sessions; every read is audited.

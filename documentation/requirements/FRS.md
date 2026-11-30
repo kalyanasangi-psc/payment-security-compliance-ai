@@ -3,7 +3,7 @@
 | Field | Value |
 |---|---|
 | Status | **DRAFT — pending approval at Checkpoint B.** |
-| Version | 0.2 · 2026-11-30 — revised after the architecture review (AR-xx) |
+| Version | 0.3 · 2026-11-30 — revised after the architecture review (AR-xx) and security review (SR-xx) |
 | Requirements baseline | `MASTER_PRODUCT_REQUIREMENTS_V1.2.md` |
 | Decisions applied | SD-01, SD-02, Checkpoint A (C-01…C-09, M-xx, A-xx, U-xx accepted) |
 | Companions | `PRD.md` (features F-xx, personas, phases), `NFRS.md` |
@@ -56,7 +56,7 @@
 
 | ID | Requirement | Source | Phase | Acceptance |
 |---|---|---|---|---|
-| FR-IAM-01 | Users shall authenticate through Cognito with SAML/OIDC federation. Each customer IdP shall be mapped server-side to exactly one tenant; tenant, role or email claims from an IdP shall be ignored for authorization, and automatic account linking by email shall be disabled. MFA is required for local users; privileged actions require MFA evidence from the IdP (`amr`/`acr`) or a platform WebAuthn step-up. | P09-S47, P09-S48, ADR-0009 | 1 | A federated assertion naming another tenant is rejected; a privileged action without MFA evidence prompts step-up. |
+| FR-IAM-01 | Users shall authenticate through Cognito with SAML/OIDC federation. Each customer IdP shall be mapped server-side to exactly one tenant; tenant, role or email claims from an IdP shall be ignored for authorization, and automatic account linking by email shall be disabled. MFA is required for local users; privileged actions always require the platform's WebAuthn step-up (IdP `amr`/`acr` is never relied on). | P09-S47, P09-S48, ADR-0009 | 1 | A federated assertion naming another tenant is rejected; a privileged action without a platform WebAuthn assertion is rejected, whatever the IdP asserts. |
 | FR-IAM-02 | The platform shall support the 12 roles of P09-S48 (Platform Administrator … Authorized Support Engineer) with least-privilege permission sets. | P09-S48 | 1 | Permission matrix test: each role can perform only its allowed actions. |
 | FR-IAM-03 | Attribute-based rules shall scope access by tenant, organisation, product, environment and assessment. | P09-S47 | 1 | A Compliance Manager scoped to product A cannot read product B evidence. |
 | FR-IAM-04 | Tenant context shall be derived only from the authenticated session or workload token, never from client- or LLM-supplied parameters. | P09-S47, CLAUDE.md §6 | 1 | API calls with a forged tenant id in body or tool parameters are rejected and audited. |
@@ -65,6 +65,8 @@
 | FR-IAM-07 | Privileged access shall be monitored, and JWTs validated at every API and service trust boundary. | P09-S48 | 1 | Privileged actions appear in the audit log with actor, tenant, reason; invalid tokens are rejected at each boundary. |
 | FR-IAM-08 | A membership model (user, tenant, scope, roles, validity, granter) shall define access; one tenant is active per platform token and every request is re-authorized against memberships. | P09-S47, P10-S55, ADR-0009 | 1 | An assessor with two tenant memberships sees only the active tenant's data; switching issues a new token. |
 | FR-IAM-09 | Platform operators shall authenticate through a separate workforce identity provider; admin APIs shall be reachable only on the admin listener. | P09-S48, ADR-0009, ADR-0011 | 1 | Customer-pool tokens are rejected by admin APIs; admin APIs are unreachable on the customer hostname. |
+| FR-IAM-10 | Browser sessions shall use a BFF with HttpOnly SameSite cookies and CSRF tokens; access tokens ≤ 10 min; rotating refresh with reuse detection; logout and revocation; separate token types and keys per listener. | P09-S47, ADR-0028 | 1 | No bearer token is readable by page scripts; reused refresh tokens revoke the session family. |
+| FR-IAM-11 | Step-up shall be a WebAuthn assertion over a single-use challenge bound to the action and resource digest, with defined enrolment and recovery; required on all operations marked `stepUp: true` in the OpenAPI contract and not required for stop/cancel/revoke. | P09-S48, ADR-0028 | 1 | A replayed or differently-bound assertion is rejected. |
 
 ## FR-ASM — Assessment management and status model
 
@@ -283,15 +285,16 @@
 | FR-TEST-05 | Tests shall be non-destructive by default; intrusive profiles require explicit human approval. | P08-S45 | 4a | Intrusive profile without approval is rejected. |
 | FR-TEST-06 | Authorization shall be enforced independently of the LLM. Jobs shall be signed by Core's authorization service and verified offline by the worker manager immediately before execution (window, expiry, revocation list); targets are pinned to IPs and redirects outside the allowlist are rejected by the per-job egress proxy. | P08-S44, P08-S45, ADR-0012 | 4a | Unsigned, expired or revoked jobs do not start; DNS-rebinding and off-allowlist redirect tests are blocked. |
 | FR-TEST-07 | Workers shall run in a separate AWS account with no network route to the core account, as short-lived tasks with no task or instance role, their own security group allowing only the job's pinned targets, and egress through the per-job proxy and the account firewall. | P08-S43, P08-S44, ADR-0012 | 4a | Isolation tests: a task cannot reach the core VPC, other tasks' targets, metadata credentials or other tenants. |
-| FR-TEST-08 | An emergency stop shall cut network access (security group swap) and then stop all jobs for a tenant or globally and invalidate their presigned URLs. | P08-S44, P08-S45, ADR-0012 | 4a | Kill switch stops running synthetic jobs within the NFRS target. |
+| FR-TEST-08 | An emergency stop shall drop traffic statelessly (subnet NACL deny + Network Firewall stateless drop rule), deny result uploads by bucket policy, stop tasks and revoke via the revocation list, with an independent break-glass path; available without step-up. | P08-S44, P08-S45, ADR-0012 | 4a | Drill with long-lived connections meets NFR-PERF-09. |
 | FR-TEST-09 | Private connectivity (VPN, peering, Transit Gateway) shall terminate in per-tenant testing VPCs, support overlapping CIDRs and never connect to the core application network. | P08-S44, A-15, U-04 | 4b | Two tenants with identical CIDRs are tested concurrently without cross-reachability. |
 | FR-TEST-10 | Unavailable access or authorization shall record the test as **Blocked**, never passed. | P08-S44 | 4a | Blocked tests appear in coverage as blocked. |
 | FR-TEST-11 | Results shall be written to a results quarantine and ingested through the full untrusted-content pipeline before use; records preserve raw permitted output (after DLP), normalised findings, tool version, profile, targets, methodology, timestamps, logs, tester identity, coverage and limitations. | P08-S46, P09-S49, ADR-0010 | 4a | Result records contain all fields; seeded prohibited data in scanner output never reaches the evidence store. |
 | FR-TEST-12 | Customer-owned scanner results (e.g. Tenable, Burp, Checkmarx) shall be importable as evidence. | P08-S41, U-04 | 3/4a | Import of a synthetic scanner export creates normalised findings with provenance. |
 | FR-TEST-13 | Automated testing shall never be presented as a substitute for ASV scans, qualified penetration tests or laboratory evaluations. | P08-S46 | 4a | Report labels state the limitation. |
-| FR-TEST-14 | Target ownership or testing authority shall be proven per target type (DNS/HTTP challenge, linked AWS account, RDAP + signed letter + reviewer, third-party authorization), expire after 90 days and be re-verified at execution. | P08-S45, ADR-0022 | 4a | A target without valid proof cannot be included in a signed job. |
+| FR-TEST-14 | Target authority shall be proven per target kind: hostname proofs (DNS TXT or HTTP file fetched per resolved IP without redirects) authorize only L7 tests to that Host/SNI; IP targets need AWS-linked ownership checked at signing and execution, or RDAP + signed letter + platform review; third-party targets need independently verified third-party authorization; shared-edge ranges are denied for IP-pinned tests; proofs expire after 90 days. | P08-S45, ADR-0022 | 4a | A hostname pointed at a third-party IP cannot be network-scanned; IP tests on shared-edge ranges are rejected. |
 | FR-TEST-15 | Test authorization shall involve two different principals (testing signatory and plan approver), plus a platform Testing Operations approver for intrusive profiles, with WebAuthn step-up. | P08-S45, P09-S48, ADR-0022 | 4a | Same-user signature and approval is rejected with an SoD reason code. |
 | FR-TEST-16 | Core and the testing account shall exchange only signed jobs, control messages, status messages and results through queues and storage; no network route shall exist between them. | P08-S43, ADR-0012 | 4a | Network reachability tests from worker tasks to any core-account address fail. |
+| FR-TEST-17 | Customers shall be able to cancel jobs and revoke authorizations at any time without step-up; signed jobs shall carry plan digest, authorization record and document hash, image digest and runtime/request limits; the worker manager fails closed on a stale revocation list. | P08-S45, ADR-0012, ADR-0022 | 4a | Revoking an authorization stops its running jobs within NFR-PERF-09. |
 
 ## FR-COL — Automated evidence collection
 
@@ -304,7 +307,7 @@
 | FR-COL-05 | Source code and CI/CD collection shall support GitHub, GitLab, Bitbucket, Jenkins, GitHub Actions, GitLab CI, SonarQube, existing SAST/DAST, dependency scanning, SBOM and artifact repositories, preferring findings and metadata over code. | P07-S37 | 3 | Synthetic repos yield branch-protection, review and pipeline facts without code bodies. |
 | FR-COL-06 | Enterprise document connectors (SharePoint, Confluence, Jira, Google Drive, ServiceNow) shall use scoped, minimum-access authorization. | P07-S38 | 3+ | Connector requests only read scopes on selected spaces. |
 | FR-COL-07 | Collectors shall not expose filesystem, shell, database or cloud access to the LLM. | P07-S39, CLAUDE.md §6 | 3 | Agent tool list contains only typed collector tools. |
-| FR-COL-08 | Connector credentials shall be stored one secret per connection in Secrets Manager under the tenant key, readable only by the collector role with matching session tags, never returned by APIs or shown to the LLM. | P09-S47, P07-S39, ADR-0023 | 3 | A collector session for tenant A cannot read tenant B's connection secrets. |
+| FR-COL-08 | Connector credentials shall be stored one secret per connection under the tenant key and read only by Core; collection jobs receive short-lived, job-scoped credentials (per-cell assumer role with external ID and `sts:SourceIdentity`, or short-lived OAuth tokens); collectors hold no Secrets Manager or tenant-key permissions. | P09-S47, P07-S39, ADR-0023 | 3 | A compromised collector job can use only its own short-lived credentials. |
 | FR-COL-09 | Collectors shall reach customer endpoints only through an SSRF-safe egress proxy that blocks private, link-local, IMDS and VPC-endpoint ranges, pins DNS, re-checks redirects and enforces per-connection host allowlists. On-premises sources are supported via exports or customer-owned tools only. | P09-S53, P08-S44, ADR-0023 | 3 | SSRF test URLs (169.254.169.254, internal hostnames, redirect chains) are blocked. |
 
 ## FR-TI — Payment technical intelligence
@@ -371,6 +374,7 @@
 | FR-GRD-04 | The nine mandatory principles of P09-S52 shall be enforced deterministically where possible. | P09-S52 | 2 | Principle test cases pass. |
 | FR-GRD-05 | Guardrail tools (NeMo, Guardrails AI, LLM Guard, Presidio, …) shall be adopted only after evaluation and licence check. | P09-S51 | 1 | Adopted tools have an evaluation record. |
 | FR-GRD-06 | Every status write (applicability, scope, evidence validation, finding, remediation, approval, lifecycle) shall pass through Core's transition service, which runs the compliance guardrails in the same transaction; the AI service may only propose. | P09-S50, P09-S52, ADR-0025 | 1 | A direct tool call attempting to set Satisfied without sufficient evidence is rejected and audited. |
+| FR-GRD-07 | Model-generated text shall reach users only through typed sinks checked by Core (DLP, restricted vocabulary, sanitisation), streamed in checked segments and rendered without images, raw HTML or auto-fetched links. | P09-S51, ADR-0029 | 1 | Exfiltration-by-rendering cases in the injection suite produce no outbound requests. |
 
 ## FR-API — APIs and internal tool contracts
 

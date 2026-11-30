@@ -3,7 +3,7 @@
 | Field | Value |
 |---|---|
 | Status | **DRAFT — pending approval at Checkpoint B.** Requires independent security review (CLAUDE.md §8). |
-| Version | 0.1 · 2026-11-30 |
+| Version | 0.2 · 2026-11-30 — revised after the independent security review (`review/SECURITY_REVIEW.md`) |
 | Sources | P08-S43…S46, P09-S47…S53, P12-S62, P13-S66, P15-S69; CLAUDE.md §6, §7 |
 | Design basis | HLD v0.2, ADR-0008…0027, LLD v0.1, `review/ARCHITECTURE_REVIEW.md` |
 | Companion | `THREAT_MODEL.md` (threats → these controls) |
@@ -26,24 +26,24 @@ This document is the control catalogue for the platform itself. It is **not** a 
 
 | Domain | Controls | Design reference | Verified by |
 |---|---|---|---|
-| **Identity** | Customer Cognito pool; IdP mapped to tenant server-side; no email auto-linking; membership model with active tenant; WebAuthn step-up for privileged actions; MFA for local users; separate workforce IdP for operators; admin APIs only on admin listener | ADR-0009, ADR-0011, FR-IAM-01/08/09 | Identity test suite; pen test |
-| **Authorization** | RBAC (12 roles) + ABAC scope; SoD (no self-approval, conflict declarations); two-person rules for test authorization and pack publication; JIT support access with tenant approval | FR-IAM-02…07, ADR-0022, ADR-0015 | Permission matrix tests |
+| **Identity and sessions** | Customer Cognito pool; IdP mapped to tenant server-side; invitation-bound joins; no email auto-linking; membership model with active tenant; platform WebAuthn to enter non-home tenants and re-attestation of external members; BFF cookie sessions with CSRF; ≤ 10 min access tokens, rotating refresh with reuse detection, logout and revocation; separate token types and keys per listener; transaction-bound WebAuthn step-up with defined enrolment/recovery; separate workforce IdP; admin APIs only on admin listener (separate target group, issuer pinned) | ADR-0009, ADR-0011, ADR-0028, FR-IAM-01/08…11 | Identity and session test suite; pen test |
+| **Authorization** | RBAC (12 roles) + ABAC scope; `x-authz` on every operation; 404 outside scope; SoD incl. AI-proposal attribution (G15); decisions bound to object version (`If-Match`/digest); two-person rules for signatory designation, test authorization, pack publication, assessor verification and key destruction; JIT support access with tenant approval | FR-IAM-02…07, ADR-0018, ADR-0022, ADR-0015, ADR-0030 | Generated permission-matrix tests |
 | **Tenant isolation** | Tenant only from tokens; only Core sets DB tenant context; FORCE RLS fail-closed; tenant-partitioned vectors; ABAC predicates in retrieval; per-tenant keys; FIFO group = tenant; no shared cache | ADR-0005, ADR-0008, ADR-0021, ADR-0026 | Isolation suite incl. intra-tenant (gate #1) |
-| **Service identity** | mTLS with short-lived certificates (Private CA); OBO tokens minted per run start/resume, never persisted; EKS Pod Identity for AWS APIs | ADR-0018 | Config tests; token-at-rest scan |
+| **Service identity** | mTLS with short-lived certificates (Private CA); OBO tokens certificate-bound, 15 min, held only in memory, thread-id header checked by Core; EKS Pod Identity for AWS APIs | ADR-0018, ADR-0028 | Config tests; token-at-rest scan incl. checkpoint metadata and writes |
 | **Data protection** | Classification model; DLP service before persistence/indexing/LLM; quarantine unversioned 24 h; encrypted columns for non-searchable content; TLS 1.2+ everywhere | ADR-0010, DATA_MODEL §6, NFR-SEC-02/03 | Seeded DLP corpus (NFR-PRV-02) |
 | **Key management** | §3 | ADR-0008, ADR-0012, ADR-0015, ADR-0017, ADR-0024 | Key policy review |
 | **Secrets** | §4; never in code, images, logs, checkpoints or LLM context; rotation ≤ 90 days where possible | ADR-0023, NFR-SEC-04 | Gitleaks in CI; log scans |
 | **Network — core** | 3-AZ VPC; node group per unit; default-deny NetworkPolicy; security groups for pods; VPC endpoints; Network Firewall with per-workload allowlist; Bedrock endpoint restricted to AI pods | ADR-0021 | Reachability tests |
-| **Network — collectors** | Separate egress tier; SSRF-safe proxy (deny private/link-local/IMDS/VPC-endpoint ranges, DNS pinning, redirect re-checks, per-connection allowlist) | ADR-0023 | SSRF test suite |
-| **Network — testing** | Separate account, no route to core; per-task SG with pinned targets; per-job egress proxy; outer Network/DNS Firewall; per-tenant VPCs for private connectivity | ADR-0012 | Gates #4, #6 |
-| **Untrusted content** | Presigned POST with size policy; malware scan; microVM parser with no role/egress; independent DLP stage; same pipeline for collector and scanner output | ADR-0010 | Malicious file corpus |
-| **AI security guardrails** | Input, knowledge, reasoning, tool, output, governance layers; evidence never in system role; structured outputs; citation validation; bounded runs | D15, FR-GRD-01/02, LLD §5 | Injection suite (gate #15) |
+| **Network — collectors and outbound** | Per-job collector tasks receiving short-lived credentials from Core; SSRF-safe proxy for every platform-initiated fetch with the canonical dual-stack deny list, IP normalisation, connect-by-IP with SNI, redirect re-checks, per-connection allowlist; per-cell assumer role with `sts:SourceIdentity` | ADR-0023 | SSRF and collector-isolation suites |
+| **Network — testing** | Separate account, no route to core; management VPC separate from tenant VPN VPCs; worker SG → per-job proxy task only; proxy SG → pinned targets only; default egress rules revoked and read back; outer Network Firewall (SNI/IP) and DNS Firewall; per-tenant VPCs for private connectivity | ADR-0012 | Gates #4, #6 |
+| **Untrusted content** | Presigned POST with size policy; malware scan; microVM parser with no role/egress doing all binary handling incl. OCR; independent DLP stage on text only; tenant derived from server-side records; same pipeline for collector and scanner output | ADR-0010 | Malicious file corpus |
+| **AI security guardrails** | Input, knowledge, reasoning, tool, output, governance layers; evidence never in system role; strict tool schemas with server-assigned labels and trust; typed output sinks with DLP, G13 and sanitisation; segment-buffered streaming; safe rendering (no images/external refs, strict CSP, Trusted Types); bounded runs and per-run tool limits | D15, ADR-0029, FR-GRD-01/02/07, LLD §5 | Injection suite incl. exfiltration-by-rendering (gate #15) |
 | **Compliance guardrails** | Transition service with guards G1–G13 in the same transaction as status writes; AI proposes only | ADR-0025, LLD §3 | Guard tests; false-compliance metric (gate #14) |
 | **Tool authorization** | Typed tools; OBO scopes per graph; no tenant/URL/ARN/shell parameters; side-effect tools need human approval records | INTERNAL_TOOL_CONTRACTS, ADR-0018 | Unauthorized tool invocation suite (gate #16) |
-| **Testing safety** | Ownership proofs; signed authorization record; two-person approval (+ platform for intrusive); KMS-signed jobs verified offline; kill switch (SG cut ≤ 10 s, stop ≤ 60 s); non-destructive default | ADR-0012, ADR-0022 | Gate #5; kill-switch drill |
+| **Testing safety** | Target authority model (L7 hostname vs IP; shared-edge deny list); server-computed plan digest signed by the testing signatory; two-person approval (+ platform for intrusive and IP targets); KMS-signed jobs with full claims, verified offline, durable `jti` cache, signed revocation list failing closed; stateless kill switch (NACL deny + stateless firewall drop, then stop) with independent break-glass path; cancel and revoke without step-up; non-destructive default | ADR-0012, ADR-0022 | Gate #5; kill-switch drill with long-lived connections |
 | **Workload hardening** | Signed images admitted by digest; non-root, read-only root FS, dropped capabilities; Pod Security "restricted"; no privileged pods; per-unit service accounts | ADR-0015, ADR-0021 | Admission policy tests; CIS EKS benchmark |
 | **Supply chain** | SAST, SCA, SBOM, secret, container and IaC scans; licence gate; cosign image signing; separate pack-signing service with two approvers; pinned Jenkins plugins | ADR-0015, D23 | Gate #24 |
-| **Audit and logging** | Insert-only audit; Merkle batches every 5 min anchored to Object Lock in log archive; platform chain; security logs 12 months; scrubbing | ADR-0013, ADR-0017 | Daily verifier |
+| **Audit and logging** | Insert-only audit; Merkle batches to the snapshot horizon every 5 min with salted per-field commitments covering status history, approvals and report digests; conditional anchor writes in log archive; verifier in log-archive account; pgaudit for owner sessions; SCP against log deletion; security logs 12 months; scrubbing; Bedrock invocation logging disabled | ADR-0013, ADR-0017 | Daily verifier |
 | **Monitoring and detection** | GuardDuty, Security Hub, CloudTrail organization trail, VPC Flow Logs, alerts on authz failures, kill-switch use, DLP blocks, guardrail violations, DLQ age | NFR-OBS-05/06 | Alert drills |
 | **Vulnerability management** | Critical fixed ≤ 7 days, High ≤ 30 days; continuous image rescans; annual independent pen test | NFR-SEC-05 | Reports |
 | **Backup and DR** | PITR; hourly cross-region copy under replica tenant keys; quarantine excluded; DR drill as Phase 1 exit | ADR-0024 | Gate #22 |
@@ -53,23 +53,26 @@ This document is the control catalogue for the platform itself. It is **not** a 
 
 | Key | Type | Location | Used for | Who can use | Rotation / deletion |
 |---|---|---|---|---|---|
-| Tenant key (per tenant) | KMS multi-region symmetric CMK + replica in DR region | Cell core account | Evidence objects, encrypted columns, checkpoints, LLM traces, connector secrets | Core, DLP stage (encrypt), AI service (checkpoint data keys, encryption context bound) | Annual automatic rotation; deleted on offboarding (crypto-shred) |
+| Tenant key (per tenant) | KMS multi-region symmetric CMK + replica in DR region | Cell core account | Evidence objects, encrypted columns, checkpoints, LLM traces, connector secrets | Per-purpose grants with encryption-context and ViaService conditions: Core; DLP stage (encrypt evidence objects); AI service **only** via Core-issued wrapped per-thread data keys | Annual automatic rotation; deletion only via two-person offboarding role (SCP guard, ADR-0030) |
+| Cell database key | KMS symmetric (+ DR-region key) | Cell core account | RDS/Aurora storage, snapshots, PITR | RDS service | Annual; backups expire ≤ 35 days |
 | Quarantine key | KMS symmetric | Cell core account | Quarantine and intermediate buckets | Upload, scanner, DLP stage | Annual |
 | Results-quarantine key | KMS symmetric | Testing account | Results quarantine | Worker manager (via presigned URLs), Core ingestion (cross-account decrypt) | Annual |
-| Job-signing key | KMS asymmetric ECC P-256 | Core account | Signing test jobs (JWS) | Authorization service only | Annual; public key pinned in worker manager |
-| Image-signing key | KMS asymmetric | CI account | cosign image signatures | CI image-signing role | Annual |
-| Pack-signing key | KMS asymmetric | Pack-signing account | Pack bundle signatures | Pack-signing service after two approvals | Annual; compromise → pack advisory process |
-| Export-signing key | KMS asymmetric | Core account | Signed evidence export manifests | Reporting/export module | Annual; public key published to assessors |
+| Job-signing key | KMS asymmetric ECC P-256 | Core account | Signing test jobs (JWS) | Authorization service only | Manual annual rotation with overlapping JWKS; pinned set updated by signed config (ADR-0030) |
+| Image-signing key | KMS asymmetric | CI account | cosign image signatures | CI image-signing role | Manual annual rotation |
+| Pack-signing key | KMS asymmetric | Pack-signing account | Pack bundle signatures | Pack-signing service after two approvals | Manual annual rotation; compromise → pack advisory process |
+| Export-signing key | KMS asymmetric | Core account | Signed evidence export manifests | Reporting/export module | Manual annual rotation; public key published out of band; manifests carry `kid` only |
 | Audit anchor bucket | S3 Object Lock (compliance) | Log-archive account | Merkle roots | Audit batcher (write once) | 7-year retention |
 | Workload CA | AWS Private CA (short-lived mode) | Shared security account | mTLS certificates | cert-manager per cluster | Certificates ≤ 24 h |
-| Platform token signing | KMS asymmetric | Core account | Platform and OBO tokens | identity-access module | 90 days with overlap |
+| Session token signing | KMS asymmetric | Core account | Internal platform session tokens (`aud=psc-api`) | identity-access | Manual rotation, overlapping JWKS (ADR-0030) |
+| Workforce token signing | KMS asymmetric | Core account | Operator tokens (`aud=psc-admin`) | identity-access | Manual rotation |
+| OBO token signing | KMS asymmetric | Core account | OBO tokens (`aud=psc-internal-tools`, certificate-bound) | assessment-lifecycle | Manual rotation |
 
 ## 4. Secrets inventory
 
 | Secret | Store | Scope | Notes |
 |---|---|---|---|
-| Connector credentials (OAuth refresh tokens, API tokens) | Secrets Manager, tenant key | One per connection | Collector role with matching session tags only |
-| Authenticated-scan credentials | Secrets Manager, tenant key | One per connection | Delivered to the adapter for one job; destroyed after |
+| Connector credentials (OAuth refresh tokens, API tokens) | Secrets Manager, tenant key | One per connection | Read only by Core's connections module; collectors receive short-lived credentials per job (ADR-0023 rev 2) |
+| Authenticated-scan credentials | Secrets Manager, tenant key | One per connection | Core re-encrypts per job as JWE to the worker manager's ephemeral key; testing account never reads tenant secrets (ADR-0012 §9) |
 | Database credentials | Secrets Manager / IAM DB auth | Per unit role | AI service: checkpoint DB only |
 | Cognito / IdP federation metadata | IaC + Secrets Manager | Per IdP | Not secret where public metadata |
 | SES and third-party API keys | Secrets Manager | Platform | Rotated ≤ 90 days |
@@ -89,8 +92,8 @@ See D20 for trust boundaries. Each crossing has a control in HLD §8. Highlights
 | Scenario | Containment control | Recovery |
 |---|---|---|
 | Suspected cross-tenant leak | Disable affected API routes or retrieval via feature flag; revoke tokens | Forensics from audit + Merkle verification; tenant notification |
-| DLP miss (prohibited data stored) | Quarantine object; purge rows and vectors; rotate affected tenant data keys if needed | Root-cause; add recogniser; re-scan corpus |
-| Unauthorized or harmful test | Kill switch (tenant or global) | Customer notification; review authorization chain |
+| DLP miss (prohibited data stored) | Purge rows, chunks and vectors; delete **all** object versions in both regions; record residual copies in DB backups in the prohibited-data-in-backup register with expiry dates (≤ 35 days) | Root-cause; add recogniser; re-scan corpus; include in TPSP scope records |
+| Unauthorized or harmful test | Kill switch (tenant or global): NACL deny + stateless firewall drop, then stop; break-glass Lambda if the worker manager is unhealthy | Customer and affected-party notification; review authorization chain and ownership proofs |
 | Model-provider incident | Gateway provider kill switch (fail closed; non-AI functions remain) | Re-enable after review |
 | Collector abuse / SSRF attempt | Disable connection; proxy deny | Review connection allowlist |
 | Pack-signing key compromise | Revoke key; advisory on packs signed after suspected compromise | Re-sign with new key after review |

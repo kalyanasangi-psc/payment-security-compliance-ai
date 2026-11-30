@@ -23,7 +23,8 @@ flowchart TB
                 NTC["Testing control"]
                 NCOL["Collectors - egress tier"]
             end
-            RDS[("RDS / Aurora PostgreSQL Multi-AZ<br/>business DB + checkpoint DB")]
+            RDS[("RDS / Aurora PostgreSQL Multi-AZ<br/>business DB instance")]
+            CKDB[("Checkpoint DB instance<br/>own SG, AI pods only")]
             VPCE["VPC endpoints: S3, SQS, KMS, Secrets, Bedrock, Logs"]
             NFW["Network Firewall, per-workload allowlist"]
             PROXY["SSRF-safe egress proxy"]
@@ -35,11 +36,14 @@ flowchart TB
         SM["Secrets Manager connector secrets"]
         SQS[("SQS + DLQs")]
         COG["Cognito customer pool"]
+        EB["EventBridge break-glass rule"]
     end
     subgraph TEST["Cell testing account"]
         TQ[("Job + control queues")]
         WMG["Worker manager"]
-        FG["Fargate tasks per job, own SG, no role"]
+        FG["Fargate worker tasks, no task role<br/>SG to own proxy only"]
+        PXY["Per-job egress proxy tasks<br/>SG to pinned targets only"]
+        BG["Break-glass Lambda"]
         EC2["Ephemeral EC2 per job, IMDSv2"]
         TFW["Network Firewall + DNS Firewall, static IPs"]
         RQ[("Results quarantine")]
@@ -52,15 +56,16 @@ flowchart TB
         WF["Workforce IdP"]
     end
     NCORE --> RDS
-    NAI --> RDS
+    NAI --> CKDB
     NCORE --> S3E
     NEV --> S3E
     PARSE --> S3Q
     NCOL --> PROXY --> NFW
     NCORE --> TQ
+    EB --> BG
     TQ --> WMG --> FG
     WMG --> EC2
-    FG --> TFW --> INET["Authorized public targets"]
+    FG --> PXY --> TFW --> INET["Authorized public targets"]
     FG --> RQ
     TVPC --> VPN["VPN / peering / TGW to customer"]
     NAI --> VPCE --> BED["Amazon Bedrock"]

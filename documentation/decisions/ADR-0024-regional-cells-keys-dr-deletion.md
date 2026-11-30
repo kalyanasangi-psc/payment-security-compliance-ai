@@ -22,3 +22,5 @@
 **Alternatives.** Single-region keys with re-encryption on copy (more moving parts); active-active multi-region (post-GA).
 **Cost.** Replica keys, snapshot copies, replication; Aurora Global optional.
 **Requirement impact.** FR-TEN-02, FR-TEN-05, NFR-AVL-03/04/05, NFR-PRV-01/04.
+
+**Rev 2 · 2026-11-30 (SR-15).** DB snapshot copies to the DR region use the cell's DR database key (not per-tenant replica keys). The deletion attestation therefore states: tenant-key crypto-shred for objects, secrets, encrypted columns, checkpoints and traces; database backup expiry within 35 days for everything else.

@@ -1,0 +1,11 @@
+{
+  "permissions": {
+    "deny": [
+      "Read(./knowledge-base/authoritative/**)",
+      "Edit(./knowledge-base/authoritative/**)",
+      "Write(./knowledge-base/authoritative/**)",
+      "Edit(./documentation/requirements/MASTER_PRODUCT_REQUIREMENTS_*.md)",
+      "Write(./documentation/requirements/MASTER_PRODUCT_REQUIREMENTS_*.md)"
+    ]
+  }
+}

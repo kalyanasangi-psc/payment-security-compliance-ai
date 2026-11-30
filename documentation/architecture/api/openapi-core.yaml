@@ -1,12 +1,15 @@
 openapi: 3.1.0
 info:
   title: Payment Security & Compliance AI Platform — Core API
-  version: 0.1.0-draft
+  version: 0.2.0-draft
   summary: DRAFT skeleton (Phase 0, Step 6). Pending Checkpoint B. Not an implemented API.
   description: |
     External REST contract for the portal and future integrations (FR-API-01).
     Conventions (LLD §1): tenant context is never a request parameter — it comes from the
-    platform token (active tenant + membership scope). Errors use RFC 9457 problem+json.
+    server-side session (active tenant + membership scope; ADR-0028 BFF cookies, CSRF header on
+    state-changing requests). Objects outside the caller's scope return 404, never 403.
+    Every operation carries x-authz (action, resource, scope, stepUp, sod) used to generate the
+    permission-matrix tests. Errors use RFC 9457 problem+json.
     State-changing POSTs accept Idempotency-Key. Status changes go through the Core
     transition service and may be downgraded, escalated or rejected by compliance guardrails.
 servers:
@@ -15,7 +18,7 @@ servers:
   - url: https://admin.example.invalid/api/v1
     description: Admin listener — workforce identity only (ADR-0009, ADR-0011)
 security:
-  - platformToken: []
+  - sessionCookie: []
 tags:
   - name: session
   - name: tenancy
@@ -32,35 +35,103 @@ tags:
   - name: notifications
   - name: admin
 paths:
-  /auth/token-exchange:
+  /auth/login:
+    get:
+      tags: [session]
+      operationId: startLogin
+      x-authz: { action: startLogin, resource: auth, listener: customer, scope: active-tenant + membership scope, stepUp: false, sod: 'none' }
+      summary: Start authorization code + PKCE login (BFF, ADR-0028)
+      security: []
+      responses:
+        '302': { description: Redirect to the identity provider }
+  /auth/callback:
+    get:
+      tags: [session]
+      operationId: completeLogin
+      x-authz: { action: completeLogin, resource: auth, listener: customer, scope: active-tenant + membership scope, stepUp: false, sod: 'none' }
+      security: []
+      parameters:
+        - { name: code, in: query, required: true, schema: { type: string, maxLength: 2048 } }
+        - { name: state, in: query, required: true, schema: { type: string, maxLength: 512 } }
+      responses:
+        '302': { description: Session cookie set; redirect to the app }
+        '400': { $ref: '#/components/responses/BadRequest' }
+  /auth/refresh:
     post:
       tags: [session]
-      operationId: exchangeToken
-      summary: Exchange a Cognito token for a platform token with an active tenant
-      security: []
+      operationId: refreshSession
+      x-authz: { action: refreshSession, resource: auth, listener: customer, scope: active-tenant + membership scope, stepUp: false, sod: 'none' }
+      description: Rotates the server-side refresh token; reuse revokes the session family.
+      parameters: [ { $ref: '#/components/parameters/CsrfToken' } ]
+      responses:
+        '204': { description: Session extended }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+  /auth/logout:
+    post:
+      tags: [session]
+      operationId: logout
+      x-authz: { action: logout, resource: auth, listener: customer, scope: active-tenant + membership scope, stepUp: false, sod: 'none' }
+      parameters: [ { $ref: '#/components/parameters/CsrfToken' } ]
+      responses:
+        '204': { description: Session revoked }
+  /auth/active-membership:
+    post:
+      tags: [session]
+      operationId: switchActiveMembership
+      x-authz: { action: switchActiveMembership, resource: auth, listener: customer, scope: active-tenant + membership scope, stepUp: false, sod: 'none' }
+      description: Switch the active tenant. Entering a non-home tenant requires step-up (ADR-0009 rev 3).
+      parameters: [ { $ref: '#/components/parameters/IdempotencyKey' }, { $ref: '#/components/parameters/StepUpAssertionOptional' } , { $ref: '#/components/parameters/CsrfToken' } ]
       requestBody:
         required: true
         content:
           application/json:
             schema:
               type: object
-              required: [idToken, membershipId]
+              required: [membershipId]
               properties:
-                idToken: { type: string }
                 membershipId: { type: string, format: uuid }
               additionalProperties: false
       responses:
-        '200':
-          description: Platform token issued
+        '204': { description: Active tenant switched }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /step-up/challenges:
+    post:
+      tags: [session]
+      operationId: createStepUpChallenge
+      x-authz: { action: createStepUpChallenge, resource: step-up, listener: customer, scope: active-tenant + membership scope, stepUp: false, sod: 'none' }
+      description: Single-use challenge bound to an action and resource digest (TTL 120 s). The WebAuthn assertion must sign SHA-256(nonce || action || resourceDigest).
+      parameters: [ { $ref: '#/components/parameters/IdempotencyKey' } , { $ref: '#/components/parameters/CsrfToken' } ]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [action, resourceType, resourceId, resourceDigest]
+              properties:
+                action: { type: string, maxLength: 64 }
+                resourceType: { type: string, maxLength: 64 }
+                resourceId: { type: string, maxLength: 128 }
+                resourceDigest: { type: string, pattern: '^[a-f0-9]{64}$' }
+              additionalProperties: false
+      responses:
+        '201':
+          description: Challenge issued
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/PlatformToken' }
-        '401': { $ref: '#/components/responses/Unauthorized' }
-        '403': { $ref: '#/components/responses/Forbidden' }
+              schema:
+                type: object
+                required: [nonce, expiresAt, summary]
+                properties:
+                  nonce: { type: string }
+                  expiresAt: { type: string, format: date-time }
+                  summary: { type: string, description: Human-readable description of the action shown before signing }
+        '400': { $ref: '#/components/responses/BadRequest' }
   /me/memberships:
     get:
       tags: [session]
       operationId: listMyMemberships
+      x-authz: { action: listMyMemberships, resource: me, listener: customer, scope: active-tenant + membership scope, stepUp: false, sod: 'none' }
       responses:
         '200':
           description: Memberships of the signed-in user
@@ -70,10 +141,91 @@ paths:
                 type: array
                 items: { $ref: '#/components/schemas/Membership' }
         '401': { $ref: '#/components/responses/Unauthorized' }
+  /memberships:
+    get:
+      tags: [tenancy]
+      operationId: listTenantMemberships
+      x-authz: { action: listTenantMemberships, resource: memberships, listener: customer, scope: active-tenant + membership scope, stepUp: false, sod: 'none' }
+      parameters: [ { $ref: '#/components/parameters/Limit' }, { $ref: '#/components/parameters/Cursor' } ]
+      responses:
+        '200': { description: Memberships in the active tenant, content: { application/json: { schema: { type: object } } } }
+    post:
+      tags: [tenancy]
+      operationId: grantMembership
+      x-authz: { action: grantMembership, resource: memberships, listener: customer, scope: active-tenant + membership scope, stepUp: true, sod: 'tenant administrator' }
+      description: Invite or grant a membership (incl. external assessors, time-limited). Step-up required.
+      parameters: [ { $ref: '#/components/parameters/IdempotencyKey' }, { $ref: '#/components/parameters/StepUpAssertion' } , { $ref: '#/components/parameters/CsrfToken' } ]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, kind, roles, validTo]
+              properties:
+                email: { type: string, format: email, maxLength: 254 }
+                kind: { enum: [member, external_assessor, lab, partner] }
+                roles: { type: array, minItems: 1, items: { type: string, maxLength: 64 } }
+                scope: { type: object, additionalProperties: false, properties: { productIds: { type: array, items: { type: string, format: uuid } }, assessmentIds: { type: array, items: { type: string, format: uuid } } } }
+                validTo: { type: string, format: date-time }
+              additionalProperties: false
+      responses:
+        '201': { $ref: '#/components/responses/DecisionRecorded' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /memberships/{membershipId}:
+    parameters: [ { $ref: '#/components/parameters/MembershipId' } ]
+    delete:
+      tags: [tenancy]
+      operationId: revokeMembership
+      x-authz: { action: revokeMembership, resource: memberships, listener: customer, scope: active-tenant + membership scope, stepUp: true, sod: 'tenant administrator' }
+      parameters: [ { $ref: '#/components/parameters/StepUpAssertion' } , { $ref: '#/components/parameters/CsrfToken' } ]
+      responses:
+        '204': { description: Revoked; affected sessions revoked }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /memberships/{membershipId}/testing-signatory:
+    parameters: [ { $ref: '#/components/parameters/MembershipId' } ]
+    post:
+      tags: [tenancy]
+      operationId: designateTestingSignatory
+      x-authz: { action: designateTestingSignatory, resource: memberships, listener: customer, scope: active-tenant + membership scope, stepUp: true, sod: 'two different tenant administrators' }
+      description: Requires two different tenant administrators (second call completes the designation) and step-up (ADR-0022).
+      parameters: [ { $ref: '#/components/parameters/IdempotencyKey' }, { $ref: '#/components/parameters/StepUpAssertion' } , { $ref: '#/components/parameters/CsrfToken' } ]
+      requestBody: { $ref: '#/components/requestBodies/Decision' }
+      responses:
+        '202': { $ref: '#/components/responses/AcceptedForReview' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /support-access-requests:
+    get:
+      tags: [tenancy]
+      operationId: listSupportAccessRequests
+      x-authz: { action: listSupportAccessRequests, resource: support-access-requests, listener: customer, scope: active-tenant + membership scope, stepUp: false, sod: 'none' }
+      responses:
+        '200': { description: Pending and past JIT support requests for the tenant, content: { application/json: { schema: { type: object } } } }
+  /support-access-requests/{supportRequestId}/decision:
+    parameters: [ { $ref: '#/components/parameters/SupportRequestId' } ]
+    post:
+      tags: [tenancy]
+      operationId: decideSupportAccess
+      x-authz: { action: decideSupportAccess, resource: support-access-requests, listener: customer, scope: active-tenant + membership scope, stepUp: true, sod: 'tenant administrator; not the requesting support engineer' }
+      parameters: [ { $ref: '#/components/parameters/IdempotencyKey' }, { $ref: '#/components/parameters/StepUpAssertion' } , { $ref: '#/components/parameters/CsrfToken' } ]
+      requestBody: { $ref: '#/components/requestBodies/Decision' }
+      responses:
+        '200': { $ref: '#/components/responses/DecisionRecorded' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /audit-events:
+    get:
+      tags: [tenancy]
+      operationId: listAuditEvents
+      x-authz: { action: listAuditEvents, resource: audit-events, listener: customer, scope: active-tenant + membership scope, stepUp: false, sod: 'none' }
+      description: Tenant-scoped audit read (no evidence content).
+      parameters: [ { $ref: '#/components/parameters/Limit' }, { $ref: '#/components/parameters/Cursor' } ]
+      responses:
+        '200': { description: Audit events, content: { application/json: { schema: { type: object } } } }
   /organizations:
     get:
       tags: [tenancy]
       operationId: listOrganizations
+      x-authz: { action: listOrganizations, resource: organizations, listener: customer, scope: active-tenant + membership scope, stepUp: false, sod: 'none' }
       parameters: [ { $ref: '#/components/parameters/Limit' }, { $ref: '#/components/parameters/Cursor' } ]
       responses:
         '200': { $ref: '#/components/responses/OrganizationPage' }
@@ -81,7 +233,8 @@ paths:
     post:
       tags: [tenancy]
       operationId: createOrganization
-      parameters: [ { $ref: '#/components/parameters/IdempotencyKey' } ]
+      x-authz: { action: createOrganization, resource: organizations, listener: customer, scope: active-tenant + membership scope, stepUp: false, sod: 'none' }
+      parameters: [ { $ref: '#/components/parameters/IdempotencyKey' } , { $ref: '#/components/parameters/CsrfToken' } ]
       requestBody: { $ref: '#/components/requestBodies/NamedResource' }
       responses:
         '201': { $ref: '#/components/responses/OrganizationCreated' }
@@ -92,6 +245,7 @@ paths:
     get:
       tags: [tenancy]
       operationId: listProducts
+      x-authz: { action: listProducts, resource: organizations, listener: customer, scope: active-tenant + membership scope, stepUp: false, sod: 'none' }
       responses:
         '200':
           description: Products
@@ -102,7 +256,8 @@ paths:
     post:
       tags: [tenancy]
       operationId: createProduct
-      parameters: [ { $ref: '#/components/parameters/IdempotencyKey' } ]
+      x-authz: { action: createProduct, resource: organizations, listener: customer, scope: active-tenant + membership scope, stepUp: false, sod: 'none' }
+      parameters: [ { $ref: '#/components/parameters/IdempotencyKey' } , { $ref: '#/components/parameters/CsrfToken' } ]
       requestBody: { $ref: '#/components/requestBodies/NamedResource' }
       responses:
         '201':
@@ -116,6 +271,7 @@ paths:
     get:
       tags: [tenancy]
       operationId: listEnvironments
+      x-authz: { action: listEnvironments, resource: products, listener: customer, scope: active-tenant + membership scope, stepUp: false, sod: 'none' }
       responses:
         '200':
           description: Environments
@@ -127,7 +283,8 @@ paths:
     post:
       tags: [tenancy]
       operationId: createEnvironment
-      parameters: [ { $ref: '#/components/parameters/IdempotencyKey' } ]
+      x-authz: { action: createEnvironment, resource: products, listener: customer, scope: active-tenant + membership scope, stepUp: false, sod: 'none' }
+      parameters: [ { $ref: '#/components/parameters/IdempotencyKey' } , { $ref: '#/components/parameters/CsrfToken' } ]
       requestBody:
         required: true
         content:
@@ -150,6 +307,7 @@ paths:
     get:
       tags: [assessments]
       operationId: listAssessments
+      x-authz: { action: listAssessments, resource: assessments, listener: customer, scope: active-tenant + membership scope, stepUp: false, sod: 'none' }
       parameters: [ { $ref: '#/components/parameters/Limit' }, { $ref: '#/components/parameters/Cursor' } ]
       responses:
         '200':
@@ -160,8 +318,9 @@ paths:
     post:
       tags: [assessments]
       operationId: createAssessment
+      x-authz: { action: createAssessment, resource: assessments, listener: customer, scope: active-tenant + membership scope, stepUp: false, sod: 'none' }
       description: Requires pack entitlements (FR-PACK-05). Pins current published pack versions.
-      parameters: [ { $ref: '#/components/parameters/IdempotencyKey' } ]
+      parameters: [ { $ref: '#/components/parameters/IdempotencyKey' } , { $ref: '#/components/parameters/CsrfToken' } ]
       requestBody:
         required: true
         content:
@@ -187,6 +346,7 @@ paths:
     get:
       tags: [assessments]
       operationId: getAssessment
+      x-authz: { action: getAssessment, resource: assessments, listener: customer, scope: active-tenant + membership scope, stepUp: false, sod: 'none' }
       responses:
         '200':
           description: Assessment with current version
@@ -200,8 +360,9 @@ paths:
     post:
       tags: [assessments]
       operationId: requestNewAssessmentVersion
+      x-authz: { action: requestNewAssessmentVersion, resource: assessments, listener: customer, scope: active-tenant + membership scope, stepUp: false, sod: 'none' }
       description: Start a new assessment version, optionally migrating to newer pack versions. Migration requires human approval (FR-PACK-11).
-      parameters: [ { $ref: '#/components/parameters/IdempotencyKey' } ]
+      parameters: [ { $ref: '#/components/parameters/IdempotencyKey' } , { $ref: '#/components/parameters/CsrfToken' } ]
       requestBody:
         required: true
         content:
@@ -229,6 +390,7 @@ paths:
     get:
       tags: [assessments]
       operationId: getAssessmentVersion
+      x-authz: { action: getAssessmentVersion, resource: assessments, listener: customer, scope: active-tenant + membership scope, stepUp: false, sod: 'none' }
       responses:
         '200':
           description: Assessment version
@@ -241,6 +403,7 @@ paths:
     get:
       tags: [assessments]
       operationId: getCoverage
+      x-authz: { action: getCoverage, resource: assessments, listener: customer, scope: active-tenant + membership scope, stepUp: false, sod: 'none' }
       responses:
         '200':
           description: Deterministic coverage counters (FR-COV-02); readiness is not an official score
@@ -252,6 +415,7 @@ paths:
     get:
       tags: [assessments]
       operationId: listRequirementStatuses
+      x-authz: { action: listRequirementStatuses, resource: assessments, listener: customer, scope: active-tenant + membership scope, stepUp: false, sod: 'none' }
       parameters: [ { $ref: '#/components/parameters/Limit' }, { $ref: '#/components/parameters/Cursor' } ]
       responses:
         '200':
@@ -271,8 +435,9 @@ paths:
     post:
       tags: [assessments]
       operationId: proposeRequirementStatus
+      x-authz: { action: proposeRequirementStatus, resource: assessments, listener: customer, scope: active-tenant + membership scope, stepUp: false, sod: 'none' }
       description: Human-initiated status proposal. Processed by the transition service; may be allowed, downgraded, escalated or rejected (LLD §3).
-      parameters: [ { $ref: '#/components/parameters/IdempotencyKey' }, { $ref: '#/components/parameters/IfMatch' } ]
+      parameters: [ { $ref: '#/components/parameters/IdempotencyKey' }, { $ref: '#/components/parameters/IfMatch' } , { $ref: '#/components/parameters/CsrfToken' } ]
       requestBody:
         required: true
         content:
@@ -292,8 +457,9 @@ paths:
     post:
       tags: [assessments]
       operationId: acceptRequirementConclusion
+      x-authz: { action: acceptRequirementConclusion, resource: assessments, listener: customer, scope: active-tenant + membership scope, stepUp: true, sod: 'not the run initiator, proposal author, or uploader/collector of cited evidence (ADR-0018 rev 3)' }
       description: Per-requirement human acceptance before Satisfied appears in an issued report (FR-VAL-06). Requires step-up for privileged roles.
-      parameters: [ { $ref: '#/components/parameters/IdempotencyKey' } ]
+      parameters: [ { $ref: '#/components/parameters/IdempotencyKey' } , { $ref: '#/components/parameters/StepUpAssertion' } , { $ref: '#/components/parameters/CsrfToken' } ]
       requestBody:
         required: true
         content:
@@ -318,8 +484,9 @@ paths:
     post:
       tags: [assessments]
       operationId: requestCompletion
+      x-authz: { action: requestCompletion, resource: assessments, listener: customer, scope: active-tenant + membership scope, stepUp: true, sod: 'none' }
       description: Returns the blocking-conditions list until coverage, applicability and approvals are complete (FR-ASM-07, guard G12).
-      parameters: [ { $ref: '#/components/parameters/IdempotencyKey' } ]
+      parameters: [ { $ref: '#/components/parameters/IdempotencyKey' } , { $ref: '#/components/parameters/StepUpAssertion' } , { $ref: '#/components/parameters/CsrfToken' } ]
       responses:
         '200':
           description: Completed (version now immutable)
@@ -332,8 +499,9 @@ paths:
     post:
       tags: [chat]
       operationId: postChatMessage
+      x-authz: { action: postChatMessage, resource: assessments, listener: customer, scope: active-tenant + membership scope, stepUp: false, sod: 'none' }
       description: Content passes the DLP service before storage or model use (FR-ING-04).
-      parameters: [ { $ref: '#/components/parameters/IdempotencyKey' } ]
+      parameters: [ { $ref: '#/components/parameters/IdempotencyKey' } , { $ref: '#/components/parameters/CsrfToken' } ]
       requestBody:
         required: true
         content:
@@ -356,14 +524,31 @@ paths:
                 properties:
                   messageId: { type: string, format: uuid }
                   dlpOutcome: { enum: [clean, redacted, rejected] }
+  /assessments/{assessmentId}/chat/stream-tickets:
+    parameters: [ { $ref: '#/components/parameters/AssessmentId' } ]
+    post:
+      tags: [chat]
+      operationId: createChatStreamTicket
+      x-authz: { action: createChatStreamTicket, resource: assessments, listener: customer, scope: active-tenant + membership scope, stepUp: false, sod: 'none' }
+      description: Single-use ticket (TTL 60 s) bound to session, assessment and client IP (ADR-0028).
+      parameters: [ { $ref: '#/components/parameters/CsrfToken' } ]
+      responses:
+        '201':
+          description: Ticket
+          content:
+            application/json:
+              schema: { type: object, required: [ticket, expiresAt], properties: { ticket: { type: string }, expiresAt: { type: string, format: date-time } } }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
   /assessments/{assessmentId}/chat/stream:
     parameters: [ { $ref: '#/components/parameters/AssessmentId' } ]
     get:
       tags: [chat]
       operationId: streamChat
+      x-authz: { action: streamChat, resource: assessments, listener: customer, scope: active-tenant + membership scope, stepUp: false, sod: 'none' }
+      security: [ { streamTicket: [] } ]
       responses:
         '200':
-          description: Server-sent events with assistant output (LLD-O4)
+          description: Server-sent events with assistant output in DLP-checked segments (ADR-0029)
           content:
             text/event-stream:
               schema: { type: string }
@@ -372,6 +557,7 @@ paths:
     get:
       tags: [architecture]
       operationId: listArchitectureVersions
+      x-authz: { action: listArchitectureVersions, resource: environments, listener: customer, scope: active-tenant + membership scope, stepUp: false, sod: 'none' }
       responses:
         '200':
           description: Versions (newest first)
@@ -385,6 +571,7 @@ paths:
     get:
       tags: [architecture]
       operationId: getArchitectureVersion
+      x-authz: { action: getArchitectureVersion, resource: architecture-versions, listener: customer, scope: active-tenant + membership scope, stepUp: false, sod: 'none' }
       responses:
         '200':
           description: Architecture model with labelled, sourced facts
@@ -397,8 +584,9 @@ paths:
     post:
       tags: [architecture]
       operationId: confirmProfile
+      x-authz: { action: confirmProfile, resource: architecture-versions, listener: customer, scope: active-tenant + membership scope, stepUp: false, sod: 'none' }
       description: Customer confirmation of the Customer Environment Profile (FR-ARCH-05).
-      parameters: [ { $ref: '#/components/parameters/IdempotencyKey' } ]
+      parameters: [ { $ref: '#/components/parameters/IdempotencyKey' } , { $ref: '#/components/parameters/CsrfToken' } ]
       requestBody:
         required: true
         content:
@@ -419,6 +607,7 @@ paths:
     get:
       tags: [architecture]
       operationId: diffArchitectureVersions
+      x-authz: { action: diffArchitectureVersions, resource: architecture-versions, listener: customer, scope: active-tenant + membership scope, stepUp: false, sod: 'none' }
       parameters:
         - name: against
           in: query
@@ -435,6 +624,7 @@ paths:
     get:
       tags: [assessments]
       operationId: listScopeDecisions
+      x-authz: { action: listScopeDecisions, resource: assessments, listener: customer, scope: active-tenant + membership scope, stepUp: false, sod: 'none' }
       responses:
         '200':
           description: Scope decisions with justification and approval state
@@ -447,8 +637,9 @@ paths:
     post:
       tags: [evidence]
       operationId: createUpload
+      x-authz: { action: createUpload, resource: evidence, listener: customer, scope: active-tenant + membership scope, stepUp: false, sod: 'none' }
       description: Returns a presigned POST to the quarantine bucket with a size policy and a server-generated key (ADR-0010).
-      parameters: [ { $ref: '#/components/parameters/IdempotencyKey' } ]
+      parameters: [ { $ref: '#/components/parameters/IdempotencyKey' } , { $ref: '#/components/parameters/CsrfToken' } ]
       requestBody:
         required: true
         content:
@@ -475,6 +666,7 @@ paths:
     get:
       tags: [evidence]
       operationId: getUploadStatus
+      x-authz: { action: getUploadStatus, resource: evidence, listener: customer, scope: active-tenant + membership scope, stepUp: false, sod: 'none' }
       responses:
         '200':
           description: Pipeline status
@@ -493,6 +685,7 @@ paths:
     get:
       tags: [evidence]
       operationId: getEvidenceRecord
+      x-authz: { action: getEvidenceRecord, resource: evidence, listener: customer, scope: active-tenant + membership scope, stepUp: false, sod: 'none' }
       responses:
         '200':
           description: Current evidence version with provenance
@@ -505,6 +698,7 @@ paths:
     get:
       tags: [evidence]
       operationId: listEvidenceRequests
+      x-authz: { action: listEvidenceRequests, resource: assessments, listener: customer, scope: active-tenant + membership scope, stepUp: false, sod: 'none' }
       parameters: [ { $ref: '#/components/parameters/Limit' }, { $ref: '#/components/parameters/Cursor' } ]
       responses:
         '200':
@@ -522,7 +716,8 @@ paths:
     patch:
       tags: [evidence]
       operationId: updateEvidenceRequest
-      parameters: [ { $ref: '#/components/parameters/IfMatch' } ]
+      x-authz: { action: updateEvidenceRequest, resource: evidence-requests, listener: customer, scope: active-tenant + membership scope, stepUp: false, sod: 'none' }
+      parameters: [ { $ref: '#/components/parameters/IfMatch' } , { $ref: '#/components/parameters/CsrfToken' } ]
       requestBody:
         required: true
         content:
@@ -545,15 +740,41 @@ paths:
     post:
       tags: [evidence]
       operationId: createSignedExport
-      description: Authorized assessor export with signed manifest (FR-PROV-05).
-      parameters: [ { $ref: '#/components/parameters/IdempotencyKey' } ]
+      x-authz: { action: createSignedExport, resource: assessments, listener: customer, scope: active-tenant + membership scope, stepUp: true, sod: 'none' }
+      description: Authorized export with signed manifest (FR-PROV-05). Rate-limited; tenant admins notified; watermarked per recipient; the manifest carries a key id only (verify with the out-of-band published key).
+      parameters: [ { $ref: '#/components/parameters/IdempotencyKey' }, { $ref: '#/components/parameters/StepUpAssertion' } , { $ref: '#/components/parameters/CsrfToken' } ]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [versionNo, evidenceScope, recipientMembershipId, purpose]
+              properties:
+                versionNo: { type: integer, minimum: 1 }
+                evidenceScope: { enum: [all_mapped_evidence, selected_requirements] }
+                requirementIds: { type: array, items: { type: string, maxLength: 128 } }
+                recipientMembershipId: { type: string, format: uuid }
+                purpose: { type: string, maxLength: 500 }
+              additionalProperties: false
       responses:
         '202': { $ref: '#/components/responses/AcceptedJob' }
         '403': { $ref: '#/components/responses/Forbidden' }
+  /exports/{exportId}:
+    parameters: [ { $ref: '#/components/parameters/ExportId' } ]
+    get:
+      tags: [evidence]
+      operationId: getExport
+      x-authz: { action: getExport, resource: exports, listener: customer, scope: active-tenant + membership scope, stepUp: false, sod: 'none' }
+      description: Export status and a download URL valid for at most 5 minutes (attachment disposition); only for the named recipient.
+      responses:
+        '200': { description: Export status, content: { application/json: { schema: { type: object } } } }
+        '404': { $ref: '#/components/responses/NotFound' }
   /connections:
     get:
       tags: [connections]
       operationId: listConnections
+      x-authz: { action: listConnections, resource: connections, listener: customer, scope: active-tenant + membership scope, stepUp: false, sod: 'none' }
       responses:
         '200':
           description: Connections (secrets never returned)
@@ -565,8 +786,9 @@ paths:
     post:
       tags: [connections]
       operationId: createConnection
+      x-authz: { action: createConnection, resource: connections, listener: customer, scope: active-tenant + membership scope, stepUp: true, sod: 'none' }
       description: For AWS returns a unique external ID and role templates. Credentials for other providers are stored as a secret under the tenant key (ADR-0023).
-      parameters: [ { $ref: '#/components/parameters/IdempotencyKey' } ]
+      parameters: [ { $ref: '#/components/parameters/IdempotencyKey' } , { $ref: '#/components/parameters/StepUpAssertion' } , { $ref: '#/components/parameters/CsrfToken' } ]
       requestBody:
         required: true
         content:
@@ -593,7 +815,8 @@ paths:
     post:
       tags: [connections]
       operationId: verifyConnection
-      parameters: [ { $ref: '#/components/parameters/IdempotencyKey' } ]
+      x-authz: { action: verifyConnection, resource: connections, listener: customer, scope: active-tenant + membership scope, stepUp: false, sod: 'none' }
+      parameters: [ { $ref: '#/components/parameters/IdempotencyKey' } , { $ref: '#/components/parameters/CsrfToken' } ]
       responses:
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
@@ -603,7 +826,9 @@ paths:
     delete:
       tags: [connections]
       operationId: deleteConnection
+      x-authz: { action: deleteConnection, resource: connections, listener: customer, scope: active-tenant + membership scope, stepUp: true, sod: 'none' }
       description: Deletes the stored secret; evidence already collected is retained per policy.
+      parameters: [ { $ref: '#/components/parameters/StepUpAssertion' } , { $ref: '#/components/parameters/CsrfToken' } ]
       responses:
         '204': { description: Deleted }
         '404': { $ref: '#/components/responses/NotFound' }
@@ -612,6 +837,7 @@ paths:
     get:
       tags: [testing]
       operationId: listTestPlans
+      x-authz: { action: listTestPlans, resource: assessments, listener: customer, scope: active-tenant + membership scope, stepUp: false, sod: 'none' }
       responses:
         '200':
           description: Test plans
@@ -625,6 +851,7 @@ paths:
     get:
       tags: [testing]
       operationId: getTestPlan
+      x-authz: { action: getTestPlan, resource: test-plans, listener: customer, scope: active-tenant + membership scope, stepUp: false, sod: 'none' }
       responses:
         '200':
           description: Test plan with targets, profiles, proofs and approvals
@@ -636,8 +863,9 @@ paths:
     post:
       tags: [testing]
       operationId: startOwnershipProof
+      x-authz: { action: startOwnershipProof, resource: test-plans, listener: customer, scope: active-tenant + membership scope, stepUp: false, sod: 'none' }
       description: Starts a proof per target type (DNS TXT, HTTP file, linked AWS account, RDAP + letter) (ADR-0022).
-      parameters: [ { $ref: '#/components/parameters/IdempotencyKey' } ]
+      parameters: [ { $ref: '#/components/parameters/IdempotencyKey' } , { $ref: '#/components/parameters/CsrfToken' } ]
       requestBody:
         required: true
         content:
@@ -662,7 +890,8 @@ paths:
     post:
       tags: [testing]
       operationId: verifyOwnershipProof
-      parameters: [ { $ref: '#/components/parameters/IdempotencyKey' } ]
+      x-authz: { action: verifyOwnershipProof, resource: ownership-proofs, listener: customer, scope: active-tenant + membership scope, stepUp: false, sod: 'none' }
+      parameters: [ { $ref: '#/components/parameters/IdempotencyKey' } , { $ref: '#/components/parameters/CsrfToken' } ]
       responses:
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
@@ -676,27 +905,19 @@ paths:
     post:
       tags: [testing]
       operationId: signTestAuthorization
-      description: Testing signatory signs the authorization record; WebAuthn step-up required (FR-TEST-15).
-      parameters: [ { $ref: '#/components/parameters/IdempotencyKey' }, { $ref: '#/components/parameters/StepUpAssertion' } ]
+      x-authz: { action: signTestAuthorization, resource: test-plans, listener: customer, scope: active-tenant + membership scope, stepUp: true, sod: 'designated testing signatory; not the plan author' }
+      description: Testing signatory signs over the server-computed planDigest (tests, targets, profiles, windows, limits); Core hashes the uploaded signed document itself. WebAuthn step-up bound to planDigest (ADR-0022, ADR-0028).
+      parameters: [ { $ref: '#/components/parameters/IdempotencyKey' }, { $ref: '#/components/parameters/StepUpAssertion' }, { $ref: '#/components/parameters/IfMatch' } , { $ref: '#/components/parameters/CsrfToken' } ]
       requestBody:
         required: true
         content:
           application/json:
             schema:
               type: object
-              required: [signedDocumentSha256, windows, validUntil]
+              required: [planDigest, signedDocumentUploadId, validUntil]
               properties:
-                signedDocumentSha256: { type: string, pattern: '^[a-f0-9]{64}$' }
-                windows:
-                  type: array
-                  minItems: 1
-                  items:
-                    type: object
-                    required: [from, to]
-                    properties:
-                      from: { type: string, format: date-time }
-                      to: { type: string, format: date-time }
-                    additionalProperties: false
+                planDigest: { type: string, pattern: '^[a-f0-9]{64}$', description: Must equal the digest Core computed for the current plan version }
+                signedDocumentUploadId: { type: string, format: uuid }
                 validUntil: { type: string, format: date-time }
               additionalProperties: false
       responses:
@@ -708,8 +929,9 @@ paths:
     post:
       tags: [testing]
       operationId: approveTestPlan
+      x-authz: { action: approveTestPlan, resource: test-plans, listener: customer, scope: active-tenant + membership scope, stepUp: true, sod: 'not the plan author or the signatory' }
       description: Plan approver (different principal from signatory and author). Intrusive profiles also need a platform Testing Operations approval via the admin API.
-      parameters: [ { $ref: '#/components/parameters/IdempotencyKey' }, { $ref: '#/components/parameters/StepUpAssertion' } ]
+      parameters: [ { $ref: '#/components/parameters/IdempotencyKey' }, { $ref: '#/components/parameters/StepUpAssertion' } , { $ref: '#/components/parameters/IfMatch' } , { $ref: '#/components/parameters/CsrfToken' } ]
       requestBody: { $ref: '#/components/requestBodies/Decision' }
       responses:
         '201': { $ref: '#/components/responses/DecisionRecorded' }
@@ -719,6 +941,7 @@ paths:
     get:
       tags: [testing]
       operationId: listTestJobs
+      x-authz: { action: listTestJobs, resource: test-plans, listener: customer, scope: active-tenant + membership scope, stepUp: false, sod: 'none' }
       responses:
         '200':
           description: Jobs and status
@@ -727,12 +950,35 @@ paths:
               schema:
                 type: array
                 items: { $ref: '#/components/schemas/TestJob' }
+  /test-jobs/{jobId}/cancel:
+    parameters: [ { $ref: '#/components/parameters/JobId' } ]
+    post:
+      tags: [testing]
+      operationId: cancelTestJob
+      x-authz: { action: cancelTestJob, resource: test-jobs, listener: customer, scope: active-tenant + membership scope, stepUp: false, sod: 'none' }
+      description: Cancel a job (no step-up).
+      parameters: [ { $ref: '#/components/parameters/IdempotencyKey' } , { $ref: '#/components/parameters/CsrfToken' } ]
+      responses:
+        '202': { $ref: '#/components/responses/AcceptedJob' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /test-authorizations/{authorizationId}/revocation:
+    parameters: [ { $ref: '#/components/parameters/AuthorizationId' } ]
+    post:
+      tags: [testing]
+      operationId: revokeTestAuthorization
+      x-authz: { action: revokeTestAuthorization, resource: test-authorizations, listener: customer, scope: active-tenant + membership scope, stepUp: false, sod: 'none' }
+      description: Revoke an authorization; running jobs are stopped via the revocation list (no step-up).
+      parameters: [ { $ref: '#/components/parameters/IdempotencyKey' } , { $ref: '#/components/parameters/CsrfToken' } ]
+      responses:
+        '202': { $ref: '#/components/responses/AcceptedJob' }
+        '404': { $ref: '#/components/responses/NotFound' }
   /testing/emergency-stop:
     post:
       tags: [testing]
       operationId: emergencyStopTenantTesting
-      description: Stops all security testing for the caller's tenant (NFR-PERF-09). Step-up required.
-      parameters: [ { $ref: '#/components/parameters/IdempotencyKey' }, { $ref: '#/components/parameters/StepUpAssertion' } ]
+      x-authz: { action: emergencyStopTenantTesting, resource: testing, listener: customer, scope: active-tenant + membership scope, stepUp: false, sod: 'none' }
+      description: Stops all security testing for the caller's tenant (NFR-PERF-09). No step-up — stopping must never be slowed (ADR-0022).
+      parameters: [ { $ref: '#/components/parameters/IdempotencyKey' } , { $ref: '#/components/parameters/CsrfToken' } ]
       requestBody:
         required: true
         content:
@@ -751,6 +997,7 @@ paths:
     get:
       tags: [findings]
       operationId: listFindings
+      x-authz: { action: listFindings, resource: assessments, listener: customer, scope: active-tenant + membership scope, stepUp: false, sod: 'none' }
       parameters: [ { $ref: '#/components/parameters/Limit' }, { $ref: '#/components/parameters/Cursor' } ]
       responses:
         '200':
@@ -768,7 +1015,8 @@ paths:
     post:
       tags: [findings]
       operationId: createRemediation
-      parameters: [ { $ref: '#/components/parameters/IdempotencyKey' } ]
+      x-authz: { action: createRemediation, resource: findings, listener: customer, scope: active-tenant + membership scope, stepUp: false, sod: 'none' }
+      parameters: [ { $ref: '#/components/parameters/IdempotencyKey' } , { $ref: '#/components/parameters/CsrfToken' } ]
       requestBody:
         required: true
         content:
@@ -793,8 +1041,9 @@ paths:
     post:
       tags: [findings]
       operationId: submitRemediationClosure
+      x-authz: { action: submitRemediationClosure, resource: remediations, listener: customer, scope: active-tenant + membership scope, stepUp: false, sod: 'none' }
       description: Closure needs validated closure evidence and reviewer approval (guard G11).
-      parameters: [ { $ref: '#/components/parameters/IdempotencyKey' } ]
+      parameters: [ { $ref: '#/components/parameters/IdempotencyKey' } , { $ref: '#/components/parameters/CsrfToken' } ]
       requestBody:
         required: true
         content:
@@ -812,6 +1061,7 @@ paths:
     get:
       tags: [reviews]
       operationId: listMyReviewTasks
+      x-authz: { action: listMyReviewTasks, resource: reviews, listener: customer, scope: active-tenant + membership scope, stepUp: false, sod: 'none' }
       parameters: [ { $ref: '#/components/parameters/Limit' }, { $ref: '#/components/parameters/Cursor' } ]
       responses:
         '200':
@@ -829,8 +1079,9 @@ paths:
     post:
       tags: [reviews]
       operationId: decideReview
+      x-authz: { action: decideReview, resource: reviews, listener: customer, scope: active-tenant + membership scope, stepUp: true, sod: 'not the author of the reviewed subject' }
       description: SoD enforced (FR-IAM-05); step-up for privileged decisions.
-      parameters: [ { $ref: '#/components/parameters/IdempotencyKey' }, { $ref: '#/components/parameters/StepUpAssertion' } ]
+      parameters: [ { $ref: '#/components/parameters/IdempotencyKey' }, { $ref: '#/components/parameters/StepUpAssertion' } , { $ref: '#/components/parameters/IfMatch' } , { $ref: '#/components/parameters/CsrfToken' } ]
       requestBody: { $ref: '#/components/requestBodies/Decision' }
       responses:
         '200': { $ref: '#/components/responses/DecisionRecorded' }
@@ -841,7 +1092,8 @@ paths:
     post:
       tags: [reports]
       operationId: generateReport
-      parameters: [ { $ref: '#/components/parameters/IdempotencyKey' } ]
+      x-authz: { action: generateReport, resource: assessments, listener: customer, scope: active-tenant + membership scope, stepUp: false, sod: 'none' }
+      parameters: [ { $ref: '#/components/parameters/IdempotencyKey' } , { $ref: '#/components/parameters/CsrfToken' } ]
       requestBody:
         required: true
         content:
@@ -862,6 +1114,7 @@ paths:
     get:
       tags: [reports]
       operationId: getReport
+      x-authz: { action: getReport, resource: reports, listener: customer, scope: active-tenant + membership scope, stepUp: false, sod: 'none' }
       responses:
         '200':
           description: Report metadata with a short-lived download URL
@@ -872,6 +1125,7 @@ paths:
     get:
       tags: [packs]
       operationId: listEntitledPacks
+      x-authz: { action: listEntitledPacks, resource: packs, listener: customer, scope: active-tenant + membership scope, stepUp: false, sod: 'none' }
       responses:
         '200':
           description: Packs the tenant is entitled to, with published versions and advisories
@@ -884,6 +1138,7 @@ paths:
     get:
       tags: [notifications]
       operationId: listNotifications
+      x-authz: { action: listNotifications, resource: notifications, listener: customer, scope: active-tenant + membership scope, stepUp: false, sod: 'none' }
       parameters: [ { $ref: '#/components/parameters/Limit' }, { $ref: '#/components/parameters/Cursor' } ]
       responses:
         '200':
@@ -895,8 +1150,9 @@ paths:
     post:
       tags: [admin]
       operationId: adminProvisionTenant
-      security: [ { workforceToken: [] } ]
-      parameters: [ { $ref: '#/components/parameters/IdempotencyKey' } ]
+      x-authz: { action: adminProvisionTenant, resource: admin, listener: admin, scope: active-tenant + membership scope, stepUp: true, sod: 'none' }
+      security: [ { workforceSession: [] } ]
+      parameters: [ { $ref: '#/components/parameters/IdempotencyKey' } , { $ref: '#/components/parameters/StepUpAssertion' } , { $ref: '#/components/parameters/CsrfToken' } ]
       requestBody:
         required: true
         content:
@@ -915,18 +1171,20 @@ paths:
     post:
       tags: [admin]
       operationId: adminInstallPack
-      security: [ { workforceToken: [] } ]
-      description: Installs a signed pack bundle; verifies pack-signing key, schemas and source-register status (FR-PACK-03, -09).
-      parameters: [ { $ref: '#/components/parameters/IdempotencyKey' } ]
+      x-authz: { action: adminInstallPack, resource: admin, listener: admin, scope: active-tenant + membership scope, stepUp: true, sod: 'installer differs from pack approvers' }
+      security: [ { workforceSession: [] } ]
+      description: Installs a signed pack bundle read from the fixed artifact bucket (no arbitrary URIs, ADR-0023); verifies pack-signing key, schemas and source-register status (FR-PACK-03, -09).
+      parameters: [ { $ref: '#/components/parameters/IdempotencyKey' } , { $ref: '#/components/parameters/StepUpAssertion' } , { $ref: '#/components/parameters/CsrfToken' } ]
       requestBody:
         required: true
         content:
           application/json:
             schema:
               type: object
-              required: [bundleUri, bundleSha256]
+              required: [packId, packVersion, bundleSha256]
               properties:
-                bundleUri: { type: string, maxLength: 1024 }
+                packId: { type: string, maxLength: 64 }
+                packVersion: { type: string, maxLength: 32 }
                 bundleSha256: { type: string, pattern: '^[a-f0-9]{64}$' }
               additionalProperties: false
       responses:
@@ -939,8 +1197,9 @@ paths:
     post:
       tags: [admin]
       operationId: adminRaisePackAdvisory
-      security: [ { workforceToken: [] } ]
-      parameters: [ { $ref: '#/components/parameters/IdempotencyKey' } ]
+      x-authz: { action: adminRaisePackAdvisory, resource: admin, listener: admin, scope: active-tenant + membership scope, stepUp: true, sod: 'none' }
+      security: [ { workforceSession: [] } ]
+      parameters: [ { $ref: '#/components/parameters/IdempotencyKey' } , { $ref: '#/components/parameters/StepUpAssertion' } , { $ref: '#/components/parameters/CsrfToken' } ]
       requestBody:
         required: true
         content:
@@ -962,8 +1221,9 @@ paths:
     post:
       tags: [admin]
       operationId: adminApproveIntrusiveProfiles
-      security: [ { workforceToken: [] } ]
-      parameters: [ { $ref: '#/components/parameters/IdempotencyKey' }, { $ref: '#/components/parameters/StepUpAssertion' } ]
+      x-authz: { action: adminApproveIntrusiveProfiles, resource: admin, listener: admin, scope: active-tenant + membership scope, stepUp: true, sod: 'platform Testing Operations; not a customer principal' }
+      security: [ { workforceSession: [] } ]
+      parameters: [ { $ref: '#/components/parameters/IdempotencyKey' }, { $ref: '#/components/parameters/StepUpAssertion' } , { $ref: '#/components/parameters/CsrfToken' } ]
       requestBody: { $ref: '#/components/requestBodies/Decision' }
       responses:
         '403': { $ref: '#/components/responses/Forbidden' }
@@ -973,9 +1233,10 @@ paths:
     post:
       tags: [admin]
       operationId: adminRequestSupportAccess
-      security: [ { workforceToken: [] } ]
+      x-authz: { action: adminRequestSupportAccess, resource: admin, listener: admin, scope: active-tenant + membership scope, stepUp: true, sod: 'support engineer; activation needs tenant approval' }
+      security: [ { workforceSession: [] } ]
       description: Creates a JIT support request that the tenant must approve (M-14).
-      parameters: [ { $ref: '#/components/parameters/IdempotencyKey' } ]
+      parameters: [ { $ref: '#/components/parameters/IdempotencyKey' } , { $ref: '#/components/parameters/StepUpAssertion' } , { $ref: '#/components/parameters/CsrfToken' } ]
       requestBody:
         required: true
         content:
@@ -995,9 +1256,10 @@ paths:
     post:
       tags: [admin]
       operationId: adminRecordAssessorVerification
-      security: [ { workforceToken: [] } ]
+      x-authz: { action: adminRecordAssessorVerification, resource: admin, listener: admin, scope: active-tenant + membership scope, stepUp: true, sod: 'two different operators' }
+      security: [ { workforceSession: [] } ]
       description: Manual verification against public PCI SSC listings (M-08).
-      parameters: [ { $ref: '#/components/parameters/IdempotencyKey' } ]
+      parameters: [ { $ref: '#/components/parameters/IdempotencyKey' } , { $ref: '#/components/parameters/StepUpAssertion' } , { $ref: '#/components/parameters/CsrfToken' } ]
       requestBody:
         required: true
         content:
@@ -1016,16 +1278,21 @@ paths:
         '201': { description: Recorded }
 components:
   securitySchemes:
-    platformToken:
-      type: http
-      scheme: bearer
-      bearerFormat: JWT
-      description: Core-issued platform token (user, active tenant, scope) from token exchange (ADR-0009).
-    workforceToken:
-      type: http
-      scheme: bearer
-      bearerFormat: JWT
-      description: Workforce identity token; accepted only on the admin listener.
+    sessionCookie:
+      type: apiKey
+      in: cookie
+      name: __Host-psc-session
+      description: Server-side BFF session (HttpOnly, Secure, SameSite=Strict); state-changing requests also need X-CSRF-Token (ADR-0028).
+    workforceSession:
+      type: apiKey
+      in: cookie
+      name: __Host-psc-admin
+      description: Workforce-identity session accepted only on the admin listener (ADR-0009, ADR-0028).
+    streamTicket:
+      type: apiKey
+      in: query
+      name: ticket
+      description: Single-use SSE ticket (TTL 60 s), redacted from access logs.
   headers:
     ETag:
       schema: { type: string }
@@ -1044,8 +1311,19 @@ components:
       name: X-Step-Up-Assertion
       in: header
       required: true
-      description: WebAuthn assertion or reference proving recent MFA (ADR-0009).
+      description: WebAuthn assertion over a single-use challenge from createStepUpChallenge bound to this action and resource digest (ADR-0028). No other values accepted.
       schema: { type: string, maxLength: 8192 }
+    StepUpAssertionOptional:
+      name: X-Step-Up-Assertion
+      in: header
+      required: false
+      description: Required when entering a non-home tenant.
+      schema: { type: string, maxLength: 8192 }
+    CsrfToken:
+      name: X-CSRF-Token
+      in: header
+      required: true
+      schema: { type: string, maxLength: 256 }
     Limit:
       name: limit
       in: query
@@ -1071,6 +1349,11 @@ components:
     RemediationId: { name: remediationId, in: path, required: true, schema: { type: string, format: uuid } }
     ReviewId: { name: reviewId, in: path, required: true, schema: { type: string, format: uuid } }
     ReportId: { name: reportId, in: path, required: true, schema: { type: string, format: uuid } }
+    MembershipId: { name: membershipId, in: path, required: true, schema: { type: string, format: uuid } }
+    SupportRequestId: { name: supportRequestId, in: path, required: true, schema: { type: string, format: uuid } }
+    ExportId: { name: exportId, in: path, required: true, schema: { type: string, format: uuid } }
+    JobId: { name: jobId, in: path, required: true, schema: { type: string, format: uuid } }
+    AuthorizationId: { name: authorizationId, in: path, required: true, schema: { type: string, format: uuid } }
   requestBodies:
     NamedResource:
       required: true
@@ -1164,13 +1447,6 @@ components:
             properties:
               code: { type: string }
               message: { type: string }
-    PlatformToken:
-      type: object
-      required: [accessToken, expiresIn, activeTenant]
-      properties:
-        accessToken: { type: string }
-        expiresIn: { type: integer }
-        activeTenant: { type: string, description: Display reference only; authorization uses the token }
     Membership:
       type: object
       required: [membershipId, tenantName, kind, roles, validTo]
