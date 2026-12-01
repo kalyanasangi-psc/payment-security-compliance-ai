@@ -31,6 +31,12 @@ class AssessmentVersions implements VersionLookup {
     return store.byVersionId(versionId).map(AssessmentVersions::context);
   }
 
+  @Override
+  @Transactional(propagation = Propagation.MANDATORY)
+  public boolean lockShared(UUID versionId) {
+    return store.lockVersionShared(versionId);
+  }
+
   private static VersionContext context(VersionRow row) {
     return new VersionContext(
         row.assessmentId(),

@@ -73,7 +73,14 @@ class TransitionReviewOutcomes implements ReviewOutcomes {
   public void apply(ReviewTasks.Task task, boolean approve, String rationale, UUID decidedBy) {
     VersionContext version = versions.byId(task.versionId()).orElseThrow(ApiException::notFound);
     String requirementId = task.subjectRef();
-    requireUnchanged(task, requirementId);
+    if (stale(task, requirementId)) {
+      // A stale task can be rejected (closing it without effect) but never approved (N4).
+      if (approve) {
+        throw ApiException.conflict(
+            "REVIEW_SUBJECT_CHANGED", "The requirement changed after the task was raised");
+      }
+      return;
+    }
     String text = rationale == null || rationale.isBlank() ? "Review decision" : rationale;
     switch (task.kind()) {
       case NOT_APPLICABLE_APPROVAL -> {
@@ -120,10 +127,10 @@ class TransitionReviewOutcomes implements ReviewOutcomes {
   }
 
   /**
-   * The decision applies only to the value the task was raised for; a newer value means the task is
-   * stale (review M2).
+   * True when the requirement no longer holds the value the task was raised for (review M2), or the
+   * task predates that record.
    */
-  private void requireUnchanged(ReviewTasks.Task task, String requirementId) {
+  private boolean stale(ReviewTasks.Task task, String requirementId) {
     String dimension = task.payload().path("dimension").asString();
     String escalated = task.payload().path("escalatedValue").asString();
     var current = store.read(task.versionId(), requirementId).orElseThrow(ApiException::notFound);
@@ -133,10 +140,7 @@ class TransitionReviewOutcomes implements ReviewOutcomes {
             .findFirst()
             .map(current::value)
             .orElse(null);
-    if (escalated.isEmpty() || !escalated.equals(now)) {
-      throw ApiException.conflict(
-          "REVIEW_SUBJECT_CHANGED", "The requirement changed after the task was raised");
-    }
+    return escalated.isEmpty() || !escalated.equals(now);
   }
 
   private String proposalRationale(ReviewTasks.Task task, String fallback) {

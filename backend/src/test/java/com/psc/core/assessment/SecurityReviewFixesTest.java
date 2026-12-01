@@ -83,6 +83,64 @@ class SecurityReviewFixesTest extends IntegrationTest {
   }
 
   @Test
+  void m1EscalatingNotApplicableOnASatisfiedRequirementReopensTheFindingFirst() {
+    String id = world.createAssessment(world.manager);
+    Fixtures.exec(
+        "UPDATE psc.requirement_status SET applicability = 'applicable',"
+            + " evidence_validation = 'sufficient', finding = 'satisfied'"
+            + " WHERE version_id = ?::uuid AND requirement_id = 'SDS2-LG-1'",
+        versionId(id));
+    JsonNode na =
+        ok(
+            propose(
+                world.manager, id, "SDS2-LG-1", "applicability", "not_applicable", JUSTIFICATION));
+    assertThat(na.path("verdict").asString()).isEqualTo("escalated");
+    JsonNode req = requirement(world.manager, id, "SDS2-LG-1");
+    assertThat(req.path("applicability").asString()).isEqualTo("not_applicable_pending_approval");
+    assertThat(req.path("finding").asString()).isEqualTo("assessment_in_progress");
+  }
+
+  @Test
+  void n4AnotherEscalationReplacesTheLiveTask() {
+    String id = world.createAssessment(world.manager);
+    String first =
+        ok(propose(world.manager, id, "SDS2-LG-1", "remediation", "closed", "Fixed"))
+            .path("reviewId")
+            .asString();
+    ok(propose(world.manager, id, "SDS2-LG-1", "remediation", "open", "Retest failed"));
+    String second =
+        ok(propose(world.owner, id, "SDS2-LG-1", "remediation", "closed", "Fixed again"))
+            .path("reviewId")
+            .asString();
+    assertThat(second).isNotEqualTo(first);
+    assertThat(Fixtures.text("SELECT status FROM psc.review_task WHERE id = ?::uuid", first))
+        .isEqualTo("cancelled");
+    assertThat(Fixtures.text("SELECT status FROM psc.review_task WHERE id = ?::uuid", second))
+        .isEqualTo("open");
+  }
+
+  /** The owner's lock-only policy never lets it update another tenant's version (re-review). */
+  @Test
+  void theOwnerLockPolicyGrantsNoCrossTenantUpdate() throws Exception {
+    world.createAssessment(world.manager);
+    try (Connection c = Fixtures.asOwner()) {
+      c.setAutoCommit(false);
+      for (String tenant : new String[] {java.util.UUID.randomUUID().toString(), ""}) {
+        try (Statement s = c.createStatement()) {
+          s.execute("SELECT set_config('app.tenant_id', '" + tenant + "', true)");
+          s.execute("SAVEPOINT a");
+          assertThatThrownBy(() ->
+                  s.executeUpdate("UPDATE psc.assessment_version SET row_version = row_version"))
+              .isInstanceOf(SQLException.class)
+              .hasMessageContaining("row-level security");
+          s.execute("ROLLBACK TO SAVEPOINT a");
+        }
+      }
+      c.rollback();
+    }
+  }
+
+  @Test
   void m2ANewerProposalCancelsTheStaleEscalation() {
     String id = world.createAssessment(world.manager);
     JsonNode closure =

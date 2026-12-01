@@ -205,16 +205,21 @@ class SchemaGuardTest extends IntegrationTest {
   }
 
   /**
-   * Owner policies on assessment and review tables reach every psc_owner definer (review 1.3 M4):
-   * apart from the two cross-tenant functions, any definer that touches these tables must filter on
-   * the caller's app.tenant_id.
+   * Owner policies on assessment and review tables reach every psc_owner definer (review 1.3 M4,
+   * re-review N6): only the listed functions may touch these tables, the cross-tenant ones are
+   * explicit, and every in-tenant one binds the caller's tenant and filters every query on it.
    */
   @Test
-  void definersTouchingAssessmentTablesStayInTheCallersTenant() throws Exception {
+  void definersTouchingAssessmentTablesAreKnownAndStayInTheCallersTenant() throws Exception {
     List<String> crossTenant =
         List.of("create_advisory_review_tasks", "requeue_expired_review_tasks");
+    List<String> inTenant =
+        List.of(
+            "enumerate_requirement_status",
+            "apply_requirement_transition",
+            "record_requirement_acceptance");
     List<String> failures = new ArrayList<>();
-    int checked = 0;
+    List<String> found = new ArrayList<>();
     try (Connection c = Fixtures.superuser();
         ResultSet rs =
             c.createStatement()
@@ -223,14 +228,36 @@ class SchemaGuardTest extends IntegrationTest {
                         + " ON n.oid = p.pronamespace WHERE n.nspname = 'psc' AND p.prosecdef"
                         + " AND p.prosrc ~ '(assessment|review_task|requirement_status|scope_decision)'")) {
       while (rs.next()) {
-        checked++;
         String name = rs.getString(1);
-        if (!crossTenant.contains(name) && !rs.getString(2).contains("app.tenant_id")) {
-          failures.add(name);
+        // SQL comments may contain ';' and must not satisfy the check either.
+        String body = rs.getString(2).replaceAll("--[^\\n]*", "");
+        found.add(name);
+        if (crossTenant.contains(name)) {
+          continue;
+        }
+        if (!inTenant.contains(name)) {
+          failures.add(name + ": not an approved definer for these tables");
+          continue;
+        }
+        if (!body.contains(
+            "v_tenant uuid := nullif(current_setting('app.tenant_id', true), '')::uuid")) {
+          failures.add(name + ": does not bind the caller's tenant");
+        }
+        // Every FROM/UPDATE/INTO on a tenant table is followed by a tenant filter.
+        java.util.regex.Matcher m =
+            java.util.regex.Pattern.compile(
+                    "(FROM|UPDATE|JOIN)\\s+(requirement_status|status_proposal|assessment_pack"
+                        + "|assessment_version|review_task|scope_decision)\\b[^;]*?;",
+                    java.util.regex.Pattern.DOTALL)
+                .matcher(body);
+        while (m.find()) {
+          if (!m.group().contains("v_tenant")) {
+            failures.add(name + ": unfiltered " + m.group(1) + " " + m.group(2));
+          }
         }
       }
     }
-    assertThat(checked).isGreaterThanOrEqualTo(5);
+    assertThat(found).containsAll(crossTenant).containsAll(inTenant);
     assertThat(failures).isEmpty();
   }
 }

@@ -25,4 +25,11 @@ public interface VersionLookup {
   Optional<VersionContext> current(UUID assessmentId);
 
   Optional<VersionContext> byId(UUID versionId);
+
+  /**
+   * Share-locks the version row and returns whether it is closed. Callers that also lock rows of
+   * the version (statuses, review tasks) take this lock first, so every path locks in the same
+   * order: version, then its rows.
+   */
+  boolean lockShared(UUID versionId);
 }

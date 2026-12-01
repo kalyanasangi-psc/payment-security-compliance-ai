@@ -16,6 +16,7 @@ import com.psc.core.shared.security.TenantContext;
 import com.psc.core.shared.security.TenantContextHolder;
 import com.psc.core.shared.web.ApiException;
 import com.psc.core.transition.Guardrails;
+import com.psc.core.transition.VersionLookup;
 import java.time.Duration;
 import java.time.OffsetDateTime;
 import java.util.ArrayList;
@@ -66,6 +67,7 @@ class ReviewDecisions {
   private final JsonMapper json;
   private final Duration lease;
   private final Guardrails guardrails;
+  private final VersionLookup versions;
 
   ReviewDecisions(
       ReviewStore store,
@@ -76,6 +78,7 @@ class ReviewDecisions {
       AuditLog audit,
       JsonMapper json,
       Guardrails guardrails,
+      VersionLookup versions,
       @Value("${psc.reviews.assignment-lease:PT72H}") Duration lease) {
     this.store = store;
     this.outcomes = new EnumMap<>(ReviewKind.class);
@@ -93,6 +96,7 @@ class ReviewDecisions {
     this.json = json;
     this.lease = lease;
     this.guardrails = guardrails;
+    this.versions = versions;
   }
 
   static String etag(Row row) {
@@ -185,7 +189,9 @@ class ReviewDecisions {
       JsonNode raw,
       String assertion) {
     Member me = me();
-    visible(reviewId, me);
+    Row seen = visible(reviewId, me);
+    // Lock order everywhere: version first, then its rows (re-review N1).
+    versions.lockShared(seen.versionId());
     Row row = lockVisible(reviewId, me);
     requireEtag(row, ifMatch);
     requireLive(row);
@@ -206,9 +212,10 @@ class ReviewDecisions {
     details.putAll(
         stepUp.verify("decideReview", "review_task", reviewId.toString(), bound, assertion));
     if (rationale != null && !rationale.isBlank()) {
-      // The reviewer's comment is kept with the decision (review L3); bounded length.
-      details.put(
-          "rationale", rationale.length() > 1000 ? rationale.substring(0, 1000) : rationale);
+      // The comment's digest and length are recorded (review L3). The insert-only audit trail
+      // keeps no free text until DLP screens it (increment 1.5; re-review N3).
+      details.put("rationaleSha256", sha256(rationale));
+      details.put("rationaleLength", Integer.toString(rationale.length()));
     }
     details.put("kind", row.kind().code());
     details.put("decision", decision);
@@ -305,6 +312,17 @@ class ReviewDecisions {
 
   private static boolean hasAny(Member member, Set<Role> roles) {
     return member.roles().stream().anyMatch(roles::contains);
+  }
+
+  private static String sha256(String text) {
+    try {
+      return java.util.HexFormat.of()
+          .formatHex(
+              java.security.MessageDigest.getInstance("SHA-256")
+                  .digest(text.getBytes(java.nio.charset.StandardCharsets.UTF_8)));
+    } catch (java.security.NoSuchAlgorithmException e) {
+      throw new IllegalStateException(e);
+    }
   }
 
   static ApiException preconditionFailed() {

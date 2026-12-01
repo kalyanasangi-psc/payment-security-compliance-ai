@@ -58,6 +58,13 @@ public class ProblemHandler {
     return respond(HttpStatus.NOT_FOUND, "NOT_FOUND", "Resource not found");
   }
 
+  /** Lock timeouts and deadlock victims: the client retries (never a 500, re-review N1). */
+  @ExceptionHandler(org.springframework.dao.PessimisticLockingFailureException.class)
+  ResponseEntity<ProblemDetail> lock(Exception e) {
+    return respond(
+        HttpStatus.CONFLICT, "CONCURRENT_UPDATE", "A concurrent change interfered; retry");
+  }
+
   @ExceptionHandler(Exception.class)
   ResponseEntity<ProblemDetail> unexpected(Exception e) {
     LOG.error("Unhandled exception (correlationId={})", CorrelationId.current(), e);

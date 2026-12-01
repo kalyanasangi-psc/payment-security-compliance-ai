@@ -41,7 +41,9 @@ class ReviewService implements ReviewTasks {
   public UUID raise(NewTask task) {
     Optional<UUID> live = store.liveTask(task.versionId(), task.kind(), task.subjectRef());
     if (live.isPresent()) {
-      return live.get();
+      // A new request on the same subject replaces the live one, so reviewers always see the
+      // latest proposal (re-review N4).
+      store.cancel(task.versionId(), task.kind(), task.subjectRef());
     }
     UUID id = store.insert(task, due);
     outbox.append(

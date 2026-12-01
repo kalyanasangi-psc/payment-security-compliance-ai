@@ -142,26 +142,28 @@ public class StatusStore {
   }
 
   public long apply(Write w) {
-    return guarded(() ->
-        jdbc.sql(
-                "SELECT apply_requirement_transition(:v, :r, :d, :rv, :to, :p, :verdict, :src, :a,"
-                    + " :prop, :rev, CAST(:ev AS uuid[]), CAST(:reasons AS jsonb), :ver)")
-            .param("v", w.versionId())
-            .param("r", w.requirementId())
-            .param("d", w.dimension())
-            .param("rv", w.expectedRowVersion())
-            .param("to", w.to())
-            .param("p", w.proposed())
-            .param("verdict", w.verdict())
-            .param("src", w.source())
-            .param("a", w.actor())
-            .param("prop", w.proposalId())
-            .param("rev", w.reviewId())
-            .param("ev", w.ruleEvaluations().toArray(UUID[]::new))
-            .param("reasons", w.reasonsJson())
-            .param("ver", w.verificationId())
-            .query(Long.class)
-            .single());
+    return guarded(
+        () ->
+            jdbc.sql(
+                    "SELECT apply_requirement_transition(:v, :r, :d, :rv, :to, :p, :verdict, :src, :a,"
+                        + " :prop, :rev, CAST(:ev AS uuid[]), CAST(:reasons AS jsonb), :ver)")
+                .param("v", w.versionId())
+                .param("r", w.requirementId())
+                .param("d", w.dimension())
+                .param("rv", w.expectedRowVersion())
+                .param("to", w.to())
+                .param("p", w.proposed())
+                .param("verdict", w.verdict())
+                .param("src", w.source())
+                .param("a", w.actor())
+                .param("prop", w.proposalId())
+                .param("rev", w.reviewId())
+                .param("ev", w.ruleEvaluations().toArray(UUID[]::new))
+                .param("reasons", w.reasonsJson())
+                .param("ver", w.verificationId())
+                .query(Long.class)
+                .single(),
+        true);
   }
 
   public long recordAcceptance(
@@ -275,13 +277,23 @@ public class StatusStore {
   }
 
   private static <T> T guarded(java.util.function.Supplier<T> write) {
+    return guarded(write, false);
+  }
+
+  /**
+   * Maps database refusals to problems. {@code statusWrite}: a CHECK refusal on a status write is a
+   * combination no guard caught (409); on other writes it is invalid input (400), re-review N2.
+   */
+  private static <T> T guarded(java.util.function.Supplier<T> write, boolean statusWrite) {
     try {
       return write.get();
     } catch (DataAccessException e) {
       if (DatabaseRefusals.checkViolation(e)) {
-        // A database backstop refused a combination no guard caught: never a 500 (review M1).
-        throw ApiException.conflict(
-            CONSTRAINT_REFUSED, "The change conflicts with the requirement's other dimensions");
+        // Never a 500 (review M1).
+        throw statusWrite
+            ? ApiException.conflict(
+                CONSTRAINT_REFUSED, "The change conflicts with the requirement's other dimensions")
+            : ApiException.badRequest("INVALID_REQUEST", "The request is not valid");
       }
       String reason = DatabaseRefusals.reason(e).orElseThrow(() -> e);
       throw switch (reason) {

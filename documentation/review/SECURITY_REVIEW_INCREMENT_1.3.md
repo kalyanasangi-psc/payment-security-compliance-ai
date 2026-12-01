@@ -35,6 +35,17 @@ The reviewer ran no code and spot-checked the contract and schemas only (they ha
 
 Also found while testing the fixes: the V5 trigger functions did not pin `search_path`; all now `SET search_path = psc, pg_temp`.
 
-## Re-review
+## Re-review (independent, read-only, 2026-12-01)
 
-Pending at the time of writing; result recorded below when received.
+All 22 items verified fixed from the code (M1–M4, L1–L11, I1, I4, search_path); the `owner_lock_versions` policy was confirmed not to widen owner writes. The reviewer ran no tests. New findings, fixed in the follow-up to commit `7b982a0`:
+
+| ID | Finding | Resolution | Verified by |
+|---|---|---|---|
+| N1 (medium) | Review decisions locked task then version; cancellation and migration locked version then tasks: possible deadlock | One lock order everywhere (version, then its rows): `decideReview` share-locks the version through `VersionLookup.lockShared` before locking the task. Lock failures and deadlock victims map to 409 `CONCURRENT_UPDATE`, never 500 | Code review; full suite (no concurrency test yet: open item) |
+| N2 | Every CHECK refusal became `CONSTRAINT_REFUSED` | Only status writes map to 409 `CONSTRAINT_REFUSED`; other CHECK refusals are 400 `INVALID_REQUEST` | Code review |
+| N3 | Review rationales copied into the insert-only audit trail before DLP exists | The audit keeps the rationale's SHA-256 and length only until DLP screens free text (1.5) | Code review |
+| N4 | Re-raising an escalation reused the old task and payload; stale tasks could never close | A new request on the same subject replaces the live task; a stale task can be rejected (closing it without effect) but never approved | `SecurityReviewFixesTest.n4AnotherEscalationReplacesTheLiveTask` |
+| N5 | ADR text out of date for ETags and the step-up body | ADR-0025 amendment 1 and ADR-0032 §4 updated; both refinements approved by the product owner on 2026-12-01 (CLAUDE.md §10) | — |
+| N6 | Schema-guard check was a substring match | Only listed definers may touch these tables; in-tenant ones must bind `v_tenant` and filter every query on it (comments ignored); new test that the owner's lock policy refuses cross-tenant updates | `SchemaGuardTest.definersTouchingAssessmentTablesAreKnownAndStayInTheCallersTenant`, `SecurityReviewFixesTest.theOwnerLockPolicyGrantsNoCrossTenantUpdate` |
+
+Also added: M1 test for the applicability path (`m1EscalatingNotApplicableOnASatisfiedRequirementReopensTheFindingFirst`). Recorded as defence-in-depth debt: the database actor check covers human and review sources only (core, rule and AI sources arrive with their own identities in 1.6). `make ci`: 246 tests, 0 failures.
