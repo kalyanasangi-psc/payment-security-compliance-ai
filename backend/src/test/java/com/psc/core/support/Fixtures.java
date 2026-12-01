@@ -32,17 +32,25 @@ public final class Fixtures {
         Containers.jdbcUrl(), "psc_owner", IntegrationTest.OWNER_PASSWORD);
   }
 
+  /** A tenant whose IdP has the platform-verified email domain {@code example.test}. */
   public static Tenant tenant(String label) {
+    return tenant(label, "example.test");
+  }
+
+  /** A tenant whose IdP has the given verified email domains (none: may not receive guests). */
+  public static Tenant tenant(String label, String... verifiedDomains) {
     UUID id = UUID.randomUUID();
     UUID idp = UUID.randomUUID();
     String key = label + "-" + id.toString().substring(0, 8);
     exec("INSERT INTO psc.tenant (id, name, geography) VALUES (?, ?, 'eu')", id, "Tenant " + key);
     exec(
-        "INSERT INTO psc.identity_provider (id, tenant_id, issuer, idp_key) VALUES (?, ?, ?, ?)",
+        "INSERT INTO psc.identity_provider (id, tenant_id, issuer, idp_key, verified_domains)"
+            + " VALUES (?, ?, ?, ?, ?)",
         idp,
         id,
         Containers.issuer(),
-        key);
+        key,
+        verifiedDomains);
     return new Tenant(id, idp, key, "Tenant " + key);
   }
 
@@ -115,6 +123,21 @@ public final class Fixtures {
     }
   }
 
+  public static UUID uuid(String sql, Object... args) {
+    try (Connection c = superuser();
+        PreparedStatement s = c.prepareStatement(sql)) {
+      bind(c, s, args);
+      try (var rs = s.executeQuery()) {
+        if (!rs.next()) {
+          throw new IllegalStateException("no row: " + sql);
+        }
+        return rs.getObject(1, UUID.class);
+      }
+    } catch (SQLException e) {
+      throw new IllegalStateException(e);
+    }
+  }
+
   public static long count(String sql, Object... args) {
     try (Connection c = superuser();
         PreparedStatement s = c.prepareStatement(sql)) {
@@ -148,8 +171,14 @@ public final class Fixtures {
     }
   }
 
-  /** Claims JSON for the mock IdP. */
+  /** Claims JSON for the mock IdP, with auth_time = now (a real authentication). */
   public static String claims(Tenant tenant, String email, boolean verified) {
+    return claimsWithoutAuthTime(tenant, email, verified)
+        .replace("}", ",\"auth_time\":" + java.time.Instant.now().getEpochSecond() + "}");
+  }
+
+  /** Claims JSON without auth_time (an IdP that does not report when the user authenticated). */
+  public static String claimsWithoutAuthTime(Tenant tenant, String email, boolean verified) {
     return "{\"idp\":\""
         + tenant.idpKey()
         + "\",\"email\":\""

@@ -16,7 +16,7 @@ import java.util.Set;
  * Names equal the OpenAPI {@code x-authz.action}; contract tests check names and step-up flags.
  * Actions not listed here are denied.
  */
-enum Action {
+public enum Action {
   START_LOGIN("startLogin", Access.PUBLIC, Set.of(), false),
   COMPLETE_LOGIN("completeLogin", Access.PUBLIC, Set.of(), false),
   GET_CSRF_TOKEN("getCsrfToken", Access.SIGNED_IN, Set.of(), false),
@@ -46,10 +46,25 @@ enum Action {
       "listAuditEvents",
       Access.ROLES,
       Set.of(ORG_ADMIN, COMPLIANCE_MANAGER, SECURITY_MANAGER, READONLY_AUDITOR),
-      false);
+      false),
+  // Increment 1.2b: step-up, credentials, guests, recovery (ADR-0032).
+  CREATE_STEP_UP_CHALLENGE("createStepUpChallenge", Access.SIGNED_IN, Set.of(), false),
+  CREATE_WEBAUTHN_REGISTRATION_OPTIONS(
+      "createWebAuthnRegistrationOptions", Access.SIGNED_IN, Set.of(), false),
+  // Needs step-up when the user already has an active credential (enforced in the handler).
+  REGISTER_WEBAUTHN_CREDENTIAL("registerWebAuthnCredential", Access.SIGNED_IN, Set.of(), false),
+  LIST_MY_WEBAUTHN_CREDENTIALS("listMyWebAuthnCredentials", Access.SIGNED_IN, Set.of(), false),
+  REVOKE_WEBAUTHN_CREDENTIAL("revokeWebAuthnCredential", Access.SIGNED_IN, Set.of(), true),
+  LIST_MY_INVITATIONS("listMyInvitations", Access.SIGNED_IN, Set.of(), false),
+  ACCEPT_INVITATION("acceptInvitation", Access.SIGNED_IN, Set.of(), true),
+  REQUEST_STEP_UP_RECOVERY("requestStepUpRecovery", Access.SIGNED_IN, Set.of(), false),
+  LIST_STEP_UP_RECOVERY_REQUESTS(
+      "listStepUpRecoveryRequests", Access.ROLES, Set.of(ORG_ADMIN), false),
+  DECIDE_STEP_UP_RECOVERY("decideStepUpRecovery", Access.ROLES, Set.of(ORG_ADMIN), true),
+  CANCEL_INVITATION("cancelInvitation", Access.ROLES, Set.of(ORG_ADMIN), false);
 
   /** Who may call an action. */
-  enum Access {
+  public enum Access {
     PUBLIC,
     SIGNED_IN,
     ROLES
@@ -73,23 +88,23 @@ enum Action {
     this.stepUp = stepUp;
   }
 
-  String operation() {
+  public String operation() {
     return operation;
   }
 
-  Access access() {
+  public Access access() {
     return access;
   }
 
-  Set<Role> roles() {
+  public Set<Role> roles() {
     return roles;
   }
 
-  boolean stepUp() {
+  public boolean stepUp() {
     return stepUp;
   }
 
-  static Optional<Action> byOperation(String operation) {
+  public static Optional<Action> byOperation(String operation) {
     for (Action action : values()) {
       if (action.operation.equals(operation)) {
         return Optional.of(action);

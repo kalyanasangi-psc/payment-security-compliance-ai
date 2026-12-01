@@ -118,6 +118,37 @@ class IdentityDatabaseTest extends IntegrationTest {
         .hasMessageContaining("home membership");
   }
 
+  /** Review M3: the recovery-approval function checks the approver itself, not only Core. */
+  @Test
+  void recoveryApprovalFunctionRequiresAnActiveTenantWideAdministrator() throws Exception {
+    Users.SignedIn plain = Users.signIn(port, a, "readonly_auditor");
+    UUID request = UUID.randomUUID();
+    Fixtures.exec(
+        "INSERT INTO psc.stepup_recovery_request (id, tenant_id, user_id, reason) VALUES (?, ?, ?, 'x')",
+        request,
+        a.id(),
+        userA);
+    try (Connection c = Fixtures.asApp()) {
+      c.setAutoCommit(false);
+      set(c, "app.tenant_id", a.id().toString());
+      set(c, "app.user_id", Fixtures.userId(a, plain.subject()).toString());
+      try (PreparedStatement s =
+          c.prepareStatement("SELECT approve_step_up_recovery(?, 'video_call', 'x')")) {
+        s.setObject(1, request);
+        try (ResultSet rs = s.executeQuery()) {
+          rs.next();
+          assertThat(rs.getObject(1)).as("non-admin caller").isNull();
+        }
+      }
+      c.rollback();
+    }
+    assertThat(
+            Fixtures.count(
+                "SELECT count(*) FROM psc.stepup_recovery_request WHERE id = ? AND status = 'pending'",
+                request))
+        .isEqualTo(1);
+  }
+
   private static void set(Connection c, String name, String value) throws SQLException {
     try (PreparedStatement s = c.prepareStatement("SELECT set_config(?, ?, true)")) {
       s.setString(1, name);

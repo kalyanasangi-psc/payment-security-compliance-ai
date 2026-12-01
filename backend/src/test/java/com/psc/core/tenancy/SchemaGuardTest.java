@@ -83,6 +83,7 @@ class SchemaGuardTest extends IntegrationTest {
                         + " WHERE n.nspname = 'psc'"
                         + " AND NOT (cl.relname <> 'app_user' AND p.polname = 'tenant_isolation')"
                         + " AND NOT (cl.relname = 'app_user' AND p.polname = 'tenant_scoped_users')"
+                        + " AND NOT (cl.relname = 'webauthn_credential' AND p.polname = 'own_credentials')"
                         + " AND (0 = ANY(p.polroles)"
                         + "      OR 'psc_app'::regrole::oid = ANY(p.polroles))")) {
       while (rs.next()) {

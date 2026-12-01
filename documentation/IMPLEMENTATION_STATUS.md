@@ -110,3 +110,26 @@ Pre-requisites still open: B-03 launch geography (needed for 1.7), ADR-0014 IaC 
 
 **Next:** commit on request; increment 1.2b (WebAuthn step-up); 1.3 (assessment lifecycle and transition guards).
 
+### Increment 1.2b — WebAuthn step-up, enrolment, recovery, grants, guests: **Implemented, not committed (2026-12-01)**
+
+| Item | Result |
+|---|---|
+| Decisions | ADR-0032 (approved with the plan; rev 1 after review: guest invitations bound to platform-verified IdP email domains, IdP `auth_time` freshness, tenant-wide administration) |
+| Step-up | `POST /step-up/challenges` → single-use challenge bound to session, membership, action, resource and canonical-JSON digest; verification with webauthn4j 0.32.0 (UV/UP, origin allowlist, RP id, counter, no cross-origin); interceptor requires the header on `stepUp: true` operations and every such handler reaches the verifier (contract test) |
+| Credentials | Registration options and completion (first key within 5 min of an IdP authentication; further keys with step-up; recovery path), listing, removal with step-up (never the last key); managed from the home tenant only |
+| Recovery | Request in home tenant → tenant-wide admin (not the requester) approves with step-up and an out-of-band record → keys suspended, sessions revoked → 24 h cool-down → one new key completes it; audit + outbox notifications only |
+| Memberships and guests | `grantMembership` creates invitations (members via tenant IdP; guests via verified email domain of their own IdP, ≤ 90 days, least-privilege roles per kind); `revokeMembership` with step-up deletes affected sessions; `cancelInvitation`; guests list and accept invitations with step-up; entering a non-home tenant needs step-up and is audited in both tenants |
+| Data / contract | Flyway V3 (credentials, challenges, recovery, outbox, invitation/IdP columns, definer functions); OpenAPI +10 operations (85 total), `reauth` on `startLogin`; `common-event` identity event types and subject kinds |
+| Dependencies | webauthn4j-core 0.32.0.RELEASE (Apache-2.0); JetBrains annotations 26.1.0 compile-only; webauthn4j-test + Bouncy Castle 1.86 test-only (MIT text; exceptions approved by the product owner) |
+| Security review | `review/SECURITY_REVIEW_INCREMENT_1.2b.md`: 2 high, 3 medium, 7 low and test gaps fixed and re-tested; deferred items listed there; new threat TM-59 |
+
+**Requirements touched:** FR-IAM-06 (time-limited guest memberships), FR-IAM-08, FR-IAM-11 (step-up with enrolment and recovery); THREAT_MODEL TM-01, TM-48, TM-59.
+
+**Commands run and results:** `make ci` → exit 0 (licence gate 756 packages / 0 not allowed, Mermaid 42/42). Backend: 128 tests, 0 failures — step-up 17, enrolment 10 + window 1, membership/guest 10, recovery 5, scoped administrator 3, canonical JSON 5, identity database 7, contract 3, and the 1.2 suites.
+
+**Negative checks (run once, reverted):** challenge single-use removed → counter-less replay test fails; a verifier call removed → reachability contract test fails; guest-domain check removed → other-IdP test fails; tenant-wide check on grant removed → scoped-admin test fails.
+
+**Not run / not covered:** UV-less assertions (not producible with the emulator); concurrent last-admin revocation; manual browser passkey test against `compose.yaml` (needs HTTPS or localhost and a real authenticator); Jenkins server run.
+
+**Next:** commit on request; increment 1.3 (assessment lifecycle and transition guards G1–G15). Open: platform procedure for verifying IdP email domains (with tenant provisioning).
+

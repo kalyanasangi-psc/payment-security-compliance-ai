@@ -68,3 +68,9 @@ psc:
     url: /
   login:
     max-pending: 10000
+  # WebAuthn relying party (ADR-0032 §2): per environment; origins is an explicit allowlist.
+  webauthn:
+    rp-id: ${PSC_WEBAUTHN_RP_ID}
+    rp-name: Payment Security Compliance
+    origins: ${PSC_WEBAUTHN_ORIGINS}
+    first-enrolment-window: 5m

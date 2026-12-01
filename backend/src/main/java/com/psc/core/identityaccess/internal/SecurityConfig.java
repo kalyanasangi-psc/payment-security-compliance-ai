@@ -156,11 +156,23 @@ class SecurityConfig {
     DefaultOAuth2AuthorizationRequestResolver delegate =
         new DefaultOAuth2AuthorizationRequestResolver(registrations, LOGIN_PATH);
     delegate.setAuthorizationRequestCustomizer(OAuth2AuthorizationRequestCustomizers.withPkce());
+    // ?reauth=true forces a real authentication at the IdP (max_age=0, prompt=login); its
+    // auth_time then makes the session fresh enough to register a first key (ADR-0032 §6).
+    DefaultOAuth2AuthorizationRequestResolver reauth =
+        new DefaultOAuth2AuthorizationRequestResolver(registrations, LOGIN_PATH);
+    reauth.setAuthorizationRequestCustomizer(
+        OAuth2AuthorizationRequestCustomizers.withPkce()
+            .andThen(builder ->
+                builder.additionalParameters(params -> {
+                  params.put("max_age", "0");
+                  params.put("prompt", "login");
+                })));
     return new OAuth2AuthorizationRequestResolver() {
       @Override
       public OAuth2AuthorizationRequest resolve(HttpServletRequest request) {
         return LOGIN_PATH.equals(request.getRequestURI()) && "GET".equals(request.getMethod())
-            ? delegate.resolve(request, REGISTRATION_ID)
+            ? ("true".equals(request.getParameter("reauth")) ? reauth : delegate)
+                .resolve(request, REGISTRATION_ID)
             : null;
       }
 

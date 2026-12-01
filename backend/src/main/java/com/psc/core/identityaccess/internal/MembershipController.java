@@ -2,23 +2,30 @@ package com.psc.core.identityaccess.internal;
 
 import com.psc.core.identityaccess.internal.persistence.IdentityRepository;
 import com.psc.core.identityaccess.internal.persistence.IdentityRepository.TenantMember;
+import com.psc.core.shared.persistence.Idempotency;
 import com.psc.core.shared.security.Authz;
 import com.psc.core.shared.security.Scopes;
 import com.psc.core.shared.security.TenantContextHolder;
 import com.psc.core.shared.web.ApiException;
+import com.psc.core.shared.web.Bodies;
 import com.psc.core.shared.web.Cursors;
 import com.psc.core.shared.web.Page;
 import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.UUID;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
+import tools.jackson.databind.JsonNode;
 
 /** Membership endpoints. Grant and revoke need WebAuthn step-up (increment 1.2b). */
 @RestController
@@ -34,9 +41,19 @@ class MembershipController {
       OffsetDateTime validTo) {}
 
   private final IdentityRepository identities;
+  private final MembershipGrants grants;
+  private final Bodies bodies;
+  private final Idempotency idempotency;
 
-  MembershipController(IdentityRepository identities) {
+  MembershipController(
+      IdentityRepository identities,
+      MembershipGrants grants,
+      Bodies bodies,
+      Idempotency idempotency) {
     this.identities = identities;
+    this.grants = grants;
+    this.bodies = bodies;
+    this.idempotency = idempotency;
   }
 
   @GetMapping("/me/memberships")
@@ -53,31 +70,100 @@ class MembershipController {
   @GetMapping("/memberships")
   @Authz("listTenantMemberships")
   @Transactional(readOnly = true)
-  public Page<TenantMember> tenantMemberships(
+  public Page<MemberView> tenantMemberships(
       @RequestParam(required = false) Integer limit,
       @RequestParam(required = false) String cursor) {
     Scopes.requireTenantWide();
     int size = Cursors.limit(limit);
     List<TenantMember> rows =
         identities.tenantMembers(Cursors.decodeUuid(cursor).orElse(null), size);
-    if (rows.size() > size) {
-      return new Page<>(
-          rows.subList(0, size), Cursors.encode(rows.get(size - 1).membershipId().toString()));
-    }
-    return new Page<>(rows, null);
+    java.util.Map<UUID, Integer> keys = identities.memberCredentialStatus();
+    List<MemberView> views =
+        rows.stream()
+            .limit(size)
+            .map(m ->
+                new MemberView(
+                    m.membershipId(),
+                    m.userId(),
+                    m.email(),
+                    m.kind(),
+                    m.roles(),
+                    m.validTo(),
+                    keys.getOrDefault(m.userId(), 0)))
+            .toList();
+    String next =
+        rows.size() > size ? Cursors.encode(rows.get(size - 1).membershipId().toString()) : null;
+    return new Page<>(views, next);
   }
 
-  /** Refused by the interceptor before this runs; kept fail-closed as a second line. */
+  /** A member of the active tenant with the number of active security keys (no key data). */
+  record MemberView(
+      UUID membershipId,
+      UUID userId,
+      String email,
+      String kind,
+      List<String> roles,
+      OffsetDateTime validTo,
+      int activeCredentials) {}
+
+  /**
+   * Grants a membership as an invitation (ADR-0032 §9): members are bound to the tenant's IdP and
+   * join at next sign-in; guests are bound to the email and accept explicitly with step-up.
+   */
   @PostMapping("/memberships")
   @Authz("grantMembership")
-  public void grantMembership() {
-    throw AuthorizationInterceptor.stepUpRequired();
+  @Transactional
+  public ResponseEntity<Object> grantMembership(
+      @RequestHeader("Idempotency-Key") UUID key,
+      @RequestBody JsonNode raw,
+      @RequestHeader(value = "X-Step-Up-Assertion", required = false) String stepUp) {
+    MembershipGrants.Grant grant = bodies.bind(raw, MembershipGrants.Grant.class);
+    return idempotency.execute(
+        "grantMembership", key, raw, HttpStatus.CREATED, () -> grants.grant(grant, raw, stepUp));
   }
 
-  /** Refused by the interceptor before this runs; kept fail-closed as a second line. */
+  /** Ends a membership now and deletes the sessions using it (step-up). */
   @DeleteMapping("/memberships/{membershipId}")
   @Authz("revokeMembership")
-  public void revokeMembership(@PathVariable UUID membershipId) {
-    throw AuthorizationInterceptor.stepUpRequired();
+  @Transactional
+  public ResponseEntity<Void> revokeMembership(
+      @PathVariable UUID membershipId,
+      @RequestHeader(value = "X-Step-Up-Assertion", required = false) String stepUp) {
+    grants.revoke(membershipId, stepUp);
+    return ResponseEntity.noContent().build();
+  }
+
+  @GetMapping("/me/invitations")
+  @Authz("listMyInvitations")
+  @Transactional(readOnly = true)
+  public List<IdentityRepository.GuestInvitation> myInvitations() {
+    return identities.myGuestInvitations();
+  }
+
+  /** Accepts a guest invitation (step-up); creates a non-home membership. */
+  @PostMapping("/me/invitations/{invitationId}/acceptance")
+  @Authz("acceptInvitation")
+  @Transactional
+  public ResponseEntity<MembershipView> acceptInvitation(
+      @PathVariable UUID invitationId,
+      @RequestHeader(value = "X-Step-Up-Assertion", required = false) String stepUp) {
+    IdentityRepository.MyMembership accepted = grants.accept(invitationId, stepUp);
+    return ResponseEntity.status(HttpStatus.CREATED)
+        .body(
+            new MembershipView(
+                accepted.membershipId(),
+                accepted.tenantName(),
+                accepted.kind(),
+                accepted.roles(),
+                accepted.validTo()));
+  }
+
+  /** Cancels a pending invitation of the active tenant (stopping access needs no step-up). */
+  @DeleteMapping("/invitations/{invitationId}")
+  @Authz("cancelInvitation")
+  @Transactional
+  public ResponseEntity<Void> cancelInvitation(@PathVariable UUID invitationId) {
+    grants.cancel(invitationId);
+    return ResponseEntity.noContent().build();
   }
 }

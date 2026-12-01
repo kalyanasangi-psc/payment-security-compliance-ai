@@ -30,8 +30,22 @@ public class IdentityRepository {
   public record MembershipRef(
       UUID id, UUID tenantId, List<String> roles, boolean tenantWide, Set<UUID> productIds) {}
 
-  /** A pending invitation. */
-  public record Invitation(UUID id, String kind, List<String> roles) {}
+  /** A pending member invitation. */
+  public record Invitation(
+      UUID id, String kind, List<String> roles, String scopeJson, OffsetDateTime validTo) {}
+
+  /** A pending guest invitation addressed to the signed-in user. */
+  public record GuestInvitation(
+      UUID invitationId,
+      String tenantName,
+      String kind,
+      List<String> roles,
+      OffsetDateTime validTo,
+      OffsetDateTime expiresAt) {}
+
+  /** A membership of the active tenant, for revocation checks. */
+  public record TenantMembership(
+      UUID id, UUID userId, List<String> roles, OffsetDateTime validTo, boolean active) {}
 
   /** One of the signed-in user's memberships, across tenants. */
   public record MyMembership(
@@ -110,7 +124,8 @@ public class IdentityRepository {
   /** Locks a pending, unexpired invitation for this IdP and verified email in the bound tenant. */
   public Optional<Invitation> lockInvitation(UUID identityProviderId, String email) {
     return jdbc.sql(
-            "SELECT id, kind, roles FROM invitation WHERE identity_provider_id = :i AND email = :e"
+            "SELECT id, kind, roles, scope::text AS scope, valid_to FROM invitation"
+                + " WHERE identity_provider_id = :i AND email = :e AND NOT guest AND cancelled_at IS NULL"
                 + " AND accepted_at IS NULL AND expires_at > now()"
                 + " ORDER BY created_at LIMIT 1 FOR UPDATE")
         .param("i", identityProviderId)
@@ -119,7 +134,9 @@ public class IdentityRepository {
             new Invitation(
                 rs.getObject("id", UUID.class),
                 rs.getString("kind"),
-                strings(rs.getArray("roles"))))
+                strings(rs.getArray("roles")),
+                rs.getString("scope"),
+                rs.getObject("valid_to", OffsetDateTime.class)))
         .optional();
   }
 
@@ -136,18 +153,187 @@ public class IdentityRepository {
     return id;
   }
 
-  public UUID insertHomeMembership(UUID userId, String kind, List<String> roles) {
+  public UUID insertHomeMembership(UUID userId, Invitation invitation) {
     UUID id = UUID.randomUUID();
     jdbc.sql(
-            "INSERT INTO membership (id, tenant_id, user_id, kind, roles, is_home)"
-                + " VALUES (:id, :t, :u, :k, CAST(:r AS text[]), true)")
+            "INSERT INTO membership (id, tenant_id, user_id, kind, roles, scope, is_home, valid_to)"
+                + " VALUES (:id, :t, :u, :k, CAST(:r AS text[]), CAST(:s AS jsonb), true, :v)")
         .param("id", id)
         .param("t", TenantContextHolder.require().tenantId())
         .param("u", userId)
-        .param("k", kind)
-        .param("r", roles.toArray(String[]::new))
+        .param("k", invitation.kind())
+        .param("r", invitation.roles().toArray(String[]::new))
+        .param("s", invitation.scopeJson())
+        .param("v", invitation.validTo())
         .update();
     return id;
+  }
+
+  /**
+   * Records the email the IdP presented at sign-in; verified time only when the IdP verified it.
+   */
+  public void updateEmail(UUID userId, String email, boolean verified) {
+    jdbc.sql(
+            "UPDATE app_user SET email = :e,"
+                + " email_verified_at = CASE WHEN :v THEN now() ELSE NULL END WHERE id = :id")
+        .param("e", email)
+        .param("v", verified)
+        .param("id", userId)
+        .update();
+  }
+
+  /** Email of the signed-in user (visible as self through app.user_id). */
+  public Optional<String> currentUserEmail(UUID userId) {
+    List<String> emails =
+        jdbc.sql("SELECT email FROM app_user WHERE id = :id AND email IS NOT NULL")
+            .param("id", userId)
+            .query(String.class)
+            .list();
+    return emails.stream().findFirst();
+  }
+
+  /** IdPs mapped to the active tenant. */
+  public List<UUID> tenantIdentityProviders() {
+    return jdbc.sql("SELECT id FROM identity_provider WHERE tenant_id = :t ORDER BY id")
+        .param("t", TenantContextHolder.require().tenantId())
+        .query(UUID.class)
+        .list();
+  }
+
+  /** Inserts an invitation in the active tenant. */
+  public UUID insertInvitation(NewInvitation invitation) {
+    UUID id = UUID.randomUUID();
+    jdbc.sql(
+            "INSERT INTO invitation (id, tenant_id, identity_provider_id, guest, approved_by, email,"
+                + " kind, roles, scope, valid_to, expires_at, created_by)"
+                + " VALUES (:id, :t, :i, :g, :a, :e, :k, CAST(:r AS text[]), CAST(:s AS jsonb), :v,"
+                + " :x, :c)")
+        .param("id", id)
+        .param("t", TenantContextHolder.require().tenantId())
+        .param("i", invitation.identityProviderId())
+        .param("g", invitation.guest())
+        .param("a", invitation.approvedBy())
+        .param("e", invitation.email())
+        .param("k", invitation.kind())
+        .param("r", invitation.roles().toArray(String[]::new))
+        .param("s", invitation.scopeJson())
+        .param("v", invitation.validTo())
+        .param("x", invitation.expiresAt())
+        .param("c", invitation.createdBy())
+        .update();
+    return id;
+  }
+
+  /** Values of a new invitation. */
+  public record NewInvitation(
+      UUID identityProviderId,
+      boolean guest,
+      UUID approvedBy,
+      String email,
+      String kind,
+      List<String> roles,
+      String scopeJson,
+      OffsetDateTime validTo,
+      OffsetDateTime expiresAt,
+      UUID createdBy) {}
+
+  public Optional<TenantMembership> tenantMembership(UUID membershipId) {
+    return jdbc.sql(
+            "SELECT m.id, m.user_id, m.roles, m.valid_to,"
+                + " (m.valid_from <= now() AND (m.valid_to IS NULL OR m.valid_to > now())) AS active"
+                + " FROM membership m WHERE m.id = :id")
+        .param("id", membershipId)
+        .query((rs, n) ->
+            new TenantMembership(
+                rs.getObject("id", UUID.class),
+                rs.getObject("user_id", UUID.class),
+                strings(rs.getArray("roles")),
+                rs.getObject("valid_to", OffsetDateTime.class),
+                rs.getBoolean("active")))
+        .optional();
+  }
+
+  /** Active memberships holding {@code role} in the active tenant, excluding one membership. */
+  public long activeWithRoleExcluding(String role, UUID excluded) {
+    return jdbc.sql(
+            "SELECT count(*) FROM membership m WHERE :r = ANY(m.roles) AND m.id <> :x"
+                + " AND m.scope = '{\"type\":\"tenant\"}'::jsonb"
+                + ACTIVE)
+        .param("r", role)
+        .param("x", excluded)
+        .query(Long.class)
+        .single();
+  }
+
+  /** Serialises administrator changes in the active tenant (last-admin check, L2). */
+  public void lockTenantAdministration() {
+    jdbc.sql("SELECT pg_advisory_xact_lock(hashtextextended(:k, 0))")
+        .param("k", "tenant-admins:" + TenantContextHolder.require().tenantId())
+        .query(rs -> {});
+  }
+
+  /** Cancels a pending invitation of the active tenant; returns whether one was cancelled. */
+  public boolean cancelInvitation(UUID invitationId, UUID cancelledBy) {
+    return jdbc.sql(
+                "UPDATE invitation SET cancelled_at = now(), cancelled_by = :b WHERE id = :id"
+                    + " AND accepted_at IS NULL AND cancelled_at IS NULL")
+            .param("b", cancelledBy)
+            .param("id", invitationId)
+            .update()
+        > 0;
+  }
+
+  public boolean endMembership(UUID membershipId) {
+    return jdbc.sql(
+                "UPDATE membership SET valid_to = now() WHERE id = :id"
+                    + " AND (valid_to IS NULL OR valid_to > now())")
+            .param("id", membershipId)
+            .update()
+        > 0;
+  }
+
+  public List<GuestInvitation> myGuestInvitations() {
+    return jdbc.sql(
+            "SELECT invitation_id, tenant_name, kind, roles, valid_to, expires_at"
+                + " FROM my_guest_invitations()")
+        .query((rs, n) ->
+            new GuestInvitation(
+                rs.getObject("invitation_id", UUID.class),
+                rs.getString("tenant_name"),
+                rs.getString("kind"),
+                strings(rs.getArray("roles")),
+                rs.getObject("valid_to", OffsetDateTime.class),
+                rs.getObject("expires_at", OffsetDateTime.class)))
+        .list();
+  }
+
+  /** Accepts a guest invitation through the definer function; empty when not acceptable. */
+  public Optional<MyMembership> acceptGuestInvitation(UUID invitationId, String correlationId) {
+    return jdbc.sql(
+            "SELECT membership_id, tenant_id, tenant_name, kind, roles, valid_to"
+                + " FROM accept_guest_invitation(:i, :c)")
+        .param("i", invitationId)
+        .param("c", correlationId)
+        .query((rs, n) ->
+            new MyMembership(
+                rs.getObject("membership_id", UUID.class),
+                rs.getObject("tenant_id", UUID.class),
+                rs.getString("tenant_name"),
+                rs.getString("kind"),
+                strings(rs.getArray("roles")),
+                false,
+                rs.getObject("valid_to", OffsetDateTime.class)))
+        .optional();
+  }
+
+  /** Active credential count per member of the active tenant. */
+  public java.util.Map<UUID, Integer> memberCredentialStatus() {
+    java.util.Map<UUID, Integer> result = new java.util.HashMap<>();
+    jdbc.sql("SELECT user_id, active_credentials FROM tenant_member_credential_status()")
+        .query(rs -> {
+          result.put(rs.getObject("user_id", UUID.class), rs.getInt("active_credentials"));
+        });
+    return java.util.Map.copyOf(result);
   }
 
   public void markInvitationAccepted(UUID invitationId) {

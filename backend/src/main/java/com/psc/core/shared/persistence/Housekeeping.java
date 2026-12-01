@@ -32,8 +32,14 @@ class Housekeeping {
             .param("b", BATCH)
             .query(Integer.class)
             .single();
-    if (logins + keys > 0) {
-      LOG.debug("Purged {} login requests and {} idempotency keys", logins, keys);
+    int challenges =
+        jdbc.sql("SELECT purge_step_up_challenges(:b)")
+            .param("b", BATCH)
+            .query(Integer.class)
+            .single();
+    if (logins + keys + challenges > 0) {
+      LOG.debug(
+          "Purged {} login requests, {} idempotency keys, {} challenges", logins, keys, challenges);
     }
   }
 }

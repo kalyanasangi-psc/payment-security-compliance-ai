@@ -38,3 +38,4 @@
 | [ADR-0029](ADR-0029-ai-output-sinks-safe-rendering.md) | AI output sinks and safe rendering | Proposed | 0025 |
 | [ADR-0030](ADR-0030-kms-key-policies-lifecycle.md) | KMS key policies, lifecycle and destruction guard | Proposed | 0008 |
 | [ADR-0031](ADR-0031-toolchain-version-baseline.md) | Toolchain and runtime version baseline | Approved | — |
+| [ADR-0032](ADR-0032-webauthn-step-up-implementation.md) | WebAuthn step-up implementation: library, challenge binding, enrolment, recovery | Approved | — |

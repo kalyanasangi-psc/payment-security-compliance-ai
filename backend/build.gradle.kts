@@ -48,6 +48,11 @@ dependencies {
     implementation("org.springframework.boot:spring-boot-starter-session-jdbc")
     implementation("org.flywaydb:flyway-database-postgresql")
     runtimeOnly("org.postgresql:postgresql")
+    // Increment 1.2b: WebAuthn step-up (ADR-0032).
+    implementation("com.webauthn4j:webauthn4j-core:0.32.0.RELEASE")
+    // webauthn4j signatures carry JetBrains nullability annotations (compile-time only, Apache-2.0).
+    compileOnly("org.jetbrains:annotations:26.1.0")
+    testCompileOnly("org.jetbrains:annotations:26.1.0")
     testImplementation("org.springframework.boot:spring-boot-starter-actuator-test")
     testImplementation("org.springframework.boot:spring-boot-starter-security-test")
     testImplementation("org.springframework.boot:spring-boot-starter-validation-test")
@@ -61,6 +66,8 @@ dependencies {
     testImplementation("org.testcontainers:testcontainers-postgresql")
     // Contract tests: validate responses against OpenAPI component schemas.
     testImplementation("com.networknt:json-schema-validator:1.5.6")
+    // Emulated WebAuthn authenticator for step-up tests.
+    testImplementation("com.webauthn4j:webauthn4j-test:0.32.0.RELEASE")
     // Module boundaries enforced with ArchUnit until Spring Modulith 2.2 (Boot 4.2 line) is GA.
     testImplementation("com.tngtech.archunit:archunit-junit5:1.5.1")
     testRuntimeOnly("org.junit.platform:junit-platform-launcher")

@@ -13,7 +13,20 @@ import org.springframework.stereotype.Component;
  * by the policy's WITH CHECK.
  */
 @Component
-public class TenancyRepository {
+public class TenancyRepository implements com.psc.core.tenancy.ProductDirectory {
+
+  @Override
+  public boolean allExist(java.util.Set<UUID> productIds) {
+    if (productIds.isEmpty()) {
+      return true;
+    }
+    long found =
+        jdbc.sql("SELECT count(*) FROM product WHERE id = ANY(CAST(:p AS uuid[]))")
+            .param("p", productIds.toArray(UUID[]::new))
+            .query(Long.class)
+            .single();
+    return found == productIds.size();
+  }
 
   /** Organization row. */
   public record Organization(UUID organizationId, String name) {}

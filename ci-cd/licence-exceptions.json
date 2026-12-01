@@ -1,4 +1,29 @@
 {
   "_comment": "Per-package licence exceptions. Each entry needs package, version, licence, reason, approvedBy and date. Empty by default.",
-  "exceptions": []
+  "exceptions": [
+    {
+      "package": "org.bouncycastle:bcprov-jdk18on",
+      "version": "1.86",
+      "licence": "(Bouncy Castle Licence)",
+      "reason": "Licence text shipped in the jar (META-INF/LICENSE.md) is the MIT licence verbatim; the POM names it 'Bouncy Castle Licence'. Test scope only: transitive dependency of com.webauthn4j:webauthn4j-test (emulated WebAuthn authenticator); not on the runtime classpath. Any production use needs a new review.",
+      "approvedBy": "Product owner (chat, increment 1.2b)",
+      "date": "2026-12-01"
+    },
+    {
+      "package": "org.bouncycastle:bcpkix-jdk18on",
+      "version": "1.86",
+      "licence": "(Bouncy Castle Licence)",
+      "reason": "Licence text shipped in the jar (META-INF/LICENSE.md) is the MIT licence verbatim; the POM names it 'Bouncy Castle Licence'. Test scope only: transitive dependency of com.webauthn4j:webauthn4j-test (emulated WebAuthn authenticator); not on the runtime classpath. Any production use needs a new review.",
+      "approvedBy": "Product owner (chat, increment 1.2b)",
+      "date": "2026-12-01"
+    },
+    {
+      "package": "org.bouncycastle:bcutil-jdk18on",
+      "version": "1.86",
+      "licence": "(Bouncy Castle Licence)",
+      "reason": "Licence text shipped in the jar (META-INF/LICENSE.md) is the MIT licence verbatim; the POM names it 'Bouncy Castle Licence'. Test scope only: transitive dependency of com.webauthn4j:webauthn4j-test (emulated WebAuthn authenticator); not on the runtime classpath. Any production use needs a new review.",
+      "approvedBy": "Product owner (chat, increment 1.2b)",
+      "date": "2026-12-01"
+    }
+  ]
 }

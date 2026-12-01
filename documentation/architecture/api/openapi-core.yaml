@@ -39,6 +39,8 @@ paths:
     get:
       tags: [session]
       operationId: startLogin
+      parameters:
+        - { name: reauth, in: query, required: false, schema: { type: boolean }, description: 'Force a real authentication at the IdP (max_age=0, prompt=login). Needed before registering a first security key or after a recovery (ADR-0032 §6).' }
       x-authz: { action: startLogin, resource: auth, listener: customer, scope: active-tenant + membership scope, stepUp: false, sod: 'none' }
       summary: Start authorization code + PKCE login (BFF, ADR-0028)
       security: []
@@ -112,7 +114,7 @@ paths:
       tags: [session]
       operationId: createStepUpChallenge
       x-authz: { action: createStepUpChallenge, resource: step-up, listener: customer, scope: active-tenant + membership scope, stepUp: false, sod: 'none' }
-      description: Single-use challenge bound to an action and resource digest (TTL 120 s). The WebAuthn assertion must sign SHA-256(nonce || action || resourceDigest).
+      description: Single-use challenge bound to session, action, resource and resource digest (TTL 120 s). Issued only if the caller is otherwise authorized for the action. The WebAuthn challenge is SHA-256 over the length-prefixed nonce, action, resource type, resource id and digest (exact encoding in ADR-0032 §3); resourceDigest is SHA-256 of the canonical JSON of {action, resourceType, resourceId, body} (ADR-0032 §4).
       parameters: [ { $ref: '#/components/parameters/IdempotencyKey' } , { $ref: '#/components/parameters/CsrfToken' } ]
       requestBody:
         required: true
@@ -134,12 +136,172 @@ paths:
             application/json:
               schema:
                 type: object
-                required: [nonce, expiresAt, summary]
+                required: [challengeId, nonce, expiresAt, summary, publicKeyOptions]
                 properties:
+                  challengeId: { type: string, format: uuid }
+                  publicKeyOptions: { $ref: '#/components/schemas/WebAuthnRequestOptions' }
                   nonce: { type: string }
                   expiresAt: { type: string, format: date-time }
                   summary: { type: string, description: Human-readable description of the action shown before signing }
         '400': { $ref: '#/components/responses/BadRequest' }
+  /me/webauthn/registration-options:
+    post:
+      tags: [session]
+      operationId: createWebAuthnRegistrationOptions
+      x-authz: { action: createWebAuthnRegistrationOptions, resource: me, listener: customer, scope: active-tenant + membership scope, stepUp: false, sod: 'none' }
+      description: Single-use registration challenge (TTL 120 s). The first credential is allowed only within 5 minutes of sign-in for a user who never had one; later credentials need step-up at registration; after an approved recovery, only once the 24 h cool-down has passed (ADR-0032).
+      parameters: [ { $ref: '#/components/parameters/CsrfToken' } ]
+      responses:
+        '201':
+          description: Registration options (WebAuthn PublicKeyCredentialCreationOptions, base64url binary fields)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/WebAuthnCreationOptions' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /me/webauthn/credentials:
+    get:
+      tags: [session]
+      operationId: listMyWebAuthnCredentials
+      x-authz: { action: listMyWebAuthnCredentials, resource: me, listener: customer, scope: active-tenant + membership scope, stepUp: false, sod: 'none' }
+      responses:
+        '200':
+          description: The signed-in user's credentials (no key material)
+          content:
+            application/json:
+              schema: { type: array, items: { $ref: '#/components/schemas/WebAuthnCredential' } }
+    post:
+      tags: [session]
+      operationId: registerWebAuthnCredential
+      x-authz: { action: registerWebAuthnCredential, resource: me, listener: customer, scope: active-tenant + membership scope, stepUp: false, sod: 'none' }
+      description: Completes registration. Requires X-Step-Up-Assertion when the user already has an active credential (ADR-0028 §6, ADR-0032).
+      parameters: [ { $ref: '#/components/parameters/StepUpAssertionOptional' }, { $ref: '#/components/parameters/CsrfToken' } ]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [registrationId, credential]
+              properties:
+                registrationId: { type: string, format: uuid }
+                label: { type: string, maxLength: 64 }
+                credential: { type: object, description: 'W3C PublicKeyCredential JSON (RegistrationResponseJSON)' }
+              additionalProperties: false
+      responses:
+        '201':
+          description: Registered
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/WebAuthnCredential' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /me/webauthn/credentials/{credentialId}:
+    delete:
+      tags: [session]
+      operationId: revokeWebAuthnCredential
+      x-authz: { action: revokeWebAuthnCredential, resource: me, listener: customer, scope: active-tenant + membership scope, stepUp: true, sod: 'none' }
+      description: Removing a credential needs step-up with an existing credential; the last active credential cannot be removed.
+      parameters:
+        - { name: credentialId, in: path, required: true, schema: { type: string, format: uuid } }
+        - { $ref: '#/components/parameters/StepUpAssertion' }
+        - { $ref: '#/components/parameters/CsrfToken' }
+      responses:
+        '204': { description: Revoked }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+  /me/invitations:
+    get:
+      tags: [session]
+      operationId: listMyInvitations
+      x-authz: { action: listMyInvitations, resource: me, listener: customer, scope: active-tenant + membership scope, stepUp: false, sod: 'none' }
+      description: Pending guest invitations addressed to the signed-in user's verified email (ADR-0032 §9).
+      responses:
+        '200':
+          description: Pending guest invitations
+          content:
+            application/json:
+              schema: { type: array, items: { $ref: '#/components/schemas/GuestInvitation' } }
+  /me/invitations/{invitationId}/acceptance:
+    post:
+      tags: [session]
+      operationId: acceptInvitation
+      x-authz: { action: acceptInvitation, resource: me, listener: customer, scope: active-tenant + membership scope, stepUp: true, sod: 'invitation approved by an administrator of the inviting tenant' }
+      parameters:
+        - { name: invitationId, in: path, required: true, schema: { type: string, format: uuid } }
+        - { $ref: '#/components/parameters/StepUpAssertion' }
+        - { $ref: '#/components/parameters/CsrfToken' }
+      responses:
+        '201':
+          description: Guest membership created (not active until the user switches to it)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Membership' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /me/step-up-recovery:
+    post:
+      tags: [session]
+      operationId: requestStepUpRecovery
+      x-authz: { action: requestStepUpRecovery, resource: me, listener: customer, scope: active-tenant + membership scope, stepUp: false, sod: 'none' }
+      description: Requests recovery of step-up credentials in the user's home tenant; administrators are notified (audit + outbox).
+      parameters: [ { $ref: '#/components/parameters/CsrfToken' } ]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [reason]
+              properties: { reason: { type: string, minLength: 1, maxLength: 500 } }
+              additionalProperties: false
+      responses:
+        '201':
+          description: Recovery requested
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/StepUpRecoveryRequest' }
+        '409': { $ref: '#/components/responses/Conflict' }
+  /step-up-recovery-requests:
+    get:
+      tags: [tenancy]
+      operationId: listStepUpRecoveryRequests
+      x-authz: { action: listStepUpRecoveryRequests, resource: step-up-recovery, listener: customer, scope: active-tenant + membership scope, stepUp: false, sod: 'none' }
+      responses:
+        '200':
+          description: Recovery requests of the active tenant
+          content:
+            application/json:
+              schema: { type: array, items: { $ref: '#/components/schemas/StepUpRecoveryRequest' } }
+  /step-up-recovery-requests/{recoveryRequestId}/decision:
+    post:
+      tags: [tenancy]
+      operationId: decideStepUpRecovery
+      x-authz: { action: decideStepUpRecovery, resource: step-up-recovery, listener: customer, scope: active-tenant + membership scope, stepUp: true, sod: 'tenant administrator; not the requester' }
+      description: Approval suspends the user's credentials, revokes their sessions and starts a 24 h cool-down (ADR-0028 §6, ADR-0032 §8).
+      parameters:
+        - { name: recoveryRequestId, in: path, required: true, schema: { type: string, format: uuid } }
+        - { $ref: '#/components/parameters/StepUpAssertion' }
+        - { $ref: '#/components/parameters/CsrfToken' }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [decision, outOfBandVerification]
+              properties:
+                decision: { enum: [approve, reject] }
+                outOfBandVerification:
+                  type: object
+                  required: [method, reference]
+                  properties:
+                    method: { enum: [video_call, in_person, phone_callback, manager_confirmation] }
+                    reference: { type: string, minLength: 1, maxLength: 500 }
+                  additionalProperties: false
+              additionalProperties: false
+      responses:
+        '201': { $ref: '#/components/responses/DecisionRecorded' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
   /me/memberships:
     get:
       tags: [session]
@@ -181,10 +343,33 @@ paths:
                 roles: { type: array, minItems: 1, items: { type: string, maxLength: 64 } }
                 scope: { type: object, additionalProperties: false, properties: { productIds: { type: array, items: { type: string, format: uuid } }, assessmentIds: { type: array, items: { type: string, format: uuid } } } }
                 validTo: { type: string, format: date-time }
+                identityProviderId: { type: string, format: uuid, description: 'Members only; required when the tenant has more than one IdP (ADR-0032 §9)' }
               additionalProperties: false
       responses:
-        '201': { $ref: '#/components/responses/DecisionRecorded' }
+        '201':
+          description: Invitation recorded (members join at next sign-in through the tenant IdP; guests accept explicitly)
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [recordedAt, invitationId]
+                properties:
+                  recordedAt: { type: string, format: date-time }
+                  invitationId: { type: string, format: uuid }
+        '400': { $ref: '#/components/responses/BadRequest' }
         '403': { $ref: '#/components/responses/Forbidden' }
+  /invitations/{invitationId}:
+    delete:
+      tags: [tenancy]
+      operationId: cancelInvitation
+      x-authz: { action: cancelInvitation, resource: memberships, listener: customer, scope: active-tenant + membership scope, stepUp: false, sod: 'tenant administrator (tenant-wide)' }
+      description: Cancels a pending invitation (member or guest). Withdrawing access needs no step-up (ADR-0028 §5).
+      parameters:
+        - { name: invitationId, in: path, required: true, schema: { type: string, format: uuid } }
+        - { $ref: '#/components/parameters/CsrfToken' }
+      responses:
+        '204': { description: Cancelled }
+        '404': { $ref: '#/components/responses/NotFound' }
   /memberships/{membershipId}:
     parameters: [ { $ref: '#/components/parameters/MembershipId' } ]
     delete:
@@ -1469,6 +1654,54 @@ components:
         kind: { enum: [member, external_assessor, lab, partner, support] }
         roles: { type: array, items: { type: string } }
         validTo: { type: [string, 'null'], format: date-time }
+    WebAuthnCredential:
+      type: object
+      required: [credentialId, status, createdAt]
+      properties:
+        credentialId: { type: string, format: uuid }
+        label: { type: [string, 'null'] }
+        status: { enum: [active, suspended, revoked] }
+        aaguid: { type: [string, 'null'] }
+        createdAt: { type: string, format: date-time }
+        lastUsedAt: { type: [string, 'null'], format: date-time }
+      additionalProperties: false
+    WebAuthnCreationOptions:
+      type: object
+      required: [registrationId, publicKey]
+      properties:
+        registrationId: { type: string, format: uuid }
+        expiresAt: { type: string, format: date-time }
+        publicKey: { type: object, description: 'PublicKeyCredentialCreationOptions JSON (challenge, rp, user, pubKeyCredParams, excludeCredentials, authenticatorSelection with userVerification required, attestation none)' }
+    WebAuthnRequestOptions:
+      type: object
+      required: [challenge, rpId, allowCredentials, userVerification, timeout]
+      properties:
+        challenge: { type: string, description: base64url }
+        rpId: { type: string }
+        allowCredentials: { type: array, items: { type: object, required: [type, id], properties: { type: { const: public-key }, id: { type: string } } } }
+        userVerification: { const: required }
+        timeout: { type: integer }
+    GuestInvitation:
+      type: object
+      required: [invitationId, tenantName, kind, roles, expiresAt]
+      properties:
+        invitationId: { type: string, format: uuid }
+        tenantName: { type: string }
+        kind: { enum: [external_assessor, lab, partner] }
+        roles: { type: array, items: { type: string } }
+        validTo: { type: [string, 'null'], format: date-time }
+        expiresAt: { type: string, format: date-time }
+      additionalProperties: false
+    StepUpRecoveryRequest:
+      type: object
+      required: [recoveryRequestId, status, requestedAt]
+      properties:
+        recoveryRequestId: { type: string, format: uuid }
+        userId: { type: string, format: uuid }
+        status: { enum: [pending, approved, rejected, completed] }
+        requestedAt: { type: string, format: date-time }
+        eligibleAt: { type: [string, 'null'], format: date-time }
+      additionalProperties: false
     Organization:
       type: object
       required: [organizationId, name]

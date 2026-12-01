@@ -96,3 +96,12 @@ Key question for every tool: **may we run it as part of a multi-tenant commercia
 - **Restricted (fail in shipped code, warning in internal tooling):** strong copyleft (GPL without exception, LGPL-3.0, EUPL, OSL, CDDL).
 - **Forbidden (always fail):** AGPL, SSPL, BUSL-1.1, Commons Clause, non-commercial Creative Commons.
 - **Unknown licences fail** unless an exception with reason and approver is added to `ci-cd/licence-exceptions.json`.
+
+## 6. Increment 1.2b additions (2026-12-01)
+
+| Component | Version | Licence | Scope | Note |
+|---|---|---|---|---|
+| com.webauthn4j:webauthn4j-core (+ -core-async, -metadata, -appattest) | 0.32.0.RELEASE | Apache-2.0 | Runtime | WebAuthn verification (ADR-0032) |
+| org.jetbrains:annotations | 26.1.0 | Apache-2.0 | Compile-only | Nullability annotations in webauthn4j signatures |
+| com.webauthn4j:webauthn4j-test | 0.32.0.RELEASE | Apache-2.0 | Test | Emulated authenticator |
+| org.bouncycastle:bcprov / bcpkix / bcutil (jdk18on) | 1.86 | MIT text (POM names it "Bouncy Castle Licence") | Test | Transitive of webauthn4j-test; recorded as approved per-package exceptions in `ci-cd/licence-exceptions.json` (product owner, 2026-12-01); production use needs a new review |

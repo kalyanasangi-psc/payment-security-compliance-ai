@@ -4,14 +4,16 @@ import com.psc.core.audit.AuditLog;
 import com.psc.core.audit.AuditOutcome;
 import com.psc.core.identityaccess.internal.persistence.IdentityRepository;
 import com.psc.core.identityaccess.internal.persistence.IdentityRepository.MyMembership;
+import com.psc.core.identityaccess.internal.stepup.StepUpBinding;
+import com.psc.core.identityaccess.internal.stepup.StepUpVerifier;
 import com.psc.core.shared.security.Authz;
 import com.psc.core.shared.security.TenantContext;
 import com.psc.core.shared.security.TenantContextHolder;
 import com.psc.core.shared.web.ApiException;
+import com.psc.core.shared.web.Bodies;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import jakarta.servlet.http.HttpSession;
-import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotNull;
 import java.util.Map;
 import java.util.Optional;
@@ -34,6 +36,7 @@ import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.client.RestClientException;
+import tools.jackson.databind.JsonNode;
 
 /** Session endpoints of the BFF (ADR-0028): CSRF token, refresh, active-membership switch. */
 @RestController
@@ -51,6 +54,8 @@ class SessionController {
   private final IdentityRepository identities;
   private final TransactionTemplate transactions;
   private final AuditLog audit;
+  private final StepUpVerifier verifier;
+  private final Bodies bodies;
   private final RestClientRefreshTokenTokenResponseClient refreshClient =
       new RestClientRefreshTokenTokenResponseClient();
 
@@ -59,12 +64,16 @@ class SessionController {
       SessionSupport sessions,
       IdentityRepository identities,
       TransactionTemplate transactions,
-      AuditLog audit) {
+      AuditLog audit,
+      StepUpVerifier verifier,
+      Bodies bodies) {
     this.authorizedClients = authorizedClients;
     this.sessions = sessions;
     this.identities = identities;
     this.transactions = transactions;
     this.audit = audit;
+    this.verifier = verifier;
+    this.bodies = bodies;
   }
 
   @GetMapping("/csrf")
@@ -123,27 +132,44 @@ class SessionController {
   @Authz("switchActiveMembership")
   public ResponseEntity<Void> switchActiveMembership(
       @RequestHeader("Idempotency-Key") UUID idempotencyKey,
-      @Valid @RequestBody SwitchRequest body,
+      @RequestBody JsonNode raw,
+      @RequestHeader(value = "X-Step-Up-Assertion", required = false) String stepUp,
       HttpServletRequest request,
       HttpServletResponse response) {
+    SwitchRequest body = bodies.bind(raw, SwitchRequest.class);
     PscAuthentication current = current();
     MyMembership target =
         transactions.execute(s -> identities.userMemberships()).stream()
             .filter(m -> m.membershipId().equals(body.membershipId()))
             .findFirst()
             .orElseThrow(ApiException::notFound);
+    Map<String, String> details = new java.util.HashMap<>();
+    details.put("fromTenant", current.tenantId().toString());
     if (!target.home()) {
-      audit.recordIndependently(
-          "switchActiveMembership",
-          AuditOutcome.DENIED,
-          "membership",
-          target.membershipId().toString(),
-          Map.of("reason", "step_up_required"));
-      throw AuthorizationInterceptor.stepUpRequired();
+      // Entering a non-home tenant needs a step-up bound to this membership (ADR-0009 rev 3).
+      if (stepUp == null || stepUp.isBlank()) {
+        audit.recordIndependently(
+            "switchActiveMembership",
+            AuditOutcome.DENIED,
+            "membership",
+            target.membershipId().toString(),
+            Map.of("reason", "step_up_required"));
+        throw AuthorizationInterceptor.stepUpRequired();
+      }
+      StepUpVerifier.Verified verified =
+          transactions.execute(s ->
+              verifier.verify(
+                  new StepUpBinding(
+                      "switchActiveMembership",
+                      "membership",
+                      target.membershipId().toString(),
+                      raw),
+                  stepUp));
+      details.putAll(verified.auditDetails());
     }
     PscAuthentication switched = current.withMembership(target.tenantId(), target.membershipId());
     sessions.rotate(switched, request, response);
-    Map<String, String> details = Map.of("fromTenant", current.tenantId().toString());
+
     audit.recordIndependently(
         "switchActiveMembership",
         AuditOutcome.SUCCESS,

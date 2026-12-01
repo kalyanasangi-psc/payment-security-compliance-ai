@@ -102,4 +102,61 @@ class AuthzContractTest {
       assertThat(actions).as(action.operation()).contains(action.operation());
     }
   }
+
+  /**
+   * Every handler of a {@code stepUp: true} operation reaches {@code StepUpVerifier.verify} through
+   * platform code (bounded call-graph search), so no step-up operation can skip verification.
+   */
+  @Test
+  void everyStepUpHandlerReachesTheVerifier() {
+    JavaClasses classes =
+        new ClassFileImporter()
+            .withImportOption(ImportOption.Predefined.DO_NOT_INCLUDE_TESTS)
+            .importPackages("com.psc.core");
+    List<String> missing = new ArrayList<>();
+    int checked = 0;
+    for (var javaClass : classes) {
+      for (JavaMethod method : javaClass.getMethods()) {
+        if (!method.isAnnotatedWith(Authz.class)) {
+          continue;
+        }
+        String action = method.getAnnotationOfType(Authz.class).value();
+        boolean stepUp =
+            Action.byOperation(action).map(Action::stepUp).orElse(false)
+                || com.psc.core.identityaccess.internal.stepup.StepUpChallenges.CONDITIONAL
+                    .contains(action);
+        if (!stepUp) {
+          continue;
+        }
+        checked++;
+        if (!reachesVerifier(method, 0, new java.util.HashSet<>())) {
+          missing.add(javaClass.getSimpleName() + "." + method.getName() + " (" + action + ")");
+        }
+      }
+    }
+    assertThat(checked).as("stepUp and conditional step-up handlers").isGreaterThanOrEqualTo(7);
+    assertThat(missing).isEmpty();
+  }
+
+  private static boolean reachesVerifier(
+      com.tngtech.archunit.core.domain.JavaCodeUnit unit, int depth, java.util.Set<String> seen) {
+    if (depth > 4 || !seen.add(unit.getFullName())) {
+      return false;
+    }
+    for (var call : unit.getCallsFromSelf()) {
+      String owner = call.getTargetOwner().getName();
+      if (owner.endsWith(".StepUpVerifier") && "verify".equals(call.getName())) {
+        return true;
+      }
+      if (owner.startsWith("com.psc.core")) {
+        var target = call.getTarget().resolveMember();
+        if (target.isPresent()
+            && target.get() instanceof com.tngtech.archunit.core.domain.JavaCodeUnit codeUnit
+            && reachesVerifier(codeUnit, depth + 1, seen)) {
+          return true;
+        }
+      }
+    }
+    return false;
+  }
 }

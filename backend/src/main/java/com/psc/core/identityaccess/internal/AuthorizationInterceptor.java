@@ -22,6 +22,8 @@ import org.springframework.web.servlet.HandlerInterceptor;
 @Component
 class AuthorizationInterceptor implements HandlerInterceptor {
 
+  static final String STEP_UP_HEADER = "X-Step-Up-Assertion";
+
   private final AuditLog audit;
 
   AuthorizationInterceptor(AuditLog audit) {
@@ -40,11 +42,11 @@ class AuthorizationInterceptor implements HandlerInterceptor {
     if (action.isEmpty()) {
       throw ApiException.forbidden("FORBIDDEN", "Operation is not permitted");
     }
-    check(action.get());
+    check(action.get(), request.getHeader(STEP_UP_HEADER));
     return true;
   }
 
-  private void check(Action action) {
+  private void check(Action action, String stepUpHeader) {
     if (action.access() == Action.Access.PUBLIC) {
       return;
     }
@@ -56,7 +58,9 @@ class AuthorizationInterceptor implements HandlerInterceptor {
       refuse(action, "role");
       throw ApiException.forbidden("FORBIDDEN", "Operation is not permitted");
     }
-    if (action.stepUp()) {
+    // Step-up operations need an assertion; the handler verifies it against the exact request
+    // (StepUpVerifier, ADR-0032). Without one the request stops here.
+    if (action.stepUp() && (stepUpHeader == null || stepUpHeader.isBlank())) {
       refuse(action, "step_up_required");
       throw stepUpRequired();
     }
@@ -67,7 +71,7 @@ class AuthorizationInterceptor implements HandlerInterceptor {
         action.operation(), AuditOutcome.DENIED, null, null, Map.of("reason", reason));
   }
 
-  /** WebAuthn step-up arrives in increment 1.2b; until then such operations fail closed. */
+  /** Refusal used when an operation needs step-up and no assertion was presented. */
   static ApiException stepUpRequired() {
     return ApiException.forbidden(
         "STEP_UP_REQUIRED", "This operation requires step-up authentication");

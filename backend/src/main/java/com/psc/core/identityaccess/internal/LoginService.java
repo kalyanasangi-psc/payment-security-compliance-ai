@@ -8,6 +8,7 @@ import com.psc.core.identityaccess.internal.persistence.IdentityRepository.Invit
 import com.psc.core.identityaccess.internal.persistence.IdentityRepository.MembershipRef;
 import com.psc.core.shared.security.TenantContextHolder;
 import java.time.Clock;
+import java.time.Instant;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
@@ -38,7 +39,13 @@ class LoginService {
   record Denied(String reason) implements Result {}
 
   /** The verified identity presented by the IdP. */
-  record Identity(String issuer, String subject, String email, boolean emailVerified, String idp) {}
+  record Identity(
+      String issuer,
+      String subject,
+      String email,
+      boolean emailVerified,
+      String idp,
+      Instant authTime) {}
 
   private final IdentityRepository identities;
   private final TransactionTemplate transactions;
@@ -72,9 +79,13 @@ class LoginService {
   private Result admit(IdpRef idp, Identity identity) {
     Optional<UUID> existing = identities.findUser(idp.id(), identity.subject());
     if (existing.isPresent()) {
+      if (identity.email() != null && !identity.email().isBlank()) {
+        identities.updateEmail(
+            existing.get(), identity.email().toLowerCase(Locale.ROOT), identity.emailVerified());
+      }
       return identities
           .activeMembershipOfUser(existing.get())
-          .<Result>map(m -> admitted(existing.get(), m, "existing_user"))
+          .<Result>map(m -> admitted(existing.get(), m, "existing_user", identity.authTime()))
           .orElseGet(() -> denied("no_active_membership"));
     }
     if (!identity.emailVerified() || identity.email() == null || identity.email().isBlank()) {
@@ -86,17 +97,19 @@ class LoginService {
       return denied("not_invited");
     }
     UUID userId = identities.insertUser(idp.id(), identity.subject(), email);
-    identities.insertHomeMembership(userId, invitation.get().kind(), invitation.get().roles());
+    identities.updateEmail(userId, email, true);
+    identities.insertHomeMembership(userId, invitation.get());
     identities.markInvitationAccepted(invitation.get().id());
     return identities
         .activeMembershipOfUser(userId)
-        .<Result>map(m -> admitted(userId, m, "invitation_accepted"))
+        .<Result>map(m -> admitted(userId, m, "invitation_accepted", identity.authTime()))
         .orElseGet(() -> denied("membership_not_active"));
   }
 
-  private Result admitted(UUID userId, MembershipRef membership, String how) {
+  private Result admitted(UUID userId, MembershipRef membership, String how, Instant authTime) {
     PscAuthentication authentication =
-        new PscAuthentication(userId, membership.tenantId(), membership.id(), clock.instant());
+        new PscAuthentication(
+            userId, membership.tenantId(), membership.id(), clock.instant(), authTime);
     TenantContextHolder.callAs(
         TenantContextFilter.contextOf(authentication, membership),
         () -> {

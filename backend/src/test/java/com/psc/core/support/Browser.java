@@ -98,6 +98,28 @@ public final class Browser {
     return send(builder.build(), true);
   }
 
+  /** POST with CSRF, a fresh Idempotency-Key and extra headers. */
+  public HttpResponse<String> post(String path, String json, Map<String, String> headers) {
+    HttpRequest.Builder builder =
+        HttpRequest.newBuilder(URI.create(base + path))
+            .header("Content-Type", "application/json")
+            .header("Idempotency-Key", UUID.randomUUID().toString())
+            .header("X-CSRF-Token", csrfToken())
+            .POST(HttpRequest.BodyPublishers.ofString(json));
+    headers.forEach(builder::header);
+    return send(builder.build(), true);
+  }
+
+  /** DELETE with CSRF and extra headers. */
+  public HttpResponse<String> delete(String path, Map<String, String> headers) {
+    HttpRequest.Builder builder =
+        HttpRequest.newBuilder(URI.create(base + path))
+            .header("X-CSRF-Token", csrfToken())
+            .DELETE();
+    headers.forEach(builder::header);
+    return send(builder.build(), true);
+  }
+
   public HttpResponse<String> delete(String path) {
     return send(
         HttpRequest.newBuilder(URI.create(base + path))

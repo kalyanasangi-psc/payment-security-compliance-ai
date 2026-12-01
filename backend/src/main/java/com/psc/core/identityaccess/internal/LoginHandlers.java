@@ -88,7 +88,8 @@ class LoginHandlers implements AuthenticationSuccessHandler, AuthenticationFailu
                   user.getSubject(),
                   user.getEmail(),
                   Boolean.TRUE.equals(user.getEmailVerified()),
-                  idps.idpKey(issuer, user.getClaims())));
+                  idps.idpKey(issuer, user.getClaims()),
+                  user.getAuthenticatedAt()));
     } catch (DataAccessException | TransactionException e) {
       LOG.warn("Sign-in could not be completed (correlationId={})", CorrelationId.current(), e);
       invalidate(request);

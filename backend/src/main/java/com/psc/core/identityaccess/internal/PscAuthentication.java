@@ -17,13 +17,28 @@ final class PscAuthentication extends AbstractAuthenticationToken {
   private final UUID tenantId;
   private final UUID membershipId;
   private final Instant authenticatedAt;
+  private final Instant idpAuthenticatedAt;
 
   PscAuthentication(UUID userId, UUID tenantId, UUID membershipId, Instant authenticatedAt) {
+    this(userId, tenantId, membershipId, authenticatedAt, null);
+  }
+
+  /**
+   * @param idpAuthenticatedAt the IdP's {@code auth_time} (when the user last actually
+   *     authenticated at the IdP), or null when the IdP did not report it
+   */
+  PscAuthentication(
+      UUID userId,
+      UUID tenantId,
+      UUID membershipId,
+      Instant authenticatedAt,
+      Instant idpAuthenticatedAt) {
     super(List.of());
     this.userId = userId;
     this.tenantId = tenantId;
     this.membershipId = membershipId;
     this.authenticatedAt = authenticatedAt;
+    this.idpAuthenticatedAt = idpAuthenticatedAt;
     setAuthenticated(true);
   }
 
@@ -43,9 +58,15 @@ final class PscAuthentication extends AbstractAuthenticationToken {
     return authenticatedAt;
   }
 
+  /** IdP authentication time ({@code auth_time}); empty when the IdP did not report it. */
+  java.util.Optional<Instant> idpAuthenticatedAt() {
+    return java.util.Optional.ofNullable(idpAuthenticatedAt);
+  }
+
   /** Same user and sign-in time, different active membership (tenant switch). */
   PscAuthentication withMembership(UUID newTenantId, UUID newMembershipId) {
-    return new PscAuthentication(userId, newTenantId, newMembershipId, authenticatedAt);
+    return new PscAuthentication(
+        userId, newTenantId, newMembershipId, authenticatedAt, idpAuthenticatedAt);
   }
 
   @Override
@@ -69,11 +90,13 @@ final class PscAuthentication extends AbstractAuthenticationToken {
         && userId.equals(that.userId)
         && tenantId.equals(that.tenantId)
         && membershipId.equals(that.membershipId)
-        && authenticatedAt.equals(that.authenticatedAt);
+        && authenticatedAt.equals(that.authenticatedAt)
+        && java.util.Objects.equals(idpAuthenticatedAt, that.idpAuthenticatedAt);
   }
 
   @Override
   public int hashCode() {
-    return java.util.Objects.hash(userId, tenantId, membershipId, authenticatedAt);
+    return java.util.Objects.hash(
+        userId, tenantId, membershipId, authenticatedAt, idpAuthenticatedAt);
   }
 }

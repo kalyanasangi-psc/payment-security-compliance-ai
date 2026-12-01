@@ -24,5 +24,7 @@ public abstract class IntegrationTest {
     registry.add("PSC_OIDC_ISSUER_URI", Containers::issuer);
     registry.add("psc.crypto.mode", () -> "local-dev");
     registry.add("psc.identity.idp-resolution", () -> "issuer-claim");
+    registry.add("PSC_WEBAUTHN_RP_ID", () -> Passkey.RP_ID);
+    registry.add("PSC_WEBAUTHN_ORIGINS", () -> Passkey.ORIGIN);
   }
 }

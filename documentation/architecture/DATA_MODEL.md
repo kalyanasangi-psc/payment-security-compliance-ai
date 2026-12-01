@@ -145,6 +145,18 @@ Implemented in `backend/src/main/resources/db/migration/` (Flyway, schema `psc`)
 | Audit | `audit_event` / `platform_audit_event` insert-only: triggers reject UPDATE, DELETE and TRUNCATE for every role; `psc_app` has INSERT/SELECT only |
 | Membership scope | `membership.scope` is explicit and CHECK-constrained: `{"type":"tenant"}` (default) or `{"type":"products","productIds":[1..500 ids]}`; anything else is rejected, and unparseable values grant no products (fail closed). Tenant-wide lists (audit events, members) and creates of organizations/products need a tenant-wide membership |
 
+### 2.10 Physical notes (increment 1.2b, ADR-0032)
+
+| Aspect | Implementation (Flyway V3) |
+|---|---|
+| `webauthn_credential` | Per user (no tenant); FORCE RLS `own_credentials` on `app.user_id`; public key material only (attested credential data, counter, AAGUID, transports); status active/suspended/revoked |
+| `step_up_challenge` | Per user and tenant (RLS on both); bound to session hash, membership, purpose, action, resource and digest; single-use (`used_at`), TTL 120 s, purged an hour after expiry |
+| `stepup_recovery_request` | Tenant RLS (home tenant of the requester); one open request per user; requester cannot decide (CHECK); 24 h cool-down via `eligible_at` |
+| `outbox_event` | Tenant RLS; app role INSERT only; envelopes follow `common-event.schema.json` (ids only) |
+| Invitations | `guest`, `approved_by`, `scope`, `valid_to`, `cancelled_at`; ASCII emails; members bound to the tenant IdP, guests to the email + platform-verified domain of the guest's IdP |
+| `identity_provider.verified_domains` | Email domains the platform verified for the IdP; required for guest acceptance (TM-59) |
+| Definer functions | `my_guest_invitations()`, `accept_guest_invitation(id, correlation)` (writes membership, audit and outbox in the inviting tenant atomically; re-activates an expired guest membership), `approve_step_up_recovery(...)` (checks the approver is an active tenant-wide org_admin and the requester's home membership), `tenant_member_credential_status()`, `purge_step_up_challenges(batch)`; owner-only write policies exist solely for these functions |
+
 ## 3. Assessment status model (P06-S33)
 
 Seven independent dimensions per requirement, plus the assessment lifecycle. Each dimension changes only through Core's transition service (ADR-0025).

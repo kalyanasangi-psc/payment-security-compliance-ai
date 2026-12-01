@@ -97,6 +97,7 @@
 | TM-56 | Destruction or disabling of tenant KMS keys | L | VH | SCP guard; two-person offboarding role; CloudTrail alarms (ADR-0030) | L |
 | TM-57 | Model-output rendering exfiltration (markdown images, links, DOCX fields, Mermaid labels) | H | H | Typed sinks with sanitisation; no images or auto-fetch; strict CSP and Trusted Types; DOCX/PDF stripped of external refs (ADR-0029) | L |
 | TM-58 | Token confusion between OBO, session and workforce tokens | M | H | Separate keys, `aud`/`typ` per listener, certificate binding for OBO (ADR-0028) | L |
+| TM-59 | A customer IdP (malicious, compromised, or allowing self-edited email) asserts another organisation's verified email to claim that address's guest invitations in other tenants | M | H | Guest invitations usable only when the email domain is platform-verified for the guest's own IdP (`identity_provider.verified_domains`), the granting admin is still an active tenant-wide administrator, and acceptance needs WebAuthn step-up; no automatic email linking (ADR-0032 rev 1) | L |
 
 ## 5. Compliance-integrity threats
 
