@@ -74,3 +74,13 @@ psc:
     rp-name: Payment Security Compliance
     origins: ${PSC_WEBAUTHN_ORIGINS}
     first-enrolment-window: 5m
+  # Tamper-evident audit (ADR-0017 amendment 1): Merkle batcher as psc_audit, local anchors in Phase 1.
+  audit:
+    batch:
+      enabled: ${PSC_AUDIT_BATCH_ENABLED:false}
+      interval: PT5M
+      cap: 100000
+    db:
+      user: ${PSC_DB_AUDIT_USER:psc_audit}
+      password: ${PSC_DB_AUDIT_PASSWORD:}
+    anchor-dir: ${PSC_AUDIT_ANCHOR_DIR:}

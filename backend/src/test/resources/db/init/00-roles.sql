@@ -13,3 +13,18 @@ ALTER ROLE psc_app SET search_path = psc;
 ALTER ROLE psc_owner SET search_path = psc;
 GRANT USAGE ON SCHEMA psc TO psc_pack_admin;
 ALTER ROLE psc_pack_admin SET search_path = psc;
+-- Audit Merkle batcher and verifier (ADR-0017 amendment 1): read-only on audited tables.
+CREATE ROLE psc_audit LOGIN PASSWORD 'psc_audit_local_only' NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS;
+CREATE ROLE psc_audit_verifier LOGIN PASSWORD 'psc_audit_verifier_local_only' NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS;
+GRANT USAGE ON SCHEMA psc TO psc_audit, psc_audit_verifier;
+ALTER ROLE psc_audit SET search_path = psc;
+ALTER ROLE psc_audit_verifier SET search_path = psc;
+ALTER ROLE psc_audit SET timezone = 'UTC';
+ALTER ROLE psc_audit_verifier SET timezone = 'UTC';
+-- Bounded batcher statements and locks (review 1.3b L1).
+ALTER ROLE psc_audit SET statement_timeout = '4min';
+ALTER ROLE psc_audit SET lock_timeout = '10s';
+-- An idle transaction must not hold back the audit snapshot horizon (review 1.3b H1). Production
+-- sets the same in IaC; max_prepared_transactions stays 0 (the PostgreSQL default).
+ALTER ROLE psc_app SET idle_in_transaction_session_timeout = '60s';
+

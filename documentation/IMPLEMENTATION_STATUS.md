@@ -133,6 +133,26 @@ Pre-requisites still open: B-03 launch geography (needed for 1.7), ADR-0014 IaC 
 
 **Next:** commit on request; increment 1.3 (assessment lifecycle and transition guards G1–G15). Open: platform procedure for verifying IdP email domains (with tenant provisioning).
 
+### Increment 1.3b — Tamper-evident audit (Merkle batches, anchors, verifier): **Implemented (2026-12-01)**
+
+| Item | Result |
+|---|---|
+| Decisions | ADR-0017 amendment 1: xid8 snapshot-horizon batches; format `psc-audit-v1` (per-field HMAC salts, epoch-microsecond timestamps, RFC 6962-style tree, chained roots); roles `psc_audit` and `psc_audit_verifier`; local write-once anchors until 1.7; verifier command with liveness checks |
+| Core | Flyway V6 (salt/txid/timestamp stamped by trigger on the four audited tables, `audit_batch`, role policies and grants, TRUNCATE guards); `audit/internal/merkle` (format, streaming tree, batcher with its own scheduler and connection, local anchor store, verifier, `AuditVerifierMain`); `auditVerify` Gradle task and `make audit-verify` |
+| Security review | `review/SECURITY_REVIEW_INCREMENT_1.3b.md`: 1 high, 5 medium, 9 low, 6 info fixed or recorded; re-review 1 found N1/N2 (medium) and six low/info items, fixed; re-review 2 found six low items and info notes, fixed (no third independent pass) |
+
+**Requirements touched:** FR-PROV-04 (partial: audit, status and lifecycle history), NFR-SEC-06/07 (tamper evidence; Object Lock in 1.7), gate 7 (verifier part; 30-day zero-mismatch evidence needs the deployed verifier).
+
+**Commands run and results:** `make ci`: 276 tests, 0 failures (SDK 43; Core 233, of which Merkle unit 9, integration 18, anchor store 3); licence gate 817 packages / 0 not allowed; Mermaid 42/42.
+
+**Negative checks (run once, reverted):** stamping trigger on `audit_event` removed → the salt/txid test fails; chain-link check removed from the verifier → the tamper test fails; old cap comparison restored → the oversized-transaction test fails.
+
+**Stays for 1.7:** S3 Object Lock anchors in the log-archive account (restrict `PutObject`, alert on others), the verifier in that account on a read replica with daily scheduling and alerts, pgaudit to Firehose, SCPs against log deletion, the batcher as its own deployment, idle-transaction and prepared-transaction limits in IaC.
+
+**Open items:** batcher connection must be direct or session-pinned (no transaction-mode pooler); IaC role limits (idle and transaction-age limits for every login role, `psc_audit` statement/lock timeouts, `max_prepared_transactions = 0`) before production; tenant-deletion redaction procedure (format ready); coverage of `review_task` and `scope_decision` rows (decisions are covered through their audit events).
+
+**Next:** the admin listener.
+
 ### Increment 1.3 — Assessment lifecycle, guarded transitions G1–G15, review queue: **Implemented (2026-12-01; commit `7b982a0` + re-review follow-up)**
 
 | Item | Result |
@@ -157,7 +177,7 @@ Pre-requisites still open: B-03 launch geography (needed for 1.7), ADR-0014 IaC 
 
 **Open items:** a concurrency test for the lock order (N1); expert review of the G8/G9/G13 term lists; a dedicated owner role for the two cross-tenant functions (with the IaC roles); report issuance must enforce per-requirement acceptance (I3); review delegation and conflict declarations.
 
-**Next:** audit Merkle batching, then the admin listener.
+**Next:** audit Merkle batching (1.3b), then the admin listener.
 
 ### Increment 1.4 — Pack registry, SDK/CLI, CEL rules runtime, signing (built before 1.3): **Implemented (2026-12-01)**
 

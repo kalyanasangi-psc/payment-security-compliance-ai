@@ -298,7 +298,7 @@ Core accepts results only under the job's `resultsPrefix`, runs them through the
 
 ## 12. Audit batcher
 
-Every 5 minutes: per tenant, take events committed up to the **snapshot horizon** (oldest in-progress transaction at batch time), build leaves as salted per-field commitments that also cover `requirement_status` history, `approval` rows and issued-report digests, compute the Merkle root, chain it with the previous root, and write `{tenant, fromSeq, toSeq, root, prevRoot}` to the Object Lock bucket in the log-archive account with a deterministic key and `If-None-Match: *`. A platform chain covers platform events. The verifier runs **in the log-archive account** against a read-only replica; pgaudit records owner and break-glass sessions to Object Lock storage (ADR-0017 rev 3).
+Every 5 minutes: per tenant, take events committed up to the **snapshot horizon** (oldest in-progress transaction at batch time), build leaves as salted per-field commitments that also cover `requirement_status` history, `approval` rows and issued-report digests, compute the Merkle root, chain it with the previous root, and write `{tenant, fromSeq, toSeq, root, prevRoot}` to the Object Lock bucket in the log-archive account with a deterministic key and `If-None-Match: *`. A platform chain covers platform events. The verifier runs **in the log-archive account** against a read-only replica; pgaudit records owner and break-glass sessions to Object Lock storage (ADR-0017 rev 3). Implementation and the `psc-audit-v1` format: ADR-0017 amendment 1 (`audit/internal/merkle`; verifier command `auditVerify`).
 
 ## 13. Failure handling matrix
 

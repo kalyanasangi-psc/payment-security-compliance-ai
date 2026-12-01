@@ -88,6 +88,23 @@ tasks.register<JavaExec>("packOperator") {
     mainClass = "com.psc.core.packregistry.internal.PackOperatorMain"
 }
 
+// Audit verifier (ADR-0017 amendment 1): ./gradlew auditVerify (exit 0 verified, 1 mismatch, 2 error)
+tasks.register<JavaExec>("auditVerify") {
+    group = "verification"
+    description = "Recomputes every audit Merkle chain and checks batch rows and anchors (read-only)."
+    classpath = sourceSets["main"].runtimeClasspath
+    mainClass = "com.psc.core.audit.internal.merkle.AuditVerifierMain"
+    // Gradle maps every failure to exit 1; keep the verifier's own code visible (review 1.3b L4).
+    // Production runs the class directly to get exit 0/1/2.
+    isIgnoreExitValue = true
+    doLast {
+        val code = executionResult.get().exitValue
+        if (code != 0) {
+            throw GradleException("audit verifier exit code $code (1 = mismatch, 2 = environment error)")
+        }
+    }
+}
+
 tasks.withType<Test> {
     useJUnitPlatform()
     // Testcontainers on macOS uses Colima (TEST_STRATEGY section 6) unless DOCKER_HOST is set.

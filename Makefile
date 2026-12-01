@@ -18,7 +18,7 @@ PSC_PACK := compliance-pack-sdk/build/install/psc-pack/bin/psc-pack
 PACKS := sds-1 sds-2
 SBOM_DIR := build/sbom
 
-.PHONY: help bootstrap lint test packs secrets sast sca licences sbom docs-check ci clean
+.PHONY: help bootstrap lint test packs secrets sast sca licences sbom docs-check ci clean audit-verify
 
 help:
 	@echo "bootstrap  install hooks and dependencies"
@@ -83,6 +83,11 @@ docs-check:
 
 ci: lint test packs secrets sast sca licences sbom docs-check
 	@echo "make ci: all gates passed"
+
+# Audit verifier against a running database (ADR-0017 amendment 1); needs PSC_DB_URL,
+# PSC_DB_AUDIT_VERIFIER_PASSWORD and PSC_AUDIT_ANCHOR_DIR. CI covers it in AuditMerkleIntegrationTest.
+audit-verify:
+	cd backend && ./gradlew --quiet auditVerify
 
 clean:
 	rm -rf build backend/build compliance-pack-sdk/build frontend/dist

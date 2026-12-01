@@ -177,6 +177,15 @@ Implemented in `backend/src/main/resources/db/migration/` (Flyway, schema `psc`)
 | Immutability (gate 20) | A closed version (completed, superseded, cancelled) refuses inserts and updates of its statuses, proposals, history, scope decisions and review tasks (except the request for its next version); the version row only moves approved_readiness → monitoring |
 | Cross-tenant functions | `create_advisory_review_tasks()` (pack operator, FR-PACK-10) and `requeue_expired_review_tasks()` (housekeeping, FR-REV-03a) use narrow owner policies |
 
+### 2.13 Physical notes (increment 1.3b, ADR-0017 amendment 1)
+
+| Aspect | Implementation (Flyway V6) |
+|---|---|
+| Commitment columns | `salt uuid` and `txid xid8` on `audit_event`, `platform_audit_event`, `requirement_status_history`, `lifecycle_history`, always set by a BEFORE INSERT trigger (callers cannot choose them) |
+| `audit_batch` | Chain (`platform` or `tenant:<uuid>`), batch number, xid range `[from, to)`, leaf count, Merkle root, previous and chained root, algorithm `psc-audit-v1`, anchor key, `anchored_at` (set once); insert-only otherwise; FORCE RLS (tenants see only their chain) |
+| Roles | `psc_audit` (batcher): read-only on the four audited tables, insert on `audit_batch`, `anchored_at` once, insert on `platform_audit_event` for anchor conflicts. `psc_audit_verifier`: read-only. No owner policy or definer function added |
+| Anchors | Write-once files `chains/<chain>/<batch_no>.json` (canonical JSON) in a local directory in Phase 1; S3 Object Lock in the log-archive account from 1.7 |
+
 ## 3. Assessment status model (P06-S33)
 
 Seven independent dimensions per requirement, plus the assessment lifecycle. Each dimension changes only through Core's transition service (ADR-0025).
