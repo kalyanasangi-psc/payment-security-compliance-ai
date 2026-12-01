@@ -91,7 +91,7 @@ class AuthzContractTest {
         }
       }
     }
-    assertThat(checked).isGreaterThanOrEqualTo(14);
+    assertThat(checked).isGreaterThanOrEqualTo(30);
     assertThat(problems).isEmpty();
   }
 
@@ -134,8 +134,36 @@ class AuthzContractTest {
         }
       }
     }
-    assertThat(checked).as("stepUp and conditional step-up handlers").isGreaterThanOrEqualTo(7);
+    assertThat(checked).as("stepUp and conditional step-up handlers").isGreaterThanOrEqualTo(10);
     assertThat(missing).isEmpty();
+  }
+
+  /** The public StepUp API has exactly one implementation, and it reaches the verifier. */
+  @Test
+  void publicStepUpApiReachesTheVerifier() {
+    JavaClasses classes =
+        new ClassFileImporter()
+            .withImportOption(ImportOption.Predefined.DO_NOT_INCLUDE_TESTS)
+            .importPackages("com.psc.core");
+    List<com.tngtech.archunit.core.domain.JavaClass> implementations =
+        classes.stream()
+            .filter(c -> !c.isInterface())
+            .filter(c -> c.isAssignableTo(com.psc.core.identityaccess.StepUp.class))
+            .toList();
+    assertThat(implementations).hasSize(1);
+    JavaMethod verify =
+        implementations.get(0).getMethods().stream()
+            .filter(m -> "verify".equals(m.getName()))
+            .findFirst()
+            .orElseThrow();
+    assertThat(reachesVerifierDirectly(verify)).isTrue();
+  }
+
+  private static boolean reachesVerifierDirectly(JavaMethod method) {
+    return method.getCallsFromSelf().stream()
+        .anyMatch(c ->
+            c.getTargetOwner().getName().endsWith(".StepUpVerifier")
+                && "verify".equals(c.getName()));
   }
 
   private static boolean reachesVerifier(
@@ -146,6 +174,10 @@ class AuthzContractTest {
     for (var call : unit.getCallsFromSelf()) {
       String owner = call.getTargetOwner().getName();
       if (owner.endsWith(".StepUpVerifier") && "verify".equals(call.getName())) {
+        return true;
+      }
+      // The public StepUp API (for other modules); its only implementation is checked below.
+      if (owner.equals("com.psc.core.identityaccess.StepUp") && "verify".equals(call.getName())) {
         return true;
       }
       if (owner.startsWith("com.psc.core")) {

@@ -1,0 +1,248 @@
+package com.psc.core.review.internal.persistence;
+
+import com.psc.core.review.ReviewKind;
+import com.psc.core.review.ReviewTasks;
+import com.psc.core.shared.persistence.TenantJdbc;
+import com.psc.core.shared.security.TenantContextHolder;
+import java.sql.ResultSet;
+import java.sql.SQLException;
+import java.time.Duration;
+import java.time.OffsetDateTime;
+import java.util.List;
+import java.util.Optional;
+import java.util.UUID;
+import org.springframework.stereotype.Component;
+import tools.jackson.databind.json.JsonMapper;
+
+/** Review tasks of the active tenant (RLS). */
+@Component
+public class ReviewStore {
+
+  /** A task row. */
+  public record Row(
+      UUID id,
+      UUID assessmentId,
+      UUID versionId,
+      UUID productId,
+      ReviewKind kind,
+      String subjectType,
+      String subjectRef,
+      UUID requestedBy,
+      String payload,
+      String status,
+      UUID assigneeId,
+      OffsetDateTime createdAt,
+      OffsetDateTime dueAt,
+      OffsetDateTime expiresAt,
+      long rowVersion) {
+
+    public boolean live() {
+      return "open".equals(status) || "assigned".equals(status);
+    }
+
+    public boolean overdue() {
+      return live() && dueAt.isBefore(OffsetDateTime.now());
+    }
+  }
+
+  private static final String COLUMNS =
+      "SELECT id, assessment_id, version_id, product_id, kind, subject_type, subject_ref,"
+          + " requested_by, payload::text AS payload, status, assignee_id, created_at, due_at,"
+          + " expires_at, row_version FROM review_task";
+
+  private final TenantJdbc jdbc;
+  private final JsonMapper json;
+
+  ReviewStore(TenantJdbc jdbc, JsonMapper json) {
+    this.jdbc = jdbc;
+    this.json = json;
+  }
+
+  public Optional<UUID> liveTask(UUID versionId, ReviewKind kind, String subjectRef) {
+    return jdbc.sql(
+            "SELECT id FROM review_task WHERE version_id = :v AND kind = :k AND subject_ref = :s"
+                + " AND status IN ('open', 'assigned')")
+        .param("v", versionId)
+        .param("k", kind.code())
+        .param("s", subjectRef)
+        .query(UUID.class)
+        .optional();
+  }
+
+  public UUID insert(ReviewTasks.NewTask task, Duration due) {
+    UUID id = UUID.randomUUID();
+    jdbc.sql(
+            "INSERT INTO review_task (id, tenant_id, version_id, assessment_id, product_id, kind,"
+                + " subject_type, subject_ref, requested_by, payload, status, due_at, expires_at)"
+                + " VALUES (:id, :t, :v, :a, :p, :k, :st, :s, :r, CAST(:pl AS jsonb), 'open',"
+                + " now() + CAST(:due AS interval), now() + CAST(:due AS interval))")
+        .param("id", id)
+        .param("t", TenantContextHolder.require().tenantId())
+        .param("v", task.versionId())
+        .param("a", task.assessmentId())
+        .param("p", task.productId())
+        .param("k", task.kind().code())
+        .param("st", task.subjectType())
+        .param("s", task.subjectRef())
+        .param("r", task.requestedBy())
+        .param("pl", json.writeValueAsString(task.payload()))
+        .param("due", due.getSeconds() + " seconds")
+        .update();
+    return id;
+  }
+
+  public Optional<Row> find(UUID id) {
+    return jdbc.sql(COLUMNS + " WHERE id = :id")
+        .param("id", id)
+        .query((rs, n) -> row(rs))
+        .optional();
+  }
+
+  public Optional<Row> lock(UUID id) {
+    return jdbc.sql(COLUMNS + " WHERE id = :id FOR UPDATE")
+        .param("id", id)
+        .query((rs, n) -> row(rs))
+        .optional();
+  }
+
+  /**
+   * The caller's queue: live tasks assigned to them, plus open tasks of kinds they may decide, in
+   * their product scope, that they did not request. Ordered by due time (keyset pagination).
+   */
+  public List<Row> queue(
+      UUID me,
+      List<String> kinds,
+      boolean tenantWide,
+      List<UUID> products,
+      OffsetDateTime afterDue,
+      UUID afterId,
+      int limit) {
+    return jdbc.sql(
+            COLUMNS
+                + " WHERE status IN ('open', 'assigned')"
+                + " AND (assignee_id = :me OR (status = 'open' AND kind = ANY(CAST(:k AS text[]))))"
+                + " AND (requested_by IS NULL OR requested_by <> :me)"
+                + " AND (:wide OR product_id = ANY(CAST(:p AS uuid[])))"
+                + " AND (CAST(:d AS timestamptz) IS NULL"
+                + "      OR (due_at, id) > (CAST(:d AS timestamptz), CAST(:a AS uuid)))"
+                + " ORDER BY due_at, id LIMIT :l")
+        .param("me", me)
+        .param("k", kinds.toArray(String[]::new))
+        .param("wide", tenantWide)
+        .param("p", products.toArray(UUID[]::new))
+        .param("d", afterDue)
+        .param("a", afterId)
+        .param("l", limit)
+        .query((rs, n) -> row(rs))
+        .list();
+  }
+
+  public List<ReviewTasks.LiveTask> live(UUID versionId) {
+    return jdbc.sql(
+            "SELECT id, kind, subject_ref FROM review_task WHERE version_id = :v"
+                + " AND status IN ('open', 'assigned') ORDER BY created_at, id")
+        .param("v", versionId)
+        .query((rs, n) ->
+            new ReviewTasks.LiveTask(
+                rs.getObject(1, UUID.class),
+                ReviewKind.fromCode(rs.getString(2)).orElseThrow(),
+                rs.getString(3)))
+        .list();
+  }
+
+  public Optional<String> latestDecision(UUID versionId, ReviewKind kind, String subjectRef) {
+    return jdbc.sql(
+            "SELECT decision FROM review_task WHERE version_id = :v AND kind = :k"
+                + " AND subject_ref = :s AND status = 'decided' ORDER BY decided_at DESC, id LIMIT 1")
+        .param("v", versionId)
+        .param("k", kind.code())
+        .param("s", subjectRef)
+        .query(String.class)
+        .optional();
+  }
+
+  public boolean assign(UUID id, long rowVersion, UUID assignee, Duration lease) {
+    return jdbc.sql(
+                "UPDATE review_task SET status = 'assigned', assignee_id = :u,"
+                    + " expires_at = now() + CAST(:lease AS interval), row_version = row_version + 1"
+                    + " WHERE id = :id AND row_version = :rv AND status IN ('open', 'assigned')")
+            .param("u", assignee)
+            .param("lease", lease.getSeconds() + " seconds")
+            .param("id", id)
+            .param("rv", rowVersion)
+            .update()
+        == 1;
+  }
+
+  public boolean decide(UUID id, long rowVersion, String decision, String rationale, UUID by) {
+    return jdbc.sql(
+                "UPDATE review_task SET status = 'decided', decision = :d, rationale = :r,"
+                    + " decided_by = :u, decided_at = now(), row_version = row_version + 1"
+                    + " WHERE id = :id AND row_version = :rv AND status IN ('open', 'assigned')")
+            .param("d", decision)
+            .param("r", rationale)
+            .param("u", by)
+            .param("id", id)
+            .param("rv", rowVersion)
+            .update()
+        == 1;
+  }
+
+  /** Records a request for changes: the task stays live, returns to the queue. */
+  public boolean returnToQueue(UUID id, long rowVersion) {
+    return jdbc.sql(
+                "UPDATE review_task SET status = 'open', assignee_id = NULL,"
+                    + " row_version = row_version + 1"
+                    + " WHERE id = :id AND row_version = :rv AND status IN ('open', 'assigned')")
+            .param("id", id)
+            .param("rv", rowVersion)
+            .update()
+        == 1;
+  }
+
+  public int cancelLive(UUID versionId) {
+    return jdbc.sql(
+            "UPDATE review_task SET status = 'cancelled', row_version = row_version + 1"
+                + " WHERE version_id = :v AND status IN ('open', 'assigned')")
+        .param("v", versionId)
+        .update();
+  }
+
+  public int cancel(UUID versionId, ReviewKind kind, String subjectRef) {
+    return jdbc.sql(
+            "UPDATE review_task SET status = 'cancelled', row_version = row_version + 1"
+                + " WHERE version_id = :v AND kind = :k AND subject_ref = :s"
+                + " AND status IN ('open', 'assigned')")
+        .param("v", versionId)
+        .param("k", kind.code())
+        .param("s", subjectRef)
+        .update();
+  }
+
+  /** Requeues assignments past their expiry in every tenant (definer function, bounded). */
+  public int requeueExpired(int batch) {
+    return jdbc.sql("SELECT requeue_expired_review_tasks(:b)")
+        .param("b", batch)
+        .query(Integer.class)
+        .single();
+  }
+
+  private static Row row(ResultSet rs) throws SQLException {
+    return new Row(
+        rs.getObject("id", UUID.class),
+        rs.getObject("assessment_id", UUID.class),
+        rs.getObject("version_id", UUID.class),
+        rs.getObject("product_id", UUID.class),
+        ReviewKind.fromCode(rs.getString("kind")).orElseThrow(),
+        rs.getString("subject_type"),
+        rs.getString("subject_ref"),
+        rs.getObject("requested_by", UUID.class),
+        rs.getString("payload"),
+        rs.getString("status"),
+        rs.getObject("assignee_id", UUID.class),
+        rs.getObject("created_at", OffsetDateTime.class),
+        rs.getObject("due_at", OffsetDateTime.class),
+        rs.getObject("expires_at", OffsetDateTime.class),
+        rs.getLong("row_version"));
+  }
+}

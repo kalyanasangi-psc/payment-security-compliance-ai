@@ -28,6 +28,14 @@ public class TenancyRepository implements com.psc.core.tenancy.ProductDirectory 
     return found == productIds.size();
   }
 
+  @Override
+  public Optional<UUID> productOfEnvironment(UUID environmentId) {
+    return jdbc.sql("SELECT product_id FROM environment WHERE id = :id")
+        .param("id", environmentId)
+        .query(UUID.class)
+        .optional();
+  }
+
   /** Organization row. */
   public record Organization(UUID organizationId, String name) {}
 

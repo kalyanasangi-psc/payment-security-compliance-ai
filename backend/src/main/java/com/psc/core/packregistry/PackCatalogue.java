@@ -1,0 +1,53 @@
+package com.psc.core.packregistry;
+
+import java.util.List;
+import java.util.Optional;
+import java.util.UUID;
+import tools.jackson.databind.JsonNode;
+
+/**
+ * Public read API of the pack registry for other modules. Pack data is platform-wide; entitlement
+ * is checked against the active tenant (RLS on {@code pack_entitlement}).
+ */
+public interface PackCatalogue {
+
+  /** An installed pack version. */
+  record PackVersion(
+      UUID versionId,
+      String packId,
+      String packVersion,
+      String state,
+      boolean underAdvisory,
+      String rulesRuntimeRange) {
+
+    /** Under advisory or withdrawn: blocks completion and new pins (FR-PACK-10). */
+    public boolean defective() {
+      return underAdvisory || "advisory".equals(state) || "withdrawn".equals(state);
+    }
+  }
+
+  /** An installed rule version with its full definition (pack data, not tenant data). */
+  record Rule(UUID ruleVersionId, String ruleId, String ruleType, JsonNode definition) {}
+
+  /** True when the active tenant is entitled to the pack. */
+  boolean entitled(String packId);
+
+  /** The single published version of a pack, if any. */
+  Optional<PackVersion> published(String packId);
+
+  Optional<PackVersion> version(UUID versionId);
+
+  Optional<PackVersion> version(String packId, String packVersion);
+
+  /** Rules of a pack version that cover {@code requirementId} and have {@code ruleType}. */
+  List<Rule> rules(UUID packVersionId, String requirementId, String ruleType);
+
+  /** True when the requirement is in the pack version's catalogue (citation check, G6). */
+  boolean requirementExists(UUID packVersionId, String requirementId);
+
+  /**
+   * The highest registered rules-runtime version that satisfies the pack version's range, which an
+   * assessment pins exactly (ADR-0025 §6).
+   */
+  Optional<String> runtimeFor(PackVersion version);
+}

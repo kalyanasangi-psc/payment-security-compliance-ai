@@ -1,0 +1,314 @@
+package com.psc.core.review.internal;
+
+import com.psc.core.audit.AuditLog;
+import com.psc.core.audit.AuditOutcome;
+import com.psc.core.identityaccess.Members;
+import com.psc.core.identityaccess.Members.Member;
+import com.psc.core.identityaccess.StepUp;
+import com.psc.core.review.ReviewKind;
+import com.psc.core.review.ReviewOutcomes;
+import com.psc.core.review.ReviewTasks;
+import com.psc.core.review.internal.persistence.ReviewStore;
+import com.psc.core.review.internal.persistence.ReviewStore.Row;
+import com.psc.core.shared.persistence.Outbox;
+import com.psc.core.shared.security.Role;
+import com.psc.core.shared.security.TenantContext;
+import com.psc.core.shared.security.TenantContextHolder;
+import com.psc.core.shared.web.ApiException;
+import com.psc.core.transition.Guardrails;
+import java.time.Duration;
+import java.time.OffsetDateTime;
+import java.util.ArrayList;
+import java.util.EnumMap;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.UUID;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.http.HttpStatus;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Propagation;
+import org.springframework.transaction.annotation.Transactional;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.json.JsonMapper;
+
+/**
+ * Queue, assignment and decisions (FR-REV-01/03, FR-IAM-05). The module owning a task's subject
+ * applies the decision through its {@link ReviewOutcomes}; this class enforces eligibility, SoD,
+ * If-Match and step-up first.
+ */
+@Service
+class ReviewDecisions {
+
+  /** API view of a task ({@code ReviewTask}). */
+  record TaskView(
+      UUID reviewId,
+      String kind,
+      String subjectRef,
+      String status,
+      UUID assessmentId,
+      UUID assigneeUserId,
+      OffsetDateTime createdAt,
+      OffsetDateTime dueAt,
+      OffsetDateTime expiresAt,
+      boolean overdue,
+      String etag) {}
+
+  static final Set<Role> ASSIGNERS = Set.of(Role.ORG_ADMIN, Role.COMPLIANCE_MANAGER);
+
+  private final ReviewStore store;
+  private final Map<ReviewKind, ReviewOutcomes> outcomes;
+  private final Members members;
+  private final StepUp stepUp;
+  private final Outbox outbox;
+  private final AuditLog audit;
+  private final JsonMapper json;
+  private final Duration lease;
+  private final Guardrails guardrails;
+
+  ReviewDecisions(
+      ReviewStore store,
+      List<ReviewOutcomes> outcomeHandlers,
+      Members members,
+      StepUp stepUp,
+      Outbox outbox,
+      AuditLog audit,
+      JsonMapper json,
+      Guardrails guardrails,
+      @Value("${psc.reviews.assignment-lease:PT72H}") Duration lease) {
+    this.store = store;
+    this.outcomes = new EnumMap<>(ReviewKind.class);
+    for (ReviewOutcomes handler : outcomeHandlers) {
+      for (ReviewKind kind : handler.kinds()) {
+        if (outcomes.put(kind, handler) != null) {
+          throw new IllegalStateException("two review outcome handlers for " + kind);
+        }
+      }
+    }
+    this.members = members;
+    this.stepUp = stepUp;
+    this.outbox = outbox;
+    this.audit = audit;
+    this.json = json;
+    this.lease = lease;
+    this.guardrails = guardrails;
+  }
+
+  static String etag(Row row) {
+    return "\"rt-" + row.rowVersion() + "\"";
+  }
+
+  TaskView view(Row row) {
+    return new TaskView(
+        row.id(),
+        row.kind().code(),
+        row.subjectRef(),
+        row.status(),
+        row.assessmentId(),
+        row.assigneeId(),
+        row.createdAt(),
+        row.dueAt(),
+        row.expiresAt(),
+        row.overdue(),
+        etag(row));
+  }
+
+  @Transactional(propagation = Propagation.MANDATORY)
+  List<Row> queue(OffsetDateTime afterDue, UUID afterId, int limit) {
+    Member me = me();
+    List<String> kinds = new ArrayList<>();
+    for (Map.Entry<ReviewKind, ReviewOutcomes> e : outcomes.entrySet()) {
+      ReviewOutcomes handler = e.getValue();
+      if (hasAny(me, handler.deciders(e.getKey()))
+          && (me.tenantWide() || !handler.tenantWideOnly(e.getKey()))) {
+        kinds.add(e.getKey().code());
+      }
+    }
+    return store.queue(
+        me.userId(),
+        kinds,
+        me.tenantWide(),
+        List.copyOf(me.productIds()),
+        afterDue,
+        afterId,
+        limit);
+  }
+
+  @Transactional(propagation = Propagation.MANDATORY)
+  TaskView assign(UUID reviewId, UUID assigneeId, String ifMatch) {
+    Member caller = me();
+    Row row = visible(reviewId, caller);
+    requireEtag(row, ifMatch);
+    requireLive(row);
+    boolean assigner = caller.tenantWide() && hasAny(caller, ASSIGNERS);
+    boolean selfClaim =
+        assigneeId.equals(caller.userId())
+            && (row.assigneeId() == null || row.assigneeId().equals(caller.userId()));
+    // Only a tenant-wide administrator assigns others or takes over an assigned task (review L4).
+    if (!selfClaim && !assigner) {
+      throw ApiException.forbidden(
+          "NOT_ELIGIBLE", "Only a tenant-wide administrator may assign or reassign reviewers");
+    }
+    Member assignee =
+        members
+            .activeMember(assigneeId)
+            .orElseThrow(() ->
+                ApiException.badRequest(
+                    "INVALID_ASSIGNEE", "The assignee is not an active member"));
+    requireEligible(assignee, row, "assignReviewTask");
+    if (!store.assign(row.id(), row.rowVersion(), assignee.userId(), lease)) {
+      throw preconditionFailed();
+    }
+    audit.record(
+        "assignReviewTask",
+        AuditOutcome.SUCCESS,
+        "review_task",
+        row.id().toString(),
+        Map.of(
+            "assignee", assigneeId.toString(),
+            "previousAssignee", row.assigneeId() == null ? "none" : row.assigneeId().toString(),
+            "kind", row.kind().code()));
+    return view(store.find(row.id()).orElseThrow());
+  }
+
+  /**
+   * Decides a task: {@code approve}, {@code reject} or {@code request_changes} (which returns the
+   * task to the queue with the comment recorded in the audit trail).
+   */
+  @Transactional(propagation = Propagation.MANDATORY)
+  Map<String, Object> decide(
+      UUID reviewId,
+      String decision,
+      String rationale,
+      String ifMatch,
+      JsonNode raw,
+      String assertion) {
+    Member me = me();
+    visible(reviewId, me);
+    Row row = lockVisible(reviewId, me);
+    requireEtag(row, ifMatch);
+    requireLive(row);
+    if (row.assigneeId() != null && !row.assigneeId().equals(me.userId())) {
+      throw ApiException.conflict(
+          "REVIEW_ASSIGNED_TO_OTHER", "The task is assigned to another reviewer");
+    }
+    requireEligible(me, row, "decideReview");
+    List<Map<String, String>> wording = guardrails.freeText(rationale);
+    if (!wording.isEmpty()) {
+      throw ApiException.rejected("Rejected by compliance guardrails", wording);
+    }
+    Map<String, Object> bound = new java.util.LinkedHashMap<>();
+    bound.put("ifMatch", ifMatch);
+    bound.put("request", raw);
+    Map<String, String> details = new HashMap<>();
+    // Step-up covers the request and the task state it applies to (If-Match), review L2.
+    details.putAll(
+        stepUp.verify("decideReview", "review_task", reviewId.toString(), bound, assertion));
+    if (rationale != null && !rationale.isBlank()) {
+      // The reviewer's comment is kept with the decision (review L3); bounded length.
+      details.put(
+          "rationale", rationale.length() > 1000 ? rationale.substring(0, 1000) : rationale);
+    }
+    details.put("kind", row.kind().code());
+    details.put("decision", decision);
+    details.put("subjectRef", row.subjectRef());
+    if ("request_changes".equals(decision)) {
+      if (!store.returnToQueue(row.id(), row.rowVersion())) {
+        throw preconditionFailed();
+      }
+    } else {
+      boolean approve = "approve".equals(decision);
+      if (!store.decide(
+          row.id(), row.rowVersion(), approve ? "approve" : "reject", rationale, me.userId())) {
+        throw preconditionFailed();
+      }
+      outcomes.get(row.kind()).apply(task(row), approve, rationale, me.userId());
+      outbox.append(
+          "review.decided",
+          "review_task",
+          row.id().toString(),
+          List.of(row.assessmentId().toString(), row.versionId().toString()));
+    }
+    audit.record("decideReview", AuditOutcome.SUCCESS, "review_task", row.id().toString(), details);
+    return Map.of("recordedAt", OffsetDateTime.now());
+  }
+
+  private ReviewTasks.Task task(Row row) {
+    return new ReviewTasks.Task(
+        row.id(),
+        row.assessmentId(),
+        row.versionId(),
+        row.kind(),
+        row.subjectType(),
+        row.subjectRef(),
+        row.requestedBy(),
+        json.readTree(row.payload()));
+  }
+
+  private void requireEligible(Member member, Row row, String action) {
+    ReviewOutcomes handler = outcomes.get(row.kind());
+    if (handler == null) {
+      throw ApiException.forbidden("NOT_ELIGIBLE", "No reviewer can decide this task yet");
+    }
+    if (member.userId().equals(row.requestedBy())
+        || handler.conflicted(task(row)).contains(member.userId())) {
+      audit.recordIndependently(
+          action,
+          AuditOutcome.DENIED,
+          "review_task",
+          row.id().toString(),
+          Map.of("reason", "sod_violation", "user", member.userId().toString()));
+      throw ApiException.forbidden(
+          "SOD_VIOLATION", "The reviewer requested or contributed to the reviewed subject");
+    }
+    if (!hasAny(member, handler.deciders(row.kind()))
+        || (handler.tenantWideOnly(row.kind()) && !member.tenantWide())
+        || !member.canAccessProduct(row.productId())) {
+      throw ApiException.forbidden("NOT_ELIGIBLE", "The reviewer may not decide this task");
+    }
+  }
+
+  private Member me() {
+    TenantContext context = TenantContextHolder.require();
+    UUID user = context.userId().orElseThrow(ApiException::unauthorized);
+    return new Member(user, context.roles(), context.tenantWide(), context.productScope());
+  }
+
+  private Row visible(UUID reviewId, Member me) {
+    Row row = store.find(reviewId).orElseThrow(ApiException::notFound);
+    if (!me.canAccessProduct(row.productId())) {
+      throw ApiException.notFound();
+    }
+    return row;
+  }
+
+  private Row lockVisible(UUID reviewId, Member me) {
+    Row row = store.lock(reviewId).orElseThrow(ApiException::notFound);
+    if (!me.canAccessProduct(row.productId())) {
+      throw ApiException.notFound();
+    }
+    return row;
+  }
+
+  private static void requireEtag(Row row, String ifMatch) {
+    if (ifMatch == null || !ifMatch.equals(etag(row))) {
+      throw preconditionFailed();
+    }
+  }
+
+  private static void requireLive(Row row) {
+    if (!row.live()) {
+      throw ApiException.conflict("REVIEW_CLOSED", "The review task is no longer open");
+    }
+  }
+
+  private static boolean hasAny(Member member, Set<Role> roles) {
+    return member.roles().stream().anyMatch(roles::contains);
+  }
+
+  static ApiException preconditionFailed() {
+    return new ApiException(
+        HttpStatus.PRECONDITION_FAILED, "PRECONDITION_FAILED", "The resource has changed");
+  }
+}

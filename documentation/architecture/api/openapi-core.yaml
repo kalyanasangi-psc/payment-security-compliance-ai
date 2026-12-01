@@ -656,8 +656,8 @@ paths:
       tags: [assessments]
       operationId: acceptRequirementConclusion
       x-authz: { action: acceptRequirementConclusion, resource: assessments, listener: customer, scope: active-tenant + membership scope, stepUp: true, sod: 'not the run initiator, proposal author, or uploader/collector of cited evidence (ADR-0018 rev 3)' }
-      description: Per-requirement human acceptance before Satisfied appears in an issued report (FR-VAL-06). Requires step-up for privileged roles.
-      parameters: [ { $ref: '#/components/parameters/IdempotencyKey' } , { $ref: '#/components/parameters/StepUpAssertion' } , { $ref: '#/components/parameters/CsrfToken' } ]
+      description: Per-requirement human acceptance before Satisfied appears in an issued report (FR-VAL-06). Requires step-up. If-Match carries the requirement status ETag.
+      parameters: [ { $ref: '#/components/parameters/IdempotencyKey' } , { $ref: '#/components/parameters/StepUpAssertion' } , { $ref: '#/components/parameters/IfMatch' } , { $ref: '#/components/parameters/CsrfToken' } ]
       requestBody:
         required: true
         content:
@@ -676,6 +676,8 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/TransitionVerdict' }
         '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '412': { $ref: '#/components/responses/PreconditionFailed' }
         '422': { $ref: '#/components/responses/GuardrailRejected' }
   /assessments/{assessmentId}/completion:
     parameters: [ { $ref: '#/components/parameters/AssessmentId' } ]
@@ -683,14 +685,45 @@ paths:
       tags: [assessments]
       operationId: requestCompletion
       x-authz: { action: requestCompletion, resource: assessments, listener: customer, scope: active-tenant + membership scope, stepUp: true, sod: 'none' }
-      description: Returns the blocking-conditions list until coverage, applicability and approvals are complete (FR-ASM-07, guard G12).
-      parameters: [ { $ref: '#/components/parameters/IdempotencyKey' } , { $ref: '#/components/parameters/StepUpAssertion' } , { $ref: '#/components/parameters/CsrfToken' } ]
+      description: Returns the blocking-conditions list until coverage, applicability and approvals are complete (FR-ASM-07, guard G12). If-Match carries the assessment ETag.
+      parameters: [ { $ref: '#/components/parameters/IdempotencyKey' } , { $ref: '#/components/parameters/StepUpAssertion' } , { $ref: '#/components/parameters/IfMatch' } , { $ref: '#/components/parameters/CsrfToken' } ]
       responses:
         '200':
           description: Completed (version now immutable)
           content:
             application/json:
               schema: { $ref: '#/components/schemas/AssessmentSummary' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '412': { $ref: '#/components/responses/PreconditionFailed' }
+        '422': { $ref: '#/components/responses/GuardrailRejected' }
+  /assessments/{assessmentId}/lifecycle-transitions:
+    parameters: [ { $ref: '#/components/parameters/AssessmentId' } ]
+    post:
+      tags: [assessments]
+      operationId: transitionAssessmentLifecycle
+      x-authz: { action: transitionAssessmentLifecycle, resource: assessments, listener: customer, scope: active-tenant + membership scope, stepUp: false, sod: 'none' }
+      description: Guarded human lifecycle transition (ADR-0025 amendment 1). Core computes the exit predicate; an unmet predicate is refused with a blocking list. approved_readiness is reachable only through requestCompletion. If-Match carries the assessment ETag.
+      parameters: [ { $ref: '#/components/parameters/IdempotencyKey' }, { $ref: '#/components/parameters/IfMatch' } , { $ref: '#/components/parameters/CsrfToken' } ]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [to]
+              properties:
+                to: { $ref: '../schemas/assessment.schema.json#/$defs/lifecycleState' }
+                rationale: { type: string, maxLength: 4000 }
+              additionalProperties: false
+      responses:
+        '200':
+          description: Transitioned
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AssessmentSummary' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '412': { $ref: '#/components/responses/PreconditionFailed' }
         '422': { $ref: '#/components/responses/GuardrailRejected' }
   /assessments/{assessmentId}/chat/messages:
     parameters: [ { $ref: '#/components/parameters/AssessmentId' } ]
@@ -831,6 +864,33 @@ paths:
               schema:
                 type: array
                 items: { $ref: '#/components/schemas/ScopeDecision' }
+    post:
+      tags: [assessments]
+      operationId: proposeScopeDecision
+      x-authz: { action: proposeScopeDecision, resource: assessments, listener: customer, scope: active-tenant + membership scope, stepUp: false, sod: 'none' }
+      description: Propose a scope decision for one component (ADR-0025 amendment 1). Exclusions need a scope_approval review; guard G9 rejects exclusions justified only by encryption, tokenization or segmentation.
+      parameters: [ { $ref: '#/components/parameters/IdempotencyKey' } , { $ref: '#/components/parameters/CsrfToken' } ]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [componentRef, category, decision, justification]
+              properties:
+                componentRef: { type: string, minLength: 1, maxLength: 200 }
+                category: { enum: [cde, connected_to, security_impacting, out_of_scope_candidate, other] }
+                decision: { enum: [in, out] }
+                justification: { type: string, minLength: 1, maxLength: 4000 }
+              additionalProperties: false
+      responses:
+        '201':
+          description: Recorded (exclusions pending approval)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ScopeDecision' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/GuardrailRejected' }
   /evidence/uploads:
     post:
       tags: [evidence]
@@ -1272,6 +1332,34 @@ paths:
                 properties:
                   items: { type: array, items: { $ref: '#/components/schemas/ReviewTask' } }
                   nextCursor: { type: [string, 'null'] }
+  /reviews/{reviewId}/assignment:
+    parameters: [ { $ref: '#/components/parameters/ReviewId' } ]
+    post:
+      tags: [reviews]
+      operationId: assignReviewTask
+      x-authz: { action: assignReviewTask, resource: reviews, listener: customer, scope: active-tenant + membership scope, stepUp: false, sod: 'assignee may decide the task (eligible role, not the subject author)' }
+      description: Self-assignment of an unassigned task by an eligible reviewer; a tenant-wide org_admin or compliance_manager may assign or reassign another eligible reviewer.
+      parameters: [ { $ref: '#/components/parameters/IdempotencyKey' }, { $ref: '#/components/parameters/IfMatch' } , { $ref: '#/components/parameters/CsrfToken' } ]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [assigneeUserId]
+              properties:
+                assigneeUserId: { type: string, format: uuid }
+              additionalProperties: false
+      responses:
+        '200':
+          description: Assigned
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ReviewTask' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '412': { $ref: '#/components/responses/PreconditionFailed' }
   /reviews/{reviewId}/decision:
     parameters: [ { $ref: '#/components/parameters/ReviewId' } ]
     post:
@@ -1285,6 +1373,8 @@ paths:
         '200': { $ref: '#/components/responses/DecisionRecorded' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '409': { $ref: '#/components/responses/Conflict' }
+        '412': { $ref: '#/components/responses/PreconditionFailed' }
+        '422': { $ref: '#/components/responses/GuardrailRejected' }
   /assessments/{assessmentId}/reports:
     parameters: [ { $ref: '#/components/parameters/AssessmentId' } ]
     post:
@@ -1509,7 +1599,7 @@ components:
       name: X-Step-Up-Assertion
       in: header
       required: true
-      description: WebAuthn assertion over a single-use challenge from createStepUpChallenge bound to this action and resource digest (ADR-0028). No other values accepted.
+      description: WebAuthn assertion over a single-use challenge from createStepUpChallenge bound to this action and resource digest (ADR-0028). For operations that also take If-Match, the digested body is {"ifMatch":<If-Match value>,"request":<request body or {}>} (ADR-0025 amendment 1). No other values accepted.
       schema: { type: string, maxLength: 8192 }
     StepUpAssertionOptional:
       name: X-Step-Up-Assertion
@@ -1729,10 +1819,13 @@ components:
         kind: { enum: [production, staging, test, development] }
     AssessmentSummary:
       type: object
-      required: [assessmentId, name, currentVersionNo, lifecycleState, packs]
+      required: [assessmentId, name, currentVersionNo, lifecycleState, packs, etag]
       properties:
         assessmentId: { type: string, format: uuid }
+        environmentId: { type: string, format: uuid }
         name: { type: string }
+        immutable: { type: boolean }
+        etag: { type: string, description: 'Value for If-Match on lifecycle transitions and completion' }
         currentVersionNo: { type: integer }
         lifecycleState: { $ref: '../schemas/assessment.schema.json#/$defs/lifecycleState' }
         packs:
@@ -1776,7 +1869,9 @@ components:
       type: object
       required: [dimension, proposedValue, rationale]
       properties:
-        dimension: { enum: [applicability, evidenceCollection, evidenceValidation, testing, finding, remediation] }
+        dimension:
+          description: testing and evidenceCollection are written only by Core (G14, ADR-0025 amendment 1).
+          enum: [applicability, evidenceValidation, finding, remediation]
         proposedValue: { type: string }
         rationale: { type: string, maxLength: 4000 }
         evidenceIds: { type: array, items: { type: string, format: uuid } }
@@ -1788,6 +1883,7 @@ components:
         verdict: { enum: [allowed, downgraded, escalated, rejected] }
         resultingValue: { type: string }
         reviewId: { type: [string, 'null'], format: uuid }
+        etag: { type: string, description: 'Requirement status ETag after the change (If-Match for the next proposal)' }
         violations:
           type: array
           items:
@@ -1806,8 +1902,11 @@ components:
         confirmed: { type: boolean }
     ScopeDecision:
       type: object
-      required: [componentRef, category, justification, approvalState]
+      required: [scopeDecisionId, componentRef, category, decision, justification, approvalState]
       properties:
+        scopeDecisionId: { type: string, format: uuid }
+        decision: { enum: [in, out] }
+        reviewId: { type: [string, 'null'], format: uuid }
         componentRef: { type: string }
         category: { type: string }
         justification: { type: string }
@@ -1903,12 +2002,19 @@ components:
         dueDate: { type: string, format: date }
     ReviewTask:
       type: object
-      required: [reviewId, kind, subjectRef, dueAt]
+      required: [reviewId, kind, subjectRef, dueAt, status, assessmentId, createdAt, expiresAt, overdue, etag]
       properties:
         reviewId: { type: string, format: uuid }
-        kind: { enum: [profile_confirmation, scope_approval, not_applicable_approval, finding_acceptance, verification_escalation, test_plan_approval, remediation_closure, report_approval, migration_approval] }
+        kind: { enum: [profile_confirmation, scope_approval, not_applicable_approval, finding_acceptance, verification_escalation, test_plan_approval, remediation_closure, report_approval, migration_approval, pack_advisory_review] }
         subjectRef: { type: string }
+        status: { enum: [open, assigned, decided, expired, cancelled] }
+        assessmentId: { type: string, format: uuid }
+        assigneeUserId: { type: [string, 'null'], format: uuid }
+        createdAt: { type: string, format: date-time }
         dueAt: { type: string, format: date-time }
+        expiresAt: { type: string, format: date-time }
+        overdue: { type: boolean }
+        etag: { type: string, description: 'Value for If-Match on assignReviewTask and decideReview' }
     Report:
       type: object
       required: [reportId, reportType, label, status]

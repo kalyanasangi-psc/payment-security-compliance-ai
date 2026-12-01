@@ -1,0 +1,27 @@
+package com.psc.core.review;
+
+import java.util.Arrays;
+import java.util.Locale;
+import java.util.Optional;
+
+/** Review task kinds ({@code ReviewTask.kind} in the API contract). */
+public enum ReviewKind {
+  PROFILE_CONFIRMATION,
+  SCOPE_APPROVAL,
+  NOT_APPLICABLE_APPROVAL,
+  FINDING_ACCEPTANCE,
+  VERIFICATION_ESCALATION,
+  TEST_PLAN_APPROVAL,
+  REMEDIATION_CLOSURE,
+  REPORT_APPROVAL,
+  MIGRATION_APPROVAL,
+  PACK_ADVISORY_REVIEW;
+
+  public String code() {
+    return name().toLowerCase(Locale.ROOT);
+  }
+
+  public static Optional<ReviewKind> fromCode(String code) {
+    return Arrays.stream(values()).filter(k -> k.code().equals(code)).findFirst();
+  }
+}

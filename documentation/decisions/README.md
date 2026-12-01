@@ -31,7 +31,7 @@
 | [ADR-0022](ADR-0022-target-ownership-and-test-authorization.md) | Target authority model (hostname vs IP) and two-person authorization | Proposed | 0012, B-05 |
 | [ADR-0023](ADR-0023-connectors-credentials-egress.md) | Outbound connectors: credentials, SSRF-safe egress, sandboxed rendering | Proposed | 0021 |
 | [ADR-0024](ADR-0024-regional-cells-keys-dr-deletion.md) | Regional cells, tenant keys, DR and honest deletion | Proposed | B-03, HLD-O7 |
-| [ADR-0025](ADR-0025-assessment-lifecycle-guarded-transitions.md) | Assessment lifecycle state machine and guarded transitions | Proposed | 0003, 0007 |
+| [ADR-0025](ADR-0025-assessment-lifecycle-guarded-transitions.md) | Assessment lifecycle state machine and guarded transitions (amendment 1: implementation) | Proposed | 0003, 0007 |
 | [ADR-0026](ADR-0026-tenant-quotas-fairness.md) | Per-tenant quotas, rate limits and fair sharing | Proposed | 0004 |
 | [ADR-0027](ADR-0027-platform-pci-scope-and-real-data-gates.md) | Platform PCI/TPSP scope and gates before real customer data | Proposed | — |
 | [ADR-0028](ADR-0028-sessions-tokens-step-up.md) | Browser sessions (BFF), token types and transaction-bound step-up | Proposed | 0009 |

@@ -37,7 +37,7 @@ public final class Cursors {
     return requested;
   }
 
-  private static Optional<String> decode(String cursor) {
+  public static Optional<String> decode(String cursor) {
     if (cursor == null) {
       return Optional.empty();
     }

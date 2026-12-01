@@ -1,0 +1,28 @@
+package com.psc.core.transition;
+
+import java.util.Optional;
+import java.util.UUID;
+
+/**
+ * Port implemented by the assessment module: the assessment version a transition applies to. Reads
+ * are tenant-scoped (RLS); callers also check the product scope of the membership.
+ */
+public interface VersionLookup {
+
+  /** The facts about a version that guards and transitions need. */
+  record VersionContext(
+      UUID assessmentId,
+      UUID versionId,
+      int versionNo,
+      UUID productId,
+      String lifecycleState,
+      boolean immutable,
+      UUID packVersionId,
+      String rulesRuntime,
+      long rowVersion) {}
+
+  /** The current (latest) version of an assessment. */
+  Optional<VersionContext> current(UUID assessmentId);
+
+  Optional<VersionContext> byId(UUID versionId);
+}

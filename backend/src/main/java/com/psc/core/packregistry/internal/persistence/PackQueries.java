@@ -1,8 +1,12 @@
 package com.psc.core.packregistry.internal.persistence;
 
+import com.psc.core.packregistry.PackCatalogue;
 import com.psc.core.shared.persistence.TenantJdbc;
+import com.psc.pack.json.Json;
 import java.time.OffsetDateTime;
 import java.util.List;
+import java.util.Optional;
+import java.util.UUID;
 import org.springframework.stereotype.Component;
 
 /** Reads for the customer API: packs the active tenant is entitled to (RLS on entitlements). */
@@ -43,5 +47,83 @@ public class PackQueries {
                 rs.getString(6),
                 rs.getObject(7, OffsetDateTime.class)))
         .list();
+  }
+
+  private static final String VERSION_COLUMNS =
+      "SELECT v.id, v.pack_id, v.pack_version, v.state, v.rules_runtime_range,"
+          + " EXISTS (SELECT 1 FROM pack_advisory a WHERE a.pack_version_id = v.id) AS advisory"
+          + " FROM pack_version v";
+
+  public boolean entitled(String packId) {
+    return jdbc.sql("SELECT 1 FROM pack_entitlement WHERE pack_id = :p")
+        .param("p", packId)
+        .query(Integer.class)
+        .optional()
+        .isPresent();
+  }
+
+  public Optional<PackCatalogue.PackVersion> publishedVersion(String packId) {
+    return jdbc.sql(VERSION_COLUMNS + " WHERE v.pack_id = :p AND v.state = 'published'")
+        .param("p", packId)
+        .query((rs, n) -> packVersion(rs))
+        .optional();
+  }
+
+  public Optional<PackCatalogue.PackVersion> version(UUID versionId) {
+    return jdbc.sql(VERSION_COLUMNS + " WHERE v.id = :id")
+        .param("id", versionId)
+        .query((rs, n) -> packVersion(rs))
+        .optional();
+  }
+
+  public Optional<PackCatalogue.PackVersion> version(String packId, String packVersion) {
+    return jdbc.sql(VERSION_COLUMNS + " WHERE v.pack_id = :p AND v.pack_version = :v")
+        .param("p", packId)
+        .param("v", packVersion)
+        .query((rs, n) -> packVersion(rs))
+        .optional();
+  }
+
+  public List<PackCatalogue.Rule> rules(UUID packVersionId, String requirementId, String ruleType) {
+    return jdbc.sql(
+            "SELECT id, rule_id, rule_type, definition::text FROM rule_version"
+                + " WHERE pack_version_id = :v AND rule_type = :t AND :r = ANY(requirement_ids)"
+                + " ORDER BY rule_id")
+        .param("v", packVersionId)
+        .param("t", ruleType)
+        .param("r", requirementId)
+        .query((rs, n) ->
+            new PackCatalogue.Rule(
+                rs.getObject(1, UUID.class),
+                rs.getString(2),
+                rs.getString(3),
+                Json.parse(rs.getString(4))))
+        .list();
+  }
+
+  public boolean requirementExists(UUID packVersionId, String requirementId) {
+    return jdbc.sql("SELECT 1 FROM requirement WHERE pack_version_id = :v AND requirement_id = :r")
+        .param("v", packVersionId)
+        .param("r", requirementId)
+        .query(Integer.class)
+        .optional()
+        .isPresent();
+  }
+
+  public List<String> runtimeVersions() {
+    return jdbc.sql("SELECT version FROM rules_runtime_version ORDER BY version")
+        .query(String.class)
+        .list();
+  }
+
+  private static PackCatalogue.PackVersion packVersion(java.sql.ResultSet rs)
+      throws java.sql.SQLException {
+    return new PackCatalogue.PackVersion(
+        rs.getObject("id", UUID.class),
+        rs.getString("pack_id"),
+        rs.getString("pack_version"),
+        rs.getString("state"),
+        rs.getBoolean("advisory"),
+        rs.getString("rules_runtime_range"));
   }
 }

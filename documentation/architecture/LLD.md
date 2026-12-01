@@ -101,6 +101,8 @@ propose(assessmentVersionId, requirementId, dimension, proposedValue, basis, act
 | G14 A requirement whose required test is `blocked` cannot be Satisfied; `blocked` findings must reference a Core-recorded blocked test; the testing dimension is written only by Core | finding, testing | REJECT |
 | G15 SoD: acceptor is not the run initiator, proposal author, or uploader/collector of cited evidence (ADR-0018 rev 3) | acceptance, approvals | REJECT |
 
+Implementation (increment 1.3, ADR-0025 amendment 1): guards live in `transition/internal/guard`, one class each. ESCALATE writes `not_applicable_pending_approval` (applicability), `assessor_review_required` (finding) or `closure_submitted` (remediation) and raises the review task; a reviewer's approval re-enters the transition service and is applied exactly or refused. G2–G5, G8, G11 and G14 read evidence, verification, test and closure data through ports that are empty until 1.5, 1.6 and Phase 4, so they fail closed. G9, G12 and G15 run at their own entry points (scope decisions, completion, acceptance and reviews).
+
 ## 4. Assessment lifecycle state machine
 
 Core owns state; graphs are workers. `RunCoordinator` starts or resumes a graph run with a fresh OBO token (ADR-0018) and records the run in `assessment_version.runs`.

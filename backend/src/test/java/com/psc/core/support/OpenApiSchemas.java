@@ -17,10 +17,38 @@ public final class OpenApiSchemas {
 
   public static final File SPEC = new File("../documentation/architecture/api/openapi-core.yaml");
   private static final JsonNode ROOT = new YAMLMapper().readTree(SPEC);
+
+  /** Base the spec is validated from, so {@code ../schemas/x.schema.json} refs resolve locally. */
+  private static final String SPEC_ID = "https://psc.test/api/openapi-core.json";
+
   private static final SchemaRegistry REGISTRY =
       SchemaRegistry.withDefaultDialect(
           SpecificationVersion.DRAFT_2020_12,
-          builder -> builder.schemaLoader(loader -> loader.fetchRemoteResources(false)));
+          builder ->
+              builder
+                  .schemas(localSchemas())
+                  .schemaLoader(loader -> loader.fetchRemoteResources(false)));
+
+  /**
+   * The JSON schemas next to the API contract, under the URI the contract's relative refs resolve
+   * to and under their own {@code $id} base (for refs between schemas). No network access.
+   */
+  private static Map<String, String> localSchemas() {
+    Map<String, String> texts = new java.util.HashMap<>();
+    File[] files =
+        new File("../documentation/architecture/schemas")
+            .listFiles(f -> f.getName().endsWith(".schema.json"));
+    for (File file : java.util.Objects.requireNonNull(files)) {
+      try {
+        String text = java.nio.file.Files.readString(file.toPath());
+        texts.put("https://psc.test/schemas/" + file.getName(), text);
+        texts.put("https://schemas.example.invalid/psc/v1/" + file.getName(), text);
+      } catch (java.io.IOException e) {
+        throw new java.io.UncheckedIOException(e);
+      }
+    }
+    return texts;
+  }
 
   private OpenApiSchemas() {}
 
@@ -59,6 +87,7 @@ public final class OpenApiSchemas {
   private static void validate(String pointer, JsonNode instance) {
     ObjectNode schema = (ObjectNode) ROOT.deepCopy();
     schema.put("$schema", "https://json-schema.org/draft/2020-12/schema");
+    schema.put("$id", SPEC_ID);
     schema.put("$ref", pointer);
     List<Error> errors = REGISTRY.getSchema(schema).validate(instance);
     assertThat(errors).as("%s against %s", instance, pointer).isEmpty();

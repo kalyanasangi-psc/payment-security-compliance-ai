@@ -99,6 +99,24 @@ public final class PackFixtures {
     }
   }
 
+  /** A copy of a synthetic pack whose packId (in every file) is {@code <pack>-<suffix>}. */
+  public static PackContent unique(String pack, String suffix) {
+    return renamed(load(pack), pack + "-" + suffix);
+  }
+
+  public static PackContent renamed(PackContent pack, String id) {
+    Map<String, JsonNode> files = new HashMap<>();
+    pack.files()
+        .forEach((path, doc) -> {
+          ObjectNode copy = (ObjectNode) doc.deepCopy();
+          if (copy.has("packId")) {
+            copy.put("packId", id);
+          }
+          files.put(path, copy);
+        });
+    return new PackContent(files);
+  }
+
   public static JsonNode json(String text) {
     return Json.parse(text);
   }

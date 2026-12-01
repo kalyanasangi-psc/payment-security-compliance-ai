@@ -1,6 +1,8 @@
 package com.psc.core.identityaccess.internal;
 
 import static com.psc.core.shared.security.Role.COMPLIANCE_MANAGER;
+import static com.psc.core.shared.security.Role.EXTERNAL_ASSESSOR;
+import static com.psc.core.shared.security.Role.INTERNAL_ASSESSOR;
 import static com.psc.core.shared.security.Role.ORG_ADMIN;
 import static com.psc.core.shared.security.Role.PRODUCT_OWNER;
 import static com.psc.core.shared.security.Role.READONLY_AUDITOR;
@@ -63,7 +65,76 @@ public enum Action {
   DECIDE_STEP_UP_RECOVERY("decideStepUpRecovery", Access.ROLES, Set.of(ORG_ADMIN), true),
   CANCEL_INVITATION("cancelInvitation", Access.ROLES, Set.of(ORG_ADMIN), false),
   // Increment 1.4: packs the tenant is entitled to (FR-PACK-05).
-  LIST_ENTITLED_PACKS("listEntitledPacks", Access.ROLES, Roles.TENANT, false);
+  LIST_ENTITLED_PACKS("listEntitledPacks", Access.ROLES, Roles.TENANT, false),
+  // Increment 1.3: assessments, guarded transitions, scope decisions, reviews (ADR-0025 am. 1).
+  LIST_ASSESSMENTS("listAssessments", Access.ROLES, Roles.TENANT, false),
+  CREATE_ASSESSMENT(
+      "createAssessment",
+      Access.ROLES,
+      Set.of(ORG_ADMIN, COMPLIANCE_MANAGER, PRODUCT_OWNER, SECURITY_MANAGER),
+      false),
+  GET_ASSESSMENT("getAssessment", Access.ROLES, Roles.TENANT, false),
+  GET_ASSESSMENT_VERSION("getAssessmentVersion", Access.ROLES, Roles.TENANT, false),
+  REQUEST_NEW_ASSESSMENT_VERSION(
+      "requestNewAssessmentVersion",
+      Access.ROLES,
+      Set.of(ORG_ADMIN, COMPLIANCE_MANAGER, PRODUCT_OWNER, SECURITY_MANAGER),
+      false),
+  GET_COVERAGE("getCoverage", Access.ROLES, Roles.TENANT, false),
+  LIST_REQUIREMENT_STATUSES("listRequirementStatuses", Access.ROLES, Roles.TENANT, false),
+  PROPOSE_REQUIREMENT_STATUS(
+      "proposeRequirementStatus",
+      Access.ROLES,
+      Set.of(
+          COMPLIANCE_MANAGER,
+          SECURITY_MANAGER,
+          PRODUCT_OWNER,
+          INTERNAL_ASSESSOR,
+          EXTERNAL_ASSESSOR),
+      false),
+  // Who may accept is further limited by SoD (G15) in the transition service.
+  ACCEPT_REQUIREMENT_CONCLUSION(
+      "acceptRequirementConclusion",
+      Access.ROLES,
+      Set.of(COMPLIANCE_MANAGER, INTERNAL_ASSESSOR, EXTERNAL_ASSESSOR),
+      true),
+  REQUEST_COMPLETION(
+      "requestCompletion", Access.ROLES, Set.of(ORG_ADMIN, COMPLIANCE_MANAGER), true),
+  TRANSITION_ASSESSMENT_LIFECYCLE(
+      "transitionAssessmentLifecycle",
+      Access.ROLES,
+      Set.of(ORG_ADMIN, COMPLIANCE_MANAGER, INTERNAL_ASSESSOR),
+      false),
+  LIST_SCOPE_DECISIONS("listScopeDecisions", Access.ROLES, Roles.TENANT, false),
+  PROPOSE_SCOPE_DECISION(
+      "proposeScopeDecision",
+      Access.ROLES,
+      Set.of(COMPLIANCE_MANAGER, SECURITY_MANAGER, PRODUCT_OWNER, INTERNAL_ASSESSOR),
+      false),
+  LIST_MY_REVIEW_TASKS("listMyReviewTasks", Access.ROLES, Roles.TENANT, false),
+  // Eligibility per review kind and SoD are checked by the review module.
+  ASSIGN_REVIEW_TASK(
+      "assignReviewTask",
+      Access.ROLES,
+      Set.of(
+          ORG_ADMIN,
+          COMPLIANCE_MANAGER,
+          SECURITY_MANAGER,
+          PRODUCT_OWNER,
+          INTERNAL_ASSESSOR,
+          EXTERNAL_ASSESSOR),
+      false),
+  DECIDE_REVIEW(
+      "decideReview",
+      Access.ROLES,
+      Set.of(
+          ORG_ADMIN,
+          COMPLIANCE_MANAGER,
+          SECURITY_MANAGER,
+          PRODUCT_OWNER,
+          INTERNAL_ASSESSOR,
+          EXTERNAL_ASSESSOR),
+      true);
 
   /** Who may call an action. */
   public enum Access {

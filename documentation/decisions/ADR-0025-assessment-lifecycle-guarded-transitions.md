@@ -27,3 +27,36 @@
 
 **Security / Compliance.** Prompt injection or a buggy node cannot write a compliant conclusion; history is immutable; defects are visible.
 **Requirement impact.** FR-ASM-02/06/07, FR-GRD-03/06, FR-VAL-06, FR-REV-03, FR-PACK-10/11, FR-RULE-06, NFR-AIQ-02.
+
+**Amendment 1 · 2026-12-01 (increment 1.3, approved with the 1.3 plan).** Implementation decisions; they resolve the conflicts found while planning 1.3.
+- **States.** The 19 lifecycle states of `assessment.schema.json` are authoritative (LLD §4 table plus `created`, `remediation`, `cancelled`). Lifecycle changes are **guarded human transitions** (`POST /assessments/{id}/lifecycle-transitions`). Core computes each exit predicate; an unmet predicate is refused with a blocking list and never escalated. Phase 1 has no graph runs, so a person advances the state. Predicates whose data arrives later (evidence plans, test plans, reports, verification graphs) are evaluated over the data that exists. Where that data cannot exist yet, the predicate is recorded in the history as `not_yet_available`; such a predicate never makes a requirement more favourable. `approved_readiness` is reachable only through `requestCompletion`.
+- **Owner.** The `transition` module owns `requirement_status`, its append-only history and `status_proposal`. No other code writes those tables: an architecture test and the database grants (the table is written only through one definer function) enforce it.
+- **Initial values.** Applicability `undetermined`, collection `not_requested`, validation `not_validated`, testing `not_required` (meaning "no Core-recorded test plan"; Phase 4 planning moves it to `planned`), finding `not_assessed`, remediation `none`, approval `not_required`. Only assessable catalogue requirements are enumerated; group headings are not.
+- **Proposable dimensions.** Humans and rules propose `applicability`, `evidenceValidation`, `finding` and `remediation`. `testing` and `evidenceCollection` are **Core-only** (G14): Core writes them from test-job and collection records.
+- **ESCALATE targets.**
+  - Applicability → `not_applicable_pending_approval`, with a `not_applicable_approval` task.
+  - Finding → `assessor_review_required` (G5 `verification_escalation`, or a `finding_acceptance` task).
+  - Remediation → `closure_submitted`, with a `remediation_closure` task.
+  - A decided task applies its outcome through the transition service again.
+- **Concurrency.** Each requirement row has a `row_version`, and its ETag is `"rs-<row_version>"`. `proposeRequirementStatus`, `acceptRequirementConclusion` and `decideReview` require If-Match. The assessment ETag (`"av-<row_version>"`) is required by `requestCompletion` and lifecycle transitions.
+- **Review tasks.** A task has a status (open, assigned, decided, expired, cancelled), assessment, assignee, creation time, due time and expiry. `POST /reviews/{id}/assignment` lets a reviewer self-assign. A tenant-wide `org_admin` or `compliance_manager` may assign another eligible reviewer. Pending requests expire and return to `open`; tasks past their due time are flagged overdue.
+  - Decision vocabulary: approve → `accepted`, reject → `rejected`. `request_changes` leaves the task open with the comment recorded.
+- **SoD (G15).** The proposal author, run initiator, and uploader or collector of cited evidence may not accept or approve. Authors are recorded in `status_proposal`; runs and evidence come through ports that are empty in Phase 1.
+- **Fail-closed ports.** Evidence facts and trust (1.5), verification records and AI runs (1.6), and Core test records (Phase 4) are read through ports. In Phase 1 these report "none", so G2–G5, G8, G11 and G14 downgrade, escalate or reject. **No requirement can reach `satisfied` until real evidence exists.**
+- **Scope decisions (minimal).** A decision is proposed per component with a justification. Every `out` decision needs a `scope_approval` review. G9 rejects exclusions justified only by encryption, tokenization or segmentation. G9 uses a deterministic keyword-and-category heuristic whose term list needs expert review.
+- **Pins.**
+  - `packs`: exactly one pinned pack version in Phase 1 (FR-ASM-01).
+  - `rulesRuntime`: the exact registered runtime version.
+  - `workflowVersion`: `1.0.0`, the Core state-machine version.
+  - `knowledgeVersion`, `promptSetVersion`, `modelConfiguration`, `dlpRecogniserVersion`: `null` until 1.5/1.6. The schema allows null; nothing that depends on them can run.
+  - `architectureVersionId`: nullable until Phase 2.
+- **Completion (G12).** Completion is refused with a blocking list while any of these holds:
+  - an assessable requirement has undetermined, conditional or pending-N/A applicability;
+  - a finding is `not_assessed` or `assessment_in_progress`;
+  - a review task is open or assigned on the version;
+  - the pinned pack version is under advisory or withdrawn;
+  - a blocked test has a Satisfied requirement.
+
+  On success the version gets `immutable_at`. A trigger then refuses every change to that version's rows (gate 20); later changes need a new assessment version.
+- **Migration (gate 19).** `requestNewAssessmentVersion` with `migrateTo` creates a `migration_approval` task (tenant-wide compliance manager or org admin; not the requester). Approving it creates version n+1 pinned to the target pack version, which must be published and newer, and re-enumerates the requirements from the target catalogue. The prior version and its history stay unchanged and readable.
+- **Advisories (FR-PACK-10).** Assessments pinned to a version under advisory are flagged (`advisory: true`), cannot complete, and get one `pack_advisory_review` task per open assessment version. When the operator raises the advisory, a narrow definer function creates the tasks in the same transaction; the operator role gets no other access to tenant data.

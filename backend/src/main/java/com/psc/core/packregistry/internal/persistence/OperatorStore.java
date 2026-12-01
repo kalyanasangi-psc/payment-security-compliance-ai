@@ -210,18 +210,31 @@ public final class OperatorStore {
         > 0;
   }
 
-  public void insertAdvisory(
+  /**
+   * Inserts the advisory and, in the same transaction, a review task for every open assessment
+   * version pinned to the pack version (FR-PACK-10) through the narrow definer function. Returns
+   * the number of tasks created.
+   */
+  public int insertAdvisory(
       UUID versionId, String severity, String description, String[] affected, String operator)
       throws SQLException {
+    UUID advisoryId = UUID.randomUUID();
     update(
         "INSERT INTO pack_advisory (id, pack_version_id, severity, description, affected_requirement_ids,"
             + " raised_by) VALUES (?, ?, ?, ?, ?, ?)",
-        UUID.randomUUID(),
+        advisoryId,
         versionId,
         severity,
         description,
         affected,
         operator);
+    try (PreparedStatement s = c.prepareStatement("SELECT create_advisory_review_tasks(?)")) {
+      s.setObject(1, advisoryId);
+      try (ResultSet rs = s.executeQuery()) {
+        rs.next();
+        return rs.getInt(1);
+      }
+    }
   }
 
   public boolean tenantExists(UUID tenantId) throws SQLException {

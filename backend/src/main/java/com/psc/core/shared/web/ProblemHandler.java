@@ -24,7 +24,11 @@ public class ProblemHandler {
 
   @ExceptionHandler(ApiException.class)
   ResponseEntity<ProblemDetail> api(ApiException e) {
-    return respond(e.status(), e.code(), e.getMessage());
+    ResponseEntity<ProblemDetail> response = respond(e.status(), e.code(), e.getMessage());
+    if (!e.violations().isEmpty()) {
+      response.getBody().setProperty("violations", e.violations());
+    }
+    return response;
   }
 
   @ExceptionHandler({

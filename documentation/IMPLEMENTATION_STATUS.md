@@ -62,7 +62,7 @@ Proposed increments (each planned in Plan Mode, small reviewable changes, securi
 |---|---|---|
 | 1.1 | Repository scaffolding per HLD §5; build tooling (Gradle, uv/pytest, Vite); CI skeleton with secret scan, SAST, SCA, SBOM; Gitleaks and `.claude` hooks | Green CI on an empty skeleton |
 | 1.2 | Core: tenancy, memberships, BFF sessions (ADR-0028), tenant context + FORCE RLS, audit insert path | Isolation and session suites pass |
-| 1.3 | Core: assessment lifecycle, transition service with guards G1–G15, review queue (**built after 1.4**, product-owner decision 2026-12-01) | Guard test suite passes |
+| 1.3 | Core: assessment lifecycle, transition service with guards G1–G15, review queue (**built after 1.4**, product-owner decision 2026-12-01) — **implemented** | Guard test suite passes |
 | 1.4 | Pack registry, schemas, `psc-pack` CLI, sample SDS-1 (+ SDS-2) packs, rules runtime (CEL pilot) (**built before 1.3**) | Sample packs validate, install, enumerate and evaluate their rules with no pack-specific code; "assesses" completes in 1.3 |
 | 1.5 | Evidence pipeline: quarantine, scanner, microVM parser, DLP service | Malicious-file and DLP corpora pass |
 | 1.6 | AI service: LangGraph runtime, gateway (Bedrock, fake LLM locally), Core tool API, output sinks | Injection and tool-abuse suites pass on synthetic data |
@@ -132,6 +132,30 @@ Pre-requisites still open: B-03 launch geography (needed for 1.7), ADR-0014 IaC 
 **Not run / not covered:** UV-less assertions (not producible with the emulator); concurrent last-admin revocation; manual browser passkey test against `compose.yaml` (needs HTTPS or localhost and a real authenticator); Jenkins server run.
 
 **Next:** commit on request; increment 1.3 (assessment lifecycle and transition guards G1–G15). Open: platform procedure for verifying IdP email domains (with tenant provisioning).
+
+### Increment 1.3 — Assessment lifecycle, guarded transitions G1–G15, review queue: **Implemented, not committed (2026-12-01)**
+
+| Item | Result |
+|---|---|
+| Decisions | ADR-0025 amendment 1: guarded human lifecycle transitions with Core-computed exit predicates; testing and evidence collection Core-only; minimal scope decisions; ESCALATE targets; ETags; review task fields and assignment; fail-closed ports; pins (`null` until 1.5/1.6); G12 blocking list; migration via `migration_approval` |
+| Core | Flyway V5 (assessments, versions, pins, requirement status written only through definer functions with history, proposals, lifecycle history, scope decisions, review tasks; immutability and append-only triggers); `transition` (guard engine, one class per guard, transition service, proposals, acceptance with step-up and SoD); `assessment` (create, lifecycle, completion, coverage, version export, scope decisions, new versions and migration); `review` (queue, assignment, decisions with step-up/If-Match/SoD, expiry); advisories create tenant review tasks from the operator command |
+| Public APIs | `identityaccess.Members`, `identityaccess.StepUp`, `packregistry.PackCatalogue`, `tenancy.ProductDirectory.productOfEnvironment`, `transition.{RequirementStatuses, Guardrails, VersionLookup, EvidenceFacts, Verifications, TestRecords, ClosureEvidence}`, `review.{ReviewTasks, ReviewOutcomes}` |
+| Contract | 16 operations implemented; new `transitionAssessmentLifecycle`, `assignReviewTask`, `proposeScopeDecision`; `StatusProposal` without testing/evidenceCollection; If-Match on acceptance, completion, decisions, assignment; `ReviewTask`, `ScopeDecision`, `AssessmentSummary`, `TransitionVerdict` fields; step-up body `{ifMatch, request}` for If-Match operations; schema pins nullable; new event types |
+| Security review | `review/SECURITY_REVIEW_INCREMENT_1.3.md`: 4 medium, 11 low, 4 info; all fixed or recorded; re-review result recorded there |
+
+**Requirements touched:** FR-ASM-01…04, -06, -07; FR-GRD-02/03/06; FR-REV-01 (core queue; delegation and escalation later), FR-REV-03; FR-VAL-06 (acceptance; Satisfied unreachable until 1.5); FR-PACK-10, -11; FR-IAM-05 (reviews, acceptance, migration); FR-COV-01/02 (requirement counters; evidence and test counters in 1.5/Phase 4); gates 19 and 20.
+
+**Exit evidence:** guard suite G1–G15 passes (`GuardSuiteTest`, 39); end-to-end SDS-1 run to an immutable completed version; migration on SDS-2 leaves the prior version unchanged.
+
+**Commands run and results:** `make ci` (lint, tests, packs, Gitleaks, Semgrep, Trivy, licence gate 817 packages / 0 not allowed, SBOMs, Mermaid 42/42): 243 tests, 0 failures (SDK 43; Core 200, of which guard suite 39, lifecycle 6, review/migration/isolation 8, review fixes 8, schema guard 9).
+
+**Negative checks (run once, reverted):** G7 removed from the engine → four G7 tests and the end-to-end test fail; closed-version trigger on `requirement_status` dropped → the gate-20 database check fails.
+
+**Stays fail-closed until later increments:** Satisfied (no evidence until 1.5; verification for critical requirements until 1.6); remediation closure approval (closure evidence, Phase 2); blocked findings (Core test records, Phase 4); lifecycle predicates `plans_saved`, `collection_attempted`, `verifications_recorded`, `draft_report` are recorded as `not_yet_available`.
+
+**Open items:** expert review of the G8/G9/G13 term lists; a dedicated owner role for the two cross-tenant functions (with the IaC roles); report issuance must enforce per-requirement acceptance (I3); review delegation and conflict declarations.
+
+**Next:** audit Merkle batching, then the admin listener.
 
 ### Increment 1.4 — Pack registry, SDK/CLI, CEL rules runtime, signing (built before 1.3): **Implemented (2026-12-01)**
 

@@ -1,0 +1,155 @@
+package com.psc.core.transition.internal;
+
+import static com.psc.core.shared.security.Role.COMPLIANCE_MANAGER;
+import static com.psc.core.shared.security.Role.EXTERNAL_ASSESSOR;
+import static com.psc.core.shared.security.Role.INTERNAL_ASSESSOR;
+import static com.psc.core.shared.security.Role.SECURITY_MANAGER;
+
+import com.psc.core.review.ReviewKind;
+import com.psc.core.review.ReviewOutcomes;
+import com.psc.core.review.ReviewTasks;
+import com.psc.core.shared.security.Role;
+import com.psc.core.shared.web.ApiException;
+import com.psc.core.transition.Dimension;
+import com.psc.core.transition.VersionLookup;
+import com.psc.core.transition.VersionLookup.VersionContext;
+import com.psc.core.transition.internal.guard.Proposal;
+import com.psc.core.transition.internal.guard.Source;
+import com.psc.core.transition.internal.persistence.StatusStore;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.UUID;
+import org.springframework.stereotype.Component;
+
+/**
+ * Applies decisions on requirement-level review tasks through the transition service: approved
+ * not-applicable, verification escalations, finding acceptance and remediation closure. An approval
+ * still passes every guard; for example a verification escalation cannot be approved while no
+ * verification record exists (G5).
+ */
+@Component
+class TransitionReviewOutcomes implements ReviewOutcomes {
+
+  private static final Map<ReviewKind, Set<Role>> DECIDERS =
+      Map.of(
+          ReviewKind.NOT_APPLICABLE_APPROVAL,
+          Set.of(INTERNAL_ASSESSOR, EXTERNAL_ASSESSOR, COMPLIANCE_MANAGER),
+          ReviewKind.VERIFICATION_ESCALATION,
+          Set.of(INTERNAL_ASSESSOR, EXTERNAL_ASSESSOR),
+          ReviewKind.FINDING_ACCEPTANCE,
+          Set.of(INTERNAL_ASSESSOR, EXTERNAL_ASSESSOR),
+          ReviewKind.REMEDIATION_CLOSURE,
+          Set.of(INTERNAL_ASSESSOR, EXTERNAL_ASSESSOR, SECURITY_MANAGER, COMPLIANCE_MANAGER));
+
+  private final TransitionService transitions;
+  private final VersionLookup versions;
+  private final StatusStore store;
+
+  TransitionReviewOutcomes(
+      TransitionService transitions, VersionLookup versions, StatusStore store) {
+    this.transitions = transitions;
+    this.versions = versions;
+    this.store = store;
+  }
+
+  @Override
+  public Set<ReviewKind> kinds() {
+    return DECIDERS.keySet();
+  }
+
+  @Override
+  public Set<Role> deciders(ReviewKind kind) {
+    return DECIDERS.getOrDefault(kind, Set.of());
+  }
+
+  @Override
+  public Set<UUID> conflicted(ReviewTasks.Task task) {
+    String dimension = task.payload().path("dimension").asString();
+    return transitions.conflicted(task.versionId(), task.subjectRef(), dimension);
+  }
+
+  @Override
+  public void apply(ReviewTasks.Task task, boolean approve, String rationale, UUID decidedBy) {
+    VersionContext version = versions.byId(task.versionId()).orElseThrow(ApiException::notFound);
+    String requirementId = task.subjectRef();
+    requireUnchanged(task, requirementId);
+    String text = rationale == null || rationale.isBlank() ? "Review decision" : rationale;
+    switch (task.kind()) {
+      case NOT_APPLICABLE_APPROVAL -> {
+        String to = approve ? "not_applicable" : task.payload().path("previousValue").asString();
+        String justification = approve ? proposalRationale(task, text) : text;
+        TransitionService.Outcome outcome =
+            transitions.propose(
+                "decideReview",
+                version,
+                requirementId,
+                proposal(Dimension.APPLICABILITY, to, justification, decidedBy, approve),
+                null,
+                task.reviewId());
+        transitions.approval(
+            version,
+            requirementId,
+            outcome.rowVersion(),
+            approve ? "accepted" : "rejected",
+            proposal(Dimension.APPROVAL, approve ? "accepted" : "rejected", text, decidedBy, false),
+            task.reviewId());
+      }
+      case VERIFICATION_ESCALATION, FINDING_ACCEPTANCE -> {
+        if (approve) {
+          transitions.propose(
+              "decideReview",
+              version,
+              requirementId,
+              proposal(Dimension.FINDING, "satisfied", text, decidedBy, true),
+              null,
+              task.reviewId());
+        }
+      }
+      case REMEDIATION_CLOSURE ->
+          transitions.propose(
+              "decideReview",
+              version,
+              requirementId,
+              proposal(
+                  Dimension.REMEDIATION, approve ? "closed" : "open", text, decidedBy, approve),
+              null,
+              task.reviewId());
+      default -> throw new IllegalStateException("not a requirement review kind: " + task.kind());
+    }
+  }
+
+  /**
+   * The decision applies only to the value the task was raised for; a newer value means the task is
+   * stale (review M2).
+   */
+  private void requireUnchanged(ReviewTasks.Task task, String requirementId) {
+    String dimension = task.payload().path("dimension").asString();
+    String escalated = task.payload().path("escalatedValue").asString();
+    var current = store.read(task.versionId(), requirementId).orElseThrow(ApiException::notFound);
+    String now =
+        java.util.Arrays.stream(Dimension.values())
+            .filter(d -> d.column().equals(dimension))
+            .findFirst()
+            .map(current::value)
+            .orElse(null);
+    if (escalated.isEmpty() || !escalated.equals(now)) {
+      throw ApiException.conflict(
+          "REVIEW_SUBJECT_CHANGED", "The requirement changed after the task was raised");
+    }
+  }
+
+  private String proposalRationale(ReviewTasks.Task task, String fallback) {
+    String proposalId = task.payload().path("proposalId").asString();
+    if (proposalId.isEmpty()) {
+      return fallback;
+    }
+    return store.proposalRationale(UUID.fromString(proposalId)).orElse(fallback);
+  }
+
+  private static Proposal proposal(
+      Dimension dimension, String value, String rationale, UUID decidedBy, boolean approved) {
+    return new Proposal(
+        dimension, value, rationale, List.of(), Source.REVIEW, decidedBy, List.of(), approved);
+  }
+}

@@ -203,4 +203,34 @@ class SchemaGuardTest extends IntegrationTest {
       assertThat(rs.getLong(1)).isZero();
     }
   }
+
+  /**
+   * Owner policies on assessment and review tables reach every psc_owner definer (review 1.3 M4):
+   * apart from the two cross-tenant functions, any definer that touches these tables must filter on
+   * the caller's app.tenant_id.
+   */
+  @Test
+  void definersTouchingAssessmentTablesStayInTheCallersTenant() throws Exception {
+    List<String> crossTenant =
+        List.of("create_advisory_review_tasks", "requeue_expired_review_tasks");
+    List<String> failures = new ArrayList<>();
+    int checked = 0;
+    try (Connection c = Fixtures.superuser();
+        ResultSet rs =
+            c.createStatement()
+                .executeQuery(
+                    "SELECT p.proname, p.prosrc FROM pg_proc p JOIN pg_namespace n"
+                        + " ON n.oid = p.pronamespace WHERE n.nspname = 'psc' AND p.prosecdef"
+                        + " AND p.prosrc ~ '(assessment|review_task|requirement_status|scope_decision)'")) {
+      while (rs.next()) {
+        checked++;
+        String name = rs.getString(1);
+        if (!crossTenant.contains(name) && !rs.getString(2).contains("app.tenant_id")) {
+          failures.add(name);
+        }
+      }
+    }
+    assertThat(checked).isGreaterThanOrEqualTo(5);
+    assertThat(failures).isEmpty();
+  }
 }
