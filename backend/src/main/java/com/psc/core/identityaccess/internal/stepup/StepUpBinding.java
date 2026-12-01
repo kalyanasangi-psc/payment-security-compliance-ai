@@ -1,5 +1,6 @@
 package com.psc.core.identityaccess.internal.stepup;
 
+import com.psc.pack.json.CanonicalJson;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.util.HexFormat;

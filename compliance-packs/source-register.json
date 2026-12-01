@@ -1,0 +1,54 @@
+{
+  "_comment": "Machine-readable mirror of documentation/review/STANDARDS_DEPENDENCY_REGISTER.md (ADR-0033 \u00a77). psc-pack validate and pack installation refuse packs whose register entry is not available (FR-PACK-09). Change only together with the register document.",
+  "entries": [
+    {
+      "registerEntryId": "SRC-SDS-1",
+      "standardId": "SDS",
+      "name": "Synthetic Demo Standard 1 (test only)",
+      "status": "available",
+      "note": "Fictional test standard; no external rights involved."
+    },
+    {
+      "registerEntryId": "SRC-SDS-2",
+      "standardId": "SDS2",
+      "name": "Synthetic Demo Standard 2 (test only)",
+      "status": "available",
+      "note": "Fictional test standard; no external rights involved."
+    },
+    {
+      "registerEntryId": "SRC-PCI-DSS",
+      "standardId": "PCI-DSS",
+      "name": "PCI DSS",
+      "status": "blocked",
+      "note": "B-01: licensed sources and usage rights not confirmed."
+    },
+    {
+      "registerEntryId": "SRC-PCI-MPOC",
+      "standardId": "PCI-MPOC",
+      "name": "PCI MPoC",
+      "status": "blocked",
+      "note": "B-01"
+    },
+    {
+      "registerEntryId": "SRC-PCI-PIN",
+      "standardId": "PCI-PIN",
+      "name": "PCI PIN Security",
+      "status": "blocked",
+      "note": "B-01"
+    },
+    {
+      "registerEntryId": "SRC-PCI-SSLC",
+      "standardId": "PCI-SSLC",
+      "name": "PCI Secure SLC",
+      "status": "blocked",
+      "note": "B-01"
+    },
+    {
+      "registerEntryId": "SRC-PCI-SSS",
+      "standardId": "PCI-SSS",
+      "name": "PCI Secure Software",
+      "status": "blocked",
+      "note": "B-01"
+    }
+  ]
+}

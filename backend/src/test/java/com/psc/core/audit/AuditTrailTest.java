@@ -24,7 +24,8 @@ class AuditTrailTest extends IntegrationTest {
   void actionsAndRefusalsAreAudited() {
     Tenant tenant = Fixtures.tenant("aud");
     Users.SignedIn admin = Users.signIn(port, tenant, "org_admin");
-    admin.browser().post("/api/v1/organizations", "{\"name\":\"Audited\"}");
+    var created = admin.browser().post("/api/v1/organizations", "{\"name\":\"Audited\"}");
+    assertThat(created.statusCode()).as(created.body()).isEqualTo(201);
     admin.browser().post("/api/v1/memberships", "{}");
     Users.SignedIn auditor = Users.signIn(port, tenant, "readonly_auditor");
     auditor.browser().post("/api/v1/organizations", "{\"name\":\"Denied\"}");
@@ -38,7 +39,7 @@ class AuditTrailTest extends IntegrationTest {
 
     String body = auditor.browser().get("/api/v1/audit-events?limit=2").body();
     assertThat(Json.read(body).path("items")).hasSize(2);
-    assertThat(Json.read(body).path("nextCursor").isTextual()).isTrue();
+    assertThat(Json.read(body).path("nextCursor").isString()).isTrue();
   }
 
   @Test

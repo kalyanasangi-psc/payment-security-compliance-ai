@@ -136,7 +136,7 @@ public final class Browser {
       if (response.statusCode() != 200) {
         return "none";
       }
-      csrf = Json.read(response.body()).path("token").asText();
+      csrf = Json.read(response.body()).path("token").asString();
     }
     return csrf;
   }

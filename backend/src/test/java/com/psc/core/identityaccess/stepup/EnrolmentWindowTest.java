@@ -25,6 +25,7 @@ class EnrolmentWindowTest extends IntegrationTest {
     Thread.sleep(2_500);
     HttpResponse<String> response = new Passkey().register(user.browser());
     assertThat(response.statusCode()).isEqualTo(403);
-    assertThat(Json.read(response.body()).path("code").asText()).isEqualTo("ENROLMENT_NOT_ALLOWED");
+    assertThat(Json.read(response.body()).path("code").asString())
+        .isEqualTo("ENROLMENT_NOT_ALLOWED");
   }
 }

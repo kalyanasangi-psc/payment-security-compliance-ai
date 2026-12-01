@@ -2,7 +2,6 @@ package com.psc.core.tenancy;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-import com.fasterxml.jackson.databind.JsonNode;
 import com.psc.core.support.Browser;
 import com.psc.core.support.Fixtures;
 import com.psc.core.support.Fixtures.Tenant;
@@ -15,6 +14,7 @@ import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Value;
+import tools.jackson.databind.JsonNode;
 
 /** Inter- and intra-tenant isolation through every implemented tenancy endpoint. */
 class ApiIsolationTest extends IntegrationTest {
@@ -37,13 +37,13 @@ class ApiIsolationTest extends IntegrationTest {
     orgA =
         created(adminA.post("/api/v1/organizations", "{\"name\":\"Acme\"}"), "Organization")
             .path("organizationId")
-            .asText();
+            .asString();
     productA =
         created(
                 adminA.post("/api/v1/organizations/" + orgA + "/products", "{\"name\":\"Pay\"}"),
                 "Product")
             .path("productId")
-            .asText();
+            .asString();
     created(
         adminA.post(
             "/api/v1/products/" + productA + "/environments",
@@ -83,13 +83,10 @@ class ApiIsolationTest extends IntegrationTest {
                 .post("/api/v1/organizations/" + orgA + "/products", "{\"name\":\"X\"}")
                 .statusCode())
         .isEqualTo(404);
-    assertThat(
-            adminB
-                .post(
-                    "/api/v1/products/" + productA + "/environments",
-                    "{\"name\":\"X\",\"kind\":\"test\"}")
-                .statusCode())
-        .isEqualTo(404);
+    HttpResponse<String> foreignEnvironment =
+        adminB.post(
+            "/api/v1/products/" + productA + "/environments", "{\"name\":\"X\",\"kind\":\"test\"}");
+    assertThat(foreignEnvironment.statusCode()).as(foreignEnvironment.body()).isEqualTo(404);
     assertThat(adminB.get("/api/v1/memberships").body()).doesNotContain(tenantA.id().toString());
     assertThat(adminB.get("/api/v1/audit-events").body()).doesNotContain(orgA);
   }
@@ -122,7 +119,7 @@ class ApiIsolationTest extends IntegrationTest {
                         .post("/api/v1/organizations/" + orgA + "/products", "{\"name\":\"Other\"}")
                         .body())
                 .path("productId")
-                .asText());
+                .asString());
     Users.SignedIn scoped = Users.signIn(port, tenantA, "product_owner");
     Fixtures.scopeToProducts(Fixtures.userId(tenantA, scoped.subject()), productA);
     Browser browser = scoped.browser();
@@ -142,7 +139,7 @@ class ApiIsolationTest extends IntegrationTest {
     Fixtures.scopeToProducts(Fixtures.userId(tenantA, scoped.subject()), productA);
     HttpResponse<String> audit = scoped.browser().get("/api/v1/audit-events");
     assertThat(audit.statusCode()).isEqualTo(403);
-    assertThat(Json.read(audit.body()).path("code").asText()).isEqualTo("SCOPE_TOO_NARROW");
+    assertThat(Json.read(audit.body()).path("code").asString()).isEqualTo("SCOPE_TOO_NARROW");
     assertThat(scoped.browser().get("/api/v1/memberships").statusCode()).isEqualTo(403);
   }
 

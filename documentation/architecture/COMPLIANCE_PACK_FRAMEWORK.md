@@ -74,6 +74,8 @@ stateDiagram-v2
 | Moving an open assessment to another pack version is a human-approved migration that creates a new assessment version | ADR-0025 |
 | Unvalidated packs are never advertised as production-ready | P14-S68 |
 
+**Implementation note (increment 1.4, ADR-0033 §6).** Draft, Validated, InReview, Approved and Signed are *authoring* states held in the manifest approval block and checked by `psc-pack`; the registry records only the *installed* states `published`, `advisory`, `superseded` and `withdrawn` (as in the OpenAPI `PackSummary`). Installing a newer version supersedes the published one; withdrawal requires a prior advisory; withdrawn versions can never be pinned.
+
 ## 5. Version pinning
 
 Each assessment version pins: pack versions, **rules runtime** (CEL extension-function library + fact-resolver schema), knowledge version, workflow version, prompt-set version, model configuration and DLP recogniser version (`assessment` schema `pins`). Every rule evaluation logs the rule version and the rules-runtime version (FR-RULE-05/06).

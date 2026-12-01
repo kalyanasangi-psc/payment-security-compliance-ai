@@ -21,10 +21,13 @@ knowledge-base/authoritative/**
 
 # Build outputs and local environments
 build/
-backend/.gradle/
+.gradle/
 backend/build/
 frontend/dist/
 **/.venv/
 **/.pytest_cache/
 **/.mypy_cache/
 **/.ruff_cache/
+
+# Pack signing keys (dev only, ADR-0033 §3): never commit
+*.private

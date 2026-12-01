@@ -1,4 +1,4 @@
-package com.psc.core.identityaccess.internal.stepup;
+package com.psc.pack.json;
 
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
@@ -10,9 +10,10 @@ import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
 /**
- * Canonical JSON for step-up digests (ADR-0032 §4): object keys sorted by code point, no
- * whitespace, RFC 8785 string escaping. Only strings, integers, booleans, null, arrays and objects
- * are allowed; floating-point numbers are rejected so the encoding is unambiguous.
+ * Canonical JSON (RFC 8785 subset) shared by step-up digests (ADR-0032 §4) and pack bundles
+ * (ADR-0033 §2): object keys sorted by code point, no whitespace, RFC 8785 string escaping. Only
+ * strings, integers, booleans, null, arrays and objects are allowed; floating-point numbers are
+ * rejected so the encoding is unambiguous.
  */
 public final class CanonicalJson {
 
@@ -29,7 +30,7 @@ public final class CanonicalJson {
     return java.util.HexFormat.of().formatHex(sha256(canonicalize(json.valueToTree(value))));
   }
 
-  static byte[] sha256(String value) {
+  public static byte[] sha256(String value) {
     try {
       return MessageDigest.getInstance("SHA-256").digest(value.getBytes(StandardCharsets.UTF_8));
     } catch (NoSuchAlgorithmException e) {
@@ -70,11 +71,12 @@ public final class CanonicalJson {
       out.append(node.bigIntegerValue().toString());
     } else {
       throw new IllegalArgumentException(
-          "unsupported JSON value in step-up body: " + node.getNodeType());
+          "unsupported JSON value in canonical JSON: " + node.getNodeType());
     }
   }
 
-  private static int compare(String a, String b) {
+  /** Code-point order of strings (RFC 8785 key order). */
+  public static int compare(String a, String b) {
     int i = 0;
     int j = 0;
     while (i < a.length() && j < b.length()) {
@@ -100,7 +102,7 @@ public final class CanonicalJson {
       if (pairedHigh) {
         pos += 2;
       } else if (Character.isSurrogate(c)) {
-        throw new IllegalArgumentException("unpaired surrogate in step-up body");
+        throw new IllegalArgumentException("unpaired surrogate in canonical JSON");
       } else {
         pos++;
       }

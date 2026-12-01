@@ -13,6 +13,7 @@ pipeline {
     stage('Bootstrap')     { steps { sh 'make bootstrap' } }
     stage('Lint')          { steps { sh 'make lint' } }
     stage('Test')          { steps { sh 'make test' } }
+    stage('Packs')         { steps { sh 'make packs' } }
     stage('Secret scan')   { steps { sh 'make secrets' } }
     stage('SAST')          { steps { sh 'make sast' } }
     stage('SCA & config')  { steps { sh 'make sca' } }

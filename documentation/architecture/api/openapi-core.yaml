@@ -1928,7 +1928,17 @@ components:
           type: array
           items:
             type: object
-            required: [version, state]
+            required: [version, state, advisories]
             properties:
               version: { type: string }
               state: { enum: [published, advisory, superseded, withdrawn] }
+              advisories:
+                type: array
+                description: Advisories raised on this version (FR-PACK-10); assessments pinned to it are flagged and cannot complete.
+                items:
+                  type: object
+                  required: [severity, description, raisedAt]
+                  properties:
+                    severity: { enum: [low, medium, high, critical] }
+                    description: { type: string, maxLength: 4000 }
+                    raisedAt: { type: string, format: date-time }

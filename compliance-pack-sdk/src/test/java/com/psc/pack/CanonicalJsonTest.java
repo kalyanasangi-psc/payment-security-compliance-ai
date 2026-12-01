@@ -1,8 +1,9 @@
-package com.psc.core.identityaccess.internal.stepup;
+package com.psc.pack;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import com.psc.pack.json.CanonicalJson;
 import org.junit.jupiter.api.Test;
 import tools.jackson.databind.json.JsonMapper;
 

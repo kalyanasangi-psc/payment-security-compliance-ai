@@ -157,6 +157,16 @@ Implemented in `backend/src/main/resources/db/migration/` (Flyway, schema `psc`)
 | `identity_provider.verified_domains` | Email domains the platform verified for the IdP; required for guest acceptance (TM-59) |
 | Definer functions | `my_guest_invitations()`, `accept_guest_invitation(id, correlation)` (writes membership, audit and outbox in the inviting tenant atomically; re-activates an expired guest membership), `approve_step_up_recovery(...)` (checks the approver is an active tenant-wide org_admin and the requester's home membership), `tenant_member_credential_status()`, `purge_step_up_challenges(batch)`; owner-only write policies exist solely for these functions |
 
+### 2.11 Physical notes (increment 1.4, ADR-0033)
+
+| Aspect | Implementation (Flyway V4) |
+|---|---|
+| Platform pack tables (no tenant column) | `standard_source` (machine-readable register), `compliance_pack`, `pack_version` (state, bundle SHA-256, signing key id, signature, manifest, ranges, installer), `pack_artefact` (every pack file verbatim, generic — no pack-specific columns), `requirement` (enumeration source with ordinal, critical, assessable), `testing_procedure`, `rule_version` (definition, runtime range), `rules_runtime_version` (version, library digest, fact-schema digest), `pack_advisory` (append-only) |
+| Privileges | `psc_app`: SELECT only on platform pack tables; writes only by the `psc_pack_admin` operator role (insert, plus state changes on `pack_version`) |
+| Immutability | Triggers reject changes to pack content, requirements, rule versions and advisories; only `pack_version.state` changes; one published version per pack (partial unique index) |
+| Tenant tables (FORCE RLS) | `pack_entitlement` (operator role has its own policy to grant/revoke for any tenant); `rule_evaluation` (rule version, runtime version, SHA-256 of canonical inputs, status, outcome, reason; insert-only) |
+| Not stored | Pack signing private keys (never in the database or repository); evidence content in rule evaluations (only an input digest) |
+
 ## 3. Assessment status model (P06-S33)
 
 Seven independent dimensions per requirement, plus the assessment lifecycle. Each dimension changes only through Core's transition service (ADR-0025).

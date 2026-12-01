@@ -61,7 +61,9 @@ public enum Action {
   LIST_STEP_UP_RECOVERY_REQUESTS(
       "listStepUpRecoveryRequests", Access.ROLES, Set.of(ORG_ADMIN), false),
   DECIDE_STEP_UP_RECOVERY("decideStepUpRecovery", Access.ROLES, Set.of(ORG_ADMIN), true),
-  CANCEL_INVITATION("cancelInvitation", Access.ROLES, Set.of(ORG_ADMIN), false);
+  CANCEL_INVITATION("cancelInvitation", Access.ROLES, Set.of(ORG_ADMIN), false),
+  // Increment 1.4: packs the tenant is entitled to (FR-PACK-05).
+  LIST_ENTITLED_PACKS("listEntitledPacks", Access.ROLES, Roles.TENANT, false);
 
   /** Who may call an action. */
   public enum Access {

@@ -24,6 +24,14 @@
       "reason": "Licence text shipped in the jar (META-INF/LICENSE.md) is the MIT licence verbatim; the POM names it 'Bouncy Castle Licence'. Test scope only: transitive dependency of com.webauthn4j:webauthn4j-test (emulated WebAuthn authenticator); not on the runtime classpath. Any production use needs a new review.",
       "approvedBy": "Product owner (chat, increment 1.2b)",
       "date": "2026-12-01"
+    },
+    {
+      "package": "com.google.re2j:re2j",
+      "version": "1.8",
+      "licence": "(Go License)",
+      "reason": "POM names 'Go License' (https://golang.org/LICENSE), which is the BSD-3-Clause text; the jar carries no licence file. Runtime dependency of dev.cel:cel 0.15.0 (rules runtime, ADR-0007 amendment 1). A new re2j version needs a new review.",
+      "approvedBy": "Product owner (chat, increment 1.4)",
+      "date": "2026-12-01"
     }
   ]
 }

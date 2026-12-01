@@ -2,7 +2,6 @@ package com.psc.core.identityaccess.internal;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-import com.fasterxml.jackson.databind.JsonNode;
 import com.psc.core.shared.security.Authz;
 import com.psc.core.support.OpenApiSchemas;
 import com.tngtech.archunit.core.domain.JavaClasses;
@@ -18,6 +17,7 @@ import java.util.Map;
 import org.junit.jupiter.api.Test;
 import org.springframework.core.annotation.AnnotatedElementUtils;
 import org.springframework.web.bind.annotation.RequestMapping;
+import tools.jackson.databind.JsonNode;
 
 /**
  * Implemented operations agree with {@code openapi-core.yaml}: method + path map to the operation
@@ -40,8 +40,8 @@ class AuthzContractTest {
           result.put(
               op.getKey().toUpperCase() + " " + path.getKey(),
               new Operation(
-                  op.getValue().path("operationId").asText(),
-                  authz.path("action").asText(),
+                  op.getValue().path("operationId").asString(),
+                  authz.path("action").asString(),
                   authz.path("stepUp").asBoolean()));
         }
       }

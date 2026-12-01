@@ -55,7 +55,7 @@ class SessionFlowTest extends IntegrationTest {
         .contains("Path=/");
     HttpResponse<String> me = browser.get("/api/v1/me/memberships");
     assertThat(me.statusCode()).as(me.body()).isEqualTo(200);
-    assertThat(Json.read(me.body()).get(0).path("tenantName").asText()).isEqualTo(tenant.name());
+    assertThat(Json.read(me.body()).get(0).path("tenantName").asString()).isEqualTo(tenant.name());
   }
 
   @Test
@@ -64,7 +64,7 @@ class SessionFlowTest extends IntegrationTest {
     assertThat(response.statusCode()).isEqualTo(401);
     assertThat(response.headers().firstValue("Content-Type"))
         .hasValueSatisfying(v -> assertThat(v).contains("application/problem+json"));
-    assertThat(Json.read(response.body()).path("code").asText()).isEqualTo("UNAUTHENTICATED");
+    assertThat(Json.read(response.body()).path("code").asString()).isEqualTo("UNAUTHENTICATED");
   }
 
   @Test
@@ -183,7 +183,7 @@ class SessionFlowTest extends IntegrationTest {
         Json.read(browser.get("/api/v1/me/memberships").body())
             .get(0)
             .path("membershipId")
-            .asText();
+            .asString();
     HttpResponse<String> response =
         browser.post("/api/v1/auth/active-membership", "{\"membershipId\":\"" + home + "\"}");
     assertThat(response.statusCode()).as(response.body()).isEqualTo(204);
@@ -215,7 +215,7 @@ class SessionFlowTest extends IntegrationTest {
         browser.login(
             "stranger-" + UUID.randomUUID(), Fixtures.claims(tenant, "nobody@example.test", true));
     assertThat(done.statusCode()).isEqualTo(403);
-    assertThat(Json.read(done.body()).path("code").asText()).isEqualTo("LOGIN_DENIED");
+    assertThat(Json.read(done.body()).path("code").asString()).isEqualTo("LOGIN_DENIED");
     assertThat(browser.get("/api/v1/me/memberships").statusCode()).isEqualTo(401);
   }
 
@@ -272,7 +272,7 @@ class SessionFlowTest extends IntegrationTest {
     assertThat(browser.login(subject, claims).statusCode()).isEqualTo(302);
     HttpResponse<String> me = browser.get("/api/v1/me/memberships");
     assertThat(Json.read(me.body())).hasSize(1);
-    assertThat(Json.read(me.body()).get(0).path("tenantName").asText()).isEqualTo(tenant.name());
+    assertThat(Json.read(me.body()).get(0).path("tenantName").asString()).isEqualTo(tenant.name());
     assertThat(Json.read(me.body()).get(0).path("roles").toString())
         .doesNotContain("platform_admin");
   }
@@ -293,7 +293,7 @@ class SessionFlowTest extends IntegrationTest {
     HttpResponse<String> response =
         browser.post("/api/v1/auth/active-membership", "{\"membershipId\":\"" + membership + "\"}");
     assertThat(response.statusCode()).isEqualTo(403);
-    assertThat(Json.read(response.body()).path("code").asText()).isEqualTo("STEP_UP_REQUIRED");
+    assertThat(Json.read(response.body()).path("code").asString()).isEqualTo("STEP_UP_REQUIRED");
   }
 
   @Test
@@ -314,9 +314,9 @@ class SessionFlowTest extends IntegrationTest {
             "{\"email\":\"a@example.test\",\"kind\":\"member\",\"roles\":[\"org_admin\"],"
                 + "\"validTo\":null}");
     assertThat(grant.statusCode()).isEqualTo(403);
-    assertThat(Json.read(grant.body()).path("code").asText()).isEqualTo("STEP_UP_REQUIRED");
+    assertThat(Json.read(grant.body()).path("code").asString()).isEqualTo("STEP_UP_REQUIRED");
     HttpResponse<String> revoke = browser.delete("/api/v1/memberships/" + UUID.randomUUID());
-    assertThat(Json.read(revoke.body()).path("code").asText()).isEqualTo("STEP_UP_REQUIRED");
+    assertThat(Json.read(revoke.body()).path("code").asString()).isEqualTo("STEP_UP_REQUIRED");
   }
 
   @Test

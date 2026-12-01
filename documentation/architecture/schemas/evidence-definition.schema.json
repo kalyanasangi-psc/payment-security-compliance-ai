@@ -2,37 +2,188 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://schemas.example.invalid/psc/v1/evidence-definition.schema.json",
   "title": "Evidence requirement definitions (pack content)",
-  "description": "DRAFT v0.1. Source: P04-S17 (12 attributes, 7 collection methods), P07-S34, ADR-0025.",
+  "description": "DRAFT v0.2 (factKey added, increment 1.4). Source: P04-S17 (12 attributes, 7 collection methods), P07-S34, ADR-0025.",
   "type": "object",
-  "required": ["schemaVersion", "packId", "packVersion", "definitions"],
+  "required": [
+    "schemaVersion",
+    "packId",
+    "packVersion",
+    "definitions"
+  ],
   "properties": {
-    "schemaVersion": { "const": "1.0" },
-    "packId": { "$ref": "common.schema.json#/$defs/identifier" },
-    "packVersion": { "$ref": "common.schema.json#/$defs/semver" },
-    "definitions": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/definition" } }
+    "schemaVersion": {
+      "const": "1.0"
+    },
+    "packId": {
+      "$ref": "common.schema.json#/$defs/identifier"
+    },
+    "packVersion": {
+      "$ref": "common.schema.json#/$defs/semver"
+    },
+    "definitions": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "$ref": "#/$defs/definition"
+      }
+    }
   },
   "additionalProperties": false,
   "$defs": {
     "definition": {
       "type": "object",
-      "required": ["definitionId", "requirementIds", "testingProcedureIds", "evidenceType", "acceptableSources", "targetComponentTypes", "collectionMethods", "frequency", "coverage", "validityDays", "minTrustLevel", "humanReview"],
+      "required": [
+        "definitionId",
+        "requirementIds",
+        "testingProcedureIds",
+        "evidenceType",
+        "acceptableSources",
+        "targetComponentTypes",
+        "collectionMethods",
+        "frequency",
+        "coverage",
+        "validityDays",
+        "minTrustLevel",
+        "humanReview"
+      ],
       "properties": {
-        "definitionId": { "$ref": "common.schema.json#/$defs/identifier" },
-        "title": { "$ref": "common.schema.json#/$defs/shortText" },
-        "requirementIds": { "type": "array", "minItems": 1, "items": { "$ref": "common.schema.json#/$defs/identifier" } },
-        "testingProcedureIds": { "type": "array", "items": { "$ref": "common.schema.json#/$defs/identifier" } },
-        "evidenceType": { "enum": ["policy", "procedure", "configuration", "inventory", "diagram", "log_sample", "scan_report", "test_report", "interview_record", "observation_record", "attestation", "certificate", "code_finding", "sbom", "other"] },
-        "acceptableSources": { "type": "array", "minItems": 1, "items": { "type": "string", "maxLength": 100 } },
-        "targetComponentTypes": { "type": "array", "items": { "type": "string", "maxLength": 64 } },
-        "collectionMethods": { "type": "array", "minItems": 1, "uniqueItems": true, "items": { "$ref": "common.schema.json#/$defs/collectionMethod" } },
-        "collectorMappings": { "type": "array", "items": { "type": "object", "required": ["provider", "capability"], "properties": { "provider": { "type": "string", "maxLength": 64 }, "capability": { "type": "string", "maxLength": 128 } }, "additionalProperties": false } },
-        "frequency": { "enum": ["once_per_assessment", "quarterly", "semi_annual", "annual", "on_change", "continuous"] },
-        "coverage": { "enum": ["all_in_scope_components", "sample", "single", "per_environment"] },
-        "sampling": { "type": "string", "maxLength": 500 },
-        "validityDays": { "type": "integer", "minimum": 1, "maximum": 1095 },
-        "minTrustLevel": { "$ref": "common.schema.json#/$defs/trustLevel" },
-        "humanReview": { "type": "object", "required": ["required"], "properties": { "required": { "type": "boolean" }, "reviewerRole": { "type": "string", "maxLength": 100 } }, "additionalProperties": false },
-        "preparationAssistAllowed": { "type": "boolean", "description": "Draft generation allowed; drafts never count as implementation evidence (FR-EVP-05)." }
+        "definitionId": {
+          "$ref": "common.schema.json#/$defs/identifier"
+        },
+        "factKey": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9_]{0,63}$",
+          "description": "Name of this evidence under `facts.evidence` in rules (ADR-0007 amendment 1). Unique within the pack."
+        },
+        "title": {
+          "$ref": "common.schema.json#/$defs/shortText"
+        },
+        "requirementIds": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "common.schema.json#/$defs/identifier"
+          }
+        },
+        "testingProcedureIds": {
+          "type": "array",
+          "items": {
+            "$ref": "common.schema.json#/$defs/identifier"
+          }
+        },
+        "evidenceType": {
+          "enum": [
+            "policy",
+            "procedure",
+            "configuration",
+            "inventory",
+            "diagram",
+            "log_sample",
+            "scan_report",
+            "test_report",
+            "interview_record",
+            "observation_record",
+            "attestation",
+            "certificate",
+            "code_finding",
+            "sbom",
+            "other"
+          ]
+        },
+        "acceptableSources": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "string",
+            "maxLength": 100
+          }
+        },
+        "targetComponentTypes": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "maxLength": 64
+          }
+        },
+        "collectionMethods": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "$ref": "common.schema.json#/$defs/collectionMethod"
+          }
+        },
+        "collectorMappings": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "provider",
+              "capability"
+            ],
+            "properties": {
+              "provider": {
+                "type": "string",
+                "maxLength": 64
+              },
+              "capability": {
+                "type": "string",
+                "maxLength": 128
+              }
+            },
+            "additionalProperties": false
+          }
+        },
+        "frequency": {
+          "enum": [
+            "once_per_assessment",
+            "quarterly",
+            "semi_annual",
+            "annual",
+            "on_change",
+            "continuous"
+          ]
+        },
+        "coverage": {
+          "enum": [
+            "all_in_scope_components",
+            "sample",
+            "single",
+            "per_environment"
+          ]
+        },
+        "sampling": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "validityDays": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1095
+        },
+        "minTrustLevel": {
+          "$ref": "common.schema.json#/$defs/trustLevel"
+        },
+        "humanReview": {
+          "type": "object",
+          "required": [
+            "required"
+          ],
+          "properties": {
+            "required": {
+              "type": "boolean"
+            },
+            "reviewerRole": {
+              "type": "string",
+              "maxLength": 100
+            }
+          },
+          "additionalProperties": false
+        },
+        "preparationAssistAllowed": {
+          "type": "boolean",
+          "description": "Draft generation allowed; drafts never count as implementation evidence (FR-EVP-05)."
+        }
       },
       "additionalProperties": false
     }

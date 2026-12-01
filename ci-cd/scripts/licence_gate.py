@@ -122,6 +122,10 @@ def gradle_internal(lockfile: Path) -> set[str]:
 def cyclonedx_packages(sbom: Path) -> list[tuple[str, str, str]]:
     rows = []
     for comp in json.loads(sbom.read_text()).get("components", []):
+        # First-party code (group com.psc, e.g. the composite-build pack SDK) is not third-party
+        # licensing; npm and Python already exclude own packages the same way.
+        if comp.get("group", "") == "com.psc":
+            continue
         names = []
         for entry in comp.get("licenses") or []:
             lic = entry.get("license") or {}

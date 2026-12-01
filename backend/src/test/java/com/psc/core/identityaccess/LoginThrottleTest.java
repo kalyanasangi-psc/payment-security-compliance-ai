@@ -35,6 +35,6 @@ class LoginThrottleTest extends IntegrationTest {
         marker);
     HttpResponse<String> response = new Browser(port).get("/api/v1/auth/login");
     assertThat(response.statusCode()).isEqualTo(429);
-    assertThat(Json.read(response.body()).path("code").asText()).isEqualTo("LOGIN_THROTTLED");
+    assertThat(Json.read(response.body()).path("code").asString()).isEqualTo("LOGIN_THROTTLED");
   }
 }

@@ -2,7 +2,6 @@ package com.psc.core.identityaccess.stepup;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-import com.fasterxml.jackson.databind.JsonNode;
 import com.psc.core.support.Browser;
 import com.psc.core.support.Fixtures;
 import com.psc.core.support.Fixtures.Tenant;
@@ -17,6 +16,7 @@ import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Value;
+import tools.jackson.databind.JsonNode;
 
 /**
  * Membership grants, revocation and guest acceptance with step-up (ADR-0009 rev 3, ADR-0032 §9).
@@ -40,7 +40,7 @@ class MembershipGuestTest extends IntegrationTest {
         Json.read(
                 hostAdmin.browser().post("/api/v1/organizations", "{\"name\":\"Host Org\"}").body())
             .path("organizationId")
-            .asText();
+            .asString();
   }
 
   private HttpResponse<String> grant(String email, String kind, String role, int days) {
@@ -84,13 +84,13 @@ class MembershipGuestTest extends IntegrationTest {
     Passkey guestKey = new Passkey().enrol(guest.browser());
     JsonNode invitations = Json.read(guest.browser().get("/api/v1/me/invitations").body());
     assertThat(invitations).hasSize(1);
-    String invitationId = invitations.get(0).path("invitationId").asText();
+    String invitationId = invitations.get(0).path("invitationId").asString();
 
     HttpResponse<String> noStepUp =
         guest
             .browser()
             .post("/api/v1/me/invitations/" + invitationId + "/acceptance", "{}", Map.of());
-    assertThat(Json.read(noStepUp.body()).path("code").asText()).isEqualTo("STEP_UP_REQUIRED");
+    assertThat(Json.read(noStepUp.body()).path("code").asString()).isEqualTo("STEP_UP_REQUIRED");
     String accept =
         guestKey.approve(guest.browser(), "acceptInvitation", "invitation", invitationId, "{}");
     HttpResponse<String> accepted =
@@ -101,12 +101,12 @@ class MembershipGuestTest extends IntegrationTest {
                 "{}",
                 Map.of("X-Step-Up-Assertion", accept));
     assertThat(accepted.statusCode()).as(accepted.body()).isEqualTo(201);
-    String membershipId = Json.read(accepted.body()).path("membershipId").asText();
+    String membershipId = Json.read(accepted.body()).path("membershipId").asString();
 
     String switchBody = "{\"membershipId\":\"" + membershipId + "\"}";
     HttpResponse<String> switchNoStepUp =
         guest.browser().post("/api/v1/auth/active-membership", switchBody, Map.of());
-    assertThat(Json.read(switchNoStepUp.body()).path("code").asText())
+    assertThat(Json.read(switchNoStepUp.body()).path("code").asString())
         .isEqualTo("STEP_UP_REQUIRED");
     String enter =
         guestKey.approve(
@@ -137,7 +137,7 @@ class MembershipGuestTest extends IntegrationTest {
     Passkey guestKey = new Passkey().enrol(guest.browser());
     JsonNode visible = Json.read(guest.browser().get("/api/v1/me/invitations").body());
     assertThat(visible).hasSize(1);
-    String invitationId = visible.get(0).path("invitationId").asText();
+    String invitationId = visible.get(0).path("invitationId").asString();
 
     // Signed in again where the IdP no longer verifies the email: invitation hidden and refused.
     Browser unverified = new Browser(port);
@@ -185,7 +185,7 @@ class MembershipGuestTest extends IntegrationTest {
         Json.read(guest.browser().get("/api/v1/me/invitations").body())
             .get(0)
             .path("invitationId")
-            .asText();
+            .asString();
     String membershipId =
         Json.read(
                 guest
@@ -203,7 +203,7 @@ class MembershipGuestTest extends IntegrationTest {
                                 "{}")))
                     .body())
             .path("membershipId")
-            .asText();
+            .asString();
     String switchBody = "{\"membershipId\":\"" + membershipId + "\"}";
     guest
         .browser()
@@ -235,23 +235,23 @@ class MembershipGuestTest extends IntegrationTest {
   void separationOfDutiesAndLimitsAreEnforced() {
     HttpResponse<String> self =
         grant(hostAdmin.subject() + "@example.test", "member", "org_admin", 30);
-    assertThat(Json.read(self.body()).path("code").asText()).isEqualTo("SELF_GRANT");
+    assertThat(Json.read(self.body()).path("code").asString()).isEqualTo("SELF_GRANT");
     HttpResponse<String> tooLong =
         grant(
             "long-" + UUID.randomUUID() + "@example.test",
             "external_assessor",
             "external_assessor",
             100);
-    assertThat(Json.read(tooLong.body()).path("code").asText()).isEqualTo("INVALID_VALID_TO");
+    assertThat(Json.read(tooLong.body()).path("code").asString()).isEqualTo("INVALID_VALID_TO");
     HttpResponse<String> wrongRole =
         grant("role-" + UUID.randomUUID() + "@example.test", "external_assessor", "org_admin", 30);
-    assertThat(Json.read(wrongRole.body()).path("code").asText()).isEqualTo("ROLE_NOT_ALLOWED");
+    assertThat(Json.read(wrongRole.body()).path("code").asString()).isEqualTo("ROLE_NOT_ALLOWED");
 
     String ownMembership =
         Json.read(hostAdmin.browser().get("/api/v1/me/memberships").body())
             .get(0)
             .path("membershipId")
-            .asText();
+            .asString();
     HttpResponse<String> selfRevoke =
         hostAdmin
             .browser()
@@ -265,7 +265,7 @@ class MembershipGuestTest extends IntegrationTest {
                         "membership",
                         ownMembership,
                         "{}")));
-    assertThat(Json.read(selfRevoke.body()).path("code").asText()).isEqualTo("SELF_REVOKE");
+    assertThat(Json.read(selfRevoke.body()).path("code").asString()).isEqualTo("SELF_REVOKE");
   }
 
   @Test
@@ -275,7 +275,7 @@ class MembershipGuestTest extends IntegrationTest {
         Json.read(second.browser().get("/api/v1/me/memberships").body())
             .get(0)
             .path("membershipId")
-            .asText();
+            .asString();
     HttpResponse<String> revoked =
         hostAdmin
             .browser()
@@ -306,7 +306,7 @@ class MembershipGuestTest extends IntegrationTest {
         Json.read(guest.browser().get("/api/v1/me/invitations").body())
             .get(0)
             .path("invitationId")
-            .asText();
+            .asString();
     String membershipId =
         Json.read(
                 guest
@@ -324,7 +324,7 @@ class MembershipGuestTest extends IntegrationTest {
                                 "{}")))
                     .body())
             .path("membershipId")
-            .asText();
+            .asString();
     String switchBody = "{\"membershipId\":\"" + membershipId + "\"}";
     guest
         .browser()
@@ -431,10 +431,10 @@ class MembershipGuestTest extends IntegrationTest {
     grant(guest.subject() + "@example.test", "external_assessor", "external_assessor", 30);
     acceptAndEnter(guest, guestKey);
     HttpResponse<String> register = new Passkey().register(guest.browser(), guestKey);
-    assertThat(Json.read(register.body()).path("code").asText()).isEqualTo("SWITCH_TO_HOME");
+    assertThat(Json.read(register.body()).path("code").asString()).isEqualTo("SWITCH_TO_HOME");
     HttpResponse<String> recovery =
         guest.browser().post("/api/v1/me/step-up-recovery", "{\"reason\":\"x\"}", Map.of());
-    assertThat(Json.read(recovery.body()).path("code").asText()).isEqualTo("SWITCH_TO_HOME");
+    assertThat(Json.read(recovery.body()).path("code").asString()).isEqualTo("SWITCH_TO_HOME");
   }
 
   private String invitationIdFor(String email) {

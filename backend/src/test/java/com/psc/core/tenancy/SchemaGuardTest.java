@@ -156,4 +156,51 @@ class SchemaGuardTest extends IntegrationTest {
       }
     }
   }
+
+  /** Pack data is platform data: readable by psc_app, never writable by it (ADR-0033 §5). */
+  @Test
+  void appRoleCannotWritePackTables() throws Exception {
+    List<String> writable = new ArrayList<>();
+    String[] tables = {
+      "standard_source", "compliance_pack", "rules_runtime_version", "pack_version",
+          "pack_artefact",
+      "requirement", "testing_procedure", "rule_version", "pack_advisory", "pack_entitlement"
+    };
+    try (Connection c = Fixtures.superuser()) {
+      for (String table : tables) {
+        for (String privilege : new String[] {"INSERT", "UPDATE", "DELETE"}) {
+          try (var s =
+              c.prepareStatement(
+                  "SELECT CASE WHEN ? = 'DELETE' THEN has_table_privilege('psc_app', ?, 'DELETE')"
+                      + " ELSE has_any_column_privilege('psc_app', ?, ?) END")) {
+            s.setString(1, privilege);
+            s.setString(2, "psc." + table);
+            s.setString(3, "psc." + table);
+            s.setString(4, privilege);
+            try (ResultSet rs = s.executeQuery()) {
+              rs.next();
+              if (rs.getBoolean(1)) {
+                writable.add(table + " " + privilege);
+              }
+            }
+          }
+        }
+      }
+    }
+    assertThat(writable).isEmpty();
+  }
+
+  /** The runtime role inherits no other role's privileges. */
+  @Test
+  void appRoleIsNotAMemberOfOtherRoles() throws Exception {
+    try (Connection c = Fixtures.superuser();
+        ResultSet rs =
+            c.createStatement()
+                .executeQuery(
+                    "SELECT count(*) FROM pg_auth_members m JOIN pg_roles r ON r.oid = m.member"
+                        + " WHERE r.rolname = 'psc_app'")) {
+      rs.next();
+      assertThat(rs.getLong(1)).isZero();
+    }
+  }
 }

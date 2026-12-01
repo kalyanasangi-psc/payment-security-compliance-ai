@@ -105,3 +105,15 @@ Key question for every tool: **may we run it as part of a multi-tenant commercia
 | org.jetbrains:annotations | 26.1.0 | Apache-2.0 | Compile-only | Nullability annotations in webauthn4j signatures |
 | com.webauthn4j:webauthn4j-test | 0.32.0.RELEASE | Apache-2.0 | Test | Emulated authenticator |
 | org.bouncycastle:bcprov / bcpkix / bcutil (jdk18on) | 1.86 | MIT text (POM names it "Bouncy Castle Licence") | Test | Transitive of webauthn4j-test; recorded as approved per-package exceptions in `ci-cd/licence-exceptions.json` (product owner, 2026-12-01); production use needs a new review |
+
+## 7. Increment 1.4 additions (2026-12-01)
+
+| Component | Version | Licence | Scope | Note |
+|---|---|---|---|---|
+| dev.cel:cel (+ common, compiler, runtime, protobuf, v1alpha1) | 0.15.0 | Apache-2.0 | Runtime | CEL rules runtime (ADR-0007 amendment 1) |
+| com.google.guava, com.google.protobuf:protobuf-java, org.antlr:antlr4-runtime | as locked | Apache-2.0 / BSD-3-Clause | Runtime | Transitive of cel-java; passed the licence gate |
+| com.google.re2j:re2j | 1.8 | "Go License" = BSD-3-Clause text | Runtime | Transitive of cel-java; **approved per-package exception** (product owner, 2026-12-01) in `ci-cd/licence-exceptions.json` |
+| com.networknt:json-schema-validator | 3.0.9 | Apache-2.0 | Runtime (SDK) | Pack schema validation; remote fetching disabled |
+| org.assertj:assertj-core | 3.27.7 | Apache-2.0 | Test | 3.27.6 rejected by the SCA gate (CVE-2026-24400) |
+
+The licence gate skips first-party components (`com.psc` group, e.g. the composite-build pack SDK), as it already does for own npm and Python packages.

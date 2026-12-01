@@ -1,0 +1,87 @@
+{
+  "schemaVersion": "1.0",
+  "ruleId": "SDS-R-XEV-1.1",
+  "ruleVersion": "1.0.0",
+  "ruleType": "cross_evidence_consistency",
+  "standardId": "SDS",
+  "standardVersion": "1.0",
+  "requirementIds": [
+    "SDS-1.1",
+    "SDS-1.2"
+  ],
+  "testingProcedureRefs": [],
+  "sourceRef": {
+    "documentId": "SDS-STD",
+    "documentVersion": "1.0",
+    "location": "1"
+  },
+  "applicabilityCondition": "true",
+  "inputFacts": [
+    "evidence.encryption_config.encrypted",
+    "evidence.key_review.performed"
+  ],
+  "logic": {
+    "kind": "cel",
+    "expression": "facts.evidence.encryption_config.encrypted == facts.evidence.key_review.performed ? 'pass' : 'review'"
+  },
+  "expectedResult": "pass",
+  "failureRationale": "Encryption and key-review evidence disagree.",
+  "requiredEvidence": [
+    "SDS-EV-ENC",
+    "SDS-EV-KEYREV"
+  ],
+  "humanReview": {
+    "required": false
+  },
+  "effectiveDate": "2026-01-01",
+  "approval": {
+    "status": "approved",
+    "authoredBy": "synthetic-author",
+    "approvers": [
+      {
+        "principalId": "reviewer-a",
+        "role": "synthetic pack reviewer",
+        "qualification": "Synthetic reviewer A (test only)",
+        "approvedAt": "2026-11-30T10:00:00Z"
+      },
+      {
+        "principalId": "reviewer-b",
+        "role": "synthetic pack reviewer",
+        "qualification": "Synthetic reviewer B (test only)",
+        "approvedAt": "2026-11-30T10:05:00Z"
+      }
+    ]
+  },
+  "origin": "expert_authored",
+  "regressionCases": [
+    {
+      "caseId": "c1",
+      "facts": {
+        "evidence": {
+          "encryption_config": {
+            "encrypted": true
+          },
+          "key_review": {
+            "performed": true
+          }
+        }
+      },
+      "expected": "pass"
+    },
+    {
+      "caseId": "c2",
+      "facts": {
+        "evidence": {
+          "encryption_config": {
+            "encrypted": true
+          },
+          "key_review": {
+            "performed": false
+          }
+        }
+      },
+      "expected": "review"
+    }
+  ],
+  "rulesRuntime": ">=1.0.0 <2.0.0"
+}

@@ -14,3 +14,9 @@ paths = [
   '''(^|/)uv\.lock$''',
   '''(^|/)package-lock\.json$''',
 ]
+
+[[rules]]
+id = "ed25519-pkcs8-private-key"
+description = "Ed25519 private key in base64 PKCS#8 (pack signing keys, ADR-0033)"
+regex = '''MC4CAQAwBQYDK2VwBCIEI[A-Za-z0-9+/]{20,}={0,2}'''
+tags = ["key", "ed25519"]

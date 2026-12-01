@@ -38,7 +38,7 @@ class ScopedAdministratorTest extends IntegrationTest {
     String org =
         Json.read(wideAdmin.browser().post("/api/v1/organizations", "{\"name\":\"O\"}").body())
             .path("organizationId")
-            .asText();
+            .asString();
     product =
         Json.read(
                 wideAdmin
@@ -46,7 +46,7 @@ class ScopedAdministratorTest extends IntegrationTest {
                     .post("/api/v1/organizations/" + org + "/products", "{\"name\":\"P\"}")
                     .body())
             .path("productId")
-            .asText();
+            .asString();
     Users.SignedIn admin = Users.signIn(port, tenant, "org_admin");
     scopedKey = new Passkey().enrol(admin.browser());
     Fixtures.scopeToProducts(Fixtures.userId(tenant, admin.subject()), product);
@@ -54,7 +54,7 @@ class ScopedAdministratorTest extends IntegrationTest {
   }
 
   private static String code(HttpResponse<String> response) {
-    return Json.read(response.body()).path("code").asText();
+    return Json.read(response.body()).path("code").asString();
   }
 
   @Test
@@ -81,7 +81,7 @@ class ScopedAdministratorTest extends IntegrationTest {
         Json.read(wideAdmin.browser().get("/api/v1/me/memberships").body())
             .get(0)
             .path("membershipId")
-            .asText();
+            .asString();
     assertThat(
             code(
                 scoped.delete(

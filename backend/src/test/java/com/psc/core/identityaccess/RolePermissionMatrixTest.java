@@ -44,16 +44,24 @@ class RolePermissionMatrixTest extends IntegrationTest {
   /** Expected allowed roles per operation (approved matrix, increment 1.2). */
   private static final Map<String, Set<String>> EXPECTED =
       Map.of(
-          "listOrganizations", ALL,
-          "createOrganization", Set.of("org_admin"),
-          "listProducts", ALL,
-          "createProduct", Set.of("org_admin", "compliance_manager"),
-          "listEnvironments", ALL,
+          "listOrganizations",
+          ALL,
+          "createOrganization",
+          Set.of("org_admin"),
+          "listProducts",
+          ALL,
+          "createProduct",
+          Set.of("org_admin", "compliance_manager"),
+          "listEnvironments",
+          ALL,
           "createEnvironment",
-              Set.of("org_admin", "compliance_manager", "product_owner", "security_manager"),
-          "listTenantMemberships", Set.of("org_admin", "compliance_manager", "readonly_auditor"),
+          Set.of("org_admin", "compliance_manager", "product_owner", "security_manager"),
+          "listTenantMemberships",
+          Set.of("org_admin", "compliance_manager", "readonly_auditor"),
           "listAuditEvents",
-              Set.of("org_admin", "compliance_manager", "security_manager", "readonly_auditor"));
+          Set.of("org_admin", "compliance_manager", "security_manager", "readonly_auditor"),
+          "listEntitledPacks",
+          ALL);
 
   @Value("${local.server.port}")
   private int port;
@@ -69,12 +77,12 @@ class RolePermissionMatrixTest extends IntegrationTest {
     org =
         Json.read(admin.post("/api/v1/organizations", "{\"name\":\"M\"}").body())
             .path("organizationId")
-            .asText();
+            .asString();
     product =
         Json.read(
                 admin.post("/api/v1/organizations/" + org + "/products", "{\"name\":\"P\"}").body())
             .path("productId")
-            .asText();
+            .asString();
   }
 
   @Test
@@ -104,7 +112,8 @@ class RolePermissionMatrixTest extends IntegrationTest {
                             "{\"name\":\"" + java.util.UUID.randomUUID() + "\",\"kind\":\"test\"}")
                         .statusCode(),
             "listTenantMemberships", b -> b.get("/api/v1/memberships").statusCode(),
-            "listAuditEvents", b -> b.get("/api/v1/audit-events").statusCode());
+            "listAuditEvents", b -> b.get("/api/v1/audit-events").statusCode(),
+            "listEntitledPacks", b -> b.get("/api/v1/packs").statusCode());
     List<String> mismatches = new ArrayList<>();
     for (String role : ROLES) {
       Browser browser = Users.signIn(port, tenant, role).browser();

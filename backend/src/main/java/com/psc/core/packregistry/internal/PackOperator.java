@@ -1,0 +1,534 @@
+package com.psc.core.packregistry.internal;
+
+import com.psc.core.packregistry.internal.persistence.OperatorStore;
+import com.psc.pack.bundle.Bundle;
+import com.psc.pack.bundle.PackSignature;
+import com.psc.pack.bundle.PackVerifier;
+import com.psc.pack.cli.PscPack;
+import com.psc.pack.json.Json;
+import com.psc.pack.model.Issue;
+import com.psc.pack.rules.RulesRuntime;
+import com.psc.pack.schema.PackSchemas;
+import com.psc.pack.semver.Semver;
+import com.psc.pack.source.SourceRegister;
+import com.psc.pack.validate.PackChecks;
+import com.psc.pack.validate.PackContent;
+import com.psc.pack.validate.PackValidator;
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.security.MessageDigest;
+import java.sql.Connection;
+import java.sql.SQLException;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
+import java.util.UUID;
+import java.util.regex.Pattern;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import tools.jackson.core.JacksonException;
+import tools.jackson.databind.JsonNode;
+
+/**
+ * Operator commands for the pack registry (ADR-0033 §4–7). Interim until the admin listener: run by
+ * a platform operator with the {@code psc_pack_admin} database role; every outcome is written to
+ * the platform audit trail. Installation verifies, in order: fixed artifact location, operator
+ * digest, trusted signature, canonical bundle, schemas and cross-references, source register,
+ * approvals, lint and regression cases, compatibility, and that the operator is not an approver.
+ */
+public final class PackOperator {
+
+  /** Opens a connection of the pack operator role (transactions are managed here). */
+  @FunctionalInterface
+  public interface Connections {
+    Connection open() throws SQLException;
+  }
+
+  /** Result of a successful installation. */
+  public record Installed(UUID versionId, String packId, String packVersion, String sha256) {}
+
+  private static final Logger LOG = LoggerFactory.getLogger(PackOperator.class);
+
+  /** Same as the schema identifier (common.schema.json), so every valid pack can be installed. */
+  private static final Pattern PACK_ID = Pattern.compile("^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$");
+
+  /** Same as the schema semver. */
+  private static final Pattern VERSION =
+      Pattern.compile("^(0|[1-9]\\d*)\\.(0|[1-9]\\d*)\\.(0|[1-9]\\d*)(-[0-9A-Za-z.-]+)?$");
+
+  private static final Pattern SHA256 = Pattern.compile("^[a-f0-9]{64}$");
+  private static final Pattern OPERATOR = Pattern.compile("^[A-Za-z0-9][A-Za-z0-9._@-]{0,127}$");
+
+  private final Connections connections;
+  private final Path artifactDir;
+  private final PackVerifier verifier;
+  private final PackSchemas schemas = new PackSchemas();
+
+  public PackOperator(Connections connections, Path artifactDir, PackVerifier verifier) {
+    this.connections = connections;
+    this.artifactDir = artifactDir.toAbsolutePath().normalize();
+    this.verifier = verifier;
+  }
+
+  /** Installs a signed bundle from the artifact directory and publishes it. */
+  public Installed install(
+      String packId, String packVersion, String expectedSha256, String operator)
+      throws OperatorException {
+    boolean[] recorded = {false};
+    try {
+      return doInstall(packId, packVersion, expectedSha256, operator, recorded);
+    } finally {
+      // Any outcome not recorded below (an unexpected runtime failure) is still audited (L5).
+      if (!recorded[0]) {
+        refuse(
+            "installPack",
+            new OperatorException("UNEXPECTED_ERROR", "installation failed unexpectedly"),
+            Map.of("packId", packId, "packVersion", packVersion, "operator", operator));
+      }
+    }
+  }
+
+  private Installed doInstall(
+      String packId, String packVersion, String expectedSha256, String operator, boolean[] recorded)
+      throws OperatorException {
+    Map<String, Object> details = new LinkedHashMap<>();
+    details.put("packId", packId);
+    details.put("packVersion", packVersion);
+    details.put("operator", operator);
+    try {
+      require(PACK_ID.matcher(packId).matches(), "INVALID_INPUT", "invalid pack id");
+      require(VERSION.matcher(packVersion).matches(), "INVALID_INPUT", "invalid pack version");
+      require(SHA256.matcher(expectedSha256).matches(), "INVALID_INPUT", "invalid sha256");
+      require(OPERATOR.matcher(operator).matches(), "INVALID_INPUT", "invalid operator id");
+      Path bundlePath = artifactDir.resolve(Bundle.fileName(packId, packVersion)).normalize();
+      require(
+          artifactDir.equals(bundlePath.getParent()),
+          "INVALID_INPUT",
+          "bundle outside the artifact directory");
+      byte[] bytes = read(bundlePath, Bundle.MAX_BYTES);
+      String digest = Bundle.sha256Hex(bytes);
+      require(
+          MessageDigest.isEqual(
+              digest.getBytes(StandardCharsets.US_ASCII),
+              expectedSha256.getBytes(StandardCharsets.US_ASCII)),
+          "DIGEST_MISMATCH",
+          "bundle digest differs from the expected SHA-256");
+      PackSignature signature =
+          PackSignature.fromJson(read(Path.of(bundlePath + ".sig"), 16 * 1024));
+      require(
+          verifier.verify(signature, digest),
+          "SIGNATURE_INVALID",
+          "signature is not valid for a trusted key");
+      details.put("bundleSha256", digest);
+      details.put("signingKeyId", signature.keyId());
+      PackContent pack = Bundle.read(bytes);
+      require(
+          packId.equals(pack.packId()) && packVersion.equals(pack.packVersion()),
+          "PACK_MISMATCH",
+          "bundle manifest names another pack or version");
+      try (Connection c = connections.open()) {
+        c.setAutoCommit(false);
+        boolean committed = false;
+        try {
+          OperatorStore store = new OperatorStore(c);
+          store.lockPack(packId);
+          require(
+              store.version(packId, packVersion).isEmpty(),
+              "ALREADY_INSTALLED",
+              "version already installed");
+          Semver requested = Semver.parse(packVersion);
+          for (String installed : store.installedVersions(packId)) {
+            require(
+                requested.compareTo(Semver.parse(installed)) > 0,
+                "VERSION_NOT_NEWER",
+                "only versions newer than every installed version can be installed ("
+                    + installed
+                    + ")");
+          }
+          List<Issue> issues = new PackValidator(schemas).validate(pack, register(store));
+          RulesRuntime runtime = RulesRuntime.forVersion(RulesRuntime.CURRENT);
+          if (issues.isEmpty()) {
+            issues.addAll(PackChecks.lint(pack, runtime));
+            issues.addAll(PackChecks.test(pack, runtime));
+          }
+          if (issues.isEmpty()) {
+            issues.addAll(compat(pack, runtime));
+          }
+          if (!issues.isEmpty()) {
+            details.put(
+                "issues",
+                issues.stream()
+                    .map(i -> i.code() + " " + i.file() + " " + i.message())
+                    .limit(50)
+                    .toList());
+            throw new OperatorException(
+                "VALIDATION_FAILED", issues.size() + " validation issue(s)");
+          }
+          require(
+              !approvers(pack).contains(operator.toLowerCase(Locale.ROOT)),
+              "SOD_VIOLATION",
+              "the installer must not be an author or approver of the pack");
+          UUID versionId = store(store, pack, digest, signature, runtime, operator);
+          store.audit("installPack", "success", Json.MAPPER.writeValueAsString(details));
+          c.commit();
+          committed = true;
+          recorded[0] = true;
+          return new Installed(versionId, packId, packVersion, digest);
+        } finally {
+          if (!committed) {
+            c.rollback();
+          }
+        }
+      }
+    } catch (OperatorException e) {
+      recorded[0] = true;
+      refuse("installPack", e, details);
+      throw e;
+    } catch (IOException | SQLException | JacksonException | IllegalArgumentException e) {
+      recorded[0] = true;
+      boolean canonical = e.getMessage() != null && e.getMessage().contains("canonical");
+      OperatorException failure =
+          new OperatorException(
+              canonical ? "NOT_CANONICAL" : "INSTALL_ERROR",
+              "installation failed: " + e.getClass().getSimpleName());
+      refuse("installPack", failure, details);
+      throw failure;
+    }
+  }
+
+  private static List<Issue> compat(PackContent pack, RulesRuntime runtime) {
+    return PscPack.compat(pack, PscPack.PLATFORM_API, runtime.version());
+  }
+
+  private UUID store(
+      OperatorStore store,
+      PackContent pack,
+      String digest,
+      PackSignature signature,
+      RulesRuntime runtime,
+      String operator)
+      throws SQLException {
+    JsonNode manifest = pack.manifest();
+    String packId = pack.packId();
+    store.ensurePack(
+        packId,
+        manifest.path("standard").path("standardId").asString(""),
+        manifest
+            .path("displayName")
+            .path("en")
+            .asString(manifest.path("standard").path("name").asString(packId)));
+    var registered = store.runtimeDigests(runtime.version());
+    if (registered.isPresent()
+        && (!registered.get()[0].equals(runtime.libraryDigest())
+            || !registered.get()[1].equals(runtime.factSchemaDigest()))) {
+      // Same version number, different behaviour: never silently reuse a pinned version (L1).
+      throw new SQLException(
+          "rules runtime " + runtime.version() + " digest differs from the registered one");
+    }
+    store.ensureRuntime(runtime.version(), runtime.libraryDigest(), runtime.factSchemaDigest());
+    store.supersedePublished(packId);
+    UUID versionId = UUID.randomUUID();
+    store.insertVersion(
+        versionId,
+        packId,
+        pack.packVersion(),
+        manifest.path("standard").path("version").asString(""),
+        digest,
+        signature.keyId(),
+        signature.signature(),
+        Json.MAPPER.writeValueAsString(manifest),
+        manifest.path("compatibility").path("platformApi").asString(""),
+        manifest.path("compatibility").path("rulesRuntime").asString(""),
+        operator);
+    Map<String, String> kinds = PackValidator.kindsOf(manifest);
+    for (Map.Entry<String, JsonNode> file : pack.files().entrySet()) {
+      store.insertArtefact(
+          versionId,
+          file.getKey(),
+          kinds.getOrDefault(file.getKey(), "pack-manifest"),
+          Json.MAPPER.writeValueAsString(file.getValue()));
+    }
+    for (Map.Entry<String, String> e : kinds.entrySet()) {
+      JsonNode doc = pack.files().get(e.getKey());
+      if ("requirement-catalogue".equals(e.getValue())) {
+        int ordinal = 0;
+        for (JsonNode r : doc.path("requirements")) {
+          String id = r.path("requirementId").asString("");
+          store.insertRequirement(
+              versionId,
+              id,
+              r.has("parentId") ? r.path("parentId").asString("") : null,
+              r.path("level").asInt(1),
+              r.path("shortTitle").asString(""),
+              r.path("critical").asBoolean(false),
+              r.path("assessable").asBoolean(true),
+              ordinal++);
+          for (JsonNode p : r.path("testingProcedures")) {
+            List<String> types = new ArrayList<>();
+            p.path("procedureTypes").forEach(t -> types.add(t.asString("")));
+            store.insertProcedure(
+                versionId, p.path("procedureId").asString(""), id, types.toArray(String[]::new));
+          }
+        }
+      } else if ("rule".equals(e.getValue())) {
+        List<String> reqs = new ArrayList<>();
+        doc.path("requirementIds").forEach(r -> reqs.add(r.asString("")));
+        store.insertRule(
+            versionId,
+            doc.path("ruleId").asString(""),
+            doc.path("ruleVersion").asString(""),
+            doc.path("ruleType").asString(""),
+            reqs.toArray(String[]::new),
+            doc.path("rulesRuntime").asString(""),
+            Json.MAPPER.writeValueAsString(doc));
+      }
+    }
+    return versionId;
+  }
+
+  /** Every approver named in the manifest, rules and paraphrases. */
+  static Set<String> approvers(PackContent pack) {
+    Set<String> ids = new HashSet<>();
+    for (JsonNode file : pack.files().values()) {
+      collectApprovers(file, ids);
+    }
+    return ids;
+  }
+
+  private static void collectApprovers(JsonNode node, Set<String> ids) {
+    if (node.isObject()) {
+      for (JsonNode a : node.path("approval").path("approvers")) {
+        ids.add(a.path("principalId").asString("").toLowerCase(Locale.ROOT));
+      }
+      if (node.path("approval").has("authoredBy")) {
+        ids.add(node.path("approval").path("authoredBy").asString("").toLowerCase(Locale.ROOT));
+      }
+      for (Map.Entry<String, JsonNode> e : node.properties()) {
+        if (!"approval".equals(e.getKey())) {
+          collectApprovers(e.getValue(), ids);
+        }
+      }
+    } else if (node.isArray()) {
+      node.forEach(n -> collectApprovers(n, ids));
+    }
+  }
+
+  /** Raises an advisory on a published or superseded version (FR-PACK-10). */
+  public void raiseAdvisory(
+      String packId,
+      String packVersion,
+      String severity,
+      String description,
+      List<String> affectedRequirementIds,
+      String operator)
+      throws OperatorException {
+    Map<String, Object> details =
+        Map.of(
+            "packId",
+            packId,
+            "packVersion",
+            packVersion,
+            "severity",
+            severity,
+            "operator",
+            operator);
+    transition(
+        "raiseAdvisory",
+        details,
+        store -> {
+          require(OPERATOR.matcher(operator).matches(), "INVALID_INPUT", "invalid operator id");
+          require(
+              Set.of("low", "medium", "high", "critical").contains(severity),
+              "INVALID_INPUT",
+              "invalid severity");
+          require(
+              !description.isBlank() && description.length() <= 4000,
+              "INVALID_INPUT",
+              "invalid description");
+          var version =
+              store
+                  .version(packId, packVersion)
+                  .orElseThrow(() -> new OperatorException("NOT_FOUND", "unknown pack version"));
+          require(
+              store.setState(
+                  version.id(), List.of("published", "superseded", "advisory"), "advisory"),
+              "INVALID_STATE",
+              "advisories apply to published or superseded versions");
+          store.insertAdvisory(
+              version.id(),
+              severity,
+              description,
+              affectedRequirementIds.toArray(String[]::new),
+              operator);
+        });
+  }
+
+  /** Withdraws a version that is under advisory; withdrawn versions can never be pinned. */
+  public void withdraw(String packId, String packVersion, String operator)
+      throws OperatorException {
+    Map<String, Object> details =
+        Map.of("packId", packId, "packVersion", packVersion, "operator", operator);
+    transition(
+        "withdrawPack",
+        details,
+        store -> {
+          require(OPERATOR.matcher(operator).matches(), "INVALID_INPUT", "invalid operator id");
+          var version =
+              store
+                  .version(packId, packVersion)
+                  .orElseThrow(() -> new OperatorException("NOT_FOUND", "unknown pack version"));
+          require(
+              store.setState(version.id(), List.of("advisory"), "withdrawn"),
+              "INVALID_STATE",
+              "only versions under advisory can be withdrawn");
+        });
+  }
+
+  /** Entitles a tenant to a pack (FR-PACK-05). */
+  public void entitle(UUID tenantId, String packId, String operator) throws OperatorException {
+    Map<String, Object> details =
+        Map.of("tenantId", tenantId.toString(), "packId", packId, "operator", operator);
+    transition(
+        "entitlePack",
+        details,
+        store -> {
+          require(OPERATOR.matcher(operator).matches(), "INVALID_INPUT", "invalid operator id");
+          require(store.tenantExists(tenantId), "NOT_FOUND", "unknown tenant");
+          require(store.packExists(packId), "NOT_FOUND", "unknown pack");
+          store.entitle(tenantId, packId, operator);
+        });
+  }
+
+  public void revoke(UUID tenantId, String packId, String operator) throws OperatorException {
+    Map<String, Object> details =
+        Map.of("tenantId", tenantId.toString(), "packId", packId, "operator", operator);
+    transition(
+        "revokePackEntitlement",
+        details,
+        store -> {
+          require(OPERATOR.matcher(operator).matches(), "INVALID_INPUT", "invalid operator id");
+          require(store.revoke(tenantId, packId) > 0, "NOT_FOUND", "no such entitlement");
+        });
+  }
+
+  /** Loads the machine-readable source register into the platform table. */
+  public int syncSources(Path registerFile, String operator) throws OperatorException {
+    int[] count = {0};
+    transition(
+        "syncSourceRegister",
+        Map.of("operator", operator),
+        store -> {
+          require(OPERATOR.matcher(operator).matches(), "INVALID_INPUT", "invalid operator id");
+          JsonNode root;
+          try {
+            root = Json.parse(read(registerFile, 1024 * 1024));
+          } catch (IOException e) {
+            throw new OperatorException("INVALID_INPUT", "cannot read register file");
+          }
+          SourceRegister.fromJson(root);
+          List<String> present = new ArrayList<>();
+          root.path("entries").forEach(e -> present.add(e.path("registerEntryId").asString("")));
+          store.blockMissingSources(present.toArray(String[]::new));
+          for (JsonNode e : root.path("entries")) {
+            store.upsertSource(
+                e.path("registerEntryId").asString(""),
+                e.path("standardId").asString(""),
+                e.path("name").asString(""),
+                e.path("status").asString(""),
+                e.has("note") ? e.path("note").asString("") : null);
+            count[0]++;
+          }
+        });
+    return count[0];
+  }
+
+  @FunctionalInterface
+  private interface StoreAction {
+    void run(OperatorStore store) throws OperatorException, SQLException;
+  }
+
+  private void transition(String action, Map<String, Object> details, StoreAction work)
+      throws OperatorException {
+    boolean recorded = false;
+    try (Connection c = connections.open()) {
+      c.setAutoCommit(false);
+      boolean committed = false;
+      try {
+        OperatorStore store = new OperatorStore(c);
+        work.run(store);
+        store.audit(action, "success", Json.MAPPER.writeValueAsString(details));
+        c.commit();
+        committed = true;
+        recorded = true;
+      } finally {
+        if (!committed) {
+          c.rollback();
+        }
+      }
+    } catch (OperatorException e) {
+      recorded = true;
+      refuse(action, e, details);
+      throw e;
+    } catch (SQLException | IllegalArgumentException | JacksonException e) {
+      recorded = true;
+      OperatorException failure =
+          new OperatorException(
+              "OPERATOR_ERROR", action + " failed: " + e.getClass().getSimpleName());
+      refuse(action, failure, details);
+      throw failure;
+    } finally {
+      if (!recorded) {
+        refuse(
+            action,
+            new OperatorException("UNEXPECTED_ERROR", action + " failed unexpectedly"),
+            details);
+      }
+    }
+  }
+
+  /** Records a refusal in its own transaction (the change itself was rolled back). */
+  private void refuse(String action, OperatorException e, Map<String, Object> details) {
+    Map<String, Object> d = new HashMap<>(details);
+    d.put("code", e.code());
+    d.put("reason", e.getMessage());
+    try (Connection c = connections.open()) {
+      new OperatorStore(c).audit(action, "denied", Json.MAPPER.writeValueAsString(d));
+    } catch (SQLException | JacksonException auditFailure) {
+      // The refusal is still reported to the operator by the exception; the missing audit row is
+      // logged.
+      LOG.error("Could not audit refused {} ({})", action, e.code(), auditFailure);
+    }
+  }
+
+  private SourceRegister register(OperatorStore store) throws SQLException {
+    Map<String, SourceRegister.Entry> entries = new HashMap<>();
+    for (String[] row : store.sources()) {
+      entries.put(row[0], new SourceRegister.Entry(row[0], row[1], row[2]));
+    }
+    return new SourceRegister(entries);
+  }
+
+  private static byte[] read(Path path, long max) throws IOException {
+    if (!Files.isRegularFile(path) || Files.isSymbolicLink(path)) {
+      throw new IOException("not a regular file");
+    }
+    if (Files.size(path) > max) {
+      throw new IOException("file too large");
+    }
+    return Files.readAllBytes(path);
+  }
+
+  private static void require(boolean condition, String code, String message)
+      throws OperatorException {
+    if (!condition) {
+      throw new OperatorException(code, message);
+    }
+  }
+}

@@ -1,0 +1,105 @@
+package com.psc.core.support;
+
+import com.psc.core.packregistry.internal.PackOperator;
+import com.psc.pack.bundle.Bundle;
+import com.psc.pack.bundle.Ed25519;
+import com.psc.pack.json.Json;
+import com.psc.pack.validate.PackContent;
+import java.io.IOException;
+import java.io.UncheckedIOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.security.KeyPair;
+import java.sql.DriverManager;
+import java.util.HashMap;
+import java.util.Map;
+import java.util.function.UnaryOperator;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.node.ObjectNode;
+
+/** Builds, signs and stages synthetic pack bundles; drives the operator as psc_pack_admin. */
+public final class PackFixtures {
+
+  public static final Path REPO = Path.of("..").toAbsolutePath().normalize();
+  public static final String PACK_ADMIN_PASSWORD = "psc_pack_admin_local_only";
+  public static final String KEY_ID = "test-signing-1";
+
+  private final Path artifacts;
+  private final KeyPair trusted = Ed25519.generate();
+
+  public PackFixtures(Path artifacts) {
+    this.artifacts = artifacts;
+  }
+
+  public PackOperator operator() {
+    return new PackOperator(
+        () ->
+            DriverManager.getConnection(
+                Containers.jdbcUrl(), "psc_pack_admin", PACK_ADMIN_PASSWORD),
+        artifacts,
+        Ed25519.verifier(Map.of(KEY_ID, trusted.getPublic())));
+  }
+
+  public KeyPair trustedKey() {
+    return trusted;
+  }
+
+  public static PackContent load(String pack) {
+    try {
+      return PackContent.fromDirectory(REPO.resolve("compliance-packs").resolve(pack));
+    } catch (IOException e) {
+      throw new UncheckedIOException(e);
+    }
+  }
+
+  public static PackContent edit(PackContent pack, String file, UnaryOperator<ObjectNode> change) {
+    Map<String, JsonNode> files = new HashMap<>(pack.files());
+    files.put(file, change.apply((ObjectNode) pack.files().get(file).deepCopy()));
+    return new PackContent(files);
+  }
+
+  /** A copy of {@code pack} with every packVersion field set to {@code version}. */
+  public static PackContent withVersion(PackContent pack, String version) {
+    Map<String, JsonNode> files = new HashMap<>();
+    pack.files()
+        .forEach((path, doc) -> {
+          ObjectNode copy = (ObjectNode) doc.deepCopy();
+          if (copy.has("packVersion")) {
+            copy.put("packVersion", version);
+          }
+          files.put(path, copy);
+        });
+    return new PackContent(files);
+  }
+
+  /** Writes the bundle and a signature by {@code key}; returns the bundle SHA-256. */
+  public String stage(PackContent pack, KeyPair key) {
+    byte[] bytes = Bundle.build(pack);
+    return stageBytes(pack.packId(), pack.packVersion(), bytes, key);
+  }
+
+  public String stage(PackContent pack) {
+    return stage(pack, trusted);
+  }
+
+  public String stageBytes(String packId, String version, byte[] bytes, KeyPair key) {
+    try {
+      Files.createDirectories(artifacts);
+      Path file = artifacts.resolve(Bundle.fileName(packId, version));
+      Files.write(file, bytes);
+      String digest = Bundle.sha256Hex(bytes);
+      Files.writeString(
+          Path.of(file + ".sig"),
+          Ed25519.signer(KEY_ID, key.getPrivate()).sign(digest).toJson(),
+          StandardCharsets.UTF_8);
+      return digest;
+    } catch (IOException e) {
+      throw new UncheckedIOException(e);
+    }
+  }
+
+  public static JsonNode json(String text) {
+    return Json.parse(text);
+  }
+}

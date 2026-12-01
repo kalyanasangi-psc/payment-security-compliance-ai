@@ -1,6 +1,6 @@
 package com.psc.core.support;
 
-import com.psc.core.identityaccess.internal.stepup.CanonicalJson;
+import com.psc.pack.json.CanonicalJson;
 import com.webauthn4j.converter.util.ObjectConverter;
 import com.webauthn4j.data.AttestationConveyancePreference;
 import com.webauthn4j.data.AuthenticatorAssertionResponse;

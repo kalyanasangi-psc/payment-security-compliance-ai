@@ -62,8 +62,8 @@ Proposed increments (each planned in Plan Mode, small reviewable changes, securi
 |---|---|---|
 | 1.1 | Repository scaffolding per HLD §5; build tooling (Gradle, uv/pytest, Vite); CI skeleton with secret scan, SAST, SCA, SBOM; Gitleaks and `.claude` hooks | Green CI on an empty skeleton |
 | 1.2 | Core: tenancy, memberships, BFF sessions (ADR-0028), tenant context + FORCE RLS, audit insert path | Isolation and session suites pass |
-| 1.3 | Core: assessment lifecycle, transition service with guards G1–G15, review queue | Guard test suite passes |
-| 1.4 | Pack registry, schemas, `psc-pack` CLI, sample SDS-1 pack, rules runtime (CEL pilot) | Sample pack installs and assesses with no core change |
+| 1.3 | Core: assessment lifecycle, transition service with guards G1–G15, review queue (**built after 1.4**, product-owner decision 2026-12-01) | Guard test suite passes |
+| 1.4 | Pack registry, schemas, `psc-pack` CLI, sample SDS-1 (+ SDS-2) packs, rules runtime (CEL pilot) (**built before 1.3**) | Sample packs validate, install, enumerate and evaluate their rules with no pack-specific code; "assesses" completes in 1.3 |
 | 1.5 | Evidence pipeline: quarantine, scanner, microVM parser, DLP service | Malicious-file and DLP corpora pass |
 | 1.6 | AI service: LangGraph runtime, gateway (Bedrock, fake LLM locally), Core tool API, output sinks | Injection and tool-abuse suites pass on synthetic data |
 | 1.7 | Infrastructure: one cell in dev (IaC), KMS policies, DR drill | Gate #22 drill report |
@@ -132,4 +132,30 @@ Pre-requisites still open: B-03 launch geography (needed for 1.7), ADR-0014 IaC 
 **Not run / not covered:** UV-less assertions (not producible with the emulator); concurrent last-admin revocation; manual browser passkey test against `compose.yaml` (needs HTTPS or localhost and a real authenticator); Jenkins server run.
 
 **Next:** commit on request; increment 1.3 (assessment lifecycle and transition guards G1–G15). Open: platform procedure for verifying IdP email domains (with tenant provisioning).
+
+### Increment 1.4 — Pack registry, SDK/CLI, CEL rules runtime, signing (built before 1.3): **Implemented (2026-12-01)**
+
+| Item | Result |
+|---|---|
+| Decisions | Order swap 1.4 → 1.3; ADR-0033 (pack registry implementation, rev 1 after review); ADR-0007 amendment 1 (cel-java 0.15.0, facts and table conventions, deterministic limits instead of a wall-clock budget) |
+| SDK and CLI | `compliance-pack-sdk/` (Java 25, composite build into Core): schema validation (networknt 3.0.9, offline), cross-reference checks, source register, licensing mode, approvals with author exclusion, syntax-tree lint, regression tests, canonical bundles, Ed25519 signing; `psc-pack` (init, validate, lint, test, compat, bundle, diff; exit 0/1/2; JSON reports); dev-only `psc-pack-sign` |
+| Packs | SDS-1 (all 11 rule types) and SDS-2 (reference-only licensing) — synthetic; machine-readable source register (PCI sources blocked) |
+| Core | Flyway V4 (platform pack tables, entitlements, rule evaluations); audited operator command (install, advisory, withdraw, entitle/revoke, sync-sources) as `psc_pack_admin`; `GET /packs`; `RuleEvaluations` with pinned runtime versions and recorded evaluations |
+| Contract | `PackSummary` advisories; `rule.schema.json` fact-path patterns; `evidence-definition.schema.json` `factKey`; `common.schema.json` `approval.authoredBy` |
+| CI | `make packs` (Jenkins stage), SDK in lint/test/SCA/licence gate/SBOM, Claude post-edit `psc-pack validate`, Gitleaks rule for Ed25519 private keys |
+| Security review | `review/SECURITY_REVIEW_INCREMENT_1.4.md`: 6 medium, 12 low and test gaps fixed and re-tested; M6 partly a pre-production blocker |
+
+**Requirements touched:** FR-PACK-01…09, -11 (FR-PACK-10 advisory state; flagging assessments in 1.3); FR-RULE-01…06 (FR-RULE-05 linking to findings in 1.3); gate 18 static part (full compat and gate 19 migration with 1.3).
+
+**Exit evidence:** SDS-1 and SDS-2 validate, bundle, sign, install, enumerate and evaluate their rules with no pack-specific code (`NoPackSpecificCodeTest`); "assesses" completes in 1.3.
+
+**Commands run and results:** `make ci` (lint, tests, packs, Gitleaks, Semgrep, Trivy, licence gate 817 packages / 0 not allowed with the approved re2j and Bouncy Castle exceptions, SBOMs, Mermaid). SDK 43 tests; Core 137 tests (pack registry 11, schema guard 9, and the 1.2/1.2b suites).
+
+**Negative checks (run once, reverted):** signature verification disabled → tamper test fails; source-register check removed → blocked-source test fails.
+
+**Pre-production blocker (review 1.4 M6):** pack trust currently rests on one operator (operator-supplied trusted keys and artifact directory, self-asserted identity). Closed by the admin listener with workforce identity, IaC-managed trusted keys and artifact location, and the KMS signing service (1.7).
+
+**Observed once, not reproduced:** two 1.2 tests returned 403 on a CSRF-protected POST in one full run; later runs green; assertions now print the response body if it recurs.
+
+**Next:** increment 1.3 (assessment lifecycle and guards G1–G15 on real packs), then audit Merkle batching, then the admin listener.
 

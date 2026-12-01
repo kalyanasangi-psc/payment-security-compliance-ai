@@ -138,6 +138,21 @@ public final class Fixtures {
     }
   }
 
+  public static String text(String sql, Object... args) {
+    try (Connection c = superuser();
+        PreparedStatement s = c.prepareStatement(sql)) {
+      bind(c, s, args);
+      try (var rs = s.executeQuery()) {
+        if (!rs.next()) {
+          throw new IllegalStateException("no row: " + sql);
+        }
+        return rs.getString(1);
+      }
+    } catch (SQLException e) {
+      throw new IllegalStateException(e);
+    }
+  }
+
   public static long count(String sql, Object... args) {
     try (Connection c = superuser();
         PreparedStatement s = c.prepareStatement(sql)) {

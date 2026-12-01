@@ -48,6 +48,8 @@ dependencies {
     implementation("org.springframework.boot:spring-boot-starter-session-jdbc")
     implementation("org.flywaydb:flyway-database-postgresql")
     runtimeOnly("org.postgresql:postgresql")
+    // Increment 1.4: Compliance Pack SDK (composite build) for pack installation and rules (ADR-0033).
+    implementation("com.psc:compliance-pack-sdk")
     // Increment 1.2b: WebAuthn step-up (ADR-0032).
     implementation("com.webauthn4j:webauthn4j-core:0.32.0.RELEASE")
     // webauthn4j signatures carry JetBrains nullability annotations (compile-time only, Apache-2.0).
@@ -65,7 +67,8 @@ dependencies {
     testImplementation("org.testcontainers:testcontainers-junit-jupiter")
     testImplementation("org.testcontainers:testcontainers-postgresql")
     // Contract tests: validate responses against OpenAPI component schemas.
-    testImplementation("com.networknt:json-schema-validator:1.5.6")
+    testImplementation("com.networknt:json-schema-validator:3.0.9")
+    testImplementation("tools.jackson.dataformat:jackson-dataformat-yaml")
     // Emulated WebAuthn authenticator for step-up tests.
     testImplementation("com.webauthn4j:webauthn4j-test:0.32.0.RELEASE")
     // Module boundaries enforced with ArchUnit until Spring Modulith 2.2 (Boot 4.2 line) is GA.
@@ -75,6 +78,14 @@ dependencies {
 
 tasks.withType<JavaCompile> {
     options.compilerArgs.addAll(listOf("-Xlint:all", "-Werror", "-parameters"))
+}
+
+// Pack operator command (ADR-0033 §4): ./gradlew packOperator --args="install --pack ..."
+tasks.register<JavaExec>("packOperator") {
+    group = "application"
+    description = "Runs the audited pack operator command (install, advisory, withdraw, entitle, revoke, sync-sources)."
+    classpath = sourceSets["main"].runtimeClasspath
+    mainClass = "com.psc.core.packregistry.internal.PackOperatorMain"
 }
 
 tasks.withType<Test> {

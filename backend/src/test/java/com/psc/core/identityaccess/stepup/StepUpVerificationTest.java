@@ -54,7 +54,7 @@ class StepUpVerificationTest extends IntegrationTest {
   }
 
   private static String code(HttpResponse<String> response) {
-    return Json.read(response.body()).path("code").asText();
+    return Json.read(response.body()).path("code").asString();
   }
 
   @Test

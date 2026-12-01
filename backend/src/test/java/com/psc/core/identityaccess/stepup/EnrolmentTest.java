@@ -2,7 +2,6 @@ package com.psc.core.identityaccess.stepup;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-import com.fasterxml.jackson.databind.JsonNode;
 import com.psc.core.support.Browser;
 import com.psc.core.support.Fixtures;
 import com.psc.core.support.Fixtures.Tenant;
@@ -17,6 +16,7 @@ import java.util.Map;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Value;
+import tools.jackson.databind.JsonNode;
 
 /** Credential enrolment and removal (ADR-0028 §6, ADR-0032 §6–7). */
 class EnrolmentTest extends IntegrationTest {
@@ -32,7 +32,7 @@ class EnrolmentTest extends IntegrationTest {
     assertThat(registered.statusCode()).as(registered.body()).isEqualTo(201);
     JsonNode list = Json.read(user.browser().get("/api/v1/me/webauthn/credentials").body());
     assertThat(list).hasSize(1);
-    assertThat(list.get(0).path("status").asText()).isEqualTo("active");
+    assertThat(list.get(0).path("status").asString()).isEqualTo("active");
     assertThat(list.get(0).has("publicKey")).isFalse();
     assertThat(
             Fixtures.count(
@@ -48,7 +48,8 @@ class EnrolmentTest extends IntegrationTest {
     Passkey first = new Passkey().enrol(user.browser());
     HttpResponse<String> withoutStepUp = new Passkey().register(user.browser());
     assertThat(withoutStepUp.statusCode()).isEqualTo(403);
-    assertThat(Json.read(withoutStepUp.body()).path("code").asText()).isEqualTo("STEP_UP_REQUIRED");
+    assertThat(Json.read(withoutStepUp.body()).path("code").asString())
+        .isEqualTo("STEP_UP_REQUIRED");
     HttpResponse<String> withStepUp = new Passkey().register(user.browser(), first);
     assertThat(withStepUp.statusCode()).as(withStepUp.body()).isEqualTo(201);
   }
@@ -59,7 +60,8 @@ class EnrolmentTest extends IntegrationTest {
     HttpResponse<String> response =
         new Passkey().withoutUserVerificationFlag().register(user.browser());
     assertThat(response.statusCode()).isEqualTo(400);
-    assertThat(Json.read(response.body()).path("code").asText()).isEqualTo("INVALID_REGISTRATION");
+    assertThat(Json.read(response.body()).path("code").asString())
+        .isEqualTo("INVALID_REGISTRATION");
   }
 
   @Test
@@ -70,7 +72,7 @@ class EnrolmentTest extends IntegrationTest {
         Json.read(user.browser().get("/api/v1/me/webauthn/credentials").body())
             .get(0)
             .path("credentialId")
-            .asText();
+            .asString();
     HttpResponse<String> last = remove(user.browser(), first, firstId);
     assertThat(last.statusCode()).isEqualTo(409);
     assertThat(new Passkey().register(user.browser(), first).statusCode()).isEqualTo(201);
@@ -82,7 +84,7 @@ class EnrolmentTest extends IntegrationTest {
     Users.SignedIn user = Users.signIn(port, Fixtures.tenant("en5"), "evidence_contributor");
     HttpResponse<String> options =
         user.browser().post("/api/v1/me/webauthn/registration-options", "{}", Map.of());
-    String registrationId = Json.read(options.body()).path("registrationId").asText();
+    String registrationId = Json.read(options.body()).path("registrationId").asString();
     Fixtures.exec(
         "UPDATE psc.step_up_challenge SET used_at = now() WHERE id = ?",
         UUID.fromString(registrationId));
@@ -128,7 +130,8 @@ class EnrolmentTest extends IntegrationTest {
     Browser browser = new Browser(port);
     browser.login(subject, Fixtures.claimsWithoutAuthTime(tenant, email, true));
     HttpResponse<String> response = new Passkey().register(browser);
-    assertThat(Json.read(response.body()).path("code").asText()).isEqualTo("ENROLMENT_NOT_ALLOWED");
+    assertThat(Json.read(response.body()).path("code").asString())
+        .isEqualTo("ENROLMENT_NOT_ALLOWED");
   }
 
   @Test
