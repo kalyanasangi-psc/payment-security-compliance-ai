@@ -1,13 +1,15 @@
 package com.psc.core.packregistry;
 
 import java.util.List;
+import java.util.Set;
 import java.util.UUID;
 
 /**
- * Public pack-administration API for the admin listener (ADR-0034 §5). Every call acts for the
- * given operator identities (lower-cased email and IdP subject of each acting operator); none may
- * be an author or approver of the pack. Bundles are read only from the configured artifact location
- * and verified against the configured trusted keys.
+ * Public pack-administration API for the admin listener (ADR-0034 §5). Install and withdrawal act
+ * for the acting operators, each given by its namespaced identities ({@code workforce:<subject>},
+ * {@code email:<verified address>}); none may be an author or approver of the pack, and each must
+ * be comparable with the pack's principals (review 1.3c M5). Bundles are read only from the
+ * configured artifact location and verified against the configured trusted keys.
  */
 public interface PackAdministration {
 
@@ -31,7 +33,11 @@ public interface PackAdministration {
    * attribution recorded on the version: the acting operator ids, comma-separated.
    */
   void checkInstall(
-      String packId, String packVersion, String sha256, List<String> operators, String installedBy);
+      String packId,
+      String packVersion,
+      String sha256,
+      List<Set<String>> operators,
+      String installedBy);
 
   /**
    * Installs after approval; checks everything again. Must run inside the approval's admin
@@ -39,12 +45,19 @@ public interface PackAdministration {
    * version id.
    */
   UUID install(
-      String packId, String packVersion, String sha256, List<String> operators, String installedBy);
+      String packId,
+      String packVersion,
+      String sha256,
+      List<Set<String>> operators,
+      String installedBy);
 
   /** True when the version exists and is under advisory (the only withdrawable state). */
   boolean withdrawable(String packId, String packVersion);
 
-  void withdraw(String packId, String packVersion, List<String> operators);
+  /** Request-time separation check for a withdrawal; changes nothing. */
+  void checkWithdrawal(String packId, String packVersion, List<Set<String>> operators);
+
+  void withdraw(String packId, String packVersion, List<Set<String>> operators);
 
   void raiseAdvisory(
       String packId,

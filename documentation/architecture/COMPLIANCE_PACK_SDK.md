@@ -58,7 +58,7 @@ The 16 SDK providers of P02-S07 are satisfied **declaratively** in the initial p
 2. Scaffold: `psc-pack init --standard <id> --version <v>`.
 3. Author catalogue, rules, definitions and templates as JSON (YAML accepted and normalised).
 4. Run `psc-pack validate` and `psc-pack test` locally and in CI.
-5. Submit for review; two qualified approvers (author excluded) approve the exact bundle digest.
+5. Submit for review; two qualified approvers (author excluded) approve the exact bundle digest. Authors and approvers are named as principals: `email:<lower-case address>` or `workforce:<workforce IdP subject>`, one principal per person (ADR-0033 amendment 1). Operators who install or withdraw the pack may not be one of them, and need a verified e-mail when the pack names e-mail principals.
 6. The pack-signing service signs; the registry installs and checks compatibility.
 7. Publish to selected environments; entitle tenants.
 

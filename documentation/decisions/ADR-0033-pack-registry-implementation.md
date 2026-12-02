@@ -26,3 +26,32 @@
 
 **Note · 2026-12-02 (increment 1.3c, ADR-0034).** The operator-identity part of review 1.4 M6 is closed: pack install and withdrawal are two-person requests on the admin listener, made and approved by authenticated workforce operators with step-up. The operator command is restricted to the `local` and `test` profiles. IaC-managed trusted keys, the artifact bucket and the KMS signer remain in 1.7.
 
+## Amendment 1 — Namespaced approval principals (approved 2026-12-02)
+
+| Status | **Approved** 2026-12-02 by the product owner (plan for review 1.3c M5; chat choice: namespaced e-mail and workforce subject) |
+|---|---|
+
+Packs named their authors and approvers with free-form identifiers, and Core compared them with the installing operators' identities as lower-cased strings. A mismatch in form (`a.smith` against `a.smith@corp.com`), or an operator without a verified e-mail, let the separation of duties of §4 and ADR-0034 §5 fail open (review 1.3c M5).
+
+1. **Principal format (pack format change; `common.schema.json` v0.3).** `approval.authoredBy` and `approval.approvers[].principalId` are principals:
+   - `email:<lower-case address>`, for any qualified person, including external reviewers;
+   - `workforce:<workforce IdP subject>`, for platform operators.
+
+   Un-namespaced values fail schema validation and the SDK check (`PRINCIPAL_FORMAT`). Distinct approvers and author-not-approver are compared in canonical form (e-mail lower case, subject exact).
+2. **Operator identities.** At workforce sign-in an operator carries `workforce:<subject>`, plus `email:<address>` only when the IdP verified the e-mail. The dev/test pack command takes the same namespaced form.
+3. **Separation of duties, per acting operator.** It applies to the requester and the approver of an install or withdrawal, each on its own identity set, at request time and again at approval. It is refused in two cases:
+   - `SOD_VIOLATION`: one of the operator's identities equals one of the pack's principals;
+   - `SOD_UNVERIFIABLE` (fail closed):
+     - the pack names a kind of principal the operator has no identity of (`email:` without a verified e-mail; `workforce:` without a workforce subject);
+     - the pack's stored principals cannot be compared, for example a version installed before this amendment.
+
+   Identities are ASCII only and are never case-folded from non-ASCII. A verified IdP e-mail outside the principal format counts as no verified e-mail.
+4. **Synthetic content.** SDS-1, SDS-2 and the schema examples use `email:…@packs.example.test` principals.
+
+**Residuals.**
+- Versions installed before this amendment cannot be withdrawn through the admin listener until they are reinstalled in the new format (they fail closed). Only synthetic content exists today.
+- `workforce:` principals are not bound to an issuer. They match the configured workforce IdP's subjects, so they must be rewritten after a workforce IdP change.
+- Plus-addressing and provider-specific e-mail aliases are not normalised.
+- Platform audit details of pack actions hold every acting identity (including verified e-mails), and audit rows are immutable. Whether to record operator ids only is open for the privacy and security owner.
+- A person listed under two different principals (an e-mail in one place, a workforce subject in another), or an operator whose verified workforce e-mail differs from the e-mail a pack names for them, cannot be matched automatically. Pack reviewers must name each person by one principal, preferably the e-mail their workforce IdP verifies.
+

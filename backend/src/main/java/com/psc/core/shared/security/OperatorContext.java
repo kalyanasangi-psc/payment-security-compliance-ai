@@ -8,8 +8,9 @@ import java.util.UUID;
  * The signed-in platform operator on the admin listener (ADR-0034 §3). Built by Core from the admin
  * session only; operators have no tenant and no tenant context.
  *
- * @param identities lower-cased identifiers used for segregation of duties against pack authors and
- *     approvers (email and IdP subject)
+ * @param identities namespaced identities used for separation of duties against pack authors and
+ *     approvers: {@code workforce:<IdP subject>} (exact) and, when verified, {@code
+ *     email:<lower-case address>} (ADR-0033 amendment 1)
  * @param roles effective roles: the IdP groups at sign-in intersected with the roles a different
  *     platform_admin approved (re-review N-M1); for a pending operator, the IdP roles (it may only
  *     use the actions allowed while pending)

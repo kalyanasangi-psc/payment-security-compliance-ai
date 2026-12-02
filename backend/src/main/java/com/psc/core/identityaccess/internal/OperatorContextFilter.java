@@ -62,7 +62,7 @@ class OperatorContextFilter extends OncePerRequestFilter {
                 ? idpRoles.stream()
                     .filter(r -> state.get().approvedRoles().contains(r.code()))
                     .collect(Collectors.toUnmodifiableSet())
-                : idpRoles;
+                : Set.of(); // pending: no effective role (re-review 2, finding 6)
         OperatorContextHolder.bind(
             new OperatorContext(
                 operator.operatorId(), effective, operator.identities(), active, idpRoles));

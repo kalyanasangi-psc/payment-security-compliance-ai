@@ -21,13 +21,18 @@ public final class Operators {
 
   /** Workforce claims: verified email, groups and a fresh auth_time. */
   public static String claims(String email, List<String> groups) {
+    return claims(email, true, groups);
+  }
+
+  /** Workforce claims with a chosen {@code email_verified}. */
+  public static String claims(String email, boolean emailVerified, List<String> groups) {
     return Passkey.json()
         .writeValueAsString(
             Map.of(
                 "email",
                 email,
                 "email_verified",
-                true,
+                emailVerified,
                 "groups",
                 groups,
                 "auth_time",
@@ -46,9 +51,20 @@ public final class Operators {
 
   /** Signs in an operator with a chosen IdP subject (for segregation-of-duties tests). */
   public static Operator signInAs(int adminPort, String subject, String... groups) {
-    String email = subject.toLowerCase(java.util.Locale.ROOT) + "@ops.example.test";
+    return signInWithEmail(
+        adminPort,
+        subject,
+        subject.toLowerCase(java.util.Locale.ROOT) + "@ops.example.test",
+        true,
+        groups);
+  }
+
+  /** Signs in an active operator with a chosen e-mail, verified or not (pack SoD tests). */
+  public static Operator signInWithEmail(
+      int adminPort, String subject, String email, boolean emailVerified, String... groups) {
     Browser browser = Browser.admin(adminPort);
-    HttpResponse<String> done = login(browser, subject, claims(email, List.of(groups)));
+    HttpResponse<String> done =
+        login(browser, subject, claims(email, emailVerified, List.of(groups)));
     if (done.statusCode() != 302) {
       throw new IllegalStateException(
           "operator sign-in failed: " + done.statusCode() + " " + done.body());

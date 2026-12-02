@@ -112,7 +112,10 @@ class OperatorSignIn implements AuthenticationSuccessHandler, AuthenticationFail
       return;
     }
     String email =
-        user.getEmail() == null || !Boolean.TRUE.equals(user.getEmailVerified())
+        user.getEmail() == null
+                || !Boolean.TRUE.equals(user.getEmailVerified())
+                // Non-ASCII before folding (review M5, L-1): treated as no verified e-mail.
+                || !user.getEmail().chars().allMatch(c -> c < 0x80)
             ? null
             : user.getEmail().toLowerCase(Locale.ROOT);
     java.util.UUID id = operators.upsert(issuer, user.getSubject(), email);
@@ -121,9 +124,20 @@ class OperatorSignIn implements AuthenticationSuccessHandler, AuthenticationFail
       return;
     }
     Set<String> identities = new HashSet<>();
-    identities.add(user.getSubject().toLowerCase(Locale.ROOT));
-    if (email != null) {
-      identities.add(email);
+    // Namespaced, compared with pack principals (review 1.3c M5): the subject exactly as the
+    // workforce IdP issues it; the e-mail only when the IdP verified it.
+    String workforce = "workforce:" + user.getSubject();
+    if (com.psc.pack.validate.PackValidator.canonicalPrincipal(workforce) == null) {
+      deny(request, response, "invalid_subject");
+      return;
+    }
+    identities.add(workforce);
+    // A verified e-mail outside the principal format (non-ASCII, unusual characters) counts as no
+    // verified e-mail: SOD_UNVERIFIABLE then applies only to packs naming e-mail principals
+    // (review M5, findings L-1, L-2).
+    if (email != null
+        && com.psc.pack.validate.PackValidator.canonicalPrincipal("email:" + email) != null) {
+      identities.add("email:" + email);
     }
     sessions.rotate(
         new OperatorAuthentication(

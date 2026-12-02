@@ -159,16 +159,20 @@ public final class Browser {
 
   private HttpResponse<String> send(HttpRequest request, boolean ours) {
     HttpRequest withCookies = request;
-    if (ours && !cookies.isEmpty()) {
+    String cookieHeader;
+    // Concurrency tests share one browser across threads.
+    synchronized (cookies) {
+      cookieHeader =
+          cookies.isEmpty()
+              ? null
+              : String.join(
+                  "; ",
+                  cookies.entrySet().stream().map(e -> e.getKey() + "=" + e.getValue()).toList());
+    }
+    if (ours && cookieHeader != null) {
       withCookies =
           HttpRequest.newBuilder(request, (name, value) -> true)
-              .header(
-                  "Cookie",
-                  String.join(
-                      "; ",
-                      cookies.entrySet().stream()
-                          .map(e -> e.getKey() + "=" + e.getValue())
-                          .toList()))
+              .header("Cookie", cookieHeader)
               .build();
     }
     try {
@@ -186,6 +190,12 @@ public final class Browser {
   }
 
   private void remember(List<String> setCookies) {
+    synchronized (cookies) {
+      rememberLocked(setCookies);
+    }
+  }
+
+  private void rememberLocked(List<String> setCookies) {
     for (String header : setCookies) {
       String pair = header.split(";", 2)[0];
       int eq = pair.indexOf('=');

@@ -56,7 +56,8 @@ class PackRegistryTest extends IntegrationTest {
     packs = new PackFixtures(artifacts);
     operator = packs.operator();
     operator.syncSources(
-        PackFixtures.REPO.resolve("compliance-packs/source-register.json"), "ops.alice");
+        PackFixtures.REPO.resolve("compliance-packs/source-register.json"),
+        "email:ops.alice@ops.example.test");
     suffix = UUID.randomUUID().toString().substring(0, 8);
   }
 
@@ -95,7 +96,11 @@ class PackRegistryTest extends IntegrationTest {
     for (String name : List.of("sds-1", "sds-2")) {
       PackContent pack = unique(name);
       var installed =
-          operator.install(pack.packId(), pack.packVersion(), packs.stage(pack), "ops.alice");
+          operator.install(
+              pack.packId(),
+              pack.packVersion(),
+              packs.stage(pack),
+              "email:ops.alice@ops.example.test");
       assertThat(
               Fixtures.count(
                   "SELECT count(*) FROM psc.requirement WHERE pack_version_id = ?",
@@ -124,8 +129,12 @@ class PackRegistryTest extends IntegrationTest {
   void tamperedOrMisdeclaredBundlesAreRefusedAndAudited() throws Exception {
     PackContent pack = unique("sds-2");
     String digest = packs.stage(pack);
-    assertThatThrownBy(
-            () -> operator.install(pack.packId(), pack.packVersion(), "0".repeat(64), "ops.alice"))
+    assertThatThrownBy(() ->
+            operator.install(
+                pack.packId(),
+                pack.packVersion(),
+                "0".repeat(64),
+                "email:ops.alice@ops.example.test"))
         .extracting(e -> ((OperatorException) e).code())
         .isEqualTo("DIGEST_MISMATCH");
 
@@ -141,15 +150,20 @@ class PackRegistryTest extends IntegrationTest {
     String tamperedDigest = Bundle.sha256Hex(tampered);
     java.nio.file.Files.write(
         artifacts.resolve(Bundle.fileName(pack.packId(), pack.packVersion())), tampered);
-    assertThatThrownBy(
-            () -> operator.install(pack.packId(), pack.packVersion(), tamperedDigest, "ops.alice"))
+    assertThatThrownBy(() ->
+            operator.install(
+                pack.packId(),
+                pack.packVersion(),
+                tamperedDigest,
+                "email:ops.alice@ops.example.test"))
         .extracting(e -> ((OperatorException) e).code())
         .as("bundle changed after signing")
         .isEqualTo("SIGNATURE_INVALID");
 
     String untrusted = packs.stage(pack, Ed25519.generate());
-    assertThatThrownBy(
-            () -> operator.install(pack.packId(), pack.packVersion(), untrusted, "ops.alice"))
+    assertThatThrownBy(() ->
+            operator.install(
+                pack.packId(), pack.packVersion(), untrusted, "email:ops.alice@ops.example.test"))
         .extracting(e -> ((OperatorException) e).code())
         .isEqualTo("SIGNATURE_INVALID");
     assertThat(digest).isNotEqualTo(tamperedDigest);
@@ -172,8 +186,9 @@ class PackRegistryTest extends IntegrationTest {
               return m;
             });
     String d1 = packs.stage(blocked);
-    assertThatThrownBy(
-            () -> operator.install(blocked.packId(), blocked.packVersion(), d1, "ops.alice"))
+    assertThatThrownBy(() ->
+            operator.install(
+                blocked.packId(), blocked.packVersion(), d1, "email:ops.alice@ops.example.test"))
         .extracting(e -> ((OperatorException) e).code())
         .isEqualTo("VALIDATION_FAILED");
     assertThat(
@@ -192,8 +207,12 @@ class PackRegistryTest extends IntegrationTest {
               return m;
             });
     String d2 = packs.stage(extensions);
-    assertThatThrownBy(
-            () -> operator.install(extensions.packId(), extensions.packVersion(), d2, "ops.alice"))
+    assertThatThrownBy(() ->
+            operator.install(
+                extensions.packId(),
+                extensions.packVersion(),
+                d2,
+                "email:ops.alice@ops.example.test"))
         .extracting(e -> ((OperatorException) e).code())
         .isEqualTo("VALIDATION_FAILED");
     assertThat(
@@ -205,17 +224,37 @@ class PackRegistryTest extends IntegrationTest {
 
     PackContent fine = PackFixtures.withVersion(unique("sds-2"), "1.0.0");
     String d3 = packs.stage(fine);
-    for (String conflicted : List.of("reviewer-c", "Reviewer-C", "synthetic-author")) {
+    for (String conflicted :
+        List.of(
+            "email:reviewer-c@packs.example.test",
+            "EMAIL:Reviewer-C@Packs.Example.Test",
+            "email:synthetic-author@packs.example.test")) {
       assertThatThrownBy(() -> operator.install(fine.packId(), fine.packVersion(), d3, conflicted))
           .extracting(e -> ((OperatorException) e).code())
           .as("installer %s is an approver or the author (any case)", conflicted)
           .isEqualTo("SOD_VIOLATION");
     }
-    assertThatThrownBy(() -> operator.install("../" + fine.packId(), "1.0.0", d3, "ops.alice"))
+    // Review 1.3c M5: identities are namespaced, and an operator without a verified e-mail
+    // cannot be compared with e-mail principals (fail closed).
+    for (String bare : List.of("reviewer-c", "synthetic-author", "ops.alice")) {
+      assertThatThrownBy(() -> operator.install(fine.packId(), fine.packVersion(), d3, bare))
+          .extracting(e -> ((OperatorException) e).code())
+          .as("un-namespaced installer %s", bare)
+          .isEqualTo("INVALID_INPUT");
+    }
+    assertThatThrownBy(
+            () -> operator.install(fine.packId(), fine.packVersion(), d3, "workforce:ops-alice-1"))
+        .extracting(e -> ((OperatorException) e).code())
+        .isEqualTo("SOD_UNVERIFIABLE");
+    assertThatThrownBy(() ->
+            operator.install(
+                "../" + fine.packId(), "1.0.0", d3, "email:ops.alice@ops.example.test"))
         .extracting(e -> ((OperatorException) e).code())
         .isEqualTo("INVALID_INPUT");
-    operator.install(fine.packId(), fine.packVersion(), d3, "ops.alice");
-    assertThatThrownBy(() -> operator.install(fine.packId(), fine.packVersion(), d3, "ops.alice"))
+    operator.install(fine.packId(), fine.packVersion(), d3, "email:ops.alice@ops.example.test");
+    assertThatThrownBy(() ->
+            operator.install(
+                fine.packId(), fine.packVersion(), d3, "email:ops.alice@ops.example.test"))
         .extracting(e -> ((OperatorException) e).code())
         .isEqualTo("ALREADY_INSTALLED");
   }
@@ -229,8 +268,9 @@ class PackRegistryTest extends IntegrationTest {
             .replaceFirst("\\{", "{ ")
             .getBytes(StandardCharsets.UTF_8);
     String digest = packs.stageBytes(pack.packId(), pack.packVersion(), pretty, packs.trustedKey());
-    assertThatThrownBy(
-            () -> operator.install(pack.packId(), pack.packVersion(), digest, "ops.alice"))
+    assertThatThrownBy(() ->
+            operator.install(
+                pack.packId(), pack.packVersion(), digest, "email:ops.alice@ops.example.test"))
         .extracting(e -> ((OperatorException) e).code())
         .isEqualTo("NOT_CANONICAL");
   }
@@ -238,13 +278,16 @@ class PackRegistryTest extends IntegrationTest {
   @Test
   void newerVersionsSupersedeAndAdvisoriesAndWithdrawalFollowTheLifecycle() throws Exception {
     PackContent v1 = unique("sds-2");
-    operator.install(v1.packId(), v1.packVersion(), packs.stage(v1), "ops.alice");
+    operator.install(
+        v1.packId(), v1.packVersion(), packs.stage(v1), "email:ops.alice@ops.example.test");
     PackContent v2 = PackFixtures.withVersion(v1, "1.1.0");
-    operator.install(v2.packId(), v2.packVersion(), packs.stage(v2), "ops.alice");
+    operator.install(
+        v2.packId(), v2.packVersion(), packs.stage(v2), "email:ops.alice@ops.example.test");
     assertThat(state(v1.packId(), "1.0.0")).isEqualTo("superseded");
     assertThat(state(v1.packId(), "1.1.0")).isEqualTo("published");
 
-    assertThatThrownBy(() -> operator.withdraw(v1.packId(), "1.1.0", "ops.alice"))
+    assertThatThrownBy(
+            () -> operator.withdraw(v1.packId(), "1.1.0", "email:ops.alice@ops.example.test"))
         .extracting(e -> ((OperatorException) e).code())
         .isEqualTo("INVALID_STATE");
     operator.raiseAdvisory(
@@ -253,21 +296,27 @@ class PackRegistryTest extends IntegrationTest {
         "high",
         "Synthetic defect in rule logic",
         List.of("SDS2-AC-1"),
-        "ops.alice");
+        "email:ops.alice@ops.example.test");
     assertThat(state(v1.packId(), "1.1.0")).isEqualTo("advisory");
-    operator.withdraw(v1.packId(), "1.1.0", "ops.alice");
+    operator.withdraw(v1.packId(), "1.1.0", "email:ops.alice@ops.example.test");
     assertThat(state(v1.packId(), "1.1.0")).isEqualTo("withdrawn");
   }
 
   @Test
   void entitledPacksAreVisibleOnlyToEntitledTenants() throws Exception {
     PackContent pack = unique("sds-1");
-    operator.install(pack.packId(), pack.packVersion(), packs.stage(pack), "ops.alice");
+    operator.install(
+        pack.packId(), pack.packVersion(), packs.stage(pack), "email:ops.alice@ops.example.test");
     operator.raiseAdvisory(
-        pack.packId(), pack.packVersion(), "low", "Synthetic advisory", List.of(), "ops.alice");
+        pack.packId(),
+        pack.packVersion(),
+        "low",
+        "Synthetic advisory",
+        List.of(),
+        "email:ops.alice@ops.example.test");
     Tenant entitled = Fixtures.tenant("pkA");
     Tenant other = Fixtures.tenant("pkB");
-    operator.entitle(entitled.id(), pack.packId(), "ops.alice");
+    operator.entitle(entitled.id(), pack.packId(), "email:ops.alice@ops.example.test");
     Browser a = Users.signIn(port, entitled, "readonly_auditor").browser();
     Browser b = Users.signIn(port, other, "org_admin").browser();
     JsonNode listA = Json.read(a.get("/api/v1/packs").body());
@@ -285,7 +334,7 @@ class PackRegistryTest extends IntegrationTest {
                 .asString())
         .isEqualTo("low");
     assertThat(Json.read(b.get("/api/v1/packs").body())).isEmpty();
-    operator.revoke(entitled.id(), pack.packId(), "ops.alice");
+    operator.revoke(entitled.id(), pack.packId(), "email:ops.alice@ops.example.test");
     assertThat(Json.read(a.get("/api/v1/packs").body())).isEmpty();
   }
 
@@ -293,7 +342,11 @@ class PackRegistryTest extends IntegrationTest {
   void rulesAreEvaluatedWithThePinnedRuntimeAndRecorded() throws Exception {
     PackContent pack = unique("sds-1");
     var installed =
-        operator.install(pack.packId(), pack.packVersion(), packs.stage(pack), "ops.alice");
+        operator.install(
+            pack.packId(),
+            pack.packVersion(),
+            packs.stage(pack),
+            "email:ops.alice@ops.example.test");
     UUID rule =
         Fixtures.uuid(
             "SELECT id FROM psc.rule_version WHERE pack_version_id = ? AND rule_id = 'SDS-R-APP-1.1'",
@@ -308,7 +361,7 @@ class PackRegistryTest extends IntegrationTest {
                         evaluations.evaluate(rule, RulesRuntime.CURRENT, PackFixtures.json("{}")))))
         .as("tenant not entitled to the pack")
         .isInstanceOf(IllegalArgumentException.class);
-    operator.entitle(tenant.id(), pack.packId(), "ops.alice");
+    operator.entitle(tenant.id(), pack.packId(), "email:ops.alice@ops.example.test");
     RuleEvaluations.Evaluation applicable =
         TenantContextHolder.callInTenant(
             tenant.id(),
@@ -363,8 +416,13 @@ class PackRegistryTest extends IntegrationTest {
       app.rollback();
     }
     operator.raiseAdvisory(
-        pack.packId(), pack.packVersion(), "critical", "Synthetic", List.of(), "ops.alice");
-    operator.withdraw(pack.packId(), pack.packVersion(), "ops.alice");
+        pack.packId(),
+        pack.packVersion(),
+        "critical",
+        "Synthetic",
+        List.of(),
+        "email:ops.alice@ops.example.test");
+    operator.withdraw(pack.packId(), pack.packVersion(), "email:ops.alice@ops.example.test");
     assertThatThrownBy(() ->
             TenantContextHolder.callInTenant(
                 tenant.id(),
@@ -379,7 +437,11 @@ class PackRegistryTest extends IntegrationTest {
   void packContentIsImmutableAndReadOnlyForTheAppRole() throws Exception {
     PackContent pack = unique("sds-2");
     var installed =
-        operator.install(pack.packId(), pack.packVersion(), packs.stage(pack), "ops.alice");
+        operator.install(
+            pack.packId(),
+            pack.packVersion(),
+            packs.stage(pack),
+            "email:ops.alice@ops.example.test");
     try (Connection admin =
         DriverManager.getConnection(
             com.psc.core.support.Containers.jdbcUrl(),
@@ -422,11 +484,16 @@ class PackRegistryTest extends IntegrationTest {
   @Test
   void olderVersionsCannotBeInstalledAfterNewerOnes() throws Exception {
     PackContent newer = PackFixtures.withVersion(unique("sds-2"), "2.0.0");
-    operator.install(newer.packId(), newer.packVersion(), packs.stage(newer), "ops.alice");
+    operator.install(
+        newer.packId(),
+        newer.packVersion(),
+        packs.stage(newer),
+        "email:ops.alice@ops.example.test");
     PackContent older = PackFixtures.withVersion(newer, "1.5.0");
     String digest = packs.stage(older);
-    assertThatThrownBy(
-            () -> operator.install(older.packId(), older.packVersion(), digest, "ops.alice"))
+    assertThatThrownBy(() ->
+            operator.install(
+                older.packId(), older.packVersion(), digest, "email:ops.alice@ops.example.test"))
         .extracting(e -> ((OperatorException) e).code())
         .isEqualTo("VERSION_NOT_NEWER");
     assertThat(state(newer.packId(), "2.0.0")).isEqualTo("published");
@@ -437,7 +504,11 @@ class PackRegistryTest extends IntegrationTest {
   void theDatabaseEnforcesTheLifecycleAndTheOperatorAuditScope() throws Exception {
     PackContent pack = unique("sds-2");
     var installed =
-        operator.install(pack.packId(), pack.packVersion(), packs.stage(pack), "ops.alice");
+        operator.install(
+            pack.packId(),
+            pack.packVersion(),
+            packs.stage(pack),
+            "email:ops.alice@ops.example.test");
     try (Connection admin =
         DriverManager.getConnection(
             com.psc.core.support.Containers.jdbcUrl(),
@@ -453,8 +524,13 @@ class PackRegistryTest extends IntegrationTest {
           .as("published -> withdrawn skips the advisory")
           .hasMessageContaining("not allowed");
       operator.raiseAdvisory(
-          pack.packId(), pack.packVersion(), "high", "Synthetic", List.of(), "ops.alice");
-      operator.withdraw(pack.packId(), pack.packVersion(), "ops.alice");
+          pack.packId(),
+          pack.packVersion(),
+          "high",
+          "Synthetic",
+          List.of(),
+          "email:ops.alice@ops.example.test");
+      operator.withdraw(pack.packId(), pack.packVersion(), "email:ops.alice@ops.example.test");
       assertThatThrownBy(() ->
               admin
                   .createStatement()
@@ -509,13 +585,14 @@ class PackRegistryTest extends IntegrationTest {
     java.nio.file.Files.writeString(
         partial,
         "{\"entries\":[{\"registerEntryId\":\"SRC-SDS-1\",\"standardId\":\"SDS\",\"name\":\"S\",\"status\":\"available\"}]}");
-    operator.syncSources(partial, "ops.alice");
+    operator.syncSources(partial, "email:ops.alice@ops.example.test");
     assertThat(
             Fixtures.text(
                 "SELECT status FROM psc.standard_source WHERE register_entry_id = 'SRC-SDS-2'"))
         .isEqualTo("blocked");
     operator.syncSources(
-        PackFixtures.REPO.resolve("compliance-packs/source-register.json"), "ops.alice");
+        PackFixtures.REPO.resolve("compliance-packs/source-register.json"),
+        "email:ops.alice@ops.example.test");
     assertThat(
             Fixtures.text(
                 "SELECT status FROM psc.standard_source WHERE register_entry_id = 'SRC-SDS-2'"))

@@ -43,11 +43,13 @@ public final class AssessmentWorld {
     packs = new PackFixtures(artifacts);
     operator = packs.operator();
     operator.syncSources(
-        PackFixtures.REPO.resolve("compliance-packs/source-register.json"), "ops.alice");
+        PackFixtures.REPO.resolve("compliance-packs/source-register.json"),
+        "email:ops.alice@ops.example.test");
     pack = PackFixtures.unique(basePack, suffix);
     packId = pack.packId();
-    operator.install(packId, pack.packVersion(), packs.stage(pack), "ops.alice");
-    operator.entitle(tenant.id(), packId, "ops.alice");
+    operator.install(
+        packId, pack.packVersion(), packs.stage(pack), "email:ops.alice@ops.example.test");
+    operator.entitle(tenant.id(), packId, "email:ops.alice@ops.example.test");
     admin = actor("org_admin");
     manager = actor("compliance_manager");
     manager2 = actor("compliance_manager");

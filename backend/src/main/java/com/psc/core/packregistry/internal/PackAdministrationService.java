@@ -10,6 +10,7 @@ import java.nio.file.Path;
 import java.security.GeneralSecurityException;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
@@ -43,7 +44,7 @@ class PackAdministrationService implements PackAdministration {
       String packId,
       String packVersion,
       String sha256,
-      List<String> operators,
+      List<Set<String>> operators,
       String installedBy) {
     run(op -> op.install(packId, packVersion, sha256, operators, installedBy, true));
   }
@@ -53,7 +54,7 @@ class PackAdministrationService implements PackAdministration {
       String packId,
       String packVersion,
       String sha256,
-      List<String> operators,
+      List<Set<String>> operators,
       String installedBy) {
     return joined(op -> op.install(packId, packVersion, sha256, operators, installedBy, false))
         .versionId();
@@ -65,7 +66,15 @@ class PackAdministrationService implements PackAdministration {
   }
 
   @Override
-  public void withdraw(String packId, String packVersion, List<String> operators) {
+  public void checkWithdrawal(String packId, String packVersion, List<Set<String>> operators) {
+    run(op -> {
+      op.checkWithdrawal(packId, packVersion, operators);
+      return null;
+    });
+  }
+
+  @Override
+  public void withdraw(String packId, String packVersion, List<Set<String>> operators) {
     joined(op -> {
       op.withdraw(packId, packVersion, operators);
       return null;

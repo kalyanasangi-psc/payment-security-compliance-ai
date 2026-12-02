@@ -179,7 +179,8 @@ class ReviewMigrationIsolationTest extends IntegrationTest {
 
     // Install 1.1.0 of the same pack (the operator supersedes 1.0.0).
     PackContent v2 = PackFixtures.withVersion(world.pack, "1.1.0");
-    world.operator.install(v2.packId(), "1.1.0", world.packs.stage(v2), "ops.alice");
+    world.operator.install(
+        v2.packId(), "1.1.0", world.packs.stage(v2), "email:ops.alice@ops.example.test");
     // Publishing a new pack version never changes an existing assessment (FR-ASM-02).
     assertThat(
             ok(m.browser().get("/api/v1/assessments/" + id))
@@ -241,7 +242,7 @@ class ReviewMigrationIsolationTest extends IntegrationTest {
         "high",
         "Synthetic defect in a sufficiency rule",
         List.of(),
-        "ops.alice");
+        "email:ops.alice@ops.example.test");
     JsonNode summary = ok(m.browser().get("/api/v1/assessments/" + id));
     assertThat(summary.path("packs").get(0).path("advisory").asBoolean()).isTrue();
     assertThat(

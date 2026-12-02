@@ -110,8 +110,7 @@ public class OperatorStore {
   public boolean setStatus(UUID id, List<String> from, String to) {
     return db.inTransaction(jdbc ->
         jdbc.sql(
-                    "UPDATE platform_operator SET status = :to, status_changed_at = now(),"
-                        + " status_generation = status_generation + 1"
+                    "UPDATE platform_operator SET status = :to, status_changed_at = now()"
                         + " WHERE id = :id AND status = ANY(CAST(:from AS text[]))")
                 .param("id", id)
                 .param("to", to)
@@ -143,18 +142,28 @@ public class OperatorStore {
               .param("id", id)
               .query(UUID.class)
               .list();
-      if (!keys.equals(credentialIds.stream().sorted().toList())) {
+      // Compared as sets: PostgreSQL and Java order UUIDs differently (re-review 2, finding 1).
+      if (!new java.util.HashSet<>(keys).equals(new java.util.HashSet<>(credentialIds))) {
         return false;
       }
       return jdbc.sql(
                   "UPDATE platform_operator SET status = 'active', status_changed_at = now(),"
-                      + " status_generation = status_generation + 1,"
                       + " approved_roles = CAST(:r AS text[]) WHERE id = :id")
               .param("id", id)
               .param("r", roles.toArray(String[]::new))
               .update()
           == 1;
     });
+  }
+
+  /** True when the credential (row id) is active. */
+  public boolean credentialActive(UUID credentialId) {
+    return db.inTransaction(jdbc ->
+        jdbc.sql("SELECT 1 FROM operator_webauthn_credential WHERE id = :id AND status = 'active'")
+            .param("id", credentialId)
+            .query(Integer.class)
+            .optional()
+            .isPresent());
   }
 
   /** Active key ids of the operator, sorted. */
@@ -173,7 +182,6 @@ public class OperatorStore {
     return db.inTransaction(jdbc ->
         jdbc.sql(
                     "UPDATE platform_operator SET status = 'active', status_changed_at = now(),"
-                        + " status_generation = status_generation + 1,"
                         + " approved_roles = ARRAY['platform_admin'] WHERE id = :id"
                         + " AND status = 'pending'")
                 .param("id", id)

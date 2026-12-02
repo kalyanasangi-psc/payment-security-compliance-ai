@@ -23,6 +23,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.TreeSet;
 import java.util.UUID;
 import java.util.regex.Pattern;
@@ -142,55 +143,80 @@ class AdminRequests {
       UUID requestId, boolean approve, String rationale, Map<String, String> stepUpEvidence) {
     OperatorContext op = OperatorContextHolder.require();
     String[] closed = {null};
-    Request decided =
-        store.inTransaction(tx -> {
-          Request r = tx.lock(requestId).orElseThrow(ApiException::notFound);
-          Kind kind = Kind.of(r.kind());
-          if (!"pending".equals(r.status())) {
-            closed[0] = "REQUEST_CLOSED";
-            return r;
-          }
-          if (r.expired()) {
-            tx.expire(r.id());
-            closed[0] = "REQUEST_EXPIRED";
-            return r;
-          }
-          if (r.requestedBy().equals(op.operatorId())) {
-            throw sod("The requester cannot decide their own request");
-          }
-          // The decider's role, status and key are re-read inside this transaction (re-review
-          // N-L3): a reset or deactivation that committed meanwhile stops the decision.
-          if (!op.roles().contains(kind.role)
-              || !operators.mayAct(op.operatorId(), kind.role.code())) {
-            throw ApiException.forbidden("FORBIDDEN", "Operation is not permitted");
-          }
-          JsonNode payload = json.readTree(r.payload());
-          if (kind == Kind.OPERATOR_CREDENTIAL_RESET
-              && op.operatorId().toString().equals(payload.path("operatorId").asString())) {
-            throw sod("An operator cannot approve the reset of their own keys");
-          }
-          if (!approve) {
-            tx.decide(r.id(), "rejected", op.operatorId(), rationale, null);
-            return audited(tx.lock(r.id()).orElseThrow(), op, stepUpEvidence);
-          }
-          String status = "approved";
-          Map<String, Object> result;
-          try {
-            result = perform(kind, payload, op, requestId, r.requestedBy(), rationale);
-          } catch (PackAdministration.Refused e) {
-            status = "failed";
-            result = Map.of("code", e.code());
-          }
-          // Provisioning functions close their request themselves (re-review N-M2).
-          if ("pending".equals(tx.lock(r.id()).orElseThrow().status())) {
-            tx.decide(r.id(), status, op.operatorId(), rationale, json.writeValueAsString(result));
-          }
-          return audited(tx.lock(r.id()).orElseThrow(), op, stepUpEvidence);
-        });
+    boolean completed = false;
+    Request decided;
+    try {
+      decided = decideInTransaction(requestId, approve, rationale, stepUpEvidence, op, closed);
+      completed = true;
+    } finally {
+      if (!completed) {
+        // The decision rolled back (refused or failed): the attempt is still recorded, in its own
+        // transaction (re-review 2, finding 4).
+        audit.recordPlatform(
+            "adminDecideRequest",
+            AuditOutcome.FAILURE,
+            Map.of(
+                "operator", op.operatorId().toString(),
+                "requestId", requestId.toString(),
+                "reason", "not_completed"));
+      }
+    }
     if (closed[0] != null) {
       throw ApiException.conflict(closed[0], "The request is no longer pending");
     }
     return view(decided);
+  }
+
+  private Request decideInTransaction(
+      UUID requestId,
+      boolean approve,
+      String rationale,
+      Map<String, String> stepUpEvidence,
+      OperatorContext op,
+      String[] closed) {
+    return store.inTransaction(tx -> {
+      Request r = tx.lock(requestId).orElseThrow(ApiException::notFound);
+      Kind kind = Kind.of(r.kind());
+      if (!"pending".equals(r.status())) {
+        closed[0] = "REQUEST_CLOSED";
+        return r;
+      }
+      if (r.expired()) {
+        tx.expire(r.id());
+        closed[0] = "REQUEST_EXPIRED";
+        return r;
+      }
+      if (r.requestedBy().equals(op.operatorId())) {
+        throw sod("The requester cannot decide their own request");
+      }
+      // The decider's role, status and key are re-read inside this transaction (re-review
+      // N-L3): a reset or deactivation that committed meanwhile stops the decision.
+      if (!op.roles().contains(kind.role) || !operators.mayAct(op.operatorId(), kind.role.code())) {
+        throw ApiException.forbidden("FORBIDDEN", "Operation is not permitted");
+      }
+      JsonNode payload = json.readTree(r.payload());
+      if (kind == Kind.OPERATOR_CREDENTIAL_RESET
+          && op.operatorId().toString().equals(payload.path("operatorId").asString())) {
+        throw sod("An operator cannot approve the reset of their own keys");
+      }
+      if (!approve) {
+        tx.decide(r.id(), "rejected", op.operatorId(), rationale, null);
+        return audited(tx.lock(r.id()).orElseThrow(), op, stepUpEvidence);
+      }
+      String status = "approved";
+      Map<String, Object> result;
+      try {
+        result = perform(kind, payload, op, requestId, r.requestedBy(), rationale);
+      } catch (PackAdministration.Refused e) {
+        status = "failed";
+        result = Map.of("code", e.code());
+      }
+      // Provisioning functions close their request themselves (re-review N-M2).
+      if ("pending".equals(tx.lock(r.id()).orElseThrow().status())) {
+        tx.decide(r.id(), status, op.operatorId(), rationale, json.writeValueAsString(result));
+      }
+      return audited(tx.lock(r.id()).orElseThrow(), op, stepUpEvidence);
+    });
   }
 
   /** Audits a decision inside the deciding transaction (review 1.3c M7). */
@@ -232,7 +258,7 @@ class AdminRequests {
       throw new PackAdministration.Refused(
           "REQUESTER_NOT_ACTIVE", "the requesting operator is no longer active");
     }
-    List<String> actors = actors(p, op);
+    List<Set<String>> actors = actors(p, op);
     return switch (kind) {
       case PACK_INSTALL -> {
         UUID versionId =
@@ -305,7 +331,7 @@ class AdminRequests {
               (String) f.get("packId"),
               (String) f.get("packVersion"),
               (String) f.get("bundleSha256"),
-              List.copyOf(new TreeSet<>(op.identities())),
+              List.of(Set.copyOf(op.identities())),
               op.operatorId().toString());
         } catch (PackAdministration.Refused e) {
           throw refused(e.code(), "The pack cannot be installed: " + e.code());
@@ -314,6 +340,14 @@ class AdminRequests {
       case PACK_WITHDRAW -> {
         if (!packs.withdrawable((String) f.get("packId"), (String) f.get("packVersion"))) {
           throw refused("NOT_WITHDRAWABLE", "Only a version under advisory can be withdrawn");
+        }
+        try {
+          packs.checkWithdrawal(
+              (String) f.get("packId"),
+              (String) f.get("packVersion"),
+              List.of(Set.copyOf(op.identities())));
+        } catch (PackAdministration.Refused e) {
+          throw refused(e.code(), "The pack cannot be withdrawn: " + e.code());
         }
       }
       case TENANT_PROVISION -> {
@@ -438,11 +472,14 @@ class AdminRequests {
     return op;
   }
 
-  /** Every identity of the requester and of the approver (pack SoD covers both). */
-  private static List<String> actors(JsonNode payload, OperatorContext op) {
-    TreeSet<String> ids = new TreeSet<>(op.identities());
-    payload.path(REQUESTER_IDS).forEach(n -> ids.add(n.asString()));
-    return List.copyOf(ids);
+  /**
+   * The requester's and the approver's identities, one set per operator: pack SoD checks each
+   * operator on its own (review 1.3c M5).
+   */
+  private static List<Set<String>> actors(JsonNode payload, OperatorContext op) {
+    Set<String> requester = new java.util.HashSet<>();
+    payload.path(REQUESTER_IDS).forEach(n -> requester.add(n.asString()));
+    return List.of(Set.copyOf(requester), Set.copyOf(op.identities()));
   }
 
   private static List<String> strings(JsonNode array) {

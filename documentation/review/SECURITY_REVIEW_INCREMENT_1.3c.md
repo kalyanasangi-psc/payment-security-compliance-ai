@@ -5,7 +5,7 @@
 | Date | 2026-12-02 |
 | Reviewer | `security-reviewer` subagent (independent, read-only; CLAUDE.md §8) |
 | Scope | Branch `phase1/1.3c-admin-listener` on `1f7c1ac` (uncommitted): V7 migration, `identityaccess` listener/operator/step-up changes, `admin` module, `packregistry` administration, `tenancy` provisioning, configuration, tests |
-| Result | 0 critical, 1 high, 8 medium, 10 low, 4 info. H1, M1, M3 fixed after product-owner approval (ADR-0034 amendment 1); M5 open, M6 for 1.7; the rest fixed |
+| Result | 0 critical, 1 high, 8 medium, 10 low, 4 info. H1, M1, M3 fixed after product-owner approval (ADR-0034 amendment 1); M5 fixed after approval (ADR-0033 amendment 1); M6 for 1.7; the rest fixed |
 
 The reviewer ran no code. It found no way to reach admin operations on the customer port or customer operations on the admin port, and no way to use one listener's session on the other. Fixes were verified by the tests named below.
 
@@ -18,7 +18,7 @@ The reviewer ran no code. It found no way to reach admin operations on the custo
 | M2 | An approval and the pack action it performs commit separately; a killed connection or pool exhaustion leaves request and pack state inconsistent | Approvals run the pack install/withdraw inside the deciding transaction (`PackOperator.joining`, savepoints; refusals audited in the same transaction) | `AdminOperationsTest` (install, withdraw) |
 | M3 | `psc_admin` may insert IdPs, invitations, tenant audit and outbox rows for any tenant | Approved fix: direct grants removed; `admin_provision_tenant` / `admin_change_idp_domains` act only for a pending two-person request of their kind, decided by another operator, with values from its payload | `tenantProvisioningCreatesTheTenantIdpAndFirstAdministrator` (direct writes denied; forged and self-decided requests refused) |
 | M4 | A verified domain can be claimed by several IdPs | Refused at request and approval (`DOMAIN_IN_USE`); database trigger for `psc_admin` with an advisory lock | `tenantProvisioningCreatesTheTenantIdpAndFirstAdministrator` |
-| M5 | Pack author/approver SoD is a free-form string match and can fail open | Open (pack-format change, later increment): namespaced pack principals tied to the workforce issuer, fail closed when unresolved | — |
+| M5 | Pack author/approver SoD is a free-form string match and can fail open | Fixed after product-owner approval (ADR-0033 amendment 1): principals `email:<address>` / `workforce:<subject>` (schema v0.3 and SDK `PRINCIPAL_FORMAT`); operators carry namespaced identities; SoD per acting operator at request and approval for install and withdrawal; `SOD_UNVERIFIABLE` when the pack names e-mail principals and the operator has no verified e-mail | `packAuthorsAndApproversCanNeitherRequestNorApprove`, `PackRegistryTest.invalidContentBlockedSourcesAndApproverInstallersAreRefused`, `PackValidatorTest.principalsAreNamespacedAndComparedCanonically` |
 | M6 | The dev-only pack command is gated by an environment variable only | Recorded for 1.7: `psc_pack_admin` NOLOGIN outside local/test (IaC) plus a CI check; the profile check is a guard against mistakes only | `PackOperatorMainTest` |
 | M7 | Admin audit rows are written after the admin transaction, through `psc_app` | `AuditLog.recordAdmin` writes as `psc_admin` inside the admin transaction (requests, decisions, key registration, suspension) | Admin suites |
 | M8 | Login throttle never applied on the admin port; one pending-login cap for both listeners | Throttle takes the login path and listener; login requests tagged with their listener (own cap, usable only on that listener) | `AdminListenerTest` |
@@ -55,11 +55,44 @@ The re-review confirmed M1, M2, M4, M7, M8, L1–L6, L8–L10 and I1 as fixed. I
 | N-L4 | Admin-store isolation relied on Spring Session's internal "already filtered" marker | Fail-closed filter after both session filters: on each port the request must be served by that port's store, or it is refused | `aSessionOfOneListenerNeverWorksOnTheOther` |
 | N-L5 | Transient SQL errors permanently failed a two-person request | Database failures in pack operations (`DATABASE_ERROR`) roll back the decision; only business refusals mark a request failed | Code review |
 | N-L6 | Admin WebAuthn origins could overlap the customer's | Startup fails if any admin origin is also a customer origin | Startup in every integration test |
-| I-a | Two issuer normalisations | One helper (`shared.security.Issuers`): case, default port, trailing slash | Admin suites |
+| I-a | Two issuer normalisations | One helper (`shared.security.Issuers`: case, default port, trailing slash) for comparisons between configured and requested issuers; token `iss` checks stay exact, as OIDC requires | Admin suites |
 | I-b | Bootstrap matched subject only | Issuer + subject | `theFirstPlatformAdminIsBootstrappedOnceOnly` |
 | I-c | `psc_admin` still writes `pack_entitlement` and advisory review tasks into existing tenants | By design: single-operator step-up actions (ADR-0034 §5); listed in amendment 1 as the exceptions | — |
 | I-d | Admin pool of 4 can be exhausted by long approvals | Availability only; pool sizing and role limits with IaC (1.7) | — |
 | I-e | Admin login requests in `oauth_login_request` (writable by `psc_app`) | Encrypted, listener-tagged, single-use: recorded | — |
 | I-f | Operator id pattern lacked `_` | Added | Code review |
 
-No second independent re-review of these follow-up fixes has been run.
+
+## Re-review 2 (independent, read-only, 2026-12-02, on commit `9df5935`)
+
+The reviewer found nothing critical or high. It confirmed N-M2, N-L1–N-L4, I-b and I-f as fixed. N-M1, N-L5, N-L6 and I-a were fixed with the caveats below. Its answers on pending-operator reach, activation binding, the definer functions, idempotency, the session-store check and database-error rollback found no further issue. The fixes below were made after commit `9df5935`; the Flyway V8 migration holds the database part.
+
+| # | Finding | Resolution | Verified by |
+|---|---|---|---|
+| 1 (medium) | Activation compared key ids as lists sorted differently by PostgreSQL (unsigned) and Java (signed): many operators with two keys could never be activated | Compared as sets | `anOperatorWithSeveralKeysCanBeActivated` (fixed ids on both sides of 0x80; fails with the old comparison) |
+| 2 | A key enrolled with step-up could survive a reset approved during the request | Under the operator lock the enrolment re-checks the key count, that the step-up key is still active, and that the status generation is unchanged (`ENROLMENT_CONFLICT`) | `concurrentFirstKeyEnrolmentsRegisterOneKeyWithoutStepUp` |
+| 3 | Status generation was maintained by application code only | Trigger (V8) increments it on every change of status or approved roles and ignores written values; `psc_admin` lost its grant on the column | Admin suites (fixture status changes now also invalidate requests) |
+| 4 | A decision rolled back by a database failure left no audit; deterministic SQL errors gave 500 until expiry | Rolled-back decisions are recorded in their own transaction (`not_completed`); constraint (23xxx) and `psc:` (P0001) errors in pack operations are refusals (`DATABASE_REFUSED`), other database errors roll back | Admin suites |
+| 5 | Idempotency reservation stuck at 409 if the process dies after the action commits; token lookup unindexed | Index on the token (V8). Recorded: after such a crash the key answers 409 for up to a day; the client uses a new key (decisions and requests are protected by their own state) | `oneIdempotencyKeyRunsTheActionOnce` (6 concurrent requests, one action; fails without the reservation) |
+| 6 | Pending operator's context carried its unapproved IdP roles | Pending operators have no effective role; bootstrap checks the IdP roles | Admin suites |
+| 7 | `admin_valid_domains` executable by PUBLIC; regex relies on `standard_conforming_strings`; SQL email check weaker than Java's | Revoked from PUBLIC (V8). Recorded: `standard_conforming_strings` is on (PostgreSQL default, and Flyway runs with it); the SQL email check only matters for forged requests, which are bounded by the other function checks | — |
+| 8 | Origin disjointness used exact strings | Compared normalised | Startup in every integration test |
+| 9 | Cross-approvals of each other's role raises can deadlock | Recorded: PostgreSQL aborts one (500); a retry succeeds; availability only | — |
+| 10 | "One helper" overstated | Record corrected (I-a row) | — |
+| 11 | Test gaps | Added `AdminConcurrencyTest` (idempotency race, enrolment race, racing approvers) and the multi-key activation test; N-L3 locking and N-L5 rollback remain covered by code review only | `AdminConcurrencyTest` (3) |
+
+## M5 change review (independent, read-only, 2026-12-02)
+
+The reviewer found the install path sound: canonicalisation, the per-operator fail-closed rule, identical regexes in the schema and in Java, no ReDoS, and requester identities set server-side. Its findings were fixed as follows (`make ci`).
+
+| # | Finding | Resolution | Verified by |
+|---|---|---|---|
+| M-1 | Withdrawal of a version with stored un-namespaced principals (installed before the change) matched nothing and passed | Stored principals that are not valid are marked unverifiable; no principals or any unverifiable → `SOD_UNVERIFIABLE` | `PackSeparationTest.principalsThatCannotBeComparedFailClosed` |
+| L-1 | Unicode case folding (KELVIN SIGN → "k") could turn a non-ASCII e-mail into another person's identity | Principals and IdP e-mails must be ASCII before any folding; a non-ASCII e-mail counts as no verified e-mail | `PackValidatorTest.principalsAreNamespacedAndComparedCanonically` |
+| L-2 | An out-of-format IdP value blocked every pack action for that operator | The e-mail identity is added only when it is a valid principal; an invalid workforce subject refuses sign-in (audited) | Admin suites |
+| L-3 | Withdrawal requests had no request-time SoD check | `PackAdministration.checkWithdrawal` at request time (approval still re-checks) | `advisoryAndWithdrawalOfAnInstalledVersion` (author refused at request) |
+| L-4 | Workforce principals unbound to an issuer; fail-closed covered e-mail only | Fail closed for every principal kind the pack names; issuer binding recorded as a residual (ADR-0033 amendment 1) | `PackSeparationTest.eachPrincipalKindNeedsAnIdentityOfThatKind` |
+| L-5 | Dev command attribution pattern stricter than the principal format | `%` allowed; the 128-character limit of `installed_by` remains (dev/test only, fails closed) | — |
+| I-1 | Stale Javadoc on `OperatorContext.identities` | Updated | — |
+| I-2, I-3 | Attribution format and personal data (verified e-mails) in immutable audit details and request payloads | Recorded for the privacy and security owner (ADR-0033 amendment 1 residuals) | — |
+| I-4 | Sessions and pending requests from before the change fail closed | Recorded: operators sign in again; old pending requests expire (24 h) | — |

@@ -149,9 +149,22 @@ class AdminOperationsTest extends IntegrationTest {
 
   @Test
   void packAuthorsAndApproversCanNeitherRequestNorApprove() {
-    Operator author = Operators.signInAs(adminPort(), "synthetic-author", Operators.PACK_OPERATORS);
+    // The pack's principals are e-mails (review 1.3c M5): operators match them by verified e-mail.
+    Operator author =
+        Operators.signInWithEmail(
+            adminPort(),
+            "author-" + suffix,
+            "synthetic-author@packs.example.test",
+            true,
+            Operators.PACK_OPERATORS);
     Operator a = Operators.signIn(adminPort(), Operators.PACK_OPERATORS);
-    Operator approver = Operators.signInAs(adminPort(), "reviewer-c", Operators.PACK_OPERATORS);
+    Operator approver =
+        Operators.signInWithEmail(
+            adminPort(),
+            "approver-" + suffix,
+            "reviewer-c@packs.example.test",
+            true,
+            Operators.PACK_OPERATORS);
     sync(a);
     PackContent pack = PackFixtures.unique("sds-2", suffix);
     String sha = packs.stage(pack);
@@ -160,6 +173,19 @@ class AdminOperationsTest extends IntegrationTest {
     JsonNode failed = Json.read(decide(approver, request, "approve").body());
     assertThat(failed.path("status").asString()).isEqualTo("failed");
     assertThat(failed.path("result").path("code").asString()).isEqualTo("SOD_VIOLATION");
+    // Without a verified e-mail an operator cannot be compared with the principals: refused,
+    // both as requester and as approver (fail closed).
+    Operator unverified =
+        Operators.signInWithEmail(
+            adminPort(),
+            "unverified-" + suffix,
+            "reviewer-c@packs.example.test",
+            false,
+            Operators.PACK_OPERATORS);
+    assertThat(code(requestInstall(unverified, pack, sha))).isEqualTo("SOD_UNVERIFIABLE");
+    String second = requestId(requestInstall(a, pack, sha));
+    JsonNode unverifiable = Json.read(decide(unverified, second, "approve").body());
+    assertThat(unverifiable.path("result").path("code").asString()).isEqualTo("SOD_UNVERIFIABLE");
     assertThat(
             Fixtures.count(
                 "SELECT count(*) FROM psc.pack_version WHERE pack_id = ?", pack.packId()))
@@ -428,6 +454,24 @@ class AdminOperationsTest extends IntegrationTest {
             version,
             "{\"severity\":\"high\",\"description\":\"Synthetic advisory\"}");
     assertThat(advisory.statusCode()).as(advisory.body()).isEqualTo(201);
+    // The pack's author cannot even request the withdrawal (review M5, L-3).
+    Operator author =
+        Operators.signInWithEmail(
+            adminPort(),
+            "author-w-" + suffix,
+            "synthetic-author@packs.example.test",
+            true,
+            Operators.PACK_OPERATORS);
+    assertThat(
+            code(
+                stepUpPost(
+                    author,
+                    versionPath + "/withdraw-requests",
+                    "adminRequestPackWithdrawal",
+                    "pack_version",
+                    version,
+                    reason)))
+        .isEqualTo("SOD_VIOLATION");
     String withdraw =
         requestId(
             stepUpPost(
@@ -582,6 +626,30 @@ class AdminOperationsTest extends IntegrationTest {
     assertThat(decide(admin, raise, "approve").statusCode()).isEqualTo(200);
     assertThat(Json.read(browser.get("/api/v1/admin/me").body()).path("roles").toString())
         .isEqualTo("[\"pack_operator\",\"platform_admin\"]");
+  }
+
+  @Test
+  void anOperatorWithSeveralKeysCanBeActivated() {
+    Operator admin = Operators.signIn(adminPort(), Operators.PLATFORM_ADMINS);
+    Operator m = Operators.signInPending(adminPort(), "keys-" + suffix, Operators.PACK_OPERATORS);
+    // Extra keys whose ids sort differently in PostgreSQL (unsigned) and Java (signed).
+    for (String id :
+        List.of(
+            "00000000-0000-4000-8000-" + "0".repeat(12),
+            "ffffffff-0000-4000-8000-" + "0".repeat(12))) {
+      Fixtures.exec(
+          "INSERT INTO psc.operator_webauthn_credential (id, operator_id, credential_id,"
+              + " attested_credential_data, uv_initialized) VALUES (?::uuid, ?, ?, ?, true)",
+          id,
+          m.id(),
+          (id + "-credential").getBytes(java.nio.charset.StandardCharsets.US_ASCII),
+          new byte[] {1});
+    }
+    String request = activationRequest(m, "{\"reason\":\"Primary and backup keys\"}");
+    JsonNode decided = Json.read(decide(admin, request, "approve").body());
+    assertThat(decided.path("status").asString()).as(decided.toString()).isEqualTo("approved");
+    assertThat(Fixtures.text("SELECT status FROM psc.platform_operator WHERE id = ?", m.id()))
+        .isEqualTo("active");
   }
 
   private String activationRequest(Operator op, String body) {

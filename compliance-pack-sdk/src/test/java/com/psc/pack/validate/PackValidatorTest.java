@@ -239,6 +239,46 @@ class PackValidatorTest {
         .contains("UNSUPPORTED_CONTENT");
   }
 
+  /** Review 1.3c M5: principals are namespaced, compared in canonical form. */
+  @Test
+  void principalsAreNamespacedAndComparedCanonically() throws Exception {
+    PackContent bare =
+        TestPacks.edit(
+            sds1,
+            "rules/scope-core.json",
+            r -> {
+              ((ObjectNode) r.path("approval")).put("authoredBy", "synthetic-author");
+              return r;
+            });
+    assertThat(codes(bare)).contains("SCHEMA", "PRINCIPAL_FORMAT");
+    PackContent upper =
+        TestPacks.edit(
+            sds1,
+            "rules/scope-core.json",
+            r -> {
+              ((ObjectNode) r.path("approval").path("approvers").get(0))
+                  .put("principalId", "email:Reviewer-A@packs.example.test");
+              return r;
+            });
+    assertThat(codes(upper)).contains("SCHEMA");
+    PackContent subject =
+        TestPacks.edit(
+            sds1,
+            "rules/scope-core.json",
+            r -> {
+              ((ObjectNode) r.path("approval").path("approvers").get(0))
+                  .put("principalId", "workforce:auth0|reviewer-1");
+              return r;
+            });
+    assertThat(codes(subject)).doesNotContain("SCHEMA", "PRINCIPAL_FORMAT", "APPROVERS");
+    assertThat(PackValidator.canonicalPrincipal("EMAIL:A@B.test")).isEqualTo("email:a@b.test");
+    assertThat(PackValidator.canonicalPrincipal("workforce:AbC")).isEqualTo("workforce:AbC");
+    assertThat(PackValidator.canonicalPrincipal("a.smith")).isNull();
+    // No case folding of non-ASCII (KELVIN SIGN would fold to "k").
+    assertThat(PackValidator.canonicalPrincipal("email:\u212Aate@corp.test")).isNull();
+    assertThat(PackValidator.canonicalPrincipal(" email:a@b.test")).isNull();
+  }
+
   /** Review 1.4 M5: the author is named and may not approve. */
   @Test
   void authorsCannotApproveTheirOwnWork() throws Exception {
@@ -247,7 +287,8 @@ class PackValidatorTest {
             sds1,
             "rules/scope-core.json",
             r -> {
-              ((ObjectNode) r.path("approval")).put("authoredBy", "Reviewer-A");
+              ((ObjectNode) r.path("approval"))
+                  .put("authoredBy", "email:reviewer-a@packs.example.test");
               return r;
             });
     assertThat(codes(self)).contains("APPROVERS");

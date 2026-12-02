@@ -33,16 +33,16 @@
   "effectiveDate": "2026-06-01",
   "approval": {
     "status": "approved",
-    "authoredBy": "synthetic-author",
+    "authoredBy": "email:synthetic-author@packs.example.test",
     "approvers": [
       {
-        "principalId": "reviewer-c",
+        "principalId": "email:reviewer-c@packs.example.test",
         "role": "synthetic pack reviewer",
         "qualification": "Synthetic reviewer C (test only)",
         "approvedAt": "2026-11-30T11:00:00Z"
       },
       {
-        "principalId": "reviewer-d",
+        "principalId": "email:reviewer-d@packs.example.test",
         "role": "synthetic pack reviewer",
         "qualification": "Synthetic reviewer D (test only)",
         "approvedAt": "2026-11-30T11:05:00Z"

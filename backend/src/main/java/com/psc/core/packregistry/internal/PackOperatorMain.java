@@ -20,6 +20,9 @@ import java.util.UUID;
  * PSC_PACK_ARTIFACT_DIR}, {@code PSC_PACK_TRUSTED_KEYS}.
  *
  * <pre>
+ * WHO is a namespaced identity, {@code email:<address>} or {@code workforce:<subject>} (review 1.3c
+ * M5).
+ *
  *   install  --pack ID --version V --sha256 HEX --operator WHO
  *   advisory --pack ID --version V --severity S --description TEXT [--affected R1,R2] --operator WHO
  *   withdraw --pack ID --version V --operator WHO

@@ -75,16 +75,16 @@
   "executableExtensions": [],
   "approval": {
     "status": "approved",
-    "authoredBy": "synthetic-author",
+    "authoredBy": "email:synthetic-author@packs.example.test",
     "approvers": [
       {
-        "principalId": "reviewer-a",
+        "principalId": "email:reviewer-a@packs.example.test",
         "role": "pack_reviewer",
         "qualification": "Synthetic reviewer A",
         "approvedAt": "2026-11-30T10:00:00Z"
       },
       {
-        "principalId": "reviewer-b",
+        "principalId": "email:reviewer-b@packs.example.test",
         "role": "pack_reviewer",
         "qualification": "Synthetic reviewer B",
         "approvedAt": "2026-11-30T10:05:00Z"

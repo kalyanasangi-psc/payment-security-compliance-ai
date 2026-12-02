@@ -368,7 +368,7 @@ class AdminController {
   private static String actor() {
     OperatorContext op = OperatorContextHolder.require();
     return op.identities().stream()
-        .filter(i -> i.contains("@"))
+        .filter(i -> i.startsWith("email:"))
         .findFirst()
         .orElse(op.identities().stream().sorted().findFirst().orElseThrow());
   }

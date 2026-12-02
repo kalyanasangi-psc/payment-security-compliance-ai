@@ -159,7 +159,12 @@ class SecurityReviewFixesTest extends IntegrationTest {
   void m3AndL9AdvisoryTasksAreAuditedAnnouncedAndNeverRecreated() throws Exception {
     String id = world.createAssessment(world.manager);
     world.operator.raiseAdvisory(
-        world.packId, "1.0.0", "medium", "Synthetic advisory", List.of(), "ops.alice");
+        world.packId,
+        "1.0.0",
+        "medium",
+        "Synthetic advisory",
+        List.of(),
+        "email:ops.alice@ops.example.test");
     String task =
         Fixtures.text(
             "SELECT id::text FROM psc.review_task WHERE assessment_id = ?::uuid"
@@ -191,7 +196,8 @@ class SecurityReviewFixesTest extends IntegrationTest {
     String v1Etag = AssessmentWorld.etag(m, id);
     String v1ReqEtag = requirement(m, id, "SDS2-AC-1").path("etag").asString();
     PackContent v2 = PackFixtures.withVersion(world.pack, "1.1.0");
-    world.operator.install(v2.packId(), "1.1.0", world.packs.stage(v2), "ops.alice");
+    world.operator.install(
+        v2.packId(), "1.1.0", world.packs.stage(v2), "email:ops.alice@ops.example.test");
     HttpResponse<String> requested =
         m.browser()
             .post(
@@ -347,7 +353,7 @@ class SecurityReviewFixesTest extends IntegrationTest {
     assertThat(claim.statusCode()).isEqualTo(422);
     assertThat(code(claim)).isEqualTo("GUARDRAIL_G13_RESTRICTED_VOCABULARY");
     String id = world.createAssessment(m);
-    world.operator.revoke(world.tenant.id(), world.packId, "ops.alice");
+    world.operator.revoke(world.tenant.id(), world.packId, "email:ops.alice@ops.example.test");
     HttpResponse<String> requested =
         m.browser().post("/api/v1/assessments/" + id + "/versions", "{\"reason\":\"Reassess\"}");
     assertThat(requested.statusCode()).isEqualTo(403);

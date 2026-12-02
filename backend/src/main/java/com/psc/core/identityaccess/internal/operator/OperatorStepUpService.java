@@ -88,7 +88,13 @@ class OperatorStepUpService implements OperatorStepUp {
     // The admin portal has its own origin allowlist (review 1.3c L6), disjoint from the
     // customer portal's (re-review N-L6).
     this.settings = settings.forPortal(adminRpId, adminOrigins);
-    if (this.settings.origins().stream().anyMatch(settings.origins()::contains)) {
+    java.util.Set<String> customerOrigins =
+        settings.origins().stream()
+            .map(o -> com.psc.core.shared.security.Issuers.normalise(o.toString()))
+            .collect(java.util.stream.Collectors.toSet());
+    if (this.settings.origins().stream()
+        .map(o -> com.psc.core.shared.security.Issuers.normalise(o.toString()))
+        .anyMatch(customerOrigins::contains)) {
       throw new IllegalStateException("psc.admin.webauthn.origins must differ from the customer's");
     }
     this.audit = audit;
@@ -324,6 +330,11 @@ class OperatorStepUpService implements OperatorStepUp {
   Map<String, Object> register(
       UUID registrationId, String label, JsonNode credential, JsonNode raw, String stepUpHeader) {
     OperatorContext operator = OperatorContextHolder.require();
+    long generation =
+        store
+            .state(operator.operatorId())
+            .map(OperatorStore.State::generation)
+            .orElseThrow(ApiException::unauthorized);
     boolean hasActive = requireEnrolmentAllowed(operator.operatorId());
     Map<String, String> details = new HashMap<>();
     details.put("operator", operator.operatorId().toString());
@@ -363,9 +374,16 @@ class OperatorStepUpService implements OperatorStepUp {
       // Serialise enrolments of this operator and recount: two concurrent first-key enrolments
       // cannot both skip step-up (re-review N-M1).
       store.lock(operator.operatorId());
-      if (!hasActive && store.countActive(operator.operatorId()) > 0) {
+      // Under the lock the situation must be the one checked before (re-review 2, finding 2): no
+      // key appeared or vanished, the step-up key is still active and no status change (reset,
+      // deactivation) happened meanwhile.
+      if ((store.countActive(operator.operatorId()) > 0) != hasActive
+          || (hasActive
+              && !store.credentialActive(UUID.fromString(details.get("stepUpCredential"))))
+          || store.state(operator.operatorId()).map(OperatorStore.State::generation).orElse(-1L)
+              != generation) {
         throw ApiException.conflict(
-            "ENROLMENT_CONFLICT", "A security key was registered meanwhile; use step-up");
+            "ENROLMENT_CONFLICT", "The operator's keys or status changed; start again");
       }
       store.insertCredential(
           id,
@@ -402,7 +420,7 @@ class OperatorStepUpService implements OperatorStepUp {
     UUID id = operator.operatorId();
     boolean bootstrap =
         !bootstrapSubject.isEmpty()
-            && operator.roles().contains(OperatorRole.PLATFORM_ADMIN)
+            && operator.idpRoles().contains(OperatorRole.PLATFORM_ADMIN)
             && store
                 .operator(id)
                 .map(

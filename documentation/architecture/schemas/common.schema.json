@@ -2,11 +2,17 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://schemas.example.invalid/psc/v1/common.schema.json",
   "title": "Common definitions",
-  "description": "DRAFT v0.2 (approval.authoredBy, increment 1.4 review). Shared types used by all platform and pack schemas.",
+  "description": "DRAFT v0.3 (namespaced approval principals, review 1.3c M5; v0.2: approval.authoredBy, increment 1.4 review). Shared types used by all platform and pack schemas.",
   "$defs": {
     "identifier": {
       "type": "string",
       "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$"
+    },
+    "principal": {
+      "type": "string",
+      "maxLength": 330,
+      "pattern": "^(email:[a-z0-9._%+-]{1,64}@([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\\.)+[a-z]{2,63}|workforce:[A-Za-z0-9._:|+@-]{1,255})$",
+      "description": "A person named in an approval: 'email:<lower-case address>' or 'workforce:<workforce IdP subject>'. Compared with the operators who install or withdraw the pack (separation of duties, ADR-0033 amendment 1, review 1.3c M5)."
     },
     "uuid": {
       "type": "string",
@@ -86,7 +92,7 @@
           ]
         },
         "authoredBy": {
-          "$ref": "#/$defs/identifier",
+          "$ref": "#/$defs/principal",
           "description": "Author of the approved artefact; must not be one of the approvers (two-person control, ADR-0033 \u00a74)."
         },
         "approvers": {
@@ -100,7 +106,7 @@
             ],
             "properties": {
               "principalId": {
-                "$ref": "#/$defs/identifier"
+                "$ref": "#/$defs/principal"
               },
               "role": {
                 "type": "string",

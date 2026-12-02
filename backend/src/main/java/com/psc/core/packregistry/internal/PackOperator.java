@@ -27,7 +27,6 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
@@ -55,6 +54,16 @@ public final class PackOperator {
   /** Code of a database failure (not a refusal; the caller's transaction should roll back). */
   public static final String DATABASE_ERROR = "DATABASE_ERROR";
 
+  /**
+   * Deterministic database refusals (constraint violations, class 23; {@code psc:} trigger and
+   * function errors, P0001) are refusals; anything else is a database failure the caller rolls back
+   * (re-review 2, finding 4).
+   */
+  static String databaseCode(SQLException e) {
+    String state = e.getSQLState() == null ? "" : e.getSQLState();
+    return state.startsWith("23") || "P0001".equals(state) ? "DATABASE_REFUSED" : DATABASE_ERROR;
+  }
+
   /** Result of a successful installation. */
   public record Installed(UUID versionId, String packId, String packVersion, String sha256) {}
 
@@ -69,13 +78,12 @@ public final class PackOperator {
 
   private static final Pattern SHA256 = Pattern.compile("^[a-f0-9]{64}$");
 
-  /** IdP subjects may contain {@code | : +} (for example {@code auth0|123}); review 1.3c info. */
-  private static final Pattern OPERATOR =
-      Pattern.compile("^[A-Za-z0-9][A-Za-z0-9._@:|+_-]{0,127}$");
-
-  /** Installer attribution: one operator, or comma-separated operator ids (fits installed_by). */
+  /**
+   * Installer attribution: one namespaced operator (dev/test command) or comma-separated operator
+   * ids (admin listener); fits installed_by.
+   */
   private static final Pattern INSTALLED_BY =
-      Pattern.compile("^[A-Za-z0-9][A-Za-z0-9._@,-]{0,127}$");
+      Pattern.compile("^[A-Za-z0-9][A-Za-z0-9._@,:|+%-]{0,127}$");
 
   private final Connections connections;
 
@@ -117,12 +125,13 @@ public final class PackOperator {
   public Installed install(
       String packId, String packVersion, String expectedSha256, String operator)
       throws OperatorException {
-    return install(packId, packVersion, expectedSha256, List.of(operator), operator, false);
+    return install(packId, packVersion, expectedSha256, List.of(Set.of(operator)), operator, false);
   }
 
   /**
-   * Installs (or, with {@code dryRun}, only checks) a bundle on behalf of every acting operator
-   * identity: none of them may be an author or approver of the pack (ADR-0034 §5). {@code
+   * Installs (or, with {@code dryRun}, only checks) a bundle on behalf of the acting operators,
+   * each given by its namespaced identities: none may be an author or approver of the pack, and
+   * each must be comparable with the pack's principals (ADR-0034 §5, review 1.3c M5). {@code
    * installedBy} is the attribution recorded on the version (operator ids). A dry run runs every
    * check and rolls back.
    */
@@ -130,11 +139,11 @@ public final class PackOperator {
       String packId,
       String packVersion,
       String expectedSha256,
-      List<String> operators,
+      List<Set<String>> operators,
       String installedBy,
       boolean dryRun)
       throws OperatorException {
-    String operator = String.join(",", operators);
+    String operator = describe(operators);
     boolean[] recorded = {false};
     try {
       return doInstall(
@@ -154,12 +163,12 @@ public final class PackOperator {
       String packId,
       String packVersion,
       String expectedSha256,
-      List<String> operators,
+      List<Set<String>> operators,
       String installedBy,
       boolean dryRun,
       boolean[] recorded)
       throws OperatorException {
-    String operator = String.join(",", operators);
+    String operator = describe(operators);
     Map<String, Object> details = new LinkedHashMap<>();
     details.put("packId", packId);
     details.put("packVersion", packVersion);
@@ -169,10 +178,7 @@ public final class PackOperator {
       details.put("dryRun", true);
     }
     try {
-      require(!operators.isEmpty(), "INVALID_INPUT", "operator required");
-      for (String id : operators) {
-        require(OPERATOR.matcher(id).matches(), "INVALID_INPUT", "invalid operator id");
-      }
+      validActors(operators);
       require(
           installedBy != null && INSTALLED_BY.matcher(installedBy).matches(),
           "INVALID_INPUT",
@@ -240,13 +246,7 @@ public final class PackOperator {
                   .toList());
           throw new OperatorException("VALIDATION_FAILED", issues.size() + " validation issue(s)");
         }
-        Set<String> approvers = approvers(pack);
-        for (String id : operators) {
-          require(
-              !approvers.contains(id.toLowerCase(Locale.ROOT)),
-              "SOD_VIOLATION",
-              "the installer must not be an author or approver of the pack");
-        }
+        requireSeparation(approvers(pack), operators);
         if (dryRun) {
           recorded[0] = true;
           return new Installed(null, packId, packVersion, digest);
@@ -266,8 +266,8 @@ public final class PackOperator {
       boolean canonical = e.getMessage() != null && e.getMessage().contains("canonical");
       // Database failures are not refusals: callers roll back and may retry (re-review N-L5).
       String code =
-          e instanceof SQLException
-              ? DATABASE_ERROR
+          e instanceof SQLException sql
+              ? databaseCode(sql)
               : canonical ? "NOT_CANONICAL" : "INSTALL_ERROR";
       OperatorException failure =
           new OperatorException(code, "installation failed: " + e.getClass().getSimpleName());
@@ -375,13 +375,79 @@ public final class PackOperator {
     return ids;
   }
 
+  /** Marks a stored principal that is not in the namespaced format (it cannot be compared). */
+  private static final String UNVERIFIABLE = "unverifiable:";
+
+  /**
+   * A principal in canonical form; a value that is not a valid principal (for example a version
+   * installed before the namespaced format) is marked unverifiable, so the separation check fails
+   * closed instead of matching nothing (review M5, finding M-1).
+   */
+  private static String canonical(String value) {
+    String c = PackValidator.canonicalPrincipal(value);
+    return c == null ? UNVERIFIABLE + value : c;
+  }
+
+  private static String describe(List<Set<String>> operators) {
+    return operators.stream()
+        .map(ids -> String.join("+", new java.util.TreeSet<>(ids)))
+        .collect(java.util.stream.Collectors.joining(","));
+  }
+
+  /** Every acting operator has at least one identity, each a namespaced principal. */
+  private static void validActors(List<Set<String>> operators) throws OperatorException {
+    require(!operators.isEmpty(), "INVALID_INPUT", "operator required");
+    for (Set<String> ids : operators) {
+      require(!ids.isEmpty(), "INVALID_INPUT", "operator required");
+      for (String id : ids) {
+        require(
+            id.length() <= 330 && PackValidator.canonicalPrincipal(id) != null,
+            "INVALID_INPUT",
+            "invalid operator id");
+      }
+    }
+  }
+
+  /**
+   * Separation of duties against the pack's authors and approvers (ADR-0034 §5, review 1.3c M5): no
+   * acting operator may be one of the principals, and when the pack names e-mail principals every
+   * acting operator needs a verified e-mail identity to compare (fail closed).
+   */
+  static void requireSeparation(Set<String> principals, List<Set<String>> operators)
+      throws OperatorException {
+    // No principals at all, or any that cannot be compared: refuse (finding M-1).
+    require(
+        !principals.isEmpty() && principals.stream().noneMatch(p -> p.startsWith(UNVERIFIABLE)),
+        "SOD_UNVERIFIABLE",
+        "the pack's authors and approvers cannot be compared with the acting operators");
+    boolean emailPrincipals = principals.stream().anyMatch(p -> p.startsWith("email:"));
+    boolean workforcePrincipals = principals.stream().anyMatch(p -> p.startsWith("workforce:"));
+    for (Set<String> ids : operators) {
+      Set<String> canonicalIds = new HashSet<>();
+      for (String id : ids) {
+        canonicalIds.add(canonical(id));
+      }
+      require(
+          java.util.Collections.disjoint(canonicalIds, principals),
+          "SOD_VIOLATION",
+          "an acting operator is an author or approver of the pack");
+      // Each kind of principal the pack names needs an identity of that kind (finding L-4).
+      require(
+          (!emailPrincipals || canonicalIds.stream().anyMatch(i -> i.startsWith("email:")))
+              && (!workforcePrincipals
+                  || canonicalIds.stream().anyMatch(i -> i.startsWith("workforce:"))),
+          "SOD_UNVERIFIABLE",
+          "an acting operator has no identity to compare with the pack's principals");
+    }
+  }
+
   private static void collectApprovers(JsonNode node, Set<String> ids) {
     if (node.isObject()) {
       for (JsonNode a : node.path("approval").path("approvers")) {
-        ids.add(a.path("principalId").asString("").toLowerCase(Locale.ROOT));
+        ids.add(canonical(a.path("principalId").asString("")));
       }
       if (node.path("approval").has("authoredBy")) {
-        ids.add(node.path("approval").path("authoredBy").asString("").toLowerCase(Locale.ROOT));
+        ids.add(canonical(node.path("approval").path("authoredBy").asString("")));
       }
       for (Map.Entry<String, JsonNode> e : node.properties()) {
         if (!"approval".equals(e.getKey())) {
@@ -416,7 +482,10 @@ public final class PackOperator {
         "raiseAdvisory",
         details,
         store -> {
-          require(OPERATOR.matcher(operator).matches(), "INVALID_INPUT", "invalid operator id");
+          require(
+              PackValidator.canonicalPrincipal(operator) != null,
+              "INVALID_INPUT",
+              "invalid operator id");
           require(
               Set.of("low", "medium", "high", "critical").contains(severity),
               "INVALID_INPUT",
@@ -446,23 +515,20 @@ public final class PackOperator {
   /** Withdraws a version that is under advisory; withdrawn versions can never be pinned. */
   public void withdraw(String packId, String packVersion, String operator)
       throws OperatorException {
-    withdraw(packId, packVersion, List.of(operator));
+    withdraw(packId, packVersion, List.of(Set.of(operator)));
   }
 
   /** Withdraws a version under advisory on behalf of every acting operator identity. */
-  public void withdraw(String packId, String packVersion, List<String> operators)
+  public void withdraw(String packId, String packVersion, List<Set<String>> operators)
       throws OperatorException {
-    String operator = String.join(",", operators);
+    String operator = describe(operators);
     Map<String, Object> details =
         Map.of("packId", packId, "packVersion", packVersion, "operator", operator);
     transition(
         "withdrawPack",
         details,
         store -> {
-          require(!operators.isEmpty(), "INVALID_INPUT", "operator required");
-          for (String id : operators) {
-            require(OPERATOR.matcher(id).matches(), "INVALID_INPUT", "invalid operator id");
-          }
+          validActors(operators);
           var version =
               store
                   .version(packId, packVersion)
@@ -472,17 +538,37 @@ public final class PackOperator {
           for (String file : store.artefacts(version.id())) {
             collectApprovers(Json.MAPPER.readTree(file), approvers);
           }
-          for (String id : operators) {
-            require(
-                !approvers.contains(id.toLowerCase(Locale.ROOT)),
-                "SOD_VIOLATION",
-                "the operator must not be an author or approver of the pack");
-          }
+          requireSeparation(approvers, operators);
           require(
               store.setState(version.id(), List.of("advisory"), "withdrawn"),
               "INVALID_STATE",
               "only versions under advisory can be withdrawn");
         });
+  }
+
+  /**
+   * Request-time separation check for a withdrawal (review M5, finding L-3): reads the version's
+   * stored files and applies {@link #requireSeparation}; changes nothing.
+   */
+  public void checkWithdrawal(String packId, String packVersion, List<Set<String>> operators)
+      throws OperatorException {
+    try (Tx tx = new Tx()) {
+      validActors(operators);
+      OperatorStore store = new OperatorStore(tx.connection());
+      var version =
+          store
+              .version(packId, packVersion)
+              .orElseThrow(() -> new OperatorException("NOT_FOUND", "unknown pack version"));
+      Set<String> approvers = new HashSet<>();
+      for (String file : store.artefacts(version.id())) {
+        collectApprovers(Json.MAPPER.readTree(file), approvers);
+      }
+      requireSeparation(approvers, operators);
+    } catch (SQLException | JacksonException e) {
+      throw new OperatorException(
+          e instanceof SQLException sql ? databaseCode(sql) : "OPERATOR_ERROR",
+          "withdrawal check failed: " + e.getClass().getSimpleName());
+    }
   }
 
   /** Entitles a tenant to a pack (FR-PACK-05). */
@@ -493,7 +579,10 @@ public final class PackOperator {
         "entitlePack",
         details,
         store -> {
-          require(OPERATOR.matcher(operator).matches(), "INVALID_INPUT", "invalid operator id");
+          require(
+              PackValidator.canonicalPrincipal(operator) != null,
+              "INVALID_INPUT",
+              "invalid operator id");
           require(store.tenantExists(tenantId), "NOT_FOUND", "unknown tenant");
           require(store.packExists(packId), "NOT_FOUND", "unknown pack");
           store.entitle(tenantId, packId, operator);
@@ -507,7 +596,10 @@ public final class PackOperator {
         "revokePackEntitlement",
         details,
         store -> {
-          require(OPERATOR.matcher(operator).matches(), "INVALID_INPUT", "invalid operator id");
+          require(
+              PackValidator.canonicalPrincipal(operator) != null,
+              "INVALID_INPUT",
+              "invalid operator id");
           require(store.revoke(tenantId, packId) > 0, "NOT_FOUND", "no such entitlement");
         });
   }
@@ -519,7 +611,10 @@ public final class PackOperator {
         "syncSourceRegister",
         Map.of("operator", operator),
         store -> {
-          require(OPERATOR.matcher(operator).matches(), "INVALID_INPUT", "invalid operator id");
+          require(
+              PackValidator.canonicalPrincipal(operator) != null,
+              "INVALID_INPUT",
+              "invalid operator id");
           JsonNode root;
           try {
             root = Json.parse(read(registerFile, 1024 * 1024));
@@ -613,7 +708,7 @@ public final class PackOperator {
       recorded = true;
       OperatorException failure =
           new OperatorException(
-              e instanceof SQLException ? DATABASE_ERROR : "OPERATOR_ERROR",
+              e instanceof SQLException sql ? databaseCode(sql) : "OPERATOR_ERROR",
               action + " failed: " + e.getClass().getSimpleName());
       refuse(action, failure, details);
       throw failure;

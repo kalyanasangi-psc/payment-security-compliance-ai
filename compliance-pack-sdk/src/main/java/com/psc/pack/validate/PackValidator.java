@@ -163,6 +163,31 @@ public final class PackValidator {
     }
   }
 
+  /**
+   * Approval principals: {@code email:<lower-case address>} or {@code workforce:<IdP subject>}
+   * (ADR-0033 amendment 1, review 1.3c M5). The same expression as the schema's {@code principal}.
+   */
+  public static final java.util.regex.Pattern PRINCIPAL =
+      java.util.regex.Pattern.compile(
+          "^(email:[a-z0-9._%+-]{1,64}@([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\\.)+[a-z]{2,63}"
+              + "|workforce:[A-Za-z0-9._:|+@-]{1,255})$");
+
+  /**
+   * The canonical form of a principal for comparison: e-mail principals in lower case, workforce
+   * subjects exact; null when the value is not a valid principal.
+   */
+  public static String canonicalPrincipal(String value) {
+    // ASCII only, before any case folding: e.g. KELVIN SIGN would fold to "k" (review M5 L-1).
+    if (value == null || !value.chars().allMatch(c -> c >= 0x21 && c < 0x7f)) {
+      return null;
+    }
+    String v =
+        value.regionMatches(true, 0, "email:", 0, 6)
+            ? "email:" + value.substring(6).toLowerCase(java.util.Locale.ROOT)
+            : value;
+    return PRINCIPAL.matcher(v).matches() ? v : null;
+  }
+
   /** Approved, with at least two distinct approvers (FR-PACK-04, FR-RULE-04). */
   static void checkApproval(String file, String what, JsonNode approval, List<Issue> issues) {
     if (!"approved".equals(approval.path("status").asString(""))) {
@@ -170,14 +195,32 @@ public final class PackValidator {
       return;
     }
     Set<String> approvers = new HashSet<>();
+    int listed = 0;
     for (JsonNode a : approval.path("approvers")) {
-      approvers.add(a.path("principalId").asString("").toLowerCase(java.util.Locale.ROOT));
+      listed++;
+      String p = canonicalPrincipal(a.path("principalId").asString(""));
+      if (p == null) {
+        issues.add(
+            Issue.of(
+                "PRINCIPAL_FORMAT",
+                file,
+                what + ": approvers must be 'email:<address>' or 'workforce:<subject>'"));
+      } else {
+        approvers.add(p);
+      }
     }
-    if (approvers.size() < 2) {
+    if (approvers.size() < 2 || approvers.size() < listed) {
       issues.add(Issue.of("APPROVERS", file, what + " needs two distinct approvers"));
     }
-    String author = approval.path("authoredBy").asString("").toLowerCase(java.util.Locale.ROOT);
-    if (author.isEmpty() || approvers.contains(author)) {
+    String author = canonicalPrincipal(approval.path("authoredBy").asString(""));
+    if (author == null && !approval.path("authoredBy").asString("").isEmpty()) {
+      issues.add(
+          Issue.of(
+              "PRINCIPAL_FORMAT",
+              file,
+              what + ": the author must be 'email:<address>' or 'workforce:<subject>'"));
+    }
+    if (author == null || approvers.contains(author)) {
       issues.add(
           Issue.of("APPROVERS", file, what + ": the author must be named and must not approve"));
     }

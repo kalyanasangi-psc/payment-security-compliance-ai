@@ -39,5 +39,5 @@
 | [ADR-0030](ADR-0030-kms-key-policies-lifecycle.md) | KMS key policies, lifecycle and destruction guard | Proposed | 0008 |
 | [ADR-0031](ADR-0031-toolchain-version-baseline.md) | Toolchain and runtime version baseline | Approved | — |
 | [ADR-0032](ADR-0032-webauthn-step-up-implementation.md) | WebAuthn step-up implementation: library, challenge binding, enrolment, recovery | Approved | — |
-| [ADR-0033](ADR-0033-pack-registry-implementation.md) | Pack registry implementation: bundles, signing, installation, entitlement | Approved | — |
+| [ADR-0033](ADR-0033-pack-registry-implementation.md) | Pack registry implementation: bundles, signing, installation, entitlement (amendment 1: namespaced approval principals) | Approved | — |
 | [ADR-0034](ADR-0034-admin-listener-implementation.md) | Admin listener implementation: workforce sessions, operators, two-person admin requests | Approved | 0009, 0011, 0028, 0032, 0033 |

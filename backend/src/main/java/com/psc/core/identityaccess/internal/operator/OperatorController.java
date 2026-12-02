@@ -72,7 +72,11 @@ class OperatorController {
     view.put("operatorId", operator.operatorId().toString());
     view.put(
         "email",
-        operator.identities().stream().filter(i -> i.contains("@")).findFirst().orElse(null));
+        operator.identities().stream()
+            .filter(i -> i.startsWith("email:"))
+            .map(i -> i.substring("email:".length()))
+            .findFirst()
+            .orElse(null));
     view.put("roles", operator.roles().stream().map(OperatorRole::code).sorted().toList());
     view.put("status", operator.active() ? "active" : "pending");
     view.put("activeCredentials", stepUp.activeCount(operator.operatorId()));
