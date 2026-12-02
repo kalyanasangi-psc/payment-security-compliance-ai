@@ -134,3 +134,8 @@ spotless {
         ktlint()
     }
 }
+
+// Review 1.3c M6: the interim pack operator command is not part of the production artefact.
+tasks.named<org.springframework.boot.gradle.tasks.bundling.BootJar>("bootJar") {
+    exclude("com/psc/core/packregistry/internal/PackOperatorMain*.class")
+}

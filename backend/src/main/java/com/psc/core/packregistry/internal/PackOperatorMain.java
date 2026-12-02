@@ -16,8 +16,7 @@ import java.util.UUID;
  * Pack operator command (ADR-0033 §4), for local bootstrap and tests only (ADR-0034 §8): it refuses
  * to run unless {@code SPRING_PROFILES_ACTIVE} includes {@code local} or {@code test}. Connects as
  * the {@code psc_pack_admin} role; configuration comes from the environment: {@code PSC_DB_URL},
- * {@code PSC_DB_PACK_ADMIN_USER}, {@code PSC_DB_PACK_ADMIN_PASSWORD}, {@code
- * PSC_PACK_ARTIFACT_DIR}, {@code PSC_PACK_TRUSTED_KEYS}.
+ * {@code PSC_DB_PACK_ADMIN_PASSWORD}, {@code PSC_PACK_ARTIFACT_DIR}, {@code PSC_PACK_TRUSTED_KEYS}.
  *
  * <pre>
  * WHO is a namespaced identity, {@code email:<address>} or {@code workforce:<subject>} (review 1.3c
@@ -117,7 +116,8 @@ public final class PackOperatorMain {
   static PackOperator operator(Map<String, String> env)
       throws GeneralSecurityException, java.io.IOException {
     String url = required(env, "PSC_DB_URL");
-    String user = env.getOrDefault("PSC_DB_PACK_ADMIN_USER", "psc_pack_admin");
+    // Always the pack operator role (review 1.3c M6): never another role's credentials.
+    String user = "psc_pack_admin";
     String password = required(env, "PSC_DB_PACK_ADMIN_PASSWORD");
     Path artifacts = Path.of(required(env, "PSC_PACK_ARTIFACT_DIR"));
     var keys =

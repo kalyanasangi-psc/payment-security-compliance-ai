@@ -72,7 +72,7 @@ The independent review (`review/SECURITY_REVIEW_INCREMENT_1.3c.md`) showed that,
 
 **Residuals.**
 - Pack principals are still matched as strings (review M5, a pack-format change for a later increment).
-- `psc_pack_admin` login must be disabled outside local/test by IaC (M6, 1.7).
+- `psc_pack_admin` login must be disabled outside local/test by IaC (M6, 1.7). Until then Core refuses to start, and re-checks every 5 minutes, unless the role is NOLOGIN without usable members and no other non-superuser login role writes pack tables (`PackAdminRoleGuard`). `psc_admin` and `psc_owner` keep direct pack writes; moving them behind two-person definer functions is a follow-up decision.
 - Roles still come from the session for up to 8 hours. Status is checked on every request, and disabling is immediate.
 - A compromised workforce IdP can still sign in as an existing operator, but cannot act without that operator's hardware key, and cannot raise any operator's roles or create an operator able to act without a different key-holding platform_admin approving.
 - A compromised `psc_admin` database credential defeats the two-person rule (see 7).

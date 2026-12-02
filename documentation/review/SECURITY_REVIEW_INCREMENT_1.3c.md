@@ -5,7 +5,7 @@
 | Date | 2026-12-02 |
 | Reviewer | `security-reviewer` subagent (independent, read-only; CLAUDE.md §8) |
 | Scope | Branch `phase1/1.3c-admin-listener` on `1f7c1ac` (uncommitted): V7 migration, `identityaccess` listener/operator/step-up changes, `admin` module, `packregistry` administration, `tenancy` provisioning, configuration, tests |
-| Result | 0 critical, 1 high, 8 medium, 10 low, 4 info. H1, M1, M3 fixed after product-owner approval (ADR-0034 amendment 1); M5 fixed after approval (ADR-0033 amendment 1); M6 for 1.7; the rest fixed |
+| Result | 0 critical, 1 high, 8 medium, 10 low, 4 info. H1, M1, M3 fixed after product-owner approval (ADR-0034 amendment 1); M5 fixed after approval (ADR-0033 amendment 1); M6 interim control in Core, IaC part in 1.7; the rest fixed |
 
 The reviewer ran no code. It found no way to reach admin operations on the customer port or customer operations on the admin port, and no way to use one listener's session on the other. Fixes were verified by the tests named below.
 
@@ -19,7 +19,7 @@ The reviewer ran no code. It found no way to reach admin operations on the custo
 | M3 | `psc_admin` may insert IdPs, invitations, tenant audit and outbox rows for any tenant | Approved fix: direct grants removed; `admin_provision_tenant` / `admin_change_idp_domains` act only for a pending two-person request of their kind, decided by another operator, with values from its payload | `tenantProvisioningCreatesTheTenantIdpAndFirstAdministrator` (direct writes denied; forged and self-decided requests refused) |
 | M4 | A verified domain can be claimed by several IdPs | Refused at request and approval (`DOMAIN_IN_USE`); database trigger for `psc_admin` with an advisory lock | `tenantProvisioningCreatesTheTenantIdpAndFirstAdministrator` |
 | M5 | Pack author/approver SoD is a free-form string match and can fail open | Fixed after product-owner approval (ADR-0033 amendment 1): principals `email:<address>` / `workforce:<subject>` (schema v0.3 and SDK `PRINCIPAL_FORMAT`); operators carry namespaced identities; SoD per acting operator at request and approval for install and withdrawal; `SOD_UNVERIFIABLE` when the pack names e-mail principals and the operator has no verified e-mail | `packAuthorsAndApproversCanNeitherRequestNorApprove`, `PackRegistryTest.invalidContentBlockedSourcesAndApproverInstallersAreRefused`, `PackValidatorTest.principalsAreNamespacedAndComparedCanonically` |
-| M6 | The dev-only pack command is gated by an environment variable only | Recorded for 1.7: `psc_pack_admin` NOLOGIN outside local/test (IaC) plus a CI check; the profile check is a guard against mistakes only | `PackOperatorMainTest` |
+| M6 | The dev-only pack command is gated by an environment variable only | Interim control (see the M6 section): Core refuses to start, and re-checks every 5 min, outside local/test unless `psc_pack_admin` is NOLOGIN without usable members and no other non-superuser login role writes pack tables; the command always connects as `psc_pack_admin` and is excluded from the production jar. IaC (1.7) creates the role NOLOGIN | `PackAdminRoleGuardTest`, `PackOperatorMainTest` |
 | M7 | Admin audit rows are written after the admin transaction, through `psc_app` | `AuditLog.recordAdmin` writes as `psc_admin` inside the admin transaction (requests, decisions, key registration, suspension) | Admin suites |
 | M8 | Login throttle never applied on the admin port; one pending-login cap for both listeners | Throttle takes the login path and listener; login requests tagged with their listener (own cap, usable only on that listener) | `AdminListenerTest` |
 | L1 | Path isolation matched the undecoded URI | Canonical matching (path parameters removed, decoded, slashes collapsed, lower-case) | `encodedAndCaseVariantsOfAdminPathsStayOnTheAdminListener` |
@@ -96,3 +96,32 @@ The reviewer found the install path sound: canonicalisation, the per-operator fa
 | I-1 | Stale Javadoc on `OperatorContext.identities` | Updated | — |
 | I-2, I-3 | Attribution format and personal data (verified e-mails) in immutable audit details and request payloads | Recorded for the privacy and security owner (ADR-0033 amendment 1 residuals) | — |
 | I-4 | Sessions and pending requests from before the change fail closed | Recorded: operators sign in again; old pending requests expire (24 h) | — |
+
+## M6 interim control and its review (independent, read-only, 2026-12-02)
+
+There is no IaC yet (1.7). The interim control lives in Core (`PackAdminRoleGuard`). Outside the `local` and `test` profiles, Core refuses to start unless all of the following hold:
+- `psc_pack_admin` cannot log in;
+- no role can SET or inherit it. An admin-only membership, which PostgreSQL 16+ gives a non-superuser creator such as an RDS master user, is accepted only for the IaC role named in `psc.db.role-admin`;
+- no non-superuser login role other than `psc_owner` and `psc_admin` can write the platform pack tables;
+- no non-superuser login role belongs to `pg_write_all_data` or bypasses RLS.
+
+The checks run again every 5 minutes and log at ERROR. The pack command always connects as `psc_pack_admin` (no user override), and `PackOperatorMain` is excluded from the boot jar.
+
+The reviewer found no fail-open in the guard logic. Its findings:
+
+| # | Finding | Resolution |
+|---|---|---|
+| Medium-1 | The PostgreSQL 16+ creator membership would refuse start-up on RDS | Only SET/INHERIT memberships are refused; an admin-only membership is accepted for the configured IaC role only (`PackAdminRoleGuardTest`) |
+| Medium-2 | `psc_admin` and `psc_owner` hold the same pack writes; the dev command could connect as them | The command is pinned to `psc_pack_admin`; the guard bounds the writers to `psc_owner` and `psc_admin`. **Residual:** a stolen `psc_admin` or `psc_owner` credential can still write pack tables alone. Durable fix (pack writes through definer functions that require an approved two-person request, as for tenant provisioning; migrations in a separate job so Core pods never hold `psc_owner`) is for 1.7 or an ADR amendment |
+| Low-1 | Checked only at start-up | Re-check every 5 min, logged at ERROR; IaC to add pgaudit role logging and alarms (1.7) |
+| Low-2 | The profile skip is caller-controlled | Recorded for 1.7: a database-side "deployed" marker written by IaC, and a CI lint that deployed manifests never activate `local`/`test` |
+| Low-3 | The dev command shipped in the production jar | Excluded from the boot jar (verified by listing the jar) |
+| Low-4 | Test gaps | Admin-only vs SET members, writer allowlist, `pg_write_all_data` and BYPASSRLS cases added; profile wiring by code review |
+| Info | Catalog names unqualified; comment overstated | `pg_catalog.` qualified; comment corrected |
+
+**For IaC and CI (1.7):**
+- create `psc_pack_admin` NOLOGIN with no password and no SET/INHERIT members, and set `psc.db.role-admin`;
+- run migrations as a separate job;
+- give the RDS master user break-glass use only;
+- add a post-apply catalog assertion job that runs the same checks;
+- check that `PackOperatorMain` is absent from the production image.
