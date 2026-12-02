@@ -21,6 +21,7 @@ import java.nio.file.Path;
 import java.security.MessageDigest;
 import java.sql.Connection;
 import java.sql.SQLException;
+import java.sql.Savepoint;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -51,6 +52,9 @@ public final class PackOperator {
     Connection open() throws SQLException;
   }
 
+  /** Code of a database failure (not a refusal; the caller's transaction should roll back). */
+  public static final String DATABASE_ERROR = "DATABASE_ERROR";
+
   /** Result of a successful installation. */
   public record Installed(UUID versionId, String packId, String packVersion, String sha256) {}
 
@@ -64,15 +68,47 @@ public final class PackOperator {
       Pattern.compile("^(0|[1-9]\\d*)\\.(0|[1-9]\\d*)\\.(0|[1-9]\\d*)(-[0-9A-Za-z.-]+)?$");
 
   private static final Pattern SHA256 = Pattern.compile("^[a-f0-9]{64}$");
-  private static final Pattern OPERATOR = Pattern.compile("^[A-Za-z0-9][A-Za-z0-9._@-]{0,127}$");
+
+  /** IdP subjects may contain {@code | : +} (for example {@code auth0|123}); review 1.3c info. */
+  private static final Pattern OPERATOR =
+      Pattern.compile("^[A-Za-z0-9][A-Za-z0-9._@:|+_-]{0,127}$");
+
+  /** Installer attribution: one operator, or comma-separated operator ids (fits installed_by). */
+  private static final Pattern INSTALLED_BY =
+      Pattern.compile("^[A-Za-z0-9][A-Za-z0-9._@,-]{0,127}$");
 
   private final Connections connections;
+
+  /** A caller's open transaction to join (admin approvals), or null to manage transactions here. */
+  private final Connection joined;
+
   private final Path artifactDir;
   private final PackVerifier verifier;
   private final PackSchemas schemas = new PackSchemas();
 
   public PackOperator(Connections connections, Path artifactDir, PackVerifier verifier) {
+    this(connections, null, artifactDir, verifier);
+  }
+
+  /**
+   * An operator that works inside the caller's open transaction on {@code joined} (ADR-0034 §5: an
+   * approval and the action it performs commit or roll back together). Each change runs under a
+   * savepoint; a refusal rolls back to it and is audited in the same transaction.
+   */
+  public static PackOperator joining(Connection joined, Path artifactDir, PackVerifier verifier) {
+    return new PackOperator(
+        () -> {
+          throw new SQLException("joined operator opens no connections");
+        },
+        joined,
+        artifactDir,
+        verifier);
+  }
+
+  private PackOperator(
+      Connections connections, Connection joined, Path artifactDir, PackVerifier verifier) {
     this.connections = connections;
+    this.joined = joined;
     this.artifactDir = artifactDir.toAbsolutePath().normalize();
     this.verifier = verifier;
   }
@@ -81,9 +117,28 @@ public final class PackOperator {
   public Installed install(
       String packId, String packVersion, String expectedSha256, String operator)
       throws OperatorException {
+    return install(packId, packVersion, expectedSha256, List.of(operator), operator, false);
+  }
+
+  /**
+   * Installs (or, with {@code dryRun}, only checks) a bundle on behalf of every acting operator
+   * identity: none of them may be an author or approver of the pack (ADR-0034 §5). {@code
+   * installedBy} is the attribution recorded on the version (operator ids). A dry run runs every
+   * check and rolls back.
+   */
+  public Installed install(
+      String packId,
+      String packVersion,
+      String expectedSha256,
+      List<String> operators,
+      String installedBy,
+      boolean dryRun)
+      throws OperatorException {
+    String operator = String.join(",", operators);
     boolean[] recorded = {false};
     try {
-      return doInstall(packId, packVersion, expectedSha256, operator, recorded);
+      return doInstall(
+          packId, packVersion, expectedSha256, operators, installedBy, dryRun, recorded);
     } finally {
       // Any outcome not recorded below (an unexpected runtime failure) is still audited (L5).
       if (!recorded[0]) {
@@ -96,17 +151,35 @@ public final class PackOperator {
   }
 
   private Installed doInstall(
-      String packId, String packVersion, String expectedSha256, String operator, boolean[] recorded)
+      String packId,
+      String packVersion,
+      String expectedSha256,
+      List<String> operators,
+      String installedBy,
+      boolean dryRun,
+      boolean[] recorded)
       throws OperatorException {
+    String operator = String.join(",", operators);
     Map<String, Object> details = new LinkedHashMap<>();
     details.put("packId", packId);
     details.put("packVersion", packVersion);
     details.put("operator", operator);
+    details.put("installedBy", installedBy);
+    if (dryRun) {
+      details.put("dryRun", true);
+    }
     try {
+      require(!operators.isEmpty(), "INVALID_INPUT", "operator required");
+      for (String id : operators) {
+        require(OPERATOR.matcher(id).matches(), "INVALID_INPUT", "invalid operator id");
+      }
+      require(
+          installedBy != null && INSTALLED_BY.matcher(installedBy).matches(),
+          "INVALID_INPUT",
+          "invalid installer attribution");
       require(PACK_ID.matcher(packId).matches(), "INVALID_INPUT", "invalid pack id");
       require(VERSION.matcher(packVersion).matches(), "INVALID_INPUT", "invalid pack version");
       require(SHA256.matcher(expectedSha256).matches(), "INVALID_INPUT", "invalid sha256");
-      require(OPERATOR.matcher(operator).matches(), "INVALID_INPUT", "invalid operator id");
       Path bundlePath = artifactDir.resolve(Bundle.fileName(packId, packVersion)).normalize();
       require(
           artifactDir.equals(bundlePath.getParent()),
@@ -133,59 +206,56 @@ public final class PackOperator {
           packId.equals(pack.packId()) && packVersion.equals(pack.packVersion()),
           "PACK_MISMATCH",
           "bundle manifest names another pack or version");
-      try (Connection c = connections.open()) {
-        c.setAutoCommit(false);
-        boolean committed = false;
-        try {
-          OperatorStore store = new OperatorStore(c);
-          store.lockPack(packId);
+      try (Tx tx = new Tx()) {
+        OperatorStore store = new OperatorStore(tx.connection());
+        store.lockPack(packId);
+        require(
+            store.version(packId, packVersion).isEmpty(),
+            "ALREADY_INSTALLED",
+            "version already installed");
+        Semver requested = Semver.parse(packVersion);
+        for (String installed : store.installedVersions(packId)) {
           require(
-              store.version(packId, packVersion).isEmpty(),
-              "ALREADY_INSTALLED",
-              "version already installed");
-          Semver requested = Semver.parse(packVersion);
-          for (String installed : store.installedVersions(packId)) {
-            require(
-                requested.compareTo(Semver.parse(installed)) > 0,
-                "VERSION_NOT_NEWER",
-                "only versions newer than every installed version can be installed ("
-                    + installed
-                    + ")");
-          }
-          List<Issue> issues = new PackValidator(schemas).validate(pack, register(store));
-          RulesRuntime runtime = RulesRuntime.forVersion(RulesRuntime.CURRENT);
-          if (issues.isEmpty()) {
-            issues.addAll(PackChecks.lint(pack, runtime));
-            issues.addAll(PackChecks.test(pack, runtime));
-          }
-          if (issues.isEmpty()) {
-            issues.addAll(compat(pack, runtime));
-          }
-          if (!issues.isEmpty()) {
-            details.put(
-                "issues",
-                issues.stream()
-                    .map(i -> i.code() + " " + i.file() + " " + i.message())
-                    .limit(50)
-                    .toList());
-            throw new OperatorException(
-                "VALIDATION_FAILED", issues.size() + " validation issue(s)");
-          }
+              requested.compareTo(Semver.parse(installed)) > 0,
+              "VERSION_NOT_NEWER",
+              "only versions newer than every installed version can be installed ("
+                  + installed
+                  + ")");
+        }
+        List<Issue> issues = new PackValidator(schemas).validate(pack, register(store));
+        RulesRuntime runtime = RulesRuntime.forVersion(RulesRuntime.CURRENT);
+        if (issues.isEmpty()) {
+          issues.addAll(PackChecks.lint(pack, runtime));
+          issues.addAll(PackChecks.test(pack, runtime));
+        }
+        if (issues.isEmpty()) {
+          issues.addAll(compat(pack, runtime));
+        }
+        if (!issues.isEmpty()) {
+          details.put(
+              "issues",
+              issues.stream()
+                  .map(i -> i.code() + " " + i.file() + " " + i.message())
+                  .limit(50)
+                  .toList());
+          throw new OperatorException("VALIDATION_FAILED", issues.size() + " validation issue(s)");
+        }
+        Set<String> approvers = approvers(pack);
+        for (String id : operators) {
           require(
-              !approvers(pack).contains(operator.toLowerCase(Locale.ROOT)),
+              !approvers.contains(id.toLowerCase(Locale.ROOT)),
               "SOD_VIOLATION",
               "the installer must not be an author or approver of the pack");
-          UUID versionId = store(store, pack, digest, signature, runtime, operator);
-          store.audit("installPack", "success", Json.MAPPER.writeValueAsString(details));
-          c.commit();
-          committed = true;
-          recorded[0] = true;
-          return new Installed(versionId, packId, packVersion, digest);
-        } finally {
-          if (!committed) {
-            c.rollback();
-          }
         }
+        if (dryRun) {
+          recorded[0] = true;
+          return new Installed(null, packId, packVersion, digest);
+        }
+        UUID versionId = store(store, pack, digest, signature, runtime, installedBy);
+        store.audit("installPack", "success", Json.MAPPER.writeValueAsString(details));
+        tx.commit();
+        recorded[0] = true;
+        return new Installed(versionId, packId, packVersion, digest);
       }
     } catch (OperatorException e) {
       recorded[0] = true;
@@ -194,10 +264,13 @@ public final class PackOperator {
     } catch (IOException | SQLException | JacksonException | IllegalArgumentException e) {
       recorded[0] = true;
       boolean canonical = e.getMessage() != null && e.getMessage().contains("canonical");
+      // Database failures are not refusals: callers roll back and may retry (re-review N-L5).
+      String code =
+          e instanceof SQLException
+              ? DATABASE_ERROR
+              : canonical ? "NOT_CANONICAL" : "INSTALL_ERROR";
       OperatorException failure =
-          new OperatorException(
-              canonical ? "NOT_CANONICAL" : "INSTALL_ERROR",
-              "installation failed: " + e.getClass().getSimpleName());
+          new OperatorException(code, "installation failed: " + e.getClass().getSimpleName());
       refuse("installPack", failure, details);
       throw failure;
     }
@@ -373,17 +446,38 @@ public final class PackOperator {
   /** Withdraws a version that is under advisory; withdrawn versions can never be pinned. */
   public void withdraw(String packId, String packVersion, String operator)
       throws OperatorException {
+    withdraw(packId, packVersion, List.of(operator));
+  }
+
+  /** Withdraws a version under advisory on behalf of every acting operator identity. */
+  public void withdraw(String packId, String packVersion, List<String> operators)
+      throws OperatorException {
+    String operator = String.join(",", operators);
     Map<String, Object> details =
         Map.of("packId", packId, "packVersion", packVersion, "operator", operator);
     transition(
         "withdrawPack",
         details,
         store -> {
-          require(OPERATOR.matcher(operator).matches(), "INVALID_INPUT", "invalid operator id");
+          require(!operators.isEmpty(), "INVALID_INPUT", "operator required");
+          for (String id : operators) {
+            require(OPERATOR.matcher(id).matches(), "INVALID_INPUT", "invalid operator id");
+          }
           var version =
               store
                   .version(packId, packVersion)
                   .orElseThrow(() -> new OperatorException("NOT_FOUND", "unknown pack version"));
+          // Like installation: no acting operator may be an author or approver (review 1.3c L8).
+          Set<String> approvers = new HashSet<>();
+          for (String file : store.artefacts(version.id())) {
+            collectApprovers(Json.MAPPER.readTree(file), approvers);
+          }
+          for (String id : operators) {
+            require(
+                !approvers.contains(id.toLowerCase(Locale.ROOT)),
+                "SOD_VIOLATION",
+                "the operator must not be an author or approver of the pack");
+          }
           require(
               store.setState(version.id(), List.of("advisory"), "withdrawn"),
               "INVALID_STATE",
@@ -449,6 +543,54 @@ public final class PackOperator {
     return count[0];
   }
 
+  /** One unit of work: an own transaction, or a savepoint in the joined transaction. */
+  private final class Tx implements AutoCloseable {
+    private final Connection c;
+    private final Savepoint savepoint;
+    private boolean done;
+
+    Tx() throws SQLException {
+      if (joined != null) {
+        c = joined;
+        savepoint = c.setSavepoint();
+      } else {
+        c = connections.open();
+        savepoint = null;
+        c.setAutoCommit(false);
+      }
+    }
+
+    Connection connection() {
+      return c;
+    }
+
+    void commit() throws SQLException {
+      if (savepoint != null) {
+        c.releaseSavepoint(savepoint);
+      } else {
+        c.commit();
+      }
+      done = true;
+    }
+
+    @Override
+    public void close() throws SQLException {
+      try {
+        if (!done) {
+          if (savepoint != null) {
+            c.rollback(savepoint);
+          } else {
+            c.rollback();
+          }
+        }
+      } finally {
+        if (savepoint == null) {
+          c.close();
+        }
+      }
+    }
+  }
+
   @FunctionalInterface
   private interface StoreAction {
     void run(OperatorStore store) throws OperatorException, SQLException;
@@ -457,21 +599,12 @@ public final class PackOperator {
   private void transition(String action, Map<String, Object> details, StoreAction work)
       throws OperatorException {
     boolean recorded = false;
-    try (Connection c = connections.open()) {
-      c.setAutoCommit(false);
-      boolean committed = false;
-      try {
-        OperatorStore store = new OperatorStore(c);
-        work.run(store);
-        store.audit(action, "success", Json.MAPPER.writeValueAsString(details));
-        c.commit();
-        committed = true;
-        recorded = true;
-      } finally {
-        if (!committed) {
-          c.rollback();
-        }
-      }
+    try (Tx tx = new Tx()) {
+      OperatorStore store = new OperatorStore(tx.connection());
+      work.run(store);
+      store.audit(action, "success", Json.MAPPER.writeValueAsString(details));
+      tx.commit();
+      recorded = true;
     } catch (OperatorException e) {
       recorded = true;
       refuse(action, e, details);
@@ -480,7 +613,8 @@ public final class PackOperator {
       recorded = true;
       OperatorException failure =
           new OperatorException(
-              "OPERATOR_ERROR", action + " failed: " + e.getClass().getSimpleName());
+              e instanceof SQLException ? DATABASE_ERROR : "OPERATOR_ERROR",
+              action + " failed: " + e.getClass().getSimpleName());
       refuse(action, failure, details);
       throw failure;
     } finally {
@@ -493,13 +627,23 @@ public final class PackOperator {
     }
   }
 
-  /** Records a refusal in its own transaction (the change itself was rolled back). */
+  /**
+   * Records a refusal in its own transaction, or in the joined one (the change itself was rolled
+   * back).
+   */
   private void refuse(String action, OperatorException e, Map<String, Object> details) {
     Map<String, Object> d = new HashMap<>(details);
     d.put("code", e.code());
     d.put("reason", e.getMessage());
-    try (Connection c = connections.open()) {
-      new OperatorStore(c).audit(action, "denied", Json.MAPPER.writeValueAsString(d));
+    try {
+      if (joined != null) {
+        // The change was rolled back to its savepoint; the refusal commits with the caller.
+        new OperatorStore(joined).audit(action, "denied", Json.MAPPER.writeValueAsString(d));
+      } else {
+        try (Connection c = connections.open()) {
+          new OperatorStore(c).audit(action, "denied", Json.MAPPER.writeValueAsString(d));
+        }
+      }
     } catch (SQLException | JacksonException auditFailure) {
       // The refusal is still reported to the operator by the exception; the missing audit row is
       // logged.

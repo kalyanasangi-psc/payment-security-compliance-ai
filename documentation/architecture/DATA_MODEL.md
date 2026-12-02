@@ -186,6 +186,15 @@ Implemented in `backend/src/main/resources/db/migration/` (Flyway, schema `psc`)
 | Roles | `psc_audit` (batcher): read-only on the four audited tables, insert on `audit_batch`, `anchored_at` once, insert on `platform_audit_event` for anchor conflicts. `psc_audit_verifier`: read-only. No owner policy or definer function added |
 | Anchors | Write-once files `chains/<chain>/<batch_no>.json` (canonical JSON) in a local directory in Phase 1; S3 Object Lock in the log-archive account from 1.7 |
 
+### 2.14 Physical notes (increment 1.3c, ADR-0034 and amendment 1)
+
+| Aspect | Implementation (Flyway V7) |
+|---|---|
+| Platform tables (no tenant column) | `platform_operator` (workforce issuer + subject, email, first/last seen, `status` pending/active/disabled, `approved_roles` set at activation, `status_generation`; effective roles = IdP groups at sign-in ∩ approved roles); `operator_bootstrap` (single row ever: the one-time bootstrap); `operator_webauthn_credential`, `operator_step_up_challenge` (same shape as the tenant-user tables, bound to the admin session); `admin_request` (kind incl. `operator_activation`, payload + SHA-256, requester, idempotency key, status, decider, result, 24 h expiry); `admin_idempotency` (operator-scoped, key reserved before the action with a per-request token); `ADMIN_SPRING_SESSION*` (admin sessions) |
+| Database backstops | `admin_request`: CHECK decider ≠ requester; CHECK decided status ⇔ decider and time set; insert trigger sets creation time, expiry and `pending`; update/delete trigger refuses any change once decided and any change to the request's content. `identity_provider`: a verified domain belongs to one IdP (trigger for admin sessions, advisory lock). `oauth_login_request.listener` (customer/admin) |
+| Roles | `psc_admin` (admin listener only, own pool): operator tables and admin sessions (column-level UPDATE grants); platform pack writes (as `psc_pack_admin`); `pack_entitlement` through a policy `TO psc_admin`; SELECT on `tenant` and `identity_provider`; EXECUTE on `admin_provision_tenant` and `admin_change_idp_domains`, the only tenant-side write path (each needs a pending request of its kind whose requester and decider are different active operators with the approved role and a key; validates the payload and closes the request); insert on `platform_audit_event`. No direct write to tenant tables. `psc_app` has no privilege on the operator, admin or admin-session tables |
+| Attribution | `pack_version.installed_by` holds the requester and approver operator ids; platform audit details hold every acting identity; admin audit rows commit with the admin action |
+
 ## 3. Assessment status model (P06-S33)
 
 Seven independent dimensions per requirement, plus the assessment lifecycle. Each dimension changes only through Core's transition service (ADR-0025).

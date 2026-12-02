@@ -43,12 +43,33 @@ class DatabaseLoginRequestRepository
   private final JsonMapper json;
   private final Clock clock;
 
+  private final String cookieName;
+  private final String listener;
+
+  @org.springframework.beans.factory.annotation.Autowired
   DatabaseLoginRequestRepository(
       LoginRequestStore store,
       EnvelopeEncryptor encryptor,
       TransactionTemplate transactions,
       JsonMapper json,
       Clock clock) {
+    this(store, encryptor, transactions, json, clock, BINDING_COOKIE, "customer");
+  }
+
+  /**
+   * A repository with its own binding cookie and listener tag (the admin listener uses separate
+   * ones; a login request is only usable on the listener that created it).
+   */
+  DatabaseLoginRequestRepository(
+      LoginRequestStore store,
+      EnvelopeEncryptor encryptor,
+      TransactionTemplate transactions,
+      JsonMapper json,
+      Clock clock,
+      String cookieName,
+      String listener) {
+    this.cookieName = cookieName;
+    this.listener = listener;
     this.store = store;
     this.encryptor = encryptor;
     this.transactions = transactions;
@@ -77,6 +98,7 @@ class DatabaseLoginRequestRepository
             PURPOSE);
     transactions.executeWithoutResult(s ->
         store.insert(
+            listener,
             Hashing.sha256(authorizationRequest.getState()),
             Hashing.sha256(binding),
             payload,
@@ -101,8 +123,10 @@ class DatabaseLoginRequestRepository
     String stateHash = Hashing.sha256(state);
     String bindingHash = Hashing.sha256(binding.get());
     Optional<byte[]> payload =
-        transactions.execute(
-            s -> consume ? store.take(stateHash, bindingHash) : store.peek(stateHash, bindingHash));
+        transactions.execute(s ->
+            consume
+                ? store.take(listener, stateHash, bindingHash)
+                : store.peek(listener, stateHash, bindingHash));
     if (payload == null || payload.isEmpty()) {
       return Optional.empty();
     }
@@ -110,21 +134,21 @@ class DatabaseLoginRequestRepository
     return Optional.of(fromMap(json.readValue(plain, new TypeReference<Map<String, Object>>() {})));
   }
 
-  private static Optional<String> bindingCookie(HttpServletRequest request) {
+  private Optional<String> bindingCookie(HttpServletRequest request) {
     Cookie[] cookies = request.getCookies();
     if (cookies == null) {
       return Optional.empty();
     }
     for (Cookie cookie : cookies) {
-      if (BINDING_COOKIE.equals(cookie.getName()) && !cookie.getValue().isEmpty()) {
+      if (cookieName.equals(cookie.getName()) && !cookie.getValue().isEmpty()) {
         return Optional.of(cookie.getValue());
       }
     }
     return Optional.empty();
   }
 
-  private static ResponseCookie bindingCookie(String value, Duration maxAge) {
-    return ResponseCookie.from(BINDING_COOKIE, value)
+  private ResponseCookie bindingCookie(String value, Duration maxAge) {
+    return ResponseCookie.from(cookieName, value)
         .httpOnly(true)
         .secure(true)
         .sameSite("Lax")

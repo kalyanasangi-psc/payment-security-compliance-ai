@@ -2,6 +2,7 @@ package com.psc.core.audit.internal.persistence;
 
 import com.psc.core.audit.AuditLog;
 import com.psc.core.audit.AuditOutcome;
+import com.psc.core.shared.persistence.AdminDatabase;
 import com.psc.core.shared.persistence.TenantJdbc;
 import com.psc.core.shared.security.TenantContext;
 import com.psc.core.shared.security.TenantContextHolder;
@@ -20,11 +21,27 @@ class JdbcAuditLog implements AuditLog {
   private static final int MAX_DETAIL_LENGTH = 256;
 
   private final TenantJdbc jdbc;
+  private final AdminDatabase admin;
   private final JsonMapper json;
 
-  JdbcAuditLog(TenantJdbc jdbc, JsonMapper json) {
+  JdbcAuditLog(TenantJdbc jdbc, AdminDatabase admin, JsonMapper json) {
     this.jdbc = jdbc;
+    this.admin = admin;
     this.json = json;
+  }
+
+  @Override
+  public void recordAdmin(String action, AuditOutcome outcome, Map<String, String> details) {
+    String body = toJson(details);
+    admin.inTransaction(j ->
+        j.sql(
+                "INSERT INTO platform_audit_event (action, outcome, correlation_id, details)"
+                    + " VALUES (:a, :o, :c, CAST(:d AS jsonb))")
+            .param("a", action)
+            .param("o", outcome.code())
+            .param("c", CorrelationId.current())
+            .param("d", body)
+            .update());
   }
 
   @Override

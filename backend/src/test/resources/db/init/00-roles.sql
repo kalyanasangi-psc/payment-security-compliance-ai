@@ -28,3 +28,8 @@ ALTER ROLE psc_audit SET lock_timeout = '10s';
 -- sets the same in IaC; max_prepared_transactions stays 0 (the PostgreSQL default).
 ALTER ROLE psc_app SET idle_in_transaction_session_timeout = '60s';
 
+-- Admin listener (ADR-0034): the only role with access to operator and admin tables.
+CREATE ROLE psc_admin LOGIN PASSWORD 'psc_admin_local_only' NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS;
+GRANT USAGE ON SCHEMA psc TO psc_admin;
+ALTER ROLE psc_admin SET search_path = psc;
+ALTER ROLE psc_admin SET idle_in_transaction_session_timeout = '60s';

@@ -75,6 +75,7 @@ public class StepUpChallenges {
   public Issued issue(String action, String resourceType, String resourceId, String digestHex) {
     Action known =
         Action.byOperation(action)
+            .filter(a -> !a.admin())
             .filter(a -> a.stepUp() || CONDITIONAL.contains(a.operation()))
             .orElseThrow(
                 () -> ApiException.badRequest("UNKNOWN_STEP_UP_ACTION", "Unknown step-up action"));

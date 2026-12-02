@@ -12,9 +12,10 @@ import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.web.filter.OncePerRequestFilter;
 
 /**
- * Global cap on pending sign-in requests: anonymous {@code GET /auth/login} creates a database row,
- * so above the cap new sign-ins get 429 until rows expire. Per-IP rate limits are applied at the
- * edge (WAF, LLD §30); this is the in-application backstop.
+ * Cap on pending sign-in requests per listener: an anonymous login request creates a database row,
+ * so above the cap new sign-ins on that listener get 429 until rows expire (the admin listener has
+ * its own count, review 1.3c M8). Per-IP rate limits are applied at the edge (WAF, LLD §30); this
+ * is the in-application backstop.
  */
 class LoginThrottle extends OncePerRequestFilter {
 
@@ -22,9 +23,18 @@ class LoginThrottle extends OncePerRequestFilter {
   private final TransactionTemplate transactions;
   private final ProblemWriter problems;
   private final int cap;
+  private final String loginPath;
+  private final String listener;
 
   LoginThrottle(
-      LoginRequestStore store, TransactionTemplate transactions, ProblemWriter problems, int cap) {
+      LoginRequestStore store,
+      TransactionTemplate transactions,
+      ProblemWriter problems,
+      int cap,
+      String loginPath,
+      String listener) {
+    this.loginPath = loginPath;
+    this.listener = listener;
     this.store = store;
     this.transactions = transactions;
     this.problems = problems;
@@ -33,14 +43,14 @@ class LoginThrottle extends OncePerRequestFilter {
 
   @Override
   protected boolean shouldNotFilter(HttpServletRequest request) {
-    return !SecurityConfig.LOGIN_PATH.equals(request.getRequestURI());
+    return !loginPath.equals(request.getRequestURI());
   }
 
   @Override
   protected void doFilterInternal(
       HttpServletRequest request, HttpServletResponse response, FilterChain chain)
       throws ServletException, IOException {
-    Integer pending = transactions.execute(s -> store.pending(cap));
+    Integer pending = transactions.execute(s -> store.pending(listener, cap));
     if (pending == null || pending >= cap) {
       problems.write(
           response, HttpStatus.TOO_MANY_REQUESTS, "LOGIN_THROTTLED", "Too many pending sign-ins");

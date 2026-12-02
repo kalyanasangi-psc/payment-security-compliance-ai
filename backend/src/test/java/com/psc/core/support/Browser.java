@@ -25,8 +25,20 @@ public final class Browser {
   private final Map<String, String> cookies = new LinkedHashMap<>();
   private String csrf;
 
+  private final String authPrefix;
+
   public Browser(int port) {
+    this(port, "/api/v1/auth/");
+  }
+
+  private Browser(int port, String authPrefix) {
     this.base = "http://localhost:" + port;
+    this.authPrefix = authPrefix;
+  }
+
+  /** A browser for the admin listener: workforce sign-in and CSRF under {@code /admin-auth}. */
+  public static Browser admin(int adminPort) {
+    return new Browser(adminPort, "/api/v1/admin-auth/");
   }
 
   public Map<String, String> cookies() {
@@ -44,7 +56,7 @@ public final class Browser {
 
   /** Starts sign-in and returns the Location of {@code GET /auth/login} (the IdP URL). */
   public String startLogin() {
-    HttpResponse<String> start = get("/api/v1/auth/login");
+    HttpResponse<String> start = get(authPrefix + "login");
     if (start.statusCode() != 302) {
       throw new IllegalStateException("login did not redirect: " + start.statusCode());
     }
@@ -132,7 +144,7 @@ public final class Browser {
   /** Fetches (and caches) the session's CSRF token. */
   public String csrfToken() {
     if (csrf == null) {
-      HttpResponse<String> response = get("/api/v1/auth/csrf");
+      HttpResponse<String> response = get(authPrefix + "csrf");
       if (response.statusCode() != 200) {
         return "none";
       }

@@ -26,6 +26,7 @@ public class WebAuthnSettings {
   private final AttestedCredentialDataConverter credentialData =
       new AttestedCredentialDataConverter(converter);
 
+  @org.springframework.beans.factory.annotation.Autowired
   WebAuthnSettings(
       @Value("${psc.webauthn.rp-id}") String rpId,
       @Value("${psc.webauthn.rp-name:Payment Security Compliance}") String rpName,
@@ -38,6 +39,24 @@ public class WebAuthnSettings {
     this.rpName = rpName;
     this.origins = origins.stream().map(Origin::create).collect(Collectors.toUnmodifiableSet());
     this.firstEnrolmentWindow = firstEnrolmentWindow;
+  }
+
+  private WebAuthnSettings(WebAuthnSettings base, String rpId, List<String> origins) {
+    if (origins.isEmpty()) {
+      throw new IllegalStateException("the WebAuthn origin allowlist must not be empty");
+    }
+    this.rpId = rpId;
+    this.rpName = base.rpName;
+    this.origins = origins.stream().map(Origin::create).collect(Collectors.toUnmodifiableSet());
+    this.firstEnrolmentWindow = base.firstEnrolmentWindow;
+  }
+
+  /**
+   * The same settings for another portal: its own RP id and origin allowlist (the admin portal,
+   * review 1.3c L6), so an assertion made on one portal's origin is refused on the other.
+   */
+  public WebAuthnSettings forPortal(String portalRpId, List<String> portalOrigins) {
+    return new WebAuthnSettings(this, portalRpId, portalOrigins);
   }
 
   public String rpId() {

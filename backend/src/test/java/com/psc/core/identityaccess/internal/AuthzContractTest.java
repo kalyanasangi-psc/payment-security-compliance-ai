@@ -159,6 +159,32 @@ class AuthzContractTest {
     assertThat(reachesVerifierDirectly(verify)).isTrue();
   }
 
+  /** The operator step-up API's implementation runs the shared WebAuthn assertion checks. */
+  @Test
+  void operatorStepUpApiRunsTheAssertionChecks() {
+    JavaClasses classes =
+        new ClassFileImporter()
+            .withImportOption(ImportOption.Predefined.DO_NOT_INCLUDE_TESTS)
+            .importPackages("com.psc.core");
+    List<com.tngtech.archunit.core.domain.JavaClass> implementations =
+        classes.stream()
+            .filter(c -> !c.isInterface())
+            .filter(c -> c.isAssignableTo(com.psc.core.identityaccess.OperatorStepUp.class))
+            .toList();
+    assertThat(implementations).hasSize(1);
+    JavaMethod verify =
+        implementations.get(0).getMethods().stream()
+            .filter(m -> "verify".equals(m.getName()))
+            .findFirst()
+            .orElseThrow();
+    assertThat(
+            verify.getCallsFromSelf().stream()
+                .anyMatch(c ->
+                    c.getTargetOwner().getName().endsWith(".WebAuthnChecks")
+                        && "verifyAssertion".equals(c.getName())))
+        .isTrue();
+  }
+
   private static boolean reachesVerifierDirectly(JavaMethod method) {
     return method.getCallsFromSelf().stream()
         .anyMatch(c ->
@@ -176,8 +202,10 @@ class AuthzContractTest {
       if (owner.endsWith(".StepUpVerifier") && "verify".equals(call.getName())) {
         return true;
       }
-      // The public StepUp API (for other modules); its only implementation is checked below.
-      if (owner.equals("com.psc.core.identityaccess.StepUp") && "verify".equals(call.getName())) {
+      // The public StepUp APIs (for other modules); their implementations are checked below.
+      if ((owner.equals("com.psc.core.identityaccess.StepUp")
+              || owner.equals("com.psc.core.identityaccess.OperatorStepUp"))
+          && "verify".equals(call.getName())) {
         return true;
       }
       if (owner.startsWith("com.psc.core")) {

@@ -59,6 +59,10 @@ class TenantContextFilter extends OncePerRequestFilter {
       } else {
         endSession(request);
       }
+    } else if (authentication instanceof OperatorAuthentication) {
+      // An operator session presented on the customer listener: anonymous here, but the
+      // operator's session is left intact (review 1.3c L3).
+      SecurityContextHolder.clearContext();
     } else if (authentication != null
         && !(authentication instanceof AnonymousAuthenticationToken)) {
       // Only PscAuthentication is a valid session principal; anything else (for example an

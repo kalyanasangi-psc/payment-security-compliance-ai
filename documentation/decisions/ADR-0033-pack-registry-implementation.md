@@ -23,3 +23,6 @@
 **Consequences.** Admin listener increment required before production; KMS signer in 1.7.
 
 **Rev 1 · 2026-12-01 (increment 1.4 security review).** Approvals carry `authoredBy`, required when approved, and the author may not approve or install (case-insensitive). Installation refuses versions that are not newer than every installed version. The database enforces the state lifecycle (nothing leaves `withdrawn`), and the operator role reaches tenants and the audit trail only through narrow functions. Rule evaluation requires a non-withdrawn version of an entitled pack and a runtime whose registered digests match the running code.
+
+**Note · 2026-12-02 (increment 1.3c, ADR-0034).** The operator-identity part of review 1.4 M6 is closed: pack install and withdrawal are two-person requests on the admin listener, made and approved by authenticated workforce operators with step-up. The operator command is restricted to the `local` and `test` profiles. IaC-managed trusted keys, the artifact bucket and the KMS signer remain in 1.7.
+

@@ -64,8 +64,10 @@ class SecurityConfig {
   }
 
   @Bean
+  @org.springframework.core.annotation.Order(2)
   SecurityFilterChain securityFilterChain(
       HttpSecurity http,
+      com.psc.core.identityaccess.internal.listener.AdminListener admin,
       ClientRegistrationRepository registrations,
       DatabaseLoginRequestRepository loginRequests,
       EncryptedSessionAuthorizedClientRepository authorizedClients,
@@ -80,7 +82,9 @@ class SecurityConfig {
       LoginRequestStore loginStore,
       @Value("${psc.session.absolute-lifetime:12h}") Duration absoluteLifetime,
       @Value("${psc.login.max-pending:10000}") int maxPendingLogins) {
-    http.authorizeHttpRequests(auth ->
+    // Customer listener only; the admin listener has its own chain (ADR-0034 §1).
+    http.securityMatcher(request -> !admin.isAdmin(request))
+        .authorizeHttpRequests(auth ->
             auth.dispatcherTypeMatchers(DispatcherType.ERROR)
                 .permitAll()
                 .requestMatchers("/actuator/health", LOGIN_PATH, CALLBACK_PATH)
@@ -145,7 +149,8 @@ class SecurityConfig {
             new TenantContextFilter(identities, transactions, clock, absoluteLifetime),
             SecurityContextHolderFilter.class)
         .addFilterBefore(
-            new LoginThrottle(loginStore, transactions, problems, maxPendingLogins),
+            new LoginThrottle(
+                loginStore, transactions, problems, maxPendingLogins, LOGIN_PATH, "customer"),
             OAuth2AuthorizationRequestRedirectFilter.class);
     return http.build();
   }

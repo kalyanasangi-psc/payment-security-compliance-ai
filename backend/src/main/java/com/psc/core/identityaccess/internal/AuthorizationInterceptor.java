@@ -25,9 +25,12 @@ class AuthorizationInterceptor implements HandlerInterceptor {
   static final String STEP_UP_HEADER = "X-Step-Up-Assertion";
 
   private final AuditLog audit;
+  private final com.psc.core.identityaccess.internal.listener.AdminListener adminListener;
 
-  AuthorizationInterceptor(AuditLog audit) {
+  AuthorizationInterceptor(
+      AuditLog audit, com.psc.core.identityaccess.internal.listener.AdminListener adminListener) {
     this.audit = audit;
+    this.adminListener = adminListener;
   }
 
   @Override
@@ -42,8 +45,44 @@ class AuthorizationInterceptor implements HandlerInterceptor {
     if (action.isEmpty()) {
       throw ApiException.forbidden("FORBIDDEN", "Operation is not permitted");
     }
-    check(action.get(), request.getHeader(STEP_UP_HEADER));
+    // An action exists only on its own listener (ADR-0034 §1); elsewhere it is not found.
+    if (action.get().admin() != adminListener.isAdmin(request)) {
+      throw ApiException.notFound();
+    }
+    if (action.get().access() == Action.Access.OPERATOR) {
+      checkOperator(action.get(), request.getHeader(STEP_UP_HEADER));
+    } else {
+      check(action.get(), request.getHeader(STEP_UP_HEADER));
+    }
     return true;
+  }
+
+  private void checkOperator(Action action, String stepUpHeader) {
+    com.psc.core.shared.security.OperatorContext operator =
+        com.psc.core.shared.security.OperatorContextHolder.current()
+            .orElseThrow(ApiException::unauthorized);
+    if (!operator.active() && !action.allowedWhilePending()) {
+      audit.recordPlatform(
+          action.operation(),
+          AuditOutcome.DENIED,
+          Map.of("operator", operator.operatorId().toString(), "reason", "not_active"));
+      throw ApiException.forbidden("OPERATOR_NOT_ACTIVE", "The operator is not yet activated");
+    }
+    // Session housekeeping, enrolment and activation need no approved role (re-review N-M1).
+    if (!action.allowedWhilePending() && !operator.hasAnyRole(action.operatorRoles())) {
+      audit.recordPlatform(
+          action.operation(),
+          AuditOutcome.DENIED,
+          Map.of("operator", operator.operatorId().toString(), "reason", "role"));
+      throw ApiException.forbidden("FORBIDDEN", "Operation is not permitted");
+    }
+    if (action.stepUp() && (stepUpHeader == null || stepUpHeader.isBlank())) {
+      audit.recordPlatform(
+          action.operation(),
+          AuditOutcome.DENIED,
+          Map.of("operator", operator.operatorId().toString(), "reason", "step_up_required"));
+      throw stepUpRequired();
+    }
   }
 
   private void check(Action action, String stepUpHeader) {

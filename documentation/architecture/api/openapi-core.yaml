@@ -1434,35 +1434,184 @@ paths:
           content:
             application/json:
               schema: { type: object }
-  /admin/tenants:
+  /admin-auth/login:
+    get:
+      tags: [admin]
+      operationId: adminStartLogin
+      x-authz: { action: adminStartLogin, resource: admin, listener: admin, scope: platform operator, stepUp: false, sod: 'none' }
+      security: []
+      description: Starts the workforce OIDC sign-in (PKCE) on the admin listener only (ADR-0034).
+      parameters: [ { name: reauth, in: query, schema: { type: boolean } } ]
+      responses:
+        '302': { description: Redirect to the workforce IdP }
+  /admin-auth/callback:
+    get:
+      tags: [admin]
+      operationId: adminCompleteLogin
+      x-authz: { action: adminCompleteLogin, resource: admin, listener: admin, scope: platform operator, stepUp: false, sod: 'none' }
+      security: []
+      description: Workforce IdP callback; creates the __Host-psc-admin session.
+      responses:
+        '302': { description: Signed in }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /admin-auth/csrf:
+    get:
+      tags: [admin]
+      operationId: adminGetCsrfToken
+      x-authz: { action: adminGetCsrfToken, resource: admin, listener: admin, scope: platform operator, stepUp: false, sod: 'none' }
+      security: [ { workforceSession: [] } ]
+      description: CSRF token for the admin session.
+      responses:
+        '200':
+          description: Token
+          content:
+            application/json:
+              schema: { type: object, required: [token], properties: { token: { type: string } } }
+  /admin-auth/logout:
     post:
       tags: [admin]
-      operationId: adminProvisionTenant
-      x-authz: { action: adminProvisionTenant, resource: admin, listener: admin, scope: active-tenant + membership scope, stepUp: true, sod: 'none' }
+      operationId: adminLogout
+      x-authz: { action: adminLogout, resource: admin, listener: admin, scope: platform operator, stepUp: false, sod: 'none' }
       security: [ { workforceSession: [] } ]
-      parameters: [ { $ref: '#/components/parameters/IdempotencyKey' } , { $ref: '#/components/parameters/StepUpAssertion' } , { $ref: '#/components/parameters/CsrfToken' } ]
+      description: Ends the admin session.
+      parameters: [ { $ref: '#/components/parameters/CsrfToken' } ]
+      responses:
+        '204': { description: Signed out }
+  /admin/me:
+    get:
+      tags: [admin]
+      operationId: adminWhoAmI
+      x-authz: { action: adminWhoAmI, resource: admin, listener: admin, scope: platform operator, stepUp: false, sod: 'none' }
+      security: [ { workforceSession: [] } ]
+      description: The signed-in operator, roles and credential status.
+      responses:
+        '200':
+          description: Operator
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Operator' }
+  /admin/me/step-up-challenges:
+    post:
+      tags: [admin]
+      operationId: adminCreateStepUpChallenge
+      x-authz: { action: adminCreateStepUpChallenge, resource: admin, listener: admin, scope: platform operator, stepUp: false, sod: 'none' }
+      security: [ { workforceSession: [] } ]
+      description: Single-use WebAuthn challenge bound to the admin session, action, resource and request digest (ADR-0032, ADR-0034 §4).
+      parameters: [ { $ref: '#/components/parameters/IdempotencyKey' }, { $ref: '#/components/parameters/CsrfToken' } ]
       requestBody:
         required: true
         content:
           application/json:
             schema:
               type: object
-              required: [name, geography]
+              required: [action, resourceType, resourceId, resourceDigest]
               properties:
-                name: { type: string, maxLength: 200 }
-                geography: { type: string, maxLength: 32 }
+                action: { type: string, maxLength: 64 }
+                resourceType: { type: string, maxLength: 64 }
+                resourceId: { type: string, maxLength: 200 }
+                resourceDigest: { type: string, pattern: '^[a-f0-9]{64}$' }
               additionalProperties: false
       responses:
-        '201': { description: 'Provisioned: home cell, keys and quotas created' }
-        '403': { $ref: '#/components/responses/Forbidden' }
-  /admin/packs:
+        '201':
+          description: Challenge
+          content:
+            application/json:
+              schema: { type: object }
+  /admin/me/webauthn/registration-options:
     post:
       tags: [admin]
-      operationId: adminInstallPack
-      x-authz: { action: adminInstallPack, resource: admin, listener: admin, scope: active-tenant + membership scope, stepUp: true, sod: 'installer differs from pack approvers' }
+      operationId: adminCreateWebAuthnRegistrationOptions
+      x-authz: { action: adminCreateWebAuthnRegistrationOptions, resource: admin, listener: admin, scope: platform operator, stepUp: false, sod: 'none' }
       security: [ { workforceSession: [] } ]
-      description: Installs a signed pack bundle read from the fixed artifact bucket (no arbitrary URIs, ADR-0023); verifies pack-signing key, schemas and source-register status (FR-PACK-03, -09).
-      parameters: [ { $ref: '#/components/parameters/IdempotencyKey' } , { $ref: '#/components/parameters/StepUpAssertion' } , { $ref: '#/components/parameters/CsrfToken' } ]
+      description: Options for registering an operator passkey.
+      parameters: [ { $ref: '#/components/parameters/IdempotencyKey' }, { $ref: '#/components/parameters/CsrfToken' } ]
+      responses:
+        '201':
+          description: Options
+          content:
+            application/json:
+              schema: { type: object }
+  /admin/me/webauthn/credentials:
+    post:
+      tags: [admin]
+      operationId: adminRegisterWebAuthnCredential
+      x-authz: { action: adminRegisterWebAuthnCredential, resource: admin, listener: admin, scope: platform operator, stepUp: false, sod: 'none' }
+      security: [ { workforceSession: [] } ]
+      description: 'Registers an operator passkey: the first within a fresh workforce sign-in, later ones with step-up (handler-enforced).'
+      parameters: [ { $ref: '#/components/parameters/IdempotencyKey' }, { $ref: '#/components/parameters/StepUpAssertionOptional' }, { $ref: '#/components/parameters/CsrfToken' } ]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [registrationId, credential]
+              properties:
+                registrationId: { type: string, format: uuid }
+                label: { type: string, maxLength: 100 }
+                credential: { type: object }
+              additionalProperties: false
+      responses:
+        '201': { description: 'Registered. The body has credentialId, status and operatorStatus: a first key leaves the operator pending until activation (adminRequestActivation), except the one-time bootstrap.' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /admin/requests:
+    get:
+      tags: [admin]
+      operationId: adminListRequests
+      x-authz: { action: adminListRequests, resource: admin, listener: admin, scope: platform operator, stepUp: false, sod: 'none' }
+      security: [ { workforceSession: [] } ]
+      description: Pending admin requests the caller may decide, and the caller's own requests.
+      parameters: [ { $ref: '#/components/parameters/Limit' }, { $ref: '#/components/parameters/Cursor' } ]
+      responses:
+        '200':
+          description: Requests
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items: { type: array, items: { $ref: '#/components/schemas/AdminRequest' } }
+                  nextCursor: { type: [string, 'null'] }
+  /admin/requests/{requestId}/decision:
+    parameters: [ { name: requestId, in: path, required: true, schema: { type: string, format: uuid } } ]
+    post:
+      tags: [admin]
+      operationId: adminDecideRequest
+      x-authz: { action: adminDecideRequest, resource: admin, listener: admin, scope: platform operator, stepUp: true, sod: 'a different operator than the requester; for packs not an author or approver of the pack' }
+      security: [ { workforceSession: [] } ]
+      description: Approves or rejects a two-person admin request; approval re-runs every check and performs the action (ADR-0034 §5).
+      parameters: [ { $ref: '#/components/parameters/IdempotencyKey' }, { $ref: '#/components/parameters/StepUpAssertion' }, { $ref: '#/components/parameters/CsrfToken' } ]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [decision]
+              properties:
+                decision: { enum: [approve, reject] }
+                rationale: { type: string, maxLength: 2000 }
+              additionalProperties: false
+      responses:
+        '200':
+          description: Decided
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AdminRequest' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/GuardrailRejected' }
+  /admin/packs/install-requests:
+    post:
+      tags: [admin]
+      operationId: adminRequestPackInstall
+      x-authz: { action: adminRequestPackInstall, resource: admin, listener: admin, scope: platform operator, stepUp: true, sod: 'pack_operator; not an author or approver of the pack' }
+      security: [ { workforceSession: [] } ]
+      description: Requests installation of a signed bundle from the fixed artifact location; validated now and again at approval (FR-PACK-03/09).
+      parameters: [ { $ref: '#/components/parameters/IdempotencyKey' }, { $ref: '#/components/parameters/StepUpAssertion' }, { $ref: '#/components/parameters/CsrfToken' } ]
       requestBody:
         required: true
         content:
@@ -1476,7 +1625,33 @@ paths:
                 bundleSha256: { type: string, pattern: '^[a-f0-9]{64}$' }
               additionalProperties: false
       responses:
-        '202': { $ref: '#/components/responses/AcceptedJob' }
+        '202': { $ref: '#/components/responses/AcceptedForReview' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '422': { $ref: '#/components/responses/GuardrailRejected' }
+  /admin/packs/{packId}/versions/{packVersion}/withdraw-requests:
+    parameters:
+      - { name: packId, in: path, required: true, schema: { type: string, maxLength: 64 } }
+      - { name: packVersion, in: path, required: true, schema: { type: string, maxLength: 32 } }
+    post:
+      tags: [admin]
+      operationId: adminRequestPackWithdrawal
+      x-authz: { action: adminRequestPackWithdrawal, resource: admin, listener: admin, scope: platform operator, stepUp: true, sod: 'pack_operator' }
+      security: [ { workforceSession: [] } ]
+      description: Requests withdrawal of a version under advisory (two-person).
+      parameters: [ { $ref: '#/components/parameters/IdempotencyKey' }, { $ref: '#/components/parameters/StepUpAssertion' }, { $ref: '#/components/parameters/CsrfToken' } ]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [reason]
+              properties:
+                reason: { type: string, maxLength: 2000 }
+              additionalProperties: false
+      responses:
+        '202': { $ref: '#/components/responses/AcceptedForReview' }
+        '403': { $ref: '#/components/responses/Forbidden' }
         '422': { $ref: '#/components/responses/GuardrailRejected' }
   /admin/packs/{packId}/versions/{packVersion}/advisories:
     parameters:
@@ -1485,7 +1660,7 @@ paths:
     post:
       tags: [admin]
       operationId: adminRaisePackAdvisory
-      x-authz: { action: adminRaisePackAdvisory, resource: admin, listener: admin, scope: active-tenant + membership scope, stepUp: true, sod: 'none' }
+      x-authz: { action: adminRaisePackAdvisory, resource: admin, listener: admin, scope: platform operator, stepUp: true, sod: 'pack_operator' }
       security: [ { workforceSession: [] } ]
       parameters: [ { $ref: '#/components/parameters/IdempotencyKey' } , { $ref: '#/components/parameters/StepUpAssertion' } , { $ref: '#/components/parameters/CsrfToken' } ]
       requestBody:
@@ -1504,6 +1679,155 @@ paths:
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
         '201': { description: Advisory raised; pinned assessments flagged (FR-PACK-10) }
+  /admin/packs/{packId}/entitlements:
+    parameters: [ { name: packId, in: path, required: true, schema: { type: string, maxLength: 64 } } ]
+    post:
+      tags: [admin]
+      operationId: adminEntitlePack
+      x-authz: { action: adminEntitlePack, resource: admin, listener: admin, scope: platform operator, stepUp: true, sod: 'pack_operator' }
+      security: [ { workforceSession: [] } ]
+      description: Entitles a tenant to a pack (FR-PACK-05).
+      parameters: [ { $ref: '#/components/parameters/IdempotencyKey' }, { $ref: '#/components/parameters/StepUpAssertion' }, { $ref: '#/components/parameters/CsrfToken' } ]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [tenantId]
+              properties:
+                tenantId: { type: string, format: uuid }
+              additionalProperties: false
+      responses:
+        '201': { description: Entitled }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /admin/packs/{packId}/entitlements/{tenantId}:
+    parameters:
+      - { name: packId, in: path, required: true, schema: { type: string, maxLength: 64 } }
+      - { name: tenantId, in: path, required: true, schema: { type: string, format: uuid } }
+    delete:
+      tags: [admin]
+      operationId: adminRevokePackEntitlement
+      x-authz: { action: adminRevokePackEntitlement, resource: admin, listener: admin, scope: platform operator, stepUp: true, sod: 'pack_operator' }
+      security: [ { workforceSession: [] } ]
+      description: Revokes a tenant's pack entitlement.
+      parameters: [ { $ref: '#/components/parameters/StepUpAssertion' }, { $ref: '#/components/parameters/CsrfToken' } ]
+      responses:
+        '204': { description: Revoked }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /admin/source-register/sync:
+    post:
+      tags: [admin]
+      operationId: adminSyncSourceRegister
+      x-authz: { action: adminSyncSourceRegister, resource: admin, listener: admin, scope: platform operator, stepUp: true, sod: 'pack_operator' }
+      security: [ { workforceSession: [] } ]
+      description: Synchronises the machine-readable standards source register from the repository copy.
+      parameters: [ { $ref: '#/components/parameters/IdempotencyKey' }, { $ref: '#/components/parameters/StepUpAssertion' }, { $ref: '#/components/parameters/CsrfToken' } ]
+      responses:
+        '200': { description: Synchronised }
+  /admin/tenants:
+    post:
+      tags: [admin]
+      operationId: adminProvisionTenant
+      x-authz: { action: adminProvisionTenant, resource: admin, listener: admin, scope: platform operator, stepUp: true, sod: 'tenant_operator; approval by a different tenant_operator' }
+      security: [ { workforceSession: [] } ]
+      description: Requests provisioning of a tenant with its IdP, platform-verified email domains and first administrator invitation (two-person, ADR-0034 §7). Cells, keys and quotas follow in 1.7.
+      parameters: [ { $ref: '#/components/parameters/IdempotencyKey' }, { $ref: '#/components/parameters/StepUpAssertion' }, { $ref: '#/components/parameters/CsrfToken' } ]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name, geography, idp, verifiedDomains, domainEvidence, firstAdminEmail]
+              properties:
+                name: { type: string, minLength: 1, maxLength: 200 }
+                geography: { type: string, pattern: '^[a-z]{2,8}$' }
+                idp:
+                  type: object
+                  required: [issuer, idpKey]
+                  properties:
+                    issuer: { type: string, format: uri, maxLength: 500 }
+                    idpKey: { type: string, pattern: '^[A-Za-z0-9._-]{1,64}$' }
+                  additionalProperties: false
+                verifiedDomains: { type: array, maxItems: 20, items: { type: string, maxLength: 253 } }
+                domainEvidence: { type: string, minLength: 10, maxLength: 2000 }
+                firstAdminEmail: { type: string, format: email, maxLength: 320 }
+              additionalProperties: false
+      responses:
+        '202': { $ref: '#/components/responses/AcceptedForReview' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '422': { $ref: '#/components/responses/GuardrailRejected' }
+  /admin/tenants/{tenantId}/idp-domains:
+    parameters: [ { name: tenantId, in: path, required: true, schema: { type: string, format: uuid } } ]
+    post:
+      tags: [admin]
+      operationId: adminRequestIdpDomainsChange
+      x-authz: { action: adminRequestIdpDomainsChange, resource: admin, listener: admin, scope: platform operator, stepUp: true, sod: 'tenant_operator; approval by a different tenant_operator' }
+      security: [ { workforceSession: [] } ]
+      description: Requests a change of an IdP's platform-verified email domains (two-person).
+      parameters: [ { $ref: '#/components/parameters/IdempotencyKey' }, { $ref: '#/components/parameters/StepUpAssertion' }, { $ref: '#/components/parameters/CsrfToken' } ]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [idpKey, verifiedDomains, domainEvidence]
+              properties:
+                idpKey: { type: string, pattern: '^[A-Za-z0-9._-]{1,64}$' }
+                verifiedDomains: { type: array, maxItems: 20, items: { type: string, maxLength: 253 } }
+                domainEvidence: { type: string, minLength: 10, maxLength: 2000 }
+              additionalProperties: false
+      responses:
+        '202': { $ref: '#/components/responses/AcceptedForReview' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '422': { $ref: '#/components/responses/GuardrailRejected' }
+  /admin/operators/{operatorId}/credential-resets:
+    parameters: [ { name: operatorId, in: path, required: true, schema: { type: string, format: uuid } } ]
+    post:
+      tags: [admin]
+      operationId: adminRequestOperatorCredentialReset
+      x-authz: { action: adminRequestOperatorCredentialReset, resource: admin, listener: admin, scope: platform operator, stepUp: true, sod: 'platform_admin; not the target; approval by a different platform_admin' }
+      security: [ { workforceSession: [] } ]
+      description: Requests revocation of another operator's passkeys (lost key). After approval the operator's admin sessions end and the operator is pending again; it enrols a key on a fresh sign-in and requests activation (adminRequestActivation).
+      parameters: [ { $ref: '#/components/parameters/IdempotencyKey' }, { $ref: '#/components/parameters/StepUpAssertion' }, { $ref: '#/components/parameters/CsrfToken' } ]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [reason]
+              properties:
+                reason: { type: string, minLength: 10, maxLength: 2000 }
+              additionalProperties: false
+      responses:
+        '202': { $ref: '#/components/responses/AcceptedForReview' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '422': { $ref: '#/components/responses/GuardrailRejected' }
+  /admin/me/activation-requests:
+    post:
+      tags: [admin]
+      operationId: adminRequestActivation
+      x-authz: { action: adminRequestActivation, resource: admin, listener: admin, scope: the calling pending operator, stepUp: true, sod: 'self only; approval by a different active platform_admin' }
+      security: [ { workforceSession: [] } ]
+      description: "A pending operator (new, or after a key reset or the loss of every active key) asks to be activated, with step-up by its newly enrolled key. Until a different active platform_admin approves, the operator may only use its session, enrol keys and make this request (review 1.3c H1). The step-up binding is (adminRequestActivation, platform_operator, own operator id, request body)."
+      parameters: [ { $ref: '#/components/parameters/IdempotencyKey' }, { $ref: '#/components/parameters/StepUpAssertion' }, { $ref: '#/components/parameters/CsrfToken' } ]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [reason]
+              properties:
+                reason: { type: string, minLength: 1, maxLength: 2000 }
+              additionalProperties: false
+      responses:
+        '202': { $ref: '#/components/responses/AcceptedForReview' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '422': { $ref: '#/components/responses/GuardrailRejected' }
   /admin/test-plans/{testPlanId}/intrusive-approval:
     parameters: [ { $ref: '#/components/parameters/TestPlanId' } ]
     post:
@@ -2024,6 +2348,29 @@ components:
         label: { enum: [ai_generated_draft, customer_reviewed, internal_readiness, qualified_assessor_reviewed, formally_approved] }
         status: { enum: [generating, ready, failed] }
         downloadUrl: { type: [string, 'null'], format: uri }
+    Operator:
+      type: object
+      required: [operatorId, email, roles, status, activeCredentials]
+      properties:
+        operatorId: { type: string, format: uuid }
+        email: { type: [string, 'null'] }
+        roles: { type: array, items: { enum: [platform_admin, pack_operator, tenant_operator] } }
+        status: { enum: [pending, active] }
+        activeCredentials: { type: integer }
+    AdminRequest:
+      type: object
+      required: [requestId, kind, status, summary, requestedBy, requestedAt, expiresAt]
+      properties:
+        requestId: { type: string, format: uuid }
+        kind: { enum: [pack_install, pack_withdraw, tenant_provision, idp_domains_change, operator_credential_reset, operator_activation] }
+        status: { enum: [pending, approved, rejected, expired, failed] }
+        summary: { type: object }
+        requestedBy: { type: string, format: uuid }
+        requestedAt: { type: string, format: date-time }
+        expiresAt: { type: string, format: date-time }
+        decidedBy: { type: [string, 'null'], format: uuid }
+        decidedAt: { type: [string, 'null'], format: date-time }
+        result: { type: [object, 'null'] }
     PackSummary:
       type: object
       required: [packId, name, versions]

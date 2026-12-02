@@ -8,6 +8,7 @@ import static com.psc.core.shared.security.Role.PRODUCT_OWNER;
 import static com.psc.core.shared.security.Role.READONLY_AUDITOR;
 import static com.psc.core.shared.security.Role.SECURITY_MANAGER;
 
+import com.psc.core.shared.security.OperatorRole;
 import com.psc.core.shared.security.Role;
 import java.util.EnumSet;
 import java.util.Optional;
@@ -134,13 +135,67 @@ public enum Action {
           PRODUCT_OWNER,
           INTERNAL_ASSESSOR,
           EXTERNAL_ASSESSOR),
-      true);
+      true),
+  // Increment 1.3c: admin listener, platform operators only (ADR-0034).
+  ADMIN_START_LOGIN("adminStartLogin"),
+  ADMIN_COMPLETE_LOGIN("adminCompleteLogin"),
+  ADMIN_GET_CSRF_TOKEN("adminGetCsrfToken", Operators.ANY, false),
+  ADMIN_LOGOUT("adminLogout", Operators.ANY, false),
+  ADMIN_WHO_AM_I("adminWhoAmI", Operators.ANY, false),
+  ADMIN_CREATE_STEP_UP_CHALLENGE("adminCreateStepUpChallenge", Operators.ANY, false),
+  ADMIN_CREATE_WEBAUTHN_REGISTRATION_OPTIONS(
+      "adminCreateWebAuthnRegistrationOptions", Operators.ANY, false),
+  // Needs step-up when the operator already has an active key (enforced in the handler).
+  ADMIN_REGISTER_WEBAUTHN_CREDENTIAL("adminRegisterWebAuthnCredential", Operators.ANY, false),
+  ADMIN_LIST_REQUESTS("adminListRequests", Operators.ANY, false),
+  // The role needed to decide depends on the request kind (checked by the admin module).
+  ADMIN_DECIDE_REQUEST("adminDecideRequest", Operators.ANY, true),
+  ADMIN_REQUEST_PACK_INSTALL("adminRequestPackInstall", Set.of(OperatorRole.PACK_OPERATOR), true),
+  ADMIN_REQUEST_PACK_WITHDRAWAL(
+      "adminRequestPackWithdrawal", Set.of(OperatorRole.PACK_OPERATOR), true),
+  ADMIN_RAISE_PACK_ADVISORY("adminRaisePackAdvisory", Set.of(OperatorRole.PACK_OPERATOR), true),
+  ADMIN_ENTITLE_PACK("adminEntitlePack", Set.of(OperatorRole.PACK_OPERATOR), true),
+  ADMIN_REVOKE_PACK_ENTITLEMENT(
+      "adminRevokePackEntitlement", Set.of(OperatorRole.PACK_OPERATOR), true),
+  ADMIN_SYNC_SOURCE_REGISTER("adminSyncSourceRegister", Set.of(OperatorRole.PACK_OPERATOR), true),
+  ADMIN_PROVISION_TENANT("adminProvisionTenant", Set.of(OperatorRole.TENANT_OPERATOR), true),
+  ADMIN_REQUEST_IDP_DOMAINS_CHANGE(
+      "adminRequestIdpDomainsChange", Set.of(OperatorRole.TENANT_OPERATOR), true),
+  ADMIN_REQUEST_OPERATOR_CREDENTIAL_RESET(
+      "adminRequestOperatorCredentialReset", Set.of(OperatorRole.PLATFORM_ADMIN), true),
+  // A pending operator asks to be activated; a different active platform_admin decides (H1).
+  ADMIN_REQUEST_ACTIVATION("adminRequestActivation", Operators.ANY, true);
+
+  /**
+   * Actions a pending (not yet activated) operator may use: session housekeeping, key enrolment and
+   * the activation request (review 1.3c H1).
+   */
+  private static final Set<String> WHILE_PENDING =
+      Set.of(
+          "adminGetCsrfToken",
+          "adminLogout",
+          "adminWhoAmI",
+          "adminCreateStepUpChallenge",
+          "adminCreateWebAuthnRegistrationOptions",
+          "adminRegisterWebAuthnCredential",
+          "adminRequestActivation");
+
+  /** True for the admin actions a pending operator may use. */
+  public boolean allowedWhilePending() {
+    return WHILE_PENDING.contains(operation);
+  }
 
   /** Who may call an action. */
   public enum Access {
     PUBLIC,
     SIGNED_IN,
-    ROLES
+    ROLES,
+    /** A platform operator on the admin listener holding one of {@link #operatorRoles()}. */
+    OPERATOR
+  }
+
+  private static final class Operators {
+    static final Set<OperatorRole> ANY = EnumSet.allOf(OperatorRole.class);
   }
 
   private static final class Roles {
@@ -153,12 +208,46 @@ public enum Action {
   private final Access access;
   private final Set<Role> roles;
   private final boolean stepUp;
+  private final Set<OperatorRole> operatorRoles;
+  private final boolean admin;
 
+  /** Customer-listener action. */
   Action(String operation, Access access, Set<Role> roles, boolean stepUp) {
     this.operation = operation;
     this.access = access;
     this.roles = Set.copyOf(roles);
     this.stepUp = stepUp;
+    this.operatorRoles = Set.of();
+    this.admin = false;
+  }
+
+  /** Admin-listener action for operators holding one of {@code operatorRoles}. */
+  Action(String operation, Set<OperatorRole> operatorRoles, boolean stepUp) {
+    this.operation = operation;
+    this.access = Access.OPERATOR;
+    this.roles = Set.of();
+    this.stepUp = stepUp;
+    this.operatorRoles = Set.copyOf(operatorRoles);
+    this.admin = true;
+  }
+
+  /** Public admin-listener action (workforce sign-in). */
+  Action(String operation) {
+    this.operation = operation;
+    this.access = Access.PUBLIC;
+    this.roles = Set.of();
+    this.stepUp = false;
+    this.operatorRoles = Set.of();
+    this.admin = true;
+  }
+
+  public Set<OperatorRole> operatorRoles() {
+    return operatorRoles;
+  }
+
+  /** True for actions served only on the admin listener (ADR-0034 §1). */
+  public boolean admin() {
+    return admin;
   }
 
   public String operation() {

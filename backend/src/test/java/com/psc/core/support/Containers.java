@@ -50,6 +50,13 @@ public final class Containers {
         + "/psc";
   }
 
+  /** The workforce issuer (platform operators, admin listener) on the same mock IdP. */
+  public static final String WORKFORCE_ISSUER_ID = "workforce";
+
+  public static String workforceIssuer() {
+    return "http://" + OIDC.getHost() + ":" + OIDC.getMappedPort(8080) + "/" + WORKFORCE_ISSUER_ID;
+  }
+
   public static String issuer() {
     return "http://" + OIDC.getHost() + ":" + OIDC.getMappedPort(8080) + "/" + ISSUER_ID;
   }

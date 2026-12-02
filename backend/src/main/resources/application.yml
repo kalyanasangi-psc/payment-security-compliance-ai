@@ -34,9 +34,19 @@ spring:
             # Fixed absolute URI per environment in deployed cells; {baseUrl} only for local runs.
             redirect-uri: ${PSC_OIDC_REDIRECT_URI:{baseUrl}/api/v1/auth/callback}
             scope: openid,email
+          # Workforce IdP for platform operators, admin listener only (ADR-0034).
+          workforce:
+            client-id: ${PSC_WORKFORCE_CLIENT_ID}
+            client-secret: ${PSC_WORKFORCE_CLIENT_SECRET}
+            authorization-grant-type: authorization_code
+            client-authentication-method: client_secret_basic
+            redirect-uri: ${PSC_WORKFORCE_REDIRECT_URI:{baseUrl}/api/v1/admin-auth/callback}
+            scope: openid,email
         provider:
           psc:
             issuer-uri: ${PSC_OIDC_ISSUER_URI}
+          workforce:
+            issuer-uri: ${PSC_WORKFORCE_ISSUER_URI}
 management:
   endpoints:
     web:
@@ -84,3 +94,20 @@ psc:
       user: ${PSC_DB_AUDIT_USER:psc_audit}
       password: ${PSC_DB_AUDIT_PASSWORD:}
     anchor-dir: ${PSC_AUDIT_ANCHOR_DIR:}
+  # Admin listener (ADR-0034): second port, workforce sessions, psc_admin database role.
+  admin:
+    port: ${PSC_ADMIN_PORT:8081}
+    # The admin portal's own WebAuthn origins (never the customer portal's).
+    webauthn:
+      rp-id: ${PSC_ADMIN_WEBAUTHN_RP_ID:${PSC_WEBAUTHN_RP_ID}}
+      origins: ${PSC_ADMIN_WEBAUTHN_ORIGINS}
+    session:
+      absolute-lifetime: 8h
+    db:
+      user: ${PSC_DB_ADMIN_USER:psc_admin}
+      password: ${PSC_DB_ADMIN_PASSWORD:}
+    group-claim: ${PSC_WORKFORCE_GROUP_CLAIM:groups}
+    groups:
+      platform-admin: ${PSC_WORKFORCE_GROUP_PLATFORM_ADMIN:psc-platform-admins}
+      pack-operator: ${PSC_WORKFORCE_GROUP_PACK_OPERATOR:psc-pack-operators}
+      tenant-operator: ${PSC_WORKFORCE_GROUP_TENANT_OPERATOR:psc-tenant-operators}

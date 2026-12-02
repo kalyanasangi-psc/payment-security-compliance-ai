@@ -74,7 +74,14 @@ class LoginHandlers implements AuthenticationSuccessHandler, AuthenticationFailu
   public void onAuthenticationSuccess(
       HttpServletRequest request, HttpServletResponse response, Authentication authentication)
       throws IOException {
-    if (!(authentication.getPrincipal() instanceof OidcUser user)) {
+    // Only the customer registration completes here; a workforce authorization can never
+    // create a customer session (ADR-0034 §2).
+    if (!(authentication.getPrincipal() instanceof OidcUser user)
+        || !(authentication
+            instanceof
+            org.springframework.security.oauth2.client.authentication.OAuth2AuthenticationToken
+                token)
+        || !SecurityConfig.REGISTRATION_ID.equals(token.getAuthorizedClientRegistrationId())) {
       deny(request, response);
       return;
     }

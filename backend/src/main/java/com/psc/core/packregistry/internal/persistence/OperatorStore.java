@@ -5,6 +5,7 @@ import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -59,6 +60,22 @@ public final class OperatorStore {
       }
       return rows;
     }
+  }
+
+  /** The stored files of a version (canonical JSON text), for approval checks after install. */
+  public List<String> artefacts(UUID versionId) throws SQLException {
+    List<String> files = new ArrayList<>();
+    try (PreparedStatement s =
+        c.prepareStatement(
+            "SELECT content::text FROM pack_artefact WHERE pack_version_id = ? ORDER BY path")) {
+      s.setObject(1, versionId);
+      try (ResultSet rs = s.executeQuery()) {
+        while (rs.next()) {
+          files.add(rs.getString(1));
+        }
+      }
+    }
+    return files;
   }
 
   public Optional<VersionRow> version(String packId, String packVersion) throws SQLException {

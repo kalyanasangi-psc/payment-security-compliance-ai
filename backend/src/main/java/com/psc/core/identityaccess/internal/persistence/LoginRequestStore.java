@@ -17,10 +17,12 @@ public class LoginRequestStore {
     this.jdbc = jdbc;
   }
 
-  public void insert(String stateHash, String bindingHash, byte[] payload, Instant expiresAt) {
+  public void insert(
+      String listener, String stateHash, String bindingHash, byte[] payload, Instant expiresAt) {
     jdbc.sql(
-            "INSERT INTO oauth_login_request (state_hash, binding_hash, payload, expires_at)"
-                + " VALUES (:s, :b, :p, :e)")
+            "INSERT INTO oauth_login_request (state_hash, binding_hash, payload, expires_at,"
+                + " listener) VALUES (:s, :b, :p, :e, :l)")
+        .param("l", listener)
         .param("s", stateHash)
         .param("b", bindingHash)
         .param("p", payload)
@@ -28,31 +30,34 @@ public class LoginRequestStore {
         .update();
   }
 
-  /** Pending (unexpired) requests, counted up to {@code cap}. */
-  public int pending(int cap) {
+  /** Pending (unexpired) requests of one listener, counted up to {@code cap}. */
+  public int pending(String listener, int cap) {
     return jdbc.sql(
             "SELECT count(*) FROM (SELECT 1 FROM oauth_login_request WHERE expires_at > now()"
-                + " LIMIT :c) pending")
+                + " AND listener = :l LIMIT :c) pending")
+        .param("l", listener)
         .param("c", cap)
         .query(Integer.class)
         .single();
   }
 
   /** Atomically consumes the request when state, browser binding and expiry all match. */
-  public Optional<byte[]> take(String stateHash, String bindingHash) {
+  public Optional<byte[]> take(String listener, String stateHash, String bindingHash) {
     return jdbc.sql(
             "DELETE FROM oauth_login_request WHERE state_hash = :s AND binding_hash = :b"
-                + " AND expires_at > now() RETURNING payload")
+                + " AND listener = :l AND expires_at > now() RETURNING payload")
+        .param("l", listener)
         .param("s", stateHash)
         .param("b", bindingHash)
         .query(byte[].class)
         .optional();
   }
 
-  public Optional<byte[]> peek(String stateHash, String bindingHash) {
+  public Optional<byte[]> peek(String listener, String stateHash, String bindingHash) {
     return jdbc.sql(
             "SELECT payload FROM oauth_login_request WHERE state_hash = :s AND binding_hash = :b"
-                + " AND expires_at > now()")
+                + " AND listener = :l AND expires_at > now()")
+        .param("l", listener)
         .param("s", stateHash)
         .param("b", bindingHash)
         .query(byte[].class)

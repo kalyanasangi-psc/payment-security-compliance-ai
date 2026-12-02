@@ -133,6 +133,30 @@ Pre-requisites still open: B-03 launch geography (needed for 1.7), ADR-0014 IaC 
 
 **Next:** commit on request; increment 1.3 (assessment lifecycle and transition guards G1–G15). Open: platform procedure for verifying IdP email domains (with tenant provisioning).
 
+### Increment 1.3c — Admin listener, workforce identity, two-person admin requests: **Implemented (2026-12-02; not committed)**
+
+| Item | Result |
+|---|---|
+| Decisions | ADR-0034 (second port in Core, workforce OIDC, roles from IdP groups, operator step-up, two-person admin requests, `psc_admin`, pack command dev/test only) and amendment 1 after review: operator activation by a different platform_admin with a one-time IaC bootstrap, separate admin session store, tenant writes only through definer functions, atomic approvals |
+| Core | Flyway V7 (operators, status and bootstrap, operator credentials and challenges, admin requests and idempotency, admin sessions, definer provisioning functions, domain-uniqueness trigger, listener-tagged login requests, column grants); `identityaccess` (admin connector, isolation filter, admin security chain, admin session filter and store, operator sign-in and context, shared WebAuthn checks, operator step-up, enrolment, activation); `admin` module (requests, decisions, controller); `packregistry` administration (joined transactions, two-operator SoD and attribution); `tenancy` provisioning |
+| Contract | Admin auth, operator, request/decision, pack, tenant and activation operations (`adminInstallPack` replaced by the request/approve pair; `adminProvisionTenant` returns 202); `Operator`, `AdminRequest` schemas; events `tenant.provisioned`, `identity_provider.domains_changed` |
+| Security review | `review/SECURITY_REVIEW_INCREMENT_1.3c.md`: 1 high, 8 medium, 10 low, 4 info. H1, M1, M3 fixed after product-owner approval; M2, M4, M7, M8 and the low items fixed; M5 (pack principals) open; M6 for 1.7. Independent re-review: H1/M3/L7 were partial; follow-up fixes (approved roles, bound activations, enrolment lock, hardened definer functions, token-bound idempotency, fail-closed session-store check, and low items) made; no second re-review |
+| Tooling | `tools/licence-gate`: `tar` pinned to 8.0.2 through npm `overrides` (16 HIGH CVEs in 7.5.24; licence unchanged, BlueOak-1.0.0), approved 2026-12-02 |
+
+**Requirements touched:** FR-IAM-09 (workforce IdP, admin listener), FR-PACK-03/04/09/10 (two-person install and withdrawal, advisory, entitlement, source sync), FR-TEN-01 (provisioning, partial: cells, keys and quotas in 1.7), FR-TEN-06 (partial); review 1.4 M6 operator-identity part closed.
+
+**Commands run and results:** `make ci` (lint, tests, packs, Gitleaks, Semgrep, Trivy, licence gate 814 packages / 0 not allowed, SBOMs, Mermaid 42/42): 295 tests, 0 failures (admin listener 6, admin operations 11, pack command 1).
+
+**Negative checks (run once, reverted):** port check removed from the isolation filter → the path-isolation test fails; self-approval allowed in the service → the two-person test fails (the database CHECK still refuses it, as a 500).
+
+**Not run / not covered:** concurrency and timeout behaviour of approvals (pool exhaustion, idle-in-transaction kill); manual browser run of the admin portal (no admin UI yet); Jenkins server run.
+
+**Stays for 1.7:** ALB/WAF/IP rules for the admin hostname; KMS-signed tokens; IaC-managed trusted pack keys and artifact bucket; `psc_pack_admin` NOLOGIN outside local/test; `psc.admin.bootstrap-subject` from IaC; role limits for `psc_admin`.
+
+**Open items:** M5 namespaced pack principals (pack-format change); I2 architecture rule for `OperatorContextHolder.bind`; a stolen `psc_admin` credential defeats the two-person rule (protect it with IaC, 1.7); concurrency tests for idempotency, enrolment and approvals.
+
+**Next:** commit on request.
+
 ### Increment 1.3b — Tamper-evident audit (Merkle batches, anchors, verifier): **Implemented (2026-12-01)**
 
 | Item | Result |
@@ -151,7 +175,7 @@ Pre-requisites still open: B-03 launch geography (needed for 1.7), ADR-0014 IaC 
 
 **Open items:** batcher connection must be direct or session-pinned (no transaction-mode pooler); IaC role limits (idle and transaction-age limits for every login role, `psc_audit` statement/lock timeouts, `max_prepared_transactions = 0`) before production; tenant-deletion redaction procedure (format ready); coverage of `review_task` and `scope_decision` rows (decisions are covered through their audit events).
 
-**Next:** the admin listener.
+**Next:** the admin listener (1.3c).
 
 ### Increment 1.3 — Assessment lifecycle, guarded transitions G1–G15, review queue: **Implemented (2026-12-01; commit `7b982a0` + re-review follow-up)**
 

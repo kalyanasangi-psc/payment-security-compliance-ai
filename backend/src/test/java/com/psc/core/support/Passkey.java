@@ -45,6 +45,9 @@ public final class Passkey {
   public static final String RP_ID = "localhost";
   public static final String ORIGIN = "https://localhost";
 
+  /** The admin portal's origin (its own allowlist, review 1.3c L6). */
+  public static final String ADMIN_ORIGIN = "https://admin.localhost";
+
   private static final JsonMapper JSON = JsonMapper.builder().build();
   private static final Base64.Encoder B64 = Base64.getUrlEncoder().withoutPadding();
   private static final Base64.Decoder D64 = Base64.getUrlDecoder();
@@ -55,6 +58,26 @@ public final class Passkey {
 
   public Passkey() {
     this(true);
+  }
+
+  /** Paths for tenant users (default) or for platform operators on the admin listener. */
+  private String registrationOptionsPath = "/api/v1/me/webauthn/registration-options";
+
+  private String credentialsPath = "/api/v1/me/webauthn/credentials";
+  private String challengesPath = "/api/v1/step-up/challenges";
+  private String registerAction = "registerWebAuthnCredential";
+  private String registerResourceType = "webauthn_credential";
+
+  /** A passkey for a platform operator (admin listener endpoints, ADR-0034). */
+  public static Passkey operator() {
+    Passkey key = new Passkey();
+    key.registrationOptionsPath = "/api/v1/admin/me/webauthn/registration-options";
+    key.credentialsPath = "/api/v1/admin/me/webauthn/credentials";
+    key.challengesPath = "/api/v1/admin/me/step-up-challenges";
+    key.registerAction = "adminRegisterWebAuthnCredential";
+    key.registerResourceType = "operator_webauthn_credential";
+    key.setOrigin(ADMIN_ORIGIN);
+    return key;
   }
 
   /** {@code userVerification}: whether the authenticator can verify the user (PIN/biometric). */
@@ -115,8 +138,7 @@ public final class Passkey {
    * given, that (already registered) key approves the registration with step-up.
    */
   public HttpResponse<String> register(Browser browser, Passkey stepUpKey) {
-    HttpResponse<String> optionsResponse =
-        browser.post("/api/v1/me/webauthn/registration-options", "{}", Map.of());
+    HttpResponse<String> optionsResponse = browser.post(registrationOptionsPath, "{}", Map.of());
     if (optionsResponse.statusCode() != 201) {
       return optionsResponse;
     }
@@ -132,19 +154,14 @@ public final class Passkey {
       headers.put(
           "X-Step-Up-Assertion",
           stepUpKey.approve(
-              browser,
-              "registerWebAuthnCredential",
-              "webauthn_credential",
-              registrationId,
-              bodyJson));
+              browser, registerAction, registerResourceType, registrationId, bodyJson));
     }
-    return browser.post("/api/v1/me/webauthn/credentials", bodyJson, headers);
+    return browser.post(credentialsPath, bodyJson, headers);
   }
 
   /** Gets registration options and builds the completion body without sending it. */
   public String prepareRegistration(Browser browser) {
-    HttpResponse<String> optionsResponse =
-        browser.post("/api/v1/me/webauthn/registration-options", "{}", Map.of());
+    HttpResponse<String> optionsResponse = browser.post(registrationOptionsPath, "{}", Map.of());
     if (optionsResponse.statusCode() != 201) {
       throw new IllegalStateException("options refused: " + optionsResponse.body());
     }
@@ -169,6 +186,23 @@ public final class Passkey {
   /** Requests a challenge for the binding and returns the X-Step-Up-Assertion header value. */
   public String approve(
       Browser browser, String action, String resourceType, String resourceId, String bodyJson) {
+    if (!challengesPath.equals("/api/v1/step-up/challenges")) {
+      HttpResponse<String> response =
+          browser.post(
+              challengesPath,
+              JSON.writeValueAsString(
+                  Map.of(
+                      "action", action,
+                      "resourceType", resourceType,
+                      "resourceId", resourceId,
+                      "resourceDigest", digest(action, resourceType, resourceId, bodyJson))),
+              Map.of());
+      if (response.statusCode() != 201) {
+        throw new IllegalStateException(
+            "challenge failed: " + response.statusCode() + " " + response.body());
+      }
+      return sign(JSON.readTree(response.body()));
+    }
     return sign(challenge(browser, action, resourceType, resourceId, bodyJson));
   }
 

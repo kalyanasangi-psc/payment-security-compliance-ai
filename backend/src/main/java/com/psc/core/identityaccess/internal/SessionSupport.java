@@ -23,7 +23,9 @@ class SessionSupport {
 
   /** Stores the authentication, then issues a new session id and a new CSRF token. */
   void rotate(
-      PscAuthentication authentication, HttpServletRequest request, HttpServletResponse response) {
+      org.springframework.security.core.Authentication authentication,
+      HttpServletRequest request,
+      HttpServletResponse response) {
     SecurityContext context = SecurityContextHolder.createEmptyContext();
     context.setAuthentication(authentication);
     SecurityContextHolder.setContext(context);

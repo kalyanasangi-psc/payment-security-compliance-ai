@@ -13,10 +13,11 @@ import java.util.Map;
 import java.util.UUID;
 
 /**
- * Pack operator command (ADR-0033 §4; interim until the admin listener). Connects as the {@code
- * psc_pack_admin} role; configuration comes from the environment: {@code PSC_DB_URL}, {@code
- * PSC_DB_PACK_ADMIN_USER}, {@code PSC_DB_PACK_ADMIN_PASSWORD}, {@code PSC_PACK_ARTIFACT_DIR},
- * {@code PSC_PACK_TRUSTED_KEYS}.
+ * Pack operator command (ADR-0033 §4), for local bootstrap and tests only (ADR-0034 §8): it refuses
+ * to run unless {@code SPRING_PROFILES_ACTIVE} includes {@code local} or {@code test}. Connects as
+ * the {@code psc_pack_admin} role; configuration comes from the environment: {@code PSC_DB_URL},
+ * {@code PSC_DB_PACK_ADMIN_USER}, {@code PSC_DB_PACK_ADMIN_PASSWORD}, {@code
+ * PSC_PACK_ARTIFACT_DIR}, {@code PSC_PACK_TRUSTED_KEYS}.
  *
  * <pre>
  *   install  --pack ID --version V --sha256 HEX --operator WHO
@@ -42,6 +43,14 @@ public final class PackOperatorMain {
   }
 
   static int run(String[] args, Map<String, String> env, PrintStream out) {
+    // Dev/test bootstrap only (ADR-0034 §8): production uses the admin listener.
+    if (!devProfile(env.getOrDefault("SPRING_PROFILES_ACTIVE", ""))) {
+      out.println(
+          "{\"tool\":\"pack-operator\",\"status\":\"error\","
+              + "\"message\":\"the pack operator command runs only with the local or test profile;"
+              + " use the admin listener\"}");
+      return 2;
+    }
     if (args.length == 0) {
       out.println(
           "{\"tool\":\"pack-operator\",\"status\":\"error\",\"message\":\"command required\"}");
@@ -112,6 +121,16 @@ public final class PackOperatorMain {
         Ed25519.trustedKeys(Files.readAllBytes(Path.of(required(env, "PSC_PACK_TRUSTED_KEYS"))));
     return new PackOperator(
         () -> DriverManager.getConnection(url, user, password), artifacts, Ed25519.verifier(keys));
+  }
+
+  static boolean devProfile(String activeProfiles) {
+    for (String profile : activeProfiles.split(",")) {
+      String p = profile.strip();
+      if ("local".equals(p) || "test".equals(p)) {
+        return true;
+      }
+    }
+    return false;
   }
 
   private static String required(Map<String, String> env, String name) {

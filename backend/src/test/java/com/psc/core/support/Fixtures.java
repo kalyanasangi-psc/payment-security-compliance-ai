@@ -153,6 +153,23 @@ public final class Fixtures {
     }
   }
 
+  /** The first column of every row, as UUIDs. */
+  public static java.util.List<UUID> uuids(String sql, Object... args) {
+    try (Connection c = superuser();
+        PreparedStatement s = c.prepareStatement(sql)) {
+      bind(c, s, args);
+      java.util.List<UUID> ids = new java.util.ArrayList<>();
+      try (var rs = s.executeQuery()) {
+        while (rs.next()) {
+          ids.add(rs.getObject(1, UUID.class));
+        }
+      }
+      return ids;
+    } catch (SQLException e) {
+      throw new IllegalStateException(e);
+    }
+  }
+
   public static long count(String sql, Object... args) {
     try (Connection c = superuser();
         PreparedStatement s = c.prepareStatement(sql)) {

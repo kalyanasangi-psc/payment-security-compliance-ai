@@ -7,29 +7,16 @@ import com.psc.core.identityaccess.internal.persistence.StepUpStore.Challenge;
 import com.psc.core.identityaccess.internal.persistence.StepUpStore.Credential;
 import com.psc.core.shared.persistence.Outbox;
 import com.psc.core.shared.web.ApiException;
-import com.webauthn4j.converter.exception.DataConversionException;
-import com.webauthn4j.credential.CredentialRecordImpl;
 import com.webauthn4j.data.AuthenticationData;
-import com.webauthn4j.data.AuthenticationParameters;
-import com.webauthn4j.data.AuthenticatorTransport;
-import com.webauthn4j.data.attestation.statement.NoneAttestationStatement;
-import com.webauthn4j.server.ServerProperty;
-import com.webauthn4j.verifier.exception.MaliciousCounterValueException;
-import com.webauthn4j.verifier.exception.VerificationException;
-import java.nio.charset.StandardCharsets;
-import java.util.Base64;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
-import java.util.Set;
 import java.util.UUID;
-import java.util.stream.Collectors;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionTemplate;
-import tools.jackson.core.JacksonException;
 import tools.jackson.databind.json.JsonMapper;
 
 /**
@@ -58,8 +45,6 @@ public class StepUpVerifier {
           "stepUpDigest", digest);
     }
   }
-
-  private static final int MAX_HEADER = 8192;
 
   private final StepUpStore store;
   private final WebAuthnSettings settings;
@@ -90,30 +75,19 @@ public class StepUpVerifier {
     if (assertionHeader == null || assertionHeader.isBlank()) {
       throw required();
     }
-    if (assertionHeader.length() > MAX_HEADER) {
-      throw invalid(binding, "too_long");
-    }
     AuthenticationData data;
     try {
-      String assertion =
-          new String(Base64.getUrlDecoder().decode(assertionHeader), StandardCharsets.UTF_8);
-      data = settings.manager().parseAuthenticationResponseJSON(assertion);
-    } catch (IllegalArgumentException | DataConversionException | JacksonException e) {
-      throw invalid(binding, "malformed");
+      data = WebAuthnChecks.parseAssertion(settings, assertionHeader);
+    } catch (WebAuthnChecks.Invalid e) {
+      throw invalid(binding, e.reason());
     }
-    if (data.getCollectedClientData() == null || data.getCredentialId() == null) {
-      throw invalid(binding, "malformed");
-    }
-    if (Boolean.TRUE.equals(data.getCollectedClientData().getCrossOrigin())) {
-      throw invalid(binding, "cross_origin");
-    }
-    byte[] presented = data.getCollectedClientData().getChallenge().getValue();
     String digest;
     try {
       digest = binding.digest(json);
     } catch (IllegalArgumentException e) {
       throw ApiException.badRequest("INVALID_REQUEST", "The request is not valid");
     }
+    byte[] presented = WebAuthnChecks.presentedChallenge(data);
     String session = SessionHash.current();
     Optional<Challenge> challenge =
         independent.execute(s ->
@@ -133,13 +107,9 @@ public class StepUpVerifier {
             .credentialByRawId(data.getCredentialId())
             .filter(c -> "active".equals(c.status()))
             .orElseThrow(() -> invalid(binding, "credential_not_active"));
-    ServerProperty server = settings.serverProperty(challenge.get().challenge());
-    AuthenticationParameters parameters =
-        new AuthenticationParameters(
-            server, record(credential), List.of(credential.credentialId()), true, true);
     try {
-      settings.manager().verify(data, parameters);
-    } catch (MaliciousCounterValueException e) {
+      WebAuthnChecks.verifyAssertion(settings, data, challenge.get().challenge(), credential);
+    } catch (WebAuthnChecks.CounterRegression e) {
       independent.executeWithoutResult(s -> {
         if (store.setStatus(credential.id(), "active", "suspended", "counter_regression")) {
           audit.record(
@@ -156,32 +126,11 @@ public class StepUpVerifier {
         }
       });
       throw invalid(binding, "counter_regression");
-    } catch (VerificationException e) {
-      throw invalid(binding, "verification_failed");
-    }
-    if (!data.getAuthenticatorData().isFlagUP() || !data.getAuthenticatorData().isFlagUV()) {
-      throw invalid(binding, "user_not_verified");
+    } catch (WebAuthnChecks.Invalid e) {
+      throw invalid(binding, e.reason());
     }
     store.recordUse(credential.id(), data.getAuthenticatorData().getSignCount());
     return new Verified(credential.id(), challenge.get().id(), binding, digest);
-  }
-
-  CredentialRecordImpl record(Credential credential) {
-    Set<AuthenticatorTransport> transports =
-        credential.transports().stream()
-            .map(AuthenticatorTransport::create)
-            .collect(Collectors.toUnmodifiableSet());
-    return new CredentialRecordImpl(
-        new NoneAttestationStatement(),
-        credential.uvInitialized(),
-        credential.backupEligible(),
-        credential.backupState(),
-        credential.signCount(),
-        settings.credentialData().convert(credential.attestedCredentialData()),
-        null,
-        null,
-        null,
-        transports);
   }
 
   private static ApiException required() {

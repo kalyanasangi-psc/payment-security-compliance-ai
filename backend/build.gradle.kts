@@ -80,7 +80,8 @@ tasks.withType<JavaCompile> {
     options.compilerArgs.addAll(listOf("-Xlint:all", "-Werror", "-parameters"))
 }
 
-// Pack operator command (ADR-0033 §4): ./gradlew packOperator --args="install --pack ..."
+// Pack operator command, local and test profiles only (ADR-0034 §8):
+// SPRING_PROFILES_ACTIVE=local ./gradlew packOperator --args="install --pack ..."
 tasks.register<JavaExec>("packOperator") {
     group = "application"
     description = "Runs the audited pack operator command (install, advisory, withdraw, entitle, revoke, sync-sources)."

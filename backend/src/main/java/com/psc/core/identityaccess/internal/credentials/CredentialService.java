@@ -10,20 +10,15 @@ import com.psc.core.identityaccess.internal.persistence.StepUpStore.Credential;
 import com.psc.core.identityaccess.internal.stepup.StepUpBinding;
 import com.psc.core.identityaccess.internal.stepup.StepUpChallenges;
 import com.psc.core.identityaccess.internal.stepup.StepUpVerifier;
+import com.psc.core.identityaccess.internal.stepup.WebAuthnChecks;
 import com.psc.core.identityaccess.internal.stepup.WebAuthnSettings;
 import com.psc.core.shared.persistence.Outbox;
 import com.psc.core.shared.security.TenantContextHolder;
 import com.psc.core.shared.web.ApiException;
-import com.webauthn4j.converter.exception.DataConversionException;
 import com.webauthn4j.data.AuthenticatorTransport;
-import com.webauthn4j.data.PublicKeyCredentialParameters;
-import com.webauthn4j.data.PublicKeyCredentialType;
 import com.webauthn4j.data.RegistrationData;
-import com.webauthn4j.data.RegistrationParameters;
 import com.webauthn4j.data.attestation.authenticator.AttestedCredentialData;
 import com.webauthn4j.data.attestation.authenticator.AuthenticatorData;
-import com.webauthn4j.data.attestation.statement.COSEAlgorithmIdentifier;
-import com.webauthn4j.verifier.exception.VerificationException;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.OffsetDateTime;
@@ -36,7 +31,6 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionTemplate;
-import tools.jackson.core.JacksonException;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
@@ -69,13 +63,6 @@ public class CredentialService {
       String aaguid,
       OffsetDateTime createdAt,
       OffsetDateTime lastUsedAt) {}
-
-  private static final List<PublicKeyCredentialParameters> ALGORITHMS =
-      List.of(
-          new PublicKeyCredentialParameters(
-              PublicKeyCredentialType.PUBLIC_KEY, COSEAlgorithmIdentifier.ES256),
-          new PublicKeyCredentialParameters(
-              PublicKeyCredentialType.PUBLIC_KEY, COSEAlgorithmIdentifier.RS256));
 
   private final StepUpStore store;
   private final RecoveryStore recoveries;
@@ -159,29 +146,12 @@ public class CredentialService {
     RegistrationData data;
     try {
       data =
-          settings
-              .manager()
-              .verifyRegistrationResponseJSON(
-                  json.writeValueAsString(credential),
-                  new RegistrationParameters(
-                      settings.serverProperty(challenge.get().challenge()),
-                      ALGORITHMS,
-                      true,
-                      true));
-    } catch (DataConversionException
-        | VerificationException
-        | IllegalArgumentException
-        | JacksonException e) {
-      throw ApiException.badRequest("INVALID_REGISTRATION", "The registration is not valid");
-    }
-    if (Boolean.TRUE.equals(data.getCollectedClientData().getCrossOrigin())) {
+          WebAuthnChecks.verifyRegistration(
+              settings, json, credential, challenge.get().challenge());
+    } catch (WebAuthnChecks.Invalid e) {
       throw ApiException.badRequest("INVALID_REGISTRATION", "The registration is not valid");
     }
     AuthenticatorData<?> authenticator = data.getAttestationObject().getAuthenticatorData();
-    // Defence in depth: require user presence and verification flags explicitly (ADR-0032 §2).
-    if (!authenticator.isFlagUP() || !authenticator.isFlagUV()) {
-      throw ApiException.badRequest("INVALID_REGISTRATION", "The registration is not valid");
-    }
     AttestedCredentialData attested = authenticator.getAttestedCredentialData();
     if (store.credentialByRawId(attested.getCredentialId()).isPresent()) {
       throw ApiException.conflict("CREDENTIAL_EXISTS", "This security key is already registered");
