@@ -5,7 +5,7 @@
 | Date | 2026-12-02 |
 | Reviewer | `security-reviewer` subagent (independent, read-only; CLAUDE.md §8) |
 | Scope | Branch `phase1/1.3c-admin-listener` on `1f7c1ac` (uncommitted): V7 migration, `identityaccess` listener/operator/step-up changes, `admin` module, `packregistry` administration, `tenancy` provisioning, configuration, tests |
-| Result | 0 critical, 1 high, 8 medium, 10 low, 4 info. H1, M1, M3 fixed after product-owner approval (ADR-0034 amendment 1); M5 fixed after approval (ADR-0033 amendment 1); M6 interim control in Core, IaC part in 1.7; the rest fixed |
+| Result | 0 critical, 1 high, 8 medium, 10 low, 4 info. H1, M1, M3 fixed after product-owner approval (ADR-0034 amendment 1); M5 fixed after approval (ADR-0033 amendment 1); M6 interim control in Core, then the durable fix after approval (ADR-0034 and ADR-0033 amendment 2: gated pack writes, signature re-check before use, migrations as a job), IaC part in 1.7; the rest fixed |
 
 The reviewer ran no code. It found no way to reach admin operations on the customer port or customer operations on the admin port, and no way to use one listener's session on the other. Fixes were verified by the tests named below.
 
@@ -125,3 +125,33 @@ The reviewer found no fail-open in the guard logic. Its findings:
 - give the RDS master user break-glass use only;
 - add a post-apply catalog assertion job that runs the same checks;
 - check that `PackOperatorMain` is absent from the production image.
+
+## M6 follow-up: gated pack writes, signature re-check, migrations as a job (2026-12-02)
+
+The product owner approved the durable fix for the Medium-2 residual above ("gate + signature re-check"):
+- `V9__pack_write_gate.sql` revokes `psc_admin`'s pack writes. Every admin pack write now goes through `admin_pack_*` definer functions that need a per-transaction write grant: `admin_begin_pack_write` for two-person install and withdrawal, `admin_begin_pack_action` for single-operator step-up actions.
+- Core re-verifies each pack version against its signature and trusted keys before use (`PackIntegrity`).
+- Migrations run as a separate job (`MigrateMain`, `migrateJar`). Outside local/test, Core refuses to start with Flyway enabled, with an owner credential, or with an owner-like role.
+
+Full detail is in ADR-0034 amendment 2 and ADR-0033 amendment 2.
+
+**Independent review (read-only):** 0 critical, 0 high, 2 medium, 8 low, 6 info. **Re-review:** M1, M2 and L1 partly fixed, the rest fixed, nothing new above Low. The remaining gaps were then closed. **Second re-review:** M1, M2 and L1 fixed, no regressions; one new Low (N1: source-register standard and name changes were not audited) and three info items (N2: the audit-batch role is checked only when its password is configured; N3: the 5-minute owner check was skipped when the pack-role check failed; N4: lifecycle transitions re-verified only after writing). N1, N3 and N4 fixed; N2 recorded in the ADR wording. **Final check:** fixes confirmed, no regressions, nothing blocking. One open design point: an assessment pinned to a version that fails verification cannot be cancelled (recorded in ADR-0033 amendment 2).
+
+| # | Finding | Resolution |
+|---|---|---|
+| M1 | Gated writes wrote no audit row, so a stolen credential could skip the audit trail | Owner-written `packWriteGranted` row per grant. Re-review: the per-tenant and per-source effect was not recorded, so an owner-written row now also records each entitlement change (per tenant) and each source-status change |
+| M2 | The owner-credential check looked only at Flyway properties, not at the roles Core connects as | Start-up refuses an application or admin role, or an audit-batch role whose password is configured, that is a superuser or owns, or is a member of the owner of, `psc` objects (any owner name). The application role is re-checked every 5 minutes (`SchemaVersionCheckTest`) |
+| L1 | Revocation only on catalogue calls | Every transition, acceptance and scope proposal re-verifies the pinned version. **Residual:** `GET /packs` lists versions without re-verifying them |
+| L2 | Several grants per transaction were ambiguous | One grant per transaction (unique index) |
+| L3 | Grants bound to the transaction id only | Also bound to the transaction start time |
+| L4 | Advisory was in two calls; attribution came from the caller | One `admin_pack_raise_advisory` unit; attribution from the grant and the request |
+| L5 | The decider was not bound to the request's close | The completing write closes the request as the grant's decider, with its rationale |
+| L6 | Any registered rules runtime could be pinned | Only runtimes Core ships, with matching digests |
+| L7 | Canonicalisation errors escaped the alert | Caught and treated as an integrity failure, with the log and audit |
+| L8 | Guard missed TRUNCATE, the grant table and gate EXECUTE | All three checked (`PackAdminRoleGuardTest`) |
+| Info | Unused fields; NULL-unsafe comparison; one-operator unblock of a source; profile bypass; test gaps; misleading audit rows possible via `record_pack_operator_audit` | Fields dropped; function replaced; the unblock and profile items recorded as residuals (ADR-0034 amendment 2); tests added |
+
+**Negative checks (run once, reverted):**
+- Removing the "no grant" refusal from `pack_current_grant` makes 2 of the gate tests fail.
+- Skipping the signature step in `PackIntegrity` makes the other-key and untrusted-key tests fail.
+

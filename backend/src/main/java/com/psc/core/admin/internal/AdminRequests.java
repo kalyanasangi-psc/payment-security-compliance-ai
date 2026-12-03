@@ -211,7 +211,8 @@ class AdminRequests {
         status = "failed";
         result = Map.of("code", e.code());
       }
-      // Provisioning functions close their request themselves (re-review N-M2).
+      // Provisioning and gated pack functions close their request themselves (re-review N-M2;
+      // ADR-0034 amendment 2).
       if ("pending".equals(tx.lock(r.id()).orElseThrow().status())) {
         tx.decide(r.id(), status, op.operatorId(), rationale, json.writeValueAsString(result));
       }
@@ -267,11 +268,20 @@ class AdminRequests {
                 p.path("packVersion").asString(),
                 p.path("bundleSha256").asString(),
                 actors,
-                requestedBy + "," + op.operatorId());
+                requestedBy + "," + op.operatorId(),
+                requestId,
+                op.operatorId(),
+                rationale);
         yield Map.of("packVersionId", versionId.toString());
       }
       case PACK_WITHDRAW -> {
-        packs.withdraw(p.path("packId").asString(), p.path("packVersion").asString(), actors);
+        packs.withdraw(
+            p.path("packId").asString(),
+            p.path("packVersion").asString(),
+            actors,
+            requestId,
+            op.operatorId(),
+            rationale);
         yield Map.of("withdrawn", true);
       }
       case TENANT_PROVISION -> {

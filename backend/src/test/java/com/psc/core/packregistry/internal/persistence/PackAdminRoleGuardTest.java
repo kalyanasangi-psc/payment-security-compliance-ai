@@ -58,8 +58,9 @@ class PackAdminRoleGuardTest extends IntegrationTest {
     try (Connection c = Fixtures.superuser();
         Statement s = c.createStatement()) {
       try {
-        // The local/test roles: owner and admin are allowed writers; the pack operator role is
-        // reported by the role check, not here.
+        // The local/test roles: only the owner writes pack tables (psc_admin goes through the
+        // gated functions, ADR-0034 amendment 2); the pack operator role is reported by the role
+        // check, not here.
         assertThat(
                 PackAdminRoleGuard.writerViolations(
                     c, PackAdminRoleGuard.PACK_WRITERS, PackAdminRoleGuard.ROLE))
@@ -72,6 +73,17 @@ class PackAdminRoleGuardTest extends IntegrationTest {
                     c, PackAdminRoleGuard.PACK_WRITERS, PackAdminRoleGuard.ROLE))
             .containsExactly(writer + " can write pack tables");
         s.execute("REVOKE INSERT ON psc.pack_advisory FROM " + writer);
+        s.execute("GRANT TRUNCATE ON psc.pack_artefact TO " + writer);
+        assertThat(
+                PackAdminRoleGuard.writerViolations(
+                    c, PackAdminRoleGuard.PACK_WRITERS, PackAdminRoleGuard.ROLE))
+            .containsExactly(writer + " can write pack tables");
+        s.execute("REVOKE TRUNCATE ON psc.pack_artefact FROM " + writer);
+        assertThat(PackAdminRoleGuard.gateViolations(c, PackAdminRoleGuard.GATE_CALLERS)).isEmpty();
+        s.execute("GRANT EXECUTE ON FUNCTION psc.admin_pack_revoke(uuid, text) TO " + writer);
+        assertThat(PackAdminRoleGuard.gateViolations(c, PackAdminRoleGuard.GATE_CALLERS))
+            .containsExactly(writer + " can execute the pack write gate");
+        s.execute("REVOKE EXECUTE ON FUNCTION psc.admin_pack_revoke(uuid, text) FROM " + writer);
         s.execute("GRANT pg_write_all_data TO " + writer);
         s.execute("ALTER ROLE " + writer + " BYPASSRLS");
         assertThat(

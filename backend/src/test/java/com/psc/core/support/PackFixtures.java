@@ -26,7 +26,14 @@ public final class PackFixtures {
   public static final String KEY_ID = "test-signing-1";
 
   private final Path artifacts;
-  private final KeyPair trusted = Ed25519.generate();
+
+  /**
+   * One signing key for the whole test JVM: Core re-verifies installed packs against the configured
+   * trust store before use (ADR-0033 amendment 2), which {@link IntegrationTest} writes with it.
+   */
+  public static final KeyPair SHARED_KEY = Ed25519.generate();
+
+  private final KeyPair trusted = SHARED_KEY;
 
   public PackFixtures(Path artifacts) {
     this.artifacts = artifacts;

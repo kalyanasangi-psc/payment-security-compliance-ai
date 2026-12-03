@@ -41,15 +41,20 @@ public interface PackAdministration {
 
   /**
    * Installs after approval; checks everything again. Must run inside the approval's admin
-   * transaction ({@code AdminDatabase.inTransaction}), so both commit together. Returns the pack
-   * version id.
+   * transaction ({@code AdminDatabase.inTransaction}), so both commit together. Every write needs
+   * the database write grant for the pending {@code pack_install} request {@code requestId} decided
+   * by {@code deciderId} (ADR-0034 amendment 2), which also closes the request as approved with
+   * {@code rationale}. Returns the pack version id.
    */
   UUID install(
       String packId,
       String packVersion,
       String sha256,
       List<Set<String>> operators,
-      String installedBy);
+      String installedBy,
+      UUID requestId,
+      UUID deciderId,
+      String rationale);
 
   /** True when the version exists and is under advisory (the only withdrawable state). */
   boolean withdrawable(String packId, String packVersion);
@@ -57,7 +62,23 @@ public interface PackAdministration {
   /** Request-time separation check for a withdrawal; changes nothing. */
   void checkWithdrawal(String packId, String packVersion, List<Set<String>> operators);
 
-  void withdraw(String packId, String packVersion, List<Set<String>> operators);
+  /**
+   * Withdraws after approval, inside the approval's admin transaction, under the write grant of the
+   * pending {@code pack_withdraw} request {@code requestId} decided by {@code deciderId}.
+   */
+  void withdraw(
+      String packId,
+      String packVersion,
+      List<Set<String>> operators,
+      UUID requestId,
+      UUID deciderId,
+      String rationale);
+
+  /*
+   * Single-operator step-up actions: {@code operatorId} is the acting operator (the database write
+   * grant checks that they may act as pack operator); {@code operator} is their principal for the
+   * audit trail.
+   */
 
   void raiseAdvisory(
       String packId,
@@ -65,12 +86,13 @@ public interface PackAdministration {
       String severity,
       String description,
       List<String> affectedRequirementIds,
+      UUID operatorId,
       String operator);
 
-  void entitle(UUID tenantId, String packId, String operator);
+  void entitle(UUID tenantId, String packId, UUID operatorId, String operator);
 
-  void revoke(UUID tenantId, String packId, String operator);
+  void revoke(UUID tenantId, String packId, UUID operatorId, String operator);
 
   /** Synchronises the configured source register; returns the number of entries. */
-  int syncSources(String operator);
+  int syncSources(UUID operatorId, String operator);
 }

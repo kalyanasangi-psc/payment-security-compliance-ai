@@ -254,6 +254,8 @@ class AssessmentService {
     if (row.immutable() && !(Lifecycle.APPROVED.equals(from) && Lifecycle.MONITORING.equals(to))) {
       throw ApiException.conflict("VERSION_IMMUTABLE", "The assessment version is closed");
     }
+    // The pinned pack version must still verify, before anything is written (ADR-0033 amd. 2).
+    packs.version(row.packVersionId());
     List<Evaluation> evaluations;
     String closed = null;
     if (Lifecycle.CANCELLED.equals(to)) {
@@ -410,6 +412,8 @@ class AssessmentService {
     if (row.immutable()) {
       throw ApiException.conflict("VERSION_IMMUTABLE", "The assessment version is closed");
     }
+    // The pinned pack version must still verify (ADR-0033 amendment 2).
+    packs.version(row.packVersionId());
     if (!Set.of("scoping", "scope_review").contains(row.lifecycleState())) {
       throw ApiException.conflict(
           "LIFECYCLE_STATE", "Scope decisions are proposed during scoping or scope review");

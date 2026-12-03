@@ -135,7 +135,21 @@ spotless {
     }
 }
 
-// Review 1.3c M6: the interim pack operator command is not part of the production artefact.
+// Review 1.3c M6: the interim pack operator command and the migration job are not part of the
+// production Core artefact.
 tasks.named<org.springframework.boot.gradle.tasks.bundling.BootJar>("bootJar") {
     exclude("com/psc/core/packregistry/internal/PackOperatorMain*.class")
+    exclude("com/psc/core/shared/persistence/MigrateMain*.class")
 }
+
+// The migration job (review 1.3c M6 follow-up): runs Flyway as the owner role and exits.
+val migrateJar by tasks.registering(org.springframework.boot.gradle.tasks.bundling.BootJar::class) {
+    group = "build"
+    description = "Packages the database migration job."
+    archiveClassifier.set("migrate")
+    mainClass.set("com.psc.core.shared.persistence.MigrateMain")
+    targetJavaVersion.set(java.targetCompatibility)
+    classpath(sourceSets.main.map { it.runtimeClasspath })
+    exclude("com/psc/core/packregistry/internal/PackOperatorMain*.class")
+}
+tasks.named("assemble") { dependsOn(migrateJar) }

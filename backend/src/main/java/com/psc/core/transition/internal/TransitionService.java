@@ -137,6 +137,10 @@ public class TransitionService {
     if (store.lockVersionShared(version.versionId())) {
       throw ApiException.conflict("VERSION_IMMUTABLE", "The assessment version is closed");
     }
+    // Every transition re-verifies the pinned pack version (cached; ADR-0033 amendment 2): a
+    // version
+    // that fails, for example after its key was removed from the trust store, stops all changes.
+    catalogue.version(version.packVersionId());
     CurrentStatus current =
         store.read(version.versionId(), requirementId).orElseThrow(ApiException::notFound);
     if (expectedRowVersion != null && expectedRowVersion != current.rowVersion()) {
@@ -338,6 +342,10 @@ public class TransitionService {
     if (store.lockVersionShared(version.versionId())) {
       throw ApiException.conflict("VERSION_IMMUTABLE", "The assessment version is closed");
     }
+    // Every transition re-verifies the pinned pack version (cached; ADR-0033 amendment 2): a
+    // version
+    // that fails, for example after its key was removed from the trust store, stops all changes.
+    catalogue.version(version.packVersionId());
     CurrentStatus current =
         store.read(version.versionId(), requirementId).orElseThrow(ApiException::notFound);
     if (expectedRowVersion != current.rowVersion()) {

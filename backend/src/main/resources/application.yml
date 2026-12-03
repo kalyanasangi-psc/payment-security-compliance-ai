@@ -10,11 +10,13 @@ spring:
     url: ${PSC_DB_URL}
     username: ${PSC_DB_APP_USER:psc_app}
     password: ${PSC_DB_APP_PASSWORD}
-  # Migrations run as the owner role psc_owner.
+  # Migrations run as the owner role psc_owner. Outside the local and test profiles they run as a
+  # separate job (MigrateMain, migrateJar) and Core holds no owner credential (review 1.3c M6).
   flyway:
+    enabled: false
     url: ${PSC_DB_URL}
     user: ${PSC_DB_OWNER_USER:psc_owner}
-    password: ${PSC_DB_OWNER_PASSWORD}
+    password: ${PSC_DB_OWNER_PASSWORD:}
     schemas: psc
     default-schema: psc
     create-schemas: false
@@ -111,3 +113,12 @@ psc:
       platform-admin: ${PSC_WORKFORCE_GROUP_PLATFORM_ADMIN:psc-platform-admins}
       pack-operator: ${PSC_WORKFORCE_GROUP_PACK_OPERATOR:psc-pack-operators}
       tenant-operator: ${PSC_WORKFORCE_GROUP_TENANT_OPERATOR:psc-tenant-operators}
+
+---
+# Local development and tests migrate on start-up (the separate job does it elsewhere).
+spring:
+  config:
+    activate:
+      on-profile: local | test
+  flyway:
+    enabled: true

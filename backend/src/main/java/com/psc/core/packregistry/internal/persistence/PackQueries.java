@@ -110,9 +110,14 @@ public class PackQueries {
         .isPresent();
   }
 
-  public List<String> runtimeVersions() {
-    return jdbc.sql("SELECT version FROM rules_runtime_version ORDER BY version")
-        .query(String.class)
+  /** A registered rules runtime with its digests. */
+  public record Runtime(String version, String libraryDigest, String factSchemaDigest) {}
+
+  public List<Runtime> runtimes() {
+    return jdbc.sql(
+            "SELECT version, library_digest, fact_schema_digest FROM rules_runtime_version"
+                + " ORDER BY version")
+        .query((rs, n) -> new Runtime(rs.getString(1), rs.getString(2), rs.getString(3)))
         .list();
   }
 

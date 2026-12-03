@@ -23,7 +23,16 @@ public abstract class IntegrationTest {
 
   private static java.nio.file.Path adminPacks() {
     try {
-      return java.nio.file.Files.createTempDirectory("psc-admin-packs");
+      java.nio.file.Path dir = java.nio.file.Files.createTempDirectory("psc-admin-packs");
+      // The trust store Core verifies stored packs against: the shared test signing key.
+      java.nio.file.Files.writeString(
+          dir.resolve("trusted-keys.json"),
+          "{\"keys\":[{\"keyId\":\""
+              + PackFixtures.KEY_ID
+              + "\",\"publicKey\":\""
+              + com.psc.pack.bundle.Ed25519.encodePublic(PackFixtures.SHARED_KEY.getPublic())
+              + "\"}]}");
+      return dir;
     } catch (java.io.IOException e) {
       throw new java.io.UncheckedIOException(e);
     }

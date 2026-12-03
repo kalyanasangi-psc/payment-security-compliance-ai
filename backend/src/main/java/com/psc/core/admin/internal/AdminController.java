@@ -197,6 +197,7 @@ class AdminController {
                   body.severity(),
                   body.description(),
                   body.affectedRequirementIds() == null ? List.of() : body.affectedRequirementIds(),
+                  operator(),
                   actor()));
           return Map.of("raised", true);
         });
@@ -219,7 +220,7 @@ class AdminController {
         HttpStatus.CREATED,
         () -> {
           stepUp.verify("adminEntitlePack", "pack", packId, raw, assertion);
-          refusing(() -> packs.entitle(body.tenantId(), packId, actor()));
+          refusing(() -> packs.entitle(body.tenantId(), packId, operator(), actor()));
           return Map.of("entitled", true);
         });
   }
@@ -237,7 +238,7 @@ class AdminController {
         packId + ":" + tenantId,
         Map.of(),
         assertion);
-    refusing(() -> packs.revoke(tenantId, packId, actor()));
+    refusing(() -> packs.revoke(tenantId, packId, operator(), actor()));
     return ResponseEntity.noContent().build();
   }
 
@@ -255,7 +256,7 @@ class AdminController {
         () -> {
           stepUp.verify("adminSyncSourceRegister", "source_register", "sync", Map.of(), assertion);
           int[] count = {0};
-          refusing(() -> count[0] = packs.syncSources(actor()));
+          refusing(() -> count[0] = packs.syncSources(operator(), actor()));
           return Map.of("entries", count[0]);
         });
   }

@@ -17,8 +17,10 @@ import org.springframework.stereotype.Service;
 
 /**
  * {@link PackAdministration} through the audited {@link PackOperator}, connected as {@code
- * psc_admin}. The trusted keys are read on every call from the configured file, so a rotation needs
- * no restart; in 1.7 the keys and the artifact location are managed by IaC.
+ * psc_admin}: every write goes through the gated database functions under a write grant for the
+ * approved request or the acting operator (ADR-0034 amendment 2). The trusted keys are read on
+ * every call from the configured file, so a rotation needs no restart; in 1.7 the keys and the
+ * artifact location are managed by IaC.
  */
 @Service
 class PackAdministrationService implements PackAdministration {
@@ -46,7 +48,9 @@ class PackAdministrationService implements PackAdministration {
       String sha256,
       List<Set<String>> operators,
       String installedBy) {
-    run(op -> op.install(packId, packVersion, sha256, operators, installedBy, true));
+    run(
+        PackOperator.Gate.NONE,
+        op -> op.install(packId, packVersion, sha256, operators, installedBy, true));
   }
 
   @Override
@@ -55,8 +59,13 @@ class PackAdministrationService implements PackAdministration {
       String packVersion,
       String sha256,
       List<Set<String>> operators,
-      String installedBy) {
-    return joined(op -> op.install(packId, packVersion, sha256, operators, installedBy, false))
+      String installedBy,
+      UUID requestId,
+      UUID deciderId,
+      String rationale) {
+    return joined(
+            store -> store.beginWrite(requestId, "pack_install", deciderId, rationale),
+            op -> op.install(packId, packVersion, sha256, operators, installedBy, false))
         .versionId();
   }
 
@@ -67,18 +76,28 @@ class PackAdministrationService implements PackAdministration {
 
   @Override
   public void checkWithdrawal(String packId, String packVersion, List<Set<String>> operators) {
-    run(op -> {
-      op.checkWithdrawal(packId, packVersion, operators);
-      return null;
-    });
+    run(
+        PackOperator.Gate.NONE,
+        op -> {
+          op.checkWithdrawal(packId, packVersion, operators);
+          return null;
+        });
   }
 
   @Override
-  public void withdraw(String packId, String packVersion, List<Set<String>> operators) {
-    joined(op -> {
-      op.withdraw(packId, packVersion, operators);
-      return null;
-    });
+  public void withdraw(
+      String packId,
+      String packVersion,
+      List<Set<String>> operators,
+      UUID requestId,
+      UUID deciderId,
+      String rationale) {
+    joined(
+        store -> store.beginWrite(requestId, "pack_withdraw", deciderId, rationale),
+        op -> {
+          op.withdraw(packId, packVersion, operators);
+          return null;
+        });
   }
 
   @Override
@@ -88,34 +107,43 @@ class PackAdministrationService implements PackAdministration {
       String severity,
       String description,
       List<String> affectedRequirementIds,
+      UUID operatorId,
       String operator) {
-    run(op -> {
-      op.raiseAdvisory(
-          packId, packVersion, severity, description, affectedRequirementIds, operator);
-      return null;
-    });
+    run(
+        store -> store.beginAction(operatorId, "raiseAdvisory", packId, packVersion),
+        op -> {
+          op.raiseAdvisory(
+              packId, packVersion, severity, description, affectedRequirementIds, operator);
+          return null;
+        });
   }
 
   @Override
-  public void entitle(UUID tenantId, String packId, String operator) {
-    run(op -> {
-      op.entitle(tenantId, packId, operator);
-      return null;
-    });
+  public void entitle(UUID tenantId, String packId, UUID operatorId, String operator) {
+    run(
+        store -> store.beginAction(operatorId, "entitlePack", packId, null),
+        op -> {
+          op.entitle(tenantId, packId, operator);
+          return null;
+        });
   }
 
   @Override
-  public void revoke(UUID tenantId, String packId, String operator) {
-    run(op -> {
-      op.revoke(tenantId, packId, operator);
-      return null;
-    });
+  public void revoke(UUID tenantId, String packId, UUID operatorId, String operator) {
+    run(
+        store -> store.beginAction(operatorId, "revokePackEntitlement", packId, null),
+        op -> {
+          op.revoke(tenantId, packId, operator);
+          return null;
+        });
   }
 
   @Override
-  public int syncSources(String operator) {
+  public int syncSources(UUID operatorId, String operator) {
     Path register = required(sourceRegister, "psc.packs.source-register");
-    return run(op -> op.syncSources(register, operator));
+    return run(
+        store -> store.beginAction(operatorId, "syncSourceRegister", null, null),
+        op -> op.syncSources(register, operator));
   }
 
   @FunctionalInterface
@@ -124,19 +152,19 @@ class PackAdministrationService implements PackAdministration {
   }
 
   /** Runs in its own transactions (request-time checks and single-operator actions). */
-  private <T> T run(Work<T> work) {
-    return execute(false, work);
+  private <T> T run(PackOperator.Gate gate, Work<T> work) {
+    return execute(false, gate, work);
   }
 
   /**
    * Runs inside the caller's admin transaction (approvals): the decision and the action commit or
    * roll back together (review 1.3c M2).
    */
-  private <T> T joined(Work<T> work) {
-    return execute(true, work);
+  private <T> T joined(PackOperator.Gate gate, Work<T> work) {
+    return execute(true, gate, work);
   }
 
-  private <T> T execute(boolean join, Work<T> work) {
+  private <T> T execute(boolean join, PackOperator.Gate gate, Work<T> work) {
     PackOperator operator;
     try {
       Path artifacts = required(artifactDir, "psc.packs.artifact-dir");
@@ -146,8 +174,8 @@ class PackAdministrationService implements PackAdministration {
                   Files.readAllBytes(required(trustedKeys, "psc.packs.trusted-keys"))));
       operator =
           join
-              ? PackOperator.joining(db.joined(), artifacts, verifier)
-              : new PackOperator(db::connection, artifacts, verifier);
+              ? PackOperator.joining(db.joined(), gate, artifacts, verifier)
+              : PackOperator.gated(db::connection, gate, artifacts, verifier);
     } catch (IOException | GeneralSecurityException e) {
       throw new Refused("CONFIGURATION_ERROR", "pack administration is not configured");
     }

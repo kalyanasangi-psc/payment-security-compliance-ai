@@ -55,3 +55,25 @@ Packs named their authors and approvers with free-form identifiers, and Core com
 - Platform audit details of pack actions hold every acting identity (including verified e-mails), and audit rows are immutable. Whether to record operator ids only is open for the privacy and security owner.
 - A person listed under two different principals (an e-mail in one place, a workforce subject in another), or an operator whose verified workforce e-mail differs from the e-mail a pack names for them, cannot be matched automatically. Pack reviewers must name each person by one principal, preferably the e-mail their workforce IdP verifies.
 
+## Amendment 2 — Signature re-check before use (approved 2026-12-02)
+
+| Status | **Approved** 2026-12-02 by the product owner (plan for the review 1.3c M6 follow-up; chat choice: database gate plus signature re-check) |
+|---|---|
+
+Signatures were verified only at installation. A database credential that could write the pack tables could change installed content, and Core would use it.
+
+1. **Re-check before use.** Core re-verifies a pack version (`PackIntegrity`) as `psc_app` before the catalogue serves the version, its rules or its requirements. This covers pinning a version to an assessment, rule evaluation, every status and lifecycle transition and scope proposal on an assessment pinned to it, and assessment completion and export. Core checks that:
+   - the stored files rebuild the canonical bundle (§2) with the recorded `bundle_sha256`;
+   - the recorded signature verifies for that digest with a key in the currently configured trust store (`psc.packs.trusted-keys`);
+   - the version row (pack, version, standard version, compatibility ranges, manifest) and every artefact kind, requirement, testing-procedure and rule row are exactly what the files derive. Installation and the check share one derivation (`PackRows`).
+2. **Fail closed.** A version that fails is never served. It returns `PACK_INTEGRITY_FAILED` (409), with an ERROR log and a `packIntegrityFailed` platform audit event, once per version and process. An unreadable trust store also fails closed (503). Core refuses to start outside local/test without a configured trust store.
+3. **Revocation.** Removing a key from the trust store makes every version it signed unusable for new pins and transitions within a minute (the store is re-read at most once a minute).
+4. **Caching.** Versions are immutable (database triggers), so a success is cached per version, digest and trust-store content for the life of the process.
+5. **Rules runtimes.** An assessment is pinned only to a registered rules runtime that Core ships, with matching digests. Registered rows are not signed content.
+
+**Residuals.**
+- A change made after a version was verified in a running process, which needs the owner or a superuser to bypass the immutability triggers, is detected only after a restart or a trust-store change.
+- `compliance_pack` (pack name and standard id, shared by all versions), `pack_advisory`, `pack_entitlement` and `standard_source` are not signed content, so the re-check does not cover them (amendment 2 of ADR-0034 bounds their writes).
+- The tenant catalogue listing (`GET /packs`) shows versions without re-verifying them. A version that fails cannot be pinned or used.
+- An assessment pinned to a version that fails verification (for example after its key was removed) refuses every lifecycle change, including cancellation. Whether cancellation should stay possible is open for the product owner.
+

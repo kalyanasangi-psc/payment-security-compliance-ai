@@ -72,7 +72,49 @@ The independent review (`review/SECURITY_REVIEW_INCREMENT_1.3c.md`) showed that,
 
 **Residuals.**
 - Pack principals are still matched as strings (review M5, a pack-format change for a later increment).
-- `psc_pack_admin` login must be disabled outside local/test by IaC (M6, 1.7). Until then Core refuses to start, and re-checks every 5 minutes, unless the role is NOLOGIN without usable members and no other non-superuser login role writes pack tables (`PackAdminRoleGuard`). `psc_admin` and `psc_owner` keep direct pack writes; moving them behind two-person definer functions is a follow-up decision.
+- `psc_pack_admin` login must be disabled outside local/test by IaC (M6, 1.7). Until then Core refuses to start, and re-checks every 5 minutes, unless the role is NOLOGIN without usable members and no other non-superuser login role writes pack tables (`PackAdminRoleGuard`). `psc_admin`'s direct pack writes and Core's `psc_owner` credential are removed by amendment 2.
 - Roles still come from the session for up to 8 hours. Status is checked on every request, and disabling is immediate.
 - A compromised workforce IdP can still sign in as an existing operator, but cannot act without that operator's hardware key, and cannot raise any operator's roles or create an operator able to act without a different key-holding platform_admin approving.
 - A compromised `psc_admin` database credential defeats the two-person rule (see 7).
+
+## Amendment 2 — Gated pack writes and migrations as a job (approved 2026-12-02)
+
+| Status | **Approved** 2026-12-02 by the product owner (plan for the review 1.3c M6 follow-up; chat choice: database gate plus signature re-check) |
+|---|---|
+
+After amendment 1, `psc_admin` and `psc_owner` could still write the pack tables directly. Core held `psc_owner` because Flyway ran at start-up. Either credential could install, alter or withdraw a pack alone, outside the two-person rule of §5 and without an audit row.
+
+1. **No direct pack writes for `psc_admin` (`V9__pack_write_gate.sql`).**
+   - **Writes go through functions.** INSERT, UPDATE and DELETE on every pack table are revoked. `psc_admin` keeps SELECT, and every write goes through a `SECURITY DEFINER` function `admin_pack_*`.
+   - **Each function needs a write grant.** The grant is a row in the owner-only table `pack_write_grant`. It is bound to the current transaction (id and start time), its kind, and its pack (and version or digest) where it has one. There is one grant per transaction. Each grant writes a `packWriteGranted` platform audit row as the owner, whatever the caller does, and so does each entitlement change (per tenant) and each change to a source-register entry's standard, name or status (with before and after values).
+     - `admin_begin_pack_write(request, kind, decider, rationale)` is for install and withdrawal. It acts only for a pending, unexpired request of that kind, whose requester and decider are different operators who may act as pack operators (`admin_pending_request`). It takes the pack, version and digest from the request payload. There is one grant per request.
+     - `admin_begin_pack_action(operator, action, pack, version)` is for the single-operator step-up actions of §5: advisory, entitlement, revocation and source-register sync. The operator must be able to act as a pack operator.
+   - **What a grant allows.**
+     - An install grant allows only its pack, its version with the approved digest, and that version's rows.
+     - A withdrawal grant allows only `advisory → withdrawn` on its version.
+     - An advisory grant allows only its version, and the state change, advisory row and review tasks happen as one unit.
+     - An entitlement grant allows only its pack.
+
+     Attribution is taken from the grant and the request, not from the caller: `installed_by` is the requester plus the decider; `raised_by` and `granted_by` are the acting operator.
+   - **The request is closed by the write.** The write that completes an install or withdrawal closes the request as approved by the grant's decider, with the grant's rationale, as the provisioning functions do.
+   - **Rollback.** A refusal rolls back to the change's savepoint, so the grant goes with it and the request is closed as failed, as before.
+   - **Unchanged.** `create_advisory_review_tasks` is no longer executable by `psc_admin`; only the gated advisory function calls it. The dev/test role `psc_pack_admin` is unchanged (§8, review M6).
+2. **What the database still cannot prove.** As in amendment 1 item 7, a stolen `psc_admin` credential can create a request and name two active operators, so the gate cannot prove a human two-person decision. What the gate guarantees:
+   - every admin pack write is tied to a grant, a request or an acting operator, and the platform audit trail;
+   - every write has the shape the grant allows.
+
+   Against stolen credentials, the protection is the signature re-check before use (ADR-0033 amendment 2). Content that no trusted key signed is never used, however it got into the tables.
+3. **Migrations as a separate job.**
+   - **Core no longer migrates outside local/test.** `spring.flyway.enabled` is false except in the `local` and `test` profiles. Outside them, Core refuses to start when Flyway is enabled or an owner credential is configured (`spring.flyway.password`, `PSC_DB_OWNER_PASSWORD`).
+   - **Core's roles are checked.** Outside local/test, Core also refuses to start when the application role, the admin role, or the audit-batch role (when its password is configured) is a superuser, or owns (or is a member of the owner of) objects in `psc`, whatever the owner is called. The application role is checked again every 5 minutes.
+   - **Schema version check.** Core also refuses to start when the schema it reads as `psc_app` from `flyway_schema_history` is older than the newest migration it was built with (`SchemaVersionCheck`).
+   - **The job.** `MigrateMain`, packaged as `migrateJar` and excluded from Core's `bootJar`, runs the migrations as `psc_owner` and exits. Running it as a Jenkins/Kubernetes job before each deployment is IaC (1.7).
+   - **Guard.** `PackAdminRoleGuard` now allows only the table owner `psc_owner` as a non-superuser pack writer, including TRUNCATE and `pack_write_grant`. Only `psc_owner` and `psc_admin` may execute the gate functions.
+
+**Residuals.**
+- A stolen `psc_admin` credential can still change pack lifecycle state (advisory, withdrawal), entitlements and the source register within a grant's bounds. Each such grant is audited. The credential can also add audit rows through `record_pack_operator_audit`.
+- One operator with step-up can change any source-register entry, including unblocking a blocked normative source. Two-person approval for `blocked → available` is open.
+- Every start-up check is skipped under the `local` or `test` profile; refusing those profiles in a deployed environment is IaC (1.7).
+- `psc_owner` owns the tables and can always write them. Protecting it, and keeping it only in the migration job, is IaC (1.7).
+- `pack_write_grant` rows are kept, one per admin pack action; there is no purge yet.
+

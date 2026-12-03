@@ -212,7 +212,12 @@ class SchemaGuardTest extends IntegrationTest {
   @Test
   void definersTouchingAssessmentTablesAreKnownAndStayInTheCallersTenant() throws Exception {
     List<String> crossTenant =
-        List.of("create_advisory_review_tasks", "requeue_expired_review_tasks");
+        List.of(
+            "create_advisory_review_tasks",
+            "requeue_expired_review_tasks",
+            // Gated admin advisory (ADR-0034 amendment 2): delegates to
+            // create_advisory_review_tasks.
+            "admin_pack_raise_advisory");
     List<String> inTenant =
         List.of(
             "enumerate_requirement_status",

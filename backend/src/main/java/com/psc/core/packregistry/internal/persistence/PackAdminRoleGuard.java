@@ -1,5 +1,6 @@
 package com.psc.core.packregistry.internal.persistence;
 
+import com.psc.core.shared.persistence.SchemaVersionCheck;
 import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
@@ -25,20 +26,23 @@ import org.springframework.stereotype.Component;
  *   <li>{@code psc_pack_admin} cannot log in, and no role can SET or inherit it; an admin-only
  *       membership (the PostgreSQL 16+ grant to a non-superuser creator) is accepted only for the
  *       IaC role named in {@code psc.db.role-admin};
- *   <li>no non-superuser login role other than {@code psc_owner} and {@code psc_admin} can write
- *       the platform pack tables;
+ *   <li>no non-superuser login role other than the table owner {@code psc_owner} can write the
+ *       platform pack tables ({@code psc_admin} writes only through the gated definer functions,
+ *       ADR-0034 amendment 2);
+ *   <li>no non-superuser login role other than {@code psc_owner} and {@code psc_admin} can execute
+ *       the gated pack write functions or their helpers;
  *   <li>no non-superuser login role belongs to {@code pg_write_all_data} or bypasses RLS.
  * </ul>
  *
  * The same checks run every five minutes and log at ERROR when they fail (a change after start-up).
- * Superusers are break-glass and are not checked. {@code psc_owner} and {@code psc_admin} keep
- * their pack grants: that residual is recorded in the 1.3c review.
+ * Superusers are break-glass and are not checked. Core holds no {@code psc_owner} credential
+ * outside local and test (migrations run as a separate job; {@code SchemaVersionCheck}).
  */
 @Component
 public class PackAdminRoleGuard {
 
   static final String ROLE = "psc_pack_admin";
-  static final Set<String> PACK_WRITERS = Set.of("psc_owner", "psc_admin");
+  static final Set<String> PACK_WRITERS = Set.of("psc_owner");
   static final List<String> PACK_TABLES =
       List.of(
           "pack_version",
@@ -50,7 +54,11 @@ public class PackAdminRoleGuard {
           "pack_advisory",
           "standard_source",
           "pack_entitlement",
-          "rules_runtime_version");
+          "rules_runtime_version",
+          "pack_write_grant");
+
+  /** Roles that may execute the gated pack write functions (ADR-0034 amendment 2). */
+  static final Set<String> GATE_CALLERS = Set.of("psc_owner", "psc_admin");
 
   private static final Logger LOG = LoggerFactory.getLogger(PackAdminRoleGuard.class);
 
@@ -84,6 +92,16 @@ public class PackAdminRoleGuard {
     } catch (SQLException | IllegalStateException e) {
       LOG.error("SECURITY: pack role check failed: {}", e.getMessage());
     }
+    // Core's own role must not have become the owner since start-up (re-review M2); checked even
+    // when the pack-role check failed (second re-review N3).
+    try (Connection c = dataSource.getConnection()) {
+      List<String> owner = SchemaVersionCheck.ownerProblems(c, "application");
+      if (!owner.isEmpty()) {
+        LOG.error("SECURITY: owner role check failed: {}", String.join("; ", owner));
+      }
+    } catch (SQLException e) {
+      LOG.error("SECURITY: owner role check failed: {}", e.getMessage());
+    }
   }
 
   /** Every check; throws IllegalStateException naming each violation. */
@@ -92,6 +110,7 @@ public class PackAdminRoleGuard {
     List<String> violations = new ArrayList<>();
     violations.addAll(roleViolations(c, role, roleAdmin));
     violations.addAll(writerViolations(c, packWriters, role));
+    violations.addAll(gateViolations(c, GATE_CALLERS));
     if (!violations.isEmpty()) {
       throw new IllegalStateException(
           "database roles are not as required outside the local and test profiles (review 1.3c"
@@ -137,6 +156,30 @@ public class PackAdminRoleGuard {
     return violations;
   }
 
+  /** Non-superuser login roles outside {@code callers} that can execute a gate function. */
+  static List<String> gateViolations(Connection c, Set<String> callers) throws SQLException {
+    List<String> violations = new ArrayList<>();
+    try (PreparedStatement s =
+            c.prepareStatement(
+                "SELECT DISTINCT r.rolname FROM pg_catalog.pg_roles r"
+                    + " CROSS JOIN pg_catalog.pg_proc p"
+                    + " JOIN pg_catalog.pg_namespace n ON n.oid = p.pronamespace"
+                    + " WHERE n.nspname = 'psc' AND r.rolcanlogin AND NOT r.rolsuper"
+                    + " AND (p.proname LIKE 'admin\\_pack\\_%' OR p.proname LIKE 'admin\\_begin\\_pack\\_%'"
+                    + "      OR p.proname IN ('pack_current_grant', 'pack_granted_version', 'pack_write_audit',"
+                    + "                       'pack_grant_audit'))"
+                    + " AND has_function_privilege(r.oid, p.oid, 'EXECUTE')"
+                    + " ORDER BY r.rolname");
+        ResultSet rs = s.executeQuery()) {
+      while (rs.next()) {
+        if (!callers.contains(rs.getString(1))) {
+          violations.add(rs.getString(1) + " can execute the pack write gate");
+        }
+      }
+    }
+    return violations;
+  }
+
   /**
    * Non-superuser login roles that can write the pack tables, beyond the allowed writers and the
    * pack operator role itself (reported separately); members of pg_write_all_data; BYPASSRLS.
@@ -152,7 +195,7 @@ public class PackAdminRoleGuard {
       writes
           .append("has_table_privilege(r.oid, 'psc.")
           .append(table)
-          .append("', 'INSERT, UPDATE, DELETE')");
+          .append("', 'INSERT, UPDATE, DELETE, TRUNCATE')");
     }
     try (PreparedStatement s =
         c.prepareStatement(

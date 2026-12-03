@@ -51,6 +51,19 @@ public final class PackOperator {
     Connection open() throws SQLException;
   }
 
+  /**
+   * Opens the database write grant for one change (admin listener, ADR-0034 amendment 2); called in
+   * the change's transaction before its first write. A gated operator without a grant cannot write:
+   * the database refuses.
+   */
+  @FunctionalInterface
+  public interface Gate {
+    void open(OperatorStore store) throws SQLException;
+
+    /** No grant: for request-time checks, which write nothing. */
+    Gate NONE = store -> {};
+  }
+
   /** Code of a database failure (not a refusal; the caller's transaction should roll back). */
   public static final String DATABASE_ERROR = "DATABASE_ERROR";
 
@@ -90,33 +103,53 @@ public final class PackOperator {
   /** A caller's open transaction to join (admin approvals), or null to manage transactions here. */
   private final Connection joined;
 
+  /** The admin listener's gate, or null for the dev/test command (direct writes). */
+  private final Gate gate;
+
   private final Path artifactDir;
   private final PackVerifier verifier;
   private final PackSchemas schemas = new PackSchemas();
 
   public PackOperator(Connections connections, Path artifactDir, PackVerifier verifier) {
-    this(connections, null, artifactDir, verifier);
+    this(connections, null, null, artifactDir, verifier);
+  }
+
+  /**
+   * An operator for the admin listener ({@code psc_admin}) in its own transactions: every write
+   * goes through the gated database functions under the grant {@code gate} opens.
+   */
+  public static PackOperator gated(
+      Connections connections, Gate gate, Path artifactDir, PackVerifier verifier) {
+    return new PackOperator(connections, null, gate, artifactDir, verifier);
   }
 
   /**
    * An operator that works inside the caller's open transaction on {@code joined} (ADR-0034 §5: an
    * approval and the action it performs commit or roll back together). Each change runs under a
-   * savepoint; a refusal rolls back to it and is audited in the same transaction.
+   * savepoint; a refusal rolls back to it (and the write grant {@code gate} opened in it) and is
+   * audited in the same transaction. Writes are gated as for {@link #gated}.
    */
-  public static PackOperator joining(Connection joined, Path artifactDir, PackVerifier verifier) {
+  public static PackOperator joining(
+      Connection joined, Gate gate, Path artifactDir, PackVerifier verifier) {
     return new PackOperator(
         () -> {
           throw new SQLException("joined operator opens no connections");
         },
         joined,
+        gate,
         artifactDir,
         verifier);
   }
 
   private PackOperator(
-      Connections connections, Connection joined, Path artifactDir, PackVerifier verifier) {
+      Connections connections,
+      Connection joined,
+      Gate gate,
+      Path artifactDir,
+      PackVerifier verifier) {
     this.connections = connections;
     this.joined = joined;
+    this.gate = gate;
     this.artifactDir = artifactDir.toAbsolutePath().normalize();
     this.verifier = verifier;
   }
@@ -213,7 +246,7 @@ public final class PackOperator {
           "PACK_MISMATCH",
           "bundle manifest names another pack or version");
       try (Tx tx = new Tx()) {
-        OperatorStore store = new OperatorStore(tx.connection());
+        OperatorStore store = tx.store();
         store.lockPack(packId);
         require(
             store.version(packId, packVersion).isEmpty(),
@@ -251,6 +284,7 @@ public final class PackOperator {
           recorded[0] = true;
           return new Installed(null, packId, packVersion, digest);
         }
+        tx.openGate(store);
         UUID versionId = store(store, pack, digest, signature, runtime, installedBy);
         store.audit("installPack", "success", Json.MAPPER.writeValueAsString(details));
         tx.commit();
@@ -288,15 +322,9 @@ public final class PackOperator {
       RulesRuntime runtime,
       String operator)
       throws SQLException {
-    JsonNode manifest = pack.manifest();
-    String packId = pack.packId();
-    store.ensurePack(
-        packId,
-        manifest.path("standard").path("standardId").asString(""),
-        manifest
-            .path("displayName")
-            .path("en")
-            .asString(manifest.path("standard").path("name").asString(packId)));
+    PackRows rows = PackRows.derive(pack);
+    PackRows.Version v = rows.version();
+    store.ensurePack(v.packId(), v.standardId(), v.name());
     var registered = store.runtimeDigests(runtime.version());
     if (registered.isPresent()
         && (!registered.get()[0].equals(runtime.libraryDigest())
@@ -306,62 +334,47 @@ public final class PackOperator {
           "rules runtime " + runtime.version() + " digest differs from the registered one");
     }
     store.ensureRuntime(runtime.version(), runtime.libraryDigest(), runtime.factSchemaDigest());
-    store.supersedePublished(packId);
+    store.supersedePublished(v.packId());
     UUID versionId = UUID.randomUUID();
     store.insertVersion(
         versionId,
-        packId,
-        pack.packVersion(),
-        manifest.path("standard").path("version").asString(""),
+        v.packId(),
+        v.packVersion(),
+        v.standardVersion(),
         digest,
         signature.keyId(),
         signature.signature(),
-        Json.MAPPER.writeValueAsString(manifest),
-        manifest.path("compatibility").path("platformApi").asString(""),
-        manifest.path("compatibility").path("rulesRuntime").asString(""),
+        v.manifest(),
+        v.platformApi(),
+        v.rulesRuntime(),
         operator);
-    Map<String, String> kinds = PackValidator.kindsOf(manifest);
-    for (Map.Entry<String, JsonNode> file : pack.files().entrySet()) {
-      store.insertArtefact(
-          versionId,
-          file.getKey(),
-          kinds.getOrDefault(file.getKey(), "pack-manifest"),
-          Json.MAPPER.writeValueAsString(file.getValue()));
+    for (PackRows.Artefact a : rows.artefacts()) {
+      store.insertArtefact(versionId, a.path(), a.kind(), a.content());
     }
-    for (Map.Entry<String, String> e : kinds.entrySet()) {
-      JsonNode doc = pack.files().get(e.getKey());
-      if ("requirement-catalogue".equals(e.getValue())) {
-        int ordinal = 0;
-        for (JsonNode r : doc.path("requirements")) {
-          String id = r.path("requirementId").asString("");
-          store.insertRequirement(
-              versionId,
-              id,
-              r.has("parentId") ? r.path("parentId").asString("") : null,
-              r.path("level").asInt(1),
-              r.path("shortTitle").asString(""),
-              r.path("critical").asBoolean(false),
-              r.path("assessable").asBoolean(true),
-              ordinal++);
-          for (JsonNode p : r.path("testingProcedures")) {
-            List<String> types = new ArrayList<>();
-            p.path("procedureTypes").forEach(t -> types.add(t.asString("")));
-            store.insertProcedure(
-                versionId, p.path("procedureId").asString(""), id, types.toArray(String[]::new));
-          }
-        }
-      } else if ("rule".equals(e.getValue())) {
-        List<String> reqs = new ArrayList<>();
-        doc.path("requirementIds").forEach(r -> reqs.add(r.asString("")));
-        store.insertRule(
-            versionId,
-            doc.path("ruleId").asString(""),
-            doc.path("ruleVersion").asString(""),
-            doc.path("ruleType").asString(""),
-            reqs.toArray(String[]::new),
-            doc.path("rulesRuntime").asString(""),
-            Json.MAPPER.writeValueAsString(doc));
-      }
+    for (PackRows.Requirement r : rows.requirements()) {
+      store.insertRequirement(
+          versionId,
+          r.requirementId(),
+          r.parentId(),
+          r.level(),
+          r.shortTitle(),
+          r.critical(),
+          r.assessable(),
+          r.ordinal());
+    }
+    for (PackRows.Procedure p : rows.procedures()) {
+      store.insertProcedure(
+          versionId, p.procedureId(), p.requirementId(), p.procedureTypes().toArray(String[]::new));
+    }
+    for (PackRows.Rule r : rows.rules()) {
+      store.insertRule(
+          versionId,
+          r.ruleId(),
+          r.ruleVersion(),
+          r.ruleType(),
+          r.requirementIds().toArray(String[]::new),
+          r.rulesRuntime(),
+          r.definition());
     }
     return versionId;
   }
@@ -499,16 +512,15 @@ public final class PackOperator {
                   .version(packId, packVersion)
                   .orElseThrow(() -> new OperatorException("NOT_FOUND", "unknown pack version"));
           require(
-              store.setState(
-                  version.id(), List.of("published", "superseded", "advisory"), "advisory"),
+              store.raiseAdvisory(
+                      version.id(),
+                      severity,
+                      description,
+                      affectedRequirementIds.toArray(String[]::new),
+                      operator)
+                  >= 0,
               "INVALID_STATE",
               "advisories apply to published or superseded versions");
-          store.insertAdvisory(
-              version.id(),
-              severity,
-              description,
-              affectedRequirementIds.toArray(String[]::new),
-              operator);
         });
   }
 
@@ -540,7 +552,7 @@ public final class PackOperator {
           }
           requireSeparation(approvers, operators);
           require(
-              store.setState(version.id(), List.of("advisory"), "withdrawn"),
+              store.withdraw(version.id()),
               "INVALID_STATE",
               "only versions under advisory can be withdrawn");
         });
@@ -554,7 +566,7 @@ public final class PackOperator {
       throws OperatorException {
     try (Tx tx = new Tx()) {
       validActors(operators);
-      OperatorStore store = new OperatorStore(tx.connection());
+      OperatorStore store = tx.store();
       var version =
           store
               .version(packId, packVersion)
@@ -655,8 +667,16 @@ public final class PackOperator {
       }
     }
 
-    Connection connection() {
-      return c;
+    /** A store on this unit's connection: gated on the admin listener. */
+    OperatorStore store() {
+      return new OperatorStore(c, gate != null);
+    }
+
+    /** Opens the write grant (admin listener) before the first write. */
+    void openGate(OperatorStore store) throws SQLException {
+      if (gate != null) {
+        gate.open(store);
+      }
     }
 
     void commit() throws SQLException {
@@ -695,7 +715,8 @@ public final class PackOperator {
       throws OperatorException {
     boolean recorded = false;
     try (Tx tx = new Tx()) {
-      OperatorStore store = new OperatorStore(tx.connection());
+      OperatorStore store = tx.store();
+      tx.openGate(store);
       work.run(store);
       store.audit(action, "success", Json.MAPPER.writeValueAsString(details));
       tx.commit();
