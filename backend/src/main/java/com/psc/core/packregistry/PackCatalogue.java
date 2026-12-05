@@ -37,6 +37,15 @@ public interface PackCatalogue {
 
   Optional<PackVersion> version(UUID versionId);
 
+  /**
+   * A pinned version's identity for display, with whether it failed verification. Never its
+   * content: anything that uses the content calls {@link #version(UUID)}, which refuses a version
+   * that fails (ADR-0033 amendments 2 and 3).
+   */
+  record Pinned(PackVersion version, boolean integrityFailed) {}
+
+  Optional<Pinned> pinned(UUID versionId);
+
   Optional<PackVersion> version(String packId, String packVersion);
 
   /** Rules of a pack version that cover {@code requirementId} and have {@code ruleType}. */

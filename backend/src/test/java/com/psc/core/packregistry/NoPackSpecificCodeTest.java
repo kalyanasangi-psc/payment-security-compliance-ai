@@ -25,7 +25,12 @@ class NoPackSpecificCodeTest {
     List<String> hits = new ArrayList<>();
     for (Path root : List.of(Path.of("src/main"), Path.of("../compliance-pack-sdk/src/main"))) {
       try (Stream<Path> files = Files.walk(root)) {
-        for (Path file : files.filter(Files::isRegularFile).toList()) {
+        for (Path file :
+            files
+                .filter(Files::isRegularFile)
+                // OS metadata such as .DS_Store is not source.
+                .filter(f -> !f.getFileName().toString().startsWith("."))
+                .toList()) {
           List<String> lines = Files.readAllLines(file);
           for (int i = 0; i < lines.size(); i++) {
             if (SPECIFIC.matcher(lines.get(i)).find()) {

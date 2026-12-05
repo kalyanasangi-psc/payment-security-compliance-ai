@@ -109,11 +109,15 @@ class AssessmentService {
 
   @Transactional(propagation = Propagation.MANDATORY)
   Summary summary(VersionRow row) {
-    PackVersion pack = packs.version(row.packVersionId()).orElseThrow();
+    // Identity only, so an assessment whose pack fails verification can still be listed, read and
+    // cancelled; every use of the content still refuses it (ADR-0033 amd. 3).
+    PackCatalogue.Pinned identity = packs.pinned(row.packVersionId()).orElseThrow();
+    PackVersion pack = identity.version();
     Map<String, Object> pinned = new LinkedHashMap<>();
     pinned.put("packId", pack.packId());
     pinned.put("packVersion", pack.packVersion());
     pinned.put("advisory", pack.defective());
+    pinned.put("integrityFailed", identity.integrityFailed());
     return new Summary(
         row.assessmentId(),
         row.environmentId(),
@@ -254,8 +258,6 @@ class AssessmentService {
     if (row.immutable() && !(Lifecycle.APPROVED.equals(from) && Lifecycle.MONITORING.equals(to))) {
       throw ApiException.conflict("VERSION_IMMUTABLE", "The assessment version is closed");
     }
-    // The pinned pack version must still verify, before anything is written (ADR-0033 amd. 2).
-    packs.version(row.packVersionId());
     List<Evaluation> evaluations;
     String closed = null;
     if (Lifecycle.CANCELLED.equals(to)) {
@@ -269,6 +271,10 @@ class AssessmentService {
       evaluations = List.of(Evaluation.met("cancellation"));
       closed = "cancelled";
     } else {
+      // The pinned pack version must still verify, before anything is written (ADR-0033 amd. 2).
+      // Cancellation uses no pack content, so an assessment whose pack fails verification can
+      // still be cancelled (ADR-0033 amd. 3).
+      packs.version(row.packVersionId());
       if (!Lifecycle.edge(from, to)) {
         throw edgeRefused(from, to);
       }

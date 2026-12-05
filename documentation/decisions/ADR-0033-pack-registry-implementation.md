@@ -75,5 +75,21 @@ Signatures were verified only at installation. A database credential that could 
 - A change made after a version was verified in a running process, which needs the owner or a superuser to bypass the immutability triggers, is detected only after a restart or a trust-store change.
 - `compliance_pack` (pack name and standard id, shared by all versions), `pack_advisory`, `pack_entitlement` and `standard_source` are not signed content, so the re-check does not cover them (amendment 2 of ADR-0034 bounds their writes).
 - The tenant catalogue listing (`GET /packs`) shows versions without re-verifying them. A version that fails cannot be pinned or used.
-- An assessment pinned to a version that fails verification (for example after its key was removed) refuses every lifecycle change, including cancellation. Whether cancellation should stay possible is open for the product owner.
+- An assessment pinned to a version that fails verification (for example after its key was removed) refused every lifecycle change, including cancellation, and could not be read or listed. Addressed by amendment 3.
+
+## Amendment 3 — Assessments pinned to a version that fails verification
+
+| Status | **Approved** 2026-12-05 by the product owner (chat: "Approve and commit") |
+|---|---|
+
+Under amendment 2, an assessment whose pinned version failed verification could not be cancelled. Every read of it, and the tenant's assessment list, also failed with 409, so one failing version made all of the tenant's assessments unreadable.
+
+1. **Read and list.** The assessment summary (read, list and the response to each change) shows the pinned version's identity (pack, version, advisory) from the version row, without using its content. It adds `integrityFailed: true` when the version fails verification. The check, its log and its audit event are the ones from amendment 2.
+2. **Cancellation.** Cancelling an assessment uses no pack content, so it no longer requires the pinned version to verify. It still needs a tenant-wide `org_admin` or `compliance_manager`, is refused for a closed version, closes live review tasks and is recorded in the lifecycle history and the audit log.
+3. **Bounded re-checks.** A failure is cached per version, digest and trust store for the trust-refresh interval (one minute), and logged at ERROR once per key, so paging a list that shows a failing version neither repeats the full check nor floods the security log.
+4. **Everything else stays refused.** Every other lifecycle change, status transition, scope proposal, completion and the version export still call the verifying catalogue and return `PACK_INTEGRITY_FAILED`.
+
+**Residuals.**
+- The identity shown for a failing version comes from the version row, which is not covered by the signature when it fails. It is written only through the gate of ADR-0034 amendment 2 and is shown only alongside `integrityFailed: true`.
+- The lifecycle history of a cancellation does not record that the pinned version was failing; the `packIntegrityFailed` platform audit event does.
 

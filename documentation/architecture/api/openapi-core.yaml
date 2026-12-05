@@ -2161,6 +2161,9 @@ components:
               packId: { type: string }
               packVersion: { type: string }
               advisory: { type: boolean }
+              integrityFailed:
+                type: boolean
+                description: 'True when the pinned version fails signature re-verification (ADR-0033 amendments 2 and 3). The assessment can be read and cancelled but not otherwise changed, completed or exported.'
     AssessmentPage:
       type: object
       required: [items]

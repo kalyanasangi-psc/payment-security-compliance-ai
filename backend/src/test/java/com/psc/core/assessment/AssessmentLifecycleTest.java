@@ -390,6 +390,57 @@ class AssessmentLifecycleTest extends IntegrationTest {
   }
 
   @Test
+  void anAssessmentWhosePackFailsVerificationCanStillBeCancelled() {
+    Actor m = world.manager;
+    String id = world.createAssessment(m);
+    move(m, id, "discovery");
+    String pinned =
+        Fixtures.text(
+            "SELECT ap.pack_version_id::text FROM psc.assessment_pack ap"
+                + " JOIN psc.assessment_version v ON v.id = ap.version_id"
+                + " WHERE v.assessment_id = ?::uuid",
+            id);
+    // A changed bundle hash defeats the verified-version cache, so the next use re-verifies.
+    Fixtures.exec("ALTER TABLE psc.pack_version DISABLE TRIGGER USER");
+    try {
+      Fixtures.exec(
+          "UPDATE psc.pack_version SET bundle_sha256 = repeat('0', 64) WHERE id = ?::uuid", pinned);
+    } finally {
+      Fixtures.exec("ALTER TABLE psc.pack_version ENABLE TRIGGER USER");
+    }
+    // The assessment stays readable and listed, flagged (ADR-0033 amd. 3) ...
+    JsonNode read = ok(m.browser().get("/api/v1/assessments/" + id));
+    OpenApiSchemas.assertValid("AssessmentSummary", read);
+    assertThat(read.path("packs").get(0).path("integrityFailed").asBoolean()).isTrue();
+    assertThat(ok(m.browser().get("/api/v1/assessments")).path("items")).isNotEmpty();
+    // ... every other lifecycle change stays refused (ADR-0033 amd. 2) ...
+    assertThat(problem(transition(m, id, "profile_confirmation"), 409).path("code").asString())
+        .isEqualTo("PACK_INTEGRITY_FAILED");
+    // ... but only an eligible role may cancel, and cancelling needs no pack content (amd. 3).
+    assertThat(problem(transition(world.assessor, id, "cancelled"), 403).path("code").asString())
+        .isEqualTo("NOT_ELIGIBLE");
+    move(m, id, "cancelled");
+    assertThat(
+            Fixtures.text(
+                "SELECT lifecycle_state FROM psc.assessment_version WHERE assessment_id = ?::uuid",
+                id))
+        .isEqualTo("cancelled");
+    // ... and the content is still never used: the version export refuses.
+    assertThat(
+            problem(m.browser().get("/api/v1/assessments/" + id + "/versions/1"), 409)
+                .path("code")
+                .asString())
+        .isEqualTo("PACK_INTEGRITY_FAILED");
+    // Reads, lists and refusals raise the platform alert once, not per request.
+    assertThat(
+            Fixtures.count(
+                "SELECT count(*) FROM psc.platform_audit_event WHERE action = 'packIntegrityFailed'"
+                    + " AND details ->> 'packVersionId' = ?",
+                pinned))
+        .isOne();
+  }
+
+  @Test
   void passkeyHelperIsAvailable() {
     assertThat(Passkey.json()).isNotNull();
   }

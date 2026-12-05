@@ -130,7 +130,11 @@ class SecurityReviewFixesTest extends IntegrationTest {
           s.execute("SELECT set_config('app.tenant_id', '" + tenant + "', true)");
           s.execute("SAVEPOINT a");
           assertThatThrownBy(() ->
-                  s.executeUpdate("UPDATE psc.assessment_version SET row_version = row_version"))
+                  s.executeUpdate(
+                      // Open versions only: a closed one is refused first by the
+                      // immutability trigger, which would hide the policy under test.
+                      "UPDATE psc.assessment_version SET row_version = row_version"
+                          + " WHERE immutable_at IS NULL"))
               .isInstanceOf(SQLException.class)
               .hasMessageContaining("row-level security");
           s.execute("ROLLBACK TO SAVEPOINT a");

@@ -69,6 +69,8 @@ class PackIntegrity {
   private final Clock clock;
   private final Map<String, Boolean> verified = new ConcurrentHashMap<>();
   private final Set<UUID> reported = ConcurrentHashMap.newKeySet();
+  // Failures are re-checked at most once per trust refresh, and logged once per key (review N1).
+  private final Map<String, Instant> failed = new ConcurrentHashMap<>();
   private volatile Trust trust;
 
   @Autowired
@@ -94,14 +96,34 @@ class PackIntegrity {
 
   /** Throws {@code PACK_INTEGRITY_FAILED} unless the version verifies. */
   void require(UUID versionId) {
+    if (!verifies(versionId)) {
+      throw new ApiException(
+          HttpStatus.CONFLICT,
+          FAILED,
+          "The pack version failed its integrity check and is not used");
+    }
+  }
+
+  /**
+   * True when the version verifies or does not exist, so it is not a permission to use content:
+   * only {@link PackCatalogueService#pinned} calls it, after looking the version up, to flag a
+   * version for display. A failure is logged and audited exactly as by {@link #require}. An
+   * unreadable trust store still throws (503).
+   */
+  boolean verifies(UUID versionId) {
     Trust current = trust();
     StoredVersion stored = queries.version(versionId).orElse(null);
     if (stored == null) {
-      return; // Nothing is served for a version that does not exist.
+      return true; // Nothing is served for a version that does not exist.
     }
     String key = versionId + "|" + stored.bundleSha256() + "|" + current.digest();
     if (verified.containsKey(key)) {
-      return;
+      return true;
+    }
+    Instant now = clock.instant();
+    Instant lastFailure = failed.get(key);
+    if (lastFailure != null && now.isBefore(lastFailure.plus(TRUST_REFRESH))) {
+      return false;
     }
     String problem;
     try {
@@ -111,8 +133,12 @@ class PackIntegrity {
       problem = "stored rows cannot be read or canonicalised";
     }
     if (problem == null) {
+      failed.remove(key);
       verified.put(key, Boolean.TRUE);
-      return;
+      return true;
+    }
+    if (failed.put(key, now) != null) {
+      return false; // Already alerted for this version, digest and trust store.
     }
     LOG.error(
         "SECURITY: pack version {} ({}@{}) failed verification: {}",
@@ -130,8 +156,7 @@ class PackIntegrity {
               "packVersion", stored.packVersion(),
               "reason", problem));
     }
-    throw new ApiException(
-        HttpStatus.CONFLICT, FAILED, "The pack version failed its integrity check and is not used");
+    return false;
   }
 
   /** The first mismatch, or null when the stored version is what its signed files say. */
