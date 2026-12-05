@@ -1,0 +1,98 @@
+# Interim CI on GitHub-hosted runners (ADR-0015 amendment 1) until the Jenkins
+# pipeline (Jenkinsfile, ADR-0015) runs on its own infrastructure in increment 1.7.
+# It runs exactly the `make ci` gates. No secrets, no write permissions, no
+# pull_request_target: code from a pull request runs with a read-only token only.
+name: ci
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  # Superseded pull-request runs are cancelled; every main commit keeps its own result.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  # Scanner versions match the local toolchain; each download is checked against
+  # the SHA-256 below (from the release's checksum file when the version was pinned).
+  GITLEAKS_VERSION: 8.30.1
+  GITLEAKS_SHA256: 551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb
+  TRIVY_VERSION: 0.76.2
+  TRIVY_SHA256: bc0fc726e017b8927a62b2d3531d7a84ee01769daf5c99ed866dced54089fdbf
+  SYFT_VERSION: 1.57.2
+  SYFT_SHA256: ad92bd3ec1b94a3df01d4d0aec199afa9c42b72e86da436ff5f837914d32706b
+  SEMGREP_VERSION: 1.187.0
+
+jobs:
+  make-ci:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - name: Check out (full history for the secret scan)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Validate the Gradle wrapper jar
+        uses: gradle/actions/wrapper-validation@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+
+      - name: JDK 25
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '25' # newest 25.x patch (ADR-0015 amd. 1 residuals)
+          cache: gradle
+
+      - name: Node 26
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '26.13.1'
+
+      - name: uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: '0.13.10'
+
+      - name: Scanners (pinned and checksum-verified)
+        run: |
+          set -euo pipefail
+          bin="$HOME/.local/bin"
+          mkdir -p "$bin" "$RUNNER_TEMP/dl"
+          cd "$RUNNER_TEMP/dl"
+          fetch() { # url sha256 file
+            curl -fsSL --retry 3 -o "$3" "$1"
+            echo "$2  $3" | sha256sum --check --strict -
+          }
+          fetch "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz" "$GITLEAKS_SHA256" gitleaks.tgz
+          fetch "https://github.com/aquasecurity/trivy/releases/download/v${TRIVY_VERSION}/trivy_${TRIVY_VERSION}_Linux-64bit.tar.gz" "$TRIVY_SHA256" trivy.tgz
+          fetch "https://github.com/anchore/syft/releases/download/v${SYFT_VERSION}/syft_${SYFT_VERSION}_linux_amd64.tar.gz" "$SYFT_SHA256" syft.tgz
+          tar -xzf gitleaks.tgz -C "$bin" gitleaks
+          tar -xzf trivy.tgz -C "$bin" trivy
+          tar -xzf syft.tgz -C "$bin" syft
+          uv tool install "semgrep==${SEMGREP_VERSION}"
+          echo "$bin" >> "$GITHUB_PATH"
+
+      - name: Bootstrap
+        run: make bootstrap
+
+      - name: make ci
+        run: make ci
+
+      - name: Test reports and SBOMs
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ci-reports
+          path: |
+            backend/build/test-results/test/*.xml
+            compliance-pack-sdk/build/test-results/test/*.xml
+            build/sbom/*.json
+          if-no-files-found: ignore
+          retention-days: 14

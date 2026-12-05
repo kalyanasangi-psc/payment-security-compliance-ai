@@ -108,6 +108,10 @@ tasks.register<JavaExec>("auditVerify") {
 
 tasks.withType<Test> {
     useJUnitPlatform()
+    // Keep captured test output (which can include synthetic credentials) out of the XML reports
+    // that CI keeps as artefacts (ADR-0015 amendment 1).
+    reports.junitXml.includeSystemOutLog = false
+    reports.junitXml.includeSystemErrLog = false
     // Testcontainers on macOS uses Colima (TEST_STRATEGY section 6) unless DOCKER_HOST is set.
     val colimaSocket = file("${System.getProperty("user.home")}/.colima/default/docker.sock")
     if (System.getenv("DOCKER_HOST") == null && colimaSocket.exists()) {

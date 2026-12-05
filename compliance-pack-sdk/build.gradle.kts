@@ -103,6 +103,10 @@ tasks.withType<JavaCompile> {
 
 tasks.withType<Test> {
     useJUnitPlatform()
+    // Keep captured test output (which can include synthetic credentials) out of the XML reports
+    // that CI keeps as artefacts (ADR-0015 amendment 1).
+    reports.junitXml.includeSystemOutLog = false
+    reports.junitXml.includeSystemErrLog = false
     systemProperty("psc.repo.root", rootDir.parentFile.absolutePath)
 }
 
