@@ -31,7 +31,8 @@ There is no Jenkins controller yet (it arrives with increment 1.7), so pull requ
 **Residuals.**
 - Not pinned exactly: the JDK takes the newest Temurin 25 patch release; Semgrep's own Python dependencies are not locked; `npm ci` runs package install scripts (as it does locally and in Jenkins).
 - The Gradle cache is shared from `main` to pull requests; a pull request can write only its own cache scope, so the remaining risk is a compromised dependency already merged to `main`.
-- Workflows from forks are off by default for a private repository. If they are ever allowed, write tokens and secrets must not be sent to fork pull requests.
+- The repository was made public on 2026-12-07 by the owner (the free plan enforces required checks only on public repositories). Pull requests from forks now run the workflow with the read-only token and no secrets; GitHub's default approval for first-time contributors must stay on, and write tokens or secrets must never be sent to fork pull requests.
+- `main` requires the `make-ci` check (branch protection, administrators included; no force pushes or deletions). If the repository is made private again on the free plan, the requirement is no longer enforced.
 - The runner downloads the Trivy vulnerability database and container images (PostgreSQL for Testcontainers) from public registries at run time; they are not pinned by digest.
 - Requiring the check before merge is a repository setting (branch protection on `main`) that the owner must turn on.
 - Updating a pinned action or scanner is a manual change; no update bot is configured.
