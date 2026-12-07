@@ -31,3 +31,22 @@
 - CSRF: session-bound token from `GET /auth/csrf` (new operation `getCsrfToken`), sent as `X-CSRF-Token`.
 - Refresh: `POST /auth/refresh` performs the IdP refresh-token grant; refusal revokes the session. Refresh-token reuse detection and the `jti` denylist (§2) remain for the Cognito/KMS work in 1.7.
 - Step-up (§5): WebAuthn is increment 1.2b. Until then every `stepUp: true` operation and entry into a non-home tenant returns `403 STEP_UP_REQUIRED` (fail closed).
+
+## Amendment 1 — Membership validity and database clock steps (approved 2026-12-07)
+
+| Status | **Approved** 2026-12-07 by the product owner (chat: "Apply the fix"). This approves only the amendment; the ADR itself stays Proposed |
+|---|---|
+
+Every request re-checks the session's membership. The check was `valid_from <= now()`. Both `valid_from` and `created_at` default to the inserting transaction's `now()`, so a membership created at sign-in is valid from that instant. When the database clock stepped back (observed on the local Colima VM: a committed membership 53 ms ahead of a later `clock_timestamp()`), the next request saw the new membership as not yet valid and ended the session. Tests then failed at random with a CSRF 403.
+
+1. **Rule.** A membership is active when `(valid_from <= now() OR (valid_from <= created_at AND created_at <= now() + 5 s)) AND (valid_to IS NULL OR valid_to > now())`. A grant with immediate effect (`valid_from = created_at`) is active from its creation even if the clock then steps back by up to 5 seconds; a larger step falls back to the clock. A future-dated grant (`valid_from > created_at`) still waits for its start exactly as before.
+2. **`created_at` is the database's.** A trigger (`membership_created_at_fixed`) sets it to `now()` on insert and refuses any change, so no runtime role (`psc_app`, `psc_admin`) can move it to start a future-dated grant early; only the owner (migration) role or a superuser could disable the trigger.
+3. **Where.** Core (`IdentityRepository`: the per-request check and the member view) and, through Flyway V10, the definer functions `user_memberships`, `guest_invitation_usable` and `approve_step_up_recovery`.
+4. **Tests.** `MembershipValidityTest`: an immediate grant 2 seconds ahead of the database clock stays active (request and `user_memberships`); one a minute ahead does not; a grant made effective a minute after its creation is not active and ends the session; `created_at` cannot be changed and is set by the database on insert.
+
+**Residuals.**
+- `valid_to` is unchanged: after a backward clock step, a membership revoked just before the step looks active for the length of the step (tens of milliseconds observed); this also affects the last-administrator count. A separate revocation marker would close it. Production database hosts are expected to slew rather than step their clocks; IaC in 1.7 should configure that.
+- Rows written before V10 keep their recorded `created_at`; the 5-second bound limits any effect to a grant starting at most about 5 seconds early.
+- `guest_invitation_usable` and `approve_step_up_recovery` use the same rule but have no test of their own for a clock step.
+- A guest membership re-activated on acceptance keeps its original `created_at` and gets `valid_from = now()`, so it follows the clock-dependent branch and is not protected against a step in its first moments.
+

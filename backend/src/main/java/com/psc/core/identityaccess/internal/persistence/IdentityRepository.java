@@ -66,8 +66,16 @@ public class IdentityRepository {
       List<String> roles,
       OffsetDateTime validTo) {}
 
+  /**
+   * Active now. A grant with immediate effect (valid_from equal to created_at, both from the same
+   * now()) is active from creation, so a database clock stepping back up to 5 seconds cannot end a
+   * new session (V10, created_at set by the database and immutable); a future-dated grant still
+   * waits for valid_from.
+   */
   private static final String ACTIVE =
-      " AND m.valid_from <= now() AND (m.valid_to IS NULL OR m.valid_to > now())";
+      " AND (m.valid_from <= now()"
+          + " OR (m.valid_from <= m.created_at AND m.created_at <= now() + interval '5 seconds'))"
+          + " AND (m.valid_to IS NULL OR m.valid_to > now())";
 
   private final TenantJdbc jdbc;
   private final JsonMapper json;
@@ -240,7 +248,9 @@ public class IdentityRepository {
   public Optional<TenantMembership> tenantMembership(UUID membershipId) {
     return jdbc.sql(
             "SELECT m.id, m.user_id, m.roles, m.valid_to,"
-                + " (m.valid_from <= now() AND (m.valid_to IS NULL OR m.valid_to > now())) AS active"
+                + " ((m.valid_from <= now()"
+                + " OR (m.valid_from <= m.created_at AND m.created_at <= now() + interval '5 seconds'))"
+                + " AND (m.valid_to IS NULL OR m.valid_to > now())) AS active"
                 + " FROM membership m WHERE m.id = :id")
         .param("id", membershipId)
         .query((rs, n) ->
