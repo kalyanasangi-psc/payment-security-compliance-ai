@@ -157,3 +157,9 @@ val migrateJar by tasks.registering(org.springframework.boot.gradle.tasks.bundli
     exclude("com/psc/core/packregistry/internal/PackOperatorMain*.class")
 }
 tasks.named("assemble") { dependsOn(migrateJar) }
+
+// One DLP rule set for every unit (ADR-0010 amendment 1): Core packages the file the evidence
+// service ships, for log scrubbing and the assessment version pin.
+tasks.processResources {
+    from("../evidence-collection/src/psc_evidence/dlp/rules/dlp-rules.json") { into("dlp") }
+}

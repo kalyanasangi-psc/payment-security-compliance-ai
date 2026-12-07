@@ -64,7 +64,7 @@ Proposed increments (each planned in Plan Mode, small reviewable changes, securi
 | 1.2 | Core: tenancy, memberships, BFF sessions (ADR-0028), tenant context + FORCE RLS, audit insert path | Isolation and session suites pass |
 | 1.3 | Core: assessment lifecycle, transition service with guards G1–G15, review queue (**built after 1.4**, product-owner decision 2026-12-01) — **implemented** | Guard test suite passes |
 | 1.4 | Pack registry, schemas, `psc-pack` CLI, sample SDS-1 (+ SDS-2) packs, rules runtime (CEL pilot) (**built before 1.3**) | Sample packs validate, install, enumerate and evaluate their rules with no pack-specific code; "assesses" completes in 1.3 |
-| 1.5 | Evidence pipeline: quarantine, scanner, microVM parser, DLP service | Malicious-file and DLP corpora pass |
+| 1.5 | Evidence pipeline, split (product-owner decision 2026-12-07): **1.5a** DLP engine, rule set, corpus gate, log scrubbing — **implemented**; 1.5b Core evidence module and API; 1.5c quarantine, scanner, microVM parser, queues | DLP corpus passes (1.5a); malicious-file corpus passes (1.5c) |
 | 1.6 | AI service: LangGraph runtime, gateway (Bedrock, fake LLM locally), Core tool API, output sinks | Injection and tool-abuse suites pass on synthetic data |
 | 1.7 | Infrastructure: one cell in dev (IaC), KMS policies, DR drill | Gate #22 drill report |
 
@@ -133,6 +133,25 @@ Pre-requisites still open: B-03 launch geography (needed for 1.7), ADR-0014 IaC 
 **Not run / not covered:** UV-less assertions (not producible with the emulator); concurrent last-admin revocation; manual browser passkey test against `compose.yaml` (needs HTTPS or localhost and a real authenticator); Jenkins server run.
 
 **Next:** commit on request; increment 1.3 (assessment lifecycle and transition guards G1–G15). Open: platform procedure for verifying IdP email domains (with tenant provisioning).
+
+### Increment 1.5a — DLP engine, seeded corpus gate, log scrubbing: **Implemented (2026-12-07)**
+
+| Item | Result |
+|---|---|
+| Decisions | ADR-0010 amendment 1 (approved 2026-12-07): own engine and rule set instead of Presidio for Phase 1 (`review/EVALUATION_DLP_ENGINE.md`); ADR-0010 status corrected to Approved (Checkpoint B, D-03) |
+| Rule set | `evidence-collection/src/psc_evidence/dlp/rules/dlp-rules.json`, schema `psc-dlp-ruleset/1` (`architecture/schemas/dlp-ruleset.schema.json`), version 1.0.0, 23 rules in 13 categories; bounded patterns only; released versions recorded with their digests |
+| Engine | `psc_evidence.dlp`: `scan_text`, `scan_structured`; normalisation with offset map; validators (Luhn and issuer, track, JWT, entropy, ISO 8583, BER-TLV); redact or reject; decoded scan for URL and HTML encodings; results never carry values; fails closed. Python standard library only |
+| Core | Rule file packaged into the jar; `ScrubbingEncoder` scrubs every log line (`logback-spring.xml`); new assessments pin `dlpRecogniserVersion` |
+| Gate | Seeded corpus generated at test time: 1,115 items, 0 missed, 0 under another category; 720 clean documents, 0.69% false positives (limit 1%). Report in `evidence-collection/build/dlp-corpus-report.json` |
+| Security review | `review/SECURITY_REVIEW_INCREMENT_1.5a.md`: three rounds (3 high, 6 medium, 2 low; then 1 high, 3 medium, 3 low; then 1 high, 2 medium, 2 low), fixed or recorded as residuals in ADR-0010 amendment 1; final check |
+
+**Commands and results:** `make ci` → exit 0 (lint incl. ruff and strict mypy, tests, packs, Gitleaks with no new allowlist entry, Semgrep, Trivy, licence gate 814 / 0 not allowed, SBOMs, Mermaid 42/42): backend 297, SDK 44, evidence-collection 30, ai-orchestrator 1 (+1 skipped), frontend 1; 0 failures. Negative checks (reverted): PAN validator disabled → gate fails; EMV rule removed → gate fails; retry-inside removed → gate fails; scrubbing encoder removed → 2 Core tests fail.
+
+**Requirements touched:** FR-ING-04 (engine and corpus; the pipeline stage is 1.5c), FR-ING-05 (Core logs; other stores with their increments), NFR-PRV-02 (partial), release gate #2 (corpus part).
+
+**Not in 1.5a:** the DLP stage in the pipeline, the Core service interface for reports and notifications (1.5b), OCR and embedded content (parser, 1.5c), allowed truncation formats (B-01/HLD-O9).
+
+**Open for 1.5b/1.5c (recorded, not changed):** OCR placement (ADR-0010 rev 3 vs diagram D10); stage names (ADR vs OpenAPI `getUploadStatus`); no `assessmentId` on `createUpload`; no upload/job entity in the data model; no internal write operation for the DLP stage; scanner and parser versions missing from `evidence-record.schema.json` provenance; the malicious-file corpus is not defined as a gate; ClamAV (GPL-2.0) against the licence gate needs an exception decision; Docling and ClamAV evaluations.
 
 ### Increment 1.3c — Admin listener, workforce identity, two-person admin requests: **Implemented (2026-12-02; commit `9df5935` + re-review 2 follow-up)**
 

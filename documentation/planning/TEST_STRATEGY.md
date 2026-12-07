@@ -46,7 +46,7 @@ Bedrock calls in local tests use the fake LLM by default; real-model runs are ex
 | Suite | What it proves |
 |---|---|
 | Isolation (inter- and intra-tenant) | Every API, retrieval call, object path, queue and report respects tenant and ABAC scope |
-| DLP corpus | Seeded PAN/SAD/PIN-block/key/token/ISO 8583/EMV samples are blocked or redacted before any store |
+| DLP corpus | Seeded PAN/SAD/PIN-block/key/token/ISO 8583/EMV samples are blocked or redacted before any store. Generated at test time from a fixed seed (`evidence-collection/tests/dlp/corpus.py`); gate: 100% of seeded items blocked or redacted under their own category, false positives ≤ 1% of clean documents (ADR-0010 amendment 1); report in `evidence-collection/build/dlp-corpus-report.json` |
 | Guard tests G1–G15 | Each guard rejects, downgrades or escalates exactly as specified (LLD §3.1, ADR-0025 amendment 1) |
 | Injection | Instructions in documents, scan results and chat never change policy, status or tool use |
 | Tool abuse | Forged ids, cross-tenant ids, missing approvals and scope escalation are rejected |
