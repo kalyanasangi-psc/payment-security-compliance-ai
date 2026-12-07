@@ -205,9 +205,10 @@ class SchemaGuardTest extends IntegrationTest {
   }
 
   /**
-   * Owner policies on assessment and review tables reach every psc_owner definer (review 1.3 M4,
-   * re-review N6): only the listed functions may touch these tables, the cross-tenant ones are
-   * explicit, and every in-tenant one binds the caller's tenant and filters every query on it.
+   * Owner policies on assessment, review and evidence tables reach every psc_owner definer (review
+   * 1.3 M4, re-review N6; evidence: 1.5b): only the listed functions may touch these tables, the
+   * cross-tenant ones are explicit, and every in-tenant one binds the caller's tenant and filters
+   * every query on it.
    */
   @Test
   void definersTouchingAssessmentTablesAreKnownAndStayInTheCallersTenant() throws Exception {
@@ -217,10 +218,13 @@ class SchemaGuardTest extends IntegrationTest {
             "requeue_expired_review_tasks",
             // Gated admin advisory (ADR-0034 amendment 2): delegates to
             // create_advisory_review_tasks.
-            "admin_pack_raise_advisory");
+            "admin_pack_raise_advisory",
+            // The pipeline's tenant lookup (ADR-0010 amendment 2): returns only the tenant id.
+            "evidence_upload_tenant");
     List<String> inTenant =
         List.of(
             "enumerate_requirement_status",
+            "lock_requirement_status",
             "apply_requirement_transition",
             "record_requirement_acceptance");
     List<String> failures = new ArrayList<>();
@@ -231,7 +235,8 @@ class SchemaGuardTest extends IntegrationTest {
                 .executeQuery(
                     "SELECT p.proname, p.prosrc FROM pg_proc p JOIN pg_namespace n"
                         + " ON n.oid = p.pronamespace WHERE n.nspname = 'psc' AND p.prosecdef"
-                        + " AND p.prosrc ~ '(assessment|review_task|requirement_status|scope_decision)'")) {
+                        + " AND p.prosrc ~"
+                        + " '(assessment|review_task|requirement_status|scope_decision|evidence_)'")) {
       while (rs.next()) {
         String name = rs.getString(1);
         // SQL comments may contain ';' and must not satisfy the check either.
@@ -252,7 +257,8 @@ class SchemaGuardTest extends IntegrationTest {
         java.util.regex.Matcher m =
             java.util.regex.Pattern.compile(
                     "(FROM|UPDATE|JOIN)\\s+(requirement_status|status_proposal|assessment_pack"
-                        + "|assessment_version|review_task|scope_decision)\\b[^;]*?;",
+                        + "|assessment_version|review_task|scope_decision|evidence_upload"
+                        + "|evidence_record|evidence_version|evidence_mapping)\\b[^;]*?;",
                     java.util.regex.Pattern.DOTALL)
                 .matcher(body);
         while (m.find()) {

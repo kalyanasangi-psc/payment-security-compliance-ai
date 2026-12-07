@@ -64,7 +64,7 @@ Proposed increments (each planned in Plan Mode, small reviewable changes, securi
 | 1.2 | Core: tenancy, memberships, BFF sessions (ADR-0028), tenant context + FORCE RLS, audit insert path | Isolation and session suites pass |
 | 1.3 | Core: assessment lifecycle, transition service with guards G1–G15, review queue (**built after 1.4**, product-owner decision 2026-12-01) — **implemented** | Guard test suite passes |
 | 1.4 | Pack registry, schemas, `psc-pack` CLI, sample SDS-1 (+ SDS-2) packs, rules runtime (CEL pilot) (**built before 1.3**) | Sample packs validate, install, enumerate and evaluate their rules with no pack-specific code; "assesses" completes in 1.3 |
-| 1.5 | Evidence pipeline, split (product-owner decision 2026-12-07): **1.5a** DLP engine, rule set, corpus gate, log scrubbing — **implemented**; 1.5b Core evidence module and API; 1.5c quarantine, scanner, microVM parser, queues | DLP corpus passes (1.5a); malicious-file corpus passes (1.5c) |
+| 1.5 | Evidence pipeline, split (product-owner decision 2026-12-07): **1.5a** DLP engine, rule set, corpus gate, log scrubbing — **implemented**; **1.5b** Core evidence module and API — **implemented**; 1.5c quarantine, scanner, microVM parser, queues | DLP corpus passes (1.5a); malicious-file corpus passes (1.5c) |
 | 1.6 | AI service: LangGraph runtime, gateway (Bedrock, fake LLM locally), Core tool API, output sinks | Injection and tool-abuse suites pass on synthetic data |
 | 1.7 | Infrastructure: one cell in dev (IaC), KMS policies, DR drill | Gate #22 drill report |
 
@@ -134,6 +134,23 @@ Pre-requisites still open: B-03 launch geography (needed for 1.7), ADR-0014 IaC 
 
 **Next:** commit on request; increment 1.3 (assessment lifecycle and transition guards G1–G15). Open: platform procedure for verifying IdP email domains (with tenant provisioning).
 
+### Increment 1.5b — Core evidence module: uploads, intake, evidence facts: **Implemented (2026-12-07)**
+
+| Item | Result |
+|---|---|
+| Decisions | ADR-0010 amendment 2 (approved 2026-12-07): `createUpload` requires an assessment; the pipeline intake is a Java interface first (HTTP and mTLS in 1.5c); storage behind a port (S3 in 1.5c) |
+| Data | Flyway V11: `evidence_upload` (one-time stages), `evidence_record`, `evidence_version` (immutable), `evidence_mapping` (append-only); FORCE RLS; triggers tie versions and mappings to an accepted upload; definer functions `evidence_upload_tenant` (active tenants only) and `lock_requirement_status` (caller's tenant) |
+| API | `createUpload` (assessment and 1–50 requirements; replay presigns again, 409 after the upload left `created`), `getUploadStatus` (internal stages mapped to the API values), `getEvidenceRecord` (`evidence-record.schema.json`) |
+| Intake | `evidence.EvidenceIntake`; tenant from the upload row via `SystemContext` (no user, no roles); one-time transitions, refusals audited; DLP rule-set version and object-key checks; acceptance creates record, version, mappings, moves evidence collection to `partially_collected` (`transition.CoreTransitions`), audit and outbox |
+| Guards | `EvidenceFacts` reports accepted evidence (ids, trust, contributors). G2 treats empty facts as not evaluable; G2/G8 and the Core-sourced transition require cited evidence to be the requirement's own; review approvals carry the escalated evidence |
+| Security review | `review/SECURITY_REVIEW_INCREMENT_1.5b.md`: review (4 medium, 7 low), re-review (1 medium, 3 low, 1 info), all fixed; final check: nothing blocking |
+
+**Commands and results:** `make ci` → exit 0: backend 326, SDK 44, evidence-collection 30, ai-orchestrator 1 (+1 skipped), frontend 1; 0 failures; Gitleaks clean; licence gate 814 / 0; Mermaid 42/42. Negative checks (reverted): stage-order check removed → one-time test fails; rule-set version check removed → acceptance test fails. Concurrency tests: same upload twice, two uploads for one requirement.
+
+**Requirements touched:** FR-ING-09 (upload record, server-generated keys; storage in 1.5c), FR-PROV-01 (core provenance), FR-PROV-03 (transformations recorded), FR-ASM evidence collection status (partial), guards G2/G3/G4/G8/G15 with real evidence.
+
+**Not in 1.5b:** the HTTP intake and service identity, S3 and quarantine buckets, scanner, parser, the DLP stage (1.5c); evidence requests and `collected` (evidence planning); fact extraction (1.6); re-upload as a new version.
+
 ### Increment 1.5a — DLP engine, seeded corpus gate, log scrubbing: **Implemented (2026-12-07)**
 
 | Item | Result |
@@ -151,7 +168,7 @@ Pre-requisites still open: B-03 launch geography (needed for 1.7), ADR-0014 IaC 
 
 **Not in 1.5a:** the DLP stage in the pipeline, the Core service interface for reports and notifications (1.5b), OCR and embedded content (parser, 1.5c), allowed truncation formats (B-01/HLD-O9).
 
-**Open for 1.5b/1.5c (recorded, not changed):** OCR placement (ADR-0010 rev 3 vs diagram D10); stage names (ADR vs OpenAPI `getUploadStatus`); no `assessmentId` on `createUpload`; no upload/job entity in the data model; no internal write operation for the DLP stage; scanner and parser versions missing from `evidence-record.schema.json` provenance; the malicious-file corpus is not defined as a gate; ClamAV (GPL-2.0) against the licence gate needs an exception decision; Docling and ClamAV evaluations.
+**Open for 1.5c (recorded, not changed):** OCR placement (ADR-0010 rev 3 vs diagram D10); the HTTP intake operation and its mTLS identity; the malicious-file corpus is not defined as a gate; ClamAV (GPL-2.0) against the licence gate needs an exception decision; Docling and ClamAV evaluations.
 
 ### Increment 1.3c — Admin listener, workforce identity, two-person admin requests: **Implemented (2026-12-02; commit `9df5935` + re-review 2 follow-up)**
 

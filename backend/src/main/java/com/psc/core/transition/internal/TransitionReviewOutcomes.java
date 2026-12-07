@@ -104,11 +104,21 @@ class TransitionReviewOutcomes implements ReviewOutcomes {
       }
       case VERIFICATION_ESCALATION, FINDING_ACCEPTANCE -> {
         if (approve) {
+          // The approval rests on the evidence the escalated proposal cited (review 1.5b re-review
+          // 1): G02 requires a citation of the requirement's own evidence.
           transitions.propose(
               "decideReview",
               version,
               requirementId,
-              proposal(Dimension.FINDING, "satisfied", text, decidedBy, true),
+              new Proposal(
+                  Dimension.FINDING,
+                  "satisfied",
+                  text,
+                  proposalEvidence(task),
+                  Source.REVIEW,
+                  decidedBy,
+                  List.of(),
+                  true),
               null,
               task.reviewId());
         }
@@ -149,6 +159,16 @@ class TransitionReviewOutcomes implements ReviewOutcomes {
       return fallback;
     }
     return store.proposalRationale(UUID.fromString(proposalId)).orElse(fallback);
+  }
+
+  /** Evidence ids of the escalated proposal (same tenant by RLS, same version and requirement). */
+  private List<UUID> proposalEvidence(ReviewTasks.Task task) {
+    String proposalId = task.payload().path("proposalId").asString();
+    if (proposalId.isEmpty()) {
+      return List.of();
+    }
+    return store.proposalEvidenceIds(
+        UUID.fromString(proposalId), task.versionId(), task.subjectRef());
   }
 
   private static Proposal proposal(

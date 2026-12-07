@@ -6,8 +6,9 @@ import java.util.UUID;
 import tools.jackson.databind.JsonNode;
 
 /**
- * Port: validated evidence for a requirement (increment 1.5). Phase 1 has no evidence, so the
- * default implementation returns empty and guards G2-G4 and G8 fail closed.
+ * Port: evidence for a requirement, implemented by the evidence module (increment 1.5b). Until
+ * extraction exists (1.6) the basis carries no procedure types and no facts, so sufficiency guards
+ * G2/G3 keep failing closed.
  */
 public interface EvidenceFacts {
 

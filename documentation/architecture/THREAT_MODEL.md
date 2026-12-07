@@ -42,7 +42,7 @@
 | TM-04 | TB0→TB1 | D | Volumetric or expensive-request abuse | M | M | WAF rate rules; per-tenant/user quotas; fair share (ADR-0026) | L |
 | TM-05 | TB0→TB2 | T | Oversized or crafted uploads (zip bombs, polyglots) | H | M | Presigned POST size policy; type and archive limits; malware scan; microVM parser (ADR-0010) | L |
 | TM-06 | TB2→TB2P | E | Parser RCE via malformed document | M | H | Fargate microVM per file; no role, no egress; one-object presigned URLs (ADR-0010) | L |
-| TM-07 | TB2P→TB2D | T | Compromised parser forges DLP-clean output | M | H | DLP is a separate service that treats parse output as data; only DLP writes to trusted stores (ADR-0010) | L |
+| TM-07 | TB2P→TB2D | T | Compromised parser forges DLP-clean output | M | H | DLP is a separate service that treats parse output as data; only DLP writes to trusted stores (ADR-0010); Core accepts evidence only through one-time stage transitions with the packaged DLP rule-set version and database backstops (1.5b, ADR-0010 amendment 2); pipeline mTLS identity and signed DLP attestation in 1.5c | L |
 | TM-08 | TB2D→TB3 | I | DLP false negative persists PAN/SAD/keys | M | VH | Extended recognisers, OCR, hidden-content extraction; seeded corpus gate (implemented 1.5a: 13 categories, 100% recall gate, ADR-0010 amendment 1); output DLP; incident runbook (ADR-0010) | **M** (inherent detection limits) |
 | TM-09 | TB2 | I | "Deleted" prohibited data survives in versions or backups | M | H | Unversioned quarantine, no backup/replication, 24 h expiry (ADR-0010) | L |
 | TM-10 | TB3↔TB4 | S | AI service impersonates Core or vice versa | L | H | mTLS with Private CA; OBO tokens signed by Core (ADR-0018) | L |

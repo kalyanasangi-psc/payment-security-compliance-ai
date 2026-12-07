@@ -1,0 +1,119 @@
+package com.psc.core.evidence;
+
+import java.io.Serial;
+import java.time.Instant;
+import java.util.List;
+import java.util.UUID;
+
+/**
+ * Pipeline-facing intake of upload stage results (ADR-0010 rev 3). The 1.5c HTTP adapter (mTLS,
+ * service identity) calls it; in 1.5b it is a Java interface only.
+ *
+ * <p>No method takes a tenant: the tenant, assessment and assessment version come from the upload
+ * row. Stage transitions are one-time and forward only. A repeated call with the same outcome is a
+ * no-op ({@link Result#changed()} false); a conflicting, out-of-order or after-terminal call is
+ * refused with {@link Refused} and audited. An upload whose tenant is not active is refused like an
+ * unknown upload ({@code UNKNOWN_UPLOAD}).
+ */
+public interface EvidenceIntake {
+
+  /** Malware scan verdict. */
+  enum Verdict {
+    CLEAN,
+    REJECTED
+  }
+
+  /** Pipeline stage that rejected the content. */
+  enum RejectionStage {
+    SCAN,
+    PARSE,
+    DLP
+  }
+
+  /** Outcome of the DLP stage as reported to Core. */
+  enum DlpOutcome {
+    CLEAN,
+    REDACTED,
+    REJECTED
+  }
+
+  /** A transformation applied to the content (evidence-record.schema.json transformations). */
+  record Transformation(String step, String tool, String version, Instant at) {}
+
+  /**
+   * The cleaned content the DLP stage wrote to the evidence bucket.
+   *
+   * @param objectKey evidence-bucket key; must lie under {@code <tenant>/<upload>/}
+   * @param integritySha256 SHA-256 of the stored object (integrity, not authenticity)
+   * @param classification data classification ({@code public|internal|confidential|restricted})
+   * @param dlpOutcome must not be {@link DlpOutcome#REJECTED}
+   * @param rulesetVersion DLP rule-set version used; must equal Core's packaged version
+   * @param redactionCount number of redactions (0 when clean)
+   * @param categories redacted categories (never the values)
+   * @param transformations parse, redact and other steps applied
+   */
+  record Cleaned(
+      String objectKey,
+      String integritySha256,
+      String classification,
+      DlpOutcome dlpOutcome,
+      String rulesetVersion,
+      int redactionCount,
+      List<String> categories,
+      List<Transformation> transformations) {
+
+    public Cleaned {
+      categories = List.copyOf(categories);
+      transformations = List.copyOf(transformations);
+    }
+  }
+
+  /**
+   * Result of a call.
+   *
+   * @param stage the upload's internal stage after the call
+   * @param changed false for a same-outcome replay
+   * @param evidenceId the evidence record, once accepted (else null)
+   */
+  record Result(String stage, boolean changed, UUID evidenceId) {}
+
+  /** A refused call; {@link #code()} is a stable reason. */
+  final class Refused extends RuntimeException {
+
+    @Serial private static final long serialVersionUID = 1L;
+
+    private final String code;
+
+    public Refused(String code) {
+      super(code);
+      this.code = code;
+    }
+
+    public String code() {
+      return code;
+    }
+  }
+
+  /** The object arrived in quarantine: its SHA-256 and size. */
+  Result received(UUID uploadId, String sha256, long sizeBytes);
+
+  /** Scan verdict; {@link Verdict#REJECTED} rejects the upload at the scan stage. */
+  Result scanned(UUID uploadId, String scannerVersion, Verdict verdict, String reason);
+
+  Result parsed(UUID uploadId, String parserVersion);
+
+  /**
+   * The DLP stage stored the cleaned content: creates the evidence record, version and mappings.
+   */
+  Result accepted(UUID uploadId, Cleaned cleaned);
+
+  /**
+   * Rejected at a stage; only the original's hash, size, type and the reason are kept.
+   *
+   * @param originalSha256 hash of the original; null means the hash recorded on receipt
+   */
+  Result rejected(UUID uploadId, RejectionStage stage, String reason, String originalSha256);
+
+  /** Processing failed (not a content verdict). */
+  Result failed(UUID uploadId, String reason);
+}

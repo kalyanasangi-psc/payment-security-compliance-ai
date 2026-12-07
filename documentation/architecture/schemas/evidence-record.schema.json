@@ -14,7 +14,7 @@
     "sourceAccount": { "type": "string", "maxLength": 128 },
     "sourceResource": { "type": "string", "maxLength": 512 },
     "collectionMethod": { "$ref": "common.schema.json#/$defs/collectionMethod" },
-    "collector": { "type": "object", "required": ["identity", "version"], "properties": { "identity": { "type": "string", "maxLength": 128 }, "version": { "type": "string", "maxLength": 64 } }, "additionalProperties": false },
+    "collector": { "type": "object", "required": ["identity", "version"], "properties": { "identity": { "type": "string", "maxLength": 128 }, "version": { "type": "string", "maxLength": 64 }, "principalId": { "$ref": "common.schema.json#/$defs/uuid", "description": "User who uploaded or collected the item (segregation of duties, G15)." } }, "additionalProperties": false },
     "collectedAt": { "$ref": "common.schema.json#/$defs/dateTime" },
     "createdAt": { "$ref": "common.schema.json#/$defs/dateTime" },
     "validUntil": { "$ref": "common.schema.json#/$defs/dateTime" },
@@ -31,7 +31,9 @@
       "required": ["malwareScan", "dlp"],
       "properties": {
         "malwareScan": { "enum": ["clean", "rejected"] },
+        "scannerVersion": { "type": "string", "maxLength": 64 },
         "parserVersion": { "type": "string", "maxLength": 64 },
+        "uploadId": { "$ref": "common.schema.json#/$defs/uuid", "description": "Upload record the version came from (ADR-0010 amendment 2)." },
         "dlp": { "type": "object", "required": ["recogniserVersion", "outcome"], "properties": { "recogniserVersion": { "$ref": "common.schema.json#/$defs/semver" }, "outcome": { "enum": ["clean", "redacted", "rejected"] }, "redactionCount": { "type": "integer", "minimum": 0 }, "categories": { "type": "array", "items": { "type": "string", "maxLength": 64 } } }, "additionalProperties": false },
         "originalHashIfRejected": { "$ref": "common.schema.json#/$defs/sha256" },
         "rejectionReason": { "type": "string", "maxLength": 500 }

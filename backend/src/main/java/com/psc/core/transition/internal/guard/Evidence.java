@@ -3,6 +3,8 @@ package com.psc.core.transition.internal.guard;
 import static com.psc.core.transition.Dimension.EVIDENCE_VALIDATION;
 import static com.psc.core.transition.Dimension.FINDING;
 
+import com.psc.core.transition.EvidenceFacts;
+
 /** Helpers shared by the evidence guards (G2-G4). */
 final class Evidence {
 
@@ -11,6 +13,14 @@ final class Evidence {
   /** Proposals that claim evidence is good enough: finding satisfied or validation sufficient. */
   static boolean claimsSufficiency(Proposal p) {
     return p.is(FINDING, "satisfied") || p.is(EVIDENCE_VALIDATION, "sufficient");
+  }
+
+  /**
+   * True when the proposal cites at least one evidence item and every cited item supports this
+   * requirement (fabricated, other-requirement or other-tenant ids are not in the basis).
+   */
+  static boolean citesBasis(Proposal p, EvidenceFacts.EvidenceBasis basis) {
+    return !p.evidenceIds().isEmpty() && basis.evidenceIds().containsAll(p.evidenceIds());
   }
 
   /** The downgrade target for "evidence not good enough" in the proposal's dimension. */

@@ -103,6 +103,20 @@ public class StatusStore {
   }
 
   /**
+   * Row-locks a requirement status in the caller's tenant (definer {@code lock_requirement_status},
+   * psc_app has no UPDATE privilege) and returns its row version. Callers take the version's shared
+   * lock first.
+   */
+  public long lockRow(UUID versionId, String requirementId) {
+    return guarded(() ->
+        jdbc.sql("SELECT lock_requirement_status(:v, :r)")
+            .param("v", versionId)
+            .param("r", requirementId)
+            .query(Long.class)
+            .single());
+  }
+
+  /**
    * Reads the current values without a lock (psc_app has no UPDATE privilege on the table). The
    * write is optimistic: the transition function locks the row and refuses a changed row version,
    * so guards always decide on the values the write replaces.
@@ -221,6 +235,19 @@ public class StatusStore {
             .param("d", dimensions.toArray(String[]::new))
             .query(UUID.class)
             .list());
+  }
+
+  /** Evidence ids a proposal cited, if it belongs to this version and requirement. */
+  public List<UUID> proposalEvidenceIds(UUID proposalId, UUID versionId, String requirementId) {
+    return jdbc.sql(
+            "SELECT evidence_ids FROM status_proposal WHERE id = :id AND version_id = :v"
+                + " AND requirement_id = :r")
+        .param("id", proposalId)
+        .param("v", versionId)
+        .param("r", requirementId)
+        .query((rs, n) -> List.of((UUID[]) rs.getArray(1).getArray()))
+        .optional()
+        .orElse(List.of());
   }
 
   public Optional<String> proposalRationale(UUID proposalId) {

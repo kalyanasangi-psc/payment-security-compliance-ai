@@ -1,6 +1,5 @@
 package com.psc.core.transition.internal.guard;
 
-import static com.psc.core.transition.Dimension.EVIDENCE_VALIDATION;
 import static com.psc.core.transition.Dimension.FINDING;
 
 import java.util.Optional;
@@ -8,7 +7,10 @@ import java.util.Optional;
 /**
  * G2: Satisfied (and validation Sufficient) needs every pack sufficiency rule for the requirement
  * to evaluate to {@code sufficient} with the pinned runtime, on existing evidence. No rule, no
- * evidence or a rule that is not evaluable all downgrade (fail closed).
+ * evidence or a rule that is not evaluable all downgrade (fail closed). Evidence without extracted
+ * facts (an empty fact namespace, until extraction exists in 1.6) is not evaluable either, so a
+ * rule that happens to hold on {@code {}} cannot yield Sufficient. The proposal must cite evidence,
+ * and only evidence of the requirement's basis (review 1.5b M2, M3).
  */
 public final class G02SufficiencyRulePassed implements Guard {
 
@@ -23,6 +25,21 @@ public final class G02SufficiencyRulePassed implements Guard {
       return Optional.of(
           GuardResult.downgrade(
               to, "GUARDRAIL_G2_NO_EVIDENCE", "No validated evidence supports the requirement"));
+    }
+    var basis = c.evidence().get();
+    if (basis.facts() == null || !basis.facts().isObject() || basis.facts().isEmpty()) {
+      return Optional.of(
+          GuardResult.downgrade(
+              to,
+              "GUARDRAIL_G2_NO_EVIDENCE_FACTS",
+              "No facts have been extracted from the evidence; sufficiency is not evaluable"));
+    }
+    if (!Evidence.citesBasis(p, basis)) {
+      return Optional.of(
+          GuardResult.downgrade(
+              to,
+              "GUARDRAIL_G2_EVIDENCE_NOT_CITED",
+              "A sufficiency claim must cite evidence that supports this requirement"));
     }
     if (c.sufficiencyRules().isEmpty()) {
       return Optional.of(
@@ -46,11 +63,6 @@ public final class G02SufficiencyRulePassed implements Guard {
               to,
               "GUARDRAIL_G2_VALIDATION_NOT_SUFFICIENT",
               "Evidence validation must be sufficient before a Satisfied finding"));
-    }
-    if (p.dimension() == EVIDENCE_VALIDATION && p.evidenceIds().isEmpty()) {
-      return Optional.of(
-          GuardResult.downgrade(
-              to, "GUARDRAIL_G2_NO_EVIDENCE", "A sufficiency claim must cite the evidence"));
     }
     return Optional.empty();
   }
