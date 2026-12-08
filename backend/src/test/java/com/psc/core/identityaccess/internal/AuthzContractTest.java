@@ -3,6 +3,8 @@ package com.psc.core.identityaccess.internal;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import com.psc.core.shared.security.Authz;
+import com.psc.core.shared.security.PipelineAuthz;
+import com.psc.core.shared.security.PipelineIdentity;
 import com.psc.core.support.OpenApiSchemas;
 import com.tngtech.archunit.core.domain.JavaClasses;
 import com.tngtech.archunit.core.domain.JavaMethod;
@@ -14,6 +16,7 @@ import java.util.HashMap;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import org.junit.jupiter.api.Test;
 import org.springframework.core.annotation.AnnotatedElementUtils;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -93,6 +96,55 @@ class AuthzContractTest {
     }
     assertThat(checked).isGreaterThanOrEqualTo(30);
     assertThat(problems).isEmpty();
+  }
+
+  /**
+   * The internal pipeline carve-out (1.5c, INTERNAL_PIPELINE_CONTRACT.md): every {@link
+   * PipelineAuthz} operation is a POST under {@code /internal/}, absent from the public OpenAPI,
+   * without {@link Authz}, and allowed exactly the documented identities.
+   */
+  @Test
+  void pipelineOperationsAreInternalAndMatchTheIdentityMatrix() {
+    Map<String, Set<PipelineIdentity>> expected =
+        Map.of(
+            "POST /internal/evidence/uploads/{uploadId}/received", Set.of(PipelineIdentity.SCANNER),
+            "POST /internal/evidence/uploads/{uploadId}/scanned", Set.of(PipelineIdentity.SCANNER),
+            "POST /internal/evidence/uploads/{uploadId}/parsed", Set.of(PipelineIdentity.PARSER),
+            "POST /internal/evidence/uploads/{uploadId}/accepted", Set.of(PipelineIdentity.DLP),
+            "POST /internal/evidence/uploads/{uploadId}/rejected",
+                Set.of(PipelineIdentity.PARSER, PipelineIdentity.DLP),
+            "POST /internal/evidence/uploads/{uploadId}/failed", Set.of(PipelineIdentity.values()));
+    JavaClasses classes =
+        new ClassFileImporter()
+            .withImportOption(ImportOption.Predefined.DO_NOT_INCLUDE_TESTS)
+            .importPackages("com.psc.core");
+    Map<String, Set<PipelineIdentity>> actual = new HashMap<>();
+    for (var javaClass : classes) {
+      for (JavaMethod javaMethod : javaClass.getMethods()) {
+        if (!javaMethod.isAnnotatedWith(PipelineAuthz.class)) {
+          continue;
+        }
+        Method method = javaMethod.reflect();
+        assertThat(method.getAnnotation(Authz.class)).as(method.toString()).isNull();
+        RequestMapping type =
+            AnnotatedElementUtils.findMergedAnnotation(
+                method.getDeclaringClass(), RequestMapping.class);
+        RequestMapping mapping =
+            AnnotatedElementUtils.findMergedAnnotation(method, RequestMapping.class);
+        String path = type.path()[0] + mapping.path()[0];
+        assertThat(path).startsWith("/internal/");
+        assertThat(mapping.method()).hasSize(1);
+        actual.put(
+            mapping.method()[0].name() + " " + path,
+            Set.of(method.getAnnotation(PipelineAuthz.class).identities()));
+      }
+    }
+    assertThat(actual).isEqualTo(expected);
+    // Not part of the public API description.
+    for (Iterator<String> it = OpenApiSchemas.root().path("paths").propertyNames().iterator();
+        it.hasNext(); ) {
+      assertThat(it.next()).doesNotStartWith("/internal");
+    }
   }
 
   @Test

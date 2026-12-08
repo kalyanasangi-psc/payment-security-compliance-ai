@@ -209,6 +209,7 @@ class IntakeSteps {
     details.put("dlpOutcome", cleaned.dlpOutcome().name().toLowerCase(Locale.ROOT));
     details.put("dlpRulesetVersion", cleaned.rulesetVersion());
     details.put("requirements", String.valueOf(u.requirementIds().size()));
+    IntakeReporter.addTo(details);
     audit.record(ACCEPTED, AuditOutcome.SUCCESS, "evidence_upload", uploadId.toString(), details);
     return new Result("accepted", true, evidenceId);
   }
@@ -219,6 +220,10 @@ class IntakeSteps {
     Upload u = lock(uploadId);
     require(stage != null && validReason(reason), "INVALID_INPUT");
     require(originalSha256 == null || SHA256.matcher(originalSha256).matches(), "INVALID_INPUT");
+    // A named original must be the one scanned (recorded on receipt): pipeline review H1.
+    if (originalSha256 != null && u.receivedSha256() != null) {
+      require(originalSha256.equals(u.receivedSha256()), "ORIGINAL_HASH_MISMATCH");
+    }
     String code = stage.name().toLowerCase(Locale.ROOT);
     String hash = originalSha256 != null ? originalSha256 : u.receivedSha256();
     if ("rejected".equals(u.stage())) {
@@ -302,6 +307,12 @@ class IntakeSteps {
         c.integritySha256() != null && SHA256.matcher(c.integritySha256()).matches(),
         "INVALID_INPUT");
     require(CLASSIFICATIONS.contains(c.classification()), "INVALID_INPUT");
+    // The content accepted descends from the bytes that were scanned: the original hash must be
+    // the one recorded on receipt (scan-to-parse TOCTOU, pipeline review H1).
+    require(
+        c.originalSha256() != null && SHA256.matcher(c.originalSha256()).matches(),
+        "INVALID_INPUT");
+    require(c.originalSha256().equals(u.receivedSha256()), "ORIGINAL_HASH_MISMATCH");
     require(c.categories().size() <= 32, "INVALID_INPUT");
     for (String category : c.categories()) {
       require(category != null && CATEGORY.matcher(category).matches(), "INVALID_INPUT");
@@ -328,6 +339,7 @@ class IntakeSteps {
   private Result applied(String action, UUID uploadId, String stage, Map<String, String> extra) {
     Map<String, String> details = new LinkedHashMap<>(extra);
     details.put("stage", stage);
+    IntakeReporter.addTo(details);
     audit.record(action, AuditOutcome.SUCCESS, "evidence_upload", uploadId.toString(), details);
     return new Result(stage, true, null);
   }

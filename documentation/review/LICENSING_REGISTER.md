@@ -49,7 +49,7 @@ Key question for every tool: **may we run it as part of a multi-tenant commercia
 | NeMo Guardrails | Apache-2.0 | Evaluate value vs complexity |
 | Guardrails AI | Apache-2.0 | Hub validators have mixed licences |
 | LLM Guard | MIT | — |
-| ClamAV | GPL-2.0 | Separate process; signature DB terms |
+| ClamAV | GPL-2.0 | **Exception approved 2026-12-07 (product owner, increment 1.5c):** unmodified official upstream image `clamav/clamav-debian` (multi-architecture build of the same release; `clamav/clamav` is published for amd64 only), pinned by digest (1.5.1), run as a separate process reached over the clamd socket; never linked, modified or bundled into our artefacts; source available upstream (GPL §3 offer recorded with the image reference). Signature databases (Cisco Talos) used under their published terms. Entry in `ci-cd/licence-exceptions.json` |
 | Promptfoo | MIT | Dev/CI evaluation |
 | Ragas | Apache-2.0 | Dev/CI evaluation |
 | DeepEval | Apache-2.0 | Dev/CI evaluation |

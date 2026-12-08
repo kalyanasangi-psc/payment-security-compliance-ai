@@ -86,7 +86,8 @@ final class EvidenceFlow {
         redacted ? 1 : 0,
         redacted ? List.of("pan") : List.of(),
         List.of(
-            new Transformation("parse", "parser", "1.0.0", Instant.parse("2026-12-07T10:00:00Z"))));
+            new Transformation("parse", "parser", "1.0.0", Instant.parse("2026-12-07T10:00:00Z"))),
+        sha256("synthetic-original-" + uploadId));
   }
 
   /** Runs the whole pipeline to accepted and returns the evidence id. */

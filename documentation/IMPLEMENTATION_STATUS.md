@@ -64,7 +64,7 @@ Proposed increments (each planned in Plan Mode, small reviewable changes, securi
 | 1.2 | Core: tenancy, memberships, BFF sessions (ADR-0028), tenant context + FORCE RLS, audit insert path | Isolation and session suites pass |
 | 1.3 | Core: assessment lifecycle, transition service with guards G1–G15, review queue (**built after 1.4**, product-owner decision 2026-12-01) — **implemented** | Guard test suite passes |
 | 1.4 | Pack registry, schemas, `psc-pack` CLI, sample SDS-1 (+ SDS-2) packs, rules runtime (CEL pilot) (**built before 1.3**) | Sample packs validate, install, enumerate and evaluate their rules with no pack-specific code; "assesses" completes in 1.3 |
-| 1.5 | Evidence pipeline, split (product-owner decision 2026-12-07): **1.5a** DLP engine, rule set, corpus gate, log scrubbing — **implemented**; **1.5b** Core evidence module and API — **implemented**; 1.5c quarantine, scanner, microVM parser, queues | DLP corpus passes (1.5a); malicious-file corpus passes (1.5c) |
+| 1.5 | Evidence pipeline, split (product-owner decision 2026-12-07): **1.5a** DLP engine, rule set, corpus gate, log scrubbing — **implemented**; **1.5b** Core evidence module and API — **implemented**; **1.5c-1** local pipeline, ClamAV, malicious-file gate, mTLS intake — **implemented**; 1.5c-2 AWS (S3, SQS, Fargate parser), PDF/Office and OCR | DLP corpus passes (1.5a); malicious-file corpus passes (1.5c) |
 | 1.6 | AI service: LangGraph runtime, gateway (Bedrock, fake LLM locally), Core tool API, output sinks | Injection and tool-abuse suites pass on synthetic data |
 | 1.7 | Infrastructure: one cell in dev (IaC), KMS policies, DR drill | Gate #22 drill report |
 
@@ -133,6 +133,23 @@ Pre-requisites still open: B-03 launch geography (needed for 1.7), ADR-0014 IaC 
 **Not run / not covered:** UV-less assertions (not producible with the emulator); concurrent last-admin revocation; manual browser passkey test against `compose.yaml` (needs HTTPS or localhost and a real authenticator); Jenkins server run.
 
 **Next:** commit on request; increment 1.3 (assessment lifecycle and transition guards G1–G15). Open: platform procedure for verifying IdP email domains (with tenant provisioning).
+
+### Increment 1.5c-1 — Evidence pipeline end to end (local), ClamAV, malicious-file gate, mTLS intake: **Implemented (2026-12-08)**
+
+| Item | Result |
+|---|---|
+| Decisions | ADR-0010 amendment 3 (approved 2026-12-07); ClamAV licence exception (`clamav/clamav-debian:1.5.1`, pinned by digest, separate process; `ci-cd/licence-exceptions.json`); release gate #28 (malicious-file handling) added to the Phase 1 exit criteria |
+| Pipeline | `psc_evidence.pipeline`: ports with local implementations; scan (single-pass hash and clamd stream, pinned `clamd.conf`), parse (child process with limits, text formats and zip, archive and type checks), DLP (1.5a engine); hash re-checked at each stage; retries, dead letters with alerts, clean-up and start-up sweep; input cap equal to the 200 MiB upload limit |
+| Core intake | Pipeline listener: TLS 1.3, client certificates from the single pipeline CA mapped to scanner, parser and DLP identities; each identity reports only its own stage; original-hash check on acceptance and rejection; `/internal/**` unreachable from the other listeners. Contract: `architecture/api/INTERNAL_PIPELINE_CONTRACT.md` |
+| Gate #28 | 44 generated items, 100% stopped at the expected stage, nothing reaches DLP, Core or storage, nothing left behind |
+| End to end | Java test running the Python stages, real ClamAV and Core over mTLS: clean CSV accepted; PAN redacted; track data rejected (hash only); EICAR rejected at scan |
+| Security review | `review/SECURITY_REVIEW_INCREMENT_1.5c-1.md`: Core side (4 medium, 6 low) and Python side (2 high, 4 medium, 6 low; re-review nothing blocking), fixed or recorded |
+
+**Commands and results:** `make ci` → exit 0: backend 342, SDK 44, evidence-collection 130, ai-orchestrator 1 (+1 skipped), frontend 1; 0 failures; Gitleaks clean; licence gate 814 / 0; Mermaid 42/42. Negative checks (reverted): ratio limit removed → gate 43/44; scanner bypassed → gate 33/44; identity check removed → Core test fails.
+
+**How it was built:** the Python pipeline by a subagent of the main session; the Core listener in a parallel session ("1.5c-1: Core mTLS pipeline intake listener"); both in this branch.
+
+**Not in 1.5c-1 (1.5c-2):** S3 presigner and buckets, SQS with message binding and de-duplication, Fargate parser task with isolation verified (gate #28 infrastructure part), PDF/Office and OCR after a Docling evaluation, signed `Content-Type`, distinct "ahead/behind" refusal codes, NFR-PERF-08. **1.7:** pipeline network policy, certificate issuance and revocation.
 
 ### Increment 1.5b — Core evidence module: uploads, intake, evidence facts: **Implemented (2026-12-07)**
 

@@ -1,0 +1,213 @@
+package com.psc.core.evidence.internal;
+
+import com.fasterxml.jackson.annotation.JsonProperty;
+import com.psc.core.audit.AuditLog;
+import com.psc.core.audit.AuditOutcome;
+import com.psc.core.evidence.EvidenceIntake;
+import com.psc.core.evidence.EvidenceIntake.Cleaned;
+import com.psc.core.evidence.EvidenceIntake.DlpOutcome;
+import com.psc.core.evidence.EvidenceIntake.RejectionStage;
+import com.psc.core.evidence.EvidenceIntake.Result;
+import com.psc.core.evidence.EvidenceIntake.Transformation;
+import com.psc.core.evidence.EvidenceIntake.Verdict;
+import com.psc.core.shared.security.PipelineAuthz;
+import com.psc.core.shared.security.PipelineIdentity;
+import com.psc.core.shared.web.ApiException;
+import jakarta.validation.Valid;
+import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Size;
+import java.time.Instant;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.UUID;
+import java.util.function.Supplier;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RestController;
+
+/**
+ * Internal HTTP adapter of {@link EvidenceIntake} for the evidence pipeline (increment 1.5c,
+ * INTERNAL_PIPELINE_CONTRACT.md). Served only on the pipeline listener (mutual TLS); each stage
+ * identity may call only its own operations ({@link PipelineAuthz}). No body carries a tenant: the
+ * intake takes it from the upload row. Structural errors are 400; intake refusals are 404 for an
+ * unknown upload and 409 otherwise, each audited by the intake.
+ */
+@RestController
+@RequestMapping(
+    path = "/internal/evidence/uploads/{uploadId}",
+    consumes = MediaType.APPLICATION_JSON_VALUE,
+    produces = MediaType.APPLICATION_JSON_VALUE)
+class PipelineIntakeController {
+
+  /** Wire form of {@link Verdict}. */
+  enum WireVerdict {
+    @JsonProperty("clean")
+    CLEAN,
+    @JsonProperty("rejected")
+    REJECTED
+  }
+
+  /**
+   * Wire form of {@link RejectionStage}. Each identity may reject only at its own stage (parser:
+   * {@code parse}, dlp: {@code dlp}); a scan rejection is reported through {@code scanned}. Nothing
+   * may record a verdict for a stage it did not run (review 1.5c M3).
+   */
+  enum WireStage {
+    @JsonProperty("scan")
+    SCAN,
+    @JsonProperty("parse")
+    PARSE,
+    @JsonProperty("dlp")
+    DLP
+  }
+
+  /** The one stage at which each identity may report a rejection. */
+  private static final Map<PipelineIdentity, WireStage> REJECTS_AT =
+      Map.of(PipelineIdentity.PARSER, WireStage.PARSE, PipelineIdentity.DLP, WireStage.DLP);
+
+  /** Wire form of {@link DlpOutcome}; a rejected outcome is reported through {@code rejected}. */
+  enum WireDlpOutcome {
+    @JsonProperty("clean")
+    CLEAN,
+    @JsonProperty("redacted")
+    REDACTED
+  }
+
+  record ReceivedBody(@NotNull String sha256, @NotNull Long sizeBytes) {}
+
+  record ScannedBody(@NotNull String scannerVersion, @NotNull WireVerdict verdict, String reason) {}
+
+  record ParsedBody(@NotNull String parserVersion) {}
+
+  record TransformationBody(
+      @NotNull String step, @NotNull String tool, @NotNull String version, @NotNull Instant at) {}
+
+  record AcceptedBody(
+      @NotNull String objectKey,
+      @NotNull String integritySha256,
+      @NotNull String classification,
+      @NotNull WireDlpOutcome dlpOutcome,
+      @NotNull String rulesetVersion,
+      @NotNull Integer redactionCount,
+      @NotNull @Size(max = 64) List<@NotNull String> categories,
+      @NotNull @Size(max = 32) List<@NotNull @Valid TransformationBody> transformations,
+      @NotNull String originalSha256) {}
+
+  record RejectedBody(
+      @NotNull WireStage stage, @NotNull String reason, @NotNull String originalSha256) {}
+
+  record FailedBody(@NotNull String reason) {}
+
+  /** Response of every operation; {@code evidenceId} only once accepted. */
+  record StageResult(String stage, boolean changed, UUID evidenceId) {}
+
+  private final EvidenceIntake intake;
+  private final AuditLog audit;
+
+  PipelineIntakeController(EvidenceIntake intake, AuditLog audit) {
+    this.intake = intake;
+    this.audit = audit;
+  }
+
+  @PostMapping("/received")
+  @PipelineAuthz(value = "pipelineReceived", identities = PipelineIdentity.SCANNER)
+  StageResult received(
+      PipelineIdentity identity,
+      @PathVariable UUID uploadId,
+      @Valid @RequestBody ReceivedBody body) {
+    return call(identity, () -> intake.received(uploadId, body.sha256(), body.sizeBytes()));
+  }
+
+  @PostMapping("/scanned")
+  @PipelineAuthz(value = "pipelineScanned", identities = PipelineIdentity.SCANNER)
+  StageResult scanned(
+      PipelineIdentity identity,
+      @PathVariable UUID uploadId,
+      @Valid @RequestBody ScannedBody body) {
+    Verdict verdict = Verdict.valueOf(body.verdict().name());
+    return call(
+        identity, () -> intake.scanned(uploadId, body.scannerVersion(), verdict, body.reason()));
+  }
+
+  @PostMapping("/parsed")
+  @PipelineAuthz(value = "pipelineParsed", identities = PipelineIdentity.PARSER)
+  StageResult parsed(
+      PipelineIdentity identity, @PathVariable UUID uploadId, @Valid @RequestBody ParsedBody body) {
+    return call(identity, () -> intake.parsed(uploadId, body.parserVersion()));
+  }
+
+  @PostMapping("/accepted")
+  @PipelineAuthz(value = "pipelineAccepted", identities = PipelineIdentity.DLP)
+  StageResult accepted(
+      PipelineIdentity identity,
+      @PathVariable UUID uploadId,
+      @Valid @RequestBody AcceptedBody body) {
+    Cleaned cleaned =
+        new Cleaned(
+            body.objectKey(),
+            body.integritySha256(),
+            body.classification(),
+            DlpOutcome.valueOf(body.dlpOutcome().name()),
+            body.rulesetVersion(),
+            body.redactionCount(),
+            body.categories(),
+            body.transformations().stream()
+                .map(t -> new Transformation(t.step(), t.tool(), t.version(), t.at()))
+                .toList(),
+            body.originalSha256());
+    return call(identity, () -> intake.accepted(uploadId, cleaned));
+  }
+
+  @PostMapping("/rejected")
+  @PipelineAuthz(
+      value = "pipelineRejected",
+      identities = {PipelineIdentity.PARSER, PipelineIdentity.DLP})
+  StageResult rejected(
+      PipelineIdentity identity,
+      @PathVariable UUID uploadId,
+      @Valid @RequestBody RejectedBody body) {
+    if (REJECTS_AT.get(identity) != body.stage()) {
+      Map<String, String> details = new HashMap<>();
+      details.put("identity", identity.id());
+      details.put("reason", "stage_not_permitted");
+      details.put("stage", body.stage().name().toLowerCase(Locale.ROOT));
+      details.put("uploadId", uploadId.toString());
+      audit.recordPlatform("pipelineRejected", AuditOutcome.DENIED, details);
+      throw ApiException.forbidden(
+          "PIPELINE_IDENTITY_NOT_PERMITTED", "This identity may not reject at this stage");
+    }
+    RejectionStage stage = RejectionStage.valueOf(body.stage().name());
+    return call(
+        identity, () -> intake.rejected(uploadId, stage, body.reason(), body.originalSha256()));
+  }
+
+  @PostMapping("/failed")
+  @PipelineAuthz(
+      value = "pipelineFailed",
+      identities = {PipelineIdentity.SCANNER, PipelineIdentity.PARSER, PipelineIdentity.DLP})
+  StageResult failed(
+      PipelineIdentity identity, @PathVariable UUID uploadId, @Valid @RequestBody FailedBody body) {
+    return call(identity, () -> intake.failed(uploadId, body.reason()));
+  }
+
+  /**
+   * Runs one intake call as {@code identity} (recorded in the intake's audit events); refusals,
+   * already audited by the intake, become problem responses.
+   */
+  private static StageResult call(PipelineIdentity identity, Supplier<Result> step) {
+    try {
+      Result result = IntakeReporter.as(identity, step);
+      return new StageResult(result.stage(), result.changed(), result.evidenceId());
+    } catch (EvidenceIntake.Refused e) {
+      throw "UNKNOWN_UPLOAD".equals(e.code())
+          ? new ApiException(HttpStatus.NOT_FOUND, e.code(), "Unknown upload")
+          : new ApiException(HttpStatus.CONFLICT, e.code(), "The stage report was refused");
+    }
+  }
+}

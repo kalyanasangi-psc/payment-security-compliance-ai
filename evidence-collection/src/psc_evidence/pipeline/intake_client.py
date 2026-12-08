@@ -1,0 +1,157 @@
+"""HTTPS client for Core's internal pipeline intake, with mutual TLS (increment 1.5c).
+
+One client per stage identity: the client certificate's subject is the identity (scanner, parser,
+dlp) and Core allows each identity only its own operations. The server certificate is verified
+against a dedicated CA file and the host name is checked. Wire contract (mirrors
+``PipelineIntakeController``):
+
+* ``POST /internal/evidence/uploads/{uploadId}/{received|scanned|parsed|accepted|rejected|failed}``
+  with ``Content-Type: application/json``; enums travel in lower case.
+* 200 with ``{"stage", "changed", "evidenceId"}``.
+* 404 / 409 (and other 4xx) problem+json with a stable ``code``: refused, never retried.
+* 408, 425, 429, 5xx, a 4xx without a problem ``code`` (a proxy's), timeouts and connection or
+  TLS failures: unavailable (retried by the stage).
+* ``accepted`` also carries ``originalSha256``: the hash of the original as scanned, which Core
+  compares with the hash recorded by ``received``.
+
+No body carries a tenant, content, a signature name or a file name.
+"""
+
+from __future__ import annotations
+
+import http.client
+import json
+import ssl
+from pathlib import Path
+from typing import Any
+from uuid import UUID
+
+from psc_evidence.pipeline.ports import (
+    Cleaned,
+    IntakeRefusedError,
+    IntakeResult,
+    IntakeUnavailableError,
+    RejectionStage,
+    Verdict,
+)
+
+_MAX_RESPONSE = 64 * 1024
+_RETRYABLE = frozenset({408, 425, 429})
+_PATH = "/internal/evidence/uploads/{upload}/{operation}"
+
+
+def client_context(ca_file: Path, cert_file: Path, key_file: Path) -> ssl.SSLContext:
+    """TLS 1.2+ client context: server verified against ``ca_file`` only, client certificate set."""
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+    context.minimum_version = ssl.TLSVersion.TLSv1_2
+    context.verify_mode = ssl.CERT_REQUIRED
+    context.check_hostname = True
+    context.load_verify_locations(cafile=str(ca_file))
+    context.load_cert_chain(certfile=str(cert_file), keyfile=str(key_file))
+    return context
+
+
+class HttpsCoreIntake:
+    """A ``CoreIntake`` for one stage identity over mutual TLS."""
+
+    def __init__(self, host: str, port: int, context: ssl.SSLContext, *, timeout: float = 30.0) -> None:
+        if context.verify_mode is not ssl.CERT_REQUIRED or not context.check_hostname:
+            raise ValueError("the intake client requires server verification")
+        self._host = host
+        self._port = port
+        self._context = context
+        self._timeout = timeout
+
+    def received(self, upload_id: UUID, sha256: str, size_bytes: int) -> IntakeResult:
+        return self._post(upload_id, "received", {"sha256": sha256, "sizeBytes": size_bytes})
+
+    def scanned(
+        self, upload_id: UUID, scanner_version: str, verdict: Verdict, reason: str | None
+    ) -> IntakeResult:
+        body = {"scannerVersion": scanner_version, "verdict": verdict.value, "reason": reason}
+        return self._post(upload_id, "scanned", body)
+
+    def parsed(self, upload_id: UUID, parser_version: str) -> IntakeResult:
+        return self._post(upload_id, "parsed", {"parserVersion": parser_version})
+
+    def accepted(self, upload_id: UUID, cleaned: Cleaned) -> IntakeResult:
+        return self._post(upload_id, "accepted", accepted_body(cleaned))
+
+    def rejected(
+        self, upload_id: UUID, stage: RejectionStage, reason: str, original_sha256: str | None
+    ) -> IntakeResult:
+        body = {"stage": stage.value, "reason": reason, "originalSha256": original_sha256}
+        return self._post(upload_id, "rejected", body)
+
+    def failed(self, upload_id: UUID, reason: str) -> IntakeResult:
+        return self._post(upload_id, "failed", {"reason": reason})
+
+    def _post(self, upload_id: UUID, operation: str, body: dict[str, Any]) -> IntakeResult:
+        path = _PATH.format(upload=UUID(str(upload_id)), operation=operation)
+        payload = json.dumps(body, separators=(",", ":"), allow_nan=False).encode("utf-8")
+        connection = http.client.HTTPSConnection(
+            self._host, self._port, context=self._context, timeout=self._timeout
+        )
+        try:
+            connection.request(
+                "POST",
+                path,
+                body=payload,
+                headers={"Content-Type": "application/json", "Accept": "application/json"},
+            )
+            response = connection.getresponse()
+            data = response.read(_MAX_RESPONSE + 1)
+            status = response.status
+        except (OSError, http.client.HTTPException) as e:  # includes ssl.SSLError and timeouts
+            raise IntakeUnavailableError(f"core intake unreachable ({type(e).__name__})") from None
+        finally:
+            connection.close()
+        return _result(status, data)
+
+
+def accepted_body(cleaned: Cleaned) -> dict[str, Any]:
+    return {
+        "objectKey": cleaned.object_key,
+        "integritySha256": cleaned.integrity_sha256,
+        "classification": cleaned.classification,
+        "dlpOutcome": cleaned.dlp_outcome.value,
+        "rulesetVersion": cleaned.ruleset_version,
+        "redactionCount": cleaned.redaction_count,
+        "categories": list(cleaned.categories),
+        "originalSha256": cleaned.original_sha256,
+        "transformations": [
+            {
+                "step": t.step,
+                "tool": t.tool,
+                "version": t.version,
+                "at": t.at.isoformat().replace("+00:00", "Z"),
+            }
+            for t in cleaned.transformations
+        ],
+    }
+
+
+def _result(status: int, data: bytes) -> IntakeResult:
+    if len(data) > _MAX_RESPONSE:
+        raise IntakeUnavailableError("core intake response too large")
+    if status in _RETRYABLE or status >= 500:
+        raise IntakeUnavailableError(f"core intake status {status}")
+    try:
+        body = json.loads(data) if data else {}
+    except ValueError:
+        body = None
+    if status != 200:
+        code = body.get("code") if isinstance(body, dict) else None
+        if not (isinstance(code, str) and code):
+            # Not Core's refusal (Core always sends a problem code): a proxy or gateway answered.
+            raise IntakeUnavailableError(f"core intake status {status} without a problem code")
+        raise IntakeRefusedError(code)
+    if not isinstance(body, dict) or not isinstance(body.get("stage"), str):
+        raise IntakeUnavailableError("core intake response malformed")
+    changed = body.get("changed")
+    evidence = body.get("evidenceId")
+    try:
+        evidence_id = UUID(evidence) if isinstance(evidence, str) else None
+    except ValueError:
+        raise IntakeUnavailableError("core intake response malformed") from None
+    return IntakeResult(body["stage"], changed is True, evidence_id)

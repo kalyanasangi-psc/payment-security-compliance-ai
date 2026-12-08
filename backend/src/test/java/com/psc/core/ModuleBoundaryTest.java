@@ -142,14 +142,35 @@ class ModuleBoundaryTest {
           .haveFullyQualifiedName("com.psc.core.transition.CoreTransitions")
           .because("Core-only dimensions are written for recorded evidence only (G14)");
 
-  /** Every request mapping declares its authorization action (x-authz). */
+  /**
+   * Every request mapping declares its authorization: an x-authz action, or (the internal pipeline
+   * carve-out, 1.5c) the pipeline identities allowed to call it.
+   */
   @ArchTest
   static final ArchRule everyEndpointDeclaresAuthz =
       methods()
           .that()
           .areMetaAnnotatedWith(org.springframework.web.bind.annotation.RequestMapping.class)
           .should()
-          .beAnnotatedWith(com.psc.core.shared.security.Authz.class);
+          .beAnnotatedWith(com.psc.core.shared.security.Authz.class)
+          .orShould()
+          .beAnnotatedWith(com.psc.core.shared.security.PipelineAuthz.class);
+
+  /**
+   * The pipeline carve-out is narrow: only the evidence module's internal intake adapter declares
+   * pipeline operations, and never together with a user-facing {@code @Authz} action.
+   */
+  @ArchTest
+  static final ArchRule pipelineOperationsOnlyInTheEvidenceIntakeAdapter =
+      methods()
+          .that()
+          .areAnnotatedWith(com.psc.core.shared.security.PipelineAuthz.class)
+          .should()
+          .beDeclaredInClassesThat()
+          .haveFullyQualifiedName("com.psc.core.evidence.internal.PipelineIntakeController")
+          .andShould()
+          .notBeAnnotatedWith(com.psc.core.shared.security.Authz.class)
+          .because("internal pipeline endpoints are an explicit, reviewed carve-out (1.5c)");
 
   private static ArchCondition<JavaClass> notDependOnOtherModulesInternals() {
     return new ArchCondition<>("not depend on another module's internal package") {

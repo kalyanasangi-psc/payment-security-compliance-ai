@@ -51,6 +51,8 @@ public interface EvidenceIntake {
    * @param redactionCount number of redactions (0 when clean)
    * @param categories redacted categories (never the values)
    * @param transformations parse, redact and other steps applied
+   * @param originalSha256 SHA-256 of the exact original bytes the scanner scanned; must equal the
+   *     hash recorded on receipt, so content changed between scan and parse is never accepted
    */
   record Cleaned(
       String objectKey,
@@ -60,7 +62,8 @@ public interface EvidenceIntake {
       String rulesetVersion,
       int redactionCount,
       List<String> categories,
-      List<Transformation> transformations) {
+      List<Transformation> transformations,
+      String originalSha256) {
 
     public Cleaned {
       categories = List.copyOf(categories);
@@ -110,7 +113,8 @@ public interface EvidenceIntake {
   /**
    * Rejected at a stage; only the original's hash, size, type and the reason are kept.
    *
-   * @param originalSha256 hash of the original; null means the hash recorded on receipt
+   * @param originalSha256 hash of the original; null means the hash recorded on receipt; when given
+   *     it must equal that hash ({@code ORIGINAL_HASH_MISMATCH} otherwise)
    */
   Result rejected(UUID uploadId, RejectionStage stage, String reason, String originalSha256);
 

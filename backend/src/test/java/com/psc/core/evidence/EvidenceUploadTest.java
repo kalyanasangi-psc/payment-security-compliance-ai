@@ -338,7 +338,8 @@ class EvidenceUploadTest extends IntegrationTest {
                     original.rulesetVersion(),
                     original.redactionCount(),
                     original.categories(),
-                    original.transformations())),
+                    original.transformations(),
+                    original.originalSha256())),
         "CONFLICTING_OUTCOME");
     // Same key and hash but different transformations: refused (re-review item 5).
     assertRefused(
@@ -355,7 +356,8 @@ class EvidenceUploadTest extends IntegrationTest {
                     original.categories(),
                     List.of(
                         new EvidenceIntake.Transformation(
-                            "parse", "parser", "9.9.9", java.time.Instant.EPOCH)))),
+                            "parse", "parser", "9.9.9", java.time.Instant.EPOCH)),
+                    original.originalSha256())),
         "CONFLICTING_OUTCOME");
     // After terminal: refused.
     assertRefused(() -> intake.failed(uploadId, "parser_crashed"), "UPLOAD_TERMINAL");
@@ -467,7 +469,8 @@ class EvidenceUploadTest extends IntegrationTest {
                     valid.rulesetVersion(),
                     valid.redactionCount(),
                     valid.categories(),
-                    valid.transformations())),
+                    valid.transformations(),
+                    valid.originalSha256())),
         "INVALID_OBJECT_KEY");
     assertThat(Fixtures.text("SELECT stage FROM psc.evidence_upload WHERE id = ?", uploadId))
         .isEqualTo("parsed");

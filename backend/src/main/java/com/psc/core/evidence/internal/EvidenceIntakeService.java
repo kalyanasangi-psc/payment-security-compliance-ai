@@ -5,6 +5,7 @@ import com.psc.core.audit.AuditOutcome;
 import com.psc.core.evidence.EvidenceIntake;
 import com.psc.core.shared.security.SystemContext;
 import com.psc.core.shared.web.ApiException;
+import java.util.HashMap;
 import java.util.Map;
 import java.util.UUID;
 import java.util.function.Supplier;
@@ -97,16 +98,16 @@ class EvidenceIntakeService implements EvidenceIntake {
   }
 
   private void audit(String action, UUID uploadId, String code) {
+    Map<String, String> details = new HashMap<>(Map.of("reason", code, "source", "pipeline"));
+    IntakeReporter.addTo(details);
     audit.recordIndependently(
-        action,
-        AuditOutcome.DENIED,
-        "evidence_upload",
-        uploadId.toString(),
-        Map.of("reason", code, "source", "pipeline"));
+        action, AuditOutcome.DENIED, "evidence_upload", uploadId.toString(), details);
   }
 
   private Refused refusedPlatform(String action, String uploadId, String code) {
-    audit.recordPlatform(action, AuditOutcome.DENIED, Map.of("uploadId", uploadId, "reason", code));
+    Map<String, String> details = new HashMap<>(Map.of("uploadId", uploadId, "reason", code));
+    IntakeReporter.addTo(details);
+    audit.recordPlatform(action, AuditOutcome.DENIED, details);
     return new Refused(code);
   }
 }

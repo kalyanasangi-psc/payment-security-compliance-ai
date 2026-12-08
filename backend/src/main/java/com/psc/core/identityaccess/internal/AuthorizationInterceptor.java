@@ -2,22 +2,31 @@ package com.psc.core.identityaccess.internal;
 
 import com.psc.core.audit.AuditLog;
 import com.psc.core.audit.AuditOutcome;
+import com.psc.core.identityaccess.internal.listener.PipelineListener;
 import com.psc.core.shared.security.Authz;
+import com.psc.core.shared.security.PipelineAuthz;
+import com.psc.core.shared.security.PipelineIdentity;
 import com.psc.core.shared.security.TenantContext;
 import com.psc.core.shared.security.TenantContextHolder;
 import com.psc.core.shared.web.ApiException;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
+import java.util.Arrays;
+import java.util.HashMap;
 import java.util.Map;
 import java.util.Optional;
+import java.util.UUID;
 import org.springframework.stereotype.Component;
 import org.springframework.web.method.HandlerMethod;
 import org.springframework.web.servlet.HandlerInterceptor;
+import org.springframework.web.servlet.HandlerMapping;
 
 /**
  * Independent authorization for every controller method (FR-IAM-02/05, OpenAPI {@code x-authz}).
  * Fails closed: platform handlers without {@link Authz}, or with an unknown action, are denied.
- * Object-level (ABAC) checks happen in the handlers and return 404 outside scope.
+ * Object-level (ABAC) checks happen in the handlers and return 404 outside scope. Internal pipeline
+ * handlers ({@link PipelineAuthz}) are the one carve-out: they run only on the pipeline listener
+ * and are authorized by the caller's certificate identity instead of an {@code x-authz} action.
  */
 @Component
 class AuthorizationInterceptor implements HandlerInterceptor {
@@ -26,11 +35,15 @@ class AuthorizationInterceptor implements HandlerInterceptor {
 
   private final AuditLog audit;
   private final com.psc.core.identityaccess.internal.listener.AdminListener adminListener;
+  private final PipelineListener pipelineListener;
 
   AuthorizationInterceptor(
-      AuditLog audit, com.psc.core.identityaccess.internal.listener.AdminListener adminListener) {
+      AuditLog audit,
+      com.psc.core.identityaccess.internal.listener.AdminListener adminListener,
+      PipelineListener pipelineListener) {
     this.audit = audit;
     this.adminListener = adminListener;
+    this.pipelineListener = pipelineListener;
   }
 
   @Override
@@ -38,9 +51,19 @@ class AuthorizationInterceptor implements HandlerInterceptor {
       HttpServletRequest request, HttpServletResponse response, Object handler) {
     if (!(handler instanceof HandlerMethod method)
         || !method.getBeanType().getPackageName().startsWith("com.psc.core")) {
+      // The pipeline listener serves only pipeline handlers (review 1.5c L5).
+      if (pipelineListener.isPipeline(request)) {
+        throw ApiException.notFound();
+      }
       return true;
     }
     Authz authz = method.getMethodAnnotation(Authz.class);
+    PipelineAuthz pipelineAuthz = method.getMethodAnnotation(PipelineAuthz.class);
+    // Internal pipeline operations (1.5c): only on the pipeline listener, by certificate identity.
+    if (pipelineAuthz != null || pipelineListener.isPipeline(request)) {
+      checkPipeline(authz, pipelineAuthz, request);
+      return true;
+    }
     Optional<Action> action = authz == null ? Optional.empty() : Action.byOperation(authz.value());
     if (action.isEmpty()) {
       throw ApiException.forbidden("FORBIDDEN", "Operation is not permitted");
@@ -55,6 +78,42 @@ class AuthorizationInterceptor implements HandlerInterceptor {
       check(action.get(), request.getHeader(STEP_UP_HEADER));
     }
     return true;
+  }
+
+  /**
+   * A pipeline operation needs the pipeline listener, no {@link Authz}, and a caller identity
+   * listed in {@link PipelineAuthz#identities()}; any other handler is not found on the pipeline
+   * listener.
+   */
+  private void checkPipeline(Authz authz, PipelineAuthz pipelineAuthz, HttpServletRequest request) {
+    if (pipelineAuthz == null || authz != null || !pipelineListener.isPipeline(request)) {
+      throw ApiException.notFound();
+    }
+    PipelineIdentity identity =
+        PipelineListener.identity(request).orElseThrow(ApiException::unauthorized);
+    if (!Arrays.asList(pipelineAuthz.identities()).contains(identity)) {
+      Map<String, String> details = new HashMap<>();
+      details.put("identity", identity.id());
+      details.put("reason", "identity_not_permitted");
+      uploadId(request).ifPresent(id -> details.put("uploadId", id));
+      audit.recordPlatform(pipelineAuthz.value(), AuditOutcome.DENIED, details);
+      throw ApiException.forbidden(
+          "PIPELINE_IDENTITY_NOT_PERMITTED", "This identity may not report this stage");
+    }
+  }
+
+  /** The {@code uploadId} path variable, only when it is a well-formed UUID. */
+  private static Optional<String> uploadId(HttpServletRequest request) {
+    if (request.getAttribute(HandlerMapping.URI_TEMPLATE_VARIABLES_ATTRIBUTE)
+            instanceof Map<?, ?> variables
+        && variables.get("uploadId") instanceof String value) {
+      try {
+        return Optional.of(UUID.fromString(value).toString());
+      } catch (IllegalArgumentException e) {
+        return Optional.empty();
+      }
+    }
+    return Optional.empty();
   }
 
   private void checkOperator(Action action, String stepUpHeader) {

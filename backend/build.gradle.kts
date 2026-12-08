@@ -71,6 +71,9 @@ dependencies {
     testImplementation("tools.jackson.dataformat:jackson-dataformat-yaml")
     // Emulated WebAuthn authenticator for step-up tests.
     testImplementation("com.webauthn4j:webauthn4j-test:0.32.0.RELEASE")
+    // Test CA for the pipeline mTLS listener (1.5c): the same Bouncy Castle already locked as a
+    // test-only transitive of webauthn4j-test (approved exception), now also on the test compile path.
+    testImplementation("org.bouncycastle:bcpkix-jdk18on:1.86")
     // Module boundaries enforced with ArchUnit until Spring Modulith 2.2 (Boot 4.2 line) is GA.
     testImplementation("com.tngtech.archunit:archunit-junit5:1.5.1")
     testRuntimeOnly("org.junit.platform:junit-platform-launcher")

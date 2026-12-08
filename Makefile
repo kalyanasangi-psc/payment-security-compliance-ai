@@ -12,18 +12,23 @@ SYFT     := $(call tool,syft)
 UV       := $(call tool,uv)
 NPM      := $(call tool,npm)
 NODE     := $(call tool,node)
+DOCKER   := $(call tool,docker)
 PY_SERVICES := ai-orchestrator evidence-collection
 SDK_GRADLE := cd compliance-pack-sdk && ../backend/gradlew --quiet
 PSC_PACK := compliance-pack-sdk/build/install/psc-pack/bin/psc-pack
 PACKS := sds-1 sds-2
 SBOM_DIR := build/sbom
+# The digest-pinned ClamAV image (compose.yaml is the single source).
+CLAMAV_IMAGE = $(shell sed -n 's/^ *image: *\([^ ]*clamav[^ ]*@sha256:[0-9a-f]*\) *$$/\1/p' compose.yaml)
+DEMO_CLAMD_PORT ?= 13310
 
-.PHONY: help bootstrap lint test packs secrets sast sca licences sbom docs-check ci clean audit-verify
+.PHONY: help bootstrap lint test packs secrets sast sca licences sbom docs-check ci clean audit-verify pipeline-demo
 
 help:
 	@echo "bootstrap  install hooks and dependencies"
 	@echo "packs      psc-pack test/compat and bundle every synthetic pack"
 	@echo "ci         lint test packs secrets sast sca licences sbom docs-check"
+	@echo "pipeline-demo  synthetic uploads through scan, parse and DLP (ClamAV in docker, in-memory Core)"
 
 bootstrap:
 	git config core.hooksPath .githooks
@@ -88,6 +93,16 @@ ci: lint test packs secrets sast sca licences sbom docs-check
 # PSC_DB_AUDIT_VERIFIER_PASSWORD and PSC_AUDIT_ANCHOR_DIR. CI covers it in AuditMerkleIntegrationTest.
 audit-verify:
 	cd backend && ./gradlew --quiet auditVerify
+
+# Evidence pipeline demo (increment 1.5c-1): starts the pinned ClamAV and runs synthetic uploads
+# through scan, sandboxed parse and DLP against local stores and the in-memory Core intake.
+# Not yet against Core's mTLS pipeline listener (Java side in progress).
+pipeline-demo:
+	@test -n "$(CLAMAV_IMAGE)" || { echo "no pinned clamav image in compose.yaml"; exit 1; }
+	cid=$$($(DOCKER) run -d --rm -p 127.0.0.1:$(DEMO_CLAMD_PORT):3310 \
+	  -v $(CURDIR)/evidence-collection/clamav/clamd.conf:/etc/clamav/clamd.conf:ro $(CLAMAV_IMAGE)); \
+	trap '$(DOCKER) kill '"$$cid"' >/dev/null' EXIT; \
+	cd evidence-collection && $(UV) run python -I -m psc_evidence.pipeline.demo --clamd 127.0.0.1:$(DEMO_CLAMD_PORT) --wait 300
 
 clean:
 	rm -rf build backend/build compliance-pack-sdk/build frontend/dist

@@ -38,6 +38,7 @@
 | 25 | Security tool licensing | Every enabled tool has a confirmed licence, version and review date | Tool registry + LICENSING_REGISTER | Legal | 4a |
 | 26 | Standards documentation usage rights | Every published pack's source is `Available` with recorded rights | STANDARDS_DEPENDENCY_REGISTER | Legal + product owner | 2 (per pack) |
 | 27 | Qualified domain expert approval | Two named qualified approvers per pack version and per normative rule change | Approval records | Qualified reviewers | 2 (per pack) |
+| 28 | Malicious-file handling | 100% of the synthetic malicious-file corpus is quarantined or rejected before parsing (malware) or by the parser limits; nothing reaches DLP, Core or storage, and no quarantine or intermediate copy remains. Corpus generated at test time (EICAR variants incl. archived and renamed, zip bombs, archive depth and entry count, path traversal, polyglot and type mismatch, oversize, XML amplification, deep JSON, malformed text, parser crash and timeout). Infrastructure part (parser without egress or database secret) from 1.5c-2 | Malicious-file corpus (`evidence-collection/tests/pipeline/`) | Security lead | 1 |
 
 Gates 8–14 and 26–27 are per pack: a pack cannot be published, or advertised as production-ready, until they pass (P15-S69).
 
@@ -57,7 +58,7 @@ All datasets are synthetic or expert-authored; none derived from tenant data wit
 
 | Phase | Exit criteria |
 |---|---|
-| 1 Foundation | Gates 1, 2, 3 (automated part), 7, 15, 16, 17, 18, 19, 20, 21, 22 (drill), 24 pass on synthetic tenants; sample pack installs and assesses without core changes |
+| 1 Foundation | Gates 1, 2, 3 (automated part), 7, 15, 16, 17, 18, 19, 20, 21, 22 (drill), 24, 28 pass on synthetic tenants; sample pack installs and assesses without core changes |
 | 2 PCI DSS reference | Phase 1 gates re-run; gates 8–14, 23 (pilot load), 26, 27 for PCI DSS; end-to-end readiness assessment with explicit limitations; platform TPSP scope assessment complete before any pilot (ADR-0027) |
 | 3 Automated evidence | Confused-deputy and SSRF suites pass; provenance completeness 100% for collector evidence |
 | 4a Testing (public) | Gates 5, 6, 25; kill-switch drill; AWS pen-test policy confirmed |

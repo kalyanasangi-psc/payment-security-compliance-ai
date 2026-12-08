@@ -1,0 +1,190 @@
+# Internal pipeline contract (Core intake)
+
+Status: **draft for review**, increment 1.5c-1 | ADR-0010 rev 3 (amendment 3 pending), ADR-0034 (listener pattern)
+
+This is the HTTP contract between the evidence pipeline stages (scanner, parser, DLP) and Core's
+`EvidenceIntake`. It is internal: it is **not** part of `openapi-core.yaml`, it is served only on
+the pipeline listener, and it is authorized by the caller's client-certificate identity instead of
+an `x-authz` action. `AuthzContractTest` and `ModuleBoundaryTest` enforce this carve-out.
+
+## 1. Listener and transport
+
+| Item | Value |
+| --- | --- |
+| Port | `psc.pipeline.port` (`PSC_PIPELINE_PORT`, default 8082); separate from the customer (8080) and admin (8081) listeners |
+| Protocol | HTTPS, **TLS 1.3 only**, HTTP/1.1 |
+| Server certificate | `psc.pipeline.key-store` (PKCS12, exactly one private key) and `psc.pipeline.key-store-password` |
+| Client CA | `psc.pipeline.trust-store` (PKCS12 holding **exactly one** CA certificate with keyCertSign, no keys) and `psc.pipeline.trust-store-password` |
+| Limits | 16 worker threads, 64 connections, accept queue 16, 5 s connection and keep-alive timeouts; TLS sessions resumable for 300 s (cache 1,000) |
+| Identities | `psc.pipeline.subjects.scanner`, `.parser`, `.dlp`: one exact X.500 subject each, all distinct |
+| Paths | only `/internal/**` on this port; every other path is 404 here, and `/internal/**` is 404 on the customer and admin listeners (including encoded, case, `//` and `;param` variants) |
+| Session, cookies, CSRF | none (stateless; callers are services, never browsers) |
+| Body | `Content-Type: application/json`, `Content-Length` required, at most 64 KiB; unknown fields are rejected |
+
+Outside the `local` and `test` profiles Core **refuses to start** without the trust store, key store,
+both store passwords (a password-less PKCS12 store skips its integrity check) and all three subjects. In `local`/`test` the listener is off unless the trust store is configured.
+
+### Client certificate verification
+
+1. The server requests a client certificate in the handshake and advertises the pipeline CA(s).
+2. A presented chain is validated with PKIX against the pipeline trust store (signature, validity,
+   basic constraints, key usage, extended key usage). A chain that does not validate, including a
+   leaf whose extended key usage excludes `clientAuth`, **fails the handshake** and is audited
+   (`pipelineAuthentication`, reason `untrusted_client_certificate`).
+3. A connection without a certificate completes the handshake, but every request on it is refused
+   with 401 and audited (reason `no_client_certificate`).
+4. The leaf must be within its validity period at request time (401, reason
+   `certificate_not_valid_now`), be **issued directly by the pipeline CA** (no intermediates; 403,
+   `issuer_not_pipeline_ca`), not be a CA and carry the `clientAuth` extended key usage (403,
+   `not_a_client_certificate`).
+5. The leaf's subject must **equal** (X.500 canonical comparison) one configured subject; otherwise
+   403, audited (reason `unknown_subject`).
+6. The mapped identity is checked against the operation (section 3) independently of step 5.
+
+**Audit of these refusals** (`pipelineAuthentication`, platform event): details are the reason, the
+leaf's SHA-256 fingerprint (`certificateSha256`), the issuer only when it is the pipeline CA
+(otherwise `unrecognised`), and the remote address. No subject or other certificate text is stored,
+because anyone reaching the port chooses it. Each reason is audited individually at most 20 times a
+minute; the excess is recorded as one `suppressed_refusals` event per reason with a `count`. The
+summary is written with the next refusal after the minute ends, so a count still pending at shutdown
+is lost, and a burst of one reason can hide individual events of a real misconfiguration for the
+rest of that minute (they are still counted). Handshake refusals carry no remote address (the
+JSSE engine has no peer host); request-level refusals do.
+
+Revocation (CRL/OCSP) is not checked in 1.5c-1: stage certificates are short-lived and issued by a
+dedicated pipeline CA. The trust store must contain **only** that CA, because any certificate it
+issues with a configured subject is accepted. Deployed issuance and rotation (ACM Private CA or
+equivalent) arrive with 1.5c-2/1.7.
+
+## 2. Endpoints
+
+All endpoints are `POST /internal/evidence/uploads/{uploadId}/{operation}`. `{uploadId}` is the
+upload's UUID. No request carries a tenant, assessment or version: Core takes them from the upload
+row. Each call maps to one `EvidenceIntake` method (backend `com.psc.core.evidence.EvidenceIntake`).
+
+| Operation | Identities | `EvidenceIntake` method | Request body |
+| --- | --- | --- | --- |
+| `received` | scanner | `received(uploadId, sha256, sizeBytes)` | `{"sha256": "<64 lower-case hex>", "sizeBytes": <int ≥ 1, ≤ declared size>}` |
+| `scanned` | scanner | `scanned(uploadId, scannerVersion, verdict, reason)` | `{"scannerVersion": "<tool version>", "verdict": "clean" \| "rejected", "reason": "<code>"}`; `reason` only (and required) when `rejected` |
+| `parsed` | parser | `parsed(uploadId, parserVersion)` | `{"parserVersion": "<tool version>"}` |
+| `accepted` | dlp | `accepted(uploadId, cleaned)` | see below |
+| `rejected` | parser (`stage: "parse"` only), dlp (`stage: "dlp"` only) | `rejected(uploadId, stage, reason, originalSha256)` | `{"stage": "parse" \| "dlp", "reason": "<code>", "originalSha256": "<64 lower-case hex>"}`; `originalSha256` is required and must equal the hash recorded on receipt (`409 ORIGINAL_HASH_MISMATCH` otherwise); only that hash is kept. Another stage for the caller is 403: no identity may record a verdict for a stage it did not run |
+| `failed` | scanner, parser, dlp | `failed(uploadId, reason)` | `{"reason": "<code>"}` (processing failure, not a content verdict) |
+
+`accepted` body:
+
+```json
+{
+  "objectKey": "<tenantId>/<uploadId>/<leaf>",
+  "integritySha256": "<64 lower-case hex of the stored cleaned object>",
+  "classification": "public | internal | confidential | restricted",
+  "dlpOutcome": "clean | redacted",
+  "rulesetVersion": "<must equal Core's packaged DLP rule-set version>",
+  "redactionCount": 0,
+  "categories": ["pan"],
+  "transformations": [
+    {"step": "parse", "tool": "parser", "version": "1.0.0", "at": "2026-12-07T10:00:00Z"}
+  ],
+  "originalSha256": "<64 lower-case hex of the exact original bytes the scanner streamed to ClamAV>"
+}
+```
+
+Field formats enforced by the intake: `<code>` (reason, category) is `^[a-z][a-z0-9_]{0,63}$`; tool
+versions are `^[A-Za-z0-9][A-Za-z0-9._+:-]{0,63}$`; transformation `step` is one of `parse`, `ocr`,
+`redact`, `normalize`, `chunk`, `embed`; `objectKey` must lie under the upload's own
+`<tenant>/<upload>/` prefix; `categories` ≤ 64 and `transformations` ≤ 32 entries. A DLP result of
+"rejected" is reported through `rejected` with `stage: "dlp"`, never through `accepted`.
+
+`originalSha256` is required on `accepted` and on `rejected` and must equal the hash the scanner
+reported in `received` (the hash of the bytes it scanned). Otherwise the report is refused with
+`409 ORIGINAL_HASH_MISMATCH` (audited, with the reporting identity), so a verdict about content
+that changed between scan and parse is never recorded (scan-to-parse TOCTOU, pipeline review H1).
+Missing is 400; malformed is `409 INVALID_INPUT`. A scan-stage rejection reported through
+`scanned` with `verdict: "rejected"` carries no `originalSha256`; Core keeps the receipt hash.
+
+### Response (200)
+
+```json
+{"stage": "received", "changed": true, "evidenceId": null}
+```
+
+`stage` is the upload's internal stage after the call; `changed` is false for a same-outcome
+replay; `evidenceId` is set once accepted.
+
+### Idempotency
+
+Every operation is idempotent by content: repeating a call with the same report returns 200 with
+`changed: false`; a different report for a stage already reported is `409 CONFLICTING_OUTCOME`.
+Transitions are one-time and forward only. Callers may therefore retry on timeouts and 5xx without
+an idempotency key.
+
+## 3. Identity-to-operation matrix
+
+| Identity | received | scanned | parsed | accepted | rejected | failed |
+| --- | --- | --- | --- | --- | --- | --- |
+| scanner | yes | yes | – | – | – | yes |
+| parser | – | – | yes | – | yes, `stage: "parse"` only | yes |
+| dlp | – | – | – | yes | yes, `stage: "dlp"` only | yes |
+
+A scan rejection is reported by the scanner through `scanned` with `verdict: "rejected"`, never
+through `rejected`. Any other combination is refused with `403 PIPELINE_IDENTITY_NOT_PERMITTED` and
+audited before the intake is called (platform event, action `pipeline<Operation>`, details
+`identity`, `uploadId` and `reason`: `identity_not_permitted` for an operation outside the table,
+`stage_not_permitted` with `stage` for a `rejected` at another identity's stage).
+
+### Reporting identity in intake audit events
+
+Every audit event the intake writes for a call over this listener carries `identity`
+(`scanner` | `parser` | `dlp`): the success events (`evidenceUploadReceived`, `evidenceUploadScanned`,
+`evidenceUploadParsed`, `evidenceAccepted`, `evidenceUploadRejected`, `evidenceUploadFailed`) and
+the refusals (in the upload's tenant, or as a platform event for an unknown upload). The value is
+the identity mapped from the verified certificate, passed to the intake as a scoped value private to
+the evidence module; no certificate text is recorded and the public `EvidenceIntake` interface is
+unchanged. In-process calls with no pipeline caller have no `identity` detail.
+
+## 4. Errors (problem+json, RFC 9457)
+
+| Status | `code` | When | Audited |
+| --- | --- | --- | --- |
+| 400 | `INVALID_REQUEST` | malformed JSON, unknown field, missing required field, unknown enum value non-UUID `uploadId` | no (never reaches the intake) |
+| 401 | `PIPELINE_UNAUTHENTICATED` | no client certificate, or leaf not valid now | yes, `pipelineAuthentication` (bounded) |
+| 403 | `PIPELINE_FORBIDDEN` | leaf not issued directly by the pipeline CA, not a client certificate, or subject not a pipeline identity | yes, `pipelineAuthentication` (bounded) |
+| 403 | `PIPELINE_IDENTITY_NOT_PERMITTED` | identity may not call this operation, or may not reject at that stage | yes, `pipeline<Operation>` |
+| 403 | `FORBIDDEN` | wrong method on an internal path | no |
+| 404 | `NOT_FOUND` | path not served on this listener | no |
+| 404 | `UNKNOWN_UPLOAD` | upload does not exist or its tenant is not active | yes (platform event) |
+| 409 | `STAGE_ORDER` | call out of order | yes (upload's tenant) |
+| 409 | `UPLOAD_TERMINAL` | upload already accepted, rejected or failed | yes |
+| 409 | `CONFLICTING_OUTCOME` | a different report for a stage already reported | yes |
+| 409 | `INVALID_INPUT` | a field fails the intake's format checks (hash, version, reason, classification, rule-set version, key prefix, rejected DLP outcome) | yes |
+| 409 | `ORIGINAL_HASH_MISMATCH` | `accepted` or `rejected` names an original other than the one scanned (recorded on receipt) | yes |
+| 409 | `SIZE_EXCEEDS_DECLARED` | received size larger than the declared upload size | yes |
+| 409 | other intake codes (for example `VERSION_IMMUTABLE`, `NOT_FOUND`) | refused by the intake's guards | yes |
+| 409 | `CONCURRENT_UPDATE` | lock timeout; retry | no |
+| 411 | `LENGTH_REQUIRED` | no `Content-Length` | no |
+| 413 | `PAYLOAD_TOO_LARGE` | body over 64 KiB | no |
+| 500 | `INTERNAL_ERROR` (or the servlet container's error body) | unexpected failure, including a failure in the listener's own filters; retry with backoff | intake failures yes (`INTERNAL_ERROR`) |
+
+A TLS handshake refused for an untrusted chain, or attempted with TLS 1.2 or lower, produces no HTTP
+response; the client sees a handshake failure. Plain HTTP to the port is answered 400 by Tomcat.
+
+Clients should treat 4xx (except 409 `CONCURRENT_UPDATE`) as final for that report, and retry 5xx
+and transport errors with bounded backoff, then report `failed`.
+
+## 5. Security notes
+
+- The tenant is never taken from the request; `EvidenceIntake` binds the upload's own tenant
+  (ADR-0010 amendment 2).
+- With per-stage identities only the DLP identity can report `accepted`, which replaces a signed DLP
+  attestation (product-owner decision, 1.5c). Residual: compromise of the DLP host (TM-07).
+- No certificate text chosen by a caller is written to the audit store (fingerprint only); refusal
+  audit volume is bounded per reason and window, and the connector's threads and connections are
+  capped, so an exposed port cannot flood the audit log or exhaust the shared database pool through
+  this path.
+- Network policy must still restrict the pipeline port to the pipeline tasks. It is a hard
+  dependency: with 64 connections and a 5 s keep-alive, idle connections from anyone who can reach
+  the port could lock out the real stages. Review 1.5c recommends a release gate for it in 1.5c-2.
+- The `remote` audit detail is `getRemoteAddr()`, which Tomcat's RemoteIpValve may rewrite from
+  `X-Forwarded-For` for requests from internal-proxy address ranges; treat it as indicative.
+- Known follow-ups (not in 1.5c-1): certificate fingerprint in intake audit events; certificate
+  revocation; refusing to start when a production marker profile is combined with `local`/`test`.
