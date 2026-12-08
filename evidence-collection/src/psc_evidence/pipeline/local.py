@@ -17,6 +17,7 @@ import threading
 import time
 from collections import deque
 from dataclasses import dataclass, field
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import BinaryIO
 from uuid import UUID, uuid4
@@ -72,13 +73,14 @@ class LocalObjectStore:
     def head(self, key: str) -> ObjectInfo:
         path = self._path(key)
         try:
-            size = path.lstat().st_size
+            info = path.lstat()
             content_type = self._path(key, meta=True).read_text(encoding="utf-8")
         except FileNotFoundError as e:
             raise ObjectNotFoundError(key) from e
         except OSError as e:
             raise StoreUnavailableError("local store") from e
-        return ObjectInfo(size, content_type)
+        modified = datetime.fromtimestamp(int(info.st_mtime), UTC)
+        return ObjectInfo(info.st_size, content_type, modified)
 
     def open(self, key: str) -> BinaryIO:
         path = self._path(key)
@@ -217,6 +219,7 @@ class UploadRecord:
     received_size: int | None = None
     scanner_version: str | None = None
     parser_version: str | None = None
+    intermediate_sha256: str | None = None
     rejection_stage: str | None = None
     rejection_reason: str | None = None
     original_sha256: str | None = None
@@ -316,15 +319,28 @@ class InMemoryCoreIntake:
             u.rejection_reason, u.original_sha256 = reason, u.received_sha256
             return IntakeResult("rejected", True)
 
-    def parsed(self, identity: str, upload_id: UUID, parser_version: str) -> IntakeResult:
+    def parsed(
+        self, identity: str, upload_id: UUID, parser_version: str, intermediate_sha256: str
+    ) -> IntakeResult:
         with self._lock:
-            u = self._enter(identity, "parsed", upload_id, {"parserVersion": parser_version})
+            args: dict[str, object] = {
+                "parserVersion": parser_version,
+                "intermediateSha256": intermediate_sha256,
+            }
+            u = self._enter(identity, "parsed", upload_id, args)
             _require(bool(TOOL_VERSION.match(parser_version)), "INVALID_INPUT")
+            _require(
+                isinstance(intermediate_sha256, str) and bool(SHA256.match(intermediate_sha256)),
+                "INVALID_INPUT",
+            )
             if u.stage == "parsed":
-                _require(parser_version == u.parser_version, "CONFLICTING_OUTCOME")
+                _require(
+                    parser_version == u.parser_version and intermediate_sha256 == u.intermediate_sha256,
+                    "CONFLICTING_OUTCOME",
+                )
                 return IntakeResult(u.stage, False)
             _stage(u, "scanned")
-            u.stage, u.parser_version = "parsed", parser_version
+            u.stage, u.parser_version, u.intermediate_sha256 = "parsed", parser_version, intermediate_sha256
             return IntakeResult("parsed", True)
 
     def accepted(self, identity: str, upload_id: UUID, cleaned: Cleaned) -> IntakeResult:
@@ -351,11 +367,9 @@ class InMemoryCoreIntake:
             u = self._enter(identity, "rejected", upload_id, args)
             _require(IDENTITY_REJECT_STAGE.get(identity) is stage, "FORBIDDEN")
             _require(bool(REASON.match(reason)), "INVALID_INPUT")
-            _require(original_sha256 is None or bool(SHA256.match(original_sha256)), "INVALID_INPUT")
-            _require(
-                original_sha256 is None or original_sha256 == u.received_sha256,
-                "ORIGINAL_HASH_MISMATCH",
-            )
+            # Required (INTERNAL_PIPELINE_CONTRACT.md): the original as scanned.
+            _require(original_sha256 is not None and bool(SHA256.match(original_sha256)), "INVALID_INPUT")
+            _require(original_sha256 == u.received_sha256, "ORIGINAL_HASH_MISMATCH")
             sha = original_sha256 or u.received_sha256
             if u.stage == "rejected":
                 _require(
@@ -389,9 +403,15 @@ class InMemoryCoreIntake:
     def _validate(self, u: UploadRecord, c: Cleaned) -> None:
         _require(c.ruleset_version == self._ruleset_version, "DLP_RULESET_MISMATCH")
         _require(
-            c.original_sha256 is None or c.original_sha256 == u.received_sha256,
-            "ORIGINAL_HASH_MISMATCH",
+            c.original_sha256 is not None
+            and bool(SHA256.match(c.original_sha256))
+            and c.input_sha256 is not None
+            and bool(SHA256.match(c.input_sha256)),
+            "INVALID_INPUT",
         )
+        _require(c.original_sha256 == u.received_sha256, "ORIGINAL_HASH_MISMATCH")
+        # The DLP input must be the intermediate object the parser reported.
+        _require(c.input_sha256 == u.intermediate_sha256, "INPUT_HASH_MISMATCH")
         prefix = f"{u.tenant_id}/{u.upload_id}/"
         leaf = c.object_key[len(prefix) :]
         _require(
@@ -452,8 +472,8 @@ class _IdentityView:
     ) -> IntakeResult:
         return self._core.scanned(self._identity, upload_id, scanner_version, verdict, reason)
 
-    def parsed(self, upload_id: UUID, parser_version: str) -> IntakeResult:
-        return self._core.parsed(self._identity, upload_id, parser_version)
+    def parsed(self, upload_id: UUID, parser_version: str, intermediate_sha256: str) -> IntakeResult:
+        return self._core.parsed(self._identity, upload_id, parser_version, intermediate_sha256)
 
     def accepted(self, upload_id: UUID, cleaned: Cleaned) -> IntakeResult:
         return self._core.accepted(self._identity, upload_id, cleaned)

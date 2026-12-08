@@ -45,8 +45,11 @@ class EvidenceIntakeService implements EvidenceIntake {
   }
 
   @Override
-  public Result parsed(UUID uploadId, String parserVersion) {
-    return run(uploadId, IntakeSteps.PARSED, () -> steps.parsed(uploadId, parserVersion));
+  public Result parsed(UUID uploadId, String parserVersion, String intermediateSha256) {
+    return run(
+        uploadId,
+        IntakeSteps.PARSED,
+        () -> steps.parsed(uploadId, parserVersion, intermediateSha256));
   }
 
   @Override

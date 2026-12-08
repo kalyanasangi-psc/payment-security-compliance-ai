@@ -17,7 +17,7 @@ from conftest import Clamd, make_world
 from malicious_corpus import Item, corpus
 
 from psc_evidence.pipeline.ports import Stage
-from psc_evidence.pipeline.stages import PipelineConfig, run_until_idle, scan, submit
+from psc_evidence.pipeline.stages import PipelineConfig, parse, run_until_idle, scan, submit
 
 REPORT = Path(__file__).resolve().parents[2] / "build" / "malicious-gate-report.json"
 
@@ -66,7 +66,19 @@ def _check(item: Item, tmp: Path, clamd: Clamd) -> dict[str, object]:
         world.inflate(key, item.sparse_size)
         assert world.quarantine.head(key).size == item.sparse_size
     submit(world.pipeline, upload_id, key)
-    if item.swap_after_scan is not None:
+    if item.swap_intermediate is not None:
+        scanned = world.queue.receive(Stage.SCAN)
+        assert scanned is not None
+        first = [scan(world.pipeline, scanned)]
+        parse_message = world.queue.receive(Stage.PARSE)
+        assert parse_message is not None
+        first.append(parse(world.pipeline, parse_message))
+        dlp_message = world.queue.receive(Stage.DLP)
+        assert dlp_message is not None and dlp_message.intermediate_key is not None
+        world.intermediate.put(dlp_message.intermediate_key, item.swap_intermediate(), "application/json")
+        world.queue.send(Stage.DLP, dlp_message)
+        outcomes = [*first, *run_until_idle(world.pipeline)]
+    elif item.swap_after_scan is not None:
         message = world.queue.receive(Stage.SCAN)
         assert message is not None
         first = scan(world.pipeline, message)

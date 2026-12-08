@@ -137,15 +137,22 @@ class IntakeSteps {
   }
 
   @Transactional
-  public Result parsed(UUID uploadId, String parserVersion) {
+  public Result parsed(UUID uploadId, String parserVersion, String intermediateSha256) {
     Upload u = lock(uploadId);
-    require(validVersion(parserVersion), "INVALID_INPUT");
+    require(
+        validVersion(parserVersion)
+            && intermediateSha256 != null
+            && SHA256.matcher(intermediateSha256).matches(),
+        "INVALID_INPUT");
     if ("parsed".equals(u.stage())) {
-      require(parserVersion.equals(u.parserVersion()), "CONFLICTING_OUTCOME");
+      require(
+          parserVersion.equals(u.parserVersion())
+              && intermediateSha256.equals(u.intermediateSha256()),
+          "CONFLICTING_OUTCOME");
       return unchanged(u);
     }
     requireStage(u, "scanned");
-    store.markParsed(uploadId, parserVersion);
+    store.markParsed(uploadId, parserVersion, intermediateSha256);
     return applied(PARSED, uploadId, "parsed", Map.of());
   }
 
@@ -154,7 +161,7 @@ class IntakeSteps {
     Upload u = lock(uploadId);
     validate(u, cleaned);
     if ("accepted".equals(u.stage())) {
-      // Same outcome only: the stored key and every derived provenance field (hash,
+      // Same outcome only: the stored key and every derived provenance field (hashes,
       // classification, DLP outcome, rule-set version, redactions, categories, transformations)
       // must match what was recorded (review 1.5b L3, re-review item 5).
       EvidenceStore.StoredVersion stored =
@@ -167,6 +174,11 @@ class IntakeSteps {
       return unchanged(u);
     }
     requireStage(u, "parsed");
+    requireScannedOriginal(u, cleaned.originalSha256());
+    // The DLP stage read the parser's output (security review Medium): input hash = intermediate.
+    require(
+        u.intermediateSha256() != null && u.intermediateSha256().equals(cleaned.inputSha256()),
+        "INPUT_HASH_MISMATCH");
     VersionContext version =
         versions.byId(u.versionId()).orElseThrow(() -> new Refused("NOT_FOUND"));
     if (versions.lockShared(version.versionId())) {
@@ -220,10 +232,6 @@ class IntakeSteps {
     Upload u = lock(uploadId);
     require(stage != null && validReason(reason), "INVALID_INPUT");
     require(originalSha256 == null || SHA256.matcher(originalSha256).matches(), "INVALID_INPUT");
-    // A named original must be the one scanned (recorded on receipt): pipeline review H1.
-    if (originalSha256 != null && u.receivedSha256() != null) {
-      require(originalSha256.equals(u.receivedSha256()), "ORIGINAL_HASH_MISMATCH");
-    }
     String code = stage.name().toLowerCase(Locale.ROOT);
     String hash = originalSha256 != null ? originalSha256 : u.receivedSha256();
     if ("rejected".equals(u.stage())) {
@@ -241,6 +249,9 @@ class IntakeSteps {
           case DLP -> "parsed";
         };
     requireStage(u, before);
+    if (originalSha256 != null) {
+      requireScannedOriginal(u, originalSha256);
+    }
     store.markRejected(uploadId, code, reason, hash);
     return applied(REJECTED, uploadId, "rejected", Map.of("stage", code, "reason", reason));
   }
@@ -270,6 +281,19 @@ class IntakeSteps {
     if (!condition) {
       throw new Refused(code);
     }
+  }
+
+  /**
+   * A reported original must be the one scanned, i.e. the hash recorded on receipt (scan-to-parse
+   * TOCTOU, pipeline review H1). Checked only after the stage checks, so out-of-order and terminal
+   * calls keep their own codes (security review L1); a missing receipt hash is a mismatch (L2).
+   * This compares two hashes the stages report: it detects content changed between stages when the
+   * stages are honest, not a compromised parser or DLP host (TM-07 residual).
+   */
+  private static void requireScannedOriginal(Upload u, String originalSha256) {
+    require(
+        u.receivedSha256() != null && u.receivedSha256().equals(originalSha256),
+        "ORIGINAL_HASH_MISMATCH");
   }
 
   /** The call needs the upload in {@code expected}; anything else is out of order or terminal. */
@@ -307,12 +331,11 @@ class IntakeSteps {
         c.integritySha256() != null && SHA256.matcher(c.integritySha256()).matches(),
         "INVALID_INPUT");
     require(CLASSIFICATIONS.contains(c.classification()), "INVALID_INPUT");
-    // The content accepted descends from the bytes that were scanned: the original hash must be
-    // the one recorded on receipt (scan-to-parse TOCTOU, pipeline review H1).
+    // Format only here; equality with the recorded hashes is checked after the stage checks.
     require(
         c.originalSha256() != null && SHA256.matcher(c.originalSha256()).matches(),
         "INVALID_INPUT");
-    require(c.originalSha256().equals(u.receivedSha256()), "ORIGINAL_HASH_MISMATCH");
+    require(c.inputSha256() != null && SHA256.matcher(c.inputSha256()).matches(), "INVALID_INPUT");
     require(c.categories().size() <= 32, "INVALID_INPUT");
     for (String category : c.categories()) {
       require(category != null && CATEGORY.matcher(category).matches(), "INVALID_INPUT");
@@ -373,6 +396,8 @@ class IntakeSteps {
     pipeline.put("scannerVersion", u.scannerVersion());
     pipeline.put("parserVersion", u.parserVersion());
     pipeline.put("uploadId", u.id().toString());
+    pipeline.put("originalSha256", c.originalSha256());
+    pipeline.put("intermediateSha256", c.inputSha256());
     ObjectNode dlp = pipeline.putObject("dlp");
     dlp.put("recogniserVersion", c.rulesetVersion());
     dlp.put("outcome", c.dlpOutcome().name().toLowerCase(Locale.ROOT));

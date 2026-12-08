@@ -191,7 +191,14 @@ class PipelineIntakeTest extends IntegrationTest {
                 "version", "1.0.0",
                 "at", "2026-12-07T10:00:00Z")),
         "originalSha256",
-        EvidenceFlow.sha256("synthetic-original-" + uploadId));
+        EvidenceFlow.sha256("synthetic-original-" + uploadId),
+        "inputSha256",
+        EvidenceFlow.intermediate(uploadId));
+  }
+
+  private static Map<String, Object> parsedBody(UUID uploadId) {
+    return body(
+        "parserVersion", "parser-1.0.0", "intermediateSha256", EvidenceFlow.intermediate(uploadId));
   }
 
   private static String fingerprint(TestCa.Issued issued) throws Exception {
@@ -220,7 +227,7 @@ class PipelineIntakeTest extends IntegrationTest {
 
     // Out of order through HTTP: 409 with the intake's code.
     assertThat(
-            status(parser.report(uploadId, "parsed", body("parserVersion", "parser-1.0.0")), 409)
+            status(parser.report(uploadId, "parsed", parsedBody(uploadId)), 409)
                 .path("code")
                 .asString())
         .isEqualTo("STAGE_ORDER");
@@ -249,7 +256,7 @@ class PipelineIntakeTest extends IntegrationTest {
         scanner.report(
             uploadId, "scanned", body("scannerVersion", "clamav-1.4.3", "verdict", "clean")),
         200);
-    status(parser.report(uploadId, "parsed", body("parserVersion", "parser-1.0.0")), 200);
+    status(parser.report(uploadId, "parsed", parsedBody(uploadId)), 200);
     JsonNode done = status(dlp.report(uploadId, "accepted", accepted(tenant, uploadId)), 200);
     assertThat(done.path("stage").asString()).isEqualTo("accepted");
     UUID evidenceId = UUID.fromString(done.path("evidenceId").asString());
@@ -307,7 +314,12 @@ class PipelineIntakeTest extends IntegrationTest {
         scanner.report(
             uploadId, "scanned", body("scannerVersion", "clamav-1.4.3", "verdict", "clean")),
         200);
-    status(parser.report(uploadId, "parsed", body("parserVersion", "parser-1.0.0")), 200);
+    // Out of order with a wrong hash: the stage code wins, so no hash oracle (review L1).
+    Map<String, Object> early = new LinkedHashMap<>(accepted(tenant, uploadId));
+    early.put("originalSha256", EvidenceFlow.sha256("swapped-after-scan"));
+    assertThat(status(dlp.report(uploadId, "accepted", early), 409).path("code").asString())
+        .isEqualTo("STAGE_ORDER");
+    status(parser.report(uploadId, "parsed", parsedBody(uploadId)), 200);
 
     // Content swapped between scan and parse: the DLP report names another original. 409, audited.
     Map<String, Object> swapped = new LinkedHashMap<>(accepted(tenant, uploadId));
@@ -332,12 +344,130 @@ class PipelineIntakeTest extends IntegrationTest {
         .isEqualTo("INVALID_INPUT");
     assertThat(stage(uploadId)).isEqualTo("parsed");
 
-    // The hash recorded on receipt: accepted.
+    // The hash recorded on receipt: accepted, and recorded in the version's provenance (L3).
+    JsonNode done = status(dlp.report(uploadId, "accepted", accepted(tenant, uploadId)), 200);
+    assertThat(done.path("stage").asString()).isEqualTo("accepted");
     assertThat(
-            status(dlp.report(uploadId, "accepted", accepted(tenant, uploadId)), 200)
-                .path("stage")
+            Fixtures.text(
+                "SELECT provenance #>> '{pipeline,originalSha256}' FROM psc.evidence_version"
+                    + " WHERE upload_id = ?",
+                uploadId))
+        .isEqualTo(original(uploadId));
+    // A replay naming another original is a conflicting report, not a new acceptance.
+    Map<String, Object> replay = new LinkedHashMap<>(accepted(tenant, uploadId));
+    replay.put("originalSha256", EvidenceFlow.sha256("swapped-after-scan"));
+    assertThat(status(dlp.report(uploadId, "accepted", replay), 409).path("code").asString())
+        .isEqualTo("CONFLICTING_OUTCOME");
+  }
+
+  @Test
+  void theDlpInputMustBeTheParsersRecordedOutput() throws Exception {
+    UUID tenant = world.tenant.id();
+    UUID uploadId = EvidenceFlow.upload(world.manager, assessmentId, "SDS-1.1");
+    status(scanner.report(uploadId, "received", received(uploadId)), 200);
+    status(
+        scanner.report(
+            uploadId, "scanned", body("scannerVersion", "clamav-1.4.3", "verdict", "clean")),
+        200);
+
+    // parsed needs the intermediate hash: missing is 400, malformed is refused by the intake.
+    assertThat(
+            parser.report(uploadId, "parsed", body("parserVersion", "parser-1.0.0")).statusCode())
+        .isEqualTo(400);
+    assertThat(
+            status(
+                    parser.report(
+                        uploadId,
+                        "parsed",
+                        body("parserVersion", "parser-1.0.0", "intermediateSha256", "ABC")),
+                    409)
+                .path("code")
                 .asString())
-        .isEqualTo("accepted");
+        .isEqualTo("INVALID_INPUT");
+    status(parser.report(uploadId, "parsed", parsedBody(uploadId)), 200);
+    assertThat(
+            Fixtures.text(
+                "SELECT intermediate_sha256 FROM psc.evidence_upload WHERE id = ?", uploadId))
+        .isEqualTo(EvidenceFlow.intermediate(uploadId));
+    // A replay naming another intermediate is a conflicting report.
+    assertThat(
+            status(
+                    parser.report(
+                        uploadId,
+                        "parsed",
+                        body(
+                            "parserVersion",
+                            "parser-1.0.0",
+                            "intermediateSha256",
+                            EvidenceFlow.sha256("other-output"))),
+                    409)
+                .path("code")
+                .asString())
+        .isEqualTo("CONFLICTING_OUTCOME");
+
+    // The DLP stage read something other than the parser's output: 409, audited.
+    Map<String, Object> swapped = new LinkedHashMap<>(accepted(tenant, uploadId));
+    swapped.put("inputSha256", EvidenceFlow.sha256("written-after-parse"));
+    assertThat(status(dlp.report(uploadId, "accepted", swapped), 409).path("code").asString())
+        .isEqualTo("INPUT_HASH_MISMATCH");
+    assertThat(
+            Fixtures.count(
+                "SELECT count(*) FROM psc.audit_event WHERE subject_id = ? AND outcome = 'denied'"
+                    + " AND action = 'evidenceAccepted'"
+                    + " AND details ->> 'reason' = 'INPUT_HASH_MISMATCH'"
+                    + " AND details ->> 'identity' = 'dlp'",
+                uploadId.toString()))
+        .isEqualTo(1);
+    Map<String, Object> missing = new LinkedHashMap<>(accepted(tenant, uploadId));
+    missing.remove("inputSha256");
+    assertThat(dlp.report(uploadId, "accepted", missing).statusCode()).isEqualTo(400);
+    assertThat(stage(uploadId)).isEqualTo("parsed");
+
+    // The parser's output: accepted, with both hashes in the version's provenance.
+    status(dlp.report(uploadId, "accepted", accepted(tenant, uploadId)), 200);
+    assertThat(
+            Fixtures.text(
+                "SELECT provenance #>> '{pipeline,intermediateSha256}' FROM psc.evidence_version"
+                    + " WHERE upload_id = ?",
+                uploadId))
+        .isEqualTo(EvidenceFlow.intermediate(uploadId));
+    // The database keeps the recorded hash once written (V12).
+    assertThatThrownBy(() ->
+            Fixtures.exec(
+                "UPDATE psc.evidence_upload SET intermediate_sha256 = ? WHERE id = ?",
+                EvidenceFlow.sha256("rewritten"),
+                uploadId))
+        .hasStackTraceContaining("psc:upload");
+  }
+
+  @Test
+  void theDatabaseNeedsTheIntermediateHashToParseAndOnlyThen() {
+    UUID uploadId = EvidenceFlow.upload(world.manager, assessmentId, "SDS-1.1");
+    // Not before parsing.
+    assertThatThrownBy(() ->
+            Fixtures.exec(
+                "UPDATE psc.evidence_upload SET intermediate_sha256 = ? WHERE id = ?",
+                EvidenceFlow.intermediate(uploadId),
+                uploadId))
+        .hasStackTraceContaining("psc:upload_stage_order");
+    Fixtures.exec(
+        "UPDATE psc.evidence_upload SET stage = 'received', received_at = now(),"
+            + " received_sha256 = ?, received_size_bytes = ? WHERE id = ?",
+        original(uploadId),
+        EvidenceFlow.SIZE,
+        uploadId);
+    Fixtures.exec(
+        "UPDATE psc.evidence_upload SET stage = 'scanned', scanned_at = now(),"
+            + " scanner_version = 'clamav-1.4.3' WHERE id = ?",
+        uploadId);
+    // Parsing without it is refused.
+    assertThatThrownBy(() ->
+            Fixtures.exec(
+                "UPDATE psc.evidence_upload SET stage = 'parsed', parsed_at = now(),"
+                    + " parser_version = 'parser-1.0.0' WHERE id = ?",
+                uploadId))
+        .hasStackTraceContaining("psc:upload_stage_order");
+    assertThat(stage(uploadId)).isEqualTo("scanned");
   }
 
   @Test
@@ -371,10 +501,38 @@ class PipelineIntakeTest extends IntegrationTest {
                 .report(uploadId, "rejected", body("stage", "parse", "reason", "archive_ratio"))
                 .statusCode())
         .isEqualTo(400);
+    // Malformed: refused by the intake.
+    assertThat(
+            status(
+                    parser.report(
+                        uploadId,
+                        "rejected",
+                        body(
+                            "stage", "parse",
+                            "reason", "archive_ratio_exceeded",
+                            "originalSha256", "ABC")),
+                    409)
+                .path("code")
+                .asString())
+        .isEqualTo("INVALID_INPUT");
+    // Out of order with a wrong hash (DLP before parsing): the stage code wins (review L1).
+    assertThat(
+            status(
+                    dlp.report(
+                        uploadId,
+                        "rejected",
+                        body(
+                            "stage", "dlp",
+                            "reason", "prohibited_track_data",
+                            "originalSha256", EvidenceFlow.sha256("swapped-after-scan"))),
+                    409)
+                .path("code")
+                .asString())
+        .isEqualTo("STAGE_ORDER");
     assertThat(stage(uploadId)).isEqualTo("scanned");
 
     // The same check for the DLP identity.
-    status(parser.report(uploadId, "parsed", body("parserVersion", "parser-1.0.0")), 200);
+    status(parser.report(uploadId, "parsed", parsedBody(uploadId)), 200);
     Map<String, Object> dlpSwapped =
         body(
             "stage", "dlp",
@@ -397,6 +555,9 @@ class PipelineIntakeTest extends IntegrationTest {
     assertThat(
             Fixtures.text("SELECT original_sha256 FROM psc.evidence_upload WHERE id = ?", uploadId))
         .isEqualTo(original(uploadId));
+    // A replay naming another original is a conflicting report.
+    assertThat(status(dlp.report(uploadId, "rejected", dlpSwapped), 409).path("code").asString())
+        .isEqualTo("CONFLICTING_OUTCOME");
   }
 
   @Test
@@ -407,7 +568,7 @@ class PipelineIntakeTest extends IntegrationTest {
         scanner.report(
             uploadId, "scanned", body("scannerVersion", "clamav-1.4.3", "verdict", "clean")),
         200);
-    status(parser.report(uploadId, "parsed", body("parserVersion", "parser-1.0.0")), 200);
+    status(parser.report(uploadId, "parsed", parsedBody(uploadId)), 200);
     JsonNode rejected =
         status(
             dlp.report(
@@ -478,7 +639,7 @@ class PipelineIntakeTest extends IntegrationTest {
         scanner.report(
             spoofed, "scanned", body("scannerVersion", "clamav-1.4.3", "verdict", "clean")),
         200);
-    status(parser.report(spoofed, "parsed", body("parserVersion", "parser-1.0.0")), 200);
+    status(parser.report(spoofed, "parsed", parsedBody(spoofed)), 200);
     JsonNode spoof =
         status(
             parser.post(
@@ -539,7 +700,7 @@ class PipelineIntakeTest extends IntegrationTest {
         scanner.report(
             uploadId, "scanned", body("scannerVersion", "clamav-1.4.3", "verdict", "clean")),
         200);
-    status(parser.report(uploadId, "parsed", body("parserVersion", "parser-1.0.0")), 200);
+    status(parser.report(uploadId, "parsed", parsedBody(uploadId)), 200);
 
     record Attempt(
         Caller caller,
@@ -552,7 +713,7 @@ class PipelineIntakeTest extends IntegrationTest {
     String at = "stage_not_permitted";
     Map<String, Object> scanned =
         body("scannerVersion", "clamav-1.4.3", "verdict", "rejected", "reason", "x");
-    Map<String, Object> parsed = body("parserVersion", "parser-1.0.0");
+    Map<String, Object> parsed = parsedBody(uploadId);
     // Every combination outside the final table (scanner: received, scanned, failed; parser:
     // parsed, rejected at parse, failed; dlp: accepted, rejected at dlp, failed).
     List<Attempt> refused =

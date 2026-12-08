@@ -11,8 +11,10 @@ against a dedicated CA file and the host name is checked. Wire contract (mirrors
 * 404 / 409 (and other 4xx) problem+json with a stable ``code``: refused, never retried.
 * 408, 425, 429, 5xx, a 4xx without a problem ``code`` (a proxy's), timeouts and connection or
   TLS failures: unavailable (retried by the stage).
-* ``accepted`` also carries ``originalSha256``: the hash of the original as scanned, which Core
-  compares with the hash recorded by ``received``.
+* ``parsed`` carries ``intermediateSha256`` (the intermediate object the parser wrote);
+  ``accepted`` carries ``originalSha256`` (the original as scanned; Core compares it with the hash
+  recorded by ``received``) and ``inputSha256`` (the intermediate bytes the DLP stage read; Core
+  compares it with ``intermediateSha256``). See INTERNAL_PIPELINE_CONTRACT.md.
 
 No body carries a tenant, content, a signature name or a file name.
 """
@@ -71,8 +73,9 @@ class HttpsCoreIntake:
         body = {"scannerVersion": scanner_version, "verdict": verdict.value, "reason": reason}
         return self._post(upload_id, "scanned", body)
 
-    def parsed(self, upload_id: UUID, parser_version: str) -> IntakeResult:
-        return self._post(upload_id, "parsed", {"parserVersion": parser_version})
+    def parsed(self, upload_id: UUID, parser_version: str, intermediate_sha256: str) -> IntakeResult:
+        body = {"parserVersion": parser_version, "intermediateSha256": intermediate_sha256}
+        return self._post(upload_id, "parsed", body)
 
     def accepted(self, upload_id: UUID, cleaned: Cleaned) -> IntakeResult:
         return self._post(upload_id, "accepted", accepted_body(cleaned))
@@ -119,6 +122,7 @@ def accepted_body(cleaned: Cleaned) -> dict[str, Any]:
         "redactionCount": cleaned.redaction_count,
         "categories": list(cleaned.categories),
         "originalSha256": cleaned.original_sha256,
+        "inputSha256": cleaned.input_sha256,
         "transformations": [
             {
                 "step": t.step,

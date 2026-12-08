@@ -119,6 +119,14 @@ def floats_json() -> bytes:
     return b"[" + b",".join([b"1.5"] * 8_000_000) + b"]"  # ~32 MB of text, ~260 MB as objects
 
 
+def substituted_intermediate() -> bytes:
+    """A well-formed parse output that the parser never wrote."""
+    return (
+        b'{"document":{"format":"text","units":[{"content":"substituted","format":"text","name":""}]},'
+        b'"parserVersion":"psc-parser-1.0.0"}'
+    )
+
+
 def _writes_output(payload: str) -> tuple[str, ...]:
     """A stand-in child that writes ``payload`` as its output and exits 0 (hostile output)."""
     script = f"import sys; a=sys.argv; open(a[a.index('--out')+1],'w').write({payload!r})"
@@ -150,6 +158,8 @@ class Item:
     swap_after_scan: Callable[[], bytes] | None = None
     # Extends the stored object to this size as a sparse file (fast, no large buffers).
     sparse_size: int | None = None
+    # Replaces the intermediate object between the parse and DLP stages.
+    swap_intermediate: Callable[[], bytes] | None = None
 
 
 def corpus() -> list[Item]:
@@ -384,6 +394,16 @@ def corpus() -> list[Item]:
             codes.OBJECT_CHANGED,
             status="failed",
             swap_after_scan=eicar,
+        ),
+        # The intermediate object is replaced between parse and DLP (a parser-output substitution).
+        Item(
+            "swap_intermediate",
+            lambda: text,
+            "text/plain",
+            "dlp",
+            codes.OBJECT_CHANGED,
+            status="failed",
+            swap_intermediate=substituted_intermediate,
         ),
         Item(
             "parser_crash",

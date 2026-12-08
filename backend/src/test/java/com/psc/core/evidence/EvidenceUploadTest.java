@@ -220,7 +220,7 @@ class EvidenceUploadTest extends IntegrationTest {
     intake.scanned(uploadId, "scanner-1.0.0", EvidenceIntake.Verdict.CLEAN, null);
     assertThat(EvidenceFlow.status(uploader, uploadId).path("stage").asString())
         .isEqualTo("parsing");
-    intake.parsed(uploadId, "parser-1.0.0");
+    intake.parsed(uploadId, "parser-1.0.0", EvidenceFlow.intermediate(uploadId));
     assertThat(EvidenceFlow.status(uploader, uploadId).path("stage").asString()).isEqualTo("dlp");
     assertThat(requirement(uploader, assessmentId, "SDS-1.1").path("evidenceCollection").asString())
         .isEqualTo("not_requested");
@@ -301,7 +301,9 @@ class EvidenceUploadTest extends IntegrationTest {
     String hash = EvidenceFlow.sha256("synthetic-original-" + uploadId);
 
     // Out of order: parsed before scanned.
-    assertRefused(() -> intake.parsed(uploadId, "parser-1.0.0"), "STAGE_ORDER");
+    assertRefused(
+        () -> intake.parsed(uploadId, "parser-1.0.0", EvidenceFlow.intermediate(uploadId)),
+        "STAGE_ORDER");
     assertThat(intake.received(uploadId, hash, SIZE).changed()).isTrue();
     // Same outcome replayed: no-op. A conflicting hash: refused.
     assertThat(intake.received(uploadId, hash, SIZE).changed()).isFalse();
@@ -317,7 +319,7 @@ class EvidenceUploadTest extends IntegrationTest {
     assertThat(
             intake.scanned(uploadId, "scanner-1.0.0", EvidenceIntake.Verdict.CLEAN, null).changed())
         .isFalse();
-    intake.parsed(uploadId, "parser-1.0.0");
+    intake.parsed(uploadId, "parser-1.0.0", EvidenceFlow.intermediate(uploadId));
     UUID evidenceId =
         intake.accepted(uploadId, EvidenceFlow.cleaned(tenant, uploadId)).evidenceId();
     // Accepted again with the same content: no-op with the same record.
@@ -339,7 +341,8 @@ class EvidenceUploadTest extends IntegrationTest {
                     original.redactionCount(),
                     original.categories(),
                     original.transformations(),
-                    original.originalSha256())),
+                    original.originalSha256(),
+                    original.inputSha256())),
         "CONFLICTING_OUTCOME");
     // Same key and hash but different transformations: refused (re-review item 5).
     assertRefused(
@@ -357,7 +360,8 @@ class EvidenceUploadTest extends IntegrationTest {
                     List.of(
                         new EvidenceIntake.Transformation(
                             "parse", "parser", "9.9.9", java.time.Instant.EPOCH)),
-                    original.originalSha256())),
+                    original.originalSha256(),
+                    original.inputSha256())),
         "CONFLICTING_OUTCOME");
     // After terminal: refused.
     assertRefused(() -> intake.failed(uploadId, "parser_crashed"), "UPLOAD_TERMINAL");
@@ -470,7 +474,8 @@ class EvidenceUploadTest extends IntegrationTest {
                     valid.redactionCount(),
                     valid.categories(),
                     valid.transformations(),
-                    valid.originalSha256())),
+                    valid.originalSha256(),
+                    valid.inputSha256())),
         "INVALID_OBJECT_KEY");
     assertThat(Fixtures.text("SELECT stage FROM psc.evidence_upload WHERE id = ?", uploadId))
         .isEqualTo("parsed");

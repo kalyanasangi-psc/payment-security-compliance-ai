@@ -83,7 +83,7 @@ class PipelineIntakeController {
 
   record ScannedBody(@NotNull String scannerVersion, @NotNull WireVerdict verdict, String reason) {}
 
-  record ParsedBody(@NotNull String parserVersion) {}
+  record ParsedBody(@NotNull String parserVersion, @NotNull String intermediateSha256) {}
 
   record TransformationBody(
       @NotNull String step, @NotNull String tool, @NotNull String version, @NotNull Instant at) {}
@@ -97,7 +97,8 @@ class PipelineIntakeController {
       @NotNull Integer redactionCount,
       @NotNull @Size(max = 64) List<@NotNull String> categories,
       @NotNull @Size(max = 32) List<@NotNull @Valid TransformationBody> transformations,
-      @NotNull String originalSha256) {}
+      @NotNull String originalSha256,
+      @NotNull String inputSha256) {}
 
   record RejectedBody(
       @NotNull WireStage stage, @NotNull String reason, @NotNull String originalSha256) {}
@@ -139,7 +140,8 @@ class PipelineIntakeController {
   @PipelineAuthz(value = "pipelineParsed", identities = PipelineIdentity.PARSER)
   StageResult parsed(
       PipelineIdentity identity, @PathVariable UUID uploadId, @Valid @RequestBody ParsedBody body) {
-    return call(identity, () -> intake.parsed(uploadId, body.parserVersion()));
+    return call(
+        identity, () -> intake.parsed(uploadId, body.parserVersion(), body.intermediateSha256()));
   }
 
   @PostMapping("/accepted")
@@ -160,7 +162,8 @@ class PipelineIntakeController {
             body.transformations().stream()
                 .map(t -> new Transformation(t.step(), t.tool(), t.version(), t.at()))
                 .toList(),
-            body.originalSha256());
+            body.originalSha256(),
+            body.inputSha256());
     return call(identity, () -> intake.accepted(uploadId, cleaned));
   }
 

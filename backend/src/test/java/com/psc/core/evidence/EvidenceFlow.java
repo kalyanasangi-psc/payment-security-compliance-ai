@@ -40,6 +40,11 @@ final class EvidenceFlow {
     }
   }
 
+  /** The synthetic hash a parser reports for an upload's intermediate output. */
+  static String intermediate(UUID uploadId) {
+    return sha256("synthetic-intermediate-" + uploadId);
+  }
+
   static String body(String assessmentId, List<String> requirementIds, long sizeBytes) {
     Map<String, Object> body = new LinkedHashMap<>();
     body.put("assessmentId", assessmentId);
@@ -67,7 +72,7 @@ final class EvidenceFlow {
     String hash = sha256("synthetic-original-" + uploadId);
     intake.received(uploadId, hash, SIZE);
     intake.scanned(uploadId, "scanner-1.0.0", Verdict.CLEAN, null);
-    intake.parsed(uploadId, "parser-1.0.0");
+    intake.parsed(uploadId, "parser-1.0.0", intermediate(uploadId));
     return hash;
   }
 
@@ -87,7 +92,8 @@ final class EvidenceFlow {
         redacted ? List.of("pan") : List.of(),
         List.of(
             new Transformation("parse", "parser", "1.0.0", Instant.parse("2026-12-07T10:00:00Z"))),
-        sha256("synthetic-original-" + uploadId));
+        sha256("synthetic-original-" + uploadId),
+        intermediate(uploadId));
   }
 
   /** Runs the whole pipeline to accepted and returns the evidence id. */

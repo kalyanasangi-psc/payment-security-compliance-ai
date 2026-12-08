@@ -189,17 +189,24 @@ class _Upload:
     quarantine_key: str
     intermediate_key: str | None
     sha256: str | None
+    intermediate_sha256: str | None
 
     @property
     def prefix(self) -> str:
         return f"{self.tenant}/{self.upload_id}/"
 
-    def message(self, intermediate_key: str | None = None, sha256: str | None = None) -> Message:
+    def message(
+        self,
+        intermediate_key: str | None = None,
+        sha256: str | None = None,
+        intermediate_sha256: str | None = None,
+    ) -> Message:
         return Message(
             self.upload_id,
             self.quarantine_key,
             intermediate_key or self.intermediate_key,
             sha256 or self.sha256,
+            intermediate_sha256 or self.intermediate_sha256,
         )
 
     def require_scanned(self, sha256: str) -> None:
@@ -218,9 +225,17 @@ def _upload(message: Message) -> _Upload:
     parts = key.split("/")
     if len(parts) != 3 or parts[1] != str(message.upload_id) or str(UUID(parts[0])) != parts[0]:
         raise InvalidKeyError("quarantine key does not match the upload")
-    if message.sha256 is not None and not SHA256.match(message.sha256):
-        raise InvalidKeyError("invalid sha256 in message")
-    upload = _Upload(message.upload_id, parts[0], key, message.intermediate_key, message.sha256)
+    for digest in (message.sha256, message.intermediate_sha256):
+        if digest is not None and not SHA256.match(digest):
+            raise InvalidKeyError("invalid sha256 in message")
+    upload = _Upload(
+        message.upload_id,
+        parts[0],
+        key,
+        message.intermediate_key,
+        message.sha256,
+        message.intermediate_sha256,
+    )
     if message.intermediate_key is not None:
         leaf = validate_key(message.intermediate_key).removeprefix(upload.prefix)
         if leaf == message.intermediate_key or not _INTERMEDIATE_LEAF.match(leaf):
@@ -408,31 +423,25 @@ def _parse_body(p: Pipeline, u: _Upload, intake: CoreIntake, cleanup: _Cleanup) 
         intake.rejected(u.upload_id, RejectionStage.PARSE, reason, sha256)
         _delete_upload_objects(p, Stage.PARSE, u)
         return StageOutcome(Stage.PARSE, u.upload_id, "rejected", reason)
-    # The validated document bytes as the child wrote them, wrapped without re-serialising.
-    envelope = b"".join(
-        (
-            b'{"document":',
-            result.output,
-            b',"parsedAt":',
-            dumps(p.clock().isoformat()),
-            b',"parserVersion":',
-            dumps(PARSER_VERSION),
-            b"}",
-        )
-    )
+    # The validated document bytes as the child wrote them, wrapped without re-serialising. The
+    # bytes depend only on the input and the parser version (no timestamp): a redelivered parse
+    # reports the same intermediateSha256, which Core treats as a replay, not a conflict. The
+    # parse time is the intermediate object's write time (read by the DLP stage).
+    envelope = b"".join((b'{"document":', result.output, b',"parserVersion":', dumps(PARSER_VERSION), b"}"))
+    intermediate_sha256 = hashlib.sha256(envelope).hexdigest()
     # A key per invocation: a redelivered parse message never overwrites or deletes the
     # intermediate object another invocation handed to the DLP stage.
     intermediate_key = f"{u.prefix}parsed-{uuid4().hex}"
     p.intermediate.put(intermediate_key, envelope, "application/json")
     cleanup.on_error(lambda: p.intermediate.delete(intermediate_key))
-    parsed = intake.parsed(u.upload_id, PARSER_VERSION)
+    parsed = intake.parsed(u.upload_id, PARSER_VERSION, intermediate_sha256)
     return _forward(
         p,
         Stage.PARSE,
         Stage.DLP,
         u,
         parsed.changed,
-        u.message(intermediate_key),
+        u.message(intermediate_key, intermediate_sha256=intermediate_sha256),
         cleanup,
         discard=lambda: p.intermediate.delete(intermediate_key),
     )
@@ -449,12 +458,18 @@ class _DlpVerdict:
 def _dlp_body(p: Pipeline, u: _Upload, intake: CoreIntake, cleanup: _Cleanup) -> StageOutcome:
     if u.intermediate_key is None:
         raise _FailedError(codes.DLP_INPUT_INVALID)
+    info = p.intermediate.head(u.intermediate_key)
     raw = p.intermediate.get(u.intermediate_key, p.config.parser_limits.output_cap + 4096)
+    # Bind the DLP input to the parser's output: hash what was read, not what the message says.
+    # Core checks the same hash against the parser's report (inputSha256, INPUT_HASH_MISMATCH).
+    input_sha256 = hashlib.sha256(raw).hexdigest()
+    if u.intermediate_sha256 is None or input_sha256 != u.intermediate_sha256:
+        raise _FailedError(codes.OBJECT_CHANGED)
+    parsed_at = info.modified or p.clock()
     try:
         envelope = loads(raw)
-        if not isinstance(envelope, dict):
+        if not isinstance(envelope, dict) or set(envelope) != {"document", "parserVersion"}:
             raise TypeError("envelope")
-        parsed_at = datetime.fromisoformat(envelope["parsedAt"])
         document = validate_document(envelope["document"], p.config.parser_limits.archive_max_entries + 1)
     except (ValueError, KeyError, TypeError, RecursionError):
         raise _FailedError(codes.DLP_INPUT_INVALID) from None
@@ -485,6 +500,7 @@ def _dlp_body(p: Pipeline, u: _Upload, intake: CoreIntake, cleanup: _Cleanup) ->
         categories=tuple(sorted(verdict.categories)),
         transformations=tuple(transformations),
         original_sha256=original_sha256,
+        input_sha256=input_sha256,
     )
     cleanup.evidence_key = key
 

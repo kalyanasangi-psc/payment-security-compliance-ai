@@ -142,7 +142,7 @@ def test_operations_use_the_contract_paths_and_bodies(server: Server) -> None:
     ]
     client.received(upload, "a" * 64, 12)
     client.scanned(upload, "clamav-1.5.1+db.1", Verdict.CLEAN, None)
-    client.parsed(upload, "psc-parser-1.0.0")
+    client.parsed(upload, "psc-parser-1.0.0", "e" * 64)
     client.rejected(upload, RejectionStage.DLP, "dlp_prohibited_content", "b" * 64)
     client.failed(upload, "scanner_unavailable")
     result = client.accepted(
@@ -157,6 +157,7 @@ def test_operations_use_the_contract_paths_and_bodies(server: Server) -> None:
             ("pan",),
             (Transformation("parse", "psc-parser", "1.0.0", at),),
             original_sha256="d" * 64,
+            input_sha256="f" * 64,
         ),
     )
     assert result.evidence_id == evidence and result.changed
@@ -166,7 +167,7 @@ def test_operations_use_the_contract_paths_and_bodies(server: Server) -> None:
     bodies = [r["body"] for r in server.requests]
     assert bodies[0] == {"sha256": "a" * 64, "sizeBytes": 12}
     assert bodies[1] == {"scannerVersion": "clamav-1.5.1+db.1", "verdict": "clean", "reason": None}
-    assert bodies[2] == {"parserVersion": "psc-parser-1.0.0"}
+    assert bodies[2] == {"parserVersion": "psc-parser-1.0.0", "intermediateSha256": "e" * 64}
     assert bodies[3] == {"stage": "dlp", "reason": "dlp_prohibited_content", "originalSha256": "b" * 64}
     assert bodies[4] == {"reason": "scanner_unavailable"}
     assert bodies[5] == {
@@ -178,6 +179,7 @@ def test_operations_use_the_contract_paths_and_bodies(server: Server) -> None:
         "redactionCount": 2,
         "categories": ["pan"],
         "originalSha256": "d" * 64,
+        "inputSha256": "f" * 64,
         "transformations": [
             {"step": "parse", "tool": "psc-parser", "version": "1.0.0", "at": "2026-12-07T12:00:00Z"}
         ],
@@ -196,7 +198,7 @@ def test_refusals_carry_the_core_code(server: Server) -> None:
     client = _client(server)
     for expected in ("STAGE_ORDER", "UNKNOWN_UPLOAD", "PIPELINE_IDENTITY_NOT_ALLOWED"):
         with pytest.raises(IntakeRefusedError) as refused:
-            client.parsed(uuid4(), "psc-parser-1.0.0")
+            client.parsed(uuid4(), "psc-parser-1.0.0", "e" * 64)
         assert refused.value.code == expected
 
 

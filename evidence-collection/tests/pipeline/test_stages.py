@@ -11,11 +11,11 @@ import subprocess  # noqa: S404 - a parser parent to kill
 import sys
 import time
 from pathlib import Path
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import pytest
 from conftest import Clamd, UnavailableScanner, World, make_world, sha256
-from malicious_corpus import eicar
+from malicious_corpus import eicar, substituted_intermediate
 
 from psc_evidence.pipeline.local import LocalObjectStore, LocalStageQueue
 from psc_evidence.pipeline.parser import PARSER_VERSION
@@ -415,3 +415,77 @@ def test_rejection_with_another_hash_is_refused(world: World) -> None:
     with pytest.raises(IntakeRefusedError) as refused:
         view.rejected(upload_id, RejectionStage.DLP, "dlp_prohibited_content", "b" * 64)
     assert refused.value.code == "ORIGINAL_HASH_MISMATCH"
+
+
+def _to_dlp(world: World, data: bytes) -> tuple[UUID, Message]:
+    """Runs scan and parse; returns the DLP message (not yet processed)."""
+    upload_id, key = world.upload(data, "text/csv")
+    submit(world.pipeline, upload_id, key)
+    scan(world.pipeline, world.queue.receive(Stage.SCAN))  # type: ignore[arg-type]
+    parse(world.pipeline, world.queue.receive(Stage.PARSE))  # type: ignore[arg-type]
+    message = world.queue.receive(Stage.DLP)
+    assert message is not None and message.intermediate_key and message.intermediate_sha256
+    return upload_id, message
+
+
+def test_parsed_reports_the_intermediate_hash(world: World) -> None:
+    upload_id, message = _to_dlp(world, b"a,b\n1,2\n")
+    stored = world.intermediate.get(message.intermediate_key or "", 10_000_000)
+    assert sha256(stored) == message.intermediate_sha256
+    assert world.core.uploads[upload_id].intermediate_sha256 == message.intermediate_sha256
+    dlp(world.pipeline, message)
+    cleaned, _ = _accepted(world)
+    assert cleaned.input_sha256 == message.intermediate_sha256  # type: ignore[attr-defined]
+
+
+def test_intermediate_swapped_before_dlp_is_refused(world: World) -> None:
+    upload_id, message = _to_dlp(world, b"a,b\n1,2\n")
+    world.intermediate.put(message.intermediate_key or "", substituted_intermediate(), "application/json")
+    outcome = dlp(world.pipeline, message)
+    assert (outcome.status, outcome.reason) == ("failed", "object_changed")
+    assert world.dlp.calls == 0 and world.core.accepted_uploads() == []
+    assert world.leftovers() == []
+
+
+def test_forged_intermediate_hash_is_caught_by_core(world: World) -> None:
+    upload_id, message = _to_dlp(world, b"a,b\n1,2\n")
+    forged = substituted_intermediate()
+    world.intermediate.put(message.intermediate_key or "", forged, "application/json")
+    # The message is rewritten too, so the stage's own check passes; Core still holds the hash
+    # the parser reported and refuses the acceptance.
+    outcome = dlp(world.pipeline, dataclasses.replace(message, intermediate_sha256=sha256(forged)))
+    assert (outcome.status, outcome.reason) == ("failed", "refused_input_hash_mismatch")
+    record = world.core.uploads[upload_id]
+    assert record.stage == "failed" and record.cleaned is None
+    assert world.leftovers() == []
+
+
+def test_redelivered_parse_reports_the_same_intermediate_hash(world: World) -> None:
+    upload_id, key = world.upload(b"a,b\n1,2\n", "text/csv")
+    submit(world.pipeline, upload_id, key)
+    scan(world.pipeline, world.queue.receive(Stage.SCAN))  # type: ignore[arg-type]
+    parse_message = world.queue.receive(Stage.PARSE)
+    assert parse_message is not None
+    parse(world.pipeline, parse_message)
+    first = world.queue.receive(Stage.DLP)
+    fresh = dataclasses.replace(world.pipeline)  # another worker gets the same parse message
+    assert parse(fresh, parse_message).status == "forwarded"
+    second = world.queue.receive(Stage.DLP)
+    assert first is not None and second is not None
+    assert first.intermediate_key != second.intermediate_key
+    assert first.intermediate_sha256 == second.intermediate_sha256  # Core sees a replay
+    assert world.queue.dead_letters == []
+
+
+def test_core_parsed_needs_one_intermediate_hash(world: World) -> None:
+    upload_id, _ = world.upload(b"a", "text/plain")
+    world.core.uploads[upload_id].stage = "scanned"
+    view = world.core.as_identity("parser")
+    with pytest.raises(IntakeRefusedError) as missing:
+        view.parsed(upload_id, PARSER_VERSION, "not-a-hash")
+    assert missing.value.code == "INVALID_INPUT"
+    assert view.parsed(upload_id, PARSER_VERSION, "a" * 64).changed
+    assert not view.parsed(upload_id, PARSER_VERSION, "a" * 64).changed
+    with pytest.raises(IntakeRefusedError) as other:
+        view.parsed(upload_id, PARSER_VERSION, "b" * 64)
+    assert other.value.code == "CONFLICTING_OUTCOME"

@@ -66,7 +66,7 @@ row. Each call maps to one `EvidenceIntake` method (backend `com.psc.core.eviden
 | --- | --- | --- | --- |
 | `received` | scanner | `received(uploadId, sha256, sizeBytes)` | `{"sha256": "<64 lower-case hex>", "sizeBytes": <int ≥ 1, ≤ declared size>}` |
 | `scanned` | scanner | `scanned(uploadId, scannerVersion, verdict, reason)` | `{"scannerVersion": "<tool version>", "verdict": "clean" \| "rejected", "reason": "<code>"}`; `reason` only (and required) when `rejected` |
-| `parsed` | parser | `parsed(uploadId, parserVersion)` | `{"parserVersion": "<tool version>"}` |
+| `parsed` | parser | `parsed(uploadId, parserVersion, intermediateSha256)` | `{"parserVersion": "<tool version>", "intermediateSha256": "<64 lower-case hex of the intermediate object the parser wrote>"}`; both required. Core records the hash; a replay with another hash is `409 CONFLICTING_OUTCOME` |
 | `accepted` | dlp | `accepted(uploadId, cleaned)` | see below |
 | `rejected` | parser (`stage: "parse"` only), dlp (`stage: "dlp"` only) | `rejected(uploadId, stage, reason, originalSha256)` | `{"stage": "parse" \| "dlp", "reason": "<code>", "originalSha256": "<64 lower-case hex>"}`; `originalSha256` is required and must equal the hash recorded on receipt (`409 ORIGINAL_HASH_MISMATCH` otherwise); only that hash is kept. Another stage for the caller is 403: no identity may record a verdict for a stage it did not run |
 | `failed` | scanner, parser, dlp | `failed(uploadId, reason)` | `{"reason": "<code>"}` (processing failure, not a content verdict) |
@@ -85,7 +85,8 @@ row. Each call maps to one `EvidenceIntake` method (backend `com.psc.core.eviden
   "transformations": [
     {"step": "parse", "tool": "parser", "version": "1.0.0", "at": "2026-12-07T10:00:00Z"}
   ],
-  "originalSha256": "<64 lower-case hex of the exact original bytes the scanner streamed to ClamAV>"
+  "originalSha256": "<64 lower-case hex of the exact original bytes the scanner streamed to ClamAV>",
+  "inputSha256": "<64 lower-case hex of the intermediate object the DLP stage read>"
 }
 ```
 
@@ -97,10 +98,32 @@ versions are `^[A-Za-z0-9][A-Za-z0-9._+:-]{0,63}$`; transformation `step` is one
 
 `originalSha256` is required on `accepted` and on `rejected` and must equal the hash the scanner
 reported in `received` (the hash of the bytes it scanned). Otherwise the report is refused with
-`409 ORIGINAL_HASH_MISMATCH` (audited, with the reporting identity), so a verdict about content
-that changed between scan and parse is never recorded (scan-to-parse TOCTOU, pipeline review H1).
-Missing is 400; malformed is `409 INVALID_INPUT`. A scan-stage rejection reported through
+`409 ORIGINAL_HASH_MISMATCH` (audited, with the reporting identity). This detects content that
+changed between scan and parse when the parser and DLP stages are honest (scan-to-parse TOCTOU,
+pipeline review H1); Core compares reported hashes and never sees the bytes, so a compromised parser
+or DLP host remains the TM-07 residual. The hash is checked after the stage checks: an out-of-order
+or terminal call gets `STAGE_ORDER` or `UPLOAD_TERMINAL`, and a replay naming another original gets
+`CONFLICTING_OUTCOME`. A missing receipt hash counts as a mismatch. The accepted version's
+provenance records it as `pipeline.originalSha256`. Missing is 400; malformed is
+`409 INVALID_INPUT`. A scan-stage rejection reported through
 `scanned` with `verdict: "rejected"` carries no `originalSha256`; Core keeps the receipt hash.
+
+`inputSha256` is required on `accepted` and must equal the `intermediateSha256` the parser reported
+with `parsed`; otherwise the acceptance is refused with `409 INPUT_HASH_MISMATCH` (audited, with the
+reporting identity), checked after the stage checks like the original hash. This binds the DLP
+stage's input to the parser's output (security review of the originalSha256 change, Medium). The
+accepted version's provenance records it as `pipeline.intermediateSha256`. Core stores the parser's
+hash once, only with the `scanned -> parsed` transition, which requires it (migration V12).
+
+**What these checks do and do not prove.** Core compares hashes that the stages report; it never
+sees the bytes. Together the two checks detect content that changed between scan, parse and DLP
+when every stage is honest. They do not stop a compromised parser or DLP host, which can report the
+expected hashes while writing other content (TM-07 residual).
+
+**1.5c-2 residual: quarantine-object pinning.** The quarantine object is read by key, and nothing
+yet stops it being overwritten between the scan and the parse. 1.5c-2 pins it: the quarantine
+bucket denies overwrites (or uses object lock), and the scanner reports the S3 `VersionId` it
+scanned so that later stages read exactly that version.
 
 ### Response (200)
 
@@ -146,7 +169,7 @@ unchanged. In-process calls with no pipeline caller have no `identity` detail.
 
 | Status | `code` | When | Audited |
 | --- | --- | --- | --- |
-| 400 | `INVALID_REQUEST` | malformed JSON, unknown field, missing required field, unknown enum value non-UUID `uploadId` | no (never reaches the intake) |
+| 400 | `INVALID_REQUEST` | malformed JSON, unknown field, missing required field, unknown enum value, non-UUID `uploadId` | no (never reaches the intake) |
 | 401 | `PIPELINE_UNAUTHENTICATED` | no client certificate, or leaf not valid now | yes, `pipelineAuthentication` (bounded) |
 | 403 | `PIPELINE_FORBIDDEN` | leaf not issued directly by the pipeline CA, not a client certificate, or subject not a pipeline identity | yes, `pipelineAuthentication` (bounded) |
 | 403 | `PIPELINE_IDENTITY_NOT_PERMITTED` | identity may not call this operation, or may not reject at that stage | yes, `pipeline<Operation>` |
@@ -158,6 +181,7 @@ unchanged. In-process calls with no pipeline caller have no `identity` detail.
 | 409 | `CONFLICTING_OUTCOME` | a different report for a stage already reported | yes |
 | 409 | `INVALID_INPUT` | a field fails the intake's format checks (hash, version, reason, classification, rule-set version, key prefix, rejected DLP outcome) | yes |
 | 409 | `ORIGINAL_HASH_MISMATCH` | `accepted` or `rejected` names an original other than the one scanned (recorded on receipt) | yes |
+| 409 | `INPUT_HASH_MISMATCH` | `accepted` names an input other than the intermediate the parser reported | yes |
 | 409 | `SIZE_EXCEEDS_DECLARED` | received size larger than the declared upload size | yes |
 | 409 | other intake codes (for example `VERSION_IMMUTABLE`, `NOT_FOUND`) | refused by the intake's guards | yes |
 | 409 | `CONCURRENT_UPDATE` | lock timeout; retry | no |
@@ -186,5 +210,6 @@ and transport errors with bounded backoff, then report `failed`.
   the port could lock out the real stages. Review 1.5c recommends a release gate for it in 1.5c-2.
 - The `remote` audit detail is `getRemoteAddr()`, which Tomcat's RemoteIpValve may rewrite from
   `X-Forwarded-For` for requests from internal-proxy address ranges; treat it as indicative.
-- Known follow-ups (not in 1.5c-1): certificate fingerprint in intake audit events; certificate
-  revocation; refusing to start when a production marker profile is combined with `local`/`test`.
+- Known follow-ups (not in 1.5c-1): quarantine-object pinning (S3 `VersionId` or deny overwrite,
+  1.5c-2, section 2); certificate fingerprint in intake audit events; certificate revocation;
+  refusing to start when a production marker profile is combined with `local`/`test`.

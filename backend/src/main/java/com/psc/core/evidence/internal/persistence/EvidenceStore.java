@@ -44,7 +44,8 @@ public class EvidenceStore {
       String rejectionStage,
       String rejectionReason,
       String originalSha256,
-      String failureReason) {
+      String failureReason,
+      String intermediateSha256) {
 
     public Upload {
       requirementIds = List.copyOf(requirementIds);
@@ -105,7 +106,8 @@ public class EvidenceStore {
       "SELECT id, assessment_id, version_id, requirement_ids, uploaded_by, file_name, content_type,"
           + " size_bytes, object_key, stage, received_at, received_sha256, received_size_bytes,"
           + " scanner_version, parser_version, dlp_ruleset_version, evidence_id, rejection_stage,"
-          + " rejection_reason, original_sha256, failure_reason FROM evidence_upload";
+          + " rejection_reason, original_sha256, failure_reason, intermediate_sha256"
+          + " FROM evidence_upload";
 
   private final TenantJdbc jdbc;
 
@@ -185,13 +187,14 @@ public class EvidenceStore {
             .update());
   }
 
-  public void markParsed(UUID uploadId, String parserVersion) {
+  public void markParsed(UUID uploadId, String parserVersion, String intermediateSha256) {
     guarded(() ->
         jdbc.sql(
                 "UPDATE evidence_upload SET stage = 'parsed', parsed_at = now(),"
-                    + " parser_version = :pv WHERE id = :id")
+                    + " parser_version = :pv, intermediate_sha256 = :ih WHERE id = :id")
             .param("id", uploadId)
             .param("pv", parserVersion)
+            .param("ih", intermediateSha256)
             .update());
   }
 
@@ -388,6 +391,7 @@ public class EvidenceStore {
         rs.getString("rejection_stage"),
         rs.getString("rejection_reason"),
         rs.getString("original_sha256"),
-        rs.getString("failure_reason"));
+        rs.getString("failure_reason"),
+        rs.getString("intermediate_sha256"));
   }
 }

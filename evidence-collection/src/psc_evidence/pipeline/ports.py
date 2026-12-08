@@ -66,6 +66,7 @@ class IntakeRefusedError(Exception):
 class ObjectInfo:
     size: int
     content_type: str
+    modified: datetime | None = None  # last write (S3 LastModified; file mtime locally)
 
 
 class ObjectStore(Protocol):
@@ -102,6 +103,8 @@ class Message:
     quarantine_key: str
     intermediate_key: str | None = None
     sha256: str | None = None
+    # SHA-256 of the intermediate object the parse stage wrote (and reported to Core).
+    intermediate_sha256: str | None = None
 
 
 class StageQueue(Protocol):
@@ -176,8 +179,11 @@ class Cleaned:
     categories: tuple[str, ...] = ()
     transformations: tuple[Transformation, ...] = field(default=())
     # SHA-256 of the original as scanned (wire: originalSha256); Core compares it with the hash
-    # recorded on receipt.
+    # recorded on receipt (ORIGINAL_HASH_MISMATCH).
     original_sha256: str | None = None
+    # SHA-256 of the intermediate bytes the DLP stage read (wire: inputSha256); Core compares it
+    # with the intermediateSha256 reported by parsed (INPUT_HASH_MISMATCH).
+    input_sha256: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -197,7 +203,7 @@ class CoreIntake(Protocol):
         self, upload_id: UUID, scanner_version: str, verdict: Verdict, reason: str | None
     ) -> IntakeResult: ...
 
-    def parsed(self, upload_id: UUID, parser_version: str) -> IntakeResult: ...
+    def parsed(self, upload_id: UUID, parser_version: str, intermediate_sha256: str) -> IntakeResult: ...
 
     def accepted(self, upload_id: UUID, cleaned: Cleaned) -> IntakeResult: ...
 
