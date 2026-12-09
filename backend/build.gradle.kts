@@ -165,4 +165,7 @@ tasks.named("assemble") { dependsOn(migrateJar) }
 // service ships, for log scrubbing and the assessment version pin.
 tasks.processResources {
     from("../evidence-collection/src/psc_evidence/dlp/rules/dlp-rules.json") { into("dlp") }
+    // One tool contract (increment 1.6a): Core validates tool inputs against the reviewed
+    // agent-tools.json, not a copy.
+    from("../documentation/architecture/api/agent-tools.json") { into("agentrun") }
 }

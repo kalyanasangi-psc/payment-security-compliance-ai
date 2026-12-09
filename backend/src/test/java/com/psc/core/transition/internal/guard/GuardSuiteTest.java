@@ -452,7 +452,44 @@ class GuardSuiteTest {
           .contains("GUARDRAIL_G6_CITATION_UNRESOLVED");
       assertThat(codes(ok().proposal(ai(List.of("NOPE"))).unresolved(List.of("NOPE")).verdict()))
           .contains("GUARDRAIL_G6_CITATION_UNRESOLVED");
-      assertThat(ok().proposal(ai(List.of("R-1"))).verdict().kind())
+      // Resolvable citations pass G6; the AI conclusion is then escalated for review by G16
+      // (security review 1.6a), never allowed on its own.
+      Verdict resolved = ok().proposal(ai(List.of("R-1"))).verdict();
+      assertThat(codes(resolved)).doesNotContain("GUARDRAIL_G6_CITATION_UNRESOLVED");
+      assertThat(resolved.kind()).isEqualTo(Verdict.Kind.ESCALATED);
+    }
+  }
+
+  @Nested
+  class G16 {
+    private Proposal proposal(String value, Source source) {
+      return new Proposal(
+          Dimension.FINDING,
+          value,
+          "Rationale",
+          List.of(EVIDENCE),
+          source,
+          AUTHOR,
+          List.of("R-1"),
+          false);
+    }
+
+    @Test
+    void aiConclusionsAreEscalatedForAssessorReview() {
+      for (String value : List.of("satisfied", "not_satisfied")) {
+        Verdict verdict = ok().proposal(proposal(value, Source.AI)).verdict();
+        assertThat(verdict.kind()).as(value).isEqualTo(Verdict.Kind.ESCALATED);
+        assertThat(verdict.resultingValue()).isEqualTo("assessor_review_required");
+        assertThat(verdict.review()).isEqualTo(ReviewKind.FINDING_ACCEPTANCE);
+        assertThat(codes(verdict)).containsExactly("GUARDRAIL_G16_AI_CONCLUSION_REVIEW");
+      }
+    }
+
+    @Test
+    void humanConclusionsAndAiNonConclusionsAreUnaffected() {
+      assertThat(ok().proposal(proposal("satisfied", Source.HUMAN)).verdict().kind())
+          .isEqualTo(Verdict.Kind.ALLOWED);
+      assertThat(ok().proposal(proposal("missing_evidence", Source.AI)).verdict().kind())
           .isEqualTo(Verdict.Kind.ALLOWED);
     }
   }

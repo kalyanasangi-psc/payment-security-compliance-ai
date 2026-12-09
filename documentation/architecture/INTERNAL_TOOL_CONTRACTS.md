@@ -2,8 +2,8 @@
 
 | Field | Value |
 |---|---|
-| Status | **DRAFT — pending approval at Checkpoint B** |
-| Version | 0.2 · 2026-11-30 — revised after the security review (SR-08, SR-10, SR-11, SR-13) |
+| Status | **Approved** at Checkpoint B (D-03); Phase 1 tool set implemented in increment 1.6a (§4) |
+| Version | 0.3 · 2026-12-08 — Phase 1 tool set, availability codes, transport details (1.6a); 0.2 · 2026-11-30 — revised after the security review (SR-08, SR-10, SR-11, SR-13) |
 | Sources | P12-S60 (representative tools), P09-S51 (tool guardrails), ADR-0018, ADR-0021, ADR-0025, ADR-0029 |
 | Machine-readable contract | `api/agent-tools.json` (input/output JSON Schemas per tool; this page is generated from it) |
 
@@ -16,8 +16,8 @@
 - **Output sinks:** model text reaches users only through `post_assistant_message`, `ask_clarification`, `submit_report_narrative` and rationale fields, all checked by Core (ADR-0029).
 - **Idempotency:** Idempotency-Key scoped to (tenant, run, tool, key) with a request-body hash; replay with the same body returns the original result, a different body returns 409.
 - **Outputs:** Tool results are wrapped as {trust: untrusted_tenant_content | platform, data}; tenant-derived content is always marked untrusted. Response caps: 64 KB per call, 2 MB per run segment.
-- **Errors:** problem+json with stable code: NOT_FOUND, FORBIDDEN, INVALID_INPUT, GUARDRAIL_REJECTED, VERSION_IMMUTABLE, QUOTA_EXCEEDED, TIMEOUT.
-- **Limits:** Per-run tool-call cap 500 (LLD 5.1); per-tool per-run limits below.
+- **Errors:** problem+json with stable code: NOT_FOUND, FORBIDDEN, INVALID_INPUT, GUARDRAIL_REJECTED (violations listed), VERSION_IMMUTABLE, QUOTA_EXCEEDED, CONFLICT (idempotency key reused with another body, or a state conflict such as no change), TOOL_NOT_AVAILABLE (404: in the token, but its Core module does not exist yet), TIMEOUT. Before a call is authenticated the listener answers 401 UNAUTHENTICATED (certificate, token, binding, thread or membership; one undifferentiated answer, the reason is audited), 413 PAYLOAD_TOO_LARGE or 411 LENGTH_REQUIRED.
+- **Limits:** Request body 64 KB. Per-run tool-call cap 500 (LLD 5.1), counting refused calls too; per-tool per-run limits below, counting successful calls; response 64 KB per call and 2 MB per run segment; a run segment lasts 30 minutes.
 - **Not callable by the AI:** Tools with aiCallable=false are not in any OBO scope; they are listed for P12-S60 traceability. Test submission and cancellation are human or Core actions (SR-11).
 - **Name change:** `get_pci_requirement` (P12-S60) is implemented as the generic `get_requirement` (CLAUDE.md §4).
 
@@ -87,3 +87,28 @@ Scopes are granted per graph in the OBO token (least privilege):
 | All | run:complete |
 
 `core-only` and `human-or-core-only` permissions are never placed in an OBO token.
+
+## 4. Phase 1 tool set (increment 1.6a)
+
+Core serves these tools on the internal tool listener (fourth connector, TLS 1.3, client certificate issued directly by the internal CA with the exact `ai-orchestrator` subject). `agent-tools.json` marks them `availability: implemented`; Core refuses to start if the contract and its implementation disagree, and validates inputs against the contract's schemas (tightened in 1.6a: identifier patterns that refuse URLs and ARNs, bounded citations, `decision` on scope proposals, text limits that match storage).
+
+| Tool | Envelope trust | Core path |
+|---|---|---|
+| `get_requirement` | platform | Pinned, integrity-verified pack catalogue; `packId` must be the assessment's pinned pack; structure only, no normative text |
+| `get_applicable_requirements` | platform | Deterministic requirement statuses of the run's version, paged (≤ 100) |
+| `get_evidence` | untrusted_tenant_content | Current evidence version of the run's assessment: provenance and mappings; `content.excerpts` stays empty until retrieval exists |
+| `validate_compliance_rule` | platform | Pinned rules of the requirement evaluated with the pinned runtime; nothing recorded, no status change (a read) |
+| `propose_applicability` | platform | Transition service, source `ai`, author = run initiator |
+| `save_draft_finding` | platform | Transition service, source `ai`; Satisfied / Not Satisfied must cite the requirement's own current evidence; an AI conclusion the other guards allow is escalated to `assessor_review_required` with a finding-acceptance review (G16) |
+| `propose_scope_decision` | platform | Assessment scope service (G9, G13, approval task for exclusions), source `ai`, run id and citations recorded; never replaces a person's or an accepted decision (409 CONFLICT) |
+| `propose_verification_result` | platform | Verification graph only; subject bound by Core at run start; disagreement or insufficiency is linked to the live `ai_review_request` of the requirement, raised if none |
+| `request_human_review` | platform | `ai_review_request` review task on a requirement of the version; an existing live one is returned, never cancelled or replaced; the reason is stored as untrusted text |
+| `complete_run` | platform | Ends the run segment (completed / interrupted / failed); advisory, the lifecycle is not advanced |
+
+Tokens carry the run segment (`seg`): a resume starts a new segment and earlier tokens are refused. A token whose tools exceed its graph's scope is refused. The initiator's membership must still be active, cover the product and hold a role that may start runs.
+
+Control endpoint `refresh_obo` (`POST /internal/tools/refresh_obo`, body `{}`): a fresh token for the same run, thread, graph and tools (never more), ending no later than the segment. Its response is never stored.
+
+Every other AI-callable tool returns 404 `TOOL_NOT_AVAILABLE` when the token allows it, and 403 `FORBIDDEN` otherwise; `submit_security_test` and `cancel_security_test` are never in a token. AI free text (rationale, justification, reasons, review reason, run summary) is refused when blank, when the DLP rules would change it, when it contains links or markup, or when it uses restricted vocabulary (G13). Evidence citations must be current evidence of the requirement (scope decisions: of the assessment); catalogue citations must resolve to the pinned catalogue; knowledge and rule-evaluation citations are refused until those stores exist.
+
+Graph scope table: §3, version `1`, pinned on every run.

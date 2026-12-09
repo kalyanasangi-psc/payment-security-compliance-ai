@@ -147,6 +147,37 @@ class AuthzContractTest {
     }
   }
 
+  /**
+   * The agent tool carve-out (1.6a, INTERNAL_TOOL_CONTRACTS.md): exactly one {@link
+   * com.psc.core.shared.security.AgentToolAuthz} operation, {@code POST /internal/tools/{name}},
+   * without {@link Authz} or {@link PipelineAuthz}, and absent from the public OpenAPI.
+   */
+  @Test
+  void agentToolOperationIsInternalAndSingle() {
+    JavaClasses classes =
+        new ClassFileImporter()
+            .withImportOption(ImportOption.Predefined.DO_NOT_INCLUDE_TESTS)
+            .importPackages("com.psc.core");
+    List<String> found = new ArrayList<>();
+    for (var javaClass : classes) {
+      for (JavaMethod javaMethod : javaClass.getMethods()) {
+        if (!javaMethod.isAnnotatedWith(com.psc.core.shared.security.AgentToolAuthz.class)) {
+          continue;
+        }
+        Method method = javaMethod.reflect();
+        assertThat(method.getAnnotation(Authz.class)).isNull();
+        assertThat(method.getAnnotation(PipelineAuthz.class)).isNull();
+        RequestMapping type =
+            AnnotatedElementUtils.findMergedAnnotation(
+                method.getDeclaringClass(), RequestMapping.class);
+        RequestMapping mapping =
+            AnnotatedElementUtils.findMergedAnnotation(method, RequestMapping.class);
+        found.add(mapping.method()[0].name() + " " + type.path()[0] + mapping.path()[0]);
+      }
+    }
+    assertThat(found).containsExactly("POST /internal/tools/{name}");
+  }
+
   @Test
   void everyMatrixEntryExistsInOpenApi() {
     List<String> actions = operations().values().stream().map(Operation::action).toList();

@@ -1,0 +1,462 @@
+package com.psc.core.agentrun;
+
+import static com.psc.core.agentrun.AgentToolSupport.AI;
+import static com.psc.core.agentrun.AgentToolSupport.json;
+import static com.psc.core.agentrun.AgentToolSupport.map;
+import static org.assertj.core.api.Assertions.assertThat;
+
+import com.psc.core.agentrun.AgentToolSupport.StartedRun;
+import com.psc.core.agentrun.AgentToolSupport.ToolClient;
+import com.psc.core.agentrun.internal.RecordingAgentRuntime;
+import com.psc.core.evidence.AgentEvidence;
+import com.psc.core.evidence.EvidenceIntake;
+import com.psc.core.identityaccess.internal.listener.AdminListener;
+import com.psc.core.identityaccess.internal.listener.ToolListener;
+import com.psc.core.identityaccess.internal.obo.OboTestTokens;
+import com.psc.core.support.AssessmentWorld;
+import com.psc.core.support.Browser;
+import com.psc.core.support.Fixtures;
+import com.psc.core.support.Json;
+import com.psc.core.support.OpenApiSchemas;
+import java.net.http.HttpResponse;
+import java.nio.file.Files;
+import java.util.List;
+import java.util.UUID;
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.TestInstance;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
+import tools.jackson.databind.JsonNode;
+
+/**
+ * The internal tool API end to end (increment 1.6a): a run started through the customer API, tool
+ * calls over mutual TLS with the run's OBO token, AI-sourced proposals with the initiator's
+ * attribution, refresh, completion, and listener isolation. Gate #16 is {@link ToolAbuseSuiteTest}.
+ */
+@TestInstance(TestInstance.Lifecycle.PER_CLASS)
+class AgentToolApiTest extends ToolListenerIntegrationTest {
+
+  @Value("${local.server.port}")
+  private int port;
+
+  @Autowired private ToolListener listener;
+  @Autowired private AdminListener admin;
+  @Autowired private RecordingAgentRuntime runtime;
+  @Autowired private EvidenceIntake intake;
+
+  private AssessmentWorld world;
+  private ToolClient ai;
+
+  @BeforeAll
+  void setUp() throws Exception {
+    world = new AssessmentWorld(port, Files.createTempDirectory("psc-agent-packs"), "sds-1");
+    runtime.bindCertificate(AgentToolSupport.thumbprint(AI));
+    ai = new ToolClient(AI, listener.port());
+  }
+
+  private static JsonNode data(HttpResponse<String> response, String trust) {
+    assertThat(response.statusCode()).as(response.body()).isEqualTo(200);
+    JsonNode body = Json.read(response.body());
+    assertThat(body.path("trust").asString()).isEqualTo(trust);
+    return body.path("data");
+  }
+
+  private HttpResponse<String> call(StartedRun run, String tool, Object body) {
+    return ai.call(tool, run.token(), run.threadId(), UUID.randomUUID().toString(), json(body));
+  }
+
+  @Test
+  void aRunProposesThroughTheTransitionServiceWithTheInitiatorsAttribution() {
+    var manager = world.manager;
+    String assessment = world.createAssessment(manager);
+    AgentToolSupport.toScoping(world, assessment);
+    UUID evidence =
+        AgentEvidence.accepted(intake, world.tenant.id(), world.owner, assessment, "SDS-1.1");
+
+    HttpResponse<String> started =
+        manager
+            .browser()
+            .post(
+                "/api/v1/assessments/" + assessment + "/agent-runs",
+                "{\"graph\":\"scoping_applicability\"}");
+    assertThat(started.statusCode()).as(started.body()).isEqualTo(201);
+    JsonNode view = Json.read(started.body());
+    OpenApiSchemas.assertValidResponse("startAgentRun", "201", view);
+    assertThat(view.path("status").asString()).isEqualTo("running");
+    UUID runId = UUID.fromString(view.path("runId").asString());
+    String thread = Fixtures.text("SELECT thread_id::text FROM psc.agent_run WHERE id = ?", runId);
+    var recorded = runtime.started(UUID.fromString(thread)).orElseThrow();
+    StartedRun run = new StartedRun(runId, thread, recorded.token().value());
+    // Only identifiers go to the runtime besides the token; the token is never stored or audited.
+    assertThat(recorded.input()).isEmpty();
+    assertThat(recorded.toString()).doesNotContain(run.token());
+    String signature = run.token().substring(run.token().lastIndexOf('.') + 1);
+    assertThat(
+            Fixtures.count(
+                "SELECT count(*) FROM psc.audit_event WHERE details::text LIKE ?",
+                "%" + signature + "%"))
+        .isZero();
+    // The token is bound to the run, its thread, graph and tools, and to the AI certificate.
+    JsonNode claims = OboTestTokens.claims(run.token());
+    assertThat(claims.path("threadId").asString()).isEqualTo(thread);
+    assertThat(claims.path("tenant").asString()).isEqualTo(world.tenant.id().toString());
+    assertThat(claims.path("sub").asString()).isEqualTo(manager.userId().toString());
+    assertThat(claims.path("cnf").path("x5t#S256").asString())
+        .isEqualTo(AgentToolSupport.thumbprint(AI));
+    assertThat(claims.path("tools").valueStream().map(JsonNode::asString))
+        .contains("propose_applicability", "propose_scope_decision")
+        .doesNotContain("save_draft_finding", "submit_security_test");
+
+    // Reads.
+    JsonNode requirement =
+        data(
+            call(run, "get_requirement", map("packId", world.packId, "requirementId", "SDS-1.1")),
+            "platform");
+    AgentToolSupport.assertOutput("get_requirement", requirement);
+    assertThat(requirement.path("critical").asBoolean()).isTrue();
+    JsonNode page =
+        data(call(run, "get_applicable_requirements", map("page", map("limit", 1))), "platform");
+    AgentToolSupport.assertOutput("get_applicable_requirements", page);
+    assertThat(page.path("items")).hasSize(1);
+    JsonNode next =
+        data(
+            call(
+                run,
+                "get_applicable_requirements",
+                map("page", map("limit", 1, "cursor", page.path("nextCursor").asString()))),
+            "platform");
+    assertThat(next.path("items").get(0).path("requirementId").asString()).isEqualTo("SDS-1.2");
+    JsonNode rules =
+        data(call(run, "validate_compliance_rule", map("requirementId", "SDS-1.1")), "platform");
+    AgentToolSupport.assertOutput("validate_compliance_rule", rules);
+
+    // An applicability proposal: AI-sourced, authored by the initiator, idempotent.
+    Object applicable =
+        map(
+            "requirementId", "SDS-1.1",
+            "status", "applicable",
+            "justification", "The component stores demo data at rest",
+            "citations",
+                List.of(
+                    map("kind", "catalogue", "ref", "SDS-1.1"),
+                    map("kind", "evidence", "ref", evidence.toString())));
+    String key = UUID.randomUUID().toString();
+    HttpResponse<String> proposed =
+        ai.call("propose_applicability", run.token(), thread, key, json(applicable));
+    JsonNode verdict = data(proposed, "platform");
+    AgentToolSupport.assertOutput("propose_applicability", verdict);
+    assertThat(verdict.path("verdict").asString()).isEqualTo("allowed");
+    assertThat(
+            Fixtures.count(
+                "SELECT count(*) FROM psc.status_proposal WHERE requirement_id = 'SDS-1.1'"
+                    + " AND source = 'ai' AND author_id = ? AND ? = ANY(evidence_ids)",
+                manager.userId(),
+                evidence))
+        .isEqualTo(1);
+    HttpResponse<String> replay =
+        ai.call("propose_applicability", run.token(), thread, key, json(applicable));
+    assertThat(Json.read(replay.body())).isEqualTo(Json.read(proposed.body()));
+    assertThat(
+            Fixtures.count(
+                "SELECT count(*) FROM psc.status_proposal p JOIN psc.agent_run r"
+                    + " ON r.version_id = p.version_id WHERE r.id = ? AND p.source = 'ai'",
+                runId))
+        .isEqualTo(1);
+    assertThat(
+            Fixtures.count(
+                "SELECT count(*) FROM psc.audit_event WHERE action = 'agentToolCall'"
+                    + " AND subject_id = ? AND details ->> 'tool' = 'propose_applicability'"
+                    + " AND details ->> 'outcome' IN ('success', 'replayed')",
+                runId.toString()))
+        .isEqualTo(2);
+
+    // A scope exclusion: pending approval, source ai, the initiator may not approve it.
+    JsonNode scope =
+        data(
+            call(
+                run,
+                "propose_scope_decision",
+                map(
+                    "componentRef", "marketing-site",
+                    "category", "out_of_scope_candidate",
+                    "decision", "out",
+                    "justification",
+                        "The site does not store, process or transmit account data and cannot"
+                            + " affect its security",
+                    "citations", List.of(map("kind", "catalogue", "ref", "SDS-1.1")))),
+            "platform");
+    AgentToolSupport.assertOutput("propose_scope_decision", scope);
+    assertThat(scope.path("approvalState").asString()).isEqualTo("pending");
+    assertThat(
+            Fixtures.text(
+                "SELECT source || ':' || agent_run_id || ':' || proposed_by"
+                    + " FROM psc.scope_decision WHERE id = ?::uuid",
+                scope.path("scopeDecisionId").asString()))
+        .isEqualTo("ai:" + runId + ":" + manager.userId());
+    assertThat(AssessmentWorld.task(manager, scope.path("reviewId").asString())).isNull();
+
+    // refresh_obo: a fresh token for the same run, never more tools.
+    JsonNode refreshed =
+        data(
+            ai.call("refresh_obo", run.token(), thread, UUID.randomUUID().toString(), "{}"),
+            "platform");
+    String fresh = refreshed.path("token").asString();
+    assertThat(fresh).isNotEqualTo(run.token());
+    assertThat(OboTestTokens.claims(fresh).path("tools"))
+        .isEqualTo(OboTestTokens.claims(run.token()).path("tools"));
+    StartedRun renewed = new StartedRun(runId, thread, fresh);
+
+    // complete_run is advisory: the lifecycle does not move; the run ends; later calls refused.
+    JsonNode done = data(call(renewed, "complete_run", map("outcome", "completed")), "platform");
+    AgentToolSupport.assertOutput("complete_run", done);
+    assertThat(done.path("nextState").asString()).isEqualTo("scoping");
+    assertThat(Fixtures.text("SELECT status FROM psc.agent_run WHERE id = ?", runId))
+        .isEqualTo("completed");
+    assertThat(call(renewed, "get_applicable_requirements", map()).statusCode()).isEqualTo(403);
+    JsonNode got =
+        AssessmentWorld.ok(
+            manager.browser().get("/api/v1/assessments/" + assessment + "/agent-runs/" + runId));
+    OpenApiSchemas.assertValidResponse("getAgentRun", "200", got);
+    assertThat(got.path("toolCalls").asInt()).isGreaterThanOrEqualTo(9);
+  }
+
+  @Test
+  void validationAndVerificationRunsReadUntrustedEvidenceAndEscalate() {
+    var manager = world.manager;
+    String assessment = world.createAssessment(manager);
+    UUID evidence =
+        AgentEvidence.accepted(intake, world.tenant.id(), world.owner, assessment, "SDS-1.1");
+    // G1: applicability is resolved (by a person) before any conclusion.
+    AssessmentWorld.ok(
+        AssessmentWorld.propose(
+            world.assessor, assessment, "SDS-1.1", "applicability", "applicable", "In scope"));
+    StartedRun validation =
+        AgentToolSupport.start(runtime, manager, assessment, "validation_gaps", null);
+    JsonNode record =
+        data(
+            call(validation, "get_evidence", map("evidenceId", evidence.toString())),
+            "untrusted_tenant_content");
+    AgentToolSupport.assertOutput("get_evidence", record);
+    assertThat(record.toString()).doesNotContain(world.tenant.id().toString());
+
+    // Satisfied with the requirement's own evidence is accepted for review but downgraded (G2:
+    // no extracted facts yet); the uploader and the initiator are both conflicted (G15).
+    JsonNode finding =
+        data(
+            call(
+                validation,
+                "save_draft_finding",
+                map(
+                    "requirementId", "SDS-1.1",
+                    "proposedStatus", "satisfied",
+                    "rationale", "Encryption at rest is configured for the data store",
+                    "citations",
+                        List.of(
+                            map("kind", "catalogue", "ref", "SDS-1.1"),
+                            map("kind", "evidence", "ref", evidence.toString())))),
+            "platform");
+    assertThat(finding.path("verdict").asString()).isEqualTo("downgraded");
+    assertThat(finding.path("resultingValue").asString()).isEqualTo("insufficient_evidence");
+
+    JsonNode review =
+        data(
+            call(
+                validation,
+                "request_human_review",
+                map("subjectRef", "SDS-1.1", "reason", "Statements in two documents disagree")),
+            "platform");
+    String reviewId = review.path("reviewId").asString();
+    assertThat(
+            Fixtures.text(
+                "SELECT kind || ':' || requested_by FROM psc.review_task WHERE id = ?::uuid",
+                reviewId))
+        .isEqualTo("ai_review_request:" + manager.userId());
+    // One live escalation per subject: a further request returns it and never cancels it.
+    assertThat(
+            data(
+                    call(
+                        validation,
+                        "request_human_review",
+                        map("subjectRef", "SDS-1.1", "reason", "Still ambiguous")),
+                    "platform")
+                .path("reviewId")
+                .asString())
+        .isEqualTo(reviewId);
+    assertThat(Fixtures.text("SELECT status FROM psc.review_task WHERE id = ?::uuid", reviewId))
+        .isEqualTo("open");
+
+    // G16: an AI conclusion the other guards allow is escalated, never a finding on its own; an
+    // assessor's approval applies it, and the run initiator and the uploader may not decide.
+    AssessmentWorld.ok(
+        AssessmentWorld.propose(
+            world.assessor, assessment, "SDS-1.2", "applicability", "applicable", "In scope"));
+    UUID failing =
+        AgentEvidence.accepted(intake, world.tenant.id(), world.owner, assessment, "SDS-1.2");
+    JsonNode conclusion =
+        data(
+            call(
+                validation,
+                "save_draft_finding",
+                map(
+                    "requirementId", "SDS-1.2",
+                    "proposedStatus", "not_satisfied",
+                    "rationale", "The key review record is two years old",
+                    "citations",
+                        List.of(
+                            map("kind", "catalogue", "ref", "SDS-1.2"),
+                            map("kind", "evidence", "ref", failing.toString())))),
+            "platform");
+    assertThat(conclusion.path("verdict").asString()).isEqualTo("escalated");
+    assertThat(conclusion.path("resultingValue").asString()).isEqualTo("assessor_review_required");
+    assertThat(conclusion.path("violations").get(0).path("code").asString())
+        .isEqualTo("GUARDRAIL_G16_AI_CONCLUSION_REVIEW");
+    String acceptance = conclusion.path("reviewId").asString();
+    assertThat(Fixtures.text("SELECT kind FROM psc.review_task WHERE id = ?::uuid", acceptance))
+        .isEqualTo("finding_acceptance");
+    assertThat(
+            AssessmentWorld.requirement(manager, assessment, "SDS-1.2").path("finding").asString())
+        .isEqualTo("assessor_review_required");
+    assertThat(AssessmentWorld.decide(world.assessor, acceptance, "approve").statusCode())
+        .isEqualTo(200);
+    assertThat(
+            AssessmentWorld.requirement(manager, assessment, "SDS-1.2").path("finding").asString())
+        .isEqualTo("not_satisfied");
+    AgentToolSupport.cancelIfActive(manager, assessment, validation.runId());
+
+    StartedRun verification =
+        AgentToolSupport.start(runtime, world.assessor, assessment, "verification", "SDS-1.1");
+    JsonNode verified =
+        data(
+            call(
+                verification,
+                "propose_verification_result",
+                map("outcome", "insufficient", "reasons", "Only one configuration export exists")),
+            "platform");
+    AgentToolSupport.assertOutput("propose_verification_result", verified);
+    assertThat(verified.path("reviewId").isNull()).isFalse();
+    assertThat(
+            Fixtures.count(
+                "SELECT count(*) FROM psc.verification_result WHERE run_id = ?"
+                    + " AND requirement_id = 'SDS-1.1' AND proposed_by = ?",
+                verification.runId(),
+                world.assessor.userId()))
+        .isEqualTo(1);
+    // Run initiators are conflicted on the requirement's conclusion (G15 port).
+    AgentToolSupport.cancelIfActive(manager, assessment, verification.runId());
+  }
+
+  @Test
+  void anInterruptedRunIsResumedOnlyByItsInitiatorWithAFreshToken() {
+    var manager = world.manager;
+    String assessment = world.createAssessment(manager);
+    StartedRun run = AgentToolSupport.start(runtime, manager, assessment, "reporting", null);
+    data(call(run, "complete_run", map("outcome", "interrupted")), "platform");
+    String base = "/api/v1/assessments/" + assessment + "/agent-runs/" + run.runId();
+    assertThat(world.manager2.browser().post(base + "/resume", "{}").statusCode()).isEqualTo(403);
+    // Another tenant's member, or the wrong assessment, sees nothing.
+    String other = world.createAssessment(manager);
+    assertThat(
+            manager
+                .browser()
+                .post(
+                    "/api/v1/assessments/" + other + "/agent-runs/" + run.runId() + "/resume", "{}")
+                .statusCode())
+        .isEqualTo(404);
+    JsonNode resumed = AssessmentWorld.ok(manager.browser().post(base + "/resume", "{}"));
+    OpenApiSchemas.assertValidResponse("resumeAgentRun", "200", resumed);
+    assertThat(resumed.path("status").asString()).isEqualTo("running");
+    assertThat(resumed.path("segmentNo").asInt()).isEqualTo(2);
+    String fresh = runtime.resumed(UUID.fromString(run.threadId())).orElseThrow().token().value();
+    assertThat(fresh).isNotEqualTo(run.token());
+    StartedRun renewed = new StartedRun(run.runId(), run.threadId(), fresh);
+    assertThat(call(renewed, "get_applicable_requirements", map()).statusCode()).isEqualTo(200);
+    // The interrupted segment's token stops working once the run is resumed (L2).
+    assertThat(call(run, "get_applicable_requirements", map()).statusCode()).isEqualTo(403);
+    assertThat(manager.browser().post(base + "/resume", "{}").statusCode()).isEqualTo(409);
+    JsonNode cancelled = AssessmentWorld.ok(manager.browser().post(base + "/cancel", "{}"));
+    assertThat(cancelled.path("status").asString()).isEqualTo("cancelled");
+    assertThat(runtime.cancelled(UUID.fromString(run.threadId()))).isTrue();
+    assertThat(call(renewed, "get_applicable_requirements", map()).statusCode()).isEqualTo(403);
+  }
+
+  @Test
+  void theRuntimeIsCalledAfterCommitAndItsFailuresLeaveNoOrphanRun() {
+    var manager = world.manager;
+    String assessment = world.createAssessment(manager);
+    String runs = "/api/v1/assessments/" + assessment + "/agent-runs";
+    try {
+      runtime.failOn("start");
+      UUID startKey = UUID.randomUUID();
+      HttpResponse<String> refused =
+          manager.browser().post(runs, "{\"graph\":\"reporting\"}", startKey, true);
+      assertThat(refused.statusCode()).as(refused.body()).isEqualTo(503);
+      // An idempotent replay reports the run's current state, not the stored "running" (503).
+      runtime.recover();
+      assertThat(
+              manager
+                  .browser()
+                  .post(runs, "{\"graph\":\"reporting\"}", startKey, true)
+                  .statusCode())
+          .isEqualTo(503);
+      runtime.failOn("start");
+      assertThat(
+              Fixtures.text(
+                  "SELECT string_agg(status, ',') FROM psc.agent_run WHERE assessment_id = ?::uuid",
+                  assessment))
+          .isEqualTo("failed");
+      assertThat(
+              Fixtures.count(
+                  "SELECT count(*) FROM psc.audit_event WHERE action = 'startAgentRun'"
+                      + " AND outcome = 'failure' AND subject_id = (SELECT id::text"
+                      + " FROM psc.agent_run WHERE assessment_id = ?::uuid)",
+                  assessment))
+          .isEqualTo(1);
+      runtime.recover();
+
+      StartedRun run = AgentToolSupport.start(runtime, manager, assessment, "reporting", null);
+      data(call(run, "complete_run", map("outcome", "interrupted")), "platform");
+      runtime.failOn("resume");
+      String base = runs + "/" + run.runId();
+      UUID resumeKey = UUID.randomUUID();
+      assertThat(manager.browser().post(base + "/resume", "{}", resumeKey, true).statusCode())
+          .isEqualTo(503);
+      assertThat(Fixtures.text("SELECT status FROM psc.agent_run WHERE id = ?", run.runId()))
+          .isEqualTo("failed");
+      assertThat(manager.browser().post(base + "/resume", "{}", resumeKey, true).statusCode())
+          .isEqualTo(503);
+      runtime.recover();
+
+      StartedRun other = AgentToolSupport.start(runtime, manager, assessment, "reporting", null);
+      runtime.failOn("cancel");
+      JsonNode cancelled =
+          AssessmentWorld.ok(manager.browser().post(runs + "/" + other.runId() + "/cancel", "{}"));
+      assertThat(cancelled.path("status").asString()).isEqualTo("cancelled");
+      assertThat(
+              Fixtures.count(
+                  "SELECT count(*) FROM psc.audit_event WHERE action = 'cancelAgentRun'"
+                      + " AND outcome = 'failure' AND subject_id = ?",
+                  other.runId().toString()))
+          .isEqualTo(1);
+    } finally {
+      runtime.recover();
+    }
+  }
+
+  @Test
+  void onlyTheToolListenerServesToolPathsAndItServesNothingElse() {
+    String path = "/internal/tools/get_requirement";
+    for (String variant :
+        List.of(path, "/%69nternal/tools/get_requirement", "/INTERNAL/TOOLS/get_requirement")) {
+      assertThat(world.manager.browser().post(variant, "{}").statusCode())
+          .as(variant)
+          .isEqualTo(404);
+      assertThat(new Browser(port).post(variant, "{}").statusCode()).isEqualTo(404);
+    }
+    assertThat(Browser.admin(admin.port()).post(path, "{}").statusCode()).isEqualTo(404);
+    assertThat(ai.get("/actuator/health").statusCode()).isEqualTo(404);
+    assertThat(ai.call("x", null, null, null, "{}").statusCode()).isEqualTo(401);
+    HttpResponse<String> customer = ai.call("../../api/v1/assessments", null, null, null, "{}");
+    assertThat(customer.statusCode()).isIn(400, 404);
+  }
+}

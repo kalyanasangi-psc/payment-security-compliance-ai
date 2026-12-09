@@ -1,6 +1,6 @@
 # ADR-0028 — Browser sessions, token types and transaction-bound step-up
 
-| Status | Proposed · 2026-11-30 (resolves SR-06, SR-09; supports SR-07) |
+| Status | **Approved** 2026-11-30 at Checkpoint B (D-03, `planning/APPROVAL_DECISIONS.md`); originally Proposed · 2026-11-30 (resolves SR-06, SR-09; supports SR-07) |
 |---|---|
 | Sources | P09-S47, P09-S48, P09-S53, ADR-0009, SECURITY_REVIEW |
 

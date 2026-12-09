@@ -159,7 +159,7 @@ class PipelineSecurityConfig {
         Map<String, String> who)
         throws IOException {
       Map<String, String> details = new HashMap<>(who);
-      details.put("remote", PipelineListener.clip(String.valueOf(request.getRemoteAddr())));
+      details.put("remote", MutualTls.clip(String.valueOf(request.getRemoteAddr())));
       pipeline.refusals().refuse(reason, details);
       problems.write(
           response,

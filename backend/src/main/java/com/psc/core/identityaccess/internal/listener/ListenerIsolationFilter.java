@@ -17,16 +17,16 @@ import org.springframework.web.filter.OncePerRequestFilter;
 
 /**
  * Listener isolation before any security filter (ADR-0034 §1, 1.5c): admin paths exist only on the
- * admin port, {@code /internal/**} only on the pipeline port (and nothing else there), and every
- * other path only on the customer port. Anything else is answered 404, so no listener reveals
- * another's API.
+ * admin port, {@code /internal/tools/**} only on the tool port (1.6a), the other {@code
+ * /internal/**} paths only on the pipeline port (and nothing else on either), and every other path
+ * only on the customer port. Anything else is answered 404, so no listener reveals another's API.
  */
 @Configuration(proxyBeanMethods = false)
 class ListenerIsolationFilter {
 
   @Bean
   FilterRegistrationBean<OncePerRequestFilter> listenerIsolation(
-      AdminListener admin, PipelineListener pipeline, ProblemWriter problems) {
+      AdminListener admin, PipelineListener pipeline, ToolListener tools, ProblemWriter problems) {
     OncePerRequestFilter filter =
         new OncePerRequestFilter() {
           @Override
@@ -41,11 +41,16 @@ class ListenerIsolationFilter {
                             instanceof String failed
                     ? failed
                     : request.getRequestURI();
+            boolean toolPort = tools.isTool(request);
+            boolean toolPath = ToolListener.isToolPath(uri);
             boolean pipelinePort = pipeline.isPipeline(request);
-            boolean internalPath = PipelineListener.isInternalPath(uri);
+            boolean internalPath = PipelineListener.isInternalPath(uri) && !toolPath;
             boolean adminPort = admin.isAdmin(request);
             boolean adminPath = AdminListener.isAdminPath(uri);
-            if (pipelinePort != internalPath || (!pipelinePort && adminPort != adminPath)) {
+            boolean internalPort = toolPort || pipelinePort;
+            if (toolPort != toolPath
+                || pipelinePort != internalPath
+                || (!internalPort && adminPort != adminPath)) {
               problems.write(response, HttpStatus.NOT_FOUND, "NOT_FOUND", "Resource not found");
               return;
             }

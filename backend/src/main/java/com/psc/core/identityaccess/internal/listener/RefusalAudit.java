@@ -9,7 +9,7 @@ import java.util.function.LongSupplier;
 import org.springframework.beans.factory.ObjectProvider;
 
 /**
- * Bounded audit of pre-identity refusals on the pipeline listener (security review 1.5c M1). Anyone
+ * Bounded audit of pre-identity refusals on an internal listener (security review 1.5c M1). Anyone
  * who can reach the port can cause a refusal, so each refusal reason is audited individually at
  * most {@link #PER_WINDOW} times per window; the rest are counted and recorded as one summary event
  * per reason when the next window starts. Database writes therefore stay bounded whatever the
@@ -23,13 +23,20 @@ final class RefusalAudit {
 
   private final ObjectProvider<AuditLog> audit;
   private final LongSupplier nanos;
+  private final String action;
   private final Map<String, Integer> recorded = new HashMap<>();
   private final Map<String, Long> suppressed = new HashMap<>();
   private long windowStart;
 
   RefusalAudit(ObjectProvider<AuditLog> audit, LongSupplier nanos) {
+    this(audit, nanos, ACTION);
+  }
+
+  /** A refusal audit recording under {@code action} (one per listener). */
+  RefusalAudit(ObjectProvider<AuditLog> audit, LongSupplier nanos, String action) {
     this.audit = audit;
     this.nanos = nanos;
+    this.action = action;
     this.windowStart = nanos.getAsLong();
   }
 
@@ -54,13 +61,13 @@ final class RefusalAudit {
     AuditLog log = audit.getObject();
     summary.forEach((r, n) ->
         log.recordPlatform(
-            ACTION,
+            action,
             AuditOutcome.DENIED,
             Map.of("reason", "suppressed_refusals", "suppressedReason", r, "count", n.toString())));
     if (record) {
       Map<String, String> event = new HashMap<>(details);
       event.put("reason", reason);
-      log.recordPlatform(ACTION, AuditOutcome.DENIED, event);
+      log.recordPlatform(action, AuditOutcome.DENIED, event);
     }
   }
 }

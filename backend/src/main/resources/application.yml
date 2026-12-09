@@ -126,6 +126,22 @@ psc:
       scanner: ${PSC_PIPELINE_SUBJECT_SCANNER:}
       parser: ${PSC_PIPELINE_SUBJECT_PARSER:}
       dlp: ${PSC_PIPELINE_SUBJECT_DLP:}
+  # Internal tool listener (1.6a, INTERNAL_TOOL_CONTRACTS.md): fourth port, TLS 1.3, only the AI
+  # service certificate (exact subject, common name ai-orchestrator) issued directly by the internal
+  # CA. Required outside local/test (Core refuses to start without them).
+  tools:
+    port: ${PSC_TOOLS_PORT:8083}
+    trust-store: ${PSC_TOOLS_TRUST_STORE:}
+    trust-store-password: ${PSC_TOOLS_TRUST_STORE_PASSWORD:}
+    key-store: ${PSC_TOOLS_KEY_STORE:}
+    key-store-password: ${PSC_TOOLS_KEY_STORE_PASSWORD:}
+    subject: ${PSC_TOOLS_SUBJECT:}
+  # OBO token signing key (ADR-0028 §3: its own key; Ed25519). Generated in memory in local/test;
+  # required elsewhere until KMS signing (1.7). Base64 PKCS#8 private and X.509 public key.
+  obo:
+    key-id: ${PSC_OBO_KEY_ID:}
+    private-key: ${PSC_OBO_PRIVATE_KEY:}
+    public-key: ${PSC_OBO_PUBLIC_KEY:}
 
 ---
 # Local development and tests migrate on start-up (the separate job does it elsewhere).

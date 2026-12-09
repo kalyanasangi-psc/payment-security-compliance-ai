@@ -154,7 +154,9 @@ class ModuleBoundaryTest {
           .should()
           .beAnnotatedWith(com.psc.core.shared.security.Authz.class)
           .orShould()
-          .beAnnotatedWith(com.psc.core.shared.security.PipelineAuthz.class);
+          .beAnnotatedWith(com.psc.core.shared.security.PipelineAuthz.class)
+          .orShould()
+          .beAnnotatedWith(com.psc.core.shared.security.AgentToolAuthz.class);
 
   /**
    * The pipeline carve-out is narrow: only the evidence module's internal intake adapter declares
@@ -171,6 +173,76 @@ class ModuleBoundaryTest {
           .andShould()
           .notBeAnnotatedWith(com.psc.core.shared.security.Authz.class)
           .because("internal pipeline endpoints are an explicit, reviewed carve-out (1.5c)");
+
+  /**
+   * The agent tool carve-out (1.6a) is narrow too: only the agent-run module's tool controller
+   * declares it, never together with {@code @Authz} or {@code @PipelineAuthz}.
+   */
+  @ArchTest
+  static final ArchRule agentToolOperationsOnlyInTheToolController =
+      methods()
+          .that()
+          .areAnnotatedWith(com.psc.core.shared.security.AgentToolAuthz.class)
+          .should()
+          .beDeclaredInClassesThat()
+          .haveFullyQualifiedName("com.psc.core.agentrun.internal.ToolController")
+          .andShould()
+          .notBeAnnotatedWith(com.psc.core.shared.security.Authz.class)
+          .andShould()
+          .notBeAnnotatedWith(com.psc.core.shared.security.PipelineAuthz.class)
+          .because("internal tool endpoints are an explicit, reviewed carve-out (1.6a)");
+
+  /**
+   * Request-scoped tenant bindings inside identity-access come from exactly two places: the session
+   * filter and, for internal tool calls, the OBO authentication after the token, its certificate
+   * binding and the principal's membership were verified (1.6a).
+   */
+  @ArchTest
+  static final ArchRule onlySessionAndOboFiltersBindARequestTenant =
+      noClasses()
+          .that()
+          .doNotHaveFullyQualifiedName("com.psc.core.identityaccess.internal.TenantContextFilter")
+          .and()
+          .doNotHaveFullyQualifiedName(
+              "com.psc.core.identityaccess.internal.listener.ToolSecurityConfig$ToolAuthentication")
+          .should()
+          .callMethod(
+              com.psc.core.shared.security.TenantContextHolder.class,
+              "bind",
+              com.psc.core.shared.security.TenantContext.class)
+          .because("only verified sessions and OBO tokens bind a request's tenant (ADR-0018)");
+
+  /** Only the agent-run module mints OBO tokens (identity-access implements the port). */
+  @ArchTest
+  static final ArchRule onlyAgentRunMintsOboTokens =
+      noClasses()
+          .that()
+          .resideOutsideOfPackages("com.psc.core.agentrun..", "com.psc.core.identityaccess..")
+          .should()
+          .dependOnClassesThat()
+          .haveFullyQualifiedName("com.psc.core.identityaccess.OboIssuer")
+          .because("tokens are minted on run start, resume and refresh only (ADR-0018 rev 3)");
+
+  /** AI-sourced proposals and agent evidence reads are used only by the agent-run module. */
+  @ArchTest
+  static final ArchRule onlyAgentRunUsesTheAiApis =
+      noClasses()
+          .that()
+          .resideOutsideOfPackages(
+              "com.psc.core.agentrun..",
+              "com.psc.core.transition..",
+              "com.psc.core.assessment..",
+              "com.psc.core.evidence..")
+          .should()
+          .dependOnClassesThat()
+          .haveFullyQualifiedName("com.psc.core.transition.AiProposals")
+          .orShould()
+          .dependOnClassesThat()
+          .haveFullyQualifiedName("com.psc.core.assessment.ScopeProposals")
+          .orShould()
+          .dependOnClassesThat()
+          .haveFullyQualifiedName("com.psc.core.evidence.EvidenceRecords")
+          .because("source ai is set only for calls made under a verified OBO token (1.6a)");
 
   private static ArchCondition<JavaClass> notDependOnOtherModulesInternals() {
     return new ArchCondition<>("not depend on another module's internal package") {

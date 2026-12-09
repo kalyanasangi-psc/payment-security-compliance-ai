@@ -1,6 +1,6 @@
 # ADR-0003 — LangGraph OSS runtime; PostgreSQL business state is authoritative
 
-| Status | Proposed · rev 2 · 2026-11-30 (AR-19, AR-23, AR-38 applied) |
+| Status | **Approved** 2026-11-30 at Checkpoint B (D-03, `planning/APPROVAL_DECISIONS.md`); originally Proposed · rev 2 · 2026-11-30 (AR-19, AR-23, AR-38 applied) |
 |---|---|
 | Sources | P03-S11, P05-S25…S27, CLAUDE.md §3, U-01 |
 

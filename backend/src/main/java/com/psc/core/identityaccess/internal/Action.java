@@ -151,6 +151,24 @@ public enum Action {
       false),
   GET_UPLOAD_STATUS("getUploadStatus", Access.ROLES, Roles.TENANT, false),
   GET_EVIDENCE_RECORD("getEvidenceRecord", Access.ROLES, Roles.TENANT, false),
+  // Increment 1.6a: agent runs. Running AI work proposes statuses and scope, so the roles that
+  // may propose start and resume runs; stopping needs no step-up (ADR-0028 §5).
+  START_AGENT_RUN(
+      "startAgentRun",
+      Access.ROLES,
+      Set.of(COMPLIANCE_MANAGER, SECURITY_MANAGER, PRODUCT_OWNER, INTERNAL_ASSESSOR),
+      false),
+  GET_AGENT_RUN("getAgentRun", Access.ROLES, Roles.TENANT, false),
+  RESUME_AGENT_RUN(
+      "resumeAgentRun",
+      Access.ROLES,
+      Set.of(COMPLIANCE_MANAGER, SECURITY_MANAGER, PRODUCT_OWNER, INTERNAL_ASSESSOR),
+      false),
+  CANCEL_AGENT_RUN(
+      "cancelAgentRun",
+      Access.ROLES,
+      Set.of(ORG_ADMIN, COMPLIANCE_MANAGER, SECURITY_MANAGER, PRODUCT_OWNER, INTERNAL_ASSESSOR),
+      false),
   // Increment 1.3c: admin listener, platform operators only (ADR-0034).
   ADMIN_START_LOGIN("adminStartLogin"),
   ADMIN_COMPLETE_LOGIN("adminCompleteLogin"),

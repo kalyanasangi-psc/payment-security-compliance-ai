@@ -27,6 +27,26 @@ class RuleEvaluationService implements RuleEvaluations {
   @Override
   @Transactional(propagation = Propagation.MANDATORY)
   public Evaluation evaluate(UUID ruleVersionId, String pinnedRuntimeVersion, JsonNode facts) {
+    String inputs = CanonicalJson.sha256Hex(Json.MAPPER, facts);
+    RuleResult result = run(ruleVersionId, pinnedRuntimeVersion, facts);
+    UUID id =
+        store.insertEvaluation(
+            ruleVersionId,
+            pinnedRuntimeVersion,
+            inputs,
+            result.status().name().toLowerCase(Locale.ROOT),
+            result.outcome(),
+            result.reason());
+    return new Evaluation(id, ruleVersionId, pinnedRuntimeVersion, result);
+  }
+
+  @Override
+  @Transactional(propagation = Propagation.MANDATORY)
+  public RuleResult preview(UUID ruleVersionId, String pinnedRuntimeVersion, JsonNode facts) {
+    return run(ruleVersionId, pinnedRuntimeVersion, facts);
+  }
+
+  private RuleResult run(UUID ruleVersionId, String pinnedRuntimeVersion, JsonNode facts) {
     String[] digests =
         store
             .runtimeDigests(pinnedRuntimeVersion)
@@ -47,16 +67,6 @@ class RuleEvaluationService implements RuleEvaluations {
                 .orElseThrow(() ->
                     new IllegalArgumentException(
                         "unknown, withdrawn or non-entitled rule version")));
-    String inputs = CanonicalJson.sha256Hex(Json.MAPPER, facts);
-    RuleResult result = runtime.evaluate(rule, Facts.fromJson(facts));
-    UUID id =
-        store.insertEvaluation(
-            ruleVersionId,
-            pinnedRuntimeVersion,
-            inputs,
-            result.status().name().toLowerCase(Locale.ROOT),
-            result.outcome(),
-            result.reason());
-    return new Evaluation(id, ruleVersionId, pinnedRuntimeVersion, result);
+    return runtime.evaluate(rule, Facts.fromJson(facts));
   }
 }

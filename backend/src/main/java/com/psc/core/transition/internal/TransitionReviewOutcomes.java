@@ -105,14 +105,15 @@ class TransitionReviewOutcomes implements ReviewOutcomes {
       case VERIFICATION_ESCALATION, FINDING_ACCEPTANCE -> {
         if (approve) {
           // The approval rests on the evidence the escalated proposal cited (review 1.5b re-review
-          // 1): G02 requires a citation of the requirement's own evidence.
+          // 1): G02 requires a citation of the requirement's own evidence. It applies the value
+          // that was escalated (G5: satisfied; G16: the AI's proposed conclusion).
           transitions.propose(
               "decideReview",
               version,
               requirementId,
               new Proposal(
                   Dimension.FINDING,
-                  "satisfied",
+                  approvedValue(task),
                   text,
                   proposalEvidence(task),
                   Source.REVIEW,
@@ -169,6 +170,16 @@ class TransitionReviewOutcomes implements ReviewOutcomes {
     }
     return store.proposalEvidenceIds(
         UUID.fromString(proposalId), task.versionId(), task.subjectRef());
+  }
+
+  /** The escalated conclusion an approval applies; only conclusive values are accepted. */
+  private static String approvedValue(ReviewTasks.Task task) {
+    String proposed = task.payload().path("proposedValue").asString("satisfied");
+    if (!java.util.Set.of("satisfied", "not_satisfied", "not_applicable").contains(proposed)) {
+      throw ApiException.conflict(
+          "REVIEW_SUBJECT_CHANGED", "The escalated value is not a conclusion");
+    }
+    return proposed;
   }
 
   private static Proposal proposal(

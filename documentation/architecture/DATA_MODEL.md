@@ -208,6 +208,18 @@ Implemented in `backend/src/main/resources/db/migration/` (Flyway, schema `psc`)
 
 All four tables are tenant tables (FORCE RLS, `tenant_isolation`). "Evidence Requirement" in §2.5 is the `EvidenceRequest` of the API; it is built with evidence planning, not in 1.5b.
 
+### 2.16 Physical notes (increment 1.6a, ADR-0018 amendment 1)
+
+| Table | Notes |
+|---|---|
+| `agent_run` | One AI run (thread) per assessment version, graph and subject while active: graph and version, initiator, membership, status (running, interrupted, completed, cancelled, failed), segment number and times (database clock), counters |
+| `agent_tool_call` | Append-only record of every tool call: tool, idempotency key and body hash (per tenant, run, tool and key), outcome, response metadata; re-run reads are recorded without a key so their bytes count against the segment budget |
+| `scope_decision` | Adds `source` and `agent_run_id` (AI proposals) and `citations` |
+| `verification_result` | AI verification results; recorded only, they do not satisfy G5 |
+| `review_task.kind` | Adds `ai_review_request`; deciding it changes no status |
+
+All are tenant tables (FORCE RLS, `tenant_isolation`).
+
 ## 3. Assessment status model (P06-S33)
 
 Seven independent dimensions per requirement, plus the assessment lifecycle. Each dimension changes only through Core's transition service (ADR-0025).

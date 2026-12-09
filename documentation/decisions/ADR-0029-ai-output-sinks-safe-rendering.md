@@ -1,6 +1,6 @@
 # ADR-0029 — AI output sinks and safe rendering
 
-| Status | Proposed · 2026-11-30 (resolves SR-08; supports SR-10) |
+| Status | **Approved** 2026-11-30 at Checkpoint B (D-03, `planning/APPROVAL_DECISIONS.md`); originally Proposed · 2026-11-30 (resolves SR-08; supports SR-10) |
 |---|---|
 | Sources | P09-S51 (output guardrails, safe report rendering), P09-S49, SECURITY_REVIEW |
 

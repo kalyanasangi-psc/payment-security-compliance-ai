@@ -223,6 +223,36 @@ public class StatusStore {
             .update());
   }
 
+  /**
+   * Who set a dimension's current value: the source of its latest history row ({@code core} when
+   * none), and whether the requirement's conclusion carries a human acceptance.
+   */
+  public record Ownership(String source, boolean accepted) {}
+
+  public Ownership ownership(UUID versionId, String requirementId, String dimension) {
+    String source =
+        jdbc.sql(
+                "SELECT source FROM requirement_status_history WHERE version_id = :v"
+                    + " AND requirement_id = :r AND dimension = :d"
+                    + " ORDER BY row_version DESC, created_at DESC LIMIT 1")
+            .param("v", versionId)
+            .param("r", requirementId)
+            .param("d", dimension)
+            .query(String.class)
+            .optional()
+            .orElse("core");
+    boolean accepted =
+        jdbc.sql(
+                "SELECT accepted_by IS NOT NULL FROM requirement_status"
+                    + " WHERE version_id = :v AND requirement_id = :r")
+            .param("v", versionId)
+            .param("r", requirementId)
+            .query(Boolean.class)
+            .optional()
+            .orElse(false);
+    return new Ownership(source, accepted);
+  }
+
   /** Authors of every proposal on the requirement's dimensions in this version (SoD, G15). */
   public Set<UUID> proposalAuthors(UUID versionId, String requirementId, List<String> dimensions) {
     return new HashSet<>(

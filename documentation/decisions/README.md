@@ -9,7 +9,7 @@
 |---|---|---|---|
 | [ADR-0001](ADR-0001-modular-monolith-six-units.md) | Core backend as modular monolith; six deployment units | Proposed | — |
 | [ADR-0002](ADR-0002-messaging-sqs-outbox.md) | SQS messaging with transactional outbox | Proposed | 0001 |
-| [ADR-0003](ADR-0003-langgraph-runtime-state.md) | LangGraph OSS runtime; PostgreSQL business state is authoritative | Proposed | — |
+| [ADR-0003](ADR-0003-langgraph-runtime-state.md) | LangGraph OSS runtime; PostgreSQL business state is authoritative | Approved (Checkpoint B, D-03) | — |
 | [ADR-0004](ADR-0004-llm-gateway-bedrock.md) | In-process LLM gateway; Bedrock-only at launch | Proposed | B-03 region |
 | [ADR-0005](ADR-0005-rag-pgvector-hybrid.md) | Hybrid retrieval served by Core, tenant-partitioned vectors |  Proposed | — |
 | [ADR-0006](ADR-0006-embedding-model.md) | Embedding model chosen by evaluation | Proposed — **decision open** | B-03 |
@@ -24,7 +24,7 @@
 | [ADR-0015](ADR-0015-cicd-jenkins-signing.md) | Jenkins with ephemeral agents; signed artefacts and packs (amendment 1, approved 2026-12-05: interim GitHub Actions CI until Jenkins exists) | Proposed | — |
 | [ADR-0016](ADR-0016-frontend-single-app.md) | One React application with role-scoped areas | Proposed | — |
 | [ADR-0017](ADR-0017-audit-tamper-evidence.md) | Tamper-evident audit: Merkle batches anchored to Object Lock |  Proposed | — |
-| [ADR-0018](ADR-0018-ai-to-core-authorization.md) | Service identity (Private CA mTLS) and on-behalf-of tokens |  Proposed | 0003 |
+| [ADR-0018](ADR-0018-ai-to-core-authorization.md) | Service identity (Private CA mTLS) and on-behalf-of tokens | Approved (Checkpoint B, D-03) | 0003 |
 | [ADR-0019](ADR-0019-architecture-model-postgresql.md) | Customer architecture model in PostgreSQL, no graph DB | Proposed | — |
 | [ADR-0020](ADR-0020-reference-architecture-deviations.md) | Recorded deviations from the master reference architecture | Proposed | Checkpoint A |
 | [ADR-0021](ADR-0021-data-access-and-cluster-segmentation.md) | Data-access boundaries and core cluster segmentation | Proposed | 0003, 0005, 0008 |
@@ -34,8 +34,8 @@
 | [ADR-0025](ADR-0025-assessment-lifecycle-guarded-transitions.md) | Assessment lifecycle state machine and guarded transitions (amendment 1: implementation) | Proposed | 0003, 0007 |
 | [ADR-0026](ADR-0026-tenant-quotas-fairness.md) | Per-tenant quotas, rate limits and fair sharing | Proposed | 0004 |
 | [ADR-0027](ADR-0027-platform-pci-scope-and-real-data-gates.md) | Platform PCI/TPSP scope and gates before real customer data | Proposed | — |
-| [ADR-0028](ADR-0028-sessions-tokens-step-up.md) | Browser sessions (BFF), token types and transaction-bound step-up (amendment 1, approved 2026-12-07: membership validity and database clock steps) | Proposed | 0009 |
-| [ADR-0029](ADR-0029-ai-output-sinks-safe-rendering.md) | AI output sinks and safe rendering | Proposed | 0025 |
+| [ADR-0028](ADR-0028-sessions-tokens-step-up.md) | Browser sessions (BFF), token types and transaction-bound step-up (amendment 1, approved 2026-12-07: membership validity and database clock steps) | Approved (Checkpoint B, D-03) | 0009 |
+| [ADR-0029](ADR-0029-ai-output-sinks-safe-rendering.md) | AI output sinks and safe rendering | Approved (Checkpoint B, D-03) | 0025 |
 | [ADR-0030](ADR-0030-kms-key-policies-lifecycle.md) | KMS key policies, lifecycle and destruction guard | Proposed | 0008 |
 | [ADR-0031](ADR-0031-toolchain-version-baseline.md) | Toolchain and runtime version baseline | Approved | — |
 | [ADR-0032](ADR-0032-webauthn-step-up-implementation.md) | WebAuthn step-up implementation: library, challenge binding, enrolment, recovery | Approved | — |
