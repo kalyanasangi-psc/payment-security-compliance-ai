@@ -60,9 +60,14 @@ class GuardSuiteTest {
     return human(Dimension.FINDING, "satisfied", "Reviewed configuration export");
   }
 
+  /** Extracted facts (stand-in for 1.6 extraction); an empty namespace is not evaluable. */
   private static EvidenceBasis strong() {
+    return basis(JSON.createObjectNode().put("encrypted", true));
+  }
+
+  private static EvidenceBasis basis(tools.jackson.databind.JsonNode facts) {
     return new EvidenceBasis(
-        JSON.createObjectNode(),
+        facts,
         "T4_direct_system_api",
         Set.of("document_review", "configuration_evidence"),
         false,
@@ -246,6 +251,78 @@ class GuardSuiteTest {
       }
     }
 
+    /**
+     * A rule that holds on {@code {}} (outcome sufficient) cannot yield Satisfied while no facts
+     * have been extracted from the evidence (review 1.5b M2).
+     */
+    @Test
+    void evidenceWithoutExtractedFactsIsNotEvaluable() {
+      for (Proposal p :
+          List.of(satisfied(), human(Dimension.EVIDENCE_VALIDATION, "sufficient", "checked"))) {
+        Verdict v =
+            ok().proposal(p)
+                .evidence(Optional.of(basis(JSON.createObjectNode())))
+                .rules(List.of(sufficient()))
+                .verdict();
+        assertThat(v.kind()).as(p.value()).isEqualTo(Verdict.Kind.DOWNGRADED);
+        assertThat(v.resultingValue()).isNotIn("satisfied", "sufficient");
+        assertThat(codes(v)).contains("GUARDRAIL_G2_NO_EVIDENCE_FACTS");
+      }
+    }
+
+    /** Cited evidence must be a non-empty subset of the requirement's evidence (M3). */
+    @Test
+    void sufficiencyClaimsMustCiteTheRequirementsEvidence() {
+      for (List<UUID> cited :
+          List.of(
+              List.<UUID>of(), List.of(UUID.randomUUID()), List.of(EVIDENCE, UUID.randomUUID()))) {
+        Verdict v =
+            ok().proposal(
+                    new Proposal(
+                        Dimension.FINDING,
+                        "satisfied",
+                        "Reviewed configuration export",
+                        cited,
+                        Source.HUMAN,
+                        AUTHOR,
+                        List.of(),
+                        false))
+                .verdict();
+        assertThat(v.kind()).as(cited.toString()).isEqualTo(Verdict.Kind.DOWNGRADED);
+        assertThat(codes(v)).contains("GUARDRAIL_G2_EVIDENCE_NOT_CITED");
+      }
+    }
+
+    /**
+     * A reviewer's approval of an escalated Satisfied carries the escalated proposal's citations:
+     * with extracted facts and cited evidence it is allowed; citing nothing it is refused (a review
+     * is applied exactly or not at all), review 1.5b re-review item 1.
+     */
+    @Test
+    void reviewApprovalNeedsTheEscalatedCitations() {
+      for (List<UUID> cited : List.of(List.of(EVIDENCE), List.<UUID>of())) {
+        Verdict v =
+            ok().proposal(
+                    new Proposal(
+                        Dimension.FINDING,
+                        "satisfied",
+                        "Approved",
+                        cited,
+                        Source.REVIEW,
+                        AUTHOR,
+                        List.of(),
+                        true))
+                .verdict();
+        if (cited.isEmpty()) {
+          assertThat(v.kind()).isEqualTo(Verdict.Kind.REJECTED);
+          assertThat(codes(v)).contains("GUARDRAIL_G2_EVIDENCE_NOT_CITED");
+        } else {
+          assertThat(v.kind()).isEqualTo(Verdict.Kind.ALLOWED);
+          assertThat(v.resultingValue()).isEqualTo("satisfied");
+        }
+      }
+    }
+
     @Test
     void validationMustBeSufficientFirst() {
       Verdict v =
@@ -272,7 +349,7 @@ class GuardSuiteTest {
     void trustBelowMinimumDowngrades() {
       EvidenceBasis weak =
           new EvidenceBasis(
-              JSON.createObjectNode(),
+              JSON.createObjectNode().put("encrypted", true),
               "T2_manual_upload",
               Set.of("document_review"),
               false,
@@ -301,7 +378,7 @@ class GuardSuiteTest {
       for (EvidenceBasis basis :
           List.of(
               new EvidenceBasis(
-                  JSON.createObjectNode(),
+                  JSON.createObjectNode().put("encrypted", true),
                   "T4_direct_system_api",
                   Set.of("document_review", "configuration_evidence"),
                   true,
@@ -309,7 +386,7 @@ class GuardSuiteTest {
                   Set.of(EVIDENCE),
                   Set.of()),
               new EvidenceBasis(
-                  JSON.createObjectNode(),
+                  JSON.createObjectNode().put("encrypted", true),
                   "T4_direct_system_api",
                   Set.of("document_review", "configuration_evidence"),
                   false,
@@ -455,6 +532,29 @@ class GuardSuiteTest {
                   .verdict()
                   .kind())
           .isEqualTo(Verdict.Kind.ALLOWED);
+    }
+
+    /** Fabricated or foreign evidence ids, or none, are refused (review 1.5b M3). */
+    @Test
+    void notSatisfiedMustCiteTheRequirementsEvidence() {
+      for (List<UUID> cited :
+          List.of(
+              List.<UUID>of(), List.of(UUID.randomUUID()), List.of(EVIDENCE, UUID.randomUUID()))) {
+        Verdict v =
+            ok().proposal(
+                    new Proposal(
+                        Dimension.FINDING,
+                        "not_satisfied",
+                        "Failure observed",
+                        cited,
+                        Source.HUMAN,
+                        AUTHOR,
+                        List.of(),
+                        false))
+                .verdict();
+        assertThat(v.kind()).as(cited.toString()).isEqualTo(Verdict.Kind.REJECTED);
+        assertThat(codes(v)).contains("GUARDRAIL_G8_EVIDENCE_NOT_CITED");
+      }
     }
 
     @Test

@@ -1,0 +1,380 @@
+package com.psc.core.evidence.internal;
+
+import com.psc.core.audit.AuditLog;
+import com.psc.core.audit.AuditOutcome;
+import com.psc.core.evidence.EvidenceIntake.Cleaned;
+import com.psc.core.evidence.EvidenceIntake.DlpOutcome;
+import com.psc.core.evidence.EvidenceIntake.Refused;
+import com.psc.core.evidence.EvidenceIntake.RejectionStage;
+import com.psc.core.evidence.EvidenceIntake.Result;
+import com.psc.core.evidence.EvidenceIntake.Transformation;
+import com.psc.core.evidence.EvidenceIntake.Verdict;
+import com.psc.core.evidence.internal.persistence.EvidenceStore;
+import com.psc.core.evidence.internal.persistence.EvidenceStore.NewVersion;
+import com.psc.core.evidence.internal.persistence.EvidenceStore.Upload;
+import com.psc.core.shared.dlp.DlpRuleset;
+import com.psc.core.shared.persistence.Outbox;
+import com.psc.core.shared.security.TenantContextHolder;
+import com.psc.core.transition.CoreTransitions;
+import com.psc.core.transition.VersionLookup;
+import com.psc.core.transition.VersionLookup.VersionContext;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Set;
+import java.util.UUID;
+import java.util.regex.Pattern;
+import org.springframework.stereotype.Component;
+import org.springframework.transaction.annotation.Transactional;
+import tools.jackson.databind.json.JsonMapper;
+import tools.jackson.databind.node.ArrayNode;
+import tools.jackson.databind.node.ObjectNode;
+
+/**
+ * One transaction per pipeline call, in the upload's tenant (bound by the caller). The upload row
+ * is locked first; the call is checked against the recorded stage (one-time, forward only), and the
+ * database trigger enforces the same edges independently.
+ */
+@Component
+class IntakeSteps {
+
+  static final String RECEIVED = "evidenceUploadReceived";
+  static final String SCANNED = "evidenceUploadScanned";
+  static final String PARSED = "evidenceUploadParsed";
+  static final String ACCEPTED = "evidenceAccepted";
+  static final String REJECTED = "evidenceUploadRejected";
+  static final String FAILED = "evidenceUploadFailed";
+
+  static final String COLLECTOR_IDENTITY = "psc-core-upload-intake";
+  static final String COLLECTOR_VERSION = "1.0.0";
+  static final String SOURCE_SYSTEM = "psc-portal-upload";
+
+  private static final Set<String> TERMINAL = Set.of("accepted", "rejected", "failed");
+  private static final Pattern SHA256 = Pattern.compile("^[a-f0-9]{64}$");
+  private static final Pattern REASON = Pattern.compile("^[a-z][a-z0-9_]{0,63}$");
+  private static final Pattern TOOL_VERSION =
+      Pattern.compile("^[A-Za-z0-9][A-Za-z0-9._+:-]{0,63}$");
+  private static final Pattern CATEGORY = Pattern.compile("^[a-z][a-z0-9_]{0,63}$");
+  private static final Pattern KEY_LEAF = Pattern.compile("^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$");
+  private static final Set<String> CLASSIFICATIONS =
+      Set.of("public", "internal", "confidential", "restricted");
+  private static final Set<String> STEPS =
+      Set.of("parse", "ocr", "redact", "normalize", "chunk", "embed");
+
+  private final EvidenceStore store;
+  private final VersionLookup versions;
+  private final CoreTransitions transitions;
+  private final Outbox outbox;
+  private final AuditLog audit;
+  private final JsonMapper json;
+
+  IntakeSteps(
+      EvidenceStore store,
+      VersionLookup versions,
+      CoreTransitions transitions,
+      Outbox outbox,
+      AuditLog audit,
+      JsonMapper json) {
+    this.store = store;
+    this.versions = versions;
+    this.transitions = transitions;
+    this.outbox = outbox;
+    this.audit = audit;
+    this.json = json;
+  }
+
+  @Transactional
+  public Result received(UUID uploadId, String sha256, long sizeBytes) {
+    Upload u = lock(uploadId);
+    require(sha256 != null && SHA256.matcher(sha256).matches(), "INVALID_INPUT");
+    require(sizeBytes >= 1, "INVALID_INPUT");
+    if ("received".equals(u.stage())) {
+      require(
+          sha256.equals(u.receivedSha256())
+              && Long.valueOf(sizeBytes).equals(u.receivedSizeBytes()),
+          "CONFLICTING_OUTCOME");
+      return unchanged(u);
+    }
+    requireStage(u, "created");
+    // The presigned POST limits the size; anything larger is refused (ADR-0010 stage 1).
+    require(sizeBytes <= u.sizeBytes(), "SIZE_EXCEEDS_DECLARED");
+    store.markReceived(uploadId, sha256, sizeBytes);
+    return applied(RECEIVED, uploadId, "received", Map.of());
+  }
+
+  @Transactional
+  public Result scanned(UUID uploadId, String scannerVersion, Verdict verdict, String reason) {
+    Upload u = lock(uploadId);
+    require(verdict != null && validVersion(scannerVersion), "INVALID_INPUT");
+    if (verdict == Verdict.CLEAN) {
+      require(reason == null, "INVALID_INPUT");
+      if ("scanned".equals(u.stage())
+          || ("rejected".equals(u.stage()) && "scan".equals(u.rejectionStage()))) {
+        require(
+            "scanned".equals(u.stage()) && scannerVersion.equals(u.scannerVersion()),
+            "CONFLICTING_OUTCOME");
+        return unchanged(u);
+      }
+      requireStage(u, "received");
+      store.markScanned(uploadId, scannerVersion);
+      return applied(SCANNED, uploadId, "scanned", Map.of("verdict", "clean"));
+    }
+    require(validReason(reason), "INVALID_INPUT");
+    if ("scanned".equals(u.stage())
+        || ("rejected".equals(u.stage()) && "scan".equals(u.rejectionStage()))) {
+      require(
+          "rejected".equals(u.stage())
+              && scannerVersion.equals(u.scannerVersion())
+              && reason.equals(u.rejectionReason()),
+          "CONFLICTING_OUTCOME");
+      return unchanged(u);
+    }
+    requireStage(u, "received");
+    store.markScanRejected(uploadId, scannerVersion, reason, u.receivedSha256());
+    return applied(SCANNED, uploadId, "rejected", Map.of("verdict", "rejected", "reason", reason));
+  }
+
+  @Transactional
+  public Result parsed(UUID uploadId, String parserVersion) {
+    Upload u = lock(uploadId);
+    require(validVersion(parserVersion), "INVALID_INPUT");
+    if ("parsed".equals(u.stage())) {
+      require(parserVersion.equals(u.parserVersion()), "CONFLICTING_OUTCOME");
+      return unchanged(u);
+    }
+    requireStage(u, "scanned");
+    store.markParsed(uploadId, parserVersion);
+    return applied(PARSED, uploadId, "parsed", Map.of());
+  }
+
+  @Transactional
+  public Result accepted(UUID uploadId, Cleaned cleaned) {
+    Upload u = lock(uploadId);
+    validate(u, cleaned);
+    if ("accepted".equals(u.stage())) {
+      // Same outcome only: the stored key and every derived provenance field (hash,
+      // classification, DLP outcome, rule-set version, redactions, categories, transformations)
+      // must match what was recorded (review 1.5b L3, re-review item 5).
+      EvidenceStore.StoredVersion stored =
+          store.versionOfUpload(uploadId).orElseThrow(() -> new Refused("CONFLICTING_OUTCOME"));
+      require(
+          stored.objectKey().equals(cleaned.objectKey())
+              && cleaned.rulesetVersion().equals(u.dlpRulesetVersion())
+              && json.readTree(stored.provenanceJson()).equals(provenance(u, cleaned)),
+          "CONFLICTING_OUTCOME");
+      return unchanged(u);
+    }
+    requireStage(u, "parsed");
+    VersionContext version =
+        versions.byId(u.versionId()).orElseThrow(() -> new Refused("NOT_FOUND"));
+    if (versions.lockShared(version.versionId())) {
+      throw new Refused("VERSION_IMMUTABLE");
+    }
+    // Lock the requirement rows before the mappings reference them (their foreign keys take
+    // key-share locks); sorted, so two uploads for the same requirements never deadlock.
+    for (String requirementId : new java.util.TreeSet<>(u.requirementIds())) {
+      transitions.lock(version, requirementId);
+    }
+    UUID evidenceId = UUID.randomUUID();
+    UUID versionRowId = UUID.randomUUID();
+    store.insertRecord(evidenceId, u.assessmentId());
+    store.insertVersion(
+        new NewVersion(
+            versionRowId,
+            evidenceId,
+            1,
+            uploadId,
+            cleaned.objectKey(),
+            cleaned.integritySha256(),
+            cleaned.classification(),
+            TrustLevels.MANUAL_UPLOAD,
+            "manual_upload",
+            u.uploadedBy(),
+            json.writeValueAsString(provenance(u, cleaned))));
+    store.markAccepted(uploadId, cleaned.rulesetVersion(), evidenceId);
+    for (String requirementId : u.requirementIds()) {
+      store.insertMapping(versionRowId, version.versionId(), requirementId);
+      transitions.recordEvidenceCollected(version, requirementId, List.of(evidenceId));
+    }
+    outbox.append(
+        "evidence.updated",
+        "evidence_record",
+        evidenceId.toString(),
+        List.of(u.assessmentId().toString(), version.versionId().toString()));
+    Map<String, String> details = new LinkedHashMap<>();
+    details.put("evidenceId", evidenceId.toString());
+    details.put("trustLevel", TrustLevels.MANUAL_UPLOAD);
+    details.put("dlpOutcome", cleaned.dlpOutcome().name().toLowerCase(Locale.ROOT));
+    details.put("dlpRulesetVersion", cleaned.rulesetVersion());
+    details.put("requirements", String.valueOf(u.requirementIds().size()));
+    audit.record(ACCEPTED, AuditOutcome.SUCCESS, "evidence_upload", uploadId.toString(), details);
+    return new Result("accepted", true, evidenceId);
+  }
+
+  @Transactional
+  public Result rejected(
+      UUID uploadId, RejectionStage stage, String reason, String originalSha256) {
+    Upload u = lock(uploadId);
+    require(stage != null && validReason(reason), "INVALID_INPUT");
+    require(originalSha256 == null || SHA256.matcher(originalSha256).matches(), "INVALID_INPUT");
+    String code = stage.name().toLowerCase(Locale.ROOT);
+    String hash = originalSha256 != null ? originalSha256 : u.receivedSha256();
+    if ("rejected".equals(u.stage())) {
+      require(
+          code.equals(u.rejectionStage())
+              && reason.equals(u.rejectionReason())
+              && Objects.equals(hash, u.originalSha256()),
+          "CONFLICTING_OUTCOME");
+      return unchanged(u);
+    }
+    String before =
+        switch (stage) {
+          case SCAN -> "received";
+          case PARSE -> "scanned";
+          case DLP -> "parsed";
+        };
+    requireStage(u, before);
+    store.markRejected(uploadId, code, reason, hash);
+    return applied(REJECTED, uploadId, "rejected", Map.of("stage", code, "reason", reason));
+  }
+
+  @Transactional
+  public Result failed(UUID uploadId, String reason) {
+    Upload u = lock(uploadId);
+    require(validReason(reason), "INVALID_INPUT");
+    if ("failed".equals(u.stage())) {
+      require(reason.equals(u.failureReason()), "CONFLICTING_OUTCOME");
+      return unchanged(u);
+    }
+    if (TERMINAL.contains(u.stage())) {
+      throw new Refused("UPLOAD_TERMINAL");
+    }
+    store.markFailed(uploadId, reason);
+    return applied(FAILED, uploadId, "failed", Map.of("reason", reason));
+  }
+
+  // ---------- Checks ----------
+
+  private Upload lock(UUID uploadId) {
+    return store.lockUpload(uploadId).orElseThrow(() -> new Refused("UNKNOWN_UPLOAD"));
+  }
+
+  private static void require(boolean condition, String code) {
+    if (!condition) {
+      throw new Refused(code);
+    }
+  }
+
+  /** The call needs the upload in {@code expected}; anything else is out of order or terminal. */
+  private static void requireStage(Upload u, String expected) {
+    if (expected.equals(u.stage())) {
+      return;
+    }
+    throw new Refused(TERMINAL.contains(u.stage()) ? "UPLOAD_TERMINAL" : "STAGE_ORDER");
+  }
+
+  private static boolean validVersion(String version) {
+    return version != null && TOOL_VERSION.matcher(version).matches();
+  }
+
+  private static boolean validReason(String reason) {
+    return reason != null && REASON.matcher(reason).matches();
+  }
+
+  /**
+   * The DLP stage's report: never a rejected outcome, only Core's packaged rule-set version (a
+   * forged "clean" from another rule set is refused, TM-07), and a key under the upload's tenant.
+   */
+  private static void validate(Upload u, Cleaned c) {
+    require(c != null && c.dlpOutcome() != null, "INVALID_INPUT");
+    require(c.dlpOutcome() != DlpOutcome.REJECTED, "DLP_OUTCOME_REJECTED");
+    require(DlpRuleset.packaged().version().equals(c.rulesetVersion()), "DLP_RULESET_MISMATCH");
+    String prefix = TenantContextHolder.require().tenantId() + "/" + u.id() + "/";
+    require(
+        c.objectKey() != null
+            && !c.objectKey().equals(u.objectKey())
+            && c.objectKey().startsWith(prefix)
+            && KEY_LEAF.matcher(c.objectKey().substring(prefix.length())).matches(),
+        "INVALID_OBJECT_KEY");
+    require(
+        c.integritySha256() != null && SHA256.matcher(c.integritySha256()).matches(),
+        "INVALID_INPUT");
+    require(CLASSIFICATIONS.contains(c.classification()), "INVALID_INPUT");
+    require(c.categories().size() <= 32, "INVALID_INPUT");
+    for (String category : c.categories()) {
+      require(category != null && CATEGORY.matcher(category).matches(), "INVALID_INPUT");
+    }
+    require(
+        c.dlpOutcome() == DlpOutcome.CLEAN
+            ? c.redactionCount() == 0 && c.categories().isEmpty()
+            : c.redactionCount() >= 1 && !c.categories().isEmpty(),
+        "INVALID_INPUT");
+    require(c.transformations().size() <= 32, "INVALID_INPUT");
+    for (Transformation t : c.transformations()) {
+      require(
+          t != null
+              && STEPS.contains(t.step())
+              && validVersion(t.tool())
+              && validVersion(t.version())
+              && t.at() != null,
+          "INVALID_INPUT");
+    }
+  }
+
+  // ---------- Results ----------
+
+  private Result applied(String action, UUID uploadId, String stage, Map<String, String> extra) {
+    Map<String, String> details = new LinkedHashMap<>(extra);
+    details.put("stage", stage);
+    audit.record(action, AuditOutcome.SUCCESS, "evidence_upload", uploadId.toString(), details);
+    return new Result(stage, true, null);
+  }
+
+  private static Result unchanged(Upload u) {
+    return new Result(u.stage(), false, u.evidenceId());
+  }
+
+  /** The evidence-record.schema.json fields Core derives (no content, no object key). */
+  private ObjectNode provenance(Upload u, Cleaned c) {
+    ObjectNode p = json.createObjectNode();
+    p.put("sourceSystem", SOURCE_SYSTEM);
+    if (u.fileName() != null) {
+      p.put("sourceResource", u.fileName());
+    }
+    p.put("collectionMethod", "manual_upload");
+    ObjectNode collector = p.putObject("collector");
+    collector.put("identity", COLLECTOR_IDENTITY);
+    collector.put("version", COLLECTOR_VERSION);
+    collector.put("principalId", u.uploadedBy().toString());
+    p.put("collectedAt", u.receivedAt().toInstant().toString());
+    p.put("integrityHash", c.integritySha256());
+    p.put("classification", c.classification());
+    p.putArray("assessmentScope").add(u.assessmentId().toString());
+    p.put("trustLevel", TrustLevels.MANUAL_UPLOAD);
+    p.put(
+        "trustRationale",
+        "Uploaded by a tenant user; the integrity hash does not establish authenticity");
+    ObjectNode pipeline = p.putObject("pipeline");
+    pipeline.put("malwareScan", "clean");
+    pipeline.put("scannerVersion", u.scannerVersion());
+    pipeline.put("parserVersion", u.parserVersion());
+    pipeline.put("uploadId", u.id().toString());
+    ObjectNode dlp = pipeline.putObject("dlp");
+    dlp.put("recogniserVersion", c.rulesetVersion());
+    dlp.put("outcome", c.dlpOutcome().name().toLowerCase(Locale.ROOT));
+    dlp.put("redactionCount", c.redactionCount());
+    ArrayNode categories = dlp.putArray("categories");
+    c.categories().forEach(categories::add);
+    ArrayNode transformations = p.putArray("transformations");
+    for (Transformation t : c.transformations()) {
+      ObjectNode node = transformations.addObject();
+      node.put("step", t.step());
+      node.put("tool", t.tool());
+      node.put("version", t.version());
+      node.put("at", t.at().toString());
+    }
+    return p;
+  }
+}

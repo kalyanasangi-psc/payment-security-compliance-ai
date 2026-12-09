@@ -1,0 +1,90 @@
+package com.psc.core.transition.internal;
+
+import com.psc.core.shared.web.ApiException;
+import com.psc.core.transition.CoreTransitions;
+import com.psc.core.transition.Dimension;
+import com.psc.core.transition.EvidenceFacts;
+import com.psc.core.transition.VersionLookup.VersionContext;
+import com.psc.core.transition.internal.guard.CurrentStatus;
+import com.psc.core.transition.internal.guard.Proposal;
+import com.psc.core.transition.internal.guard.Source;
+import com.psc.core.transition.internal.persistence.StatusStore;
+import java.util.List;
+import java.util.Set;
+import java.util.UUID;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Propagation;
+import org.springframework.transaction.annotation.Transactional;
+
+/** {@link CoreTransitions}: Core-sourced proposals through {@link TransitionService}. */
+@Service
+class CoreTransitionService implements CoreTransitions {
+
+  /** Collection values that accepted evidence moves forward. */
+  private static final Set<String> BEFORE_COLLECTION = Set.of("not_requested", "requested");
+
+  private final StatusStore store;
+  private final TransitionService transitions;
+  private final EvidenceFacts evidence;
+
+  CoreTransitionService(StatusStore store, TransitionService transitions, EvidenceFacts evidence) {
+    this.store = store;
+    this.transitions = transitions;
+    this.evidence = evidence;
+  }
+
+  @Override
+  @Transactional(propagation = Propagation.MANDATORY)
+  public boolean tracks(UUID versionId, String requirementId) {
+    return store.read(versionId, requirementId).isPresent();
+  }
+
+  @Override
+  @Transactional(propagation = Propagation.MANDATORY)
+  public void lock(VersionContext version, String requirementId) {
+    if (store.lockVersionShared(version.versionId())) {
+      throw ApiException.conflict("VERSION_IMMUTABLE", "The assessment version is closed");
+    }
+    store.lockRow(version.versionId(), requirementId);
+  }
+
+  @Override
+  @Transactional(propagation = Propagation.MANDATORY)
+  public boolean recordEvidenceCollected(
+      VersionContext version, String requirementId, List<UUID> evidenceIds) {
+    // Only evidence already mapped to this requirement on this version (review 1.5b M3).
+    Set<UUID> mapped =
+        evidence
+            .basis(version.versionId(), requirementId)
+            .map(EvidenceFacts.EvidenceBasis::evidenceIds)
+            .orElse(Set.of());
+    if (evidenceIds.isEmpty() || !mapped.containsAll(evidenceIds)) {
+      throw ApiException.conflict(
+          "EVIDENCE_NOT_MAPPED", "The evidence is not mapped to the requirement");
+    }
+    // Lock order as everywhere: the version (shared), then its row. The row lock serialises
+    // concurrent Core writes for the same requirement (re-review item 4).
+    lock(version, requirementId);
+    CurrentStatus current =
+        store.read(version.versionId(), requirementId).orElseThrow(ApiException::notFound);
+    if (!BEFORE_COLLECTION.contains(current.evidenceCollection())) {
+      return false;
+    }
+    transitions.propose(
+        "recordEvidenceCollected",
+        version,
+        requirementId,
+        new Proposal(
+            Dimension.EVIDENCE_COLLECTION,
+            "partially_collected",
+            "Evidence accepted by the content pipeline",
+            evidenceIds,
+            Source.CORE,
+            null,
+            List.of(),
+            false),
+        current.rowVersion(),
+        null);
+    return true;
+  }
+}

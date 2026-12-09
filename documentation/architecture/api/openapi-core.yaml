@@ -896,7 +896,15 @@ paths:
       tags: [evidence]
       operationId: createUpload
       x-authz: { action: createUpload, resource: evidence, listener: customer, scope: active-tenant + membership scope, stepUp: false, sod: 'none' }
-      description: Returns a presigned POST to the quarantine bucket with a size policy and a server-generated key (ADR-0010).
+      description: >-
+        Creates an upload record that pins the tenant (from the session), the assessment and its current
+        version server-side, and returns a presigned POST to the quarantine bucket with a size policy and a
+        server-generated key (ADR-0010 rev 3 and amendment 2). The assessment must be visible to the caller
+        (404 otherwise) and its current version open (409 when closed); every requirementId must be assessed
+        in the version's pinned pack version (422 UNKNOWN_REQUIREMENT). The file name is stored after
+        log-scrubbing DLP rules and dropped if the content is rejected. The idempotency record keeps only the
+        upload id: a replay with the same Idempotency-Key returns a fresh presigned POST while the upload still
+        awaits its file, and 409 UPLOAD_NOT_AWAITING once the file has arrived or the upload has ended.
       parameters: [ { $ref: '#/components/parameters/IdempotencyKey' } , { $ref: '#/components/parameters/CsrfToken' } ]
       requestBody:
         required: true
@@ -904,12 +912,21 @@ paths:
           application/json:
             schema:
               type: object
-              required: [fileName, contentType, sizeBytes]
+              required: [assessmentId, requirementIds, fileName, contentType, sizeBytes]
               properties:
-                fileName: { type: string, maxLength: 255 }
+                assessmentId: { type: string, format: uuid }
+                requirementIds:
+                  type: array
+                  minItems: 1
+                  maxItems: 50
+                  items: { $ref: '../schemas/common.schema.json#/$defs/identifier' }
+                fileName: { type: string, minLength: 1, maxLength: 255, description: 'Display name; no control characters or path separators.' }
                 contentType: { type: string, maxLength: 100 }
                 sizeBytes: { type: integer, minimum: 1, maximum: 209715200 }
-                evidenceRequestId: { type: string, format: uuid }
+                evidenceRequestId:
+                  type: string
+                  format: uuid
+                  description: Not accepted until evidence planning exists; a request with it is refused with 422 EVIDENCE_REQUESTS_NOT_AVAILABLE.
               additionalProperties: false
       responses:
         '201':
@@ -918,6 +935,9 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/PresignedUpload' }
         '400': { $ref: '#/components/responses/BadRequest' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/GuardrailRejected' }
         '429': { $ref: '#/components/responses/TooManyRequests' }
   /evidence/uploads/{uploadId}:
     parameters: [ { $ref: '#/components/parameters/UploadId' } ]
@@ -925,6 +945,10 @@ paths:
       tags: [evidence]
       operationId: getUploadStatus
       x-authz: { action: getUploadStatus, resource: evidence, listener: customer, scope: active-tenant + membership scope, stepUp: false, sod: 'none' }
+      description: >-
+        Pipeline status. Internal stages map to the API as created -> awaiting_upload, received -> scanning,
+        scanned -> parsing, parsed -> dlp; accepted, rejected and failed are unchanged. 404 when the upload's
+        assessment is outside the caller's scope.
       responses:
         '200':
           description: Pipeline status
@@ -938,6 +962,7 @@ paths:
                   stage: { enum: [awaiting_upload, scanning, parsing, dlp, accepted, rejected, failed] }
                   evidenceId: { type: [string, 'null'], format: uuid }
                   rejectionReason: { type: [string, 'null'] }
+        '404': { $ref: '#/components/responses/NotFound' }
   /evidence/records/{evidenceId}:
     parameters: [ { $ref: '#/components/parameters/EvidenceId' } ]
     get:

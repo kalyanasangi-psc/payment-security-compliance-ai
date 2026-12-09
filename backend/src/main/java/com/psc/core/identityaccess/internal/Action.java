@@ -1,6 +1,7 @@
 package com.psc.core.identityaccess.internal;
 
 import static com.psc.core.shared.security.Role.COMPLIANCE_MANAGER;
+import static com.psc.core.shared.security.Role.EVIDENCE_CONTRIBUTOR;
 import static com.psc.core.shared.security.Role.EXTERNAL_ASSESSOR;
 import static com.psc.core.shared.security.Role.INTERNAL_ASSESSOR;
 import static com.psc.core.shared.security.Role.ORG_ADMIN;
@@ -136,6 +137,20 @@ public enum Action {
           INTERNAL_ASSESSOR,
           EXTERNAL_ASSESSOR),
       true),
+  // Increment 1.5b: evidence uploads and records (ADR-0010 amendment 2).
+  CREATE_UPLOAD(
+      "createUpload",
+      Access.ROLES,
+      Set.of(
+          ORG_ADMIN,
+          COMPLIANCE_MANAGER,
+          SECURITY_MANAGER,
+          PRODUCT_OWNER,
+          EVIDENCE_CONTRIBUTOR,
+          INTERNAL_ASSESSOR),
+      false),
+  GET_UPLOAD_STATUS("getUploadStatus", Access.ROLES, Roles.TENANT, false),
+  GET_EVIDENCE_RECORD("getEvidenceRecord", Access.ROLES, Roles.TENANT, false),
   // Increment 1.3c: admin listener, platform operators only (ADR-0034).
   ADMIN_START_LOGIN("adminStartLogin"),
   ADMIN_COMPLETE_LOGIN("adminCompleteLogin"),

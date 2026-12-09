@@ -88,6 +88,60 @@ class ModuleBoundaryTest {
                           && List.of("bind", "callAs", "callInTenant").contains(call.getName())))
           .because("tenant context comes only from authenticated sessions (ADR-0008)");
 
+  /**
+   * Only the evidence module's internals use the system binding (ADR-0010 amendment 2): it binds a
+   * tenant taken from an upload row, with no user and no roles.
+   */
+  @ArchTest
+  static final ArchRule onlyEvidenceInternalsUseTheSystemContext =
+      noClasses()
+          .that()
+          .resideOutsideOfPackages("com.psc.core.evidence.internal..")
+          .and()
+          .doNotHaveFullyQualifiedName("com.psc.core.shared.security.SystemContext")
+          .should()
+          .dependOnClassesThat()
+          .haveFullyQualifiedName("com.psc.core.shared.security.SystemContext")
+          .because("system bindings take the tenant from a server-side record (ADR-0010 am. 2)");
+
+  /** The cross-tenant upload lookup is reached only through the system binding. */
+  @ArchTest
+  static final ArchRule onlySystemContextLooksUpUploadTenants =
+      noClasses()
+          .that()
+          .doNotHaveFullyQualifiedName("com.psc.core.shared.security.SystemContext")
+          .and()
+          .doNotHaveFullyQualifiedName("com.psc.core.shared.persistence.UploadTenants")
+          .should()
+          .dependOnClassesThat()
+          .haveFullyQualifiedName("com.psc.core.shared.persistence.UploadTenants")
+          .because("evidence_upload_tenant is the only cross-tenant evidence read");
+
+  /**
+   * The pipeline intake is called only from the evidence module (its 1.5c HTTP adapter will live in
+   * {@code evidence.internal}), review 1.5b L1.
+   */
+  @ArchTest
+  static final ArchRule onlyTheEvidenceModuleCallsTheIntake =
+      noClasses()
+          .that()
+          .resideOutsideOfPackages("com.psc.core.evidence..")
+          .should()
+          .dependOnClassesThat()
+          .haveNameMatching("com\\.psc\\.core\\.evidence\\.EvidenceIntake(\\$.*)?")
+          .because("only the evidence pipeline reports stage results (ADR-0010 amendment 2)");
+
+  /** Core-sourced status writes are used only by the evidence and transition modules (L1). */
+  @ArchTest
+  static final ArchRule onlyEvidenceAndTransitionUseCoreTransitions =
+      noClasses()
+          .that()
+          .resideOutsideOfPackages("com.psc.core.evidence..", "com.psc.core.transition..")
+          .should()
+          .dependOnClassesThat()
+          .haveFullyQualifiedName("com.psc.core.transition.CoreTransitions")
+          .because("Core-only dimensions are written for recorded evidence only (G14)");
+
   /** Every request mapping declares its authorization action (x-authz). */
   @ArchTest
   static final ArchRule everyEndpointDeclaresAuthz =

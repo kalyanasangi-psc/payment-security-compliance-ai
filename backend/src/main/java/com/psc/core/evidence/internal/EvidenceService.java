@@ -1,0 +1,239 @@
+package com.psc.core.evidence.internal;
+
+import com.psc.core.audit.AuditLog;
+import com.psc.core.audit.AuditOutcome;
+import com.psc.core.evidence.UploadTarget;
+import com.psc.core.evidence.UploadTarget.PresignedUpload;
+import com.psc.core.evidence.internal.persistence.EvidenceStore;
+import com.psc.core.evidence.internal.persistence.EvidenceStore.CurrentVersion;
+import com.psc.core.evidence.internal.persistence.EvidenceStore.Mapping;
+import com.psc.core.evidence.internal.persistence.EvidenceStore.NewUpload;
+import com.psc.core.evidence.internal.persistence.EvidenceStore.Upload;
+import com.psc.core.packregistry.PackCatalogue;
+import com.psc.core.shared.dlp.DlpRuleset;
+import com.psc.core.shared.security.TenantContext;
+import com.psc.core.shared.security.TenantContextHolder;
+import com.psc.core.shared.web.ApiException;
+import com.psc.core.transition.CoreTransitions;
+import com.psc.core.transition.VersionLookup;
+import com.psc.core.transition.VersionLookup.VersionContext;
+import java.time.Duration;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+import org.springframework.http.HttpStatus;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Propagation;
+import org.springframework.transaction.annotation.Transactional;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.json.JsonMapper;
+import tools.jackson.databind.node.ArrayNode;
+import tools.jackson.databind.node.ObjectNode;
+
+/** Upload creation and evidence reads for the API, in the signed-in user's tenant and scope. */
+@Service
+class EvidenceService {
+
+  /** Presigned POST lifetime. */
+  static final Duration UPLOAD_TTL = Duration.ofMinutes(15);
+
+  private final EvidenceStore store;
+  private final VersionLookup versions;
+  private final PackCatalogue catalogue;
+  private final CoreTransitions transitions;
+  private final UploadTarget target;
+  private final AuditLog audit;
+  private final JsonMapper json;
+
+  EvidenceService(
+      EvidenceStore store,
+      VersionLookup versions,
+      PackCatalogue catalogue,
+      CoreTransitions transitions,
+      UploadTarget target,
+      AuditLog audit,
+      JsonMapper json) {
+    this.store = store;
+    this.versions = versions;
+    this.catalogue = catalogue;
+    this.transitions = transitions;
+    this.target = target;
+    this.audit = audit;
+    this.json = json;
+  }
+
+  /**
+   * Creates the upload record that pins tenant, assessment and version (ADR-0010 rev 3). Returns
+   * only the upload id, which is all the idempotency record keeps; the presigned POST is made by
+   * {@link #presigned(UUID)} on every call (review 1.5b M4).
+   */
+  @Transactional(propagation = Propagation.MANDATORY)
+  Map<String, Object> createUpload(
+      UUID assessmentId,
+      List<String> requirementIds,
+      String fileName,
+      String contentType,
+      long sizeBytes) {
+    TenantContext context = TenantContextHolder.require();
+    UUID me = context.userId().orElseThrow(ApiException::unauthorized);
+    VersionContext version = visible(versions.current(assessmentId).orElse(null));
+    if (version.immutable()) {
+      throw ApiException.conflict("VERSION_IMMUTABLE", "The assessment version is closed");
+    }
+    List<String> requirements = List.copyOf(new java.util.LinkedHashSet<>(requirementIds));
+    List<Map<String, String>> unknown = new ArrayList<>();
+    for (String requirementId : requirements) {
+      // requirementExists re-verifies the pinned pack version (ADR-0033 amendment 2).
+      if (!catalogue.requirementExists(version.packVersionId(), requirementId)
+          || !transitions.tracks(version.versionId(), requirementId)) {
+        unknown.add(
+            Map.of(
+                "code",
+                "UNKNOWN_REQUIREMENT",
+                "message",
+                "Requirement " + requirementId + " is not assessed in this assessment version"));
+      }
+    }
+    if (!unknown.isEmpty()) {
+      throw ApiException.rejected("Unknown requirements", unknown);
+    }
+    UUID uploadId = UUID.randomUUID();
+    String objectKey = context.tenantId() + "/" + uploadId + "/" + UUID.randomUUID();
+    store.insertUpload(
+        new NewUpload(
+            uploadId,
+            assessmentId,
+            version.versionId(),
+            requirements,
+            me,
+            displayName(fileName),
+            contentType,
+            sizeBytes,
+            objectKey));
+    audit.record(
+        "createUpload",
+        AuditOutcome.SUCCESS,
+        "evidence_upload",
+        uploadId.toString(),
+        Map.of(
+            "assessmentId", assessmentId.toString(),
+            "versionId", version.versionId().toString(),
+            "requirements", String.valueOf(requirements.size())));
+    return Map.of("uploadId", uploadId.toString());
+  }
+
+  /** The upload id of a stored or fresh createUpload result. */
+  UUID uploadIdOf(Object stored) {
+    JsonNode node = json.valueToTree(stored);
+    return UUID.fromString(node.path("uploadId").asString());
+  }
+
+  /**
+   * A fresh presigned POST for an upload still awaiting its object; once the object has arrived (or
+   * the upload ended) a replayed create is a conflict, never a second upload slot.
+   */
+  @Transactional(propagation = Propagation.MANDATORY)
+  Map<String, Object> presigned(UUID uploadId) {
+    Upload upload = store.findUpload(uploadId).orElseThrow(ApiException::notFound);
+    visible(versions.byId(upload.versionId()).orElse(null));
+    if (!"created".equals(upload.stage())) {
+      throw ApiException.conflict(
+          "UPLOAD_NOT_AWAITING", "The upload is no longer awaiting its file");
+    }
+    PresignedUpload presigned =
+        target.presign(upload.objectKey(), upload.contentType(), upload.sizeBytes(), UPLOAD_TTL);
+    Map<String, Object> body = new LinkedHashMap<>();
+    body.put("uploadId", upload.id().toString());
+    body.put("url", presigned.url());
+    body.put("fields", presigned.fields());
+    body.put("expiresAt", presigned.expiresAt().toString());
+    return body;
+  }
+
+  /** Pipeline status with the internal stages mapped to the API's names. */
+  @Transactional(propagation = Propagation.MANDATORY)
+  Map<String, Object> uploadStatus(UUID uploadId) {
+    Upload upload = store.findUpload(uploadId).orElseThrow(ApiException::notFound);
+    visible(versions.byId(upload.versionId()).orElse(null));
+    Map<String, Object> body = new LinkedHashMap<>();
+    body.put("uploadId", upload.id().toString());
+    body.put("stage", apiStage(upload.stage()));
+    body.put("evidenceId", upload.evidenceId() == null ? null : upload.evidenceId().toString());
+    body.put("rejectionReason", upload.rejectionReason());
+    return body;
+  }
+
+  /** The current evidence version with provenance ({@code evidence-record.schema.json}). */
+  @Transactional(propagation = Propagation.MANDATORY)
+  JsonNode record(UUID evidenceId) {
+    CurrentVersion current = store.current(evidenceId).orElseThrow(ApiException::notFound);
+    visible(versions.current(current.assessmentId()).orElse(null));
+    ObjectNode body = json.createObjectNode();
+    body.put("schemaVersion", "1.0");
+    body.put("evidenceId", current.evidenceId().toString());
+    body.put("evidenceVersion", current.versionNo());
+    body.put("tenantId", TenantContextHolder.require().tenantId().toString());
+    body.put("createdAt", current.createdAt().toInstant().toString());
+    JsonNode provenance = json.readTree(current.provenanceJson());
+    provenance.properties().forEach(e -> body.set(e.getKey(), e.getValue()));
+    ObjectNode mappings = body.putObject("mappings");
+    ArrayNode requirements = mappings.putArray("requirements");
+    Map<UUID, String> packIds = new HashMap<>();
+    for (Mapping m : store.mappings(current.versionId())) {
+      String packId = packIds.computeIfAbsent(m.versionId(), this::packId);
+      ObjectNode item = requirements.addObject();
+      item.put("packId", packId);
+      item.put("requirementId", m.requirementId());
+    }
+    mappings.putArray("findings");
+    return body;
+  }
+
+  static String apiStage(String stage) {
+    return switch (stage) {
+      case "created" -> "awaiting_upload";
+      case "received" -> "scanning";
+      case "scanned" -> "parsing";
+      case "parsed" -> "dlp";
+      case "accepted", "rejected", "failed" -> stage;
+      default -> throw new IllegalStateException("unknown upload stage");
+    };
+  }
+
+  /**
+   * The display name stored before any content check: log-scrubbing DLP rules applied (a name may
+   * itself carry a PAN or token; DLP before persistence), bounded to the column length.
+   */
+  static String displayName(String fileName) {
+    String scrubbed = DlpRuleset.packaged().scrub(fileName);
+    return scrubbed.length() > 255 ? scrubbed.substring(0, 255) : scrubbed;
+  }
+
+  /** Pack identity only (no content), so a record stays readable whatever the pack's state. */
+  private String packId(UUID assessmentVersionId) {
+    VersionContext version = versions.byId(assessmentVersionId).orElseThrow(ApiException::notFound);
+    return catalogue
+        .pinned(version.packVersionId())
+        .orElseThrow(ApiException::notFound)
+        .version()
+        .packId();
+  }
+
+  /** Outside the caller's product scope or absent: 404. */
+  private static VersionContext visible(VersionContext version) {
+    if (version == null || !TenantContextHolder.require().canAccessProduct(version.productId())) {
+      throw ApiException.notFound();
+    }
+    return version;
+  }
+
+  static ApiException evidenceRequestsNotAvailable() {
+    return new ApiException(
+        HttpStatus.UNPROCESSABLE_CONTENT,
+        "EVIDENCE_REQUESTS_NOT_AVAILABLE",
+        "Evidence requests are not available until evidence planning exists");
+  }
+}

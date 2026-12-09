@@ -1,0 +1,105 @@
+package com.psc.core.evidence;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+import com.psc.core.evidence.EvidenceIntake.Cleaned;
+import com.psc.core.evidence.EvidenceIntake.DlpOutcome;
+import com.psc.core.evidence.EvidenceIntake.Transformation;
+import com.psc.core.evidence.EvidenceIntake.Verdict;
+import com.psc.core.shared.dlp.DlpRuleset;
+import com.psc.core.support.AssessmentWorld.Actor;
+import com.psc.core.support.Json;
+import com.psc.core.support.Passkey;
+import java.net.http.HttpResponse;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.time.Instant;
+import java.util.HexFormat;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+import tools.jackson.databind.JsonNode;
+
+/** Synthetic upload and pipeline steps for evidence tests (no real content anywhere). */
+final class EvidenceFlow {
+
+  static final long SIZE = 2048;
+
+  private EvidenceFlow() {}
+
+  /** SHA-256 of a synthetic label, computed at run time. */
+  static String sha256(String label) {
+    try {
+      return HexFormat.of()
+          .formatHex(
+              MessageDigest.getInstance("SHA-256").digest(label.getBytes(StandardCharsets.UTF_8)));
+    } catch (NoSuchAlgorithmException e) {
+      throw new IllegalStateException(e);
+    }
+  }
+
+  static String body(String assessmentId, List<String> requirementIds, long sizeBytes) {
+    Map<String, Object> body = new LinkedHashMap<>();
+    body.put("assessmentId", assessmentId);
+    body.put("requirementIds", requirementIds);
+    body.put("fileName", "firewall-review.pdf");
+    body.put("contentType", "application/pdf");
+    body.put("sizeBytes", sizeBytes);
+    return Passkey.json().writeValueAsString(body);
+  }
+
+  static HttpResponse<String> create(Actor by, String assessmentId, String... requirementIds) {
+    return by.browser()
+        .post("/api/v1/evidence/uploads", body(assessmentId, List.of(requirementIds), SIZE));
+  }
+
+  /** Creates an upload (201) and returns its id. */
+  static UUID upload(Actor by, String assessmentId, String... requirementIds) {
+    HttpResponse<String> response = create(by, assessmentId, requirementIds);
+    assertThat(response.statusCode()).as(response.body()).isEqualTo(201);
+    return UUID.fromString(Json.read(response.body()).path("uploadId").asString());
+  }
+
+  /** Receives, scans clean and parses the upload. */
+  static String toParsed(EvidenceIntake intake, UUID uploadId) {
+    String hash = sha256("synthetic-original-" + uploadId);
+    intake.received(uploadId, hash, SIZE);
+    intake.scanned(uploadId, "scanner-1.0.0", Verdict.CLEAN, null);
+    intake.parsed(uploadId, "parser-1.0.0");
+    return hash;
+  }
+
+  static Cleaned cleaned(UUID tenantId, UUID uploadId) {
+    return cleaned(tenantId, uploadId, DlpOutcome.CLEAN, DlpRuleset.packaged().version());
+  }
+
+  static Cleaned cleaned(UUID tenantId, UUID uploadId, DlpOutcome outcome, String version) {
+    boolean redacted = outcome != DlpOutcome.CLEAN;
+    return new Cleaned(
+        tenantId + "/" + uploadId + "/cleaned.json",
+        sha256("synthetic-cleaned-" + uploadId),
+        "confidential",
+        outcome,
+        version,
+        redacted ? 1 : 0,
+        redacted ? List.of("pan") : List.of(),
+        List.of(
+            new Transformation("parse", "parser", "1.0.0", Instant.parse("2026-12-07T10:00:00Z"))));
+  }
+
+  /** Runs the whole pipeline to accepted and returns the evidence id. */
+  static UUID accept(EvidenceIntake intake, UUID tenantId, UUID uploadId) {
+    toParsed(intake, uploadId);
+    EvidenceIntake.Result result = intake.accepted(uploadId, cleaned(tenantId, uploadId));
+    assertThat(result.stage()).isEqualTo("accepted");
+    return result.evidenceId();
+  }
+
+  static JsonNode status(Actor by, UUID uploadId) {
+    HttpResponse<String> response = by.browser().get("/api/v1/evidence/uploads/" + uploadId);
+    assertThat(response.statusCode()).as(response.body()).isEqualTo(200);
+    return Json.read(response.body());
+  }
+}
