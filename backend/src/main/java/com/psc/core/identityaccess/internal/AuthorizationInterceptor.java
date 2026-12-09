@@ -3,6 +3,8 @@ package com.psc.core.identityaccess.internal;
 import com.psc.core.audit.AuditLog;
 import com.psc.core.audit.AuditOutcome;
 import com.psc.core.identityaccess.internal.listener.PipelineListener;
+import com.psc.core.identityaccess.internal.listener.ToolListener;
+import com.psc.core.shared.security.AgentToolAuthz;
 import com.psc.core.shared.security.Authz;
 import com.psc.core.shared.security.PipelineAuthz;
 import com.psc.core.shared.security.PipelineIdentity;
@@ -25,8 +27,9 @@ import org.springframework.web.servlet.HandlerMapping;
  * Independent authorization for every controller method (FR-IAM-02/05, OpenAPI {@code x-authz}).
  * Fails closed: platform handlers without {@link Authz}, or with an unknown action, are denied.
  * Object-level (ABAC) checks happen in the handlers and return 404 outside scope. Internal pipeline
- * handlers ({@link PipelineAuthz}) are the one carve-out: they run only on the pipeline listener
- * and are authorized by the caller's certificate identity instead of an {@code x-authz} action.
+ * handlers ({@link PipelineAuthz}) and the agent tool handler ({@link AgentToolAuthz}) are the two
+ * carve-outs: they run only on their own listener and are authorized by the caller's certificate
+ * identity (and, for tools, a verified OBO token) instead of an {@code x-authz} action.
  */
 @Component
 class AuthorizationInterceptor implements HandlerInterceptor {
@@ -36,14 +39,17 @@ class AuthorizationInterceptor implements HandlerInterceptor {
   private final AuditLog audit;
   private final com.psc.core.identityaccess.internal.listener.AdminListener adminListener;
   private final PipelineListener pipelineListener;
+  private final ToolListener toolListener;
 
   AuthorizationInterceptor(
       AuditLog audit,
       com.psc.core.identityaccess.internal.listener.AdminListener adminListener,
-      PipelineListener pipelineListener) {
+      PipelineListener pipelineListener,
+      ToolListener toolListener) {
     this.audit = audit;
     this.adminListener = adminListener;
     this.pipelineListener = pipelineListener;
+    this.toolListener = toolListener;
   }
 
   @Override
@@ -51,14 +57,28 @@ class AuthorizationInterceptor implements HandlerInterceptor {
       HttpServletRequest request, HttpServletResponse response, Object handler) {
     if (!(handler instanceof HandlerMethod method)
         || !method.getBeanType().getPackageName().startsWith("com.psc.core")) {
-      // The pipeline listener serves only pipeline handlers (review 1.5c L5).
-      if (pipelineListener.isPipeline(request)) {
+      // The internal listeners serve only their own handlers (review 1.5c L5).
+      if (pipelineListener.isPipeline(request) || toolListener.isTool(request)) {
         throw ApiException.notFound();
       }
       return true;
     }
     Authz authz = method.getMethodAnnotation(Authz.class);
     PipelineAuthz pipelineAuthz = method.getMethodAnnotation(PipelineAuthz.class);
+    AgentToolAuthz toolAuthz = method.getMethodAnnotation(AgentToolAuthz.class);
+    // Internal agent tools (1.6a): only on the tool listener, with a verified OBO call.
+    if (toolAuthz != null || toolListener.isTool(request)) {
+      if (toolAuthz == null
+          || authz != null
+          || pipelineAuthz != null
+          || !toolListener.isTool(request)) {
+        throw ApiException.notFound();
+      }
+      if (ToolListener.call(request).isEmpty()) {
+        throw ApiException.unauthorized();
+      }
+      return true;
+    }
     // Internal pipeline operations (1.5c): only on the pipeline listener, by certificate identity.
     if (pipelineAuthz != null || pipelineListener.isPipeline(request)) {
       checkPipeline(authz, pipelineAuthz, request);

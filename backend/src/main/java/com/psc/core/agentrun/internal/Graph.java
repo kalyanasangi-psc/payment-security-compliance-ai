@@ -1,0 +1,82 @@
+package com.psc.core.agentrun.internal;
+
+import java.util.Arrays;
+import java.util.Locale;
+import java.util.Optional;
+import java.util.Set;
+
+/**
+ * Graphs Core may start (ADR-0003 §3) with their permission scopes: the versioned table of
+ * INTERNAL_TOOL_CONTRACTS.md §3. A token carries exactly the AI-callable tools whose permission is
+ * in its graph's scopes; {@code core-only} and {@code human-or-core-only} never are.
+ */
+enum Graph {
+  DISCOVERY(
+      "assessment:read",
+      "architecture:read",
+      "architecture:propose",
+      "evidence:search",
+      "evidence:read",
+      "catalogue:read",
+      "chat:post"),
+  SCOPING_APPLICABILITY(
+      "assessment:read",
+      "architecture:read",
+      "catalogue:read",
+      "knowledge:search",
+      "evidence:search",
+      "rules:evaluate",
+      "scope:propose",
+      "applicability:propose",
+      "chat:post"),
+  PLANNING_COLLECTION(
+      "assessment:read",
+      "catalogue:read",
+      "evidence:plan",
+      "evidence:collect",
+      "evidence:draft",
+      "testing:read",
+      "testing:plan"),
+  VALIDATION_GAPS(
+      "assessment:read",
+      "evidence:read",
+      "evidence:search",
+      "knowledge:search",
+      "rules:evaluate",
+      "testing:read",
+      "finding:propose",
+      "review:request"),
+  VERIFICATION("assessment:read", "evidence:read", "rules:evaluate", "verification:propose"),
+  REPORTING("assessment:read", "report:generate");
+
+  /** Version of this scope table, pinned on every run (INTERNAL_TOOL_CONTRACTS.md §3). */
+  static final String SCOPE_TABLE_VERSION = "1";
+
+  /** Graph version Core pins on runs until the AI service reports its own (1.6b). */
+  static final String GRAPH_VERSION = "0.1.0";
+
+  /** Scope granted to every graph. */
+  static final String ALL = "run:complete";
+
+  /** Permissions that are never placed in a token. */
+  static final Set<String> NEVER = Set.of("core-only", "human-or-core-only");
+
+  private final Set<String> scopes;
+
+  Graph(String... scopes) {
+    this.scopes = Set.of(scopes);
+  }
+
+  /** API and token name, for example {@code scoping_applicability}. */
+  String code() {
+    return name().toLowerCase(Locale.ROOT);
+  }
+
+  boolean grants(String permission) {
+    return !NEVER.contains(permission) && (ALL.equals(permission) || scopes.contains(permission));
+  }
+
+  static Optional<Graph> byCode(String code) {
+    return Arrays.stream(values()).filter(g -> g.code().equals(code)).findFirst();
+  }
+}

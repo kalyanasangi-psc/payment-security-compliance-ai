@@ -65,7 +65,7 @@ Proposed increments (each planned in Plan Mode, small reviewable changes, securi
 | 1.3 | Core: assessment lifecycle, transition service with guards G1–G15, review queue (**built after 1.4**, product-owner decision 2026-12-01) — **implemented** | Guard test suite passes |
 | 1.4 | Pack registry, schemas, `psc-pack` CLI, sample SDS-1 (+ SDS-2) packs, rules runtime (CEL pilot) (**built before 1.3**) | Sample packs validate, install, enumerate and evaluate their rules with no pack-specific code; "assesses" completes in 1.3 |
 | 1.5 | Evidence pipeline, split (product-owner decision 2026-12-07): **1.5a** DLP engine, rule set, corpus gate, log scrubbing — **implemented**; **1.5b** Core evidence module and API — **implemented**; **1.5c-1** local pipeline, ClamAV, malicious-file gate, mTLS intake — **implemented**; 1.5c-2 AWS (S3, SQS, Fargate parser), PDF/Office and OCR | DLP corpus passes (1.5a); malicious-file corpus passes (1.5c) |
-| 1.6 | AI service: LangGraph runtime, gateway (Bedrock, fake LLM locally), Core tool API, output sinks | Injection and tool-abuse suites pass on synthetic data |
+| 1.6 | AI service, split (product-owner decision 2026-12-08): **1.6a** Core tool API, OBO tokens, agent runs, gate #16 — **implemented**; 1.6b LangGraph runtime, gateway (fake LLM until B-03), encrypted checkpoints, gates #15 and #17 | Injection and tool-abuse suites pass on synthetic data |
 | 1.7 | Infrastructure: one cell in dev (IaC), KMS policies, DR drill | Gate #22 drill report |
 
 Pre-requisites still open: B-03 launch geography (needed for 1.7), ADR-0014 IaC licence (needed for 1.7), Docker Desktop for local development, AWS dev account approval (cost, CLAUDE.md §10).
@@ -133,6 +133,25 @@ Pre-requisites still open: B-03 launch geography (needed for 1.7), ADR-0014 IaC 
 **Not run / not covered:** UV-less assertions (not producible with the emulator); concurrent last-admin revocation; manual browser passkey test against `compose.yaml` (needs HTTPS or localhost and a real authenticator); Jenkins server run.
 
 **Next:** commit on request; increment 1.3 (assessment lifecycle and transition guards G1–G15). Open: platform procedure for verifying IdP email domains (with tenant provisioning).
+
+### Increment 1.6a — Core internal tool API: OBO tokens, agent runs, Phase 1 tools, tool-abuse gate: **Implemented (2026-12-09)**
+
+| Item | Result |
+|---|---|
+| Decisions | ADR-0018 amendment 1 (approved 2026-12-08); ADR-0003, 0018, 0028, 0029 status lines corrected to Approved (Checkpoint B) |
+| Tool listener | Fourth connector, TLS 1.3, AI service certificate from the internal CA; `/internal/tools/**` only; shared TLS code with the pipeline listener |
+| OBO tokens | Ed25519 JWS (JDK), bound to tenant, membership, scope, assessment version, thread, graph, tools, segment and the AI service certificate; 15 minutes; `refresh_obo` never widens |
+| Runs | Flyway V13 (`agent_run`, `agent_tool_call`, scope-decision source and citations, `verification_result`); `startAgentRun`, `getAgentRun`, `resumeAgentRun`, `cancelAgentRun`; runtime called after commit through the `AgentRuntime` port |
+| Tools | 11 Phase 1 tools; proposals only, AI-sourced and attributed; envelope, idempotency, caps and limits; every call audited without content |
+| Guardrails | New guard G16: every AI conclusion escalates to an assessor; AI proposals never override a person's decision or review (`STATUS_HUMAN_OWNED`) |
+| Gate #16 | 65 cases, all refused, audited, and leaving both tenants' state unchanged |
+| Security review | `review/SECURITY_REVIEW_INCREMENT_1.6a.md`: review (1 high, 4 medium, 5 low), re-review (1 medium, 3 low), all fixed; final check: nothing blocking |
+
+**Commands and results:** `make ci` → exit 0 (on top of the 1.5c-1 follow-ups `7f3a3fe` and `c3db7dd`): backend 371, SDK 44, evidence-collection 135, ai-orchestrator 1 (+1 skipped), frontend 1; 0 failures; Gitleaks clean; licence gate 814 / 0; Mermaid 42/42. Negative checks (reverted): tool-in-token check removed → suite fails; certificate-binding check removed → suite fails.
+
+**For 1.6b (the Python side must match):** AI service certificate subject `ai-orchestrator`; tokens held only in memory per thread, refreshed before expiry; `X-Run-Thread-Id` and `Idempotency-Key` on every call; the HTTP `AgentRuntime` client must report every failure as `AgentRuntimeUnavailable` and be added to `AgentRuntimeContractTest`; the abuse table can be replayed by the adversarial fake model.
+
+**Open:** how AI verification results may count towards G5 (with B-02); KMS signing and certificate issuance (1.7).
 
 ### Increment 1.5c-1 — Evidence pipeline end to end (local), ClamAV, malicious-file gate, mTLS intake: **Implemented (2026-12-08)**
 

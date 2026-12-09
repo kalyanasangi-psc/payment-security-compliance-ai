@@ -1,0 +1,115 @@
+package com.psc.core.agentrun.internal;
+
+import com.psc.core.agentrun.AgentRuntime;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Optional;
+import java.util.UUID;
+import java.util.concurrent.atomic.AtomicReference;
+
+/**
+ * The local and test {@link AgentRuntime} until the HTTP client of 1.6b: records start, resume and
+ * cancel requests in memory (bounded) so tests can drive the tool API as the AI service would.
+ * Tokens stay in memory only and are never logged. The certificate the tokens are bound to is set
+ * by the test (or configured for local runs).
+ */
+public final class RecordingAgentRuntime implements AgentRuntime {
+
+  private static final int MAX = 200;
+
+  private final AtomicReference<String> thumbprint;
+  private final List<Start> starts = new ArrayList<>();
+  private final List<Resume> resumes = new ArrayList<>();
+  private final List<UUID> cancels = new ArrayList<>();
+  private final java.util.Set<String> failing = java.util.concurrent.ConcurrentHashMap.newKeySet();
+
+  RecordingAgentRuntime(String thumbprint) {
+    this.thumbprint = new AtomicReference<>(thumbprint);
+  }
+
+  /**
+   * Makes the named operations ({@code start}, {@code resume}, {@code cancel}) fail as an
+   * unavailable runtime would, until {@link #recover()} (tests of the after-commit handling).
+   */
+  public void failOn(String... operations) {
+    failing.addAll(java.util.List.of(operations));
+  }
+
+  public void recover() {
+    failing.clear();
+  }
+
+  private void check(String operation) {
+    if (failing.contains(operation)) {
+      // Simulates a transport timeout wrapped as the port's failure contract requires.
+      throw new AgentRuntimeUnavailable(
+          "simulated runtime failure: " + operation,
+          new java.net.http.HttpTimeoutException("simulated timeout"));
+    }
+  }
+
+  /** Binds future tokens to this certificate thumbprint (base64url SHA-256). */
+  public void bindCertificate(String certificateThumbprint) {
+    thumbprint.set(certificateThumbprint);
+  }
+
+  @Override
+  public String certificateThumbprint() {
+    String value = thumbprint.get();
+    if (value == null || value.isBlank()) {
+      throw new AgentRuntimeUnavailable("no AI service certificate is configured");
+    }
+    return value;
+  }
+
+  @Override
+  public synchronized void start(Start start) {
+    check("start");
+    trim(starts);
+    starts.add(start);
+  }
+
+  @Override
+  public synchronized void resume(Resume resume) {
+    check("resume");
+    trim(resumes);
+    resumes.add(resume);
+  }
+
+  @Override
+  public synchronized void cancel(UUID threadId) {
+    check("cancel");
+    trim(cancels);
+    cancels.add(threadId);
+  }
+
+  /** The latest start of a thread, if recorded. */
+  public synchronized Optional<Start> started(UUID threadId) {
+    for (int i = starts.size() - 1; i >= 0; i--) {
+      if (starts.get(i).threadId().equals(threadId)) {
+        return Optional.of(starts.get(i));
+      }
+    }
+    return Optional.empty();
+  }
+
+  /** The latest resume of a thread, if recorded. */
+  public synchronized Optional<Resume> resumed(UUID threadId) {
+    for (int i = resumes.size() - 1; i >= 0; i--) {
+      if (resumes.get(i).threadId().equals(threadId)) {
+        return Optional.of(resumes.get(i));
+      }
+    }
+    return Optional.empty();
+  }
+
+  public synchronized boolean cancelled(UUID threadId) {
+    return cancels.contains(threadId);
+  }
+
+  private static <T> void trim(List<T> list) {
+    if (list.size() >= MAX) {
+      list.remove(0);
+    }
+  }
+}

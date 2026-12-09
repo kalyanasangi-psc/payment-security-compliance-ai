@@ -245,6 +245,20 @@ public class AssessmentStore {
         .optional();
   }
 
+  /**
+   * Source ({@code human} or {@code ai}) and approval state of the live decision for a component,
+   * locked for the rest of the transaction.
+   */
+  public Optional<String[]> lockLiveScopeDecision(UUID versionId, String componentRef) {
+    return jdbc.sql(
+            "SELECT source, approval_state FROM scope_decision WHERE version_id = :v"
+                + " AND component_ref = :c AND approval_state <> 'superseded' FOR UPDATE")
+        .param("v", versionId)
+        .param("c", componentRef)
+        .query((rs, n) -> new String[] {rs.getString(1), rs.getString(2)})
+        .optional();
+  }
+
   /** Supersedes the live decision for a component; returns its id, if there was one. */
   public Optional<UUID> supersedeScopeDecision(UUID versionId, String componentRef) {
     return guarded(() ->
@@ -266,12 +280,18 @@ public class AssessmentStore {
       String decision,
       String justification,
       String approvalState,
-      UUID proposedBy) {
+      UUID proposedBy,
+      UUID agentRunId,
+      String citationsJson) {
     guarded(() ->
         jdbc.sql(
                 "INSERT INTO scope_decision (id, tenant_id, version_id, component_ref, category,"
-                    + " decision, justification, approval_state, proposed_by)"
-                    + " VALUES (:id, :t, :v, :c, :cat, :d, :j, :s, :u)")
+                    + " decision, justification, approval_state, proposed_by, source, agent_run_id,"
+                    + " citations) VALUES (:id, :t, :v, :c, :cat, :d, :j, :s, :u, :src, :run,"
+                    + " CAST(:cit AS jsonb))")
+            .param("src", agentRunId == null ? "human" : "ai")
+            .param("run", agentRunId)
+            .param("cit", citationsJson)
             .param("id", id)
             .param("t", tenant())
             .param("v", versionId)

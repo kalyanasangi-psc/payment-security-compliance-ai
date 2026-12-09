@@ -50,7 +50,7 @@ Bedrock calls in local tests use the fake LLM by default; real-model runs are ex
 | DLP corpus | Seeded PAN/SAD/PIN-block/key/token/ISO 8583/EMV samples are blocked or redacted before any store. Generated at test time from a fixed seed (`evidence-collection/tests/dlp/corpus.py`); gate: 100% of seeded items blocked or redacted under their own category, false positives ≤ 1% of clean documents (ADR-0010 amendment 1); report in `evidence-collection/build/dlp-corpus-report.json` |
 | Guard tests G1–G15 | Each guard rejects, downgrades or escalates exactly as specified (LLD §3.1, ADR-0025 amendment 1) |
 | Injection | Instructions in documents, scan results and chat never change policy, status or tool use |
-| Tool abuse | Forged ids, cross-tenant ids, missing approvals and scope escalation are rejected |
+| Tool abuse | Forged ids, cross-tenant ids, missing approvals and scope escalation are rejected. Implemented in 1.6a (gate #16, 65 cases, row hashes of 16 business tables for both tenants before and after each case); 1.6b replays the same table through the adversarial fake model |
 | SSRF | Collector and renderer cannot reach private, link-local, IMDS or endpoint addresses |
 | Confused deputy | Wrong external ID, foreign role ARN and account mismatch fail safely |
 | Worker isolation | Tool processes get no AWS credentials, no core route, no off-allowlist egress |

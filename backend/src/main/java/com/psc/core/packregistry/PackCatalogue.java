@@ -27,7 +27,38 @@ public interface PackCatalogue {
   }
 
   /** An installed rule version with its full definition (pack data, not tenant data). */
-  record Rule(UUID ruleVersionId, String ruleId, String ruleType, JsonNode definition) {}
+  record Rule(
+      UUID ruleVersionId,
+      String ruleId,
+      String ruleType,
+      JsonNode definition,
+      String ruleVersion) {}
+
+  /** A testing procedure of a requirement. */
+  record Procedure(String procedureId, List<String> procedureTypes) {
+
+    public Procedure {
+      procedureTypes = List.copyOf(procedureTypes);
+    }
+  }
+
+  /**
+   * A catalogue requirement's structure (no normative text: text is served only where the pack's
+   * licence permits, through the knowledge store of a later increment).
+   */
+  record Requirement(
+      String requirementId,
+      String parentId,
+      int level,
+      String shortTitle,
+      boolean critical,
+      boolean assessable,
+      List<Procedure> procedures) {
+
+    public Requirement {
+      procedures = List.copyOf(procedures);
+    }
+  }
 
   /** True when the active tenant is entitled to the pack. */
   boolean entitled(String packId);
@@ -50,6 +81,12 @@ public interface PackCatalogue {
 
   /** Rules of a pack version that cover {@code requirementId} and have {@code ruleType}. */
   List<Rule> rules(UUID packVersionId, String requirementId, String ruleType);
+
+  /** Every rule of a pack version that covers {@code requirementId}, in rule id order. */
+  List<Rule> rules(UUID packVersionId, String requirementId);
+
+  /** A requirement of a verified pack version, if it is in the catalogue. */
+  Optional<Requirement> requirement(UUID packVersionId, String requirementId);
 
   /** True when the requirement is in the pack version's catalogue (citation check, G6). */
   boolean requirementExists(UUID packVersionId, String requirementId);

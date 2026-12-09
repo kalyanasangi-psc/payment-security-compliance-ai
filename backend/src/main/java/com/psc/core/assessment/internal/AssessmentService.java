@@ -411,6 +411,24 @@ class AssessmentService {
       String category,
       String decision,
       String justification) {
+    return proposeScope(assessmentId, componentRef, category, decision, justification, null, "[]");
+  }
+
+  /**
+   * Proposes a scope decision; {@code agentRunId} is set for AI proposals (source {@code ai},
+   * proposer = the run's initiating principal, who then may not approve the exclusion). An AI
+   * proposal never supersedes a human decision or an accepted one, and so never cancels a review a
+   * person raised (security review 1.6a H1); {@code citationsJson} keeps its lineage (L5).
+   */
+  @Transactional(propagation = Propagation.MANDATORY)
+  Map<String, Object> proposeScope(
+      UUID assessmentId,
+      String componentRef,
+      String category,
+      String decision,
+      String justification,
+      UUID agentRunId,
+      String citationsJson) {
     UUID me = TenantContextHolder.require().userId().orElseThrow(ApiException::unauthorized);
     VersionRow visibleRow = visible(assessmentId);
     // Share lock: serialised with lifecycle transitions and completion (review L6).
@@ -439,6 +457,26 @@ class AssessmentService {
               String.join(",", violations.stream().map(v -> v.get("code")).toList())));
       throw ApiException.rejected("Rejected by compliance guardrails", violations);
     }
+    if (agentRunId != null) {
+      Optional<String[]> live = store.lockLiveScopeDecision(row.versionId(), componentRef);
+      if (live.isPresent() && (!"ai".equals(live.get()[0]) || "accepted".equals(live.get()[1]))) {
+        audit.recordIndependently(
+            "proposeScopeDecision",
+            AuditOutcome.DENIED,
+            "assessment_version",
+            row.versionId().toString(),
+            Map.of(
+                "componentRef",
+                componentRef,
+                "reason",
+                "scope_decision_human_owned",
+                "agentRunId",
+                agentRunId.toString()));
+        throw ApiException.conflict(
+            "SCOPE_DECISION_HUMAN_OWNED",
+            "A person's or an accepted decision for this component is not replaced by the AI");
+      }
+    }
     store
         .supersedeScopeDecision(row.versionId(), componentRef)
         .ifPresent(
@@ -453,7 +491,9 @@ class AssessmentService {
         decision,
         justification,
         exclusion ? "pending" : "not_required",
-        me);
+        me,
+        agentRunId,
+        citationsJson);
     if (exclusion) {
       UUID review =
           reviews.raise(
@@ -478,7 +518,19 @@ class AssessmentService {
         AuditOutcome.SUCCESS,
         "scope_decision",
         id.toString(),
-        Map.of("componentRef", componentRef, "decision", decision, "category", category));
+        agentRunId == null
+            ? Map.of("componentRef", componentRef, "decision", decision, "category", category)
+            : Map.of(
+                "componentRef",
+                componentRef,
+                "decision",
+                decision,
+                "category",
+                category,
+                "source",
+                "ai",
+                "agentRunId",
+                agentRunId.toString()));
     return scopeView(
         store.liveScopeDecisions(row.versionId()).stream()
             .filter(s -> s.id().equals(id))

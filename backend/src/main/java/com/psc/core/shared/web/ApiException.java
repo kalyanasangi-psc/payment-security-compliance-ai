@@ -42,6 +42,12 @@ public final class ApiException extends RuntimeException {
         HttpStatus.UNPROCESSABLE_CONTENT, violations.get(0).get("code"), detail, violations);
   }
 
+  /** An error with an explicit status, stable code and violations (agent tool errors, 1.6a). */
+  public static ApiException of(
+      HttpStatus status, String code, String detail, List<Map<String, String>> violations) {
+    return new ApiException(status, code, detail, violations);
+  }
+
   public HttpStatus status() {
     return status;
   }

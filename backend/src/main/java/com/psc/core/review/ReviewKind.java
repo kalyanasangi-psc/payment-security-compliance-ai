@@ -15,7 +15,9 @@ public enum ReviewKind {
   REMEDIATION_CLOSURE,
   REPORT_APPROVAL,
   MIGRATION_APPROVAL,
-  PACK_ADVISORY_REVIEW;
+  PACK_ADVISORY_REVIEW,
+  /** An AI escalation (request_human_review, verification disagreement); increment 1.6a. */
+  AI_REVIEW_REQUEST;
 
   public String code() {
     return name().toLowerCase(Locale.ROOT);

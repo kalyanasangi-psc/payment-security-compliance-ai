@@ -891,6 +891,99 @@ paths:
               schema: { $ref: '#/components/schemas/ScopeDecision' }
         '409': { $ref: '#/components/responses/Conflict' }
         '422': { $ref: '#/components/responses/GuardrailRejected' }
+  /assessments/{assessmentId}/agent-runs:
+    parameters: [ { $ref: '#/components/parameters/AssessmentId' } ]
+    post:
+      tags: [assessments]
+      operationId: startAgentRun
+      x-authz: { action: startAgentRun, resource: assessments, listener: customer, scope: active-tenant + membership scope, stepUp: false, sod: 'the initiator is attributed on every AI proposal of the run and may not accept its conclusions (G15)' }
+      description: >-
+        Starts a graph run on the assessment's current version (ADR-0003 rev 3: only Core starts runs; increment 1.6a).
+        Core records the run, mints an on-behalf-of token for the caller bound to the tenant, the assessment's product,
+        the version, a new thread, the graph's tools and the AI service certificate (ADR-0018 revs 3-4), and hands it to
+        the AI runtime; the token is never returned or stored. A verification run names the requirement whose conclusion
+        it verifies (SR-10); other graphs must not. One active run per version, graph and subject (409 RUN_ALREADY_ACTIVE);
+        a closed version is 409 VERSION_IMMUTABLE; 503 AI_RUNTIME_UNAVAILABLE when the runtime cannot take the run
+        (no run is recorded).
+      parameters: [ { $ref: '#/components/parameters/IdempotencyKey' } , { $ref: '#/components/parameters/CsrfToken' } ]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [graph]
+              properties:
+                graph: { $ref: '#/components/schemas/AgentGraph' }
+                requirementId: { $ref: '../schemas/common.schema.json#/$defs/identifier' }
+              additionalProperties: false
+      responses:
+        '201':
+          description: Run started
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AgentRun' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '503': { description: AI runtime unavailable; no run recorded, content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+  /assessments/{assessmentId}/agent-runs/{runId}:
+    parameters: [ { $ref: '#/components/parameters/AssessmentId' }, { $ref: '#/components/parameters/RunId' } ]
+    get:
+      tags: [assessments]
+      operationId: getAgentRun
+      x-authz: { action: getAgentRun, resource: assessments, listener: customer, scope: active-tenant + membership scope, stepUp: false, sod: 'none' }
+      responses:
+        '200':
+          description: The run
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AgentRun' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /assessments/{assessmentId}/agent-runs/{runId}/resume:
+    parameters: [ { $ref: '#/components/parameters/AssessmentId' }, { $ref: '#/components/parameters/RunId' } ]
+    post:
+      tags: [assessments]
+      operationId: resumeAgentRun
+      x-authz: { action: resumeAgentRun, resource: assessments, listener: customer, scope: active-tenant + membership scope, stepUp: false, sod: 'only the run initiator resumes (403 RUN_NOT_INITIATOR); the token stays attributed to them' }
+      description: Resumes an interrupted run in a new 30-minute segment with a fresh token (409 RUN_NOT_INTERRUPTED otherwise).
+      parameters: [ { $ref: '#/components/parameters/IdempotencyKey' } , { $ref: '#/components/parameters/CsrfToken' } ]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, additionalProperties: false }
+      responses:
+        '200':
+          description: Run resumed
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AgentRun' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '503': { description: AI runtime unavailable, content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+  /assessments/{assessmentId}/agent-runs/{runId}/cancel:
+    parameters: [ { $ref: '#/components/parameters/AssessmentId' }, { $ref: '#/components/parameters/RunId' } ]
+    post:
+      tags: [assessments]
+      operationId: cancelAgentRun
+      x-authz: { action: cancelAgentRun, resource: assessments, listener: customer, scope: active-tenant + membership scope, stepUp: false, sod: 'none' }
+      description: Cancels a running or interrupted run; its tool calls are refused from then on (409 RUN_ENDED when already ended). No step-up for stopping things (ADR-0028 §5).
+      parameters: [ { $ref: '#/components/parameters/IdempotencyKey' } , { $ref: '#/components/parameters/CsrfToken' } ]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, additionalProperties: false }
+      responses:
+        '200':
+          description: Run cancelled
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AgentRun' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
   /evidence/uploads:
     post:
       tags: [evidence]
@@ -1985,6 +2078,7 @@ components:
     FindingId: { name: findingId, in: path, required: true, schema: { type: string, format: uuid } }
     RemediationId: { name: remediationId, in: path, required: true, schema: { type: string, format: uuid } }
     ReviewId: { name: reviewId, in: path, required: true, schema: { type: string, format: uuid } }
+    RunId: { name: runId, in: path, required: true, schema: { type: string, format: uuid } }
     ReportId: { name: reportId, in: path, required: true, schema: { type: string, format: uuid } }
     MembershipId: { name: membershipId, in: path, required: true, schema: { type: string, format: uuid } }
     SupportRequestId: { name: supportRequestId, in: path, required: true, schema: { type: string, format: uuid } }
@@ -2252,6 +2346,26 @@ components:
         versionNo: { type: integer }
         createdAt: { type: string, format: date-time }
         confirmed: { type: boolean }
+    AgentGraph:
+      enum: [discovery, scoping_applicability, planning_collection, validation_gaps, verification, reporting]
+    AgentRun:
+      type: object
+      required: [runId, assessmentId, assessmentVersionId, graph, graphVersion, requirementId, status, initiatedBy, toolCalls, segmentNo, segmentEndsAt, createdAt, endedAt]
+      properties:
+        runId: { type: string, format: uuid }
+        assessmentId: { type: string, format: uuid }
+        assessmentVersionId: { type: string, format: uuid }
+        graph: { $ref: '#/components/schemas/AgentGraph' }
+        graphVersion: { type: string }
+        requirementId: { type: [string, 'null'], description: 'The conclusion a verification run verifies; null for other graphs' }
+        status: { enum: [running, interrupted, completed, cancelled, failed] }
+        initiatedBy: { type: string, format: uuid }
+        toolCalls: { type: integer, minimum: 0, maximum: 500 }
+        segmentNo: { type: integer, minimum: 1 }
+        segmentEndsAt: { type: string, format: date-time }
+        createdAt: { type: string, format: date-time }
+        endedAt: { type: [string, 'null'], format: date-time }
+      additionalProperties: false
     ScopeDecision:
       type: object
       required: [scopeDecisionId, componentRef, category, decision, justification, approvalState]
@@ -2357,7 +2471,7 @@ components:
       required: [reviewId, kind, subjectRef, dueAt, status, assessmentId, createdAt, expiresAt, overdue, etag]
       properties:
         reviewId: { type: string, format: uuid }
-        kind: { enum: [profile_confirmation, scope_approval, not_applicable_approval, finding_acceptance, verification_escalation, test_plan_approval, remediation_closure, report_approval, migration_approval, pack_advisory_review] }
+        kind: { enum: [profile_confirmation, scope_approval, not_applicable_approval, finding_acceptance, verification_escalation, test_plan_approval, remediation_closure, report_approval, migration_approval, pack_advisory_review, ai_review_request] }
         subjectRef: { type: string }
         status: { enum: [open, assigned, decided, expired, cancelled] }
         assessmentId: { type: string, format: uuid }

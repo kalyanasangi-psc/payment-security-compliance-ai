@@ -1,0 +1,324 @@
+package com.psc.core.agentrun.internal.persistence;
+
+import com.psc.core.shared.persistence.DatabaseRefusals;
+import com.psc.core.shared.persistence.TenantJdbc;
+import com.psc.core.shared.security.TenantContextHolder;
+import com.psc.core.shared.web.ApiException;
+import java.sql.ResultSet;
+import java.sql.SQLException;
+import java.time.OffsetDateTime;
+import java.util.List;
+import java.util.Optional;
+import java.util.Set;
+import java.util.UUID;
+import org.springframework.dao.DataAccessException;
+import org.springframework.dao.DuplicateKeyException;
+import org.springframework.stereotype.Component;
+
+/** Agent runs, tool calls and verification results (V13), in the bound tenant under RLS. */
+@Component
+public class AgentRunStore {
+
+  /** A run row. */
+  public record Run(
+      UUID id,
+      UUID assessmentId,
+      UUID versionId,
+      UUID productId,
+      UUID threadId,
+      String graph,
+      String graphVersion,
+      String scopeTableVersion,
+      String subjectRequirementId,
+      UUID initiatedBy,
+      UUID membershipId,
+      String status,
+      int toolCalls,
+      int segmentNo,
+      OffsetDateTime segmentStartedAt,
+      OffsetDateTime segmentEndsAt,
+      OffsetDateTime createdAt,
+      OffsetDateTime endedAt,
+      long rowVersion) {
+
+    public boolean active() {
+      return "running".equals(status) || "interrupted".equals(status);
+    }
+  }
+
+  /** A new run. */
+  public record NewRun(
+      UUID id,
+      UUID assessmentId,
+      UUID versionId,
+      UUID productId,
+      UUID threadId,
+      String graph,
+      String graphVersion,
+      String scopeTableVersion,
+      String subjectRequirementId,
+      UUID initiatedBy,
+      UUID membershipId) {}
+
+  /** A tool-call record (no request or response content except stored verdict ids). */
+  public record NewCall(
+      UUID runId,
+      int segmentNo,
+      String tool,
+      UUID idempotencyKey,
+      String requestSha256,
+      boolean success,
+      int httpStatus,
+      String errorCode,
+      String subjectRef,
+      String responseJson,
+      int responseBytes,
+      String tokenJti) {}
+
+  /** The stored result of an earlier successful call with the same key. */
+  public record Stored(String requestSha256, String responseJson) {}
+
+  private static final String COLUMNS =
+      "SELECT id, assessment_id, version_id, product_id, thread_id, graph, graph_version,"
+          + " scope_table_version, subject_requirement_id, initiated_by, membership_id, status,"
+          + " tool_calls, segment_no, segment_started_at, segment_ends_at, created_at, ended_at,"
+          + " row_version FROM agent_run";
+
+  private final TenantJdbc jdbc;
+
+  AgentRunStore(TenantJdbc jdbc) {
+    this.jdbc = jdbc;
+  }
+
+  public void insert(NewRun run) {
+    try {
+      jdbc.sql(
+              "INSERT INTO agent_run (id, tenant_id, assessment_id, version_id, product_id,"
+                  + " thread_id, graph, graph_version, scope_table_version,"
+                  + " subject_requirement_id, initiated_by, membership_id, status,"
+                  + " segment_started_at, segment_ends_at) VALUES (:id, :t, :a, :v, :p, :th, :g,"
+                  + " :gv, :sv, :sr, :u, :m, 'running', now(), now() + interval '30 minutes')")
+          .param("id", run.id())
+          .param("t", tenant())
+          .param("a", run.assessmentId())
+          .param("v", run.versionId())
+          .param("p", run.productId())
+          .param("th", run.threadId())
+          .param("g", run.graph())
+          .param("gv", run.graphVersion())
+          .param("sv", run.scopeTableVersion())
+          .param("sr", run.subjectRequirementId())
+          .param("u", run.initiatedBy())
+          .param("m", run.membershipId())
+          .update();
+    } catch (DuplicateKeyException e) {
+      throw ApiException.conflict(
+          "RUN_ALREADY_ACTIVE", "A run of this graph is already active on the assessment");
+    } catch (DataAccessException e) {
+      throw refusal(e);
+    }
+  }
+
+  public Optional<Run> byId(UUID runId) {
+    return jdbc.sql(COLUMNS + " WHERE id = :id")
+        .param("id", runId)
+        .query((rs, n) -> run(rs))
+        .optional();
+  }
+
+  public Optional<Run> byThread(UUID threadId) {
+    return jdbc.sql(COLUMNS + " WHERE thread_id = :th")
+        .param("th", threadId)
+        .query((rs, n) -> run(rs))
+        .optional();
+  }
+
+  /** Locks the run row for the rest of the transaction. */
+  public Optional<Run> lock(UUID runId) {
+    return jdbc.sql(COLUMNS + " WHERE id = :id FOR UPDATE")
+        .param("id", runId)
+        .query((rs, n) -> run(rs))
+        .optional();
+  }
+
+  /** Moves a run to {@code to} from one of {@code from}; false when it was not in one of them. */
+  public boolean setStatus(UUID runId, Set<String> from, String to) {
+    boolean ends = !"running".equals(to) && !"interrupted".equals(to);
+    return jdbc.sql(
+                "UPDATE agent_run SET status = :to, row_version = row_version + 1,"
+                    + " ended_at = CASE WHEN :ends THEN now() ELSE ended_at END"
+                    + " WHERE id = :id AND status IN (:from)")
+            .param("to", to)
+            .param("ends", ends)
+            .param("id", runId)
+            .param("from", List.copyOf(from))
+            .update()
+        == 1;
+  }
+
+  /** Resumes an interrupted run with a new 30-minute segment (database time). */
+  public boolean resume(UUID runId) {
+    return jdbc.sql(
+                "UPDATE agent_run SET status = 'running', row_version = row_version + 1,"
+                    + " segment_no = segment_no + 1, segment_started_at = statement_timestamp(),"
+                    + " segment_ends_at = statement_timestamp() + interval '30 minutes'"
+                    + " WHERE id = :id AND status = 'interrupted'")
+            .param("id", runId)
+            .update()
+        == 1;
+  }
+
+  /** Counts one call against the run's cap; false when the cap is reached. */
+  public boolean reserveCall(UUID runId, int cap) {
+    return jdbc.sql(
+                "UPDATE agent_run SET tool_calls = tool_calls + 1"
+                    + " WHERE id = :id AND tool_calls < :cap")
+            .param("id", runId)
+            .param("cap", cap)
+            .update()
+        == 1;
+  }
+
+  /** Successful calls of a tool in a run (per-tool limits). */
+  public long successfulCalls(UUID runId, String tool) {
+    return jdbc.sql(
+            "SELECT count(*) FROM agent_tool_call WHERE run_id = :r AND tool = :t"
+                + " AND outcome = 'success'")
+        .param("r", runId)
+        .param("t", tool)
+        .query(Long.class)
+        .single();
+  }
+
+  /** Response bytes returned in a run segment (2 MB cap). */
+  public long segmentBytes(UUID runId, int segmentNo) {
+    return jdbc.sql(
+            "SELECT coalesce(sum(response_bytes), 0) FROM agent_tool_call"
+                + " WHERE run_id = :r AND segment_no = :s")
+        .param("r", runId)
+        .param("s", segmentNo)
+        .query(Long.class)
+        .single();
+  }
+
+  public Optional<Stored> stored(UUID runId, String tool, UUID key) {
+    return jdbc.sql(
+            "SELECT request_sha256, response_body::text FROM agent_tool_call WHERE run_id = :r"
+                + " AND tool = :t AND idempotency_key = :k AND outcome = 'success'")
+        .param("r", runId)
+        .param("t", tool)
+        .param("k", key)
+        .query((rs, n) -> new Stored(rs.getString(1), rs.getString(2)))
+        .optional();
+  }
+
+  public void recordCall(NewCall call) {
+    jdbc.sql(
+            "INSERT INTO agent_tool_call (id, tenant_id, run_id, segment_no, tool,"
+                + " idempotency_key, request_sha256, outcome, http_status, error_code,"
+                + " subject_ref, response_body, response_bytes, token_jti) VALUES (:id, :t, :r,"
+                + " :s, :tool, :k, :h, :o, :st, :e, :subj, CAST(:b AS jsonb), :bytes, :jti)")
+        .param("id", UUID.randomUUID())
+        .param("t", tenant())
+        .param("r", call.runId())
+        .param("s", call.segmentNo())
+        .param("tool", call.tool())
+        .param("k", call.idempotencyKey())
+        .param("h", call.requestSha256())
+        .param("o", call.success() ? "success" : "rejected")
+        .param("st", call.httpStatus())
+        .param("e", call.errorCode())
+        .param("subj", call.subjectRef())
+        .param("b", call.responseJson())
+        .param("bytes", call.responseBytes())
+        .param("jti", call.tokenJti())
+        .update();
+  }
+
+  public void insertVerification(
+      UUID id,
+      UUID versionId,
+      String requirementId,
+      UUID runId,
+      String outcome,
+      String reasons,
+      UUID proposedBy,
+      UUID reviewId) {
+    try {
+      jdbc.sql(
+              "INSERT INTO verification_result (id, tenant_id, version_id, requirement_id,"
+                  + " run_id, outcome, reasons, proposed_by, review_id) VALUES (:id, :t, :v, :r,"
+                  + " :run, :o, :why, :u, :rev)")
+          .param("id", id)
+          .param("t", tenant())
+          .param("v", versionId)
+          .param("r", requirementId)
+          .param("run", runId)
+          .param("o", outcome)
+          .param("why", reasons)
+          .param("u", proposedBy)
+          .param("rev", reviewId)
+          .update();
+    } catch (DuplicateKeyException e) {
+      throw ApiException.conflict(
+          "VERIFICATION_RECORDED", "The run has already recorded its verification result");
+    } catch (DataAccessException e) {
+      throw refusal(e);
+    }
+  }
+
+  /**
+   * Initiators of runs that made successful proposals about the requirement on the version, and of
+   * verification runs bound to it (G15: they may not accept its conclusion).
+   */
+  public Set<UUID> initiators(UUID versionId, String requirementId) {
+    return Set.copyOf(
+        jdbc.sql(
+                "SELECT DISTINCT r.initiated_by FROM agent_run r WHERE r.version_id = :v AND ("
+                    + " r.subject_requirement_id = :q OR EXISTS (SELECT 1 FROM agent_tool_call c"
+                    + " WHERE c.tenant_id = r.tenant_id AND c.run_id = r.id"
+                    + " AND c.outcome = 'success' AND c.subject_ref = :q"
+                    + " AND c.tool IN ('propose_applicability', 'save_draft_finding',"
+                    + " 'propose_verification_result', 'request_human_review')))")
+            .param("v", versionId)
+            .param("q", requirementId)
+            .query(UUID.class)
+            .list());
+  }
+
+  private static ApiException refusal(DataAccessException e) {
+    String reason = DatabaseRefusals.reason(e).orElseThrow(() -> e);
+    return switch (reason) {
+      case "version_immutable" ->
+          ApiException.conflict("VERSION_IMMUTABLE", "The assessment version is closed");
+      default -> ApiException.conflict("RUN_REFUSED", "The run change was refused");
+    };
+  }
+
+  private static UUID tenant() {
+    return TenantContextHolder.require().tenantId();
+  }
+
+  private static Run run(ResultSet rs) throws SQLException {
+    return new Run(
+        rs.getObject("id", UUID.class),
+        rs.getObject("assessment_id", UUID.class),
+        rs.getObject("version_id", UUID.class),
+        rs.getObject("product_id", UUID.class),
+        rs.getObject("thread_id", UUID.class),
+        rs.getString("graph"),
+        rs.getString("graph_version"),
+        rs.getString("scope_table_version"),
+        rs.getString("subject_requirement_id"),
+        rs.getObject("initiated_by", UUID.class),
+        rs.getObject("membership_id", UUID.class),
+        rs.getString("status"),
+        rs.getInt("tool_calls"),
+        rs.getInt("segment_no"),
+        rs.getObject("segment_started_at", OffsetDateTime.class),
+        rs.getObject("segment_ends_at", OffsetDateTime.class),
+        rs.getObject("created_at", OffsetDateTime.class),
+        rs.getObject("ended_at", OffsetDateTime.class),
+        rs.getLong("row_version"));
+  }
+}

@@ -84,11 +84,12 @@ public class PackQueries {
         .optional();
   }
 
+  /** Rules covering the requirement, of {@code ruleType} (every type when null). */
   public List<PackCatalogue.Rule> rules(UUID packVersionId, String requirementId, String ruleType) {
     return jdbc.sql(
-            "SELECT id, rule_id, rule_type, definition::text FROM rule_version"
-                + " WHERE pack_version_id = :v AND rule_type = :t AND :r = ANY(requirement_ids)"
-                + " ORDER BY rule_id")
+            "SELECT id, rule_id, rule_type, definition::text, rule_version FROM rule_version"
+                + " WHERE pack_version_id = :v AND (CAST(:t AS text) IS NULL OR rule_type = :t)"
+                + " AND :r = ANY(requirement_ids) ORDER BY rule_id")
         .param("v", packVersionId)
         .param("t", ruleType)
         .param("r", requirementId)
@@ -97,8 +98,37 @@ public class PackQueries {
                 rs.getObject(1, UUID.class),
                 rs.getString(2),
                 rs.getString(3),
-                Json.parse(rs.getString(4))))
+                Json.parse(rs.getString(4)),
+                rs.getString(5)))
         .list();
+  }
+
+  public Optional<PackCatalogue.Requirement> requirement(UUID packVersionId, String requirementId) {
+    List<PackCatalogue.Procedure> procedures =
+        jdbc.sql(
+                "SELECT procedure_id, procedure_types FROM testing_procedure"
+                    + " WHERE pack_version_id = :v AND requirement_id = :r ORDER BY procedure_id")
+            .param("v", packVersionId)
+            .param("r", requirementId)
+            .query((rs, n) ->
+                new PackCatalogue.Procedure(
+                    rs.getString(1), List.of((String[]) rs.getArray(2).getArray())))
+            .list();
+    return jdbc.sql(
+            "SELECT requirement_id, parent_id, level, short_title, critical, assessable"
+                + " FROM requirement WHERE pack_version_id = :v AND requirement_id = :r")
+        .param("v", packVersionId)
+        .param("r", requirementId)
+        .query((rs, n) ->
+            new PackCatalogue.Requirement(
+                rs.getString(1),
+                rs.getString(2),
+                rs.getInt(3),
+                rs.getString(4),
+                rs.getBoolean(5),
+                rs.getBoolean(6),
+                procedures))
+        .optional();
   }
 
   public boolean requirementExists(UUID packVersionId, String requirementId) {

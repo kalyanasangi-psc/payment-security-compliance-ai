@@ -100,6 +100,7 @@ propose(assessmentVersionId, requirementId, dimension, proposedValue, basis, act
 | G13 Restricted vocabulary in rationale ("certified", "PCI compliant") | any free text | REJECT |
 | G14 A requirement whose required test is `blocked` cannot be Satisfied; `blocked` findings must reference a Core-recorded blocked test; the testing dimension is written only by Core | finding, testing | REJECT |
 | G15 SoD: acceptor is not the run initiator, proposal author, or uploader/collector of cited evidence (ADR-0018 rev 3) | acceptance, approvals | REJECT |
+| G16 AI conclusion needs review: an AI-sourced finding of satisfied, not satisfied or not applicable that the other guards allow is escalated to `assessor_review_required` with a finding-acceptance review; an assessor's approval applies the escalated value (increment 1.6a, ADR-0018 amendment 1) | finding (AI source) | ESCALATE |
 
 Implementation (increment 1.3, ADR-0025 amendment 1): guards live in `transition/internal/guard`, one class each. ESCALATE writes `not_applicable_pending_approval` (applicability), `assessor_review_required` (finding) or `closure_submitted` (remediation) and raises the review task; a reviewer's approval re-enters the transition service and is applied exactly or refused. G2–G5, G8, G11 and G14 read evidence, verification, test and closure data through ports that are empty until 1.5, 1.6 and Phase 4, so they fail closed. G9, G12 and G15 run at their own entry points (scope decisions, completion, acceptance and reviews).
 

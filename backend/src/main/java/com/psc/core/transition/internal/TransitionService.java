@@ -75,6 +75,16 @@ public class TransitionService {
           Dimension.REMEDIATION,
           List.of(ReviewKind.REMEDIATION_CLOSURE));
 
+  /** Requirement-level review kinds decided through this service. */
+  private static final Set<ReviewKind> REQUIREMENT_REVIEWS =
+      Set.of(
+          ReviewKind.NOT_APPLICABLE_APPROVAL,
+          ReviewKind.FINDING_ACCEPTANCE,
+          ReviewKind.VERIFICATION_ESCALATION,
+          ReviewKind.REMEDIATION_CLOSURE);
+
+  private static final Set<String> HUMAN_SOURCES = Set.of("human", "review");
+
   private static final Set<String> RESOLVED_APPLICABILITY =
       Set.of("applicable", "conditionally_applicable");
 
@@ -157,6 +167,9 @@ public class TransitionService {
     }
     if (proposal.value().equals(current.value(dimension))) {
       throw ApiException.conflict("NO_CHANGE", "The requirement already has this value");
+    }
+    if (proposal.source() == Source.AI) {
+      requireAiMayPropose(action, version, current, proposal);
     }
     List<UUID> evaluationIds = new ArrayList<>();
     GuardContext context = context(version, current, proposal, evaluationIds);
@@ -439,6 +452,53 @@ public class TransitionService {
     users.addAll(verifications.runInitiators(versionId, requirementId));
     evidence.basis(versionId, requirementId).ifPresent(b -> users.addAll(b.contributors()));
     return users;
+  }
+
+  /**
+   * An AI proposal never overrides people (security review 1.6a M1): it is refused (409
+   * STATUS_HUMAN_OWNED, audited) while a review task on the requirement is live, when the
+   * requirement's conclusion was accepted by a person, when a person or a review decision set the
+   * dimension's current value, or when it would reopen a Satisfied finding. AI proposals therefore
+   * never cancel or replace review tasks.
+   */
+  private void requireAiMayPropose(
+      String action, VersionContext version, CurrentStatus current, Proposal proposal) {
+    String requirementId = current.requirementId();
+    String reason = null;
+    for (ReviewTasks.LiveTask task : reviews.live(version.versionId())) {
+      if (task.subjectRef().equals(requirementId) && REQUIREMENT_REVIEWS.contains(task.kind())) {
+        reason = "live_review";
+        break;
+      }
+    }
+    StatusStore.Ownership ownership =
+        store.ownership(version.versionId(), requirementId, proposal.dimension().column());
+    if (reason == null && ownership.accepted()) {
+      reason = "accepted_conclusion";
+    }
+    if (reason == null && HUMAN_SOURCES.contains(ownership.source())) {
+      reason = "human_value";
+    }
+    if (reason == null
+        && reopensSatisfiedFinding(current, proposal.dimension(), proposal.value())) {
+      reason = "reopens_satisfied";
+    }
+    if (reason != null) {
+      audit.recordIndependently(
+          action,
+          AuditOutcome.DENIED,
+          "assessment_version",
+          version.versionId().toString(),
+          Map.of(
+              "requirementId",
+              requirementId,
+              "dimension",
+              proposal.dimension().column(),
+              "reason",
+              "status_human_owned:" + reason));
+      throw ApiException.conflict(
+          "STATUS_HUMAN_OWNED", "A person's decision or review on this requirement is in force");
+    }
   }
 
   /** True when writing {@code to} would leave a Satisfied finding without its basis. */

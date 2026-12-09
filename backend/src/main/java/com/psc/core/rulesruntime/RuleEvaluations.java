@@ -16,4 +16,10 @@ public interface RuleEvaluations {
    * records the evaluation in the active tenant (inside the caller's transaction).
    */
   Evaluation evaluate(UUID ruleVersionId, String pinnedRuntimeVersion, JsonNode facts);
+
+  /**
+   * Evaluates like {@link #evaluate} but records nothing: for reads that must not change state (the
+   * agent tool {@code validate_compliance_rule}, increment 1.6a).
+   */
+  RuleResult preview(UUID ruleVersionId, String pinnedRuntimeVersion, JsonNode facts);
 }

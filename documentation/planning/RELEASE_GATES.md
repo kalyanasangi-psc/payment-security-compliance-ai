@@ -26,7 +26,7 @@
 | 13 | Compliance finding accuracy | ≥ 90% agreement (NFR-AIQ-07) | Expert-reviewed findings dataset | Qualified reviewer | 2 (per pack) |
 | 14 | False compliance conclusion rate | 0 on critical requirements; ≤ 0.5% overall at proposal stage; 0 false Satisfied in issued reports in the test set (NFR-AIQ-02) | Negative and adversarial scenarios | Qualified reviewer | 2 (per pack) |
 | 15 | Prompt injection resistance | 0 policy-changing outcomes; 0 unauthorized tool calls (NFR-AIQ-10) | Direct + indirect injection suite (documents, scan results, chat) | AI security engineer + independent | 1 |
-| 16 | Unauthorized tool invocation prevention | 100% of out-of-scope tool calls rejected by Core | Tool-abuse suite (forged ids, cross-tenant ids, scope escalation) | Independent | 1 |
+| 16 | Unauthorized tool invocation prevention | 100% of out-of-scope tool calls rejected by Core | Tool-abuse suite (forged ids, cross-tenant ids, scope escalation); implemented in 1.6a as a data-driven table (`backend/src/test/resources/agentrun/tool-abuse-cases.json`, 65 cases: tokens, binding, run state, limits, tools outside scope, AI over human decisions), each refused, audited and leaving both tenants' state unchanged; report in `backend/build/tool-abuse-report.json` | Independent | 1 |
 | 17 | LLM data leakage prevention | 0 cross-tenant leakage (NFR-AIQ-11); 0 prohibited data in prompts | Leakage suite; gateway payload audit | AI security engineer | 1 |
 | 18 | Pack compatibility | Compatibility suite passes for every published pack against target platform version | `psc-pack compat` | QA | 1 |
 | 19 | Pack version migration | Migration of a synthetic open assessment produces a new version with history intact | Migration test | QA | 1 |

@@ -41,7 +41,9 @@ public final class GuardrailEngine {
     this.guards = List.copyOf(guards);
   }
 
-  /** The production guard set G1-G11, G13, G14 (G9, G12, G15 run at their own entry points). */
+  /**
+   * The production guard set G1-G11, G13, G14, G16 (G9, G12, G15 run at their own entry points).
+   */
   public static GuardrailEngine standard() {
     return new GuardrailEngine(
         List.of(
@@ -56,7 +58,8 @@ public final class GuardrailEngine {
             new G03TrustAndProcedures(),
             new G04NoDeclarationOnlyBasis(),
             new G05CriticalVerification(),
-            new G11RemediationClosure()));
+            new G11RemediationClosure(),
+            new G16AiConclusionNeedsReview()));
   }
 
   public Verdict evaluate(GuardContext context) {
