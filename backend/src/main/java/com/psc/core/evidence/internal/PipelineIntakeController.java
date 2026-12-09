@@ -11,6 +11,7 @@ import com.psc.core.evidence.EvidenceIntake.Result;
 import com.psc.core.evidence.EvidenceIntake.Transformation;
 import com.psc.core.evidence.EvidenceIntake.Verdict;
 import com.psc.core.shared.security.PipelineAuthz;
+import com.psc.core.shared.security.PipelineCaller;
 import com.psc.core.shared.security.PipelineIdentity;
 import com.psc.core.shared.web.ApiException;
 import jakarta.validation.Valid;
@@ -119,37 +120,31 @@ class PipelineIntakeController {
   @PostMapping("/received")
   @PipelineAuthz(value = "pipelineReceived", identities = PipelineIdentity.SCANNER)
   StageResult received(
-      PipelineIdentity identity,
-      @PathVariable UUID uploadId,
-      @Valid @RequestBody ReceivedBody body) {
-    return call(identity, () -> intake.received(uploadId, body.sha256(), body.sizeBytes()));
+      PipelineCaller caller, @PathVariable UUID uploadId, @Valid @RequestBody ReceivedBody body) {
+    return call(caller, () -> intake.received(uploadId, body.sha256(), body.sizeBytes()));
   }
 
   @PostMapping("/scanned")
   @PipelineAuthz(value = "pipelineScanned", identities = PipelineIdentity.SCANNER)
   StageResult scanned(
-      PipelineIdentity identity,
-      @PathVariable UUID uploadId,
-      @Valid @RequestBody ScannedBody body) {
+      PipelineCaller caller, @PathVariable UUID uploadId, @Valid @RequestBody ScannedBody body) {
     Verdict verdict = Verdict.valueOf(body.verdict().name());
     return call(
-        identity, () -> intake.scanned(uploadId, body.scannerVersion(), verdict, body.reason()));
+        caller, () -> intake.scanned(uploadId, body.scannerVersion(), verdict, body.reason()));
   }
 
   @PostMapping("/parsed")
   @PipelineAuthz(value = "pipelineParsed", identities = PipelineIdentity.PARSER)
   StageResult parsed(
-      PipelineIdentity identity, @PathVariable UUID uploadId, @Valid @RequestBody ParsedBody body) {
+      PipelineCaller caller, @PathVariable UUID uploadId, @Valid @RequestBody ParsedBody body) {
     return call(
-        identity, () -> intake.parsed(uploadId, body.parserVersion(), body.intermediateSha256()));
+        caller, () -> intake.parsed(uploadId, body.parserVersion(), body.intermediateSha256()));
   }
 
   @PostMapping("/accepted")
   @PipelineAuthz(value = "pipelineAccepted", identities = PipelineIdentity.DLP)
   StageResult accepted(
-      PipelineIdentity identity,
-      @PathVariable UUID uploadId,
-      @Valid @RequestBody AcceptedBody body) {
+      PipelineCaller caller, @PathVariable UUID uploadId, @Valid @RequestBody AcceptedBody body) {
     Cleaned cleaned =
         new Cleaned(
             body.objectKey(),
@@ -164,7 +159,7 @@ class PipelineIntakeController {
                 .toList(),
             body.originalSha256(),
             body.inputSha256());
-    return call(identity, () -> intake.accepted(uploadId, cleaned));
+    return call(caller, () -> intake.accepted(uploadId, cleaned));
   }
 
   @PostMapping("/rejected")
@@ -172,12 +167,11 @@ class PipelineIntakeController {
       value = "pipelineRejected",
       identities = {PipelineIdentity.PARSER, PipelineIdentity.DLP})
   StageResult rejected(
-      PipelineIdentity identity,
-      @PathVariable UUID uploadId,
-      @Valid @RequestBody RejectedBody body) {
-    if (REJECTS_AT.get(identity) != body.stage()) {
+      PipelineCaller caller, @PathVariable UUID uploadId, @Valid @RequestBody RejectedBody body) {
+    if (REJECTS_AT.get(caller.identity()) != body.stage()) {
       Map<String, String> details = new HashMap<>();
-      details.put("identity", identity.id());
+      details.put("identity", caller.identity().id());
+      details.put("certificateSha256", caller.certificateSha256());
       details.put("reason", "stage_not_permitted");
       details.put("stage", body.stage().name().toLowerCase(Locale.ROOT));
       details.put("uploadId", uploadId.toString());
@@ -187,7 +181,7 @@ class PipelineIntakeController {
     }
     RejectionStage stage = RejectionStage.valueOf(body.stage().name());
     return call(
-        identity, () -> intake.rejected(uploadId, stage, body.reason(), body.originalSha256()));
+        caller, () -> intake.rejected(uploadId, stage, body.reason(), body.originalSha256()));
   }
 
   @PostMapping("/failed")
@@ -195,17 +189,17 @@ class PipelineIntakeController {
       value = "pipelineFailed",
       identities = {PipelineIdentity.SCANNER, PipelineIdentity.PARSER, PipelineIdentity.DLP})
   StageResult failed(
-      PipelineIdentity identity, @PathVariable UUID uploadId, @Valid @RequestBody FailedBody body) {
-    return call(identity, () -> intake.failed(uploadId, body.reason()));
+      PipelineCaller caller, @PathVariable UUID uploadId, @Valid @RequestBody FailedBody body) {
+    return call(caller, () -> intake.failed(uploadId, body.reason()));
   }
 
   /**
-   * Runs one intake call as {@code identity} (recorded in the intake's audit events); refusals,
+   * Runs one intake call as {@code caller} (recorded in the intake's audit events); refusals,
    * already audited by the intake, become problem responses.
    */
-  private static StageResult call(PipelineIdentity identity, Supplier<Result> step) {
+  private static StageResult call(PipelineCaller caller, Supplier<Result> step) {
     try {
-      Result result = IntakeReporter.as(identity, step);
+      Result result = IntakeReporter.as(caller, step);
       return new StageResult(result.stage(), result.changed(), result.evidenceId());
     } catch (EvidenceIntake.Refused e) {
       throw "UNKNOWN_UPLOAD".equals(e.code())

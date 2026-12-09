@@ -176,9 +176,9 @@ class IntakeSteps {
     requireStage(u, "parsed");
     requireScannedOriginal(u, cleaned.originalSha256());
     // The DLP stage read the parser's output (security review Medium): input hash = intermediate.
-    require(
-        u.intermediateSha256() != null && u.intermediateSha256().equals(cleaned.inputSha256()),
-        "INPUT_HASH_MISMATCH");
+    // An upload parsed before V12 has none and cannot be accepted (also refused by V12).
+    require(u.intermediateSha256() != null, "INTERMEDIATE_HASH_MISSING");
+    require(u.intermediateSha256().equals(cleaned.inputSha256()), "INPUT_HASH_MISMATCH");
     VersionContext version =
         versions.byId(u.versionId()).orElseThrow(() -> new Refused("NOT_FOUND"));
     if (versions.lockShared(version.versionId())) {

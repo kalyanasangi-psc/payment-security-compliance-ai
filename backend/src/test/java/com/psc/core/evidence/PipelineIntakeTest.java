@@ -85,6 +85,9 @@ class PipelineIntakeTest extends IntegrationTest {
 
   private AssessmentWorld world;
   private String assessmentId;
+  private TestCa.Issued scannerCert;
+  private TestCa.Issued parserCert;
+  private TestCa.Issued dlpCert;
   private Caller scanner;
   private Caller parser;
   private Caller dlp;
@@ -93,9 +96,12 @@ class PipelineIntakeTest extends IntegrationTest {
   void setUp() throws Exception {
     world = new AssessmentWorld(port, artifacts, "sds-1");
     assessmentId = world.createAssessment(world.manager);
-    scanner = new Caller(CA.client(SCANNER));
-    parser = new Caller(CA.client(PARSER));
-    dlp = new Caller(CA.client(DLP));
+    scannerCert = CA.client(SCANNER);
+    parserCert = CA.client(PARSER);
+    dlpCert = CA.client(DLP);
+    scanner = new Caller(scannerCert);
+    parser = new Caller(parserCert);
+    dlp = new Caller(dlpCert);
   }
 
   /** An HTTPS client of the pipeline listener presenting one certificate (or none). */
@@ -294,9 +300,17 @@ class PipelineIntakeTest extends IntegrationTest {
                 "SELECT count(*) FROM psc.audit_event WHERE subject_id = ?"
                     + " AND action IN ('evidenceUploadReceived', 'evidenceUploadScanned',"
                     + " 'evidenceUploadParsed', 'evidenceAccepted', 'evidenceUploadRejected',"
-                    + " 'evidenceUploadFailed') AND details ->> 'identity' IS NULL",
+                    + " 'evidenceUploadFailed') AND (details ->> 'identity' IS NULL"
+                    + " OR details ->> 'certificateSha256' IS NULL)",
                 id))
         .isZero();
+    // ... and the fingerprint of the exact certificate that made the report.
+    String byCertificate =
+        "SELECT count(*) FROM psc.audit_event WHERE subject_id = ?"
+            + " AND details ->> 'identity' = ? AND details ->> 'certificateSha256' = ?";
+    assertThat(Fixtures.count(byCertificate, id, "scanner", fingerprint(scannerCert))).isEqualTo(3);
+    assertThat(Fixtures.count(byCertificate, id, "parser", fingerprint(parserCert))).isEqualTo(2);
+    assertThat(Fixtures.count(byCertificate, id, "dlp", fingerprint(dlpCert))).isEqualTo(2);
     // Intake refusals are audited in the upload's tenant.
     assertThat(
             Fixtures.count(
@@ -431,13 +445,14 @@ class PipelineIntakeTest extends IntegrationTest {
                     + " WHERE upload_id = ?",
                 uploadId))
         .isEqualTo(EvidenceFlow.intermediate(uploadId));
-    // The database keeps the recorded hash once written (V12).
+    // Terminal rows never change at all (V11); V12's own write-once rule on non-terminal rows is
+    // tested in EvidenceDatabaseTest.theIntermediateHashIsWrittenOnceAndBindsAcceptance.
     assertThatThrownBy(() ->
             Fixtures.exec(
                 "UPDATE psc.evidence_upload SET intermediate_sha256 = ? WHERE id = ?",
                 EvidenceFlow.sha256("rewritten"),
                 uploadId))
-        .hasStackTraceContaining("psc:upload");
+        .hasStackTraceContaining("psc:upload_terminal");
   }
 
   @Test
@@ -844,6 +859,26 @@ class PipelineIntakeTest extends IntegrationTest {
         .isEqualTo(wrongUsage + 1);
 
     // None of them reached the intake.
+    assertThat(stage(uploadId)).isEqualTo("created");
+  }
+
+  /**
+   * A failure inside the listener's own filters (here: the refusal audit cannot be written) is a
+   * server error the client retries, never a 404 it would treat as final, and never a pass (review
+   * 1.5c L2).
+   */
+  @Test
+  void aFilterFailureOnThePipelineListenerIsAServerError() throws Exception {
+    UUID uploadId = EvidenceFlow.upload(world.manager, assessmentId, "SDS-1.1");
+    String path = "/internal/evidence/uploads/" + uploadId + "/received";
+    String json = Passkey.json().writeValueAsString(received(uploadId));
+    Fixtures.exec("REVOKE INSERT ON psc.platform_audit_event FROM psc_app");
+    try {
+      HttpResponse<String> response = new Caller(null).post(path, json);
+      assertThat(response.statusCode()).as(response.body()).isEqualTo(500);
+    } finally {
+      Fixtures.exec("GRANT INSERT ON psc.platform_audit_event TO psc_app");
+    }
     assertThat(stage(uploadId)).isEqualTo("created");
   }
 

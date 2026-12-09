@@ -195,7 +195,12 @@ class EvidenceDatabaseTest extends IntegrationTest {
                 + "', '"
                 + hash
                 + "', 'internal',"
-                + " 'T7_laboratory_report', 'manual_upload', '{}')";
+                + " 'T7_laboratory_report', 'manual_upload',"
+                // The upload's own intermediate hash (V12), so each case below reaches the check
+                // it is about.
+                + " '{\"pipeline\": {\"intermediateSha256\": \""
+                + EvidenceFlow.intermediate(upload)
+                + "\"}}')";
     // (b) A version needs a parsed upload.
     assertThat(refusal(newRecord + newVersion.apply(created, tenant + "/" + created + "/x")))
         .contains("psc:evidence_upload_mismatch");
@@ -237,6 +242,158 @@ class EvidenceDatabaseTest extends IntegrationTest {
                 "SELECT count(*) FROM psc.evidence_mapping WHERE evidence_version_id = ?::uuid",
                 acceptedVersion))
         .isEqualTo(1);
+  }
+
+  /**
+   * V12, as psc_app: the parser's intermediate hash is written once with the parse, never changed
+   * by a later transition, and binds acceptance (security review L1, L2).
+   */
+  @Test
+  void theIntermediateHashIsWrittenOnceAndBindsAcceptance() throws Exception {
+    UUID tenant = world.tenant.id();
+    String other = EvidenceFlow.sha256("rewritten-intermediate");
+    // V11 allows parsed -> failed and parsed -> rejected at dlp; V12 refuses them when they also
+    // change the hash. "psc:" (not "permission denied") also shows psc_app holds the column grant.
+    assertThat(
+            refusal(
+                "UPDATE psc.evidence_upload SET stage = 'failed', failed_at = now(),"
+                    + " failure_reason = 'timeout', intermediate_sha256 = '"
+                    + other
+                    + "' WHERE id = '"
+                    + parsed
+                    + "'"))
+        .contains("psc:upload_stage_order");
+    assertThat(
+            refusal(
+                "UPDATE psc.evidence_upload SET stage = 'rejected', rejected_at = now(),"
+                    + " rejection_stage = 'dlp', rejection_reason = 'x', original_sha256 ="
+                    + " received_sha256, file_name = NULL, intermediate_sha256 = '"
+                    + other
+                    + "' WHERE id = '"
+                    + parsed
+                    + "'"))
+        .contains("psc:upload_stage_order");
+    // Without a hash change both transitions are allowed.
+    assertThat(
+            refusal(
+                "UPDATE psc.evidence_upload SET stage = 'failed', failed_at = now(),"
+                    + " failure_reason = 'timeout' WHERE id = '"
+                    + parsed
+                    + "'"))
+        .isNull();
+
+    // A version must record the upload's intermediate hash as its DLP input.
+    UUID record = UUID.randomUUID();
+    String newRecord =
+        "INSERT INTO psc.evidence_record (id, tenant_id, assessment_id, current_version_no)"
+            + " VALUES ('"
+            + record
+            + "', '"
+            + tenant
+            + "', '"
+            + assessmentId
+            + "', 1); ";
+    java.util.function.Function<String, String> newVersion =
+        provenance ->
+            newRecord
+                + "INSERT INTO psc.evidence_version (id, tenant_id, evidence_id, version_no,"
+                + " upload_id, object_key, integrity_sha256, classification, trust_level,"
+                + " collection_method, provenance) VALUES ('"
+                + UUID.randomUUID()
+                + "', '"
+                + tenant
+                + "', '"
+                + record
+                + "', 1, '"
+                + parsed
+                + "', '"
+                + tenant
+                + "/"
+                + parsed
+                + "/cleaned', '"
+                + EvidenceFlow.sha256("forged-cleaned")
+                + "', 'internal', 'T2_manual_upload', 'manual_upload', '"
+                + provenance
+                + "')";
+    assertThat(refusal(newVersion.apply("{}"))).contains("psc:evidence_upload_mismatch");
+    assertThat(
+            refusal(
+                newVersion.apply("{\"pipeline\": {\"intermediateSha256\": \"" + other + "\"}}")))
+        .contains("psc:evidence_upload_mismatch");
+    assertThat(
+            refusal(
+                newVersion.apply(
+                    "{\"pipeline\": {\"intermediateSha256\": \""
+                        + EvidenceFlow.intermediate(parsed)
+                        + "\"}}")))
+        .isNull();
+
+    // Rejected at dlp and failed keep the recorded hash.
+    UUID toFail = EvidenceFlow.upload(world.manager, assessmentId, "SDS-1.1");
+    EvidenceFlow.toParsed(intake, toFail);
+    intake.failed(toFail, "dlp_timeout");
+    UUID toReject = EvidenceFlow.upload(world.manager, assessmentId, "SDS-1.1");
+    EvidenceFlow.toParsed(intake, toReject);
+    intake.rejected(toReject, EvidenceIntake.RejectionStage.DLP, "prohibited_content", null);
+    for (UUID kept : List.of(toFail, toReject)) {
+      assertThat(
+              Fixtures.text(
+                  "SELECT intermediate_sha256 FROM psc.evidence_upload WHERE id = ?", kept))
+          .isEqualTo(EvidenceFlow.intermediate(kept));
+    }
+  }
+
+  /**
+   * An upload parsed before V12 has no intermediate hash: it is never accepted (intake and
+   * database), but can still fail. Such a row cannot be made through the guarded paths, so the test
+   * clears the hash with triggers off for its one statement (superuser, replica role).
+   */
+  @Test
+  void anUploadParsedBeforeV12IsNeverAccepted() throws Exception {
+    UUID legacy = EvidenceFlow.upload(world.manager, assessmentId, "SDS-1.1");
+    EvidenceFlow.toParsed(intake, legacy);
+    try (Connection c = Fixtures.superuser();
+        Statement s = c.createStatement()) {
+      s.execute("SET session_replication_role = replica");
+      s.execute(
+          "UPDATE psc.evidence_upload SET intermediate_sha256 = NULL WHERE id = '" + legacy + "'");
+    }
+    assertThatThrownBy(
+            () -> intake.accepted(legacy, EvidenceFlow.cleaned(world.tenant.id(), legacy)))
+        .isInstanceOfSatisfying(
+            EvidenceIntake.Refused.class,
+            e -> assertThat(e.code()).isEqualTo("INTERMEDIATE_HASH_MISSING"));
+    // The database refuses a version for it whatever it records.
+    UUID record = UUID.randomUUID();
+    assertThat(
+            refusal(
+                "INSERT INTO psc.evidence_record (id, tenant_id, assessment_id,"
+                    + " current_version_no) VALUES ('"
+                    + record
+                    + "', '"
+                    + world.tenant.id()
+                    + "', '"
+                    + assessmentId
+                    + "', 1); INSERT INTO psc.evidence_version (id, tenant_id, evidence_id,"
+                    + " version_no, upload_id, object_key, integrity_sha256, classification,"
+                    + " trust_level, collection_method, provenance) VALUES ('"
+                    + UUID.randomUUID()
+                    + "', '"
+                    + world.tenant.id()
+                    + "', '"
+                    + record
+                    + "', 1, '"
+                    + legacy
+                    + "', '"
+                    + world.tenant.id()
+                    + "/"
+                    + legacy
+                    + "/cleaned', '"
+                    + EvidenceFlow.sha256("forged-cleaned")
+                    + "', 'internal', 'T2_manual_upload', 'manual_upload',"
+                    + " '{\"pipeline\": {\"intermediateSha256\": null}}')"))
+        .contains("psc:evidence_upload_mismatch");
+    assertThat(intake.failed(legacy, "dlp_input_unverifiable").stage()).isEqualTo("failed");
   }
 
   /** Terminal stages write only their own columns (re-review item 2). */
