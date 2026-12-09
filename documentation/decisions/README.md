@@ -16,7 +16,7 @@
 | [ADR-0007](ADR-0007-rules-engine-cel.md) | Normative rules in Java with CEL + decision tables | Proposed | — |
 | [ADR-0008](ADR-0008-tenancy-pool-rls-cmk.md) | Pool tenancy with RLS and per-tenant KMS keys | Proposed | — |
 | [ADR-0009](ADR-0009-identity-cognito-abac.md) | Identity: IdP-bound tenants, memberships, workforce IdP for operators |  Proposed | — |
-| [ADR-0010](ADR-0010-dlp-parser-sandbox.md) | Untrusted content pipeline: quarantine, microVM parser (incl. OCR), independent DLP |  Proposed | — |
+| [ADR-0010](ADR-0010-dlp-parser-sandbox.md) | Untrusted content pipeline: quarantine, microVM parser (incl. OCR), independent DLP (amendment 1, approved 2026-12-07: own DLP engine and rule set) | Approved (Checkpoint B, D-03) | — |
 | [ADR-0011](ADR-0011-edge-alb-waf.md) | Edge: ALB + WAF instead of API Gateway + NGINX | Proposed | — |
 | [ADR-0012](ADR-0012-testing-workers-isolation.md) | Testing workers: signed jobs, out-of-task egress proxy, stateless kill switch |  Proposed | — |
 | [ADR-0013](ADR-0013-observability-otel.md) | OpenTelemetry → ADOT → CloudWatch with scrubbing | Proposed | — |

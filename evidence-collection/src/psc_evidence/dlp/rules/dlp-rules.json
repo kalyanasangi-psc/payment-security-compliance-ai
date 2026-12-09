@@ -1,0 +1,200 @@
+{
+  "schema": "psc-dlp-ruleset/1",
+  "version": "1.0.0",
+  "description": "Versioned DLP recogniser set (ADR-0010 amendment 1). One definition for every unit: the Python engine applies all rules; Core log scrubbing applies the rules marked logScrub. Patterns use the subset shared by Python re and java.util.regex, with bounded quantifiers only.",
+  "rules": [
+    {
+      "id": "pan.full",
+      "category": "pan",
+      "action": "redact",
+      "pattern": "(?<![0-9])[0-9](?:[ .\\t\\r\\n\\f\\x0b/_|+-]{0,4}[0-9]){12,18}(?![0-9])",
+      "validator": "pan",
+      "logScrub": true
+    },
+    {
+      "id": "track2.data",
+      "category": "track_data",
+      "action": "reject",
+      "pattern": "(?<![0-9])[0-9]{13,19}[=Dd][0-9]{7,40}",
+      "validator": "track_pan",
+      "logScrub": true
+    },
+    {
+      "id": "track1.data",
+      "category": "track_data",
+      "action": "reject",
+      "pattern": "[Bb][0-9]{13,19}\\^[^\\^\\r\\n]{2,26}\\^[0-9]{7,79}",
+      "validator": "track_pan",
+      "logScrub": true
+    },
+    {
+      "id": "cvv.keyword",
+      "category": "cvv",
+      "action": "redact",
+      "pattern": "(?i)(?<![A-Za-z0-9_.-])[A-Za-z0-9_.-]{0,128}?(?:cvv2|cvc2|cvv|cvc|csc|cid|card[ _-]?verification(?:[ _-]?(?:value|code))?|security[ _-]?code)(?:[_.-][A-Za-z0-9_.-]{0,40}|(?-i:[A-Z])[A-Za-z0-9_.-]{0,40})?[\"']?[ \\t]{0,4}[:=]?[ \\t]{0,4}[\"']?([0-9]{3,4})(?![0-9])",
+      "group": 1,
+      "logScrub": true
+    },
+    {
+      "id": "pin.clear",
+      "category": "pin",
+      "action": "reject",
+      "pattern": "(?i)(?<![A-Za-z0-9_.-])(?![A-Za-z0-9_.-]{0,140}?(?:(?<![A-Za-z0-9])(?:retry|retries|timeout|attempt|attempts|count|length|len|max|min|policy|expiry|ttl|size|spin)|(?-i:(?:Retry|Retries|Timeout|Attempt|Attempts|Count|Length|Len|Max|Min|Policy|Expiry|Ttl|Size|Spin)))(?-i:(?![a-z0-9])))[A-Za-z0-9_.-]{0,128}?(?:pin|pin[ _-]?code|pin[ _-]?number)(?:[_.-][A-Za-z0-9_.-]{0,40}|(?-i:[A-Z])[A-Za-z0-9_.-]{0,40})?[\"']?[ \\t]{0,4}[:=][ \\t]{0,4}[\"']?([0-9]{4,12})(?![0-9])",
+      "group": 1,
+      "logScrub": true
+    },
+    {
+      "id": "pin.block",
+      "category": "pin_block",
+      "action": "reject",
+      "pattern": "(?i)(?<![A-Za-z0-9_.-])(?![A-Za-z0-9_.-]{0,140}?(?:(?<![A-Za-z0-9])(?:retry|retries|timeout|attempt|attempts|count|length|len|max|min|policy|expiry|ttl|size|spin)|(?-i:(?:Retry|Retries|Timeout|Attempt|Attempts|Count|Length|Len|Max|Min|Policy|Expiry|Ttl|Size|Spin)))(?-i:(?![a-z0-9])))[A-Za-z0-9_.-]{0,128}?(?:pin[ _-]?block|pinblock|epb|encrypted[ _-]?pin|pin[ _-]?data)(?:[_.-][A-Za-z0-9_.-]{0,40}|(?-i:[A-Z])[A-Za-z0-9_.-]{0,40})?[\"']?[ \\t]{0,4}[:=]?[ \\t]{0,4}[\"']?([0-9a-f]{16})(?![0-9a-f])",
+      "group": 1,
+      "logScrub": true
+    },
+    {
+      "id": "key.pem",
+      "category": "private_key",
+      "action": "reject",
+      "pattern": "-----BEGIN (?:[A-Z0-9]{1,20} ){0,3}PRIVATE KEY(?: BLOCK)?-----",
+      "logScrub": true
+    },
+    {
+      "id": "key.jwk",
+      "category": "private_key",
+      "action": "reject",
+      "pattern": "\"d\"[ \\t]{0,4}:[ \\t]{0,4}\"([A-Za-z0-9_-]{16,1024})\"",
+      "group": 1,
+      "context": [
+        "\"kty\""
+      ],
+      "contextWindow": 400,
+      "logScrub": false
+    },
+    {
+      "id": "key.der-base64",
+      "category": "private_key",
+      "action": "reject",
+      "pattern": "(?<![A-Za-z0-9+/])(?:MII[A-Za-z0-9+/]{3}IBA(?:DAN|AKC)|MHcCAQEE|MIGkAgEBBD)[A-Za-z0-9+/]{20,8000}",
+      "logScrub": true
+    },
+    {
+      "id": "key.symmetric-hex",
+      "category": "secret_key",
+      "action": "reject",
+      "pattern": "(?i)(?<![A-Za-z0-9_.-])(?![A-Za-z0-9_.-]{0,140}?(?:(?<![A-Za-z0-9])(?:public|cache|fingerprint|checksum|kcv|hash|digest|id)|(?-i:(?:Public|Cache|Fingerprint|Checksum|Kcv|Hash|Digest|Id)))(?-i:(?![a-z0-9])))[A-Za-z0-9_.-]{0,128}?(?:key|kek|zmk|zpk|tmk|tpk|bdk|ipek|kbpk|aes[ _-]?key|des[ _-]?key|tdes[ _-]?key|secret[ _-]?key|private[ _-]?key|key[ _-]?value)(?:[_.-][A-Za-z0-9_.-]{0,40}|(?-i:[A-Z])[A-Za-z0-9_.-]{0,40})?[\"']?[ \\t]{0,4}[:=]?[ \\t]{0,4}[\"']?([0-9a-f]{32}|[0-9a-f]{48}|[0-9a-f]{64})(?![0-9a-f])",
+      "group": 1,
+      "logScrub": true
+    },
+    {
+      "id": "cloud.aws-access-key-id",
+      "category": "cloud_credential",
+      "action": "redact",
+      "pattern": "(?<![A-Z0-9])(?:AKIA|ASIA)[A-Z0-9]{16}(?![A-Z0-9])",
+      "logScrub": true
+    },
+    {
+      "id": "cloud.aws-secret-access-key",
+      "category": "cloud_credential",
+      "action": "redact",
+      "pattern": "(?i)aws[ _-]?secret[ _-]?(?:access[ _-]?)?key[\"']?[ \\t]{0,4}[:=][ \\t]{0,4}[\"']?([A-Za-z0-9/+=]{40})(?![A-Za-z0-9/+=])",
+      "group": 1,
+      "logScrub": true
+    },
+    {
+      "id": "cloud.azure-account-key",
+      "category": "cloud_credential",
+      "action": "redact",
+      "pattern": "(?i)\\b(?:AccountKey|SharedAccessKey|sig)=([A-Za-z0-9+/%]{20,200}={0,2})",
+      "group": 1,
+      "logScrub": true
+    },
+    {
+      "id": "token.jwt",
+      "category": "token",
+      "action": "redact",
+      "pattern": "(?<![A-Za-z0-9_-])eyJ[A-Za-z0-9_-]{5,2000}\\.eyJ[A-Za-z0-9_-]{5,8000}\\.[A-Za-z0-9_-]{10,2000}",
+      "validator": "jwt",
+      "logScrub": true
+    },
+    {
+      "id": "token.bearer",
+      "category": "token",
+      "action": "redact",
+      "pattern": "(?i)(?<![A-Za-z0-9_.-])[A-Za-z0-9_.-]{0,128}?(?:bearer|access[_-]?token|refresh[_-]?token|id[_-]?token|api[_-]?key|apikey|client[_-]?secret|x-api-key|auth[_-]?token)(?:[_.-][A-Za-z0-9_.-]{0,40}|(?-i:[A-Z])[A-Za-z0-9_.-]{0,40})?[\"']?[ \\t]{0,4}[:= ][ \\t]{0,4}[\"']?([A-Za-z0-9._~+/=-]{16,4096})",
+      "group": 1,
+      "logScrub": true
+    },
+    {
+      "id": "token.basic-auth",
+      "category": "token",
+      "action": "redact",
+      "pattern": "(?i)\\bbasic[ \\t]{1,4}([A-Za-z0-9+/]{8,512}={0,2})",
+      "group": 1,
+      "context": [
+        "authorization"
+      ],
+      "contextWindow": 40,
+      "logScrub": true
+    },
+    {
+      "id": "token.vendor-prefixed",
+      "category": "token",
+      "action": "redact",
+      "pattern": "(?<![A-Za-z0-9_])(?:gh[pousr]_[A-Za-z0-9]{36,255}|github_pat_[A-Za-z0-9_]{22,255}|xox[abprs]-[A-Za-z0-9-]{10,200}|(?:sk|rk)_(?:live|test)_[A-Za-z0-9]{16,99}|glpat-[A-Za-z0-9_-]{20,64})",
+      "logScrub": true
+    },
+    {
+      "id": "secret.password-field",
+      "category": "password",
+      "action": "redact",
+      "pattern": "(?i)(?<![A-Za-z0-9_.-])[A-Za-z0-9_.-]{0,128}?(?:password|passwd|pwd|passphrase|pass|secret|credentials?)(?:[_.-][A-Za-z0-9_.-]{0,40}|(?-i:[A-Z])[A-Za-z0-9_.-]{0,40})?[\"']?[ \\t]{0,4}[:=][ \\t]{0,4}(?:\"([^\"\\r\\n]{1,256})\"|'([^'\\r\\n]{1,256})'|([^\\s\"',;<>]{1,256}))",
+      "group": [
+        1,
+        2,
+        3
+      ],
+      "logScrub": true
+    },
+    {
+      "id": "secret.password-xml",
+      "category": "password",
+      "action": "redact",
+      "pattern": "(?i)<(?:[A-Za-z0-9_.-]{0,128}?)(?:password|passwd|pwd|passphrase|secret)>([^<]{1,256})</",
+      "group": 1,
+      "logScrub": true
+    },
+    {
+      "id": "secret.url-credentials",
+      "category": "password",
+      "action": "redact",
+      "pattern": "(?i)\\b[a-z][a-z0-9+.-]{1,15}://[^\\s:/@]{1,64}:([^\\s@/]{1,128})@",
+      "group": 1,
+      "logScrub": true
+    },
+    {
+      "id": "secret.high-entropy",
+      "category": "secret",
+      "action": "redact",
+      "pattern": "(?i)(?<![A-Za-z0-9_.-])[A-Za-z0-9_.-]{0,128}?(?:token|secret|credential|private|signing|hmac|salt)(?:[_.-][A-Za-z0-9_.-]{0,40}|(?-i:[A-Z])[A-Za-z0-9_.-]{0,40})?[\"']?[ \\t]{0,4}[:=][ \\t]{0,4}[\"']?([A-Za-z0-9+/_=-]{24,512})",
+      "group": 1,
+      "validator": "entropy",
+      "logScrub": false
+    },
+    {
+      "id": "payload.iso8583",
+      "category": "iso8583",
+      "action": "reject",
+      "pattern": "(?<![0-9A-Fa-f])[0-2][1-9][0-9]{2}[0-9A-Fa-f]{16}(?:[0-9A-Fa-f]{16})?[0-9]{2}[0-9]{13,19}",
+      "validator": "iso8583",
+      "logScrub": true
+    },
+    {
+      "id": "payload.emv-tlv",
+      "category": "emv_tlv",
+      "action": "reject",
+      "pattern": "(?:[0-9A-Fa-f]{2}[ ]?){8,4096}",
+      "validator": "emv_tlv",
+      "logScrub": false
+    }
+  ]
+}

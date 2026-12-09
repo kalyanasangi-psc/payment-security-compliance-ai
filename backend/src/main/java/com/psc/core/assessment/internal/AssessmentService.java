@@ -11,6 +11,7 @@ import com.psc.core.packregistry.PackCatalogue;
 import com.psc.core.packregistry.PackCatalogue.PackVersion;
 import com.psc.core.review.ReviewKind;
 import com.psc.core.review.ReviewTasks;
+import com.psc.core.shared.dlp.DlpRuleset;
 import com.psc.core.shared.persistence.Outbox;
 import com.psc.core.shared.security.Role;
 import com.psc.core.shared.security.TenantContext;
@@ -643,7 +644,7 @@ class AssessmentService {
     pins.put("workflowVersion", Lifecycle.WORKFLOW_VERSION);
     pins.put("promptSetVersion", null);
     pins.put("modelConfiguration", null);
-    pins.put("dlpRecogniserVersion", null);
+    pins.put("dlpRecogniserVersion", DlpRuleset.packaged().version());
     return json.writeValueAsString(pins);
   }
 

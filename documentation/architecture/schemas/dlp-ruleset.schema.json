@@ -1,0 +1,43 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.example.invalid/psc/v1/dlp-ruleset.schema.json",
+  "title": "DLP rule set (psc-dlp-ruleset/1)",
+  "description": "The versioned DLP recogniser set shared by every unit (ADR-0010 amendment 1). The Python engine applies every rule; Core log scrubbing applies the rules with logScrub true. The loaders also refuse unbounded quantifiers in patterns and check that each pattern compiles.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema", "version", "rules"],
+  "properties": {
+    "schema": { "const": "psc-dlp-ruleset/1" },
+    "version": { "type": "string", "pattern": "^[0-9]{1,4}\\.[0-9]{1,4}\\.[0-9]{1,4}$" },
+    "description": { "type": "string" },
+    "rules": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 200,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "category", "action", "pattern"],
+        "properties": {
+          "id": { "type": "string", "minLength": 1, "maxLength": 64 },
+          "category": {
+            "enum": ["pan", "track_data", "cvv", "pin", "pin_block", "private_key", "secret_key", "cloud_credential", "token", "password", "secret", "iso8583", "emv_tlv"]
+          },
+          "action": { "enum": ["redact", "reject"] },
+          "pattern": { "type": "string", "minLength": 1, "maxLength": 1000, "description": "Subset shared by Python re and java.util.regex; every repetition bounded." },
+          "group": {
+            "description": "Capture group to act on (0 is the whole match), or alternative groups of which the first that participates is used.",
+            "oneOf": [
+              { "type": "integer", "minimum": 0 },
+              { "type": "array", "minItems": 1, "maxItems": 5, "items": { "type": "integer", "minimum": 0 } }
+            ]
+          },
+          "validator": { "enum": ["pan", "track_pan", "jwt", "entropy", "iso8583", "emv_tlv"] },
+          "context": { "type": "array", "items": { "type": "string", "minLength": 1, "maxLength": 64 } },
+          "contextWindow": { "type": "integer", "minimum": 0, "maximum": 2000 },
+          "logScrub": { "type": "boolean" }
+        }
+      }
+    }
+  }
+}

@@ -15,6 +15,7 @@
 | `ui-configuration.schema.json` | Data-only UI configuration | P02-S07 |
 | `report-template.schema.json` | 20 report types, mandatory label, official-template guard | P11-S57, C-09 |
 | `status-mapping.schema.json` | Internal → official terms | P06-S33 |
+| `dlp-ruleset.schema.json` | Versioned DLP recogniser set shared by the evidence service and Core log scrubbing; 13 categories, redact/reject actions, bounded patterns | ADR-0010 amendment 1 |
 | `customer-architecture.schema.json` | Architecture version with labelled, sourced facts | P04-S13 |
 | `assessment.schema.json` | Assessment version, pins, lifecycle, seven status dimensions, Satisfied guards | P06-S33, ADR-0025 |
 | `evidence-record.schema.json` | Evidence version with 23 provenance fields, trust level, pipeline and DLP outcome | P04-S21, ADR-0010 |
