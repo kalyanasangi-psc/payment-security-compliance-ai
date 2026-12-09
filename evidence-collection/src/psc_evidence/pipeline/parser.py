@@ -1,0 +1,699 @@
+"""Sandboxed parser for text formats and zip archives of them (ADR-0010 stage 3; gate #28).
+
+Two halves:
+
+* :func:`parse_bytes` turns untrusted bytes into a document ``{"format", "units": [{"name",
+  "format", "content"}]}``. It only ever runs in the child process started by
+  :func:`run_sandboxed` (``python -I -m psc_evidence.pipeline.parser``).
+* :func:`run_sandboxed` starts that child with CPU, memory, file-size and open-file limits, no
+  network (sockets, subprocesses and native loading are refused by an audit hook), a wall-clock
+  timeout, and an empty working directory under a dedicated pipeline temp root.
+
+**The local runner is for development and tests only.** An audit hook and rlimits in a child of
+the same user are not an isolation boundary: release gate #28's isolation sign-off depends on the
+1.5c-2 parser task (Fargate, no egress, no database credentials, its own IAM role). Memory: Linux
+enforces RLIMIT_AS (failure to set it is fatal there); macOS refuses RLIMIT_AS, so a watchdog
+thread polls peak RSS every 10 ms and exits the child once it passes the limit. The watchdog
+cannot pre-empt a single large allocation made inside C code; it only bounds what is then
+touched, so on macOS memory is limited after the fact, not prevented.
+
+Supported: txt, log, yaml (as text), csv, json, xml, and zip of those (depth <= 2). PDF and Office
+formats are rejected as ``unsupported_type`` until the Docling evaluation (1.5c-2).
+"""
+
+from __future__ import annotations
+
+import contextlib
+import csv
+import errno
+import io
+import json
+import math
+import os
+import re
+import shutil
+import signal
+import stat
+import struct
+import subprocess  # noqa: S404 - the parser child is started with a fixed argument list
+import sys
+import tempfile
+import threading
+import time
+import zipfile
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any, NoReturn
+from xml.parsers import expat
+
+from psc_evidence.pipeline import limits as codes
+from psc_evidence.pipeline.limits import ParserLimits
+
+PARSER_TOOL = "psc-parser"
+PARSER_TOOL_VERSION = "1.0.0"
+PARSER_VERSION = f"{PARSER_TOOL}-{PARSER_TOOL_VERSION}"
+
+# Declared content types (Core's upload record / object metadata) and archive entry extensions.
+KIND_BY_TYPE: dict[str, str] = {
+    "text/plain": "text",
+    "text/x-log": "text",
+    "application/yaml": "text",
+    "application/x-yaml": "text",
+    "text/yaml": "text",
+    "text/x-yaml": "text",
+    "text/csv": "csv",
+    "application/csv": "csv",
+    "application/json": "json",
+    "application/xml": "xml",
+    "text/xml": "xml",
+    "application/zip": "zip",
+    "application/x-zip-compressed": "zip",
+}
+KIND_BY_EXTENSION: dict[str, str] = {
+    ".txt": "text",
+    ".log": "text",
+    ".yaml": "text",
+    ".yml": "text",
+    ".csv": "csv",
+    ".json": "json",
+    ".xml": "xml",
+    ".zip": "zip",
+}
+UNIT_FORMATS = frozenset({"text", "csv", "json", "xml"})
+
+# Signatures that must never start a text file (a renamed binary or document).
+_BINARY_MAGIC: tuple[bytes, ...] = (
+    b"PK\x03\x04",
+    b"PK\x05\x06",
+    b"PK\x07\x08",
+    b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1",  # OLE (legacy Office)
+    b"\x7fELF",
+    b"\x1f\x8b",  # gzip
+    b"\x89PNG",
+    b"\xff\xd8\xff",  # JPEG
+    b"GIF87a",
+    b"GIF89a",
+    b"7z\xbc\xaf\x27\x1c",
+    b"Rar!\x1a\x07",
+    b"\xca\xfe\xba\xbe",
+    b"\xcf\xfa\xed\xfe",
+    b"\xce\xfa\xed\xfe",
+    b"\xfd7zXZ\x00",
+    b"{\\rtf",
+    b"%!PS",
+    b"\x00asm",
+)
+_ZIP_MARKERS = (b"PK\x03\x04", b"PK\x05\x06", b"PK\x01\x02")
+_CONTROL = re.compile(r"[\x00-\x08\x0b\x0e-\x1f\x7f]")
+_JSON_STRING = re.compile(r'"[^"\\]*(?:\\.[^"\\]*)*"', re.DOTALL)
+_JSON_BRACKET = re.compile(r"[\[\]{}]")
+_DRIVE = re.compile(r"^[A-Za-z]:")
+_EOCD = b"PK\x05\x06"
+_EOCD_SIZE = 22
+_LOCAL_HEADER = b"PK\x03\x04"
+_DATA_DESCRIPTOR = b"PK\x07\x08"
+_READ_CHUNK = 64 * 1024
+WORK_ROOT = Path(tempfile.gettempdir()) / "psc-pipeline" / "parse"
+_WORKDIR_PREFIX = "psc-parse-"
+
+EXIT_RESOURCE = 3
+_BLOCKED_EVENTS = (
+    "socket.",
+    "subprocess.",
+    "os.system",
+    "os.exec",
+    "os.posix_spawn",
+    "os.spawn",
+    "os.fork",
+    "os.forkpty",
+    "ctypes.",
+    "_ctypes.",
+    "webbrowser.",
+    "urllib.Request",
+)
+
+
+class ParseRejectedError(Exception):
+    """Content rejected by a parser limit or check; ``reason`` is a machine code."""
+
+    def __init__(self, reason: str) -> None:
+        super().__init__(reason)
+        self.reason = reason
+
+
+def _reject(reason: str) -> NoReturn:
+    raise ParseRejectedError(reason)
+
+
+# ---------- Parsing (child process only) ----------
+
+
+def kind_of(content_type: str) -> str:
+    kind = KIND_BY_TYPE.get(content_type.strip().lower())
+    if kind is None:
+        _reject(codes.UNSUPPORTED_TYPE)
+    return kind
+
+
+def parse_bytes(data: bytes, content_type: str, limits: ParserLimits) -> dict[str, Any]:
+    """Parse ``data`` declared as ``content_type``; raises :class:`ParseRejectedError`."""
+    if len(data) > limits.max_input_bytes:
+        _reject(codes.TOO_LARGE)
+    kind = kind_of(content_type)
+    if kind == "zip":
+        units = _zip(data, limits, depth=1, budget=_Budget(), prefix="")
+    else:
+        units = [{"name": "", "format": kind, "content": _content(kind, data, limits)}]
+    return {"format": kind, "units": units}
+
+
+def _content(kind: str, data: bytes, limits: ParserLimits) -> object:
+    text = _text(data)
+    if kind == "csv":
+        return _csv(text, limits)
+    if kind == "json":
+        return _json(text, limits)
+    if kind == "xml":
+        return _xml(data, limits)
+    return text
+
+
+def _text(data: bytes) -> str:
+    """Decoded UTF-8 text, after sniffing: no binary signature, no embedded archive, no controls."""
+    body = data[3:] if data.startswith(b"\xef\xbb\xbf") else data
+    if any(body.startswith(magic) for magic in _BINARY_MAGIC):
+        _reject(codes.TYPE_MISMATCH)
+    if b"%PDF-" in body[:1024]:  # PDF readers accept the header anywhere in the first 1 KiB
+        _reject(codes.TYPE_MISMATCH if body.startswith(b"%PDF-") else codes.POLYGLOT)
+    if any(marker in body for marker in _ZIP_MARKERS):
+        _reject(codes.POLYGLOT)  # text with an archive inside or appended
+    try:
+        text = body.decode("utf-8")
+    except UnicodeDecodeError:
+        _reject(codes.BINARY_CONTENT)
+    if _CONTROL.search(text):
+        _reject(codes.BINARY_CONTENT)
+    return text
+
+
+def _csv(text: str, limits: ParserLimits) -> list[list[str]]:
+    csv.field_size_limit(limits.csv_max_field)
+    rows: list[list[str]] = []
+    try:
+        for row in csv.reader(io.StringIO(text, newline=""), strict=True):
+            if len(row) > limits.csv_max_columns:
+                _reject(codes.MALFORMED_CSV)
+            rows.append(row)
+    except csv.Error:
+        _reject(codes.MALFORMED_CSV)
+    return rows
+
+
+def _json(text: str, limits: ParserLimits) -> object:
+    # Depth first, on the raw text with strings removed: json.loads must never recurse deeply.
+    depth = 0
+    for match in _JSON_BRACKET.finditer(_JSON_STRING.sub("", text)):
+        if match.group() in "[{":
+            depth += 1
+            if depth > limits.json_max_depth:
+                _reject(codes.JSON_TOO_DEEP)
+        else:
+            depth -= 1
+
+    def no_constants(name: str) -> NoReturn:
+        _reject(codes.MALFORMED_JSON)
+
+    try:
+        return json.loads(text, parse_constant=no_constants, parse_float=_finite)
+    except RecursionError:
+        _reject(codes.JSON_TOO_DEEP)
+    except ValueError:  # includes JSONDecodeError and the integer-digits limit
+        _reject(codes.MALFORMED_JSON)
+
+
+def _xml(data: bytes, limits: ParserLimits) -> list[dict[str, str]]:
+    """XML as ``[{"a/b/c": text}, {"a/b/@attr": value}]`` (flat, so DLP keeps element names as
+    context). DOCTYPE, entity declarations and external entities are refused outright, which
+    removes entity amplification (billion laughs, quadratic blow-up) and XXE."""
+    parser = expat.ParserCreate()
+    parser.SetParamEntityParsing(expat.XML_PARAM_ENTITY_PARSING_NEVER)
+    parser.buffer_text = True
+    out: list[dict[str, str]] = []
+    stack: list[str] = []
+    texts: list[list[str]] = []
+    elements = 0
+
+    def refuse(*_args: object) -> NoReturn:
+        _reject(codes.XML_DOCTYPE)
+
+    def start(name: str, attrs: dict[str, str]) -> None:
+        nonlocal elements
+        elements += 1
+        if elements > limits.xml_max_elements:
+            _reject(codes.XML_TOO_MANY_ELEMENTS)
+        if len(stack) >= limits.xml_max_depth:
+            _reject(codes.XML_TOO_DEEP)
+        stack.append(name)
+        path = "/".join(stack)
+        out.extend({f"{path}/@{key}": value} for key, value in attrs.items())
+        texts.append([])
+
+    def end(_name: str) -> None:
+        value = "".join(texts.pop()).strip()
+        if value:
+            out.append({"/".join(stack): value})
+        stack.pop()
+
+    def chars(value: str) -> None:
+        if texts:
+            texts[-1].append(value)
+
+    parser.StartDoctypeDeclHandler = refuse
+    parser.EntityDeclHandler = refuse
+    parser.UnparsedEntityDeclHandler = refuse
+    parser.NotationDeclHandler = refuse
+    parser.ExternalEntityRefHandler = refuse
+    parser.StartElementHandler = start
+    parser.EndElementHandler = end
+    parser.CharacterDataHandler = chars
+    try:
+        parser.Parse(data, True)
+    except expat.ExpatError:
+        _reject(codes.MALFORMED_XML)
+    except RecursionError:
+        _reject(codes.XML_TOO_DEEP)
+    return out
+
+
+def _finite(text: str) -> float:
+    value = float(text)
+    if not math.isfinite(value):  # 1e999 parses as infinity
+        _reject(codes.MALFORMED_JSON)
+    return value
+
+
+def _strict_constant(_name: str) -> NoReturn:
+    raise ValueError("non-finite number")
+
+
+def dumps(value: object) -> bytes:
+    """Canonical JSON (sorted keys, no NaN or infinity) as UTF-8."""
+    return json.dumps(
+        value, ensure_ascii=False, separators=(",", ":"), sort_keys=True, allow_nan=False
+    ).encode("utf-8")
+
+
+def loads(data: bytes) -> object:
+    """JSON that refuses NaN, infinity and non-finite floats."""
+    return json.loads(data, parse_constant=_strict_constant, parse_float=_strict_float)
+
+
+def _strict_float(text: str) -> float:
+    value = float(text)
+    if not math.isfinite(value):
+        raise ValueError("non-finite number")
+    return value
+
+
+# ---------- Archives ----------
+
+
+@dataclass
+class _Budget:
+    """Totals across all nesting levels of one upload."""
+
+    entries: int = 0
+    uncompressed: int = 0
+
+
+def _safe_name(raw: str) -> bool:
+    if not raw or len(raw) > 255 or "\\" in raw or raw.startswith("/") or _DRIVE.match(raw):
+        return False
+    if any(ord(ch) < 32 or ord(ch) == 127 for ch in raw):
+        return False
+    return all(part not in ("", ".", "..") for part in raw.rstrip("/").split("/"))
+
+
+def _eocd(data: bytes) -> tuple[int, int, int, int]:
+    """(eocd offset, total entries, central directory size, central directory offset). The EOCD
+    must end the file exactly (with its comment): anything after it is a polyglot."""
+    position = data.rfind(_EOCD, max(0, len(data) - _EOCD_SIZE - 0xFFFF))
+    if position < 0 or len(data) - position < _EOCD_SIZE:
+        _reject(codes.MALFORMED_ARCHIVE)
+    disk, cd_disk, n_disk, n_total, cd_size, cd_offset, comment = struct.unpack(
+        "<HHHHIIH", data[position + 4 : position + _EOCD_SIZE]
+    )
+    if position + _EOCD_SIZE + comment != len(data):
+        _reject(codes.POLYGLOT)
+    if n_total == 0xFFFF or cd_offset == 0xFFFFFFFF or cd_size == 0xFFFFFFFF:
+        _reject(codes.MALFORMED_ARCHIVE)  # ZIP64 is not needed below the 100 MB limit
+    if disk or cd_disk or n_disk != n_total or cd_offset + cd_size != position:
+        _reject(codes.MALFORMED_ARCHIVE)
+    return position, n_total, cd_size, cd_offset
+
+
+def _entry_end(data: bytes, info: zipfile.ZipInfo) -> int:
+    """Offset just after the entry's local header, data and data descriptor."""
+    start = info.header_offset
+    header = data[start : start + 30]
+    if len(header) < 30 or not header.startswith(_LOCAL_HEADER):
+        _reject(codes.MALFORMED_ARCHIVE)
+    name_len, extra_len = struct.unpack("<HH", header[26:30])
+    end = int(start + 30 + name_len + extra_len + info.compress_size)
+    if info.flag_bits & 0x08:
+        end += 16 if data[end : end + 4] == _DATA_DESCRIPTOR else 12
+    return end
+
+
+def _zip(data: bytes, limits: ParserLimits, depth: int, budget: _Budget, prefix: str) -> list[dict[str, Any]]:
+    if depth > limits.archive_max_depth:
+        _reject(codes.ARCHIVE_TOO_DEEP)
+    if not data.startswith(_LOCAL_HEADER):
+        _reject(codes.POLYGLOT if _EOCD in data else codes.TYPE_MISMATCH)
+    eocd, n_total, _cd_size, cd_offset = _eocd(data)
+    if budget.entries + n_total > limits.archive_max_entries:
+        _reject(codes.TOO_MANY_ENTRIES)
+    try:
+        archive = zipfile.ZipFile(io.BytesIO(data))
+        infos = archive.infolist()
+    except (zipfile.BadZipFile, ValueError, NotImplementedError, EOFError):
+        _reject(codes.MALFORMED_ARCHIVE)
+    if len(infos) != n_total or not infos:
+        _reject(codes.MALFORMED_ARCHIVE)
+    budget.entries += len(infos)
+
+    # Layout: entries back to back from offset 0 to the central directory, no gaps or overlaps
+    # (overlapping entries are the non-recursive zip bomb; gaps hide a second file).
+    ordered = sorted(infos, key=lambda i: i.header_offset)
+    if ordered[0].header_offset != 0:
+        _reject(codes.POLYGLOT)
+    for current, following in zip(ordered, [*ordered[1:], None], strict=True):
+        end = _entry_end(data, current)
+        boundary = following.header_offset if following is not None else cd_offset
+        if end > boundary:
+            _reject(codes.OVERLAPPING_ENTRIES)
+        if end < boundary:
+            _reject(codes.POLYGLOT)
+
+    names: set[str] = set()
+    declared = 0
+    for info in infos:
+        raw = info.orig_filename
+        if not _safe_name(raw) or ((info.external_attr >> 16) & 0o170000) == 0o120000:
+            _reject(codes.UNSAFE_PATH)
+        if raw in names:
+            _reject(codes.DUPLICATE_ENTRY)
+        names.add(raw)
+        if info.flag_bits & 0x01:
+            _reject(codes.ENCRYPTED_ARCHIVE)
+        if info.compress_type not in (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED):
+            _reject(codes.UNSUPPORTED_COMPRESSION)
+        if info.file_size > limits.archive_max_ratio * max(info.compress_size, 1):
+            _reject(codes.COMPRESSION_RATIO)
+        declared += info.file_size
+    if budget.uncompressed + declared > limits.archive_max_uncompressed:
+        _reject(codes.ARCHIVE_TOO_LARGE)
+    if declared > limits.archive_max_ratio * max(eocd, 1):
+        _reject(codes.COMPRESSION_RATIO)
+
+    units: list[dict[str, Any]] = []
+    for info in infos:
+        if info.is_dir():
+            continue
+        name = info.orig_filename
+        kind = KIND_BY_EXTENSION.get(os.path.splitext(name)[1].lower())
+        if kind is None:
+            _reject(codes.UNSUPPORTED_TYPE)
+        content = _read_entry(archive, info, limits, budget)
+        if kind == "zip":
+            units.extend(_zip(content, limits, depth + 1, budget, f"{prefix}{name}/"))
+        else:
+            units.append(
+                {"name": f"{prefix}{name}", "format": kind, "content": _content(kind, content, limits)}
+            )
+    return units
+
+
+def _read_entry(
+    archive: zipfile.ZipFile, info: zipfile.ZipInfo, limits: ParserLimits, budget: _Budget
+) -> bytes:
+    """The entry's bytes, counted as they are inflated (header sizes are not trusted)."""
+    chunks: list[bytes] = []
+    size = 0
+    try:
+        with archive.open(info) as stream:
+            while chunk := stream.read(_READ_CHUNK):
+                size += len(chunk)
+                budget.uncompressed += len(chunk)
+                if size > info.file_size or budget.uncompressed > limits.archive_max_uncompressed:
+                    _reject(codes.ARCHIVE_TOO_LARGE)
+                chunks.append(chunk)
+    except (zipfile.BadZipFile, ValueError, NotImplementedError, EOFError, RuntimeError):
+        _reject(codes.MALFORMED_ARCHIVE)
+    return b"".join(chunks)
+
+
+# ---------- Document shape (checked by the parent and again by the DLP stage) ----------
+
+
+def validate_document(doc: object, max_units: int = 1_001) -> dict[str, Any]:
+    """The parser output, checked for shape; raises ValueError otherwise."""
+    if not isinstance(doc, dict) or set(doc) != {"format", "units"}:
+        raise ValueError("document shape")
+    if doc["format"] not in UNIT_FORMATS | {"zip"} or not isinstance(doc["units"], list):
+        raise ValueError("document format")
+    if len(doc["units"]) > max_units:
+        raise ValueError("too many units")
+    for unit in doc["units"]:
+        if not isinstance(unit, dict) or set(unit) != {"name", "format", "content"}:
+            raise ValueError("unit shape")
+        fmt, content = unit["format"], unit["content"]
+        if not isinstance(unit["name"], str) or fmt not in UNIT_FORMATS:
+            raise ValueError("unit format")
+        if fmt == "text" and not isinstance(content, str):
+            raise ValueError("text unit")
+        if fmt == "csv" and not (
+            isinstance(content, list)
+            and all(isinstance(row, list) and all(isinstance(c, str) for c in row) for row in content)
+        ):
+            raise ValueError("csv unit")
+        if fmt == "xml" and not (
+            isinstance(content, list)
+            and all(
+                isinstance(item, dict)
+                and len(item) == 1
+                and all(isinstance(k, str) and isinstance(v, str) for k, v in item.items())
+                for item in content
+            )
+        ):
+            raise ValueError("xml unit")
+    return doc
+
+
+# ---------- Child process ----------
+
+
+def _deny(event: str, _args: tuple[object, ...]) -> None:
+    if event.startswith(_BLOCKED_EVENTS):
+        raise PermissionError(f"blocked in the parser sandbox: {event}")
+
+
+def _set_limit(which: int, soft: int, hard: int | None = None) -> bool:
+    import resource
+
+    try:
+        resource.setrlimit(which, (soft, soft if hard is None else hard))
+    except (ValueError, OSError):
+        return False
+    return True
+
+
+def _watch_memory(limit: int) -> None:
+    """Fallback where RLIMIT_AS is not enforced (macOS): exit once peak RSS passes the limit."""
+    import resource
+
+    scale = 1 if sys.platform == "darwin" else 1024  # ru_maxrss is bytes on macOS, KiB on Linux
+    while True:
+        if resource.getrusage(resource.RUSAGE_SELF).ru_maxrss * scale > limit:
+            os._exit(EXIT_RESOURCE)
+        time.sleep(0.01)
+
+
+def harden(limits: ParserLimits, *, require_address_limit: bool | None = None) -> None:
+    """Applies the sandbox limits to the current process. Irreversible by design.
+
+    ``require_address_limit`` (default: everywhere but macOS) makes a refused RLIMIT_AS fatal."""
+    required = sys.platform != "darwin" if require_address_limit is None else require_address_limit
+    import resource
+
+    threading.Thread(target=_watch_memory, args=(limits.memory_bytes,), daemon=True).start()
+    ok = _set_limit(resource.RLIMIT_CPU, limits.cpu_seconds, limits.cpu_seconds + 1)
+    ok = _set_limit(resource.RLIMIT_FSIZE, limits.output_cap) and ok
+    ok = _set_limit(resource.RLIMIT_NOFILE, limits.open_files) and ok
+    # RLIMIT_AS is enforced on Linux (the parser task) and must apply there; macOS refuses it,
+    # so the watchdog above is the (weaker, development-only) fallback.
+    memory = _set_limit(resource.RLIMIT_AS, limits.memory_bytes)
+    if not ok or (not memory and required):
+        raise RuntimeError("sandbox limits could not be applied")
+    sys.addaudithook(_deny)
+
+
+def _arguments(argv: Sequence[str]) -> dict[str, str]:
+    allowed = {"--content-type", "--limits", "--out"}
+    if len(argv) != 6 or set(argv[0::2]) != allowed:
+        raise SystemExit(2)
+    return dict(zip(argv[0::2], argv[1::2], strict=True))
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    args = _arguments(sys.argv[1:] if argv is None else argv)
+    limits = ParserLimits.from_json(json.loads(args["--limits"]))
+    harden(limits)
+    try:
+        data = sys.stdin.buffer.read(limits.max_input_bytes + 1)
+        try:
+            result: dict[str, Any] = {"document": parse_bytes(data, args["--content-type"], limits)}
+        except ParseRejectedError as e:
+            result = {"rejected": e.reason}
+        payload = dumps(result)
+        fd = os.open(args["--out"], os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+        with os.fdopen(fd, "wb") as out:
+            out.write(payload)
+    except (MemoryError, RecursionError):
+        os._exit(EXIT_RESOURCE)
+    except ValueError:  # a non-finite number reached the output: never emitted
+        os._exit(1)
+    except OSError as e:
+        # Python ignores SIGXFSZ: an output past RLIMIT_FSIZE surfaces as EFBIG.
+        os._exit(EXIT_RESOURCE if e.errno == errno.EFBIG else 1)
+    return 0
+
+
+# ---------- Parent: run the child ----------
+
+
+@dataclass(frozen=True, slots=True)
+class SandboxResult:
+    """The validated document as JSON bytes, or a rejection reason."""
+
+    output: bytes | None
+    reason: str | None
+
+
+_RESOURCE_SIGNALS = frozenset(
+    {int(signal.SIGXCPU), int(signal.SIGXFSZ), int(signal.SIGKILL)},
+)
+_CHILD = ("-I", "-m", "psc_evidence.pipeline.parser")
+
+
+def run_sandboxed(
+    data: bytes,
+    content_type: str,
+    limits: ParserLimits,
+    *,
+    command: Sequence[str] | None = None,
+    work_root: Path | None = None,
+) -> SandboxResult:
+    """Parses ``data`` in a child process. Never raises for content: every failure is a reason.
+
+    ``command`` replaces the child's interpreter and module (tests use it to stand in a crashing
+    or hostile child); the arguments are appended unchanged.
+    """
+    root = work_root or WORK_ROOT
+    root.mkdir(parents=True, exist_ok=True, mode=0o700)
+    workdir = Path(tempfile.mkdtemp(prefix=_WORKDIR_PREFIX, dir=root))
+    out = workdir / "out.json"
+    argv = [*(command or (sys.executable, *_CHILD))]
+    argv += ["--content-type", content_type, "--limits", json.dumps(limits.to_json()), "--out", str(out)]
+    try:
+        process = subprocess.Popen(  # noqa: S603 - fixed argv, no shell
+            argv,
+            stdin=subprocess.PIPE,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            cwd=workdir,
+            env={"PATH": os.defpath},
+            start_new_session=True,
+            close_fds=True,
+        )
+        try:
+            process.communicate(input=data, timeout=limits.wall_seconds)
+        except subprocess.TimeoutExpired:
+            _kill(process)
+            return SandboxResult(None, codes.PARSE_TIMEOUT)
+        return _result(process.returncode, out, limits)
+    finally:
+        shutil.rmtree(workdir, ignore_errors=True)
+
+
+def _kill(process: subprocess.Popen[bytes]) -> None:
+    with contextlib.suppress(ProcessLookupError, PermissionError):
+        os.killpg(process.pid, signal.SIGKILL)
+    process.kill()
+    process.wait()
+
+
+def _result(returncode: int, out: Path, limits: ParserLimits) -> SandboxResult:
+    """The child's verdict. Its output file is opened without following links and must be a
+    regular file of this user within the output cap; a document is decoded once, validated and
+    returned as the child wrote it (no re-serialisation)."""
+    if returncode == EXIT_RESOURCE or -returncode in _RESOURCE_SIGNALS:
+        return SandboxResult(None, codes.PARSE_RESOURCE_LIMIT)
+    if returncode != 0:
+        return SandboxResult(None, codes.PARSE_CRASHED)
+    try:
+        data = _read_output(out, limits.output_cap)
+        if data is None:
+            return SandboxResult(None, codes.PARSE_OUTPUT_INVALID)
+        result = loads(data)
+        if not isinstance(result, dict) or set(result) not in ({"rejected"}, {"document"}):
+            return SandboxResult(None, codes.PARSE_OUTPUT_INVALID)
+        if "rejected" in result:
+            reason = result["rejected"]
+            if isinstance(reason, str) and reason in codes.PARSE_REASONS:
+                return SandboxResult(None, reason)
+            return SandboxResult(None, codes.PARSE_OUTPUT_INVALID)
+        validate_document(result["document"], limits.archive_max_entries + 1)
+    except (OSError, ValueError, RecursionError):
+        return SandboxResult(None, codes.PARSE_OUTPUT_INVALID)
+    # The document is the value of the only key: strip the canonical wrapper '{"document":' ... '}'.
+    prefix = b'{"document":'
+    if not (data.startswith(prefix) and data.endswith(b"}")):
+        return SandboxResult(None, codes.PARSE_OUTPUT_INVALID)
+    return SandboxResult(data[len(prefix) : -1], None)
+
+
+def _read_output(out: Path, cap: int) -> bytes | None:
+    try:
+        fd = os.open(out, os.O_RDONLY | os.O_NOFOLLOW)
+    except OSError:
+        return None
+    with os.fdopen(fd, "rb") as stream:
+        info = os.fstat(stream.fileno())
+        if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_size > cap:
+            return None
+        data = stream.read(cap + 1)
+    return data if len(data) <= cap else None
+
+
+def sweep_workdirs(root: Path | None = None, older_than: float = 1200.0, now: float | None = None) -> int:
+    """Removes parser work directories left by a killed stage (start-up sweep). Only this
+    module's own ``psc-parse-*`` directories older than ``older_than`` seconds are touched."""
+    base = root or WORK_ROOT
+    if not base.is_dir():
+        return 0
+    limit = (time.time() if now is None else now) - older_than
+    removed = 0
+    for entry in base.iterdir():
+        if entry.name.startswith(_WORKDIR_PREFIX) and not entry.is_symlink() and entry.is_dir():
+            if entry.lstat().st_mtime <= limit:
+                shutil.rmtree(entry, ignore_errors=True)
+                removed += 1
+    return removed
+
+
+ParseFunction = Callable[[bytes, str, ParserLimits], SandboxResult]
+
+if __name__ == "__main__":
+    sys.exit(main())

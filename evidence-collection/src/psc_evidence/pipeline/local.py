@@ -1,0 +1,487 @@
+"""Local implementations of the pipeline ports (development and tests only; AWS in 1.5c-2).
+
+* :class:`LocalObjectStore`: files under a root directory, keys validated, no path traversal.
+* :class:`LocalStageQueue`: in-process queues with a dead-letter list.
+* :class:`InMemoryCoreIntake`: a stand-in for Core's ``EvidenceIntake`` with the same one-time,
+  forward-only transitions, validation and per-identity method table. It is not Core: the Java
+  intake (1.5b) and its HTTP adapter (1.5c) remain the authority.
+"""
+
+from __future__ import annotations
+
+import io
+import json
+import os
+import re
+import threading
+import time
+from collections import deque
+from dataclasses import dataclass, field
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import BinaryIO
+from uuid import UUID, uuid4
+
+from psc_evidence.pipeline.ports import (
+    REASON,
+    SHA256,
+    TOOL_VERSION,
+    Cleaned,
+    DlpOutcome,
+    IntakeRefusedError,
+    IntakeResult,
+    IntakeUnavailableError,
+    InvalidKeyError,
+    Message,
+    ObjectInfo,
+    ObjectNotFoundError,
+    RejectionStage,
+    Stage,
+    StageIntakes,
+    StoreUnavailableError,
+    Verdict,
+)
+
+_SEGMENT = r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}"
+_KEY = re.compile(rf"^{_SEGMENT}(?:/{_SEGMENT}){{0,7}}$")
+_META = ".meta"
+
+
+def validate_key(key: str) -> str:
+    if not isinstance(key, str) or len(key) > 1024 or not _KEY.match(key) or ".." in key.split("/"):
+        raise InvalidKeyError("invalid object key")
+    return key
+
+
+class LocalObjectStore:
+    """Objects as files under ``root``; content types in a sidecar tree (``.meta``, which no key
+    can name because segments never start with a dot). Files are created 0600 without following
+    symlinks."""
+
+    def __init__(self, root: Path) -> None:
+        self._root = root.resolve()
+        self._root.mkdir(parents=True, exist_ok=True, mode=0o700)
+
+    def _path(self, key: str, *, meta: bool = False) -> Path:
+        validate_key(key)
+        base = self._root / _META if meta else self._root
+        path = (base / key).resolve()
+        if not path.is_relative_to(base.resolve() if meta else self._root):
+            raise InvalidKeyError("key escapes the store root")
+        return path
+
+    def head(self, key: str) -> ObjectInfo:
+        path = self._path(key)
+        try:
+            info = path.lstat()
+            content_type = self._path(key, meta=True).read_text(encoding="utf-8")
+        except FileNotFoundError as e:
+            raise ObjectNotFoundError(key) from e
+        except OSError as e:
+            raise StoreUnavailableError("local store") from e
+        modified = datetime.fromtimestamp(int(info.st_mtime), UTC)
+        return ObjectInfo(info.st_size, content_type, modified)
+
+    def open(self, key: str) -> BinaryIO:
+        path = self._path(key)
+        try:
+            fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
+        except FileNotFoundError as e:
+            raise ObjectNotFoundError(key) from e
+        except OSError as e:
+            raise StoreUnavailableError("local store") from e
+        return io.open(fd, "rb")  # noqa: UP020 - wraps a descriptor opened with O_NOFOLLOW
+
+    def get(self, key: str, max_bytes: int) -> bytes:
+        with self.open(key) as stream:
+            data = stream.read(max_bytes + 1)
+        if len(data) > max_bytes:
+            raise StoreUnavailableError("object larger than the read limit")
+        return data
+
+    def put(self, key: str, data: bytes, content_type: str) -> None:
+        path = self._path(key)
+        meta = self._path(key, meta=True)
+        try:
+            for target, payload in ((path, data), (meta, content_type.encode("utf-8"))):
+                target.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+                temp = target.with_name(f".{target.name}.{uuid4().hex}")
+                fd = os.open(temp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+                with io.open(fd, "wb") as out:  # noqa: UP020 - descriptor opened above
+                    out.write(payload)
+                os.replace(temp, target)
+        except OSError as e:
+            raise StoreUnavailableError("local store") from e
+
+    def delete(self, key: str) -> None:
+        for path in (self._path(key), self._path(key, meta=True)):
+            try:
+                path.unlink(missing_ok=True)
+            except OSError as e:
+                raise StoreUnavailableError("local store") from e
+
+    def keys(self) -> list[str]:
+        """Every stored key (tests and the leftover check)."""
+        found: list[str] = []
+        for directory, dirnames, filenames in os.walk(self._root):
+            if Path(directory) == self._root:
+                dirnames[:] = [d for d in dirnames if d != _META]
+            for name in filenames:
+                found.append(str((Path(directory) / name).relative_to(self._root)))
+        return sorted(found)
+
+    def all_files(self) -> list[str]:
+        """Every file under the root, sidecars and temporary files included (leftover checks)."""
+        return sorted(
+            str((Path(directory) / name).relative_to(self._root))
+            for directory, _dirs, filenames in os.walk(self._root)
+            for name in filenames
+        )
+
+    def sweep(self, older_than: float, now: float | None = None) -> int:
+        """Deletes objects (with their sidecars) and stray temporary files whose modification
+        time is at least ``older_than`` seconds ago: orphans of a killed stage. Returns the
+        number of objects removed."""
+        limit = (time.time() if now is None else now) - older_than
+        removed = 0
+        for key in self.keys():
+            name = key.rsplit("/", 1)[-1]
+            path = self._root / key
+            try:
+                if path.lstat().st_mtime > limit:
+                    continue
+                if name.startswith("."):  # an interrupted put's temporary file
+                    path.unlink(missing_ok=True)
+                else:
+                    self.delete(key)
+                removed += 1
+            except (OSError, InvalidKeyError, StoreUnavailableError):
+                continue
+        for directory, _dirs, filenames in os.walk(self._root / _META):
+            for name in filenames:
+                path = Path(directory) / name
+                key = str(path.relative_to(self._root / _META))
+                if not (self._root / key).exists() and path.lstat().st_mtime <= limit:
+                    path.unlink(missing_ok=True)
+        return removed
+
+
+class LocalStageQueue:
+    """In-process FIFO queue per stage, with a dead-letter list."""
+
+    def __init__(self) -> None:
+        self._queues: dict[Stage, deque[Message]] = {stage: deque() for stage in Stage}
+        self.dead_letters: list[tuple[Stage, Message, str]] = []
+        self._lock = threading.Lock()
+
+    def send(self, stage: Stage, message: Message) -> None:
+        with self._lock:
+            self._queues[stage].append(message)
+
+    def receive(self, stage: Stage) -> Message | None:
+        with self._lock:
+            return self._queues[stage].popleft() if self._queues[stage] else None
+
+    def dead_letter(self, stage: Stage, message: Message, reason: str) -> None:
+        with self._lock:
+            self.dead_letters.append((stage, message, reason))
+
+
+# ---------- In-memory Core intake ----------
+
+_CLASSIFICATIONS = frozenset({"public", "internal", "confidential", "restricted"})
+_STEPS = frozenset({"parse", "ocr", "redact", "normalize", "chunk", "embed"})
+_TERMINAL = frozenset({"accepted", "rejected", "failed"})
+
+# The plan's identity table, plus what each stage must report on its own path (see the 1.5c
+# report): scanner -> received, scanned, failed; parser -> parsed, rejected(parse), failed;
+# dlp -> accepted, rejected(dlp), failed.
+IDENTITY_METHODS: dict[str, frozenset[str]] = {
+    "scanner": frozenset({"received", "scanned", "failed"}),
+    "parser": frozenset({"parsed", "rejected", "failed"}),
+    "dlp": frozenset({"accepted", "rejected", "failed"}),
+}
+IDENTITY_REJECT_STAGE: dict[str, RejectionStage] = {
+    "parser": RejectionStage.PARSE,
+    "dlp": RejectionStage.DLP,
+}
+
+
+@dataclass
+class UploadRecord:
+    upload_id: UUID
+    tenant_id: UUID
+    object_key: str
+    content_type: str
+    size_bytes: int
+    stage: str = "created"
+    received_sha256: str | None = None
+    received_size: int | None = None
+    scanner_version: str | None = None
+    parser_version: str | None = None
+    intermediate_sha256: str | None = None
+    rejection_stage: str | None = None
+    rejection_reason: str | None = None
+    original_sha256: str | None = None
+    failure_reason: str | None = None
+    cleaned: Cleaned | None = None
+    evidence_id: UUID | None = None
+
+
+@dataclass
+class IntakeCall:
+    identity: str
+    method: str
+    upload_id: UUID
+    arguments: dict[str, object] = field(default_factory=dict)
+
+
+class InMemoryCoreIntake:
+    """Core's intake state machine in memory. Use :meth:`as_identity` for a stage's view."""
+
+    def __init__(self, ruleset_version: str) -> None:
+        self._ruleset_version = ruleset_version
+        self.uploads: dict[UUID, UploadRecord] = {}
+        self.calls: list[IntakeCall] = []
+        self.unavailable_calls = 0  # the next N calls fail as if Core were unreachable
+        self._lock = threading.Lock()
+
+    def register(
+        self, tenant_id: UUID, content_type: str, size_bytes: int, upload_id: UUID | None = None
+    ) -> UploadRecord:
+        """Creates an upload as Core's createUpload does; the key is ``<tenant>/<upload>/<uuid>``."""
+        upload = upload_id or uuid4()
+        record = UploadRecord(upload, tenant_id, f"{tenant_id}/{upload}/{uuid4()}", content_type, size_bytes)
+        self.uploads[upload] = record
+        return record
+
+    def as_identity(self, identity: str) -> _IdentityView:
+        if identity not in IDENTITY_METHODS:
+            raise ValueError("unknown identity")
+        return _IdentityView(self, identity)
+
+    def stage_intakes(self) -> StageIntakes:
+        return StageIntakes(self.as_identity("scanner"), self.as_identity("parser"), self.as_identity("dlp"))
+
+    # ---------- Transitions (IntakeSteps semantics) ----------
+
+    def _enter(
+        self, identity: str, method: str, upload_id: UUID, arguments: dict[str, object]
+    ) -> UploadRecord:
+        if self.unavailable_calls > 0:
+            self.unavailable_calls -= 1
+            raise IntakeUnavailableError("core unavailable (simulated)")
+        self.calls.append(IntakeCall(identity, method, upload_id, arguments))
+        if method not in IDENTITY_METHODS[identity]:
+            raise IntakeRefusedError("FORBIDDEN")
+        record = self.uploads.get(upload_id)
+        if record is None:
+            raise IntakeRefusedError("UNKNOWN_UPLOAD")
+        return record
+
+    def received(self, identity: str, upload_id: UUID, sha256: str, size_bytes: int) -> IntakeResult:
+        with self._lock:
+            u = self._enter(identity, "received", upload_id, {"sha256": sha256, "sizeBytes": size_bytes})
+            _require(bool(SHA256.match(sha256)) and size_bytes >= 1, "INVALID_INPUT")
+            if u.stage == "received":
+                _require(sha256 == u.received_sha256 and size_bytes == u.received_size, "CONFLICTING_OUTCOME")
+                return IntakeResult(u.stage, False)
+            _stage(u, "created")
+            _require(size_bytes <= u.size_bytes, "SIZE_EXCEEDS_DECLARED")
+            u.stage, u.received_sha256, u.received_size = "received", sha256, size_bytes
+            return IntakeResult("received", True)
+
+    def scanned(
+        self, identity: str, upload_id: UUID, scanner_version: str, verdict: Verdict, reason: str | None
+    ) -> IntakeResult:
+        with self._lock:
+            args: dict[str, object] = {
+                "scannerVersion": scanner_version,
+                "verdict": verdict,
+                "reason": reason,
+            }
+            u = self._enter(identity, "scanned", upload_id, args)
+            _require(bool(TOOL_VERSION.match(scanner_version)), "INVALID_INPUT")
+            if verdict is Verdict.CLEAN:
+                _require(reason is None, "INVALID_INPUT")
+                if u.stage == "scanned":
+                    _require(scanner_version == u.scanner_version, "CONFLICTING_OUTCOME")
+                    return IntakeResult(u.stage, False)
+                _stage(u, "received")
+                u.stage, u.scanner_version = "scanned", scanner_version
+                return IntakeResult("scanned", True)
+            _require(reason is not None and bool(REASON.match(reason)), "INVALID_INPUT")
+            if u.stage == "rejected" and u.rejection_stage == "scan":
+                _require(reason == u.rejection_reason, "CONFLICTING_OUTCOME")
+                return IntakeResult(u.stage, False)
+            _stage(u, "received")
+            u.stage, u.scanner_version, u.rejection_stage = "rejected", scanner_version, "scan"
+            u.rejection_reason, u.original_sha256 = reason, u.received_sha256
+            return IntakeResult("rejected", True)
+
+    def parsed(
+        self, identity: str, upload_id: UUID, parser_version: str, intermediate_sha256: str
+    ) -> IntakeResult:
+        with self._lock:
+            args: dict[str, object] = {
+                "parserVersion": parser_version,
+                "intermediateSha256": intermediate_sha256,
+            }
+            u = self._enter(identity, "parsed", upload_id, args)
+            _require(bool(TOOL_VERSION.match(parser_version)), "INVALID_INPUT")
+            _require(
+                isinstance(intermediate_sha256, str) and bool(SHA256.match(intermediate_sha256)),
+                "INVALID_INPUT",
+            )
+            if u.stage == "parsed":
+                _require(
+                    parser_version == u.parser_version and intermediate_sha256 == u.intermediate_sha256,
+                    "CONFLICTING_OUTCOME",
+                )
+                return IntakeResult(u.stage, False)
+            _stage(u, "scanned")
+            u.stage, u.parser_version, u.intermediate_sha256 = "parsed", parser_version, intermediate_sha256
+            return IntakeResult("parsed", True)
+
+    def accepted(self, identity: str, upload_id: UUID, cleaned: Cleaned) -> IntakeResult:
+        with self._lock:
+            u = self._enter(identity, "accepted", upload_id, {"cleaned": cleaned})
+            self._validate(u, cleaned)
+            if u.stage == "accepted":
+                _require(cleaned == u.cleaned, "CONFLICTING_OUTCOME")
+                return IntakeResult(u.stage, False, u.evidence_id)
+            _stage(u, "parsed")
+            u.stage, u.cleaned, u.evidence_id = "accepted", cleaned, uuid4()
+            return IntakeResult("accepted", True, u.evidence_id)
+
+    def rejected(
+        self,
+        identity: str,
+        upload_id: UUID,
+        stage: RejectionStage,
+        reason: str,
+        original_sha256: str | None,
+    ) -> IntakeResult:
+        with self._lock:
+            args: dict[str, object] = {"stage": stage, "reason": reason, "originalSha256": original_sha256}
+            u = self._enter(identity, "rejected", upload_id, args)
+            _require(IDENTITY_REJECT_STAGE.get(identity) is stage, "FORBIDDEN")
+            _require(bool(REASON.match(reason)), "INVALID_INPUT")
+            # Required (INTERNAL_PIPELINE_CONTRACT.md): the original as scanned.
+            _require(original_sha256 is not None and bool(SHA256.match(original_sha256)), "INVALID_INPUT")
+            _require(original_sha256 == u.received_sha256, "ORIGINAL_HASH_MISMATCH")
+            sha = original_sha256 or u.received_sha256
+            if u.stage == "rejected":
+                _require(
+                    u.rejection_stage == stage.value
+                    and u.rejection_reason == reason
+                    and u.original_sha256 == sha,
+                    "CONFLICTING_OUTCOME",
+                )
+                return IntakeResult(u.stage, False)
+            _stage(u, {"scan": "received", "parse": "scanned", "dlp": "parsed"}[stage.value])
+            u.stage, u.rejection_stage, u.rejection_reason, u.original_sha256 = (
+                "rejected",
+                stage.value,
+                reason,
+                sha,
+            )
+            return IntakeResult("rejected", True)
+
+    def failed(self, identity: str, upload_id: UUID, reason: str) -> IntakeResult:
+        with self._lock:
+            u = self._enter(identity, "failed", upload_id, {"reason": reason})
+            _require(bool(REASON.match(reason)), "INVALID_INPUT")
+            if u.stage == "failed":
+                _require(reason == u.failure_reason, "CONFLICTING_OUTCOME")
+                return IntakeResult(u.stage, False)
+            if u.stage in _TERMINAL:
+                raise IntakeRefusedError("UPLOAD_TERMINAL")
+            u.stage, u.failure_reason = "failed", reason
+            return IntakeResult("failed", True)
+
+    def _validate(self, u: UploadRecord, c: Cleaned) -> None:
+        _require(c.ruleset_version == self._ruleset_version, "DLP_RULESET_MISMATCH")
+        _require(
+            c.original_sha256 is not None
+            and bool(SHA256.match(c.original_sha256))
+            and c.input_sha256 is not None
+            and bool(SHA256.match(c.input_sha256)),
+            "INVALID_INPUT",
+        )
+        _require(c.original_sha256 == u.received_sha256, "ORIGINAL_HASH_MISMATCH")
+        # The DLP input must be the intermediate object the parser reported.
+        _require(c.input_sha256 == u.intermediate_sha256, "INPUT_HASH_MISMATCH")
+        prefix = f"{u.tenant_id}/{u.upload_id}/"
+        leaf = c.object_key[len(prefix) :]
+        _require(
+            c.object_key != u.object_key
+            and c.object_key.startswith(prefix)
+            and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}", leaf) is not None,
+            "INVALID_OBJECT_KEY",
+        )
+        _require(bool(SHA256.match(c.integrity_sha256)), "INVALID_INPUT")
+        _require(c.classification in _CLASSIFICATIONS, "INVALID_INPUT")
+        _require(all(REASON.match(cat) for cat in c.categories) and len(c.categories) <= 32, "INVALID_INPUT")
+        clean = c.dlp_outcome is DlpOutcome.CLEAN
+        _require(
+            (c.redaction_count == 0 and not c.categories)
+            if clean
+            else (c.redaction_count >= 1 and bool(c.categories)),
+            "INVALID_INPUT",
+        )
+        _require(
+            len(c.transformations) <= 32
+            and all(
+                t.step in _STEPS and TOOL_VERSION.match(t.tool) and TOOL_VERSION.match(t.version)
+                for t in c.transformations
+            ),
+            "INVALID_INPUT",
+        )
+
+    def accepted_uploads(self) -> list[UUID]:
+        return [c.upload_id for c in self.calls if c.method == "accepted"]
+
+    def describe(self, upload_id: UUID) -> str:
+        u = self.uploads[upload_id]
+        return json.dumps({"stage": u.stage, "rejection": u.rejection_stage, "reason": u.rejection_reason})
+
+
+def _require(condition: bool, code: str) -> None:
+    if not condition:
+        raise IntakeRefusedError(code)
+
+
+def _stage(u: UploadRecord, expected: str) -> None:
+    if u.stage != expected:
+        raise IntakeRefusedError("UPLOAD_TERMINAL" if u.stage in _TERMINAL else "STAGE_ORDER")
+
+
+class _IdentityView:
+    """One stage identity's view of :class:`InMemoryCoreIntake` (a ``CoreIntake``)."""
+
+    def __init__(self, core: InMemoryCoreIntake, identity: str) -> None:
+        self._core = core
+        self._identity = identity
+
+    def received(self, upload_id: UUID, sha256: str, size_bytes: int) -> IntakeResult:
+        return self._core.received(self._identity, upload_id, sha256, size_bytes)
+
+    def scanned(
+        self, upload_id: UUID, scanner_version: str, verdict: Verdict, reason: str | None
+    ) -> IntakeResult:
+        return self._core.scanned(self._identity, upload_id, scanner_version, verdict, reason)
+
+    def parsed(self, upload_id: UUID, parser_version: str, intermediate_sha256: str) -> IntakeResult:
+        return self._core.parsed(self._identity, upload_id, parser_version, intermediate_sha256)
+
+    def accepted(self, upload_id: UUID, cleaned: Cleaned) -> IntakeResult:
+        return self._core.accepted(self._identity, upload_id, cleaned)
+
+    def rejected(
+        self, upload_id: UUID, stage: RejectionStage, reason: str, original_sha256: str | None
+    ) -> IntakeResult:
+        return self._core.rejected(self._identity, upload_id, stage, reason, original_sha256)
+
+    def failed(self, upload_id: UUID, reason: str) -> IntakeResult:
+        return self._core.failed(self._identity, upload_id, reason)

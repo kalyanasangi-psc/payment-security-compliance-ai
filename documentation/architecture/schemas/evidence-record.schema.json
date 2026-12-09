@@ -35,6 +35,8 @@
         "parserVersion": { "type": "string", "maxLength": 64 },
         "uploadId": { "$ref": "common.schema.json#/$defs/uuid", "description": "Upload record the version came from (ADR-0010 amendment 2)." },
         "dlp": { "type": "object", "required": ["recogniserVersion", "outcome"], "properties": { "recogniserVersion": { "$ref": "common.schema.json#/$defs/semver" }, "outcome": { "enum": ["clean", "redacted", "rejected"] }, "redactionCount": { "type": "integer", "minimum": 0 }, "categories": { "type": "array", "items": { "type": "string", "maxLength": 64 } } }, "additionalProperties": false },
+        "originalSha256": { "$ref": "common.schema.json#/$defs/sha256", "description": "SHA-256 of the original bytes the scanner scanned (equal to the hash recorded on receipt; pipeline review H1)." },
+        "intermediateSha256": { "$ref": "common.schema.json#/$defs/sha256", "description": "SHA-256 of the parser's intermediate output the DLP stage read (equal to the hash the parser reported)." },
         "originalHashIfRejected": { "$ref": "common.schema.json#/$defs/sha256" },
         "rejectionReason": { "type": "string", "maxLength": 500 }
       },

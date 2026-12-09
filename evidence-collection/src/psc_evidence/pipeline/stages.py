@@ -1,0 +1,740 @@
+"""Pipeline stages: scan -> parse -> dlp (ADR-0010; LLD section 8.1; FR-ING-04/05/09).
+
+Each stage is a function from a message to effects: object-store reads and writes, one Core
+intake identity, and a message to the next stage. A message carries only the upload id and the
+Core-generated quarantine key ``<tenant>/<upload>/<uuid>``; its upload segment must equal the
+upload id. The tenant segment only names storage keys: Core re-derives the tenant from its own
+upload row and refuses an evidence key outside ``<tenant>/<upload>/``.
+
+Every stage retries transient failures (``retries`` times, exponential backoff), then reports
+``failed``. Every terminal outcome (accepted, rejected, failed) deletes the quarantine and
+intermediate objects, so a rejected original leaves no copy (FR-ING-09, locally).
+"""
+
+from __future__ import annotations
+
+import hashlib
+import logging
+import re
+import time
+from collections import OrderedDict
+from collections.abc import Callable, Iterator
+from dataclasses import dataclass, field
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any, BinaryIO, Literal, Protocol
+from uuid import UUID, uuid4
+
+from psc_evidence.dlp import DlpResult, Ruleset, load, scan_structured, scan_text
+from psc_evidence.pipeline import limits as codes
+from psc_evidence.pipeline.clamav import ScanTooLargeError
+from psc_evidence.pipeline.limits import SCAN_MAX_BYTES, ParserLimits
+from psc_evidence.pipeline.local import validate_key
+from psc_evidence.pipeline.parser import (
+    PARSER_TOOL,
+    PARSER_TOOL_VERSION,
+    PARSER_VERSION,
+    SandboxResult,
+    dumps,
+    loads,
+    run_sandboxed,
+    sweep_workdirs,
+    validate_document,
+)
+from psc_evidence.pipeline.ports import (
+    SHA256,
+    Cleaned,
+    CoreIntake,
+    DlpOutcome,
+    IntakeRefusedError,
+    IntakeUnavailableError,
+    InvalidKeyError,
+    Message,
+    ObjectNotFoundError,
+    ObjectStore,
+    RejectionStage,
+    Scanner,
+    ScanResult,
+    ScanVerdict,
+    Stage,
+    StageIntakes,
+    StageQueue,
+    Transformation,
+    TransientError,
+    Verdict,
+    machine_code,
+)
+
+_LOG = logging.getLogger(__name__)
+_FORWARDED_MEMORY = 100_000
+_HASH_CHUNK = 1024 * 1024
+TEXT_CHUNK_CHARS = 4_000_000  # below the DLP engine's 5,000,000-character unit limit
+CLASSIFICATION = "restricted"
+DLP_TOOL = "psc-dlp"
+# Refusals after which Core will not take a "failed" report for this upload from this identity.
+_NO_FAILED_REPORT = frozenset({"UNKNOWN_UPLOAD", "UPLOAD_TERMINAL", "FORBIDDEN"})
+# Refusals that mean the upload already moved past this stage (an at-least-once redelivery):
+# the message is dropped; the upload is neither failed nor cleaned up from here.
+_REPLAY = frozenset({"STAGE_ORDER", "UPLOAD_TERMINAL", "CONFLICTING_OUTCOME"})
+
+Status = Literal["forwarded", "accepted", "rejected", "failed", "dropped"]
+
+
+class DlpPort(Protocol):
+    @property
+    def ruleset_version(self) -> str: ...
+
+    def scan_text(self, text: str) -> DlpResult: ...
+
+    def scan_structured(self, value: object) -> DlpResult: ...
+
+
+class EngineDlp:
+    """The 1.5a DLP engine with its packaged rule set."""
+
+    def __init__(self, ruleset: Ruleset | None = None) -> None:
+        self._ruleset = ruleset or load()
+
+    @property
+    def ruleset_version(self) -> str:
+        return self._ruleset.version
+
+    def scan_text(self, text: str) -> DlpResult:
+        return scan_text(text, ruleset=self._ruleset)
+
+    def scan_structured(self, value: object) -> DlpResult:
+        return scan_structured(value, ruleset=self._ruleset)
+
+
+ParseFunction = Callable[[bytes, str, ParserLimits], SandboxResult]
+
+
+@dataclass(frozen=True, slots=True)
+class PipelineConfig:
+    scan_max_bytes: int = SCAN_MAX_BYTES
+    parser_limits: ParserLimits = field(default_factory=ParserLimits)
+    retries: int = 3
+    backoff_seconds: float = 0.5
+    backoff_max_seconds: float = 8.0
+    # Replaces the parser child's interpreter and module (tests only; see run_sandboxed).
+    parser_command: tuple[str, ...] | None = None
+    # Parent of the parser work directories (default: parser.WORK_ROOT).
+    work_root: Path | None = None
+    # Orphans (parser work directories, intermediate objects) older than this are swept at
+    # start-up; default twice the parser wall-clock limit.
+    sweep_after_seconds: float | None = None
+
+
+@dataclass
+class Pipeline:
+    quarantine: ObjectStore
+    intermediate: ObjectStore
+    evidence: ObjectStore
+    queue: StageQueue
+    scanner: Scanner
+    intakes: StageIntakes
+    dlp: DlpPort = field(default_factory=EngineDlp)
+    config: PipelineConfig = field(default_factory=PipelineConfig)
+    sleep: Callable[[float], None] = time.sleep
+    clock: Callable[[], datetime] = lambda: datetime.now(UTC).replace(microsecond=0)
+    # (stage, upload) pairs this worker has forwarded, oldest first (bounded). A fresh worker
+    # (after a crash) starts empty, so a redelivered message is forwarded again.
+    _forwarded: OrderedDict[tuple[Stage, UUID], None] = field(
+        default_factory=OrderedDict, init=False, repr=False
+    )
+
+    def already_forwarded(self, stage: Stage, upload_id: UUID) -> bool:
+        return (stage, upload_id) in self._forwarded
+
+    def mark_forwarded(self, stage: Stage, upload_id: UUID) -> None:
+        self._forwarded[(stage, upload_id)] = None
+        while len(self._forwarded) > _FORWARDED_MEMORY:
+            self._forwarded.popitem(last=False)
+
+    def parse_content(self, data: bytes, content_type: str) -> SandboxResult:
+        return run_sandboxed(
+            data,
+            content_type,
+            self.config.parser_limits,
+            command=self.config.parser_command,
+            work_root=self.config.work_root,
+        )
+
+    def startup(self, now: float | None = None) -> int:
+        """Start-up sweep after a crash or kill: parser work directories and intermediate objects
+        older than the threshold. Returns the number removed. Quarantine objects are not swept
+        here (Core expires uploads; S3 lifecycle rules in 1.5c-2)."""
+        older = self.config.sweep_after_seconds
+        if older is None:
+            older = 2 * self.config.parser_limits.wall_seconds
+        removed = sweep_workdirs(self.config.work_root, older, now)
+        sweep = getattr(self.intermediate, "sweep", None)
+        if callable(sweep):
+            removed += int(sweep(older, now))
+        return removed
+
+
+@dataclass(frozen=True, slots=True)
+class StageOutcome:
+    stage: Stage
+    upload_id: UUID
+    status: Status
+    reason: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class _Upload:
+    upload_id: UUID
+    tenant: str
+    quarantine_key: str
+    intermediate_key: str | None
+    sha256: str | None
+    intermediate_sha256: str | None
+
+    @property
+    def prefix(self) -> str:
+        return f"{self.tenant}/{self.upload_id}/"
+
+    def message(
+        self,
+        intermediate_key: str | None = None,
+        sha256: str | None = None,
+        intermediate_sha256: str | None = None,
+    ) -> Message:
+        return Message(
+            self.upload_id,
+            self.quarantine_key,
+            intermediate_key or self.intermediate_key,
+            sha256 or self.sha256,
+            intermediate_sha256 or self.intermediate_sha256,
+        )
+
+    def require_scanned(self, sha256: str) -> None:
+        """The bytes read now are the bytes the scanner saw (TOCTOU, review H1)."""
+        if self.sha256 is None or sha256 != self.sha256:
+            raise _FailedError(codes.OBJECT_CHANGED)
+
+
+_INTERMEDIATE_LEAF = re.compile(r"^parsed-[0-9a-f]{32}$")
+
+
+def _upload(message: Message) -> _Upload:
+    """The message's upload, if its key is the Core shape ``<tenant uuid>/<upload id>/<leaf>``
+    and any intermediate key lies under the same ``<tenant>/<upload>/`` prefix."""
+    key = validate_key(message.quarantine_key)
+    parts = key.split("/")
+    if len(parts) != 3 or parts[1] != str(message.upload_id) or str(UUID(parts[0])) != parts[0]:
+        raise InvalidKeyError("quarantine key does not match the upload")
+    for digest in (message.sha256, message.intermediate_sha256):
+        if digest is not None and not SHA256.match(digest):
+            raise InvalidKeyError("invalid sha256 in message")
+    upload = _Upload(
+        message.upload_id,
+        parts[0],
+        key,
+        message.intermediate_key,
+        message.sha256,
+        message.intermediate_sha256,
+    )
+    if message.intermediate_key is not None:
+        leaf = validate_key(message.intermediate_key).removeprefix(upload.prefix)
+        if leaf == message.intermediate_key or not _INTERMEDIATE_LEAF.match(leaf):
+            raise InvalidKeyError("intermediate key does not match the upload")
+    return upload
+
+
+# ---------- Stage entry points ----------
+
+
+def submit(p: Pipeline, upload_id: UUID, quarantine_key: str) -> None:
+    """The quarantine object exists (S3 event in 1.5c-2): start the scan stage."""
+    p.queue.send(Stage.SCAN, Message(upload_id, quarantine_key))
+
+
+def scan(p: Pipeline, message: Message) -> StageOutcome:
+    return _run(p, Stage.SCAN, message, p.intakes.scanner, _scan_body)
+
+
+def parse(p: Pipeline, message: Message) -> StageOutcome:
+    return _run(p, Stage.PARSE, message, p.intakes.parser, _parse_body)
+
+
+def dlp(p: Pipeline, message: Message) -> StageOutcome:
+    if message.intermediate_key is None:  # malformed: never fail an upload on its account
+        p.queue.dead_letter(Stage.DLP, message, "invalid_message")
+        return StageOutcome(Stage.DLP, message.upload_id, "dropped", "invalid_message")
+    return _run(p, Stage.DLP, message, p.intakes.dlp, _dlp_body)
+
+
+STAGES: dict[Stage, Callable[[Pipeline, Message], StageOutcome]] = {
+    Stage.SCAN: scan,
+    Stage.PARSE: parse,
+    Stage.DLP: dlp,
+}
+
+
+def run_until_idle(p: Pipeline, max_messages: int = 100_000) -> list[StageOutcome]:
+    """Drains the local queues in stage order (the local runner; SQS consumers in 1.5c-2)."""
+    outcomes: list[StageOutcome] = []
+    while len(outcomes) < max_messages:
+        for stage in Stage:
+            message = p.queue.receive(stage)
+            if message is not None:
+                outcomes.append(STAGES[stage](p, message))
+                break
+        else:
+            return outcomes
+    raise RuntimeError("message budget exhausted")
+
+
+# ---------- Stage bodies ----------
+
+
+class _HashingReader:
+    """Hashes exactly the bytes handed to the scanner (one pass: no second read to swap)."""
+
+    def __init__(self, stream: BinaryIO) -> None:
+        self._stream = stream
+        self._digest = hashlib.sha256()
+        self.size = 0
+
+    def read(self, size: int = -1, /) -> bytes:
+        chunk = self._stream.read(size)
+        self._digest.update(chunk)
+        self.size += len(chunk)
+        return chunk
+
+    def drain(self, cap: int) -> int:
+        """Reads (and hashes) the rest, stopping once ``size`` passes ``cap``; returns how many
+        bytes were left unread by the scanner."""
+        left = 0
+        while self.size <= cap and (chunk := self.read(_HASH_CHUNK)):
+            left += len(chunk)
+        return left
+
+    def hexdigest(self) -> str:
+        return self._digest.hexdigest()
+
+
+def _scan_reason(result: ScanResult) -> str:
+    if result.verdict is ScanVerdict.INFECTED:
+        detail = result.detail or ""
+        if detail.startswith("Heuristics.Limits.Exceeded"):
+            return codes.SCAN_LIMIT_EXCEEDED
+        if detail.startswith("Heuristics.Encrypted"):
+            return codes.ENCRYPTED_CONTENT
+        if detail.startswith("Heuristics."):
+            return codes.SCAN_HEURISTIC
+        return codes.MALWARE_DETECTED
+    return codes.SCAN_ERROR
+
+
+def _scan_body(p: Pipeline, u: _Upload, intake: CoreIntake, cleanup: _Cleanup) -> StageOutcome:
+    info = p.quarantine.head(u.quarantine_key)
+    version = p.scanner.version()
+    reason: str | None = None
+    cap = p.config.scan_max_bytes
+    if info.size > cap:
+        # Over the pipeline's capacity: refused without reading (or hashing) the object. This is a
+        # processing limit, not a content verdict, so it is reported as failed(too_large).
+        raise _FailedError(codes.TOO_LARGE)
+    with p.quarantine.open(u.quarantine_key) as stream:
+        reader = _HashingReader(stream)
+        try:
+            result = p.scanner.scan(reader, cap)
+        except ScanTooLargeError:
+            raise _FailedError(codes.TOO_LARGE) from None  # the object grew past the cap
+        if result.verdict is not ScanVerdict.CLEAN:
+            reason = _scan_reason(result)
+            _LOG.warning("upload %s rejected at scan: %s (%s)", u.upload_id, reason, result.detail)
+        if reader.drain(cap) and reason is None:
+            reason = codes.SCAN_ERROR  # "clean" without having seen every byte is not clean
+        if reader.size > cap:
+            raise _FailedError(codes.TOO_LARGE)
+    sha256, size = reader.hexdigest(), reader.size
+    try:
+        intake.received(u.upload_id, sha256, size)
+    except IntakeRefusedError as e:
+        # Core replays "received" only while the upload is still at received. A redelivered
+        # scan message after Core recorded the verdict gets STAGE_ORDER here; the scanned() call
+        # below decides: an identical verdict is a no-op (forwarded or dropped as a duplicate),
+        # anything else is refused again and dead-lettered.
+        if e.code != "STAGE_ORDER":
+            raise
+    if reason is not None:
+        intake.scanned(u.upload_id, version, Verdict.REJECTED, reason)
+        _delete_upload_objects(p, Stage.SCAN, u)
+        return StageOutcome(Stage.SCAN, u.upload_id, "rejected", reason)
+    scanned = intake.scanned(u.upload_id, version, Verdict.CLEAN, None)
+    return _forward(p, Stage.SCAN, Stage.PARSE, u, scanned.changed, u.message(sha256=sha256), cleanup)
+
+
+def _forward(
+    p: Pipeline,
+    stage: Stage,
+    target: Stage,
+    u: _Upload,
+    changed: bool,
+    message: Message,
+    cleanup: _Cleanup,
+    discard: Callable[[], None] | None = None,
+) -> StageOutcome:
+    """Sends the next stage's message once Core holds this stage's report.
+
+    * A retry after this point resends only the message (``cleanup.retry_with``): the intake call
+      is not repeated and nothing handed to the next stage is deleted before the send succeeded.
+    * ``changed`` false (Core already had this report) is forwarded unless this worker already
+      forwarded it: that is the redelivery after a crash between the intake call and the send,
+      and it must progress. A duplicate this worker already forwarded is dropped quietly. Across
+      workers a duplicate can still reach the next stage, whose intake replay is then a no-op
+      (scan, parse) or a dead-lettered conflict (dlp; SQS de-duplication in 1.5c-2).
+    """
+    if not changed and p.already_forwarded(stage, u.upload_id):
+        if discard is not None:
+            _best_effort(discard)
+        return StageOutcome(stage, u.upload_id, "dropped", "duplicate")
+
+    def send() -> StageOutcome:
+        p.queue.send(target, message)
+        p.mark_forwarded(stage, u.upload_id)
+        return StageOutcome(stage, u.upload_id, "forwarded")
+
+    cleanup.undo.clear()  # the next stage's input now belongs to the upload, not this attempt
+    if discard is not None:
+        cleanup.on_terminal(discard)
+    cleanup.retry_with = send
+    return send()
+
+
+def _parse_body(p: Pipeline, u: _Upload, intake: CoreIntake, cleanup: _Cleanup) -> StageOutcome:
+    info = p.quarantine.head(u.quarantine_key)
+    limit = p.config.parser_limits.max_input_bytes
+    if info.size > limit:
+        sha256 = _digest(p.quarantine, u.quarantine_key)[0]
+        u.require_scanned(sha256)
+        result = SandboxResult(None, codes.TOO_LARGE)
+    else:
+        data = p.quarantine.get(u.quarantine_key, limit)
+        sha256 = hashlib.sha256(data).hexdigest()
+        u.require_scanned(sha256)
+        result = p.parse_content(data, info.content_type)
+    if result.output is None:
+        reason = result.reason or codes.PARSE_OUTPUT_INVALID
+        intake.rejected(u.upload_id, RejectionStage.PARSE, reason, sha256)
+        _delete_upload_objects(p, Stage.PARSE, u)
+        return StageOutcome(Stage.PARSE, u.upload_id, "rejected", reason)
+    # The validated document bytes as the child wrote them, wrapped without re-serialising. The
+    # bytes depend only on the input and the parser version (no timestamp): a redelivered parse
+    # reports the same intermediateSha256, which Core treats as a replay, not a conflict. The
+    # parse time is the intermediate object's write time (read by the DLP stage).
+    envelope = b"".join((b'{"document":', result.output, b',"parserVersion":', dumps(PARSER_VERSION), b"}"))
+    intermediate_sha256 = hashlib.sha256(envelope).hexdigest()
+    # A key per invocation: a redelivered parse message never overwrites or deletes the
+    # intermediate object another invocation handed to the DLP stage.
+    intermediate_key = f"{u.prefix}parsed-{uuid4().hex}"
+    p.intermediate.put(intermediate_key, envelope, "application/json")
+    cleanup.on_error(lambda: p.intermediate.delete(intermediate_key))
+    parsed = intake.parsed(u.upload_id, PARSER_VERSION, intermediate_sha256)
+    return _forward(
+        p,
+        Stage.PARSE,
+        Stage.DLP,
+        u,
+        parsed.changed,
+        u.message(intermediate_key, intermediate_sha256=intermediate_sha256),
+        cleanup,
+        discard=lambda: p.intermediate.delete(intermediate_key),
+    )
+
+
+@dataclass
+class _DlpVerdict:
+    reason: str | None = None
+    document: dict[str, Any] | None = None
+    categories: set[str] = field(default_factory=set)
+    redactions: int = 0
+
+
+def _dlp_body(p: Pipeline, u: _Upload, intake: CoreIntake, cleanup: _Cleanup) -> StageOutcome:
+    if u.intermediate_key is None:
+        raise _FailedError(codes.DLP_INPUT_INVALID)
+    info = p.intermediate.head(u.intermediate_key)
+    raw = p.intermediate.get(u.intermediate_key, p.config.parser_limits.output_cap + 4096)
+    # Bind the DLP input to the parser's output: hash what was read, not what the message says.
+    # Core checks the same hash against the parser's report (inputSha256, INPUT_HASH_MISMATCH).
+    input_sha256 = hashlib.sha256(raw).hexdigest()
+    if u.intermediate_sha256 is None or input_sha256 != u.intermediate_sha256:
+        raise _FailedError(codes.OBJECT_CHANGED)
+    parsed_at = info.modified or p.clock()
+    try:
+        envelope = loads(raw)
+        if not isinstance(envelope, dict) or set(envelope) != {"document", "parserVersion"}:
+            raise TypeError("envelope")
+        document = validate_document(envelope["document"], p.config.parser_limits.archive_max_entries + 1)
+    except (ValueError, KeyError, TypeError, RecursionError):
+        raise _FailedError(codes.DLP_INPUT_INVALID) from None
+    original_sha256 = _digest(p.quarantine, u.quarantine_key)[0]
+    u.require_scanned(original_sha256)
+    verdict = _apply_dlp(p.dlp, document)
+    if verdict.reason is not None or verdict.document is None:
+        reason = verdict.reason or codes.DLP_INPUT_INVALID
+        intake.rejected(u.upload_id, RejectionStage.DLP, reason, original_sha256)
+        _delete_upload_objects(p, Stage.DLP, u)
+        return StageOutcome(Stage.DLP, u.upload_id, "rejected", reason)
+
+    cleaned_bytes = _canonical(verdict.document)
+    redacted = verdict.redactions > 0
+    transformations = [Transformation("parse", PARSER_TOOL, PARSER_TOOL_VERSION, parsed_at)]
+    if redacted:
+        transformations.append(Transformation("redact", DLP_TOOL, p.dlp.ruleset_version, p.clock()))
+    # One key and one report per invocation: a retry repeats the same put and the same call, so a
+    # report that reached Core before a lost response is replayed as a no-op.
+    key = f"{u.prefix}{uuid4()}"
+    cleaned = Cleaned(
+        object_key=key,
+        integrity_sha256=hashlib.sha256(cleaned_bytes).hexdigest(),
+        classification=CLASSIFICATION,
+        dlp_outcome=DlpOutcome.REDACTED if redacted else DlpOutcome.CLEAN,
+        ruleset_version=p.dlp.ruleset_version,
+        redaction_count=verdict.redactions,
+        categories=tuple(sorted(verdict.categories)),
+        transformations=tuple(transformations),
+        original_sha256=original_sha256,
+        input_sha256=input_sha256,
+    )
+    cleanup.evidence_key = key
+
+    def deliver() -> StageOutcome:
+        p.evidence.put(key, cleaned_bytes, "application/json")
+        try:
+            intake.accepted(u.upload_id, cleaned)
+        except IntakeRefusedError:
+            _best_effort(lambda: p.evidence.delete(key))  # not recorded: remove our copy
+            raise
+        cleanup.evidence_key = None
+        _delete_upload_objects(p, Stage.DLP, u)
+        return StageOutcome(Stage.DLP, u.upload_id, "accepted")
+
+    cleanup.retry_with = deliver
+    return deliver()
+
+
+def _apply_dlp(engine: DlpPort, document: dict[str, Any]) -> _DlpVerdict:
+    verdict = _DlpVerdict()
+    units: list[dict[str, Any]] = []
+    for unit in document["units"]:
+        name = unit["name"]
+        if name:
+            result = engine.scan_text(name)
+            if not _absorb(verdict, result):
+                return verdict
+            name = str(result.content)
+        content: object
+        if unit["format"] == "text":
+            parts: list[str] = []
+            try:
+                chunks = list(_chunks(unit["content"]))
+            except _LineTooLongError:
+                return _DlpVerdict(reason=codes.DLP_LINE_TOO_LONG)
+            for chunk in chunks:
+                result = engine.scan_text(chunk)
+                if not _absorb(verdict, result):
+                    return verdict
+                parts.append(str(result.content))
+            content = "".join(parts)
+        else:
+            result = engine.scan_structured(unit["content"])
+            if not _absorb(verdict, result):
+                return verdict
+            content = result.content
+        units.append({"name": name, "format": unit["format"], "content": content})
+    verdict.document = {"format": document["format"], "units": units}
+    return verdict
+
+
+def _absorb(verdict: _DlpVerdict, result: DlpResult) -> bool:
+    if result.outcome == "rejected":
+        verdict.reason = machine_code(result.reason or "rejected", "dlp_")
+        return False
+    if result.outcome == "redacted":
+        verdict.redactions += len(result.findings)
+        verdict.categories.update(result.categories)
+    return True
+
+
+class _LineTooLongError(Exception):
+    pass
+
+
+def _chunks(text: str, size: int = TEXT_CHUNK_CHARS) -> Iterator[str]:
+    """``text`` in line-aligned pieces of at most ``size`` characters (no value is cut)."""
+    position = 0
+    while len(text) - position > size:
+        cut = text.rfind("\n", position, position + size)
+        if cut < 0:
+            raise _LineTooLongError
+        yield text[position : cut + 1]
+        position = cut + 1
+    if position < len(text) or not text:
+        yield text[position:]
+
+
+# ---------- Retries, failures and cleanup ----------
+
+
+class _FailedError(Exception):
+    """A processing failure that retrying will not fix."""
+
+    def __init__(self, reason: str) -> None:
+        super().__init__(reason)
+        self.reason = reason
+
+
+@dataclass
+class _Cleanup:
+    undo: list[Callable[[], None]] = field(default_factory=list)
+    evidence_key: str | None = None  # an evidence object Core may or may not have recorded
+    retry_with: Callable[[], StageOutcome] | None = None
+    # Objects to delete only on a terminal failure (e.g. an intermediate handed to the next stage
+    # whose message could never be sent).
+    terminal: list[Callable[[], None]] = field(default_factory=list)
+
+    def on_error(self, action: Callable[[], None]) -> None:
+        self.undo.append(action)
+
+    def on_terminal(self, action: Callable[[], None]) -> None:
+        self.terminal.append(action)
+
+    def run(self) -> None:
+        for action in reversed(self.undo):
+            _best_effort(action)
+        self.undo.clear()
+
+
+Body = Callable[[Pipeline, _Upload, CoreIntake, _Cleanup], StageOutcome]
+
+
+def _run(p: Pipeline, stage: Stage, message: Message, intake: CoreIntake, body: Body) -> StageOutcome:
+    try:
+        u = _upload(message)
+    except (InvalidKeyError, ValueError):
+        p.queue.dead_letter(stage, message, "invalid_message")
+        return StageOutcome(stage, message.upload_id, "dropped", "invalid_message")
+    cleanup = _Cleanup()
+    last = codes.INTERNAL_ERROR
+    for attempt in range(p.config.retries + 1):
+        try:
+            if cleanup.retry_with is not None:
+                return cleanup.retry_with()
+            return body(p, u, intake, cleanup)
+        except TransientError as e:
+            cleanup.run()
+            last = e.reason
+            if attempt < p.config.retries:
+                p.sleep(min(p.config.backoff_seconds * 2**attempt, p.config.backoff_max_seconds))
+        except IntakeRefusedError as e:
+            cleanup.run()
+            reason = machine_code(e.code, "refused_")
+            if e.code in _REPLAY:
+                return _replayed(p, stage, u, reason, terminal=e.code == "UPLOAD_TERMINAL")
+            return _fail(p, stage, u, intake, reason, cleanup, refused=e.code)
+        except ObjectNotFoundError:
+            cleanup.run()
+            return _fail(p, stage, u, intake, codes.OBJECT_MISSING, cleanup)
+        except _FailedError as e:
+            cleanup.run()
+            return _fail(p, stage, u, intake, e.reason, cleanup)
+        except Exception as e:  # noqa: BLE001 - fail closed; never log content
+            cleanup.run()
+            _LOG.error("stage %s: upload %s failed (%s)", stage.value, u.upload_id, type(e).__name__)
+            return _fail(p, stage, u, intake, codes.INTERNAL_ERROR, cleanup)
+    return _fail(p, stage, u, intake, last, cleanup)
+
+
+def _fail(
+    p: Pipeline,
+    stage: Stage,
+    u: _Upload,
+    intake: CoreIntake,
+    reason: str,
+    cleanup: _Cleanup,
+    refused: str | None = None,
+) -> StageOutcome:
+    """Terminal failure: report ``failed`` (bounded retries), delete the upload's objects."""
+    reported = False
+    if refused not in _NO_FAILED_REPORT:
+        for attempt in range(p.config.retries + 1):
+            try:
+                intake.failed(u.upload_id, reason)
+                reported = True
+                break
+            except IntakeUnavailableError:
+                if attempt < p.config.retries:
+                    p.sleep(min(p.config.backoff_seconds * 2**attempt, p.config.backoff_max_seconds))
+            except IntakeRefusedError:
+                break
+    if cleanup.evidence_key is not None:
+        if reported:
+            _best_effort(lambda: p.evidence.delete(cleanup.evidence_key or ""))
+        else:
+            # Core may have recorded the evidence before the response was lost: keep the object
+            # and leave the decision to an operator.
+            p.queue.dead_letter(stage, u.message(), "accepted_ambiguous")
+    if not reported:
+        p.queue.dead_letter(stage, u.message(), reason)
+    for action in cleanup.terminal:
+        _best_effort(action)
+    _delete_upload_objects(p, stage, u)
+    _LOG.warning("stage %s: upload %s failed: %s", stage.value, u.upload_id, reason)
+    return StageOutcome(stage, u.upload_id, "failed", reason)
+
+
+def _replayed(p: Pipeline, stage: Stage, u: _Upload, reason: str, *, terminal: bool) -> StageOutcome:
+    """Core refused a report because the upload is elsewhere. A terminal upload is dropped quietly
+    and keeps no quarantine copy. A stage-order or conflicting refusal is not assumed to be a
+    harmless replay: it is dead-lettered and alerted for an operator (review M1); the upload is
+    neither failed nor cleaned up from here."""
+    if terminal:
+        _delete_upload_objects(p, stage, u)
+        _LOG.info("stage %s: upload %s message dropped: %s", stage.value, u.upload_id, reason)
+    else:
+        p.queue.dead_letter(stage, u.message(), reason)
+        _LOG.error("ALERT stage %s: upload %s refused by Core: %s", stage.value, u.upload_id, reason)
+    return StageOutcome(stage, u.upload_id, "dropped", reason)
+
+
+def _delete_upload_objects(p: Pipeline, stage: Stage, u: _Upload) -> None:
+    """Terminal outcome: no quarantine or intermediate copy remains."""
+    ok = _best_effort(lambda: p.quarantine.delete(u.quarantine_key))
+    if u.intermediate_key is not None:
+        key = u.intermediate_key
+        ok = _best_effort(lambda: p.intermediate.delete(key)) and ok
+    if not ok:
+        p.queue.dead_letter(stage, u.message(), "cleanup_failed")
+
+
+def _best_effort(action: Callable[[], None], attempts: int = 3) -> bool:
+    for _ in range(attempts):
+        try:
+            action()
+            return True
+        except (TransientError, OSError):
+            continue
+    return False
+
+
+# ---------- Helpers ----------
+
+
+def _digest(store: ObjectStore, key: str) -> tuple[str, int]:
+    digest = hashlib.sha256()
+    size = 0
+    with store.open(key) as stream:
+        while chunk := stream.read(_HASH_CHUNK):
+            digest.update(chunk)
+            size += len(chunk)
+    return digest.hexdigest(), size
+
+
+def _canonical(value: object) -> bytes:
+    return dumps(value)

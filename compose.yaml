@@ -15,3 +15,13 @@ services:
     environment:
       JSON_CONFIG: '{"interactiveLogin":true}'
     ports: ["127.0.0.1:8090:8080"]
+  # ClamAV (GPL-2.0, licence exception in ci-cd/licence-exceptions.json): unmodified upstream
+  # image, separate process, spoken to only over the clamd socket. clamav/clamav-debian is the
+  # multi-arch build of the official image (clamav/clamav has no arm64 manifest). The Python
+  # pipeline tests start their own container from this exact reference.
+  clamav:
+    image: docker.io/clamav/clamav-debian:1.5.1@sha256:c102cd8fffe36fb27808a714f2d9c977e28549b3aae1ea0de7d7ac7814f8ded7
+    ports: ["127.0.0.1:3310:3310"]
+    # Pinned clamd limits and heuristics (AlertExceedsMax, AlertEncrypted*): never the image default.
+    volumes:
+      - ./evidence-collection/clamav/clamd.conf:/etc/clamav/clamd.conf:ro

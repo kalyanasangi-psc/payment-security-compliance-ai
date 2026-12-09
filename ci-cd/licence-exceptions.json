@@ -32,6 +32,14 @@
       "reason": "POM names 'Go License' (https://golang.org/LICENSE), which is the BSD-3-Clause text; the jar carries no licence file. Runtime dependency of dev.cel:cel 0.15.0 (rules runtime, ADR-0007 amendment 1). A new re2j version needs a new review.",
       "approvedBy": "Product owner (chat, increment 1.4)",
       "date": "2026-12-01"
+    },
+    {
+      "package": "docker.io/clamav/clamav-debian",
+      "version": "1.5.1@sha256:c102cd8fffe36fb27808a714f2d9c977e28549b3aae1ea0de7d7ac7814f8ded7",
+      "licence": "GPL-2.0",
+      "reason": "ClamAV malware scanner for the evidence pipeline (ADR-0010 stage 2, increment 1.5c). Unmodified upstream container image (Cisco Talos official build; the multi-arch clamav/clamav-debian variant of docker.io/clamav/clamav, which has no arm64 manifest), run as a separate process in its own container and used only over the clamd TCP socket protocol (INSTREAM); never linked, imported or bundled into our artefacts. GPL section 3 source offer: corresponding source at https://github.com/Cisco-Talos/clamav for the tagged release, kept with this image reference. Signature databases (Cisco Talos) are distributed under their own terms, recorded in LICENSING_REGISTER. A new image version, a modified image or any in-process use needs a new review.",
+      "approvedBy": "Product owner (chat, increment 1.5c)",
+      "date": "2026-12-07"
     }
   ]
 }

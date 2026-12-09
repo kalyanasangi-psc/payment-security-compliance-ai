@@ -113,6 +113,19 @@ psc:
       platform-admin: ${PSC_WORKFORCE_GROUP_PLATFORM_ADMIN:psc-platform-admins}
       pack-operator: ${PSC_WORKFORCE_GROUP_PACK_OPERATOR:psc-pack-operators}
       tenant-operator: ${PSC_WORKFORCE_GROUP_TENANT_OPERATOR:psc-tenant-operators}
+  # Pipeline listener (1.5c, INTERNAL_PIPELINE_CONTRACT.md): third port, TLS 1.3, client
+  # certificates verified against the pipeline CA; each stage's exact subject is its identity.
+  # Required outside local/test (Core refuses to start without them).
+  pipeline:
+    port: ${PSC_PIPELINE_PORT:8082}
+    trust-store: ${PSC_PIPELINE_TRUST_STORE:}
+    trust-store-password: ${PSC_PIPELINE_TRUST_STORE_PASSWORD:}
+    key-store: ${PSC_PIPELINE_KEY_STORE:}
+    key-store-password: ${PSC_PIPELINE_KEY_STORE_PASSWORD:}
+    subjects:
+      scanner: ${PSC_PIPELINE_SUBJECT_SCANNER:}
+      parser: ${PSC_PIPELINE_SUBJECT_PARSER:}
+      dlp: ${PSC_PIPELINE_SUBJECT_DLP:}
 
 ---
 # Local development and tests migrate on start-up (the separate job does it elsewhere).

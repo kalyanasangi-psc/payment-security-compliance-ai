@@ -51,6 +51,10 @@ public interface EvidenceIntake {
    * @param redactionCount number of redactions (0 when clean)
    * @param categories redacted categories (never the values)
    * @param transformations parse, redact and other steps applied
+   * @param originalSha256 SHA-256 of the exact original bytes the scanner scanned; must equal the
+   *     hash recorded on receipt
+   * @param inputSha256 SHA-256 of the intermediate object the DLP stage read; must equal the hash
+   *     the parser reported with {@link #parsed}
    */
   record Cleaned(
       String objectKey,
@@ -60,7 +64,9 @@ public interface EvidenceIntake {
       String rulesetVersion,
       int redactionCount,
       List<String> categories,
-      List<Transformation> transformations) {
+      List<Transformation> transformations,
+      String originalSha256,
+      String inputSha256) {
 
     public Cleaned {
       categories = List.copyOf(categories);
@@ -100,7 +106,12 @@ public interface EvidenceIntake {
   /** Scan verdict; {@link Verdict#REJECTED} rejects the upload at the scan stage. */
   Result scanned(UUID uploadId, String scannerVersion, Verdict verdict, String reason);
 
-  Result parsed(UUID uploadId, String parserVersion);
+  /**
+   * The parser wrote its intermediate output.
+   *
+   * @param intermediateSha256 SHA-256 of that output, which the DLP stage's input must match
+   */
+  Result parsed(UUID uploadId, String parserVersion, String intermediateSha256);
 
   /**
    * The DLP stage stored the cleaned content: creates the evidence record, version and mappings.
@@ -110,7 +121,8 @@ public interface EvidenceIntake {
   /**
    * Rejected at a stage; only the original's hash, size, type and the reason are kept.
    *
-   * @param originalSha256 hash of the original; null means the hash recorded on receipt
+   * @param originalSha256 hash of the original; null means the hash recorded on receipt; when given
+   *     it must equal that hash ({@code ORIGINAL_HASH_MISMATCH} otherwise)
    */
   Result rejected(UUID uploadId, RejectionStage stage, String reason, String originalSha256);
 
