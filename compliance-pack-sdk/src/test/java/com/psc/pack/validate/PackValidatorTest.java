@@ -1,0 +1,337 @@
+package com.psc.pack.validate;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+import com.psc.pack.TestPacks;
+import com.psc.pack.model.Issue;
+import com.psc.pack.schema.PackSchemas;
+import java.util.HashMap;
+import java.util.List;
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.Test;
+import tools.jackson.databind.node.ObjectNode;
+
+/**
+ * psc-pack validate: schemas plus cross-file checks (FR-PACK-01, -04, -07, -09; FR-RULE-03, -04).
+ */
+class PackValidatorTest {
+
+  private static PackValidator validator;
+  private static PackContent sds1;
+
+  @BeforeAll
+  static void load() throws Exception {
+    validator = new PackValidator(new PackSchemas());
+    sds1 = TestPacks.load("sds-1");
+  }
+
+  private static List<String> codes(PackContent pack) throws Exception {
+    return validator.validate(pack, TestPacks.register()).stream().map(Issue::code).toList();
+  }
+
+  @Test
+  void bothSyntheticPacksAreValid() throws Exception {
+    assertThat(validator.validate(sds1, TestPacks.register())).isEmpty();
+    assertThat(validator.validate(TestPacks.load("sds-2"), TestPacks.register())).isEmpty();
+  }
+
+  @Test
+  void schemaErrorsAreFieldLevel() throws Exception {
+    var issues =
+        validator.validate(
+            TestPacks.edit(sds1, "rules/scope-core.json", r -> r.without("failureRationale")),
+            TestPacks.register());
+    assertThat(issues)
+        .anySatisfy(i -> {
+          assertThat(i.code()).isEqualTo("SCHEMA");
+          assertThat(i.file()).isEqualTo("rules/scope-core.json");
+        });
+  }
+
+  @Test
+  void blockedOrUnknownSourcesAreRejected() throws Exception {
+    PackContent pci =
+        TestPacks.edit(
+            sds1,
+            PackContent.MANIFEST,
+            m -> {
+              ((ObjectNode) m.path("sourceRegister")).put("registerEntryId", "SRC-PCI-DSS");
+              return m;
+            });
+    assertThat(codes(pci)).contains("SOURCE_BLOCKED");
+    PackContent unknown =
+        TestPacks.edit(
+            sds1,
+            PackContent.MANIFEST,
+            m -> {
+              ((ObjectNode) m.path("sourceRegister")).put("registerEntryId", "SRC-NOPE");
+              return m;
+            });
+    assertThat(codes(unknown)).contains("SOURCE_UNKNOWN");
+  }
+
+  @Test
+  void executableExtensionsAreRejected() throws Exception {
+    PackContent pack =
+        TestPacks.edit(
+            sds1,
+            PackContent.MANIFEST,
+            m -> {
+              m.putArray("executableExtensions").add("plugin.jar");
+              return m;
+            });
+    assertThat(validator.validate(pack, TestPacks.register()))
+        .anySatisfy(i -> assertThat(i.message()).contains("extensions disabled"));
+  }
+
+  @Test
+  void unapprovedOrSingleApproverRulesAreRejected() throws Exception {
+    PackContent drafted =
+        TestPacks.edit(
+            sds1,
+            "rules/sufficiency-1.1.json",
+            r -> {
+              r.put("origin", "ai_drafted");
+              r.putObject("approval").put("status", "in_review");
+              return r;
+            });
+    assertThat(codes(drafted)).contains("NOT_APPROVED");
+    PackContent oneApprover =
+        TestPacks.edit(
+            sds1,
+            "rules/sufficiency-1.1.json",
+            r -> {
+              var approvers = r.path("approval").path("approvers");
+              ((ObjectNode) approvers.get(1))
+                  .put("principalId", approvers.get(0).path("principalId").asString());
+              return r;
+            });
+    assertThat(codes(oneApprover)).contains("APPROVERS");
+  }
+
+  @Test
+  void crossReferencesAreChecked() throws Exception {
+    assertThat(
+            codes(
+                TestPacks.edit(
+                    sds1,
+                    "rules/scope-core.json",
+                    r -> {
+                      r.putArray("requirementIds").add("SDS-9.9");
+                      return r;
+                    })))
+        .contains("UNKNOWN_REQUIREMENT");
+    assertThat(
+            codes(
+                TestPacks.edit(
+                    sds1,
+                    "rules/freshness-1.1.json",
+                    r -> {
+                      r.putArray("requiredEvidence").add("SDS-EV-NONE");
+                      return r;
+                    })))
+        .contains("UNKNOWN_EVIDENCE");
+    assertThat(
+            codes(
+                TestPacks.edit(
+                    sds1,
+                    "rules/freshness-1.1.json",
+                    r -> {
+                      r.putArray("inputFacts").add("evidence.unknown_key.age_days");
+                      return r;
+                    })))
+        .contains("UNKNOWN_FACT");
+    assertThat(
+            codes(
+                TestPacks.edit(
+                    sds1,
+                    "rules/freshness-1.1.json",
+                    r -> {
+                      r.putArray("testingProcedureRefs").add("SDS-9.a");
+                      return r;
+                    })))
+        .contains("UNKNOWN_PROCEDURE");
+  }
+
+  @Test
+  void everyAssessableRequirementNeedsApplicabilityAndSufficiencyRules() throws Exception {
+    var files = new HashMap<>(sds1.files());
+    files.remove("rules/sufficiency-1.2.json");
+    PackContent pack =
+        TestPacks.edit(
+            new PackContent(files),
+            PackContent.MANIFEST,
+            m -> {
+              var rules = m.path("contents").withArray("rules");
+              for (int i = 0; i < rules.size(); i++) {
+                if ("rules/sufficiency-1.2.json".equals(rules.get(i).asString())) {
+                  rules.remove(i);
+                }
+              }
+              return m;
+            });
+    assertThat(validator.validate(pack, TestPacks.register()))
+        .anySatisfy(i -> {
+          assertThat(i.code()).isEqualTo("MISSING_RULE");
+          assertThat(i.message()).contains("SDS-1.2");
+        });
+  }
+
+  @Test
+  void criticalRequirementsNeedTrustLevelT3OrHigher() throws Exception {
+    PackContent pack =
+        TestPacks.edit(
+            sds1,
+            "rules/sufficiency-1.1.json",
+            r -> {
+              ((ObjectNode) r.path("sufficiency")).put("minTrustLevel", "T2_manual_upload");
+              return r;
+            });
+    assertThat(codes(pack)).contains("CRITICAL_TRUST");
+  }
+
+  @Test
+  void licensingModeIsRespected() throws Exception {
+    PackContent pack =
+        TestPacks.edit(
+            sds1,
+            PackContent.MANIFEST,
+            m -> {
+              ((ObjectNode) m.path("licensing")).put("fullTextPermitted", false);
+              return m;
+            });
+    assertThat(codes(pack)).contains("LICENSING");
+    PackContent sds2 = TestPacks.load("sds-2");
+    PackContent text =
+        TestPacks.edit(
+            sds2,
+            "catalogue.json",
+            c -> {
+              ((ObjectNode) c.path("requirements").get(1))
+                  .put("normativeText", "Copied licensed text");
+              return c;
+            });
+    assertThat(codes(text)).contains("SCHEMA");
+  }
+
+  @Test
+  void filesMustBeListedAndPathsSafe() throws Exception {
+    assertThat(codes(TestPacks.with(sds1, "extra.json", "{}"))).contains("UNREFERENCED_FILE");
+    assertThat(
+            codes(
+                TestPacks.edit(
+                    sds1,
+                    PackContent.MANIFEST,
+                    m -> {
+                      m.path("contents").withArray("rules").add("../outside.json");
+                      return m;
+                    })))
+        .contains("INVALID_PATH");
+    assertThat(
+            codes(
+                TestPacks.edit(
+                    sds1,
+                    PackContent.MANIFEST,
+                    m -> {
+                      ((ObjectNode) m.path("contents")).put("discovery", "discovery.json");
+                      return m;
+                    })))
+        .contains("UNSUPPORTED_CONTENT");
+  }
+
+  /** Review 1.3c M5: principals are namespaced, compared in canonical form. */
+  @Test
+  void principalsAreNamespacedAndComparedCanonically() throws Exception {
+    PackContent bare =
+        TestPacks.edit(
+            sds1,
+            "rules/scope-core.json",
+            r -> {
+              ((ObjectNode) r.path("approval")).put("authoredBy", "synthetic-author");
+              return r;
+            });
+    assertThat(codes(bare)).contains("SCHEMA", "PRINCIPAL_FORMAT");
+    PackContent upper =
+        TestPacks.edit(
+            sds1,
+            "rules/scope-core.json",
+            r -> {
+              ((ObjectNode) r.path("approval").path("approvers").get(0))
+                  .put("principalId", "email:Reviewer-A@packs.example.test");
+              return r;
+            });
+    assertThat(codes(upper)).contains("SCHEMA");
+    PackContent subject =
+        TestPacks.edit(
+            sds1,
+            "rules/scope-core.json",
+            r -> {
+              ((ObjectNode) r.path("approval").path("approvers").get(0))
+                  .put("principalId", "workforce:auth0|reviewer-1");
+              return r;
+            });
+    assertThat(codes(subject)).doesNotContain("SCHEMA", "PRINCIPAL_FORMAT", "APPROVERS");
+    assertThat(PackValidator.canonicalPrincipal("EMAIL:A@B.test")).isEqualTo("email:a@b.test");
+    assertThat(PackValidator.canonicalPrincipal("workforce:AbC")).isEqualTo("workforce:AbC");
+    assertThat(PackValidator.canonicalPrincipal("a.smith")).isNull();
+    // No case folding of non-ASCII (KELVIN SIGN would fold to "k").
+    assertThat(PackValidator.canonicalPrincipal("email:\u212Aate@corp.test")).isNull();
+    assertThat(PackValidator.canonicalPrincipal(" email:a@b.test")).isNull();
+  }
+
+  /** Review 1.4 M5: the author is named and may not approve. */
+  @Test
+  void authorsCannotApproveTheirOwnWork() throws Exception {
+    PackContent self =
+        TestPacks.edit(
+            sds1,
+            "rules/scope-core.json",
+            r -> {
+              ((ObjectNode) r.path("approval"))
+                  .put("authoredBy", "email:reviewer-a@packs.example.test");
+              return r;
+            });
+    assertThat(codes(self)).contains("APPROVERS");
+    PackContent anonymous =
+        TestPacks.edit(
+            sds1,
+            "rules/scope-core.json",
+            r -> {
+              ((ObjectNode) r.path("approval")).remove("authoredBy");
+              return r;
+            });
+    assertThat(codes(anonymous)).contains("SCHEMA");
+  }
+
+  @Test
+  void namespaceOnlyInputFactsAreRejected() throws Exception {
+    assertThat(
+            codes(
+                TestPacks.edit(
+                    sds1,
+                    "rules/scope-core.json",
+                    r -> {
+                      r.putArray("inputFacts").add("environment");
+                      return r;
+                    })))
+        .contains("UNKNOWN_FACT");
+  }
+
+  /** Review 1.4 L8: duplicate keys, symlinks and invalid UTF-8 are refused when loading. */
+  @Test
+  void loaderRefusesDuplicateKeysSymlinksAndInvalidUtf8(
+      @org.junit.jupiter.api.io.TempDir java.nio.file.Path dir) throws Exception {
+    java.nio.file.Files.writeString(dir.resolve("manifest.json"), "{\"a\":1,\"a\":2}");
+    org.assertj.core.api.Assertions.assertThatThrownBy(() -> PackContent.fromDirectory(dir))
+        .isInstanceOf(RuntimeException.class);
+    java.nio.file.Files.writeString(dir.resolve("manifest.json"), "{}");
+    java.nio.file.Path outside = java.nio.file.Files.createTempFile("outside", ".json");
+    java.nio.file.Files.createSymbolicLink(dir.resolve("linked.json"), outside);
+    org.assertj.core.api.Assertions.assertThatThrownBy(() -> PackContent.fromDirectory(dir))
+        .hasMessageContaining("symbolic links");
+    java.nio.file.Files.delete(dir.resolve("linked.json"));
+    java.nio.file.Files.write(dir.resolve("bad.json"), new byte[] {'"', (byte) 0xC3, '"'});
+    org.assertj.core.api.Assertions.assertThatThrownBy(() -> PackContent.fromDirectory(dir))
+        .hasMessageContaining("UTF-8");
+  }
+}

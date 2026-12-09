@@ -1,0 +1,83 @@
+{
+  "_comment": "Licence gate policy derived from documentation/review/LICENSING_REGISTER.md. Unknown licences fail unless listed in licence-exceptions.json with a reason and approver.",
+  "allowed": [
+    "MIT",
+    "MIT-0",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "0BSD",
+    "ISC",
+    "Apache-2.0",
+    "PSF-2.0",
+    "Python-2.0",
+    "Unlicense",
+    "CC0-1.0",
+    "BlueOak-1.0.0",
+    "Zlib",
+    "CC-BY-4.0",
+    "BSD-3-Clause-Clear",
+    "WTFPL",
+    "Artistic-2.0",
+    "OFL-1.1",
+    "CC-BY-3.0"
+  ],
+  "forbidden": [
+    "AGPL-1.0",
+    "AGPL-3.0",
+    "SSPL-1.0",
+    "BUSL-1.1",
+    "Commons-Clause",
+    "CC-BY-NC-4.0",
+    "CC-BY-NC-SA-4.0"
+  ],
+  "restricted": [
+    "GPL-1.0",
+    "GPL-2.0",
+    "GPL-3.0",
+    "LGPL-2.0",
+    "LGPL-3.0",
+    "EPL-2.0",
+    "EUPL-1.2",
+    "OSL-3.0",
+    "CDDL-1.0",
+    "CDDL-1.1"
+  ],
+  "aliases": {
+    "MIT License": "MIT",
+    "MIT license": "MIT",
+    "Expat": "MIT",
+    "BSD License": "BSD-3-Clause",
+    "BSD": "BSD-3-Clause",
+    "New BSD License": "BSD-3-Clause",
+    "BSD-3": "BSD-3-Clause",
+    "Simplified BSD": "BSD-2-Clause",
+    "Apache Software License": "Apache-2.0",
+    "Apache License 2.0": "Apache-2.0",
+    "Apache 2.0": "Apache-2.0",
+    "Apache-2": "Apache-2.0",
+    "Apache License, Version 2.0": "Apache-2.0",
+    "Python Software Foundation License": "PSF-2.0",
+    "PSF": "PSF-2.0",
+    "ISC License (ISCL)": "ISC",
+    "ISC License": "ISC",
+    "Mozilla Public License 2.0 (MPL 2.0)": "MPL-2.0",
+    "The Unlicense (Unlicense)": "Unlicense",
+    "CC0 1.0 Universal (CC0 1.0) Public Domain Dedication": "CC0-1.0",
+    "LGPL-2.1": "LGPL-2.1-only"
+  },
+  "_scopes": "Paths under tools/ are internal tooling that is never distributed: restricted (copyleft) licences there are reported as warnings; forbidden licences still fail. Service and frontend dependencies use the full policy.",
+  "internalToolingPrefixes": [
+    "tools/"
+  ],
+  "allowedWithNotice": [
+    "MPL-2.0",
+    "EPL-2.0",
+    "EPL-1.0",
+    "LGPL-2.1-only",
+    "LGPL-2.1-or-later",
+    "LGPL-2.1",
+    "GPL-2.0-with-classpath-exception",
+    "Classpath-exception-2.0"
+  ],
+  "_allowedWithNotice": "Weak copyleft: permitted for unmodified use as a separate library; licence notices must be shipped. Pending legal confirmation (LICENSING_REGISTER, development tooling section)."
+}

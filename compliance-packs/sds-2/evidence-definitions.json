@@ -1,0 +1,65 @@
+{
+  "schemaVersion": "1.0",
+  "packId": "sds-2",
+  "packVersion": "1.0.0",
+  "definitions": [
+    {
+      "definitionId": "SDS2-EV-ACCESS",
+      "factKey": "access_review",
+      "title": "Access review record",
+      "requirementIds": [
+        "SDS2-AC-1"
+      ],
+      "testingProcedureIds": [
+        "SDS2-AC-1-T1"
+      ],
+      "evidenceType": "procedure",
+      "acceptableSources": [
+        "manual_export"
+      ],
+      "targetComponentTypes": [
+        "identity_provider"
+      ],
+      "collectionMethods": [
+        "manual_upload"
+      ],
+      "frequency": "quarterly",
+      "coverage": "per_environment",
+      "validityDays": 120,
+      "minTrustLevel": "T3_automated_scanner",
+      "humanReview": {
+        "required": true,
+        "reviewerRole": "internal_assessor"
+      }
+    },
+    {
+      "definitionId": "SDS2-EV-LOG",
+      "factKey": "log_config",
+      "title": "Logging configuration",
+      "requirementIds": [
+        "SDS2-LG-1"
+      ],
+      "testingProcedureIds": [
+        "SDS2-LG-1-T1"
+      ],
+      "evidenceType": "configuration",
+      "acceptableSources": [
+        "manual_export"
+      ],
+      "targetComponentTypes": [
+        "server"
+      ],
+      "collectionMethods": [
+        "automatic",
+        "manual_upload"
+      ],
+      "frequency": "quarterly",
+      "coverage": "all_in_scope_components",
+      "validityDays": 90,
+      "minTrustLevel": "T2_manual_upload",
+      "humanReview": {
+        "required": false
+      }
+    }
+  ]
+}

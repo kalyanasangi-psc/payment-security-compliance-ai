@@ -24,13 +24,15 @@ flowchart TD
     end
     TOOL --> TA
     TA -->|"status proposal"| TS
+    TA -->|"model text"| SINK
     TA -->|"collection or testing"| EXEC["Collector or testing service"]
     EXEC --> DLP
     TS --> RULE --> CG --> HR
     HR -->|Yes| REV --> WRITE
     HR -->|No| WRITE
-    WRITE --> OG["Output guardrails<br/>DLP, references, labels, restricted vocabulary"]
-    OG --> OUT["Findings and reports"]
+    SINK["Typed output sinks<br/>assistant message, clarification, narrative"] --> OG
+    WRITE --> OG["Output guardrails<br/>DLP, sanitisation, no images or external refs, labels, restricted vocabulary"]
+    OG --> OUT["Findings, reports, segment-checked chat stream"]
     IG -.-> AUD[("Audit + lineage")]
     TA -.-> AUD
     CG -.-> AUD

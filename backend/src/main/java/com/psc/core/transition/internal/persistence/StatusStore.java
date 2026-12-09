@@ -1,0 +1,344 @@
+package com.psc.core.transition.internal.persistence;
+
+import com.psc.core.shared.persistence.DatabaseRefusals;
+import com.psc.core.shared.persistence.TenantJdbc;
+import com.psc.core.shared.security.TenantContextHolder;
+import com.psc.core.shared.web.ApiException;
+import com.psc.core.transition.RequirementStatuses.Counts;
+import com.psc.core.transition.internal.guard.CurrentStatus;
+import java.sql.ResultSet;
+import java.sql.SQLException;
+import java.time.OffsetDateTime;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Optional;
+import java.util.Set;
+import java.util.UUID;
+import org.springframework.dao.DataAccessException;
+import org.springframework.http.HttpStatus;
+import org.springframework.stereotype.Component;
+
+/**
+ * Requirement status reads and the guarded writes. Status rows are changed only through the
+ * database transition functions (psc_app has no UPDATE on {@code requirement_status}).
+ */
+@Component
+public class StatusStore {
+
+  /** A status row for the API. */
+  public record StatusRow(
+      CurrentStatus status,
+      String packId,
+      UUID acceptedBy,
+      OffsetDateTime acceptedAt,
+      UUID verificationId,
+      int ordinal) {}
+
+  /** One write through {@code apply_requirement_transition}. */
+  public record Write(
+      UUID versionId,
+      String requirementId,
+      String dimension,
+      long expectedRowVersion,
+      String to,
+      String proposed,
+      String verdict,
+      String source,
+      UUID actor,
+      UUID proposalId,
+      UUID reviewId,
+      List<UUID> ruleEvaluations,
+      String reasonsJson,
+      UUID verificationId) {}
+
+  /** A proposal record. */
+  public record ProposalRecord(
+      UUID id,
+      UUID versionId,
+      String requirementId,
+      String dimension,
+      String proposedValue,
+      String rationale,
+      List<UUID> evidenceIds,
+      String source,
+      UUID author,
+      String verdict,
+      String resultingValue,
+      UUID reviewId) {}
+
+  private static final String COLUMNS =
+      "SELECT s.requirement_id, s.critical, s.applicability, s.evidence_collection,"
+          + " s.evidence_validation, s.testing, s.finding, s.remediation, s.approval, s.row_version,"
+          + " s.accepted_by, s.accepted_at, s.verification_id, s.ordinal, v.pack_id"
+          + " FROM requirement_status s JOIN pack_version v ON v.id = s.pack_version_id";
+
+  /** Problem code when a database CHECK refuses a write. */
+  public static final String CONSTRAINT_REFUSED = "CONSTRAINT_REFUSED";
+
+  private final TenantJdbc jdbc;
+
+  StatusStore(TenantJdbc jdbc) {
+    this.jdbc = jdbc;
+  }
+
+  public int enumerate(UUID versionId) {
+    return guarded(() ->
+        jdbc.sql("SELECT enumerate_requirement_status(:v)")
+            .param("v", versionId)
+            .query(Integer.class)
+            .single());
+  }
+
+  /**
+   * Takes a shared lock on the version row, so completion (which locks it exclusively) and status
+   * changes are serialised, and returns whether the version is closed.
+   */
+  public boolean lockVersionShared(UUID versionId) {
+    return jdbc.sql(
+            "SELECT immutable_at IS NOT NULL FROM assessment_version WHERE id = :v FOR SHARE")
+        .param("v", versionId)
+        .query(Boolean.class)
+        .optional()
+        .orElseThrow(ApiException::notFound);
+  }
+
+  /**
+   * Reads the current values without a lock (psc_app has no UPDATE privilege on the table). The
+   * write is optimistic: the transition function locks the row and refuses a changed row version,
+   * so guards always decide on the values the write replaces.
+   */
+  public Optional<CurrentStatus> read(UUID versionId, String requirementId) {
+    return jdbc.sql(
+            "SELECT requirement_id, critical, applicability, evidence_collection,"
+                + " evidence_validation, testing, finding, remediation, approval, row_version"
+                + " FROM requirement_status WHERE version_id = :v AND requirement_id = :r")
+        .param("v", versionId)
+        .param("r", requirementId)
+        .query((rs, n) -> current(rs))
+        .optional();
+  }
+
+  public Optional<StatusRow> find(UUID versionId, String requirementId) {
+    return jdbc.sql(COLUMNS + " WHERE s.version_id = :v AND s.requirement_id = :r")
+        .param("v", versionId)
+        .param("r", requirementId)
+        .query((rs, n) -> row(rs))
+        .optional();
+  }
+
+  /** Catalogue order, keyset by ordinal and requirement id. */
+  public List<StatusRow> page(UUID versionId, Integer afterOrdinal, String afterId, int limit) {
+    return jdbc.sql(
+            COLUMNS
+                + " WHERE s.version_id = :v AND (CAST(:o AS integer) IS NULL"
+                + "   OR (s.ordinal, s.requirement_id) > (CAST(:o AS integer), CAST(:i AS text)))"
+                + " ORDER BY s.ordinal, s.requirement_id LIMIT :l")
+        .param("v", versionId)
+        .param("o", afterOrdinal)
+        .param("i", afterId)
+        .param("l", limit)
+        .query((rs, n) -> row(rs))
+        .list();
+  }
+
+  public long apply(Write w) {
+    return guarded(
+        () ->
+            jdbc.sql(
+                    "SELECT apply_requirement_transition(:v, :r, :d, :rv, :to, :p, :verdict, :src, :a,"
+                        + " :prop, :rev, CAST(:ev AS uuid[]), CAST(:reasons AS jsonb), :ver)")
+                .param("v", w.versionId())
+                .param("r", w.requirementId())
+                .param("d", w.dimension())
+                .param("rv", w.expectedRowVersion())
+                .param("to", w.to())
+                .param("p", w.proposed())
+                .param("verdict", w.verdict())
+                .param("src", w.source())
+                .param("a", w.actor())
+                .param("prop", w.proposalId())
+                .param("rev", w.reviewId())
+                .param("ev", w.ruleEvaluations().toArray(UUID[]::new))
+                .param("reasons", w.reasonsJson())
+                .param("ver", w.verificationId())
+                .query(Long.class)
+                .single(),
+        true);
+  }
+
+  public long recordAcceptance(
+      UUID versionId,
+      String requirementId,
+      long expectedRowVersion,
+      UUID actor,
+      boolean accept,
+      String reasonsJson) {
+    return guarded(() ->
+        jdbc.sql(
+                "SELECT record_requirement_acceptance(:v, :r, :rv, :a, :ok, CAST(:reasons AS jsonb))")
+            .param("v", versionId)
+            .param("r", requirementId)
+            .param("rv", expectedRowVersion)
+            .param("a", actor)
+            .param("ok", accept)
+            .param("reasons", reasonsJson)
+            .query(Long.class)
+            .single());
+  }
+
+  public void insertProposal(ProposalRecord p) {
+    guarded(() ->
+        jdbc.sql(
+                "INSERT INTO status_proposal (id, tenant_id, version_id, requirement_id, dimension,"
+                    + " proposed_value, rationale, evidence_ids, source, author_id, verdict,"
+                    + " resulting_value, review_id) VALUES (:id, :t, :v, :r, :d, :pv, :rat,"
+                    + " CAST(:ev AS uuid[]), :src, :a, :verdict, :res, :rev)")
+            .param("id", p.id())
+            .param("t", TenantContextHolder.require().tenantId())
+            .param("v", p.versionId())
+            .param("r", p.requirementId())
+            .param("d", p.dimension())
+            .param("pv", p.proposedValue())
+            .param("rat", p.rationale())
+            .param("ev", p.evidenceIds().toArray(UUID[]::new))
+            .param("src", p.source())
+            .param("a", p.author())
+            .param("verdict", p.verdict())
+            .param("res", p.resultingValue())
+            .param("rev", p.reviewId())
+            .update());
+  }
+
+  /** Authors of every proposal on the requirement's dimensions in this version (SoD, G15). */
+  public Set<UUID> proposalAuthors(UUID versionId, String requirementId, List<String> dimensions) {
+    return new HashSet<>(
+        jdbc.sql(
+                "SELECT DISTINCT author_id FROM status_proposal WHERE version_id = :v"
+                    + " AND requirement_id = :r AND dimension = ANY(CAST(:d AS text[]))"
+                    + " AND author_id IS NOT NULL")
+            .param("v", versionId)
+            .param("r", requirementId)
+            .param("d", dimensions.toArray(String[]::new))
+            .query(UUID.class)
+            .list());
+  }
+
+  public Optional<String> proposalRationale(UUID proposalId) {
+    return jdbc.sql("SELECT rationale FROM status_proposal WHERE id = :id")
+        .param("id", proposalId)
+        .query(String.class)
+        .optional();
+  }
+
+  public Counts counts(UUID versionId) {
+    return jdbc.sql(
+            "SELECT count(*),"
+                + " count(*) FILTER (WHERE applicability = 'applicable'),"
+                + " count(*) FILTER (WHERE applicability = 'not_applicable'),"
+                + " count(*) FILTER (WHERE applicability = 'conditionally_applicable'),"
+                + " count(*) FILTER (WHERE applicability = 'undetermined'),"
+                + " count(*) FILTER (WHERE applicability = 'not_applicable_pending_approval'),"
+                + " count(*) FILTER (WHERE finding IN ('not_assessed', 'assessment_in_progress')),"
+                + " count(*) FILTER (WHERE applicability <> 'not_applicable' AND finding IN"
+                + "   ('not_satisfied', 'insufficient_evidence', 'missing_evidence',"
+                + "    'conflicting_evidence', 'undetermined', 'blocked', 'specialist_review_required',"
+                + "    'assessor_review_required')),"
+                + " count(*) FILTER (WHERE finding = 'satisfied' AND testing = 'blocked'),"
+                + " count(*) FILTER (WHERE testing <> 'not_required'),"
+                + " count(*) FILTER (WHERE testing IN ('planned', 'awaiting_authorization')),"
+                + " count(*) FILTER (WHERE testing IN ('authorized', 'running', 'pending_results'))"
+                + " FROM requirement_status WHERE version_id = :v")
+        .param("v", versionId)
+        .query((rs, n) ->
+            new Counts(
+                rs.getInt(1),
+                rs.getInt(2),
+                rs.getInt(3),
+                rs.getInt(4),
+                rs.getInt(5),
+                rs.getInt(6),
+                rs.getInt(7),
+                rs.getInt(8),
+                rs.getInt(9),
+                rs.getInt(10),
+                rs.getInt(11),
+                rs.getInt(12)))
+        .single();
+  }
+
+  public List<String> undetermined(UUID versionId, int limit) {
+    return jdbc.sql(
+            "SELECT requirement_id FROM requirement_status WHERE version_id = :v"
+                + " AND applicability = 'undetermined' ORDER BY ordinal, requirement_id LIMIT :l")
+        .param("v", versionId)
+        .param("l", limit)
+        .query(String.class)
+        .list();
+  }
+
+  private static <T> T guarded(java.util.function.Supplier<T> write) {
+    return guarded(write, false);
+  }
+
+  /**
+   * Maps database refusals to problems. {@code statusWrite}: a CHECK refusal on a status write is a
+   * combination no guard caught (409); on other writes it is invalid input (400), re-review N2.
+   */
+  private static <T> T guarded(java.util.function.Supplier<T> write, boolean statusWrite) {
+    try {
+      return write.get();
+    } catch (DataAccessException e) {
+      if (DatabaseRefusals.checkViolation(e)) {
+        // Never a 500 (review M1).
+        throw statusWrite
+            ? ApiException.conflict(
+                CONSTRAINT_REFUSED, "The change conflicts with the requirement's other dimensions")
+            : ApiException.badRequest("INVALID_REQUEST", "The request is not valid");
+      }
+      String reason = DatabaseRefusals.reason(e).orElseThrow(() -> e);
+      throw switch (reason) {
+        case "version_immutable" ->
+            ApiException.conflict("VERSION_IMMUTABLE", "The assessment version is closed");
+        case "stale_row_version" ->
+            new ApiException(
+                HttpStatus.PRECONDITION_FAILED,
+                "PRECONDITION_FAILED",
+                "The requirement status has changed");
+        case "not_found" -> ApiException.notFound();
+        case "not_concluded" ->
+            ApiException.conflict(
+                "NOT_CONCLUDED", "Only a concluded finding can be accepted or rejected");
+        case "sod_violation" ->
+            ApiException.forbidden(
+                "GUARDRAIL_G15_SOD_AUTHOR", "The proposal author may not accept it");
+        case "actor_mismatch" ->
+            ApiException.forbidden("ACTOR_MISMATCH", "The actor is not the signed-in user");
+        default -> e;
+      };
+    }
+  }
+
+  private static CurrentStatus current(ResultSet rs) throws SQLException {
+    return new CurrentStatus(
+        rs.getString("requirement_id"),
+        rs.getBoolean("critical"),
+        rs.getString("applicability"),
+        rs.getString("evidence_collection"),
+        rs.getString("evidence_validation"),
+        rs.getString("testing"),
+        rs.getString("finding"),
+        rs.getString("remediation"),
+        rs.getString("approval"),
+        rs.getLong("row_version"));
+  }
+
+  private static StatusRow row(ResultSet rs) throws SQLException {
+    return new StatusRow(
+        current(rs),
+        rs.getString("pack_id"),
+        rs.getObject("accepted_by", UUID.class),
+        rs.getObject("accepted_at", OffsetDateTime.class),
+        rs.getObject("verification_id", UUID.class),
+        rs.getInt("ordinal"));
+  }
+}

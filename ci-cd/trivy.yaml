@@ -1,0 +1,14 @@
+# Trivy configuration for SCA, misconfiguration, secret and licence gates.
+severity: [HIGH, CRITICAL]
+pkg:
+  # Dev-only tools (test runners, Mermaid CLI) run in CI, so they are part of the supply chain.
+  include-dev-deps: true
+exit-code: 1
+skip-dirs:
+  - "**/node_modules/.cache"
+  - "**/.venv"
+  - "knowledge-base"
+license:
+  # Gate policy derived from LICENSING_REGISTER: forbidden -> CRITICAL, restricted -> HIGH.
+  forbidden: [AGPL-1.0, AGPL-3.0, SSPL-1.0, BUSL-1.1, CC-BY-NC-1.0, CC-BY-NC-2.0, CC-BY-NC-3.0, CC-BY-NC-4.0, Commons-Clause]
+  restricted: [GPL-1.0, GPL-2.0, GPL-3.0, LGPL-2.0, LGPL-2.1, LGPL-3.0, MPL-1.1, EUPL-1.1, EUPL-1.2, OSL-3.0, CPAL-1.0]

@@ -1,0 +1,15 @@
+#!/usr/bin/env bash
+# Pre-commit: block licensed standards and secrets (DEV_SUBAGENTS §4, CLAUDE.md §6).
+set -euo pipefail
+export PATH="/opt/homebrew/bin:$PATH"
+blocked=$(git diff --cached --name-only --diff-filter=ACMR | grep -E '^knowledge-base/authoritative/' | grep -vE '/README\.md$' || true)
+if [ -n "$blocked" ]; then
+  echo "pre-commit: licensed standards must not be committed:" >&2
+  echo "$blocked" >&2
+  exit 1
+fi
+if ! command -v gitleaks >/dev/null; then
+  echo "pre-commit: gitleaks not installed (run: brew install gitleaks)" >&2
+  exit 1
+fi
+gitleaks git --pre-commit --staged --config ci-cd/gitleaks.toml --redact --no-banner --exit-code 1

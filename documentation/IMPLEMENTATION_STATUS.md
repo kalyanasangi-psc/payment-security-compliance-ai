@@ -2,8 +2,8 @@
 
 | Field | Value |
 |---|---|
-| Current phase | **Phase 0 — Architecture and Planning** (no production code permitted until approval; CLAUDE.md §12) |
-| Architecture approval | **Not granted** |
+| Current phase | **Phase 0 complete → Phase 1 (Core Platform Foundation) authorised.** Phase 2 needs B-01/B-02; synthetic data only (CLAUDE.md §6). |
+| Architecture approval | **Granted 2026-11-30** by the product owner (Checkpoint B; `planning/APPROVAL_DECISIONS.md`) |
 | Last updated | 2026-11-30 |
 
 ## Phase 0 progress
@@ -16,8 +16,8 @@
 | 3 | PRD, FRS, NFRS (`requirements/PRD.md`, `FRS.md` 189 FRs, `NFRS.md` 77 NFRs (v0.2)) | Done (draft, pending Checkpoint B). All cited section codes verified against the inventory. Sections not cited (P03-S09, P12-S59, P13, P16, P18) are covered by Steps 4–7. |
 | 4 | HLD, ADRs, 26 Mermaid diagrams (`architecture/HLD.md`, `decisions/ADR-0001…0027`, `architecture/diagrams/D01…D26`) | Done (draft, pending Checkpoint B). All 26 diagrams parsed and rendered with mermaid 10.9.1 in the in-app browser (1 syntax fix in D11). All FR/NFR/ADR/section references resolve. Open: ADR-0006 embedding model, ADR-0014 IaC licence; ADR-0011 is a deviation needing approval.  **Independent review 2026-11-30: 37 findings (2 Critical, 13 High) all resolved in design — HLD v0.2, ADR-0001…0027, FRS v0.2 (189 FRs), NFRS v0.2 (77 NFRs), diagrams rev 2 re-rendered 26/26. See `review/ARCHITECTURE_REVIEW.md`.** |
 | 5 | Pack framework/SDK spec, JSON Schemas, data model/ERD (`architecture/COMPLIANCE_PACK_FRAMEWORK.md`, `COMPLIANCE_PACK_SDK.md`, `DATA_MODEL.md`, `architecture/schemas/` 14 schemas + 19 examples, `compliance-packs/pci-dss/README.md` skeleton) | Done (draft, pending Checkpoint B). Schemas validated with Ajv 8.17.1: 14/14 meta-valid and compiling; 14/14 valid examples pass, 5/5 invalid rejected. 5 new Mermaid diagrams render. PCI DSS content BLOCKED (B-01). |
-| 6 | LLD, OpenAPI skeleton, internal tool contracts, security architecture, threat model | Not started |
-| 7 | RTM, roadmap, estimates, risk register, release gates, dev subagent specs, approval decisions | Not started |
+| 6 | LLD, OpenAPI skeleton, internal tool contracts, security architecture, threat model (`architecture/LLD.md`, `api/openapi-core.yaml` 58 operations, `api/agent-tools.json` + `INTERNAL_TOOL_CONTRACTS.md` 41 tools, `SECURITY_ARCHITECTURE.md`, `THREAT_MODEL.md` 50 threats) | Done (draft, pending independent security review and Checkpoint B). OpenAPI valid against OAS 3.1 meta-schema (Ajv; `$dynamicRef` neutralised, schema objects compiled strictly: 127/127); 222 refs resolve; no tenant parameters; 82 tool schemas compile; all 28 P12-S60 tools covered. |
+| 7 | RTM, roadmap, estimates, risk register, release gates, dev subagent specs, approval decisions (`requirements/REQUIREMENT_TRACEABILITY_MATRIX.csv` + `.md` 2,490/2,490 statements; `planning/` ROADMAP, ESTIMATES, RISK_REGISTER, RELEASE_GATES, TEST_STRATEGY, CUSTOMER_RESPONSIBILITY_MATRIX, DEV_SUBAGENTS, APPROVAL_DECISIONS) | Done (draft). **Checkpoint B package ready. Independent security review done 2026-11-30: 27 findings (1 Critical, 8 High) all resolved in design (`review/SECURITY_REVIEW.md`): ADR-0028…0030 added, 10 ADRs revised, OpenAPI v0.2 (74 operations), 44 agent tools, FRS v0.3 (193), threat model v0.2 (58 threats); re-validated; the five verify items confirmed against AWS docs and LangGraph source (ADR revisions applied). Ready for Checkpoint B decisions.** |
 
 ## Blockers
 
@@ -40,6 +40,7 @@ In-scope packs: PCI DSS (reference), MPoC, PIN, Secure SLC, Secure Software. **P
 | SD-01 | Exclude PCI TSP and PCI 3DS Core packs | 2026-11-30 |
 | SD-02 | Master requirements revised to v1.2 (TSP/3DS removed); v1.1 retained | 2026-11-30 |
 | CP-A | Checkpoint A: all review proposals accepted (C, M, A, U items; ID scheme) | 2026-11-30 |
+| CP-B | Checkpoint B: architecture, contracts, security design, RTM, roadmap, estimates, gates and policy defaults PD-01…PD-06 approved; PD-07 (TSP/3DS) unchanged as deferred | 2026-11-30 |
 
 ## Open decisions
 
@@ -50,3 +51,187 @@ See `review/REQUIREMENTS_REVIEW.md` §7 (outcomes) and blockers B-01, B-02, B-03
 | ID | Blocker | Resolution |
 |---|---|---|
 | B-04 | Xcode Command Line Tools not installed | Installed 2026-11-30 (CLT for Xcode 26.6; git 2.50.1, Python 3.9.6). Git repository initialised. |
+
+## Phase 1 — Core Platform Foundation (authorised 2026-11-30)
+
+Development setup created: `.claude/agents/` (10), `.claude/rules/` (7), `.claude/skills/` (6), `.claude/settings.json` (denies access to licensed standards and edits to the requirements baseline).
+
+Proposed increments (each planned in Plan Mode, small reviewable changes, security review for sensitive paths):
+
+| # | Increment | Exit evidence |
+|---|---|---|
+| 1.1 | Repository scaffolding per HLD §5; build tooling (Gradle, uv/pytest, Vite); CI skeleton with secret scan, SAST, SCA, SBOM; Gitleaks and `.claude` hooks | Green CI on an empty skeleton |
+| 1.2 | Core: tenancy, memberships, BFF sessions (ADR-0028), tenant context + FORCE RLS, audit insert path | Isolation and session suites pass |
+| 1.3 | Core: assessment lifecycle, transition service with guards G1–G15, review queue (**built after 1.4**, product-owner decision 2026-12-01) — **implemented** | Guard test suite passes |
+| 1.4 | Pack registry, schemas, `psc-pack` CLI, sample SDS-1 (+ SDS-2) packs, rules runtime (CEL pilot) (**built before 1.3**) | Sample packs validate, install, enumerate and evaluate their rules with no pack-specific code; "assesses" completes in 1.3 |
+| 1.5 | Evidence pipeline: quarantine, scanner, microVM parser, DLP service | Malicious-file and DLP corpora pass |
+| 1.6 | AI service: LangGraph runtime, gateway (Bedrock, fake LLM locally), Core tool API, output sinks | Injection and tool-abuse suites pass on synthetic data |
+| 1.7 | Infrastructure: one cell in dev (IaC), KMS policies, DR drill | Gate #22 drill report |
+
+Pre-requisites still open: B-03 launch geography (needed for 1.7), ADR-0014 IaC licence (needed for 1.7), Docker Desktop for local development, AWS dev account approval (cost, CLAUDE.md §10).
+
+### Increment 1.1 — Repository scaffolding, toolchain and CI gates: **Done (2026-11-30)**
+
+| Item | Result |
+|---|---|
+| Toolchain (Homebrew) | Temurin 25.0.5.1, Gradle 9.9.3, Node 26.13.1, uv 0.13.10 (Python 3.13.18), Gitleaks 8.30.1, Semgrep 1.187.0, Trivy 0.76.2, Syft 1.57.2, Colima 0.10.3, Docker CLI 29.10.1 |
+| Versions | ADR-0031 approved; Spring Boot 4.2.0; TypeScript 6.0.3 and ArchUnit (no Modulith milestone) — see ADR-0031 notes |
+| Skeletons | `backend/` (fail-closed security baseline, 5 module boundaries, dependency locking, CycloneDX), `ai-orchestrator/`, `evidence-collection/`, `frontend/` |
+| Gates | `Makefile` + `Jenkinsfile`: lint, test, secrets, SAST (self-authored Semgrep rules), SCA incl. dev deps, licence gate (690 packages across Java/Python/npm), SBOM, Mermaid check |
+| Interim GitHub CI | ADR-0015 amendment 1 (approved 2026-12-05): `.github/workflows/ci.yml` runs `make ci` on pull requests and `main` (read-only token, SHA-pinned actions, validated Gradle wrapper, checksum-verified scanners, no secrets; JUnit XML without captured output) until Jenkins exists (1.7). Repository public since 2026-12-07 (owner decision); `main` requires `make-ci` (administrators included). First GitHub run passed in about 8½ minutes |
+| Hooks | `.githooks/pre-commit` (Gitleaks, licensed-path block); Claude PostToolUse Mermaid check |
+
+**Commands run and results:** `make bootstrap && make ci` → exit 0. Tests: backend 6/6 (context, 3 security-baseline, 2 ArchUnit rules); ai-orchestrator 1 passed + 1 declared skip (pending 1.6); evidence-collection 1/1; frontend 1/1. Gitleaks: no leaks (history + tree). Semgrep: 0 findings. Trivy: 0 HIGH/CRITICAL in 5 lockfiles (incl. `backend/gradle.lockfile`). Licence gate: 690 packages, 0 disallowed, weak-copyleft notices listed (logback, jakarta.annotation, lightningcss, pathspec, test/build tools). Mermaid: 42/42.
+
+**Negative checks (each gate fails on bad input):** Gitleaks on a synthetic token → exit 1; Semgrep on `shell=True` → exit 1; broken Mermaid block → exit 1; pre-commit hook with a staged synthetic token → exit 1; ArchUnit with an injected cross-module `internal` access → test failure.
+
+**Not run:** pre-commit block of a licensed path (the sandbox denies writing into `knowledge-base/authoritative/`; run manually if needed); Jenkins server execution (no server yet); container-based tests (none yet; Colima installed, not started).
+
+**Open:** licence policy's weak-copyleft category needs legal confirmation; Jenkins server and Git remote; Spring Modulith adoption when 2.2 is GA.
+
+### Increment 1.2 — Tenancy, identity, BFF sessions, RLS, audit: **Implemented, not committed (2026-11-30)**
+
+| Item | Result |
+|---|---|
+| Schema | Flyway V1 (tenancy, identity, memberships, invitations, organizations, products, environments, idempotency, audit) and V2 (Spring Session JDBC, pending login requests); roles `psc_owner` / `psc_app`; FORCE RLS fail-closed on all tenant tables and `app_user`; insert-only audit; see DATA_MODEL §2.9 |
+| Tenant context | Server-side session only → `TenantContextFilter` (membership re-read per request) → `TenantAwareTransactionManager` (`app.tenant_id`, `app.user_id`, transaction-local) → `TenantJdbc` (transaction and tenant-change guards) |
+| Identity and sessions | OIDC code + PKCE + nonce via Core (BFF); IdP→tenant mapping server-side; invitation-bound admission, no JIT, no email linking; `__Host-psc-session` (HttpOnly, Secure, SameSite=Strict); login binding cookie for the cross-site callback; CSRF header; rotation on login/refresh/switch; idle 30 min, absolute 12 h; IdP tokens encrypted (dev encryptor) |
+| Authorization | `@Authz` on every endpoint (ArchUnit), fail-closed interceptor, permission matrix for 12 roles, explicit product scope (ABAC), 404 outside scope; step-up operations and non-home switch return `STEP_UP_REQUIRED` until 1.2b |
+| APIs | startLogin, completeLogin, getCsrfToken (new in OpenAPI), refreshSession, logout, switchActiveMembership, listMyMemberships, listTenantMemberships, grant/revokeMembership (step-up refusal), list/create organizations, products, environments, listAuditEvents |
+| Dependencies | Flyway 12.11.0, Spring Session JDBC 4.2.0, Spring Security OAuth2 Client 7.2.0, PostgreSQL JDBC 42.7.14, Testcontainers 2.0.5, networknt json-schema-validator 1.5.6; images postgres:18 and mock-oauth2-server pinned by digest |
+| Security review | `review/SECURITY_REVIEW_INCREMENT_1.2.md`: 0 critical/high; 7 medium, 7 low and test gaps fixed and re-tested; remaining items deferred to 1.2b/1.7 as listed there |
+
+**Requirements touched:** FR-TEN-01, FR-TEN-03, FR-TEN-06 (partial: provisioning APIs later); FR-IAM-01, 02, 03, 04, 07, 08, 10 (step-up part of FR-IAM-10/11 in 1.2b); FR-AUD (insert path, read API; Merkle batching in 1.3).
+
+**Commands run and results:** `colima start`; `make ci` → exit 0 (lint, 75 backend tests + other components, Gitleaks, Semgrep, Trivy, licence gate 746 packages / 0 not allowed, SBOMs, Mermaid 42/42). Backend suites: schema guard 6, database isolation 5, identity database 6, API isolation 8, session flow 25, session expiry 1, idle 1, login throttle 1, permission matrix 1, audit 3, contract 2, guard units 7, architecture 5, baseline 3, context 1.
+
+**Negative checks (run once, reverted):** scratch migration disabling forced RLS on `organization` → schema guard, database and API isolation fail; scratch permissive `USING (true)` policy for `psc_app` → schema guard and database isolation fail; removing one `@Authz` → ArchUnit fails; probe file calling `set_config` → Semgrep fails.
+
+**Not run / not covered:** concurrent idempotency race and IdP refresh failure (no deterministic test); manual browser walk-through with `docker compose` (README section added, not exercised); Jenkins server run.
+
+**Next:** commit on request; increment 1.2b (WebAuthn step-up); 1.3 (assessment lifecycle and transition guards).
+
+### Increment 1.2b — WebAuthn step-up, enrolment, recovery, grants, guests: **Implemented, not committed (2026-12-01)**
+
+| Item | Result |
+|---|---|
+| Decisions | ADR-0032 (approved with the plan; rev 1 after review: guest invitations bound to platform-verified IdP email domains, IdP `auth_time` freshness, tenant-wide administration) |
+| Step-up | `POST /step-up/challenges` → single-use challenge bound to session, membership, action, resource and canonical-JSON digest; verification with webauthn4j 0.32.0 (UV/UP, origin allowlist, RP id, counter, no cross-origin); interceptor requires the header on `stepUp: true` operations and every such handler reaches the verifier (contract test) |
+| Credentials | Registration options and completion (first key within 5 min of an IdP authentication; further keys with step-up; recovery path), listing, removal with step-up (never the last key); managed from the home tenant only |
+| Recovery | Request in home tenant → tenant-wide admin (not the requester) approves with step-up and an out-of-band record → keys suspended, sessions revoked → 24 h cool-down → one new key completes it; audit + outbox notifications only |
+| Memberships and guests | `grantMembership` creates invitations (members via tenant IdP; guests via verified email domain of their own IdP, ≤ 90 days, least-privilege roles per kind); `revokeMembership` with step-up deletes affected sessions; `cancelInvitation`; guests list and accept invitations with step-up; entering a non-home tenant needs step-up and is audited in both tenants |
+| Data / contract | Flyway V3 (credentials, challenges, recovery, outbox, invitation/IdP columns, definer functions); OpenAPI +10 operations (85 total), `reauth` on `startLogin`; `common-event` identity event types and subject kinds |
+| Dependencies | webauthn4j-core 0.32.0.RELEASE (Apache-2.0); JetBrains annotations 26.1.0 compile-only; webauthn4j-test + Bouncy Castle 1.86 test-only (MIT text; exceptions approved by the product owner) |
+| Security review | `review/SECURITY_REVIEW_INCREMENT_1.2b.md`: 2 high, 3 medium, 7 low and test gaps fixed and re-tested; deferred items listed there; new threat TM-59 |
+
+**Requirements touched:** FR-IAM-06 (time-limited guest memberships), FR-IAM-08, FR-IAM-11 (step-up with enrolment and recovery); THREAT_MODEL TM-01, TM-48, TM-59.
+
+**Commands run and results:** `make ci` → exit 0 (licence gate 756 packages / 0 not allowed, Mermaid 42/42). Backend: 128 tests, 0 failures — step-up 17, enrolment 10 + window 1, membership/guest 10, recovery 5, scoped administrator 3, canonical JSON 5, identity database 7, contract 3, and the 1.2 suites.
+
+**Negative checks (run once, reverted):** challenge single-use removed → counter-less replay test fails; a verifier call removed → reachability contract test fails; guest-domain check removed → other-IdP test fails; tenant-wide check on grant removed → scoped-admin test fails.
+
+**Not run / not covered:** UV-less assertions (not producible with the emulator); concurrent last-admin revocation; manual browser passkey test against `compose.yaml` (needs HTTPS or localhost and a real authenticator); Jenkins server run.
+
+**Next:** commit on request; increment 1.3 (assessment lifecycle and transition guards G1–G15). Open: platform procedure for verifying IdP email domains (with tenant provisioning).
+
+### Increment 1.3c — Admin listener, workforce identity, two-person admin requests: **Implemented (2026-12-02; commit `9df5935` + re-review 2 follow-up)**
+
+| Item | Result |
+|---|---|
+| Decisions | ADR-0034 (second port in Core, workforce OIDC, roles from IdP groups, operator step-up, two-person admin requests, `psc_admin`, pack command dev/test only) and amendment 1 after review: operator activation by a different platform_admin with a one-time IaC bootstrap, separate admin session store, tenant writes only through definer functions, atomic approvals |
+| Core | Flyway V7 (operators, status and bootstrap, operator credentials and challenges, admin requests and idempotency, admin sessions, definer provisioning functions, domain-uniqueness trigger, listener-tagged login requests, column grants); `identityaccess` (admin connector, isolation filter, admin security chain, admin session filter and store, operator sign-in and context, shared WebAuthn checks, operator step-up, enrolment, activation); `admin` module (requests, decisions, controller); `packregistry` administration (joined transactions, two-operator SoD and attribution); `tenancy` provisioning |
+| Contract | Admin auth, operator, request/decision, pack, tenant and activation operations (`adminInstallPack` replaced by the request/approve pair; `adminProvisionTenant` returns 202); `Operator`, `AdminRequest` schemas; events `tenant.provisioned`, `identity_provider.domains_changed` |
+| Security review | `review/SECURITY_REVIEW_INCREMENT_1.3c.md`: 1 high, 8 medium, 10 low, 4 info. H1, M1, M3 fixed after product-owner approval; M2, M4, M7, M8 and the low items fixed; M5 fixed after approval (ADR-0033 amendment 1: namespaced pack principals, pack format v0.3); M6 interim control in Core (`PackAdminRoleGuard`: start-up refusal and 5-minute re-check; command pinned to `psc_pack_admin` and excluded from the boot jar); IaC part in 1.7. Independent re-review: H1/M3/L7 were partial; follow-up fixes (approved roles, bound activations, enrolment lock, hardened definer functions, token-bound idempotency, fail-closed session-store check, and low items) made; re-review 2 found one medium (multi-key activation) and low items, fixed (Flyway V8) |
+| M6 follow-up | ADR-0034 and ADR-0033 amendment 2, approved 2026-12-02. Flyway V9: `psc_admin` loses direct pack writes; `admin_pack_*` definer functions need a per-transaction write grant (`admin_begin_pack_write` for two-person requests, closing the request as the decider; `admin_begin_pack_action` for single-operator actions); owner-written audit per grant, per tenant entitlement change and per source-register entry change. Core re-verifies each pack version (bundle digest, Ed25519 signature against the trust store, derived rows; `PackIntegrity`, `PackRows`) before pinning, rule use, transitions and scope proposals; only shipped rules runtimes are pinned. Migrations as a job (`MigrateMain`, `migrateJar`); outside local/test Core refuses Flyway, owner credentials, owner-like roles and an older schema (`SchemaVersionCheck`). `PackAdminRoleGuard` allows only `psc_owner` as writer, checks TRUNCATE, the grant table and gate EXECUTE. Independent review (2 medium, 8 low) and two re-reviews; all findings fixed or recorded; final check found no regressions |
+| Blocked-pack assessments | ADR-0033 amendment 3 (approved 2026-12-05): an assessment pinned to a version that fails verification can be read, listed (`integrityFailed` on the summary) and cancelled; every other change, completion and export stay refused. Failures cached one minute and logged once per key. Independent review: 1 medium, 2 low fixed. `make ci` → exit 0: 328 tests, 0 failures (backend 284, SDK 44); Gitleaks no leaks; licence gate 814 / 0; Mermaid 42/42. Negative check (reverted): pack check put back before cancellation → the new test fails. Test fixes: `NoPackSpecificCodeTest` skips OS metadata files (`.DS_Store`); `SecurityReviewFixesTest` owner-lock check limited to open versions (closed ones hit the immutability trigger first, order-dependent). Known intermittent: one passkey enrolment CSRF 403 in `AssessmentLifecycleTest` set-up, not reproduced in two reruns (fixed 2026-12-07, see next row) |
+| Membership validity and clock steps | Root cause of the intermittent sign-in 403: the test database clock (Colima VM) stepped back about 50 ms, so a membership created at sign-in looked not yet valid and `TenantContextFilter` ended the session. ADR-0028 amendment 1 (approved 2026-12-07), Flyway V10: an immediate grant (`valid_from <= created_at`, `created_at` at most 5 s ahead) is active from creation; future-dated grants unchanged; `created_at` set by the database and immutable (trigger). Applied in Core and in `user_memberships`, `guest_invitation_usable`, `approve_step_up_recovery`. `MembershipValidityTest` (4). Negative check (reverted): old predicate in Core → the clock-step test fails. Independent review: 2 medium (writable `created_at` with unbounded allowance: fixed; revoked membership briefly active after a step: recorded residual), lows fixed or recorded; re-review: M1 closed, 2 low fixed. Three full backend runs 288/288 with no failures (the 403 had appeared within one or two runs before); `make ci` → exit 0: 332 tests, 0 failures (backend 288, SDK 44) |
+| Tooling | `tools/licence-gate`: `tar` pinned to 8.0.2 through npm `overrides` (16 HIGH CVEs in 7.5.24; licence unchanged, BlueOak-1.0.0), approved 2026-12-02 |
+
+**Requirements touched:** FR-IAM-09 (workforce IdP, admin listener), FR-PACK-03/04/09/10 (two-person install and withdrawal, advisory, entitlement, source sync), FR-TEN-01 (provisioning, partial: cells, keys and quotas in 1.7), FR-TEN-06 (partial); review 1.4 M6 operator-identity part closed.
+
+**Commands run and results:** `make ci` (lint, tests, packs, Gitleaks, Semgrep, Trivy, licence gate 814 packages / 0 not allowed, SBOMs, Mermaid 42/42): 306 tests, 0 failures (SDK 44; pack separation 3; pack role guard 3; admin listener 6, admin operations 12, admin concurrency 3, pack command 1).
+
+**Negative checks (run once, reverted):** port check removed from the isolation filter → the path-isolation test fails; self-approval allowed in the service → the two-person test fails (the database CHECK still refuses it, as a 500); idempotency reservation ignored → the idempotency race test fails (6 actions); list comparison of key ids restored → the multi-key activation test fails; fail-closed e-mail check removed → the unverified-operator tests fail. M5 change reviewed independently (one medium, five low, all fixed or recorded).
+
+**M6 follow-up commands and results:** `make ci` → exit 0 (lint, tests, packs, Gitleaks, Semgrep, Trivy, licence gate 814 / 0 not allowed, SBOMs, Mermaid 42/42): 327 tests, 0 failures (backend 283, SDK 44; new: pack write gate 10, pack integrity 6, schema version check 5). `bootJar` verified without `MigrateMain` and `PackOperatorMain`; `migrateJar` with `MigrateMain` and the migrations. Negative checks (reverted): no-grant refusal removed → 2 gate tests fail; signature step skipped → 2 integrity tests fail.
+
+**Not run / not covered:** concurrency and timeout behaviour of approvals (pool exhaustion, idle-in-transaction kill); manual browser run of the admin portal (no admin UI yet); Jenkins server run.
+
+**Stays for 1.7:** ALB/WAF/IP rules for the admin hostname; KMS-signed tokens; IaC-managed trusted pack keys and artifact bucket; `psc_pack_admin` NOLOGIN in IaC with `psc.db.role-admin`, a post-apply role assertion job, a deployed-environment database marker; the Jenkins/Kubernetes job that runs `migrateJar` before each deployment, and no owner secret in Core pods; refusing the `local`/`test` profiles in deployed environments; `psc.admin.bootstrap-subject` from IaC; role limits for `psc_admin`.
+
+**Open items:** whether pack audit details should hold operator ids only instead of verified e-mails (privacy owner); `workforce:` principals not bound to an issuer; I2 architecture rule for `OperatorContextHolder.bind`; a stolen `psc_admin` credential defeats the two-person rule (protect it with IaC, 1.7), though it can no longer bring unsigned pack content into use; one operator can unblock a source-register entry; `pack_write_grant` has no purge; `GET /packs` lists versions without re-verifying them; concurrency coverage for the decider lock (N-L3) and database-error rollback (N-L5) is by code review only.
+
+**Next:** commit on request.
+
+### Increment 1.3b — Tamper-evident audit (Merkle batches, anchors, verifier): **Implemented (2026-12-01)**
+
+| Item | Result |
+|---|---|
+| Decisions | ADR-0017 amendment 1: xid8 snapshot-horizon batches; format `psc-audit-v1` (per-field HMAC salts, epoch-microsecond timestamps, RFC 6962-style tree, chained roots); roles `psc_audit` and `psc_audit_verifier`; local write-once anchors until 1.7; verifier command with liveness checks |
+| Core | Flyway V6 (salt/txid/timestamp stamped by trigger on the four audited tables, `audit_batch`, role policies and grants, TRUNCATE guards); `audit/internal/merkle` (format, streaming tree, batcher with its own scheduler and connection, local anchor store, verifier, `AuditVerifierMain`); `auditVerify` Gradle task and `make audit-verify` |
+| Security review | `review/SECURITY_REVIEW_INCREMENT_1.3b.md`: 1 high, 5 medium, 9 low, 6 info fixed or recorded; re-review 1 found N1/N2 (medium) and six low/info items, fixed; re-review 2 found six low items and info notes, fixed (no third independent pass) |
+
+**Requirements touched:** FR-PROV-04 (partial: audit, status and lifecycle history), NFR-SEC-06/07 (tamper evidence; Object Lock in 1.7), gate 7 (verifier part; 30-day zero-mismatch evidence needs the deployed verifier).
+
+**Commands run and results:** `make ci`: 276 tests, 0 failures (SDK 43; Core 233, of which Merkle unit 9, integration 18, anchor store 3); licence gate 817 packages / 0 not allowed; Mermaid 42/42.
+
+**Negative checks (run once, reverted):** stamping trigger on `audit_event` removed → the salt/txid test fails; chain-link check removed from the verifier → the tamper test fails; old cap comparison restored → the oversized-transaction test fails.
+
+**Stays for 1.7:** S3 Object Lock anchors in the log-archive account (restrict `PutObject`, alert on others), the verifier in that account on a read replica with daily scheduling and alerts, pgaudit to Firehose, SCPs against log deletion, the batcher as its own deployment, idle-transaction and prepared-transaction limits in IaC.
+
+**Open items:** batcher connection must be direct or session-pinned (no transaction-mode pooler); IaC role limits (idle and transaction-age limits for every login role, `psc_audit` statement/lock timeouts, `max_prepared_transactions = 0`) before production; tenant-deletion redaction procedure (format ready); coverage of `review_task` and `scope_decision` rows (decisions are covered through their audit events).
+
+**Next:** the admin listener (1.3c).
+
+### Increment 1.3 — Assessment lifecycle, guarded transitions G1–G15, review queue: **Implemented (2026-12-01; commit `7b982a0` + re-review follow-up)**
+
+| Item | Result |
+|---|---|
+| Decisions | ADR-0025 amendment 1: guarded human lifecycle transitions with Core-computed exit predicates; testing and evidence collection Core-only; minimal scope decisions; ESCALATE targets; ETags; review task fields and assignment; fail-closed ports; pins (`null` until 1.5/1.6); G12 blocking list; migration via `migration_approval` |
+| Core | Flyway V5 (assessments, versions, pins, requirement status written only through definer functions with history, proposals, lifecycle history, scope decisions, review tasks; immutability and append-only triggers); `transition` (guard engine, one class per guard, transition service, proposals, acceptance with step-up and SoD); `assessment` (create, lifecycle, completion, coverage, version export, scope decisions, new versions and migration); `review` (queue, assignment, decisions with step-up/If-Match/SoD, expiry); advisories create tenant review tasks from the operator command |
+| Public APIs | `identityaccess.Members`, `identityaccess.StepUp`, `packregistry.PackCatalogue`, `tenancy.ProductDirectory.productOfEnvironment`, `transition.{RequirementStatuses, Guardrails, VersionLookup, EvidenceFacts, Verifications, TestRecords, ClosureEvidence}`, `review.{ReviewTasks, ReviewOutcomes}` |
+| Contract | 16 operations implemented; new `transitionAssessmentLifecycle`, `assignReviewTask`, `proposeScopeDecision`; `StatusProposal` without testing/evidenceCollection; If-Match on acceptance, completion, decisions, assignment; `ReviewTask`, `ScopeDecision`, `AssessmentSummary`, `TransitionVerdict` fields; step-up body `{ifMatch, request}` for If-Match operations; schema pins nullable; new event types |
+| Security review | `review/SECURITY_REVIEW_INCREMENT_1.3.md`: 4 medium, 11 low, 4 info fixed or recorded; independent re-review verified all and found N1 (medium, lock order) and five low items, all fixed |
+
+**Requirements touched:** FR-ASM-01…04, -06, -07; FR-GRD-02/03/06; FR-REV-01 (core queue; delegation and escalation later), FR-REV-03; FR-VAL-06 (acceptance; Satisfied unreachable until 1.5); FR-PACK-10, -11; FR-IAM-05 (reviews, acceptance, migration); FR-COV-01/02 (requirement counters; evidence and test counters in 1.5/Phase 4); gates 19 and 20.
+
+**Exit evidence:** guard suite G1–G15 passes (`GuardSuiteTest`, 39); end-to-end SDS-1 run to an immutable completed version; migration on SDS-2 leaves the prior version unchanged.
+
+**Commands run and results:** `make ci` (lint, tests, packs, Gitleaks, Semgrep, Trivy, licence gate 817 packages / 0 not allowed, SBOMs, Mermaid 42/42): 246 tests, 0 failures after the re-review follow-up (SDK 43; Core 203, of which guard suite 39, lifecycle 6, review/migration/isolation 8, review fixes 11, schema guard 9).
+
+**Negative checks (run once, reverted):** G7 removed from the engine → four G7 tests and the end-to-end test fail; closed-version trigger on `requirement_status` dropped → the gate-20 database check fails.
+
+**Stays fail-closed until later increments:** Satisfied (no evidence until 1.5; verification for critical requirements until 1.6); remediation closure approval (closure evidence, Phase 2); blocked findings (Core test records, Phase 4); lifecycle predicates `plans_saved`, `collection_attempted`, `verifications_recorded`, `draft_report` are recorded as `not_yet_available`.
+
+**Approved 2026-12-01 (CLAUDE.md §10):** version-bound ETag formats and the `{ifMatch, request}` step-up body (ADR-0025 amendment 1, ADR-0032 §4), added after review findings L1/L2.
+
+**Open items:** a concurrency test for the lock order (N1); expert review of the G8/G9/G13 term lists; a dedicated owner role for the two cross-tenant functions (with the IaC roles); report issuance must enforce per-requirement acceptance (I3); review delegation and conflict declarations.
+
+**Next:** audit Merkle batching (1.3b), then the admin listener.
+
+### Increment 1.4 — Pack registry, SDK/CLI, CEL rules runtime, signing (built before 1.3): **Implemented (2026-12-01)**
+
+| Item | Result |
+|---|---|
+| Decisions | Order swap 1.4 → 1.3; ADR-0033 (pack registry implementation, rev 1 after review); ADR-0007 amendment 1 (cel-java 0.15.0, facts and table conventions, deterministic limits instead of a wall-clock budget) |
+| SDK and CLI | `compliance-pack-sdk/` (Java 25, composite build into Core): schema validation (networknt 3.0.9, offline), cross-reference checks, source register, licensing mode, approvals with author exclusion, syntax-tree lint, regression tests, canonical bundles, Ed25519 signing; `psc-pack` (init, validate, lint, test, compat, bundle, diff; exit 0/1/2; JSON reports); dev-only `psc-pack-sign` |
+| Packs | SDS-1 (all 11 rule types) and SDS-2 (reference-only licensing) — synthetic; machine-readable source register (PCI sources blocked) |
+| Core | Flyway V4 (platform pack tables, entitlements, rule evaluations); audited operator command (install, advisory, withdraw, entitle/revoke, sync-sources) as `psc_pack_admin`; `GET /packs`; `RuleEvaluations` with pinned runtime versions and recorded evaluations |
+| Contract | `PackSummary` advisories; `rule.schema.json` fact-path patterns; `evidence-definition.schema.json` `factKey`; `common.schema.json` `approval.authoredBy` |
+| CI | `make packs` (Jenkins stage), SDK in lint/test/SCA/licence gate/SBOM, Claude post-edit `psc-pack validate`, Gitleaks rule for Ed25519 private keys |
+| Security review | `review/SECURITY_REVIEW_INCREMENT_1.4.md`: 6 medium, 12 low and test gaps fixed and re-tested; M6 partly a pre-production blocker |
+
+**Requirements touched:** FR-PACK-01…09, -11 (FR-PACK-10 advisory state; flagging assessments in 1.3); FR-RULE-01…06 (FR-RULE-05 linking to findings in 1.3); gate 18 static part (full compat and gate 19 migration with 1.3).
+
+**Exit evidence:** SDS-1 and SDS-2 validate, bundle, sign, install, enumerate and evaluate their rules with no pack-specific code (`NoPackSpecificCodeTest`); "assesses" completes in 1.3.
+
+**Commands run and results:** `make ci` (lint, tests, packs, Gitleaks, Semgrep, Trivy, licence gate 817 packages / 0 not allowed with the approved re2j and Bouncy Castle exceptions, SBOMs, Mermaid). SDK 43 tests; Core 137 tests (pack registry 11, schema guard 9, and the 1.2/1.2b suites).
+
+**Negative checks (run once, reverted):** signature verification disabled → tamper test fails; source-register check removed → blocked-source test fails.
+
+**Pre-production blocker (review 1.4 M6):** pack trust currently rests on one operator (operator-supplied trusted keys and artifact directory, self-asserted identity). Closed by the admin listener with workforce identity, IaC-managed trusted keys and artifact location, and the KMS signing service (1.7).
+
+**Observed once, not reproduced:** two 1.2 tests returned 403 on a CSRF-protected POST in one full run; later runs green; assertions now print the response body if it recurs.
+
+**Next:** increment 1.3 (assessment lifecycle and guards G1–G15 on real packs), then audit Merkle batching, then the admin listener.
+

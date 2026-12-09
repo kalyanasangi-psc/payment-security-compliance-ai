@@ -1,0 +1,124 @@
+spring:
+  application:
+    name: psc-core
+  # Request bodies follow OpenAPI additionalProperties: false.
+  jackson:
+    deserialization:
+      fail-on-unknown-properties: true
+  # Runtime role psc_app: not the owner, NOBYPASSRLS (ADR-0008). Values come from the environment.
+  datasource:
+    url: ${PSC_DB_URL}
+    username: ${PSC_DB_APP_USER:psc_app}
+    password: ${PSC_DB_APP_PASSWORD}
+  # Migrations run as the owner role psc_owner. Outside the local and test profiles they run as a
+  # separate job (MigrateMain, migrateJar) and Core holds no owner credential (review 1.3c M6).
+  flyway:
+    enabled: false
+    url: ${PSC_DB_URL}
+    user: ${PSC_DB_OWNER_USER:psc_owner}
+    password: ${PSC_DB_OWNER_PASSWORD:}
+    schemas: psc
+    default-schema: psc
+    create-schemas: false
+  session:
+    jdbc:
+      initialize-schema: never
+      table-name: SPRING_SESSION
+  security:
+    oauth2:
+      client:
+        registration:
+          psc:
+            client-id: ${PSC_OIDC_CLIENT_ID}
+            client-secret: ${PSC_OIDC_CLIENT_SECRET}
+            authorization-grant-type: authorization_code
+            client-authentication-method: client_secret_basic
+            # Fixed absolute URI per environment in deployed cells; {baseUrl} only for local runs.
+            redirect-uri: ${PSC_OIDC_REDIRECT_URI:{baseUrl}/api/v1/auth/callback}
+            scope: openid,email
+          # Workforce IdP for platform operators, admin listener only (ADR-0034).
+          workforce:
+            client-id: ${PSC_WORKFORCE_CLIENT_ID}
+            client-secret: ${PSC_WORKFORCE_CLIENT_SECRET}
+            authorization-grant-type: authorization_code
+            client-authentication-method: client_secret_basic
+            redirect-uri: ${PSC_WORKFORCE_REDIRECT_URI:{baseUrl}/api/v1/admin-auth/callback}
+            scope: openid,email
+        provider:
+          psc:
+            issuer-uri: ${PSC_OIDC_ISSUER_URI}
+          workforce:
+            issuer-uri: ${PSC_WORKFORCE_ISSUER_URI}
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health
+  endpoint:
+    health:
+      show-details: never
+server:
+  # Behind the ALB only (trusted internal proxies; Tomcat RemoteIpValve). HSTS is set at the edge.
+  forward-headers-strategy: native
+  error:
+    include-stacktrace: never
+    include-message: never
+  servlet:
+    session:
+      # Idle timeout (ADR-0028); absolute lifetime is psc.session.absolute-lifetime.
+      timeout: 30m
+      cookie:
+        name: __Host-psc-session
+        http-only: true
+        secure: true
+        same-site: strict
+        path: /
+psc:
+  session:
+    absolute-lifetime: 12h
+  portal:
+    url: /
+  login:
+    max-pending: 10000
+  # WebAuthn relying party (ADR-0032 §2): per environment; origins is an explicit allowlist.
+  webauthn:
+    rp-id: ${PSC_WEBAUTHN_RP_ID}
+    rp-name: Payment Security Compliance
+    origins: ${PSC_WEBAUTHN_ORIGINS}
+    first-enrolment-window: 5m
+  # Tamper-evident audit (ADR-0017 amendment 1): Merkle batcher as psc_audit, local anchors in Phase 1.
+  audit:
+    batch:
+      enabled: ${PSC_AUDIT_BATCH_ENABLED:false}
+      interval: PT5M
+      cap: 100000
+    db:
+      user: ${PSC_DB_AUDIT_USER:psc_audit}
+      password: ${PSC_DB_AUDIT_PASSWORD:}
+    anchor-dir: ${PSC_AUDIT_ANCHOR_DIR:}
+  # Admin listener (ADR-0034): second port, workforce sessions, psc_admin database role.
+  admin:
+    port: ${PSC_ADMIN_PORT:8081}
+    # The admin portal's own WebAuthn origins (never the customer portal's).
+    webauthn:
+      rp-id: ${PSC_ADMIN_WEBAUTHN_RP_ID:${PSC_WEBAUTHN_RP_ID}}
+      origins: ${PSC_ADMIN_WEBAUTHN_ORIGINS}
+    session:
+      absolute-lifetime: 8h
+    db:
+      user: ${PSC_DB_ADMIN_USER:psc_admin}
+      password: ${PSC_DB_ADMIN_PASSWORD:}
+    group-claim: ${PSC_WORKFORCE_GROUP_CLAIM:groups}
+    groups:
+      platform-admin: ${PSC_WORKFORCE_GROUP_PLATFORM_ADMIN:psc-platform-admins}
+      pack-operator: ${PSC_WORKFORCE_GROUP_PACK_OPERATOR:psc-pack-operators}
+      tenant-operator: ${PSC_WORKFORCE_GROUP_TENANT_OPERATOR:psc-tenant-operators}
+
+---
+# Local development and tests migrate on start-up (the separate job does it elsewhere).
+spring:
+  config:
+    activate:
+      on-profile: local | test
+  flyway:
+    enabled: true

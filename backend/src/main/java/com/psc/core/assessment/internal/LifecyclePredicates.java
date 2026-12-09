@@ -1,0 +1,171 @@
+package com.psc.core.assessment.internal;
+
+import com.psc.core.assessment.internal.persistence.AssessmentStore;
+import com.psc.core.assessment.internal.persistence.AssessmentStore.ScopeRow;
+import com.psc.core.assessment.internal.persistence.AssessmentStore.VersionRow;
+import com.psc.core.review.ReviewKind;
+import com.psc.core.review.ReviewTasks;
+import com.psc.core.transition.RequirementStatuses;
+import com.psc.core.transition.RequirementStatuses.Counts;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import org.springframework.stereotype.Component;
+
+/**
+ * Core-computed exit predicates over business state (LLD section 4, ADR-0025 amendment 1). Each
+ * returns its evaluation: {@code met}, {@code not_met} (with a code and message, which blocks the
+ * transition) or {@code not_yet_available} (data that later increments produce; recorded, never
+ * blocking and never making a requirement more favourable).
+ */
+@Component
+class LifecyclePredicates {
+
+  /** One predicate evaluation, recorded in the lifecycle history. */
+  record Evaluation(String predicate, String result, String code, String message) {
+
+    static Evaluation met(String predicate) {
+      return new Evaluation(predicate, "met", null, null);
+    }
+
+    static Evaluation notYetAvailable(String predicate) {
+      return new Evaluation(predicate, "not_yet_available", null, null);
+    }
+
+    static Evaluation notMet(String predicate, String code, String message) {
+      return new Evaluation(predicate, "not_met", code, message);
+    }
+
+    boolean blocks() {
+      return "not_met".equals(result);
+    }
+
+    Map<String, String> asMap() {
+      return code == null
+          ? Map.of("predicate", predicate, "result", result)
+          : Map.of("predicate", predicate, "result", result, "code", code);
+    }
+  }
+
+  private final AssessmentStore store;
+  private final RequirementStatuses statuses;
+  private final ReviewTasks reviews;
+
+  LifecyclePredicates(AssessmentStore store, RequirementStatuses statuses, ReviewTasks reviews) {
+    this.store = store;
+    this.statuses = statuses;
+    this.reviews = reviews;
+  }
+
+  List<Evaluation> evaluate(VersionRow version, String to) {
+    String from = version.lifecycleState();
+    List<Evaluation> results = new ArrayList<>();
+    switch (from + "->" + to) {
+      case "profile_confirmation->scoping" ->
+          results.add(profileDecision(version, "approve", "profile_confirmed"));
+      case "profile_confirmation->discovery" ->
+          results.add(profileDecision(version, "reject", "profile_rejected"));
+      case "scoping->scope_review" -> {
+        boolean any = !store.liveScopeDecisions(version.versionId()).isEmpty();
+        results.add(
+            any
+                ? Evaluation.met("scope_decisions_proposed")
+                : Evaluation.notMet(
+                    "scope_decisions_proposed",
+                    "LIFECYCLE_NO_SCOPE_DECISIONS",
+                    "Propose at least one scope decision first"));
+      }
+      case "scope_review->applicability" -> results.add(scopeApproved(version));
+      case "applicability->planning" -> {
+        Counts counts = statuses.counts(version.versionId());
+        results.add(
+            counts.undetermined() == 0
+                ? Evaluation.met("applicability_resolved")
+                : Evaluation.notMet(
+                    "applicability_resolved",
+                    "LIFECYCLE_APPLICABILITY_UNDETERMINED",
+                    counts.undetermined() + " requirement(s) have undetermined applicability"));
+      }
+      case "planning->collection" -> results.add(Evaluation.notYetAvailable("plans_saved"));
+      case "collection->testing_authorization" -> {
+        Counts counts = statuses.counts(version.versionId());
+        results.add(
+            counts.testsRequired() > 0
+                ? Evaluation.met("tests_planned")
+                : Evaluation.notMet(
+                    "tests_planned",
+                    "LIFECYCLE_NO_TESTS_PLANNED",
+                    "No Core-recorded test plan needs authorization"));
+      }
+      case "collection->validation" -> {
+        results.add(Evaluation.notYetAvailable("collection_attempted"));
+        results.add(testsAuthorized(version));
+      }
+      case "testing_authorization->pending_test_results" -> results.add(testsAuthorized(version));
+      case "pending_test_results->validation" -> {
+        Counts counts = statuses.counts(version.versionId());
+        results.add(
+            counts.testsInProgress() == 0
+                ? Evaluation.met("test_jobs_terminal")
+                : Evaluation.notMet(
+                    "test_jobs_terminal",
+                    "LIFECYCLE_TESTS_IN_PROGRESS",
+                    counts.testsInProgress() + " test(s) are still in progress"));
+      }
+      case "verification->gap_analysis" ->
+          results.add(Evaluation.notYetAvailable("verifications_recorded"));
+      case "reporting->final_review" -> results.add(Evaluation.notYetAvailable("draft_report"));
+      default -> results.add(Evaluation.met("edge_allowed"));
+    }
+    return results;
+  }
+
+  private Evaluation profileDecision(VersionRow version, String wanted, String predicate) {
+    boolean pending =
+        reviews.live(version.versionId()).stream()
+            .anyMatch(t -> t.kind() == ReviewKind.PROFILE_CONFIRMATION);
+    if (pending) {
+      return Evaluation.notMet(
+          predicate, "LIFECYCLE_PROFILE_NOT_DECIDED", "The profile confirmation review is pending");
+    }
+    Optional<String> decision =
+        reviews.latestDecision(
+            version.versionId(), ReviewKind.PROFILE_CONFIRMATION, version.versionId().toString());
+    if (decision.isPresent() && decision.get().equals(wanted)) {
+      return Evaluation.met(predicate);
+    }
+    return Evaluation.notMet(
+        predicate,
+        "LIFECYCLE_PROFILE_NOT_DECIDED",
+        "The profile confirmation review must be "
+            + ("approve".equals(wanted) ? "approved" : "rejected"));
+  }
+
+  private Evaluation scopeApproved(VersionRow version) {
+    List<ScopeRow> live = store.liveScopeDecisions(version.versionId());
+    if (live.isEmpty()) {
+      return Evaluation.notMet(
+          "scope_approved", "LIFECYCLE_NO_SCOPE_DECISIONS", "No scope decision exists");
+    }
+    long pending = live.stream().filter(s -> "pending".equals(s.approvalState())).count();
+    long rejected = live.stream().filter(s -> "rejected".equals(s.approvalState())).count();
+    if (pending > 0 || rejected > 0) {
+      return Evaluation.notMet(
+          "scope_approved",
+          "LIFECYCLE_SCOPE_NOT_APPROVED",
+          pending + " exclusion(s) pending and " + rejected + " rejected; revise or approve them");
+    }
+    return Evaluation.met("scope_approved");
+  }
+
+  private Evaluation testsAuthorized(VersionRow version) {
+    Counts counts = statuses.counts(version.versionId());
+    return counts.testsAwaitingAuthorization() == 0
+        ? Evaluation.met("tests_authorized_or_blocked")
+        : Evaluation.notMet(
+            "tests_authorized_or_blocked",
+            "LIFECYCLE_TESTS_AWAITING_AUTHORIZATION",
+            counts.testsAwaitingAuthorization() + " test(s) await authorization");
+  }
+}

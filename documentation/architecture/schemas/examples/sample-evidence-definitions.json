@@ -1,9 +1,46 @@
 {
-  "schemaVersion": "1.0", "packId": "sds-1", "packVersion": "0.1.0",
-  "definitions": [ {
-    "definitionId": "SDS-EV-ENC", "title": "Encryption-at-rest configuration", "requirementIds": ["SDS-1.1"], "testingProcedureIds": ["SDS-1.1.a"],
-    "evidenceType": "configuration", "acceptableSources": ["aws_rds", "aws_s3", "manual_export"], "targetComponentTypes": ["database", "cloud_resource"],
-    "collectionMethods": ["automatic", "manual_upload"], "collectorMappings": [ { "provider": "aws", "capability": "rds.describe_db_instances" } ],
-    "frequency": "quarterly", "coverage": "all_in_scope_components", "validityDays": 90, "minTrustLevel": "T4_direct_system_api",
-    "humanReview": { "required": false }, "preparationAssistAllowed": false } ]
+ "schemaVersion": "1.0",
+ "packId": "sds-1",
+ "packVersion": "0.1.0",
+ "definitions": [
+  {
+   "definitionId": "SDS-EV-ENC",
+   "factKey": "encryption_config",
+   "title": "Encryption-at-rest configuration",
+   "requirementIds": [
+    "SDS-1.1"
+   ],
+   "testingProcedureIds": [
+    "SDS-1.1.a"
+   ],
+   "evidenceType": "configuration",
+   "acceptableSources": [
+    "aws_rds",
+    "aws_s3",
+    "manual_export"
+   ],
+   "targetComponentTypes": [
+    "database",
+    "cloud_resource"
+   ],
+   "collectionMethods": [
+    "automatic",
+    "manual_upload"
+   ],
+   "collectorMappings": [
+    {
+     "provider": "aws",
+     "capability": "rds.describe_db_instances"
+    }
+   ],
+   "frequency": "quarterly",
+   "coverage": "all_in_scope_components",
+   "validityDays": 90,
+   "minTrustLevel": "T4_direct_system_api",
+   "humanReview": {
+    "required": false
+   },
+   "preparationAssistAllowed": false
+  }
+ ]
 }

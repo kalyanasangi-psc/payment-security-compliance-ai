@@ -1,0 +1,105 @@
+{
+  "schemaVersion": "1.0",
+  "packId": "sds-1",
+  "packVersion": "0.1.0",
+  "displayName": {
+    "en": "Synthetic Demo Standard 1 (test only)"
+  },
+  "standard": {
+    "standardId": "SDS",
+    "name": "Synthetic Demo Standard",
+    "version": "1.0",
+    "effectiveDate": "2026-01-01",
+    "kind": "attestation"
+  },
+  "assessmentTypes": [
+    {
+      "typeId": "readiness",
+      "name": "Readiness assessment"
+    }
+  ],
+  "sourceRegister": {
+    "registerEntryId": "SRC-SDS-1",
+    "status": "available",
+    "documents": [
+      {
+        "documentId": "SDS-STD",
+        "documentVersion": "1.0",
+        "kind": "standard"
+      }
+    ]
+  },
+  "licensing": {
+    "usageRights": "open_licence",
+    "fullTextPermitted": true,
+    "redistributionPermitted": true,
+    "reference": "Synthetic test content, no licence restrictions"
+  },
+  "contents": {
+    "requirementCatalogue": "catalogue.json",
+    "rules": [
+      "rules/applicability-1.1.json",
+      "rules/applicability-1.2.json",
+      "rules/approval-1.json",
+      "rules/configuration-1.1.json",
+      "rules/consistency-1.1.json",
+      "rules/cross-standard-1.json",
+      "rules/evidence-requirement-1.1.json",
+      "rules/freshness-1.1.json",
+      "rules/remediation-1.1.json",
+      "rules/scope-core.json",
+      "rules/sufficiency-1.1.json",
+      "rules/sufficiency-1.2.json",
+      "rules/test-requirement-1.1.json"
+    ],
+    "evidenceDefinitions": "evidence-definitions.json",
+    "testDefinitions": "test-definitions.json",
+    "scopeCategories": [
+      {
+        "categoryId": "core",
+        "label": {
+          "en": "Core system"
+        },
+        "inScope": "yes"
+      },
+      {
+        "categoryId": "investigate",
+        "label": {
+          "en": "Needs investigation"
+        },
+        "inScope": "investigate"
+      }
+    ],
+    "statusMapping": "status-mapping.json",
+    "workflowExtensions": [
+      "workflow/key-ceremony-review.json"
+    ],
+    "uiConfiguration": "ui.json",
+    "reportTemplates": [
+      "reports/gap.json"
+    ]
+  },
+  "compatibility": {
+    "platformApi": ">=1.0.0 <2.0.0",
+    "rulesRuntime": ">=1.0.0 <2.0.0"
+  },
+  "executableExtensions": [],
+  "approval": {
+    "status": "approved",
+    "authoredBy": "email:synthetic-author@packs.example.test",
+    "approvers": [
+      {
+        "principalId": "email:reviewer-a@packs.example.test",
+        "role": "synthetic pack reviewer",
+        "qualification": "Synthetic reviewer A (test only)",
+        "approvedAt": "2026-11-30T10:00:00Z"
+      },
+      {
+        "principalId": "email:reviewer-b@packs.example.test",
+        "role": "synthetic pack reviewer",
+        "qualification": "Synthetic reviewer B (test only)",
+        "approvedAt": "2026-11-30T10:05:00Z"
+      }
+    ]
+  }
+}

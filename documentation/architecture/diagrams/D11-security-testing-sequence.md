@@ -17,21 +17,23 @@ sequenceDiagram
     participant WRK as Job task
     participant TGT as Authorized target
     AI->>CORE: propose test plan with test ids and target ids
-    CORE->>CORE: Ownership proofs valid for every target?
-    SG->>CORE: Sign authorization record with step-up
-    AP->>CORE: Approve plan - different principal
-    TO->>CORE: Approve intrusive profiles only
+    CORE->>CORE: Authority proofs valid per target kind - hostname L7 only, IP needs IP authority
+    CORE->>CORE: Compute planDigest
+    SG->>CORE: Sign planDigest with step-up bound to it
+    AP->>CORE: Approve plan version - different principal, If-Match
+    TO->>CORE: Approve intrusive profiles and IP targets
     CORE->>AUTH: Plan + approvals
     AUTH->>AUTH: Re-verify ownership, window, profile, licence
     AUTH->>WM: KMS-signed job via job queue
-    WM->>WM: Verify signature, window, revocation list
-    WM->>WRK: Start task, own SG with pinned IPs, no role
-    WRK->>TGT: Run adapter profile via egress proxy
+    WM->>WM: Verify JWS, jti cache, window, fresh signed revocation list
+    WM->>WM: Create SGs, revoke defaults, read back, start per-job proxy task
+    WM->>WRK: Start task, SG to proxy only, no task role
+    WRK->>TGT: Run adapter profile through out-of-task proxy with Host and SNI pinning
     TGT-->>WRK: Responses
-    WRK->>WM: Results via presigned PUT to results quarantine
+    WRK->>WM: Results via presigned POST under results/tenant/jobId
     WM->>AUTH: Status via status queue
     AUTH->>CORE: Job complete
     CORE->>CORE: Ingest results through scan, parse, DLP
-    Note over CORE,WM: Kill switch - control queue, SG swapped to deny-all, tasks stopped
+    Note over CORE,WM: Kill switch - NACL deny and stateless firewall drop, bucket deny, stop tasks, break-glass path
     Note over AUTH,WM: Missing proof, access or authorization records the test as Blocked
 ```

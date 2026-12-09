@@ -1,0 +1,24 @@
+{
+  "schemaVersion": "1.0",
+  "packId": "sds-2",
+  "mappings": [
+    {
+      "internalStatus": "satisfied",
+      "officialTerm": "Conforms",
+      "sourceRef": {
+        "documentId": "SDS2-STD",
+        "documentVersion": "2.0",
+        "location": "Annex"
+      }
+    },
+    {
+      "internalStatus": "not_satisfied",
+      "officialTerm": "Does not conform",
+      "sourceRef": {
+        "documentId": "SDS2-STD",
+        "documentVersion": "2.0",
+        "location": "Annex"
+      }
+    }
+  ]
+}

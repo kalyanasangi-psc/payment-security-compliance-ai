@@ -1,0 +1,73 @@
+package com.psc.core.shared.web;
+
+import java.util.List;
+import java.util.Map;
+import org.springframework.http.HttpStatus;
+
+/** An error returned to the caller as {@code application/problem+json} with a stable code. */
+public final class ApiException extends RuntimeException {
+
+  private static final long serialVersionUID = 1L;
+
+  private final HttpStatus status;
+  private final String code;
+  private final transient List<Map<String, String>> violations;
+
+  public ApiException(HttpStatus status, String code, String detail) {
+    this(status, code, detail, List.of());
+  }
+
+  private ApiException(
+      HttpStatus status, String code, String detail, List<Map<String, String>> violations) {
+    super(detail);
+    this.status = status;
+    this.code = code;
+    this.violations = List.copyOf(violations);
+  }
+
+  /** Each violation has a stable {@code code} and a {@code message} (Problem.violations). */
+  public List<Map<String, String>> violations() {
+    return violations;
+  }
+
+  /**
+   * 422 rejection by compliance guardrails (or another rule set) listing every violation; the
+   * problem code is the first violation's code.
+   */
+  public static ApiException rejected(String detail, List<Map<String, String>> violations) {
+    if (violations.isEmpty()) {
+      throw new IllegalArgumentException("a rejection lists at least one violation");
+    }
+    return new ApiException(
+        HttpStatus.UNPROCESSABLE_CONTENT, violations.get(0).get("code"), detail, violations);
+  }
+
+  public HttpStatus status() {
+    return status;
+  }
+
+  public String code() {
+    return code;
+  }
+
+  /** Outside the caller's scope or absent: always 404, never 403 (no existence oracle). */
+  public static ApiException notFound() {
+    return new ApiException(HttpStatus.NOT_FOUND, "NOT_FOUND", "Resource not found");
+  }
+
+  public static ApiException forbidden(String code, String detail) {
+    return new ApiException(HttpStatus.FORBIDDEN, code, detail);
+  }
+
+  public static ApiException badRequest(String code, String detail) {
+    return new ApiException(HttpStatus.BAD_REQUEST, code, detail);
+  }
+
+  public static ApiException unauthorized() {
+    return new ApiException(HttpStatus.UNAUTHORIZED, "UNAUTHENTICATED", "Sign-in required");
+  }
+
+  public static ApiException conflict(String code, String detail) {
+    return new ApiException(HttpStatus.CONFLICT, code, detail);
+  }
+}

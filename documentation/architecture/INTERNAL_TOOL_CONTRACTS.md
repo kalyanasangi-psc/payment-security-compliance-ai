@@ -1,0 +1,89 @@
+# Internal Agent Tool Contracts
+
+| Field | Value |
+|---|---|
+| Status | **DRAFT — pending approval at Checkpoint B** |
+| Version | 0.2 · 2026-11-30 — revised after the security review (SR-08, SR-10, SR-11, SR-13) |
+| Sources | P12-S60 (representative tools), P09-S51 (tool guardrails), ADR-0018, ADR-0021, ADR-0025, ADR-0029 |
+| Machine-readable contract | `api/agent-tools.json` (input/output JSON Schemas per tool; this page is generated from it) |
+
+## 1. Rules for every tool
+
+- **Transport and identity:** HTTPS + mTLS (Private CA) to Core /internal/tools/{name}. OBO token required on every call; tenant, ABAC scope, assessment and allowed tools come only from the token (ADR-0018). OBO tokens are certificate-bound and every call carries `X-Run-Thread-Id`, which Core checks against the token (ADR-0018 rev 3).
+- **No tenant parameter:** no tool accepts a tenant id; resource ids, connections, environments and packs are checked against the token's tenant, scope and assessment.
+- **No free-form targets:** tools take catalogue ids, connection ids and approved target ids — never URLs, ARNs, hostnames, shell or SQL.
+- **Proposals, not writes:** `propose` tools go through Core's transition service (ADR-0025); labels, trust levels and verification state are assigned by Core, never by the model.
+- **Output sinks:** model text reaches users only through `post_assistant_message`, `ask_clarification`, `submit_report_narrative` and rationale fields, all checked by Core (ADR-0029).
+- **Idempotency:** Idempotency-Key scoped to (tenant, run, tool, key) with a request-body hash; replay with the same body returns the original result, a different body returns 409.
+- **Outputs:** Tool results are wrapped as {trust: untrusted_tenant_content | platform, data}; tenant-derived content is always marked untrusted. Response caps: 64 KB per call, 2 MB per run segment.
+- **Errors:** problem+json with stable code: NOT_FOUND, FORBIDDEN, INVALID_INPUT, GUARDRAIL_REJECTED, VERSION_IMMUTABLE, QUOTA_EXCEEDED, TIMEOUT.
+- **Limits:** Per-run tool-call cap 500 (LLD 5.1); per-tool per-run limits below.
+- **Not callable by the AI:** Tools with aiCallable=false are not in any OBO scope; they are listed for P12-S60 traceability. Test submission and cancellation are human or Core actions (SR-11).
+- **Name change:** `get_pci_requirement` (P12-S60) is implemented as the generic `get_requirement` (CLAUDE.md §4).
+
+## 2. Tool catalogue
+
+| Tool | Category | AI-callable | Permissions | Side effects | Human approval | Per-run limit | Timeout (ms) | Description |
+|---|---|---|---|---|---|---|---|---|
+| `get_customer_environment_profile` | read | yes | assessment:read | none | no | — | 10000 | Confirmed Customer Environment Profile for the assessment environment |
+| `get_customer_architecture` | read | yes | architecture:read | none | no | — | 10000 | Architecture version with labelled, sourced facts (customer-architecture schema) |
+| `get_requirement (§60: get_pci_requirement)` | read | yes | catalogue:read | none | no | — | 10000 | Requirement from the pinned pack catalogue. Generic name because the platform is standard-agnostic (CLAUDE.md §4); replaces get_pci_requirement. packId must be one of the assessment's pinned packs |
+| `get_applicable_requirements` | read | yes | assessment:read | none | no | — | 10000 | Deterministically enumerated requirements with applicability for the pinned assessment version |
+| `search_customer_documents` | read | yes | evidence:search | none | no | 200 | 5000 | Core retrieval over tenant evidence; tenant and ABAC scope from the OBO token; Core computes the query embedding; excludes T0 drafts by default (ADR-0005, SR-10, SR-11) |
+| `search_authoritative_knowledge` | read | yes | knowledge:search | none | no | 200 | 5000 | Retrieval over the authoritative knowledge store at the pinned knowledge version; packId must be pinned to the assessment; text only where the licence permits |
+| `get_evidence` | read | yes | evidence:read | none | no | — | 10000 | Evidence record version with provenance; content only as DLP-cleaned excerpts |
+| `get_aws_inventory` | read | yes | evidence:read | none | no | — | 10000 | AWS resource inventory facts. Reads already-collected evidence; collection itself uses request_collection |
+| `get_api_gateway_config` | read | yes | evidence:read | none | no | — | 10000 | API Gateway configuration facts. Reads already-collected evidence; collection itself uses request_collection |
+| `get_iam_policies` | read | yes | evidence:read | none | no | — | 10000 | IAM policy facts (no secret values). Reads already-collected evidence; collection itself uses request_collection |
+| `get_security_group_rules` | read | yes | evidence:read | none | no | — | 10000 | Security group and NACL facts. Reads already-collected evidence; collection itself uses request_collection |
+| `get_s3_security_config` | read | yes | evidence:read | none | no | — | 10000 | S3 encryption, access and logging facts. Reads already-collected evidence; collection itself uses request_collection |
+| `get_cloudtrail_config` | read | yes | evidence:read | none | no | — | 10000 | CloudTrail and logging facts. Reads already-collected evidence; collection itself uses request_collection |
+| `get_jenkins_pipeline_config` | read | yes | evidence:read | none | no | — | 10000 | CI pipeline security facts. Reads already-collected evidence; collection itself uses request_collection |
+| `get_code_analysis_findings` | read | yes | evidence:read | none | no | — | 10000 | Imported SAST/SCA findings (metadata; no code bodies by default). Reads already-collected evidence; collection itself uses request_collection |
+| `get_sbom_report` | read | yes | evidence:read | none | no | — | 10000 | SBOM summary. Reads already-collected evidence; collection itself uses request_collection |
+| `get_vulnerability_report` | read | yes | evidence:read | none | no | — | 10000 | Imported vulnerability scan findings. Reads already-collected evidence; collection itself uses request_collection |
+| `get_available_security_tools` | read | yes | testing:read | none | no | — | 10000 | Tools from the registry with confirmed licences and approved profiles |
+| `get_approved_test_targets` | read | yes | testing:read | none | no | — | 10000 | Targets with valid ownership proofs (ADR-0022) |
+| `get_security_test_status` | read | yes | testing:read | none | no | — | 10000 | Job status |
+| `get_security_test_results` | read | yes | testing:read | none | no | — | 10000 | Normalised results after the ingestion pipeline |
+| `validate_test_coverage` | read | yes | assessment:read | none | no | — | 10000 | Deterministic test coverage for the assessment |
+| `validate_compliance_rule` | read | yes | rules:evaluate | none | no | — | 10000 | Evaluate pinned rules for a requirement against current facts; no status change |
+| `save_customer_facts` | propose | yes | architecture:propose | appends customer_fact rows | no | 50 | 10000 | Record extracted facts. Label, trust and verification state are assigned by Core (ai_inference or customer_declaration), never by the model; sources must belong to the assessment |
+| `propose_architecture_version` | propose | yes | architecture:propose | creates unconfirmed architecture version | no | — | 10000 | Propose a new architecture version. Structure only; facts are referenced by id and keep the labels Core assigned |
+| `propose_profile` | propose | yes | architecture:propose | creates review task | yes | — | 10000 | Submit the Customer Environment Profile for customer confirmation |
+| `propose_scope_decision` | propose | yes | scope:propose | transition service | yes | — | 10000 | Scope decision with justification; guard G9; approval required |
+| `propose_applicability` | propose | yes | applicability:propose | transition service | no | — | 10000 | Applicability per requirement; N/A needs approval (guards G7, G8) |
+| `propose_evidence_requirements` | propose | yes | evidence:plan | creates evidence requirements | no | — | 10000 | Evidence requirements from pack definitions for gaps not covered by existing evidence |
+| `request_collection` | side_effect | yes | evidence:collect | queues collection job | no | 50 | 5000 | Request read-only collection through a verified connection of the assessment environment; capability must be one the connection advertises; Core authorizes and queues; no ARNs or URLs from the model |
+| `save_draft_document` | propose | yes | evidence:draft | creates draft evidence record | no | 20 | 10000 | Store an AI-prepared draft (trust level T0): DLP-checked, excluded from evidence retrieval by default, never implementation evidence; lineage of source evidence recorded |
+| `create_security_test_plan` | propose | yes | testing:plan | creates draft plan | no | — | 10000 | Plan using catalogue test ids and approved target ids only |
+| `request_test_approval` | side_effect | yes | testing:plan | creates review tasks | yes | — | 10000 | Create signatory and approver review tasks for a plan |
+| `submit_security_test` | side_effect | **no** | core-only | signed jobs queued to the testing account | yes | — | 10000 | NOT callable by the AI (SR-11). Core submits an authorized plan for signing when the lifecycle enters pending_test_results; listed for P12-S60 traceability |
+| `cancel_security_test` | side_effect | **no** | human-or-core-only | job cancelled | no | — | 10000 | NOT callable by the AI (SR-11). Humans cancel via the API (cancelTestJob); listed for P12-S60 traceability |
+| `save_draft_finding` | propose | yes | finding:propose | transition service | no | — | 10000 | Propose a finding status with rationale and citations; the transition service decides (ADR-0025) |
+| `propose_remediation` | propose | yes | finding:propose | creates draft remediation | no | — | 10000 | Remediation recommendation for a finding |
+| `propose_verification_result` | propose | yes | verification:propose | verification record; may create review task | no | — | 10000 | Verification graph output for the conclusion the run was started for (subject bound by Core, SR-10); disagreement or insufficiency escalates |
+| `generate_compliance_report` | side_effect | yes | report:generate | report job | no | — | 30000 | Assemble report data; only accepted conclusions shown as final; mandatory label |
+| `request_human_review` | side_effect | yes | review:request | creates review task | no | 10 | 10000 | Escalate an ambiguous or high-risk item; deduplicated per subject; reason shown as untrusted text |
+| `complete_run` | side_effect | yes | run:complete | advances lifecycle if conditions are met | no | — | 10000 | Signal graph-segment completion. Advisory only: Core evaluates its own exit predicates for the lifecycle state (LLD §4) and ignores the model outcome for advancement |
+| `post_assistant_message` | propose | yes | chat:post | stores and streams a chat message | no | 100 | 10000 | Assistant chat reply. Core applies DLP, restricted vocabulary and markup sanitisation, then streams in checked segments (ADR-0029) |
+| `ask_clarification` | propose | yes | chat:post | stores a clarification question | no | 50 | 10000 | Clarification question to the customer, linked to a required fact |
+| `submit_report_narrative` | propose | yes | report:generate | stores narrative section | no | 50 | 10000 | Narrative section for a draft report; Core sanitises (no images, no external references) and stores it as AI-generated draft text |
+
+Total 44 tools: 14 propose, 23 read, 7 side_effect; 2 not callable by the AI. All 28 tools named in P12-S60 are covered.
+
+## 3. Permission scopes
+
+Scopes are granted per graph in the OBO token (least privilege):
+
+| Graph | Scopes |
+|---|---|
+| Discovery | assessment:read, architecture:read, architecture:propose, evidence:search, evidence:read, catalogue:read, chat:post |
+| Scoping & Applicability | assessment:read, architecture:read, catalogue:read, knowledge:search, evidence:search, rules:evaluate, scope:propose, applicability:propose, chat:post |
+| Planning & Collection | assessment:read, catalogue:read, evidence:plan, evidence:collect, evidence:draft, testing:read, testing:plan |
+| Validation & Gaps | assessment:read, evidence:read, evidence:search, knowledge:search, rules:evaluate, testing:read, finding:propose, review:request |
+| Verification | assessment:read, evidence:read, rules:evaluate, verification:propose |
+| Reporting | assessment:read, report:generate |
+| All | run:complete |
+
+`core-only` and `human-or-core-only` permissions are never placed in an OBO token.

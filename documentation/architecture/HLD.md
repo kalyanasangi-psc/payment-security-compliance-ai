@@ -81,8 +81,8 @@ See **D06**. Core's lifecycle state machine (ADR-0025) implements P05-S26 and st
 | Unit | Runtime | Responsibilities | Data access |
 |---|---|---|---|
 | Web Portal | React SPA (CloudFront/S3) | Customer, Assessor/Lab, Admin areas (ADR-0016) | None |
-| Core SaaS Backend | Java 21, Spring Boot 3, EKS | Business state, lifecycle, guarded transitions, retrieval, rules, coverage, authorization, connections, reporting, commercial | Only unit with tenant-data DB credentials (ADR-0021) |
-| AI Orchestration Service | Python, LangGraph, EKS | Graphs, verification graph, LLM gateway, AI guardrails, indexing jobs | Own checkpoint DB only |
+| Core SaaS Backend | Java 25, Spring Boot 4.2, EKS (ADR-0031) | Business state, lifecycle, guarded transitions, retrieval, rules, coverage, authorization, connections, reporting, commercial | Only unit with tenant-data DB credentials (ADR-0021) |
+| AI Orchestration Service | Python 3.13, LangGraph, EKS | Graphs, verification graph, LLM gateway, AI guardrails, indexing jobs | Own checkpoint DB only |
 | Evidence Collection Service | **Python**, EKS + Fargate parser tasks | Upload, quarantine, scan, microVM parsing, DLP service, collectors (egress tier) | Through Core APIs; DLP stage is sole writer to evidence bucket |
 | Security Testing Service | Java, EKS (core account) | Authorization and job signing, job manager, status and result intake | Through Core APIs |
 | Security Testing Workers | Testing account: worker manager + Fargate / ephemeral EC2 tasks | Adapter + tool execution | None (presigned URLs only) |

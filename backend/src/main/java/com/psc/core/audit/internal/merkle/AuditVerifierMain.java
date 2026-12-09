@@ -1,0 +1,94 @@
+package com.psc.core.audit.internal.merkle;
+
+import java.io.IOException;
+import java.io.PrintStream;
+import java.nio.file.Path;
+import java.sql.DriverManager;
+import java.sql.SQLException;
+import java.time.Duration;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import tools.jackson.databind.json.JsonMapper;
+
+/**
+ * Audit verifier command (ADR-0017 amendment 1): {@code ./gradlew auditVerify}. Connects as the
+ * read-only {@code psc_audit_verifier} role. Environment: {@code PSC_DB_URL}, {@code
+ * PSC_DB_AUDIT_VERIFIER_USER} (default {@code psc_audit_verifier}), {@code
+ * PSC_DB_AUDIT_VERIFIER_PASSWORD}, {@code PSC_AUDIT_ANCHOR_DIR}, optional {@code
+ * PSC_AUDIT_BACKLOG_LIMIT} (ISO-8601 duration, default PT15M), {@code PSC_AUDIT_CONFIRM_DELAY}
+ * (default PT30S, before liveness findings are re-checked). Prints a JSON report; exit 0 =
+ * verified, 1 = mismatch, 2 = environment error. Run the class directly (not through Gradle) to
+ * keep the exit codes.
+ */
+public final class AuditVerifierMain {
+
+  private static final JsonMapper JSON = JsonMapper.builder().build();
+
+  private AuditVerifierMain() {}
+
+  public static void main(String[] args) {
+    PrintStream out = System.out;
+    int code = 2;
+    boolean reported = false;
+    try {
+      code = run(System.getenv(), out);
+      reported = true;
+    } finally {
+      if (!reported) {
+        // Any other failure still prints a report and exits 2 (re-review 2, N7).
+        out.println(
+            "{\"tool\":\"audit-verifier\",\"status\":\"error\",\"message\":\"unexpected error\","
+                + "\"problems\":[]}");
+      }
+      System.exit(code);
+    }
+  }
+
+  static int run(Map<String, String> env, PrintStream out) {
+    Map<String, Object> report = new LinkedHashMap<>();
+    report.put("tool", "audit-verifier");
+    try {
+      String url = required(env, "PSC_DB_URL");
+      String user = env.getOrDefault("PSC_DB_AUDIT_VERIFIER_USER", "psc_audit_verifier");
+      String password = required(env, "PSC_DB_AUDIT_VERIFIER_PASSWORD");
+      Duration backlog = Duration.parse(env.getOrDefault("PSC_AUDIT_BACKLOG_LIMIT", "PT15M"));
+      Duration confirm = Duration.parse(env.getOrDefault("PSC_AUDIT_CONFIRM_DELAY", "PT30S"));
+      AuditVerifier verifier =
+          new AuditVerifier(
+              () -> DriverManager.getConnection(url, AuditBatchJob.properties(user, password)),
+              new LocalAnchorStore(Path.of(required(env, "PSC_AUDIT_ANCHOR_DIR"))),
+              backlog,
+              confirm);
+      AuditVerifier.Report result = verifier.verify();
+      report.put("status", result.verified() ? "verified" : "mismatch");
+      report.put("chains", result.chains());
+      report.put("batches", result.batches());
+      report.put("problems", result.problems());
+      out.println(JSON.writeValueAsString(report));
+      return result.verified() ? 0 : 1;
+    } catch (SQLException
+        | IOException
+        | IllegalArgumentException
+        | java.time.format.DateTimeParseException
+        | java.io.UncheckedIOException
+        | IllegalStateException
+        | ArithmeticException e) {
+      report.put("status", "error");
+      report.put("message", "environment error");
+      // The exception type only: messages may carry data.
+      report.put("errorType", e.getClass().getSimpleName());
+      report.put("problems", List.of());
+      out.println(JSON.writeValueAsString(report));
+      return 2;
+    }
+  }
+
+  private static String required(Map<String, String> env, String name) {
+    String value = env.get(name);
+    if (value == null || value.isBlank()) {
+      throw new IllegalArgumentException(name + " is required");
+    }
+    return value;
+  }
+}

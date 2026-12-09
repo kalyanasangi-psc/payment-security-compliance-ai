@@ -71,3 +71,49 @@ Key question for every tool: **may we run it as part of a multi-tenant commercia
 1. Legal review of Nmap NPSL, Semgrep rules licence, Greenbone feed, Burp/Nessus service-provider terms and Terraform BUSL. These are the highest-impact items.
 2. Record the confirmed licence, version and review date per tool in the Security Tool Capability Registry (§41 "Licensing requirements").
 3. CI licence-compliance gate (§66) uses this register as its allowlist.
+
+## 5. Development tooling and dependency licence policy (increment 1.1, 2026-11-30)
+
+| Tool | Licence (from package metadata) | Use |
+|---|---|---|
+| Homebrew | BSD-2-Clause | Package manager (workstation) |
+| Eclipse Temurin 25 | GPL-2.0 with Classpath Exception | JDK |
+| Node.js 26 | MIT | Frontend and docs tooling runtime |
+| uv | MIT OR Apache-2.0 | Python toolchain |
+| Gitleaks | MIT | Secret scanning |
+| Semgrep CE | LGPL-2.1 (engine) | SAST with **self-authored rules only** (`ci-cd/semgrep/`); registry rules not used until their licence is verified |
+| Trivy | Apache-2.0 | SCA, misconfiguration and secret scanning |
+| Syft | Apache-2.0 | SBOM (Python, frontend) |
+| CycloneDX Gradle plugin | Apache-2.0 | SBOM with licences (backend) |
+| Colima | MIT | Local container runtime (Docker Desktop not used — subscription terms) |
+| Docker CLI | Apache-2.0 | Container client |
+| Mermaid CLI | MIT (bundles Chromium via Puppeteer, Apache-2.0) | Diagram render check |
+| license-checker-rseidelsohn, pip-licenses | BSD-3-Clause, MIT | Licence gate readers |
+
+**Licence gate policy** (`ci-cd/licence-policy.json`, enforced by `make licences`):
+- **Allowed:** permissive licences (MIT, BSD, Apache-2.0, ISC, PSF, Unlicense, CC0, Zlib, …) plus OFL-1.1 and CC-BY-3.0/4.0 (fonts and data files in tooling).
+- **Allowed with notice — pending legal confirmation:** weak copyleft used unmodified as separate libraries (EPL-1.0/2.0, LGPL-2.1, MPL-2.0, GPL-2.0 with Classpath Exception). Current runtime cases: logback (EPL-2.0 OR LGPL-2.1), jakarta.annotation-api (EPL-2.0 OR GPL-2.0-with-CE), lightningcss (MPL-2.0, frontend build), pathspec (MPL-2.0, Python dev). Licence notices must ship with distributed artefacts.
+- **Restricted (fail in shipped code, warning in internal tooling):** strong copyleft (GPL without exception, LGPL-3.0, EUPL, OSL, CDDL).
+- **Forbidden (always fail):** AGPL, SSPL, BUSL-1.1, Commons Clause, non-commercial Creative Commons.
+- **Unknown licences fail** unless an exception with reason and approver is added to `ci-cd/licence-exceptions.json`.
+
+## 6. Increment 1.2b additions (2026-12-01)
+
+| Component | Version | Licence | Scope | Note |
+|---|---|---|---|---|
+| com.webauthn4j:webauthn4j-core (+ -core-async, -metadata, -appattest) | 0.32.0.RELEASE | Apache-2.0 | Runtime | WebAuthn verification (ADR-0032) |
+| org.jetbrains:annotations | 26.1.0 | Apache-2.0 | Compile-only | Nullability annotations in webauthn4j signatures |
+| com.webauthn4j:webauthn4j-test | 0.32.0.RELEASE | Apache-2.0 | Test | Emulated authenticator |
+| org.bouncycastle:bcprov / bcpkix / bcutil (jdk18on) | 1.86 | MIT text (POM names it "Bouncy Castle Licence") | Test | Transitive of webauthn4j-test; recorded as approved per-package exceptions in `ci-cd/licence-exceptions.json` (product owner, 2026-12-01); production use needs a new review |
+
+## 7. Increment 1.4 additions (2026-12-01)
+
+| Component | Version | Licence | Scope | Note |
+|---|---|---|---|---|
+| dev.cel:cel (+ common, compiler, runtime, protobuf, v1alpha1) | 0.15.0 | Apache-2.0 | Runtime | CEL rules runtime (ADR-0007 amendment 1) |
+| com.google.guava, com.google.protobuf:protobuf-java, org.antlr:antlr4-runtime | as locked | Apache-2.0 / BSD-3-Clause | Runtime | Transitive of cel-java; passed the licence gate |
+| com.google.re2j:re2j | 1.8 | "Go License" = BSD-3-Clause text | Runtime | Transitive of cel-java; **approved per-package exception** (product owner, 2026-12-01) in `ci-cd/licence-exceptions.json` |
+| com.networknt:json-schema-validator | 3.0.9 | Apache-2.0 | Runtime (SDK) | Pack schema validation; remote fetching disabled |
+| org.assertj:assertj-core | 3.27.7 | Apache-2.0 | Test | 3.27.6 rejected by the SCA gate (CVE-2026-24400) |
+
+The licence gate skips first-party components (`com.psc` group, e.g. the composite-build pack SDK), as it already does for own npm and Python packages.

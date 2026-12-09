@@ -1,0 +1,6 @@
+# Ruff settings for repository scripts (ci-cd/, tools/). Services have their own pyproject settings.
+line-length = 130
+target-version = "py39"
+
+[lint]
+select = ["E", "F", "W", "I", "B", "S", "UP"]

@@ -17,3 +17,5 @@
 **Compliance.** Honest deletion claim (AR-06).
 **Cost.** Multi-region key per tenant ≈ 2 keys/tenant (verify pricing).
 **Requirement impact.** FR-TEN-03, FR-TEN-05, FR-IAM-04, NFR-SEC-01/03, NFR-PRV-04.
+
+**Rev 3 · 2026-11-30 (SR-15).** Correction: RDS/Aurora storage, snapshots and PITR are encrypted with a **cell database key** (one per instance), not tenant keys. Tenant crypto-shred covers S3 objects, connector secrets, encrypted columns, checkpoints and LLM traces; database rows, chunks and embeddings in backups are removed only by **backup expiry** (≤ 35 days). The evidence bucket is versioned (required for replication); purges delete **all object versions in both regions**. A DLP-miss runbook records any prohibited data that may persist in backups in a register with its expiry date. The evidence-chunk tables may use a separate database with shorter PITR (decision at Phase 1).

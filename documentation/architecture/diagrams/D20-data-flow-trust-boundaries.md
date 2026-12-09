@@ -53,7 +53,7 @@ flowchart LR
         LA[("Log archive, audit anchors")]
         MAIL["Email service"]
     end
-    U -->|"TLS, platform token"| W --> C
+    U -->|"TLS, session cookie + CSRF"| W --> C
     U -->|"chat via Core"| W
     F -->|"presigned POST"| Q --> P -->|"parse output"| Q
     Q -->|"parse output as data"| D -->|"cleaned only"| E
@@ -68,7 +68,8 @@ flowchart LR
     T -->|"authorized traffic"| X
     T --> RQ -->|"pulled by ingestion"| Q
     C -->|"start collection"| COL
-    SM --> COL
+    SM -->|"read by Core only"| C
+    C -->|"short-lived job credentials"| COL
     COL --> PRX --> X
     COL -->|"output"| Q
     OPS -->|"admin listener, JIT support"| C

@@ -23,3 +23,7 @@
 **Security.** The most injection-exposed service cannot reach tenant data except through Core's authorization.
 **Cost.** Extra node groups; Network Firewall endpoints.
 **Requirement impact.** FR-IAM-04, FR-KNOW-03, NFR-SEC-01.
+
+**Rev 2 · 2026-11-30 (SR-19).** The checkpoint database runs on a **separate RDS instance/cluster** with its own security group; only AI pods reach it, and AI pods have no network path to the business database instance. Platform-wide jobs (audit batcher, pack advisory fan-out, provisioning) run under dedicated roles that set tenant context per tenant they process; **no application role has BYPASSRLS**. NetworkPolicy enforcement for pods using security groups for pods is verified in the reachability gate for the pinned VPC CNI version.
+
+**Rev 3 · 2026-11-30 (verified behaviour).** NetworkPolicy and security groups for pods are supported together only when the VPC CNI runs with `POD_SECURITY_GROUP_ENFORCING_MODE=standard`; the default strict mode routes pod traffic so it is not subject to network-policy enforcement. The clusters therefore use **standard** mode and a VPC CNI version at or above the minimum the EKS user guide lists for network policy; the reachability gate verifies that NetworkPolicy is enforced for SG-for-pods pods.

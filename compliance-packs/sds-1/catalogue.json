@@ -1,0 +1,76 @@
+{
+  "schemaVersion": "1.0",
+  "packId": "sds-1",
+  "packVersion": "0.1.0",
+  "standardVersion": "1.0",
+  "fullTextPermitted": true,
+  "requirements": [
+    {
+      "requirementId": "SDS-1",
+      "level": 1,
+      "shortTitle": "Protect demo data",
+      "sourceRef": {
+        "documentId": "SDS-STD",
+        "documentVersion": "1.0",
+        "location": "1"
+      },
+      "critical": false,
+      "assessable": false,
+      "testingProcedures": []
+    },
+    {
+      "requirementId": "SDS-1.1",
+      "parentId": "SDS-1",
+      "level": 2,
+      "shortTitle": "Encrypt demo data at rest",
+      "sourceRef": {
+        "documentId": "SDS-STD",
+        "documentVersion": "1.0",
+        "location": "1.1"
+      },
+      "normativeText": "Demo data stores are encrypted at rest.",
+      "critical": true,
+      "testingProcedures": [
+        {
+          "procedureId": "SDS-1.1.a",
+          "sourceRef": {
+            "documentId": "SDS-STD",
+            "documentVersion": "1.0",
+            "location": "1.1.a"
+          },
+          "procedureTypes": [
+            "configuration_evidence",
+            "document_review"
+          ]
+        }
+      ]
+    },
+    {
+      "requirementId": "SDS-1.2",
+      "parentId": "SDS-1",
+      "level": 2,
+      "shortTitle": "Review keys annually",
+      "sourceRef": {
+        "documentId": "SDS-STD",
+        "documentVersion": "1.0",
+        "location": "1.2"
+      },
+      "normativeText": "Encryption keys are reviewed at least annually.",
+      "critical": false,
+      "testingProcedures": [
+        {
+          "procedureId": "SDS-1.2.a",
+          "sourceRef": {
+            "documentId": "SDS-STD",
+            "documentVersion": "1.0",
+            "location": "1.2.a"
+          },
+          "procedureTypes": [
+            "interview",
+            "document_review"
+          ]
+        }
+      ]
+    }
+  ]
+}

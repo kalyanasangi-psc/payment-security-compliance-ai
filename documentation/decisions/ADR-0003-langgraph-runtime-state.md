@@ -23,3 +23,5 @@
 **Scalability.** Stateless graph workers; checkpoint DB sized separately.
 **Requirement impact.** FR-AI-01…05, FR-AI-10.
 **Consequences.** Graph versions must stay compatible with in-flight checkpoints; migration procedure in LLD.
+
+**Rev 3 · 2026-11-30.** Checkpoint metadata is stored as plain JSON (not encrypted by the serializer); only identifiers may enter `configurable`/run metadata (ADR-0018 rev 4).

@@ -1,0 +1,25 @@
+{
+  "permissions": {
+    "deny": [
+      "Read(./knowledge-base/authoritative/**)",
+      "Edit(./knowledge-base/authoritative/**)",
+      "Write(./knowledge-base/authoritative/**)",
+      "Edit(./documentation/requirements/MASTER_PRODUCT_REQUIREMENTS_*.md)",
+      "Write(./documentation/requirements/MASTER_PRODUCT_REQUIREMENTS_*.md)"
+    ]
+  },
+  "hooks": {
+    "PostToolUse": [
+      {
+        "matcher": "Edit|Write",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"$CLAUDE_PROJECT_DIR\"/ci-cd/scripts/claude-post-edit.sh",
+            "timeout": 120
+          }
+        ]
+      }
+    ]
+  }
+}

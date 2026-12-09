@@ -11,18 +11,18 @@
     "versionNo": { "type": "integer", "minimum": 1 },
     "supersedesVersionNo": { "type": "integer", "minimum": 1 },
     "environmentId": { "$ref": "common.schema.json#/$defs/uuid" },
-    "architectureVersionId": { "$ref": "common.schema.json#/$defs/uuid" },
+    "architectureVersionId": { "oneOf": [ { "$ref": "common.schema.json#/$defs/uuid" }, { "type": "null" } ], "description": "Null until architecture profiles exist (Phase 2; ADR-0025 amendment 1)." },
     "packs": { "type": "array", "minItems": 1, "items": { "type": "object", "required": ["packId", "packVersion", "advisory"], "properties": { "packId": { "$ref": "common.schema.json#/$defs/identifier" }, "packVersion": { "$ref": "common.schema.json#/$defs/semver" }, "advisory": { "type": "boolean", "description": "True if the pinned pack version is under a defect advisory (FR-PACK-10)." } }, "additionalProperties": false } },
     "pins": {
       "type": "object",
       "required": ["rulesRuntime", "knowledgeVersion", "workflowVersion", "promptSetVersion", "modelConfiguration", "dlpRecogniserVersion"],
       "properties": {
         "rulesRuntime": { "$ref": "common.schema.json#/$defs/semver" },
-        "knowledgeVersion": { "type": "string", "maxLength": 64 },
+        "knowledgeVersion": { "type": ["string", "null"], "maxLength": 64 },
         "workflowVersion": { "$ref": "common.schema.json#/$defs/semver" },
-        "promptSetVersion": { "$ref": "common.schema.json#/$defs/semver" },
-        "modelConfiguration": { "type": "string", "maxLength": 128 },
-        "dlpRecogniserVersion": { "$ref": "common.schema.json#/$defs/semver" }
+        "promptSetVersion": { "oneOf": [ { "$ref": "common.schema.json#/$defs/semver" }, { "type": "null" } ] },
+        "modelConfiguration": { "type": ["string", "null"], "maxLength": 128 },
+        "dlpRecogniserVersion": { "oneOf": [ { "$ref": "common.schema.json#/$defs/semver" }, { "type": "null" } ] }
       },
       "additionalProperties": false
     },
@@ -54,7 +54,8 @@
         "remediation": { "$ref": "#/$defs/remediationStatus" },
         "approval": { "$ref": "#/$defs/approvalStatus" },
         "humanAcceptance": { "type": "object", "required": ["acceptedBy", "acceptedAt"], "properties": { "acceptedBy": { "$ref": "common.schema.json#/$defs/identifier" }, "acceptedAt": { "$ref": "common.schema.json#/$defs/dateTime" } }, "additionalProperties": false },
-        "verificationId": { "$ref": "common.schema.json#/$defs/uuid" }
+        "verificationId": { "$ref": "common.schema.json#/$defs/uuid" },
+        "etag": { "type": "string", "description": "API view only: value for If-Match on proposals and acceptance." }
       },
       "allOf": [
         { "if": { "properties": { "finding": { "const": "satisfied" } } }, "then": { "properties": { "applicability": { "enum": ["applicable", "conditionally_applicable"] }, "evidenceValidation": { "const": "sufficient" } } } },

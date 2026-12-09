@@ -1,0 +1,73 @@
+package com.psc.core.shared.web;
+
+import java.nio.charset.StandardCharsets;
+import java.util.Base64;
+import java.util.Optional;
+import java.util.UUID;
+
+/** Opaque keyset cursors. Malformed cursors are rejected with 400. */
+public final class Cursors {
+
+  public static final int DEFAULT_LIMIT = 50;
+  public static final int MAX_LIMIT = 200;
+
+  private Cursors() {}
+
+  public static String encode(String value) {
+    return Base64.getUrlEncoder()
+        .withoutPadding()
+        .encodeToString(value.getBytes(StandardCharsets.UTF_8));
+  }
+
+  public static Optional<UUID> decodeUuid(String cursor) {
+    return decode(cursor).map(Cursors::parseUuid);
+  }
+
+  public static Optional<Long> decodeLong(String cursor) {
+    return decode(cursor).map(Cursors::parseLong);
+  }
+
+  public static int limit(Integer requested) {
+    if (requested == null) {
+      return DEFAULT_LIMIT;
+    }
+    if (requested < 1 || requested > MAX_LIMIT) {
+      throw ApiException.badRequest("INVALID_LIMIT", "limit must be between 1 and 200");
+    }
+    return requested;
+  }
+
+  public static Optional<String> decode(String cursor) {
+    if (cursor == null) {
+      return Optional.empty();
+    }
+    if (cursor.length() > 512) {
+      throw invalid();
+    }
+    try {
+      return Optional.of(new String(Base64.getUrlDecoder().decode(cursor), StandardCharsets.UTF_8));
+    } catch (IllegalArgumentException e) {
+      throw invalid();
+    }
+  }
+
+  private static UUID parseUuid(String value) {
+    try {
+      return UUID.fromString(value);
+    } catch (IllegalArgumentException e) {
+      throw invalid();
+    }
+  }
+
+  private static long parseLong(String value) {
+    try {
+      return Long.parseLong(value);
+    } catch (NumberFormatException e) {
+      throw invalid();
+    }
+  }
+
+  private static ApiException invalid() {
+    return ApiException.badRequest("INVALID_CURSOR", "cursor is not valid");
+  }
+}

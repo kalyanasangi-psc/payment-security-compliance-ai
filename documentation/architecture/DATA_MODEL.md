@@ -128,6 +128,73 @@ Columns: owner module · T = tenant-scoped · versioning · retention class (§5
 
 Total: the 52 entities of P12-S59 plus 11 supporting entities (10 marked *added*, 1 *projection*).
 
+### 2.9 Physical notes (increment 1.2)
+
+Implemented in `backend/src/main/resources/db/migration/` (Flyway, schema `psc`):
+
+| Aspect | Implementation |
+|---|---|
+| Roles | `psc_owner` owns objects and runs migrations; `psc_app` is the runtime role (NOSUPERUSER, NOBYPASSRLS, not owner). Production roles are created by IaC; `backend/src/test/resources/db/init/00-roles.sql` is local/test only |
+| Platform tables (no tenant RLS) | `tenant`, `identity_provider` (`issuer`, `idp_key` → tenant), `platform_audit_event`, `oauth_login_request`, `SPRING_SESSION*` |
+| `app_user` (FORCE RLS, policy `tenant_scoped_users`) | Unique `(identity_provider_id, subject)`; email is never a join key. Visible only as self (`app.user_id`), as a member of the active tenant, or as a user of the active tenant's IdPs; inserts only for an IdP of the active tenant |
+| Tenant tables (ENABLE + FORCE RLS, policy `tenant_isolation` on `app.tenant_id` for USING and WITH CHECK) | `membership`, `invitation`, `organization`, `product`, `environment`, `idempotency_key`, `audit_event`; children reference parents by composite `(tenant_id, id)` keys |
+| Tenant and user settings | Set only by `TenantAwareTransactionManager` with `set_config('app.tenant_id' / 'app.user_id', ?, true)` at transaction start; empty when no context (policies then match no rows). `TenantJdbc` refuses statements if the bound tenant changed inside the transaction |
+| Cross-tenant read | `user_memberships()` SECURITY DEFINER (owner), no parameter: reads `app.user_id`; minimal columns; active tenants and validity windows only (an immediate grant, `valid_from = created_at`, counts as started; ADR-0028 amendment 1); `is_home` recomputed from the user's IdP tenant |
+| Home membership | At most one per user (partial unique index) and only in the tenant of the user's IdP (trigger `membership_home_check`); entering any other tenant needs step-up |
+| Housekeeping | `purge_login_requests(batch)`, `purge_idempotency_keys(batch)` (SECURITY DEFINER, bounded) run by a scheduled job; idempotency keys kept 24 h |
+| Audit | `audit_event` / `platform_audit_event` insert-only: triggers reject UPDATE, DELETE and TRUNCATE for every role; `psc_app` has INSERT/SELECT only |
+| Membership scope | `membership.scope` is explicit and CHECK-constrained: `{"type":"tenant"}` (default) or `{"type":"products","productIds":[1..500 ids]}`; anything else is rejected, and unparseable values grant no products (fail closed). Tenant-wide lists (audit events, members) and creates of organizations/products need a tenant-wide membership |
+
+### 2.10 Physical notes (increment 1.2b, ADR-0032)
+
+| Aspect | Implementation (Flyway V3) |
+|---|---|
+| `webauthn_credential` | Per user (no tenant); FORCE RLS `own_credentials` on `app.user_id`; public key material only (attested credential data, counter, AAGUID, transports); status active/suspended/revoked |
+| `step_up_challenge` | Per user and tenant (RLS on both); bound to session hash, membership, purpose, action, resource and digest; single-use (`used_at`), TTL 120 s, purged an hour after expiry |
+| `stepup_recovery_request` | Tenant RLS (home tenant of the requester); one open request per user; requester cannot decide (CHECK); 24 h cool-down via `eligible_at` |
+| `outbox_event` | Tenant RLS; app role INSERT only; envelopes follow `common-event.schema.json` (ids only) |
+| Invitations | `guest`, `approved_by`, `scope`, `valid_to`, `cancelled_at`; ASCII emails; members bound to the tenant IdP, guests to the email + platform-verified domain of the guest's IdP |
+| `identity_provider.verified_domains` | Email domains the platform verified for the IdP; required for guest acceptance (TM-59) |
+| Definer functions | `my_guest_invitations()`, `accept_guest_invitation(id, correlation)` (writes membership, audit and outbox in the inviting tenant atomically; re-activates an expired guest membership), `approve_step_up_recovery(...)` (checks the approver is an active tenant-wide org_admin and the requester's home membership), `tenant_member_credential_status()`, `purge_step_up_challenges(batch)`; owner-only write policies exist solely for these functions |
+
+### 2.11 Physical notes (increment 1.4, ADR-0033)
+
+| Aspect | Implementation (Flyway V4) |
+|---|---|
+| Platform pack tables (no tenant column) | `standard_source` (machine-readable register), `compliance_pack`, `pack_version` (state, bundle SHA-256, signing key id, signature, manifest, ranges, installer), `pack_artefact` (every pack file verbatim, generic — no pack-specific columns), `requirement` (enumeration source with ordinal, critical, assessable), `testing_procedure`, `rule_version` (definition, runtime range), `rules_runtime_version` (version, library digest, fact-schema digest), `pack_advisory` (append-only) |
+| Privileges | `psc_app`: SELECT only on platform pack tables; writes only by the `psc_pack_admin` operator role (insert, plus state changes on `pack_version`) |
+| Immutability | Triggers reject changes to pack content, requirements, rule versions and advisories; only `pack_version.state` changes; one published version per pack (partial unique index) |
+| Tenant tables (FORCE RLS) | `pack_entitlement` (operator role has its own policy to grant/revoke for any tenant); `rule_evaluation` (rule version, runtime version, SHA-256 of canonical inputs, status, outcome, reason; insert-only) |
+| Not stored | Pack signing private keys (never in the database or repository); evidence content in rule evaluations (only an input digest) |
+
+### 2.12 Physical notes (increment 1.3, ADR-0025 amendment 1)
+
+| Aspect | Implementation (Flyway V5) |
+|---|---|
+| Tenant tables (FORCE RLS) | `assessment`, `assessment_version` (lifecycle state, exact pins, row version for the ETag, `immutable_at` + `closed_reason`), `assessment_pack` (one pinned pack version per version in Phase 1), `requirement_status` (seven dimensions + approval + acceptance + verification id, row version), `status_proposal`, `requirement_status_history`, `lifecycle_history`, `scope_decision`, `review_task` |
+| Write path | `psc_app` has SELECT only on `requirement_status` and its history. Rows are created by `enumerate_requirement_status()` (assessable catalogue requirements, initial values) and changed only by `apply_requirement_transition()` / `record_requirement_acceptance()`, which append history in the same statement and refuse stale row versions. These definer functions stay inside the caller's tenant (no owner policy on `requirement_status`) |
+| Database backstops | CHECKs mirror the schema's `allOf` rules (Satisfied needs resolved applicability, sufficient validation, a verification for critical requirements, no blocked test; not_applicable finding needs not_applicable applicability); decided reviews never change; decider ≠ requester |
+| Immutability (gate 20) | A closed version (completed, superseded, cancelled) refuses inserts and updates of its statuses, proposals, history, scope decisions and review tasks (except the request for its next version); the version row only moves approved_readiness → monitoring |
+| Cross-tenant functions | `create_advisory_review_tasks()` (pack operator, FR-PACK-10) and `requeue_expired_review_tasks()` (housekeeping, FR-REV-03a) use narrow owner policies |
+
+### 2.13 Physical notes (increment 1.3b, ADR-0017 amendment 1)
+
+| Aspect | Implementation (Flyway V6) |
+|---|---|
+| Commitment columns | `salt uuid` and `txid xid8` on `audit_event`, `platform_audit_event`, `requirement_status_history`, `lifecycle_history`, always set by a BEFORE INSERT trigger (callers cannot choose them) |
+| `audit_batch` | Chain (`platform` or `tenant:<uuid>`), batch number, xid range `[from, to)`, leaf count, Merkle root, previous and chained root, algorithm `psc-audit-v1`, anchor key, `anchored_at` (set once); insert-only otherwise; FORCE RLS (tenants see only their chain) |
+| Roles | `psc_audit` (batcher): read-only on the four audited tables, insert on `audit_batch`, `anchored_at` once, insert on `platform_audit_event` for anchor conflicts. `psc_audit_verifier`: read-only. No owner policy or definer function added |
+| Anchors | Write-once files `chains/<chain>/<batch_no>.json` (canonical JSON) in a local directory in Phase 1; S3 Object Lock in the log-archive account from 1.7 |
+
+### 2.14 Physical notes (increment 1.3c, ADR-0034 and amendments 1–2)
+
+| Aspect | Implementation (Flyway V7, V8) |
+|---|---|
+| Platform tables (no tenant column) | `platform_operator` (workforce issuer + subject, email, first/last seen, `status` pending/active/disabled, `approved_roles` set at activation, `status_generation` maintained by trigger on every status or role change; effective roles = IdP groups at sign-in ∩ approved roles); `operator_bootstrap` (single row ever: the one-time bootstrap); `operator_webauthn_credential`, `operator_step_up_challenge` (same shape as the tenant-user tables, bound to the admin session); `admin_request` (kind incl. `operator_activation`, payload + SHA-256, requester, idempotency key, status, decider, result, 24 h expiry); `admin_idempotency` (operator-scoped, key reserved before the action with a per-request token); `ADMIN_SPRING_SESSION*` (admin sessions); `pack_write_grant` (owner-only: one write grant per admin pack action, bound to its transaction, kind, pack, version and digest; amendment 2) |
+| Database backstops | `admin_request`: CHECK decider ≠ requester; CHECK decided status ⇔ decider and time set; insert trigger sets creation time, expiry and `pending`; update/delete trigger refuses any change once decided and any change to the request's content. `identity_provider`: a verified domain belongs to one IdP (trigger for admin sessions, advisory lock). `oauth_login_request.listener` (customer/admin) |
+| Roles | `psc_admin` (admin listener only, own pool): operator tables and admin sessions (column-level UPDATE grants); SELECT on the pack tables and `pack_entitlement` (read policy); pack writes only through the gated `admin_pack_*` functions under a write grant from `admin_begin_pack_write` (two-person install/withdrawal) or `admin_begin_pack_action` (single-operator step-up actions) (amendment 2); SELECT on `tenant` and `identity_provider`; EXECUTE on `admin_provision_tenant` and `admin_change_idp_domains`, the only tenant-side write path (each needs a pending request of its kind whose requester and decider are different active operators with the approved role and a key; validates the payload and closes the request); insert on `platform_audit_event`. No direct write to tenant tables. `psc_app` has no privilege on the operator, admin or admin-session tables |
+| Attribution | `pack_version.installed_by` holds the requester and approver operator ids; platform audit details hold every acting identity; admin audit rows commit with the admin action |
+
 ## 3. Assessment status model (P06-S33)
 
 Seven independent dimensions per requirement, plus the assessment lifecycle. Each dimension changes only through Core's transition service (ADR-0025).
@@ -139,7 +206,7 @@ Seven independent dimensions per requirement, plus the assessment lifecycle. Eac
 | Evidence validation | not_validated · sufficient · insufficient · missing · outdated · conflicting · invalid · specialist_review_required |
 | Security testing | not_required · planned · awaiting_authorization · authorized · running · pending_results · completed · blocked · cancelled |
 | Finding | not_assessed · assessment_in_progress · satisfied · not_satisfied · insufficient_evidence · missing_evidence · conflicting_evidence · not_applicable · undetermined · blocked · specialist_review_required · assessor_review_required |
-| Remediation | none · open · in_progress · closure_submitted · closed |
+| Remediation | none · open · in_progress · closure_submitted · closed · accepted_risk_not_permitted |
 | Approval | not_required · pending · accepted · rejected · superseded |
 
 ### 3.1 Finding transitions (guarded)
@@ -176,7 +243,7 @@ Guard rules (enforced in the transition service and mirrored in `assessment.sche
 
 ### 3.2 Assessment lifecycle
 
-created → discovery → profile_confirmation → scoping → scope_review → applicability → planning → collection → testing_authorization → pending_test_results → validation → verification → gap_analysis → reporting → remediation → final_review → approved_readiness → monitoring (and cancelled). Back-edges follow D06. Completion (`approved_readiness`) is blocked while coverage gaps, unresolved conditional applicability or pending approvals remain (FR-ASM-07, FR-COV-03).
+created → discovery → profile_confirmation → scoping → scope_review → applicability → planning → collection → testing_authorization → pending_test_results → validation → verification → gap_analysis → reporting → remediation → final_review → approved_readiness → monitoring (and cancelled). Back-edges follow D06. In Phase 1 a person moves the lifecycle through a guarded transition operation; Core computes each exit predicate and records it in `lifecycle_history` (ADR-0025 amendment 1). Completion (`approved_readiness`) is blocked while coverage gaps, unresolved conditional applicability or pending approvals remain (FR-ASM-07, FR-COV-03).
 
 ## 4. Domain ERDs
 

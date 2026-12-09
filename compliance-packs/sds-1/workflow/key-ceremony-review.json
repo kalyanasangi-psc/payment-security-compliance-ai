@@ -1,0 +1,11 @@
+{
+  "schemaVersion": "1.0",
+  "extensionId": "sds-key-review",
+  "hookPoint": "before_final_review",
+  "condition": "assessment.has_hsm == true",
+  "action": {
+    "kind": "specialist_review",
+    "taskType": "cryptographic",
+    "description": "Specialist review of key management evidence"
+  }
+}

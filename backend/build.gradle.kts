@@ -1,0 +1,159 @@
+// Core SaaS backend (ADR-0001 modular monolith; versions per ADR-0031).
+plugins {
+    java
+    checkstyle
+    id("org.springframework.boot") version "4.2.0"
+    id("io.spring.dependency-management") version "1.1.7"
+    id("com.diffplug.spotless") version "8.12.0"
+    id("org.cyclonedx.bom") version "3.6.1"
+}
+
+group = "com.psc"
+version = "0.1.0-SNAPSHOT"
+
+java {
+    toolchain {
+        languageVersion = JavaLanguageVersion.of(25)
+    }
+}
+
+repositories {
+    mavenCentral()
+}
+
+// Locked dependency versions (gradle.lockfile) let SCA tools see the full Java dependency graph.
+dependencyLocking {
+    lockAllConfigurations()
+}
+
+tasks.register("resolveAndLockAll") {
+    notCompatibleWithConfigurationCache("Resolves all configurations to write lock state")
+    doFirst {
+        require(gradle.startParameter.isWriteDependencyLocks) { "Run with --write-locks" }
+    }
+    doLast {
+        configurations.filter { it.isCanBeResolved }.forEach { it.resolve() }
+    }
+}
+
+dependencies {
+    implementation("org.springframework.boot:spring-boot-starter-actuator")
+    implementation("org.springframework.boot:spring-boot-starter-security")
+    implementation("org.springframework.boot:spring-boot-starter-validation")
+    implementation("org.springframework.boot:spring-boot-starter-webmvc")
+    // Increment 1.2: persistence (Spring JDBC + Flyway), OIDC client (BFF), JDBC sessions.
+    implementation("org.springframework.boot:spring-boot-starter-flyway")
+    implementation("org.springframework.boot:spring-boot-starter-jdbc")
+    implementation("org.springframework.boot:spring-boot-starter-security-oauth2-client")
+    implementation("org.springframework.boot:spring-boot-starter-session-jdbc")
+    implementation("org.flywaydb:flyway-database-postgresql")
+    runtimeOnly("org.postgresql:postgresql")
+    // Increment 1.4: Compliance Pack SDK (composite build) for pack installation and rules (ADR-0033).
+    implementation("com.psc:compliance-pack-sdk")
+    // Increment 1.2b: WebAuthn step-up (ADR-0032).
+    implementation("com.webauthn4j:webauthn4j-core:0.32.0.RELEASE")
+    // webauthn4j signatures carry JetBrains nullability annotations (compile-time only, Apache-2.0).
+    compileOnly("org.jetbrains:annotations:26.1.0")
+    testCompileOnly("org.jetbrains:annotations:26.1.0")
+    testImplementation("org.springframework.boot:spring-boot-starter-actuator-test")
+    testImplementation("org.springframework.boot:spring-boot-starter-security-test")
+    testImplementation("org.springframework.boot:spring-boot-starter-validation-test")
+    testImplementation("org.springframework.boot:spring-boot-starter-webmvc-test")
+    testImplementation("org.springframework.boot:spring-boot-starter-flyway-test")
+    testImplementation("org.springframework.boot:spring-boot-starter-jdbc-test")
+    testImplementation("org.springframework.boot:spring-boot-starter-security-oauth2-client-test")
+    testImplementation("org.springframework.boot:spring-boot-starter-session-jdbc-test")
+    testImplementation("org.springframework.boot:spring-boot-testcontainers")
+    testImplementation("org.testcontainers:testcontainers-junit-jupiter")
+    testImplementation("org.testcontainers:testcontainers-postgresql")
+    // Contract tests: validate responses against OpenAPI component schemas.
+    testImplementation("com.networknt:json-schema-validator:3.0.9")
+    testImplementation("tools.jackson.dataformat:jackson-dataformat-yaml")
+    // Emulated WebAuthn authenticator for step-up tests.
+    testImplementation("com.webauthn4j:webauthn4j-test:0.32.0.RELEASE")
+    // Module boundaries enforced with ArchUnit until Spring Modulith 2.2 (Boot 4.2 line) is GA.
+    testImplementation("com.tngtech.archunit:archunit-junit5:1.5.1")
+    testRuntimeOnly("org.junit.platform:junit-platform-launcher")
+}
+
+tasks.withType<JavaCompile> {
+    options.compilerArgs.addAll(listOf("-Xlint:all", "-Werror", "-parameters"))
+}
+
+// Pack operator command, local and test profiles only (ADR-0034 §8):
+// SPRING_PROFILES_ACTIVE=local ./gradlew packOperator --args="install --pack ..."
+tasks.register<JavaExec>("packOperator") {
+    group = "application"
+    description = "Runs the audited pack operator command (install, advisory, withdraw, entitle, revoke, sync-sources)."
+    classpath = sourceSets["main"].runtimeClasspath
+    mainClass = "com.psc.core.packregistry.internal.PackOperatorMain"
+}
+
+// Audit verifier (ADR-0017 amendment 1): ./gradlew auditVerify (exit 0 verified, 1 mismatch, 2 error)
+tasks.register<JavaExec>("auditVerify") {
+    group = "verification"
+    description = "Recomputes every audit Merkle chain and checks batch rows and anchors (read-only)."
+    classpath = sourceSets["main"].runtimeClasspath
+    mainClass = "com.psc.core.audit.internal.merkle.AuditVerifierMain"
+    // Gradle maps every failure to exit 1; keep the verifier's own code visible (review 1.3b L4).
+    // Production runs the class directly to get exit 0/1/2.
+    isIgnoreExitValue = true
+    doLast {
+        val code = executionResult.get().exitValue
+        if (code != 0) {
+            throw GradleException("audit verifier exit code $code (1 = mismatch, 2 = environment error)")
+        }
+    }
+}
+
+tasks.withType<Test> {
+    useJUnitPlatform()
+    // Keep captured test output (which can include synthetic credentials) out of the XML reports
+    // that CI keeps as artefacts (ADR-0015 amendment 1).
+    reports.junitXml.includeSystemOutLog = false
+    reports.junitXml.includeSystemErrLog = false
+    // Testcontainers on macOS uses Colima (TEST_STRATEGY section 6) unless DOCKER_HOST is set.
+    val colimaSocket = file("${System.getProperty("user.home")}/.colima/default/docker.sock")
+    if (System.getenv("DOCKER_HOST") == null && colimaSocket.exists()) {
+        environment("DOCKER_HOST", "unix://${colimaSocket.path}")
+        environment("TESTCONTAINERS_DOCKER_SOCKET_OVERRIDE", "/var/run/docker.sock")
+    }
+}
+
+checkstyle {
+    toolVersion = "14.5.0"
+    configFile = file("config/checkstyle/checkstyle.xml")
+    maxWarnings = 0
+}
+
+spotless {
+    java {
+        googleJavaFormat()
+        removeUnusedImports()
+        trimTrailingWhitespace()
+        endWithNewline()
+    }
+    kotlinGradle {
+        target("*.gradle.kts")
+        ktlint()
+    }
+}
+
+// Review 1.3c M6: the interim pack operator command and the migration job are not part of the
+// production Core artefact.
+tasks.named<org.springframework.boot.gradle.tasks.bundling.BootJar>("bootJar") {
+    exclude("com/psc/core/packregistry/internal/PackOperatorMain*.class")
+    exclude("com/psc/core/shared/persistence/MigrateMain*.class")
+}
+
+// The migration job (review 1.3c M6 follow-up): runs Flyway as the owner role and exits.
+val migrateJar by tasks.registering(org.springframework.boot.gradle.tasks.bundling.BootJar::class) {
+    group = "build"
+    description = "Packages the database migration job."
+    archiveClassifier.set("migrate")
+    mainClass.set("com.psc.core.shared.persistence.MigrateMain")
+    targetJavaVersion.set(java.targetCompatibility)
+    classpath(sourceSets.main.map { it.runtimeClasspath })
+    exclude("com/psc/core/packregistry/internal/PackOperatorMain*.class")
+}
+tasks.named("assemble") { dependsOn(migrateJar) }

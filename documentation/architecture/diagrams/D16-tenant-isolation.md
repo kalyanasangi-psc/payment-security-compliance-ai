@@ -7,11 +7,11 @@
 ```mermaid
 flowchart TB
     IDP["Customer IdP"] --> COG["Cognito sign-in"]
-    COG --> EXCH["Core token exchange<br/>IdP mapped to tenant server-side"]
+    COG --> EXCH["Core BFF login<br/>IdP mapped to tenant server-side, HttpOnly session cookie + CSRF"]
     EXCH --> MEM["Membership check<br/>active tenant + scope + validity"]
-    MEM --> TOK["Platform token: user, active tenant, scope"]
+    MEM --> TOK["Server-side session: user, active tenant, scope<br/>WebAuthn to enter non-home tenant"]
     TOK --> AZ["Core authorization<br/>RBAC + ABAC + SoD, per request"]
-    OBO["AI tool call with OBO token"] --> AZ
+    OBO["AI tool call<br/>certificate-bound OBO + thread header"] --> AZ
     AZ --> TX["Core-only DB transaction<br/>SET LOCAL app.tenant_id"]
     TX --> RLS["FORCE RLS, fail closed if unset"]
     RLS --> PA[("Tenant A partition")]

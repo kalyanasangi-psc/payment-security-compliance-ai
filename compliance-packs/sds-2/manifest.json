@@ -1,0 +1,72 @@
+{
+  "schemaVersion": "1.0",
+  "packId": "sds-2",
+  "packVersion": "1.0.0",
+  "displayName": {
+    "en": "Synthetic Demo Standard 2 (test only)"
+  },
+  "standard": {
+    "standardId": "SDS2",
+    "name": "Synthetic Demo Standard 2",
+    "version": "2.0",
+    "effectiveDate": "2026-06-01",
+    "kind": "benchmark"
+  },
+  "assessmentTypes": [
+    {
+      "typeId": "self_review",
+      "name": "Self review"
+    }
+  ],
+  "sourceRegister": {
+    "registerEntryId": "SRC-SDS-2",
+    "status": "available",
+    "documents": [
+      {
+        "documentId": "SDS2-STD",
+        "documentVersion": "2.0",
+        "kind": "standard"
+      }
+    ]
+  },
+  "licensing": {
+    "usageRights": "reference_ids_only",
+    "fullTextPermitted": false,
+    "redistributionPermitted": false,
+    "reference": "Synthetic reference-only test content"
+  },
+  "contents": {
+    "requirementCatalogue": "catalogue.json",
+    "rules": [
+      "rules/applicability-access.json",
+      "rules/applicability-logging.json",
+      "rules/sufficiency-access.json",
+      "rules/sufficiency-logging.json"
+    ],
+    "evidenceDefinitions": "evidence-definitions.json",
+    "statusMapping": "status-mapping.json"
+  },
+  "compatibility": {
+    "platformApi": ">=1.0.0 <2.0.0",
+    "rulesRuntime": ">=1.0.0 <2.0.0"
+  },
+  "executableExtensions": [],
+  "approval": {
+    "status": "approved",
+    "authoredBy": "email:synthetic-author@packs.example.test",
+    "approvers": [
+      {
+        "principalId": "email:reviewer-c@packs.example.test",
+        "role": "synthetic pack reviewer",
+        "qualification": "Synthetic reviewer C (test only)",
+        "approvedAt": "2026-11-30T11:00:00Z"
+      },
+      {
+        "principalId": "email:reviewer-d@packs.example.test",
+        "role": "synthetic pack reviewer",
+        "qualification": "Synthetic reviewer D (test only)",
+        "approvedAt": "2026-11-30T11:05:00Z"
+      }
+    ]
+  }
+}

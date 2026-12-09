@@ -1,17 +1,22 @@
-# ADR-0023 — Outbound connectors: credential storage, SSRF-safe egress, sandboxed rendering
+# ADR-0023 — Outbound connectors: credentials, SSRF-safe egress, sandboxed rendering
 
-| Status | Proposed · 2026-11-30 (resolves AR-12) |
+| Status | Proposed · rev 2 · 2026-11-30 (AR-12; SR-05, SR-21, SR-23 applied) |
 |---|---|
-| Sources | P07-S37…S39, P09-S47, P09-S53, P08-S44 |
+| Sources | P07-S36…S39, P09-S47, P09-S53, P08-S44, SECURITY_REVIEW |
 
 **Decision.**
-1. **Connector credentials** (OAuth refresh tokens, API tokens for Jenkins, scanners, document stores): one Secrets Manager secret per connection, encrypted with the **tenant CMK**, resource policy allowing only the collector role with ABAC session tags `tenant`, `connection`. Never returned by any API, never passed to the LLM, rotated where the provider supports it. AWS connections use STS + external ID and store no secret.
-2. **Collector egress tier:** collectors run on a dedicated node group whose only internet path is an **SSRF-safe egress proxy**. The proxy denies private, link-local, loopback, IMDS and VPC-endpoint ranges; resolves DNS itself and pins the result; re-checks every redirect; and allows only hosts on the connection's allowlist (customer-supplied base URL, validated at connection time).
-3. **On-premises systems** (self-hosted GitLab, Jenkins, scanners not reachable from the internet) are **not collected directly** in the initial product. Options: customer export upload, or customer-owned tooling that exposes an internet-reachable API. A private route through the Phase 4b tenant testing VPC would need its own ADR. Customer networks never connect to the core application network.
-4. **Report rendering** (HTML→PDF) runs in a sandbox with no network access and only embedded assets. CSV and Excel exports neutralise formulas (prefix cells starting with `= + - @`).
-5. **Webhooks** (Phase 7) use the same egress proxy and allowlist.
-6. **Deviation:** the master shows a separate Evidence Collection Data Plane (P03-S09). Collectors stay in the core account but in a separate node group and egress tier — recorded as D-9 in ADR-0020.
+1. **Credentials are handed to collectors per job, never fetched by them.** Connector secrets are stored one per connection in Secrets Manager under the tenant key. Collectors have **no** Secrets Manager or tenant-key permissions. When Core dispatches a collection job, Core's connections module (a) for AWS connections assumes a **per-cell assumer role** with the connection's external ID, `sts:SourceIdentity = <tenant>/<connection>`, and a session policy restricted to the job's read-only actions, and passes the resulting 15-minute credentials to the job; (b) for OAuth/API connections, reads the secret and passes a short-lived access token (refreshing as needed) in the job message, encrypted to the collector job (envelope with a job-scoped data key). Each collection job runs as its own short-lived task/pod with a per-job identity; KMS key policies require `kms:EncryptionContext:SecretARN` and `kms:ViaService` for any decrypt.
+2. **Customer AWS trust** templates trust the per-cell assumer role only (not a global collector principal). CloudTrail alarms on unusual AssumeRole patterns (volume, new source IPs, unexpected session names).
+3. **SSRF-safe egress proxy** for every platform-initiated outbound fetch: collectors, ownership-proof fetches and DNS lookups, connection verification, webhooks, report asset fetches (none allowed), pack bundle downloads (none — see 6). The proxy resolves once, connects by IP with SNI, re-checks every redirect, enforces per-connection host allowlists, and denies the **canonical deny list**:
+   - IPv4: `0.0.0.0/8`, `10.0.0.0/8`, `100.64.0.0/10`, `127.0.0.0/8`, `169.254.0.0/16` (incl. `169.254.169.254`, `169.254.170.2`, `169.254.170.23`), `172.16.0.0/12`, `192.0.0.0/24`, `192.0.2.0/24`, `192.168.0.0/16`, `198.18.0.0/15`, `198.51.100.0/24`, `203.0.113.0/24`, `224.0.0.0/4`, `240.0.0.0/4`, `255.255.255.255/32`.
+   - IPv6: `::/128`, `::1/128`, `::ffff:0:0/96`, `64:ff9b::/96`, `64:ff9b:1::/48`, `2001::/32`, `2002::/16`, `fc00::/7`, `fe80::/10`, `ff00::/8`, and AWS internal endpoints `fd00:ec2::/32`.
+   - The VPC CIDRs, VPC endpoint addresses and the platform's own public endpoints (customer and admin ALBs, Cognito domain).
+   - Hostnames are normalised (decimal, octal, hex and zero-padded IPv4 forms are parsed to canonical IPs before the check).
+   The list is a versioned file shared by the proxy configuration and the SSRF test suite.
+4. **On-premises systems** are not collected directly in the initial product (exports or customer-owned tools only, D-10).
+5. **Report rendering** runs in a network-less sandbox with embedded assets only; DOCX/PDF outputs are stripped of external references (INCLUDEPICTURE, remote templates, external links rendered as text); CSV/XLSX formulas are neutralised (ADR-0029).
+6. **Pack bundles** are never fetched from arbitrary URIs: the admin API accepts `{packId, version, sha256}` and Core reads the bundle from a fixed artifact bucket written only by the pack-signing service (SR-21).
 
-**Security.** Closes SSRF to IMDS, VPC endpoints and internal services; credentials isolated per tenant and connection.
-**Cost.** Egress proxy (managed or self-run), small.
-**Requirement impact.** FR-COL-02, FR-COL-08, FR-COL-09, FR-REP-07.
+**Security.** A compromised collector holds only one job's short-lived credentials; no shared principal is trusted by every customer.
+**Cost.** Per-job collector tasks and an egress proxy fleet.
+**Requirement impact.** FR-COL-02, FR-COL-03, FR-COL-08, FR-COL-09, FR-REP-07.

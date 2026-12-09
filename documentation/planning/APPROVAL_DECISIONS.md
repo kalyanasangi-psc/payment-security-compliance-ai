@@ -1,0 +1,65 @@
+# Checkpoint B — Approval Package
+
+| Field | Value |
+|---|---|
+| Status | **APPROVED 2026-11-30** by the product owner (instruction in the Claude Code session: "Approved"), as recommended below. Recorded decisions are in the Decision column. |
+| Version | 0.1 · 2026-11-30 |
+| Sources | P18-S75 (final approval request), CLAUDE.md §10, all Phase 0 documents |
+| How to respond | Mark each row Approve / Amend / Reject (in chat or in the Decision column). Items marked **prerequisite** should be done before approval. |
+
+## 1. Prerequisite before approval
+
+| # | Item | Why |
+|---|---|---|
+| P-1 | **Independent security review** of SECURITY_ARCHITECTURE.md, THREAT_MODEL.md, ADR-0008/0009/0010/0012/0018/0021/0022/0023/0025 | CLAUDE.md §8 requires independent review of security-sensitive design. The Step 4 architecture review covered an earlier version; Step 6 documents have not been independently reviewed yet.  **Done 2026-11-30: 27 findings (1 Critical, 8 High) in `review/SECURITY_REVIEW.md`, all resolved in design; the five *verify* items were confirmed against AWS docs and LangGraph source and the design updated.** |
+
+## 2. Decisions requested
+
+| # | Decision | Documents | Recommendation | Decision |
+|---|---|---|---|---|
+| D-01 | Approve the requirements set: PRD, FRS (193), NFRS (77 targets as proposals) | `requirements/PRD.md`, `FRS.md`, `NFRS.md` | Approve | Approved 2026-11-30 |
+| D-02 | Approve the architecture: HLD v0.2, 26 diagrams, LLD | `architecture/HLD.md`, `diagrams/`, `LLD.md` | Approve | Approved 2026-11-30 |
+| D-03 | Approve ADR-0001 … ADR-0030 as decided, except open ADR-0006 (embedding model, decided by Phase 1 evaluation) and ADR-0014 (IaC licence, legal) | `decisions/` | Approve | Approved 2026-11-30 |
+| D-04 | Approve deviations from the master reference architecture D-1 … D-11 (ADR-0020) | ADR-0020 | Approve | Approved 2026-11-30 |
+| D-05 | Approve the edge deviation: ALB + WAF instead of API Gateway + NGINX Ingress | ADR-0011 | Approve | Approved 2026-11-30 |
+| D-06 | Approve shared contracts: OpenAPI core API (74 operations, x-authz annotated), 44 agent tools (incl. `get_pci_requirement` → `get_requirement`; submit/cancel not AI-callable), 14 JSON Schemas | `api/`, `schemas/`, `INTERNAL_TOOL_CONTRACTS.md` | Approve as v0.1 baseline | Approved 2026-11-30 |
+| D-07 | Approve the pack framework, SDK and data model | `COMPLIANCE_PACK_FRAMEWORK.md`, `COMPLIANCE_PACK_SDK.md`, `DATA_MODEL.md` | Approve | Approved 2026-11-30 |
+| D-08 | Approve security architecture and threat model (P-1 done; findings resolved) | `SECURITY_ARCHITECTURE.md`, `THREAT_MODEL.md` | Approve after review | Approved 2026-11-30 |
+| D-09 | Approve release-gate thresholds and phase exit criteria; gates apply before any real customer data (ADR-0027) | `planning/RELEASE_GATES.md` | Approve | Approved 2026-11-30 |
+| D-10 | Approve the RTM classification and the deferral of 45 future-extension statements (§6 future standards, §8 future deployment options) | `REQUIREMENT_TRACEABILITY_MATRIX.md` / `.csv` | Approve | Approved 2026-11-30 |
+| D-11 | Acknowledge 106 pack-content statements as BLOCKED pending B-01/B-02 | RTM §4 | Acknowledge | Approved 2026-11-30 |
+| D-12 | Approve roadmap phases, milestones and Phase 4a/4b split | `planning/ROADMAP.md` | Approve | Approved 2026-11-30 |
+| D-13 | Approve team assumption and effort/cost estimates as planning ranges | `planning/ESTIMATES.md` | Approve as ranges; re-estimate at Phase 1 exit | Approved 2026-11-30 |
+| D-14 | Approve test strategy, environments and development standards | `planning/TEST_STRATEGY.md` | Approve | Approved 2026-11-30 |
+| D-15 | Approve the risk register and owners | `planning/RISK_REGISTER.md` | Approve; name owners | Approved 2026-11-30 |
+| D-16 | Approve dev subagent, rules, skills and hooks specification (files created after approval) | `planning/DEV_SUBAGENTS.md` | Approve | Approved 2026-11-30 |
+| D-17 | Approve draft customer responsibility matrix for legal finalisation | `planning/CUSTOMER_RESPONSIBILITY_MATRIX.md` | Approve as draft | Approved 2026-11-30 |
+
+## 3. Policy defaults needing an explicit yes
+
+| # | Default | Where | Recommendation | Decision |
+|---|---|---|---|---|
+| PD-01 | Bedrock (Claude) is the only model provider at launch; other providers need a separate approval ADR | ADR-0004, C-01 | Yes | Approved (yes) |
+| PD-02 | Evaluation datasets are synthetic or expert-authored only; never derived from tenant data in the initial product | HLD-O10 | Yes | Approved (yes) |
+| PD-03 | No full-PAN override for tenants; truncation formats configured only from licensed sources | ADR-0010, HLD-O9 | Yes | Approved (yes) |
+| PD-04 | Retention defaults (NFRS §6, DATA_MODEL §5) as proposals pending legal | NFR-OP-02 | Yes, pending legal | Approved (yes) |
+| PD-05 | Evidence Collection Service in Python | ADR-0010 | Yes | Approved (yes) |
+| PD-06 | Global Bedrock inference profiles denied by default | ADR-0024 | Yes | Approved (yes) |
+| PD-07 | TSP / 3DS Core exclusion: permanent or deferred? (currently "deferred, no target release") | SD-01 | Your choice | Unchanged: deferred, no target release (no choice given) |
+
+## 4. External blockers (not approvals, but needed to proceed)
+
+| ID | Blocker | Needed by |
+|---|---|---|
+| B-01 | PCI SSC usage rights for the received documents; missing documents (reporting templates, some program guides/FAQs) | Phase 2 start |
+| B-02 | Named qualified reviewers (QSA / QPA / SSA / MPoC lab expertise) | Phase 2 start (dataset work from Phase 1) |
+| B-03 | Launch geography and Bedrock model availability there | Early Phase 1 |
+| B-05 | Owner of legal templates for testing authorization | Phase 4a |
+| B-06 | Common Control Library source (in-house vs licensed) | Phase 7 |
+
+## 5. After approval
+
+1. Record decisions here and in `IMPLEMENTATION_STATUS.md`; set architecture approval to *Granted* with date and approver.
+2. Create `.claude/` agents, rules, skills and settings per `DEV_SUBAGENTS.md`.
+3. Start Phase 1 with the foundation backlog (tenancy, identity, lifecycle + transition service, pack registry + SDK CLI, DLP pipeline, CI/CD gates) on synthetic data.
+4. Begin B-01/B-02 engagement and expert dataset preparation in parallel.

@@ -18,3 +18,16 @@ knowledge-base/authoritative/**
 
 # Local Claude Code settings (may contain personal permissions)
 .claude/settings.local.json
+
+# Build outputs and local environments
+build/
+.gradle/
+backend/build/
+frontend/dist/
+**/.venv/
+**/.pytest_cache/
+**/.mypy_cache/
+**/.ruff_cache/
+
+# Pack signing keys (dev only, ADR-0033 §3): never commit
+*.private

@@ -1,0 +1,277 @@
+package com.psc.core.identityaccess.internal;
+
+import static com.psc.core.shared.security.Role.COMPLIANCE_MANAGER;
+import static com.psc.core.shared.security.Role.EXTERNAL_ASSESSOR;
+import static com.psc.core.shared.security.Role.INTERNAL_ASSESSOR;
+import static com.psc.core.shared.security.Role.ORG_ADMIN;
+import static com.psc.core.shared.security.Role.PRODUCT_OWNER;
+import static com.psc.core.shared.security.Role.READONLY_AUDITOR;
+import static com.psc.core.shared.security.Role.SECURITY_MANAGER;
+
+import com.psc.core.shared.security.OperatorRole;
+import com.psc.core.shared.security.Role;
+import java.util.EnumSet;
+import java.util.Optional;
+import java.util.Set;
+
+/**
+ * Permission matrix for the operations implemented so far (FR-IAM-02, OpenAPI {@code x-authz}).
+ * Names equal the OpenAPI {@code x-authz.action}; contract tests check names and step-up flags.
+ * Actions not listed here are denied.
+ */
+public enum Action {
+  START_LOGIN("startLogin", Access.PUBLIC, Set.of(), false),
+  COMPLETE_LOGIN("completeLogin", Access.PUBLIC, Set.of(), false),
+  GET_CSRF_TOKEN("getCsrfToken", Access.SIGNED_IN, Set.of(), false),
+  REFRESH_SESSION("refreshSession", Access.SIGNED_IN, Set.of(), false),
+  LOGOUT("logout", Access.SIGNED_IN, Set.of(), false),
+  // Entering a non-home tenant needs step-up; the controller enforces that case (ADR-0028).
+  SWITCH_ACTIVE_MEMBERSHIP("switchActiveMembership", Access.SIGNED_IN, Set.of(), false),
+  LIST_MY_MEMBERSHIPS("listMyMemberships", Access.SIGNED_IN, Set.of(), false),
+  LIST_ORGANIZATIONS("listOrganizations", Access.ROLES, Roles.TENANT, false),
+  CREATE_ORGANIZATION("createOrganization", Access.ROLES, Set.of(ORG_ADMIN), false),
+  LIST_PRODUCTS("listProducts", Access.ROLES, Roles.TENANT, false),
+  CREATE_PRODUCT("createProduct", Access.ROLES, Set.of(ORG_ADMIN, COMPLIANCE_MANAGER), false),
+  LIST_ENVIRONMENTS("listEnvironments", Access.ROLES, Roles.TENANT, false),
+  CREATE_ENVIRONMENT(
+      "createEnvironment",
+      Access.ROLES,
+      Set.of(ORG_ADMIN, COMPLIANCE_MANAGER, PRODUCT_OWNER, SECURITY_MANAGER),
+      false),
+  LIST_TENANT_MEMBERSHIPS(
+      "listTenantMemberships",
+      Access.ROLES,
+      Set.of(ORG_ADMIN, COMPLIANCE_MANAGER, READONLY_AUDITOR),
+      false),
+  GRANT_MEMBERSHIP("grantMembership", Access.ROLES, Set.of(ORG_ADMIN), true),
+  REVOKE_MEMBERSHIP("revokeMembership", Access.ROLES, Set.of(ORG_ADMIN), true),
+  LIST_AUDIT_EVENTS(
+      "listAuditEvents",
+      Access.ROLES,
+      Set.of(ORG_ADMIN, COMPLIANCE_MANAGER, SECURITY_MANAGER, READONLY_AUDITOR),
+      false),
+  // Increment 1.2b: step-up, credentials, guests, recovery (ADR-0032).
+  CREATE_STEP_UP_CHALLENGE("createStepUpChallenge", Access.SIGNED_IN, Set.of(), false),
+  CREATE_WEBAUTHN_REGISTRATION_OPTIONS(
+      "createWebAuthnRegistrationOptions", Access.SIGNED_IN, Set.of(), false),
+  // Needs step-up when the user already has an active credential (enforced in the handler).
+  REGISTER_WEBAUTHN_CREDENTIAL("registerWebAuthnCredential", Access.SIGNED_IN, Set.of(), false),
+  LIST_MY_WEBAUTHN_CREDENTIALS("listMyWebAuthnCredentials", Access.SIGNED_IN, Set.of(), false),
+  REVOKE_WEBAUTHN_CREDENTIAL("revokeWebAuthnCredential", Access.SIGNED_IN, Set.of(), true),
+  LIST_MY_INVITATIONS("listMyInvitations", Access.SIGNED_IN, Set.of(), false),
+  ACCEPT_INVITATION("acceptInvitation", Access.SIGNED_IN, Set.of(), true),
+  REQUEST_STEP_UP_RECOVERY("requestStepUpRecovery", Access.SIGNED_IN, Set.of(), false),
+  LIST_STEP_UP_RECOVERY_REQUESTS(
+      "listStepUpRecoveryRequests", Access.ROLES, Set.of(ORG_ADMIN), false),
+  DECIDE_STEP_UP_RECOVERY("decideStepUpRecovery", Access.ROLES, Set.of(ORG_ADMIN), true),
+  CANCEL_INVITATION("cancelInvitation", Access.ROLES, Set.of(ORG_ADMIN), false),
+  // Increment 1.4: packs the tenant is entitled to (FR-PACK-05).
+  LIST_ENTITLED_PACKS("listEntitledPacks", Access.ROLES, Roles.TENANT, false),
+  // Increment 1.3: assessments, guarded transitions, scope decisions, reviews (ADR-0025 am. 1).
+  LIST_ASSESSMENTS("listAssessments", Access.ROLES, Roles.TENANT, false),
+  CREATE_ASSESSMENT(
+      "createAssessment",
+      Access.ROLES,
+      Set.of(ORG_ADMIN, COMPLIANCE_MANAGER, PRODUCT_OWNER, SECURITY_MANAGER),
+      false),
+  GET_ASSESSMENT("getAssessment", Access.ROLES, Roles.TENANT, false),
+  GET_ASSESSMENT_VERSION("getAssessmentVersion", Access.ROLES, Roles.TENANT, false),
+  REQUEST_NEW_ASSESSMENT_VERSION(
+      "requestNewAssessmentVersion",
+      Access.ROLES,
+      Set.of(ORG_ADMIN, COMPLIANCE_MANAGER, PRODUCT_OWNER, SECURITY_MANAGER),
+      false),
+  GET_COVERAGE("getCoverage", Access.ROLES, Roles.TENANT, false),
+  LIST_REQUIREMENT_STATUSES("listRequirementStatuses", Access.ROLES, Roles.TENANT, false),
+  PROPOSE_REQUIREMENT_STATUS(
+      "proposeRequirementStatus",
+      Access.ROLES,
+      Set.of(
+          COMPLIANCE_MANAGER,
+          SECURITY_MANAGER,
+          PRODUCT_OWNER,
+          INTERNAL_ASSESSOR,
+          EXTERNAL_ASSESSOR),
+      false),
+  // Who may accept is further limited by SoD (G15) in the transition service.
+  ACCEPT_REQUIREMENT_CONCLUSION(
+      "acceptRequirementConclusion",
+      Access.ROLES,
+      Set.of(COMPLIANCE_MANAGER, INTERNAL_ASSESSOR, EXTERNAL_ASSESSOR),
+      true),
+  REQUEST_COMPLETION(
+      "requestCompletion", Access.ROLES, Set.of(ORG_ADMIN, COMPLIANCE_MANAGER), true),
+  TRANSITION_ASSESSMENT_LIFECYCLE(
+      "transitionAssessmentLifecycle",
+      Access.ROLES,
+      Set.of(ORG_ADMIN, COMPLIANCE_MANAGER, INTERNAL_ASSESSOR),
+      false),
+  LIST_SCOPE_DECISIONS("listScopeDecisions", Access.ROLES, Roles.TENANT, false),
+  PROPOSE_SCOPE_DECISION(
+      "proposeScopeDecision",
+      Access.ROLES,
+      Set.of(COMPLIANCE_MANAGER, SECURITY_MANAGER, PRODUCT_OWNER, INTERNAL_ASSESSOR),
+      false),
+  LIST_MY_REVIEW_TASKS("listMyReviewTasks", Access.ROLES, Roles.TENANT, false),
+  // Eligibility per review kind and SoD are checked by the review module.
+  ASSIGN_REVIEW_TASK(
+      "assignReviewTask",
+      Access.ROLES,
+      Set.of(
+          ORG_ADMIN,
+          COMPLIANCE_MANAGER,
+          SECURITY_MANAGER,
+          PRODUCT_OWNER,
+          INTERNAL_ASSESSOR,
+          EXTERNAL_ASSESSOR),
+      false),
+  DECIDE_REVIEW(
+      "decideReview",
+      Access.ROLES,
+      Set.of(
+          ORG_ADMIN,
+          COMPLIANCE_MANAGER,
+          SECURITY_MANAGER,
+          PRODUCT_OWNER,
+          INTERNAL_ASSESSOR,
+          EXTERNAL_ASSESSOR),
+      true),
+  // Increment 1.3c: admin listener, platform operators only (ADR-0034).
+  ADMIN_START_LOGIN("adminStartLogin"),
+  ADMIN_COMPLETE_LOGIN("adminCompleteLogin"),
+  ADMIN_GET_CSRF_TOKEN("adminGetCsrfToken", Operators.ANY, false),
+  ADMIN_LOGOUT("adminLogout", Operators.ANY, false),
+  ADMIN_WHO_AM_I("adminWhoAmI", Operators.ANY, false),
+  ADMIN_CREATE_STEP_UP_CHALLENGE("adminCreateStepUpChallenge", Operators.ANY, false),
+  ADMIN_CREATE_WEBAUTHN_REGISTRATION_OPTIONS(
+      "adminCreateWebAuthnRegistrationOptions", Operators.ANY, false),
+  // Needs step-up when the operator already has an active key (enforced in the handler).
+  ADMIN_REGISTER_WEBAUTHN_CREDENTIAL("adminRegisterWebAuthnCredential", Operators.ANY, false),
+  ADMIN_LIST_REQUESTS("adminListRequests", Operators.ANY, false),
+  // The role needed to decide depends on the request kind (checked by the admin module).
+  ADMIN_DECIDE_REQUEST("adminDecideRequest", Operators.ANY, true),
+  ADMIN_REQUEST_PACK_INSTALL("adminRequestPackInstall", Set.of(OperatorRole.PACK_OPERATOR), true),
+  ADMIN_REQUEST_PACK_WITHDRAWAL(
+      "adminRequestPackWithdrawal", Set.of(OperatorRole.PACK_OPERATOR), true),
+  ADMIN_RAISE_PACK_ADVISORY("adminRaisePackAdvisory", Set.of(OperatorRole.PACK_OPERATOR), true),
+  ADMIN_ENTITLE_PACK("adminEntitlePack", Set.of(OperatorRole.PACK_OPERATOR), true),
+  ADMIN_REVOKE_PACK_ENTITLEMENT(
+      "adminRevokePackEntitlement", Set.of(OperatorRole.PACK_OPERATOR), true),
+  ADMIN_SYNC_SOURCE_REGISTER("adminSyncSourceRegister", Set.of(OperatorRole.PACK_OPERATOR), true),
+  ADMIN_PROVISION_TENANT("adminProvisionTenant", Set.of(OperatorRole.TENANT_OPERATOR), true),
+  ADMIN_REQUEST_IDP_DOMAINS_CHANGE(
+      "adminRequestIdpDomainsChange", Set.of(OperatorRole.TENANT_OPERATOR), true),
+  ADMIN_REQUEST_OPERATOR_CREDENTIAL_RESET(
+      "adminRequestOperatorCredentialReset", Set.of(OperatorRole.PLATFORM_ADMIN), true),
+  // A pending operator asks to be activated; a different active platform_admin decides (H1).
+  ADMIN_REQUEST_ACTIVATION("adminRequestActivation", Operators.ANY, true);
+
+  /**
+   * Actions a pending (not yet activated) operator may use: session housekeeping, key enrolment and
+   * the activation request (review 1.3c H1).
+   */
+  private static final Set<String> WHILE_PENDING =
+      Set.of(
+          "adminGetCsrfToken",
+          "adminLogout",
+          "adminWhoAmI",
+          "adminCreateStepUpChallenge",
+          "adminCreateWebAuthnRegistrationOptions",
+          "adminRegisterWebAuthnCredential",
+          "adminRequestActivation");
+
+  /** True for the admin actions a pending operator may use. */
+  public boolean allowedWhilePending() {
+    return WHILE_PENDING.contains(operation);
+  }
+
+  /** Who may call an action. */
+  public enum Access {
+    PUBLIC,
+    SIGNED_IN,
+    ROLES,
+    /** A platform operator on the admin listener holding one of {@link #operatorRoles()}. */
+    OPERATOR
+  }
+
+  private static final class Operators {
+    static final Set<OperatorRole> ANY = EnumSet.allOf(OperatorRole.class);
+  }
+
+  private static final class Roles {
+    /** Customer-tenant roles; platform administrators and support staff use the admin listener. */
+    static final Set<Role> TENANT =
+        EnumSet.complementOf(EnumSet.of(Role.PLATFORM_ADMIN, Role.SUPPORT_ENGINEER));
+  }
+
+  private final String operation;
+  private final Access access;
+  private final Set<Role> roles;
+  private final boolean stepUp;
+  private final Set<OperatorRole> operatorRoles;
+  private final boolean admin;
+
+  /** Customer-listener action. */
+  Action(String operation, Access access, Set<Role> roles, boolean stepUp) {
+    this.operation = operation;
+    this.access = access;
+    this.roles = Set.copyOf(roles);
+    this.stepUp = stepUp;
+    this.operatorRoles = Set.of();
+    this.admin = false;
+  }
+
+  /** Admin-listener action for operators holding one of {@code operatorRoles}. */
+  Action(String operation, Set<OperatorRole> operatorRoles, boolean stepUp) {
+    this.operation = operation;
+    this.access = Access.OPERATOR;
+    this.roles = Set.of();
+    this.stepUp = stepUp;
+    this.operatorRoles = Set.copyOf(operatorRoles);
+    this.admin = true;
+  }
+
+  /** Public admin-listener action (workforce sign-in). */
+  Action(String operation) {
+    this.operation = operation;
+    this.access = Access.PUBLIC;
+    this.roles = Set.of();
+    this.stepUp = false;
+    this.operatorRoles = Set.of();
+    this.admin = true;
+  }
+
+  public Set<OperatorRole> operatorRoles() {
+    return operatorRoles;
+  }
+
+  /** True for actions served only on the admin listener (ADR-0034 §1). */
+  public boolean admin() {
+    return admin;
+  }
+
+  public String operation() {
+    return operation;
+  }
+
+  public Access access() {
+    return access;
+  }
+
+  public Set<Role> roles() {
+    return roles;
+  }
+
+  public boolean stepUp() {
+    return stepUp;
+  }
+
+  public static Optional<Action> byOperation(String operation) {
+    for (Action action : values()) {
+      if (action.operation.equals(operation)) {
+        return Optional.of(action);
+      }
+    }
+    return Optional.empty();
+  }
+}

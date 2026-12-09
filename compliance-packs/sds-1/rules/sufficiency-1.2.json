@@ -1,0 +1,87 @@
+{
+  "schemaVersion": "1.0",
+  "ruleId": "SDS-R-SUF-1.2",
+  "ruleVersion": "1.0.0",
+  "ruleType": "evidence_sufficiency",
+  "standardId": "SDS",
+  "standardVersion": "1.0",
+  "requirementIds": [
+    "SDS-1.2"
+  ],
+  "testingProcedureRefs": [
+    "SDS-1.2.a"
+  ],
+  "sourceRef": {
+    "documentId": "SDS-STD",
+    "documentVersion": "1.0",
+    "location": "1.2.a"
+  },
+  "applicabilityCondition": "true",
+  "inputFacts": [
+    "evidence.key_review.performed"
+  ],
+  "logic": {
+    "kind": "cel",
+    "expression": "facts.evidence.key_review.performed == true ? 'sufficient' : 'insufficient'"
+  },
+  "expectedResult": "sufficient",
+  "failureRationale": "No record of an annual key review.",
+  "requiredEvidence": [
+    "SDS-EV-KEYREV"
+  ],
+  "humanReview": {
+    "required": false
+  },
+  "effectiveDate": "2026-01-01",
+  "approval": {
+    "status": "approved",
+    "authoredBy": "email:synthetic-author@packs.example.test",
+    "approvers": [
+      {
+        "principalId": "email:reviewer-a@packs.example.test",
+        "role": "synthetic pack reviewer",
+        "qualification": "Synthetic reviewer A (test only)",
+        "approvedAt": "2026-11-30T10:00:00Z"
+      },
+      {
+        "principalId": "email:reviewer-b@packs.example.test",
+        "role": "synthetic pack reviewer",
+        "qualification": "Synthetic reviewer B (test only)",
+        "approvedAt": "2026-11-30T10:05:00Z"
+      }
+    ]
+  },
+  "origin": "expert_authored",
+  "regressionCases": [
+    {
+      "caseId": "c1",
+      "facts": {
+        "evidence": {
+          "key_review": {
+            "performed": true
+          }
+        }
+      },
+      "expected": "sufficient"
+    },
+    {
+      "caseId": "c2",
+      "facts": {
+        "evidence": {
+          "key_review": {
+            "performed": false
+          }
+        }
+      },
+      "expected": "insufficient"
+    }
+  ],
+  "rulesRuntime": ">=1.0.0 <2.0.0",
+  "sufficiency": {
+    "minTrustLevel": "T2_manual_upload",
+    "requiredProcedureTypes": [
+      "document_review"
+    ],
+    "maxEvidenceAgeDays": 365
+  }
+}

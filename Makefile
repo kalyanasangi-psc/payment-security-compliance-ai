@@ -1,0 +1,93 @@
+# Local quality and security gates. The Jenkinsfile runs the same targets (increment 1.1).
+SHELL := /bin/bash
+.SHELLFLAGS := -eu -o pipefail -c
+export PATH := /opt/homebrew/bin:$(PATH)
+export JAVA_HOME := $(or $(JAVA_HOME),$(shell /usr/libexec/java_home -v 25 2>/dev/null))
+# GNU Make 3.81 (macOS) resolves simple commands without the exported PATH, so tools are explicit.
+tool = $(or $(shell PATH="/opt/homebrew/bin:$$PATH" command -v $(1)),$(1))
+GITLEAKS := $(call tool,gitleaks)
+SEMGREP  := $(call tool,semgrep)
+TRIVY    := $(call tool,trivy)
+SYFT     := $(call tool,syft)
+UV       := $(call tool,uv)
+NPM      := $(call tool,npm)
+NODE     := $(call tool,node)
+PY_SERVICES := ai-orchestrator evidence-collection
+SDK_GRADLE := cd compliance-pack-sdk && ../backend/gradlew --quiet
+PSC_PACK := compliance-pack-sdk/build/install/psc-pack/bin/psc-pack
+PACKS := sds-1 sds-2
+SBOM_DIR := build/sbom
+
+.PHONY: help bootstrap lint test packs secrets sast sca licences sbom docs-check ci clean audit-verify
+
+help:
+	@echo "bootstrap  install hooks and dependencies"
+	@echo "packs      psc-pack test/compat and bundle every synthetic pack"
+	@echo "ci         lint test packs secrets sast sca licences sbom docs-check"
+
+bootstrap:
+	git config core.hooksPath .githooks
+	cd backend && ./gradlew --quiet help
+	for s in $(PY_SERVICES); do (cd $$s && $(UV) sync --quiet); done
+	cd frontend && $(NPM) ci --no-fund --no-audit
+	cd tools/docs && $(NPM) ci --no-fund --no-audit
+	cd tools/licence-gate && $(NPM) ci --no-fund --no-audit
+
+lint:
+	cd backend && ./gradlew --quiet spotlessCheck checkstyleMain checkstyleTest
+	$(SDK_GRADLE) spotlessCheck checkstyleMain checkstyleTest
+	for s in $(PY_SERVICES); do (cd $$s && $(UV) run ruff check . && $(UV) run ruff format --check . && $(UV) run mypy src); done
+	cd frontend && $(NPM) run --silent typecheck && $(NPM) run --silent lint
+	$(UV) tool run ruff check ci-cd/scripts && $(UV) tool run ruff format --check ci-cd/scripts
+
+test:
+	$(SDK_GRADLE) test
+	cd backend && ./gradlew --quiet test
+	for s in $(PY_SERVICES); do (cd $$s && $(UV) run pytest); done
+	cd frontend && $(NPM) test --silent
+
+# Compliance packs (FR-PACK-06, gate 18 static part): validate + lint + regression, compat, bundle.
+packs:
+	$(SDK_GRADLE) installDist
+	for p in $(PACKS); do $(PSC_PACK) test compliance-packs/$$p 2>/dev/null >/dev/null || { $(PSC_PACK) test compliance-packs/$$p 2>/dev/null; exit 1; }; done
+	for p in $(PACKS); do $(PSC_PACK) compat compliance-packs/$$p 2>/dev/null >/dev/null || { $(PSC_PACK) compat compliance-packs/$$p 2>/dev/null; exit 1; }; done
+	for p in $(PACKS); do $(PSC_PACK) bundle compliance-packs/$$p --out build/packs 2>/dev/null | python3 -I -c 'import json,sys; d=json.load(sys.stdin); print(d["pack"], d["sha256"])' || exit 1; done
+
+secrets:
+	$(GITLEAKS) detect --config ci-cd/gitleaks.toml --redact --no-banner --exit-code 1
+	$(GITLEAKS) dir --config ci-cd/gitleaks.toml --redact --no-banner --exit-code 1 .
+
+sast:
+	$(SEMGREP) scan --config ci-cd/semgrep/ --error --metrics=off --quiet \
+	  --exclude node_modules --exclude .venv --exclude build --exclude dist .
+
+sca:
+	$(TRIVY) fs --config ci-cd/trivy.yaml --scanners vuln,misconfig,secret --quiet .
+
+licences:
+	cd backend && ./gradlew --quiet cyclonedxBom
+	$(SDK_GRADLE) cyclonedxBom
+	python3 -I ci-cd/scripts/licence_gate.py frontend tools/docs tools/licence-gate --python $(PY_SERVICES) --cyclonedx backend/build/reports/cyclonedx/application.cdx.json compliance-pack-sdk/build/reports/cyclonedx/bom.json
+
+sbom:
+	mkdir -p $(SBOM_DIR)
+	cd backend && ./gradlew --quiet cyclonedxBom
+	cp backend/build/reports/cyclonedx/application.cdx.json $(SBOM_DIR)/backend.cdx.json
+	$(SDK_GRADLE) cyclonedxBom
+	cp compliance-pack-sdk/build/reports/cyclonedx/bom.json $(SBOM_DIR)/compliance-pack-sdk.cdx.json
+	for u in $(PY_SERVICES) frontend; do $(SYFT) scan dir:$$u -q -o cyclonedx-json=$(SBOM_DIR)/$$u.cdx.json; done
+	@ls -1 $(SBOM_DIR)
+
+docs-check:
+	cd tools/docs && $(NODE) check-mermaid.mjs
+
+ci: lint test packs secrets sast sca licences sbom docs-check
+	@echo "make ci: all gates passed"
+
+# Audit verifier against a running database (ADR-0017 amendment 1); needs PSC_DB_URL,
+# PSC_DB_AUDIT_VERIFIER_PASSWORD and PSC_AUDIT_ANCHOR_DIR. CI covers it in AuditMerkleIntegrationTest.
+audit-verify:
+	cd backend && ./gradlew --quiet auditVerify
+
+clean:
+	rm -rf build backend/build compliance-pack-sdk/build frontend/dist

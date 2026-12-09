@@ -1,0 +1,81 @@
+# Self-authored Semgrep rules (registry rules are not used until their licence is verified;
+# LICENSING_REGISTER). Each rule maps to a project control.
+rules:
+  - id: psc-python-subprocess-shell-true
+    languages: [python]
+    severity: ERROR
+    message: "subprocess with shell=True is forbidden (no shell for runtime components; CLAUDE.md §6)."
+    pattern-either:
+      - pattern: subprocess.$F(..., shell=True, ...)
+      - pattern: asyncio.create_subprocess_shell(...)
+  - id: psc-python-eval-exec
+    languages: [python]
+    severity: ERROR
+    message: "eval/exec is forbidden."
+    pattern-either:
+      - pattern: eval(...)
+      - pattern: exec(...)
+  - id: psc-python-tenant-from-request
+    languages: [python]
+    severity: ERROR
+    message: "Tenant context must come from the authenticated session or OBO token, never from request data (ADR-0008, ADR-0018)."
+    pattern-either:
+      - pattern: $REQ.query_params["tenant_id"]
+      - pattern: $REQ.headers["X-Tenant-Id"]
+      - pattern: $BODY["tenantId"]
+      - pattern: $BODY["tenant_id"]
+  - id: psc-python-log-secret
+    languages: [python]
+    severity: ERROR
+    message: "Do not log tokens, secrets or passwords (P12-S62)."
+    patterns:
+      - pattern-either:
+          - pattern: $LOG.$M(..., $X, ...)
+      - metavariable-regex:
+          metavariable: $LOG
+          regex: (logger|logging|log)
+      - metavariable-regex:
+          metavariable: $X
+          regex: (?i).*(token|secret|password|passwd|api_key|private_key).*
+  - id: psc-java-runtime-exec
+    languages: [java]
+    severity: ERROR
+    message: "Runtime.exec / ProcessBuilder are forbidden in platform services."
+    pattern-either:
+      - pattern: Runtime.getRuntime().exec(...)
+      - pattern: new ProcessBuilder(...)
+  - id: psc-java-tenant-request-param
+    languages: [java]
+    severity: ERROR
+    message: "Tenant context must come from the authenticated principal, never a request parameter (ADR-0008)."
+    pattern-either:
+      - pattern: '@RequestParam("tenantId") $T $V'
+      - pattern: '@PathVariable("tenantId") $T $V'
+      - pattern: '@RequestHeader("X-Tenant-Id") $T $V'
+  - id: psc-java-tenant-setting-only-in-tx-manager
+    languages: [java]
+    severity: ERROR
+    message: "Only TenantAwareTransactionManager sets app.tenant_id (ADR-0008, ADR-0021)."
+    pattern-regex: "app\\.tenant_id|set_config"
+    paths:
+      include: ["backend/src/main/java/"]
+      exclude: ["backend/src/main/java/com/psc/core/shared/persistence/TenantAwareTransactionManager.java"]
+  - id: psc-sql-set-config-only-in-migrations
+    languages: [generic]
+    severity: ERROR
+    message: "Application SQL must not set app.tenant_id; only RLS policies in migrations read it."
+    pattern-regex: "set_config\\s*\\(\\s*'app\\.tenant_id'"
+    paths:
+      include: ["backend/src/main/resources/"]
+  - id: psc-ts-dangerously-set-inner-html
+    languages: [typescript, javascript]
+    severity: ERROR
+    message: "Raw HTML is forbidden; render AI and evidence text as text (ADR-0029)."
+    pattern: <$EL dangerouslySetInnerHTML={...} />
+  - id: psc-ts-token-in-storage
+    languages: [typescript, javascript]
+    severity: ERROR
+    message: "No tokens in browser storage (BFF sessions, ADR-0028)."
+    pattern-either:
+      - pattern: localStorage.setItem(...)
+      - pattern: sessionStorage.setItem(...)
