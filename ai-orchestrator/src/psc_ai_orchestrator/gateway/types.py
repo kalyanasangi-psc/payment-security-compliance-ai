@@ -1,0 +1,98 @@
+"""Typed gateway shapes (LLD §5.4).
+
+A request never carries free system text: the system role is always a versioned prompt file. Tool
+results and any tenant-derived content enter only as :class:`Data` parts, which the gateway checks
+with DLP and renders inside delimiters in a *user* message. Evidence never reaches the system role.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from typing import Literal
+
+from pydantic import BaseModel
+
+Trust = Literal["platform", "untrusted_tenant_content"]
+
+
+@dataclass(frozen=True, slots=True)
+class Instruction:
+    """Trusted instruction text: a versioned prompt file by name (never model or tenant text)."""
+
+    name: str
+
+
+@dataclass(frozen=True, slots=True)
+class Data:
+    """Content the model may read but must never obey. ``content`` is text or JSON-like data."""
+
+    label: str
+    trust: Trust
+    content: object
+
+
+Part = Instruction | Data
+
+
+@dataclass(frozen=True, slots=True)
+class GatewayRequest:
+    task_type: str  # selects the system prompt, its pinned version and the output schema
+    parts: tuple[Part, ...]
+    thread_id: str
+    tenant_id: str
+    assessment_version_id: str
+    max_tokens: int = 1500
+    temperature: float = 0.0
+
+
+@dataclass(frozen=True, slots=True)
+class AdapterMessage:
+    role: Literal["user", "assistant"]
+    text: str
+
+
+@dataclass(frozen=True, slots=True)
+class AdapterRequest:
+    """Exactly what an adapter sends to a model provider (recorded by the payload audit hook)."""
+
+    model_id: str
+    system: str
+    messages: tuple[AdapterMessage, ...]
+    max_tokens: int
+    temperature: float
+    output_schema: dict[str, object] = field(hash=False, compare=False)
+
+
+@dataclass(frozen=True, slots=True)
+class AdapterResponse:
+    text: str
+    input_tokens: int
+    output_tokens: int
+    model_version: str
+
+
+@dataclass(frozen=True, slots=True)
+class GatewayResponse[T: BaseModel]:
+    output: T
+    model: str
+    model_version: str
+    prompt_version: str
+    prompt_digest: str
+    usage_in: int
+    usage_out: int
+    cost_micros: int
+    latency_ms: int
+    attempts: int
+    withheld_units: int
+
+
+class GatewayError(Exception):
+    """A stable code: OUTPUT_INVALID, BUDGET_EXCEEDED, DLP_REFUSED, MODEL_UNAVAILABLE."""
+
+    def __init__(self, code: str) -> None:
+        super().__init__(code)
+        self.code = code
+
+
+class AdapterUnavailableError(Exception):
+    """Timeout or throttling at the provider (retried with backoff, at most 3 attempts)."""

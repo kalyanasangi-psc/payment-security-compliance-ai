@@ -1,0 +1,77 @@
+"""Graphs the AI service runs (ADR-0003 §3). 1.6b: Validation & Gaps and Verification."""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass
+from typing import Any
+
+from langgraph.graph import StateGraph
+
+from psc_ai_orchestrator import ids
+from psc_ai_orchestrator.graphs import validation_gaps, verification
+from psc_ai_orchestrator.graphs.common import GraphState, RunContext
+
+MAX_INPUT_EVIDENCE = 100
+
+
+class InputError(ValueError):
+    """The run input is not the graph's identifiers-only input."""
+
+
+MAX_TRUNCATED_CHARS = 4000
+_OVERFLOW = re.compile(r"^(0|[1-9][0-9]{0,8})$")
+
+
+def _truncation(values: Mapping[str, str]) -> dict[str, Any]:
+    """``evidenceTruncated`` (requirement ids in plan order whose evidence was cut) and
+    ``evidenceTruncatedOverflow`` (present when that list did not fit): INTERNAL_TOOL_CONTRACTS §5."""
+    listed = values.get("evidenceTruncated")
+    overflow = values.get("evidenceTruncatedOverflow")
+    if listed is None:
+        if overflow is not None:
+            raise InputError("evidenceTruncatedOverflow without evidenceTruncated")
+        return {}
+    if not listed or len(listed) > MAX_TRUNCATED_CHARS:
+        raise InputError("evidenceTruncated must be 1 to 4000 characters")
+    ids_ = listed.split(",")
+    if not all(ids.is_identifier(i) for i in ids_) or len(set(ids_)) != len(ids_):
+        raise InputError("evidenceTruncated must be unique requirement ids")
+    if overflow is not None and _OVERFLOW.fullmatch(overflow) is None:
+        raise InputError("evidenceTruncatedOverflow must be a non-negative decimal")
+    return {"truncatedEvidence": ids_, "truncationOverflow": overflow is not None}
+
+
+def _validation_input(values: Mapping[str, str]) -> dict[str, Any]:
+    if set(values) - {"evidenceIds", "evidenceTruncated", "evidenceTruncatedOverflow"}:
+        raise InputError("unexpected input key")
+    raw = values.get("evidenceIds", "")
+    evidence = [e for e in raw.split(",") if e] if raw else []
+    if len(evidence) > MAX_INPUT_EVIDENCE or not all(ids.is_uuid(e) for e in evidence):
+        raise InputError("evidenceIds must be up to 100 comma-separated UUIDs")
+    return {"inputEvidence": list(dict.fromkeys(evidence)), **_truncation(values)}
+
+
+def _verification_input(values: Mapping[str, str]) -> dict[str, Any]:
+    if set(values) != {"requirementId"} or not ids.is_identifier(values["requirementId"]):
+        raise InputError("a verification run takes exactly a requirementId")
+    return {"requirementId": values["requirementId"]}
+
+
+@dataclass(frozen=True, slots=True)
+class GraphSpec:
+    name: str
+    version: str
+    build: Callable[[], StateGraph[GraphState, RunContext, GraphState, GraphState]]
+    initial: Callable[[Mapping[str, str]], dict[str, Any]]
+
+
+GRAPHS: dict[tuple[str, str], GraphSpec] = {
+    (validation_gaps.NAME, validation_gaps.VERSION): GraphSpec(
+        validation_gaps.NAME, validation_gaps.VERSION, validation_gaps.build, _validation_input
+    ),
+    (verification.NAME, verification.VERSION): GraphSpec(
+        verification.NAME, verification.VERSION, verification.build, _verification_input
+    ),
+}

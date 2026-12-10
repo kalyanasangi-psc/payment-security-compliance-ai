@@ -77,6 +77,17 @@ def npm_packages(directory: Path) -> list[tuple[str, str, str]]:
     return rows
 
 
+def first_party_python() -> list[str]:
+    """Project names of the repository's own Python libraries (libs/*), which services depend on
+    by path. They are not third-party: each is linted, tested and licence-gated on its own."""
+    names = []
+    for pyproject in sorted((ROOT / "libs").glob("*/pyproject.toml")):
+        match = re.search(r'^name\s*=\s*"([^"]+)"', pyproject.read_text(), re.MULTILINE)
+        if match:
+            names.append(match.group(1))
+    return names
+
+
 def python_packages(service: Path) -> list[tuple[str, str, str]]:
     uv = "/opt/homebrew/bin/uv" if Path("/opt/homebrew/bin/uv").exists() else "uv"
     out = subprocess.run(  # noqa: S603
@@ -94,6 +105,7 @@ def python_packages(service: Path) -> list[tuple[str, str, str]]:
             "prettytable",
             "wcwidth",
             service.name,
+            *first_party_python(),
         ],
         check=True,
         capture_output=True,

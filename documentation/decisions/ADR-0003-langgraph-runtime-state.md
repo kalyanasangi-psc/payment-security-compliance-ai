@@ -25,3 +25,16 @@
 **Consequences.** Graph versions must stay compatible with in-flight checkpoints; migration procedure in LLD.
 
 **Rev 3 · 2026-11-30.** Checkpoint metadata is stored as plain JSON (not encrypted by the serializer); only identifiers may enter `configurable`/run metadata (ADR-0018 rev 4).
+
+## Amendment 1 — Implementation in increment 1.6b: runtime, graphs, encrypted checkpoints (approved 2026-12-09)
+
+| Status | **Approved** 2026-12-09 by the product owner (increment 1.6b plan; chat choices: Starlette + Uvicorn, shared DLP library, Validation & Gaps and Verification graphs first; earlier: minimal dependencies without LGPL, fake model until B-03) |
+|---|---|
+
+1. **Service.** `ai-orchestrator` (LangGraph 1.3, langchain-core, pydantic, cryptography, pg8000, Starlette and Uvicorn; versions pinned, licences in the register). Core alone starts, resumes and cancels runs over mTLS (TLS 1.3, Core's certificate issued by the internal CA, client-authentication usage required). Runs execute in the background within the LLD limits per segment; concurrent runs are capped. Outside local and test the service refuses to start with the fake model or without a configured key-encryption key, so it cannot run in production until a real model is approved (B-03).
+2. **Tokens.** OBO tokens are held only in memory per thread, are refreshed before expiry (the refreshed token must keep the graph and assessment version), and never reach `configurable`, state, metadata, checkpoints, logs or traces (redacting formatter; tokens cannot be serialised).
+3. **Graphs.** Validation & Gaps (per requirement: evidence references from Core's run input, `get_evidence`, `validate_compliance_rule`, a model-drafted finding with citations, `save_draft_finding`; human review on disagreement, low confidence or any refusal) and Verification (independent review, `propose_verification_result`). No requirement is dropped: the cursor carries across batches and segments, every refusal escalates, and `complete_run` reports processed and total counts. Review requests are built by the graph with fixed reason codes, never from model text. Graph state holds ids, cursor and counters only.
+4. **Checkpoints.** A custom saver on PostgreSQL (pg8000) in a separate database and role. Every blob is encrypted with AES-256-GCM under a per-tenant data key wrapped by a key-encryption key (local in development; KMS in 1.7), with tenant, thread, checkpoint and channel as additional authenticated data. Metadata is an identifiers-only allowlist. Rows older than 30 days are purged. An in-memory saver exists for local and test only.
+
+**Residuals.** KMS for the key-encryption key (1.7); the Scoping, Discovery, Planning and Reporting graphs follow their Core tools; the Core-owned LLM trace store (ADR-0013) is deferred — until then the gateway's trace sink is local and holds no prompt text outside tests.
+

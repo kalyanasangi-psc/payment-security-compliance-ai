@@ -1,0 +1,36 @@
+{
+  "version": "1.0.0",
+  "note": "Deterministic, standard-neutral patterns for G8, G9 and G13 (ADR-0025 amendment 1). Heuristics: the lists need expert review before production use and are versioned with the rules runtime release. Pack-specific terms belong in packs, not here.",
+  "restrictedPatterns": [
+    "(?<![\\p{L}\\p{N}])certified(?![\\p{L}\\p{N}])",
+    "\\bcertification (achieved|granted|issued|obtained)\\b",
+    "(?<!non-)(?<!non )(?<!not )(?<![\\p{L}\\p{N}])compliant(?![\\p{L}\\p{N}])",
+    "\\bcompliance (score|certificate)\\b",
+    "\\b(guaranteed|official) compliance\\b",
+    "\\battestation of compliance (issued|granted|signed)\\b"
+  ],
+  "scopeReductionTerms": [
+    "encrypt",
+    "tokeniz",
+    "tokenis",
+    "segment",
+    "firewall",
+    "vlan",
+    "isolated network"
+  ],
+  "independentScopeBasisTerms": [
+    "does not store",
+    "does not process",
+    "does not transmit",
+    "no access to",
+    "no connectivity to",
+    "not connected to",
+    "cannot affect the security",
+    "cannot impact the security",
+    "no system component"
+  ],
+  "missingEvidencePatterns": [
+    "\\b(no|missing|absent|lack of|lacking|without|not provided|not supplied|unavailable)\\b[^.]{0,40}\\bevidence\\b",
+    "\\bevidence\\b[^.]{0,40}\\b(missing|absent|not provided|not supplied|unavailable|not available)\\b"
+  ]
+}

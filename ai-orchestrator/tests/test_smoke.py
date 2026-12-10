@@ -1,13 +1,23 @@
+import uuid
+
 import psc_ai_orchestrator
+from psc_ai_orchestrator import ids
+from psc_ai_orchestrator.graphs import GRAPHS
+from psc_ai_orchestrator.runtime.runs import RunHandle, RunManager
 
 
 def test_package_imports() -> None:
     assert psc_ai_orchestrator.__version__ == "0.1.0"
 
 
-# ADR-0018 rev 4: run-start configuration may hold identifiers only. The run-start code
-# arrives in increment 1.6; this placeholder records the pending test instead of faking it.
-def test_run_config_identifiers_only_pending() -> None:
-    import pytest
-
-    pytest.skip("Pending increment 1.6: assert configurable/metadata contain identifiers only")
+# ADR-0018 rev 4: run-start configuration may hold identifiers only (the full run-start path is
+# covered by test_graphs.test_checkpointed_state_and_configurable_hold_identifiers_only).
+def test_run_config_identifiers_only() -> None:
+    spec = GRAPHS[("validation_gaps", "0.1.0")]
+    handle = RunHandle(str(uuid.uuid4()), str(uuid.uuid4()), spec, str(uuid.uuid4()))
+    config = RunManager._config(handle)
+    assert set(config) == {"configurable"}
+    configurable = config["configurable"]
+    assert set(configurable) == {"thread_id", "assessment_version_id", "graph_version"}
+    assert ids.is_uuid(configurable["thread_id"]) and ids.is_uuid(configurable["assessment_version_id"])
+    assert ids.VERSION.fullmatch(configurable["graph_version"])

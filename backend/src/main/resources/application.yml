@@ -136,6 +136,19 @@ psc:
     key-store: ${PSC_TOOLS_KEY_STORE:}
     key-store-password: ${PSC_TOOLS_KEY_STORE_PASSWORD:}
     subject: ${PSC_TOOLS_SUBJECT:}
+  # AI runtime client (1.6b, INTERNAL_TOOL_CONTRACTS.md section 5): Core calls the AI service over
+  # TLS 1.3 with its client certificate; the server is verified against the internal CA and by host
+  # name. The thumbprint is the AI service's client certificate (OBO cnf binding). Required outside
+  # local/test (Core refuses to start without them); in local/test the URL selects this client.
+  agent-runtime:
+    url: ${PSC_AGENT_RUNTIME_URL:}
+    key-store: ${PSC_AGENT_RUNTIME_KEY_STORE:}
+    key-store-password: ${PSC_AGENT_RUNTIME_KEY_STORE_PASSWORD:}
+    trust-store: ${PSC_AGENT_RUNTIME_TRUST_STORE:}
+    trust-store-password: ${PSC_AGENT_RUNTIME_TRUST_STORE_PASSWORD:}
+    certificate-thumbprint: ${PSC_AGENT_RUNTIME_CERTIFICATE_THUMBPRINT:}
+    connect-timeout: PT2S
+    request-timeout: PT5S
   # OBO token signing key (ADR-0028 §3: its own key; Ed25519). Generated in memory in local/test;
   # required elsewhere until KMS signing (1.7). Base64 PKCS#8 private and X.509 public key.
   obo:

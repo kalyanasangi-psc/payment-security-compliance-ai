@@ -3110,7 +3110,7 @@
       "permissions": [
         "run:complete"
       ],
-      "sideEffects": "advances lifecycle if conditions are met",
+      "sideEffects": "ends the run segment; records the reported unreviewed requirements on the run (ids enumerated on the run version only); advisory for the lifecycle",
       "idempotent": true,
       "humanApprovalRequired": false,
       "timeoutMs": 10000,
@@ -3130,6 +3130,16 @@
           "summary": {
             "type": "string",
             "maxLength": 2000
+          },
+          "unreviewedRequirements": {
+            "type": "array",
+            "description": "Requirements this segment leaves without human review (no proposal escalated and no review request accepted). Core keeps only ids enumerated on the run's pinned version, stores them on the run (latest complete_run wins) and shows them on getAgentRun; others are counted in the audit and dropped (INTERNAL_TOOL_CONTRACTS section 5).",
+            "maxItems": 1000,
+            "uniqueItems": true,
+            "items": {
+              "type": "string",
+              "pattern": "^(?![Aa][Rr][Nn]:)[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$"
+            }
           }
         },
         "additionalProperties": false

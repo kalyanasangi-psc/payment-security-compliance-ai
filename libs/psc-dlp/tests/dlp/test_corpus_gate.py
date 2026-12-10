@@ -13,7 +13,7 @@ from pathlib import Path
 
 from corpus import Doc, negatives, positives
 
-from psc_evidence.dlp import DlpResult, load, scan_structured, scan_text
+from psc_dlp import DlpResult, load, scan_structured, scan_text
 
 MAX_FALSE_POSITIVE_RATE = 0.01
 REPORT = Path(__file__).resolve().parents[2] / "build" / "dlp-corpus-report.json"

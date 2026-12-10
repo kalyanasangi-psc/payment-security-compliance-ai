@@ -16,7 +16,7 @@ Full PAN (with allowed truncation formats once B-01 is resolved), track data, CV
 
 | Criterion | Microsoft Presidio (proposed in ADR-0010) | Own engine (chosen) |
 |---|---|---|
-| Coverage of payment-specific types | Built-in credit-card recogniser (pattern plus checksum). Track data, PIN blocks, ISO 8583, EMV TLV, symmetric key values and the payment-specific context rules would all be custom recognisers | All ADR-0010 categories implemented as one declarative rule file (`psc_evidence/dlp/rules/dlp-rules.json`) with structural validators (Luhn and issuer range, track layout, ISO 8583 bitmap and field 2, BER-TLV with sensitive tags, JWT header, entropy) |
+| Coverage of payment-specific types | Built-in credit-card recogniser (pattern plus checksum). Track data, PIN blocks, ISO 8583, EMV TLV, symmetric key values and the payment-specific context rules would all be custom recognisers | All ADR-0010 categories implemented as one declarative rule file (`psc_dlp/rules/dlp-rules.json`) with structural validators (Luhn and issuer range, track layout, ISO 8583 bitmap and field 2, BER-TLV with sensitive tags, JWT header, entropy) |
 | Runtime dependencies | Presidio packages plus an NLP engine (spaCy model by default) and their transitive dependencies, all needing licence and SBOM review | None beyond the Python standard library |
 | Shared definition with Core log scrubbing (ADR-0013) | Patterns live in Python recogniser classes; a Java subset would have to be derived separately | The same JSON file is packaged into Core; rules marked `logScrub` are applied by `ScrubbingEncoder` |
 | Determinism and versioning | Recogniser behaviour depends on library and model versions | Version and canonical digest of one file; pinned on assessments (`dlpRecogniserVersion`) |
@@ -26,7 +26,7 @@ Full PAN (with allowed truncation formats once B-01 is resolved), track data, CV
 
 ## 3. Measured results of the chosen engine
 
-The seeded corpus is generated at test time from a fixed seed (`evidence-collection/tests/dlp/corpus.py`); nothing secret-looking is committed.
+The seeded corpus is generated at test time from a fixed seed (`libs/psc-dlp/tests/dlp/corpus.py`); nothing secret-looking is committed.
 
 | Measure | Result (rule set 1.0.0) | Gate |
 |---|---|---|
@@ -36,7 +36,7 @@ The seeded corpus is generated at test time from a fixed seed (`evidence-collect
 | Clean documents | 720, including identifiers that name key and PIN metadata (`cache_key`, `key_id`, `pin_retry_timeout_ms`) | — |
 | False-positive documents | 5 (0.69%), all IBAN digit groups that pass the Luhn check | ≤ 1% |
 
-The report is written to `evidence-collection/build/dlp-corpus-report.json` on every test run.
+The report is written to `libs/psc-dlp/build/dlp-corpus-report.json` on every test run.
 
 ## 4. Revisit
 

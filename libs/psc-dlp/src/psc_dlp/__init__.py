@@ -4,8 +4,8 @@ One rule set (``rules/dlp-rules.json``) for every unit. ``scan_text`` and ``scan
 return a :class:`DlpResult` whose findings say what and where, never the value itself.
 """
 
-from psc_evidence.dlp.engine import DlpResult, Finding, Limits, scan_structured, scan_text
-from psc_evidence.dlp.rules import Ruleset, RulesetError, load
+from psc_dlp.engine import DlpResult, Finding, Limits, scan_structured, scan_text
+from psc_dlp.rules import Ruleset, RulesetError, load
 
 __all__ = [
     "DlpResult",

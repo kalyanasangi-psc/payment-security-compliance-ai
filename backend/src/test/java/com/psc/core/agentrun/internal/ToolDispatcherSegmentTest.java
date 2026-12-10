@@ -64,7 +64,8 @@ class ToolDispatcherSegmentTest {
         now.plusMinutes(30),
         now,
         null,
-        1);
+        1,
+        java.util.List.of());
   }
 
   @Test

@@ -117,3 +117,23 @@ Key question for every tool: **may we run it as part of a multi-tenant commercia
 | org.assertj:assertj-core | 3.27.7 | Apache-2.0 | Test | 3.27.6 rejected by the SCA gate (CVE-2026-24400) |
 
 The licence gate skips first-party components (`com.psc` group, e.g. the composite-build pack SDK), as it already does for own npm and Python packages.
+
+## 8. Increment 1.6b additions — AI service (2026-12-09)
+
+Direct runtime dependencies of `ai-orchestrator`, pinned exactly in `ai-orchestrator/pyproject.toml` (locked in `uv.lock`); product-owner decisions 2026-12-08 (minimal set, no LGPL) and 2026-12-09 (Starlette + Uvicorn). Licences read from the installed package metadata by the licence gate (`ci-cd/scripts/licence_gate.py --python ai-orchestrator`: 0 not allowed). `boto3` is **not** a dependency: the Bedrock adapter stays disabled until B-03.
+
+| Component | Version | Licence | Scope | Note |
+|---|---|---|---|---|
+| langgraph (+ langgraph-checkpoint 4.3.2, langgraph-prebuilt 1.1.3, langgraph-sdk 0.4.14) | 1.3.0 | MIT | Runtime | Graph runtime (ADR-0003). OSS library only; LangGraph Platform not used. The SDK package is an unused transitive dependency |
+| langchain-core (+ langchain-protocol 0.0.22) | 1.9.2 | MIT | Runtime | Required by langgraph |
+| langsmith | 0.16.10 | MIT | Runtime (transitive) | Pulled in by langchain-core; **tracing disabled**: the server removes LangSmith keys and forces tracing off before import (ADR-0013 rev 3; test `test_tracing_sdks_are_switched_off`). Not called by our code |
+| pydantic (+ pydantic-core 2.50.5, annotated-types, typing-inspection) | 2.14.4 | MIT | Runtime | Typed tool and gateway contracts |
+| cryptography (+ cffi MIT-0, pycparser BSD-3-Clause) | 51.0.1 | Apache-2.0 OR BSD-3-Clause | Runtime | AES-256-GCM checkpoint encryption, certificate checks |
+| pg8000 (+ scramp MIT-0, asn1crypto MIT) | 1.31.8 | BSD-3-Clause | Runtime | Pure-Python PostgreSQL driver (checkpoint database; psycopg's LGPL avoided) |
+| starlette | 1.10.0 | BSD-3-Clause | Runtime | Runtime API |
+| uvicorn (+ h11 MIT, click BSD-3-Clause) | 0.56.0 | BSD-3-Clause | Runtime | ASGI server, TLS 1.3; plain `uvicorn` (no `[standard]` extras) |
+| Transitives of langgraph/langsmith: httpx, httpcore (BSD-3-Clause), anyio, sniffio, idna, urllib3, charset-normalizer, requests-toolbelt, ormsgpack, xxhash, zstandard, uuid-utils, jsonpatch, jsonpointer, pyyaml, tenacity, websockets, requests, distro, truststore, tzdata, python-dateutil | as locked | MIT / BSD / Apache-2.0 | Runtime (transitive) | Passed the licence gate |
+| orjson | 3.13.0 | MPL-2.0 AND (Apache-2.0 OR MIT) | Runtime (transitive) | Ships MPL-2.0-licensed parts; MPL-2.0 is *allowed with notice* in the policy. The gate's expression parser reports it as allowed; recorded here as a notice item for legal review |
+| certifi | 2026.11.20 | MPL-2.0 | Runtime (transitive) | Allowed with notice (unmodified CA bundle); not used for our own TLS (internal CA files only) |
+
+Test-only tooling unchanged (pytest, ruff, mypy; pathspec MPL-2.0 notice as before). Synthetic PostgreSQL for the checkpoint tests uses the digest-pinned `postgres` image already in `compose.yaml`.

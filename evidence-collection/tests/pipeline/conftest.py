@@ -24,7 +24,8 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from psc_evidence.dlp import DlpResult  # noqa: E402
+from psc_dlp import DlpResult  # noqa: E402
+
 from psc_evidence.pipeline.clamav import ClamdScanner  # noqa: E402
 from psc_evidence.pipeline.local import InMemoryCoreIntake, LocalObjectStore, LocalStageQueue  # noqa: E402
 from psc_evidence.pipeline.ports import Message, ObjectInfo, ScanResult  # noqa: E402

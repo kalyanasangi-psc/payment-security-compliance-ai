@@ -381,6 +381,156 @@ class AgentToolApiTest extends ToolListenerIntegrationTest {
   }
 
   @Test
+  void aValidationRunReceivesTheEvidenceIdsOfItsApplicableRequirementsOnly() {
+    var manager = world.manager;
+    String assessment = world.createAssessment(manager);
+    AgentToolSupport.toScoping(world, assessment);
+    UUID ownEvidence =
+        AgentEvidence.accepted(intake, world.tenant.id(), world.owner, assessment, "SDS-1.1");
+    UUID sharedEvidence =
+        AgentEvidence.accepted(
+            intake, world.tenant.id(), world.owner, assessment, "SDS-1.1", "SDS-1.2");
+    UUID undeterminedOnly =
+        AgentEvidence.accepted(intake, world.tenant.id(), world.owner, assessment, "SDS-1.2");
+    // Another assessment's accepted evidence for the same requirement, never sent.
+    String other = world.createAssessment(manager);
+    UUID foreign = AgentEvidence.accepted(intake, world.tenant.id(), world.owner, other, "SDS-1.1");
+    AssessmentWorld.ok(
+        AssessmentWorld.propose(
+            world.assessor, assessment, "SDS-1.1", "applicability", "applicable", "In scope"));
+
+    StartedRun run = AgentToolSupport.start(runtime, manager, assessment, "validation_gaps", null);
+    var recorded = runtime.started(UUID.fromString(run.threadId())).orElseThrow();
+    assertThat(recorded.input()).containsOnlyKeys("evidenceIds");
+    assertThat(List.of(recorded.input().get("evidenceIds").split(",")))
+        .containsExactlyInAnyOrder(ownEvidence.toString(), sharedEvidence.toString())
+        .doesNotContain(undeterminedOnly.toString(), foreign.toString());
+    // The start audit records how much was sent and whether a cap cut anything (ids never).
+    assertThat(
+            Fixtures.text(
+                "SELECT concat_ws('|', details ->> 'inputEvidence', details ->> 'inputRequirements',"
+                    + " details ->> 'inputTruncated', details ->> 'inputTruncatedRequirements')"
+                    + " FROM psc.audit_event"
+                    + " WHERE action = 'startAgentRun' AND subject_id = ?",
+                run.runId().toString()))
+        .isEqualTo("2|1|false|0");
+    // The AI reads each id back through get_evidence, which Core checks again.
+    data(
+        call(run, "get_evidence", map("evidenceId", ownEvidence.toString())),
+        "untrusted_tenant_content");
+    AgentToolSupport.cancelIfActive(manager, assessment, run.runId());
+
+    // No accepted evidence mapped to an applicable requirement: no key at all.
+    String empty = world.createAssessment(manager);
+    AgentToolSupport.toScoping(world, empty);
+    StartedRun bare = AgentToolSupport.start(runtime, manager, empty, "validation_gaps", null);
+    assertThat(runtime.started(UUID.fromString(bare.threadId())).orElseThrow().input()).isEmpty();
+    AgentToolSupport.cancelIfActive(manager, empty, bare.runId());
+  }
+
+  @Test
+  void completeRunRecordsTheRequirementsLeftWithoutReviewKeepingOnlyThoseOfTheVersion() {
+    var manager = world.manager;
+    String assessment = world.createAssessment(manager);
+    AgentToolSupport.toScoping(world, assessment);
+    String runs = "/api/v1/assessments/" + assessment + "/agent-runs";
+    StartedRun run = AgentToolSupport.start(runtime, manager, assessment, "validation_gaps", null);
+    // Not reported yet: null, never an empty list (security review 1.6b-3 M1).
+    JsonNode fresh = AssessmentWorld.ok(manager.browser().get(runs + "/" + run.runId()));
+    OpenApiSchemas.assertValidResponse("getAgentRun", "200", fresh);
+    assertThat(fresh.path("unreviewedRequirements").isNull()).isTrue();
+
+    JsonNode ended =
+        data(
+            call(
+                run,
+                "complete_run",
+                map(
+                    "outcome",
+                    "interrupted",
+                    "summary",
+                    "Processed 2 of 2 requirements.",
+                    "unreviewedRequirements",
+                    List.of("SDS-1.1", "SDS-9.9", "SDS-1.2"))),
+            "platform");
+    AgentToolSupport.assertOutput("complete_run", ended);
+    JsonNode view = AssessmentWorld.ok(manager.browser().get(runs + "/" + run.runId()));
+    OpenApiSchemas.assertValidResponse("getAgentRun", "200", view);
+    assertThat(view.path("status").asString()).isEqualTo("interrupted");
+    assertThat(Json.read(view.path("unreviewedRequirements").toString()))
+        .isEqualTo(Json.read("[\"SDS-1.1\",\"SDS-1.2\"]"));
+    // Counted, never stored: the unknown id appears nowhere.
+    assertThat(
+            Fixtures.text(
+                "SELECT concat_ws('|', details ->> 'unreviewedCount', details ->> 'ignoredCount')"
+                    + " FROM psc.audit_event WHERE action = 'agentToolCall' AND subject_id = ?"
+                    + " AND details ->> 'tool' = 'complete_run'",
+                run.runId().toString()))
+        .isEqualTo("2|1");
+    assertThat(
+            Fixtures.count(
+                "SELECT count(*) FROM psc.agent_run WHERE id = ? AND"
+                    + " 'SDS-9.9' = ANY(unreviewed_requirements)",
+                run.runId()))
+        .isZero();
+
+    // The database keeps the list as the segment left it: no change outside a segment end, and
+    // never an id that is not a requirement of the run's version.
+    org.assertj.core.api.Assertions.assertThatThrownBy(() ->
+            Fixtures.exec(
+                "UPDATE psc.agent_run SET unreviewed_requirements = '{}' WHERE id = ?",
+                run.runId()))
+        .hasMessageContaining("agent_run_unreviewed_state");
+
+    // A resumed segment that leaves nothing unreviewed clears the list (the latest end wins).
+    assertThat(manager.browser().post(runs + "/" + run.runId() + "/resume", "{}").statusCode())
+        .isEqualTo(200);
+    org.assertj.core.api.Assertions.assertThatThrownBy(() ->
+            Fixtures.exec(
+                "UPDATE psc.agent_run SET status = 'interrupted',"
+                    + " unreviewed_requirements = '{SDS-9.9}' WHERE id = ?",
+                run.runId()))
+        .hasMessageContaining("agent_run_unreviewed_unknown");
+    String token = runtime.resumed(UUID.fromString(run.threadId())).orElseThrow().token().value();
+    StartedRun resumed = new StartedRun(run.runId(), run.threadId(), token);
+    // The new segment has not reported: the previous report is not shown as its own.
+    JsonNode running = AssessmentWorld.ok(manager.browser().get(runs + "/" + run.runId()));
+    assertThat(running.path("unreviewedRequirements").isNull()).isTrue();
+    org.assertj.core.api.Assertions.assertThatThrownBy(() ->
+            Fixtures.exec(
+                "UPDATE psc.agent_run SET status = 'interrupted',"
+                    + " unreviewed_requirements = '{SDS-1.1,SDS-1.1}' WHERE id = ?",
+                run.runId()))
+        .hasMessageContaining("agent_run_unreviewed_duplicate");
+    org.assertj.core.api.Assertions.assertThatThrownBy(() ->
+            Fixtures.exec(
+                "UPDATE psc.agent_run SET status = 'interrupted',"
+                    + " unreviewed_requirements = '{{SDS-1.1},{SDS-1.2}}' WHERE id = ?",
+                run.runId()))
+        .hasMessageContaining("check constraint");
+    // Duplicates and non-identifiers are refused by the contract.
+    for (List<String> bad :
+        List.of(
+            List.of("SDS-1.1", "SDS-1.1"),
+            List.of("https://x.example/"),
+            List.of("SDS\"1"),
+            List.of("SDS\\1"),
+            List.of("SDS-1.1,SDS-1.2"),
+            List.of("{SDS-1.1}"),
+            List.of("arn:aws:s3:::x"),
+            List.of("S" + "1".repeat(128)))) {
+      assertThat(
+              call(resumed, "complete_run", map("outcome", "failed", "unreviewedRequirements", bad))
+                  .statusCode())
+          .isEqualTo(400);
+    }
+    data(call(resumed, "complete_run", map("outcome", "completed")), "platform");
+    JsonNode after = AssessmentWorld.ok(manager.browser().get(runs + "/" + run.runId()));
+    assertThat(after.path("unreviewedRequirements").isArray()).isTrue();
+    assertThat(after.path("unreviewedRequirements").size()).isZero();
+  }
+
+  @Test
   void theRuntimeIsCalledAfterCommitAndItsFailuresLeaveNoOrphanRun() {
     var manager = world.manager;
     String assessment = world.createAssessment(manager);
@@ -391,6 +541,14 @@ class AgentToolApiTest extends ToolListenerIntegrationTest {
       HttpResponse<String> refused =
           manager.browser().post(runs, "{\"graph\":\"reporting\"}", startKey, true);
       assertThat(refused.statusCode()).as(refused.body()).isEqualTo(503);
+      // The start may have reached the AI service: Core asks it to cancel the thread (1.6b M1).
+      assertThat(
+              runtime.cancelled(
+                  UUID.fromString(
+                      Fixtures.text(
+                          "SELECT thread_id::text FROM psc.agent_run WHERE assessment_id = ?::uuid",
+                          assessment))))
+          .isTrue();
       // An idempotent replay reports the run's current state, not the stored "running" (503).
       runtime.recover();
       assertThat(

@@ -2350,7 +2350,7 @@ components:
       enum: [discovery, scoping_applicability, planning_collection, validation_gaps, verification, reporting]
     AgentRun:
       type: object
-      required: [runId, assessmentId, assessmentVersionId, graph, graphVersion, requirementId, status, initiatedBy, toolCalls, segmentNo, segmentEndsAt, createdAt, endedAt]
+      required: [runId, assessmentId, assessmentVersionId, graph, graphVersion, requirementId, status, initiatedBy, toolCalls, segmentNo, segmentEndsAt, createdAt, endedAt, unreviewedRequirements]
       properties:
         runId: { type: string, format: uuid }
         assessmentId: { type: string, format: uuid }
@@ -2365,6 +2365,12 @@ components:
         segmentEndsAt: { type: string, format: date-time }
         createdAt: { type: string, format: date-time }
         endedAt: { type: [string, 'null'], format: date-time }
+        unreviewedRequirements:
+          type: [array, 'null']
+          maxItems: 1000
+          uniqueItems: true
+          items: { type: string, maxLength: 128 }
+          description: 'AI-reported: requirements of the run version that the last ended segment left without human review (no proposal escalated and no review request accepted), as the AI service reported them in complete_run, kept only when enumerated on the version. Core does not derive this list itself. null = the current segment has not reported (running, or ended without an accepted complete_run: crash, refusal, expiry, cancellation); treat every requirement of the run as unreviewed. An empty array = the segment reported none.'
       additionalProperties: false
     ScopeDecision:
       type: object
