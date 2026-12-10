@@ -28,6 +28,12 @@ env:
   SYFT_VERSION: 1.57.2
   SYFT_SHA256: ad92bd3ec1b94a3df01d4d0aec199afa9c42b72e86da436ff5f837914d32706b
   SEMGREP_VERSION: 1.187.0
+  # OCR for the evidence parse stage (ADR-0010 amd. 4): Ubuntu 24.04 (noble) packages, pinned.
+  # Apache-2.0 (tesseract-ocr and the eng traineddata); see LICENSING_REGISTER.md.
+  TESSERACT_VERSION: 5.3.4-1build5
+  TESSERACT_ENG_VERSION: 1:4.1.0-2
+  LIBTESSERACT_VERSION: 5.3.4-1build5
+  LEPTONICA_VERSION: 1.82.0-3build4  # liblept5 (BSD-2-Clause)
 
 jobs:
   make-ci:
@@ -78,6 +84,22 @@ jobs:
           tar -xzf syft.tgz -C "$bin" syft
           uv tool install "semgrep==${SEMGREP_VERSION}"
           echo "$bin" >> "$GITHUB_PATH"
+
+      - name: Tesseract OCR (pinned packages; evidence-collection tests and gate 28)
+        run: |
+          set -euo pipefail
+          sudo apt-get update -q
+          sudo apt-get install -y -q --no-install-recommends \
+            "tesseract-ocr=${TESSERACT_VERSION}" "tesseract-ocr-eng=${TESSERACT_ENG_VERSION}" \
+            "libtesseract5=${LIBTESSERACT_VERSION}" "liblept5=${LEPTONICA_VERSION}"
+          tesseract --version 2>&1 | head -1
+          # Fail unless exactly the pinned versions are installed.
+          expected="liblept5 ${LEPTONICA_VERSION}
+          libtesseract5 ${LIBTESSERACT_VERSION}
+          tesseract-ocr ${TESSERACT_VERSION}
+          tesseract-ocr-eng ${TESSERACT_ENG_VERSION}"
+          actual=$(dpkg-query -W -f='${Package} ${Version}\n' liblept5 libtesseract5 tesseract-ocr tesseract-ocr-eng | sort)
+          diff <(echo "$expected" | sed 's/^ *//' | sort) <(echo "$actual")
 
       - name: Bootstrap
         run: make bootstrap

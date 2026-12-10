@@ -6,6 +6,7 @@ import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Consumer;
 
 /**
  * The local and test {@link AgentRuntime} until the HTTP client of 1.6b: records start, resume and
@@ -22,6 +23,7 @@ public final class RecordingAgentRuntime implements AgentRuntime {
   private final List<Resume> resumes = new ArrayList<>();
   private final List<UUID> cancels = new ArrayList<>();
   private final java.util.Set<String> failing = java.util.concurrent.ConcurrentHashMap.newKeySet();
+  private final AtomicReference<Consumer<String>> probe = new AtomicReference<>(operation -> {});
 
   RecordingAgentRuntime(String thumbprint) {
     this.thumbprint = new AtomicReference<>(thumbprint);
@@ -37,9 +39,19 @@ public final class RecordingAgentRuntime implements AgentRuntime {
 
   public void recover() {
     failing.clear();
+    probe.set(operation -> {});
+  }
+
+  /**
+   * Runs {@code observer} on the calling thread at the start of every start, resume and cancel,
+   * failing ones included, until {@link #recover()} (tests of where the runtime is called from).
+   */
+  public void observe(Consumer<String> observer) {
+    probe.set(observer);
   }
 
   private void check(String operation) {
+    probe.get().accept(operation);
     if (failing.contains(operation)) {
       // Simulates a transport timeout wrapped as the port's failure contract requires.
       throw new AgentRuntimeUnavailable(

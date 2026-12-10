@@ -31,6 +31,30 @@ class ParserLimits:
     xml_max_elements: int = 1_000_000
     csv_max_field: int = 1 * MIB
     csv_max_columns: int = 10_000
+    # XML parts of OOXML packages (nested tables, drawings and text boxes go deeper than plain
+    # XML evidence; a large sheet has many elements).
+    ooxml_xml_max_depth: int = 128
+    ooxml_xml_max_elements: int = 5_000_000
+    # UTF-8 bytes of shared strings resolved into XLSX cells, per upload: a few long strings
+    # referenced by millions of cells are an expansion bomb (archive_too_large).
+    ooxml_max_resolved_bytes: int = 256 * MIB
+    # Units in one parser document (pages, OOXML parts, archive entries, OCR results).
+    max_units: int = 10_000
+    # PDF (pypdf, inside the child). Decoded stream bytes are counted against a running budget;
+    # one stream above pdf_max_stream_bytes is a decompression bomb (compression_ratio), the total
+    # above pdf_max_decoded_bytes is archive_too_large.
+    pdf_max_pages: int = 2_000
+    pdf_max_objects: int = 500_000
+    pdf_max_stream_bytes: int = 64 * MIB
+    pdf_max_decoded_bytes: int = 512 * MIB
+    pdf_max_depth: int = 32  # name trees, outlines, action chains, form-field trees, XObjects
+    # Images exported for OCR (checked in the child and again, from the file headers, by the
+    # parent before Tesseract runs).
+    image_max_pixels: int = 40_000_000
+    image_max_bytes: int = 50 * MIB
+    ocr_max_images: int = 100
+    ocr_max_total_pixels: int = 400_000_000
+    ocr_max_total_bytes: int = 200 * MIB
     # Sandbox (subprocess) limits.
     cpu_seconds: int = 120
     # Measured 2026-12-08 (macOS, Python 3.13, peak RSS of the child): 200 MiB of ASCII text
@@ -40,6 +64,8 @@ class ParserLimits:
     # (CSV with tiny fields, deep XML) hit the limit and are rejected (parse_resource_limit),
     # never passed. The 1.5c-2 parser task needs at least 4 GiB.
     memory_bytes: int = 3 * 1024 * MIB
+    # PDF and OOXML children (pypdf object graphs and XML parts) get the 4 GiB noted above.
+    document_memory_bytes: int = 4 * 1024 * MIB
     output_bytes: int = 4 * UPLOAD_MAX_BYTES  # capped further at 4x max_input_bytes (output_cap)
     open_files: int = 32
     wall_seconds: float = 600.0  # LLD section 8.1: parser tasks time out after 10 minutes
@@ -95,6 +121,15 @@ UNSUPPORTED_COMPRESSION = "unsupported_compression"
 DUPLICATE_ENTRY = "duplicate_entry"
 OVERLAPPING_ENTRIES = "overlapping_entries"
 MALFORMED_ARCHIVE = "malformed_archive"
+# Parse stage: documents (1.5c-2 local).
+PDF_ENCRYPTED = "pdf_encrypted"
+PDF_MALFORMED = "pdf_malformed"
+PDF_TOO_MANY_PAGES = "pdf_too_many_pages"
+OOXML_MALFORMED = "ooxml_malformed"
+MACRO_CONTENT = "macro_content"
+IMAGE_TOO_LARGE = "image_too_large"
+OCR_FAILED = "ocr_failed"  # an OCR run failed, timed out or the per-document budget ran out
+OCR_UNAVAILABLE = "ocr_unavailable"  # OCR is needed and no usable Tesseract is configured
 # Parse stage: sandbox.
 PARSE_TIMEOUT = "parse_timeout"
 PARSE_RESOURCE_LIMIT = "parse_resource_limit"
@@ -110,7 +145,8 @@ OBJECT_MISSING = "object_missing"
 OBJECT_CHANGED = "object_changed"  # the quarantine bytes differ from those scanned (TOCTOU)
 INTERNAL_ERROR = "internal_error"
 
-# The only reasons a parser child may report; anything else is parse_output_invalid.
+# The only reasons a parser child may report; anything else is parse_output_invalid. The sandbox
+# reasons above and ocr_unavailable are set by the parent only.
 PARSE_REASONS = frozenset(
     {
         TOO_LARGE,
@@ -135,5 +171,12 @@ PARSE_REASONS = frozenset(
         DUPLICATE_ENTRY,
         OVERLAPPING_ENTRIES,
         MALFORMED_ARCHIVE,
+        PDF_ENCRYPTED,
+        PDF_MALFORMED,
+        PDF_TOO_MANY_PAGES,
+        OOXML_MALFORMED,
+        MACRO_CONTENT,
+        IMAGE_TOO_LARGE,
+        OCR_FAILED,
     }
 )

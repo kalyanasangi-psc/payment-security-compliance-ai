@@ -137,3 +137,14 @@ Direct runtime dependencies of `ai-orchestrator`, pinned exactly in `ai-orchestr
 | certifi | 2026.11.20 | MPL-2.0 | Runtime (transitive) | Allowed with notice (unmodified CA bundle); not used for our own TLS (internal CA files only) |
 
 Test-only tooling unchanged (pytest, ruff, mypy; pathspec MPL-2.0 notice as before). Synthetic PostgreSQL for the checkpoint tests uses the digest-pinned `postgres` image already in `compose.yaml`.
+
+## 9. Increment 1.5c-2 (local) additions — parsing and OCR (2026-12-10)
+
+Product-owner decision 2026-12-10 (minimal stack instead of Docling; evaluation in `EVALUATION_PARSING_OCR.md`).
+
+| Component | Version | Licence | Scope | Note |
+|---|---|---|---|---|
+| pypdf | 7.3.1 | BSD-3-Clause | Runtime (evidence-collection) | Pure Python, no transitive packages on Python 3.13; pinned in `evidence-collection/pyproject.toml` and `uv.lock`; passed the licence gate |
+| Tesseract OCR | 5.5.5 (local, Homebrew); 5.3.4-1build5 (CI, Ubuntu 24.04 `tesseract-ocr`) | Apache-2.0 | Runtime system binary | Separate process, not linked; Leptonica (BSD-2-Clause) and image libraries come with the package |
+| Tesseract `eng` traineddata | 1:4.1.0-2 (CI `tesseract-ocr-eng`) | Apache-2.0 | Runtime data | English only |
+

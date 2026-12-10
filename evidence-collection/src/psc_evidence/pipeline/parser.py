@@ -1,4 +1,4 @@
-"""Sandboxed parser for text formats and zip archives of them (ADR-0010 stage 3; gate #28).
+"""Sandboxed parser for evidence files (ADR-0010 stage 3; gate #28).
 
 Two halves:
 
@@ -7,7 +7,9 @@ Two halves:
   :func:`run_sandboxed` (``python -I -m psc_evidence.pipeline.parser``).
 * :func:`run_sandboxed` starts that child with CPU, memory, file-size and open-file limits, no
   network (sockets, subprocesses and native loading are refused by an audit hook), a wall-clock
-  timeout, and an empty working directory under a dedicated pipeline temp root.
+  timeout, and an empty working directory under a dedicated pipeline temp root. Images the child
+  exported for OCR are then checked and read by Tesseract from the parent (:mod:`.ocr`), never
+  from the child.
 
 **The local runner is for development and tests only.** An audit hook and rlimits in a child of
 the same user are not an isolation boundary: release gate #28's isolation sign-off depends on the
@@ -17,8 +19,10 @@ thread polls peak RSS every 10 ms and exits the child once it passes the limit. 
 cannot pre-empt a single large allocation made inside C code; it only bounds what is then
 touched, so on macOS memory is limited after the fact, not prevented.
 
-Supported: txt, log, yaml (as text), csv, json, xml, and zip of those (depth <= 2). PDF and Office
-formats are rejected as ``unsupported_type`` until the Docling evaluation (1.5c-2).
+Supported: txt, log, yaml (as text), csv, json, xml, zip of those (depth <= 2), PDF (pypdf,
+:mod:`.pdf`), DOCX/XLSX/PPTX (standard library, :mod:`.ooxml`) and PNG/JPEG/TIFF (OCR). Units
+are only ever ``text``, ``csv``, ``json`` or ``xml``. Legacy binary Office (OLE) and
+macro-enabled files are refused.
 """
 
 from __future__ import annotations
@@ -42,16 +46,25 @@ import threading
 import time
 import zipfile
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, NoReturn
 from xml.parsers import expat
 
+from psc_evidence.pipeline import images, workfiles
 from psc_evidence.pipeline import limits as codes
 from psc_evidence.pipeline.limits import ParserLimits
+from psc_evidence.pipeline.ocr import (
+    EXPORT_DIR,
+    EXPORT_NAME,
+    OcrImage,
+    OcrRejectedError,
+    Tesseract,
+    recognise_all,
+)
 
 PARSER_TOOL = "psc-parser"
-PARSER_TOOL_VERSION = "1.0.0"
+PARSER_TOOL_VERSION = "1.1.0"
 PARSER_VERSION = f"{PARSER_TOOL}-{PARSER_TOOL_VERSION}"
 
 # Declared content types (Core's upload record / object metadata) and archive entry extensions.
@@ -69,6 +82,13 @@ KIND_BY_TYPE: dict[str, str] = {
     "text/xml": "xml",
     "application/zip": "zip",
     "application/x-zip-compressed": "zip",
+    "application/pdf": "pdf",
+    "application/vnd.openxmlformats-officedocument.wordprocessingml.document": "docx",
+    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": "xlsx",
+    "application/vnd.openxmlformats-officedocument.presentationml.presentation": "pptx",
+    "image/png": "png",
+    "image/jpeg": "jpeg",
+    "image/tiff": "tiff",
 }
 KIND_BY_EXTENSION: dict[str, str] = {
     ".txt": "text",
@@ -79,15 +99,31 @@ KIND_BY_EXTENSION: dict[str, str] = {
     ".json": "json",
     ".xml": "xml",
     ".zip": "zip",
+    ".pdf": "pdf",
+    ".docx": "docx",
+    ".xlsx": "xlsx",
+    ".pptx": "pptx",
+    ".png": "png",
+    ".jpg": "jpeg",
+    ".jpeg": "jpeg",
+    ".tif": "tiff",
+    ".tiff": "tiff",
 }
 UNIT_FORMATS = frozenset({"text", "csv", "json", "xml"})
+OOXML_KINDS = frozenset({"docx", "xlsx", "pptx"})
+IMAGE_KINDS = frozenset({"png", "jpeg", "tiff"})
+DOCUMENT_KINDS = OOXML_KINDS | {"pdf"}  # parsed with ParserLimits.document_memory_bytes
+# zip may hold documents too: it gets the document memory limit as well.
+_LARGE_MEMORY_KINDS = DOCUMENT_KINDS | {"zip"}
+DOCUMENT_FORMATS = UNIT_FORMATS | {"zip", "pdf", "image"} | OOXML_KINDS
 
+OLE_MAGIC = b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1"
 # Signatures that must never start a text file (a renamed binary or document).
 _BINARY_MAGIC: tuple[bytes, ...] = (
     b"PK\x03\x04",
     b"PK\x05\x06",
     b"PK\x07\x08",
-    b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1",  # OLE (legacy Office)
+    OLE_MAGIC,  # legacy Office
     b"\x7fELF",
     b"\x1f\x8b",  # gzip
     b"\x89PNG",
@@ -103,6 +139,8 @@ _BINARY_MAGIC: tuple[bytes, ...] = (
     b"{\\rtf",
     b"%!PS",
     b"\x00asm",
+    b"II*\x00",  # TIFF
+    b"MM\x00*",
 )
 _ZIP_MARKERS = (b"PK\x03\x04", b"PK\x05\x06", b"PK\x01\x02")
 _CONTROL = re.compile(r"[\x00-\x08\x0b\x0e-\x1f\x7f]")
@@ -116,6 +154,7 @@ _DATA_DESCRIPTOR = b"PK\x07\x08"
 _READ_CHUNK = 64 * 1024
 WORK_ROOT = Path(tempfile.gettempdir()) / "psc-pipeline" / "parse"
 _WORKDIR_PREFIX = "psc-parse-"
+_OUTPUT = "out.json"
 
 EXIT_RESOURCE = 3
 _BLOCKED_EVENTS = (
@@ -146,6 +185,9 @@ def _reject(reason: str) -> NoReturn:
     raise ParseRejectedError(reason)
 
 
+reject = _reject  # for the document modules (pdf, ooxml)
+
+
 # ---------- Parsing (child process only) ----------
 
 
@@ -156,16 +198,94 @@ def kind_of(content_type: str) -> str:
     return kind
 
 
-def parse_bytes(data: bytes, content_type: str, limits: ParserLimits) -> dict[str, Any]:
+@dataclass
+class _Budget:
+    """Totals across all nesting levels of one upload."""
+
+    entries: int = 0
+    uncompressed: int = 0
+    decoded: int = 0  # PDF stream bytes decoded by pypdf
+    resolved: int = 0  # XLSX shared-string bytes resolved into cells
+
+
+_EXPORT_EXTENSION = {"png": "png", "jpeg": "jpg", "tiff": "tif", "pnm": "pnm"}
+
+
+@dataclass
+class Context:
+    """One parse: its limits, totals across nesting levels and the images exported for OCR.
+
+    ``export_dir`` is where the child writes those images (its work directory); without one
+    (tests calling :func:`parse_bytes` directly) images are checked and listed, not written."""
+
+    limits: ParserLimits
+    budget: _Budget = field(default_factory=_Budget)
+    images: list[dict[str, str]] = field(default_factory=list)
+    export_dir: Path | None = None
+    image_pixels: int = 0
+    image_bytes: int = 0
+
+    def add_image(self, unit: str, data: bytes) -> None:
+        """Checks an image from its header only and exports it for OCR as ``unit``."""
+        limits = self.limits
+        info = images.read(data)
+        if info is None:
+            _reject(codes.OCR_FAILED)  # unknown format or an incomplete header: cannot be read
+        if len(data) > limits.image_max_bytes or info.largest > limits.image_max_pixels:
+            _reject(codes.IMAGE_TOO_LARGE)
+        self.image_pixels += info.pixels
+        self.image_bytes += len(data)
+        if self.image_pixels > limits.ocr_max_total_pixels or self.image_bytes > limits.ocr_max_total_bytes:
+            _reject(codes.IMAGE_TOO_LARGE)
+        if len(self.images) >= limits.ocr_max_images:
+            _reject(codes.OCR_FAILED)  # the per-document OCR budget
+        name = f"img-{len(self.images) + 1:04d}.{_EXPORT_EXTENSION[info.kind]}"
+        if self.export_dir is not None:
+            self.export_dir.mkdir(mode=0o700, exist_ok=True)
+            flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW
+            with os.fdopen(os.open(self.export_dir / name, flags, 0o600), "wb") as out:
+                out.write(data)
+        self.images.append({"file": name, "unit": unit})
+
+
+def parse_bytes(
+    data: bytes, content_type: str, limits: ParserLimits, context: Context | None = None
+) -> dict[str, Any]:
     """Parse ``data`` declared as ``content_type``; raises :class:`ParseRejectedError`."""
     if len(data) > limits.max_input_bytes:
         _reject(codes.TOO_LARGE)
     kind = kind_of(content_type)
+    ctx = context or Context(limits)
+    units = units_of(kind, data, ctx, 1, "")
+    if len(units) + len(ctx.images) > limits.max_units:
+        _reject(codes.TOO_MANY_ENTRIES)
+    return {"format": "image" if kind in IMAGE_KINDS else kind, "units": units}
+
+
+def join(parent: str, child: str) -> str:
+    """The unit name of ``child`` inside the container named ``parent`` ("" at the top)."""
+    return f"{parent}/{child}" if parent else child
+
+
+def units_of(kind: str, data: bytes, ctx: Context, depth: int, name: str) -> list[dict[str, Any]]:
+    """Units of one item of ``kind`` named ``name``. Containers (zip, PDF, OOXML) are at
+    nesting ``depth`` (the upload itself is 1); their children are named ``name/child``."""
     if kind == "zip":
-        units = _zip(data, limits, depth=1, budget=_Budget(), prefix="")
-    else:
-        units = [{"name": "", "format": kind, "content": _content(kind, data, limits)}]
-    return {"format": kind, "units": units}
+        return _zip(data, ctx, depth, name)
+    if kind == "pdf":
+        from psc_evidence.pipeline import pdf  # noqa: PLC0415 - pypdf only where needed
+
+        return pdf.parse(data, ctx, depth, name)
+    if kind in OOXML_KINDS:
+        from psc_evidence.pipeline import ooxml  # noqa: PLC0415
+
+        return ooxml.parse(data, kind, ctx, depth, name)
+    if kind in IMAGE_KINDS:
+        if images.kind_of(data) != kind:
+            _reject(codes.TYPE_MISMATCH)
+        ctx.add_image(f"ocr:{name or 'image'}", data)
+        return []
+    return [{"name": name, "format": kind, "content": _content(kind, data, ctx.limits)}]
 
 
 def _content(kind: str, data: bytes, limits: ParserLimits) -> object:
@@ -232,28 +352,69 @@ def _json(text: str, limits: ParserLimits) -> object:
         _reject(codes.MALFORMED_JSON)
 
 
-def _xml(data: bytes, limits: ParserLimits) -> list[dict[str, str]]:
-    """XML as ``[{"a/b/c": text}, {"a/b/@attr": value}]`` (flat, so DLP keeps element names as
-    context). DOCTYPE, entity declarations and external entities are refused outright, which
-    removes entity amplification (billion laughs, quadratic blow-up) and XXE."""
-    parser = expat.ParserCreate()
+def xml_events(
+    data: bytes,
+    *,
+    start: Callable[[str, dict[str, str]], None],
+    end: Callable[[str], None],
+    chars: Callable[[str], None],
+    max_depth: int,
+    max_elements: int,
+    namespaces: bool = False,
+) -> None:
+    """Runs expat over ``data`` with the hardening every XML input gets: DOCTYPE, entity and
+    notation declarations and external entities are refused outright (xml_doctype), which
+    removes entity amplification (billion laughs, quadratic blow-up) and XXE; depth and element
+    count are limited. With ``namespaces`` names are ``"<uri>}<local>"`` (so a renamed prefix
+    cannot hide an element)."""
+    parser = expat.ParserCreate(namespace_separator="}") if namespaces else expat.ParserCreate()
     parser.SetParamEntityParsing(expat.XML_PARAM_ENTITY_PARSING_NEVER)
     parser.buffer_text = True
-    out: list[dict[str, str]] = []
-    stack: list[str] = []
-    texts: list[list[str]] = []
+    depth = 0
     elements = 0
 
     def refuse(*_args: object) -> NoReturn:
         _reject(codes.XML_DOCTYPE)
 
-    def start(name: str, attrs: dict[str, str]) -> None:
-        nonlocal elements
+    def on_start(name: str, attrs: dict[str, str]) -> None:
+        nonlocal depth, elements
         elements += 1
-        if elements > limits.xml_max_elements:
+        if elements > max_elements:
             _reject(codes.XML_TOO_MANY_ELEMENTS)
-        if len(stack) >= limits.xml_max_depth:
+        if depth >= max_depth:
             _reject(codes.XML_TOO_DEEP)
+        depth += 1
+        start(name, attrs)
+
+    def on_end(name: str) -> None:
+        nonlocal depth
+        depth -= 1
+        end(name)
+
+    parser.StartDoctypeDeclHandler = refuse
+    parser.EntityDeclHandler = refuse
+    parser.UnparsedEntityDeclHandler = refuse
+    parser.NotationDeclHandler = refuse
+    parser.ExternalEntityRefHandler = refuse
+    parser.StartElementHandler = on_start
+    parser.EndElementHandler = on_end
+    parser.CharacterDataHandler = chars
+    try:
+        parser.Parse(data, True)
+    except expat.ExpatError:
+        _reject(codes.MALFORMED_XML)
+    except RecursionError:
+        _reject(codes.XML_TOO_DEEP)
+
+
+def _xml(data: bytes, limits: ParserLimits) -> list[dict[str, str]]:
+    """XML as ``[{"a/b/c": text}, {"a/b/@attr": value}]`` (flat, so DLP keeps element names as
+    context), parsed by :func:`xml_events`."""
+    out: list[dict[str, str]] = []
+    stack: list[str] = []
+    texts: list[list[str]] = []
+
+    def start(name: str, attrs: dict[str, str]) -> None:
         stack.append(name)
         path = "/".join(stack)
         out.extend({f"{path}/@{key}": value} for key, value in attrs.items())
@@ -269,21 +430,43 @@ def _xml(data: bytes, limits: ParserLimits) -> list[dict[str, str]]:
         if texts:
             texts[-1].append(value)
 
-    parser.StartDoctypeDeclHandler = refuse
-    parser.EntityDeclHandler = refuse
-    parser.UnparsedEntityDeclHandler = refuse
-    parser.NotationDeclHandler = refuse
-    parser.ExternalEntityRefHandler = refuse
-    parser.StartElementHandler = start
-    parser.EndElementHandler = end
-    parser.CharacterDataHandler = chars
-    try:
-        parser.Parse(data, True)
-    except expat.ExpatError:
-        _reject(codes.MALFORMED_XML)
-    except RecursionError:
-        _reject(codes.XML_TOO_DEEP)
+    xml_events(
+        data,
+        start=start,
+        end=end,
+        chars=chars,
+        max_depth=limits.xml_max_depth,
+        max_elements=limits.xml_max_elements,
+    )
     return out
+
+
+parse_xml = _xml  # for the document modules (XFA, XMP)
+
+
+def clean_text(text: str) -> str:
+    """Extracted text made safe for the JSON output and DLP: control characters become spaces
+    and lone surrogates (which UTF-8 cannot encode) become '?'."""
+    return _CONTROL.sub(" ", text.encode("utf-8", "replace").decode("utf-8"))
+
+
+TRUNCATED = "[truncated]"
+
+
+def truncate(text: str, limit: int) -> str:
+    """``text`` cut to at most ``limit`` characters (plus a fixed marker) without splitting a
+    token: the cut moves back to the previous non-alphanumeric character, then drops the whole
+    trailing run of non-letters (digits, punctuation, underscores, dashes of any kind, whitespace),
+    so a card number straddling the limit is never left as a fragment DLP would not recognise
+    (review 1.5c-2a M2, N3). The result ends with a letter, or is just the marker."""
+    if len(text) <= limit:
+        return text
+    end = limit
+    while end > 0 and text[end - 1].isalnum():
+        end -= 1
+    while end > 0 and not text[end - 1].isalpha():
+        end -= 1
+    return f"{text[:end]} {TRUNCATED}" if end else TRUNCATED
 
 
 def _finite(text: str) -> float:
@@ -319,15 +502,7 @@ def _strict_float(text: str) -> float:
 # ---------- Archives ----------
 
 
-@dataclass
-class _Budget:
-    """Totals across all nesting levels of one upload."""
-
-    entries: int = 0
-    uncompressed: int = 0
-
-
-def _safe_name(raw: str) -> bool:
+def safe_name(raw: str) -> bool:
     if not raw or len(raw) > 255 or "\\" in raw or raw.startswith("/") or _DRIVE.match(raw):
         return False
     if any(ord(ch) < 32 or ord(ch) == 127 for ch in raw):
@@ -366,7 +541,12 @@ def _entry_end(data: bytes, info: zipfile.ZipInfo) -> int:
     return end
 
 
-def _zip(data: bytes, limits: ParserLimits, depth: int, budget: _Budget, prefix: str) -> list[dict[str, Any]]:
+def open_zip(
+    data: bytes, limits: ParserLimits, depth: int, budget: _Budget
+) -> tuple[zipfile.ZipFile, list[zipfile.ZipInfo]]:
+    """The archive and its entries, after every structural check (layout, names, flags,
+    compression, declared sizes) and counted against the upload's entry and size budget. Also
+    used for OOXML packages."""
     if depth > limits.archive_max_depth:
         _reject(codes.ARCHIVE_TOO_DEEP)
     if not data.startswith(_LOCAL_HEADER):
@@ -400,7 +580,7 @@ def _zip(data: bytes, limits: ParserLimits, depth: int, budget: _Budget, prefix:
     declared = 0
     for info in infos:
         raw = info.orig_filename
-        if not _safe_name(raw) or ((info.external_attr >> 16) & 0o170000) == 0o120000:
+        if not safe_name(raw) or ((info.external_attr >> 16) & 0o170000) == 0o120000:
             _reject(codes.UNSAFE_PATH)
         if raw in names:
             _reject(codes.DUPLICATE_ENTRY)
@@ -417,25 +597,25 @@ def _zip(data: bytes, limits: ParserLimits, depth: int, budget: _Budget, prefix:
     if declared > limits.archive_max_ratio * max(eocd, 1):
         _reject(codes.COMPRESSION_RATIO)
 
+    return archive, infos
+
+
+def _zip(data: bytes, ctx: Context, depth: int, name: str) -> list[dict[str, Any]]:
+    archive, infos = open_zip(data, ctx.limits, depth, ctx.budget)
     units: list[dict[str, Any]] = []
     for info in infos:
         if info.is_dir():
             continue
-        name = info.orig_filename
-        kind = KIND_BY_EXTENSION.get(os.path.splitext(name)[1].lower())
+        entry = info.orig_filename
+        kind = KIND_BY_EXTENSION.get(os.path.splitext(entry)[1].lower())
         if kind is None:
             _reject(codes.UNSUPPORTED_TYPE)
-        content = _read_entry(archive, info, limits, budget)
-        if kind == "zip":
-            units.extend(_zip(content, limits, depth + 1, budget, f"{prefix}{name}/"))
-        else:
-            units.append(
-                {"name": f"{prefix}{name}", "format": kind, "content": _content(kind, content, limits)}
-            )
+        content = read_entry(archive, info, ctx.limits, ctx.budget)
+        units.extend(units_of(kind, content, ctx, depth + 1, join(name, entry)))
     return units
 
 
-def _read_entry(
+def read_entry(
     archive: zipfile.ZipFile, info: zipfile.ZipInfo, limits: ParserLimits, budget: _Budget
 ) -> bytes:
     """The entry's bytes, counted as they are inflated (header sizes are not trusted)."""
@@ -457,11 +637,11 @@ def _read_entry(
 # ---------- Document shape (checked by the parent and again by the DLP stage) ----------
 
 
-def validate_document(doc: object, max_units: int = 1_001) -> dict[str, Any]:
+def validate_document(doc: object, max_units: int = ParserLimits().max_units) -> dict[str, Any]:
     """The parser output, checked for shape; raises ValueError otherwise."""
     if not isinstance(doc, dict) or set(doc) != {"format", "units"}:
         raise ValueError("document shape")
-    if doc["format"] not in UNIT_FORMATS | {"zip"} or not isinstance(doc["units"], list):
+    if doc["format"] not in DOCUMENT_FORMATS or not isinstance(doc["units"], list):
         raise ValueError("document format")
     if len(doc["units"]) > max_units:
         raise ValueError("too many units")
@@ -552,8 +732,12 @@ def main(argv: Sequence[str] | None = None) -> int:
     harden(limits)
     try:
         data = sys.stdin.buffer.read(limits.max_input_bytes + 1)
+        # Images for OCR are written to ./ocr (the work directory); the parent OCRs them.
+        context = Context(limits, export_dir=Path(EXPORT_DIR))
         try:
-            result: dict[str, Any] = {"document": parse_bytes(data, args["--content-type"], limits)}
+            result: dict[str, Any] = {"document": parse_bytes(data, args["--content-type"], limits, context)}
+            if context.images:
+                result["ocr"] = context.images
         except ParseRejectedError as e:
             result = {"rejected": e.reason}
         payload = dumps(result)
@@ -575,10 +759,20 @@ def main(argv: Sequence[str] | None = None) -> int:
 
 @dataclass(frozen=True, slots=True)
 class SandboxResult:
-    """The validated document as JSON bytes, or a rejection reason."""
+    """The validated document as JSON bytes, or a rejection reason; ``ocr_version`` is the
+    Tesseract version when OCR produced units of the document."""
 
     output: bytes | None
     reason: str | None
+    ocr_version: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class _OcrPending:
+    """A valid child document whose exported images still need OCR (in the parent)."""
+
+    document: dict[str, Any]
+    images: list[OcrImage]
 
 
 _RESOURCE_SIGNALS = frozenset(
@@ -594,37 +788,79 @@ def run_sandboxed(
     *,
     command: Sequence[str] | None = None,
     work_root: Path | None = None,
+    ocr: Tesseract | None = None,
 ) -> SandboxResult:
     """Parses ``data`` in a child process. Never raises for content: every failure is a reason.
 
     ``command`` replaces the child's interpreter and module (tests use it to stand in a crashing
-    or hostile child); the arguments are appended unchanged.
+    or hostile child); the arguments are appended unchanged. Images the child exported are OCR'd
+    here with ``ocr`` after the child has exited (none configured: ``ocr_unavailable``).
     """
-    root = work_root or WORK_ROOT
-    root.mkdir(parents=True, exist_ok=True, mode=0o700)
-    workdir = Path(tempfile.mkdtemp(prefix=_WORKDIR_PREFIX, dir=root))
-    out = workdir / "out.json"
+    if KIND_BY_TYPE.get(content_type.strip().lower()) in _LARGE_MEMORY_KINDS:
+        limits = replace(limits, memory_bytes=max(limits.memory_bytes, limits.document_memory_bytes))
+    root_fd = _open_root(work_root or WORK_ROOT)
+    try:
+        workdir_name = _make_workdir(root_fd)
+        # Opened before the child starts: the child is placed in it by descriptor (fchdir) and
+        # everything it leaves is read, and finally removed, relative to descriptors.
+        workdir_fd = workfiles.open_directory(workdir_name, dir_fd=root_fd)
+    except BaseException:
+        os.close(root_fd)
+        raise
     argv = [*(command or (sys.executable, *_CHILD))]
-    argv += ["--content-type", content_type, "--limits", json.dumps(limits.to_json()), "--out", str(out)]
+    argv += ["--content-type", content_type, "--limits", json.dumps(limits.to_json()), "--out", _OUTPUT]
     try:
         process = subprocess.Popen(  # noqa: S603 - fixed argv, no shell
             argv,
             stdin=subprocess.PIPE,
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
-            cwd=workdir,
             env={"PATH": os.defpath},
             start_new_session=True,
-            close_fds=True,
+            close_fds=True,  # after preexec_fn: the child keeps no descriptor of ours
+            preexec_fn=lambda: os.fchdir(workdir_fd),  # noqa: PLW1509 - before exec, no allocation
         )
         try:
             process.communicate(input=data, timeout=limits.wall_seconds)
         except subprocess.TimeoutExpired:
             _kill(process)
             return SandboxResult(None, codes.PARSE_TIMEOUT)
-        return _result(process.returncode, out, limits)
+        outcome = _result(process.returncode, workdir_fd, limits)
+        if isinstance(outcome, _OcrPending):
+            return _with_ocr(outcome, workdir_fd, limits, ocr)
+        return outcome
     finally:
-        shutil.rmtree(workdir, ignore_errors=True)
+        os.close(workdir_fd)
+        shutil.rmtree(workdir_name, dir_fd=root_fd, ignore_errors=True)
+        os.close(root_fd)
+
+
+def _open_root(root: Path) -> int:
+    """The pipeline temp root as a descriptor, created 0700 if missing. It must be a real
+    directory (not a symlink) of this user with mode 0700; anything else is a configuration error
+    (RuntimeError), never a content verdict."""
+    root.parent.mkdir(parents=True, exist_ok=True)
+    with contextlib.suppress(FileExistsError):
+        root.mkdir(mode=0o700)
+    info = os.lstat(root)
+    if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid() or stat.S_IMODE(info.st_mode) != 0o700:
+        raise RuntimeError("parser work root must be a 0700 directory of this user, not a symlink")
+    try:
+        return workfiles.open_directory(str(root))
+    except workfiles.WorkFileError:
+        raise RuntimeError("parser work root cannot be opened") from None
+
+
+def _make_workdir(root_fd: int) -> str:
+    """A new, uniquely named 0700 work directory inside the root (by descriptor)."""
+    for _ in range(100):
+        name = f"{_WORKDIR_PREFIX}{os.urandom(8).hex()}"
+        try:
+            os.mkdir(name, 0o700, dir_fd=root_fd)
+        except FileExistsError:
+            continue
+        return name
+    raise RuntimeError("no unique parser work directory")
 
 
 def _kill(process: subprocess.Popen[bytes]) -> None:
@@ -634,27 +870,35 @@ def _kill(process: subprocess.Popen[bytes]) -> None:
     process.wait()
 
 
-def _result(returncode: int, out: Path, limits: ParserLimits) -> SandboxResult:
-    """The child's verdict. Its output file is opened without following links and must be a
-    regular file of this user within the output cap; a document is decoded once, validated and
-    returned as the child wrote it (no re-serialisation)."""
+def _result(returncode: int, workdir_fd: int, limits: ParserLimits) -> SandboxResult | _OcrPending:
+    """The child's verdict. Its output file is read through the work directory's descriptor
+    (:mod:`.workfiles`: no links, FIFOs, devices or hard links; within the output cap); a
+    document is decoded once, validated and returned as the child wrote it (no
+    re-serialisation)."""
     if returncode == EXIT_RESOURCE or -returncode in _RESOURCE_SIGNALS:
         return SandboxResult(None, codes.PARSE_RESOURCE_LIMIT)
     if returncode != 0:
         return SandboxResult(None, codes.PARSE_CRASHED)
     try:
-        data = _read_output(out, limits.output_cap)
-        if data is None:
+        try:
+            data = workfiles.read_file(workdir_fd, _OUTPUT, limits.output_cap)
+        except workfiles.WorkFileError:
             return SandboxResult(None, codes.PARSE_OUTPUT_INVALID)
         result = loads(data)
-        if not isinstance(result, dict) or set(result) not in ({"rejected"}, {"document"}):
+        if not isinstance(result, dict) or set(result) not in (
+            {"rejected"},
+            {"document"},
+            {"document", "ocr"},
+        ):
             return SandboxResult(None, codes.PARSE_OUTPUT_INVALID)
         if "rejected" in result:
             reason = result["rejected"]
             if isinstance(reason, str) and reason in codes.PARSE_REASONS:
                 return SandboxResult(None, reason)
             return SandboxResult(None, codes.PARSE_OUTPUT_INVALID)
-        validate_document(result["document"], limits.archive_max_entries + 1)
+        document = validate_document(result["document"], limits.max_units)
+        if "ocr" in result:
+            return _OcrPending(document, _exported(result["ocr"], len(document["units"]), limits))
     except (OSError, ValueError, RecursionError):
         return SandboxResult(None, codes.PARSE_OUTPUT_INVALID)
     # The document is the value of the only key: strip the canonical wrapper '{"document":' ... '}'.
@@ -664,17 +908,43 @@ def _result(returncode: int, out: Path, limits: ParserLimits) -> SandboxResult:
     return SandboxResult(data[len(prefix) : -1], None)
 
 
-def _read_output(out: Path, cap: int) -> bytes | None:
+def _exported(value: object, units: int, limits: ParserLimits) -> list[OcrImage]:
+    """The child's list of exported images; raises ValueError unless well-formed and bounded."""
+    if not isinstance(value, list) or not value or len(value) > limits.ocr_max_images:
+        raise ValueError("ocr list")
+    if units + len(value) > limits.max_units:
+        raise ValueError("too many units")
+    exported: list[OcrImage] = []
+    for item in value:
+        if not isinstance(item, dict) or set(item) != {"file", "unit"}:
+            raise ValueError("ocr item")
+        file, unit = item["file"], item["unit"]
+        if not isinstance(file, str) or not EXPORT_NAME.match(file):
+            raise ValueError("ocr file")
+        if not isinstance(unit, str) or not unit.startswith("ocr:") or len(unit) > 4096:
+            raise ValueError("ocr unit")
+        exported.append(OcrImage(unit, file))
+    if len({image.file for image in exported}) != len(exported):
+        raise ValueError("ocr files")
+    return exported
+
+
+def _with_ocr(
+    pending: _OcrPending, workdir_fd: int, limits: ParserLimits, ocr: Tesseract | None
+) -> SandboxResult:
+    """OCR of the exported images (parent only), appended as text units; re-serialised."""
     try:
-        fd = os.open(out, os.O_RDONLY | os.O_NOFOLLOW)
-    except OSError:
-        return None
-    with os.fdopen(fd, "rb") as stream:
-        info = os.fstat(stream.fileno())
-        if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_size > cap:
-            return None
-        data = stream.read(cap + 1)
-    return data if len(data) <= cap else None
+        units, version = recognise_all(pending.images, workdir_fd, limits, ocr)
+    except OcrRejectedError as e:
+        return SandboxResult(None, e.reason)
+    document = {"format": pending.document["format"], "units": [*pending.document["units"], *units]}
+    try:
+        output = dumps(validate_document(document, limits.max_units))
+    except ValueError:
+        return SandboxResult(None, codes.PARSE_OUTPUT_INVALID)
+    if len(output) > limits.output_cap:
+        return SandboxResult(None, codes.PARSE_RESOURCE_LIMIT)
+    return SandboxResult(output, None, version)
 
 
 def sweep_workdirs(root: Path | None = None, older_than: float = 1200.0, now: float | None = None) -> int:
@@ -696,4 +966,8 @@ def sweep_workdirs(root: Path | None = None, older_than: float = 1200.0, now: fl
 ParseFunction = Callable[[bytes, str, ParserLimits], SandboxResult]
 
 if __name__ == "__main__":
-    sys.exit(main())
+    # Run the imported module, not this __main__ copy: the document modules (pdf, ooxml) import
+    # psc_evidence.pipeline.parser, and its ParseRejectedError must be the one main() catches.
+    from psc_evidence.pipeline import parser as _canonical
+
+    sys.exit(_canonical.main())

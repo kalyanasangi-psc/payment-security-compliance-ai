@@ -13,6 +13,7 @@ UV       := $(call tool,uv)
 NPM      := $(call tool,npm)
 NODE     := $(call tool,node)
 DOCKER   := $(call tool,docker)
+TESSERACT := $(call tool,tesseract)
 # Python projects (paths): the services and the shared libraries they depend on by path.
 PY_SERVICES := ai-orchestrator evidence-collection libs/psc-dlp
 SDK_GRADLE := cd compliance-pack-sdk && ../backend/gradlew --quiet
@@ -23,21 +24,30 @@ SBOM_DIR := build/sbom
 CLAMAV_IMAGE = $(shell sed -n 's/^ *image: *\([^ ]*clamav[^ ]*@sha256:[0-9a-f]*\) *$$/\1/p' compose.yaml)
 DEMO_CLAMD_PORT ?= 13310
 
-.PHONY: help bootstrap lint test packs secrets sast sca licences sbom docs-check ci clean audit-verify pipeline-demo
+.PHONY: help bootstrap ocr-check lint test packs secrets sast sca licences sbom docs-check ci clean audit-verify pipeline-demo
 
 help:
 	@echo "bootstrap  install hooks and dependencies"
 	@echo "packs      psc-pack test/compat and bundle every synthetic pack"
-	@echo "ci         lint test packs secrets sast sca licences sbom docs-check"
+	@echo "ocr-check  Tesseract 5 with eng is installed (required by the evidence tests)"
+	@echo "ci         ocr-check lint test packs secrets sast sca licences sbom docs-check"
 	@echo "pipeline-demo  synthetic uploads through scan, parse and DLP (ClamAV in docker, in-memory Core)"
 
 bootstrap:
 	git config core.hooksPath .githooks
+	$(MAKE) --no-print-directory ocr-check
 	cd backend && ./gradlew --quiet help
 	for s in $(PY_SERVICES); do (cd $$s && $(UV) sync --quiet); done
 	cd frontend && $(NPM) ci --no-fund --no-audit
 	cd tools/docs && $(NPM) ci --no-fund --no-audit
 	cd tools/licence-gate && $(NPM) ci --no-fund --no-audit
+
+# Tesseract 5 with the eng traineddata runs OCR in the evidence parse stage (ADR-0010 amd. 4).
+# Local: brew install tesseract. CI: pinned tesseract-ocr packages (.github/workflows/ci.yml).
+ocr-check:
+	@$(TESSERACT) --version 2>&1 | head -1 | grep -Eq '^tesseract v?5\.' || { echo "Tesseract 5 is required (brew install tesseract)"; exit 1; }
+	@$(TESSERACT) --list-langs 2>/dev/null | grep -qx eng || { echo "Tesseract eng traineddata is required"; exit 1; }
+	@echo "ocr-check: $$($(TESSERACT) --version 2>&1 | head -1)"
 
 lint:
 	cd backend && ./gradlew --quiet spotlessCheck checkstyleMain checkstyleTest
@@ -87,7 +97,7 @@ sbom:
 docs-check:
 	cd tools/docs && $(NODE) check-mermaid.mjs
 
-ci: lint test packs secrets sast sca licences sbom docs-check
+ci: ocr-check lint test packs secrets sast sca licences sbom docs-check
 	@echo "make ci: all gates passed"
 
 # Audit verifier against a running database (ADR-0017 amendment 1); needs PSC_DB_URL,

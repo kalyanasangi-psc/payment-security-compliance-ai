@@ -18,15 +18,20 @@ import com.psc.core.support.Browser;
 import com.psc.core.support.Fixtures;
 import com.psc.core.support.Json;
 import com.psc.core.support.OpenApiSchemas;
+import com.zaxxer.hikari.HikariDataSource;
+import com.zaxxer.hikari.HikariPoolMXBean;
 import java.net.http.HttpResponse;
 import java.nio.file.Files;
 import java.util.List;
 import java.util.UUID;
+import java.util.concurrent.CopyOnWriteArrayList;
+import javax.sql.DataSource;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestInstance;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 import tools.jackson.databind.JsonNode;
 
 /**
@@ -44,6 +49,7 @@ class AgentToolApiTest extends ToolListenerIntegrationTest {
   @Autowired private AdminListener admin;
   @Autowired private RecordingAgentRuntime runtime;
   @Autowired private EvidenceIntake intake;
+  @Autowired private DataSource dataSource;
 
   private AssessmentWorld world;
   private ToolClient ai;
@@ -599,6 +605,77 @@ class AgentToolApiTest extends ToolListenerIntegrationTest {
     } finally {
       runtime.recover();
     }
+  }
+
+  @Test
+  void theRuntimeIsCalledOutsideAnyTransactionWithoutHoldingAPooledConnection() throws Exception {
+    // 1.5c-2: the request thread commits and releases its connection before it calls the runtime,
+    // on success and on failure (the compensating cancel included).
+    HikariPoolMXBean pool = dataSource.unwrap(HikariDataSource.class).getHikariPoolMXBean();
+    List<String> calls = new CopyOnWriteArrayList<>();
+    List<String> problems = new CopyOnWriteArrayList<>();
+    var manager = world.manager;
+    String assessment = world.createAssessment(manager);
+    String runs = "/api/v1/assessments/" + assessment + "/agent-runs";
+    try {
+      runtime.observe(operation -> {
+        calls.add(operation);
+        if (TransactionSynchronizationManager.isActualTransactionActive()) {
+          problems.add(operation + ": transaction active");
+        }
+        if (TransactionSynchronizationManager.hasResource(dataSource)) {
+          problems.add(operation + ": connection bound to the request thread");
+        }
+        if (!poolDrains(pool)) {
+          problems.add(operation + ": pool never idle (" + pool.getActiveConnections() + ")");
+        }
+      });
+      StartedRun run = AgentToolSupport.start(runtime, manager, assessment, "reporting", null);
+      data(call(run, "complete_run", map("outcome", "interrupted")), "platform");
+      String base = runs + "/" + run.runId();
+      AssessmentWorld.ok(manager.browser().post(base + "/resume", "{}"));
+      AssessmentWorld.ok(manager.browser().post(base + "/cancel", "{}"));
+      assertThat(calls).containsExactly("start", "resume", "cancel");
+
+      calls.clear();
+      runtime.failOn("start");
+      HttpResponse<String> refused =
+          manager.browser().post(runs, "{\"graph\":\"reporting\"}", UUID.randomUUID(), true);
+      assertThat(refused.statusCode()).as(refused.body()).isEqualTo(503);
+      // The failed start, then the compensating cancel after the run was marked failed.
+      assertThat(calls).containsExactly("start", "cancel");
+      assertThat(
+              Fixtures.text(
+                  "SELECT string_agg(e.details ->> 'runFailed', ',') FROM psc.audit_event e"
+                      + " JOIN psc.agent_run r ON e.subject_id = r.id::text"
+                      + " WHERE e.action = 'startAgentRun' AND e.outcome = 'failure'"
+                      + " AND r.assessment_id = ?::uuid",
+                  assessment))
+          .isEqualTo("true");
+      assertThat(problems).isEmpty();
+    } finally {
+      runtime.recover();
+    }
+  }
+
+  /**
+   * Whether the pool reaches zero active connections while the caller waits. A connection held by
+   * the calling request never returns, so the old after-commit dispatch fails this; a scheduled job
+   * borrowing one briefly does not.
+   */
+  private static boolean poolDrains(HikariPoolMXBean pool) {
+    for (int i = 0; i < 100; i++) {
+      if (pool.getActiveConnections() == 0) {
+        return true;
+      }
+      try {
+        Thread.sleep(10);
+      } catch (InterruptedException e) {
+        Thread.currentThread().interrupt();
+        return false;
+      }
+    }
+    return false;
   }
 
   @Test
