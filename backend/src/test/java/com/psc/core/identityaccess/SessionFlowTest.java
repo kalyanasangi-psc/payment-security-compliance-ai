@@ -171,7 +171,15 @@ class SessionFlowTest extends IntegrationTest {
   void expiredLoginRequestFails() {
     Browser browser = new Browser(port);
     String callback = browser.authorize(subject, Fixtures.claims(tenant, email, true));
-    Fixtures.exec("UPDATE psc.oauth_login_request SET expires_at = now() - interval '1 second'");
+    // Only this browser's request (found by its binding cookie's hash): expiring every row broke
+    // logins of other tests in flight.
+    String binding = browser.cookies().get("__Host-psc-login");
+    String ownRequest = " WHERE binding_hash = encode(sha256(convert_to(?, 'UTF8')), 'hex')";
+    assertThat(Fixtures.count("SELECT count(*) FROM psc.oauth_login_request" + ownRequest, binding))
+        .isEqualTo(1);
+    Fixtures.exec(
+        "UPDATE psc.oauth_login_request SET expires_at = now() - interval '1 second'" + ownRequest,
+        binding);
     assertThat(browser.callback(callback).statusCode()).isEqualTo(401);
   }
 
@@ -214,7 +222,7 @@ class SessionFlowTest extends IntegrationTest {
     HttpResponse<String> done =
         browser.login(
             "stranger-" + UUID.randomUUID(), Fixtures.claims(tenant, "nobody@example.test", true));
-    assertThat(done.statusCode()).isEqualTo(403);
+    assertThat(done.statusCode()).as(done.body()).isEqualTo(403);
     assertThat(Json.read(done.body()).path("code").asString()).isEqualTo("LOGIN_DENIED");
     assertThat(browser.get("/api/v1/me/memberships").statusCode()).isEqualTo(401);
   }

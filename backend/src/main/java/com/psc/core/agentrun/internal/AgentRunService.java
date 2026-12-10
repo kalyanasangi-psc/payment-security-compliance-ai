@@ -21,6 +21,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicBoolean;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.stereotype.Service;
@@ -28,7 +29,6 @@ import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
-import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.transaction.support.TransactionTemplate;
 import tools.jackson.databind.JsonNode;
@@ -37,8 +37,10 @@ import tools.jackson.databind.JsonNode;
  * Starts, reads, resumes and cancels agent runs for the customer API (ADR-0003 rev 3: only Core
  * starts or resumes runs). Each start and resume mints a fresh OBO token for the run's initiating
  * principal, bound to tenant, product, assessment version, thread, graph, the graph's tools and the
- * AI service certificate, and hands it to the runtime port after the run is committed; the token is
- * never stored.
+ * AI service certificate. The runtime call itself is returned as a pending {@link Dispatch}: the
+ * caller commits the run and then makes the call outside any transaction, so no database connection
+ * is held while Core waits for the AI service (1.6b debt, fixed in 1.5c-2). The token is never
+ * stored.
  */
 @Service
 class AgentRunService {
@@ -78,8 +80,40 @@ class AgentRunService {
     this.independent.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
   }
 
+  /**
+   * A runtime call prepared inside a run's transaction, made by {@link #dispatch} after that
+   * transaction commits. It holds the OBO token in memory only and is dispatched at most once; one
+   * that is never dispatched leaves its run "running" until the segment deadline.
+   */
+  static final class Dispatch {
+
+    private final Runnable call;
+    private final UUID runId;
+    private final UUID threadId;
+    private final String action;
+    private final boolean failRun;
+    private final AtomicBoolean used = new AtomicBoolean();
+
+    private Dispatch(Runnable call, UUID runId, UUID threadId, String action, boolean failRun) {
+      this.call = call;
+      this.runId = runId;
+      this.threadId = threadId;
+      this.action = action;
+      this.failRun = failRun;
+    }
+
+    @Override
+    public String toString() {
+      // Never renders the call, which captures the token.
+      return "Dispatch[" + action + ", run " + runId + "]";
+    }
+  }
+
+  /** The run's view as of the transaction, and the runtime call to make once it has committed. */
+  record Accepted(Map<String, Object> view, Dispatch dispatch) {}
+
   @Transactional(propagation = Propagation.MANDATORY)
-  Map<String, Object> start(UUID assessmentId, String graphCode, String requirementId) {
+  Accepted start(UUID assessmentId, String graphCode, String requirementId) {
     TenantContext context = TenantContextHolder.require();
     UUID me = context.userId().orElseThrow(ApiException::unauthorized);
     UUID membership = context.membershipId().orElseThrow(ApiException::unauthorized);
@@ -138,8 +172,9 @@ class AgentRunService {
         new AgentRuntime.Start(
             threadId, graph.code(), Graph.GRAPH_VERSION, version.versionId(), input, token);
     // The runtime is called only after the run is committed (security review 1.6a M2).
-    afterCommit(() -> runtime.start(start), runId, threadId, "startAgentRun", true);
-    return view(store.byId(runId).orElseThrow());
+    return new Accepted(
+        view(store.byId(runId).orElseThrow()),
+        new Dispatch(() -> runtime.start(start), runId, threadId, "startAgentRun", true));
   }
 
   /**
@@ -159,7 +194,7 @@ class AgentRunService {
     }
     Run run = runOf(assessmentId, UUID.fromString(runId));
     if ("failed".equals(run.status())) {
-      throw unavailable();
+      throw unconfirmed();
     }
     return ResponseEntity.status(answer.getStatusCode()).body(view(run));
   }
@@ -171,7 +206,7 @@ class AgentRunService {
   }
 
   @Transactional(propagation = Propagation.MANDATORY)
-  Map<String, Object> resume(UUID assessmentId, UUID runId) {
+  Accepted resume(UUID assessmentId, UUID runId) {
     TenantContext context = TenantContextHolder.require();
     UUID me = context.userId().orElseThrow(ApiException::unauthorized);
     UUID membership = context.membershipId().orElseThrow(ApiException::unauthorized);
@@ -210,12 +245,14 @@ class AgentRunService {
         run.id().toString(),
         Map.of("threadId", run.threadId().toString(), "jti", token.jti()));
     AgentRuntime.Resume resume = new AgentRuntime.Resume(run.threadId(), Map.of(), token);
-    afterCommit(() -> runtime.resume(resume), run.id(), run.threadId(), "resumeAgentRun", true);
-    return view(store.byId(run.id()).orElseThrow());
+    return new Accepted(
+        view(store.byId(run.id()).orElseThrow()),
+        new Dispatch(
+            () -> runtime.resume(resume), run.id(), run.threadId(), "resumeAgentRun", true));
   }
 
   @Transactional(propagation = Propagation.MANDATORY)
-  Map<String, Object> cancel(UUID assessmentId, UUID runId) {
+  Accepted cancel(UUID assessmentId, UUID runId) {
     visible(assessmentId);
     Run run = store.lock(runOf(assessmentId, runId).id()).orElseThrow(ApiException::notFound);
     if (!run.active()) {
@@ -231,8 +268,9 @@ class AgentRunService {
     // Best effort, after commit: tool calls of a cancelled run are refused by Core whatever the
     // runtime does, so a runtime failure never undoes the cancellation; it is audited.
     UUID thread = run.threadId();
-    afterCommit(() -> runtime.cancel(thread), run.id(), thread, "cancelAgentRun", false);
-    return view(store.byId(run.id()).orElseThrow());
+    return new Accepted(
+        view(store.byId(run.id()).orElseThrow()),
+        new Dispatch(() -> runtime.cancel(thread), run.id(), thread, "cancelAgentRun", false));
   }
 
   private OboToken mint(
@@ -268,44 +306,61 @@ class AgentRunService {
   }
 
   /**
-   * Runs {@code call} after the current transaction commits. When the runtime is unavailable, a
-   * start or resume marks the run failed and audits it (no orphan running row; 503), while a failed
-   * cancel is only audited (the cancellation stands). After a failed start or resume the runtime is
-   * also asked, best effort, to cancel the thread: the request may have reached the AI service even
-   * though its answer did not reach Core, and a run Core marked failed must not keep running there
-   * with a live token (security review 1.6b M1). This is a cancel, never a retry.
+   * Makes a runtime call whose run has been committed. It must run outside any transaction, so that
+   * no database connection is held while Core waits for the AI service; it refuses otherwise. When
+   * the runtime is unavailable, a start or resume marks the run failed and audits it in a fresh
+   * transaction (no orphan running row; 503), while a failed cancel is only audited (the
+   * cancellation stands). After a failed start or resume the runtime is also asked, best effort, to
+   * cancel the thread, again outside any transaction: the request may have reached the AI service
+   * even though its answer did not reach Core, and a run Core marked failed must not keep running
+   * there with a live token (security review 1.6b M1). This is a cancel, never a retry.
    */
-  private void afterCommit(
-      Runnable call, UUID runId, UUID threadId, String action, boolean failRun) {
-    TransactionSynchronizationManager.registerSynchronization(
-        new TransactionSynchronization() {
-          @Override
-          public void afterCommit() {
-            try {
-              call.run();
-            } catch (AgentRuntimeUnavailable e) {
-              independent.executeWithoutResult(s -> {
-                if (failRun) {
-                  store.setStatus(runId, Set.of("running"), "failed");
-                }
-                audit.record(
-                    action,
-                    AuditOutcome.FAILURE,
-                    "agent_run",
-                    runId.toString(),
-                    Map.of("reason", "runtime_unavailable"));
-              });
-              if (failRun) {
-                try {
-                  runtime.cancel(threadId);
-                } catch (AgentRuntimeUnavailable ignored) {
-                  // Best effort: Core refuses the thread's tool calls (run failed) either way.
-                }
-                throw unavailable();
-              }
-            }
+  void dispatch(Dispatch dispatch) {
+    if (TransactionSynchronizationManager.isActualTransactionActive()) {
+      throw new IllegalStateException("The AI runtime is called only outside a transaction");
+    }
+    if (!dispatch.used.compareAndSet(false, true)) {
+      // Core never retries a start or resume, nor sends a token twice.
+      throw new IllegalStateException("A runtime call is dispatched once");
+    }
+    try {
+      dispatch.call.run();
+    } catch (AgentRuntimeUnavailable e) {
+      try {
+        independent.executeWithoutResult(s -> {
+          Map<String, String> details = new LinkedHashMap<>();
+          details.put("reason", "runtime_unavailable");
+          if (dispatch.failRun) {
+            // False when the run already left "running" (completed, interrupted or cancelled).
+            boolean failed = store.setStatus(dispatch.runId, Set.of("running"), "failed");
+            details.put("runFailed", String.valueOf(failed));
           }
+          audit.record(
+              dispatch.action,
+              AuditOutcome.FAILURE,
+              "agent_run",
+              dispatch.runId.toString(),
+              details);
         });
+      } finally {
+        // Also when the failure could not be recorded: the AI service must not keep the thread
+        // (security review 1.5c-2 L1). The recording failure itself still propagates.
+        if (dispatch.failRun) {
+          compensate(dispatch.threadId);
+        }
+      }
+      if (dispatch.failRun) {
+        throw unconfirmed();
+      }
+    }
+  }
+
+  private void compensate(UUID threadId) {
+    try {
+      runtime.cancel(threadId);
+    } catch (AgentRuntimeUnavailable ignored) {
+      // Best effort: Core refuses the thread's tool calls (run failed) either way.
+    }
   }
 
   private VersionContext visible(UUID assessmentId) {
@@ -329,6 +384,14 @@ class AgentRunService {
         HttpStatus.SERVICE_UNAVAILABLE,
         "AI_RUNTIME_UNAVAILABLE",
         "The AI runtime is not available; no run was started");
+  }
+
+  /** The runtime did not confirm a committed start or resume; the run was marked failed. */
+  private static ApiException unconfirmed() {
+    return new ApiException(
+        HttpStatus.SERVICE_UNAVAILABLE,
+        "AI_RUNTIME_UNAVAILABLE",
+        "The AI runtime did not confirm the request; the run was stopped");
   }
 
   static Map<String, Object> view(Run run) {

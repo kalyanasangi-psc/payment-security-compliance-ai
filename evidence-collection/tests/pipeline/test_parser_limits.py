@@ -146,10 +146,20 @@ def test_magic_bytes_against_declared_type() -> None:
     assert _reason(b"\x1f\x8b\x08\x00synthetic", "text/plain") == codes.TYPE_MISMATCH
     assert _reason(b"not an archive", "application/zip") == codes.TYPE_MISMATCH
     assert _reason(b"PK\x03\x04", "text/csv") == codes.TYPE_MISMATCH
-    assert _reason(b"%PDF-1.7", "application/pdf") == codes.UNSUPPORTED_TYPE
+    # PDF and OOXML are parsed since 1.5c-2: a truncated PDF is malformed, text is not a package.
+    assert _reason(b"%PDF-1.7", "application/pdf") == codes.PDF_MALFORMED
     assert _reason(b"x", "application/vnd.openxmlformats-officedocument.wordprocessingml.document") == (
-        codes.UNSUPPORTED_TYPE
+        codes.TYPE_MISMATCH
     )
+    # Legacy binary and macro-enabled Office types stay unsupported.
+    for legacy in (
+        "application/msword",
+        "application/vnd.ms-excel",
+        "application/vnd.ms-powerpoint",
+        "application/vnd.ms-word.document.macroenabled.12",
+        "application/vnd.ms-excel.sheet.macroenabled.12",
+    ):
+        assert _reason(b"x", legacy) == codes.UNSUPPORTED_TYPE
 
 
 def test_wall_clock_timeout() -> None:

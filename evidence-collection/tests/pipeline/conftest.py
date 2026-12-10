@@ -202,7 +202,7 @@ def make_world(tmp: Path, scanner: object, config: PipelineConfig | None = None)
         config=replace(config or PipelineConfig(backoff_seconds=0.0), work_root=tmp / "work"),
         sleep=sleeps.append,
     )
-    (tmp / "work").mkdir(parents=True, exist_ok=True)
+    (tmp / "work").mkdir(parents=True, exist_ok=True, mode=0o700)  # the parser root must be 0700
     return World(pipeline, core, stores[0], stores[1], stores[2], queue, dlp, sleeps, work_root=tmp / "work")
 
 

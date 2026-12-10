@@ -64,7 +64,7 @@ Proposed increments (each planned in Plan Mode, small reviewable changes, securi
 | 1.2 | Core: tenancy, memberships, BFF sessions (ADR-0028), tenant context + FORCE RLS, audit insert path | Isolation and session suites pass |
 | 1.3 | Core: assessment lifecycle, transition service with guards G1–G15, review queue (**built after 1.4**, product-owner decision 2026-12-01) — **implemented** | Guard test suite passes |
 | 1.4 | Pack registry, schemas, `psc-pack` CLI, sample SDS-1 (+ SDS-2) packs, rules runtime (CEL pilot) (**built before 1.3**) | Sample packs validate, install, enumerate and evaluate their rules with no pack-specific code; "assesses" completes in 1.3 |
-| 1.5 | Evidence pipeline, split (product-owner decision 2026-12-07): **1.5a** DLP engine, rule set, corpus gate, log scrubbing — **implemented**; **1.5b** Core evidence module and API — **implemented**; **1.5c-1** local pipeline, ClamAV, malicious-file gate, mTLS intake — **implemented**; 1.5c-2 AWS (S3, SQS, Fargate parser), PDF/Office and OCR | DLP corpus passes (1.5a); malicious-file corpus passes (1.5c) |
+| 1.5 | Evidence pipeline, split (product-owner decision 2026-12-07): **1.5a** DLP engine, rule set, corpus gate, log scrubbing — **implemented**; **1.5b** Core evidence module and API — **implemented**; **1.5c-1** local pipeline, ClamAV, malicious-file gate, mTLS intake — **implemented**; **1.5c-2 local** PDF/Office parsing and Tesseract OCR — **implemented** (product-owner decision 2026-12-10); 1.5c-2 AWS (S3, SQS, Fargate parser) — blocked on B-03, ADR-0014 and the AWS account | DLP corpus passes (1.5a); malicious-file corpus passes (1.5c) |
 | 1.6 | AI service, split (product-owner decision 2026-12-08): **1.6a** Core tool API, OBO tokens, agent runs, gate #16 — **implemented**; **1.6b** LangGraph runtime, gateway (fake LLM until B-03), encrypted checkpoints, gates #15 and #17 — **implemented** | Injection and tool-abuse suites pass on synthetic data |
 | 1.7 | Infrastructure: one cell in dev (IaC), KMS policies, DR drill | Gate #22 drill report |
 
@@ -133,6 +133,25 @@ Pre-requisites still open: B-03 launch geography (needed for 1.7), ADR-0014 IaC 
 **Not run / not covered:** UV-less assertions (not producible with the emulator); concurrent last-admin revocation; manual browser passkey test against `compose.yaml` (needs HTTPS or localhost and a real authenticator); Jenkins server run.
 
 **Next:** commit on request; increment 1.3 (assessment lifecycle and transition guards G1–G15). Open: platform procedure for verifying IdP email domains (with tenant provisioning).
+
+### Increment 1.5c-2 (local) — PDF, Office and OCR parsing; runtime dispatch off the database connection: **Implemented (2026-12-10)**
+
+| Item | Result |
+|---|---|
+| Decisions | ADR-0010 amendment 4 (approved 2026-12-10): minimal stack instead of Docling (`review/EVALUATION_PARSING_OCR.md`), Tesseract OCR now; 1.5c-2 split into local (this) and AWS (blocked) |
+| Formats | PDF (pypdf 7.3.1, BSD-3-Clause), DOCX, XLSX, PPTX (first-party, standard library), PNG, JPEG, TIFF; legacy binary Office, macro-enabled files and OLE refused |
+| Extraction | Text layers, annotations, form fields, outlines, embedded files; hidden, deleted and field text; every sheet incl. hidden, formulas, comments; slides, notes; SVG as XML; attribute-held text; active content written out as text, never run or fetched; anything not read listed in `coverage:unread` |
+| OCR | Tesseract 5 in the parent after the parser child exits: header-only size checks, checked bytes on stdin, rlimits, one thread, timeouts, capped output, fail-closed (`ocr_failed`, `ocr_unavailable`) |
+| Sandbox | Work folder handled by descriptor (no FIFOs, links or symlinks from the child); decode, page, object, depth and shared-string budgets; 4 GiB memory for PDF and OOXML; parser version `psc-parser-1.1.0` |
+| Core | Agent-run runtime calls made after commit with no transaction or connection held; failure recording in a fresh transaction; `SessionFlowTest` diagnostics and scoped expiry |
+| Gate #28 | 84 items, all stopped or neutralised (15 accepted in neutralised form, synthetic PAN redacted in annotations, hidden sheets, comments, hidden text, SVG and scanned images) |
+| Security review | `review/SECURITY_REVIEW_INCREMENT_1.5c-2a.md`: parsing review (3 medium, 8 low) and re-review (1 medium, 5 low), all fixed; runtime dispatch review (lows fixed, 3 points recorded) |
+
+**Commands and results:** `make ci` → exit 0: backend 427, ai-orchestrator 445, evidence-collection 156, psc-dlp 29, frontend 1; 0 failures; Gitleaks clean; Semgrep clean; licence gate 874 / 0; Mermaid 42/42. Negative checks (reverted): external-relationship listing removed → template-injection item fails; first sheet only → hidden-sheet item fails; pixel checks removed → image-bomb items fail.
+
+**Known debt:** listed-but-unread content (images on text pages, inline and appearance images, EMF, WMF, GIF, altChunk) is not OCR'd or read; a PAN split across two units is not detected; `RLIMIT_AS` not enforced on macOS, `RLIMIT_NPROC` not for root; CI uses Tesseract 5.3.4 and local 5.5.5; a late runtime start can follow its own cancel; no job ends runs past their segment deadline; `SessionFlowTest.uninvitedUserIsDenied` and `SecurityReviewFixesTest` enrolment 403 each failed once (causes unconfirmed, diagnostics added).
+
+**Open:** 1.5c-2 AWS (S3, SQS with message binding, Fargate parser with isolation checks, signed `Content-Type`, NFR-PERF-08) and 1.7, both blocked on B-03, ADR-0014 and the AWS dev account.
 
 ### Increment 1.6b — AI service: LangGraph runtime, gateway, encrypted checkpoints, gates #15 and #17: **Implemented (2026-12-10)**
 

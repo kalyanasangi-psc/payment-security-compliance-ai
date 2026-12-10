@@ -65,7 +65,10 @@ public final class HttpAgentRuntime implements AgentRuntime, AutoCloseable {
   private static final Pattern THUMBPRINT = Pattern.compile("[A-Za-z0-9_-]{43}");
   private static final int KEY_CERT_SIGN = 5;
 
-  /** Kept short: the caller still holds its database connection during the call (1.6a M2). */
+  /**
+   * Kept short although no database connection is held during the call any more (1.5c-2): the
+   * customer's request thread still waits for the answer, and a slow AI service must fail fast.
+   */
   private static final Duration MAX_TIMEOUT = Duration.ofSeconds(10);
 
   /** JDK switch that turns off the HTTP client's host name verification; refused (review L3). */

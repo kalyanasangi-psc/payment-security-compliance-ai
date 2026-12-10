@@ -31,6 +31,7 @@ from psc_evidence.pipeline import limits as codes
 from psc_evidence.pipeline.clamav import ScanTooLargeError
 from psc_evidence.pipeline.limits import SCAN_MAX_BYTES, ParserLimits
 from psc_evidence.pipeline.local import validate_key
+from psc_evidence.pipeline.ocr import OCR_TOOL, OcrConfig, Tesseract
 from psc_evidence.pipeline.parser import (
     PARSER_TOOL,
     PARSER_TOOL_VERSION,
@@ -124,6 +125,9 @@ class PipelineConfig:
     # Orphans (parser work directories, intermediate objects) older than this are swept at
     # start-up; default twice the parser wall-clock limit.
     sweep_after_seconds: float | None = None
+    # The pinned Tesseract for images the parser exports (OCR runs in this process, after the
+    # parser child exits). No usable binary: documents that need OCR are ocr_unavailable.
+    ocr: OcrConfig = field(default_factory=OcrConfig)
 
 
 @dataclass
@@ -143,6 +147,12 @@ class Pipeline:
     _forwarded: OrderedDict[tuple[Stage, UUID], None] = field(
         default_factory=OrderedDict, init=False, repr=False
     )
+    _ocr: Tesseract | None = field(default=None, init=False, repr=False)
+
+    def ocr_engine(self) -> Tesseract:
+        if self._ocr is None:
+            self._ocr = Tesseract(self.config.ocr)
+        return self._ocr
 
     def already_forwarded(self, stage: Stage, upload_id: UUID) -> bool:
         return (stage, upload_id) in self._forwarded
@@ -159,12 +169,18 @@ class Pipeline:
             self.config.parser_limits,
             command=self.config.parser_command,
             work_root=self.config.work_root,
+            ocr=self.ocr_engine(),
         )
 
     def startup(self, now: float | None = None) -> int:
         """Start-up sweep after a crash or kill: parser work directories and intermediate objects
         older than the threshold. Returns the number removed. Quarantine objects are not swept
         here (Core expires uploads; S3 lifecycle rules in 1.5c-2)."""
+        version = self.ocr_engine().version()  # checked once, at start-up
+        if version is None:
+            _LOG.warning("no usable Tesseract 5: uploads that need OCR will be rejected (ocr_unavailable)")
+        else:
+            _LOG.info("OCR: tesseract %s", version)
         older = self.config.sweep_after_seconds
         if older is None:
             older = 2 * self.config.parser_limits.wall_seconds
@@ -428,7 +444,12 @@ def _parse_body(p: Pipeline, u: _Upload, intake: CoreIntake, cleanup: _Cleanup) 
     # bytes depend only on the input and the parser version (no timestamp): a redelivered parse
     # reports the same intermediateSha256, which Core treats as a replay, not a conflict. The
     # parse time is the intermediate object's write time (read by the DLP stage).
-    envelope = b"".join((b'{"document":', result.output, b',"parserVersion":', dumps(PARSER_VERSION), b"}"))
+    # When OCR produced units, the envelope names the Tesseract version (sorted keys, canonical);
+    # the DLP stage records it as the "ocr" transformation.
+    ocr = b',"ocr":' + dumps({"tool": OCR_TOOL, "version": result.ocr_version}) if result.ocr_version else b""
+    envelope = b"".join(
+        (b'{"document":', result.output, ocr, b',"parserVersion":', dumps(PARSER_VERSION), b"}")
+    )
     intermediate_sha256 = hashlib.sha256(envelope).hexdigest()
     # A key per invocation: a redelivered parse message never overwrites or deletes the
     # intermediate object another invocation handed to the DLP stage.
@@ -469,9 +490,10 @@ def _dlp_body(p: Pipeline, u: _Upload, intake: CoreIntake, cleanup: _Cleanup) ->
     parsed_at = info.modified or p.clock()
     try:
         envelope = loads(raw)
-        if not isinstance(envelope, dict) or set(envelope) != {"document", "parserVersion"}:
+        if not isinstance(envelope, dict) or set(envelope) - {"ocr"} != {"document", "parserVersion"}:
             raise TypeError("envelope")
-        document = validate_document(envelope["document"], p.config.parser_limits.archive_max_entries + 1)
+        ocr_version = _ocr_version(envelope.get("ocr"))
+        document = validate_document(envelope["document"], p.config.parser_limits.max_units)
     except (ValueError, KeyError, TypeError, RecursionError):
         raise _FailedError(codes.DLP_INPUT_INVALID) from None
     original_sha256 = _digest(p.quarantine, u.quarantine_key)[0]
@@ -486,6 +508,8 @@ def _dlp_body(p: Pipeline, u: _Upload, intake: CoreIntake, cleanup: _Cleanup) ->
     cleaned_bytes = _canonical(verdict.document)
     redacted = verdict.redactions > 0
     transformations = [Transformation("parse", PARSER_TOOL, PARSER_TOOL_VERSION, parsed_at)]
+    if ocr_version is not None:
+        transformations.append(Transformation("ocr", OCR_TOOL, ocr_version, parsed_at))
     if redacted:
         transformations.append(Transformation("redact", DLP_TOOL, p.dlp.ruleset_version, p.clock()))
     # One key and one report per invocation: a retry repeats the same put and the same call, so a
@@ -518,6 +542,21 @@ def _dlp_body(p: Pipeline, u: _Upload, intake: CoreIntake, cleanup: _Cleanup) ->
 
     cleanup.retry_with = deliver
     return deliver()
+
+
+_OCR_VERSION = re.compile(r"^5\.\d{1,3}\.\d{1,3}$")
+
+
+def _ocr_version(value: object) -> str | None:
+    """The Tesseract version from the envelope's optional ``ocr`` member; ValueError if bad."""
+    if value is None:
+        return None
+    if not isinstance(value, dict) or set(value) != {"tool", "version"} or value["tool"] != OCR_TOOL:
+        raise ValueError("ocr")
+    version = value["version"]
+    if not isinstance(version, str) or not _OCR_VERSION.match(version):
+        raise ValueError("ocr version")
+    return version
 
 
 def _apply_dlp(engine: DlpPort, document: dict[str, Any]) -> _DlpVerdict:

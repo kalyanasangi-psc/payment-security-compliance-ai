@@ -18,10 +18,10 @@ import java.util.UUID;
  * <p><b>Failure contract.</b> Every failure of {@link #certificateThumbprint()}, {@link #start},
  * {@link #resume} and {@link #cancel} (connection refused, TLS failure, timeout, a 4xx or 5xx
  * answer, an unreadable response) must surface as {@link AgentRuntimeUnavailable} and never as any
- * other exception: Core calls the runtime after its transaction commits and handles exactly that
- * exception (a start or resume marks the run failed and answers 503; a cancel is audited and
- * stands). Callers deliberately catch nothing broader. Implementations do not retry a start or
- * resume themselves.
+ * other exception: Core calls the runtime after its transaction commits, outside any transaction,
+ * and handles exactly that exception (a start or resume marks the run failed and answers 503; a
+ * cancel is audited and stands). Callers deliberately catch nothing broader. Implementations do not
+ * retry a start or resume themselves.
  */
 public interface AgentRuntime {
 
@@ -58,8 +58,8 @@ public interface AgentRuntime {
   }
 
   /**
-   * Starts a run. Throws {@link AgentRuntimeUnavailable} when the AI service cannot take it; the
-   * run is then not recorded.
+   * Starts a run. Throws {@link AgentRuntimeUnavailable} when the AI service cannot take it; Core
+   * then marks the already committed run failed and asks for the thread to be cancelled.
    */
   void start(Start start);
 

@@ -115,7 +115,7 @@ Graph scope table: §3, version `1`, pinned on every run.
 
 ## 5. Runtime API: Core → AI service (increment 1.6b)
 
-Only Core starts, resumes or cancels runs (ADR-0003). Core's client is `HttpAgentRuntime` (the `AgentRuntime` port, LLD §5.1); it is called after the run's transaction commits.
+Only Core starts, resumes or cancels runs (ADR-0003). Core's client is `HttpAgentRuntime` (the `AgentRuntime` port, LLD §5.1); it is called after the run's transaction commits, outside any transaction, with no database connection held.
 
 **Transport and identity.**
 - HTTPS, TLS 1.3 only, HTTP/1.1, no proxy, no redirects followed.
@@ -159,12 +159,12 @@ Only Core starts, resumes or cancels runs (ADR-0003). Core's client is `HttpAgen
 **Errors.**
 - Core treats anything else as the runtime being unavailable (`AgentRuntimeUnavailable`, with the cause): a connection or TLS failure, a connect timeout (2 s) or overall timeout (5 s, response body included), any status other than 200 or 202 (3xx and 204 included), a non-JSON or oversized body, or a body for another thread.
 - After a failed start or resume Core marks the run failed, audits `runtime_unavailable` and answers the customer 503. The request may still have reached the AI service, so Core then sends a best-effort cancel for the thread. The AI service must treat a cancel of an unknown, finished or not-yet-started thread as a success (no-op), and drop any token it holds for the thread. Core refuses the thread's tool calls in any case, because the run is no longer `running`. After a failed cancel Core audits it, and the cancellation stands.
-- Core sends nothing when the calling thread is already interrupted. Timeouts are configurable up to 10 s, because the calling request still holds its database connection during the call (open point below).
+- Core sends nothing when the calling thread is already interrupted. Timeouts are configurable up to 10 s: the customer's request waits for the answer, so a slow AI service must fail fast.
 - Core never retries a start or resume: an answer lost in transit fails the run rather than risking it running twice. The AI service must therefore answer quickly (accept, then run in the background) and treat a repeated thread id as a conflict (409).
 - The AI service should answer errors as problem+json with a stable `code`; Core does not interpret error bodies or log them.
 
 **Open points.**
-- *Connection held during the runtime call:* Core calls the runtime after commit but inside the request's transaction synchronisation, so its database connection is held for up to the request timeout, plus the compensating cancel. This pattern dates from 1.6a; the timeout cap limits the exposure. The fix is to dispatch the runtime call after the connection is released.
+- *Connection held during the runtime call (resolved in 1.5c-2):* until 1.5c-2 Core called the runtime from the request's after-commit synchronisation, so its database connection was held for up to the request timeout, plus the compensating cancel. Now the start, resume and cancel endpoints commit the run, its audit and the idempotency record first, then call the runtime outside any transaction. On failure Core marks the run failed and audits it in a fresh short transaction, then sends the best-effort cancel, again without a transaction; the customer still gets 503. Core refuses to dispatch while a transaction is active. `AgentToolApiTest` checks that no transaction or pooled connection is held during the calls.
 - *Certificate rotation:* the token binding takes a single thumbprint, so rotating the AI service's client certificate needs a coordinated redeploy. A current-plus-next pair is a possible extension.
 - *Tool-call budget:* a full batch (100 index reads, up to 5 evidence reads per requirement, plus rule, save and review calls) can exceed the 500 tool calls of a segment. The segment then stops early, and further resumes are needed.
 - *End-to-end test ports:* `AgentRuntimeEndToEndTest` reserves Core's tool-listener port and the AI service's port before either process binds it. Core needs the AI URL at start-up, and the AI service is started inside each test once the test data (and the ids an adversarial script needs) exist. Another process could take a port in between: a test flake, not a security issue.

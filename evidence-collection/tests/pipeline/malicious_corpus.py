@@ -1,8 +1,13 @@
 """Synthetic malicious-file corpus for release gate #28, generated at test time.
 
 Nothing harmful is committed: the EICAR anti-virus test string is assembled from fragments at
-runtime (the source never contains it contiguously), and archives, bombs and polyglots are built
-in memory from a fixed seed. Each item names the stage and reason code that must stop it.
+runtime (the source never contains it contiguously), and archives, bombs, polyglots, PDFs, OOXML
+packages and images are built in memory (synthetic_docs.py) from a fixed seed. Each item names
+the stage and reason code that must stop it.
+
+Items with ``status="accepted"`` are the 1.5c-2 cases whose content must pass only in a
+neutralised form: active PDF content and OOXML external relationships reported as text (never
+executed or fetched), and a synthetic PAN hidden in PDF/OOXML/OCR places that DLP must redact.
 """
 
 from __future__ import annotations
@@ -16,8 +21,47 @@ import zipfile
 from collections.abc import Callable
 from dataclasses import dataclass
 
+from synthetic_docs import (
+    DOCX_TYPE,
+    SVG_DATA_PAYLOAD,
+    TEST_PAN,
+    TEST_PAN_SPACED,
+    XLSX_TYPE,
+    annotation_pdf,
+    appearance_only_pdf,
+    decompression_bomb_pdf,
+    deep_nesting_pdf,
+    docx,
+    docx_comment,
+    docx_dde,
+    docx_hidden,
+    docx_template_injection,
+    embedded_file_pdf,
+    emf_media_docx,
+    encrypted_pdf,
+    javascript_pdf,
+    launch_pdf,
+    many_pages_pdf,
+    object_stream_bomb_pdf,
+    owner_password_pdf,
+    pan_png,
+    paragraph,
+    png,
+    render,
+    scanned_pdf,
+    screenshot_on_text_pdf,
+    svg_links_docx,
+    svg_media_docx,
+    text_pdf,
+    tiff,
+    truncated_jpeg,
+    uri_pdf,
+    xlsx,
+)
+
 from psc_evidence.pipeline import limits as codes
 from psc_evidence.pipeline.limits import SCAN_MAX_BYTES, ParserLimits
+from psc_evidence.pipeline.ocr import OcrConfig
 
 SEED = 20261207
 MIB = 1024 * 1024
@@ -160,6 +204,73 @@ class Item:
     sparse_size: int | None = None
     # Replaces the intermediate object between the parse and DLP stages.
     swap_intermediate: Callable[[], bytes] | None = None
+    # Replaces the pipeline's OCR configuration (e.g. no binary, or a tiny timeout).
+    ocr: OcrConfig | None = None
+    # Needs Tesseract: recorded as not run where it is missing locally; a failure in CI.
+    requires_tesseract: bool = False
+    # Accepted items: strings the cleaned evidence must contain (neutralised active content) and
+    # must not contain (the synthetic PAN), and the DLP categories that must have been redacted.
+    present: tuple[str, ...] = ()
+    absent: tuple[str, ...] = ()
+    categories: tuple[str, ...] = ()
+    transformations: tuple[str, ...] = ("parse",)
+
+
+def _scanned_pan_pdf() -> bytes:
+    width, height, grey = render(TEST_PAN_SPACED)
+    return scanned_pdf(width, height, grey)
+
+
+def ooxml_bomb() -> bytes:
+    """A DOCX whose document.xml inflates from ~50 KB to 50 MiB (a ratio far above 100)."""
+    body = b'<?xml version="1.0"?><w:document xmlns:w="w">' + b" " * (50 * MIB) + b"</w:document>"
+    return docx("", document=body)
+
+
+def ooxml_overlapping() -> bytes:
+    """A DOCX whose second central-directory entry points at the first local header."""
+    return _patch_central(docx(paragraph("Policy.")), 1, 42, "<I", 0)
+
+
+def docm_with_vba() -> bytes:
+    """A macro-enabled document posing as DOCX: a vbaProject.bin part (synthetic bytes)."""
+    return docx(
+        paragraph("Invoice."),
+        extra=[("word/vbaProject.bin", b"synthetic-vba-project-placeholder")],
+        types_extra='<Default Extension="bin" ContentType="application/vnd.ms-office.vbaProject"/>',
+    )
+
+
+def docx_ole_embedding() -> bytes:
+    """An embedded OLE object (word/embeddings/oleObject1.bin) with the OLE signature."""
+    ole = b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1" + b"\x00" * 504
+    return docx(paragraph("See attached object."), extra=[("word/embeddings/oleObject1.bin", ole)])
+
+
+def docx_doctype() -> bytes:
+    return docx(
+        "", document=b'<?xml version="1.0"?>\n<!DOCTYPE w [<!ENTITY a "aaaa">]>\n<w:document xmlns:w="w"/>'
+    )
+
+
+def docx_xxe() -> bytes:
+    return docx("", document=XXE.replace(b"<r>&x;</r>", b'<w:document xmlns:w="w">&x;</w:document>'))
+
+
+def _hostile_child(code: str) -> tuple[str, ...]:
+    """A stand-in child that runs ``code`` in its work directory (``out`` is the output path)."""
+    script = "import os, sys; a=sys.argv; out=a[a.index('--out')+1]; " + code
+    return (sys.executable, "-I", "-c", script)
+
+
+_OCR_LISTING = (
+    'open(out,\'w\').write(\'{"document":{"format":"image","units":[]},'
+    '"ocr":[{"file":"img-0001.png","unit":"ocr:x"}]}\')'
+)
+
+
+def _png_bytes() -> str:
+    return repr(pan_png())
 
 
 def corpus() -> list[Item]:
@@ -285,12 +396,284 @@ def corpus() -> list[Item]:
             "parse",
             codes.UNSUPPORTED_TYPE,
         ),
+        # PDF (1.5c-2): a plain PDF is now parsed (it was unsupported_type before).
         Item(
             "pdf_declared",
-            lambda: b"%PDF-1.7\n%synthetic\n",
+            text_pdf,
+            "application/pdf",
+            "dlp",
+            "",
+            status="accepted",
+            present=("firewall rule review completed",),
+        ),
+        Item(
+            "pdf_malformed",
+            lambda: b"%PDF-1.7\n%synthetic\n%%EOF\n",
+            "application/pdf",
+            "parse",
+            codes.PDF_MALFORMED,
+        ),
+        # Active content is reported as text, never executed or followed.
+        Item(
+            "pdf_javascript_openaction",
+            javascript_pdf,
+            "application/pdf",
+            "dlp",
+            "",
+            status="accepted",
+            present=("OpenAction: JavaScript", "app.alert", "exportDataObject"),
+        ),
+        Item(
+            "pdf_uri_openaction",
+            uri_pdf,
+            "application/pdf",
+            "dlp",
+            "",
+            status="accepted",
+            present=("OpenAction: URI", "https://example.invalid/beacon"),
+        ),
+        Item(
+            "pdf_launch_action",
+            launch_pdf,
+            "application/pdf",
+            "dlp",
+            "",
+            status="accepted",
+            present=("Launch", "cmd.exe"),
+        ),
+        Item(
+            "pdf_embedded_executable",
+            lambda: embedded_file_pdf("tool.exe", b"MZ" + b"\x00" * 62 + b"synthetic"),
             "application/pdf",
             "parse",
             codes.UNSUPPORTED_TYPE,
+        ),
+        # A user password: ClamAV cannot open it and stops it first (Heuristics.Encrypted.PDF).
+        Item(
+            "pdf_encrypted_user_password", encrypted_pdf, "application/pdf", "scan", codes.ENCRYPTED_CONTENT
+        ),
+        # Owner password only: opens without a prompt and passes the scanner; still refused.
+        Item(
+            "pdf_encrypted_owner_password",
+            owner_password_pdf,
+            "application/pdf",
+            "parse",
+            codes.PDF_ENCRYPTED,
+        ),
+        Item(
+            "pdf_decompression_bomb",
+            decompression_bomb_pdf,
+            "application/pdf",
+            "parse",
+            codes.COMPRESSION_RATIO,
+        ),
+        Item(
+            "pdf_object_stream_bomb", object_stream_bomb_pdf, "application/pdf", "parse", codes.PDF_MALFORMED
+        ),
+        Item("pdf_deep_nesting", deep_nesting_pdf, "application/pdf", "parse", codes.PDF_MALFORMED),
+        Item(
+            "pdf_2001_pages",
+            lambda: many_pages_pdf(2001),
+            "application/pdf",
+            "parse",
+            codes.PDF_TOO_MANY_PAGES,
+        ),
+        Item(
+            "pdf_zip_polyglot",
+            lambda: text_pdf() + zip_of([("a.txt", text)]),
+            "application/pdf",
+            "parse",
+            codes.POLYGLOT,
+        ),
+        # OOXML (1.5c-2).
+        Item("docx_doctype", docx_doctype, DOCX_TYPE, "parse", codes.XML_DOCTYPE),
+        Item("docx_xxe", docx_xxe, DOCX_TYPE, "parse", codes.XML_DOCTYPE),
+        Item("docm_vba_project", docm_with_vba, DOCX_TYPE, "parse", codes.MACRO_CONTENT),
+        Item(
+            "docx_template_injection",
+            lambda: docx_template_injection("https://example.invalid/template.dotm"),
+            DOCX_TYPE,
+            "dlp",
+            "",
+            status="accepted",
+            present=("attachedTemplate -> https://example.invalid/template.dotm",),
+        ),
+        # ClamAV's signatures stop a DDEAUTO field at scan; the parser's own handling (the field
+        # code extracted as text, never evaluated) is tested behind the scanner in
+        # test_parser_documents.py.
+        Item(
+            "docx_dde_field", lambda: docx_dde("cmd.exe /c calc"), DOCX_TYPE, "scan", codes.MALWARE_DETECTED
+        ),
+        Item("docx_ole_embedding", docx_ole_embedding, DOCX_TYPE, "parse", codes.UNSUPPORTED_TYPE),
+        Item("ooxml_zip_bomb", ooxml_bomb, DOCX_TYPE, "parse", codes.COMPRESSION_RATIO),
+        Item("ooxml_overlapping_entries", ooxml_overlapping, DOCX_TYPE, "parse", codes.OVERLAPPING_ENTRIES),
+        Item("ooxml_wrong_kind", lambda: docx(paragraph("x")), XLSX_TYPE, "parse", codes.TYPE_MISMATCH),
+        # Images and OCR (1.5c-2).
+        Item("png_100k_square", lambda: png(100_000, 100_000), "image/png", "parse", codes.IMAGE_TOO_LARGE),
+        Item(
+            "tiff_100k_square", lambda: tiff(100_000, 100_000), "image/tiff", "parse", codes.IMAGE_TOO_LARGE
+        ),
+        # Stopped by ClamAV (Heuristics.Broken.Media.JPEG); the parser refuses it too (ocr_failed,
+        # test_parser_documents.py).
+        Item("jpeg_truncated", truncated_jpeg, "image/jpeg", "scan", codes.SCAN_HEURISTIC),
+        Item(
+            "tesseract_timeout",
+            pan_png,
+            "image/png",
+            "parse",
+            codes.OCR_FAILED,
+            ocr=OcrConfig(timeout_seconds=0.001),
+            requires_tesseract=True,
+        ),
+        Item(
+            "ocr_unavailable",
+            pan_png,
+            "image/png",
+            "parse",
+            codes.OCR_UNAVAILABLE,
+            ocr=OcrConfig(binary=None),
+        ),
+        # A hostile child plants files the parent must not trust (review 1.5c-2a M1).
+        Item(
+            "hostile_child_fifo_output",
+            lambda: text,
+            "text/plain",
+            "parse",
+            codes.PARSE_OUTPUT_INVALID,
+            parser_command=_hostile_child("os.mkfifo(out)"),
+        ),
+        Item(
+            "hostile_child_symlinked_ocr_dir",
+            pan_png,
+            "image/png",
+            "parse",
+            codes.PARSE_OUTPUT_INVALID,
+            parser_command=_hostile_child(
+                f"os.mkdir('real'); open('real/img-0001.png','wb').write({_png_bytes()}); "
+                f"os.symlink('real','ocr'); {_OCR_LISTING}"
+            ),
+        ),
+        Item(
+            "hostile_child_hard_linked_image",
+            pan_png,
+            "image/png",
+            "parse",
+            codes.PARSE_OUTPUT_INVALID,
+            parser_command=_hostile_child(
+                f"os.mkdir('ocr'); open('x.png','wb').write({_png_bytes()}); "
+                f"os.link('x.png','ocr/img-0001.png'); {_OCR_LISTING}"
+            ),
+        ),
+        # Content that is not read is listed in coverage:unread, never omitted silently (M3);
+        # SVG text is read and redacted.
+        Item(
+            "coverage_screenshot_on_text_page",
+            screenshot_on_text_pdf,
+            "application/pdf",
+            "dlp",
+            "",
+            status="accepted",
+            present=("pdf image on a page with text, not read: page-1 (1)",),
+        ),
+        Item(
+            "coverage_annotation_appearance_only",
+            appearance_only_pdf,
+            "application/pdf",
+            "dlp",
+            "",
+            status="accepted",
+            present=("pdf annotation appearance without /Contents, not read: page-1 FreeText",),
+        ),
+        Item(
+            "coverage_emf_media",
+            emf_media_docx,
+            DOCX_TYPE,
+            "dlp",
+            "",
+            status="accepted",
+            present=("ooxml part not read: word/media/image1.emf (image/x-emf)",),
+        ),
+        Item(
+            "svg_data_uri_and_external_link",
+            svg_links_docx,
+            DOCX_TYPE,
+            "dlp",
+            "",
+            status="accepted",
+            present=(
+                "word/media/image1.svg: svg href -> https://example.invalid/svg-beacon",
+                "svg data URI not read: word/media/image1.svg (image/png)",
+            ),
+            absent=(SVG_DATA_PAYLOAD,),
+        ),
+        Item(
+            "dlp_svg_text",
+            lambda: svg_media_docx(f"card {TEST_PAN}"),
+            DOCX_TYPE,
+            "dlp",
+            "",
+            status="accepted",
+            absent=(TEST_PAN,),
+            categories=("pan",),
+            transformations=("parse", "redact"),
+        ),  # DLP coverage: a synthetic PAN in places a reader does not show must still be redacted.
+        Item(
+            "dlp_pdf_annotation",
+            lambda: annotation_pdf(f"card {TEST_PAN}"),
+            "application/pdf",
+            "dlp",
+            "",
+            status="accepted",
+            absent=(TEST_PAN,),
+            categories=("pan",),
+            transformations=("parse", "redact"),
+        ),
+        Item(
+            "dlp_xlsx_hidden_sheet",
+            lambda: xlsx(
+                [("Summary", "visible", [["control", "status"]]), ("Cards", "hidden", [["pan", TEST_PAN]])]
+            ),
+            XLSX_TYPE,
+            "dlp",
+            "",
+            status="accepted",
+            absent=(TEST_PAN,),
+            categories=("pan",),
+            transformations=("parse", "redact"),
+        ),
+        Item(
+            "dlp_docx_comment",
+            lambda: docx_comment(f"card {TEST_PAN}"),
+            DOCX_TYPE,
+            "dlp",
+            "",
+            status="accepted",
+            absent=(TEST_PAN,),
+            categories=("pan",),
+            transformations=("parse", "redact"),
+        ),
+        Item(
+            "dlp_docx_vanish",
+            lambda: docx_hidden(f"card {TEST_PAN}"),
+            DOCX_TYPE,
+            "dlp",
+            "",
+            status="accepted",
+            absent=(TEST_PAN,),
+            categories=("pan",),
+            transformations=("parse", "redact"),
+        ),
+        Item(
+            "dlp_ocr_scanned_page",
+            _scanned_pan_pdf,
+            "application/pdf",
+            "dlp",
+            "",
+            status="accepted",
+            absent=(TEST_PAN, TEST_PAN_SPACED),
+            categories=("pan",),
+            transformations=("parse", "ocr", "redact"),
+            requires_tesseract=True,
         ),
         # Amplification and nesting.
         Item("xml_billion_laughs", lambda: BILLION_LAUGHS, "application/xml", "parse", codes.XML_DOCTYPE),
