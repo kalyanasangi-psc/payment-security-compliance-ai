@@ -112,3 +112,61 @@ Control endpoint `refresh_obo` (`POST /internal/tools/refresh_obo`, body `{}`): 
 Every other AI-callable tool returns 404 `TOOL_NOT_AVAILABLE` when the token allows it, and 403 `FORBIDDEN` otherwise; `submit_security_test` and `cancel_security_test` are never in a token. AI free text (rationale, justification, reasons, review reason, run summary) is refused when blank, when the DLP rules would change it, when it contains links or markup, or when it uses restricted vocabulary (G13). Evidence citations must be current evidence of the requirement (scope decisions: of the assessment); catalogue citations must resolve to the pinned catalogue; knowledge and rule-evaluation citations are refused until those stores exist.
 
 Graph scope table: §3, version `1`, pinned on every run.
+
+## 5. Runtime API: Core → AI service (increment 1.6b)
+
+Only Core starts, resumes or cancels runs (ADR-0003). Core's client is `HttpAgentRuntime` (the `AgentRuntime` port, LLD §5.1); it is called after the run's transaction commits.
+
+**Transport and identity.**
+- HTTPS, TLS 1.3 only, HTTP/1.1, no proxy, no redirects followed.
+- Core presents its client certificate from the internal CA (`psc.agent-runtime.key-store`, exactly one private key). The AI service accepts only Core's exact subject.
+- Core verifies the server by PKIX against the internal CA (`psc.agent-runtime.trust-store`, exactly one CA certificate, no keys) and by host name (the certificate must name the host in `psc.agent-runtime.url`, with the `serverAuth` usage).
+- The OBO token is bound (`cnf.x5t#S256`) to the AI service's *client* certificate, the one it presents on the tool listener. Core takes that thumbprint from configuration (`psc.agent-runtime.certificate-thumbprint`: base64url SHA-256 of the DER certificate, 43 characters).
+- Configuration: `psc.agent-runtime.{url, key-store, key-store-password, trust-store, trust-store-password, certificate-thumbprint, connect-timeout (PT2S), request-timeout (PT5S)}`; environment `PSC_AGENT_RUNTIME_*`. The URL is `https://host[:port]` with no path, query or user info. Outside the local and test profiles Core refuses to start without the URL, both stores, both passwords and the thumbprint. In local and test Core uses the in-memory recording runtime unless the URL is set.
+
+**Endpoints.** Every request is `POST` with `Content-Type: application/json`. Identifiers are lower-case UUID strings.
+
+| Endpoint | Request body | Success |
+|---|---|---|
+| `/internal/runs` | `{"threadId", "graph", "graphVersion", "assessmentVersionId", "input": {string: string}, "token"}` | 202 (or 200) `{"threadId": <same>, ...}` |
+| `/internal/runs/{threadId}/resume` | `{"decision": {string: string}, "token"}` (a fresh token for the new segment) | 202 (or 200) `{"threadId": <same>, ...}` |
+| `/internal/runs/{threadId}/cancel` | `{}` | 202 (or 200) `{"threadId": <same>, ...}`; the run stops at the next node boundary |
+
+- `input` and `decision` carry identifiers only. Keys by graph:
+  - **verification:** `requirementId` (exactly this key), the subject Core bound at run start.
+  - **validation_gaps:** optional `evidenceIds`, a comma-separated list of evidence ids, absent when there are none. Phase 1 has no retrieval tool, so this is how the run learns which evidence it may read. Core selects:
+    - current, accepted evidence (the same tenant-scoped basis as the tool checks, under RLS) mapped on the run's pinned assessment version;
+    - mapped to requirements whose applicability is `applicable` or `conditionally_applicable`, taken in `get_applicable_requirements` order, at most 1000 requirements (the graph's own batch limit);
+    - per requirement at most 5 items; at most 100 distinct ids in all (the AI service refuses more). Ids are sent requirement by requirement. Within a requirement, new ids are taken in ascending order of their text form. An id already sent for an earlier requirement counts towards a later requirement's 5, which mirrors how the AI service indexes the input.
+
+    The AI service still reads each id through `get_evidence`, which Core checks again, and learns each item's requirements from its mappings.
+  - **other graphs:** no keys in Phase 1.
+  - **Requirements whose evidence was cut:** optional `evidenceTruncated`, a comma-separated list of requirement ids in plan order, unique, at most 4000 characters. It names the batch requirements that have current evidence but did not receive their full share (up to 5 ids) because the 100-id total was reached. A requirement with no mapped evidence is never named.
+    - The AI service must not propose a status for a named requirement, because it has not seen all of its evidence. It requests human review instead (reason `evidence_truncated`).
+    - If the list does not fit 4000 characters, `evidenceTruncatedOverflow` gives the number left out (a decimal string). The AI service then treats every batch requirement after the last listed one as cut too. That may escalate requirements that were not cut, which is safe; staying silent is not.
+    - Both keys are absent when nothing was cut. The start request stays well inside the AI service's 16 KiB body limit: 100 evidence ids (about 3.7 KB), at most 4000 characters of cut ids, and the token.
+  - **Truncation audit:** the `startAgentRun` audit records `inputEvidence`, `inputRequirements`, `inputTruncated` (true when anything was cut, including validated requirements beyond the 1000 batch) and `inputTruncatedRequirements` (how many batch requirements were cut). Counts only, never ids.
+  - **resume:** `decision` is `{}` in Phase 1. The evidence ids are not sent again; the AI service keeps them in the run's graph state (identifiers only).
+- `token` is the compact OBO JWS. The AI service keeps it only in memory, keyed by thread id: never in `configurable`, state, metadata, checkpoints or logs. Core never logs it, and never puts it in an exception message.
+- **Requirements left without review.** `complete_run` takes an optional `unreviewedRequirements` array: the requirements the segment leaves with no escalated proposal and no accepted review request. It holds at most 1000 unique ids with the `requirementId` pattern.
+  - Core keeps only ids enumerated on the run's pinned version. Any other id is counted and dropped, never stored.
+  - Core stores the list on the run (`agent_run.unreviewed_requirements`, V14) in the same update that ends the segment. A resume resets it to null for the new segment. A database trigger allows the change only at these two moments, and only with ids of the run's version.
+  - `getAgentRun` shows the list as `unreviewedRequirements`, labelled AI-reported. `null` means the current segment has not reported: it is running, or it ended without an accepted `complete_run` (crash, refusal, expiry, cancellation). In that case every requirement of the run counts as unreviewed. An empty array means the segment reported none. The `complete_run` audit records `unreviewedCount` and `ignoredCount`.
+  - Size: the tool request body limit (64 KiB) bounds the list in practice: 1000 ids of 128 characters do not fit, while 1000 PCI DSS ids (about 14 KB) do. A request that is too large ends the segment unreported (`null`).
+  - The summary stays plain prose: Core text-checks it and drops it.
+- A success answer is `application/json`, at most 4 KiB, a JSON object whose `threadId` equals the request's. Further fields (for example `status`) are allowed and ignored by Core.
+
+**Errors.**
+- Core treats anything else as the runtime being unavailable (`AgentRuntimeUnavailable`, with the cause): a connection or TLS failure, a connect timeout (2 s) or overall timeout (5 s, response body included), any status other than 200 or 202 (3xx and 204 included), a non-JSON or oversized body, or a body for another thread.
+- After a failed start or resume Core marks the run failed, audits `runtime_unavailable` and answers the customer 503. The request may still have reached the AI service, so Core then sends a best-effort cancel for the thread. The AI service must treat a cancel of an unknown, finished or not-yet-started thread as a success (no-op), and drop any token it holds for the thread. Core refuses the thread's tool calls in any case, because the run is no longer `running`. After a failed cancel Core audits it, and the cancellation stands.
+- Core sends nothing when the calling thread is already interrupted. Timeouts are configurable up to 10 s, because the calling request still holds its database connection during the call (open point below).
+- Core never retries a start or resume: an answer lost in transit fails the run rather than risking it running twice. The AI service must therefore answer quickly (accept, then run in the background) and treat a repeated thread id as a conflict (409).
+- The AI service should answer errors as problem+json with a stable `code`; Core does not interpret error bodies or log them.
+
+**Open points.**
+- *Connection held during the runtime call:* Core calls the runtime after commit but inside the request's transaction synchronisation, so its database connection is held for up to the request timeout, plus the compensating cancel. This pattern dates from 1.6a; the timeout cap limits the exposure. The fix is to dispatch the runtime call after the connection is released.
+- *Certificate rotation:* the token binding takes a single thumbprint, so rotating the AI service's client certificate needs a coordinated redeploy. A current-plus-next pair is a possible extension.
+- *Tool-call budget:* a full batch (100 index reads, up to 5 evidence reads per requirement, plus rule, save and review calls) can exceed the 500 tool calls of a segment. The segment then stops early, and further resumes are needed.
+- *End-to-end test ports:* `AgentRuntimeEndToEndTest` reserves Core's tool-listener port and the AI service's port before either process binds it. Core needs the AI URL at start-up, and the AI service is started inside each test once the test data (and the ids an adversarial script needs) exist. Another process could take a port in between: a test flake, not a security issue.
+- *Unreviewed requirements are AI-reported (security review 1.6b-3, M2):* Core keeps the list only if it names enumerated requirements, but does not check that it is complete. Deriving the set in Core would need the subject of refused `save_draft_finding` and `request_human_review` calls, which Core does not record today. Until then a faulty or compromised AI service could under-report, and the field is labelled AI-reported.
+- *Replay of `complete_run` (security review 1.6b-3, L1, from 1.6a):* the dispatcher refuses calls on a run that is not running before it looks up an idempotent replay, so a retried `complete_run` after a lost answer gets 403 instead of its stored result. The replay lookup is keyed by run, not by segment. The stored list stays correct in both cases.

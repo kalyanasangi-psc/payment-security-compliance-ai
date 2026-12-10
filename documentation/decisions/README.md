@@ -10,7 +10,7 @@
 | [ADR-0001](ADR-0001-modular-monolith-six-units.md) | Core backend as modular monolith; six deployment units | Proposed | — |
 | [ADR-0002](ADR-0002-messaging-sqs-outbox.md) | SQS messaging with transactional outbox | Proposed | 0001 |
 | [ADR-0003](ADR-0003-langgraph-runtime-state.md) | LangGraph OSS runtime; PostgreSQL business state is authoritative | Approved (Checkpoint B, D-03) | — |
-| [ADR-0004](ADR-0004-llm-gateway-bedrock.md) | In-process LLM gateway; Bedrock-only at launch | Proposed | B-03 region |
+| [ADR-0004](ADR-0004-llm-gateway-bedrock.md) | In-process LLM gateway; Bedrock-only at launch | Approved (Checkpoint B, D-03) | B-03 region |
 | [ADR-0005](ADR-0005-rag-pgvector-hybrid.md) | Hybrid retrieval served by Core, tenant-partitioned vectors |  Proposed | — |
 | [ADR-0006](ADR-0006-embedding-model.md) | Embedding model chosen by evaluation | Proposed — **decision open** | B-03 |
 | [ADR-0007](ADR-0007-rules-engine-cel.md) | Normative rules in Java with CEL + decision tables | Proposed | — |

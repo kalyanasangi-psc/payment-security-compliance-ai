@@ -3,10 +3,14 @@ name = "evidence-collection"
 version = "0.1.0"
 description = "Evidence collection service: untrusted-content pipeline, DLP and collectors (ADR-0010, ADR-0023)."
 requires-python = ">=3.13,<3.14"
-dependencies = []
+dependencies = ["psc-dlp"]
 
 [dependency-groups]
 dev = ["pytest>=8", "ruff>=0.8", "mypy>=1.13"]
+
+[tool.uv.sources]
+# The shared DLP engine (one rule set for every unit), from the repository.
+psc-dlp = { path = "../libs/psc-dlp", editable = true }
 
 [build-system]
 requires = ["hatchling"]

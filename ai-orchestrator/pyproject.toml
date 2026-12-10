@@ -3,10 +3,24 @@ name = "ai-orchestrator"
 version = "0.1.0"
 description = "AI orchestration service (LangGraph). Holds no tenant-data DB credentials; proposes only (ADR-0003, ADR-0021)."
 requires-python = ">=3.13,<3.14"
-dependencies = []
+dependencies = [
+    # Exact pins (plan 1.6b; LICENSING_REGISTER.md). No boto3 until B-03 approves Bedrock.
+    "cryptography==51.0.1",
+    "langchain-core==1.9.2",
+    "langgraph==1.3.0",
+    "pg8000==1.31.8",
+    "psc-dlp",
+    "pydantic==2.14.4",
+    "starlette==1.10.0",
+    "uvicorn==0.56.0",
+]
 
 [dependency-groups]
 dev = ["pytest>=8", "ruff>=0.8", "mypy>=1.13"]
+
+[tool.uv.sources]
+# The shared DLP engine (one rule set for every unit), from the repository.
+psc-dlp = { path = "../libs/psc-dlp", editable = true }
 
 [build-system]
 requires = ["hatchling"]
@@ -29,8 +43,17 @@ ignore = []
 
 [tool.ruff.lint.per-file-ignores]
 "tests/**" = ["S101"]
+# Wire names of Core's tool contract (camelCase JSON members).
+"src/psc_ai_orchestrator/core/models.py" = ["N815"]
+"src/psc_ai_orchestrator/gateway/schemas.py" = ["N815"]
+"src/psc_ai_orchestrator/graphs/common.py" = ["N815"]
 
 [tool.mypy]
 strict = true
 python_version = "3.13"
 mypy_path = "src"
+
+[[tool.mypy.overrides]]
+# pg8000 ships no type information.
+module = ["pg8000", "pg8000.*"]
+ignore_missing_imports = true

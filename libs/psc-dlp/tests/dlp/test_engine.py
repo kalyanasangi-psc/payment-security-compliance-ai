@@ -11,9 +11,9 @@ from pathlib import Path
 import pytest
 from corpus import Gen, luhn_digit
 
-from psc_evidence.dlp import Limits, RulesetError, load, scan_structured, scan_text, validators
-from psc_evidence.dlp import rules as rules_module
-from psc_evidence.dlp.normalise import normalise
+from psc_dlp import Limits, RulesetError, load, scan_structured, scan_text, validators
+from psc_dlp import rules as rules_module
+from psc_dlp.normalise import normalise
 
 PAN = "4111111111111111"
 
@@ -43,7 +43,7 @@ def test_a_changed_rule_set_needs_a_new_version() -> None:
 
 
 def test_the_documented_schema_matches_the_loader() -> None:
-    root = Path(__file__).resolve().parents[3]
+    root = Path(__file__).resolve().parents[4]  # libs/psc-dlp/tests/dlp -> repository root
     schema_path = root / "documentation/architecture/schemas/dlp-ruleset.schema.json"
     schema = json.loads(schema_path.read_text("utf-8"))
     rule = schema["properties"]["rules"]["items"]["properties"]

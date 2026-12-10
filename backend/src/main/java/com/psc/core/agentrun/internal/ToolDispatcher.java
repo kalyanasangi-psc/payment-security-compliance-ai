@@ -251,7 +251,8 @@ class ToolDispatcher {
             tool.stateChanging() ? response : null,
             bytes,
             token.jti()));
-    auditCall(run, token, tool.name(), "success", result.subjectRef());
+    auditCall(
+        run, token, tool.name(), "success", result.subjectRef(), new HashMap<>(result.audit()));
     return ResponseEntity.ok(json.readTree(response));
   }
 

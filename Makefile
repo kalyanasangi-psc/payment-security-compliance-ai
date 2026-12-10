@@ -13,7 +13,8 @@ UV       := $(call tool,uv)
 NPM      := $(call tool,npm)
 NODE     := $(call tool,node)
 DOCKER   := $(call tool,docker)
-PY_SERVICES := ai-orchestrator evidence-collection
+# Python projects (paths): the services and the shared libraries they depend on by path.
+PY_SERVICES := ai-orchestrator evidence-collection libs/psc-dlp
 SDK_GRADLE := cd compliance-pack-sdk && ../backend/gradlew --quiet
 PSC_PACK := compliance-pack-sdk/build/install/psc-pack/bin/psc-pack
 PACKS := sds-1 sds-2
@@ -80,7 +81,7 @@ sbom:
 	cp backend/build/reports/cyclonedx/application.cdx.json $(SBOM_DIR)/backend.cdx.json
 	$(SDK_GRADLE) cyclonedxBom
 	cp compliance-pack-sdk/build/reports/cyclonedx/bom.json $(SBOM_DIR)/compliance-pack-sdk.cdx.json
-	for u in $(PY_SERVICES) frontend; do $(SYFT) scan dir:$$u -q -o cyclonedx-json=$(SBOM_DIR)/$$u.cdx.json; done
+	for u in $(PY_SERVICES) frontend; do $(SYFT) scan dir:$$u -q -o cyclonedx-json=$(SBOM_DIR)/$$(basename $$u).cdx.json; done
 	@ls -1 $(SBOM_DIR)
 
 docs-check:

@@ -161,10 +161,10 @@ val migrateJar by tasks.registering(org.springframework.boot.gradle.tasks.bundli
 }
 tasks.named("assemble") { dependsOn(migrateJar) }
 
-// One DLP rule set for every unit (ADR-0010 amendment 1): Core packages the file the evidence
-// service ships, for log scrubbing and the assessment version pin.
+// One DLP rule set for every unit (ADR-0010 amendment 1): Core packages the file of the shared
+// psc-dlp package (libs/psc-dlp), for log scrubbing and the assessment version pin.
 tasks.processResources {
-    from("../evidence-collection/src/psc_evidence/dlp/rules/dlp-rules.json") { into("dlp") }
+    from("../libs/psc-dlp/src/psc_dlp/rules/dlp-rules.json") { into("dlp") }
     // One tool contract (increment 1.6a): Core validates tool inputs against the reviewed
     // agent-tools.json, not a copy.
     from("../documentation/architecture/api/agent-tools.json") { into("agentrun") }

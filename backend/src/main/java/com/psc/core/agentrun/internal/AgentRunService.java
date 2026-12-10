@@ -52,6 +52,7 @@ class AgentRunService {
   private final AgentRuntime runtime;
   private final AuditLog audit;
   private final TransactionTemplate independent;
+  private final RunInput inputs;
 
   AgentRunService(
       AgentRunStore store,
@@ -62,7 +63,8 @@ class AgentRunService {
       OboIssuer issuer,
       AgentRuntime runtime,
       AuditLog audit,
-      PlatformTransactionManager transactionManager) {
+      PlatformTransactionManager transactionManager,
+      RunInput inputs) {
     this.store = store;
     this.versions = versions;
     this.catalogue = catalogue;
@@ -71,6 +73,7 @@ class AgentRunService {
     this.issuer = issuer;
     this.runtime = runtime;
     this.audit = audit;
+    this.inputs = inputs;
     this.independent = new TransactionTemplate(transactionManager);
     this.independent.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
   }
@@ -122,21 +125,20 @@ class AgentRunService {
             1,
             graph,
             created.segmentEndsAt().toInstant());
-    Map<String, String> input = new LinkedHashMap<>();
-    if (requirementId != null) {
-      input.put("requirementId", requirementId);
-    }
-    audit.record(
-        "startAgentRun",
-        AuditOutcome.SUCCESS,
-        "agent_run",
-        runId.toString(),
-        Map.of("graph", graph.code(), "threadId", threadId.toString(), "jti", token.jti()));
+    // Identifiers only (INTERNAL_TOOL_CONTRACTS.md §5); evidence ids for Validation & Gaps.
+    // Truncation is audited: a run that was not given all current evidence is visible (1.6b M1).
+    RunInput.Prepared prepared = inputs.forStart(graph, version, requirementId);
+    Map<String, String> input = prepared.input();
+    Map<String, String> started = new LinkedHashMap<>(prepared.audit());
+    started.put("graph", graph.code());
+    started.put("threadId", threadId.toString());
+    started.put("jti", token.jti());
+    audit.record("startAgentRun", AuditOutcome.SUCCESS, "agent_run", runId.toString(), started);
     AgentRuntime.Start start =
         new AgentRuntime.Start(
             threadId, graph.code(), Graph.GRAPH_VERSION, version.versionId(), input, token);
     // The runtime is called only after the run is committed (security review 1.6a M2).
-    afterCommit(() -> runtime.start(start), runId, "startAgentRun", true);
+    afterCommit(() -> runtime.start(start), runId, threadId, "startAgentRun", true);
     return view(store.byId(runId).orElseThrow());
   }
 
@@ -208,7 +210,7 @@ class AgentRunService {
         run.id().toString(),
         Map.of("threadId", run.threadId().toString(), "jti", token.jti()));
     AgentRuntime.Resume resume = new AgentRuntime.Resume(run.threadId(), Map.of(), token);
-    afterCommit(() -> runtime.resume(resume), run.id(), "resumeAgentRun", true);
+    afterCommit(() -> runtime.resume(resume), run.id(), run.threadId(), "resumeAgentRun", true);
     return view(store.byId(run.id()).orElseThrow());
   }
 
@@ -229,7 +231,7 @@ class AgentRunService {
     // Best effort, after commit: tool calls of a cancelled run are refused by Core whatever the
     // runtime does, so a runtime failure never undoes the cancellation; it is audited.
     UUID thread = run.threadId();
-    afterCommit(() -> runtime.cancel(thread), run.id(), "cancelAgentRun", false);
+    afterCommit(() -> runtime.cancel(thread), run.id(), thread, "cancelAgentRun", false);
     return view(store.byId(run.id()).orElseThrow());
   }
 
@@ -268,9 +270,13 @@ class AgentRunService {
   /**
    * Runs {@code call} after the current transaction commits. When the runtime is unavailable, a
    * start or resume marks the run failed and audits it (no orphan running row; 503), while a failed
-   * cancel is only audited (the cancellation stands).
+   * cancel is only audited (the cancellation stands). After a failed start or resume the runtime is
+   * also asked, best effort, to cancel the thread: the request may have reached the AI service even
+   * though its answer did not reach Core, and a run Core marked failed must not keep running there
+   * with a live token (security review 1.6b M1). This is a cancel, never a retry.
    */
-  private void afterCommit(Runnable call, UUID runId, String action, boolean failRun) {
+  private void afterCommit(
+      Runnable call, UUID runId, UUID threadId, String action, boolean failRun) {
     TransactionSynchronizationManager.registerSynchronization(
         new TransactionSynchronization() {
           @Override
@@ -290,6 +296,11 @@ class AgentRunService {
                     Map.of("reason", "runtime_unavailable"));
               });
               if (failRun) {
+                try {
+                  runtime.cancel(threadId);
+                } catch (AgentRuntimeUnavailable ignored) {
+                  // Best effort: Core refuses the thread's tool calls (run failed) either way.
+                }
                 throw unavailable();
               }
             }
@@ -335,6 +346,9 @@ class AgentRunService {
     view.put("segmentEndsAt", run.segmentEndsAt().toInstant().toString());
     view.put("createdAt", run.createdAt().toInstant().toString());
     view.put("endedAt", run.endedAt() == null ? null : run.endedAt().toInstant().toString());
+    // Requirements the last ended segment left without human review, as the AI service reported
+    // them (identifiers only, V14); null while the current segment has not reported.
+    view.put("unreviewedRequirements", run.unreviewedRequirements());
     return view;
   }
 }

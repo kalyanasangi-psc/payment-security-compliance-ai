@@ -65,7 +65,7 @@ Proposed increments (each planned in Plan Mode, small reviewable changes, securi
 | 1.3 | Core: assessment lifecycle, transition service with guards G1–G15, review queue (**built after 1.4**, product-owner decision 2026-12-01) — **implemented** | Guard test suite passes |
 | 1.4 | Pack registry, schemas, `psc-pack` CLI, sample SDS-1 (+ SDS-2) packs, rules runtime (CEL pilot) (**built before 1.3**) | Sample packs validate, install, enumerate and evaluate their rules with no pack-specific code; "assesses" completes in 1.3 |
 | 1.5 | Evidence pipeline, split (product-owner decision 2026-12-07): **1.5a** DLP engine, rule set, corpus gate, log scrubbing — **implemented**; **1.5b** Core evidence module and API — **implemented**; **1.5c-1** local pipeline, ClamAV, malicious-file gate, mTLS intake — **implemented**; 1.5c-2 AWS (S3, SQS, Fargate parser), PDF/Office and OCR | DLP corpus passes (1.5a); malicious-file corpus passes (1.5c) |
-| 1.6 | AI service, split (product-owner decision 2026-12-08): **1.6a** Core tool API, OBO tokens, agent runs, gate #16 — **implemented**; 1.6b LangGraph runtime, gateway (fake LLM until B-03), encrypted checkpoints, gates #15 and #17 | Injection and tool-abuse suites pass on synthetic data |
+| 1.6 | AI service, split (product-owner decision 2026-12-08): **1.6a** Core tool API, OBO tokens, agent runs, gate #16 — **implemented**; **1.6b** LangGraph runtime, gateway (fake LLM until B-03), encrypted checkpoints, gates #15 and #17 — **implemented** | Injection and tool-abuse suites pass on synthetic data |
 | 1.7 | Infrastructure: one cell in dev (IaC), KMS policies, DR drill | Gate #22 drill report |
 
 Pre-requisites still open: B-03 launch geography (needed for 1.7), ADR-0014 IaC licence (needed for 1.7), Docker Desktop for local development, AWS dev account approval (cost, CLAUDE.md §10).
@@ -134,6 +134,26 @@ Pre-requisites still open: B-03 launch geography (needed for 1.7), ADR-0014 IaC 
 
 **Next:** commit on request; increment 1.3 (assessment lifecycle and transition guards G1–G15). Open: platform procedure for verifying IdP email domains (with tenant provisioning).
 
+### Increment 1.6b — AI service: LangGraph runtime, gateway, encrypted checkpoints, gates #15 and #17: **Implemented (2026-12-10)**
+
+| Item | Result |
+|---|---|
+| Decisions | ADR-0003 amendment 1 and ADR-0004 amendment 1 (approved 2026-12-09); ADR-0004 status corrected to Approved (Checkpoint B); product-owner choices: minimal dependencies without LGPL, fake LLM, Starlette + Uvicorn, shared DLP library, Validation & Gaps and Verification graphs |
+| Shared DLP | `libs/psc-dlp` (`psc_dlp`): the 1.5a engine, rules and tests moved unchanged; used by evidence-collection, the AI service and Core's build |
+| AI service | Runtime API (TLS 1.3, Core's client certificate only); OBO tokens held in memory per thread, verified against Core's Ed25519 key, refreshed with matching claims; Core tool client with typed inputs; at most 32 active runs |
+| Gateway | DLP on every message before any model call, versioned prompts with pinned digests, atomic budgets, schema validation with two repairs; fake model (scripted and adversarial) refused outside local and test; Bedrock adapter disabled until B-03 |
+| Graphs | Validation & Gaps (every requirement enumerated, up to 1000; refusals and cut evidence escalate to an assessor; never completes with unreviewed requirements) and Verification (any refusal fails the run) |
+| Checkpoints | Custom PostgreSQL saver (pg8000), AES-256-GCM per-tenant data keys, identifiers-only metadata, 30-day purge; tracing off in every entry point |
+| Core | `HttpAgentRuntime` (mTLS, every failure `AgentRuntimeUnavailable`); run input carries evidence ids (at most 100) and the requirements whose evidence was cut; `unreviewedRequirements` stored on the run (Flyway V14) and shown by `getAgentRun` |
+| Gates | #15: 212 cases, 0 policy-changing outcomes, 0 unauthorised successful tool calls; #17: every check 0, including decrypted checkpoints |
+| Security review | `review/SECURITY_REVIEW_INCREMENT_1.6b.md`: AI service review (3 high, 6 medium, 8 low) and re-review (2 medium, 4 low), all fixed except the per-process budget (debt); Core client three rounds, no high, open points recorded |
+
+**Commands and results:** `make ci` → exit 0: backend 426, ai-orchestrator 445, evidence-collection 106, psc-dlp 29, frontend 1, compliance-pack-sdk green; 0 failures; Gitleaks clean; Semgrep clean; licence gate 873 / 0; Mermaid 42/42. Cross-language end-to-end (`AgentRuntimeEndToEndTest`): scripted, adversarial and refused-review cases against the real AI service. Negative checks (reverted): gateway DLP removed → gate #17 fails; metadata allowlist check removed → token-at-rest test fails; untrusted data in the system role → 205 injection tests fail.
+
+**Known debt:** per-process assessment budget (ADR-0026); `unreviewedRequirements` is AI-reported (Core checks ids, not completeness); Core holds a database connection during the runtime call; single certificate thumbprint for token binding; a full batch can exceed 500 tool calls per segment (more resumes needed); `SessionFlowTest.uninvitedUserIsDenied` failed once in a full run and passed on rerun (cause not yet found).
+
+**Open:** Bedrock enablement (B-03); KMS for checkpoint keys and token signing (1.7); remaining graphs and the LLM trace store; how AI verification results count towards G5 (B-02).
+
 ### Increment 1.6a — Core internal tool API: OBO tokens, agent runs, Phase 1 tools, tool-abuse gate: **Implemented (2026-12-09)**
 
 | Item | Result |
@@ -192,10 +212,10 @@ Pre-requisites still open: B-03 launch geography (needed for 1.7), ADR-0014 IaC 
 | Item | Result |
 |---|---|
 | Decisions | ADR-0010 amendment 1 (approved 2026-12-07): own engine and rule set instead of Presidio for Phase 1 (`review/EVALUATION_DLP_ENGINE.md`); ADR-0010 status corrected to Approved (Checkpoint B, D-03) |
-| Rule set | `evidence-collection/src/psc_evidence/dlp/rules/dlp-rules.json`, schema `psc-dlp-ruleset/1` (`architecture/schemas/dlp-ruleset.schema.json`), version 1.0.0, 23 rules in 13 categories; bounded patterns only; released versions recorded with their digests |
-| Engine | `psc_evidence.dlp`: `scan_text`, `scan_structured`; normalisation with offset map; validators (Luhn and issuer, track, JWT, entropy, ISO 8583, BER-TLV); redact or reject; decoded scan for URL and HTML encodings; results never carry values; fails closed. Python standard library only |
+| Rule set | `libs/psc-dlp/src/psc_dlp/rules/dlp-rules.json`, schema `psc-dlp-ruleset/1` (`architecture/schemas/dlp-ruleset.schema.json`), version 1.0.0, 23 rules in 13 categories; bounded patterns only; released versions recorded with their digests |
+| Engine | `psc_dlp`: `scan_text`, `scan_structured`; normalisation with offset map; validators (Luhn and issuer, track, JWT, entropy, ISO 8583, BER-TLV); redact or reject; decoded scan for URL and HTML encodings; results never carry values; fails closed. Python standard library only |
 | Core | Rule file packaged into the jar; `ScrubbingEncoder` scrubs every log line (`logback-spring.xml`); new assessments pin `dlpRecogniserVersion` |
-| Gate | Seeded corpus generated at test time: 1,115 items, 0 missed, 0 under another category; 720 clean documents, 0.69% false positives (limit 1%). Report in `evidence-collection/build/dlp-corpus-report.json` |
+| Gate | Seeded corpus generated at test time: 1,115 items, 0 missed, 0 under another category; 720 clean documents, 0.69% false positives (limit 1%). Report in `libs/psc-dlp/build/dlp-corpus-report.json` |
 | Security review | `review/SECURITY_REVIEW_INCREMENT_1.5a.md`: three rounds (3 high, 6 medium, 2 low; then 1 high, 3 medium, 3 low; then 1 high, 2 medium, 2 low), fixed or recorded as residuals in ADR-0010 amendment 1; final check |
 
 **Commands and results:** `make ci` → exit 0 (lint incl. ruff and strict mypy, tests, packs, Gitleaks with no new allowlist entry, Semgrep, Trivy, licence gate 814 / 0 not allowed, SBOMs, Mermaid 42/42): backend 297, SDK 44, evidence-collection 30, ai-orchestrator 1 (+1 skipped), frontend 1; 0 failures. Negative checks (reverted): PAN validator disabled → gate fails; EMV rule removed → gate fails; retry-inside removed → gate fails; scrubbing encoder removed → 2 Core tests fail.

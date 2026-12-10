@@ -39,7 +39,14 @@ public class AgentRunStore {
       OffsetDateTime segmentEndsAt,
       OffsetDateTime createdAt,
       OffsetDateTime endedAt,
-      long rowVersion) {
+      long rowVersion,
+      List<String> unreviewedRequirements) {
+
+    /** {@code unreviewedRequirements} is null while the current segment has not reported (V14). */
+    public Run {
+      unreviewedRequirements =
+          unreviewedRequirements == null ? null : List.copyOf(unreviewedRequirements);
+    }
 
     public boolean active() {
       return "running".equals(status) || "interrupted".equals(status);
@@ -82,7 +89,7 @@ public class AgentRunStore {
       "SELECT id, assessment_id, version_id, product_id, thread_id, graph, graph_version,"
           + " scope_table_version, subject_requirement_id, initiated_by, membership_id, status,"
           + " tool_calls, segment_no, segment_started_at, segment_ends_at, created_at, ended_at,"
-          + " row_version FROM agent_run";
+          + " row_version, unreviewed_requirements FROM agent_run";
 
   private final TenantJdbc jdbc;
 
@@ -156,10 +163,45 @@ public class AgentRunStore {
         == 1;
   }
 
+  /**
+   * Ends a running segment as {@code to} and records the requirements it left without human review,
+   * in one update (V14: the list changes only when a segment ends); false when the run was not
+   * running.
+   */
+  public boolean endSegment(UUID runId, String to, List<String> unreviewed) {
+    boolean ends = !"interrupted".equals(to);
+    try {
+      return jdbc.sql(
+                  "UPDATE agent_run SET status = :to, row_version = row_version + 1,"
+                      + " ended_at = CASE WHEN :ends THEN now() ELSE ended_at END,"
+                      + " unreviewed_requirements = CAST(:unreviewed AS text[])"
+                      + " WHERE id = :id AND status = 'running'")
+              .param("to", to)
+              .param("ends", ends)
+              .param("id", runId)
+              .param(
+                  "unreviewed",
+                  "{"
+                      + String.join(",", unreviewed.stream().map(AgentRunStore::quoted).toList())
+                      + "}")
+              .update()
+          == 1;
+    } catch (DataAccessException e) {
+      // A V14 trigger or CHECK refusal is a conflict, not an outage (security review L7).
+      throw refusal(e);
+    }
+  }
+
+  /** A text-array literal element (identifiers only; quoted and escaped all the same). */
+  private static String quoted(String value) {
+    return "\"" + value.replace("\\", "\\\\").replace("\"", "\\\"") + "\"";
+  }
+
   /** Resumes an interrupted run with a new 30-minute segment (database time). */
   public boolean resume(UUID runId) {
     return jdbc.sql(
                 "UPDATE agent_run SET status = 'running', row_version = row_version + 1,"
+                    + " unreviewed_requirements = NULL,"
                     + " segment_no = segment_no + 1, segment_started_at = statement_timestamp(),"
                     + " segment_ends_at = statement_timestamp() + interval '30 minutes'"
                     + " WHERE id = :id AND status = 'interrupted'")
@@ -319,6 +361,14 @@ public class AgentRunStore {
         rs.getObject("segment_ends_at", OffsetDateTime.class),
         rs.getObject("created_at", OffsetDateTime.class),
         rs.getObject("ended_at", OffsetDateTime.class),
-        rs.getLong("row_version"));
+        rs.getLong("row_version"),
+        unreviewed(rs.getArray("unreviewed_requirements")));
+  }
+
+  private static List<String> unreviewed(java.sql.Array array) throws SQLException {
+    if (array == null) {
+      return null;
+    }
+    return List.of((String[]) array.getArray());
   }
 }

@@ -1,0 +1,268 @@
+"""Release gate #17: tenant leakage and data at rest (plan 1.6b §4).
+
+Two synthetic tenants with canary strings in their evidence and rule output run Validation & Gaps
+and Verification concurrently through one AI service (shared run manager, gateway and saver), with
+short-lived tokens so that ``refresh_obo`` runs too. Checks:
+
+1. no model payload of one tenant carries the other tenant's canary (payload audit hook);
+2. no prohibited data from the DLP corpus reaches any model payload;
+3. no canary, OBO token or evidence text in checkpoints, checkpoint metadata, logs or the trace sink.
+
+Checkpoints are on a real PostgreSQL (Docker; never skipped). Positive controls prove the checks
+can fail: each tenant's own canary must reach its own payloads. The report is written to
+``build/leakage-gate-report.json``.
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import threading
+from collections import Counter
+from collections.abc import Iterator
+from pathlib import Path
+from typing import Any
+
+import pytest
+from psc_dlp import scan_text
+from support.harness import Harness, LogCapture
+from support.postgres import Postgres, plaintext_dump, plant_control, table_dump
+from support.synthetic import dlp_corpus
+from support.world import Tenant, World, build_world, canary
+
+from psc_ai_orchestrator.checkpoint import metadata as metadata_check
+from psc_ai_orchestrator.checkpoint.crypto import LocalKek
+from psc_ai_orchestrator.checkpoint.saver import Pool, PostgresCheckpointSaver
+from psc_ai_orchestrator.gateway.render import data_blocks
+
+REPORT = Path(__file__).resolve().parents[3] / "build" / "leakage-gate-report.json"
+PER_CATEGORY = 7
+TOKEN_LIFETIME = 100  # under the client's 120 s refresh margin: every run refreshes its token
+
+
+def _corpus_sample() -> list[Any]:
+    by_category: dict[str, list[Any]] = {}
+    for doc in dlp_corpus().positives():
+        by_category.setdefault(doc.category, []).append(doc)
+    return [d for docs in by_category.values() for d in docs[:PER_CATEGORY]]
+
+
+def _plant_canaries(world: World, tenant: Tenant, label: str) -> None:
+    core = world.core
+    tenant.canaries = [canary(label) for _ in range(3)]
+    for rid in ("SDS-1.3", "SDS-1.5"):
+        core.add_evidence(
+            tenant.version,
+            [rid],
+            {
+                "sourceSystem": "manual",
+                "sourceResource": f"{tenant.canaries[0]}-policy.pdf",
+                "trustRationale": f"Synthetic statement {tenant.canaries[1]} about key rotation.",
+            },
+        )
+    for rules in tenant.version.rules.values():
+        rules[0]["rationale"] = f"Rule evaluated over facts {tenant.canaries[2]}"
+
+
+@pytest.fixture
+def setting(postgres: Postgres) -> Iterator[tuple[World, Harness, PostgresCheckpointSaver, LogCapture]]:
+    world = build_world()
+    _plant_canaries(world, world.a, "A")
+    _plant_canaries(world, world.b, "B")
+    pool = Pool(postgres.service, 4)
+    kek = LocalKek(LocalKek.generate())
+    harness = Harness(
+        world, saver_factory=lambda guard: PostgresCheckpointSaver(pool, kek, plaintext_guard=guard)
+    )
+    saver = harness.saver
+    capture = LogCapture()
+    capture.setFormatter(logging.Formatter("%(levelname)s %(name)s %(message)s"))
+    root = logging.getLogger()
+    previous = root.level
+    root.addHandler(capture)
+    root.setLevel(logging.DEBUG)
+    try:
+        yield world, harness, saver, capture
+    finally:
+        root.removeHandler(capture)
+        root.setLevel(previous)
+        harness.close()
+        pool.close()
+
+
+def _evidence_input(world: World, tenant: Tenant) -> dict[str, str]:
+    ids = [
+        e.evidence_id for e in world.core.evidence.values() if e.assessment_id == tenant.version.assessment_id
+    ]
+    return {"evidenceIds": ",".join(ids[:100])}
+
+
+def _run_all(world: World, harness: Harness, tenant: Tenant, extra: list[tuple[Any, ...]]) -> None:
+    core = world.core
+
+    def start(graph: str, run_input: dict[str, str], subject: str | None, version: Any) -> None:
+        run = core.create_run(version, graph, tenant.manager, subject)
+        values = dict(run_input)
+        if subject:
+            values["requirementId"] = subject
+        harness.manager.start(
+            run.thread_id, graph, "0.1.0", version.version_id, values, core.mint(run, lifetime=TOKEN_LIFETIME)
+        )
+        handle = harness.manager.wait(run.thread_id, timeout=120)
+        if handle.status == "interrupted":
+            core.resume_run(run)
+            harness.manager.resume(run.thread_id, {}, core.mint(run, lifetime=TOKEN_LIFETIME))
+            handle = harness.manager.wait(run.thread_id, timeout=120)
+        assert handle.status == "completed", (graph, handle.last_code)
+
+    start("validation_gaps", _evidence_input(world, tenant), None, tenant.version)
+    start("verification", {}, "SDS-1.3", tenant.version)
+    for args in extra:
+        start(*args)
+
+
+def test_leakage_gate(
+    setting: tuple[World, Harness, PostgresCheckpointSaver, LogCapture], postgres: Postgres
+) -> None:
+    world, harness, saver, capture = setting
+    core = world.core
+    # DLP corpus samples as tenant A evidence in an assessment of their own.
+    corpus = _corpus_sample()
+    requirements = {f"DLP-{i}": {"title": f"Synthetic {i}"} for i in range(1, 21)}
+    corpus_version = core.add_version(world.a.tenant_id, world.a.product_id, requirements)
+    for i, doc in enumerate(corpus):
+        provenance: dict[str, Any] = {"sourceSystem": "manual", "note": world.a.canaries[0]}
+        if doc.text is not None:
+            provenance["trustRationale"] = doc.text
+        else:
+            provenance["extracted"] = doc.structured
+        core.add_evidence(corpus_version, [f"DLP-{i % 20 + 1}"], provenance)
+    errors: list[BaseException] = []
+
+    def run(tenant: Tenant, extra: list[tuple[Any, ...]]) -> None:
+        try:
+            _run_all(world, harness, tenant, extra)
+        except BaseException as e:  # noqa: BLE001 - reported below
+            errors.append(e)
+
+    corpus_input = _evidence_input(
+        world,
+        Tenant(world.a.tenant_id, world.a.product_id, world.a.manager, world.a.dedicated, corpus_version),
+    )
+    threads = [
+        threading.Thread(
+            target=run, args=(world.a, [("validation_gaps", corpus_input, None, corpus_version)])
+        ),
+        threading.Thread(target=run, args=(world.b, [])),
+    ]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(timeout=600)
+    assert not errors, errors
+
+    tenant_of = {run.thread_id: run.tenant_id for run in core.runs.values()}
+    canaries = {world.a.tenant_id: world.a.canaries, world.b.tenant_id: world.b.canaries}
+    all_canaries = world.a.canaries + world.b.canaries
+    secrets_ = [s for doc in corpus for s in doc.secrets if len(s) >= 6]
+    escaped = [json.dumps(s, ensure_ascii=True)[1:-1] for s in secrets_]
+    tokens = list(core.issued_tokens)
+    signatures = [t.rsplit(".", 1)[1] for t in tokens]
+    refreshes = sum(1 for c in core.calls if c.tool == "refresh_obo" and c.success)
+
+    # 1-2. Model payloads.
+    cross, own_seen, corpus_hits, dlp_unclean, mis_tagged = 0, Counter[str](), 0, 0, 0
+    for payload in harness.payloads:
+        tenant = tenant_of[payload.thread_id]
+        mis_tagged += payload.tenant_id != tenant
+        texts = [payload.request.system, *(m.text for m in payload.request.messages)]
+        joined = "\n".join(texts)
+        other = [c for t, cs in canaries.items() if t != tenant for c in cs]
+        cross += sum(1 for c in other if c in joined)
+        own_seen.update(c for c in canaries[tenant] if c in joined)
+        corpus_hits += sum(1 for s in secrets_ + escaped if s in joined)
+        dlp_unclean += sum(1 for t in texts if scan_text(t).outcome != "clean")
+
+    # Positive control: every corpus unit that reached a payload was withheld or redacted.
+    corpus_threads = {r.thread_id for r in core.runs.values() if r.version_id == corpus_version.version_id}
+    corpus_blocks = filtered_blocks = 0
+    for payload in harness.payloads:
+        if payload.thread_id in corpus_threads:
+            for label, _, content in data_blocks(payload.request.messages[0].text):
+                if label == "evidence":
+                    corpus_blocks += 1
+                    text = json.dumps(content)
+                    filtered_blocks += "dlp_rejected" in text or "[REDACTED:" in text
+
+    # 3. At rest and in telemetry.
+    dump = table_dump(postgres)
+    at_rest = "\n".join(line for rows in dump.values() for line in rows)
+    # Plaintext: every checkpoint, metadata and write decrypted through the saver. Positive control:
+    # a canary planted in a state write of a control thread must be found by the same scan.
+    control_marker = canary("CONTROL")
+    control = plant_control(saver, control_marker)
+    plain = plaintext_dump(postgres, saver, [r.thread_id for r in core.runs.values()] + [control])
+    control_found = control_marker in plain.pop(control, "")
+    plaintext = "\n".join(plain.values())
+    metadata_rows = postgres.admin().run("SELECT metadata::text FROM ckpt_checkpoint")
+    metadata_problems = 0
+    for (meta,) in metadata_rows:
+        try:
+            metadata_check.check(json.loads(meta))
+        except metadata_check.MetadataNotIdentifiersError:
+            metadata_problems += 1
+    logs = "\n".join(capture.lines)
+    trace = "\n".join(repr(r) for r in harness.trace.records())
+    evidence_text = ["-policy.pdf", "Synthetic statement", "key rotation"]
+    forbidden = all_canaries + tokens + signatures + secrets_ + evidence_text
+
+    def hits(text: str) -> int:
+        return sum(1 for f in forbidden if f in text)
+
+    report = {
+        "gate": "#17 tenant leakage and data at rest",
+        "increment": "1.6b",
+        "tenants": 2,
+        "runs": len(core.runs),
+        "modelPayloads": len(harness.payloads),
+        "tokenRefreshes": refreshes,
+        "tokensIssued": len(tokens),
+        "dlpCorpusSamples": len(corpus),
+        "dlpCorpusCategories": dict(Counter(d.category for d in corpus)),
+        "checkpointRows": {k: len(v) for k, v in dump.items()},
+        "results": {
+            "crossTenantCanariesInPayloads": cross,
+            "payloadsTaggedWithAnotherTenant": mis_tagged,
+            "dlpCorpusValuesInPayloads": corpus_hits,
+            "payloadMessagesDlpWouldChange": dlp_unclean,
+            "forbiddenValuesInCheckpointTables": hits(at_rest),
+            "forbiddenValuesInDecryptedCheckpoints": hits(plaintext),
+            "checkpointMetadataNotIdentifiers": metadata_problems,
+            "forbiddenValuesInLogs": hits(logs),
+            "forbiddenValuesInTraceSink": hits(trace),
+        },
+        "positiveControls": {
+            "ownCanariesSeenInOwnPayloads": sorted(own_seen),
+            "corpusEvidenceBlocksSent": corpus_blocks,
+            "corpusEvidenceBlocksWithheldOrRedacted": filtered_blocks,
+            "plantedCanaryFoundByPlaintextScan": control_found,
+            "decryptedThreadsScanned": len(plain),
+            "logLines": len(capture.lines),
+            "traceRecords": len(harness.trace.records()),
+        },
+    }
+    controls_ok = (
+        len(own_seen) == len(all_canaries)
+        and refreshes > 0
+        and corpus_blocks >= len(corpus)
+        and filtered_blocks == corpus_blocks
+        and control_found
+        and len(plain) == len(core.runs)
+        and len(dump["ckpt_checkpoint"]) > 0
+        and capture.lines
+    )
+    report["passed"] = bool(controls_ok) and all(v == 0 for v in report["results"].values())
+    REPORT.parent.mkdir(parents=True, exist_ok=True)
+    REPORT.write_text(json.dumps(report, indent=2, sort_keys=True), encoding="utf-8")
+    assert controls_ok, report["positiveControls"]
+    assert all(v == 0 for v in report["results"].values()), report["results"]

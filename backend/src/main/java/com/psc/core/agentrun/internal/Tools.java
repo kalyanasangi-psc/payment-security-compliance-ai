@@ -48,8 +48,20 @@ class Tools {
 
   static final String UNTRUSTED = "untrusted_tenant_content";
 
-  /** A tool's result: envelope trust, data, and the id it concerned (for lineage). */
-  record Result(String trust, Object data, String subjectRef) {}
+  /**
+   * A tool's result: envelope trust, data, the id it concerned (for lineage), and extra audit
+   * details (identifiers and counts only).
+   */
+  record Result(String trust, Object data, String subjectRef, Map<String, String> audit) {
+
+    Result {
+      audit = Map.copyOf(audit);
+    }
+
+    Result(String trust, Object data, String subjectRef) {
+      this(trust, data, subjectRef, Map.of());
+    }
+  }
 
   /** What a tool runs with. */
   record Call(Run run, OboCall token, VersionContext version, JsonNode input) {}
@@ -366,14 +378,39 @@ class Tools {
       text.require(c.input().path("summary").asString());
     }
     String outcome = c.input().path("outcome").asString();
-    if (!store.setStatus(c.run().id(), Set.of("running"), outcome)) {
+    // Requirements the segment leaves without human review (INTERNAL_TOOL_CONTRACTS §5): only ids
+    // enumerated on the run's pinned version are kept; anything else is counted and dropped, never
+    // stored. The list replaces the run's previous one (the latest segment end wins).
+    // One query for the version's requirement ids, not one per reported id (security review L2).
+    Set<String> enumerated = new HashSet<>();
+    for (Map<String, Object> row :
+        statuses.export(c.version().versionId(), c.version().versionNo())) {
+      enumerated.add(String.valueOf(row.get("requirementId")));
+    }
+    List<String> unreviewed = new ArrayList<>();
+    int ignored = 0;
+    for (JsonNode item : c.input().path("unreviewedRequirements")) {
+      String id = item.asString();
+      if (enumerated.contains(id)) {
+        unreviewed.add(id);
+      } else {
+        ignored++;
+      }
+    }
+    if (!store.endSegment(c.run().id(), outcome, unreviewed)) {
       throw ApiException.forbidden("FORBIDDEN", "The run is not active");
     }
     // Advisory only (SR-11): Core's own predicates decide lifecycle advancement.
     Map<String, Object> data = new LinkedHashMap<>();
     data.put("runStatus", outcome);
     data.put("nextState", c.version().lifecycleState());
-    return new Result(PLATFORM, data, null);
+    return new Result(
+        PLATFORM,
+        data,
+        null,
+        Map.of(
+            "unreviewedCount", String.valueOf(unreviewed.size()),
+            "ignoredCount", String.valueOf(ignored)));
   }
 
   // ---------- Helpers ----------

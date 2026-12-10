@@ -15,9 +15,9 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Literal
 
-from psc_evidence.dlp.normalise import normalise
-from psc_evidence.dlp.rules import CATEGORIES, Rule, Ruleset, load
-from psc_evidence.dlp.validators import VALIDATORS, Span
+from psc_dlp.normalise import normalise
+from psc_dlp.rules import CATEGORIES, Rule, Ruleset, load
+from psc_dlp.validators import VALIDATORS, Span
 
 Outcome = Literal["clean", "redacted", "rejected"]
 _LOG = logging.getLogger(__name__)

@@ -1,0 +1,193 @@
+"""``Gateway.complete(GatewayRequest) -> GatewayResponse`` (ADR-0004, LLD §5.4).
+
+Order of every call: budget check, system prompt from a pinned file, data units through DLP and
+delimiting (:mod:`render`), a final DLP pass over each message, the payload audit hook, the adapter
+(with bounded retries on throttling), strict JSON and schema validation with two repair attempts,
+then ``OUTPUT_INVALID``. Model output is returned as typed data; it is never executed and never
+becomes instructions for a later call.
+"""
+
+from __future__ import annotations
+
+import logging
+import time
+from collections.abc import Callable
+from typing import TypeVar
+
+from psc_dlp import scan_text
+from pydantic import BaseModel, ValidationError
+
+from psc_ai_orchestrator import jsonutil
+from psc_ai_orchestrator.gateway.adapters.base import ModelAdapter
+from psc_ai_orchestrator.gateway.audit import AuditedPayload, PayloadAudit, TraceRecord, TraceSink, no_audit
+from psc_ai_orchestrator.gateway.budget import BudgetLedger
+from psc_ai_orchestrator.gateway.prompts import PromptRegistry
+from psc_ai_orchestrator.gateway.render import render_parts
+from psc_ai_orchestrator.gateway.schemas import TASK_SCHEMAS
+from psc_ai_orchestrator.gateway.types import (
+    AdapterMessage,
+    AdapterRequest,
+    AdapterResponse,
+    AdapterUnavailableError,
+    GatewayError,
+    GatewayRequest,
+    GatewayResponse,
+)
+
+_LOG = logging.getLogger(__name__)
+T = TypeVar("T", bound=BaseModel)
+
+REPAIR_ATTEMPTS = 2
+UNAVAILABLE_ATTEMPTS = 3
+
+
+def _estimate(texts: list[str]) -> int:
+    return sum(len(t) for t in texts) // 4 + 1
+
+
+def _clean_message(text: str) -> str:
+    """Final DLP pass over a whole message: rejected refuses the call; redaction is applied."""
+    result = scan_text(text)
+    if result.outcome == "rejected":
+        raise GatewayError("DLP_REFUSED")
+    return str(result.content)
+
+
+class Gateway:
+    def __init__(
+        self,
+        adapter: ModelAdapter,
+        prompts: PromptRegistry,
+        ledger: BudgetLedger,
+        *,
+        audit: PayloadAudit = no_audit,
+        trace: TraceSink | None = None,
+        sleep: Callable[[float], None] = time.sleep,
+    ) -> None:
+        self._adapter = adapter
+        self._prompts = prompts
+        self._ledger = ledger
+        self._audit = audit
+        self._trace = trace or TraceSink()
+        self._sleep = sleep
+
+    @property
+    def trace(self) -> TraceSink:
+        return self._trace
+
+    def used(self, thread_id: str) -> int:
+        """Tokens used by the run so far (its budget counter)."""
+        return self._ledger.used(thread_id)
+
+    def complete(self, request: GatewayRequest, output: type[T]) -> GatewayResponse[T]:
+        if TASK_SCHEMAS.get(request.task_type) is not output:
+            raise GatewayError("OUTPUT_INVALID")
+        started = time.monotonic()
+        system_prompt = self._prompts.system(request.task_type)
+        if scan_text(system_prompt.text).outcome != "clean":
+            raise GatewayError("DLP_REFUSED")
+        rendered = render_parts(request.parts, self._prompts)
+        messages = [AdapterMessage("user", _clean_message(rendered.text))]
+        schema = output.model_json_schema()
+        usage_in = usage_out = 0
+        model_version = ""
+        outcome = "OUTPUT_INVALID"
+        try:
+            for attempt in range(1 + REPAIR_ATTEMPTS):
+                estimate_in = _estimate([system_prompt.text, *(m.text for m in messages)])
+                worst = estimate_in + request.max_tokens
+                if not self._ledger.reserve(request.thread_id, request.assessment_version_id, worst):
+                    outcome = "BUDGET_EXCEEDED"
+                    raise GatewayError("BUDGET_EXCEEDED")
+                adapter_request = AdapterRequest(
+                    model_id=self._adapter.model_id,
+                    system=system_prompt.text,
+                    messages=tuple(messages),
+                    max_tokens=request.max_tokens,
+                    temperature=request.temperature,
+                    output_schema=schema,
+                )
+                self._audit(
+                    AuditedPayload(
+                        request.thread_id, request.tenant_id, request.task_type, attempt, adapter_request
+                    )
+                )
+                try:
+                    response = self._invoke(adapter_request)
+                except GatewayError:
+                    # The provider may have billed a failed call: the reservation stands.
+                    self._ledger.settle(request.thread_id, request.assessment_version_id, worst, worst)
+                    raise
+                model_version = response.model_version
+                # Missing or under-reported usage never counts as less than our own estimate.
+                used_in = max(response.input_tokens, estimate_in)
+                used_out = max(response.output_tokens, _estimate([response.text]))
+                usage_in += used_in
+                usage_out += used_out
+                self._ledger.settle(
+                    request.thread_id, request.assessment_version_id, worst, used_in + used_out
+                )
+                problems = self._problems(response.text, output)
+                if isinstance(problems, BaseModel):
+                    outcome = "ok"
+                    return GatewayResponse(
+                        output=problems,
+                        model=self._adapter.model_id,
+                        model_version=model_version,
+                        prompt_version=system_prompt.ref,
+                        prompt_digest=system_prompt.digest,
+                        usage_in=usage_in,
+                        usage_out=usage_out,
+                        cost_micros=0,
+                        latency_ms=int((time.monotonic() - started) * 1000),
+                        attempts=attempt + 1,
+                        withheld_units=rendered.withheld,
+                    )
+                # Repair: the trusted repair instruction plus error *types* only. The previous answer
+                # is not echoed back (it may carry injected or prohibited text).
+                repair = self._prompts.instruction("repair").text.strip()
+                messages.append(AdapterMessage("user", _clean_message(f"{repair}\nProblems: {problems}")))
+            raise GatewayError("OUTPUT_INVALID")
+        except GatewayError as e:
+            outcome = e.code
+            raise
+        finally:
+            self._trace.record(
+                TraceRecord(
+                    thread_id=request.thread_id,
+                    assessment_version_id=request.assessment_version_id,
+                    task_type=request.task_type,
+                    prompt_version=system_prompt.ref,
+                    prompt_digest=system_prompt.digest,
+                    model=self._adapter.model_id,
+                    model_version=model_version,
+                    usage_in=usage_in,
+                    usage_out=usage_out,
+                    attempts=len(messages),
+                    outcome=outcome,
+                    latency_ms=int((time.monotonic() - started) * 1000),
+                    withheld_units=rendered.withheld,
+                )
+            )
+
+    def _invoke(self, request: AdapterRequest) -> AdapterResponse:
+        for attempt in range(UNAVAILABLE_ATTEMPTS):
+            if attempt:
+                self._sleep(0.5 * (2 ** (attempt - 1)))
+            try:
+                return self._adapter.invoke(request)
+            except AdapterUnavailableError:
+                _LOG.warning("model unavailable (attempt %d)", attempt + 1)
+        raise GatewayError("MODEL_UNAVAILABLE")
+
+    @staticmethod
+    def _problems(text: str, output: type[T]) -> T | str:
+        try:
+            data = jsonutil.loads(text.strip())
+        except jsonutil.StrictJsonError:
+            return "not_strict_json"
+        try:
+            return output.model_validate(data)
+        except ValidationError as e:
+            kinds = sorted({str(err.get("type", "invalid")) for err in e.errors()})
+            return ", ".join(k for k in kinds if k.replace("_", "").isalnum())[:300] or "invalid"

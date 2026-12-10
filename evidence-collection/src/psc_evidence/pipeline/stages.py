@@ -25,7 +25,8 @@ from pathlib import Path
 from typing import Any, BinaryIO, Literal, Protocol
 from uuid import UUID, uuid4
 
-from psc_evidence.dlp import DlpResult, Ruleset, load, scan_structured, scan_text
+from psc_dlp import DlpResult, Ruleset, load, scan_structured, scan_text
+
 from psc_evidence.pipeline import limits as codes
 from psc_evidence.pipeline.clamav import ScanTooLargeError
 from psc_evidence.pipeline.limits import SCAN_MAX_BYTES, ParserLimits

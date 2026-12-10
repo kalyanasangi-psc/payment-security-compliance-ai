@@ -1,0 +1,215 @@
+"""Typed inputs and outputs of the Phase 1 tools (``agent-tools.json``, availability implemented).
+
+Graph-built calls are validated here before they are sent, and every answer is parsed into these
+models; anything Core sends outside the contract is refused as a protocol error.
+"""
+
+from __future__ import annotations
+
+from typing import Annotated, Literal
+
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator
+
+Identifier = Annotated[
+    str, StringConstraints(pattern=r"^(?![Aa][Rr][Nn]:)[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$")
+]
+Uuid = Annotated[
+    str, StringConstraints(pattern=r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
+]
+Trust = Literal["platform", "untrusted_tenant_content"]
+
+
+class _Strict(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True, regex_engine="python-re")
+
+
+# ---------- Inputs ----------
+
+
+class Citation(_Strict):
+    kind: Literal["evidence", "catalogue", "knowledge", "rule_evaluation"]
+    ref: Identifier
+
+
+class GetRequirementInput(_Strict):
+    packId: Identifier
+    requirementId: Identifier
+
+
+class Page(_Strict):
+    limit: int | None = Field(default=None, ge=1, le=100)
+    cursor: Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9_-]{1,512}$")] | None = None
+
+
+class GetApplicableRequirementsInput(_Strict):
+    packId: Identifier | None = None
+    status: (
+        Literal[
+            "undetermined",
+            "applicable",
+            "conditionally_applicable",
+            "not_applicable_pending_approval",
+            "not_applicable",
+        ]
+        | None
+    ) = None
+    page: Page | None = None
+
+
+class GetEvidenceInput(_Strict):
+    evidenceId: Uuid
+    version: int | None = Field(default=None, ge=1, le=100000)
+
+
+class ValidateComplianceRuleInput(_Strict):
+    requirementId: Identifier
+    ruleTypes: list[Annotated[str, StringConstraints(pattern=r"^[a-z][a-z0-9_]{0,63}$")]] | None = Field(
+        default=None, max_length=10
+    )
+
+
+FindingStatus = Literal[
+    "satisfied",
+    "not_satisfied",
+    "insufficient_evidence",
+    "missing_evidence",
+    "conflicting_evidence",
+    "specialist_review_required",
+    "assessor_review_required",
+    "blocked",
+]
+
+
+class SaveDraftFindingInput(_Strict):
+    requirementId: Identifier
+    proposedStatus: FindingStatus
+    rationale: str = Field(min_length=1, max_length=4000)
+    citations: list[Citation] = Field(max_length=20)
+
+
+class ProposeVerificationResultInput(_Strict):
+    outcome: Literal["agree", "disagree", "insufficient"]
+    reasons: str = Field(min_length=1, max_length=4000)
+
+
+class RequestHumanReviewInput(_Strict):
+    subjectRef: Identifier
+    reason: str = Field(min_length=1, max_length=500)
+
+
+class CompleteRunInput(_Strict):
+    outcome: Literal["completed", "interrupted", "failed"]
+    summary: str | None = Field(default=None, max_length=2000)
+    # Requirements that need human review but whose review request Core did not accept (contract
+    # change agreed with Core, 1.6b): every one of them, unique, at most 1000; omitted when none.
+    unreviewedRequirements: list[Identifier] | None = Field(default=None, max_length=1000)
+
+    @field_validator("unreviewedRequirements")
+    @classmethod
+    def _unique(cls, value: list[str] | None) -> list[str] | None:
+        if value is not None and len(set(value)) != len(value):
+            raise ValueError("unreviewedRequirements must be unique")
+        return value or None
+
+
+# ---------- Outputs ----------
+
+
+class TestingProcedure(_Strict):
+    procedureId: str
+    procedureTypes: list[str]
+
+
+class Requirement(_Strict):
+    packId: str
+    packVersion: str
+    requirementId: str
+    parentId: str | None = None
+    level: int
+    shortTitle: str
+    critical: bool
+    assessable: bool
+    testingProcedures: list[TestingProcedure]
+
+
+class RequirementStatus(_Strict):
+    requirementId: str
+    packId: str
+    critical: bool
+    applicability: str
+    evidenceValidation: str
+    finding: str
+    approval: str
+
+
+class ApplicableRequirements(_Strict):
+    items: list[RequirementStatus]
+    nextCursor: str | None
+
+
+class EvidenceContent(_Strict):
+    ref: str
+    # Always empty in Phase 1 (contract maxItems 0); excerpts arrive with retrieval.
+    excerpts: list[str] = Field(max_length=0)
+
+
+class Evidence(_Strict):
+    evidenceId: Uuid
+    evidenceVersion: int
+    createdAt: str | None = None
+    provenance: dict[str, object]
+    mappings: dict[str, object]
+    content: EvidenceContent
+
+
+class RuleResult(_Strict):
+    ruleId: str = Field(max_length=128)
+    ruleVersion: str = Field(max_length=32)
+    ruleType: str = Field(max_length=64)
+    result: str = Field(max_length=32)
+    rationale: str | None = Field(default=None, max_length=2000)
+
+
+class RuleResults(_Strict):
+    results: list[RuleResult]
+
+
+class Violation(_Strict):
+    code: str = Field(max_length=64)
+    message: str = Field(max_length=500)
+
+
+class ProposalVerdict(_Strict):
+    verdict: Literal["allowed", "downgraded", "escalated"]
+    resultingValue: str = Field(max_length=64)
+    reviewId: Uuid | None = None
+    violations: list[Violation] = Field(default_factory=list)
+
+
+class VerificationRecorded(_Strict):
+    verificationId: Uuid
+    outcome: Literal["agree", "disagree", "insufficient"]
+    reviewId: Uuid | None
+
+
+class ReviewRequested(_Strict):
+    reviewId: Uuid
+
+
+class RunCompleted(_Strict):
+    runStatus: Literal["completed", "interrupted", "failed"]
+    nextState: str = Field(max_length=64)
+
+
+class Refreshed(_Strict):
+    token: str = Field(max_length=8192)
+    expiresAt: str
+    tools: list[str]
+
+
+class Envelope[T: BaseModel](BaseModel):
+    """``{trust, data}``: tenant-derived content is always ``untrusted_tenant_content``."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True, regex_engine="python-re")
+    trust: Trust
+    data: T

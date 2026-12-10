@@ -11,9 +11,10 @@ import tools.jackson.databind.JsonNode;
 /**
  * Validates tool inputs against the {@code agent-tools.json} input schemas. A deliberately small
  * JSON Schema subset (type, required, properties, additionalProperties false, enum, min/maxLength,
- * pattern, format uuid, minimum, maximum, items, min/maxItems, description): a schema using any
- * other keyword, or an object schema without {@code additionalProperties: false}, is refused when
- * the catalogue loads (fail closed). Errors name the JSON pointer and the rule, never the value.
+ * pattern, format uuid, minimum, maximum, items, min/maxItems, uniqueItems, description): a schema
+ * using any other keyword, or an object schema without {@code additionalProperties: false}, is
+ * refused when the catalogue loads (fail closed). Errors name the JSON pointer and the rule, never
+ * the value.
  */
 final class InputSchema {
 
@@ -33,6 +34,7 @@ final class InputSchema {
           "items",
           "minItems",
           "maxItems",
+          "uniqueItems",
           "description");
 
   private static final Pattern UUID_FORMAT =
@@ -66,6 +68,15 @@ final class InputSchema {
       if (!KEYWORDS.contains(keyword)) {
         throw new IllegalStateException("unsupported schema keyword " + keyword + " at " + at);
       }
+    }
+    // Keyword values of the wrong JSON type are refused, never silently ignored (fail closed).
+    for (String integer : List.of("minLength", "maxLength", "minItems", "maxItems")) {
+      if (s.has(integer) && !s.get(integer).isIntegralNumber()) {
+        throw new IllegalStateException(integer + " at " + at + " must be an integer");
+      }
+    }
+    if (s.has("uniqueItems") && !s.get("uniqueItems").isBoolean()) {
+      throw new IllegalStateException("uniqueItems at " + at + " must be a boolean");
     }
     if (s.has("format") && !"uuid".equals(s.path("format").asString())) {
       throw new IllegalStateException("unsupported format at " + at);
@@ -149,6 +160,15 @@ final class InputSchema {
       if (s.has("maxItems") && v.size() > s.get("maxItems").asInt()) {
         errors.add(at + ": maxItems");
         return;
+      }
+      if (s.path("uniqueItems").asBoolean(false)) {
+        java.util.Set<JsonNode> seen = new java.util.HashSet<>();
+        for (JsonNode item : v) {
+          if (!seen.add(item)) {
+            errors.add(at + ": uniqueItems");
+            break;
+          }
+        }
       }
       if (s.has("items")) {
         for (JsonNode item : v) {
