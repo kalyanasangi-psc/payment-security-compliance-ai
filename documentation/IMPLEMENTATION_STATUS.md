@@ -134,6 +134,19 @@ Pre-requisites still open: B-03 launch geography (needed for 1.7), ADR-0014 IaC 
 
 **Next:** commit on request; increment 1.3 (assessment lifecycle and transition guards G1–G15). Open: platform procedure for verifying IdP email domains (with tenant provisioning).
 
+### Increment 1.5d follow-up — Scheduler separation (security review 1.5d M1): **Implemented, not committed (2026-12-15)**
+
+| Item | Result |
+|---|---|
+| Runtime finding | All un-named `@Scheduled` jobs ran on Boot's single `scheduling-1` thread. With `psc.audit.batch.enabled=true` Core **failed to start**: the `AuditBatchScheduler` class and its `@Bean` method shared the name `auditBatchScheduler`. Once that was fixed, Boot's default scheduler backed off and every job ran on the single `audit-batch-1` thread |
+| Schedulers | `SchedulingConfig` (shared/persistence): explicit default `taskScheduler`, 2 threads (`psc-scheduling-`), for housekeeping, review expiry and admin session purges. Own single-thread schedulers: `agentRunScheduler` (`AgentRunExpiry` and its HTTP cancels), `roleGuardScheduler` (`PackAdminRoleGuard` re-check) and `auditBatchScheduler` (config bean renamed `auditBatchSchedulerConfig`). `spring.task.execution.mode: force` keeps Boot's `applicationTaskExecutor`, which the scheduler beans would otherwise displace |
+| Role guard | 30 s query timeout on each catalog query; gauge `psc.security.role_guard.last_success` (epoch second of the last passing re-check; 0 where not enforced) |
+| Audit batching | Refuses to start outside the `local`/`test` profiles while anchors are local files (not WORM) |
+| Tests | `SchedulerSeparationTest`: exact routing map per job with batching off and on. Blocking the agent-run, audit-batch and one default thread does not stop the default jobs. The role guard keeps running with the whole default pool blocked. |
+| Security review | Independent read-only review: no high or medium. L1 (role guard), L2 (liveness), L3 (Boot properties do not apply: documented), L4 (test-profile guard is a no-op: documented), I1–I4 fixed. I5 (move to a `shared.scheduling` package) not done |
+
+**Known debt:** no statement or lock timeout for `psc_app` or the admin role (purges can still wait on locks; the 2-thread pool limits the effect); no alarm on `psc.security.role_guard.last_success` yet (alert when it is older than 2 × `psc.db.role-check-interval`). Both are for 1.7 IaC/CloudWatch. `SchedulerSeparationTest` reads Spring's package-private `ScheduledTask.future` by reflection.
+
 ### Increment 1.5c-2 (local) — PDF, Office and OCR parsing; runtime dispatch off the database connection: **Implemented (2026-12-10)**
 
 | Item | Result |

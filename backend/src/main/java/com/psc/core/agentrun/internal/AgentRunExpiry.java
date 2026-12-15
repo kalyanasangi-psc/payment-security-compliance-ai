@@ -26,14 +26,14 @@ public final class AgentRunExpiry {
   private static final Logger LOG = LoggerFactory.getLogger(AgentRunExpiry.class);
 
   /**
-   * Bounded so that one sweep stays short: the scheduler thread is shared with the other
-   * housekeeping jobs, and each cancel may wait for the runtime's deadline.
+   * Bounded so that one sweep stays short: each cancel may wait for the runtime's deadline. The
+   * sweep runs on {@link AgentRunScheduler}, never on the default scheduler's threads.
    */
   static final int BATCH = 50;
 
   /**
    * Wall-clock budget for one sweep's cancels (security review 1.5d M1): a slow but answering AI
-   * service could otherwise hold the shared scheduler thread for BATCH request timeouts. Checked
+   * service could otherwise hold the agent-run scheduler thread for BATCH request timeouts. Checked
    * before each cancel, so a sweep may overrun it by at most one request timeout.
    */
   static final Duration CANCEL_BUDGET = Duration.ofSeconds(10);
@@ -51,7 +51,9 @@ public final class AgentRunExpiry {
   }
 
   /** One sweep; returns the runs it ended. Not transactional itself: the cancels follow commit. */
-  @Scheduled(fixedDelayString = "${psc.housekeeping.interval:PT1M}")
+  @Scheduled(
+      scheduler = AgentRunScheduler.NAME,
+      fixedDelayString = "${psc.housekeeping.interval:PT1M}")
   public List<Expired> expire() {
     List<Expired> expired = transaction.execute(status -> store.expireDue(BATCH));
     if (expired == null || expired.isEmpty()) {
@@ -68,8 +70,8 @@ public final class AgentRunExpiry {
         break;
       }
       if (!runs.compensate(run.threadId())) {
-        // The runtime is not answering: do not hold the shared scheduler thread for every
-        // remaining deadline. The runs stay failed; their tool calls are refused either way.
+        // The runtime is not answering: do not hold the scheduler thread for every remaining
+        // deadline. The runs stay failed; their tool calls are refused either way.
         LOG.warn(
             "AI runtime did not confirm the cancel of thread {}; {} cancels not sent",
             run.threadId(),
