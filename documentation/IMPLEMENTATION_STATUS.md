@@ -134,6 +134,21 @@ Pre-requisites still open: B-03 launch geography (needed for 1.7), ADR-0014 IaC 
 
 **Next:** commit on request; increment 1.3 (assessment lifecycle and transition guards G1–G15). Open: platform procedure for verifying IdP email domains (with tenant provisioning).
 
+### Follow-up to 1.5d — Durable cancels for expired agent runs: **Implemented, not committed (2026-12-15)**
+
+| Item | Result |
+|---|---|
+| Problem | 1.5d security re-review (info): cancels an expiry sweep skipped (budget spent, or an unconfirmed cancel) were never retried |
+| Schema | V16 `agent_run_pending_cancel` (ids only, FORCE RLS, no `psc_app` grants, owner policy on this table only); `expire_agent_runs` also records the owed cancel in the same transaction; cross-tenant definers `claim_agent_run_cancels` (lease and backoff 2/4/8/16 min, `SKIP LOCKED`, gives up after 8 attempts or 6 h with `agentRunCancelAbandoned` audited in the run's tenant) and `settle_agent_run_cancels`; rollback notes in the migration header |
+| Core | `AgentRunExpiry` sends fresh then retried cancels within the same 10 s budget, with no transaction or connection held, and settles them in a short transaction afterwards; `agent_run` and its triggers are unchanged |
+| Contract | `INTERNAL_TOOL_CONTRACTS.md` §5 "Runs past their deadline" and open points; no change to the AI service API, so no ADR |
+| Tests | `AgentRunPendingCancelTest` (runtime that recovers, unsent cancels not counted, concurrent claims, stale settle fenced, a cancel that throws, attempt and age limits, privileges and RLS); `AgentRunExpiryTest` and `SchemaGuardTest` updated for the new definers and the queue table |
+| Security review | `security-reviewer` subagent: no high or medium; L1 (settle not fenced: now fenced by claim number), L2 (a throwing cancel lost its attempt: counted before the call), L3 (settle failure could mask the error: logged in its own guard), I1 (queue listed in the schema guard, owner WITH CHECK bounded), I2 (queued thread bound to its run by FK), I3 (audit field renamed `claims`), I5 (grants restated) fixed; I4 (OUT-parameter names) checked, no change |
+
+**Commands and results:** `./gradlew spotlessCheck checkstyleMain checkstyleTest test` in `backend/` → BUILD SUCCESSFUL, 441 tests, 0 failures, 0 errors, 0 skipped. Not run: `make ci` (Python, frontend, Gitleaks, licence gate), no AI-service change.
+
+**Known debt:** the compensating cancel after a failed start or resume (`AgentRunService`) is still best effort only (it could use the same queue); `psc_app` can still settle or claim any queued cancel without sending it (Core is the only caller, nothing is exposed, a give-up is audited); a confirmed retry is not audited.
+
 ### Increment 1.5c-2 (local) — PDF, Office and OCR parsing; runtime dispatch off the database connection: **Implemented (2026-12-10)**
 
 | Item | Result |

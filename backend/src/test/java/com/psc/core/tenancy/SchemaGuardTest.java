@@ -204,10 +204,14 @@ class SchemaGuardTest extends IntegrationTest {
     }
   }
 
-  /** Tables that carry owner policies, so that every psc_owner definer can reach them. */
+  /**
+   * Tables that carry owner policies, so that every psc_owner definer can reach them. {@code
+   * agent_run} also matches {@code agent_run_pending_cancel} (V16) as a prefix; the queue is listed
+   * as well so that the guard does not rest on that.
+   */
   private static final String OWNER_POLICY_TABLES =
       "(assessment|review_task|requirement_status|scope_decision|evidence_|agent_run"
-          + "|agent_tool_call|verification_result)";
+          + "|agent_tool_call|verification_result|agent_run_pending_cancel)";
 
   /**
    * Owner policies on assessment, review, evidence and agent-run tables reach every psc_owner
@@ -227,7 +231,10 @@ class SchemaGuardTest extends IntegrationTest {
             // The pipeline's tenant lookup (ADR-0010 amendment 2): returns only the tenant id.
             "evidence_upload_tenant",
             // Ends running runs past their segment deadline (1.5d, V15): returns ids only.
-            "expire_agent_runs");
+            "expire_agent_runs",
+            // Retry the cancels owed for expired runs (V16): identifiers in and out only.
+            "claim_agent_run_cancels",
+            "settle_agent_run_cancels");
     List<String> inTenant =
         List.of(
             "enumerate_requirement_status",
