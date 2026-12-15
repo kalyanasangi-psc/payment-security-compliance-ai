@@ -1,6 +1,11 @@
 spring:
   application:
     name: psc-core
+  # Keep Boot's applicationTaskExecutor (MVC async): the explicit schedulers (SchedulingConfig) are
+  # Executor beans, which would otherwise make Boot back off and leave MVC an unbounded executor.
+  task:
+    execution:
+      mode: force
   # Request bodies follow OpenAPI additionalProperties: false.
   jackson:
     deserialization:

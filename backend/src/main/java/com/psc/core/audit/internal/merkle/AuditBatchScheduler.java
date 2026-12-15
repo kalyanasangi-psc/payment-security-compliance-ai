@@ -7,9 +7,11 @@ import org.springframework.scheduling.concurrent.ThreadPoolTaskScheduler;
 
 /**
  * A scheduler of its own for the audit batcher, so a slow run never delays the application's other
- * scheduled jobs (review 1.3b L1).
+ * scheduled jobs (review 1.3b L1). Jobs that name no scheduler run on {@code
+ * SchedulingConfig.DEFAULT}, never here. The configuration class has a bean name of its own:
+ * sharing {@link #NAME} with its bean method failed startup whenever batching was enabled.
  */
-@Configuration(proxyBeanMethods = false)
+@Configuration(value = "auditBatchSchedulerConfig", proxyBeanMethods = false)
 @ConditionalOnProperty(name = "psc.audit.batch.enabled", havingValue = "true")
 class AuditBatchScheduler {
 

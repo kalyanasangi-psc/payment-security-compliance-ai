@@ -31,14 +31,14 @@ public final class AgentRunExpiry {
   private static final Logger LOG = LoggerFactory.getLogger(AgentRunExpiry.class);
 
   /**
-   * Bounded so that one sweep stays short: the scheduler thread is shared with the other
-   * housekeeping jobs, and each cancel may wait for the runtime's deadline.
+   * Bounded so that one sweep stays short: each cancel may wait for the runtime's deadline. The
+   * sweep runs on {@link AgentRunScheduler}, never on the default scheduler's threads.
    */
   static final int BATCH = 50;
 
   /**
    * Wall-clock budget for one sweep's cancels (security review 1.5d M1): a slow but answering AI
-   * service could otherwise hold the shared scheduler thread for BATCH request timeouts. Checked
+   * service could otherwise hold the agent-run scheduler thread for BATCH request timeouts. Checked
    * before each cancel, so a sweep may overrun it by at most one request timeout.
    */
   static final Duration CANCEL_BUDGET = Duration.ofSeconds(10);
@@ -66,7 +66,9 @@ public final class AgentRunExpiry {
    * agentRunCancelAbandoned}. Each cancel carries its claim number, so a settle that comes after
    * its lease ran out and another sweep re-claimed the cancel changes nothing.
    */
-  @Scheduled(fixedDelayString = "${psc.housekeeping.interval:PT1M}")
+  @Scheduled(
+      scheduler = AgentRunScheduler.NAME,
+      fixedDelayString = "${psc.housekeeping.interval:PT1M}")
   public List<Expired> expire() {
     List<Expired> expired = transaction.execute(status -> store.expireDue(BATCH));
     expired = expired == null ? List.of() : expired;
@@ -109,7 +111,7 @@ public final class AgentRunExpiry {
       }
       attempted[0]++;
       if (!runs.compensate(cancel.threadId())) {
-        // The runtime is not answering: do not hold the shared scheduler thread for every
+        // The runtime is not answering: do not hold the agent-run scheduler thread for every
         // remaining deadline. The cancels stay pending and are retried by a later sweep; the
         // runs stay failed and their tool calls are refused either way.
         LOG.warn(
