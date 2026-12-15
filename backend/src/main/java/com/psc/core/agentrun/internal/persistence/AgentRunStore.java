@@ -202,6 +202,22 @@ public class AgentRunStore {
         .list();
   }
 
+  /**
+   * Records, in the bound tenant, that the AI service is owed a cancel for a run that ended failed
+   * or cancelled (V17: born claimed once and leased, so the expiry sweep retries it if it is not
+   * confirmed). False when one is already queued for the run.
+   */
+  public boolean queueCancel(UUID runId, UUID threadId) {
+    return jdbc.sql(
+                "INSERT INTO agent_run_pending_cancel (run_id, tenant_id, thread_id)"
+                    + " VALUES (:r, :tenant, :t) ON CONFLICT DO NOTHING")
+            .param("r", runId)
+            .param("tenant", tenant())
+            .param("t", threadId)
+            .update()
+        == 1;
+  }
+
   /** Moves a run to {@code to} from one of {@code from}; false when it was not in one of them. */
   public boolean setStatus(UUID runId, Set<String> from, String to) {
     boolean ends = !"running".equals(to) && !"interrupted".equals(to);

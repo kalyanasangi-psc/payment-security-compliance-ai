@@ -147,7 +147,9 @@ Pre-requisites still open: B-03 launch geography (needed for 1.7), ADR-0014 IaC 
 
 **Commands and results:** `./gradlew spotlessCheck checkstyleMain checkstyleTest test` in `backend/` → BUILD SUCCESSFUL, 441 tests, 0 failures, 0 errors, 0 skipped. Not run: `make ci` (Python, frontend, Gitleaks, licence gate), no AI-service change.
 
-**Known debt:** the compensating cancel after a failed start or resume (`AgentRunService`) is still best effort only (it could use the same queue); `psc_app` can still settle or claim any queued cancel without sending it (Core is the only caller, nothing is exposed, a give-up is audited); a confirmed retry is not audited.
+**Start, resume and customer cancels (V17):** the compensating cancel after a failed start or resume, and a customer's cancel the AI service did not confirm, are queued in the same table (psc_app may insert run, tenant and thread only, in its tenant; a trigger fixes the claim and lease and admits only failed or cancelled runs) and cleared at once when confirmed. Only a run that ended within 10 minutes can be queued, and no compensating cancel is sent for a run that left `running` by itself (an interrupted thread stays resumable). Security review: no high or medium; L1 (10-minute window), L2 (queue failure no longer skips the cancel), L3 (customer cancel queued even if its audit failed), I2, I3 (`SchemaGuardTest` pins the column grant), I4 and I5 fixed; I1 (one-bit same-tenant read through `ON CONFLICT`) accepted and documented in V17. Tests: `AgentRunPendingCancelTest` (12), `SchemaGuardTest` (11).
+
+**Known debt:** `psc_app` can still settle or claim any queued cancel without sending it (Core is the only caller, nothing is exposed, a give-up is audited); a confirmed retry is not audited.
 
 ### Increment 1.5c-2 (local) — PDF, Office and OCR parsing; runtime dispatch off the database connection: **Implemented (2026-12-10)**
 

@@ -306,6 +306,205 @@ class AgentRunPendingCancelTest extends ToolListenerIntegrationTest {
     assertThat(runtime.cancelled(thread(run))).isTrue();
   }
 
+  private String runsOf(String assessment) {
+    return "/api/v1/assessments/" + assessment + "/agent-runs";
+  }
+
+  private static UUID runOf(String assessment) {
+    return Fixtures.uuid("SELECT id FROM psc.agent_run WHERE assessment_id = ?::uuid", assessment);
+  }
+
+  private static UUID threadOf(UUID runId) {
+    return Fixtures.uuid("SELECT thread_id FROM psc.agent_run WHERE id = ?", runId);
+  }
+
+  @Test
+  void aFailedStartWhoseCancelIsNotConfirmedIsQueuedAndRetried() throws Exception {
+    String assessment = first.createAssessment(first.manager);
+    try {
+      runtime.failOn("start", "cancel");
+      assertThat(
+              first
+                  .manager
+                  .browser()
+                  .post(runsOf(assessment), "{\"graph\":\"reporting\"}", UUID.randomUUID(), true)
+                  .statusCode())
+          .isEqualTo(503);
+    } finally {
+      runtime.recover();
+    }
+    UUID run = runOf(assessment);
+    assertThat(Fixtures.text("SELECT status FROM psc.agent_run WHERE id = ?", run))
+        .isEqualTo("failed");
+    // Queued in the run's tenant, born claimed once (the compensating cancel just failed).
+    assertThat(attempts(run)).isEqualTo(1);
+    assertThat(isDue(run)).isFalse();
+    assertThat(
+            Fixtures.uuid(
+                "SELECT tenant_id FROM psc.agent_run_pending_cancel WHERE run_id = ?", run))
+        .isEqualTo(first.tenant.id());
+    due(run);
+    expiry.expire();
+    await(() -> pending(run) == 0);
+    assertThat(pending(run)).isZero();
+    assertThat(runtime.cancelled(threadOf(run))).isTrue();
+  }
+
+  @Test
+  void aFailedStartWhoseCancelIsConfirmedLeavesNothingQueued() {
+    String assessment = first.createAssessment(first.manager);
+    try {
+      runtime.failOn("start");
+      assertThat(
+              first
+                  .manager
+                  .browser()
+                  .post(runsOf(assessment), "{\"graph\":\"reporting\"}", UUID.randomUUID(), true)
+                  .statusCode())
+          .isEqualTo(503);
+    } finally {
+      runtime.recover();
+    }
+    UUID run = runOf(assessment);
+    assertThat(runtime.cancelled(threadOf(run))).isTrue();
+    assertThat(pending(run)).isZero();
+  }
+
+  @Test
+  void aCustomerCancelTheRuntimeDidNotConfirmIsQueuedAndRetried() throws Exception {
+    StartedRun run = start(second);
+    String assessment =
+        Fixtures.text("SELECT assessment_id::text FROM psc.agent_run WHERE id = ?", run.runId());
+    try {
+      runtime.failOn("cancel");
+      assertThat(
+              AssessmentWorld.ok(
+                      second
+                          .manager
+                          .browser()
+                          .post(runsOf(assessment) + "/" + run.runId() + "/cancel", "{}"))
+                  .path("status")
+                  .asString())
+          .isEqualTo("cancelled");
+    } finally {
+      runtime.recover();
+    }
+    assertThat(attempts(run.runId())).isEqualTo(1);
+    assertThat(
+            Fixtures.uuid(
+                "SELECT tenant_id FROM psc.agent_run_pending_cancel WHERE run_id = ?", run.runId()))
+        .isEqualTo(second.tenant.id());
+    due(run.runId());
+    expiry.expire();
+    await(() -> pending(run.runId()) == 0);
+    assertThat(runtime.cancelled(thread(run))).isTrue();
+  }
+
+  @Test
+  void theAppRoleQueuesOnlyEndedRunsOfItsTenantWithFixedValues() throws Exception {
+    StartedRun live = start(first);
+    StartedRun ended = start(first);
+    AgentToolSupport.cancelIfActive(
+        first.manager,
+        Fixtures.text("SELECT assessment_id::text FROM psc.agent_run WHERE id = ?", ended.runId()),
+        ended.runId());
+    superuser("DELETE FROM psc.agent_run_pending_cancel WHERE run_id = '" + ended.runId() + "'");
+    StartedRun old = start(first);
+    AgentToolSupport.cancelIfActive(
+        first.manager,
+        Fixtures.text("SELECT assessment_id::text FROM psc.agent_run WHERE id = ?", old.runId()),
+        old.runId());
+    superuser(
+        "UPDATE psc.agent_run SET ended_at = now() - interval '11 minutes' WHERE id = '"
+            + old.runId()
+            + "'");
+    try (Connection app = Fixtures.asApp()) {
+      app.setAutoCommit(false);
+      try (Statement s = app.createStatement()) {
+        s.execute("SELECT set_config('app.tenant_id', '" + first.tenant.id() + "', true)");
+        // A running (or interrupted, resumable) run is never queued for a cancel.
+        assertThatThrownBy(() -> s.execute(insert(first.tenant.id(), live)))
+            .hasMessageContaining("psc:agent_run_cancel_not_ended");
+        app.rollback();
+        // Another tenant's run: the trigger, which runs first, cannot see it (tenant policy), so
+        // the answer is the same whether the run exists or not; never the foreign key or RLS.
+        s.execute("SELECT set_config('app.tenant_id', '" + second.tenant.id() + "', true)");
+        assertThatThrownBy(() -> s.execute(insert(first.tenant.id(), ended)))
+            .hasMessageContaining("psc:agent_run_cancel_not_ended")
+            .hasMessageNotContaining("foreign key");
+        app.rollback();
+        // Naming its own tenant but the other tenant's run: the run is invisible, so refused.
+        s.execute("SELECT set_config('app.tenant_id', '" + second.tenant.id() + "', true)");
+        assertThatThrownBy(() -> s.execute(insert(second.tenant.id(), ended)))
+            .hasMessageContaining("psc:agent_run_cancel_not_ended");
+        app.rollback();
+        // A run that ended more than 10 minutes ago: refused (no historical runs, no re-queueing).
+        s.execute("SELECT set_config('app.tenant_id', '" + first.tenant.id() + "', true)");
+        assertThatThrownBy(() -> s.execute(insert(first.tenant.id(), old)))
+            .hasMessageContaining("psc:agent_run_cancel_not_ended");
+        app.rollback();
+        // Its own recently ended run: queued, claimed once and leased whatever the caller wants.
+        s.execute("SELECT set_config('app.tenant_id', '" + first.tenant.id() + "', true)");
+        s.execute(insert(first.tenant.id(), ended));
+      }
+      app.commit();
+    }
+    assertThat(attempts(ended.runId())).isEqualTo(1);
+    assertThat(isDue(ended.runId())).isFalse();
+    settle(List.of(ended.runId()), 1, List.of(), 1);
+    AgentToolSupport.cancelIfActive(
+        first.manager,
+        Fixtures.text("SELECT assessment_id::text FROM psc.agent_run WHERE id = ?", live.runId()),
+        live.runId());
+  }
+
+  @Test
+  void aStartWhoseRunWasInterruptedMeanwhileIsNeitherCancelledNorQueued() {
+    String assessment = first.createAssessment(first.manager);
+    try {
+      // The start reached the AI service, which interrupted the run, but its answer was lost: the
+      // thread is resumable and must be left alone (security review V17 I2).
+      runtime.observe(operation -> {
+        if ("start".equals(operation)) {
+          try {
+            superuser(
+                "UPDATE psc.agent_run SET status = 'interrupted' WHERE assessment_id = '"
+                    + assessment
+                    + "'");
+          } catch (SQLException e) {
+            throw new IllegalStateException(e);
+          }
+        }
+      });
+      runtime.failOn("start");
+      assertThat(
+              first
+                  .manager
+                  .browser()
+                  .post(runsOf(assessment), "{\"graph\":\"reporting\"}", UUID.randomUUID(), true)
+                  .statusCode())
+          .isEqualTo(503);
+    } finally {
+      runtime.recover();
+    }
+    UUID run = runOf(assessment);
+    assertThat(Fixtures.text("SELECT status FROM psc.agent_run WHERE id = ?", run))
+        .isEqualTo("interrupted");
+    assertThat(runtime.cancelled(threadOf(run))).isFalse();
+    assertThat(pending(run)).isZero();
+    AgentToolSupport.cancelIfActive(first.manager, assessment, run);
+  }
+
+  private static String insert(UUID tenant, StartedRun run) {
+    return "INSERT INTO psc.agent_run_pending_cancel (run_id, tenant_id, thread_id) VALUES ('"
+        + run.runId()
+        + "', '"
+        + tenant
+        + "', '"
+        + run.threadId()
+        + "')";
+  }
+
   private static List<UUID> claim(Connection c) throws SQLException {
     List<UUID> ids = new ArrayList<>();
     try (PreparedStatement s =
@@ -380,16 +579,16 @@ class AgentRunPendingCancelTest extends ToolListenerIntegrationTest {
       app.setAutoCommit(false);
       try (Statement s = app.createStatement()) {
         s.execute("SELECT set_config('app.tenant_id', '" + first.tenant.id() + "', true)");
-        // No table privilege at all, even in the run's own tenant.
+        // No privilege beyond inserting run, tenant and thread (V17), even in the run's own tenant.
         for (String sql :
             List.of(
                 "SELECT count(*) FROM psc.agent_run_pending_cancel",
                 "DELETE FROM psc.agent_run_pending_cancel",
                 "UPDATE psc.agent_run_pending_cancel SET attempts = 0",
-                "INSERT INTO psc.agent_run_pending_cancel (run_id, tenant_id, thread_id)"
+                "INSERT INTO psc.agent_run_pending_cancel (run_id, tenant_id, thread_id, attempts)"
                     + " VALUES (gen_random_uuid(), '"
                     + first.tenant.id()
-                    + "', gen_random_uuid())")) {
+                    + "', gen_random_uuid(), 0)")) {
           assertThatThrownBy(() -> s.execute(sql)).hasMessageContaining("permission denied");
           app.rollback();
           s.execute("SELECT set_config('app.tenant_id', '" + first.tenant.id() + "', true)");

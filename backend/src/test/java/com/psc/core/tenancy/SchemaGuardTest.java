@@ -157,6 +157,32 @@ class SchemaGuardTest extends IntegrationTest {
     }
   }
 
+  /**
+   * The cancel queue (V16, V17): psc_app may only insert run, tenant and thread (the trigger fixes
+   * the rest); it never reads, changes or deletes rows, which stay with the definer functions.
+   */
+  @Test
+  void appRoleMayOnlyQueueCancelsByRunTenantAndThread() throws Exception {
+    try (Connection c = Fixtures.superuser();
+        ResultSet rs =
+            c.createStatement()
+                .executeQuery(
+                    "SELECT string_agg(attname, ',' ORDER BY attname) FILTER (WHERE"
+                        + " has_column_privilege('psc_app', 'psc.agent_run_pending_cancel',"
+                        + " attname, 'INSERT')),"
+                        + " bool_or(has_column_privilege('psc_app', 'psc.agent_run_pending_cancel',"
+                        + " attname, 'SELECT') OR has_column_privilege('psc_app',"
+                        + " 'psc.agent_run_pending_cancel', attname, 'UPDATE')),"
+                        + " has_table_privilege('psc_app', 'psc.agent_run_pending_cancel', 'DELETE')"
+                        + " FROM pg_attribute WHERE attrelid = 'psc.agent_run_pending_cancel'::regclass"
+                        + " AND attnum > 0 AND NOT attisdropped")) {
+      assertThat(rs.next()).isTrue();
+      assertThat(rs.getString(1)).isEqualTo("run_id,tenant_id,thread_id");
+      assertThat(rs.getBoolean(2)).isFalse();
+      assertThat(rs.getBoolean(3)).isFalse();
+    }
+  }
+
   /** Pack data is platform data: readable by psc_app, never writable by it (ADR-0033 §5). */
   @Test
   void appRoleCannotWritePackTables() throws Exception {
