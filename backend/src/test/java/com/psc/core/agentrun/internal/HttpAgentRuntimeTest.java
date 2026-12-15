@@ -200,10 +200,30 @@ class HttpAgentRuntimeTest {
     HttpAgentRuntime runtime = runtime(stub);
     UUID thread = UUID.randomUUID();
 
-    assertUnavailable(() -> runtime.start(start(thread)));
-    assertUnavailable(() -> runtime.resume(new AgentRuntime.Resume(thread, Map.of(), token())));
-    assertUnavailable(() -> runtime.cancel(thread));
+    assertUnavailable(() -> runtime.start(start(thread)), status == 409);
+    assertUnavailable(
+        () -> runtime.resume(new AgentRuntime.Resume(thread, Map.of(), token())), status == 409);
+    assertUnavailable(() -> runtime.cancel(thread), status == 409);
     assertThat(stub.received()).hasSize(3);
+  }
+
+  @Test
+  void aStartRefusedWith409IsAConflictSentOnceWithoutTheTokenInTheMessage() {
+    // 1.5d: the AI service refuses a start for a thread it already knows or cancelled (§5).
+    AiServiceStub stub = stub();
+    stub.answer(r ->
+        AiServiceStub.Answer.json(
+            409,
+            "{\"threadId\":\"" + AiServiceStub.threadOf(r) + "\",\"code\":\"RUN_CANCELLED\"}"));
+    HttpAgentRuntime runtime = runtime(stub);
+    assertThatThrownBy(() -> runtime.start(start(UUID.randomUUID())))
+        .isExactlyInstanceOf(AgentRuntimeUnavailable.class)
+        .satisfies(e -> {
+          assertThat(((AgentRuntimeUnavailable) e).conflict()).isTrue();
+          assertThat(e.getMessage()).doesNotContain(TOKEN_VALUE);
+          assertThat(chain(e)).hasSize(1);
+        });
+    assertThat(stub.received()).hasSize(1);
   }
 
   @Test
@@ -533,6 +553,12 @@ class HttpAgentRuntimeTest {
 
   private static void assertUnavailable(Runnable call) {
     assertThatThrownBy(call::run).isExactlyInstanceOf(AgentRuntimeUnavailable.class);
+  }
+
+  private static void assertUnavailable(Runnable call, boolean conflict) {
+    assertThatThrownBy(call::run)
+        .isExactlyInstanceOf(AgentRuntimeUnavailable.class)
+        .satisfies(e -> assertThat(((AgentRuntimeUnavailable) e).conflict()).isEqualTo(conflict));
   }
 
   private static List<Throwable> chain(Throwable top) {

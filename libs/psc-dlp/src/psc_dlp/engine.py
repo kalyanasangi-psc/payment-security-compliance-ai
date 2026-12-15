@@ -6,13 +6,14 @@ Any internal error yields ``rejected``, never ``clean``.
 
 from __future__ import annotations
 
+import bisect
 import html
 import logging
 import re
 import urllib.parse
 from collections import Counter
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Literal
 
 from psc_dlp.normalise import normalise
@@ -22,6 +23,12 @@ from psc_dlp.validators import VALIDATORS, Span
 Outcome = Literal["clean", "redacted", "rejected"]
 _LOG = logging.getLogger(__name__)
 _MAX_PASSES = 3
+# The engine's own version (the rule set is versioned separately). 1.1.0 (increment 1.5d): seam
+# scanning across ordered parts (``scan_seams``) and the CSV row pass in ``scan_structured``.
+ENGINE_VERSION = "1.1.0"
+# Characters taken from each side of a seam: longer than the longest PAN the rule set accepts
+# (19 digits with up to 4 separators between each, 19 + 18 * 4 = 91 characters).
+SEAM_CHARS = 96
 
 
 @dataclass(frozen=True, slots=True)
@@ -223,6 +230,199 @@ def scan_text(text: str, *, limits: Limits | None = None, ruleset: Ruleset | Non
         return _rejected(rules, "engine error")
 
 
+# ---------- Seams: a value split across ordered parts (increment 1.5d) ----------
+
+
+class _Joined:
+    """Ordered parts read as one text, ``separator`` between neighbours, never materialised."""
+
+    def __init__(self, parts: Sequence[str], separator: str) -> None:
+        self.parts = parts
+        self.separator = separator
+        self.starts: list[int] = []
+        self.ends: list[int] = []  # end of each part plus the separator after it
+        position = 0
+        for part in parts:
+            self.starts.append(position)
+            position += len(part) + len(separator)
+            self.ends.append(position)
+        self.length = max(0, position - len(separator))
+
+    def index(self, position: int) -> int:
+        """The part whose segment (part and following separator) holds ``position``."""
+        return bisect.bisect_right(self.ends, position)
+
+    def char(self, position: int) -> str:
+        i = self.index(position)
+        offset = position - self.starts[i]
+        part = self.parts[i]
+        return part[offset] if offset < len(part) else self.separator[offset - len(part)]
+
+    def slice(self, start: int, end: int) -> str:
+        out: list[str] = []
+        position = start
+        i = self.index(start) if start < end else 0
+        while position < end:
+            part, base = self.parts[i], self.starts[i]
+            stop = min(end, self.ends[i])
+            a, b = position - base, stop - base
+            if a < len(part):
+                out.append(part[a : min(b, len(part))])
+            if b > len(part):
+                out.append(self.separator[max(a - len(part), 0) : b - len(part)])
+            position = stop
+            i += 1
+        return "".join(out)
+
+    def touched(self, start: int, end: int) -> list[tuple[int, int, int]]:
+        """(part, start, end) in part offsets for every part the span [start, end) covers."""
+        out: list[tuple[int, int, int]] = []
+        i = self.index(start)
+        while i < len(self.parts) and self.starts[i] < end:
+            base = self.starts[i]
+            a, b = max(start, base), min(end, base + len(self.parts[i]))
+            if a < b:
+                out.append((i, a - base, b - base))
+            i += 1
+        return out
+
+
+def _trim_digits(joined: _Joined, start: int, end: int, seam: int, seam_end: int) -> tuple[int, int]:
+    """A window that never starts or ends inside a digit run: a cut run would let a part of a
+    longer number pass the PAN rule's lookarounds (a match the whole text does not have)."""
+    digit = joined.char
+    while 0 < start < seam and digit(start - 1).isdecimal() and digit(start).isdecimal():
+        start += 1
+    while seam_end < end < joined.length and digit(end).isdecimal() and digit(end - 1).isdecimal():
+        end -= 1
+    return start, end
+
+
+class _Sides:
+    """Each part's share of one seam window, scanned alone (cached): what the part shows itself."""
+
+    def __init__(self, joined: _Joined, start: int, end: int, ruleset: Ruleset, limits: Limits) -> None:
+        self._joined, self._start, self._end = joined, start, end
+        self._ruleset, self._limits = ruleset, limits
+        self._cache: dict[int, tuple[str, list[Finding]]] = {}
+
+    def _side(self, part: int) -> tuple[str, list[Finding]]:
+        if part not in self._cache:
+            base = self._joined.starts[part]
+            a = max(self._start, base)
+            b = min(self._end, base + len(self._joined.parts[part]))
+            text = self._joined.slice(a, b)
+            shift = a - self._start  # side offsets -> window offsets
+            found = _find(text, self._ruleset, self._limits)
+            self._cache[part] = (text, [replace(f, start=f.start + shift, end=f.end + shift) for f in found])
+        return self._cache[part]
+
+    def findings(self, part: int) -> list[Finding]:
+        return self._side(part)[1]
+
+    def encoded(self, part: int) -> bool:
+        text, found = self._side(part)
+        return bool(_encoded_only(text, found, self._ruleset, self._limits))
+
+
+def _seam_findings(joined: _Joined, ruleset: Ruleset, limits: Limits) -> list[tuple[str, str, str, int, int]]:
+    """Findings (rule, category, action, start, end in joined offsets) that only the joined text
+    shows: those crossing a seam, and those inside one part that its window side alone does not
+    show (context from across the seam). Raises :class:`_RejectError` for encoded values."""
+    found: dict[tuple[str, int, int], tuple[str, str, str, int, int]] = {}
+    windows: set[tuple[int, int]] = set()
+    for i in range(len(joined.parts) - 1):
+        seam = joined.starts[i] + len(joined.parts[i])
+        seam_end = seam + len(joined.separator)
+        start, end = max(0, seam - SEAM_CHARS), min(joined.length, seam_end + SEAM_CHARS)
+        start, end = _trim_digits(joined, start, end, seam, seam_end)
+        if (start, end) in windows:
+            continue
+        windows.add((start, end))
+        window = joined.slice(start, end)
+        plain = _find(window, ruleset, limits)
+        sides = _Sides(joined, start, end, ruleset, limits)
+        for f in plain:
+            parts = joined.touched(start + f.start, start + f.end)
+            if not parts:
+                continue
+            own = (f.rule_id, f.start, f.end)
+            alone = sides.findings(parts[0][0]) if len(parts) == 1 else []
+            if any((g.rule_id, g.start, g.end) == own for g in alone):
+                continue  # the part alone shows it: the per-part scan covers it
+            key = (f.rule_id, start + f.start, start + f.end)
+            found.setdefault(key, (f.rule_id, f.category, f.action, start + f.start, start + f.end))
+            if len(found) > limits.max_findings:
+                raise _TooManyError
+        if _encoded_only(window, plain, ruleset, limits):
+            touched = {p for p, _, _ in joined.touched(start, end)}
+            if not any(sides.encoded(p) for p in touched):
+                raise _RejectError("prohibited content in encoded form")
+    return sorted(found.values(), key=lambda f: (f[3], f[4], f[0]))
+
+
+def _seam_pass(
+    parts: Sequence[str], separator: str, ruleset: Ruleset, limits: Limits
+) -> tuple[list[str], list[Finding]]:
+    """The parts with every seam finding redacted on each side, and the findings (per part,
+    ``path`` "[i]"). Raises :class:`_RejectError` (with the findings so far) if one rejects."""
+    current = list(parts)
+    findings: list[Finding] = []
+    for _ in range(_MAX_PASSES):
+        joined = _Joined(current, separator)
+        new: list[Finding] = []
+        for rule_id, category, action, start, end in _seam_findings(joined, ruleset, limits):
+            for part, a, b in joined.touched(start, end):
+                new.append(Finding(rule_id, category, action, a, b, f"[{part}]"))
+        if not new:
+            return current, findings
+        findings.extend(new)
+        if any(f.action == "reject" for f in new):
+            raise _RejectError("prohibited content", findings)
+        if len(findings) > limits.max_findings:
+            raise _RejectError("too many findings", findings)
+        by_part: dict[int, list[Finding]] = {}
+        for f in new:
+            by_part.setdefault(int(f.path[1:-1]), []).append(f)
+        for part, spans in by_part.items():
+            current[part] = _redact(current[part], spans)
+    raise _RejectError("redaction did not converge", findings)
+
+
+def scan_seams(
+    parts: Sequence[str],
+    *,
+    separator: str = "\n",
+    limits: Limits | None = None,
+    ruleset: Ruleset | None = None,
+) -> DlpResult:
+    """Scan where ordered parts meet (pages, chunks, cells, message parts), after each part was
+    scanned on its own. Each seam is read as the last ``SEAM_CHARS`` characters before it, the
+    separator and the first ``SEAM_CHARS`` after it (spanning short parts); a value that crosses
+    it is redacted on each side, with the same marker as ``scan_text``. Values wholly inside one
+    part are left to the per-part scan, unless they show only with context from across the seam.
+    A crossing value whose rule rejects rejects the whole input. ``content`` is the tuple of
+    parts (redacted for ``redacted``); findings use part offsets with ``path`` "[i]"."""
+    rules = ruleset or load()
+    bounds = limits or Limits()
+    try:
+        if not isinstance(parts, (list, tuple)) or not all(isinstance(p, str) for p in parts):
+            return _rejected(rules, "not text")
+        if not isinstance(separator, str) or len(separator) > 4:
+            return _rejected(rules, "not text")
+        content, findings = _seam_pass(parts, separator, rules, bounds)
+    except _RejectError as e:
+        return _rejected(rules, e.reason, e.findings)
+    except _TooManyError:
+        return _rejected(rules, "too many findings")
+    except Exception:  # noqa: BLE001 - fail closed on any engine error, without logging content
+        _LOG.error("DLP seam scan failed; content rejected (ruleset %s)", rules.version)
+        return _rejected(rules, "engine error")
+    if not findings:
+        return DlpResult("clean", rules.version, rules.digest, (), None, tuple(parts))
+    return DlpResult("redacted", rules.version, rules.digest, tuple(findings), None, tuple(content))
+
+
 def _join(path: str, key: object) -> str:
     return f"{path}[{key}]" if isinstance(key, int) else f"{path}.{key}" if path else str(key)
 
@@ -262,17 +462,16 @@ def scan_structured(
                     if depth + 1 > bounds.max_depth:
                         raise _RejectError("too deep")
                     cells = list(row) if isinstance(row, (list, tuple)) else [row]
-                    rows.append(
-                        [
-                            visit(
-                                cell,
-                                _context(key, header[c] if c < len(header) else ""),
-                                _join(_join(path, i), c),
-                                depth + 2,
-                            )
-                            for c, cell in enumerate(cells)
-                        ]
-                    )
+                    cleaned = [
+                        visit(
+                            cell,
+                            _context(key, header[c] if c < len(header) else ""),
+                            _join(_join(path, i), c),
+                            depth + 2,
+                        )
+                        for c, cell in enumerate(cells)
+                    ]
+                    rows.append(row_pass(cleaned, _join(path, i)))
                 return rows
             return [visit(v, key, _join(path, i), depth + 1) for i, v in enumerate(node)]
         if node is None or isinstance(node, bool):
@@ -295,8 +494,35 @@ def scan_structured(
             return "[REDACTED]"
         return redacted[len(prefix) :]
 
+    def row_pass(cells: list[object], path: str) -> list[object]:
+        """Adjacent cells of one CSV row read as one line (single spaces): a value split across
+        cells is redacted in each cell it touches. Mappings, lists, None and booleans end a run."""
+        out = list(cells)
+        run: list[int] = []
+        for c in [*range(len(cells)), -1]:
+            cell = cells[c] if c >= 0 else None
+            if c >= 0 and not (cell is None or isinstance(cell, (bool, Mapping, list, tuple))):
+                run.append(c)
+                continue
+            if len(run) > 1:
+                try:
+                    parts, found = _seam_pass([str(cells[r]) for r in run], " ", rules, bounds)
+                except _RejectError as e:
+                    findings.extend(_cells(e.findings, run, path))
+                    raise
+                findings.extend(_cells(found, run, path))
+                if len(findings) > bounds.max_findings:
+                    raise _RejectError("too many findings")
+                for r, text in zip(run, parts, strict=True):
+                    if text != str(cells[r]):
+                        out[r] = text
+            run = []
+        return out
+
     try:
         content = visit(value, "", "", 0)
+    except _TooManyError:
+        return _rejected(rules, "too many findings", findings)
     except _RejectError as e:
         return _rejected(rules, e.reason, findings)
     except Exception:  # noqa: BLE001 - fail closed
@@ -336,9 +562,15 @@ def _csv_header(node: Sequence[object]) -> list[str] | None:
 
 
 class _RejectError(Exception):
-    def __init__(self, reason: str) -> None:
+    def __init__(self, reason: str, findings: Sequence[Finding] = ()) -> None:
         super().__init__(reason)
         self.reason = reason
+        self.findings = tuple(findings)
+
+
+def _cells(findings: Sequence[Finding], run: Sequence[int], path: str) -> list[Finding]:
+    """Seam findings ("[k]", the k-th cell of a run) at the cells' own paths."""
+    return [replace(f, path=_join(path, run[int(f.path[1:-1])])) for f in findings]
 
 
 def _at(findings: Sequence[Finding], path: str, offset: int = 0) -> list[Finding]:

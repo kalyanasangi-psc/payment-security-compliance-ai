@@ -125,6 +125,10 @@ class SpyDlp:
         self.calls += 1
         return self._engine.scan_structured(value)
 
+    def scan_seams(self, parts: list[str], separator: str = "\n") -> DlpResult:
+        self.calls += 1
+        return self._engine.scan_seams(parts, separator)
+
 
 class UnavailableScanner:
     def __init__(self) -> None:

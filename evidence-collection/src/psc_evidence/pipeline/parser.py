@@ -64,7 +64,7 @@ from psc_evidence.pipeline.ocr import (
 )
 
 PARSER_TOOL = "psc-parser"
-PARSER_TOOL_VERSION = "1.1.0"
+PARSER_TOOL_VERSION = "1.2.0"  # 1.5d: OCR of supplementary PDF images
 PARSER_VERSION = f"{PARSER_TOOL}-{PARSER_TOOL_VERSION}"
 
 # Declared content types (Core's upload record / object metadata) and archive entry extensions.
@@ -211,12 +211,28 @@ class _Budget:
 _EXPORT_EXTENSION = {"png": "png", "jpeg": "jpg", "tiff": "tif", "pnm": "pnm"}
 
 
+COVERAGE_UNIT = "coverage:unread"
+
+
+@dataclass(frozen=True, slots=True)
+class _Deferred:
+    unit: str
+    data: bytes
+    coverage: str  # the coverage:unread unit that lists it if it is not read
+    label: str  # how the coverage line names it
+
+
 @dataclass
 class Context:
     """One parse: its limits, totals across nesting levels and the images exported for OCR.
 
     ``export_dir`` is where the child writes those images (its work directory); without one
-    (tests calling :func:`parse_bytes` directly) images are checked and listed, not written."""
+    (tests calling :func:`parse_bytes` directly) images are checked and listed, not written.
+
+    Supplementary images (1.5d: PDF images on pages with a text layer, inline and annotation
+    appearance images) are deferred until the whole upload is parsed, so they never take the
+    OCR budget from a scanned page; one that no longer fits is listed in its ``coverage:unread``
+    unit instead of refusing the upload."""
 
     limits: ParserLimits
     budget: _Budget = field(default_factory=_Budget)
@@ -224,28 +240,83 @@ class Context:
     export_dir: Path | None = None
     image_pixels: int = 0
     image_bytes: int = 0
+    deferred: list[_Deferred] = field(default_factory=list)
+    deferred_bytes: int = 0
+    late_unread: list[tuple[str, str]] = field(default_factory=list)  # (coverage unit, line)
 
     def add_image(self, unit: str, data: bytes) -> None:
         """Checks an image from its header only and exports it for OCR as ``unit``."""
+        info = self._fits(data, strict=True)
+        assert info is not None  # noqa: S101 - strict checks reject instead of returning None
+        self._export(unit, data, info, None)
+
+    def defer_image(self, unit: str, data: bytes, coverage: str, label: str) -> None:
+        """A supplementary image, exported after the upload is parsed if it still fits."""
+        if self.deferred_bytes + len(data) > self.limits.ocr_max_total_bytes:
+            self.unread(coverage, f"{label} (ocr budget)")
+            return
+        self.deferred_bytes += len(data)
+        self.deferred.append(_Deferred(unit, data, coverage, label))
+
+    def unread(self, coverage: str, line: str) -> None:
+        self.late_unread.append((coverage, f"pdf image not read: {line}"))
+
+    def flush_deferred(self, units: int) -> None:
+        """Exports the deferred images that fit the remaining budgets (``units`` units so far)."""
+        deferred, self.deferred = self.deferred, []
+        for item in deferred:
+            info = self._fits(item.data, strict=False)
+            if info is None or units + len(self.images) + 1 > self.limits.max_units:
+                self.unread(item.coverage, f"{item.label} (ocr budget)")
+                continue
+            self._export(item.unit, item.data, info, item.coverage)
+
+    def _fits(self, data: bytes, *, strict: bool) -> images.ImageInfo | None:
         limits = self.limits
         info = images.read(data)
         if info is None:
-            _reject(codes.OCR_FAILED)  # unknown format or an incomplete header: cannot be read
+            if strict:
+                _reject(codes.OCR_FAILED)  # unknown format or an incomplete header: cannot be read
+            return None
+        reason = None
         if len(data) > limits.image_max_bytes or info.largest > limits.image_max_pixels:
-            _reject(codes.IMAGE_TOO_LARGE)
+            reason = codes.IMAGE_TOO_LARGE
+        elif (
+            self.image_pixels + info.pixels > limits.ocr_max_total_pixels
+            or self.image_bytes + len(data) > limits.ocr_max_total_bytes
+        ):
+            reason = codes.IMAGE_TOO_LARGE
+        elif len(self.images) >= limits.ocr_max_images:
+            reason = codes.OCR_FAILED  # the per-document OCR budget
+        if reason is not None:
+            if strict:
+                _reject(reason)
+            return None
+        return info
+
+    def _export(self, unit: str, data: bytes, info: images.ImageInfo, coverage: str | None) -> None:
         self.image_pixels += info.pixels
         self.image_bytes += len(data)
-        if self.image_pixels > limits.ocr_max_total_pixels or self.image_bytes > limits.ocr_max_total_bytes:
-            _reject(codes.IMAGE_TOO_LARGE)
-        if len(self.images) >= limits.ocr_max_images:
-            _reject(codes.OCR_FAILED)  # the per-document OCR budget
         name = f"img-{len(self.images) + 1:04d}.{_EXPORT_EXTENSION[info.kind]}"
         if self.export_dir is not None:
             self.export_dir.mkdir(mode=0o700, exist_ok=True)
             flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW
             with os.fdopen(os.open(self.export_dir / name, flags, 0o600), "wb") as out:
                 out.write(data)
-        self.images.append({"file": name, "unit": unit})
+        item = {"file": name, "unit": unit}
+        if coverage is not None:
+            item["coverage"] = coverage
+        self.images.append(item)
+
+
+def add_unread(units: list[dict[str, Any]], lines: list[tuple[str, str]]) -> None:
+    """Appends ``(coverage unit, line)`` lines to those text units, creating any that is missing."""
+    for coverage, line in lines:
+        unit = next((u for u in units if u["name"] == coverage and u["format"] == "text"), None)
+        if unit is None:
+            units.append({"name": coverage, "format": "text", "content": line})
+        else:
+            unit["content"] = f"{unit['content']}\n{line}"
 
 
 def parse_bytes(
@@ -257,6 +328,8 @@ def parse_bytes(
     kind = kind_of(content_type)
     ctx = context or Context(limits)
     units = units_of(kind, data, ctx, 1, "")
+    ctx.flush_deferred(len(units) + len({c for c, _ in ctx.late_unread}))
+    add_unread(units, ctx.late_unread)
     if len(units) + len(ctx.images) > limits.max_units:
         _reject(codes.TOO_MANY_ENTRIES)
     return {"format": "image" if kind in IMAGE_KINDS else kind, "units": units}
@@ -916,14 +989,21 @@ def _exported(value: object, units: int, limits: ParserLimits) -> list[OcrImage]
         raise ValueError("too many units")
     exported: list[OcrImage] = []
     for item in value:
-        if not isinstance(item, dict) or set(item) != {"file", "unit"}:
+        if not isinstance(item, dict) or set(item) not in ({"file", "unit"}, {"file", "unit", "coverage"}):
             raise ValueError("ocr item")
-        file, unit = item["file"], item["unit"]
+        file, unit, coverage = item["file"], item["unit"], item.get("coverage")
         if not isinstance(file, str) or not EXPORT_NAME.match(file):
             raise ValueError("ocr file")
         if not isinstance(unit, str) or not unit.startswith("ocr:") or len(unit) > 4096:
             raise ValueError("ocr unit")
-        exported.append(OcrImage(unit, file))
+        if coverage is not None and not (
+            isinstance(coverage, str)
+            and (coverage == COVERAGE_UNIT or coverage.endswith("/" + COVERAGE_UNIT))
+            and not coverage.startswith("ocr:")
+            and len(coverage) <= 4096
+        ):
+            raise ValueError("ocr coverage")
+        exported.append(OcrImage(unit, file, coverage))
     if len({image.file for image in exported}) != len(exported):
         raise ValueError("ocr files")
     return exported
@@ -934,10 +1014,12 @@ def _with_ocr(
 ) -> SandboxResult:
     """OCR of the exported images (parent only), appended as text units; re-serialised."""
     try:
-        units, version = recognise_all(pending.images, workdir_fd, limits, ocr)
+        units, version, unread = recognise_all(pending.images, workdir_fd, limits, ocr)
     except OcrRejectedError as e:
         return SandboxResult(None, e.reason)
-    document = {"format": pending.document["format"], "units": [*pending.document["units"], *units]}
+    listed = [dict(unit) for unit in pending.document["units"]]
+    add_unread(listed, unread)
+    document = {"format": pending.document["format"], "units": [*listed, *units]}
     try:
         output = dumps(validate_document(document, limits.max_units))
     except ValueError:

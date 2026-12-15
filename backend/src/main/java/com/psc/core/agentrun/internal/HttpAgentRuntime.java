@@ -333,6 +333,12 @@ public final class HttpAgentRuntime implements AgentRuntime, AutoCloseable {
       throw failed(operation, threadId, reason, cause);
     }
     int status = response.statusCode();
+    if (status == 409) {
+      // The thread is already known or was cancelled before this request arrived (§5): refused,
+      // and never retried. Logged with identifiers only.
+      LOG.warn("AI runtime {} refused for thread {}: status 409", operation, threadId);
+      throw AgentRuntimeUnavailable.conflict("AI runtime " + operation + " refused: status 409");
+    }
     if (status != 200 && status != 202) {
       throw failed(operation, threadId, "status " + status, null);
     }

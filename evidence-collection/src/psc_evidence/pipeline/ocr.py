@@ -11,7 +11,10 @@ processes (its audit hook is unchanged). For each exported file:
   (required off macOS), RLIMIT_FSIZE, RLIMIT_NPROC and RLIMIT_CORE set in ``preexec_fn``, and a
   wall-clock timeout bounded by the per-document OCR budget.
 
-Any failure, timeout or exhausted budget refuses the whole document (``ocr_failed``); a missing
+Any failure, timeout or exhausted budget refuses the whole document (``ocr_failed``), except for
+supplementary images (1.5d: PDF images on pages with a text layer, inline and annotation
+appearance images, listed with their ``coverage`` unit): one over the pixel, size or time budget
+is listed there as not read instead. A Tesseract error on any image still refuses. A missing
 or unusable Tesseract refuses it as ``ocr_unavailable``. OCR output is never passed silently.
 The binary path is pinned in :class:`OcrConfig` and its version (Tesseract 5) is checked once.
 Like the parser runner, this is a development sandbox, not an isolation boundary (1.5c-2 task).
@@ -76,10 +79,19 @@ class OcrRejectedError(Exception):
         self.reason = reason
 
 
+class OcrTimeoutError(OcrRejectedError):
+    """Tesseract ran out of time (its own limit or the document's remaining budget)."""
+
+    def __init__(self) -> None:
+        super().__init__(codes.OCR_FAILED)
+
+
 @dataclass(frozen=True, slots=True)
 class OcrImage:
     unit: str  # the text unit to produce, e.g. "ocr:page-3"
     file: str  # a file name in the export directory (EXPORT_NAME)
+    # Supplementary images only: the coverage:unread unit that lists it if a budget runs out.
+    coverage: str | None = None
 
 
 def _rlimits(config: OcrConfig) -> Callable[[], None]:
@@ -237,7 +249,7 @@ def _communicate(
         process.wait(timeout=timeout)
     except subprocess.TimeoutExpired:
         _kill_group(process)  # still unreaped: its process group id is still ours to signal
-        raise OcrRejectedError(codes.OCR_FAILED) from None
+        raise OcrTimeoutError from None
     for thread in threads[1:]:
         thread.join(max(deadline - time.monotonic(), 0.5))
         if thread.is_alive() or over:  # still writing (a descendant holds the pipe) or too much
@@ -259,50 +271,81 @@ def _read_export(directory_fd: int, name: str, limits: ParserLimits) -> bytes:
 
 def recognise_all(
     exported: list[OcrImage], workdir_fd: int, limits: ParserLimits, engine: Tesseract | None
-) -> tuple[list[dict[str, str]], str]:
-    """Text units for the exported images, and the Tesseract version that produced them.
+) -> tuple[list[dict[str, str]], str, list[tuple[str, str]]]:
+    """Text units for the exported images, the Tesseract version that produced them, and the
+    ``(coverage unit, line)`` of supplementary images a budget left unread.
 
     Every image is header-checked before any OCR runs, so an oversized image refuses the
-    document without starting Tesseract. Raises :class:`OcrRejectedError`."""
+    document without starting Tesseract. Required images are read first. Raises
+    :class:`OcrRejectedError`."""
     if len(exported) > limits.ocr_max_images:
         raise OcrRejectedError(codes.OCR_FAILED)
     try:
         directory_fd = workfiles.open_directory(EXPORT_DIR, dir_fd=workdir_fd)
     except workfiles.WorkFileError:
         raise OcrRejectedError(codes.PARSE_OUTPUT_INVALID) from None
+    unread: list[tuple[str, str]] = []
     try:
-        checked = _checked_images(exported, directory_fd, limits)
+        checked = _checked_images(exported, directory_fd, limits, unread)
     finally:
         os.close(directory_fd)
     version = engine.version() if engine is not None else None
     if engine is None or version is None:
         raise OcrRejectedError(codes.OCR_UNAVAILABLE)
     deadline = time.monotonic() + engine.config.total_seconds
-    units: list[dict[str, str]] = []
-    for unit, data in checked:
+    texts: dict[int, str] = {}
+    order = sorted(range(len(checked)), key=lambda i: checked[i][0].coverage is not None)
+    for i in order:
+        image, data = checked[i]
         remaining = deadline - time.monotonic()
-        if remaining <= 0:
-            raise OcrRejectedError(codes.OCR_FAILED)
-        units.append({"name": unit, "format": "text", "content": engine.recognise(data, remaining)})
-    return units, version
+        try:
+            if remaining <= 0:
+                raise OcrTimeoutError
+            texts[i] = engine.recognise(data, remaining)
+        except OcrTimeoutError:
+            if image.coverage is None:
+                raise
+            unread.append((image.coverage, f"pdf image not read: {_label(image.unit)} (ocr time budget)"))
+    units = [
+        {"name": image.unit, "format": "text", "content": texts[i]}
+        for i, (image, _) in enumerate(checked)
+        if i in texts
+    ]
+    return units, version, unread
+
+
+def _label(unit: str) -> str:
+    return unit.removeprefix("ocr:")
 
 
 def _checked_images(
-    exported: list[OcrImage], directory_fd: int, limits: ParserLimits
-) -> list[tuple[str, bytes]]:
-    checked: list[tuple[str, bytes]] = []
+    exported: list[OcrImage], directory_fd: int, limits: ParserLimits, unread: list[tuple[str, str]]
+) -> list[tuple[OcrImage, bytes]]:
+    checked: list[tuple[OcrImage, bytes]] = []
     pixels = 0
     size = 0
     for image in exported:
-        data = _read_export(directory_fd, image.file, limits)
+        try:
+            data = _read_export(directory_fd, image.file, limits)
+        except OcrRejectedError as e:
+            if image.coverage is None or e.reason != codes.IMAGE_TOO_LARGE:
+                raise
+            unread.append((image.coverage, f"pdf image not read: {_label(image.unit)} (ocr budget)"))
+            continue
         info = images.read(data)
         if info is None:
             raise OcrRejectedError(codes.OCR_FAILED)
+        over = (
+            info.largest > limits.image_max_pixels
+            or pixels + info.pixels > limits.ocr_max_total_pixels
+            or size + len(data) > limits.ocr_max_total_bytes
+        )
+        if over:
+            if image.coverage is None:
+                raise OcrRejectedError(codes.IMAGE_TOO_LARGE)
+            unread.append((image.coverage, f"pdf image not read: {_label(image.unit)} (ocr budget)"))
+            continue
         pixels += info.pixels
         size += len(data)
-        if info.largest > limits.image_max_pixels or pixels > limits.ocr_max_total_pixels:
-            raise OcrRejectedError(codes.IMAGE_TOO_LARGE)
-        if size > limits.ocr_max_total_bytes:
-            raise OcrRejectedError(codes.IMAGE_TOO_LARGE)
-        checked.append((image.unit, data))
+        checked.append((image, data))
     return checked

@@ -23,6 +23,8 @@ public final class RecordingAgentRuntime implements AgentRuntime {
   private final List<Resume> resumes = new ArrayList<>();
   private final List<UUID> cancels = new ArrayList<>();
   private final java.util.Set<String> failing = java.util.concurrent.ConcurrentHashMap.newKeySet();
+  private final java.util.Set<String> conflicting =
+      java.util.concurrent.ConcurrentHashMap.newKeySet();
   private final AtomicReference<Consumer<String>> probe = new AtomicReference<>(operation -> {});
 
   RecordingAgentRuntime(String thumbprint) {
@@ -37,8 +39,17 @@ public final class RecordingAgentRuntime implements AgentRuntime {
     failing.addAll(java.util.List.of(operations));
   }
 
+  /**
+   * Makes the named operations fail as an AI service answering 409 would (thread known or cancelled
+   * before the start arrived), until {@link #recover()}.
+   */
+  public void conflictOn(String... operations) {
+    conflicting.addAll(java.util.List.of(operations));
+  }
+
   public void recover() {
     failing.clear();
+    conflicting.clear();
     probe.set(operation -> {});
   }
 
@@ -52,6 +63,9 @@ public final class RecordingAgentRuntime implements AgentRuntime {
 
   private void check(String operation) {
     probe.get().accept(operation);
+    if (conflicting.contains(operation)) {
+      throw AgentRuntimeUnavailable.conflict("simulated runtime refusal: " + operation);
+    }
     if (failing.contains(operation)) {
       // Simulates a transport timeout wrapped as the port's failure contract requires.
       throw new AgentRuntimeUnavailable(

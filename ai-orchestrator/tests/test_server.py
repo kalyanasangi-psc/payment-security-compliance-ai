@@ -200,7 +200,12 @@ def test_malformed_requests_are_refused_with_problem_codes(service: Service) -> 
         got, _, answer = service.post("/internal/runs", payload)
         assert (got, answer.get("code")) == (status, code), payload[:60]
         assert token not in json.dumps(answer)
-    assert service.post(f"/internal/runs/{uuid.uuid4()}/cancel", b"{}")[0] == 404
+    # A cancel of an unknown thread is a no-op success (§5), and a start after it is refused (1.5d).
+    status, _, answer = service.post(f"/internal/runs/{thread}/cancel", b"{}")
+    assert (status, answer["threadId"], answer["status"]) == (202, thread, "cancelled")
+    status, content_type, answer = service.post("/internal/runs", body)
+    assert (status, answer["code"]) == (409, "RUN_CANCELLED")
+    assert content_type.startswith("application/problem+json")
     assert service.post("/internal/runs/not-a-uuid/cancel", b"{}")[0] == 404
     got, _, answer = service.post(
         f"/internal/runs/{thread}/cancel", b"{}", headers={"Content-Type": "text/plain"}

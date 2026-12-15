@@ -148,6 +148,21 @@ public class AgentRunStore {
         .optional();
   }
 
+  /** A run the expiry ended: identifiers only. */
+  public record Expired(UUID runId, UUID threadId) {}
+
+  /**
+   * Fails running runs past their segment deadline in every tenant, audited in each run's tenant
+   * (V15 definer function, bounded, {@code SKIP LOCKED}); returns the runs it ended.
+   */
+  public List<Expired> expireDue(int batch) {
+    return jdbc.sql("SELECT run_id, thread_id FROM expire_agent_runs(:b)")
+        .param("b", batch)
+        .query((rs, n) ->
+            new Expired(rs.getObject("run_id", UUID.class), rs.getObject("thread_id", UUID.class)))
+        .list();
+  }
+
   /** Moves a run to {@code to} from one of {@code from}; false when it was not in one of them. */
   public boolean setStatus(UUID runId, Set<String> from, String to) {
     boolean ends = !"running".equals(to) && !"interrupted".equals(to);
