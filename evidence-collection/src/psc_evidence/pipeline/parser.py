@@ -53,6 +53,7 @@ from xml.parsers import expat
 
 from psc_evidence.pipeline import images, workfiles
 from psc_evidence.pipeline import limits as codes
+from psc_evidence.pipeline.images import ImageInfo
 from psc_evidence.pipeline.limits import ParserLimits
 from psc_evidence.pipeline.ocr import (
     EXPORT_DIR,
@@ -271,7 +272,7 @@ class Context:
                 continue
             self._export(item.unit, item.data, info, item.coverage)
 
-    def _fits(self, data: bytes, *, strict: bool) -> images.ImageInfo | None:
+    def _fits(self, data: bytes, *, strict: bool) -> ImageInfo | None:
         limits = self.limits
         info = images.read(data)
         if info is None:
@@ -294,7 +295,7 @@ class Context:
             return None
         return info
 
-    def _export(self, unit: str, data: bytes, info: images.ImageInfo, coverage: str | None) -> None:
+    def _export(self, unit: str, data: bytes, info: ImageInfo, coverage: str | None) -> None:
         self.image_pixels += info.pixels
         self.image_bytes += len(data)
         name = f"img-{len(self.images) + 1:04d}.{_EXPORT_EXTENSION[info.kind]}"
