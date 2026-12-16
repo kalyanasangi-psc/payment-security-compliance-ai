@@ -1,0 +1,63 @@
+{
+  "Version": "2012-10-17",
+  "Id": "psc-quarantine-key",
+  "Statement": [
+    {
+      "Sid": "KeyAdmin",
+      "Effect": "Allow",
+      "Principal": {
+        "AWS": "arn:aws:iam::${core_account_id}:role/psc-key-admin"
+      },
+      "Action": [
+        "kms:DescribeKey",
+        "kms:GetKeyPolicy",
+        "kms:PutKeyPolicy",
+        "kms:GetKeyRotationStatus",
+        "kms:EnableKeyRotation",
+        "kms:EnableKey",
+        "kms:DisableKey",
+        "kms:ScheduleKeyDeletion",
+        "kms:CancelKeyDeletion",
+        "kms:ListResourceTags"
+      ],
+      "Resource": "*"
+    },
+    {
+      "Sid": "UploadWritesQuarantine",
+      "Effect": "Allow",
+      "Principal": {
+        "AWS": "arn:aws:iam::${core_account_id}:role/psc-upload"
+      },
+      "Action": [
+        "kms:GenerateDataKey",
+        "kms:Decrypt"
+      ],
+      "Resource": "*",
+      "Condition": {
+        "StringEquals": {
+          "kms:ViaService": "s3.${region}.amazonaws.com"
+        }
+      }
+    },
+    {
+      "Sid": "ScannerAndDlpReadAndWriteIntermediate",
+      "Effect": "Allow",
+      "Principal": {
+        "AWS": [
+          "arn:aws:iam::${core_account_id}:role/psc-scanner",
+          "arn:aws:iam::${core_account_id}:role/psc-dlp-stage"
+        ]
+      },
+      "Action": [
+        "kms:Decrypt",
+        "kms:GenerateDataKey"
+      ],
+      "Resource": "*",
+      "Condition": {
+        "StringEquals": {
+          "kms:ViaService": "s3.${region}.amazonaws.com"
+        }
+      }
+    }
+  ]
+}

@@ -24,13 +24,14 @@ SBOM_DIR := build/sbom
 CLAMAV_IMAGE = $(shell sed -n 's/^ *image: *\([^ ]*clamav[^ ]*@sha256:[0-9a-f]*\) *$$/\1/p' compose.yaml)
 DEMO_CLAMD_PORT ?= 13310
 
-.PHONY: help bootstrap ocr-check lint test packs secrets sast sca licences sbom docs-check ci clean audit-verify pipeline-demo
+.PHONY: help bootstrap ocr-check lint test packs infra-check secrets sast sca licences sbom docs-check ci clean audit-verify pipeline-demo
 
 help:
 	@echo "bootstrap  install hooks and dependencies"
 	@echo "packs      psc-pack test/compat and bundle every synthetic pack"
 	@echo "ocr-check  Tesseract 5 with eng is installed (required by the evidence tests)"
-	@echo "ci         ocr-check lint test packs secrets sast sca licences sbom docs-check"
+	@echo "infra-check  infrastructure policy linters and their self-tests (no cloud access)"
+	@echo "ci         ocr-check lint test packs infra-check secrets sast sca licences sbom docs-check"
 	@echo "pipeline-demo  synthetic uploads through scan, parse and DLP (ClamAV in docker, in-memory Core)"
 
 bootstrap:
@@ -69,6 +70,12 @@ packs:
 	for p in $(PACKS); do $(PSC_PACK) compat compliance-packs/$$p 2>/dev/null >/dev/null || { $(PSC_PACK) compat compliance-packs/$$p 2>/dev/null; exit 1; }; done
 	for p in $(PACKS); do $(PSC_PACK) bundle compliance-packs/$$p --out build/packs 2>/dev/null | python3 -I -c 'import json,sys; d=json.load(sys.stdin); print(d["pack"], d["sha256"])' || exit 1; done
 
+# Infrastructure policies as reviewed data (increment 1.7 L3): KMS key policies and the tenant-key
+# SCP against ADR-0030. Stdlib only; no AWS account or IaC tool needed.
+infra-check:
+	python3 -I ci-cd/scripts/tests/test_kms_policy_lint.py
+	python3 -I ci-cd/scripts/kms_policy_lint.py
+
 secrets:
 	$(GITLEAKS) detect --config ci-cd/gitleaks.toml --redact --no-banner --exit-code 1
 	$(GITLEAKS) dir --config ci-cd/gitleaks.toml --redact --no-banner --exit-code 1 .
@@ -97,7 +104,7 @@ sbom:
 docs-check:
 	cd tools/docs && $(NODE) check-mermaid.mjs
 
-ci: ocr-check lint test packs secrets sast sca licences sbom docs-check
+ci: ocr-check lint test packs infra-check secrets sast sca licences sbom docs-check
 	@echo "make ci: all gates passed"
 
 # Audit verifier against a running database (ADR-0017 amendment 1); needs PSC_DB_URL,
