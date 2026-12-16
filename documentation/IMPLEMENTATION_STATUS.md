@@ -4,7 +4,7 @@
 |---|---|
 | Current phase | **Phase 0 complete → Phase 1 (Core Platform Foundation) authorised.** Phase 2 needs B-01/B-02; synthetic data only (CLAUDE.md §6). |
 | Architecture approval | **Granted 2026-11-30** by the product owner (Checkpoint B; `planning/APPROVAL_DECISIONS.md`) |
-| Last updated | 2026-11-30 |
+| Last updated | 2026-12-16 |
 
 ## Phase 0 progress
 
@@ -64,7 +64,7 @@ Proposed increments (each planned in Plan Mode, small reviewable changes, securi
 | 1.2 | Core: tenancy, memberships, BFF sessions (ADR-0028), tenant context + FORCE RLS, audit insert path | Isolation and session suites pass |
 | 1.3 | Core: assessment lifecycle, transition service with guards G1–G15, review queue (**built after 1.4**, product-owner decision 2026-12-01) — **implemented** | Guard test suite passes |
 | 1.4 | Pack registry, schemas, `psc-pack` CLI, sample SDS-1 (+ SDS-2) packs, rules runtime (CEL pilot) (**built before 1.3**) | Sample packs validate, install, enumerate and evaluate their rules with no pack-specific code; "assesses" completes in 1.3 |
-| 1.5 | Evidence pipeline, split (product-owner decision 2026-12-07): **1.5a** DLP engine, rule set, corpus gate, log scrubbing — **implemented**; **1.5b** Core evidence module and API — **implemented**; **1.5c-1** local pipeline, ClamAV, malicious-file gate, mTLS intake — **implemented**; **1.5c-2 local** PDF/Office parsing and Tesseract OCR — **implemented** (product-owner decision 2026-12-10); 1.5c-2 AWS (S3, SQS, Fargate parser) — blocked on B-03, ADR-0014 and the AWS account | DLP corpus passes (1.5a); malicious-file corpus passes (1.5c) |
+| 1.5 | Evidence pipeline, split (product-owner decision 2026-12-07): **1.5a** DLP engine, rule set, corpus gate, log scrubbing — **implemented**; **1.5b** Core evidence module and API — **implemented**; **1.5c-1** local pipeline, ClamAV, malicious-file gate, mTLS intake — **implemented**; **1.5c-2 local** PDF/Office parsing and Tesseract OCR — **implemented** (product-owner decision 2026-12-10); **1.5d** agent-run expiry, cancel tombstones, DLP seam scanning, with follow-ups (scheduler separation, durable cancels) — **implemented, merged 2026-12-16** (PRs #9 and #10); 1.5c-2 AWS (S3, SQS, Fargate parser) — blocked on B-03, ADR-0014 and the AWS account | DLP corpus passes (1.5a); malicious-file corpus passes (1.5c) |
 | 1.6 | AI service, split (product-owner decision 2026-12-08): **1.6a** Core tool API, OBO tokens, agent runs, gate #16 — **implemented**; **1.6b** LangGraph runtime, gateway (fake LLM until B-03), encrypted checkpoints, gates #15 and #17 — **implemented** | Injection and tool-abuse suites pass on synthetic data |
 | 1.7 | Infrastructure: one cell in dev (IaC), KMS policies, DR drill | Gate #22 drill report |
 
@@ -134,7 +134,22 @@ Pre-requisites still open: B-03 launch geography (needed for 1.7), ADR-0014 IaC 
 
 **Next:** commit on request; increment 1.3 (assessment lifecycle and transition guards G1–G15). Open: platform procedure for verifying IdP email domains (with tenant provisioning).
 
-### Follow-up to 1.5d — Durable cancels for expired agent runs: **Implemented, not committed (2026-12-15)**
+### Increment 1.5d — Agent-run expiry, cancel tombstones, DLP seam scanning: **Merged (2026-12-16; PR #9, merge `774b0b7`)**
+
+| Item | Result |
+|---|---|
+| Problem | Security review 1.5c-2: runs could stay `running` after their segment deadline (I1); a start arriving after its own compensating cancel could run (L3); values split across parts escaped DLP |
+| Core | V15 `expire_agent_runs` (`SECURITY DEFINER`, `psc_app` only, at most 1,000 runs a batch): overdue `running` runs become `failed`, audited `agentRunExpired` (reason `segment_deadline`) in the run's tenant. Scheduled `AgentRunExpiry` sends cancels after commit, outside any transaction, within a 10 s budget. A 409 from the AI service is recorded as `runtime_conflict` |
+| Schema guard | `SchemaGuardTest`: `expire_agent_runs` listed as a cross-tenant definer; `agent_run`, `agent_tool_call` and `verification_result` covered; invoker functions that read owner-policy tables must be approved |
+| AI service | A cancel of an unknown thread leaves a tombstone (15 min plus clock skew, capped at 10,000); starting a tombstoned thread answers 409 `RUN_CANCELLED` |
+| DLP | Engine 1.1.0 `scan_seams` redacts values split across ordered parts; used by the gateway before model calls and by the evidence pipeline across pages, chunks and OCR output (parser `psc-parser-1.2.0`) |
+| CI fixes before merge | `79cf631`: mypy name clash in `parser.py` (the `images` field shadowed the `images` module) and the stale parser-version test it hid. `247c3a6`: leakage gate #17 was flaky (a 6-digit corpus secret matched random ciphertext hex by chance); hex is now searched only for values of 16+ characters |
+
+**Commands and results:** `make-ci` passed on PR #9 after both fixes. Backend suite reported at 434 tests by the 1.5d session and 437 when this commit was the base of #8; ai-orchestrator 454 tests and evidence-collection 162 tests after the CI fixes.
+
+**Known debt:** AI-service tombstones live in each process (lost on restart, not shared between replicas). Skipped cancels were not retried: resolved by the durable-cancel follow-up below.
+
+### Follow-up to 1.5d — Durable cancels for expired agent runs: **Merged (2026-12-16; PR #10, merge `1cfa89e`)**
 
 | Item | Result |
 |---|---|
@@ -145,13 +160,13 @@ Pre-requisites still open: B-03 launch geography (needed for 1.7), ADR-0014 IaC 
 | Tests | `AgentRunPendingCancelTest` (runtime that recovers, unsent cancels not counted, concurrent claims, stale settle fenced, a cancel that throws, attempt and age limits, privileges and RLS); `AgentRunExpiryTest` and `SchemaGuardTest` updated for the new definers and the queue table |
 | Security review | `security-reviewer` subagent: no high or medium; L1 (settle not fenced: now fenced by claim number), L2 (a throwing cancel lost its attempt: counted before the call), L3 (settle failure could mask the error: logged in its own guard), I1 (queue listed in the schema guard, owner WITH CHECK bounded), I2 (queued thread bound to its run by FK), I3 (audit field renamed `claims`), I5 (grants restated) fixed; I4 (OUT-parameter names) checked, no change |
 
-**Commands and results:** `./gradlew spotlessCheck checkstyleMain checkstyleTest test` in `backend/` → BUILD SUCCESSFUL, 441 tests, 0 failures, 0 errors, 0 skipped. Not run: `make ci` (Python, frontend, Gitleaks, licence gate), no AI-service change.
+**Commands and results:** `./gradlew spotlessCheck checkstyleMain checkstyleTest test` in `backend/` → BUILD SUCCESSFUL, 441 tests after V16, 447 after V17, and 451 after merging the scheduler separation, 0 failures. `make-ci` passed on PR #10's head `bfc0ec2`. Also in PR #10: `SessionFlowTest.sessionTableHoldsNoTokensOrEmail` was flaky (it searched every session row for the bytes `eyJ`); it now checks only its own session for a compact JWT header.
 
 **Start, resume and customer cancels (V17):** the compensating cancel after a failed start or resume, and a customer's cancel the AI service did not confirm, are queued in the same table (psc_app may insert run, tenant and thread only, in its tenant; a trigger fixes the claim and lease and admits only failed or cancelled runs) and cleared at once when confirmed. Only a run that ended within 10 minutes can be queued, and no compensating cancel is sent for a run that left `running` by itself (an interrupted thread stays resumable). Security review: no high or medium; L1 (10-minute window), L2 (queue failure no longer skips the cancel), L3 (customer cancel queued even if its audit failed), I2, I3 (`SchemaGuardTest` pins the column grant), I4 and I5 fixed; I1 (one-bit same-tenant read through `ON CONFLICT`) accepted and documented in V17. Tests: `AgentRunPendingCancelTest` (12), `SchemaGuardTest` (11).
 
 **Known debt:** `psc_app` can still settle or claim any queued cancel without sending it (Core is the only caller, nothing is exposed, a give-up is audited); a confirmed retry is not audited.
 
-### Increment 1.5d follow-up — Scheduler separation (security review 1.5d M1): **Implemented, not committed (2026-12-15)**
+### Increment 1.5d follow-up — Scheduler separation (security review 1.5d M1): **Merged (2026-12-16; through PR #10, merge `1cfa89e`; PR #8 closed as included)**
 
 | Item | Result |
 |---|---|
@@ -179,7 +194,7 @@ Pre-requisites still open: B-03 launch geography (needed for 1.7), ADR-0014 IaC 
 
 **Commands and results:** `make ci` → exit 0: backend 427, ai-orchestrator 445, evidence-collection 156, psc-dlp 29, frontend 1; 0 failures; Gitleaks clean; Semgrep clean; licence gate 874 / 0; Mermaid 42/42. Negative checks (reverted): external-relationship listing removed → template-injection item fails; first sheet only → hidden-sheet item fails; pixel checks removed → image-bomb items fail.
 
-**Known debt:** listed-but-unread content (images on text pages, inline and appearance images, EMF, WMF, GIF, altChunk) is not OCR'd or read; a PAN split across two units is not detected; `RLIMIT_AS` not enforced on macOS, `RLIMIT_NPROC` not for root; CI uses Tesseract 5.3.4 and local 5.5.5; a late runtime start can follow its own cancel; no job ends runs past their segment deadline; `SessionFlowTest.uninvitedUserIsDenied` and `SecurityReviewFixesTest` enrolment 403 each failed once (causes unconfirmed, diagnostics added).
+**Known debt:** listed-but-unread content (images on text pages, inline and appearance images, EMF, WMF, GIF, altChunk) is not OCR'd or read; a PAN split across two units is not detected; `RLIMIT_AS` not enforced on macOS, `RLIMIT_NPROC` not for root; CI uses Tesseract 5.3.4 and local 5.5.5; a late runtime start can follow its own cancel (resolved in 1.5d); no job ends runs past their segment deadline (resolved in 1.5d); `SessionFlowTest.uninvitedUserIsDenied` and `SecurityReviewFixesTest` enrolment 403 each failed once (causes unconfirmed, diagnostics added).
 
 **Open:** 1.5c-2 AWS (S3, SQS with message binding, Fargate parser with isolation checks, signed `Content-Type`, NFR-PERF-08) and 1.7, both blocked on B-03, ADR-0014 and the AWS dev account.
 
