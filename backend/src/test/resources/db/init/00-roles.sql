@@ -21,6 +21,13 @@ ALTER ROLE psc_audit SET search_path = psc;
 ALTER ROLE psc_audit_verifier SET search_path = psc;
 ALTER ROLE psc_audit SET timezone = 'UTC';
 ALTER ROLE psc_audit_verifier SET timezone = 'UTC';
+-- Audit restore procedure (ADR-0017 amendment 2, A2): declares epochs and recovers batches only.
+CREATE ROLE psc_audit_restore LOGIN PASSWORD 'psc_audit_restore_local_only' NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS;
+GRANT USAGE ON SCHEMA psc TO psc_audit_restore;
+ALTER ROLE psc_audit_restore SET search_path = psc;
+ALTER ROLE psc_audit_restore SET timezone = 'UTC';
+ALTER ROLE psc_audit_restore SET statement_timeout = '4min';
+ALTER ROLE psc_audit_restore SET lock_timeout = '10s';
 -- Bounded batcher statements and locks (review 1.3b L1).
 ALTER ROLE psc_audit SET statement_timeout = '4min';
 ALTER ROLE psc_audit SET lock_timeout = '10s';

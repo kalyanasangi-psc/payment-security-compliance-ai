@@ -39,7 +39,7 @@
 
 | | |
 |---|---|
-| Status | **Approved** 2026-12-16 by the product owner (rev 5; APPROVAL_DECISIONS D-19), after four independent security reviews (the fourth judged the design close; its five design-blocking items are fixed here). **Increment A1 implemented** (see "Implementation status"); A2 and B are not. It is a blocking precondition of the gate 22 DR drill (`operations/DR_DRILL_RUNBOOK.md` §3.3a, §5 step 4a) |
+| Status | **Approved** 2026-12-16 by the product owner (rev 5; APPROVAL_DECISIONS D-19), after four independent security reviews (the fourth judged the design close; its five design-blocking items are fixed here). **Increments A1 (merged) and A2a (in review) implemented** (see "Implementation status"); A2b and B are not. It is a blocking precondition of the gate 22 DR drill (`operations/DR_DRILL_RUNBOOK.md` §3.3a, §5 step 4a) |
 | Supersedes | Amendment 1, "Roles": "no owner policy or definer function is added". That still holds for `psc_audit` and `psc_audit_verifier`. Amendment 2 adds one definer function for `psc_audit_restore` (point 13) |
 | Sources | ADR-0017 rev 3 and amendment 1, ADR-0024, ADR-0030 §2, RELEASE_GATES 7 and 22, THREAT_MODEL TM-24/TM-62, `AuditBatcher` (`runOnce`, `anchorPending`, `batch`), `AuditSources` (boundary cap), `AuditVerifier`, `AnchorStore`, `LocalAnchorStore`, `AnchorDocument`, `AuditBatchStore`, V6 (`audit_batch`, `stamp_audit_batch`, `restrict_audit_role_events`) |
 
@@ -566,9 +566,48 @@ Amendment 1 is unchanged for epoch 0.
 - **Implementation choice:** the cluster identity is the server's own `psc.cluster_id` setting,
   set per cluster in its parameter group by IaC, never by application configuration.
 
+**Increment A2a implemented (2026-12-16; in review): the restore procedure in local mode.**
+- **Migration** `V19__audit_restore_role.sql`:
+  - role `psc_audit_restore` (created by IaC; locally by `db/init/00-roles.sql`): reads the audit
+    data, inserts recovered batches, declares epochs only through `declare_audit_epoch`;
+  - a recovered row needs an undeclared restore id, the current epoch, `to_xid` at or below every
+    running transaction, contiguity with the chain's head (a new epoch's first batch from the epoch
+    link, computed in SQL) and an anchor in the same transaction (deferred constraint trigger). The
+    batcher never anchors restore rows. The A1 `restore_id` foreign key is replaced by these checks,
+    because the epoch row is written after recovery;
+  - `declare_audit_epoch` (SECURITY DEFINER, `psc_audit_restore` only) writes the epoch row and the
+    `declareAuditEpoch` event in one transaction, refuses epoch jumps over 100, an X0 above any
+    running transaction and any batch beyond X0;
+  - `restrict_audit_role_events` keyed on `session_user`.
+  - **Defect found and fixed:** under FORCE RLS the definer had no read policy, so V18's "strictly
+    increasing" check saw an empty `audit_epoch` inside the definer path. No epoch could be declared
+    before V19, so nothing was affected; V19 adds definer-path read policies and a test.
+- **Procedure** `AuditRestore` (command `./gradlew auditRestore`; exit 0 declared, 1 refused,
+  2 environment, 4 waiting for approvals): resumable step objects under `restores/<id>/steps/`;
+  holds the batcher's lock for the whole run.
+- **Implementation choices** (no change to the approved design's guarantees):
+  - step 2's anchoring runs before X0 is fixed, so its `anchorAuditBatch` events lie below the
+    horizon; step 2 then confirms nothing is unanchored under the lock;
+  - X0 = H is checked with two snapshots and `pg_locks` (no granted transaction-id lock anywhere in
+    the cluster): since PostgreSQL 14 a snapshot's xmax does not reveal running transactions;
+  - the record body (`psc-audit-restore-v1`) lists every other restore body with its hash
+    (`otherBodies`). The batcher treats a body listed by a declared body as accounted for, so an
+    abandoned attempt never stops batching. Later-epoch keys no approved body explains are listed as
+    `unboundEpochKeys`, not as superseded;
+  - approvals are `restores/<id>/approvals/<approver>/<sha256 of signature>.sig`, Ed25519 over
+    `"psc-audit-restore-approval-v1\n" + restore id + "\n" + body sha`; two distinct registry keys,
+    never the operator; the registry refuses one key under two ids;
+  - local mode needs `PSC_AUDIT_RESTORE_MODE=local` and a server `psc.cluster_id` of `local-…` or
+    `test-…`.
+- **Until A2b** the verifier does not read the record body: after a restore it reports the lost
+  batches (`BATCH_ROW_MISSING`) and any abandoned body (`RESTORE_RECORD_UNBOUND`) as mismatches
+  (exit 1). It never reports a pass.
+
 Not yet built:
-- **A2:** the `auditRestore` tool and the boundary checks.
-- **B:** the AWS adapters and controls.
+- **A2b:** the verifier's boundary checks (record body ↔ database ↔ anchors, recovered and lost
+  batches, abandoned bodies, tail commitment, approval signatures).
+- **B:** the AWS adapters and controls (evidence, anchor creation times for epoch-0 lost batches,
+  KMS approvals with a registry history, fencing).
 
 ### Decisions on the open questions (product owner, 2026-12-16)
 

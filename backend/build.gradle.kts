@@ -92,6 +92,22 @@ tasks.register<JavaExec>("packOperator") {
     mainClass = "com.psc.core.packregistry.internal.PackOperatorMain"
 }
 
+// Audit restore procedure (ADR-0017 amendment 2 point 8): ./gradlew auditRestore
+// (exit 0 declared, 1 refused, 2 environment error, 4 waiting for approvals). Local mode only.
+tasks.register<JavaExec>("auditRestore") {
+    group = "verification"
+    description = "Runs the resumable audit restore procedure after a lossy database restore."
+    classpath = sourceSets["main"].runtimeClasspath
+    mainClass = "com.psc.core.audit.internal.restore.AuditRestoreMain"
+    isIgnoreExitValue = true
+    doLast {
+        val code = executionResult.get().exitValue
+        if (code != 0) {
+            throw GradleException("audit restore exit code $code (1 refused, 2 error, 4 waiting for approvals)")
+        }
+    }
+}
+
 // Audit verifier (ADR-0017 amendment 1): ./gradlew auditVerify (exit 0 verified, 1 mismatch, 2 error)
 tasks.register<JavaExec>("auditVerify") {
     group = "verification"

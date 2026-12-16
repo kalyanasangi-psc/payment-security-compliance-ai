@@ -24,10 +24,11 @@ import java.util.stream.Stream;
  */
 public final class LocalAnchorStore implements AnchorStore {
 
-  static final String UUID_RE = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
+  public static final String UUID_RE =
+      "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
 
   /** Batch anchors (epoch 0, or {@code e0001}..{@code e9999}). */
-  static final String CHAIN_KEY_RE =
+  public static final String CHAIN_KEY_RE =
       "^chains/(platform|tenant:" + UUID_RE + ")/(?:e(?!0000)(\\d{4})/)?(\\d{12})\\.json$";
 
   /** Restore-procedure objects (ADR-0017 amendment 2 points 8 and 10). */
@@ -35,7 +36,7 @@ public final class LocalAnchorStore implements AnchorStore {
       "^restores/"
           + UUID_RE
           + "/(?:body\\.json|verification\\.json|steps/\\d{1,3}\\.json"
-          + "|approvals/[a-z0-9-]{1,64}\\.sig)$";
+          + "|approvals/[a-z0-9-]{1,64}/[0-9a-f]{64}\\.sig)$";
 
   private static final Pattern KEY = Pattern.compile(CHAIN_KEY_RE + "|" + RESTORE_KEY_RE);
 
