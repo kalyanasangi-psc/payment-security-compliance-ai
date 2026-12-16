@@ -107,8 +107,13 @@ def running_postgres(fail: object) -> Iterator[Postgres]:
         subprocess.run([docker, "kill", container], capture_output=True, timeout=60, check=False)  # noqa: S603
 
 
-def table_dump(db: Postgres) -> dict[str, list[str]]:
-    """Every row of every checkpoint table as text, payload bytes included (for at-rest scans)."""
+def table_dump(db: Postgres, *, hex_bytes: bool = True) -> dict[str, list[str]]:
+    """Every row of every checkpoint table as text, payload bytes included (for at-rest scans).
+
+    Binary values appear decoded as UTF-8 and, with ``hex_bytes``, also as hex. Ciphertext in hex is
+    random, so a short forbidden value can occur in it by chance; scans of short values use the
+    dump without hex.
+    """
     admin = db.admin()
     try:
         tables = [
@@ -122,7 +127,7 @@ def table_dump(db: Postgres) -> dict[str, list[str]]:
             rows = admin.run(f"SELECT * FROM {table}")  # noqa: S608 - names from pg_tables
             out[table] = [
                 " | ".join(
-                    bytes(v).decode("utf-8", "ignore") + " " + bytes(v).hex()
+                    bytes(v).decode("utf-8", "ignore") + (" " + bytes(v).hex() if hex_bytes else "")
                     if isinstance(v, (bytes, bytearray, memoryview))
                     else str(v)
                     for v in row
