@@ -644,7 +644,7 @@ wheels = [
 
 [[package]]
 name = "psc-dlp"
-version = "1.0.0"
+version = "1.1.0"
 source = { editable = "../libs/psc-dlp" }
 
 [package.metadata]

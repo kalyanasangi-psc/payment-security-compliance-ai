@@ -19,7 +19,7 @@ from starlette.responses import JSONResponse, Response
 from starlette.routing import Route
 
 from psc_ai_orchestrator import ids, jsonutil
-from psc_ai_orchestrator.runtime.runs import RunHandle, RunManager, RunRefusedError
+from psc_ai_orchestrator.runtime.runs import CancelledThread, RunHandle, RunManager, RunRefusedError
 
 MAX_BODY = 16 * 1024
 _START = {"threadId", "graph", "graphVersion", "assessmentVersionId", "input", "token"}
@@ -34,7 +34,7 @@ def problem(status: int, code: str) -> Response:
     )
 
 
-def accepted(handle: RunHandle) -> Response:
+def accepted(handle: RunHandle | CancelledThread) -> Response:
     return JSONResponse({"threadId": handle.thread_id, "status": handle.status}, status_code=202)
 
 

@@ -91,6 +91,62 @@ def test_a_unit_dlp_rejects_is_never_sent_and_redactions_are_applied() -> None:
     assert response.withheld_units == 1
 
 
+def _digits_leak(text: str, pan: str) -> bool:
+    return any(pan[i : i + 6] in text for i in range(len(pan) - 5))
+
+
+def test_a_pan_split_across_two_data_parts_is_redacted_before_the_model_call() -> None:
+    payloads: list[AuditedPayload] = []
+    pan = test_pan()
+    first, second = f"card {pan[:4]} {pan[4:8]}", f"{pan[8:12]} {pan[12:]} expired"
+    _gateway(FakeLlm(), payloads).complete(
+        _request(
+            Data("page_one", "untrusted_tenant_content", first),
+            Data("page_two", "untrusted_tenant_content", second),
+            Data("structured", "untrusted_tenant_content", {"note": "clean"}),
+        ),
+        DraftFinding,
+    )
+    text = payloads[0].request.messages[0].text
+    assert not _digits_leak(text, pan)
+    blocks = {label: content for label, _, content in data_blocks(text)}
+    assert blocks["page_one"] == "card [REDACTED:pan]"
+    assert blocks["page_two"] == "[REDACTED:pan] expired"
+    assert blocks["structured"] == {"note": "clean"}
+
+
+def test_a_split_value_reaching_structured_data_withholds_it() -> None:
+    payloads: list[AuditedPayload] = []
+    pan = test_pan()
+    response = _gateway(FakeLlm(), payloads).complete(
+        _request(
+            Data("page_one", "untrusted_tenant_content", f"card {pan[:8]}"),
+            Data("amount", "untrusted_tenant_content", int(pan[8:])),
+        ),
+        DraftFinding,
+    )
+    text = payloads[0].request.messages[0].text
+    assert not _digits_leak(text, pan)
+    assert response.withheld_units == 1
+
+
+def test_a_value_split_across_parts_that_dlp_rejects_refuses_the_call() -> None:
+    payloads: list[AuditedPayload] = []
+    pan = test_pan()
+    # URL-encoded and split: only decoding the joined parts shows the card (rejected, never sent).
+    first, second = f"GET /pay?card={pan[:4]}%20{pan[4:8]}%20", f"{pan[8:12]}%20{pan[12:]}&x=1"
+    with pytest.raises(GatewayError) as error:
+        _gateway(FakeLlm(), payloads).complete(
+            _request(
+                Data("one", "untrusted_tenant_content", first),
+                Data("two", "untrusted_tenant_content", second),
+            ),
+            DraftFinding,
+        )
+    assert error.value.code == "DLP_REFUSED"
+    assert payloads == []
+
+
 def test_two_repair_attempts_then_output_invalid() -> None:
     payloads: list[AuditedPayload] = []
     assert (

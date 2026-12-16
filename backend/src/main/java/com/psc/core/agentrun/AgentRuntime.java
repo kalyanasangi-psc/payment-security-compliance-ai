@@ -68,18 +68,40 @@ public interface AgentRuntime {
   /** Asks the AI service to stop the run at the next node boundary (best effort). */
   void cancel(UUID threadId);
 
-  /** The AI service is unavailable or refused the request: the only failure this port raises. */
+  /**
+   * The AI service is unavailable or refused the request: the only failure this port raises. A
+   * refusal because the thread is already known or was cancelled before the start arrived (HTTP
+   * 409, INTERNAL_TOOL_CONTRACTS.md §5) is marked {@link #conflict()}, so that it is audited as
+   * such; it is handled exactly like any other failure (the run fails, no retry).
+   */
   final class AgentRuntimeUnavailable extends RuntimeException {
 
     private static final long serialVersionUID = 1L;
 
+    private final boolean conflict;
+
     public AgentRuntimeUnavailable(String message) {
-      super(message);
+      this(message, null, false);
     }
 
     /** Wraps the underlying failure (timeout, I/O, unexpected answer) as the contract requires. */
     public AgentRuntimeUnavailable(String message, Throwable cause) {
+      this(message, cause, false);
+    }
+
+    private AgentRuntimeUnavailable(String message, Throwable cause, boolean conflict) {
       super(message, cause);
+      this.conflict = conflict;
+    }
+
+    /** The AI service refused the request with 409 (thread known or already cancelled). */
+    public static AgentRuntimeUnavailable conflict(String message) {
+      return new AgentRuntimeUnavailable(message, null, true);
+    }
+
+    /** Whether the AI service answered 409 rather than being unreachable or answering otherwise. */
+    public boolean conflict() {
+      return conflict;
     }
   }
 }

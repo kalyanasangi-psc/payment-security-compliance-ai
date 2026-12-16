@@ -7,6 +7,9 @@
   LangGraph's runtime context, which is not checkpointed.
 * Cancel stops the run at the next node boundary. Limits end the segment as interrupted; a lost or
   refused token leaves the run waiting for Core to resume it.
+* A cancel for a thread this service does not know leaves a tombstone for the token lifetime, so a
+  start that arrives after its own cancel (separate connections: Core's compensating cancel can
+  overtake a slow start) is refused with 409 and never runs (INTERNAL_TOOL_CONTRACTS.md §5).
 """
 
 from __future__ import annotations
@@ -44,6 +47,9 @@ _LOG = logging.getLogger(__name__)
 MAX_DECISION_ENTRIES = 16
 MAX_ENDED = 256
 MAX_FUTURE_IAT = 60  # seconds of clock skew tolerated for a token's iat
+# The OBO token lifetime plus the skew margin: no start for the thread can carry a valid token later.
+TOMBSTONE_SECONDS = 15 * 60 + MAX_FUTURE_IAT  # review 1.5d L3: skew margin
+MAX_TOMBSTONES = 10_000  # bounded memory; the oldest tombstone is dropped first
 
 
 class Saver(Protocol):
@@ -105,6 +111,14 @@ class RunHandle:
     model_requests: list[tuple[str, str]] = field(default_factory=list)  # (tool, outcome code), all segments
 
 
+@dataclass(frozen=True)
+class CancelledThread:
+    """The answer to a cancel of a thread this service does not know: a no-op, remembered."""
+
+    thread_id: str
+    status: str = "cancelled"
+
+
 def _decision(decision: object) -> dict[str, str]:
     if not isinstance(decision, Mapping) or len(decision) > MAX_DECISION_ENTRIES:
         raise RunRefusedError(400, "INVALID_DECISION")
@@ -145,6 +159,9 @@ class RunManager:
         # Ended runs (completed, failed, cancelled) leave ``_runs``; a bounded, most-recent set is
         # kept for status queries. Resume and cancel reload ended runs from the saver.
         self._ended: OrderedDict[str, RunHandle] = OrderedDict()
+        # Threads cancelled before any start arrived: thread id -> when the tombstone lapses (clock
+        # seconds), oldest first. Checked by start under the lock.
+        self._tombstones: OrderedDict[str, float] = OrderedDict()
         self._executor = ThreadPoolExecutor(max_workers=workers, thread_name_prefix="run")
         self._compiled = {
             key: spec.build().compile(checkpointer=checkpointer) for key, spec in GRAPHS.items()
@@ -173,6 +190,10 @@ class RunManager:
         except InputError:
             raise RunRefusedError(400, "INVALID_INPUT") from None
         with self._lock:
+            if self._tombstoned(thread_id):
+                # Core cancelled this thread before the start arrived: it must never run.
+                _LOG.info("run start refused after cancel thread=%s", thread_id)
+                raise RunRefusedError(409, "RUN_CANCELLED")
             if thread_id in self._runs:
                 raise RunRefusedError(409, "THREAD_EXISTS")
             self._require_capacity()
@@ -238,7 +259,7 @@ class RunManager:
         _LOG.info("run resumed thread=%s", thread_id)
         return handle
 
-    def cancel(self, thread_id: str) -> RunHandle:
+    def cancel(self, thread_id: str) -> RunHandle | CancelledThread:
         ids.require_uuid(thread_id, "thread id")
         with self._lock:
             handle = self._runs.get(thread_id)
@@ -249,7 +270,11 @@ class RunManager:
                 info = self._saver.thread(thread_id)
                 spec = GRAPHS.get((info.graph, info.graph_version)) if info is not None else None
                 if info is None or spec is None:
-                    raise RunRefusedError(404, "RUN_NOT_FOUND")
+                    # Unknown thread: a no-op success (§5) that a later start cannot get past.
+                    self._tokens.drop(thread_id)
+                    self._tombstone(thread_id)
+                    _LOG.info("run cancel before start thread=%s", thread_id)
+                    return CancelledThread(thread_id)
                 handle = RunHandle(
                     thread_id, info.tenant_id, spec, info.assessment_version_id, status="cancelled"
                 )
@@ -264,6 +289,35 @@ class RunManager:
                 self._retire(handle)
         _LOG.info("run cancel requested thread=%s", thread_id)
         return handle
+
+    def _tombstone(self, thread_id: str) -> None:
+        """Caller holds the lock: remembers a cancelled thread; at most MAX_TOMBSTONES are kept."""
+        now = self._clock()
+        self._expire_tombstones(now)
+        self._tombstones[thread_id] = now + TOMBSTONE_SECONDS
+        self._tombstones.move_to_end(thread_id)
+        while len(self._tombstones) > MAX_TOMBSTONES:
+            evicted, _ = self._tombstones.popitem(last=False)
+            # Not yet lapsed (expired ones were dropped above): a late start for it would now run.
+            _LOG.warning("tombstone cap reached; evicted thread=%s", evicted)
+
+    def _tombstoned(self, thread_id: str) -> bool:
+        """Caller holds the lock: whether the thread was cancelled before it started."""
+        now = self._clock()
+        self._expire_tombstones(now)
+        lapses = self._tombstones.get(thread_id)
+        return lapses is not None and lapses > now
+
+    def _expire_tombstones(self, now: float) -> None:
+        while self._tombstones:
+            oldest, lapses = next(iter(self._tombstones.items()))
+            if lapses > now:
+                break
+            del self._tombstones[oldest]
+
+    def tombstones(self) -> int:
+        with self._lock:
+            return len(self._tombstones)
 
     def get(self, thread_id: str) -> RunHandle | None:
         with self._lock:

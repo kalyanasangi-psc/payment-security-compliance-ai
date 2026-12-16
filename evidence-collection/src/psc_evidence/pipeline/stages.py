@@ -25,7 +25,7 @@ from pathlib import Path
 from typing import Any, BinaryIO, Literal, Protocol
 from uuid import UUID, uuid4
 
-from psc_dlp import DlpResult, Ruleset, load, scan_structured, scan_text
+from psc_dlp import DlpResult, Ruleset, load, scan_seams, scan_structured, scan_text
 
 from psc_evidence.pipeline import limits as codes
 from psc_evidence.pipeline.clamav import ScanTooLargeError
@@ -90,6 +90,8 @@ class DlpPort(Protocol):
 
     def scan_structured(self, value: object) -> DlpResult: ...
 
+    def scan_seams(self, parts: list[str], separator: str = "\n") -> DlpResult: ...
+
 
 class EngineDlp:
     """The 1.5a DLP engine with its packaged rule set."""
@@ -106,6 +108,9 @@ class EngineDlp:
 
     def scan_structured(self, value: object) -> DlpResult:
         return scan_structured(value, ruleset=self._ruleset)
+
+    def scan_seams(self, parts: list[str], separator: str = "\n") -> DlpResult:
+        return scan_seams(parts, separator=separator, ruleset=self._ruleset)
 
 
 ParseFunction = Callable[[bytes, str, ParserLimits], SandboxResult]
@@ -560,6 +565,9 @@ def _ocr_version(value: object) -> str | None:
 
 
 def _apply_dlp(engine: DlpPort, document: dict[str, Any]) -> _DlpVerdict:
+    """Each unit on its own (text in line-aligned chunks), then the seams: where chunks of one
+    unit meet (contiguous text) and where text units meet (pages, annotations, OCR units, read
+    with a "\n" between them), so a value split across them is redacted on each side (1.5d)."""
     verdict = _DlpVerdict()
     units: list[dict[str, Any]] = []
     for unit in document["units"]:
@@ -581,6 +589,13 @@ def _apply_dlp(engine: DlpPort, document: dict[str, Any]) -> _DlpVerdict:
                 if not _absorb(verdict, result):
                     return verdict
                 parts.append(str(result.content))
+            if len(parts) > 1:
+                # The chunk cut: the last SEAM_CHARS characters of one chunk read with the first of
+                # the next (an overlap); values already inside one chunk are not counted twice.
+                result = engine.scan_seams(parts, "")
+                if not _absorb(verdict, result):
+                    return verdict
+                parts = [str(part) for part in _seam_content(result, parts)]
             content = "".join(parts)
         else:
             result = engine.scan_structured(unit["content"])
@@ -588,8 +603,51 @@ def _apply_dlp(engine: DlpPort, document: dict[str, Any]) -> _DlpVerdict:
                 return verdict
             content = result.content
         units.append({"name": name, "format": unit["format"], "content": content})
+    for order in _seam_orders(document["units"]):
+        texts = [str(units[i]["content"]) for i in order]
+        result = engine.scan_seams(texts)
+        if not _absorb(verdict, result):
+            return verdict
+        for i, text in zip(order, _seam_content(result, texts), strict=True):
+            units[i]["content"] = text
     verdict.document = {"format": document["format"], "units": units}
     return verdict
+
+
+def _seam_content(result: DlpResult, parts: list[str]) -> list[str]:
+    content = result.content
+    if result.outcome == "clean":
+        return parts
+    if not isinstance(content, tuple) or len(content) != len(parts):
+        raise TypeError("seam result")
+    return [str(part) for part in content]
+
+
+# A page body unit: "page-N" (text layer) or "ocr:page-N" / "ocr:page-N#k" (a scanned page),
+# optionally inside a container ("bundle.zip/report.pdf/page-3").
+_PAGE_BODY = re.compile(
+    r"^(?:ocr:)?(?P<prefix>(?:[^\n]{0,4096}/)?)page-(?P<page>[0-9]{1,9})(?:#(?P<image>[0-9]{1,9}))?$"
+)
+
+
+def _seam_orders(units: list[dict[str, Any]]) -> list[list[int]]:
+    """The orders in which text units meet: document order (pages, annotations, other units,
+    then OCR units, as the parser lists them) and, when it differs, page order (each page's text
+    layer or scanned images, page after page), so page N and page N+1 always meet."""
+    text = [i for i, unit in enumerate(units) if unit["format"] == "text"]
+    orders = [text] if len(text) > 1 else []
+    keyed: list[tuple[str, int, int, int, int]] = []
+    for i in text:
+        match = _PAGE_BODY.match(units[i]["name"])
+        if match is not None:
+            ocr = int(units[i]["name"].startswith("ocr:"))
+            image = int(match["image"] or 0)
+            keyed.append((match["prefix"], int(match["page"]), ocr, image, i))
+    pages = [key[-1] for key in sorted(keyed)]
+    pairs = {(a, b) for a, b in zip(text, text[1:], strict=False)}
+    if len(pages) > 1 and any((a, b) not in pairs for a, b in zip(pages, pages[1:], strict=False)):
+        orders.append(pages)
+    return orders
 
 
 def _absorb(verdict: _DlpVerdict, result: DlpResult) -> bool:

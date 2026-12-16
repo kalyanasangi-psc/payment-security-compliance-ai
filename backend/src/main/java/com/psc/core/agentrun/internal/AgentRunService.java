@@ -329,7 +329,9 @@ class AgentRunService {
       try {
         independent.executeWithoutResult(s -> {
           Map<String, String> details = new LinkedHashMap<>();
-          details.put("reason", "runtime_unavailable");
+          // A 409 means the AI service refused the thread (already known, or cancelled before the
+          // start arrived): recorded as such, handled like any other failure, never retried.
+          details.put("reason", e.conflict() ? "runtime_conflict" : "runtime_unavailable");
           if (dispatch.failRun) {
             // False when the run already left "running" (completed, interrupted or cancelled).
             boolean failed = store.setStatus(dispatch.runId, Set.of("running"), "failed");
@@ -355,11 +357,20 @@ class AgentRunService {
     }
   }
 
-  private void compensate(UUID threadId) {
+  /**
+   * Asks the AI service, best effort, to cancel a thread whose run Core has ended; outside any
+   * transaction (refuses otherwise). False when the runtime did not confirm it: Core refuses the
+   * thread's tool calls (run ended) either way.
+   */
+  boolean compensate(UUID threadId) {
+    if (TransactionSynchronizationManager.isActualTransactionActive()) {
+      throw new IllegalStateException("The AI runtime is called only outside a transaction");
+    }
     try {
       runtime.cancel(threadId);
+      return true;
     } catch (AgentRuntimeUnavailable ignored) {
-      // Best effort: Core refuses the thread's tool calls (run failed) either way.
+      return false;
     }
   }
 

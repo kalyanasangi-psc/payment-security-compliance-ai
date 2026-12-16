@@ -204,11 +204,16 @@ class SchemaGuardTest extends IntegrationTest {
     }
   }
 
+  /** Tables that carry owner policies, so that every psc_owner definer can reach them. */
+  private static final String OWNER_POLICY_TABLES =
+      "(assessment|review_task|requirement_status|scope_decision|evidence_|agent_run"
+          + "|agent_tool_call|verification_result)";
+
   /**
-   * Owner policies on assessment, review and evidence tables reach every psc_owner definer (review
-   * 1.3 M4, re-review N6; evidence: 1.5b): only the listed functions may touch these tables, the
-   * cross-tenant ones are explicit, and every in-tenant one binds the caller's tenant and filters
-   * every query on it.
+   * Owner policies on assessment, review, evidence and agent-run tables reach every psc_owner
+   * definer (review 1.3 M4, re-review N6; evidence: 1.5b; agent runs: 1.5d): only the listed
+   * functions may touch these tables, the cross-tenant ones are explicit, and every in-tenant one
+   * binds the caller's tenant and filters every query on it.
    */
   @Test
   void definersTouchingAssessmentTablesAreKnownAndStayInTheCallersTenant() throws Exception {
@@ -220,7 +225,9 @@ class SchemaGuardTest extends IntegrationTest {
             // create_advisory_review_tasks.
             "admin_pack_raise_advisory",
             // The pipeline's tenant lookup (ADR-0010 amendment 2): returns only the tenant id.
-            "evidence_upload_tenant");
+            "evidence_upload_tenant",
+            // Ends running runs past their segment deadline (1.5d, V15): returns ids only.
+            "expire_agent_runs");
     List<String> inTenant =
         List.of(
             "enumerate_requirement_status",
@@ -235,8 +242,9 @@ class SchemaGuardTest extends IntegrationTest {
                 .executeQuery(
                     "SELECT p.proname, p.prosrc FROM pg_proc p JOIN pg_namespace n"
                         + " ON n.oid = p.pronamespace WHERE n.nspname = 'psc' AND p.prosecdef"
-                        + " AND p.prosrc ~"
-                        + " '(assessment|review_task|requirement_status|scope_decision|evidence_)'")) {
+                        + " AND p.prosrc ~ '"
+                        + OWNER_POLICY_TABLES
+                        + "'")) {
       while (rs.next()) {
         String name = rs.getString(1);
         // SQL comments may contain ';' and must not satisfy the check either.
@@ -258,7 +266,8 @@ class SchemaGuardTest extends IntegrationTest {
             java.util.regex.Pattern.compile(
                     "(FROM|UPDATE|JOIN)\\s+(requirement_status|status_proposal|assessment_pack"
                         + "|assessment_version|review_task|scope_decision|evidence_upload"
-                        + "|evidence_record|evidence_version|evidence_mapping)\\b[^;]*?;",
+                        + "|evidence_record|evidence_version|evidence_mapping|agent_run"
+                        + "|agent_tool_call|verification_result)\\b[^;]*?;",
                     java.util.regex.Pattern.DOTALL)
                 .matcher(body);
         while (m.find()) {
@@ -270,5 +279,33 @@ class SchemaGuardTest extends IntegrationTest {
     }
     assertThat(found).containsAll(crossTenant).containsAll(inTenant);
     assertThat(failures).isEmpty();
+  }
+
+  /**
+   * A definer that calls an ordinary (security invoker) function runs it as psc_owner, so the owner
+   * policies reach that helper too, and the definer check above cannot see it in the definer's own
+   * source (security re-review 1.5d). Callable non-definer functions that read these tables must
+   * therefore be listed here and reviewed like a definer. Trigger functions are not callable and
+   * are left out.
+   */
+  @Test
+  void noUnreviewedInvokerFunctionReadsOwnerPolicyTables() throws Exception {
+    List<String> approved = List.of();
+    List<String> found = new ArrayList<>();
+    try (Connection c = Fixtures.superuser();
+        ResultSet rs =
+            c.createStatement()
+                .executeQuery(
+                    "SELECT p.proname FROM pg_proc p JOIN pg_namespace n"
+                        + " ON n.oid = p.pronamespace WHERE n.nspname = 'psc' AND NOT p.prosecdef"
+                        + " AND p.prokind = 'f' AND p.prorettype <> 'trigger'::regtype"
+                        + " AND p.prosrc ~ '"
+                        + OWNER_POLICY_TABLES
+                        + "' ORDER BY 1")) {
+      while (rs.next()) {
+        found.add(rs.getString(1));
+      }
+    }
+    assertThat(found).isSubsetOf(approved);
   }
 }

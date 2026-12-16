@@ -1,6 +1,6 @@
 [project]
 name = "psc-dlp"
-version = "1.0.0"
+version = "1.1.0"
 description = "Shared versioned DLP engine (ADR-0010 amendment 1): one rule set for the evidence pipeline, the AI service and Core's log scrubbing."
 requires-python = ">=3.13,<3.14"
 dependencies = []
