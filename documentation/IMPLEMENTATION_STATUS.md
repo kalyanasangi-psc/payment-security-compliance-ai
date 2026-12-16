@@ -66,7 +66,7 @@ Proposed increments (each planned in Plan Mode, small reviewable changes, securi
 | 1.4 | Pack registry, schemas, `psc-pack` CLI, sample SDS-1 (+ SDS-2) packs, rules runtime (CEL pilot) (**built before 1.3**) | Sample packs validate, install, enumerate and evaluate their rules with no pack-specific code; "assesses" completes in 1.3 |
 | 1.5 | Evidence pipeline, split (product-owner decision 2026-12-07): **1.5a** DLP engine, rule set, corpus gate, log scrubbing — **implemented**; **1.5b** Core evidence module and API — **implemented**; **1.5c-1** local pipeline, ClamAV, malicious-file gate, mTLS intake — **implemented**; **1.5c-2 local** PDF/Office parsing and Tesseract OCR — **implemented** (product-owner decision 2026-12-10); **1.5d** agent-run expiry, cancel tombstones, DLP seam scanning, with follow-ups (scheduler separation, durable cancels) — **implemented, merged 2026-12-16** (PRs #9 and #10); 1.5c-2 AWS (S3, SQS, Fargate parser) — blocked on B-03, ADR-0014 and the AWS account | DLP corpus passes (1.5a); malicious-file corpus passes (1.5c) |
 | 1.6 | AI service, split (product-owner decision 2026-12-08): **1.6a** Core tool API, OBO tokens, agent runs, gate #16 — **implemented**; **1.6b** LangGraph runtime, gateway (fake LLM until B-03), encrypted checkpoints, gates #15 and #17 — **implemented** | Injection and tool-abuse suites pass on synthetic data |
-| 1.7 | Infrastructure: one cell in dev (IaC), KMS policies, DR drill. Planned 2026-12-16 (plan in the session notes; PO questions below): local items L1–L6 can proceed, the cell and drill are blocked. **L1** database session limits — **merged** (product-owner approval 2026-12-16; PR #16). L2–L6 approved 2026-12-16 as local-only work (no AWS, no cost; each a small PR with CI and security review); B-03, ADR-0014 and the AWS account stay open. **L3** KMS key policies and linter — implemented (PR #18). **L2** core-cluster network policies and linter — implemented (PR #19). **L4** client-certificate revocation on Core's internal listeners — implemented (PR #20). **L5** alarm specification and gate 22 DR drill runbook — written (PR, see below). **L6** IaC layout and contracts, tool-neutral — written (below) | Gate #22 drill report |
+| 1.7 | Infrastructure: one cell in dev (IaC), KMS policies, DR drill. Planned 2026-12-16 (open PO questions in the L5 entry below): local items L1–L6 are **all merged**; the cell, the IaC code and the gate 22 drill stay blocked. **L1** database session limits — **merged** (product-owner approval 2026-12-16; PR #16). L2–L6 approved 2026-12-16 as local-only work (no AWS, no cost; each a small PR with CI and security review); B-03, ADR-0014 and the AWS account stay open. **L3** KMS key policies and linter — merged (PR #18, `8a4993d`). **L2** core-cluster network policies and linter — merged (PR #19, `0954066`). **L4** client-certificate revocation on Core's internal listeners, with the CRL-capable CA decision (ADR-0018 amendment 2) — merged (PR #20, `b158dd4`). **L5** alarm specification and gate 22 DR drill runbook — merged (PR #21, `2606c16`). **L6** IaC layout and contracts, tool-neutral — merged (PR #22, `1de1cb4`) | Gate #22 drill report |
 
 Pre-requisites still open: B-03 launch geography (needed for 1.7), ADR-0014 IaC licence (needed for 1.7), Docker Desktop for local development, AWS dev account approval (cost, CLAUDE.md §10). Checked 2026-12-16: B-03, ADR-0014 and the AWS account are still open, and HLD-O7 (RDS or Aurora Global) also decides the drill's region-loss RPO. The Docker item looks met already: Colima + Docker CLI run the Testcontainers suites, and LICENSING_REGISTER says Docker Desktop is not used (PO to confirm). Conflict for legal/PO: ADR-0014's default Terraform (BUSL-1.1) against the licence policy's "BUSL-1.1 forbidden" (the gate scans dependencies, not CLI tools).
 
@@ -134,7 +134,12 @@ Pre-requisites still open: B-03 launch geography (needed for 1.7), ADR-0014 IaC 
 
 **Next:** commit on request; increment 1.3 (assessment lifecycle and transition guards G1–G15). Open: platform procedure for verifying IdP email domains (with tenant provisioning).
 
-### Increment 1.7 L6 — IaC layout, variable contracts and rules (tool-neutral): **Written (2026-12-16; document only)**
+**Merging 1.7 L2–L6 (2026-12-16).**
+- The five PRs were stacked and merged in order with merge commits. Each had passed GitHub `make-ci` on its merged head.
+- Deleting the L3 branch after #18 closed #19 instead of retargeting it, because the repository does not delete merged branches automatically. The branch was restored, #19 reopened and retargeted to `main`, and its CI re-run passed before the merge.
+- For the later PRs, each next PR was retargeted to `main` before its base branch was deleted. All 1.7 branches are deleted.
+
+### Increment 1.7 L6 — IaC layout, variable contracts and rules (tool-neutral): **Merged (2026-12-16; PR #22, merge `1de1cb4`; document only)**
 
 | Item | Result |
 |---|---|
@@ -142,7 +147,7 @@ Pre-requisites still open: B-03 launch geography (needed for 1.7), ADR-0014 IaC 
 | Document | `infrastructure/README.md`:<ul><li>module layout: network, eks, data, kms, s3-evidence, sqs, edge, identity, observability, detection, log-archive, egress, parser, registry, portal, internal-ca, testing-account, org-guardrails;</li><li>CloudFormation onboarding templates;</li><li>`live/` roots per account and region: management, state, shared, log-archive, cell primary and DR;</li><li>variable contracts with validation;</li><li>rules: both tools compatible; a dedicated state account with a DR-region state bucket; deploy and read-only plan roles; no secrets in state, enforced on the plan; policies rendered from `policies/`; tagging; least privilege; client lifecycle guards backed by AWS-side delete protection; drift alarm;</li><li>order of work.</li></ul> |
 | Security review | Reviewed with L5 (above): tool-neutral as written. H3 (state as a single-region dependency of the DR rebuild), M12 (lifecycle guard alone), M13 (missing modules and roots), M14 (no plan role), and lows L1–L4 fixed in the document |
 
-### Increment 1.7 L5 — Alarm specification and DR drill runbook (gate 22): **Written (2026-12-16; documents only)**
+### Increment 1.7 L5 — Alarm specification and DR drill runbook (gate 22): **Merged (2026-12-16; PR #21, merge `2606c16`; documents only)**
 
 | Item | Result |
 |---|---|
@@ -171,7 +176,7 @@ Gate 22 also needs B-03, HLD-O7 and question 9.
 9. SRE and independent observer for the drill.
 10. Correct the Docker prerequisite (met by Colima).
 
-### Increment 1.7 L4 — Client-certificate revocation on Core's internal mTLS listeners: **Implemented (2026-12-16)**
+### Increment 1.7 L4 — Client-certificate revocation on Core's internal mTLS listeners: **Merged (2026-12-16; PR #20, merge `b158dd4`)**
 
 | Item | Result |
 |---|---|
@@ -188,7 +193,7 @@ Gate 22 also needs B-03, HLD-O7 and question 9.
 
 **Residuals:** rollback protection does not survive a restart (an older CRL still within the maximum age could be put back before a restart; bounded by `crl-max-age`); revocation is not checked by Core as TLS client of the AI service, by the AI service as TLS server, or by the Python clients on Core's server certificate (THREAT_MODEL TM-10); the "required outside local/test" checks are bypassed if a deployed environment also activates `local` or `test` (pre-existing pattern); no metric for CRL age or refusals yet (ALARMS gaps, L5); `make infra-check` now needs an OpenSSL with `ca -crlexts`, `req -addext` and `crl -crlnumber` (OpenSSL 3; LibreSSL not checked).
 
-### Increment 1.7 L2 — Core-cluster namespaces and network policies, with a flow linter: **Implemented (2026-12-16)**
+### Increment 1.7 L2 — Core-cluster namespaces and network policies, with a flow linter: **Merged (2026-12-16; PR #19, merge `0954066`)**
 
 | Item | Result |
 |---|---|
@@ -202,7 +207,7 @@ Gate 22 also needs B-03, HLD-O7 and question 9.
 
 **Open (owner increment):** Route 53 Resolver DNS Firewall allowlist against DNS exfiltration (ADR-0021 amendment; TM-60; 1.7 cell); SNI-only Network Firewall rules (TM-61; 1.7 cell); admission policy binding each `app.kubernetes.io/name` to its service account and signed image, and pod create/exec limited to the deploy identity (1.7 cell); a render check that placeholders become disjoint subnets not overlapping pod/node ranges (1.7 IaC); per-endpoint security-group matrix (1.7 IaC, reachability gate); flows for OpenTelemetry export, metrics scraping, ALB health checks, the audit batcher's Object Lock path and the migration job's/batcher's database credentials (1.7); ClamAV signature mirror and refresh job, which ADR-0010 stage 2 requires and clamd now cannot reach (1.5c-2 AWS); Pod Security version pin once the EKS version is fixed; default deny for add-on namespaces (kube-system, cert-manager, ADOT, load balancer controller); `kubeconform` (question 7). **Document conflict for human resolution:** ADR-0010's stage table says the parser has "S3 VPC endpoint only", but amendment 3 gives it the pipeline listener (8082). **Not verified (needs the cell):** NetworkPolicy enforcement with security groups for pods in standard mode, kubelet probes under default deny, Pod Identity filtering, ALB target type `ip`.
 
-### Increment 1.7 L3 — KMS key policies as reviewed data, with a linter: **Implemented (2026-12-16)**
+### Increment 1.7 L3 — KMS key policies as reviewed data, with a linter: **Merged (2026-12-16; PR #18, merge `8a4993d`)**
 
 | Item | Result |
 |---|---|
