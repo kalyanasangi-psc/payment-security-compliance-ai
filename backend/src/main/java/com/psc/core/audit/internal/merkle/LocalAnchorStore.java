@@ -25,8 +25,19 @@ import java.util.stream.Stream;
 public final class LocalAnchorStore implements AnchorStore {
 
   static final String UUID_RE = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
-  private static final Pattern KEY =
-      Pattern.compile("^chains/(platform|tenant:" + UUID_RE + ")/\\d{12}\\.json$");
+
+  /** Batch anchors (epoch 0, or {@code e0001}..{@code e9999}). */
+  static final String CHAIN_KEY_RE =
+      "^chains/(platform|tenant:" + UUID_RE + ")/(?:e(?!0000)(\\d{4})/)?(\\d{12})\\.json$";
+
+  /** Restore-procedure objects (ADR-0017 amendment 2 points 8 and 10). */
+  static final String RESTORE_KEY_RE =
+      "^restores/"
+          + UUID_RE
+          + "/(?:body\\.json|verification\\.json|steps/\\d{1,3}\\.json"
+          + "|approvals/[a-z0-9-]{1,64}\\.sig)$";
+
+  private static final Pattern KEY = Pattern.compile(CHAIN_KEY_RE + "|" + RESTORE_KEY_RE);
 
   private final Path root;
   private final Path staging;
@@ -74,6 +85,13 @@ public final class LocalAnchorStore implements AnchorStore {
     return Put.CREATED;
   }
 
+  /** Any entry at the key counts, a link or directory included (review A1 L1): fail closed. */
+  @Override
+  public boolean exists(String key) throws IOException {
+    Path file = resolve(key);
+    return Files.exists(file, LinkOption.NOFOLLOW_LINKS) || Files.isSymbolicLink(file);
+  }
+
   @Override
   public Optional<byte[]> get(String key) throws IOException {
     Path file = resolve(key);
@@ -86,12 +104,21 @@ public final class LocalAnchorStore implements AnchorStore {
 
   @Override
   public List<String> keys() throws IOException {
-    Path chains = root.resolve("chains");
-    if (!Files.isDirectory(chains, LinkOption.NOFOLLOW_LINKS)) {
-      return List.of();
-    }
     List<String> keys = new ArrayList<>();
-    try (Stream<Path> files = Files.walk(chains)) {
+    walk(root.resolve("chains"), keys);
+    walk(root.resolve("restores"), keys);
+    keys.sort(null);
+    return keys;
+  }
+
+  private void walk(Path dir, List<String> keys) throws IOException {
+    if (!Files.isDirectory(dir, LinkOption.NOFOLLOW_LINKS)) {
+      if (Files.isSymbolicLink(dir)) {
+        keys.add(root.relativize(dir).toString().replace('\\', '/') + "#link");
+      }
+      return;
+    }
+    try (Stream<Path> files = Files.walk(dir)) {
       for (Path p : (Iterable<Path>) files::iterator) {
         if (Files.isSymbolicLink(p)) {
           // Reported as an unexpected key: links are never written by the store.
@@ -101,8 +128,6 @@ public final class LocalAnchorStore implements AnchorStore {
         }
       }
     }
-    keys.sort(null);
-    return keys;
   }
 
   private Path resolve(String key) throws IOException {

@@ -18,8 +18,9 @@ import tools.jackson.databind.json.JsonMapper;
  * PSC_DB_AUDIT_VERIFIER_PASSWORD}, {@code PSC_AUDIT_ANCHOR_DIR}, optional {@code
  * PSC_AUDIT_BACKLOG_LIMIT} (ISO-8601 duration, default PT15M), {@code PSC_AUDIT_CONFIRM_DELAY}
  * (default PT30S, before liveness findings are re-checked). Prints a JSON report; exit 0 =
- * verified, 1 = mismatch, 2 = environment error. Run the class directly (not through Gradle) to
- * keep the exit codes.
+ * verified, 1 = mismatch, 2 = environment error, 3 = unverified (no mismatch, but warnings such as
+ * an epoch boundary not yet checkable; never a pass). Run the class directly (not through Gradle)
+ * to keep the exit codes.
  */
 public final class AuditVerifierMain {
 
@@ -45,6 +46,11 @@ public final class AuditVerifierMain {
     }
   }
 
+  /** 0 = verified, 1 = mismatch, 3 = unverified (warnings only; never a pass). */
+  static int exitCode(AuditVerifier.Report result) {
+    return !result.verified() ? 1 : result.complete() ? 0 : 3;
+  }
+
   static int run(Map<String, String> env, PrintStream out) {
     Map<String, Object> report = new LinkedHashMap<>();
     report.put("tool", "audit-verifier");
@@ -61,12 +67,18 @@ public final class AuditVerifierMain {
               backlog,
               confirm);
       AuditVerifier.Report result = verifier.verify();
-      report.put("status", result.verified() ? "verified" : "mismatch");
+      // Warnings (an epoch boundary not yet checkable) are never a pass: status "unverified", exit
+      // 3
+      // (ADR-0017 amendment 2 point 18).
+      report.put(
+          "status",
+          !result.verified() ? "mismatch" : result.complete() ? "verified" : "unverified");
       report.put("chains", result.chains());
       report.put("batches", result.batches());
       report.put("problems", result.problems());
+      report.put("warnings", result.warnings());
       out.println(JSON.writeValueAsString(report));
-      return result.verified() ? 0 : 1;
+      return exitCode(result);
     } catch (SQLException
         | IOException
         | IllegalArgumentException

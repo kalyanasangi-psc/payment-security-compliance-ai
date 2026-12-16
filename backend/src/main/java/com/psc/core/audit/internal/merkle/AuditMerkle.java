@@ -171,6 +171,26 @@ public final class AuditMerkle {
     return HEX.formatHex(d.digest());
   }
 
+  /**
+   * The {@code prev_chained_root} of a chain's first batch in a new epoch (ADR-0017 amendment 2
+   * point 15): {@code SHA-256("psc-audit-epoch-v1" ‖ last recovered or surviving chained root (32
+   * zero bytes only if the chain never had a batch) ‖ L(chain) ‖ epoch (8-byte big-endian) ‖
+   * SHA-256(record body))}.
+   */
+  public static String epochLink(
+      String lastChainedHex, String chain, long epoch, String recordBodySha256Hex) {
+    if (epoch < 1) {
+      throw new IllegalArgumentException("an epoch link starts epoch 1 or later");
+    }
+    MessageDigest d = sha256();
+    d.update("psc-audit-epoch-v1".getBytes(StandardCharsets.UTF_8));
+    d.update(HEX.parseHex(lastChainedHex));
+    d.update(lengthPrefixed(chain));
+    d.update(ByteBuffer.allocate(8).putLong(epoch).array());
+    d.update(HEX.parseHex(recordBodySha256Hex));
+    return HEX.formatHex(d.digest());
+  }
+
   public static String hex(byte[] bytes) {
     return HEX.formatHex(bytes);
   }

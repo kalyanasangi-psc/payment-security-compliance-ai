@@ -331,18 +331,18 @@ class AuditMerkleIntegrationTest extends IntegrationTest {
     assertThat(problems(orphan))
         .extracting(AuditVerifier.Problem::code)
         .contains("BATCH_ROW_MISSING");
-    // A rebuilt batch whose anchor differs is reported, never written over the anchor.
-    AuditBatcher.Result rebuilt = batcher().runOnce();
-    assertThat(rebuilt.conflicts()).isPositive();
-    batcher().runOnce();
-    batcher().runOnce();
+    // The chain is now behind its anchors, as after a lossy restore: the batcher skips it and
+    // rebuilds nothing over the existing anchor (ADR-0017 amendment 2 point 7).
+    AuditBatcher.Result run = batcher().runOnce();
+    assertThat(run.behind()).contains(orphan);
+    assertThat(run.behind()).doesNotContain(file, missing, "platform");
+    assertThat(batches(orphan)).isZero();
     assertThat(
             Fixtures.count(
                 "SELECT count(*) FROM psc.platform_audit_event WHERE action = 'anchorAuditBatch'"
                     + " AND details ->> 'chain' = ?",
                 orphan))
-        .as("a conflict is recorded once, not on every run")
-        .isEqualTo(1);
+        .isZero();
   }
 
   @Test
@@ -712,5 +712,305 @@ class AuditMerkleIntegrationTest extends IntegrationTest {
     }
     assertThat(batcher.runOnce().locked()).isTrue();
     assertThat(batcher.consecutiveLockMisses()).isZero();
+  }
+
+  /** An anchor store that adds planted keys to the shared one, so tests never pollute it. */
+  private static AnchorStore withPlanted(java.util.Map<String, byte[]> planted) {
+    return new AnchorStore() {
+      @Override
+      public Put putIfAbsent(String key, byte[] content) throws IOException {
+        if (planted.containsKey(key)) {
+          return java.util.Arrays.equals(planted.get(key), content)
+              ? Put.EXISTS_SAME
+              : Put.EXISTS_DIFFERENT;
+        }
+        return anchors.putIfAbsent(key, content);
+      }
+
+      @Override
+      public Optional<byte[]> get(String key) throws IOException {
+        return planted.containsKey(key) ? Optional.of(planted.get(key)) : anchors.get(key);
+      }
+
+      @Override
+      public List<String> keys() throws IOException {
+        List<String> keys = new java.util.ArrayList<>(anchors.keys());
+        keys.addAll(planted.keySet());
+        keys.sort(null);
+        return keys;
+      }
+    };
+  }
+
+  /** Fails anchor writes for one chain, as a crash between batch and anchor would. */
+  private static AnchorStore failingFor(String chain) {
+    return new AnchorStore() {
+      @Override
+      public Put putIfAbsent(String key, byte[] content) throws IOException {
+        if (key.contains(chain + "/")) {
+          throw new IOException("simulated crash before the anchor write");
+        }
+        return anchors.putIfAbsent(key, content);
+      }
+
+      @Override
+      public Optional<byte[]> get(String key) throws IOException {
+        return anchors.get(key);
+      }
+
+      @Override
+      public List<String> keys() throws IOException {
+        return anchors.keys();
+      }
+    };
+  }
+
+  // ---------- ADR-0017 amendment 2, increment A1 ----------
+
+  @Test
+  @Order(24)
+  void aChainBehindItsAnchorsIsSkippedWhileOthersContinue() throws Exception {
+    String behind = anchoredTenant("ep1");
+    event(tenantOf(behind), "ep1-3");
+    Fixtures.Tenant later = Fixtures.tenant("ep2");
+    event(later.id(), "ep2-1");
+    String laterChain = "tenant:" + later.id();
+    Fixtures.Tenant future = Fixtures.tenant("ep3");
+    event(future.id(), "ep3-1");
+    String futureChain = "tenant:" + future.id();
+    java.util.Map<String, byte[]> planted = new java.util.HashMap<>();
+    // An anchor just beyond the head (the next batch), and one in a later epoch.
+    planted.put(AnchorStore.key(behind, 2), "{}".getBytes(java.nio.charset.StandardCharsets.UTF_8));
+    planted.put(
+        AnchorStore.key(futureChain, 3, 1), "{}".getBytes(java.nio.charset.StandardCharsets.UTF_8));
+    AuditBatcher.Result run =
+        new AuditBatcher(AuditMerkleIntegrationTest::audit, withPlanted(planted), 100_000)
+            .runOnce();
+    assertThat(run.behind()).contains(behind, futureChain).doesNotContain(laterChain);
+    assertThat(batches(behind)).as("the behind chain is not batched").isEqualTo(1);
+    assertThat(batches(futureChain)).isZero();
+    assertThat(batches(laterChain)).as("other chains keep batching").isEqualTo(1);
+    assertThat(problems(laterChain)).isEmpty();
+  }
+
+  @Test
+  @Order(25)
+  void aDifferentAnchorForAnUnanchoredBatchIsRecordedOnceAsAConflict() throws Exception {
+    Fixtures.Tenant t = Fixtures.tenant("ep4");
+    event(t.id(), "ep4-1");
+    String chain = "tenant:" + t.id();
+    new AuditBatcher(AuditMerkleIntegrationTest::audit, failingFor(chain), 100_000).runOnce();
+    assertThat(
+            Fixtures.count(
+                "SELECT count(*) FROM psc.audit_batch WHERE chain = ? AND anchored_at IS NULL",
+                chain))
+        .isEqualTo(1);
+    // Someone writes a different anchor at the batch's key before the batcher does.
+    java.util.Map<String, byte[]> planted = new java.util.HashMap<>();
+    planted.put(AnchorStore.key(chain, 1), "{}".getBytes(java.nio.charset.StandardCharsets.UTF_8));
+    AnchorStore store = withPlanted(planted);
+    AuditBatcher batcher = new AuditBatcher(AuditMerkleIntegrationTest::audit, store, 100_000);
+    AuditBatcher.Result first = batcher.runOnce();
+    assertThat(first.behind()).doesNotContain(chain);
+    assertThat(first.conflicts()).isPositive();
+    batcher.runOnce();
+    batcher.runOnce();
+    assertThat(
+            Fixtures.count(
+                "SELECT count(*) FROM psc.platform_audit_event WHERE action = 'anchorAuditBatch'"
+                    + " AND details ->> 'chain' = ? AND details ->> 'epoch' IS NULL",
+                chain))
+        .as("a conflict is recorded once, in the epoch-0 shape")
+        .isEqualTo(1);
+  }
+
+  @Test
+  @Order(26)
+  void theServerSetsCutTimeAndEpochAndTheBatcherCannot() throws Exception {
+    java.time.Instant before = java.time.Instant.now().minusSeconds(5);
+    String chain = anchoredTenant("ep5");
+    java.time.Instant after = java.time.Instant.now().plusSeconds(5);
+    try (Connection c = Fixtures.superuser();
+        var s =
+            c.prepareStatement(
+                "SELECT epoch, cut_at, restore_id FROM psc.audit_batch WHERE chain = ?")) {
+      s.setString(1, chain);
+      try (var rs = s.executeQuery()) {
+        assertThat(rs.next()).isTrue();
+        assertThat(rs.getLong(1)).isZero();
+        assertThat(rs.getTimestamp(2).toInstant()).isBetween(before, after);
+        assertThat(rs.getObject(3)).isNull();
+      }
+    }
+    try (Connection c = audit();
+        Statement s = c.createStatement()) {
+      for (String column : List.of("epoch", "cut_at", "restore_id")) {
+        assertThatThrownBy(() ->
+                s.executeUpdate(
+                    "INSERT INTO audit_batch (chain, batch_no, from_xid, to_xid, leaf_count,"
+                        + " merkle_root, prev_chained_root, chained_root, algorithm, anchor_key, "
+                        + column
+                        + ") VALUES ('platform', 999998, '1', '2', 1, repeat('a', 64),"
+                        + " repeat('a', 64), repeat('a', 64), 'psc-audit-v1', 'k', NULL)"))
+            .as(column)
+            .hasMessageContaining("permission denied");
+      }
+      assertThatThrownBy(() -> s.executeUpdate("INSERT INTO audit_epoch (epoch) VALUES (1)"))
+          .hasMessageContaining("permission denied");
+    }
+  }
+
+  @Test
+  @Order(27)
+  void anchorPendingOnlyAnchorsWithoutBatching() throws Exception {
+    Fixtures.Tenant t = Fixtures.tenant("ep6");
+    event(t.id(), "ep6-1");
+    String chain = "tenant:" + t.id();
+    new AuditBatcher(AuditMerkleIntegrationTest::audit, failingFor(chain), 100_000).runOnce();
+    event(t.id(), "ep6-2");
+    AuditBatcher.Result result = batcher().anchorPendingOnly();
+    assertThat(result.locked()).isTrue();
+    assertThat(result.created()).isEmpty();
+    assertThat(
+            Fixtures.count(
+                "SELECT count(*) FROM psc.audit_batch WHERE chain = ? AND anchored_at IS NULL",
+                chain))
+        .isZero();
+    assertThat(batches(chain)).as("the new event is not batched").isEqualTo(1);
+  }
+
+  @Test
+  @Order(28)
+  void conflictEventsAreUniquePerEpoch() throws Exception {
+    String chain = "tenant:" + UUID.randomUUID();
+    try (Connection c = audit();
+        Statement s = c.createStatement()) {
+      String insert =
+          "INSERT INTO platform_audit_event (action, outcome, details) VALUES"
+              + " ('anchorAuditBatch', 'failure', '{\"chain\":\""
+              + chain
+              + "\",\"batchNo\":\"1\",\"reason\":\"anchor_differs\"%s}')";
+      s.executeUpdate(String.format(insert, ""));
+      s.executeUpdate(String.format(insert, ",\"epoch\":\"1\""));
+      assertThatThrownBy(() -> s.executeUpdate(String.format(insert, ",\"epoch\":\"0\"")))
+          .as("epoch 0 written explicitly collides with the epoch-0 event")
+          .hasMessageContaining("platform_audit_event_anchor_conflict");
+    }
+  }
+
+  @Test
+  @Order(29)
+  void anchorsInUndeclaredEpochsAndRestoreRecordsAreClassified() throws Exception {
+    Fixtures.Tenant t = Fixtures.tenant("ep7");
+    String chain = "tenant:" + t.id();
+    java.util.Map<String, byte[]> planted = new java.util.HashMap<>();
+    planted.put(
+        AnchorStore.key(chain, 7, 1), "{}".getBytes(java.nio.charset.StandardCharsets.UTF_8));
+    planted.put(
+        "restores/" + UUID.randomUUID() + "/body.json",
+        "{}".getBytes(java.nio.charset.StandardCharsets.UTF_8));
+    AuditVerifier.Report report =
+        new AuditVerifier(
+                AuditMerkleIntegrationTest::verifierConnection,
+                withPlanted(planted),
+                java.time.Duration.ofHours(1))
+            .verify();
+    assertThat(report.problems())
+        .filteredOn(p -> p.chain().equals(chain))
+        .extracting(AuditVerifier.Problem::code)
+        .containsExactly("BATCH_IN_UNKNOWN_EPOCH");
+    assertThat(report.problems())
+        .extracting(AuditVerifier.Problem::code)
+        .doesNotContain("UNEXPECTED_ANCHOR_KEY")
+        .as("a restore record this database does not know")
+        .contains("RESTORE_RECORD_UNBOUND");
+  }
+
+  @Test
+  @Order(30)
+  void anUnknownRestoreRecordStopsAllBatching() throws Exception {
+    Fixtures.Tenant t = Fixtures.tenant("ep8");
+    event(t.id(), "ep8-1");
+    java.util.Map<String, byte[]> planted = new java.util.HashMap<>();
+    planted.put(
+        "restores/" + UUID.randomUUID() + "/body.json",
+        "{}".getBytes(java.nio.charset.StandardCharsets.UTF_8));
+    AuditBatcher.Result run =
+        new AuditBatcher(AuditMerkleIntegrationTest::audit, withPlanted(planted), 100_000)
+            .runOnce();
+    assertThat(run.stopped()).isTrue();
+    assertThat(batches("tenant:" + t.id())).isZero();
+  }
+
+  @Test
+  @Order(31)
+  void aNonContiguousAnchorIsFoundByTheFullListing() throws Exception {
+    String chain = anchoredTenant("ep9");
+    event(tenantOf(chain), "ep9-3");
+    java.util.Map<String, byte[]> planted = new java.util.HashMap<>();
+    planted.put(AnchorStore.key(chain, 3), "{}".getBytes(java.nio.charset.StandardCharsets.UTF_8));
+    AuditBatcher.Result run =
+        new AuditBatcher(AuditMerkleIntegrationTest::audit, withPlanted(planted), 100_000)
+            .runOnce();
+    assertThat(run.behind()).contains(chain);
+    assertThat(batches(chain)).isEqualTo(1);
+  }
+
+  @Test
+  @Order(32)
+  void anAnchorStoreOutageSkipsChainsAsUncheckedNotAsARestore() throws Exception {
+    Fixtures.Tenant t = Fixtures.tenant("ep10");
+    event(t.id(), "ep10-1");
+    String chain = "tenant:" + t.id();
+    AnchorStore flaky =
+        new AnchorStore() {
+          @Override
+          public Put putIfAbsent(String key, byte[] content) throws IOException {
+            return anchors.putIfAbsent(key, content);
+          }
+
+          @Override
+          public Optional<byte[]> get(String key) throws IOException {
+            return anchors.get(key);
+          }
+
+          @Override
+          public boolean exists(String key) throws IOException {
+            if (key.contains(chain + "/")) {
+              throw new IOException("simulated outage");
+            }
+            return anchors.exists(key);
+          }
+
+          @Override
+          public List<String> keys() throws IOException {
+            throw new IOException("simulated listing outage");
+          }
+        };
+    AuditBatcher.Result run =
+        new AuditBatcher(AuditMerkleIntegrationTest::audit, flaky, 100_000).runOnce();
+    assertThat(run.behind()).as("an outage is not a restore").doesNotContain(chain);
+    assertThat(run.unchecked()).contains(chain, "platform");
+    assertThat(run.created()).as("a failed listing skips every chain").isEmpty();
+  }
+
+  @Test
+  @Order(33)
+  void aBatchTransactionOlderThanTheLimitIsRefused() throws Exception {
+    try (Connection c = audit()) {
+      c.setAutoCommit(false);
+      try (Statement s = c.createStatement()) {
+        s.execute("SELECT pg_sleep(11)");
+        assertThatThrownBy(() ->
+                s.executeUpdate(
+                    "INSERT INTO audit_batch (chain, batch_no, from_xid, to_xid, leaf_count,"
+                        + " merkle_root, prev_chained_root, chained_root, algorithm, anchor_key)"
+                        + " VALUES ('platform', 999997, '1', '2', 1, repeat('a', 64),"
+                        + " repeat('a', 64), repeat('a', 64), 'psc-audit-v1', 'k')"))
+            .hasMessageContaining("psc:audit_batch_transaction_too_old");
+      } finally {
+        c.rollback();
+      }
+    }
   }
 }
