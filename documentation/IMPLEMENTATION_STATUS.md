@@ -66,7 +66,7 @@ Proposed increments (each planned in Plan Mode, small reviewable changes, securi
 | 1.4 | Pack registry, schemas, `psc-pack` CLI, sample SDS-1 (+ SDS-2) packs, rules runtime (CEL pilot) (**built before 1.3**) | Sample packs validate, install, enumerate and evaluate their rules with no pack-specific code; "assesses" completes in 1.3 |
 | 1.5 | Evidence pipeline, split (product-owner decision 2026-12-07): **1.5a** DLP engine, rule set, corpus gate, log scrubbing — **implemented**; **1.5b** Core evidence module and API — **implemented**; **1.5c-1** local pipeline, ClamAV, malicious-file gate, mTLS intake — **implemented**; **1.5c-2 local** PDF/Office parsing and Tesseract OCR — **implemented** (product-owner decision 2026-12-10); **1.5d** agent-run expiry, cancel tombstones, DLP seam scanning, with follow-ups (scheduler separation, durable cancels) — **implemented, merged 2026-12-16** (PRs #9 and #10); 1.5c-2 AWS (S3, SQS, Fargate parser) — blocked on B-03, ADR-0014 and the AWS account | DLP corpus passes (1.5a); malicious-file corpus passes (1.5c) |
 | 1.6 | AI service, split (product-owner decision 2026-12-08): **1.6a** Core tool API, OBO tokens, agent runs, gate #16 — **implemented**; **1.6b** LangGraph runtime, gateway (fake LLM until B-03), encrypted checkpoints, gates #15 and #17 — **implemented** | Injection and tool-abuse suites pass on synthetic data |
-| 1.7 | Infrastructure: one cell in dev (IaC), KMS policies, DR drill. Planned 2026-12-16 (plan in the session notes; PO questions below): local items L1–L6 can proceed, the cell and drill are blocked. **L1** database session limits — **merged** (product-owner approval 2026-12-16; PR #16). L2–L6 approved 2026-12-16 as local-only work (no AWS, no cost; each a small PR with CI and security review); B-03, ADR-0014 and the AWS account stay open. **L3** KMS key policies and linter — implemented (PR #18). **L2** core-cluster network policies and linter — implemented (PR #19). **L4** client-certificate revocation on Core's internal listeners — implemented (below) | Gate #22 drill report |
+| 1.7 | Infrastructure: one cell in dev (IaC), KMS policies, DR drill. Planned 2026-12-16 (plan in the session notes; PO questions below): local items L1–L6 can proceed, the cell and drill are blocked. **L1** database session limits — **merged** (product-owner approval 2026-12-16; PR #16). L2–L6 approved 2026-12-16 as local-only work (no AWS, no cost; each a small PR with CI and security review); B-03, ADR-0014 and the AWS account stay open. **L3** KMS key policies and linter — implemented (PR #18). **L2** core-cluster network policies and linter — implemented (PR #19). **L4** client-certificate revocation on Core's internal listeners — implemented (PR #20). **L5** alarm specification and gate 22 DR drill runbook — written (below) | Gate #22 drill report |
 
 Pre-requisites still open: B-03 launch geography (needed for 1.7), ADR-0014 IaC licence (needed for 1.7), Docker Desktop for local development, AWS dev account approval (cost, CLAUDE.md §10). Checked 2026-12-16: B-03, ADR-0014 and the AWS account are still open, and HLD-O7 (RDS or Aurora Global) also decides the drill's region-loss RPO. The Docker item looks met already: Colima + Docker CLI run the Testcontainers suites, and LICENSING_REGISTER says Docker Desktop is not used (PO to confirm). Conflict for legal/PO: ADR-0014's default Terraform (BUSL-1.1) against the licence policy's "BUSL-1.1 forbidden" (the gate scans dependencies, not CLI tools).
 
@@ -133,6 +133,35 @@ Pre-requisites still open: B-03 launch geography (needed for 1.7), ADR-0014 IaC 
 **Not run / not covered:** UV-less assertions (not producible with the emulator); concurrent last-admin revocation; manual browser passkey test against `compose.yaml` (needs HTTPS or localhost and a real authenticator); Jenkins server run.
 
 **Next:** commit on request; increment 1.3 (assessment lifecycle and transition guards G1–G15). Open: platform procedure for verifying IdP email domains (with tenant provisioning).
+
+### Increment 1.7 L5 — Alarm specification and DR drill runbook (gate 22): **Written (2026-12-16; documents only)**
+
+| Item | Result |
+|---|---|
+| Decision | Product owner, 2026-12-16: local-only L2–L6 go ahead. These are specifications, not evidence: gate 22 still needs a real drill in the cell |
+| Documents | `documentation/operations/ALARMS.md`: control-plane, security, integrity, availability and observability alarms. Each states whether its signal exists today, and gaps G-01…G-09 list the code and account work they need. `DR_DRILL_RUNBOOK.md`: AZ-loss and region-loss scenarios with region isolation, observer-chosen T0 from CloudTrail, server-time RPO markers logged outside both regions, checks C1–C10 (consistency, isolation, audit chain, keys, listeners, network, alarms, security changes after the restore point, identity rebuild), abort criteria, computed result and evidence handling. `DR_DRILL_REPORT_TEMPLATE.md` |
+| Security review | `security-reviewer` subagent (L5 and L6 together): 0 critical; 5 high, 14 medium, 10 low. Fixed in the documents: H1 (audit chain after a lossy restore: now a blocking precondition needing an ADR-0017 amendment, with C4 restated), H2 (region isolation in scenario B), H3 (state backend; L6), H4 (control-plane, logging, Object Lock, replication, IAM, pgaudit, NFR-OBS-05/06, network, DNS, Bedrock and testing alarms added), H5 (restored data undoing revocations and deletions: check C9 and an offboarded synthetic tenant). Mediums and lows: S-01 marked not exported, D-01 redefined as a batcher heartbeat plus backlog, existing audit log lines alarmed, CRL state gauges as a gap, S-02/S-03 payload and region handling, tamper-resistant timing, evidence redaction, checkpoint database, identity checks, teardown, abort criteria |
+
+**Blocking decisions before the gate 22 drill:**
+- a post-restore audit procedure (ADR-0017 amendment: new chain epoch, signed list of anchors lost in the restore);
+- a dedicated restore role (not the IaC deployer);
+- S3 and Secrets Manager replication roles (L3 open item);
+- an internal CA and CRL in the DR region (CRL-capable Private CA, ADR-0018 amendment 2);
+- DR copies of signing keys, images, IaC state, CI access and the tenant directory.
+
+Gate 22 also needs B-03, HLD-O7 and question 9.
+
+**Open product-owner questions for 1.7** (copied from the 1.7 plan, 2026-12-16; still unanswered unless noted):
+1. B-03 region and DR region.
+2. ADR-0014: Terraform or OpenTofu, and the BUSL-1.1 licence-policy conflict.
+3. May a CLI be installed only for local `fmt`/`validate`?
+4. AWS dev account, budget and ownership.
+5. Production internal certificate issuer. **Answered 2026-12-16:** CRL-capable mode, AWS Private CA in general-purpose mode (ADR-0018 amendment 2, D-18).
+6. Timeouts in Core rather than IaC (answered: yes, L1).
+7. `kubeconform` as a dev tool.
+8. HLD-O7: RDS Multi-AZ or Aurora Global.
+9. SRE and independent observer for the drill.
+10. Correct the Docker prerequisite (met by Colima).
 
 ### Increment 1.7 L4 — Client-certificate revocation on Core's internal mTLS listeners: **Implemented (2026-12-16)**
 
