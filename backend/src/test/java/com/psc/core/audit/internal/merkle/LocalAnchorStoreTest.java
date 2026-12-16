@@ -66,4 +66,53 @@ class LocalAnchorStoreTest {
     assertThat(store.putIfAbsent(key, bytes("same"))).isEqualTo(AnchorStore.Put.EXISTS_DIFFERENT);
     assertThat(store.get(key)).isEmpty();
   }
+
+  @Test
+  void epochKeysAndRestoreRecordsAreAcceptedAndListed() throws IOException {
+    LocalAnchorStore store = new LocalAnchorStore(dir);
+    String epochKey = AnchorStore.key(CHAIN, 3, 1);
+    assertThat(epochKey).isEqualTo("chains/" + CHAIN + "/e0003/000000000001.json");
+    String body = "restores/1b2c3d4e-5f60-4718-9a2b-3c4d5e6f7081/body.json";
+    String sig = "restores/1b2c3d4e-5f60-4718-9a2b-3c4d5e6f7081/approvals/sre-lead.sig";
+    String step = "restores/1b2c3d4e-5f60-4718-9a2b-3c4d5e6f7081/steps/1.json";
+    for (String key : java.util.List.of(epochKey, body, sig, step)) {
+      assertThat(store.putIfAbsent(key, bytes(key))).isEqualTo(AnchorStore.Put.CREATED);
+      assertThat(store.exists(key)).isTrue();
+    }
+    assertThat(store.keys()).containsExactlyInAnyOrder(epochKey, body, sig, step);
+    assertThat(store.exists(AnchorStore.key(CHAIN, 3, 2))).isFalse();
+  }
+
+  @Test
+  void epochZeroHasOnlyTheAmendmentOneFormAndOtherKeysAreRefused() throws IOException {
+    assertThat(AnchorStore.key(CHAIN, 0, 1)).isEqualTo(AnchorStore.key(CHAIN, 1));
+    assertThat(AnchorStore.key(CHAIN, 1)).isEqualTo("chains/" + CHAIN + "/000000000001.json");
+    assertThatThrownBy(() -> AnchorStore.key(CHAIN, 10_000, 1))
+        .isInstanceOf(IllegalArgumentException.class);
+    assertThatThrownBy(() -> AnchorStore.key(CHAIN, -1, 1))
+        .isInstanceOf(IllegalArgumentException.class);
+    LocalAnchorStore store = new LocalAnchorStore(dir);
+    for (String key :
+        java.util.List.of(
+            "chains/" + CHAIN + "/e0000/000000000001.json",
+            "chains/" + CHAIN + "/e1/000000000001.json",
+            "restores/not-a-uuid/body.json",
+            "restores/1b2c3d4e-5f60-4718-9a2b-3c4d5e6f7081/other.json",
+            "restores/1b2c3d4e-5f60-4718-9a2b-3c4d5e6f7081/approvals/../body.json")) {
+      assertThatThrownBy(() -> store.putIfAbsent(key, bytes("x")))
+          .as(key)
+          .isInstanceOf(IOException.class);
+    }
+  }
+
+  @Test
+  void anythingAtANextKeyCountsAsExisting() throws IOException {
+    LocalAnchorStore store = new LocalAnchorStore(dir);
+    String key = AnchorStore.key(CHAIN, 7);
+    Path file = dir.resolve(key);
+    Files.createDirectories(file.getParent());
+    Files.createSymbolicLink(file, elsewhere.resolve("target"));
+    assertThat(store.exists(key)).as("a dangling link fails closed").isTrue();
+    assertThat(store.get(key)).isEmpty();
+  }
 }

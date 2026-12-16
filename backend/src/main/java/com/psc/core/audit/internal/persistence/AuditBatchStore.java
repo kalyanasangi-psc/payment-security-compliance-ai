@@ -9,13 +9,19 @@ import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
-/** {@code audit_batch} rows (read by the batcher and the verifier; written by the batcher). */
+/**
+ * {@code audit_batch} rows (read by the batcher and the verifier; written by the batcher). Batches
+ * belong to an epoch (ADR-0017 amendment 2): epoch 0 is every chain before any restore; within an
+ * epoch batch numbers start at 1. {@code cutAtMicros} is the server-set cut time (null in epoch 0
+ * for batches cut before amendment 2).
+ */
 public final class AuditBatchStore {
 
   /** A batch row. */
   public record Batch(
       String chain,
       UUID tenantId,
+      long epoch,
       long batchNo,
       long fromXid,
       long toXid,
@@ -26,29 +32,80 @@ public final class AuditBatchStore {
       String algorithm,
       String anchorKey,
       boolean anchored,
-      long ageSeconds) {}
+      long ageSeconds,
+      Long cutAtMicros) {}
 
   private static final String COLUMNS =
-      "SELECT chain, tenant_id, batch_no, from_xid::text, to_xid::text, leaf_count, merkle_root,"
-          + " prev_chained_root, chained_root, algorithm, anchor_key, anchored_at IS NOT NULL,"
-          + " extract(epoch FROM now() - created_at)::bigint"
+      "SELECT chain, tenant_id, epoch, batch_no, from_xid::text, to_xid::text, leaf_count,"
+          + " merkle_root, prev_chained_root, chained_root, algorithm, anchor_key,"
+          + " anchored_at IS NOT NULL, extract(epoch FROM now() - created_at)::bigint,"
+          + " (extract(epoch FROM cut_at) * 1000000)::bigint"
           + " FROM audit_batch";
 
   private AuditBatchStore() {}
 
-  public static Optional<Batch> last(Connection c, String chain) throws SQLException {
+  /** The chain's last batch in {@code epoch}, if any. */
+  public static Optional<Batch> last(Connection c, String chain, long epoch) throws SQLException {
     try (PreparedStatement s =
-        c.prepareStatement(COLUMNS + " WHERE chain = ? ORDER BY batch_no DESC LIMIT 1")) {
+        c.prepareStatement(
+            COLUMNS + " WHERE chain = ? AND epoch = ? ORDER BY batch_no DESC LIMIT 1")) {
       s.setString(1, chain);
+      s.setLong(2, epoch);
       List<Batch> rows = read(s);
       return rows.isEmpty() ? Optional.empty() : Optional.of(rows.get(0));
     }
   }
 
+  /** Every batch of the chain, ordered by epoch, then batch number. */
   public static List<Batch> chain(Connection c, String chain) throws SQLException {
-    try (PreparedStatement s = c.prepareStatement(COLUMNS + " WHERE chain = ? ORDER BY batch_no")) {
+    try (PreparedStatement s =
+        c.prepareStatement(COLUMNS + " WHERE chain = ? ORDER BY epoch, batch_no")) {
       s.setString(1, chain);
       return read(s);
+    }
+  }
+
+  /** The newest declared epoch (0 when no restore has been declared). */
+  public static long currentEpoch(Connection c) throws SQLException {
+    try (PreparedStatement s =
+            c.prepareStatement("SELECT coalesce(max(epoch), 0) FROM audit_epoch");
+        ResultSet rs = s.executeQuery()) {
+      rs.next();
+      return rs.getLong(1);
+    }
+  }
+
+  /** A declared epoch (ADR-0017 amendment 2): its target cluster and its restore record. */
+  public record Epoch(
+      long epoch, String targetCluster, String recordBodyKey, String recordBodySha256) {}
+
+  /** Declared epochs (no epoch 0), by number. */
+  public static java.util.Map<Long, Epoch> epochs(Connection c) throws SQLException {
+    java.util.Map<Long, Epoch> epochs = new java.util.TreeMap<>();
+    try (PreparedStatement s =
+            c.prepareStatement(
+                "SELECT epoch, target_cluster, record_body_key, record_body_sha256"
+                    + " FROM audit_epoch ORDER BY epoch");
+        ResultSet rs = s.executeQuery()) {
+      while (rs.next()) {
+        epochs.put(
+            rs.getLong(1),
+            new Epoch(rs.getLong(1), rs.getString(2), rs.getString(3), rs.getString(4)));
+      }
+    }
+    return epochs;
+  }
+
+  /**
+   * The connected server's cluster identity: the custom setting {@code psc.cluster_id}, set per
+   * cluster in its parameter group (IaC), never by the application (review A1 M3). Empty if unset.
+   */
+  public static String serverClusterId(Connection c) throws SQLException {
+    try (PreparedStatement s =
+            c.prepareStatement("SELECT coalesce(current_setting('psc.cluster_id', true), '')");
+        ResultSet rs = s.executeQuery()) {
+      rs.next();
+      return rs.getString(1).strip();
     }
   }
 
@@ -66,7 +123,8 @@ public final class AuditBatchStore {
 
   public static List<Batch> unanchored(Connection c) throws SQLException {
     try (PreparedStatement s =
-        c.prepareStatement(COLUMNS + " WHERE anchored_at IS NULL ORDER BY chain, batch_no")) {
+        c.prepareStatement(
+            COLUMNS + " WHERE anchored_at IS NULL ORDER BY chain, epoch, batch_no")) {
       return read(s);
     }
   }
@@ -92,13 +150,15 @@ public final class AuditBatchStore {
     }
   }
 
-  public static void markAnchored(Connection c, String chain, long batchNo) throws SQLException {
+  public static void markAnchored(Connection c, String chain, long epoch, long batchNo)
+      throws SQLException {
     try (PreparedStatement s =
         c.prepareStatement(
-            "UPDATE audit_batch SET anchored_at = now() WHERE chain = ? AND batch_no = ?"
-                + " AND anchored_at IS NULL")) {
+            "UPDATE audit_batch SET anchored_at = now() WHERE chain = ? AND epoch = ?"
+                + " AND batch_no = ? AND anchored_at IS NULL")) {
       s.setString(1, chain);
-      s.setLong(2, batchNo);
+      s.setLong(2, epoch);
+      s.setLong(3, batchNo);
       s.executeUpdate();
     }
   }
@@ -107,21 +167,35 @@ public final class AuditBatchStore {
    * Records an anchor conflict in the platform audit trail once per batch (insert-only; review 1.3b
    * M3: no new event on every run).
    */
-  public static void recordAnchorConflict(Connection c, String chain, long batchNo)
+  public static void recordAnchorConflict(Connection c, String chain, long epoch, long batchNo)
       throws SQLException {
+    // Epoch 0 events keep the amendment 1 shape (no epoch member); the unique index treats a
+    // missing epoch as 0, so conflicts of different epochs never collapse into one.
+    String details =
+        epoch == 0
+            ? "jsonb_build_object('chain', ?::text, 'batchNo', ?::bigint,"
+                + " 'reason', 'anchor_differs')"
+            : "jsonb_build_object('chain', ?::text, 'batchNo', ?::bigint,"
+                + " 'reason', 'anchor_differs', 'epoch', ?::bigint)";
     try (PreparedStatement s =
         c.prepareStatement(
             "INSERT INTO platform_audit_event (action, outcome, details)"
-                + " SELECT 'anchorAuditBatch', 'failure', jsonb_build_object('chain', ?::text,"
-                + " 'batchNo', ?::bigint, 'reason', 'anchor_differs')"
+                + " SELECT 'anchorAuditBatch', 'failure', "
+                + details
                 + " WHERE NOT EXISTS (SELECT 1 FROM platform_audit_event"
                 + " WHERE action = 'anchorAuditBatch' AND details ->> 'chain' = ?"
+                + " AND coalesce(details ->> 'epoch', '0') = ?"
                 + " AND details ->> 'batchNo' = ? AND details ->> 'reason' = 'anchor_differs')"
                 + " ON CONFLICT DO NOTHING")) {
-      s.setString(1, chain);
-      s.setLong(2, batchNo);
-      s.setString(3, chain);
-      s.setString(4, Long.toString(batchNo));
+      int i = 1;
+      s.setString(i++, chain);
+      s.setLong(i++, batchNo);
+      if (epoch != 0) {
+        s.setLong(i++, epoch);
+      }
+      s.setString(i++, chain);
+      s.setString(i++, Long.toString(epoch));
+      s.setString(i, Long.toString(batchNo));
       s.executeUpdate();
     }
   }
@@ -168,16 +242,18 @@ public final class AuditBatchStore {
                 rs.getString(1),
                 rs.getObject(2, UUID.class),
                 rs.getLong(3),
-                Long.parseLong(rs.getString(4)),
+                rs.getLong(4),
                 Long.parseLong(rs.getString(5)),
-                rs.getInt(6),
-                rs.getString(7),
+                Long.parseLong(rs.getString(6)),
+                rs.getInt(7),
                 rs.getString(8),
                 rs.getString(9),
                 rs.getString(10),
                 rs.getString(11),
-                rs.getBoolean(12),
-                rs.getLong(13)));
+                rs.getString(12),
+                rs.getBoolean(13),
+                rs.getLong(14),
+                rs.getObject(15) == null ? null : rs.getLong(15)));
       }
     }
     return rows;

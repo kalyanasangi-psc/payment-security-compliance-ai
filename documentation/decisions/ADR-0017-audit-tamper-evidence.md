@@ -39,7 +39,7 @@
 
 | | |
 |---|---|
-| Status | **Approved** 2026-12-16 by the product owner (rev 5; APPROVAL_DECISIONS D-19), after four independent security reviews (the fourth judged the design close; its five design-blocking items are fixed here). **Nothing is implemented yet.** It is a blocking precondition of the gate 22 DR drill (`operations/DR_DRILL_RUNBOOK.md` §3.3a, §5 step 4a) |
+| Status | **Approved** 2026-12-16 by the product owner (rev 5; APPROVAL_DECISIONS D-19), after four independent security reviews (the fourth judged the design close; its five design-blocking items are fixed here). **Increment A1 implemented** (see "Implementation status"); A2 and B are not. It is a blocking precondition of the gate 22 DR drill (`operations/DR_DRILL_RUNBOOK.md` §3.3a, §5 step 4a) |
 | Supersedes | Amendment 1, "Roles": "no owner policy or definer function is added". That still holds for `psc_audit` and `psc_audit_verifier`. Amendment 2 adds one definer function for `psc_audit_restore` (point 13) |
 | Sources | ADR-0017 rev 3 and amendment 1, ADR-0024, ADR-0030 §2, RELEASE_GATES 7 and 22, THREAT_MODEL TM-24/TM-62, `AuditBatcher` (`runOnce`, `anchorPending`, `batch`), `AuditSources` (boundary cap), `AuditVerifier`, `AnchorStore`, `LocalAnchorStore`, `AnchorDocument`, `AuditBatchStore`, V6 (`audit_batch`, `stamp_audit_batch`, `restrict_audit_role_events`) |
 
@@ -538,6 +538,37 @@ Amendment 1 is unchanged for epoch 0.
    - **Epochs and fencing:** a restore past an epoch; a late old-timeline anchor; a delete marker.
    - **Crashes:** a crash at every procedure step, with resume.
    - **Round-4 cases:** a frozen tuple written during the rebuild (must fail through `RESTORE_REBUILD_SESSION`); a parameter-group swap after restore (`RESTORE_REBUILD_CHANGE`); a planted `e9999` key (it must not drive numbering); a planted anchor in one chain (only that chain stops); a client-supplied `cut_at` (refused); a fail-back after a drill; an on-demand backup from a forged clone (`RESTORE_UNPROVEN`); a deleted newest snapshot copy (`RESTORE_LOSS_EXCESSIVE`); a stale restore redone from the same recovery point.
+
+### Implementation status
+
+**Increment A1 implemented (2026-12-16; branch `phase1/adr-0017-a2-epochs`).**
+- **Migration** `V18__audit_epochs.sql`:
+  - `audit_epoch` (insert-only, strictly increasing, read by the audit roles only);
+  - `audit_batch.epoch`, `cut_at` and `restore_id`, set by the database, with the primary key
+    `(chain, epoch, batch_no)`, a key/epoch CHECK and a 12-digit batch bound;
+  - batches inserted by `psc_audit` only, refused when their transaction is older than 10 s;
+  - the per-epoch conflict index.
+- **Batcher:**
+  - one transaction per batch, with the horizon as its first statement;
+  - the pre-check before anchoring (chain-scoped; outages reported as `unchecked`, not as a
+    restore);
+  - stop on an unknown restore record, or when the server's `psc.cluster_id` is not the epoch's
+    target cluster;
+  - current-epoch anchoring only;
+  - `anchorPendingOnly`;
+  - the cap halves on a stale-transaction refusal.
+- **Verifier:**
+  - per-epoch numbering and ranges;
+  - the epoch link and tail start of a new epoch's first batch checked against the declared
+    record's hash;
+  - `BATCH_IN_UNKNOWN_EPOCH`, `EPOCH_LINK_MISMATCH`, `RESTORE_RECORD_UNBOUND`;
+  - a warnings list. The verifier command exits **3 ("unverified")** while warnings remain.
+- **Implementation choice:** the cluster identity is the server's own `psc.cluster_id` setting,
+  set per cluster in its parameter group by IaC, never by application configuration.
+
+Not yet built:
+- **A2:** the `auditRestore` tool and the boundary checks.
+- **B:** the AWS adapters and controls.
 
 ### Decisions on the open questions (product owner, 2026-12-16)
 

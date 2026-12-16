@@ -107,6 +107,8 @@ psc:
       user: ${PSC_DB_AUDIT_USER:psc_audit}
       password: ${PSC_DB_AUDIT_PASSWORD:}
     anchor-dir: ${PSC_AUDIT_ANCHOR_DIR:}
+    # Once a restore epoch is declared (ADR-0017 amendment 2), batching runs only on that epoch's
+    # target cluster, identified by the server's own `psc.cluster_id` setting (parameter group, IaC).
   # Admin listener (ADR-0034): second port, workforce sessions, psc_admin database role.
   admin:
     port: ${PSC_ADMIN_PORT:8081}

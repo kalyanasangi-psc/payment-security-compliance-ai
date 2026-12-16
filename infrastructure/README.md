@@ -64,6 +64,7 @@ recorded. `live/` holds only variable files, which are reviewed like code.
 | `core_account_id`, `testing_account_id`, `ci_account_id`, `pack_signing_account_id` | Account ids per HLD §7 | `policies/kms` principals |
 | `vpc_cidr`, pod and node CIDRs, and per-zone subnet CIDRs `alb_subnet_cidr_{a,b,c}`, `parser_subnet_cidr_*`, `endpoint_subnet_cidr_*`, `business_db_subnet_cidr_*`, `checkpoint_db_subnet_cidr_*` | Network plan; groups must be disjoint and must not overlap pod or node ranges | `k8s/network-policies` |
 | `database_engine` | `rds` or `aurora-global` (HLD-O7) | `data`, DR runbook |
+| `psc_cluster_id` | Per-cluster identity, set as the custom server parameter `psc.cluster_id` in each database cluster's parameter group; the audit batcher refuses to batch unless it equals the current epoch's target cluster (ADR-0017 amendment 2) | `data` |
 | `db_session_limits` | Role defaults matching Core's `psc.db.*` / `psc.admin.db.*` (1.7 L1): `statement_timeout`, `lock_timeout`, `idle_in_transaction_session_timeout` and a transaction-age limit for every role, including `psc_owner` (migrations: `lock_timeout`), `psc_pack_admin`, `psc_audit` and `psc_audit_verifier`. Also `max_prepared_transactions = 0`, and PUBLIC execute revoked on the advisory-lock functions (ADR-0017 amendment 1) | `data` |
 | Signing-key variables (`admin_role_arn`, `signer_role_arn`, `signing_algorithm`) | Per key, from `policies/kms/manifest.json` | `kms` |
 | `tenant_id` | **Runtime only**: filled by the tenant-key provisioner, never by IaC, and validated as a UUID | provisioning |

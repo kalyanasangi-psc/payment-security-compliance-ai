@@ -7,7 +7,11 @@ import java.util.LinkedHashMap;
 import java.util.Map;
 import tools.jackson.databind.json.JsonMapper;
 
-/** The anchor content of a batch: canonical JSON of its fields (deterministic, no timestamps). */
+/**
+ * The anchor content of a batch: canonical JSON of its fields, deterministic. Epoch-0 documents are
+ * exactly the amendment 1 form (no timestamps); from epoch 1 they also carry {@code epoch} and the
+ * server-set {@code cutAt} in epoch microseconds (ADR-0017 amendment 2 point 1).
+ */
 public final class AnchorDocument {
 
   private static final JsonMapper JSON = JsonMapper.builder().build();
@@ -25,6 +29,13 @@ public final class AnchorDocument {
     doc.put("merkleRoot", b.merkleRoot());
     doc.put("prevChainedRoot", b.prevChainedRoot());
     doc.put("chainedRoot", b.chainedRoot());
+    if (b.epoch() != 0) {
+      if (b.cutAtMicros() == null) {
+        throw new IllegalStateException("a batch after epoch 0 must carry its cut time");
+      }
+      doc.put("epoch", b.epoch());
+      doc.put("cutAt", Long.toString(b.cutAtMicros()));
+    }
     return CanonicalJson.canonicalize(JSON.valueToTree(doc)).getBytes(StandardCharsets.UTF_8);
   }
 }

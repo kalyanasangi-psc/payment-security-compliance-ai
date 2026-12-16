@@ -5,18 +5,40 @@ import com.psc.core.audit.internal.persistence.AuditBatchStore.Batch;
 import com.psc.core.audit.internal.persistence.AuditSources;
 import com.psc.core.audit.internal.persistence.AuditSources.Chain;
 import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.sql.Connection;
 import java.sql.SQLException;
+import java.time.Duration;
 import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
+import java.util.TreeSet;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 /**
- * Merkle batcher (ADR-0017 rev 3 and amendment 1). Connects as {@code psc_audit}. One run: anchor
- * any committed batch still missing its anchor; take the cluster-wide lock and the snapshot
- * horizon; write one batch per chain with rows in {@code [last to_xid, boundary)}; commit; anchor.
+ * Merkle batcher (ADR-0017 rev 3, amendments 1 and 2). Connects as {@code psc_audit}. One run:
+ *
+ * <ol>
+ *   <li>take the cluster-wide lock;
+ *   <li>stop everything if an epoch has been declared for another database cluster (the identity is
+ *       the server's {@code psc.cluster_id} setting), or if the anchor store holds a restore record
+ *       this database does not know (a fail-back cluster, or a restore in progress);
+ *   <li>pre-check every chain against the anchor store: a chain with an anchor beyond its head (or
+ *       in a later epoch) is behind its anchors, as after a lossy restore, and is skipped until the
+ *       restore procedure has run (amendment 2 point 7);
+ *   <li>anchor committed batches of the current epoch still missing their anchor;
+ *   <li>write batches per chain, each in its own transaction whose first statement takes the
+ *       snapshot horizon, so the server-set cut time lies at the cut (amendment 2 point 2);
+ *   <li>anchor again.
+ * </ol>
  */
 public final class AuditBatcher {
 
@@ -26,20 +48,57 @@ public final class AuditBatcher {
     Connection open() throws SQLException;
   }
 
-  /** What a run did; {@code failures} counts anchors or chains that failed and will retry. */
+  /**
+   * What a run did. {@code failures} counts anchors or chains that failed and will retry; {@code
+   * behind} lists chains skipped because they are behind their anchors; {@code unchecked} lists
+   * chains skipped because the anchor store could not be read (an outage, not a restore); {@code
+   * stopped} is true when nothing ran because this database is not the current epoch's target
+   * cluster or does not know a restore record in the store.
+   */
   public record Result(
-      boolean locked, List<Batch> created, int anchored, int conflicts, int failures) {}
+      boolean locked,
+      List<Batch> created,
+      int anchored,
+      int conflicts,
+      int failures,
+      List<String> behind,
+      List<String> unchecked,
+      boolean stopped) {
+
+    static Result notLocked() {
+      return new Result(false, List.of(), 0, 0, 0, List.of(), List.of(), false);
+    }
+
+    static Result stoppedRun() {
+      return new Result(true, List.of(), 0, 0, 0, List.of(), List.of(), true);
+    }
+  }
+
+  private record Precheck(Set<String> behind, Set<String> unchecked, boolean unboundRecord) {
+
+    Set<String> skipped() {
+      Set<String> all = new TreeSet<>(behind);
+      all.addAll(unchecked);
+      return all;
+    }
+  }
 
   private static final Logger LOG = LoggerFactory.getLogger(AuditBatcher.class);
   private static final int MAX_BATCHES_PER_CHAIN = 10;
   private static final int LOCK_MISS_WARNING = 3;
+  private static final long FULL_LISTING_NANOS = Duration.ofHours(1).toNanos();
+  private static final Pattern CHAIN_KEY = Pattern.compile(LocalAnchorStore.CHAIN_KEY_RE);
+  private static final Pattern RESTORE_BODY =
+      Pattern.compile("^restores/" + LocalAnchorStore.UUID_RE + "/body\\.json$");
+  private static final String TOO_OLD = "psc:audit_batch_transaction_too_old";
+  private static final int MIN_CAP = 100;
 
   private final Connections connections;
   private final AnchorStore anchors;
   private final int cap;
 
-  private final java.util.concurrent.atomic.AtomicInteger lockMisses =
-      new java.util.concurrent.atomic.AtomicInteger();
+  private final AtomicInteger lockMisses = new AtomicInteger();
+  private volatile long lastFullListing = Long.MIN_VALUE;
 
   public AuditBatcher(Connections connections, AnchorStore anchors, int cap) {
     if (cap < 1) {
@@ -58,61 +117,204 @@ public final class AuditBatcher {
   public Result runOnce() throws SQLException {
     try (Connection c = connections.open()) {
       c.setAutoCommit(false);
-      // The lock comes first, so anchoring and batching never run twice at once (re-review N4).
-      boolean locked = AuditBatchStore.tryBatcherLock(c);
-      c.commit();
-      if (!locked) {
-        int misses = lockMisses.incrementAndGet();
-        if (misses >= LOCK_MISS_WARNING) {
-          LOG.warn("Audit batcher lock held elsewhere for {} consecutive runs", misses);
-        }
-        return new Result(false, List.of(), 0, 0, 0);
+      if (!lock(c)) {
+        return Result.notLocked();
       }
-      lockMisses.set(0);
       try {
         AuditSources.requireUtf8(c);
-        int[] before = anchorPending(c);
-        long horizon = AuditBatchStore.horizon(c);
-        c.commit();
+        long epoch = AuditBatchStore.currentEpoch(c);
+        Map<Long, AuditBatchStore.Epoch> epochs = AuditBatchStore.epochs(c);
+        String clusterId = AuditBatchStore.serverClusterId(c);
         List<Chain> chains = new ArrayList<>();
         chains.add(Chain.platform());
         for (var tenant : AuditSources.tenantIds(c)) {
           chains.add(Chain.tenant(tenant));
         }
         c.commit();
+        if (epoch > 0
+            && (clusterId.isEmpty() || !clusterId.equals(epochs.get(epoch).targetCluster()))) {
+          LOG.error(
+              "Audit batching stopped: this database is not the target cluster of epoch {}", epoch);
+          return Result.stoppedRun();
+        }
+        Set<String> bound = new HashSet<>();
+        epochs.values().forEach(e -> bound.add(e.recordBodyKey()));
+        Precheck check = precheck(c, chains, epoch, bound);
+        if (check.unboundRecord()) {
+          return Result.stoppedRun();
+        }
+        Set<String> skipped = check.skipped();
+        int[] before = anchorPending(c, skipped, epoch);
         List<Batch> created = new ArrayList<>();
         int failures = 0;
         for (Chain chain : chains) {
-          // One commit per chain: a failing chain never stops the others (re-review N3).
+          if (skipped.contains(chain.id())) {
+            continue;
+          }
+          // One transaction per batch: a failing batch never stops other chains (re-review N3),
+          // and each batch's horizon is taken at the start of its own transaction.
           try {
-            List<Batch> made = new ArrayList<>();
-            // A backlog drains over several batches per run, bounded (review 1.3b L2).
-            for (int i = 0; i < MAX_BATCHES_PER_CHAIN; i++) {
-              Optional<Batch> batch = batch(c, chain, horizon);
-              if (batch.isEmpty()) {
-                break;
-              }
-              made.add(batch.get());
-            }
-            c.commit();
-            created.addAll(made);
+            created.addAll(drain(c, chain, epoch));
           } catch (SQLException | IllegalStateException | ArithmeticException e) {
             rollbackQuietly(c, e);
             failures++;
             LOG.error("Audit batching failed for chain {}", chain.id(), e);
           }
         }
-        int[] after = anchorPending(c);
+        int[] after = anchorPending(c, skipped, epoch);
         return new Result(
             true,
             created,
             before[0] + after[0],
             before[1] + after[1],
-            failures + before[2] + after[2]);
+            failures + before[2] + after[2],
+            List.copyOf(check.behind()),
+            List.copyOf(check.unchecked()),
+            false);
       } finally {
         release(c);
       }
     }
+  }
+
+  /**
+   * Anchors committed, unanchored batches of every epoch without batching anything (amendment 2
+   * point 8, step 2: the restore procedure anchors the surviving batches before it fences the old
+   * timeline).
+   */
+  public Result anchorPendingOnly() throws SQLException {
+    try (Connection c = connections.open()) {
+      c.setAutoCommit(false);
+      if (!lock(c)) {
+        return Result.notLocked();
+      }
+      try {
+        AuditSources.requireUtf8(c);
+        c.commit();
+        int[] done = anchorPending(c, Set.of(), -1);
+        return new Result(true, List.of(), done[0], done[1], done[2], List.of(), List.of(), false);
+      } finally {
+        release(c);
+      }
+    }
+  }
+
+  /** The lock comes first, so anchoring and batching never run twice at once (re-review N4). */
+  private boolean lock(Connection c) throws SQLException {
+    boolean locked = AuditBatchStore.tryBatcherLock(c);
+    c.commit();
+    if (!locked) {
+      int misses = lockMisses.incrementAndGet();
+      if (misses >= LOCK_MISS_WARNING) {
+        LOG.warn("Audit batcher lock held elsewhere for {} consecutive runs", misses);
+      }
+      return false;
+    }
+    lockMisses.set(0);
+    return true;
+  }
+
+  /**
+   * Up to {@link #MAX_BATCHES_PER_CHAIN} batches for one chain, each committed on its own. A batch
+   * whose transaction outlives the database's limit is refused; the range is retried with a smaller
+   * cap, so a large backlog cannot stall the chain (review A1 M1).
+   */
+  private List<Batch> drain(Connection c, Chain chain, long epoch) throws SQLException {
+    List<Batch> made = new ArrayList<>();
+    int chainCap = cap;
+    int i = 0;
+    while (i < MAX_BATCHES_PER_CHAIN) {
+      Optional<Batch> batch;
+      try {
+        batch = batch(c, chain, epoch, chainCap);
+      } catch (SQLException e) {
+        if (!String.valueOf(e.getMessage()).contains(TOO_OLD) || chainCap <= MIN_CAP) {
+          throw e;
+        }
+        rollbackQuietly(c, e);
+        chainCap = Math.max(MIN_CAP, chainCap / 2);
+        LOG.warn(
+            "Audit batch for chain {} outlived the transaction limit; retrying with cap {}",
+            chain.id(),
+            chainCap);
+        continue;
+      }
+      c.commit();
+      if (batch.isEmpty()) {
+        break;
+      }
+      made.add(batch.get());
+      i++;
+    }
+    return made;
+  }
+
+  /**
+   * Chains behind their anchors (amendment 2 point 7). Every run checks the key after each chain's
+   * head; once an hour (and on the first run) the whole store is listed, which also finds anchors
+   * in later epochs, non-contiguous anchors beyond the head, and restore records this database does
+   * not know. A chain that cannot be checked is skipped as unchecked: an outage is not reported as
+   * a restore (review A1 M6). Only the affected chain stops; a planted anchor in one chain cannot
+   * stop the others. An unknown restore record stops everything: a restore is in progress, or this
+   * cluster is not the newest timeline (review A1 M2); only the restore role writes {@code
+   * restores/}.
+   */
+  private Precheck precheck(Connection c, List<Chain> chains, long epoch, Set<String> boundRecords)
+      throws SQLException {
+    Map<String, Long> heads = new HashMap<>();
+    for (Chain chain : chains) {
+      heads.put(
+          chain.id(), AuditBatchStore.last(c, chain.id(), epoch).map(Batch::batchNo).orElse(0L));
+    }
+    c.commit();
+    Set<String> behind = new TreeSet<>();
+    Set<String> unchecked = new TreeSet<>();
+    for (Chain chain : chains) {
+      try {
+        if (anchors.exists(AnchorStore.key(chain.id(), epoch, heads.get(chain.id()) + 1))) {
+          behind.add(chain.id());
+        }
+      } catch (IOException | UncheckedIOException | IllegalArgumentException e) {
+        unchecked.add(chain.id());
+        LOG.error("Audit pre-check could not read the anchor store for chain {}", chain.id(), e);
+      }
+    }
+    boolean unboundRecord = false;
+    long now = System.nanoTime();
+    if (lastFullListing == Long.MIN_VALUE || now - lastFullListing >= FULL_LISTING_NANOS) {
+      try {
+        for (String key : anchors.keys()) {
+          if (RESTORE_BODY.matcher(key).matches() && !boundRecords.contains(key)) {
+            unboundRecord = true;
+            LOG.error(
+                "Audit batching stopped: the anchor store holds restore record {}, which this"
+                    + " database does not know",
+                key);
+            continue;
+          }
+          Matcher m = CHAIN_KEY.matcher(key);
+          if (!m.matches() || !heads.containsKey(m.group(1))) {
+            continue;
+          }
+          long keyEpoch = m.group(2) == null ? 0 : Long.parseLong(m.group(2));
+          long batchNo = Long.parseLong(m.group(3));
+          if (keyEpoch > epoch || (keyEpoch == epoch && batchNo > heads.get(m.group(1)))) {
+            behind.add(m.group(1));
+          }
+        }
+        if (!unboundRecord) {
+          lastFullListing = now;
+        }
+      } catch (IOException | UncheckedIOException | IllegalArgumentException e) {
+        LOG.error("Audit pre-check could not list the anchor store", e);
+        chains.forEach(ch -> unchecked.add(ch.id()));
+      }
+    }
+    unchecked.removeAll(behind);
+    for (String chain : behind) {
+      LOG.error("Audit chain {} is behind its anchors: restore detected", chain);
+    }
+    return new Precheck(behind, unchecked, unboundRecord);
   }
 
   /**
@@ -143,14 +345,26 @@ public final class AuditBatcher {
     }
   }
 
-  private Optional<Batch> batch(Connection c, Chain chain, long horizon) throws SQLException {
-    Optional<Batch> last = AuditBatchStore.last(c, chain.id());
+  /** One batch in the current transaction; the horizon is its first statement. */
+  private Optional<Batch> batch(Connection c, Chain chain, long epoch, int batchCap)
+      throws SQLException {
+    long horizon = AuditBatchStore.horizon(c);
+    Optional<Batch> last = AuditBatchStore.last(c, chain.id(), epoch);
+    if (epoch > 0 && last.isEmpty()) {
+      // The first batch of a new epoch starts at the tail recorded by the restore procedure and
+      // chains from its epoch link (amendment 2 points 8 and 15); that procedure is increment A2.
+      LOG.warn(
+          "Audit chain {} has no batch in epoch {} yet; waiting for the restore procedure",
+          chain.id(),
+          epoch);
+      return Optional.empty();
+    }
     long from = last.map(Batch::toXid).orElse(0L);
     // Index probe from the chain head: no scan of the whole history (review 1.3b M4).
     if (from >= horizon || !AuditSources.hasRows(c, chain, from, horizon)) {
       return Optional.empty();
     }
-    long to = AuditSources.boundary(c, chain, from, horizon, cap);
+    long to = AuditSources.boundary(c, chain, from, horizon, batchCap);
     AuditMerkle.Builder tree = new AuditMerkle.Builder();
     AuditSources.leaves(c, chain, from, to, tree::add);
     if (tree.count() == 0) {
@@ -165,6 +379,7 @@ public final class AuditBatcher {
         new Batch(
             chain.id(),
             chain.tenantId(),
+            epoch,
             batchNo,
             from,
             to,
@@ -173,33 +388,43 @@ public final class AuditBatcher {
             prev,
             AuditMerkle.chained(prev, chain.id(), batchNo, from, to, leafCount, merkle),
             AuditMerkle.ALGORITHM,
-            AnchorStore.key(chain.id(), batchNo),
+            AnchorStore.key(chain.id(), epoch, batchNo),
             false,
-            0);
+            0,
+            null);
+    // The database sets the epoch and cut time; its CHECK ties the key to the epoch it set.
     AuditBatchStore.insert(c, batch);
     return Optional.of(batch);
   }
 
   /**
-   * Writes anchors of committed, unanchored batches, one at a time; a failing anchor is logged and
-   * retried next run without stopping the others (re-review N3). Returns {anchored, conflicts,
-   * failures}.
+   * Writes anchors of committed, unanchored batches (read back with their server-set cut time), one
+   * at a time; a failing anchor is logged and retried next run without stopping the others
+   * (re-review N3). Skipped chains are left alone, and so are batches of other epochs than {@code
+   * epoch} (-1: every epoch): after an epoch is declared, older batches belong to the restore
+   * procedure (review A1 M5). Returns {anchored, conflicts, failures}.
    */
-  private int[] anchorPending(Connection c) throws SQLException {
+  private int[] anchorPending(Connection c, Set<String> skipped, long epoch) throws SQLException {
     int anchored = 0;
     int conflicts = 0;
     int failures = 0;
     for (Batch b : AuditBatchStore.unanchored(c)) {
+      if (skipped.contains(b.chain()) || (epoch >= 0 && b.epoch() != epoch)) {
+        continue;
+      }
       try {
         AnchorStore.Put put = anchors.putIfAbsent(b.anchorKey(), AnchorDocument.of(b));
         if (put == AnchorStore.Put.EXISTS_DIFFERENT) {
           // Never overwritten: the conflict is reported once and left for investigation.
           LOG.error(
-              "Audit anchor differs from its batch: chain={} batch={}", b.chain(), b.batchNo());
-          AuditBatchStore.recordAnchorConflict(c, b.chain(), b.batchNo());
+              "Audit anchor differs from its batch: chain={} epoch={} batch={}",
+              b.chain(),
+              b.epoch(),
+              b.batchNo());
+          AuditBatchStore.recordAnchorConflict(c, b.chain(), b.epoch(), b.batchNo());
           conflicts++;
         } else {
-          AuditBatchStore.markAnchored(c, b.chain(), b.batchNo());
+          AuditBatchStore.markAnchored(c, b.chain(), b.epoch(), b.batchNo());
           anchored++;
         }
         c.commit();
@@ -207,7 +432,12 @@ public final class AuditBatcher {
         // One failing anchor never stops the others or the batching (re-review 2, N3).
         rollbackQuietly(c, e);
         failures++;
-        LOG.error("Audit anchoring failed: chain={} batch={}", b.chain(), b.batchNo(), e);
+        LOG.error(
+            "Audit anchoring failed: chain={} epoch={} batch={}",
+            b.chain(),
+            b.epoch(),
+            b.batchNo(),
+            e);
       }
     }
     c.commit();

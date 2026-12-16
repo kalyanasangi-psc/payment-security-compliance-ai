@@ -32,17 +32,28 @@ public final class AuditVerifier {
   /** One mismatch; {@code batchNo} is 0 when it concerns the whole chain. */
   public record Problem(String chain, long batchNo, String code) {}
 
-  /** Verification result. */
-  public record Report(int chains, int batches, List<Problem> problems) {
+  /**
+   * Verification result. {@code warnings} are findings that are neither a pass nor a mismatch, such
+   * as an epoch boundary that can only be checked once the restore procedure exists (ADR-0017
+   * amendment 2, increment A2). {@link #verified()} means no mismatch; {@link #complete()} also
+   * means no warning. A report with warnings is never a pass (amendment 2 point 18).
+   */
+  public record Report(int chains, int batches, List<Problem> problems, List<Problem> warnings) {
+
+    public boolean complete() {
+      return problems.isEmpty() && warnings.isEmpty();
+    }
 
     public boolean verified() {
       return problems.isEmpty();
     }
   }
 
-  private static final Pattern ANCHOR =
-      Pattern.compile(
-          "^chains/(platform|tenant:" + LocalAnchorStore.UUID_RE + ")/(\\d{12})\\.json$");
+  private static final Pattern ANCHOR = Pattern.compile(LocalAnchorStore.CHAIN_KEY_RE);
+  private static final Pattern RESTORE = Pattern.compile(LocalAnchorStore.RESTORE_KEY_RE);
+
+  /** An anchor key's chain, epoch and batch number. */
+  private record AnchorRef(String chain, long epoch, long batchNo) {}
 
   private final AuditBatcher.Connections connections;
   private final AnchorStore anchors;
@@ -75,13 +86,24 @@ public final class AuditVerifier {
 
   public Report verify() throws SQLException, IOException {
     List<Problem> problems = new ArrayList<>();
+    List<Problem> warnings = new ArrayList<>();
+    List<String> restoreBodies = new ArrayList<>();
     // Anchors are listed before the database snapshot, so an anchor written meanwhile is never
     // mistaken for one whose batch row was deleted (review 1.3b M5).
-    TreeMap<String, Long> anchorKeys = new TreeMap<>();
+    TreeMap<String, AnchorRef> anchorKeys = new TreeMap<>();
     for (String key : anchors.keys()) {
       Matcher m = ANCHOR.matcher(key);
       if (m.matches()) {
-        anchorKeys.put(key, Long.parseLong(m.group(2)));
+        anchorKeys.put(
+            key,
+            new AnchorRef(
+                m.group(1),
+                m.group(2) == null ? 0 : Long.parseLong(m.group(2)),
+                Long.parseLong(m.group(3))));
+      } else if (RESTORE.matcher(key).matches()) {
+        if (key.endsWith("/body.json")) {
+          restoreBodies.add(key);
+        }
       } else {
         problems.add(new Problem("-", 0, "UNEXPECTED_ANCHOR_KEY"));
       }
@@ -89,11 +111,13 @@ public final class AuditVerifier {
     int batches = 0;
     TreeSet<String> chains = new TreeSet<>();
     Map<String, Long> lastBatchNo = new HashMap<>();
+    Map<Long, AuditBatchStore.Epoch> epochs;
     try (Connection c = snapshot()) {
       AuditSources.requireUtf8(c);
       long horizon = AuditBatchStore.horizon(c);
+      epochs = AuditBatchStore.epochs(c);
       chains.addAll(AuditBatchStore.chains(c));
-      anchorKeys.keySet().forEach(k -> chains.add(chainOf(k)));
+      anchorKeys.values().forEach(a -> chains.add(a.chain()));
       List<UUID> tenants = AuditSources.tenantIds(c);
       tenants.forEach(t -> chains.add(Chain.tenant(t).id()));
       chains.add(Chain.platform().id());
@@ -101,12 +125,36 @@ public final class AuditVerifier {
         Chain chain = chainFor(chainId);
         List<Batch> rows = AuditBatchStore.chain(c, chainId);
         batches += rows.size();
-        lastBatchNo.put(chainId, rows.isEmpty() ? 0 : rows.get(rows.size() - 1).batchNo());
         String prev = AuditMerkle.ZERO;
         long expectedFrom = 0;
-        for (int i = 0; i < rows.size(); i++) {
-          Batch b = rows.get(i);
-          if (b.batchNo() != i + 1) {
+        long epoch = 0;
+        long index = 0;
+        for (Batch b : rows) {
+          if (b.epoch() != epoch) {
+            // First batch of a later epoch (ADR-0017 amendment 2 point 15): it starts where the
+            // chain's last batch of an earlier epoch ended, and chains from the epoch link over
+            // that batch's root and the declared restore record's hash (review A1 H1).
+            epoch = b.epoch();
+            index = 0;
+            AuditBatchStore.Epoch declared = epochs.get(epoch);
+            if (declared == null) {
+              problems.add(new Problem(chainId, b.batchNo(), "BATCH_IN_UNKNOWN_EPOCH"));
+            } else {
+              String link =
+                  AuditMerkle.epochLink(prev, chainId, epoch, declared.recordBodySha256());
+              if (!b.prevChainedRoot().equals(link)) {
+                problems.add(new Problem(chainId, b.batchNo(), "EPOCH_LINK_MISMATCH"));
+              }
+            }
+            // The tail commitment and the restore record itself are checked by the restore
+            // procedure's boundary checks (A2): until then the boundary is unverified, which the
+            // verifier command reports as status "unverified" with a non-zero exit.
+            warnings.add(new Problem(chainId, b.batchNo(), "UNVERIFIABLE_LOCALLY"));
+            prev = b.prevChainedRoot();
+          }
+          index++;
+          lastBatchNo.merge(key(chainId, epoch), b.batchNo(), Math::max);
+          if (b.batchNo() != index) {
             problems.add(new Problem(chainId, b.batchNo(), "BATCH_NUMBER_GAP"));
           }
           if (b.fromXid() != expectedFrom) {
@@ -132,7 +180,7 @@ public final class AuditVerifier {
             problems.add(new Problem(chainId, b.batchNo(), "CHAINED_ROOT_MISMATCH"));
           }
           checkAnchor(b, chained, merkle, leafCount, prev, problems);
-          anchorKeys.remove(b.anchorKey());
+          anchorKeys.remove(AnchorStore.key(b.chain(), b.epoch(), b.batchNo()));
           prev = chained;
           expectedFrom = b.toXid();
         }
@@ -140,8 +188,21 @@ public final class AuditVerifier {
       }
       c.rollback();
     }
-    orphans(anchorKeys, lastBatchNo, problems);
-    return new Report(chains.size(), batches, confirmLiveness(problems));
+    java.util.Set<String> bound = new java.util.HashSet<>();
+    epochs.values().forEach(e -> bound.add(e.recordBodyKey()));
+    for (String body : restoreBodies) {
+      if (!bound.contains(body)) {
+        // A restore record this database does not know: a restore in progress, an abandoned or
+        // superseded one, or a planted record; A2 classifies the legitimate cases (point 11).
+        problems.add(new Problem("-", 0, "RESTORE_RECORD_UNBOUND"));
+      }
+    }
+    orphans(anchorKeys, lastBatchNo, epochs, problems);
+    return new Report(chains.size(), batches, confirmLiveness(problems), List.copyOf(warnings));
+  }
+
+  private static String key(String chain, long epoch) {
+    return chain + "#" + epoch;
   }
 
   /** Keeps a liveness finding only if a fresh snapshot, taken after the delay, still shows it. */
@@ -194,26 +255,33 @@ public final class AuditVerifier {
   }
 
   /**
-   * Anchors with no batch row. One beyond the snapshot's last batch may belong to a batch that
-   * committed after the snapshot (or is not yet on the replica): it is checked again on a fresh
-   * snapshot before it is reported (M5).
+   * Anchors with no batch row. One beyond the snapshot's last batch of its epoch may belong to a
+   * batch that committed after the snapshot (or is not yet on the replica): it is checked again on
+   * a fresh snapshot before it is reported (M5). An anchor in an epoch that was never declared is
+   * {@code BATCH_IN_UNKNOWN_EPOCH} (ADR-0017 amendment 2).
    */
   private void orphans(
-      TreeMap<String, Long> remaining, Map<String, Long> lastBatchNo, List<Problem> out)
+      TreeMap<String, AnchorRef> remaining,
+      Map<String, Long> lastBatchNo,
+      Map<Long, AuditBatchStore.Epoch> epochs,
+      List<Problem> out)
       throws SQLException {
     if (remaining.isEmpty()) {
       return;
     }
     try (Connection fresh = snapshot()) {
-      for (Map.Entry<String, Long> e : remaining.entrySet()) {
-        String chain = chainOf(e.getKey());
-        boolean ahead = e.getValue() > lastBatchNo.getOrDefault(chain, 0L);
+      for (AnchorRef a : remaining.values()) {
+        if (a.epoch() > 0 && !epochs.containsKey(a.epoch())) {
+          out.add(new Problem(a.chain(), a.batchNo(), "BATCH_IN_UNKNOWN_EPOCH"));
+          continue;
+        }
+        boolean ahead = a.batchNo() > lastBatchNo.getOrDefault(key(a.chain(), a.epoch()), 0L);
         boolean nowPresent =
             ahead
-                && AuditBatchStore.chain(fresh, chain).stream()
-                    .anyMatch(b -> b.batchNo() == e.getValue());
+                && AuditBatchStore.chain(fresh, a.chain()).stream()
+                    .anyMatch(b -> b.epoch() == a.epoch() && b.batchNo() == a.batchNo());
         if (!nowPresent) {
-          out.add(new Problem(chain, e.getValue(), "BATCH_ROW_MISSING"));
+          out.add(new Problem(a.chain(), a.batchNo(), "BATCH_ROW_MISSING"));
         }
       }
       fresh.rollback();
@@ -224,10 +292,11 @@ public final class AuditVerifier {
   private void checkAnchor(
       Batch b, String chained, String merkle, int leafCount, String prev, List<Problem> problems)
       throws IOException {
-    if (!AnchorStore.key(b.chain(), b.batchNo()).equals(b.anchorKey())) {
+    String key = AnchorStore.key(b.chain(), b.epoch(), b.batchNo());
+    if (!key.equals(b.anchorKey())) {
       problems.add(new Problem(b.chain(), b.batchNo(), "ANCHOR_KEY_MISMATCH"));
     }
-    Optional<byte[]> stored = anchors.get(AnchorStore.key(b.chain(), b.batchNo()));
+    Optional<byte[]> stored = anchors.get(key);
     if (stored.isEmpty()) {
       // A batch committed moments ago may not be anchored yet (re-review N5).
       if (b.anchored() || b.ageSeconds() >= backlogLimit.toSeconds()) {
@@ -239,6 +308,7 @@ public final class AuditVerifier {
         new Batch(
             b.chain(),
             b.tenantId(),
+            b.epoch(),
             b.batchNo(),
             b.fromXid(),
             b.toXid(),
@@ -249,7 +319,8 @@ public final class AuditVerifier {
             AuditMerkle.ALGORITHM,
             b.anchorKey(),
             true,
-            0);
+            0,
+            b.cutAtMicros());
     if (!Arrays.equals(stored.get(), AnchorDocument.of(recomputed))) {
       problems.add(new Problem(b.chain(), b.batchNo(), "ANCHOR_MISMATCH"));
     }
@@ -264,14 +335,6 @@ public final class AuditVerifier {
       s.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY");
     }
     return c;
-  }
-
-  private static String chainOf(String anchorKey) {
-    Matcher m = ANCHOR.matcher(anchorKey);
-    if (!m.matches()) {
-      throw new IllegalStateException("unexpected anchor key");
-    }
-    return m.group(1);
   }
 
   /** Chain ids reaching here match the strict pattern, so the UUID always parses (L3). */
