@@ -336,6 +336,7 @@ class Peer:
     subject: str
     trusted: bool  # issued by the internal CA (a rogue CA fails the handshake)
     direct: bool = True
+    revoked: bool = False  # on the internal CA's CRL (Core 1.7 L4)
 
 
 class FakeCoreError(Exception):
@@ -571,10 +572,15 @@ class FakeCore:
     # ---------- Transport ----------
 
     def transport(
-        self, identity: Issued | None = None, *, trusted: bool = True, subject: str | None = None
+        self,
+        identity: Issued | None = None,
+        *,
+        trusted: bool = True,
+        subject: str | None = None,
+        revoked: bool = False,
     ) -> FakeTransport:
         who = identity or self.ai_identity
-        return FakeTransport(self, Peer(who.der, subject or AI_SUBJECT, trusted))
+        return FakeTransport(self, Peer(who.der, subject or AI_SUBJECT, trusted, revoked=revoked))
 
     def handle(self, path: str, headers: Mapping[str, str], body: bytes | None, peer: Peer) -> RawResponse:
         lowered = {k.lower(): v for k, v in headers.items()}
@@ -595,6 +601,9 @@ class FakeCore:
             raise TransportError("handshake refused")
         if not path.startswith("/internal/tools/"):
             raise FakeCoreError(404, "NOT_FOUND", "not_found")
+        # Core checks the leaf (issuer, usage, revocation) before the subject (1.7 L4).
+        if peer.revoked:
+            raise self._platform_refusal(401, "UNAUTHENTICATED", "certificate_revoked")
         if peer.subject != AI_SUBJECT:
             raise self._platform_refusal(401, "UNAUTHENTICATED", "unknown_subject")
         if headers.get("transfer-encoding", "").lower() == "chunked" or "content-length" not in headers:

@@ -49,6 +49,8 @@ class PipelineIntakeTest extends IntegrationTest {
 
   private static final TestCa CA = TestCa.create("psc-test-pipeline-ca");
   private static final TestCa ROGUE = TestCa.create("psc-test-rogue-ca");
+  // A scanner certificate revoked in the pipeline CA's CRL (1.7 L4).
+  private static final TestCa.Issued REVOKED_SCANNER = CA.client(SCANNER);
   private static final Path STORES = stores();
 
   @DynamicPropertySource
@@ -61,6 +63,7 @@ class PipelineIntakeTest extends IntegrationTest {
     registry.add("psc.pipeline.subjects.scanner", () -> SCANNER);
     registry.add("psc.pipeline.subjects.parser", () -> PARSER);
     registry.add("psc.pipeline.subjects.dlp", () -> DLP);
+    registry.add("psc.pipeline.crl", () -> STORES.resolve("pipeline.crl").toString());
   }
 
   private static Path stores() {
@@ -68,6 +71,13 @@ class PipelineIntakeTest extends IntegrationTest {
       Path dir = Files.createTempDirectory("psc-pipeline-tls");
       CA.writeTrustStore(dir, "trust");
       CA.server().write(dir, "server");
+      java.time.Instant now = java.time.Instant.now();
+      CA.writeCrl(
+          dir.resolve("pipeline.crl"),
+          now.minusSeconds(60),
+          now.plus(Duration.ofDays(1)),
+          1,
+          REVOKED_SCANNER.chain()[0]);
       return dir;
     } catch (IOException e) {
       throw new UncheckedIOException(e);
@@ -857,6 +867,15 @@ class PipelineIntakeTest extends IntegrationTest {
     assertThatThrownBy(() -> codeSigning.post(path, json)).isInstanceOf(IOException.class);
     assertThat(platformDenials("pipelineAuthentication", "untrusted_client_certificate"))
         .isEqualTo(wrongUsage + 1);
+
+    // A scanner certificate of the pipeline CA that the CA's CRL revokes: the chain and subject
+    // are right, but the listener refuses it on every request and audits it (1.7 L4).
+    long revoked = platformDenials("pipelineAuthentication", "certificate_revoked");
+    Caller revokedScanner = new Caller(REVOKED_SCANNER);
+    assertThat(status(revokedScanner.post(path, json), 403).path("code").asString())
+        .isEqualTo("PIPELINE_FORBIDDEN");
+    assertThat(platformDenials("pipelineAuthentication", "certificate_revoked"))
+        .isEqualTo(revoked + 1);
 
     // None of them reached the intake.
     assertThat(stage(uploadId)).isEqualTo("created");

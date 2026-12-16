@@ -51,10 +51,22 @@ is lost, and a burst of one reason can hide individual events of a real misconfi
 rest of that minute (they are still counted). Handshake refusals carry no remote address (the
 JSSE engine has no peer host); request-level refusals do.
 
-Revocation (CRL/OCSP) is not checked in 1.5c-1: stage certificates are short-lived and issued by a
-dedicated pipeline CA. The trust store must contain **only** that CA, because any certificate it
-issues with a configured subject is accepted. Deployed issuance and rotation (ACM Private CA or
-equivalent) arrive with 1.5c-2/1.7.
+**Revocation (1.7 L4).** Every request is checked against a CRL issued by the pipeline CA
+(`psc.pipeline.crl`, a DER file kept current by the deployment; required outside `local`/`test`).
+Because the check runs per request, it also covers resumed TLS sessions. Outcomes:
+- **Revoked certificate:** refused with 403 `PIPELINE_FORBIDDEN`, audited as `certificate_revoked`.
+- **CRL no longer usable** (past its next update plus `psc.internal-tls.crl-grace`, or older than
+  `psc.internal-tls.crl-max-age`): every certificate is refused with **503
+  `REVOCATION_STATUS_UNAVAILABLE`** and `Retry-After: 60`, audited as
+  `revocation_status_unknown`. This is Core's outage, so stages retry it.
+- **Replacement CRL refused** (bad signature or algorithm, another issuer, a critical CRL or entry
+  extension, an indirect entry, a lower number or older this-update, or already unusable): the
+  last good CRL is kept.
+
+OCSP is not used; delta, partitioned and indirect CRLs are not supported.
+The trust store must contain **only** the pipeline CA, because any certificate it issues with a
+configured subject is accepted. The production issuer is open. SECURITY_ARCHITECTURE names AWS
+Private CA in short-lived mode, which may not publish CRLs; see IMPLEMENTATION_STATUS 1.7 L4.
 
 ## 2. Endpoints
 
@@ -187,7 +199,8 @@ carries the fingerprint too. In-process calls with no pipeline caller have neith
 | --- | --- | --- | --- |
 | 400 | `INVALID_REQUEST` | malformed JSON, unknown field, missing required field, unknown enum value, non-UUID `uploadId` | no (never reaches the intake) |
 | 401 | `PIPELINE_UNAUTHENTICATED` | no client certificate, or leaf not valid now | yes, `pipelineAuthentication` (bounded) |
-| 403 | `PIPELINE_FORBIDDEN` | leaf not issued directly by the pipeline CA, not a client certificate, or subject not a pipeline identity | yes, `pipelineAuthentication` (bounded) |
+| 403 | `PIPELINE_FORBIDDEN` | leaf not issued directly by the pipeline CA, not a client certificate, revoked by the CA's CRL, or subject not a pipeline identity | yes, `pipelineAuthentication` (bounded) |
+| 503 | `REVOCATION_STATUS_UNAVAILABLE` | the CA's CRL can no longer be used (stale or too old); `Retry-After: 60` | yes, `pipelineAuthentication` (bounded) |
 | 403 | `PIPELINE_IDENTITY_NOT_PERMITTED` | identity may not call this operation, or may not reject at that stage | yes, `pipeline<Operation>` |
 | 403 | `FORBIDDEN` | wrong method on an internal path | no |
 | 404 | `NOT_FOUND` | path not served on this listener | no |
@@ -229,6 +242,6 @@ and transport errors with bounded backoff, then report `failed`.
   `X-Forwarded-For` for requests from internal-proxy address ranges; treat it as indicative.
 - Known follow-ups (not in 1.5c-1): quarantine-object pinning (S3 `VersionId` or deny overwrite,
   1.5c-2, section 2); write access per stage prefix (IAM, 1.5c-2); integrity check of the stored
-  cleaned object; certificate revocation; writing a pending `suppressed_refusals` summary on a
+  cleaned object; writing a pending `suppressed_refusals` summary on a
   timer and at shutdown (today it is written with the next refusal, section 1);
   refusing to start when a production marker profile is combined with `local`/`test`.

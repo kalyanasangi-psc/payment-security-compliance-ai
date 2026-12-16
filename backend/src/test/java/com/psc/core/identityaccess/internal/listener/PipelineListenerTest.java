@@ -37,6 +37,8 @@ class PipelineListenerTest {
 
   private static Path trust;
   private static Path server;
+  private static Path crl;
+  private static java.security.cert.X509Certificate revoked;
 
   private final ObjectProvider<AuditLog> audit =
       new StaticListableBeanFactory(Map.of()).getBeanProvider(AuditLog.class);
@@ -45,6 +47,15 @@ class PipelineListenerTest {
   static void stores() {
     trust = CA.writeTrustStore(dir, "trust");
     server = CA.server().write(dir, "server");
+    revoked = CA.client(SCANNER).chain()[0];
+    java.time.Instant now = java.time.Instant.now();
+    crl =
+        CA.writeCrl(
+            dir.resolve("pipeline.crl"),
+            now.minusSeconds(60),
+            now.plus(java.time.Duration.ofDays(1)),
+            1,
+            revoked);
   }
 
   private static MockEnvironment profile(String name) {
@@ -55,6 +66,16 @@ class PipelineListenerTest {
 
   private PipelineListener listener(
       String profile, Path trustStore, String trustPassword, String keyPassword, String dlp) {
+    return listener(profile, trustStore, trustPassword, keyPassword, dlp, crl);
+  }
+
+  private PipelineListener listener(
+      String profile,
+      Path trustStore,
+      String trustPassword,
+      String keyPassword,
+      String dlp,
+      Path crlFile) {
     return new PipelineListener(
         profile(profile),
         audit,
@@ -65,7 +86,25 @@ class PipelineListenerTest {
         keyPassword,
         SCANNER,
         PARSER,
-        dlp);
+        dlp,
+        crlFile == null ? "" : crlFile.toString(),
+        java.time.Duration.ofHours(1),
+        java.time.Duration.ofDays(1));
+  }
+
+  @Test
+  void outsideLocalAndTestACrlIsRequired() {
+    assertThatThrownBy(() -> listener("prod", trust, PASSWORD, PASSWORD, DLP, null))
+        .isInstanceOf(IllegalStateException.class)
+        .hasMessageContaining("psc.pipeline.crl");
+    assertThat(listener("test", trust, PASSWORD, PASSWORD, DLP, null).enabled()).isTrue();
+  }
+
+  @Test
+  void aRevokedScannerCertificateIsRefused() {
+    PipelineListener listener = listener("prod", trust, PASSWORD, PASSWORD, DLP);
+    assertThat(listener.leafProblem(revoked)).contains(CrlRevocation.REVOKED);
+    assertThat(listener.leafProblem(CA.client(SCANNER).chain()[0])).isEmpty();
   }
 
   private static Path store(String name, java.security.cert.Certificate... certificates)

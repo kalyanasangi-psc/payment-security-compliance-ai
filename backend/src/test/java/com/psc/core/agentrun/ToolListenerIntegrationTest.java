@@ -19,5 +19,6 @@ abstract class ToolListenerIntegrationTest extends IntegrationTest {
     registry.add("psc.tools.key-store", () -> STORES.resolve("server.p12").toString());
     registry.add("psc.tools.key-store-password", () -> TestCa.STORE_PASSWORD);
     registry.add("psc.tools.subject", () -> AI_SUBJECT);
+    registry.add("psc.tools.crl", () -> STORES.resolve("tools.crl").toString());
   }
 }

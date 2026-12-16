@@ -78,6 +78,7 @@ infra-check:
 	python3 -I ci-cd/scripts/kms_policy_lint.py
 	cd ai-orchestrator && $(UV) run --frozen --quiet python -I ../ci-cd/scripts/tests/test_k8s_policy_lint.py
 	cd ai-orchestrator && $(UV) run --frozen --quiet python -I ../ci-cd/scripts/k8s_policy_lint.py
+	tools/test-ca/selftest.sh
 
 secrets:
 	$(GITLEAKS) detect --config ci-cd/gitleaks.toml --redact --no-banner --exit-code 1

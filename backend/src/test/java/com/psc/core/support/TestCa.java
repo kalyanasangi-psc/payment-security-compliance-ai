@@ -219,6 +219,162 @@ public final class TestCa {
     }
   }
 
+  /**
+   * Writes a DER CRL signed by this CA (RFC 5280: CRL number, this and next update) revoking {@code
+   * revoked}, and returns the file.
+   */
+  public Path writeCrl(
+      Path file, Instant thisUpdate, Instant nextUpdate, long number, X509Certificate... revoked) {
+    return writeCrl(file, keys, thisUpdate, nextUpdate, number, revoked);
+  }
+
+  /**
+   * As {@link #writeCrl(Path, Instant, Instant, long, X509Certificate...)}, signed by {@code
+   * signer}.
+   */
+  public Path writeCrl(
+      Path file,
+      KeyPair signer,
+      Instant thisUpdate,
+      Instant nextUpdate,
+      long number,
+      X509Certificate... revoked) {
+    return writeCrl(file, signer, thisUpdate, nextUpdate, number, false, revoked);
+  }
+
+  /** A delta CRL (critical delta CRL indicator), which the listeners do not support. */
+  public Path writeDeltaCrl(Path file, Instant thisUpdate, Instant nextUpdate, long number) {
+    return writeCrl(file, keys, thisUpdate, nextUpdate, number, true);
+  }
+
+  /** Unusual CRL shapes the listeners must refuse. */
+  public enum CrlVariant {
+    /** An entry with a critical extension (invalidity date marked critical). */
+    CRITICAL_ENTRY_EXTENSION,
+    /** An entry naming another certificate issuer (indirect CRL). */
+    OTHER_CERTIFICATE_ISSUER,
+    /** Signed with SHA-1. */
+    SHA1_SIGNATURE
+  }
+
+  /** A CRL of the given unusual shape revoking {@code revoked}. */
+  public Path writeCrl(
+      Path file,
+      CrlVariant variant,
+      Instant thisUpdate,
+      Instant nextUpdate,
+      long number,
+      X509Certificate revoked) {
+    try {
+      org.bouncycastle.cert.X509v2CRLBuilder builder =
+          new org.bouncycastle.cert.jcajce.JcaX509v2CRLBuilder(
+              certificate.getSubjectX500Principal(), Date.from(thisUpdate));
+      builder.setNextUpdate(Date.from(nextUpdate));
+      builder.addExtension(
+          Extension.cRLNumber,
+          false,
+          new org.bouncycastle.asn1.x509.CRLNumber(BigInteger.valueOf(number)));
+      org.bouncycastle.asn1.x509.ExtensionsGenerator entry =
+          new org.bouncycastle.asn1.x509.ExtensionsGenerator();
+      switch (variant) {
+        case CRITICAL_ENTRY_EXTENSION ->
+            entry.addExtension(
+                Extension.invalidityDate,
+                true,
+                new org.bouncycastle.asn1.ASN1GeneralizedTime(Date.from(thisUpdate)));
+        case OTHER_CERTIFICATE_ISSUER ->
+            entry.addExtension(
+                Extension.certificateIssuer,
+                true,
+                new GeneralNames(
+                    new GeneralName(
+                        org.bouncycastle.asn1.x500.X500Name.getInstance(
+                            new X500Principal("CN=other-issuer,O=PSC Test").getEncoded()))));
+        default -> {
+          // SHA1_SIGNATURE: a plain entry; only the signature differs.
+        }
+      }
+      if (entry.isEmpty()) {
+        builder.addCRLEntry(
+            revoked.getSerialNumber(),
+            Date.from(thisUpdate),
+            org.bouncycastle.asn1.x509.CRLReason.keyCompromise);
+      } else {
+        builder.addCRLEntry(revoked.getSerialNumber(), Date.from(thisUpdate), entry.generate());
+      }
+      String algorithm = variant == CrlVariant.SHA1_SIGNATURE ? "SHA1withECDSA" : "SHA256withECDSA";
+      byte[] der =
+          builder
+              .build(new JcaContentSignerBuilder(algorithm).build(keys.getPrivate()))
+              .getEncoded();
+      return Files.write(file, der);
+    } catch (OperatorCreationException | IOException e) {
+      throw new IllegalStateException(e);
+    }
+  }
+
+  /** A self-signed CA whose key usage lacks cRLSign. */
+  public static TestCa createWithoutCrlSign(String name) {
+    KeyPair keys = keyPair();
+    X500Principal subject = new X500Principal("CN=" + name + ",O=PSC Test");
+    try {
+      X509v3CertificateBuilder builder = builder(subject, subject, keys);
+      builder.addExtension(Extension.basicConstraints, true, new BasicConstraints(0));
+      builder.addExtension(Extension.keyUsage, true, new KeyUsage(KeyUsage.keyCertSign));
+      return new TestCa(keys, sign(builder, keys));
+    } catch (IOException e) {
+      throw new IllegalStateException(e);
+    }
+  }
+
+  private Path writeCrl(
+      Path file,
+      KeyPair signer,
+      Instant thisUpdate,
+      Instant nextUpdate,
+      long number,
+      boolean delta,
+      X509Certificate... revoked) {
+    try {
+      org.bouncycastle.cert.X509v2CRLBuilder builder =
+          new org.bouncycastle.cert.jcajce.JcaX509v2CRLBuilder(
+              certificate.getSubjectX500Principal(), Date.from(thisUpdate));
+      if (nextUpdate != null) {
+        builder.setNextUpdate(Date.from(nextUpdate));
+      }
+      for (X509Certificate certificate : revoked) {
+        builder.addCRLEntry(
+            certificate.getSerialNumber(),
+            Date.from(thisUpdate),
+            org.bouncycastle.asn1.x509.CRLReason.keyCompromise);
+      }
+      if (number >= 0) {
+        builder.addExtension(
+            Extension.cRLNumber,
+            false,
+            new org.bouncycastle.asn1.x509.CRLNumber(BigInteger.valueOf(number)));
+      }
+      if (delta) {
+        builder.addExtension(
+            Extension.deltaCRLIndicator,
+            true,
+            new org.bouncycastle.asn1.x509.CRLNumber(BigInteger.ONE));
+      }
+      byte[] der =
+          builder
+              .build(new JcaContentSignerBuilder("SHA256withECDSA").build(signer.getPrivate()))
+              .getEncoded();
+      return Files.write(file, der);
+    } catch (OperatorCreationException | IOException e) {
+      throw new IllegalStateException(e);
+    }
+  }
+
+  /** A fresh EC P-256 key pair (for example to sign a CRL with the wrong key). */
+  public static KeyPair newKeyPair() {
+    return keyPair();
+  }
+
   /** A PKCS12 trust store holding only this CA's certificate. */
   public Path writeTrustStore(Path dir, String name) {
     try {

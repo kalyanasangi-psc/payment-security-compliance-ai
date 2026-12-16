@@ -141,6 +141,9 @@ psc:
       scanner: ${PSC_PIPELINE_SUBJECT_SCANNER:}
       parser: ${PSC_PIPELINE_SUBJECT_PARSER:}
       dlp: ${PSC_PIPELINE_SUBJECT_DLP:}
+    # CRL issued by the pipeline CA (DER file kept current by the deployment); revoked client
+    # certificates are refused. Required outside local/test (1.7 L4).
+    crl: ${PSC_PIPELINE_CRL:}
   # Internal tool listener (1.6a, INTERNAL_TOOL_CONTRACTS.md): fourth port, TLS 1.3, only the AI
   # service certificate (exact subject, common name ai-orchestrator) issued directly by the internal
   # CA. Required outside local/test (Core refuses to start without them).
@@ -151,6 +154,15 @@ psc:
     key-store: ${PSC_TOOLS_KEY_STORE:}
     key-store-password: ${PSC_TOOLS_KEY_STORE_PASSWORD:}
     subject: ${PSC_TOOLS_SUBJECT:}
+    # CRL issued by the internal CA; required outside local/test (1.7 L4).
+    crl: ${PSC_TOOLS_CRL:}
+  # Both listeners: how long past its next update a CRL is still used before every client
+  # certificate is refused with 503 (fail closed); at most 24 h.
+  internal-tls:
+    crl-grace: ${PSC_INTERNAL_TLS_CRL_GRACE:PT1H}
+    # A CRL older than this (this-update) is not used either; bounds a rolled-back CRL. 1 h..7 d;
+    # must exceed how often the CA republishes.
+    crl-max-age: ${PSC_INTERNAL_TLS_CRL_MAX_AGE:P1D}
   # AI runtime client (1.6b, INTERNAL_TOOL_CONTRACTS.md section 5): Core calls the AI service over
   # TLS 1.3 with its client certificate; the server is verified against the internal CA and by host
   # name. The thumbprint is the AI service's client certificate (OBO cnf binding). Required outside
