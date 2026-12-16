@@ -148,7 +148,7 @@ Pre-requisites still open: B-03 launch geography (needed for 1.7), ADR-0014 IaC 
 
 **Commands and results:** `make-ci` passed on PR #9 after both fixes. Backend suite reported at 434 tests by the 1.5d session and 437 when this commit was the base of #8; ai-orchestrator 454 tests and evidence-collection 162 tests after the CI fixes.
 
-**Repository:** after the merges, the PR branches of #8 to #13 (`phase1/1.5d-gap-closure`, `phase1/1.5d-durable-cancels`, `claude/compassionate-einstein-dbd7a7`, `docs/status-1.5d-merged`, `fix/gateway-split-pan-leading-zero`, `docs/status-gateway-test-fix`) were deleted on GitHub and locally on 2026-12-16; #8 was closed unmerged, its commit having reached `main` through #10. Only `main` remains.
+**Repository:** after the merges, the PR branches of #8 to #13 (`phase1/1.5d-gap-closure`, `phase1/1.5d-durable-cancels`, `claude/compassionate-einstein-dbd7a7`, `docs/status-1.5d-merged`, `fix/gateway-split-pan-leading-zero`, `docs/status-gateway-test-fix`) were deleted on GitHub and locally on 2026-12-16, and so was `docs/status-branch-cleanup` (#14); #8 was closed unmerged, its commit having reached `main` through #10. Only `main` remains. From here on a PR branch is deleted once its PR is merged, so later status-only PRs are not listed here one by one.
 
 **Known debt:** AI-service tombstones live in each process (lost on restart, not shared between replicas). Skipped cancels were not retried: resolved by the durable-cancel follow-up below.
 
