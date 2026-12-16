@@ -73,7 +73,10 @@ class LocalAnchorStoreTest {
     String epochKey = AnchorStore.key(CHAIN, 3, 1);
     assertThat(epochKey).isEqualTo("chains/" + CHAIN + "/e0003/000000000001.json");
     String body = "restores/1b2c3d4e-5f60-4718-9a2b-3c4d5e6f7081/body.json";
-    String sig = "restores/1b2c3d4e-5f60-4718-9a2b-3c4d5e6f7081/approvals/sre-lead.sig";
+    String sig =
+        "restores/1b2c3d4e-5f60-4718-9a2b-3c4d5e6f7081/approvals/sre-lead/"
+            + "ab".repeat(32)
+            + ".sig";
     String step = "restores/1b2c3d4e-5f60-4718-9a2b-3c4d5e6f7081/steps/1.json";
     for (String key : java.util.List.of(epochKey, body, sig, step)) {
       assertThat(store.putIfAbsent(key, bytes(key))).isEqualTo(AnchorStore.Put.CREATED);

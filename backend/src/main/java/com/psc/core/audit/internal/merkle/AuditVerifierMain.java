@@ -47,7 +47,7 @@ public final class AuditVerifierMain {
   }
 
   /** 0 = verified, 1 = mismatch, 3 = unverified (warnings only; never a pass). */
-  static int exitCode(AuditVerifier.Report result) {
+  public static int exitCode(AuditVerifier.Report result) {
     return !result.verified() ? 1 : result.complete() ? 0 : 3;
   }
 

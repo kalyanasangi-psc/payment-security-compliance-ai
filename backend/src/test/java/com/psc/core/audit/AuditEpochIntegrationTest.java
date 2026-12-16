@@ -62,7 +62,7 @@ class AuditEpochIntegrationTest {
       s.execute("CREATE SCHEMA psc AUTHORIZATION psc_owner");
       s.execute(
           "GRANT USAGE ON SCHEMA psc TO psc_app, psc_pack_admin, psc_audit, psc_audit_verifier,"
-              + " psc_admin");
+              + " psc_audit_restore, psc_admin");
     }
     Flyway.configure()
         .dataSource(url(DB), "psc_owner", "psc_owner_local_only")

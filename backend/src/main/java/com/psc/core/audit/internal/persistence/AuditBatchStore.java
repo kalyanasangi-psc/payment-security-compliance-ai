@@ -56,6 +56,33 @@ public final class AuditBatchStore {
     }
   }
 
+  /** The chain's last batch in any epoch before {@code epoch} (recovered rows included), if any. */
+  public static Optional<Batch> lastBefore(Connection c, String chain, long epoch)
+      throws SQLException {
+    try (PreparedStatement s =
+        c.prepareStatement(
+            COLUMNS
+                + " WHERE chain = ? AND epoch < ? ORDER BY epoch DESC, batch_no DESC LIMIT 1")) {
+      s.setString(1, chain);
+      s.setLong(2, epoch);
+      List<Batch> rows = read(s);
+      return rows.isEmpty() ? Optional.empty() : Optional.of(rows.get(0));
+    }
+  }
+
+  /** One batch, if it exists. */
+  public static Optional<Batch> get(Connection c, String chain, long epoch, long batchNo)
+      throws SQLException {
+    try (PreparedStatement s =
+        c.prepareStatement(COLUMNS + " WHERE chain = ? AND epoch = ? AND batch_no = ?")) {
+      s.setString(1, chain);
+      s.setLong(2, epoch);
+      s.setLong(3, batchNo);
+      List<Batch> rows = read(s);
+      return rows.isEmpty() ? Optional.empty() : Optional.of(rows.get(0));
+    }
+  }
+
   /** Every batch of the chain, ordered by epoch, then batch number. */
   public static List<Batch> chain(Connection c, String chain) throws SQLException {
     try (PreparedStatement s =
@@ -121,10 +148,16 @@ public final class AuditBatchStore {
     return chains;
   }
 
+  /**
+   * Committed batches without an anchor. Recovered rows (with a restore id) are never anchored by
+   * the batcher: the restore procedure anchors them in their own transaction (review A2a H1).
+   */
   public static List<Batch> unanchored(Connection c) throws SQLException {
     try (PreparedStatement s =
         c.prepareStatement(
-            COLUMNS + " WHERE anchored_at IS NULL ORDER BY chain, epoch, batch_no")) {
+            COLUMNS
+                + " WHERE anchored_at IS NULL AND restore_id IS NULL"
+                + " ORDER BY chain, epoch, batch_no")) {
       return read(s);
     }
   }

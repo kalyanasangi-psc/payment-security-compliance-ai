@@ -22,6 +22,8 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import tools.jackson.core.JacksonException;
+import tools.jackson.databind.JsonNode;
 
 /**
  * Merkle batcher (ADR-0017 rev 3, amendments 1 and 2). Connects as {@code psc_audit}. One run:
@@ -88,6 +90,8 @@ public final class AuditBatcher {
   private static final int LOCK_MISS_WARNING = 3;
   private static final long FULL_LISTING_NANOS = Duration.ofHours(1).toNanos();
   private static final Pattern CHAIN_KEY = Pattern.compile(LocalAnchorStore.CHAIN_KEY_RE);
+  private static final tools.jackson.databind.json.JsonMapper BODY_JSON =
+      tools.jackson.databind.json.JsonMapper.builder().build();
   private static final Pattern RESTORE_BODY =
       Pattern.compile("^restores/" + LocalAnchorStore.UUID_RE + "/body\\.json$");
   private static final String TOO_OLD = "psc:audit_batch_transaction_too_old";
@@ -137,9 +141,7 @@ public final class AuditBatcher {
               "Audit batching stopped: this database is not the target cluster of epoch {}", epoch);
           return Result.stoppedRun();
         }
-        Set<String> bound = new HashSet<>();
-        epochs.values().forEach(e -> bound.add(e.recordBodyKey()));
-        Precheck check = precheck(c, chains, epoch, bound);
+        Precheck check = precheck(c, chains, epoch, epochs);
         if (check.unboundRecord()) {
           return Result.stoppedRun();
         }
@@ -154,7 +156,8 @@ public final class AuditBatcher {
           // One transaction per batch: a failing batch never stops other chains (re-review N3),
           // and each batch's horizon is taken at the start of its own transaction.
           try {
-            created.addAll(drain(c, chain, epoch));
+            created.addAll(
+                drain(c, chain, epoch, epoch > 0 ? epochs.get(epoch).recordBodySha256() : null));
           } catch (SQLException | IllegalStateException | ArithmeticException e) {
             rollbackQuietly(c, e);
             failures++;
@@ -219,14 +222,15 @@ public final class AuditBatcher {
    * whose transaction outlives the database's limit is refused; the range is retried with a smaller
    * cap, so a large backlog cannot stall the chain (review A1 M1).
    */
-  private List<Batch> drain(Connection c, Chain chain, long epoch) throws SQLException {
+  private List<Batch> drain(Connection c, Chain chain, long epoch, String recordBodySha256)
+      throws SQLException {
     List<Batch> made = new ArrayList<>();
     int chainCap = cap;
     int i = 0;
     while (i < MAX_BATCHES_PER_CHAIN) {
       Optional<Batch> batch;
       try {
-        batch = batch(c, chain, epoch, chainCap);
+        batch = batch(c, chain, epoch, recordBodySha256, chainCap);
       } catch (SQLException e) {
         if (!String.valueOf(e.getMessage()).contains(TOO_OLD) || chainCap <= MIN_CAP) {
           throw e;
@@ -259,8 +263,11 @@ public final class AuditBatcher {
    * cluster is not the newest timeline (review A1 M2); only the restore role writes {@code
    * restores/}.
    */
-  private Precheck precheck(Connection c, List<Chain> chains, long epoch, Set<String> boundRecords)
+  private Precheck precheck(
+      Connection c, List<Chain> chains, long epoch, Map<Long, AuditBatchStore.Epoch> epochs)
       throws SQLException {
+    Set<String> boundRecords = new HashSet<>();
+    epochs.values().forEach(e -> boundRecords.add(e.recordBodyKey()));
     Map<String, Long> heads = new HashMap<>();
     for (Chain chain : chains) {
       heads.put(
@@ -283,8 +290,15 @@ public final class AuditBatcher {
     long now = System.nanoTime();
     if (lastFullListing == Long.MIN_VALUE || now - lastFullListing >= FULL_LISTING_NANOS) {
       try {
+        Set<String> listedOthers = null;
         for (String key : anchors.keys()) {
           if (RESTORE_BODY.matcher(key).matches() && !boundRecords.contains(key)) {
+            if (listedOthers == null) {
+              listedOthers = listedByDeclared(epochs);
+            }
+            if (listedOthers.contains(key)) {
+              continue;
+            }
             unboundRecord = true;
             LOG.error(
                 "Audit batching stopped: the anchor store holds restore record {}, which this"
@@ -318,6 +332,45 @@ public final class AuditBatcher {
   }
 
   /**
+   * Restore bodies that a declared epoch's record body lists among its other bodies (an abandoned
+   * attempt or a superseded timeline, amendment 2 point 11), with the hash it recorded: these are
+   * accounted for and do not stop batching (review A2a H2). The declared body itself must match the
+   * hash in {@code audit_epoch}; anything unreadable counts as not listed (fail closed).
+   */
+  private Set<String> listedByDeclared(Map<Long, AuditBatchStore.Epoch> epochs) throws IOException {
+    Set<String> listed = new HashSet<>();
+    for (AuditBatchStore.Epoch e : epochs.values()) {
+      Optional<byte[]> body = anchors.get(e.recordBodyKey());
+      if (body.isEmpty() || !sha256Hex(body.get()).equals(e.recordBodySha256())) {
+        continue;
+      }
+      try {
+        for (JsonNode other : BODY_JSON.readTree(body.get()).path("otherBodies")) {
+          String key = other.path("key").asString("");
+          Optional<byte[]> bytes = RESTORE_BODY.matcher(key).matches() ? anchors.get(key) : null;
+          if (bytes != null
+              && bytes.isPresent()
+              && sha256Hex(bytes.get()).equals(other.path("sha256").asString(""))) {
+            listed.add(key);
+          }
+        }
+      } catch (JacksonException ex) {
+        LOG.error("Audit pre-check could not read declared restore record {}", e.recordBodyKey());
+      }
+    }
+    return listed;
+  }
+
+  static String sha256Hex(byte[] bytes) {
+    try {
+      return java.util.HexFormat.of()
+          .formatHex(java.security.MessageDigest.getInstance("SHA-256").digest(bytes));
+    } catch (java.security.NoSuchAlgorithmException e) {
+      throw new IllegalStateException(e);
+    }
+  }
+
+  /**
    * Ends the run: rolls back, releases the session lock and commits, each step guarded. If the lock
    * cannot be released (for example a broken connection), the session is aborted so the server
    * drops it and its lock (re-review 2, issue 3).
@@ -345,21 +398,35 @@ public final class AuditBatcher {
     }
   }
 
-  /** One batch in the current transaction; the horizon is its first statement. */
-  private Optional<Batch> batch(Connection c, Chain chain, long epoch, int batchCap)
+  /**
+   * One batch in the current transaction; the horizon is its first statement. The first batch of a
+   * chain in a new epoch starts where the chain's last earlier batch (surviving or recovered) ended
+   * and chains from the epoch link over that batch's root and the declared record's hash (amendment
+   * 2 point 15); a chain that never had a batch starts at 0 from the zero root.
+   */
+  private Optional<Batch> batch(
+      Connection c, Chain chain, long epoch, String recordBodySha256, int batchCap)
       throws SQLException {
     long horizon = AuditBatchStore.horizon(c);
     Optional<Batch> last = AuditBatchStore.last(c, chain.id(), epoch);
-    if (epoch > 0 && last.isEmpty()) {
-      // The first batch of a new epoch starts at the tail recorded by the restore procedure and
-      // chains from its epoch link (amendment 2 points 8 and 15); that procedure is increment A2.
-      LOG.warn(
-          "Audit chain {} has no batch in epoch {} yet; waiting for the restore procedure",
-          chain.id(),
-          epoch);
-      return Optional.empty();
+    long from;
+    String prev;
+    if (last.isPresent()) {
+      from = last.get().toXid();
+      prev = last.get().chainedRoot();
+    } else if (epoch > 0) {
+      Optional<Batch> earlier = AuditBatchStore.lastBefore(c, chain.id(), epoch);
+      from = earlier.map(Batch::toXid).orElse(0L);
+      prev =
+          AuditMerkle.epochLink(
+              earlier.map(Batch::chainedRoot).orElse(AuditMerkle.ZERO),
+              chain.id(),
+              epoch,
+              recordBodySha256);
+    } else {
+      from = 0;
+      prev = AuditMerkle.ZERO;
     }
-    long from = last.map(Batch::toXid).orElse(0L);
     // Index probe from the chain head: no scan of the whole history (review 1.3b M4).
     if (from >= horizon || !AuditSources.hasRows(c, chain, from, horizon)) {
       return Optional.empty();
@@ -373,7 +440,6 @@ public final class AuditBatcher {
     }
     int leafCount = Math.toIntExact(tree.count());
     long batchNo = last.map(b -> b.batchNo() + 1).orElse(1L);
-    String prev = last.map(Batch::chainedRoot).orElse(AuditMerkle.ZERO);
     String merkle = AuditMerkle.hex(tree.root());
     Batch batch =
         new Batch(
