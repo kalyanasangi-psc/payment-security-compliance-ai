@@ -39,7 +39,7 @@
 
 | | |
 |---|---|
-| Status | **Approved** 2026-12-16 by the product owner (rev 5; APPROVAL_DECISIONS D-19), after four independent security reviews (the fourth judged the design close; its five design-blocking items are fixed here). **Increments A1 (merged) and A2a (in review) implemented** (see "Implementation status"); A2b and B are not. It is a blocking precondition of the gate 22 DR drill (`operations/DR_DRILL_RUNBOOK.md` §3.3a, §5 step 4a) |
+| Status | **Approved** 2026-12-16 by the product owner (rev 5; APPROVAL_DECISIONS D-19), after four independent security reviews (the fourth judged the design close; its five design-blocking items are fixed here). **Increments A1 and A2a implemented and merged** (see "Implementation status"); A2b and B are not. It is a blocking precondition of the gate 22 DR drill (`operations/DR_DRILL_RUNBOOK.md` §3.3a, §5 step 4a) |
 | Supersedes | Amendment 1, "Roles": "no owner policy or definer function is added". That still holds for `psc_audit` and `psc_audit_verifier`. Amendment 2 adds one definer function for `psc_audit_restore` (point 13) |
 | Sources | ADR-0017 rev 3 and amendment 1, ADR-0024, ADR-0030 §2, RELEASE_GATES 7 and 22, THREAT_MODEL TM-24/TM-62, `AuditBatcher` (`runOnce`, `anchorPending`, `batch`), `AuditSources` (boundary cap), `AuditVerifier`, `AnchorStore`, `LocalAnchorStore`, `AnchorDocument`, `AuditBatchStore`, V6 (`audit_batch`, `stamp_audit_batch`, `restrict_audit_role_events`) |
 
@@ -566,7 +566,7 @@ Amendment 1 is unchanged for epoch 0.
 - **Implementation choice:** the cluster identity is the server's own `psc.cluster_id` setting,
   set per cluster in its parameter group by IaC, never by application configuration.
 
-**Increment A2a implemented (2026-12-16; in review): the restore procedure in local mode.**
+**Increment A2a implemented and merged (2026-12-16; PR #29, merge `39b8b77`): the restore procedure in local mode.**
 - **Migration** `V19__audit_restore_role.sql`:
   - role `psc_audit_restore` (created by IaC; locally by `db/init/00-roles.sql`): reads the audit
     data, inserts recovered batches, declares epochs only through `declare_audit_epoch`;
