@@ -144,6 +144,7 @@ Pre-requisites still open: B-03 launch geography (needed for 1.7), ADR-0014 IaC 
 | AI service | A cancel of an unknown thread leaves a tombstone (15 min plus clock skew, capped at 10,000); starting a tombstoned thread answers 409 `RUN_CANCELLED` |
 | DLP | Engine 1.1.0 `scan_seams` redacts values split across ordered parts; used by the gateway before model calls and by the evidence pipeline across pages, chunks and OCR output (parser `psc-parser-1.2.0`) |
 | CI fixes before merge | `79cf631`: mypy name clash in `parser.py` (the `images` field shadowed the `images` module) and the stale parser-version test it hid. `247c3a6`: leakage gate #17 was flaky (a 6-digit corpus secret matched random ciphertext hex by chance); hex is now searched only for values of 16+ characters |
+| CI fix after merge | PR #12 (merge `99ac754`): `test_a_split_value_reaching_structured_data_withholds_it` (ai-orchestrator gateway) was flaky. It passed the second half of a random test PAN as an integer, and a leading `0` (about 1 run in 10) was dropped, so the parts no longer joined into the PAN. The test now draws a PAN whose ninth digit is not `0`; the assertions are unchanged. 100 of 100 repeated runs passed, and `make-ci` passed on the PR |
 
 **Commands and results:** `make-ci` passed on PR #9 after both fixes. Backend suite reported at 434 tests by the 1.5d session and 437 when this commit was the base of #8; ai-orchestrator 454 tests and evidence-collection 162 tests after the CI fixes.
 
