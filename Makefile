@@ -1,5 +1,7 @@
 # Local quality and security gates. The Jenkinsfile runs the same targets (increment 1.1).
 SHELL := /bin/bash
+# GNU Make 3.81 (macOS) ignores .SHELLFLAGS, so each recipe line must fail fast by itself: every
+# loop body ends in `|| exit 1`, piped loops set pipefail and multi-command lines set -e.
 .SHELLFLAGS := -eu -o pipefail -c
 export PATH := /opt/homebrew/bin:$(PATH)
 export JAVA_HOME := $(or $(JAVA_HOME),$(shell /usr/libexec/java_home -v 25 2>/dev/null))
@@ -38,7 +40,7 @@ bootstrap:
 	git config core.hooksPath .githooks
 	$(MAKE) --no-print-directory ocr-check
 	cd backend && ./gradlew --quiet help
-	for s in $(PY_SERVICES); do (cd $$s && $(UV) sync --quiet); done
+	for s in $(PY_SERVICES); do (cd $$s && $(UV) sync --quiet) || exit 1; done
 	cd frontend && $(NPM) ci --no-fund --no-audit
 	cd tools/docs && $(NPM) ci --no-fund --no-audit
 	cd tools/licence-gate && $(NPM) ci --no-fund --no-audit
@@ -53,14 +55,14 @@ ocr-check:
 lint:
 	cd backend && ./gradlew --quiet spotlessCheck checkstyleMain checkstyleTest
 	$(SDK_GRADLE) spotlessCheck checkstyleMain checkstyleTest
-	for s in $(PY_SERVICES); do (cd $$s && $(UV) run ruff check . && $(UV) run ruff format --check . && $(UV) run mypy src); done
+	for s in $(PY_SERVICES); do (cd $$s && $(UV) run ruff check . && $(UV) run ruff format --check . && $(UV) run mypy src) || exit 1; done
 	cd frontend && $(NPM) run --silent typecheck && $(NPM) run --silent lint
 	$(UV) tool run ruff check ci-cd/scripts && $(UV) tool run ruff format --check ci-cd/scripts
 
 test:
 	$(SDK_GRADLE) test
 	cd backend && ./gradlew --quiet test
-	for s in $(PY_SERVICES); do (cd $$s && $(UV) run pytest); done
+	for s in $(PY_SERVICES); do (cd $$s && $(UV) run pytest) || exit 1; done
 	cd frontend && $(NPM) test --silent
 
 # Compliance packs (FR-PACK-06, gate 18 static part): validate + lint + regression, compat, bundle.
@@ -68,7 +70,7 @@ packs:
 	$(SDK_GRADLE) installDist
 	for p in $(PACKS); do $(PSC_PACK) test compliance-packs/$$p 2>/dev/null >/dev/null || { $(PSC_PACK) test compliance-packs/$$p 2>/dev/null; exit 1; }; done
 	for p in $(PACKS); do $(PSC_PACK) compat compliance-packs/$$p 2>/dev/null >/dev/null || { $(PSC_PACK) compat compliance-packs/$$p 2>/dev/null; exit 1; }; done
-	for p in $(PACKS); do $(PSC_PACK) bundle compliance-packs/$$p --out build/packs 2>/dev/null | python3 -I -c 'import json,sys; d=json.load(sys.stdin); print(d["pack"], d["sha256"])' || exit 1; done
+	set -o pipefail; for p in $(PACKS); do $(PSC_PACK) bundle compliance-packs/$$p --out build/packs 2>/dev/null | python3 -I -c 'import json,sys; d=json.load(sys.stdin); print(d["pack"], d["sha256"])' || exit 1; done
 
 # Infrastructure policies as reviewed data (increment 1.7 L3, L2): KMS key policies and the tenant-key
 # SCP against ADR-0030 (stdlib), and Kubernetes NetworkPolicies against the reviewed flow table
@@ -102,7 +104,7 @@ sbom:
 	cp backend/build/reports/cyclonedx/application.cdx.json $(SBOM_DIR)/backend.cdx.json
 	$(SDK_GRADLE) cyclonedxBom
 	cp compliance-pack-sdk/build/reports/cyclonedx/bom.json $(SBOM_DIR)/compliance-pack-sdk.cdx.json
-	for u in $(PY_SERVICES) frontend; do $(SYFT) scan dir:$$u -q -o cyclonedx-json=$(SBOM_DIR)/$$(basename $$u).cdx.json; done
+	for u in $(PY_SERVICES) frontend; do $(SYFT) scan dir:$$u -q -o cyclonedx-json=$(SBOM_DIR)/$$(basename $$u).cdx.json || exit 1; done
 	@ls -1 $(SBOM_DIR)
 
 docs-check:
@@ -121,7 +123,7 @@ audit-verify:
 # Not yet against Core's mTLS pipeline listener (Java side in progress).
 pipeline-demo:
 	@test -n "$(CLAMAV_IMAGE)" || { echo "no pinned clamav image in compose.yaml"; exit 1; }
-	cid=$$($(DOCKER) run -d --rm -p 127.0.0.1:$(DEMO_CLAMD_PORT):3310 \
+	set -e; cid=$$($(DOCKER) run -d --rm -p 127.0.0.1:$(DEMO_CLAMD_PORT):3310 \
 	  -v $(CURDIR)/evidence-collection/clamav/clamd.conf:/etc/clamav/clamd.conf:ro $(CLAMAV_IMAGE)); \
 	trap '$(DOCKER) kill '"$$cid"' >/dev/null' EXIT; \
 	cd evidence-collection && $(UV) run python -I -m psc_evidence.pipeline.demo --clamd 127.0.0.1:$(DEMO_CLAMD_PORT) --wait 300
