@@ -1,0 +1,9 @@
+# Collectors: default deny only until their flows are designed (ADR-0023, Phase 3).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny
+  namespace: psc-collectors
+spec:
+  podSelector: {}
+  policyTypes: [Ingress, Egress]

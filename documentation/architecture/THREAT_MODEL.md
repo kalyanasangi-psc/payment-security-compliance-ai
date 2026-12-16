@@ -64,6 +64,8 @@
 | TM-26 | Edge→Admin | E | Admin APIs reached via customer hostname | L | VH | Admin APIs only on admin listener with workforce tokens (ADR-0011) | L |
 | TM-27 | Email/notifications | I | Evidence content leaked in notifications | M | M | Templates exclude evidence; DLP on rendered text (FR-NOT-03) | L |
 | TM-28 | Reports | E | Report rendering fetches remote resources (SSRF) or spreadsheet formula injection | M | M | Network-less render sandbox; formula neutralisation (ADR-0023) | L |
+| TM-60 | TB3/TB4→internet | I | Data exfiltration from AI or evidence pods through DNS queries to an attacker's domain (CoreDNS forwards to the VPC resolver, which resolves public names; NetworkPolicy and Network Firewall do not see it) | M | H | Default-deny NetworkPolicy allows only DNS to kube-dns (1.7 L2); **proposed:** Route 53 Resolver DNS Firewall allowlist for the core VPC (ADR-0021 amendment, open) | M (until DNS Firewall) |
+| TM-61 | TB3→internet | I/E | Compromised Core reaches arbitrary public hosts on 443 by presenting an allowed SNI (Network Firewall domain rules match SNI, not destination IP), including public AWS endpoints past VPC endpoint policies | L | H | Core is the only pod with internet egress, 443 only, private ranges excluded (1.7 L2); **proposed:** IP-pinned rules or a fixed identity-provider metadata host (open) | M |
 
 ## 4. AI and agentic threats
 

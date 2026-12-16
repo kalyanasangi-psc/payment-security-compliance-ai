@@ -1,0 +1,51 @@
+# One namespace per unit in the core cluster (ADR-0021 §2). Pod Security Admission "restricted"
+# is enforced, audited and warned on every namespace.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: psc-core
+  labels:
+    psc.io/unit: core
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/audit: restricted
+    pod-security.kubernetes.io/warn: restricted
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: psc-ai
+  labels:
+    psc.io/unit: ai
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/audit: restricted
+    pod-security.kubernetes.io/warn: restricted
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: psc-evidence
+  labels:
+    psc.io/unit: evidence
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/audit: restricted
+    pod-security.kubernetes.io/warn: restricted
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: psc-testing-control
+  labels:
+    psc.io/unit: testing-control
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/audit: restricted
+    pod-security.kubernetes.io/warn: restricted
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: psc-collectors
+  labels:
+    psc.io/unit: collectors
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/audit: restricted
+    pod-security.kubernetes.io/warn: restricted
