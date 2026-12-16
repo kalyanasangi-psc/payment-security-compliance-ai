@@ -47,7 +47,7 @@ For each RPO the report states two values:
      - It starts a new chain epoch, takes the restore point from AWS evidence, and recomputes
        recoverable batches.
      - It commits to the unanchored tail before any migration, and fences the old timeline.
-     - It writes a deterministic restore record, approved by two separate per-approver KMS signatures.
+     - It writes a deterministic restore record, approved by two KMS signatures bound to named people through an approver registry.
      - Without it, check C4 cannot pass after a lossy restore.
    - b. **Dedicated restore role.** Restore must not run as the IaC deployer, which can read every
      tenant's database data through the cell database key (KMS README). The restore role must be
@@ -124,20 +124,24 @@ For each RPO the report states two values:
    - Restore the newest cross-region snapshot copies of the business **and** the checkpoint
      databases (or promote the Aurora Global secondary).
    - Record each snapshot time: these bound the database RPO.
-   - Keep the describe output of the available recovery points just before the restore call; the
-     audit restore procedure needs it (ADR-0017 amendment 2, point 2).
-4a. **Audit restore procedure** (ADR-0017 amendment 2, point 7). It runs before any migration job
-    and before Core is deployed:
+   - For a point-in-time restore, the tool issues an explicit `RestoreToTime`. It derives the
+     available recovery points itself from AWS; operators supply none (ADR-0017 amendment 2,
+     points 3–5).
+4a. **Audit restore procedure** (ADR-0017 amendment 2, point 8). It is a resumable state machine and
+    runs before any migration job and before Core is deployed:
+    - record X0 and H;
+    - check the restored cluster's configuration (pgaudit, `track_commit_timestamp`, log exports,
+      no prepared transactions);
     - collect the evidence;
-    - anchor the pending batches;
-    - fence the old timeline;
+    - anchor the pending batches (`anchorPendingOnly`);
+    - fence the old timeline through the IaC epoch variable (C-04 and C-09 are expected);
     - list the anchors;
-    - recover what can be recomputed;
+    - recover batches with `to_xid ≤ X0`;
     - take the tail commitment;
-    - write the record and collect two approvals;
-    - insert the epoch row.
+    - write the record body and collect two registry-bound approvals;
+    - insert the epoch row, then unfence.
 
-    Only then run migrations and deploy Core. It must finish within 4 h of the restore event (alarm D-09).
+    Only then run migrations and deploy Core. The epoch must be declared within 4 h of the restore event (alarm D-09, `RESTORE_STALE`). CloudTrail evidence still pending validation does not hold Core back; the verifier reports `RESTORE_EVIDENCE_PENDING` until it validates.
 5. **Keys.**
    - Core decrypts in the DR region through the replica tenant keys: encrypted columns, connector
      secrets, evidence objects.
@@ -162,7 +166,7 @@ For each RPO the report states two values:
 | C1 | Row counts per tenant, both databases, against the inventory | Equal, minus only rows written after the RPO point |
 | C2 | Evidence ↔ database consistency, both directions | Every object up to the RPO point is present with the same hash. Rows pointing to objects that are not there, and objects with no row, are listed and explained by the RPO gap. No quarantine objects are replicated |
 | C3 | Tenant isolation | A synthetic user of tenant A sees nothing of tenants B or C over the API; RLS and the cross-tenant suite pass in the restored cell |
-| C4 | Audit chain (ADR-0017 amendment 2, §3.3a) | 0 mismatches up to the restore point. Every anchor beyond it is recovered or listed as lost. The new epoch verifies, including the tail commitment. No D-04 or D-09 alarm beyond the procedure's own |
+| C4 | Audit chain (ADR-0017 amendment 2, §3.3a) | 0 mismatches up to the restore point. Every anchor beyond it is recovered, lost or superseded as recorded. The new epoch verifies, including the tail commitment. No D-04 or D-09 alarm beyond the procedure's own |
 | C5 | Keys | Replica keys decrypt. No key policy differs from the reviewed template. No guarded KMS call outside the drill plan (S-02 history). No call to the primary region in Scenario B |
 | C6 | Session limits and listeners | `SHOW statement_timeout` / `lock_timeout` on Core's pools as configured (L1). The pipeline and tool listeners accept current certificates and refuse a revoked one (L4) |
 | C7 | Network policy | Reachability gate: AI cannot reach the business database or the internet; only the reviewed flows work (L2) |

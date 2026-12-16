@@ -158,11 +158,13 @@ Pre-requisites still open: B-03 launch geography (needed for 1.7), ADR-0014 IaC 
 | Security review | `security-reviewer` subagent (L5 and L6 together): 0 critical; 5 high, 14 medium, 10 low. Fixed in the documents: H1 (audit chain after a lossy restore: now a blocking precondition needing an ADR-0017 amendment, with C4 restated), H2 (region isolation in scenario B), H3 (state backend; L6), H4 (control-plane, logging, Object Lock, replication, IAM, pgaudit, NFR-OBS-05/06, network, DNS, Bedrock and testing alarms added), H5 (restored data undoing revocations and deletions: check C9 and an offboarded synthetic tenant). Mediums and lows: S-01 marked not exported, D-01 redefined as a batcher heartbeat plus backlog, existing audit log lines alarmed, CRL state gauges as a gap, S-02/S-03 payload and region handling, tamper-resistant timing, evidence redaction, checkpoint database, identity checks, teardown, abort criteria |
 
 **Blocking decisions before the gate 22 drill:**
-- a post-restore audit procedure: **ADR-0017 amendment 2 (proposed 2026-12-16, draft rev 3), awaiting product-owner approval.** Two independent security reviews.
+- a post-restore audit procedure: **ADR-0017 amendment 2 (proposed 2026-12-16, draft rev 4)**, awaiting product-owner approval. Three independent security reviews:
   - Round 1: 1 critical, 7 high, 9 medium.
-  - Round 2: 6 new high, 9 medium, mostly rules that contradicted each other, and the PITR and promotion restore points.
-  - Rev 3 addresses them with a single ordered procedure and evidence-derived restore points. It has **not** been reviewed a third time.
-  - Open: H-6 (the anchor bucket's region) as question 1; two more questions (approvers, tenant notification).
+  - Round 2: 6 high, 9 medium.
+  - Round 3: 1 critical (recovered batches above the restored next xid), 7 high, 12 medium, 11 low.
+  - Rev 4 addresses all of them. It has not been reviewed a fourth time.
+  - Open questions: anchor-bucket, approver-key and trail-bucket regions; approvers; tenant notification; the point-in-time lag.
+  - It also proposes a gate 7 wording change: a real restore restarts the 30-day window.
   - It needs implementation after approval.
 - a dedicated restore role (not the IaC deployer);
 - S3 and Secrets Manager replication roles (L3 open item);
