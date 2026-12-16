@@ -1,0 +1,114 @@
+# Alarm specification (increment 1.7 L5)
+
+| | |
+|---|---|
+| Status | **Specification only.** Nothing is deployed: the AWS account, region (B-03) and IaC tool (ADR-0014) are open |
+| Sources | ADR-0012 §7, ADR-0013, ADR-0017 (and amendment 1, rev 3), ADR-0021, ADR-0030 §2, SECURITY_ARCHITECTURE §2, NFR-AVL-01/02, NFR-OBS-05/06, THREAT_MODEL TM-53/TM-60, 1.3c review M6 (pack role guard), 1.7 L1 (session limits), 1.7 L4 (CRL revocation), RELEASE_GATES 7 and 22 |
+
+These alarms are written so that either IaC tool can implement them as CloudWatch alarms or
+EventBridge rules. The **Exists today?** column is honest about the signal behind each one.
+- **Yes:** the code emits the signal.
+- **Partly:** it is emitted but not exported, or exported but not aggregated.
+- **Needs …:** an AWS service, or the gap listed at the end.
+
+An alarm without a signal is a requirement on the code or on the account, not an alarm that can
+be built yet.
+
+## Conventions
+
+- **Severity.**
+  - **P1:** page the on-call SRE at any hour; security events also go to the security on-call.
+  - **P2:** page in working hours, ticket otherwise.
+  - **P3:** ticket only.
+- **Missing data** is treated as **breaching** for every heartbeat or state alarm (a signal that
+  stops is a failure, not silence). Log-count alarms are backed by the log-ingestion heartbeat
+  O-01, so missing logs page instead of going quiet.
+- **Regions.** Every CloudTrail/EventBridge rule is deployed in the primary **and** the DR region
+  (KMS and most control-plane events are regional), plus the organisation trail for global
+  services.
+- **Payloads.** Notifications carry only event name, event id, time, principal ARN and resource
+  ARN, through an input transformer. They never carry encryption context, request parameters,
+  tenant ids, secret names, certificate text or evidence (ADR-0013). Security alarms (S-, C-)
+  are also copied to the log-archive account.
+- **Tenant keys** are recognised from the key inventory (a lookup on the key ARN), because
+  CloudTrail events cannot be filtered on `aws:ResourceTag`.
+- Each alarm links to a runbook section. Runbooks not yet written are listed as gap G-01.
+
+## Control-plane and identity (C-)
+
+| ID | Signal | Exists today? | Condition | Severity | Action |
+|---|---|---|---|---|---|
+| C-01 | CloudTrail: `StopLogging`, `DeleteTrail`, `UpdateTrail`, `PutEventSelectors`; Config `StopConfigurationRecorder`, `DeleteConfigurationRecorder`, `DeleteDeliveryChannel`; GuardDuty `DeleteDetector`, `UpdateDetector` (disable); Security Hub `DisableSecurityHub` | Needs the organisation trail | Any event | P1 security | Detection is being switched off: treat as an active intrusion |
+| C-02 | Organizations `DetachPolicy`, `UpdatePolicy`, `DeletePolicy`, `DisablePolicyType` | Needs the organisation trail | Any event | P1 security | SCPs (the tenant-key guard among them) are being weakened; match to an approved change |
+| C-03 | CloudWatch Logs `DeleteLogGroup`, `DeleteLogStream`, `PutRetentionPolicy` lowering retention on security log groups (ADR-0017 rev 3) | Needs the trail | Any event | P1 security | Possible log destruction |
+| C-04 | S3 on the audit-anchor bucket: `PutBucketPolicy`, `PutObjectRetention`, `PutObjectLockConfiguration`, any request with `x-amz-bypass-governance-retention` (non-production uses governance mode, ADR-0017 §6) | Needs the log-archive account | Any event | P1 security | Audit anchors at risk |
+| C-05 | S3 `PutBucketReplication`, `PutBucketPolicy` on evidence buckets | Needs the trail | Any change outside an approved change | P1 security | Evidence could be sent to a foreign account |
+| C-06 | IAM `UpdateAssumeRolePolicy`, `AttachRolePolicy`, `PutRolePolicy`, `DetachRolePolicy` on `psc-core`, `psc-dlp-stage`, `psc-tenant-offboarding`, `psc-tenant-key-provisioner`, `psc-key-admin` | Needs the trail | Any event | P1 security | Assuming these roles grants tenant-key access (KMS README) |
+| C-07 | Root user sign-in or API call; AssumeRole by an unexpected principal into the roles of C-06 (TM-53) | Needs the trail | Any event | P1 security | Identify and contain |
+| C-08 | Break-glass or `psc_owner` database sessions (pgaudit, ADR-0017 §3, rev 3 (6)) | Needs pgaudit shipping | Any session outside a migration window | P1 security | Match to a ticket |
+| C-09 | IaC drift on a guarded resource: KMS keys and policies, SCPs, buckets, IAM roles above, NetworkPolicies (scheduled plan, `infrastructure/README.md` §4) | Needs the drift job | Any drift | P1 security | Someone changed a control outside IaC |
+| C-10 | GuardDuty and Security Hub findings, severity ≥ high | Needs the services | Any finding | P1 security | Triage |
+
+## Security alarms (S-)
+
+| ID | Signal | Exists today? | Condition | Severity | Action |
+|---|---|---|---|---|---|
+| S-01 | Gauge `psc.security.role_guard.last_success`: epoch seconds of the last pack-role re-check that passed (`PackAdminRoleGuard`) | **Partly.** Registered in Micrometer, but not exported: no OTLP or CloudWatch registry yet (G-05) | **Minimum across Core pods** of `now − value` > 2 × `psc.db.role-check-interval` (default 5 min, so > 10 min); also fewer reporting pods than running pods; missing data breaching | P1 security | Someone changed database roles or grants, or Core cannot reach the database. Treat it as a possible privilege escalation until explained |
+| S-01b | Core log ERROR lines starting `SECURITY: pack role check failed` / `SECURITY: owner role check failed` | **Yes** (log lines) | ≥ 1 | P1 security | As S-01, and faster than waiting for the gauge to go stale |
+| S-02 | CloudTrail on a **tenant key**: `ScheduleKeyDeletion`, `CancelKeyDeletion`, `DisableKey`, `PutKeyPolicy`, `ImportKeyMaterial`, `DeleteImportedKeyMaterial`, `DisableKeyRotation`, `UpdatePrimaryRegion`, `CreateGrant`, `CreateAlias`, `UpdateAlias`, `DeleteAlias`, `TagResource`, `UntagResource`; and `ReplicateKey` **except** by `psc-tenant-key-provisioner` to `${dr_region}` (normal onboarding) | Needs CloudTrail | Any event, successful or denied | P1 security | ADR-0030 §2: only the two-person offboarding workflow may do this. Match it to an offboarding ticket and its second approver. Otherwise treat it as a key-compromise attempt. The action list goes beyond ADR-0030 §2 as approved (the amendment is pending, KMS README) |
+| S-03 | CloudTrail `AccessDenied` caused by the tenant-key guard SCP | Needs CloudTrail and the SCP | Any event | P1 security | A principal tried a guarded action on a tenant key, or tried to use one without being Core or the DLP stage. Identify the principal from the transformed fields only |
+| S-04 | Core log: `Kept the last good <listener> CRL` (WARN, `CrlRevocation`) | **Yes** (log line, once per refused file) | ≥ 1 | P2 | The published CRL file was refused: bad signature, other issuer, rollback, or unsupported extension |
+| S-05 | Gauge per listener: CRL usable (0/1), `nextUpdate` and `thisUpdate` epoch seconds, refreshed on a timer whatever the traffic | **No** (G-07). Today there is only the transition log line `The <listener> CRL … is no longer usable` (WARN), logged once per pod and only when a request arrives | Usable = 0 on any pod, or `now > nextUpdate`; missing data breaching | P1 | Every pipeline or AI tool call gets 503. Fix CRL publishing. A log-count alarm would clear while the outage continues, so the state gauge is required |
+| S-06 | Listener refusals by reason (`pipelineAuthentication`, `agentToolAuthentication`), including `certificate_revoked`, `untrusted_client_certificate`, `unknown_subject` and token reasons | **Partly.** Audited in PostgreSQL, but there is no counter (G-02) | `certificate_revoked` ≥ 1 in 15 min (P2 security); any reason > 20 in 5 min (P2) | P2 security | A revoked or unexpected workload is calling, or something is probing the internal listeners |
+| S-07 | Bedrock: model-invocation logging enabled (AWS Config rule, ADR-0013 rev 3), or `PutModelInvocationLoggingConfiguration` called; inference outside the allowed geography or profile type (ADR-0024 §2) | Needs Config and CloudTrail | Rule non-compliant, or any call | P1 security | Disable it, or confirm the approved tenant-keyed destination |
+| S-08 | Core log: `The <listener> CRL is past its next update … grace` (WARN, once) | **Yes** (log line) | ≥ 1 | P2 | CRL publishing is late; the grace (default 1 h) is running out before S-05 |
+| S-09 | NFR-OBS-05 security events: authorization failures, kill-switch use, DLP blocks and guardrail violations | **Partly.** Audited; no metrics (G-08) | Rate above baseline, or any kill-switch use; alert within 5 min | P1/P2 | Per event type |
+| S-10 | Network: Network Firewall drop and alert rate; NetworkPolicy deny logs; WAF block spikes | Needs the cell | Spike over baseline | P2 security | Probing or a compromised pod (L2) |
+| S-11 | DNS: Resolver query logging, or DNS Firewall blocks, for names outside the allowlist from AI or evidence pods (TM-60) | Needs Resolver logging (DNS Firewall proposed) | Any blocked or unexpected domain | P1 security | Possible DNS exfiltration |
+| S-12 | Tenant-key use from the DR region outside a drill, or a replica key whose policy or tags differ from the reviewed template | Needs CloudTrail and Config | Any | P1 security | Possible misuse of the replica, or a replica the SCP does not cover |
+| S-13 | Testing: a security-group mismatch that blocked a job (ADR-0012 §7); emergency termination used | Needs the testing service (Phase 4) | Any | P1 security | Follow the testing incident runbook |
+
+## Integrity and data-protection alarms (D-)
+
+| ID | Signal | Exists today? | Condition | Severity | Action |
+|---|---|---|---|---|---|
+| D-01 | Audit batcher heartbeat (last successful run) and age of the oldest finished audit row not yet batched (as the verifier's `UNBATCHED_BACKLOG`) | **No** (G-03). The batcher also refuses to run outside local/test until the S3 Object Lock anchor adapter exists (`AuditBatchJob`; G-09) | Heartbeat older than 3 × `psc.audit.batch.interval` (default 5 min), or backlog older than 15 min; missing data breaching. Not "age of newest batch": a quiet chain writes no batch | P1 | Audit events are not being sealed |
+| D-02 | Audit verifier result (ADR-0017 amendment 1; gate 7 needs 0 mismatches over 30 days) | **No** (G-04). The verifier exits non-zero | Any mismatch, or no successful run in 26 h | P1 security | Possible audit tampering: preserve evidence and follow the incident runbook |
+| D-03 | S3 Object Lock anchor writes (log-archive account) | Needs the account and the adapter (G-09) | No anchor while D-01 shows batches being sealed | P1 | As D-01, and check the cross-account permissions |
+| D-04 | Core log: `Audit anchor differs from its batch` (`AuditBatcher`) | **Yes** (log line) | ≥ 1 | P1 security | An anchor conflicts with a rebuilt batch: tampering, or a restore without the post-restore audit procedure (DR runbook) |
+| D-05 | Core logs: `Audit anchoring failed`, `Audit batching failed for chain`, `Audit batcher lock held elsewhere for … consecutive runs` (`AuditBatcher`); `Audit batch run failed` (`AuditBatchJob`) | **Yes** (log lines) | ≥ 1 in 15 min | P2 | The batcher is failing; D-01 will follow |
+| D-06 | Evidence bucket replication to the DR region (ADR-0024; NFR-AVL-05) | Needs S3 replication metrics | Replication latency > 15 min, or failed operations > 0 | P2 | DR evidence is falling behind |
+| D-07 | Cross-region snapshot copies of **both** the business and the checkpoint databases (ADR-0024, ADR-0021 rev 2) | Needs AWS Backup or RDS events | No completed copy within 60 min minus the copy time | P1 | The region-loss RPO of 1 h is at risk |
+| D-08 | Messages older than 15 min in any dead-letter queue (NFR-OBS-06, LLD) | Needs SQS | Age of oldest message > 15 min | P2 | Stuck work |
+
+## Availability and capacity alarms (A-)
+
+| ID | Signal | Exists today? | Condition | Severity | Action |
+|---|---|---|---|---|---|
+| A-01 | Synthetic probe of portal and core APIs, every minute from two locations (NFR-AVL-01) | Needs the probes | 2 consecutive failures from both locations | P1 | Follow the availability runbook |
+| A-02 | HTTP 409 `CONCURRENT_UPDATE` (customer API) and `CONFLICT` (tool listener) from lock timeouts (1.7 L1) | **Partly**: WARN log `Database lock not available` | > 20 in 5 min | P3 | Lock contention, or a long migration (`MigrateMain` has no lock timeout; see L1 debt) |
+| A-03 | HTTP 5xx rate on Core listeners, statement timeouts (57014) included | Needs ALB and OTel metrics | > 1 % of requests over 5 min | P2 | Check database load and long statements |
+| A-04 | RDS: free storage, CPU, replica lag. Aurora: CPU, replica lag, volume bytes against the planned limit | Needs the database (HLD-O7) | Storage < 20 % (RDS); CPU > 80 % for 15 min; lag > 60 s | P2 | Capacity |
+| A-05 | AI workflow success rate (NFR-AVL-02) | Needs a metric (G-08) | Below 99.5 % over 1 h | P2 | Check the model provider and the AI service |
+
+## Observability itself (O-)
+
+| ID | Signal | Exists today? | Condition | Severity | Action |
+|---|---|---|---|---|---|
+| O-01 | Log-ingestion heartbeat per workload (a periodic log line or the ADOT pipeline metrics) | Needs the collector | No data for 5 min; missing data breaching | P1 | Every log-based alarm above is blind |
+
+## Gaps (code or runbook work these alarms need)
+
+- **G-01.** Runbooks for every alarm above, other than DR (`DR_DRILL_RUNBOOK.md`).
+- **G-02.** A counter for listener refusals by reason, using low-cardinality reasons only and no
+  certificate text.
+- **G-03.** A batcher run heartbeat and an unbatched-backlog gauge.
+- **G-04.** A verifier result metric or event.
+- **G-05.** A metrics exporter for Core (OTLP registry or the OTel Java agent, ADR-0013), plus:
+  - min-across-pods aggregation and a count of reporting pods;
+  - a test that `psc.security.role_guard.last_success` arrives in CloudWatch under the agreed name.
+- **G-06.** EventBridge input transformers and the tenant-key inventory lookup (S-02, S-03, S-12).
+- **G-07.** CRL state gauges per listener, refreshed on a timer whatever the traffic (S-05).
+- **G-08.** Metrics for the NFR-OBS-05 security events and the AI workflow success rate.
+- **G-09.** The S3 Object Lock anchor adapter, and the batcher as its own deployment (1.3b "stays
+  for 1.7").
