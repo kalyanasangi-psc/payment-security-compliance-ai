@@ -19,9 +19,8 @@ class SessionLimitsTest {
   void initSqlSetsSessionScopedMilliseconds() {
     assertThat(LIMITS.initSql())
         .isEqualTo(
-            "SELECT set_config('statement_timeout', '30000', false),"
-                + " set_config('lock_timeout', '5000', false),"
-                + " set_config('idle_in_transaction_session_timeout', '60000', false)");
+            "SET statement_timeout = 30000; SET lock_timeout = 5000;"
+                + " SET idle_in_transaction_session_timeout = 60000");
   }
 
   @Test

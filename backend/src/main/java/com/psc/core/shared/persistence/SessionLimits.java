@@ -24,7 +24,7 @@ public record SessionLimits(
   static final Duration MAX = Duration.ofMinutes(10);
 
   /** Start of every {@link #initSql()}; lets a pool be checked for the limits. */
-  static final String SQL_PREFIX = "SELECT set_config('statement_timeout', ";
+  static final String SQL_PREFIX = "SET statement_timeout = ";
 
   static final Duration MIN_STATEMENT = Duration.ofSeconds(1);
   static final Duration MIN_LOCK = Duration.ofMillis(100);
@@ -52,15 +52,17 @@ public record SessionLimits(
     }
   }
 
-  /** One statement for the pool's connection-init SQL (session scope, not transaction-local). */
+  /**
+   * The pool's connection-init SQL: three session-level {@code SET} commands (not {@code SET
+   * LOCAL}), values in milliseconds. Built from validated numbers only, never from configuration
+   * text. PgJDBC sends the three commands in one execute.
+   */
   public String initSql() {
     return SQL_PREFIX
-        + "'"
         + statementTimeout.toMillis()
-        + "', false), set_config('lock_timeout', '"
+        + "; SET lock_timeout = "
         + lockTimeout.toMillis()
-        + "', false), set_config('idle_in_transaction_session_timeout', '"
-        + idleInTransactionTimeout.toMillis()
-        + "', false)";
+        + "; SET idle_in_transaction_session_timeout = "
+        + idleInTransactionTimeout.toMillis();
   }
 }
