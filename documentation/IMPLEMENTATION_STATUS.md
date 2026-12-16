@@ -158,14 +158,14 @@ Pre-requisites still open: B-03 launch geography (needed for 1.7), ADR-0014 IaC 
 | Security review | `security-reviewer` subagent (L5 and L6 together): 0 critical; 5 high, 14 medium, 10 low. Fixed in the documents: H1 (audit chain after a lossy restore: now a blocking precondition needing an ADR-0017 amendment, with C4 restated), H2 (region isolation in scenario B), H3 (state backend; L6), H4 (control-plane, logging, Object Lock, replication, IAM, pgaudit, NFR-OBS-05/06, network, DNS, Bedrock and testing alarms added), H5 (restored data undoing revocations and deletions: check C9 and an offboarded synthetic tenant). Mediums and lows: S-01 marked not exported, D-01 redefined as a batcher heartbeat plus backlog, existing audit log lines alarmed, CRL state gauges as a gap, S-02/S-03 payload and region handling, tamper-resistant timing, evidence redaction, checkpoint database, identity checks, teardown, abort criteria |
 
 **Blocking decisions before the gate 22 drill:**
-- a post-restore audit procedure: **ADR-0017 amendment 2 (proposed 2026-12-16, draft rev 5)**, awaiting product-owner approval. Four independent security reviews:
-  - Rounds 1–3 found critical and high design issues, all fixed.
-  - Round 4 judged the design close. It found 5 design-blocking items (blue/green and logical copies; owner writes hidden during the rebuild; planted anchors stopping the platform; fail-back; client-set `cut_at`) and 7 smaller design fixes. All are applied in rev 5.
-  - The implementation-level items are recorded in the amendment.
-  - Rev 5 has not been reviewed a fifth time.
-  - Open questions: regions (also decides which recovery points count in a region loss); approvers; tenant notification; the point-in-time lag.
-  - It also proposes a gate 7 wording change.
-  - It needs implementation after approval.
+- a post-restore audit procedure: **ADR-0017 amendment 2 (rev 5), approved 2026-12-16 by the product owner (D-19)**, after four independent security reviews. Decisions:
+  - the anchor bucket, approvers' KMS keys and organisation CloudTrail bucket are in a third region of the same geography;
+  - the approvers are the platform security lead and the SRE lead;
+  - affected tenants get an active security notification;
+  - the point-in-time lag is 15 minutes;
+  - gate 7 wording added: a real lossy restore restarts the 30-day window.
+  - **Not implemented yet.** It is still a blocker for the gate 22 drill until the code and the S3/IAM controls exist.
+
 - a dedicated restore role (not the IaC deployer);
 - S3 and Secrets Manager replication roles (L3 open item);
 - an internal CA and CRL in the DR region (CRL-capable Private CA, ADR-0018 amendment 2);

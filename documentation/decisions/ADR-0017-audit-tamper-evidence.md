@@ -1,6 +1,6 @@
 # ADR-0017 — Tamper-evident audit: Merkle batches anchored to Object Lock
 
-| Status | Proposed · rev 3 · 2026-11-30 (AR-28 applied); approved through Checkpoint B (D-03); amendment 1 approved 2026-12-01; amendment 2 **proposed** 2026-12-16 |
+| Status | Proposed · rev 3 · 2026-11-30 (AR-28 applied); approved through Checkpoint B (D-03); amendment 1 approved 2026-12-01; amendment 2 approved 2026-12-16 (D-19), not yet implemented |
 |---|---|
 | Sources | P04-S21, P12-S62, M-15, M-05 |
 
@@ -35,11 +35,11 @@
 
 
 
-## Amendment 2 — Audit chains across a database restore (**Proposed · 2026-12-16; needs product-owner approval**)
+## Amendment 2 — Audit chains across a database restore (**Approved 2026-12-16; not yet implemented**)
 
 | | |
 |---|---|
-| Status | **Proposed.** Draft rev 5, after four independent security reviews (the fourth judged the design close, with five design-blocking items, fixed here). Nothing is implemented. It is a blocking precondition of the gate 22 DR drill (`operations/DR_DRILL_RUNBOOK.md` §3.3a, §5 step 4a) |
+| Status | **Approved** 2026-12-16 by the product owner (rev 5; APPROVAL_DECISIONS D-19), after four independent security reviews (the fourth judged the design close; its five design-blocking items are fixed here). **Nothing is implemented yet.** It is a blocking precondition of the gate 22 DR drill (`operations/DR_DRILL_RUNBOOK.md` §3.3a, §5 step 4a) |
 | Supersedes | Amendment 1, "Roles": "no owner policy or definer function is added". That still holds for `psc_audit` and `psc_audit_verifier`. Amendment 2 adds one definer function for `psc_audit_restore` (point 13) |
 | Sources | ADR-0017 rev 3 and amendment 1, ADR-0024, ADR-0030 §2, RELEASE_GATES 7 and 22, THREAT_MODEL TM-24/TM-62, `AuditBatcher` (`runOnce`, `anchorPending`, `batch`), `AuditSources` (boundary cap), `AuditVerifier`, `AnchorStore`, `LocalAnchorStore`, `AnchorDocument`, `AuditBatchStore`, V6 (`audit_batch`, `stamp_audit_batch`, `restrict_audit_role_events`) |
 
@@ -192,7 +192,7 @@ the cell's database (`target_cluster`). Restores used only for forensics never s
     copy jobs. Deletion of snapshot copies and recovery points is denied by SCP except to the
     lifecycle role, and is alarmed (D-10).
   - **Point-in-time restore:** R must lie within a configured maximum lag of the restore event
-    time. The lag is measured in the account per engine, and 15 minutes is proposed.
+    time. The lag is 15 minutes (decision 4 below), confirmed against the engine's measured lag in the account.
   - **Promotion:** the per-engine RPO applies. That is 1 minute with Aurora PostgreSQL managed RPO
     (`rds.global_db_rpo`). For asynchronous RDS replicas, it is the replica lag observed in the
     evidence.
@@ -354,7 +354,7 @@ disabled. So the window is controlled at the session and API level.
   Writes are allowed only under `chains/` (the batcher, current epoch) and `restores/` (the restore
   role). Non-production governance-mode buckets keep their cleanup.
 - **Creation time** is the `LastModified` of the key's oldest version, in the bucket where it was
-  first written. Whether a replica's time can count is decided with open question 1.
+  first written, which is in the third region (decision 1 below). Replica times never count.
 - **Version listing.** The verifier lists object versions. More than one version, or a delete
   marker, is `ANCHOR_VERSIONED`.
 - **D-09** needs CloudTrail S3 data events on the anchor bucket (write events). This is a cost item.
@@ -405,8 +405,7 @@ disabled. So the window is controlled at the session and API level.
   - A real lossy restore therefore restarts gate 7's 30-day zero-mismatch window, once the boundary
     verifies.
   - A boundary that passes every check is not itself a mismatch.
-  - This proposal also asks for that wording to be added to RELEASE_GATES gate 7. That is a
-    gate-text change and needs approval with this amendment.
+  - This wording is approved and added to RELEASE_GATES gate 7.
 
 **17. C4, the DR drill and tenants.**
 - **C4.** "0 mismatches up to R; every anchor beyond it recovered, lost or superseded as recorded;
@@ -540,14 +539,20 @@ Amendment 1 is unchanged for epoch 0.
    - **Crashes:** a crash at every procedure step, with resume.
    - **Round-4 cases:** a frozen tuple written during the rebuild (must fail through `RESTORE_REBUILD_SESSION`); a parameter-group swap after restore (`RESTORE_REBUILD_CHANGE`); a planted `e9999` key (it must not drive numbering); a planted anchor in one chain (only that chain stops); a client-supplied `cut_at` (refused); a fail-back after a drill; an on-demand backup from a forged clone (`RESTORE_UNPROVEN`); a deleted newest snapshot copy (`RESTORE_LOSS_EXCESSIVE`); a stale restore redone from the same recovery point.
 
-### Open questions for approval
+### Decisions on the open questions (product owner, 2026-12-16)
 
-1. **Region.** Where is the anchor bucket's home region, and where is its DR copy? A region
-   outside both cell regions is proposed. The same answer is needed for the approvers' KMS keys and
-   the organisation CloudTrail bucket, given Scenario B's isolation of the primary region.
-2. **Approvers.** Who are the two approvers for a restore: the platform security lead and the SRE
-   lead, or the key-offboarding approvers?
-3. **Tenant notice.** Should affected tenants be notified actively (as a security notification),
-   or only through their audit exports?
-4. **Point-in-time lag.** What maximum lag between a point-in-time restore's R and its event time
-   is acceptable? 15 minutes is proposed.
+1. **Region.** The anchor bucket, the approvers' KMS keys and the organisation CloudTrail bucket
+   live in a **third region in the same geography**, outside both the primary and the DR cell
+   regions (B-03 still names the regions). Consequences:
+   - Creation time is always the `LastModified` in that home bucket. Replica times never count.
+   - The gate 22 drill's region isolation exempts that region.
+   - Scenario B can run the procedure without the primary region.
+2. **Approvers.** The **platform security lead** and the **SRE lead** sign. Neither may be the
+   operator who runs the restore tool, and both are entered in the approver registry.
+3. **Tenant notice.** Affected tenants get an **active security notification** naming the restore
+   point and the lost interval, in addition to their audit and provenance exports. The notification
+   names only the tenant's own chain.
+4. **Point-in-time lag.** The maximum lag between a point-in-time restore's R and its event time is
+   **15 minutes** (point 5), to be confirmed against the engine's measured lag in the account.
+
+The gate 7 wording of point 16 is approved and added to RELEASE_GATES.

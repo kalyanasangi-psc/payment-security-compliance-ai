@@ -42,8 +42,9 @@ For each RPO the report states two values:
    - Tenant keys are multi-region, with replicas carrying the reviewed `tenant-replica` policy and
      `psc:key-class=tenant` (`infrastructure/policies/kms/`). Alarm S-12 is green.
 3. **Blocking decisions, recorded before the drill:**
-   - a. **Post-restore audit procedure:** ADR-0017 amendment 2, proposed 2026-12-16 and not yet
-     approved or implemented.
+   - a. **Post-restore audit procedure:** ADR-0017 amendment 2, approved 2026-12-16 (D-19), **not
+     yet implemented**. The anchor bucket, approvers' keys and CloudTrail bucket are in a third
+     region of the geography, so the region isolation of §5.1 exempts that region.
      - It starts a new chain epoch, takes the restore point from AWS evidence, and recomputes
        recoverable batches.
      - It commits to the unanchored tail before any migration, and fences the old timeline.

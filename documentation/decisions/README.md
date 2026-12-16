@@ -23,7 +23,7 @@
 | [ADR-0014](ADR-0014-iac-terraform-opentofu.md) | IaC tool: Terraform or OpenTofu | Proposed — **decision open** (legal) | Licence review |
 | [ADR-0015](ADR-0015-cicd-jenkins-signing.md) | Jenkins with ephemeral agents; signed artefacts and packs (amendment 1, approved 2026-12-05: interim GitHub Actions CI until Jenkins exists) | Proposed | — |
 | [ADR-0016](ADR-0016-frontend-single-app.md) | One React application with role-scoped areas | Proposed | — |
-| [ADR-0017](ADR-0017-audit-tamper-evidence.md) | Tamper-evident audit: Merkle batches anchored to Object Lock | Approved (Checkpoint B, D-03); amendment 1 approved 2026-12-01; amendment 2 (audit chains across a database restore) **proposed** 2026-12-16 | — |
+| [ADR-0017](ADR-0017-audit-tamper-evidence.md) | Tamper-evident audit: Merkle batches anchored to Object Lock | Approved (Checkpoint B, D-03); amendment 1 approved 2026-12-01; amendment 2 (audit chains across a database restore) approved 2026-12-16 (D-19), not yet implemented | — |
 | [ADR-0018](ADR-0018-ai-to-core-authorization.md) | Service identity (Private CA mTLS) and on-behalf-of tokens | Approved (Checkpoint B, D-03); amendment 1 (2026-12-08), amendment 2 CRL-capable CA (2026-12-16, D-18) | 0003 |
 | [ADR-0019](ADR-0019-architecture-model-postgresql.md) | Customer architecture model in PostgreSQL, no graph DB | Proposed | — |
 | [ADR-0020](ADR-0020-reference-architecture-deviations.md) | Recorded deviations from the master reference architecture | Proposed | Checkpoint A |

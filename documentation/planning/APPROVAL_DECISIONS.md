@@ -51,6 +51,7 @@
 
 | # | Decision | Documents | Decision |
 |---|---|---|---|
+| D-19 | ADR-0017 amendment 2 (rev 5): audit chains across a database restore. Open questions decided: the anchor bucket, approvers' KMS keys and organisation CloudTrail bucket in a third region of the same geography; approvers are the platform security lead and the SRE lead; affected tenants get an active security notification; point-in-time lag 15 minutes. Includes the gate 7 wording that a real lossy restore restarts the 30-day window | ADR-0017 amendment 2, RELEASE_GATES gate 7 | Approved 2026-12-16 by the product owner ("Approve as proposed"); not yet implemented |
 | D-18 | Workload CA in a CRL-capable mode: AWS Private CA in general-purpose mode with complete CRLs, instead of short-lived mode, so Core's internal listeners can refuse revoked certificates (1.7 L4) | ADR-0018 amendment 2, SECURITY_ARCHITECTURE §3 | Approved 2026-12-16 by the product owner ("CRL-capable CA mode") |
 
 ## 4. External blockers (not approvals, but needed to proceed)
