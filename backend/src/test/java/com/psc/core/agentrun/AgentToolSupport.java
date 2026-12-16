@@ -35,6 +35,8 @@ final class AgentToolSupport {
   static final TestCa.Issued AI = CA.client(AI_SUBJECT);
   static final TestCa.Issued AI_OTHER_KEY = CA.client(AI_SUBJECT);
   static final TestCa.Issued STRANGER = CA.client("CN=psc-stranger,OU=ai,O=PSC Test");
+  // The AI subject on a certificate the internal CA's CRL revokes (1.7 L4).
+  static final TestCa.Issued REVOKED_AI = CA.client(AI_SUBJECT);
   static final Path STORES = stores();
 
   private static final JsonMapper JSON = JsonMapper.builder().build();
@@ -50,6 +52,13 @@ final class AgentToolSupport {
       Path dir = Files.createTempDirectory("psc-tools-tls");
       CA.writeTrustStore(dir, "trust");
       CA.server().write(dir, "server");
+      java.time.Instant now = java.time.Instant.now();
+      CA.writeCrl(
+          dir.resolve("tools.crl"),
+          now.minusSeconds(60),
+          now.plus(java.time.Duration.ofDays(1)),
+          1,
+          REVOKED_AI.chain()[0]);
       return dir;
     } catch (IOException e) {
       throw new UncheckedIOException(e);

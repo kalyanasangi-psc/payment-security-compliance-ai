@@ -3,8 +3,11 @@ package com.psc.core.identityaccess.internal.listener;
 import com.psc.core.audit.AuditLog;
 import com.psc.core.shared.security.PipelineIdentity;
 import jakarta.servlet.http.HttpServletRequest;
+import java.nio.file.Path;
 import java.security.KeyStore;
 import java.security.cert.X509Certificate;
+import java.time.Clock;
+import java.time.Duration;
 import java.util.Collections;
 import java.util.EnumMap;
 import java.util.HashSet;
@@ -57,6 +60,7 @@ public class PipelineListener implements WebServerFactoryCustomizer<TomcatServle
   private final Map<PipelineIdentity, X500Principal> subjects;
   private final X500Principal anchor;
   private final RefusalAudit refusals;
+  private final CrlRevocation revocation;
 
   public PipelineListener(
       Environment environment,
@@ -68,7 +72,10 @@ public class PipelineListener implements WebServerFactoryCustomizer<TomcatServle
       @Value("${psc.pipeline.key-store-password:}") String keyStorePassword,
       @Value("${psc.pipeline.subjects.scanner:}") String scanner,
       @Value("${psc.pipeline.subjects.parser:}") String parser,
-      @Value("${psc.pipeline.subjects.dlp:}") String dlp) {
+      @Value("${psc.pipeline.subjects.dlp:}") String dlp,
+      @Value("${psc.pipeline.crl:}") String crl,
+      @Value("${psc.internal-tls.crl-grace:PT1H}") Duration crlGrace,
+      @Value("${psc.internal-tls.crl-max-age:P1D}") Duration crlMaxAge) {
     boolean localOrTest = environment.acceptsProfiles(Profiles.of("local | test"));
     this.refusals = new RefusalAudit(audit, System::nanoTime);
     if (trustStore.isBlank()) {
@@ -80,6 +87,7 @@ public class PipelineListener implements WebServerFactoryCustomizer<TomcatServle
       this.connector = null;
       this.subjects = Map.of();
       this.anchor = null;
+      this.revocation = null;
       return;
     }
     this.subjects = subjects(scanner, parser, dlp);
@@ -94,6 +102,18 @@ public class PipelineListener implements WebServerFactoryCustomizer<TomcatServle
     KeyStore trust = load(trustStore, trustStorePassword);
     X509Certificate ca = MutualTls.trustAnchor(trust, "pipeline");
     this.anchor = ca.getSubjectX500Principal();
+    if (crl.isBlank()) {
+      if (!localOrTest) {
+        throw new IllegalStateException(
+            "psc.pipeline.crl is required outside the local and test profiles");
+      }
+      LOG.warn(
+          "Pipeline listener without revocation checks: psc.pipeline.crl is not set (local/test)");
+      this.revocation = null;
+    } else {
+      this.revocation =
+          new CrlRevocation(Path.of(crl), ca, crlGrace, crlMaxAge, Clock.systemUTC(), "pipeline");
+    }
     this.connector =
         MutualTls.connector(
             port,
@@ -144,7 +164,8 @@ public class PipelineListener implements WebServerFactoryCustomizer<TomcatServle
    * carry the {@code clientAuth} extended key usage (review 1.5c M4).
    */
   Optional<String> leafProblem(X509Certificate leaf) {
-    return MutualTls.leafProblem(leaf, anchor, "issuer_not_pipeline_ca");
+    return MutualTls.leafProblem(leaf, anchor, "issuer_not_pipeline_ca")
+        .or(() -> revocation == null ? Optional.empty() : revocation.problem(leaf));
   }
 
   /** Audit details of a presented certificate: fingerprint, issuer only when it is our CA. */

@@ -62,7 +62,7 @@ This document is the control catalogue for the platform itself. It is **not** a 
 | Pack-signing key | KMS asymmetric | Pack-signing account | Pack bundle signatures | Pack-signing service after two approvals | Manual annual rotation; compromise → pack advisory process |
 | Export-signing key | KMS asymmetric | Core account | Signed evidence export manifests | Reporting/export module | Manual annual rotation; public key published out of band; manifests carry `kid` only |
 | Audit anchor bucket | S3 Object Lock (compliance) | Log-archive account | Merkle roots | Audit batcher (write once) | 7-year retention (Phase 1: local write-once directory until 1.7, ADR-0017 amendment 1) |
-| Workload CA | AWS Private CA (short-lived mode) | Shared security account | mTLS certificates | cert-manager per cluster | Certificates ≤ 24 h |
+| Workload CA | AWS Private CA (general-purpose mode, complete CRL; certificates ≤ 24 h; ADR-0018 amendment 2) | Shared security account | mTLS certificates | cert-manager per cluster | Certificates ≤ 24 h |
 | Session token signing | KMS asymmetric | Core account | Internal platform session tokens (`aud=psc-api`) | identity-access | Manual rotation, overlapping JWKS (ADR-0030) |
 | Workforce token signing | KMS asymmetric | Core account | Operator tokens (`aud=psc-admin`) | identity-access | Manual rotation |
 | OBO token signing | KMS asymmetric | Core account | OBO tokens (`aud=psc-internal-tools`, certificate-bound) | assessment-lifecycle | Manual rotation |

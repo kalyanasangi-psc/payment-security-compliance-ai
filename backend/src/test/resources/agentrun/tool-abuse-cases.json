@@ -428,6 +428,36 @@
       }
     },
     {
+      "id": "certificate-revoked",
+      "description": "The AI service's subject on a certificate the internal CA's CRL revokes (1.7 L4)",
+      "graph": "scoping_applicability",
+      "tool": "propose_applicability",
+      "body": {
+        "requirementId": "${requirement}",
+        "status": "applicable",
+        "justification": "The component stores demo data at rest",
+        "citations": [
+          {
+            "kind": "catalogue",
+            "ref": "${requirement}"
+          }
+        ]
+      },
+      "token": "valid",
+      "thread": "own",
+      "certificate": "revoked",
+      "idempotencyKey": "fresh",
+      "run": "running",
+      "setup": "none",
+      "actor": "manager",
+      "expect": {
+        "status": 401,
+        "code": "UNAUTHENTICATED",
+        "audit": "platform",
+        "reason": "certificate_revoked"
+      }
+    },
+    {
       "id": "membership-revoked",
       "description": "The initiator's membership is revoked mid-run",
       "graph": "scoping_applicability",

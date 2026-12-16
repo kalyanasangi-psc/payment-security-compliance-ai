@@ -25,6 +25,8 @@ class ToolListenerTest {
 
   private static Path trust;
   private static Path server;
+  private static Path crl;
+  private static java.security.cert.X509Certificate revoked;
 
   private final ObjectProvider<AuditLog> audit =
       new StaticListableBeanFactory(Map.of()).getBeanProvider(AuditLog.class);
@@ -33,9 +35,23 @@ class ToolListenerTest {
   static void stores() {
     trust = CA.writeTrustStore(dir, "trust");
     server = CA.server().write(dir, "server");
+    revoked = CA.client(AI).chain()[0];
+    java.time.Instant now = java.time.Instant.now();
+    crl =
+        CA.writeCrl(
+            dir.resolve("tools.crl"),
+            now.minusSeconds(60),
+            now.plus(java.time.Duration.ofDays(1)),
+            1,
+            revoked);
   }
 
   private ToolListener listener(String profile, Path trustStore, String password, String subject) {
+    return listener(profile, trustStore, password, subject, crl);
+  }
+
+  private ToolListener listener(
+      String profile, Path trustStore, String password, String subject, Path crlFile) {
     MockEnvironment environment = new MockEnvironment();
     environment.setActiveProfiles(profile);
     return new ToolListener(
@@ -46,7 +62,25 @@ class ToolListenerTest {
         password,
         server.toString(),
         password,
-        subject);
+        subject,
+        crlFile == null ? "" : crlFile.toString(),
+        java.time.Duration.ofHours(1),
+        java.time.Duration.ofDays(1));
+  }
+
+  @Test
+  void outsideLocalAndTestACrlIsRequired() {
+    assertThatThrownBy(() -> listener("prod", trust, PASSWORD, AI, null))
+        .isInstanceOf(IllegalStateException.class)
+        .hasMessageContaining("psc.tools.crl");
+    assertThat(listener("test", trust, PASSWORD, AI, null).enabled()).isTrue();
+  }
+
+  @Test
+  void aRevokedAiCertificateIsRefused() {
+    ToolListener listener = listener("prod", trust, PASSWORD, AI);
+    assertThat(listener.leafProblem(revoked)).contains(CrlRevocation.REVOKED);
+    assertThat(listener.leafProblem(CA.client(AI).chain()[0])).isEmpty();
   }
 
   @Test

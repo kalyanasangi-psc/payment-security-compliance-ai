@@ -46,6 +46,7 @@ class World:
     ai_other_key: Issued
     stranger: Issued
     rogue: Issued
+    revoked: Issued
     core: FakeCore
     a: Tenant
     b: Tenant
@@ -61,6 +62,8 @@ class World:
             return Peer(self.stranger.der, "CN=stranger,O=PSC Test", True)
         if certificate == "rogue_ca":
             return Peer(self.rogue.der, AI_SUBJECT, False)
+        if certificate == "revoked":
+            return Peer(self.revoked.der, AI_SUBJECT, True, revoked=True)
         raise ValueError(certificate)
 
     def identity(self, certificate: str) -> Issued:
@@ -69,6 +72,7 @@ class World:
             "ai_other_key": self.ai_other_key,
             "stranger": self.stranger,
             "rogue_ca": self.rogue,
+            "revoked": self.revoked,
         }[certificate]
 
 
@@ -118,6 +122,7 @@ def build_world(ca: TestCa | None = None) -> World:
         ca.client(AI_SUBJECT),
         ca.client("CN=stranger,O=PSC Test"),
         rogue_ca.client(AI_SUBJECT),
+        ca.client(AI_SUBJECT),
         core,
         a,
         b,

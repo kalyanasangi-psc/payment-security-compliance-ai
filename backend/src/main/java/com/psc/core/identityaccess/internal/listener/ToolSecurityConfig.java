@@ -54,6 +54,16 @@ import org.springframework.web.filter.OncePerRequestFilter;
 @Configuration
 class ToolSecurityConfig {
 
+  /**
+   * Status of a certificate refusal: 503 when the revocation list cannot be used (our outage, which
+   * the AI service retries), 401 otherwise (1.7 L4).
+   */
+  static HttpStatus refusalStatus(String reason) {
+    return CrlRevocation.UNKNOWN.equals(reason)
+        ? HttpStatus.SERVICE_UNAVAILABLE
+        : HttpStatus.UNAUTHORIZED;
+  }
+
   /** Tool inputs are small JSON documents (INTERNAL_TOOL_CONTRACTS §1). */
   static final long MAX_BODY_BYTES = 64 * 1024;
 
@@ -149,7 +159,8 @@ class ToolSecurityConfig {
       }
       Optional<String> problem = tools.leafProblem(leaf);
       if (problem.isPresent()) {
-        refuse(request, response, problem.get(), who);
+        // A CRL that is no longer usable is our outage, not the caller's fault: 503, retried.
+        refuse(request, response, refusalStatus(problem.get()), problem.get(), who);
         return;
       }
       if (!tools.isAiService(leaf)) {
@@ -274,6 +285,14 @@ class ToolSecurityConfig {
             problems.write(response, status, "PAYLOAD_TOO_LARGE", "Request body too large");
         case LENGTH_REQUIRED ->
             problems.write(response, status, "LENGTH_REQUIRED", "Content-Length is required");
+        case SERVICE_UNAVAILABLE -> {
+          response.setHeader("Retry-After", PipelineSecurityConfig.RETRY_AFTER_SECONDS);
+          problems.write(
+              response,
+              status,
+              "REVOCATION_STATUS_UNAVAILABLE",
+              "Certificate revocation status is unavailable; retry later");
+        }
         default ->
             problems.write(
                 response,

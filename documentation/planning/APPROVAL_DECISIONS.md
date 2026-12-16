@@ -47,6 +47,12 @@
 | PD-06 | Global Bedrock inference profiles denied by default | ADR-0024 | Yes | Approved (yes) |
 | PD-07 | TSP / 3DS Core exclusion: permanent or deferred? (currently "deferred, no target release") | SD-01 | Your choice | Unchanged: deferred, no target release (no choice given) |
 
+## 3a. Decisions after Checkpoint B (increment 1.7)
+
+| # | Decision | Documents | Decision |
+|---|---|---|---|
+| D-18 | Workload CA in a CRL-capable mode: AWS Private CA in general-purpose mode with complete CRLs, instead of short-lived mode, so Core's internal listeners can refuse revoked certificates (1.7 L4) | ADR-0018 amendment 2, SECURITY_ARCHITECTURE §3 | Approved 2026-12-16 by the product owner ("CRL-capable CA mode") |
+
 ## 4. External blockers (not approvals, but needed to proceed)
 
 | ID | Blocker | Needed by |

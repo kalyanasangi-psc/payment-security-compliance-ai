@@ -3,10 +3,13 @@ package com.psc.core.identityaccess.internal.listener;
 import com.psc.core.audit.AuditLog;
 import com.psc.core.identityaccess.OboCall;
 import jakarta.servlet.http.HttpServletRequest;
+import java.nio.file.Path;
 import java.security.GeneralSecurityException;
 import java.security.KeyStore;
 import java.security.MessageDigest;
 import java.security.cert.X509Certificate;
+import java.time.Clock;
+import java.time.Duration;
 import java.util.Base64;
 import java.util.Map;
 import java.util.Optional;
@@ -55,6 +58,7 @@ public class ToolListener implements WebServerFactoryCustomizer<TomcatServletWeb
   private final X500Principal subject;
   private final X500Principal anchor;
   private final RefusalAudit refusals;
+  private final CrlRevocation revocation;
 
   public ToolListener(
       Environment environment,
@@ -64,7 +68,10 @@ public class ToolListener implements WebServerFactoryCustomizer<TomcatServletWeb
       @Value("${psc.tools.trust-store-password:}") String trustStorePassword,
       @Value("${psc.tools.key-store:}") String keyStore,
       @Value("${psc.tools.key-store-password:}") String keyStorePassword,
-      @Value("${psc.tools.subject:}") String subject) {
+      @Value("${psc.tools.subject:}") String subject,
+      @Value("${psc.tools.crl:}") String crl,
+      @Value("${psc.internal-tls.crl-grace:PT1H}") Duration crlGrace,
+      @Value("${psc.internal-tls.crl-max-age:P1D}") Duration crlMaxAge) {
     boolean localOrTest = environment.acceptsProfiles(Profiles.of("local | test"));
     this.refusals = new RefusalAudit(audit, System::nanoTime, REFUSAL_ACTION);
     if (trustStore.isBlank()) {
@@ -76,6 +83,7 @@ public class ToolListener implements WebServerFactoryCustomizer<TomcatServletWeb
       this.connector = null;
       this.subject = null;
       this.anchor = null;
+      this.revocation = null;
       return;
     }
     this.subject = aiSubject(subject);
@@ -89,6 +97,17 @@ public class ToolListener implements WebServerFactoryCustomizer<TomcatServletWeb
     KeyStore trust = MutualTls.load(trustStore, trustStorePassword, "tool");
     X509Certificate ca = MutualTls.trustAnchor(trust, "tool");
     this.anchor = ca.getSubjectX500Principal();
+    if (crl.isBlank()) {
+      if (!localOrTest) {
+        throw new IllegalStateException(
+            "psc.tools.crl is required outside the local and test profiles");
+      }
+      LOG.warn("Tool listener without revocation checks: psc.tools.crl is not set (local/test)");
+      this.revocation = null;
+    } else {
+      this.revocation =
+          new CrlRevocation(Path.of(crl), ca, crlGrace, crlMaxAge, Clock.systemUTC(), "tool");
+    }
     this.connector =
         MutualTls.connector(
             port,
@@ -134,7 +153,8 @@ public class ToolListener implements WebServerFactoryCustomizer<TomcatServletWeb
 
   /** Why a verified leaf is not acceptable (see {@link MutualTls#leafProblem}). */
   Optional<String> leafProblem(X509Certificate leaf) {
-    return MutualTls.leafProblem(leaf, anchor, "issuer_not_internal_ca");
+    return MutualTls.leafProblem(leaf, anchor, "issuer_not_internal_ca")
+        .or(() -> revocation == null ? Optional.empty() : revocation.problem(leaf));
   }
 
   /** True when the leaf's subject is exactly the configured AI service subject. */

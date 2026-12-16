@@ -45,6 +45,19 @@ class PipelineSecurityConfig {
 
   private static final String CERTIFICATES = "jakarta.servlet.request.X509Certificate";
 
+  /**
+   * Status of a certificate refusal: 503 when the revocation list cannot be used (our outage, which
+   * pipeline clients retry), 403 otherwise (1.7 L4).
+   */
+  static HttpStatus refusalStatus(String reason) {
+    return CrlRevocation.UNKNOWN.equals(reason)
+        ? HttpStatus.SERVICE_UNAVAILABLE
+        : HttpStatus.FORBIDDEN;
+  }
+
+  /** Retry hint when the revocation list cannot be used (1.7 L4). */
+  static final String RETRY_AFTER_SECONDS = "60";
+
   @Bean
   @Order(0)
   SecurityFilterChain pipelineFilterChain(
@@ -121,7 +134,8 @@ class PipelineSecurityConfig {
       }
       Optional<String> problem = pipeline.leafProblem(leaf);
       if (problem.isPresent()) {
-        refuse(request, response, HttpStatus.FORBIDDEN, problem.get(), who);
+        // A CRL that is no longer usable is our outage, not the caller's fault: 503, retried.
+        refuse(request, response, refusalStatus(problem.get()), problem.get(), who);
         return;
       }
       Optional<PipelineIdentity> identity = pipeline.identityOf(leaf);
@@ -161,6 +175,15 @@ class PipelineSecurityConfig {
       Map<String, String> details = new HashMap<>(who);
       details.put("remote", MutualTls.clip(String.valueOf(request.getRemoteAddr())));
       pipeline.refusals().refuse(reason, details);
+      if (status == HttpStatus.SERVICE_UNAVAILABLE) {
+        response.setHeader("Retry-After", RETRY_AFTER_SECONDS);
+        problems.write(
+            response,
+            status,
+            "REVOCATION_STATUS_UNAVAILABLE",
+            "Certificate revocation status is unavailable; retry later");
+        return;
+      }
       problems.write(
           response,
           status,

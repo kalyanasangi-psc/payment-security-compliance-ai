@@ -365,6 +365,7 @@ class ToolAbuseSuiteTest extends ToolListenerIntegrationTest {
           switch (c.path("certificate").asString()) {
             case "ai_other_key" -> new ToolClient(AgentToolSupport.AI_OTHER_KEY, listener.port());
             case "stranger" -> new ToolClient(AgentToolSupport.STRANGER, listener.port());
+            case "revoked" -> new ToolClient(AgentToolSupport.REVOKED_AI, listener.port());
             case "rogue_ca" -> new ToolClient(ROGUE_AI, listener.port());
             default -> client;
           };
