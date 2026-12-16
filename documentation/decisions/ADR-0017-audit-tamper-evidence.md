@@ -541,7 +541,7 @@ Amendment 1 is unchanged for epoch 0.
 
 ### Implementation status
 
-**Increment A1 implemented (2026-12-16; branch `phase1/adr-0017-a2-epochs`).**
+**Increment A1 implemented and merged (2026-12-16; PR #27, merge `265b1d6`).**
 - **Migration** `V18__audit_epochs.sql`:
   - `audit_epoch` (insert-only, strictly increasing, read by the audit roles only);
   - `audit_batch.epoch`, `cut_at` and `restore_id`, set by the database, with the primary key
