@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Local, throw-away certificate authority for the internal mTLS listeners (increment 1.7 L4).
 # Development and tests only: synthetic subjects, keys generated on this machine, nothing to commit.
-# The production issuer is still open (PO question 5); see tools/test-ca/README.md.
+# Production uses AWS Private CA in general-purpose mode (ADR-0018 amendment 2); see README.md.
 #
 #   test-ca.sh init   <dir>                      create the CA (EC P-256) and an empty CRL
 #   test-ca.sh issue  <dir> <name> <subject-dn>  issue a client certificate (clientAuth) <name>

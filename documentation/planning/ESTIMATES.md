@@ -58,7 +58,7 @@ Order-of-magnitude only; re-price with the AWS Pricing Calculator once the launc
 | S3, replication, backups | $200–800 | $1,500–5,000 | CAP-07 evidence volume |
 | KMS (multi-region tenant keys + requests) | $100–300 | $300–1,000 | ≈ 2 keys per tenant |
 | CloudWatch, X-Ray, log archive | $500–2,000 | $2,000–6,000 | Sampling policy matters |
-| Cognito, SES, Private CA, Secrets Manager, WAF | $300–1,000 | $1,000–3,000 | Private CA short-lived mode to verify |
+| Cognito, SES, Private CA, Secrets Manager, WAF | $300–1,000 | $1,000–3,000 | Private CA general-purpose mode (ADR-0018 amendment 2), pricing to verify |
 | **Production cell total** | **≈ $7k–17k / month** | **≈ $20k–52k / month** | |
 | Non-production (dev + staging) | ≈ 50–70% of pilot production | ≈ 40–60% of GA production | Single-AZ testing network in non-prod |
 | Shared (CI, ECR, pack signing, log archive) | $1k–3k / month | $2k–5k / month | |

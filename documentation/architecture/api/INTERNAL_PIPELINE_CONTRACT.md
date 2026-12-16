@@ -65,8 +65,8 @@ Because the check runs per request, it also covers resumed TLS sessions. Outcome
 
 OCSP is not used; delta, partitioned and indirect CRLs are not supported.
 The trust store must contain **only** the pipeline CA, because any certificate it issues with a
-configured subject is accepted. The production issuer is open. SECURITY_ARCHITECTURE names AWS
-Private CA in short-lived mode, which may not publish CRLs; see IMPLEMENTATION_STATUS 1.7 L4.
+configured subject is accepted. In production the CA is AWS Private CA in general-purpose mode
+with a complete CRL (ADR-0018 amendment 2).
 
 ## 2. Endpoints
 

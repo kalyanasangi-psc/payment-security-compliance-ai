@@ -7,8 +7,8 @@ locally with certificate revocation:
 - the tool listener (8083): the AI service certificate.
 
 It needs only OpenSSL, uses synthetic subjects, and refuses to write inside the repository.
-Nothing it creates is committed. The production issuer is still open (PO question 5: AWS Private
-CA or another option).
+Nothing it creates is committed. In production the CA is AWS Private CA in general-purpose mode
+with a complete CRL (ADR-0018 amendment 2, approved 2026-12-16).
 
 ```bash
 tools/test-ca/test-ca.sh init   /tmp/psc-ca

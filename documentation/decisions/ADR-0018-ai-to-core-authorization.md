@@ -32,3 +32,24 @@
 
 **Residuals.** KMS signing and certificate issuance and revocation (1.7); the AI service's HTTP side, checkpoints and gateway (1.6b); how AI verification results may count towards G5 needs a decision with the qualified-reviewer model (B-02).
 
+## Amendment 2 — Workload CA in a CRL-capable mode; revocation checked by Core (approved 2026-12-16)
+
+| Status | **Approved** 2026-12-16 by the product owner (increment 1.7 L4; chat choice "CRL-capable CA mode") |
+|---|---|
+
+1. **Change to §1.** The workload CA is **AWS Private CA in general-purpose mode** instead of the short-lived certificate mode.
+   - It publishes a **complete CRL**: not partitioned, no critical issuing-distribution-point extension. The CRL is copied to a file that each Core pod reads.
+   - Certificates stay short-lived (at most 24 h, issued by cert-manager), so revocation is a second control beside expiry.
+   - Reason: short-lived mode has no revocation, and Core's internal listeners now refuse revoked certificates and refuse to start without a CRL outside local/test (1.7 L4, `CrlRevocation`).
+2. **Revocation on Core's listeners.**
+   - The pipeline and tool listeners check the CA's CRL on every request.
+   - A revoked certificate is refused.
+   - A CRL past its next update plus the grace, or older than the maximum age, makes every request answer 503 `REVOCATION_STATUS_UNAVAILABLE`. That is fail-closed, and clients retry it.
+   - The CRL rules are in INTERNAL_PIPELINE_CONTRACT §1.
+3. **Not yet covered** (residuals, THREAT_MODEL TM-10):
+   - Core as TLS client of the AI service;
+   - the AI service as TLS server;
+   - the Python clients' check of Core's server certificate.
+4. **Cost.** General-purpose mode is priced higher per CA than short-lived mode (verify current pricing). The CA count (one per cell, or a shared CA in the security account) and its budget belong to the AWS account approval (1.7 question 4).
+5. **Still to verify in the account:** the Private CA CRL format against `CrlRevocation`, including the signature algorithm, the CRL number and the absence of critical extensions; the publication interval against `psc.internal-tls.crl-max-age` (default 1 day); and the copy path to the pods.
+

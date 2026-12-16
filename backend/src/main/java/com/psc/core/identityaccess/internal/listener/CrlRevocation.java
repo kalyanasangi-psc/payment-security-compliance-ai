@@ -46,7 +46,8 @@ import org.slf4j.LoggerFactory;
  * <p>The file is re-read when its attributes change and in any case every {@link #FULL_RELOAD},
  * compared by SHA-256, at most once per {@link #RECHECK}. Only one request thread refreshes at a
  * time; the others keep using the last good CRL. How the file gets there (a sidecar or job copying
- * the CA's published CRL) is a deployment concern; the production issuer is still open.
+ * the CA's published CRL) is a deployment concern. In production the CA is AWS Private CA in
+ * general-purpose mode publishing a complete CRL (ADR-0018 amendment 2).
  */
 final class CrlRevocation {
 
