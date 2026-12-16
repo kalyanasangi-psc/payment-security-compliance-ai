@@ -7,6 +7,7 @@ import com.psc.core.audit.AuditOutcome;
 import com.psc.core.identityaccess.OboCall;
 import com.psc.core.identityaccess.OboIssuer;
 import com.psc.core.identityaccess.OboToken;
+import com.psc.core.shared.persistence.DatabaseRefusals;
 import com.psc.core.shared.web.ApiException;
 import com.psc.core.transition.VersionLookup;
 import com.psc.core.transition.VersionLookup.VersionContext;
@@ -114,6 +115,14 @@ class ToolDispatcher {
     } catch (ApiException e) {
       auditUnknownRun(token, tool, e);
       throw toolError(e);
+    } catch (DataAccessException e) {
+      if (!DatabaseRefusals.lockNotAvailable(e)) {
+        throw e;
+      }
+      // Admission waited too long on the run row (lock_timeout, 1.7 L1): the contract's CONFLICT.
+      ApiException conflict = runBusy();
+      auditUnknownRun(token, tool, conflict);
+      throw conflict;
     }
     UUID key = parseKey(keyHeader);
     Attempt attempt = new Attempt(run, tool, key, sha256);
@@ -129,13 +138,31 @@ class ToolDispatcher {
           ApiException.conflict("CONFLICT", "A call with this Idempotency-Key is in progress");
       transactions.executeWithoutResult(s -> recordRefusal(attempt, token, conflict, conflict));
       throw conflict;
-    } catch (DataAccessException | IllegalStateException e) {
-      // Unexpected failures are recorded and audited too, then answered 500 (review 1.6a L3).
-      ApiException failed =
-          new ApiException(HttpStatus.INTERNAL_SERVER_ERROR, "INTERNAL_ERROR", "Unexpected error");
-      transactions.executeWithoutResult(s -> recordRefusal(attempt, token, failed, failed));
+    } catch (DataAccessException e) {
+      if (!DatabaseRefusals.lockNotAvailable(e)) {
+        recordFailure(attempt, token);
+        throw e;
+      }
+      // Another call held the run lock past lock_timeout (1.7 L1): recorded, audited and answered
+      // with the contract's CONFLICT, the same code that is stored.
+      ApiException conflict = runBusy();
+      transactions.executeWithoutResult(s -> recordRefusal(attempt, token, conflict, conflict));
+      throw conflict;
+    } catch (IllegalStateException e) {
+      recordFailure(attempt, token);
       throw e;
     }
+  }
+
+  private static ApiException runBusy() {
+    return ApiException.conflict("CONFLICT", "Another call on this run is in progress; retry");
+  }
+
+  /** Unexpected failures are recorded and audited too, then answered 500 (review 1.6a L3). */
+  private void recordFailure(Attempt attempt, OboCall token) {
+    ApiException failed =
+        new ApiException(HttpStatus.INTERNAL_SERVER_ERROR, "INTERNAL_ERROR", "Unexpected error");
+    transactions.executeWithoutResult(s -> recordRefusal(attempt, token, failed, failed));
   }
 
   /** Step 1: the token's run, active, and counted against the run cap. */

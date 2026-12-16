@@ -79,6 +79,12 @@ server:
         same-site: strict
         path: /
 psc:
+  # Session limits on every psc_app connection (SessionLimits, increment 1.7 L1): a request whose
+  # lock wait exceeds lock-timeout gets 409 CONCURRENT_UPDATE; a statement timeout is a 500.
+  db:
+    statement-timeout: ${PSC_DB_STATEMENT_TIMEOUT:30s}
+    lock-timeout: ${PSC_DB_LOCK_TIMEOUT:5s}
+    idle-in-transaction-timeout: ${PSC_DB_IDLE_IN_TRANSACTION_TIMEOUT:60s}
   session:
     absolute-lifetime: 12h
   portal:
@@ -113,6 +119,10 @@ psc:
     db:
       user: ${PSC_DB_ADMIN_USER:psc_admin}
       password: ${PSC_DB_ADMIN_PASSWORD:}
+      # Session limits on every admin connection (SessionLimits; pack operations are heavier).
+      statement-timeout: ${PSC_DB_ADMIN_STATEMENT_TIMEOUT:60s}
+      lock-timeout: ${PSC_DB_ADMIN_LOCK_TIMEOUT:10s}
+      idle-in-transaction-timeout: ${PSC_DB_ADMIN_IDLE_IN_TRANSACTION_TIMEOUT:60s}
     group-claim: ${PSC_WORKFORCE_GROUP_CLAIM:groups}
     groups:
       platform-admin: ${PSC_WORKFORCE_GROUP_PLATFORM_ADMIN:psc-platform-admins}

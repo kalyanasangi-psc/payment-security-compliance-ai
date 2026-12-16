@@ -138,4 +138,85 @@ class ToolDispatcherSegmentTest {
             details.capture());
     assertThat(details.getValue()).containsEntry("reason", "token_from_earlier_segment");
   }
+
+  /**
+   * Increment 1.7 L1: a call that waits on the run lock past {@code lock_timeout} (SQLSTATE 55P03,
+   * uncategorized by Spring) is answered with the contract's 409 CONFLICT, and the stored call and
+   * audit event carry that same code (security review of L1, M1).
+   */
+  @Test
+  void aLockTimeoutOnTheRunIsTheContractsConflictRecordedAsSuch() {
+    UUID runId = UUID.randomUUID();
+    UUID thread = UUID.randomUUID();
+    OboCall token =
+        new OboCall(
+            UUID.randomUUID(),
+            UUID.randomUUID(),
+            UUID.randomUUID(),
+            Set.of(UUID.randomUUID()),
+            UUID.randomUUID(),
+            thread,
+            1,
+            "scoping_applicability",
+            new ToolCatalog(JSON).toolsFor(Graph.SCOPING_APPLICABILITY),
+            UUID.randomUUID().toString(),
+            NOW,
+            NOW.plusSeconds(900),
+            "A".repeat(43));
+    AgentRunStore store = mock(AgentRunStore.class);
+    when(store.byThread(thread)).thenReturn(Optional.of(run(runId, thread, token, 1)));
+    when(store.reserveCall(eq(runId), anyInt())).thenReturn(true);
+    when(store.lock(runId))
+        .thenThrow(
+            new org.springframework.jdbc.UncategorizedSQLException(
+                "lock", "SELECT 1", new java.sql.SQLException("lock timeout", "55P03")));
+    Tools tools = mock(Tools.class);
+    AuditLog audit = mock(AuditLog.class);
+    TransactionTemplate inline =
+        new TransactionTemplate() {
+          private static final long serialVersionUID = 1L;
+
+          @Override
+          public <T> T execute(TransactionCallback<T> action) {
+            return action.doInTransaction(null);
+          }
+        };
+    ToolDispatcher dispatcher =
+        new ToolDispatcher(
+            store,
+            new ToolCatalog(JSON),
+            tools,
+            mock(VersionLookup.class),
+            mock(OboIssuer.class),
+            audit,
+            inline,
+            JSON,
+            Clock.fixed(NOW, ZoneOffset.UTC));
+
+    byte[] body = "{\"page\":{\"limit\":1}}".getBytes(StandardCharsets.UTF_8);
+    assertThatThrownBy(() ->
+            dispatcher.dispatch(
+                "get_applicable_requirements", token, UUID.randomUUID().toString(), body))
+        .isInstanceOfSatisfying(
+            ApiException.class,
+            e -> {
+              assertThat(e.code()).isEqualTo("CONFLICT");
+              assertThat(e.status().value()).isEqualTo(409);
+            });
+    verify(tools, never()).execute(any(), any());
+    ArgumentCaptor<AgentRunStore.NewCall> recorded =
+        ArgumentCaptor.forClass(AgentRunStore.NewCall.class);
+    verify(store).recordCall(recorded.capture());
+    assertThat(recorded.getValue().errorCode()).isEqualTo("CONFLICT");
+    @SuppressWarnings("unchecked")
+    ArgumentCaptor<Map<String, String>> details = ArgumentCaptor.forClass(Map.class);
+    verify(audit)
+        .record(
+            eq("agentToolCall"),
+            eq(AuditOutcome.DENIED),
+            eq("agent_run"),
+            eq(runId.toString()),
+            details.capture());
+    assertThat(details.getValue()).containsEntry("code", "CONFLICT");
+  }
 }

@@ -3,6 +3,7 @@ package com.psc.core.evidence.internal;
 import com.psc.core.audit.AuditLog;
 import com.psc.core.audit.AuditOutcome;
 import com.psc.core.evidence.EvidenceIntake;
+import com.psc.core.shared.persistence.DatabaseRefusals;
 import com.psc.core.shared.security.SystemContext;
 import com.psc.core.shared.web.ApiException;
 import java.util.HashMap;
@@ -87,8 +88,12 @@ class EvidenceIntakeService implements EvidenceIntake {
                 // A database guard or a transition refusal: the step rolled back.
                 throw refused(action, uploadId, e.code());
               } catch (DataAccessException | IllegalStateException e) {
-                // Not a refusal: audited all the same, then rethrown (review 1.5b L6).
-                audit(action, uploadId, "INTERNAL_ERROR");
+                // Not a refusal: audited all the same, then rethrown (review 1.5b L6). A lock wait
+                // past lock_timeout is answered 409 CONCURRENT_UPDATE and audited as such (1.7 L1).
+                audit(
+                    action,
+                    uploadId,
+                    DatabaseRefusals.lockNotAvailable(e) ? "CONCURRENT_UPDATE" : "INTERNAL_ERROR");
                 throw e;
               }
             })

@@ -1,5 +1,6 @@
 package com.psc.core.shared.web;
 
+import com.psc.core.shared.persistence.DatabaseRefusals;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpStatus;
@@ -61,8 +62,26 @@ public class ProblemHandler {
   /** Lock timeouts and deadlock victims: the client retries (never a 500, re-review N1). */
   @ExceptionHandler(org.springframework.dao.PessimisticLockingFailureException.class)
   ResponseEntity<ProblemDetail> lock(Exception e) {
+    // State only, never the message (it can carry SQL or values): contention must be visible.
+    LOG.warn(
+        "Database lock not available (sqlState={}, correlationId={})",
+        DatabaseRefusals.sqlState(e),
+        CorrelationId.current());
     return respond(
         HttpStatus.CONFLICT, "CONCURRENT_UPDATE", "A concurrent change interfered; retry");
+  }
+
+  /**
+   * A lock wait that hit {@code lock_timeout} (SQLSTATE 55P03). Spring's default translator (no
+   * {@code sql-error-codes.xml}) leaves it uncategorized, so it is matched by state here; other
+   * database failures, including statement timeouts (57014), stay 500.
+   */
+  @ExceptionHandler(org.springframework.dao.DataAccessException.class)
+  ResponseEntity<ProblemDetail> database(org.springframework.dao.DataAccessException e) {
+    if (DatabaseRefusals.lockNotAvailable(e)) {
+      return lock(e);
+    }
+    return unexpected(e);
   }
 
   @ExceptionHandler(Exception.class)
