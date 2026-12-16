@@ -36,6 +36,7 @@ from psc_ai_orchestrator.checkpoint.saver import Pool, PostgresCheckpointSaver
 from psc_ai_orchestrator.gateway.render import data_blocks
 
 REPORT = Path(__file__).resolve().parents[3] / "build" / "leakage-gate-report.json"
+HEX_SCAN_MIN = 16  # shortest value also searched in the hex of binary checkpoint columns
 PER_CATEGORY = 7
 TOKEN_LIFETIME = 100  # under the client's 120 s refresh margin: every run refreshes its token
 
@@ -197,6 +198,7 @@ def test_leakage_gate(
     # 3. At rest and in telemetry.
     dump = table_dump(postgres)
     at_rest = "\n".join(line for rows in dump.values() for line in rows)
+    at_rest_text = "\n".join(line for rows in table_dump(postgres, hex_bytes=False).values() for line in rows)
     # Plaintext: every checkpoint, metadata and write decrypted through the saver. Positive control:
     # a canary planted in a state write of a control thread must be found by the same scan.
     control_marker = canary("CONTROL")
@@ -219,6 +221,13 @@ def test_leakage_gate(
     def hits(text: str) -> int:
         return sum(1 for f in forbidden if f in text)
 
+    def hits_at_rest() -> int:
+        # Every value is looked for in the readable dump (text columns, decoded bytes). The hex of
+        # binary columns is random ciphertext, in which a short value (a 6-digit corpus secret) occurs
+        # by chance in a large dump; it is searched only for values of HEX_SCAN_MIN characters or
+        # more, where a chance match (16**-16 per position) is negligible.
+        return sum(1 for f in forbidden if f in at_rest_text or (len(f) >= HEX_SCAN_MIN and f in at_rest))
+
     report = {
         "gate": "#17 tenant leakage and data at rest",
         "increment": "1.6b",
@@ -235,7 +244,7 @@ def test_leakage_gate(
             "payloadsTaggedWithAnotherTenant": mis_tagged,
             "dlpCorpusValuesInPayloads": corpus_hits,
             "payloadMessagesDlpWouldChange": dlp_unclean,
-            "forbiddenValuesInCheckpointTables": hits(at_rest),
+            "forbiddenValuesInCheckpointTables": hits_at_rest(),
             "forbiddenValuesInDecryptedCheckpoints": hits(plaintext),
             "checkpointMetadataNotIdentifiers": metadata_problems,
             "forbiddenValuesInLogs": hits(logs),
