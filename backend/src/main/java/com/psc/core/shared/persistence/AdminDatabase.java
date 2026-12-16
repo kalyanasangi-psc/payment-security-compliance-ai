@@ -28,7 +28,10 @@ public class AdminDatabase implements DisposableBean {
   public AdminDatabase(
       @Value("${spring.datasource.url}") String url,
       @Value("${psc.admin.db.user:psc_admin}") String user,
-      @Value("${psc.admin.db.password:}") String password) {
+      @Value("${psc.admin.db.password:}") String password,
+      @Value("${psc.admin.db.statement-timeout}") java.time.Duration statementTimeout,
+      @Value("${psc.admin.db.lock-timeout}") java.time.Duration lockTimeout,
+      @Value("${psc.admin.db.idle-in-transaction-timeout}") java.time.Duration idleTimeout) {
     HikariConfig config = new HikariConfig();
     config.setJdbcUrl(url);
     config.setUsername(user);
@@ -40,6 +43,9 @@ public class AdminDatabase implements DisposableBean {
     // Lazy: without a password the admin listener fails closed on first use, not at startup.
     config.setInitializationFailTimeout(-1);
     config.addDataSourceProperty("ApplicationName", "psc-admin");
+    // Bounded statements, lock waits and idle transactions on every admin session (1.7 L1).
+    config.setConnectionInitSql(
+        new SessionLimits(statementTimeout, lockTimeout, idleTimeout).initSql());
     this.dataSource = new HikariDataSource(config);
     this.jdbc = JdbcClient.create(dataSource);
     this.transactions = new TransactionTemplate(new DataSourceTransactionManager(dataSource));
