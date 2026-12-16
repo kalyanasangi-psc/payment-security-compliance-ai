@@ -134,7 +134,8 @@ For each RPO the report states two values:
       no prepared transactions);
     - collect the evidence;
     - anchor the pending batches (`anchorPendingOnly`);
-    - fence the old timeline through the IaC epoch variable (C-04 and C-09 are expected);
+    - fence the old timeline: set the IaC epoch variable in the log-archive bucket policy to "none"
+      (C-04 is expected);
     - list the anchors;
     - recover batches with `to_xid ≤ X0`;
     - take the tail commitment;
@@ -155,8 +156,10 @@ For each RPO the report states two values:
 9. **RTO = T1 − T0** (target ≤ 12 h). **RPO** from the newest surviving marker per tenant (target
    ≤ 1 h, or ≤ 1 min with Aurora Global). Report the worst tenant and the analytic worst case.
 10. Run the checks in §6.
-11. **Fail back or tear down** using the approved teardown procedure. It removes the drill-restored
-    DR compute and databases only. It never touches the replica keys, the replicated evidence
+11. **Fail back or tear down** using the approved teardown procedure.
+    - Failing back to the primary cluster runs the audit restore procedure again on that cluster
+      (ADR-0017 amendment 2, point 11), and the drill's epoch becomes superseded.
+    - Teardown removes the drill-restored DR compute and databases only. It never touches the replica keys, the replicated evidence
     bucket or the log archive. No primary data is deleted before the observer signs.
 
 ## 6. Checks after each scenario (all must pass)
@@ -166,7 +169,7 @@ For each RPO the report states two values:
 | C1 | Row counts per tenant, both databases, against the inventory | Equal, minus only rows written after the RPO point |
 | C2 | Evidence ↔ database consistency, both directions | Every object up to the RPO point is present with the same hash. Rows pointing to objects that are not there, and objects with no row, are listed and explained by the RPO gap. No quarantine objects are replicated |
 | C3 | Tenant isolation | A synthetic user of tenant A sees nothing of tenants B or C over the API; RLS and the cross-tenant suite pass in the restored cell |
-| C4 | Audit chain (ADR-0017 amendment 2, §3.3a) | 0 mismatches up to the restore point. Every anchor beyond it is recovered, lost or superseded as recorded. The new epoch verifies, including the tail commitment. No D-04 or D-09 alarm beyond the procedure's own |
+| C4 | Audit chain (ADR-0017 amendment 2, §3.3a) | 0 mismatches up to the restore point. Every anchor beyond it is recovered, lost or superseded as recorded. The new epoch and the fail-back epoch verify, including the tail commitment. Expected alarms only: D-02 while evidence is pending, D-09 for the restore and failover events (Scenario A's exempt failover included), and C-04 for the fence |
 | C5 | Keys | Replica keys decrypt. No key policy differs from the reviewed template. No guarded KMS call outside the drill plan (S-02 history). No call to the primary region in Scenario B |
 | C6 | Session limits and listeners | `SHOW statement_timeout` / `lock_timeout` on Core's pools as configured (L1). The pipeline and tool listeners accept current certificates and refuse a revoked one (L4) |
 | C7 | Network policy | Reachability gate: AI cannot reach the business database or the internet; only the reviewed flows work (L2) |

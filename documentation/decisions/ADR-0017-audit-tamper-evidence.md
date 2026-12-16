@@ -39,7 +39,7 @@
 
 | | |
 |---|---|
-| Status | **Proposed.** Draft rev 4, after three independent security reviews. Nothing is implemented. It is a blocking precondition of the gate 22 DR drill (`operations/DR_DRILL_RUNBOOK.md` §3.3a, §5 step 4a) |
+| Status | **Proposed.** Draft rev 5, after four independent security reviews (the fourth judged the design close, with five design-blocking items, fixed here). Nothing is implemented. It is a blocking precondition of the gate 22 DR drill (`operations/DR_DRILL_RUNBOOK.md` §3.3a, §5 step 4a) |
 | Supersedes | Amendment 1, "Roles": "no owner policy or definer function is added". That still holds for `psc_audit` and `psc_audit_verifier`. Amendment 2 adds one definer function for `psc_audit_restore` (point 13) |
 | Sources | ADR-0017 rev 3 and amendment 1, ADR-0024, ADR-0030 §2, RELEASE_GATES 7 and 22, THREAT_MODEL TM-24/TM-62, `AuditBatcher` (`runOnce`, `anchorPending`, `batch`), `AuditSources` (boundary cap), `AuditVerifier`, `AnchorStore`, `LocalAnchorStore`, `AnchorDocument`, `AuditBatchStore`, V6 (`audit_batch`, `stamp_audit_batch`, `restrict_audit_role_events`) |
 
@@ -68,10 +68,15 @@ the cell's database (`target_cluster`). Restores used only for forensics never s
   - every point-in-time restore;
   - every Aurora Global unplanned failover or detach-and-promote;
   - every promotion of an asynchronous replica;
-  - every blue/green switchover;
-  - every restore from S3 or logical copy that becomes the writer.
-
-  A logical copy breaks the xid layout, so it gets an epoch with an empty recovery step.
+  - every **fail-back** to a cluster that does not hold the newest epoch (point 11).
+- **Forbidden for the audited database:** blue/green switchovers, restores from S3, and logical
+  copies (pg_dump/COPY, logical replication).
+  - **Why.** Replication apply and COPY either keep the old cluster's `txid` values or let the
+    stamp trigger regenerate salts, txids and timestamps. Either way the xid layout and the leaves
+    no longer fit the chain.
+  - **If one happens anyway**, it fails closed: `RESTORE_UNDECLARED`, and batching stops.
+  - **Version upgrades** therefore use in-place or snapshot-based paths. Lifting this needs a
+    separate, approved xid-remap design.
 - **Exempt, provided the batcher pre-check (point 7) and one verifier run then pass:**
   - RDS Multi-AZ failover;
   - Aurora failover within a cluster;
@@ -86,16 +91,18 @@ the cell's database (`target_cluster`). Restores used only for forensics never s
 - **Numbering.** Every chain gains an epoch number. Today's chains are epoch 0, and their rows and
   anchor keys are unchanged. The key form `e0000/` is forbidden.
 - **A new epoch.** Each procedure run starts one new epoch for all chains of the database. Its
-  number is the maximum of the epochs found in three places, plus 1:
-  - the anchor store's `chains/` keys;
-  - the anchor store's `restores/*/body.json` records;
-  - the database.
+  number is the maximum of the **bound** epochs, plus 1. Bound epochs are those named by a validly
+  signed restore body under `restores/`, or held in the database.
+  - Anchor keys in an epoch that no valid body or database row binds are mismatches
+    (`BATCH_IN_UNKNOWN_EPOCH`). They never drive numbering, so a planted `e9999` key cannot exhaust
+    the numbers.
 - **`audit_epoch`.** A new insert-only table holds `epoch`, `restore_id`, `record_body_key`,
   `record_body_sha256`, `restore_point`, `restore_event_time`, `next_xid_at_restore` (X0) and
   `tail_horizon`, plus `target_cluster`. The database sets `created_at`.
 - **New columns on `audit_batch`.**
-  - `epoch` and `cut_at`, set by a BEFORE INSERT trigger: epoch from the newest `audit_epoch` row,
-    `cut_at` from the batcher's horizon time (point 2).
+  - `epoch` and `cut_at`, set by a BEFORE INSERT trigger.
+    - `epoch` comes from the newest `audit_epoch` row.
+    - `cut_at` is `transaction_timestamp()`, set by the server and never by the client (point 2).
   - `restore_id`: null for normal batches.
   - For a restore insert (`session_user = psc_audit_restore`), `cut_at` and `epoch` are copied
     from the verified anchor and `restore_id` is set. `created_at` stays `now()`.
@@ -108,9 +115,15 @@ the cell's database (`target_cluster`). Restores used only for forensics never s
 - **Conflict events.** Anchor-conflict events carry `epoch` in `details`. Their unique index
   includes `coalesce(epoch, 0)`.
 
-**2. `cutAt` is the horizon time.** The batcher records the time at which it takes the horizon as
-each batch's `cut_at`. The horizon is taken inside each chain's transaction, so `cut_at` never
-trails the cut by the length of a whole run.
+**2. `cutAt` is set by the server, at the cut.**
+- **The batcher.** It takes the horizon as the **first statement** of each chain's transaction.
+  Today it is taken once per run, before the chain loop (`AuditBatcher.runOnce`); this changes.
+- **The insert trigger.**
+  - It sets `cut_at := transaction_timestamp()`, which is therefore the cut time.
+  - It refuses a `psc_audit` insert whose transaction began more than a few seconds before
+    `clock_timestamp()`, so a held-open transaction cannot backdate the cut.
+- **No client-supplied values.** Only the `psc_audit_restore` path supplies `cut_at`, and it copies
+  it from the verified anchor.
 
 **3. The restore point R comes from evidence, never from a person.**
 - **Snapshot or recovery point.** R is the source's original creation time, read by the tool and
@@ -121,11 +134,17 @@ trails the cut by the length of a whole run.
 - **Point-in-time restore.** The tool always issues an explicit `RestoreToTime`, never "latest
   restorable", and R is that time. CloudTrail carries cluster identifiers; the tool resolves them
   to resource ids using evidence from the same time.
-- **Promotions.** R is the newest commit timestamp in the promoted database (`track_commit_timestamp`
-  on, point 6). It is derived after X0 and H are recorded (point 8, step 1), so the derivation is
-  not circular.
-- **Source and target.** The source must be the production cluster's resource id, or an AWS Backup
-  recovery point in a locked vault. The restored cluster must be `target_cluster`.
+- **Promotions.** R = min(promotion event time, newest commit timestamp of an audited row or an
+  `audit_batch` row below H). Cluster-wide commits, such as service heartbeats after promotion, do
+  not count. A batch cut after the promotion event counts as "after R". The rule needs
+  `track_commit_timestamp` on (point 6), and it is derived after X0 and H are recorded.
+- **Source and target.**
+  - The source must be the production cluster's resource id, or an AWS Backup recovery point in a
+    locked vault.
+  - A recovery point's `ResourceArn` must be the production cluster.
+  - It must come from the approved backup plan (`CreatedBy.BackupPlanId`), not from an on-demand
+    job started by a person.
+  - The restored cluster must be `target_cluster`.
 - **Content checks.** These are mismatches if they fail:
   - no audited row below H may carry a commit timestamp later than R plus a few seconds
     (`RESTORE_CONTENT_AFTER_POINT`);
@@ -135,10 +154,17 @@ trails the cut by the length of a whole run.
 **4. CloudTrail evidence.**
 - **What the tool collects.** The tool collects the log files and digest files. It stores them by
   hash, beside the record.
-- **What the verifier checks.** The verifier runs in the log-archive account. It validates the
-  digest-file signatures itself, against pinned CloudTrail public keys, and follows the digest chain
-  itself. It also checks that each kept file equals the object at the same key in the
-  organisation-trail bucket.
+- **What the verifier checks.** The verifier runs in the log-archive account.
+  - It validates the digest-file signatures itself, against pinned CloudTrail public keys, and
+    follows the digest chain itself.
+  - It checks that each kept file equals the object at the same key in the organisation-trail
+    bucket.
+  - It re-derives the recovery-point set and the source.
+- **Attestation.** These checks happen **once**, while the evidence can still be described. The
+  verifier then writes a signed, create-only attestation at `restores/<id>/verification.json`,
+  signed with its own key in the log-archive account. Later daily runs check the attestation and
+  the hashes of the kept evidence. Expiring snapshots, deleted source clusters and trail retention
+  therefore cannot turn a valid boundary into a mismatch over the 7 years.
 - **Pending evidence.** Digest files arrive with a delay of up to about an hour. Until the
   verifier has validated them, the boundary reports `RESTORE_EVIDENCE_PENDING`, a mismatch. Core
   may still start after the epoch row (point 8, step 8).
@@ -146,14 +172,25 @@ trails the cut by the length of a whole run.
   - Event ids are unique across epochs.
   - The restore event is later than the newest epoch anywhere, including superseded epochs and
     abandoned bodies.
-  - The restore event is at most **4 h** before `audit_epoch.created_at`. A later declaration
-    gives `RESTORE_STALE`, so an old restore cannot be reused months later.
+  - The declaration must come within a per-engine limit after the restore's **completion** event
+    (the RDS "restore completed" or promotion-completed event). The limit is measured in the drill;
+    4 h is proposed. A later declaration gives `RESTORE_STALE`, so an old restore cannot be reused.
+  - **Recovery from `RESTORE_STALE`:** redo the restore from the same recovery point, which gives a
+    new event, and record the stale attempt as abandoned (point 11).
 - **Tool exit codes:** 0 = declared, 1 = refused, 2 = environment error.
 
 **5. The loss bound.**
 - **The rule.** R must be the newest recovery point of **any** type that existed for that source
-  when the restore call was made. The tool and the verifier derive the set of recovery points
-  themselves from AWS (point 3); it is never supplied by an operator.
+  when the restore call was made **and that can be restored in the restore region**.
+  - **Which points count.** Cross-region copies, replicated automated backups and Global
+    secondaries count. Points only in a lost or isolated primary region are recorded as
+    unavailable.
+  - **Who derives them.** The tool and the verifier derive the set themselves from AWS (point 3);
+    an operator never supplies it.
+  - **Deleted points.** Recovery points deleted or expired in the 7 days before the restore event
+    count as if they still existed: `DeleteDBClusterSnapshot`, `DeleteRecoveryPoint` and failed
+    copy jobs. Deletion of snapshot copies and recovery points is denied by SCP except to the
+    lifecycle role, and is alarmed (D-10).
   - **Point-in-time restore:** R must lie within a configured maximum lag of the restore event
     time. The lag is measured in the account per engine, and 15 minutes is proposed.
   - **Promotion:** the per-engine RPO applies. That is 1 minute with Aurora PostgreSQL managed RPO
@@ -164,20 +201,35 @@ trails the cut by the length of a whole run.
 - **Measured RPO.** The measured RPO (from R to the failure) is reported separately against
   NFR-AVL-04.
 
-**6. Restored cluster configuration.** The tool refuses to proceed unless the restored cluster
-matches IaC:
-- the parameter group, with pgaudit loaded and `track_commit_timestamp` on;
-- the CloudWatch log exports;
-- no prepared transactions (`pg_prepared_xacts` empty).
+**6. The restored cluster, from creation to the epoch row.** Tuple data alone cannot prove that an
+owner did not write during the rebuild: frozen tuples hide `xmin`, and the stamp trigger can be
+disabled. So the window is controlled at the session and API level.
+- **Configuration from the start.** The restore API call must itself carry:
+  - the IaC parameter group, with pgaudit loaded and `track_commit_timestamp` on;
+  - the log exports.
 
-The configuration is recorded as evidence.
+  This is verified from CloudTrail request parameters, so it is not only the current state. No
+  prepared transactions may exist (`pg_prepared_xacts` empty).
+- **Control-plane changes are mismatches.** Any of these for the target between the restore event
+  and the epoch row is `RESTORE_REBUILD_CHANGE`:
+  - `ModifyDBCluster*`;
+  - `ModifyDB*ParameterGroup`;
+  - `RebootDB*`;
+  - a master-password reset;
+  - a Secrets Manager rotation of its credentials.
+- **Sessions are mismatches.** Any database session other than the tool's between the cluster
+  becoming available and the epoch row is `RESTORE_REBUILD_SESSION`. The verifier reads pgaudit
+  and connection logs, exported from creation.
+- **Vacuum and freeze.** The vacuum counters and timestamps (`pg_stat_all_tables`) and
+  `relfrozenxid` of the audited tables must show no vacuum or freeze since the restore, other than
+  the tool's own reads.
 
 **7. The batcher fails closed on a restored or unknown database.**
-- **When.** A restored cell starts with batching disabled. Batching also stops for **all chains**
-  when:
-  - the pre-check finds any chain behind;
-  - the cluster identity is unknown;
-  - the cluster is not `target_cluster` for the current epoch.
+- **When.** A restored cell starts with batching disabled. Batching stops for **all chains** when
+  the cluster identity is unknown, or is not `target_cluster` for the current epoch. A chain found
+  behind by the pre-check stops **that chain** only, and raises D-09. A planted anchor in one chain
+  therefore cannot stop the platform. Recovery is the procedure, or, for a single planted anchor, a
+  recorded investigation that leaves it as a reported mismatch.
 - **Where the pre-check runs.** It runs at the start of `runOnce`, before `anchorPending`.
 - **What it checks.**
   - Each run, per chain: a HEAD request for the anchor at head + 1.
@@ -190,30 +242,44 @@ The configuration is recorded as evidence.
 - **Anchoring during a restore.** A separate anchor-only entry point (`anchorPendingOnly`) serves
   step 2 of point 8. It is not `runOnce`.
 
-**8. The procedure.** It is a resumable state machine keyed by `restore_id`. Each step records its
-completion in the record body's working copy, and a retry resumes from the last completed step.
-No other writer touches the database until step 8.
-1. **Evidence.** Record X0 (the restored cluster's next xid) and H (the horizon) before anything
-   else. Then check the configuration (point 6), collect the evidence and derive R (points 3–5).
-   The tool refuses if any committed audited row lies at or above H.
+**8. The procedure.** It is a resumable state machine keyed by `restore_id`.
+- **Where state lives.** Each completed step writes a create-only object
+  `restores/<restore id>/steps/<n>.json`. X0 and H are durable before step 2. A retry resumes
+  after the last written step.
+- **No other writer** touches the database until step 8.
+
+1. **Evidence.**
+   - Record X0 (the restored cluster's next xid) and H (the horizon) first. They must be equal: no
+     transaction may hold an xid (`pg_snapshot_xmin = pg_snapshot_xmax`). Otherwise the tool
+     retries, then refuses.
+   - Then check the cluster (point 6), collect the evidence and derive R (points 3–5).
+   - The tool refuses if any committed audited row lies at or above H.
 2. **Anchor pending.** Under supervision, `anchorPendingOnly` anchors the surviving batches that
    were never anchored. The record lists them.
-3. **Fence.** The fencing actor fences the old timeline: a named IaC role, separate from the
-   restore role and from the bucket-policy writer.
-   - **How.** The batcher's IAM allowlist covers only `chains/*/e<current>/*`, where `current` is
-     an approved IaC variable. Setting it to the new epoch (not yet writable) fences every earlier
-     epoch in one change.
+3. **Fence.**
+   - **Who.** The fencing actor is the IaC role that writes the log-archive bucket policy. It is
+     separate from the restore role and from the Core account.
+   - **How.** The bucket policy holds the batcher's allowlist, controlled by an approved IaC
+     variable `current`:
+     - for epoch 0, exact key patterns (`chains/platform/????????????.json` and
+       `chains/tenant:<uuid pattern>/????????????.json`);
+     - for epoch ≥ 1, `chains/*/e<current>/*`.
+   - **Step 3 sets `current` to "none"**, which denies every `chains/` write. Only step 8 sets it
+     to the new epoch.
    - **Evidence.** The CloudTrail event is kept.
-   - **Expected side effects.** Writes to fenced prefixes are expected to return 403. Alarms C-04
-     and C-09 are expected for this change and are listed in the record.
+   - **Expected side effects.**
+     - Writes to fenced prefixes return 403.
+     - Alarm C-04 (`PutBucketPolicy`) is expected and listed in the record.
+     - C-09 does not fire for an approved IaC apply.
 4. **List.** List the anchors: all chains, all epochs, all versions.
 5. **Recover** batches (point 9).
-6. **Tail commitment.** Per chain, record the Merkle root of the rows in `[tail start, H)`. The tail
-   starts at the last recovered batch's `to_xid`, or, if nothing was recovered, at the last
-   surviving batch's `to_xid` (0 if the chain never had a batch). The tail start is always ≤ X0 ≤ H.
+6. **Tail commitment.** Per chain, record the Merkle root of the rows in `[tail start, H)`.
+   - **Tail start.** The last recovered batch's `to_xid`. If nothing was recovered, the last
+     surviving batch's `to_xid`. If the chain never had a batch, 0.
+   - **Bounds.** The tail start is always ≤ X0 = H.
 7. **Record body and approvals** (point 10).
-8. **Epoch row.** Insert the epoch row and write `declareAuditEpoch`.
-   - **Unfence** the new epoch for the batcher only, through the same IaC variable.
+8. **Epoch row.** Insert the epoch row and write `declareAuditEpoch` in **one transaction**.
+   - **Unfence:** set `current` to the new epoch, through the same IaC variable.
    - **Then** migrations, Core and batching may start.
    - **Pending evidence.** Evidence still pending validation keeps the boundary in
      `RESTORE_EVIDENCE_PENDING` (point 4). It does not hold the service down, so Scenario A's 1 h
@@ -232,9 +298,11 @@ No other writer touches the database until step 8.
 - **Lost batches.** The first anchor that does not reproduce, and every anchor after it, are lost
   in restore. Each must have `cutAt` after R. In epoch 0, where `cutAt` does not exist, the anchor
   creation time is used instead (residual).
-- **Data test.** If every xid in a lost batch's range is committed in the restored database
+- **Data test (best effort).** It applies only to batches with `to_xid ≤ X0`; NULL counts as not
+  committed. If every xid in a lost batch's range is committed in the restored database
   (`pg_xact_status`), the batch must reproduce whatever its `cutAt`; otherwise
-  `LOST_BATCH_MISMATCH`.
+  `LOST_BATCH_MISMATCH`. Real ranges almost always contain aborted xids, so this is weak. The
+  primary control is the server-set `cutAt` (point 2).
 - **Cut before R.** A non-reproducing anchor cut at or before R is also `LOST_BATCH_MISMATCH`.
 
 **10. The restore record and its approvals.**
@@ -263,7 +331,12 @@ No other writer touches the database until step 8.
     who ran the tool.
   - The approvers attest the incident too, so an unnecessary restore cannot be approved silently.
 
-**11. Restores back past an epoch, and abandoned bodies.**
+**11. Restores back past an epoch, fail-back, and abandoned bodies.**
+- **Fail-back** to a cluster that does not hold the newest epoch runs the procedure on that
+  cluster, even without an RDS restore call. This covers returning to the original primary after a
+  drill or a real regional failover. The writer change itself, the switch of the cell's database
+  endpoint in IaC, is the evidence event, and the newer epoch becomes superseded. The gate 22 drill
+  exercises this path on the dev cell's own anchor bucket.
 - **Listing.** The new body lists every epoch the database no longer knows (superseded) and every
   abandoned body (key and hash).
 - **How they are reported.** The verifier reports them as information, `EPOCH_LOST_IN_RESTORE` and
@@ -306,7 +379,8 @@ No other writer touches the database until step 8.
   - `RESTORE_RECORD_MISSING`, `RESTORE_RECORD_INVALID` (schema, hashes, approvals, registry, sign
     events), `RESTORE_RECORD_MISMATCH`.
   - `RESTORE_UNPROVEN`, `RESTORE_EVIDENCE_PENDING`, `RESTORE_STALE`, `RESTORE_UNDECLARED`.
-  - `RESTORE_LOSS_EXCESSIVE`, `RESTORE_CONTENT_AFTER_POINT`, `RESTORE_REBUILD_WRITE`.
+  - `RESTORE_LOSS_EXCESSIVE`, `RESTORE_CONTENT_AFTER_POINT`, `RESTORE_REBUILD_WRITE`,
+    `RESTORE_REBUILD_CHANGE`, `RESTORE_REBUILD_SESSION`.
   - `LOST_BATCH_MISMATCH`, `TAIL_MISMATCH` (exactly `[tail start, H)`), `EPOCH_LINK_MISMATCH`.
   - Any `EPOCH_GAP` or `RESTORE_RECORD_UNBOUND` that point 11 does not explain.
   - `BATCH_IN_UNKNOWN_EPOCH`, `ANCHOR_VERSIONED`.
@@ -323,8 +397,8 @@ No other writer touches the database until step 8.
 - **Splits.** Normal boundary-cap splits are allowed.
 
 **16. The pause, and gate 7.**
-- **Time limit.** At most 4 h from the restore event time. After that, P1 escalation (D-09) and
-  `RESTORE_STALE`.
+- **Time limit.** The per-engine limit from restore completion (point 4); 4 h is proposed. After
+  that, P1 escalation (D-09) and `RESTORE_STALE`, recovered by redoing the restore.
 - **Liveness during the pause.** Liveness findings during the pause are mismatches like any other.
   There is **no manual override**.
 - **Effect on gate 7.**
@@ -336,7 +410,12 @@ No other writer touches the database until step 8.
 
 **17. C4, the DR drill and tenants.**
 - **C4.** "0 mismatches up to R; every anchor beyond it recovered, lost or superseded as recorded;
-  tail and new epoch verify". The drill report lists every boundary.
+  tail and new epoch verify".
+- **Expected alarms in the drill:**
+  - D-02 for `RESTORE_EVIDENCE_PENDING` until the evidence validates;
+  - D-09 for the restore and failover events, including Scenario A's exempt failover;
+  - C-04 for the fence.
+- **Drill report.** It lists every boundary, and the fail-back.
 - **Tenant exports** show the boundary, R and the lost interval, never another tenant's chain id.
 - **Offboarded tenants.** A tenant offboarded after R comes back with the restored database. Its
   deletion is re-applied (DR check C9).
@@ -352,9 +431,11 @@ as `UNVERIFIABLE_LOCALLY` warnings, never as passes.
   - writes under `restores/`;
   - the RDS restore, promotion and failover events of point "Which events" (EventBridge or
     organisation trail);
-  - a pause beyond 4 h.
+  - a pause beyond the per-engine limit (4 h proposed).
 - **C-04** also covers `DeleteObject`, unconditional `PutObject`, lifecycle, versioning and
   replication changes on the anchor bucket.
+- **D-10** fires on any deletion of a snapshot copy or recovery point outside the lifecycle role,
+  and on failed copy jobs.
 
 ### Why this design
 
@@ -364,7 +445,8 @@ be confused with, is recovered. People cannot decide the facts:
   them, and it validates CloudTrail itself.
 - The declaration must follow the restore within hours.
 - The restored cluster's configuration is checked.
-- Writes during the rebuild are detected from the data itself.
+- The rebuild window is controlled at the session and API level: no other sessions, no
+  control-plane changes, and the configuration verified from the restore call itself.
 - Approvals are bound to named people.
 
 Amendment 1 is unchanged for epoch 0.
@@ -381,13 +463,16 @@ Amendment 1 is unchanged for epoch 0.
 ### Residuals and limits
 
 - **Events after R are lost.** Only the roots of their batches survive.
-- **Window before the tail commitment.** Between the restore and the tail commitment, changes are
-  detected from commit timestamps and xids (`RESTORE_REBUILD_WRITE`). That relies on
-  `track_commit_timestamp`, and on the configuration check. It covers modifying writes; a
-  `DELETE` leaves no new tuple, so it is detected only if the row was in a recovered batch or the
-  tail. pgaudit remains a second control. TM-24 and TM-62 record this.
+- **Window before the tail commitment.** Between the restore and the tail commitment, writes by an
+  owner are detected through the session and API controls of point 6: no other sessions, no
+  control-plane changes, configuration verified from the restore call, and no vacuum or freeze.
+  They are not reliably detected from tuple data. `RESTORE_REBUILD_WRITE` only catches unfrozen
+  tuples with `xmin ≥ X0`. These controls depend on pgaudit and connection logs being exported
+  from creation. TM-24 and TM-62 record this.
+- **Forbidden paths.** Blue/green, logical copies and restores from S3 are forbidden for the
+  audited database until an xid-remap design is approved.
 - **Epoch 0 has no `cutAt`.** A non-reproducing epoch-0 batch is judged by anchor creation time
-  and the data test.
+  and the (weak) data test.
 - **Trusted inputs.** Snapshot contents (AWS-managed, DR database key) and `target_cluster`
   (configuration controlled by the IaC deployer) are trusted.
 - **Collusion.** Two approvers, plus someone able to restore production for a real incident, can
@@ -401,6 +486,28 @@ Amendment 1 is unchanged for epoch 0.
   - `track_commit_timestamp` and `pg_xact_status` on the chosen engine (HLD-O7);
   - `LatestRestorableTime` lag;
   - Aurora Global replay and RPO.
+
+### Implementation requirements from review round 4 (do not change the design's guarantees)
+
+- **Approver MFA and binding.** `aws:MultiFactorAuthPresent` is absent on federated sessions, so
+  MFA is enforced at the identity provider. Key policies bind each key by role ARN plus
+  `aws:userid` / `sts:SourceIdentity` conditions. Confirm that the organisation trail logs
+  `kms:Sign` (it is a read-class event).
+- **Approver registry history.** Entries carry a validity period. An entry must predate the restore
+  event by at least 7 days, judged from the oldest object version. Old records verify against the
+  registry version in force at that time.
+- **FORCE RLS.** `audit_batch` has FORCE RLS, so `psc_audit_restore` needs insert, select and
+  update policies.
+- **Role checks.** `restrict_audit_role_events` moves to `session_user` while keeping
+  `anchorAuditBatch` limited to `psc_audit`. The definer function is EXECUTE-granted to
+  `psc_audit_restore` only.
+- **Upgrade order.** The verifier's anchor-key regex must accept `e####/` before any epoch ≥ 1
+  exists. `AuditBatchStore.last` must order by epoch, then batch.
+- **Pre-check cost and permissions.** HEAD on a missing key returns 403 without `s3:ListBucket`,
+  so grant listing on the prefix. HEAD-per-chain cost grows with tenants; it may be replaced by a
+  prefix listing.
+- **Commit timestamps.** `pg_xact_commit_timestamp` takes `xid`, not `xid8`, so a conversion is
+  needed. Commit-timestamp and commit-status data are truncated together.
 
 ### Implementation sketch (after approval; not part of this amendment)
 
@@ -431,6 +538,7 @@ Amendment 1 is unchanged for epoch 0.
      owner-deleted current-epoch batch row.
    - **Epochs and fencing:** a restore past an epoch; a late old-timeline anchor; a delete marker.
    - **Crashes:** a crash at every procedure step, with resume.
+   - **Round-4 cases:** a frozen tuple written during the rebuild (must fail through `RESTORE_REBUILD_SESSION`); a parameter-group swap after restore (`RESTORE_REBUILD_CHANGE`); a planted `e9999` key (it must not drive numbering); a planted anchor in one chain (only that chain stops); a client-supplied `cut_at` (refused); a fail-back after a drill; an on-demand backup from a forged clone (`RESTORE_UNPROVEN`); a deleted newest snapshot copy (`RESTORE_LOSS_EXCESSIVE`); a stale restore redone from the same recovery point.
 
 ### Open questions for approval
 
