@@ -42,13 +42,13 @@ For each RPO the report states two values:
    - Tenant keys are multi-region, with replicas carrying the reviewed `tenant-replica` policy and
      `psc:key-class=tenant` (`infrastructure/policies/kms/`). Alarm S-12 is green.
 3. **Blocking decisions, recorded before the drill:**
-   - a. **Post-restore audit procedure** (needs an ADR-0017 amendment and PO approval).
-     - Batches sealed and anchored after the restore point are lost from the database, but their
-       anchors remain in the log archive.
-     - The procedure must record the restore point and start a new chain epoch, so batch numbers
-       are not reused and no anchor conflicts arise (alarm D-04).
-     - It must list every anchor beyond the restore point as "lost in restore" in a signed record.
-     - Without it, check C4 cannot pass after a region-loss restore.
+   - a. **Post-restore audit procedure:** ADR-0017 amendment 2, proposed 2026-12-16 and not yet
+     approved or implemented.
+     - It starts a new chain epoch, takes the restore point from AWS evidence, and recomputes
+       recoverable batches.
+     - It commits to the unanchored tail before any migration, and fences the old timeline.
+     - It writes a restore record signed by two approvers.
+     - Without it, check C4 cannot pass after a lossy restore.
    - b. **Dedicated restore role.** Restore must not run as the IaC deployer, which can read every
      tenant's database data through the cell database key (KMS README). The restore role must be
      audited and covered in THREAT_MODEL.
@@ -148,12 +148,12 @@ For each RPO the report states two values:
 | C1 | Row counts per tenant, both databases, against the inventory | Equal, minus only rows written after the RPO point |
 | C2 | Evidence ↔ database consistency, both directions | Every object up to the RPO point is present with the same hash. Rows pointing to objects that are not there, and objects with no row, are listed and explained by the RPO gap. No quarantine objects are replicated |
 | C3 | Tenant isolation | A synthetic user of tenant A sees nothing of tenants B or C over the API; RLS and the cross-tenant suite pass in the restored cell |
-| C4 | Audit chain (post-restore procedure, §3.3a) | 0 mismatches up to the restore point. Every anchor beyond it is listed as lost in restore. The new epoch verifies. No D-04 alarm other than the listed ones |
+| C4 | Audit chain (ADR-0017 amendment 2, §3.3a) | 0 mismatches up to the restore point. Every anchor beyond it is recovered or listed as lost. The new epoch verifies, including the tail commitment. No D-04 or D-09 alarm beyond the procedure's own |
 | C5 | Keys | Replica keys decrypt. No key policy differs from the reviewed template. No guarded KMS call outside the drill plan (S-02 history). No call to the primary region in Scenario B |
 | C6 | Session limits and listeners | `SHOW statement_timeout` / `lock_timeout` on Core's pools as configured (L1). The pipeline and tool listeners accept current certificates and refuse a revoked one (L4) |
 | C7 | Network policy | Reachability gate: AI cannot reach the business database or the internet; only the reviewed flows work (L2) |
 | C8 | Alarms | Every alarm that should have fired did, and returned to OK. No C- or S- alarm the drill plan does not explain |
-| C9 | Security changes after the restore point | Every security-relevant change between the restore point and T0 is listed from the audit anchors and the log archive, and re-applied before access reopens. Examples: revoked sessions, memberships and roles, guest invitations, agent-run cancel tombstones (1.5d), pack revocations and advisories, tenant offboarding. The tenant offboarded after the snapshot stays deleted and its deletion attestation stays true. Cancelled agent runs do not resume from checkpoints, and business state stays authoritative over checkpoints |
+| C9 | Security changes after the restore point | Every security-relevant change between the restore point and T0 is listed and re-applied before access reopens. The source is the log archive (CloudTrail, pgaudit, workforce IdP logs, platform log groups), not the anchors, which hold roots only. Examples: revoked sessions, memberships and roles, guest invitations, agent-run cancel tombstones (1.5d), pack revocations and advisories, tenant offboarding. The tenant offboarded after the snapshot stays deleted and its deletion attestation stays true. Cancelled agent runs do not resume from checkpoints, and business state stays authoritative over checkpoints |
 | C10 | Identity rebuild | Users are mapped by (issuer, subject), with no account linking by email (TM-59). Tokens from the old pool are refused. MFA re-enrolment requires a verified reset. Workforce/admin identity works, and token signing keys and JWKS are available in the DR region |
 
 ## 7. Abort criteria

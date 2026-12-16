@@ -158,7 +158,7 @@ Pre-requisites still open: B-03 launch geography (needed for 1.7), ADR-0014 IaC 
 | Security review | `security-reviewer` subagent (L5 and L6 together): 0 critical; 5 high, 14 medium, 10 low. Fixed in the documents: H1 (audit chain after a lossy restore: now a blocking precondition needing an ADR-0017 amendment, with C4 restated), H2 (region isolation in scenario B), H3 (state backend; L6), H4 (control-plane, logging, Object Lock, replication, IAM, pgaudit, NFR-OBS-05/06, network, DNS, Bedrock and testing alarms added), H5 (restored data undoing revocations and deletions: check C9 and an offboarded synthetic tenant). Mediums and lows: S-01 marked not exported, D-01 redefined as a batcher heartbeat plus backlog, existing audit log lines alarmed, CRL state gauges as a gap, S-02/S-03 payload and region handling, tamper-resistant timing, evidence redaction, checkpoint database, identity checks, teardown, abort criteria |
 
 **Blocking decisions before the gate 22 drill:**
-- a post-restore audit procedure (ADR-0017 amendment: new chain epoch, signed list of anchors lost in the restore);
+- a post-restore audit procedure: **ADR-0017 amendment 2 drafted 2026-12-16, proposed, awaiting product-owner approval.** It was revised after an independent security review: 1 critical (a staged restore with a self-declared restore point), 7 high and 9 medium findings, all addressed in the draft. Four open questions remain: anchor-bucket region, approvers, loss tolerance and tenant notification. It needs implementation after approval;
 - a dedicated restore role (not the IaC deployer);
 - S3 and Secrets Manager replication roles (L3 open item);
 - an internal CA and CRL in the DR region (CRL-capable Private CA, ADR-0018 amendment 2);
