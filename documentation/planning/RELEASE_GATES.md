@@ -17,7 +17,7 @@
 | 4 | Private network isolation | 0 reachability from testing VPCs to core or other tenants; overlapping-CIDR test passes | Reachability suite | Independent | 4b |
 | 5 | Security testing authorization | 0 executions outside signed allowlist/window/profile; 100% of unauthorized submissions rejected (NFR-SEC-11) | Authorization suite incl. ownership-proof bypass attempts | Independent | 4a |
 | 6 | Testing worker isolation | 0 credential access from tool processes; 0 core reachability; kill switch within NFR-PERF-09 | Worker isolation suite; kill-switch drill | Independent | 4a |
-| 7 | Evidence integrity and provenance | 100% of evidence versions with complete mandatory provenance; Merkle verifier 0 mismatches over 30 days | Provenance completeness report; verifier log | QA | 1 |
+| 7 | Evidence integrity and provenance | 100% of evidence versions with complete mandatory provenance; Merkle verifier 0 mismatches over 30 days. A real lossy database restore restarts the 30-day window once its epoch boundary verifies; a boundary that passes every check is not itself a mismatch, and there is no manual override (ADR-0017 amendment 2, approved 2026-12-16) | Provenance completeness report; verifier log | QA | 1 |
 | 8 | Compliance requirement coverage | 100% enumeration vs pinned catalogue (NFR-AIQ-01) | Coverage test per pack | QA + domain reviewer | 2 (per pack) |
 | 9 | Scope determination accuracy | ≥ 95% (NFR-AIQ-03); 100% exclusions justified | Expert-reviewed scope dataset | Qualified reviewer | 2 (per pack) |
 | 10 | Applicability accuracy | ≥ 95%; 0 unjustified N/A (NFR-AIQ-04) | Expert-reviewed applicability dataset | Qualified reviewer | 2 (per pack) |

@@ -42,13 +42,14 @@ For each RPO the report states two values:
    - Tenant keys are multi-region, with replicas carrying the reviewed `tenant-replica` policy and
      `psc:key-class=tenant` (`infrastructure/policies/kms/`). Alarm S-12 is green.
 3. **Blocking decisions, recorded before the drill:**
-   - a. **Post-restore audit procedure** (needs an ADR-0017 amendment and PO approval).
-     - Batches sealed and anchored after the restore point are lost from the database, but their
-       anchors remain in the log archive.
-     - The procedure must record the restore point and start a new chain epoch, so batch numbers
-       are not reused and no anchor conflicts arise (alarm D-04).
-     - It must list every anchor beyond the restore point as "lost in restore" in a signed record.
-     - Without it, check C4 cannot pass after a region-loss restore.
+   - a. **Post-restore audit procedure:** ADR-0017 amendment 2, approved 2026-12-16 (D-19), **not
+     yet implemented**. The anchor bucket, approvers' keys and CloudTrail bucket are in a third
+     region of the geography, so the region isolation of §5.1 exempts that region.
+     - It starts a new chain epoch, takes the restore point from AWS evidence, and recomputes
+       recoverable batches.
+     - It commits to the unanchored tail before any migration, and fences the old timeline.
+     - It writes a deterministic restore record, approved by two KMS signatures bound to named people through an approver registry.
+     - Without it, check C4 cannot pass after a lossy restore.
    - b. **Dedicated restore role.** Restore must not run as the IaC deployer, which can read every
      tenant's database data through the cell database key (KMS README). The restore role must be
      audited and covered in THREAT_MODEL.
@@ -118,12 +119,31 @@ For each RPO the report states two values:
    time of the isolation call. Stop all compute in the primary region. Do not touch or delete the
    primary's data: this is a drill, not a deletion.
 3. **Rebuild.** Apply the IaC for the DR region using the DR state backend and the dedicated
-   restore role (§3.3b, §3.3e). Record each stage time from logs: network, EKS, databases, S3,
-   SQS, Cognito pool and IdPs, CA/CRL, deployments.
+   restore role (§3.3b, §3.3e). Record each stage time from logs: network, EKS, S3, SQS, Cognito
+   pool and IdPs, CA/CRL. **Do not** run migrations or deploy Core yet (step 4a).
 4. **Databases.**
    - Restore the newest cross-region snapshot copies of the business **and** the checkpoint
      databases (or promote the Aurora Global secondary).
    - Record each snapshot time: these bound the database RPO.
+   - For a point-in-time restore, the tool issues an explicit `RestoreToTime`. It derives the
+     available recovery points itself from AWS; operators supply none (ADR-0017 amendment 2,
+     points 3–5).
+4a. **Audit restore procedure** (ADR-0017 amendment 2, point 8). It is a resumable state machine and
+    runs before any migration job and before Core is deployed:
+    - record X0 and H;
+    - check the restored cluster's configuration (pgaudit, `track_commit_timestamp`, log exports,
+      no prepared transactions);
+    - collect the evidence;
+    - anchor the pending batches (`anchorPendingOnly`);
+    - fence the old timeline: set the IaC epoch variable in the log-archive bucket policy to "none"
+      (C-04 is expected);
+    - list the anchors;
+    - recover batches with `to_xid ≤ X0`;
+    - take the tail commitment;
+    - write the record body and collect two registry-bound approvals;
+    - insert the epoch row, then unfence.
+
+    Only then run migrations and deploy Core. The epoch must be declared within 4 h of the restore event (alarm D-09, `RESTORE_STALE`). CloudTrail evidence still pending validation does not hold Core back; the verifier reports `RESTORE_EVIDENCE_PENDING` until it validates.
 5. **Keys.**
    - Core decrypts in the DR region through the replica tenant keys: encrypted columns, connector
      secrets, evidence objects.
@@ -137,8 +157,10 @@ For each RPO the report states two values:
 9. **RTO = T1 − T0** (target ≤ 12 h). **RPO** from the newest surviving marker per tenant (target
    ≤ 1 h, or ≤ 1 min with Aurora Global). Report the worst tenant and the analytic worst case.
 10. Run the checks in §6.
-11. **Fail back or tear down** using the approved teardown procedure. It removes the drill-restored
-    DR compute and databases only. It never touches the replica keys, the replicated evidence
+11. **Fail back or tear down** using the approved teardown procedure.
+    - Failing back to the primary cluster runs the audit restore procedure again on that cluster
+      (ADR-0017 amendment 2, point 11), and the drill's epoch becomes superseded.
+    - Teardown removes the drill-restored DR compute and databases only. It never touches the replica keys, the replicated evidence
     bucket or the log archive. No primary data is deleted before the observer signs.
 
 ## 6. Checks after each scenario (all must pass)
@@ -148,12 +170,12 @@ For each RPO the report states two values:
 | C1 | Row counts per tenant, both databases, against the inventory | Equal, minus only rows written after the RPO point |
 | C2 | Evidence ↔ database consistency, both directions | Every object up to the RPO point is present with the same hash. Rows pointing to objects that are not there, and objects with no row, are listed and explained by the RPO gap. No quarantine objects are replicated |
 | C3 | Tenant isolation | A synthetic user of tenant A sees nothing of tenants B or C over the API; RLS and the cross-tenant suite pass in the restored cell |
-| C4 | Audit chain (post-restore procedure, §3.3a) | 0 mismatches up to the restore point. Every anchor beyond it is listed as lost in restore. The new epoch verifies. No D-04 alarm other than the listed ones |
+| C4 | Audit chain (ADR-0017 amendment 2, §3.3a) | 0 mismatches up to the restore point. Every anchor beyond it is recovered, lost or superseded as recorded. The new epoch and the fail-back epoch verify, including the tail commitment. Expected alarms only: D-02 while evidence is pending, D-09 for the restore and failover events (Scenario A's exempt failover included), and C-04 for the fence |
 | C5 | Keys | Replica keys decrypt. No key policy differs from the reviewed template. No guarded KMS call outside the drill plan (S-02 history). No call to the primary region in Scenario B |
 | C6 | Session limits and listeners | `SHOW statement_timeout` / `lock_timeout` on Core's pools as configured (L1). The pipeline and tool listeners accept current certificates and refuse a revoked one (L4) |
 | C7 | Network policy | Reachability gate: AI cannot reach the business database or the internet; only the reviewed flows work (L2) |
 | C8 | Alarms | Every alarm that should have fired did, and returned to OK. No C- or S- alarm the drill plan does not explain |
-| C9 | Security changes after the restore point | Every security-relevant change between the restore point and T0 is listed from the audit anchors and the log archive, and re-applied before access reopens. Examples: revoked sessions, memberships and roles, guest invitations, agent-run cancel tombstones (1.5d), pack revocations and advisories, tenant offboarding. The tenant offboarded after the snapshot stays deleted and its deletion attestation stays true. Cancelled agent runs do not resume from checkpoints, and business state stays authoritative over checkpoints |
+| C9 | Security changes after the restore point | Every security-relevant change between the restore point and T0 is listed and re-applied before access reopens. The source is the log archive (CloudTrail, pgaudit, workforce IdP logs, platform log groups), not the anchors, which hold roots only. Examples: revoked sessions, memberships and roles, guest invitations, agent-run cancel tombstones (1.5d), pack revocations and advisories, tenant offboarding. The tenant offboarded after the snapshot stays deleted and its deletion attestation stays true. Cancelled agent runs do not resume from checkpoints, and business state stays authoritative over checkpoints |
 | C10 | Identity rebuild | Users are mapped by (issuer, subject), with no account linking by email (TM-59). Tokens from the old pool are refused. MFA re-enrolment requires a verified reset. Workforce/admin identity works, and token signing keys and JWKS are available in the DR region |
 
 ## 7. Abort criteria
