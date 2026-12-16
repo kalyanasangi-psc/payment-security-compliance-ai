@@ -329,17 +329,28 @@ class SessionFlowTest extends IntegrationTest {
 
   @Test
   void sessionTableHoldsNoTokensOrEmail() {
-    signedIn();
+    Browser browser = signedIn();
+    // Only this browser's session (cookie = base64 of the session id): scanning every session row
+    // for three bytes made the check fail by chance as other tests filled the table.
+    String sessionId =
+        new String(
+            java.util.Base64.getDecoder().decode(browser.cookies().get("__Host-psc-session")),
+            java.nio.charset.StandardCharsets.US_ASCII);
+    String mine =
+        "SELECT count(*) FROM psc.spring_session_attributes a JOIN psc.spring_session s"
+            + " ON s.primary_id = a.session_primary_id WHERE s.session_id = ?";
+    assertThat(Fixtures.count(mine, sessionId)).as("the session has attributes").isPositive();
     assertThat(
             Fixtures.count(
-                "SELECT count(*) FROM psc.spring_session_attributes"
-                    + " WHERE position(convert_to(?, 'UTF8') in attribute_bytes) > 0",
+                mine + " AND position(convert_to(?, 'UTF8') in a.attribute_bytes) > 0",
+                sessionId,
                 email))
         .isZero();
+    // A compact JWT (JWS or JWE) starts with a base64url JSON header and a dot.
     assertThat(
             Fixtures.count(
-                "SELECT count(*) FROM psc.spring_session_attributes"
-                    + " WHERE position(convert_to('eyJ', 'UTF8') in attribute_bytes) > 0"))
+                mine + " AND encode(a.attribute_bytes, 'escape') ~ 'eyJ[A-Za-z0-9_-]{8,}[.]'",
+                sessionId))
         .as("no JWT in session attributes")
         .isZero();
   }

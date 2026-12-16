@@ -3,13 +3,11 @@ package com.psc.core.shared.persistence;
 import javax.sql.DataSource;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
-import org.springframework.scheduling.annotation.EnableScheduling;
 import org.springframework.transaction.annotation.EnableTransactionManagement;
 
-/** Tenant-aware transaction manager and scheduled housekeeping. */
+/** Tenant-aware transaction manager (scheduling: {@link SchedulingConfig}). */
 @Configuration
 @EnableTransactionManagement
-@EnableScheduling
 public class PersistenceConfig {
 
   @Bean

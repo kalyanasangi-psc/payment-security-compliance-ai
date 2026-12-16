@@ -7,6 +7,7 @@ import com.psc.core.shared.web.ApiException;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.time.OffsetDateTime;
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
@@ -161,6 +162,60 @@ public class AgentRunStore {
         .query((rs, n) ->
             new Expired(rs.getObject("run_id", UUID.class), rs.getObject("thread_id", UUID.class)))
         .list();
+  }
+
+  /**
+   * A cancel owed to the AI service for an expired run (V16): identifiers only, and the claim
+   * number that fences the settle (1 for a run {@link #expireDue} has just ended).
+   */
+  public record OwedCancel(UUID runId, UUID threadId, int claim) {}
+
+  /**
+   * Claims, in every tenant, due cancels still owed for expired runs (V16 definer function,
+   * bounded, {@code SKIP LOCKED}, each leased with a backoff); gives up, audited in the run's
+   * tenant, on those past their attempt or age limit. Returns identifiers only, oldest first.
+   */
+  public List<OwedCancel> claimCancels(int batch) {
+    return jdbc.sql("SELECT run_id, thread_id, claim FROM claim_agent_run_cancels(:b)")
+        .param("b", batch)
+        .query((rs, n) ->
+            new OwedCancel(
+                rs.getObject("run_id", UUID.class),
+                rs.getObject("thread_id", UUID.class),
+                rs.getInt("claim")))
+        .list();
+  }
+
+  /**
+   * Clears the cancels the AI service confirmed and returns, uncounted, those claimed but not sent
+   * (V16 definer function); a cancel re-claimed by another sweep since is left alone.
+   */
+  public void settleCancels(Collection<OwedCancel> confirmed, Collection<OwedCancel> unsent) {
+    jdbc.sql(
+            "SELECT settle_agent_run_cancels(CAST(:c AS uuid[]), CAST(:cc AS integer[]),"
+                + " CAST(:u AS uuid[]), CAST(:uc AS integer[]))")
+        .param("c", confirmed.stream().map(OwedCancel::runId).toArray(UUID[]::new))
+        .param("cc", confirmed.stream().map(OwedCancel::claim).toArray(Integer[]::new))
+        .param("u", unsent.stream().map(OwedCancel::runId).toArray(UUID[]::new))
+        .param("uc", unsent.stream().map(OwedCancel::claim).toArray(Integer[]::new))
+        .query((rs, n) -> 1)
+        .list();
+  }
+
+  /**
+   * Records, in the bound tenant, that the AI service is owed a cancel for a run that ended failed
+   * or cancelled (V17: born claimed once and leased, so the expiry sweep retries it if it is not
+   * confirmed). False when one is already queued for the run.
+   */
+  public boolean queueCancel(UUID runId, UUID threadId) {
+    return jdbc.sql(
+                "INSERT INTO agent_run_pending_cancel (run_id, tenant_id, thread_id)"
+                    + " VALUES (:r, :tenant, :t) ON CONFLICT DO NOTHING")
+            .param("r", runId)
+            .param("tenant", tenant())
+            .param("t", threadId)
+            .update()
+        == 1;
   }
 
   /** Moves a run to {@code to} from one of {@code from}; false when it was not in one of them. */

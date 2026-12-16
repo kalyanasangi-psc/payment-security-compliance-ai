@@ -157,6 +157,32 @@ class SchemaGuardTest extends IntegrationTest {
     }
   }
 
+  /**
+   * The cancel queue (V16, V17): psc_app may only insert run, tenant and thread (the trigger fixes
+   * the rest); it never reads, changes or deletes rows, which stay with the definer functions.
+   */
+  @Test
+  void appRoleMayOnlyQueueCancelsByRunTenantAndThread() throws Exception {
+    try (Connection c = Fixtures.superuser();
+        ResultSet rs =
+            c.createStatement()
+                .executeQuery(
+                    "SELECT string_agg(attname, ',' ORDER BY attname) FILTER (WHERE"
+                        + " has_column_privilege('psc_app', 'psc.agent_run_pending_cancel',"
+                        + " attname, 'INSERT')),"
+                        + " bool_or(has_column_privilege('psc_app', 'psc.agent_run_pending_cancel',"
+                        + " attname, 'SELECT') OR has_column_privilege('psc_app',"
+                        + " 'psc.agent_run_pending_cancel', attname, 'UPDATE')),"
+                        + " has_table_privilege('psc_app', 'psc.agent_run_pending_cancel', 'DELETE')"
+                        + " FROM pg_attribute WHERE attrelid = 'psc.agent_run_pending_cancel'::regclass"
+                        + " AND attnum > 0 AND NOT attisdropped")) {
+      assertThat(rs.next()).isTrue();
+      assertThat(rs.getString(1)).isEqualTo("run_id,tenant_id,thread_id");
+      assertThat(rs.getBoolean(2)).isFalse();
+      assertThat(rs.getBoolean(3)).isFalse();
+    }
+  }
+
   /** Pack data is platform data: readable by psc_app, never writable by it (ADR-0033 §5). */
   @Test
   void appRoleCannotWritePackTables() throws Exception {
@@ -204,10 +230,14 @@ class SchemaGuardTest extends IntegrationTest {
     }
   }
 
-  /** Tables that carry owner policies, so that every psc_owner definer can reach them. */
+  /**
+   * Tables that carry owner policies, so that every psc_owner definer can reach them. {@code
+   * agent_run} also matches {@code agent_run_pending_cancel} (V16) as a prefix; the queue is listed
+   * as well so that the guard does not rest on that.
+   */
   private static final String OWNER_POLICY_TABLES =
       "(assessment|review_task|requirement_status|scope_decision|evidence_|agent_run"
-          + "|agent_tool_call|verification_result)";
+          + "|agent_tool_call|verification_result|agent_run_pending_cancel)";
 
   /**
    * Owner policies on assessment, review, evidence and agent-run tables reach every psc_owner
@@ -227,7 +257,10 @@ class SchemaGuardTest extends IntegrationTest {
             // The pipeline's tenant lookup (ADR-0010 amendment 2): returns only the tenant id.
             "evidence_upload_tenant",
             // Ends running runs past their segment deadline (1.5d, V15): returns ids only.
-            "expire_agent_runs");
+            "expire_agent_runs",
+            // Retry the cancels owed for expired runs (V16): identifiers in and out only.
+            "claim_agent_run_cancels",
+            "settle_agent_run_cancels");
     List<String> inTenant =
         List.of(
             "enumerate_requirement_status",

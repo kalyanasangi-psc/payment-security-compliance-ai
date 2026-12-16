@@ -134,6 +134,36 @@ Pre-requisites still open: B-03 launch geography (needed for 1.7), ADR-0014 IaC 
 
 **Next:** commit on request; increment 1.3 (assessment lifecycle and transition guards G1–G15). Open: platform procedure for verifying IdP email domains (with tenant provisioning).
 
+### Follow-up to 1.5d — Durable cancels for expired agent runs: **Implemented, not committed (2026-12-15)**
+
+| Item | Result |
+|---|---|
+| Problem | 1.5d security re-review (info): cancels an expiry sweep skipped (budget spent, or an unconfirmed cancel) were never retried |
+| Schema | V16 `agent_run_pending_cancel` (ids only, FORCE RLS, no `psc_app` grants, owner policy on this table only); `expire_agent_runs` also records the owed cancel in the same transaction; cross-tenant definers `claim_agent_run_cancels` (lease and backoff 2/4/8/16 min, `SKIP LOCKED`, gives up after 8 attempts or 6 h with `agentRunCancelAbandoned` audited in the run's tenant) and `settle_agent_run_cancels`; rollback notes in the migration header |
+| Core | `AgentRunExpiry` sends fresh then retried cancels within the same 10 s budget, with no transaction or connection held, and settles them in a short transaction afterwards; `agent_run` and its triggers are unchanged |
+| Contract | `INTERNAL_TOOL_CONTRACTS.md` §5 "Runs past their deadline" and open points; no change to the AI service API, so no ADR |
+| Tests | `AgentRunPendingCancelTest` (runtime that recovers, unsent cancels not counted, concurrent claims, stale settle fenced, a cancel that throws, attempt and age limits, privileges and RLS); `AgentRunExpiryTest` and `SchemaGuardTest` updated for the new definers and the queue table |
+| Security review | `security-reviewer` subagent: no high or medium; L1 (settle not fenced: now fenced by claim number), L2 (a throwing cancel lost its attempt: counted before the call), L3 (settle failure could mask the error: logged in its own guard), I1 (queue listed in the schema guard, owner WITH CHECK bounded), I2 (queued thread bound to its run by FK), I3 (audit field renamed `claims`), I5 (grants restated) fixed; I4 (OUT-parameter names) checked, no change |
+
+**Commands and results:** `./gradlew spotlessCheck checkstyleMain checkstyleTest test` in `backend/` → BUILD SUCCESSFUL, 441 tests, 0 failures, 0 errors, 0 skipped. Not run: `make ci` (Python, frontend, Gitleaks, licence gate), no AI-service change.
+
+**Start, resume and customer cancels (V17):** the compensating cancel after a failed start or resume, and a customer's cancel the AI service did not confirm, are queued in the same table (psc_app may insert run, tenant and thread only, in its tenant; a trigger fixes the claim and lease and admits only failed or cancelled runs) and cleared at once when confirmed. Only a run that ended within 10 minutes can be queued, and no compensating cancel is sent for a run that left `running` by itself (an interrupted thread stays resumable). Security review: no high or medium; L1 (10-minute window), L2 (queue failure no longer skips the cancel), L3 (customer cancel queued even if its audit failed), I2, I3 (`SchemaGuardTest` pins the column grant), I4 and I5 fixed; I1 (one-bit same-tenant read through `ON CONFLICT`) accepted and documented in V17. Tests: `AgentRunPendingCancelTest` (12), `SchemaGuardTest` (11).
+
+**Known debt:** `psc_app` can still settle or claim any queued cancel without sending it (Core is the only caller, nothing is exposed, a give-up is audited); a confirmed retry is not audited.
+
+### Increment 1.5d follow-up — Scheduler separation (security review 1.5d M1): **Implemented, not committed (2026-12-15)**
+
+| Item | Result |
+|---|---|
+| Runtime finding | All un-named `@Scheduled` jobs ran on Boot's single `scheduling-1` thread. With `psc.audit.batch.enabled=true` Core **failed to start**: the `AuditBatchScheduler` class and its `@Bean` method shared the name `auditBatchScheduler`. Once that was fixed, Boot's default scheduler backed off and every job ran on the single `audit-batch-1` thread |
+| Schedulers | `SchedulingConfig` (shared/persistence): explicit default `taskScheduler`, 2 threads (`psc-scheduling-`), for housekeeping, review expiry and admin session purges. Own single-thread schedulers: `agentRunScheduler` (`AgentRunExpiry` and its HTTP cancels), `roleGuardScheduler` (`PackAdminRoleGuard` re-check) and `auditBatchScheduler` (config bean renamed `auditBatchSchedulerConfig`). `spring.task.execution.mode: force` keeps Boot's `applicationTaskExecutor`, which the scheduler beans would otherwise displace |
+| Role guard | 30 s query timeout on each catalog query; gauge `psc.security.role_guard.last_success` (epoch second of the last passing re-check; 0 where not enforced) |
+| Audit batching | Refuses to start outside the `local`/`test` profiles while anchors are local files (not WORM) |
+| Tests | `SchedulerSeparationTest`: exact routing map per job with batching off and on. Blocking the agent-run, audit-batch and one default thread does not stop the default jobs. The role guard keeps running with the whole default pool blocked. |
+| Security review | Independent read-only review: no high or medium. L1 (role guard), L2 (liveness), L3 (Boot properties do not apply: documented), L4 (test-profile guard is a no-op: documented), I1–I4 fixed. I5 (move to a `shared.scheduling` package) not done |
+
+**Known debt:** no statement or lock timeout for `psc_app` or the admin role (purges can still wait on locks; the 2-thread pool limits the effect); no alarm on `psc.security.role_guard.last_success` yet (alert when it is older than 2 × `psc.db.role-check-interval`). Both are for 1.7 IaC/CloudWatch. `SchedulerSeparationTest` reads Spring's package-private `ScheduledTask.future` by reflection.
+
 ### Increment 1.5c-2 (local) — PDF, Office and OCR parsing; runtime dispatch off the database connection: **Implemented (2026-12-10)**
 
 | Item | Result |

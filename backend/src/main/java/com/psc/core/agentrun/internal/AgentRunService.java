@@ -3,6 +3,7 @@ package com.psc.core.agentrun.internal;
 import com.psc.core.agentrun.AgentRuntime;
 import com.psc.core.agentrun.AgentRuntime.AgentRuntimeUnavailable;
 import com.psc.core.agentrun.internal.persistence.AgentRunStore;
+import com.psc.core.agentrun.internal.persistence.AgentRunStore.OwedCancel;
 import com.psc.core.agentrun.internal.persistence.AgentRunStore.Run;
 import com.psc.core.audit.AuditLog;
 import com.psc.core.audit.AuditOutcome;
@@ -22,11 +23,15 @@ import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicBoolean;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.dao.DataAccessException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.TransactionDefinition;
+import org.springframework.transaction.TransactionException;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
@@ -44,6 +49,8 @@ import tools.jackson.databind.JsonNode;
  */
 @Service
 class AgentRunService {
+
+  private static final Logger LOG = LoggerFactory.getLogger(AgentRunService.class);
 
   private final AgentRunStore store;
   private final VersionLookup versions;
@@ -313,7 +320,9 @@ class AgentRunService {
    * cancellation stands). After a failed start or resume the runtime is also asked, best effort, to
    * cancel the thread, again outside any transaction: the request may have reached the AI service
    * even though its answer did not reach Core, and a run Core marked failed must not keep running
-   * there with a live token (security review 1.6b M1). This is a cancel, never a retry.
+   * there with a live token (security review 1.6b M1). This is a cancel, never a retry. That
+   * cancel, and a customer's cancel the runtime did not confirm, is also queued durably (V17) in a
+   * short transaction of its own, so the expiry sweep retries it until the AI service confirms it.
    */
   void dispatch(Dispatch dispatch) {
     if (TransactionSynchronizationManager.isActualTransactionActive()) {
@@ -326,6 +335,10 @@ class AgentRunService {
     try {
       dispatch.call.run();
     } catch (AgentRuntimeUnavailable e) {
+      // Whether the run is now ended (failed here, or cancelled by the call that just failed) and
+      // so owed a cancel the AI service has not confirmed.
+      AtomicBoolean ended = new AtomicBoolean(!dispatch.failRun);
+      boolean recorded = false;
       try {
         independent.executeWithoutResult(s -> {
           Map<String, String> details = new LinkedHashMap<>();
@@ -336,6 +349,7 @@ class AgentRunService {
             // False when the run already left "running" (completed, interrupted or cancelled).
             boolean failed = store.setStatus(dispatch.runId, Set.of("running"), "failed");
             details.put("runFailed", String.valueOf(failed));
+            ended.set(failed);
           }
           audit.record(
               dispatch.action,
@@ -344,16 +358,63 @@ class AgentRunService {
               dispatch.runId.toString(),
               details);
         });
+        recorded = true;
       } finally {
-        // Also when the failure could not be recorded: the AI service must not keep the thread
-        // (security review 1.5c-2 L1). The recording failure itself still propagates.
-        if (dispatch.failRun) {
-          compensate(dispatch.threadId);
+        // A customer's cancel is owed whether or not its failure was audited (the run is already
+        // cancelled); a failed start or resume only once the run is failed here. The trigger (V17)
+        // refuses anything that is not an ended run in any case.
+        boolean queued = false;
+        try {
+          queued = (!dispatch.failRun || (recorded && ended.get())) && queueCancel(dispatch);
+        } finally {
+          // Also when the failure could not be recorded (state unknown): the AI service must not
+          // keep the thread (security review 1.5c-2 L1). Not when the run left "running" by itself
+          // (completed, interrupted or cancelled): an interrupted thread stays resumable. The
+          // recording failure itself still propagates.
+          if (dispatch.failRun
+              && (!recorded || ended.get())
+              && compensate(dispatch.threadId)
+              && queued) {
+            settleConfirmed(dispatch);
+          }
         }
       }
       if (dispatch.failRun) {
         throw unconfirmed();
       }
+    }
+  }
+
+  /**
+   * Records durably, in a short transaction of its own, that the run's thread is owed a cancel, so
+   * the expiry sweep retries it until the AI service confirms it (V17). Best effort: a failure here
+   * leaves only the immediate cancel, as before.
+   */
+  private boolean queueCancel(Dispatch dispatch) {
+    try {
+      return Boolean.TRUE.equals(
+          independent.execute(s -> store.queueCancel(dispatch.runId, dispatch.threadId)));
+    } catch (DataAccessException | TransactionException queueing) {
+      LOG.warn(
+          "Could not queue the cancel of thread {} ({})",
+          dispatch.threadId,
+          queueing.getClass().getSimpleName());
+      return false;
+    }
+  }
+
+  /** Clears a queued cancel the AI service has just confirmed (claim 1: queued above). */
+  private void settleConfirmed(Dispatch dispatch) {
+    try {
+      independent.executeWithoutResult(s ->
+          store.settleCancels(
+              List.of(new OwedCancel(dispatch.runId, dispatch.threadId, 1)), List.of()));
+    } catch (DataAccessException | TransactionException settling) {
+      // The cancel stays queued and is sent again after its lease (idempotent at the AI service).
+      LOG.warn(
+          "Could not clear the confirmed cancel of thread {} ({})",
+          dispatch.threadId,
+          settling.getClass().getSimpleName());
     }
   }
 

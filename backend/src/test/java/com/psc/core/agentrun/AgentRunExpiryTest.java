@@ -294,7 +294,7 @@ class AgentRunExpiryTest extends ToolListenerIntegrationTest {
                 "SELECT coalesce(string_agg(p.proname, ',' ORDER BY p.proname), '') FROM pg_proc p"
                     + " JOIN pg_namespace n ON n.oid = p.pronamespace"
                     + " WHERE n.nspname = 'psc' AND p.prosecdef AND p.prosrc ~ 'agent_run'"))
-        .isEqualTo("expire_agent_runs");
+        .isEqualTo("claim_agent_run_cancels,expire_agent_runs,settle_agent_run_cancels");
   }
 
   @Test
