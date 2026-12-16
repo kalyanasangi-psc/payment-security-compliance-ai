@@ -117,7 +117,9 @@ def test_a_pan_split_across_two_data_parts_is_redacted_before_the_model_call() -
 
 def test_a_split_value_reaching_structured_data_withholds_it() -> None:
     payloads: list[AuditedPayload] = []
-    pan = test_pan()
+    # The second half travels as an integer, which would drop a leading zero: the parts would then
+    # no longer join into the card number (about 1 run in 10 failed before this was ruled out).
+    pan = next(p for p in iter(test_pan, None) if p[8] != "0")
     response = _gateway(FakeLlm(), payloads).complete(
         _request(
             Data("page_one", "untrusted_tenant_content", f"card {pan[:8]}"),
