@@ -1,0 +1,9 @@
+# Testing control plane: default deny only until its flows are designed (ADR-0012, Phase 4).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny
+  namespace: psc-testing-control
+spec:
+  podSelector: {}
+  policyTypes: [Ingress, Egress]

@@ -70,11 +70,14 @@ packs:
 	for p in $(PACKS); do $(PSC_PACK) compat compliance-packs/$$p 2>/dev/null >/dev/null || { $(PSC_PACK) compat compliance-packs/$$p 2>/dev/null; exit 1; }; done
 	for p in $(PACKS); do $(PSC_PACK) bundle compliance-packs/$$p --out build/packs 2>/dev/null | python3 -I -c 'import json,sys; d=json.load(sys.stdin); print(d["pack"], d["sha256"])' || exit 1; done
 
-# Infrastructure policies as reviewed data (increment 1.7 L3): KMS key policies and the tenant-key
-# SCP against ADR-0030. Stdlib only; no AWS account or IaC tool needed.
+# Infrastructure policies as reviewed data (increment 1.7 L3, L2): KMS key policies and the tenant-key
+# SCP against ADR-0030 (stdlib), and Kubernetes NetworkPolicies against the reviewed flow table
+# (ADR-0021; PyYAML from the ai-orchestrator lockfile). No AWS account, cluster or IaC tool needed.
 infra-check:
 	python3 -I ci-cd/scripts/tests/test_kms_policy_lint.py
 	python3 -I ci-cd/scripts/kms_policy_lint.py
+	cd ai-orchestrator && $(UV) run --frozen --quiet python -I ../ci-cd/scripts/tests/test_k8s_policy_lint.py
+	cd ai-orchestrator && $(UV) run --frozen --quiet python -I ../ci-cd/scripts/k8s_policy_lint.py
 
 secrets:
 	$(GITLEAKS) detect --config ci-cd/gitleaks.toml --redact --no-banner --exit-code 1
