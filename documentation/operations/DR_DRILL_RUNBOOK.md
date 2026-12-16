@@ -47,7 +47,7 @@ For each RPO the report states two values:
      - It starts a new chain epoch, takes the restore point from AWS evidence, and recomputes
        recoverable batches.
      - It commits to the unanchored tail before any migration, and fences the old timeline.
-     - It writes a restore record signed by two approvers.
+     - It writes a deterministic restore record, approved by two separate per-approver KMS signatures.
      - Without it, check C4 cannot pass after a lossy restore.
    - b. **Dedicated restore role.** Restore must not run as the IaC deployer, which can read every
      tenant's database data through the cell database key (KMS README). The restore role must be
@@ -118,12 +118,26 @@ For each RPO the report states two values:
    time of the isolation call. Stop all compute in the primary region. Do not touch or delete the
    primary's data: this is a drill, not a deletion.
 3. **Rebuild.** Apply the IaC for the DR region using the DR state backend and the dedicated
-   restore role (§3.3b, §3.3e). Record each stage time from logs: network, EKS, databases, S3,
-   SQS, Cognito pool and IdPs, CA/CRL, deployments.
+   restore role (§3.3b, §3.3e). Record each stage time from logs: network, EKS, S3, SQS, Cognito
+   pool and IdPs, CA/CRL. **Do not** run migrations or deploy Core yet (step 4a).
 4. **Databases.**
    - Restore the newest cross-region snapshot copies of the business **and** the checkpoint
      databases (or promote the Aurora Global secondary).
    - Record each snapshot time: these bound the database RPO.
+   - Keep the describe output of the available recovery points just before the restore call; the
+     audit restore procedure needs it (ADR-0017 amendment 2, point 2).
+4a. **Audit restore procedure** (ADR-0017 amendment 2, point 7). It runs before any migration job
+    and before Core is deployed:
+    - collect the evidence;
+    - anchor the pending batches;
+    - fence the old timeline;
+    - list the anchors;
+    - recover what can be recomputed;
+    - take the tail commitment;
+    - write the record and collect two approvals;
+    - insert the epoch row.
+
+    Only then run migrations and deploy Core. It must finish within 4 h of the restore event (alarm D-09).
 5. **Keys.**
    - Core decrypts in the DR region through the replica tenant keys: encrypted columns, connector
      secrets, evidence objects.
