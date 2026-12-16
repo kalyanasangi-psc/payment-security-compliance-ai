@@ -1,0 +1,122 @@
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "TenantKeyDestructionOnlyByOffboarding",
+      "Effect": "Deny",
+      "Action": [
+        "kms:ScheduleKeyDeletion",
+        "kms:CancelKeyDeletion",
+        "kms:DisableKey",
+        "kms:PutKeyPolicy",
+        "kms:DisableKeyRotation",
+        "kms:ImportKeyMaterial",
+        "kms:DeleteImportedKeyMaterial",
+        "kms:UpdatePrimaryRegion",
+        "kms:CreateGrant",
+        "kms:CreateAlias",
+        "kms:UpdateAlias",
+        "kms:DeleteAlias"
+      ],
+      "Resource": "*",
+      "Condition": {
+        "StringEquals": {
+          "aws:ResourceTag/psc:key-class": "tenant"
+        },
+        "ArnNotLike": {
+          "aws:PrincipalArn": "arn:aws:iam::${core_account_id}:role/psc-tenant-offboarding"
+        }
+      }
+    },
+    {
+      "Sid": "TenantKeyReplicasOnlyInTheDrRegion",
+      "Effect": "Deny",
+      "Action": "kms:ReplicateKey",
+      "Resource": "*",
+      "Condition": {
+        "StringEquals": {
+          "aws:ResourceTag/psc:key-class": "tenant"
+        },
+        "StringNotEquals": {
+          "kms:ReplicaRegion": "${dr_region}"
+        }
+      }
+    },
+    {
+      "Sid": "TenantKeyReplicasKeepTheTenantTag",
+      "Effect": "Deny",
+      "Action": "kms:ReplicateKey",
+      "Resource": "*",
+      "Condition": {
+        "StringEquals": {
+          "aws:ResourceTag/psc:key-class": "tenant"
+        },
+        "StringNotEquals": {
+          "aws:RequestTag/psc:key-class": "tenant"
+        }
+      }
+    },
+    {
+      "Sid": "TenantKeyClassTagIsImmutable",
+      "Effect": "Deny",
+      "Action": [
+        "kms:TagResource",
+        "kms:UntagResource"
+      ],
+      "Resource": "*",
+      "Condition": {
+        "StringEquals": {
+          "aws:ResourceTag/psc:key-class": "tenant"
+        },
+        "ForAnyValue:StringEquals": {
+          "aws:TagKeys": [
+            "psc:key-class"
+          ]
+        }
+      }
+    },
+    {
+      "Sid": "TenantKeyCryptoOnlyByCoreAndDlpStage",
+      "Effect": "Deny",
+      "Action": [
+        "kms:Encrypt",
+        "kms:Decrypt",
+        "kms:ReEncryptFrom",
+        "kms:ReEncryptTo",
+        "kms:GenerateDataKey",
+        "kms:GenerateDataKeyWithoutPlaintext",
+        "kms:GenerateDataKeyPair",
+        "kms:GenerateDataKeyPairWithoutPlaintext",
+        "kms:GenerateMac",
+        "kms:VerifyMac",
+        "kms:DeriveSharedSecret"
+      ],
+      "Resource": "*",
+      "Condition": {
+        "StringEquals": {
+          "aws:ResourceTag/psc:key-class": "tenant"
+        },
+        "ArnNotLike": {
+          "aws:PrincipalArn": [
+            "arn:aws:iam::${core_account_id}:role/psc-core",
+            "arn:aws:iam::${core_account_id}:role/psc-dlp-stage"
+          ]
+        }
+      }
+    },
+    {
+      "Sid": "AiServiceNeverUsesTenantKeys",
+      "Effect": "Deny",
+      "Action": "kms:*",
+      "Resource": "*",
+      "Condition": {
+        "StringEquals": {
+          "aws:ResourceTag/psc:key-class": "tenant"
+        },
+        "ArnLike": {
+          "aws:PrincipalArn": "arn:aws:iam::*:role/psc-ai-orchestrator"
+        }
+      }
+    }
+  ]
+}

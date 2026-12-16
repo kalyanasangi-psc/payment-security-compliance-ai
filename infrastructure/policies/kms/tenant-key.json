@@ -1,0 +1,173 @@
+{
+  "Version": "2012-10-17",
+  "Id": "psc-tenant-key",
+  "Statement": [
+    {
+      "Sid": "ProvisionerReadAndRotation",
+      "Effect": "Allow",
+      "Principal": {
+        "AWS": "arn:aws:iam::${core_account_id}:role/psc-tenant-key-provisioner"
+      },
+      "Action": [
+        "kms:DescribeKey",
+        "kms:GetKeyPolicy",
+        "kms:GetKeyRotationStatus",
+        "kms:EnableKeyRotation",
+        "kms:ListResourceTags"
+      ],
+      "Resource": "*"
+    },
+    {
+      "Sid": "ProvisionerReplicatesOnlyToTheDrRegion",
+      "Effect": "Allow",
+      "Principal": {
+        "AWS": "arn:aws:iam::${core_account_id}:role/psc-tenant-key-provisioner"
+      },
+      "Action": "kms:ReplicateKey",
+      "Resource": "*",
+      "Condition": {
+        "StringEquals": {
+          "kms:ReplicaRegion": "${dr_region}",
+          "aws:RequestTag/psc:key-class": "tenant"
+        }
+      }
+    },
+    {
+      "Sid": "OffboardingOnly",
+      "Effect": "Allow",
+      "Principal": {
+        "AWS": "arn:aws:iam::${core_account_id}:role/psc-tenant-offboarding"
+      },
+      "Action": [
+        "kms:DescribeKey",
+        "kms:GetKeyPolicy",
+        "kms:PutKeyPolicy",
+        "kms:DisableKey",
+        "kms:ScheduleKeyDeletion"
+      ],
+      "Resource": "*"
+    },
+    {
+      "Sid": "CoreDescribe",
+      "Effect": "Allow",
+      "Principal": {
+        "AWS": "arn:aws:iam::${core_account_id}:role/psc-core"
+      },
+      "Action": "kms:DescribeKey",
+      "Resource": "*"
+    },
+    {
+      "Sid": "CoreEvidenceObjects",
+      "Effect": "Allow",
+      "Principal": {
+        "AWS": "arn:aws:iam::${core_account_id}:role/psc-core"
+      },
+      "Action": [
+        "kms:Decrypt",
+        "kms:GenerateDataKey"
+      ],
+      "Resource": "*",
+      "Condition": {
+        "StringEquals": {
+          "kms:EncryptionContext:purpose": "evidence-object",
+          "kms:EncryptionContext:tenant": "${tenant_id}",
+          "kms:ViaService": "s3.${region}.amazonaws.com"
+        }
+      }
+    },
+    {
+      "Sid": "DlpStageEncryptsEvidenceObjects",
+      "Effect": "Allow",
+      "Principal": {
+        "AWS": "arn:aws:iam::${core_account_id}:role/psc-dlp-stage"
+      },
+      "Action": "kms:GenerateDataKey",
+      "Resource": "*",
+      "Condition": {
+        "StringEquals": {
+          "kms:EncryptionContext:purpose": "evidence-object",
+          "kms:EncryptionContext:tenant": "${tenant_id}",
+          "kms:ViaService": "s3.${region}.amazonaws.com"
+        }
+      }
+    },
+    {
+      "Sid": "CoreEncryptedColumns",
+      "Effect": "Allow",
+      "Principal": {
+        "AWS": "arn:aws:iam::${core_account_id}:role/psc-core"
+      },
+      "Action": [
+        "kms:Encrypt",
+        "kms:Decrypt",
+        "kms:GenerateDataKey"
+      ],
+      "Resource": "*",
+      "Condition": {
+        "StringEquals": {
+          "kms:EncryptionContext:purpose": "column",
+          "kms:EncryptionContext:tenant": "${tenant_id}"
+        }
+      }
+    },
+    {
+      "Sid": "CoreTraces",
+      "Effect": "Allow",
+      "Principal": {
+        "AWS": "arn:aws:iam::${core_account_id}:role/psc-core"
+      },
+      "Action": [
+        "kms:Decrypt",
+        "kms:GenerateDataKey"
+      ],
+      "Resource": "*",
+      "Condition": {
+        "StringEquals": {
+          "kms:EncryptionContext:purpose": "trace",
+          "kms:EncryptionContext:tenant": "${tenant_id}"
+        }
+      }
+    },
+    {
+      "Sid": "CoreWrapsCheckpointDataKeysForTheAiService",
+      "Effect": "Allow",
+      "Principal": {
+        "AWS": "arn:aws:iam::${core_account_id}:role/psc-core"
+      },
+      "Action": [
+        "kms:GenerateDataKey",
+        "kms:Decrypt"
+      ],
+      "Resource": "*",
+      "Condition": {
+        "StringEquals": {
+          "kms:EncryptionContext:purpose": "checkpoint",
+          "kms:EncryptionContext:tenant": "${tenant_id}"
+        },
+        "Null": {
+          "kms:EncryptionContext:thread": "false"
+        }
+      }
+    },
+    {
+      "Sid": "CoreConnectorSecrets",
+      "Effect": "Allow",
+      "Principal": {
+        "AWS": "arn:aws:iam::${core_account_id}:role/psc-core"
+      },
+      "Action": [
+        "kms:Decrypt",
+        "kms:GenerateDataKey"
+      ],
+      "Resource": "*",
+      "Condition": {
+        "StringEquals": {
+          "kms:ViaService": "secretsmanager.${region}.amazonaws.com"
+        },
+        "StringLike": {
+          "kms:EncryptionContext:SecretARN": "arn:aws:secretsmanager:${region}:${core_account_id}:secret:psc/tenants/${tenant_id}/*"
+        }
+      }
+    }
+  ]
+}

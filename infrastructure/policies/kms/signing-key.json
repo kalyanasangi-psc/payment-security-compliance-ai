@@ -1,0 +1,53 @@
+{
+  "Version": "2012-10-17",
+  "Id": "psc-signing-key",
+  "Statement": [
+    {
+      "Sid": "KeyAdmin",
+      "Effect": "Allow",
+      "Principal": {
+        "AWS": "${admin_role_arn}"
+      },
+      "Action": [
+        "kms:DescribeKey",
+        "kms:GetKeyPolicy",
+        "kms:PutKeyPolicy",
+        "kms:EnableKey",
+        "kms:DisableKey",
+        "kms:ScheduleKeyDeletion",
+        "kms:CancelKeyDeletion",
+        "kms:ListResourceTags",
+        "kms:CreateAlias",
+        "kms:UpdateAlias"
+      ],
+      "Resource": "*"
+    },
+    {
+      "Sid": "SignerSignsWithThePinnedAlgorithm",
+      "Effect": "Allow",
+      "Principal": {
+        "AWS": "${signer_role_arn}"
+      },
+      "Action": "kms:Sign",
+      "Resource": "*",
+      "Condition": {
+        "StringEquals": {
+          "kms:SigningAlgorithm": "${signing_algorithm}",
+          "kms:MessageType": "DIGEST"
+        }
+      }
+    },
+    {
+      "Sid": "SignerPublishesThePublicKey",
+      "Effect": "Allow",
+      "Principal": {
+        "AWS": "${signer_role_arn}"
+      },
+      "Action": [
+        "kms:DescribeKey",
+        "kms:GetPublicKey"
+      ],
+      "Resource": "*"
+    }
+  ]
+}
