@@ -89,6 +89,13 @@ public class AdminDatabase implements DisposableBean {
     return org.springframework.jdbc.datasource.DataSourceUtils.getConnection(dataSource);
   }
 
+  /** True when an admin transaction (from {@link #inTransaction}) is open on this thread. */
+  public boolean transactionOpen() {
+    return configured
+        && org.springframework.transaction.support.TransactionSynchronizationManager.hasResource(
+            dataSource);
+  }
+
   /** A raw connection for components that manage their own transactions (pack operator). */
   public Connection connection() throws SQLException {
     requireConfigured();

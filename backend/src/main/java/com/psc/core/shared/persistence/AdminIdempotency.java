@@ -41,6 +41,24 @@ public class AdminIdempotency {
       Object request,
       HttpStatus status,
       Supplier<Object> action) {
+    return execute(operator, route, key, request, status, () -> null, verified -> action.get());
+  }
+
+  /**
+   * As {@link #execute(UUID, String, UUID, Object, HttpStatus, Supplier)}, with a verification step
+   * (step-up) that runs after the key is reserved and before the action's transaction, in its own
+   * transactions: what it spends (a single-use step-up challenge, the WebAuthn sign counter) and
+   * the denials it audits commit even when the action later rolls back (gate 21 review M2). A
+   * replay with a stored answer skips it, as before.
+   */
+  public <V> ResponseEntity<Object> execute(
+      UUID operator,
+      String route,
+      UUID key,
+      Object request,
+      HttpStatus status,
+      Supplier<V> verify,
+      java.util.function.Function<V, Object> action) {
     String hash = sha256(json.writeValueAsString(request));
     UUID reservation = UUID.randomUUID();
     Optional<String[]> stored =
@@ -91,26 +109,75 @@ public class AdminIdempotency {
       return ResponseEntity.status(Integer.parseInt(stored.get()[1]))
           .body(json.readTree(stored.get()[2]));
     }
-    Object body = null;
-    boolean done = false;
+    Object[] checked = new Object[1];
+    boolean passed = false;
     try {
-      body = action.get();
-      done = true;
+      checked[0] = verify.get();
+      passed = true;
     } finally {
-      if (!done) {
+      if (!passed) {
         release(reservation);
       }
     }
-    String response = json.writeValueAsString(body == null ? java.util.Map.of() : body);
-    db.inTransaction(jdbc ->
-        jdbc.sql(
-                "UPDATE admin_idempotency SET response_status = :s, response_body = CAST(:b AS"
-                    + " jsonb) WHERE reservation = :t")
-            .param("t", reservation)
-            .param("s", status.value())
-            .param("b", response)
-            .update());
-    return ResponseEntity.status(status).body(body);
+    @SuppressWarnings("unchecked")
+    V verified = (V) checked[0];
+    // The action and its stored response commit in one admin transaction (gate 21 fix b): a crash
+    // between them used to leave the action committed and the key at status 0, so replays got 409
+    // for a day and, after the purge, the same key ran the action again. Admin writes join this
+    // transaction (AdminDatabase, PackAdministrationService.action).
+    Object[] result = new Object[1];
+    ApiException refusal = null;
+    boolean settled = false;
+    try {
+      refusal =
+          db.transactionTemplate()
+              .execute(tx -> {
+                Object body;
+                try {
+                  body = action.apply(verified);
+                } catch (ApiException e) {
+                  if (!e.status().is4xxClientError() || tx.isRollbackOnly()) {
+                    throw e;
+                  }
+                  // A refusal keeps what the action recorded about it (denied audit rows, an
+                  // expiry) as before, and frees the key in the same commit. Residual (review L3):
+                  // a statement that failed inside the action without marking the transaction
+                  // rollback-only makes this commit fail; the client then gets 500, not the 4xx.
+                  db.inTransaction(jdbc ->
+                      jdbc.sql("DELETE FROM admin_idempotency WHERE reservation = :t")
+                          .param("t", reservation)
+                          .update());
+                  return e;
+                }
+                String response = json.writeValueAsString(body == null ? java.util.Map.of() : body);
+                int updated =
+                    db.inTransaction(jdbc ->
+                        jdbc.sql(
+                                "UPDATE admin_idempotency SET response_status = :s, response_body"
+                                    + " = CAST(:b AS jsonb) WHERE reservation = :t AND"
+                                    + " response_status = 0")
+                            .param("t", reservation)
+                            .param("s", status.value())
+                            .param("b", response)
+                            .update());
+                if (updated != 1) {
+                  // The reservation is gone (purged or released): never commit an unrecorded
+                  // action.
+                  throw new IllegalStateException("admin idempotency reservation lost");
+                }
+                result[0] = body;
+                return null;
+              });
+      settled = true;
+    } finally {
+      if (!settled) {
+        release(reservation);
+      }
+    }
+    if (refusal != null) {
+      throw refusal;
+    }
+    return ResponseEntity.status(status).body(result[0]);
   }
 
   /** Releases only this request's own reservation (re-review N-L1). */

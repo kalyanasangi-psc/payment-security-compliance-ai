@@ -128,13 +128,12 @@ class AdminController {
         key,
         raw,
         HttpStatus.OK,
-        () -> {
-          Map<String, String> evidence =
-              stepUp.verify(
-                  "adminDecideRequest", "admin_request", requestId.toString(), raw, assertion);
-          return requests.decide(
-              requestId, "approve".equals(body.decision()), body.rationale(), evidence);
-        });
+        () ->
+            stepUp.verify(
+                "adminDecideRequest", "admin_request", requestId.toString(), raw, assertion),
+        evidence ->
+            requests.decide(
+                requestId, "approve".equals(body.decision()), body.rationale(), evidence));
   }
 
   @PostMapping("/packs/install-requests")
@@ -181,26 +180,34 @@ class AdminController {
       @RequestBody JsonNode raw) {
     Advisory body = bodies.bind(raw, Advisory.class);
     requirePackRef(packId, packVersion);
-    return idempotency.execute(
-        operator(),
-        "adminRaisePackAdvisory:" + packId + "@" + packVersion,
-        key,
-        raw,
-        HttpStatus.CREATED,
-        () -> {
-          stepUp.verify(
-              "adminRaisePackAdvisory", "pack_version", packId + "@" + packVersion, raw, assertion);
-          refusing(() ->
-              packs.raiseAdvisory(
-                  packId,
-                  packVersion,
-                  body.severity(),
-                  body.description(),
-                  body.affectedRequirementIds() == null ? List.of() : body.affectedRequirementIds(),
-                  operator(),
-                  actor()));
-          return Map.of("raised", true);
-        });
+    return failureAudited(() ->
+        idempotency.execute(
+            operator(),
+            "adminRaisePackAdvisory:" + packId + "@" + packVersion,
+            key,
+            raw,
+            HttpStatus.CREATED,
+            () ->
+                stepUp.verify(
+                    "adminRaisePackAdvisory",
+                    "pack_version",
+                    packId + "@" + packVersion,
+                    raw,
+                    assertion),
+            evidence -> {
+              refusing(() ->
+                  packs.raiseAdvisory(
+                      packId,
+                      packVersion,
+                      body.severity(),
+                      body.description(),
+                      body.affectedRequirementIds() == null
+                          ? List.of()
+                          : body.affectedRequirementIds(),
+                      operator(),
+                      actor()));
+              return Map.of("raised", true);
+            }));
   }
 
   @PostMapping("/packs/{packId}/entitlements")
@@ -212,17 +219,18 @@ class AdminController {
       @RequestBody JsonNode raw) {
     Entitlement body = bodies.bind(raw, Entitlement.class);
     requirePackRef(packId, "0.0.0");
-    return idempotency.execute(
-        operator(),
-        "adminEntitlePack:" + packId,
-        key,
-        raw,
-        HttpStatus.CREATED,
-        () -> {
-          stepUp.verify("adminEntitlePack", "pack", packId, raw, assertion);
-          refusing(() -> packs.entitle(body.tenantId(), packId, operator(), actor()));
-          return Map.of("entitled", true);
-        });
+    return failureAudited(() ->
+        idempotency.execute(
+            operator(),
+            "adminEntitlePack:" + packId,
+            key,
+            raw,
+            HttpStatus.CREATED,
+            () -> stepUp.verify("adminEntitlePack", "pack", packId, raw, assertion),
+            evidence -> {
+              refusing(() -> packs.entitle(body.tenantId(), packId, operator(), actor()));
+              return Map.of("entitled", true);
+            }));
   }
 
   @DeleteMapping("/packs/{packId}/entitlements/{tenantId}")
@@ -247,18 +255,21 @@ class AdminController {
   public ResponseEntity<Object> adminSyncSourceRegister(
       @RequestHeader("Idempotency-Key") UUID key,
       @RequestHeader(value = "X-Step-Up-Assertion", required = false) String assertion) {
-    return idempotency.execute(
-        operator(),
-        "adminSyncSourceRegister",
-        key,
-        Map.of(),
-        HttpStatus.OK,
-        () -> {
-          stepUp.verify("adminSyncSourceRegister", "source_register", "sync", Map.of(), assertion);
-          int[] count = {0};
-          refusing(() -> count[0] = packs.syncSources(operator(), actor()));
-          return Map.of("entries", count[0]);
-        });
+    return failureAudited(() ->
+        idempotency.execute(
+            operator(),
+            "adminSyncSourceRegister",
+            key,
+            Map.of(),
+            HttpStatus.OK,
+            () ->
+                stepUp.verify(
+                    "adminSyncSourceRegister", "source_register", "sync", Map.of(), assertion),
+            evidence -> {
+              int[] count = {0};
+              refusing(() -> count[0] = packs.syncSources(operator(), actor()));
+              return Map.of("entries", count[0]);
+            }));
   }
 
   @PostMapping("/tenants")
@@ -342,6 +353,31 @@ class AdminController {
   private static void requirePackRef(String packId, String packVersion) {
     if (!packId.matches(PACK_ID) || !packVersion.matches(VERSION)) {
       throw ApiException.notFound();
+    }
+  }
+
+  /**
+   * A pack action that failed (not refused) rolls back with its idempotency transaction, and with
+   * it the operator's denied row written on the joined connection; the failure is recorded here
+   * after the rollback, in its own transaction (gate 21 review M1).
+   */
+  private ResponseEntity<Object> failureAudited(
+      java.util.function.Supplier<ResponseEntity<Object>> call) {
+    boolean answered = false;
+    try {
+      ResponseEntity<Object> response = call.get();
+      answered = true;
+      return response;
+    } catch (ApiException e) {
+      answered = true; // a refusal: audited where it was raised
+      throw e;
+    } finally {
+      if (!answered) {
+        audit.recordPlatform(
+            "adminPackAction",
+            AuditOutcome.FAILURE,
+            Map.of("operator", operator().toString(), "code", "INTERNAL_ERROR"));
+      }
     }
   }
 

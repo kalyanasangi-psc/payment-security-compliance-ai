@@ -141,6 +141,35 @@ Pre-requisites still open: B-03 launch geography (needed for 1.7), ADR-0014 IaC 
 - Deleting the L3 branch after #18 closed #19 instead of retargeting it, because the repository does not delete merged branches automatically. The branch was restored, #19 reopened and retargeted to `main`, and its CI re-run passed before the merge.
 - For the later PRs, each next PR was retargeted to `main` before its base branch was deleted. All 1.7 branches are deleted.
 
+### Release gate 21 — Workflow failure recovery suite (local part): **Implemented, in review (2026-12-17)**
+
+| Item | Result |
+|---|---|
+| Decision | Gate 21 (NFR-AVL-06/07, FR-AI-03), planned and approved 2026-12-17. Product-owner choices: fix the two defects found here; the outbox part is reported as not covered (no relay exists); no new test dependencies; a killed AI worker is measured as it is and the missing resume stays an open gap. |
+| Fix (a) | `ai-orchestrator` `runtime/runs.py`: end-of-segment reports the run manager sends itself use Core's segment number from the signed token (`complete|limit|<segment>`, `complete|failed|<segment>`). Before, a per-process counter restarted with the service, so segment 2's report replayed segment 1's stored answer and the run stayed `running` until expiry. Test: `test_after_a_restart_a_segment_end_report_is_a_new_call_not_a_replay` (fails without the fix). |
+| Fix (b) | `AdminIdempotency`: the admin action and its stored response commit in one admin transaction; pack actions (`raiseAdvisory`, `entitle`, `revoke`, `syncSources`) join it. A 4xx refusal commits what it recorded and frees the key; anything else rolls back and frees it. Step-up verification runs after the reservation and before that transaction, in its own transactions, so a spent assertion stays spent (review M2). A failed (not refused) pack action is audited after the rollback (review M1). |
+| Suite | <ul><li>**`WorkflowRecoveryGateTest`** (10 cases): review decision with a lost answer, 4 concurrent same-key requests, and the database connection killed mid-transaction (`pg_terminate_backend` while the request waits on a held row lock); lifecycle transition and scope decision retries; evidence acceptance retried and concurrent; an admin crash before commit (fix b); an admin refusal that commits; a refusal rolled back inside its transaction, after which the assertion stays spent. Report `backend/build/workflow-recovery-report.json`.</li><li>**`WorkflowRecoveryAiGateTest`**: the real AI service SIGKILLed while its `save_draft_finding` waits in Core (an uncommitted live review holds the unique index); Core commits the finding the worker never sees; the run stays `running` until its deadline, expiry fails it once, and a new run adds no duplicate proposal or open review. Report `backend/build/workflow-recovery-ai-report.json`.</li><li>**`test_recovery_gate.py`** (evidence-collection, 5 cases): a stage worker killed between Core's report and the send, then redelivered (parse, DLP); every message redelivered to a restarted worker after acceptance; the acceptance answer lost once and on every attempt. Report `evidence-collection/build/workflow-recovery-pipeline-report.json`.</li></ul> |
+| Negative checks | Run once and reverted: without fix (b) case D1 reports one duplicate; without the review M2 fix case D3 reuses the assertion; without fix (a) the Python test leaves the run `running`. |
+| Security review | `security-reviewer` subagent: 0 critical, 0 high; M1 (failed pack action lost its audit row) and M2 (step-up assertion reusable after a rolled-back action) fixed, with D3 covering M2; L1 (sign-counter window) and L2 (connections held during step-up) resolved by moving verification out of the action transaction; L3 recorded; I2 documented; test-helper nits fixed. The fixes were not re-reviewed. M1's failure audit has no test (a pack database failure is not induced). |
+
+**Commands and results:** `./gradlew test --tests 'com.psc.core.recovery.WorkflowRecoveryGateTest'` → 10/10 cases passed, 0 lost, 0 duplicates; `--tests 'com.psc.core.agentrun.WorkflowRecoveryAiGateTest'` → passed (the worker killed after 4 calls with `save_draft_finding` blocked); `uv run pytest tests/pipeline/test_recovery_gate.py` → 5/5 cases, 0 lost, 0 duplicates; admin, pack-registry and identity tests → BUILD SUCCESSFUL after fix (b); `make ci` → exit 0, "all gates passed" (backend 529 tests, 0 failures; Python 457 + 163 + 43; frontend 1; Gitleaks no leaks; licence gate; Mermaid 42/42). The three gate reports say `passed: true`.
+
+**Not covered (listed in the reports):** outbox relay and consumers (ADR-0002 unbuilt), SQS redelivery, pod kill and database failover (AWS increment); expiry, pending-cancel and audit-batcher races are covered by their existing tests, not re-run under the gate.
+
+**Open:**
+- FR-AI-03: a killed AI worker's run does not resume. It fails at its segment deadline, and the user starts a new run. Resuming needs a contract and ADR change.
+- LLD §13 says Core retries a run segment once, but the contract says Core never retries. This conflict is marked for review, not changed.
+
+**Known debt, recorded and not fixed:**
+- Same-key concurrent duplicates of If-Match operations can get 412 instead of the stored answer.
+- Replays count against the 500-call run cap.
+- Retried refusals add DENIED audit rows.
+- Several state-changing endpoints take no Idempotency-Key: membership and invitation deletes, credentials, recovery, step-up, refresh and entitlement revoke.
+- The tool API answers 409 for a reused key, while the customer API answers 422.
+- A pipeline redelivery after acceptance is dead-lettered with an alert instead of being dropped.
+- A failed WebAuthn enrolment can roll back its registration-options consumption.
+- Review L3: a statement that failed inside an admin action without marking the transaction rollback-only gives 500.
+
 ### ADR-0017 amendment 2, increment A2b — The verifier's restore-boundary checks (local mode): **Merged (2026-12-17; PR #31, merge `3611a7e`)**
 
 | Item | Result |
