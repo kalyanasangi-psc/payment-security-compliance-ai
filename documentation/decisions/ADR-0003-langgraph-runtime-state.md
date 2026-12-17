@@ -39,9 +39,9 @@
 **Residuals.** KMS for the key-encryption key (1.7); the Scoping, Discovery, Planning and Reporting graphs follow their Core tools; the Core-owned LLM trace store (ADR-0013) is deferred — until then the gateway's trace sink is local and holds no prompt text outside tests.
 
 
-## Amendment 2 — Resuming a run whose AI worker was lost (FR-AI-03) (proposed 2026-12-17)
+## Amendment 2 — Resuming a run whose AI worker was lost (FR-AI-03) (approved 2026-12-17)
 
-| Status | **Proposed** 2026-12-17 · rev 4 (three independent security reviews applied: round 1 4 high, 4 medium, 5 low; round 2 1 high, 6 medium, 7 low; round 3 1 high, 5 medium, 5 low; rounds 2 and 3 verdict "ready after the listed changes") · draft for product-owner approval. Not implemented. |
+| Status | **Approved** 2026-12-17 by the product owner (D-20; Q1 2 lost segments, Q2 7 days, Q3 no notification, Q4 `strategy: Recreate`). Not yet implemented. · rev 4 (three independent security reviews applied: round 1 4 high, 4 medium, 5 low; round 2 1 high, 6 medium, 7 low; round 3 1 high, 5 medium, 5 low; rounds 2 and 3 verdict "ready after the listed changes") |
 |---|---|
 | Sources | FR-AI-03 acceptance ("worker kill mid-run resumes without duplicate side effects"), FR-AI-04, NFR-AVL-06/07, release gate 21 (`IMPLEMENTATION_STATUS.md`, gate 21 entry: open gap), `INTERNAL_TOOL_CONTRACTS.md` §5 |
 
@@ -56,7 +56,7 @@
   - Core's cancel closes the thread.
   - Nothing stops an old copy of the graph that is still alive (a "zombie": the deadline cannot tell a dead worker from a slow one) from acting on the thread.
 
-**Decision (proposed).**
+**Decision.**
 
 *Ending a lost segment*
 
@@ -255,7 +255,7 @@ It also changes the approved statement that the pending queue never holds an int
 
 Each gets its own `security-reviewer` review.
 
-**Open questions for the product owner.**
+**Open questions for the product owner** (decided 2026-12-17, D-20: Q1 2, Q2 7 days, Q3 no notification, Q4 `strategy: Recreate`).
 - **Q1.** Is the limit of 2 lost segments per run acceptable?
 - **Q2.** Is 7 days acceptable for an unresumed lost run? Within it, checkpoints stay inside the 30-day retention.
 - **Q3.** Should the portal notify the initiator of a lost run? This needs the notification service, which is not built yet.
