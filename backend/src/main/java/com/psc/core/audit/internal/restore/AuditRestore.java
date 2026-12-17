@@ -12,8 +12,6 @@ import com.psc.core.audit.internal.persistence.AuditSources.Chain;
 import com.psc.pack.json.CanonicalJson;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
-import java.security.MessageDigest;
-import java.security.NoSuchAlgorithmException;
 import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
@@ -24,7 +22,6 @@ import java.time.ZoneOffset;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.Arrays;
-import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -92,18 +89,13 @@ public final class AuditRestore {
     }
   }
 
-  static final String FORMAT = "psc-audit-restore-v1";
+  static final String FORMAT = RestoreRecord.FORMAT;
   static final String UNVERIFIABLE = "unverifiable-locally";
   private static final JsonMapper JSON = JsonMapper.builder().build();
   private static final Pattern OPERATOR = Pattern.compile("^[a-z0-9-]{1,64}$");
   private static final Pattern CHAIN_KEY = Pattern.compile(LocalAnchorStore.CHAIN_KEY_RE);
   private static final Pattern BODY =
       Pattern.compile("^restores/(" + LocalAnchorStore.UUID_RE + ")/body\\.json$");
-  private static final Pattern APPROVAL =
-      Pattern.compile(
-          "^restores/"
-              + LocalAnchorStore.UUID_RE
-              + "/approvals/([a-z0-9-]{1,64})/([0-9a-f]{64})\\.sig$");
   private static final long DATA_TEST_LIMIT = 100_000;
 
   private final AuditBatcher.Connections restoreDb;
@@ -278,7 +270,18 @@ public final class AuditRestore {
       cluster = AuditBatchStore.serverClusterId(c);
       c.rollback();
     }
-    RestoreEvidence.Evidence facts = evidence.collect();
+    RestoreEvidence.Evidence collected = evidence.collect();
+    // Microsecond precision, as timestamptz stores it, so the body equals the epoch row exactly.
+    RestoreEvidence.Evidence facts =
+        new RestoreEvidence.Evidence(
+            collected.restorePoint().truncatedTo(ChronoUnit.MICROS),
+            collected.restoreEventTime().truncatedTo(ChronoUnit.MICROS),
+            collected.targetCluster(),
+            collected.reference(),
+            collected.incident(),
+            collected.summary(),
+            collected.sha256(),
+            collected.verified());
     if (facts.restorePoint().isAfter(facts.restoreEventTime())) {
       throw new Refused("RESTORE_POINT_AFTER_EVENT", "the restore point is after the restore");
     }
@@ -349,11 +352,15 @@ public final class AuditRestore {
     Map<String, List<Long>> beyond = new TreeMap<>();
     ArrayNode others = JSON.createArrayNode();
     Map<String, Batch> heads = new TreeMap<>();
+    // The last batch that survived the restore (no restore id): rows an abandoned attempt recovered
+    // are listed as recovered, never as surviving (increment A2b).
+    Map<String, Batch> survivors = new TreeMap<>();
     try (Connection c = restoreDb.open()) {
       c.setAutoCommit(false);
       highest = Math.max(highest, AuditBatchStore.currentEpoch(c));
       for (Chain chain : chains(c)) {
         AuditBatchStore.last(c, chain.id(), current).ifPresent(b -> heads.put(chain.id(), b));
+        survivor(c, chain.id(), current).ifPresent(b -> survivors.put(chain.id(), b));
       }
       c.rollback();
     }
@@ -411,7 +418,7 @@ public final class AuditRestore {
     unboundEpochKeys.forEach(unbound::add);
     s.set("otherBodies", others);
     ObjectNode surviving = s.putObject("lastSurviving");
-    heads.forEach((chain, b) -> {
+    survivors.forEach((chain, b) -> {
       ObjectNode h = surviving.putObject(chain);
       h.put("batchNo", b.batchNo());
       h.put("key", b.anchorKey());
@@ -423,6 +430,23 @@ public final class AuditRestore {
       numbers.stream().sorted().forEach(list::add);
     });
     return s;
+  }
+
+  private static Optional<Batch> survivor(Connection c, String chain, long epoch)
+      throws SQLException {
+    try (PreparedStatement s =
+        c.prepareStatement(
+            "SELECT batch_no FROM audit_batch WHERE chain = ? AND epoch = ?"
+                + " AND restore_id IS NULL ORDER BY batch_no DESC LIMIT 1")) {
+      s.setString(1, chain);
+      s.setLong(2, epoch);
+      try (ResultSet rs = s.executeQuery()) {
+        if (!rs.next()) {
+          return Optional.empty();
+        }
+        return AuditBatchStore.get(c, chain, epoch, rs.getLong(1));
+      }
+    }
   }
 
   /**
@@ -467,6 +491,8 @@ public final class AuditRestore {
       ObjectNode out = s.putObject(chainId);
       ArrayNode lost = out.putArray("lost");
       boolean losing = false;
+      long prevTo = 0;
+      String prevRoot = null;
       for (JsonNode n : entry.getValue()) {
         long batchNo = n.asLong();
         String key = AnchorStore.key(chainId, current, batchNo);
@@ -483,7 +509,19 @@ public final class AuditRestore {
         if (!losing && recover(chain, current, batchNo, doc, stored.get(), x0)) {
           continue;
         }
+        if (!losing) {
+          // The batch before the first lost one: what every lost anchor must chain from.
+          Prev before = previous(chainId, current, batchNo);
+          prevTo = before.toXid();
+          prevRoot = before.chainedRoot();
+        }
         losing = true;
+        if (!RestoreRecord.continues(doc, chainId, current, batchNo, prevTo, prevRoot)) {
+          throw new Refused(
+              "LOST_BATCH_MISMATCH", "a lost anchor does not continue the chain: " + key);
+        }
+        prevTo = Long.parseLong(doc.required("toXid").asString());
+        prevRoot = doc.required("chainedRoot").asString();
         ObjectNode l = lost.addObject();
         l.put("key", key);
         l.put("chainedRoot", doc.path("chainedRoot").asString(""));
@@ -633,6 +671,36 @@ public final class AuditRestore {
         }
         throw e;
       }
+    }
+  }
+
+  /** Where the batch numbered {@code batchNo} must continue from: end and chained root. */
+  record Prev(long toXid, String chainedRoot) {}
+
+  /**
+   * The batch before {@code batchNo} in {@code epoch}; for an epoch's first batch, the chain's last
+   * batch of an earlier epoch and the epoch link (point 15), or zero in epoch 0. A missing row in
+   * between gives a start nothing can chain from, so the caller refuses.
+   */
+  private Prev previous(String chain, long epoch, long batchNo) throws SQLException {
+    try (Connection c = restoreDb.open()) {
+      if (batchNo > 1) {
+        return AuditBatchStore.get(c, chain, epoch, batchNo - 1)
+            .map(b -> new Prev(b.toXid(), b.chainedRoot()))
+            .orElse(new Prev(-1, ""));
+      }
+      if (epoch == 0) {
+        return new Prev(0, AuditMerkle.ZERO);
+      }
+      AuditBatchStore.Epoch declared = AuditBatchStore.epochs(c).get(epoch);
+      Optional<Batch> earlier = AuditBatchStore.lastBefore(c, chain, epoch);
+      return new Prev(
+          earlier.map(Batch::toXid).orElse(0L),
+          AuditMerkle.epochLink(
+              earlier.map(Batch::chainedRoot).orElse(AuditMerkle.ZERO),
+              chain,
+              epoch,
+              declared.recordBodySha256()));
     }
   }
 
@@ -832,34 +900,8 @@ public final class AuditRestore {
     return CanonicalJson.canonicalize(b).getBytes(StandardCharsets.UTF_8);
   }
 
-  /**
-   * Registry approvers with a valid signature over the approval message, never the body's operator,
-   * counted by distinct public key (review A2a M5). Each signature lives at {@code
-   * approvals/<approver>/<sha256 of the signature>.sig}, so a bad one never blocks its approver
-   * (review A2a L3).
-   */
   private List<String> approvers(UUID restore, String bodySha, String excluded) throws IOException {
-    TreeMap<String, String> valid = new TreeMap<>();
-    String prefix = "restores/" + restore + "/approvals/";
-    for (String key : anchors.keys()) {
-      if (!key.startsWith(prefix)) {
-        continue;
-      }
-      Matcher m = APPROVAL.matcher(key);
-      if (!m.matches() || m.group(1).equals(excluded)) {
-        continue;
-      }
-      Optional<byte[]> sig = anchors.get(key);
-      if (sig.isPresent()
-          && sha256Hex(sig.get()).equals(m.group(2))
-          && registry.verifies(m.group(1), restore, bodySha, sig.get())) {
-        registry
-            .key(m.group(1))
-            .ifPresent(
-                k -> valid.putIfAbsent(HexFormat.of().formatHex(k.getEncoded()), m.group(1)));
-      }
-    }
-    return new ArrayList<>(new TreeSet<>(valid.values()));
+    return RestoreRecord.approvers(anchors, registry, restore, bodySha, excluded);
   }
 
   // ---------- Step 8: declare ----------
@@ -952,10 +994,6 @@ public final class AuditRestore {
 
   /** Hex SHA-256 of raw bytes (record bodies are hashed as stored: review A2a L6). */
   public static String sha256Hex(byte[] bytes) {
-    try {
-      return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes));
-    } catch (NoSuchAlgorithmException e) {
-      throw new IllegalStateException(e);
-    }
+    return RestoreRecord.sha256Hex(bytes);
   }
 }

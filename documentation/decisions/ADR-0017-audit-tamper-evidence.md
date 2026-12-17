@@ -39,7 +39,7 @@
 
 | | |
 |---|---|
-| Status | **Approved** 2026-12-16 by the product owner (rev 5; APPROVAL_DECISIONS D-19), after four independent security reviews (the fourth judged the design close; its five design-blocking items are fixed here). **Increments A1 and A2a implemented and merged** (see "Implementation status"); A2b and B are not. It is a blocking precondition of the gate 22 DR drill (`operations/DR_DRILL_RUNBOOK.md` §3.3a, §5 step 4a) |
+| Status | **Approved** 2026-12-16 by the product owner (rev 5; APPROVAL_DECISIONS D-19), after four independent security reviews (the fourth judged the design close; its five design-blocking items are fixed here). **Increments A1 and A2a implemented and merged, A2b implemented (in review)** (see "Implementation status"); B is not. It is a blocking precondition of the gate 22 DR drill (`operations/DR_DRILL_RUNBOOK.md` §3.3a, §5 step 4a) |
 | Supersedes | Amendment 1, "Roles": "no owner policy or definer function is added". That still holds for `psc_audit` and `psc_audit_verifier`. Amendment 2 adds one definer function for `psc_audit_restore` (point 13) |
 | Sources | ADR-0017 rev 3 and amendment 1, ADR-0024, ADR-0030 §2, RELEASE_GATES 7 and 22, THREAT_MODEL TM-24/TM-62, `AuditBatcher` (`runOnce`, `anchorPending`, `batch`), `AuditSources` (boundary cap), `AuditVerifier`, `AnchorStore`, `LocalAnchorStore`, `AnchorDocument`, `AuditBatchStore`, V6 (`audit_batch`, `stamp_audit_batch`, `restrict_audit_role_events`) |
 
@@ -603,9 +603,39 @@ Amendment 1 is unchanged for epoch 0.
   batches (`BATCH_ROW_MISSING`) and any abandoned body (`RESTORE_RECORD_UNBOUND`) as mismatches
   (exit 1). It never reports a pass.
 
+**Increment A2b implemented (2026-12-17; in review): the verifier's boundary checks.**
+- **Per declared epoch** (`RestoreBoundaries`, sharing `RestoreRecord` with the procedure):
+  - the body exists at the key derived from the restore id, hashes to `record_body_sha256`, is
+    canonical JSON without duplicate keys, follows `psc-audit-restore-v1`, was approved under the
+    registry whose hash it records, and carries two valid approvals other than its operator.
+    Otherwise `RESTORE_RECORD_MISSING` / `RESTORE_RECORD_INVALID`;
+  - its fields equal the epoch row (restore id, epoch, X0 = H, R and event time to the microsecond,
+    target), and `previousEpoch` is the declared epoch before it. Otherwise
+    `RESTORE_RECORD_MISMATCH`;
+  - per chain: the last surviving batch (no restore id), then the recovered rows (by this restore
+    or a listed attempt, at or below X0), then the lost batches, contiguous. A lost batch must equal
+    its anchor, have no row, chain from the batch before it (recomputed from the anchor's own
+    fields) and, from epoch 1, be cut after R. Otherwise `RESTORE_RECORD_MISMATCH` /
+    `LOST_BATCH_MISMATCH`. Every recovered row must be listed by a valid record;
+  - the tail `[start, H)` of every chain recomputes (`TAIL_MISMATCH`).
+- **Accounted outcomes are information**, never a pass: `LOST_IN_RESTORE`, `RECOVERED_IN_RESTORE`,
+  `RESTORE_RECORD_SUPERSEDED` (a body listed with its hash), `EPOCH_LOST_IN_RESTORE` (per anchor;
+  only for an epoch between the record's previous and new epochs that an approved, re-verified body
+  names). Anything else stays `RESTORE_RECORD_UNBOUND`, `BATCH_ROW_MISSING` or
+  `BATCH_IN_UNKNOWN_EPOCH`.
+- **Warnings:** one `UNVERIFIABLE_LOCALLY` per declared epoch for what only B can check (R and the
+  CloudTrail evidence, `kms:Sign` events, anchor creation times including epoch-0 lost batches,
+  fencing, object versions of bodies and signatures). B removes them check by check. A correct
+  local restore therefore exits 3 ("unverified").
+- **Configuration:** `PSC_AUDIT_APPROVER_REGISTRY` is required once an epoch is declared (exit 2
+  otherwise), and refused inside the anchor directory.
+- **Procedure changes:** `lastSurviving` excludes rows recovered by an earlier attempt; R and the
+  event time are stored to the microsecond; a lost anchor that does not continue the chain refuses
+  the restore. Restore ids started under A2a code must be abandoned (development only).
+- **Residual until B:** the registry hash is compared exactly, so a registry rotation needs B's
+  registry history; versions of bodies and signatures are not checked.
+
 Not yet built:
-- **A2b:** the verifier's boundary checks (record body ↔ database ↔ anchors, recovered and lost
-  batches, abandoned bodies, tail commitment, approval signatures).
 - **B:** the AWS adapters and controls (evidence, anchor creation times for epoch-0 lost batches,
   KMS approvals with a registry history, fencing).
 

@@ -42,6 +42,11 @@ public final class ApproverRegistry {
     return sha256;
   }
 
+  /** A registry with no approvers: every restore record's approvals fail. */
+  public static ApproverRegistry empty() {
+    return new ApproverRegistry(Map.of(), RestoreRecord.sha256Hex(new byte[0]));
+  }
+
   public static ApproverRegistry load(Path file) throws IOException {
     try {
       byte[] bytes = Files.readAllBytes(file);

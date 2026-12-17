@@ -106,6 +106,67 @@ public final class AuditBatchStore {
   public record Epoch(
       long epoch, String targetCluster, String recordBodyKey, String recordBodySha256) {}
 
+  /** A declared epoch row as the verifier compares it with its record body (increment A2b). */
+  public record EpochRow(
+      long epoch,
+      java.util.UUID restoreId,
+      Long restorePointMicros,
+      Long restoreEventTimeMicros,
+      long nextXid,
+      long tailHorizon,
+      String targetCluster) {}
+
+  /** Every declared epoch row, by number. */
+  public static java.util.Map<Long, EpochRow> epochRows(Connection c) throws SQLException {
+    java.util.Map<Long, EpochRow> rows = new java.util.TreeMap<>();
+    try (PreparedStatement s =
+            c.prepareStatement(
+                "SELECT epoch, restore_id, CASE WHEN isfinite(restore_point)"
+                    + " THEN (extract(epoch FROM restore_point) * 1000000)::bigint END,"
+                    + " CASE WHEN isfinite(restore_event_time)"
+                    + " THEN (extract(epoch FROM restore_event_time) * 1000000)::bigint END,"
+                    + " next_xid_at_restore::text, tail_horizon::text, target_cluster"
+                    + " FROM audit_epoch ORDER BY epoch");
+        ResultSet rs = s.executeQuery()) {
+      while (rs.next()) {
+        rows.put(
+            rs.getLong(1),
+            new EpochRow(
+                rs.getLong(1),
+                rs.getObject(2, java.util.UUID.class),
+                rs.getObject(3, Long.class),
+                rs.getObject(4, Long.class),
+                Long.parseLong(rs.getString(5)),
+                Long.parseLong(rs.getString(6)),
+                rs.getString(7)));
+      }
+    }
+    return rows;
+  }
+
+  /** A row inserted by the restore procedure (amendment 2 point 9). */
+  public record RestoreRow(String chain, long epoch, long batchNo, java.util.UUID restoreId) {}
+
+  /** Every recovered row (with a restore id). */
+  public static List<RestoreRow> restoreRows(Connection c) throws SQLException {
+    List<RestoreRow> rows = new java.util.ArrayList<>();
+    try (PreparedStatement s =
+            c.prepareStatement(
+                "SELECT chain, epoch, batch_no, restore_id FROM audit_batch"
+                    + " WHERE restore_id IS NOT NULL ORDER BY chain, epoch, batch_no");
+        ResultSet rs = s.executeQuery()) {
+      while (rs.next()) {
+        rows.add(
+            new RestoreRow(
+                rs.getString(1),
+                rs.getLong(2),
+                rs.getLong(3),
+                rs.getObject(4, java.util.UUID.class)));
+      }
+    }
+    return rows;
+  }
+
   /** Declared epochs (no epoch 0), by number. */
   public static java.util.Map<Long, Epoch> epochs(Connection c) throws SQLException {
     java.util.Map<Long, Epoch> epochs = new java.util.TreeMap<>();
