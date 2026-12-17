@@ -157,7 +157,7 @@ Pre-requisites still open: B-03 launch geography (needed for 1.7), ADR-0014 IaC 
 **Not covered (listed in the reports):** outbox relay and consumers (ADR-0002 unbuilt), SQS redelivery, pod kill and database failover (AWS increment); expiry, pending-cancel and audit-batcher races are covered by their existing tests, not re-run under the gate.
 
 **Open:**
-- FR-AI-03: a killed AI worker's run does not resume. It fails at its segment deadline, and the user starts a new run. Resuming needs a contract and ADR change. Drafted 2026-12-17 as ADR-0003 amendment 2 (rev 3, proposed; two security reviews applied, the second judged it ready after its changes), awaiting product-owner approval (Q1–Q4).
+- FR-AI-03: a killed AI worker's run does not resume. It fails at its segment deadline, and the user starts a new run. Resuming needs a contract and ADR change. Drafted 2026-12-17 as ADR-0003 amendment 2 (rev 4, proposed; three security reviews applied, the second and third judged it ready after their changes), awaiting product-owner approval (Q1–Q4).
 - LLD §13 says Core retries a run segment once, but the contract says Core never retries. This conflict is marked for review, not changed.
 
 **Known debt, recorded and not fixed:**
