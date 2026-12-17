@@ -41,7 +41,7 @@
 
 ## Amendment 2 — Resuming a run whose AI worker was lost (FR-AI-03) (proposed 2026-12-17)
 
-| Status | **Proposed** 2026-12-17 · rev 2 (one independent security review applied: 4 high, 4 medium, 5 low) · draft for product-owner approval. Not implemented. |
+| Status | **Proposed** 2026-12-17 · rev 3 (two independent security reviews applied: round 1 4 high, 4 medium, 5 low; round 2 1 high, 6 medium, 7 low, verdict "ready after the listed changes") · draft for product-owner approval. Not implemented. |
 |---|---|
 | Sources | FR-AI-03 acceptance ("worker kill mid-run resumes without duplicate side effects"), FR-AI-04, NFR-AVL-06/07, release gate 21 (`IMPLEMENTATION_STATUS.md`, gate 21 entry: open gap), `INTERNAL_TOOL_CONTRACTS.md` §5 |
 
@@ -63,6 +63,7 @@
 1. **A lost segment ends interrupted, not failed.**
    - When an **acknowledged** `running` segment passes its deadline, `expire_agent_runs` sets the run to `interrupted` instead of `failed`.
    - Acknowledged means the AI service answered 202 to its start or resume. This needs a new `agent_run.segment_acknowledged_at` column, set after the 202 (review L2).
+   - The column is written only by the definer `ack_agent_run_segment(run, segment)`, while `status = 'running' AND segment_no = segment`. A trigger resets it to NULL on resume (round 2 L1).
    - A segment that was never acknowledged is failed as today. That covers a start lost when Core stopped after its commit: resuming it would only get 404.
    - `unreviewedRequirements` stays null ("not reported").
 2. **New columns on `agent_run`, all written only by triggers or definer functions** (review M1):
@@ -73,11 +74,17 @@
      - reset to NULL on resume.
    - `segments_lost`: monotonic, at most **2**. A third loss fails the run as today. This bounds a graph that always crashes, and a compromised AI service that goes silent to turn failures into resumable interrupts.
    - `interrupted_at`: set with every transition to `interrupted`. The 7-day clock (point 9) is this database timestamp.
-3. **Narrow definer paths and policies** (review M1). The owner policies and V17's queue trigger are widened only for two transitions:
+3. **Narrow definer paths and policies** (review M1; round 2 M5). The changes are limited to three cross-tenant transitions:
    - the expiry's `running` → `interrupted` (`segment_lost`), together with its stop row;
-   - the sweep's `interrupted` (`segment_lost`, `interrupted_at < now() - 7 days`) → `failed`, together with its cancel.
+   - the 7-day sweep: `interrupted` (`segment_lost`, `interrupted_at < now() - 7 days`) → `failed`, together with its cancel;
+   - the closed-version sweep: `interrupted` (`segment_lost`) on an immutable version → `failed`, together with its cancel.
 
-   `SchemaGuardTest` pins the functions and policies.
+   What changes:
+   - The owner read policy (V15) admits `interrupted` rows with `end_reason = 'segment_lost'` at any age, identifiers only.
+   - The V17 trigger gains a `kind = 'stop'` branch: owner inserts only, for an `interrupted` / `segment_lost` run with `interrupted_at = now()`.
+   - `kind` and `segment_no` (the stopped segment, sent in the stop body) are added to the queue, and **not** to `psc_app`'s column grant, so a tenant member cannot queue stops.
+
+   `SchemaGuardTest` pins the functions, policies and grants.
 4. **Audit** (review L3):
    - `agentRunExpired` records `endReason`, `runInterrupted` or `runFailed`, and `segmentsLost`.
    - The 7-day failure is audited as `agentRunLostExpired`.
@@ -90,9 +97,13 @@
    - The AI service applies it only while the thread's current segment is ≤ n. Otherwise it answers 202 and does nothing.
    - The stop uses its own flag, not the cancel event (review H2). It ends the old execution as `awaiting_resume`, with `close=False` and no `complete_run`.
    - The AI service confirms with 202 only after the old worker has returned. Before that it answers 409 `STOPPING`, and Core keeps retrying.
-   - For a thread it does not know, the AI service answers 202 and records no tombstone. A start that arrives late carries an expired token and is refused (`accept_token`).
-6. **A cancel supersedes a stop** (review M2). A definer function, `queue_agent_run_cancel`, upgrades a pending stop to a cancel and resets its attempts. The customer's cancel and the 7-day failure both use it.
-   - Any member allowed to cancel can end a lost run and free the requirement, as for any interrupted run.
+   - For a thread not in memory (another pod, or after a restart), the stop still sets `stopped` at segment n in `ckpt_thread`, when the row exists and its segment is ≤ n, and then answers 202 (round 2 M6). It records no tombstone. A start that arrives late carries an expired token and is refused (`accept_token`).
+   - **Core treats 409 `STOPPING` as pending, not as the runtime being unavailable** (round 2 M1). The stop keeps its claim, the sweep goes on with the next row, and other cancels and stops are not blocked. While a stop is pending, its retry backoff is capped at 2 minutes.
+6. **A cancel supersedes a stop** (review M2). A definer function, `queue_agent_run_cancel`, upgrades a pending stop to a cancel. The customer's cancel, the 7-day sweep and the closed-version sweep all use it.
+   - The upgrade sets `kind = 'cancel'`, `attempts = 1`, `created_at = now()` and a fresh `generation`. Claim and settle are fenced by (`attempts`, `kind`, `generation`), so the settle of a stop already in flight never deletes the cancel that replaced it (round 2 M3).
+   - The function filters on `tenant_id = current_setting('app.tenant_id')` and requires the run to be cancelled or failed in that tenant. A caller cannot upgrade another tenant's stop (round 2 M4).
+   - Core's cancel closes the thread whatever its segment or stopped flag. The fence applies only to writes by executions (round 2 L4).
+   - Any member allowed to cancel can end a lost run and free the requirement, as for any interrupted run. A lost run otherwise holds the requirement (`agent_run_one_active`) for up to 7 days, and the portal says so.
 
 *Resuming*
 
@@ -102,12 +113,19 @@
    - a new segment and a new OBO token.
 
    Two refusals are added:
-   - Core refuses the resume with 409 `STOP_PENDING` while a stop for the run is unconfirmed and less than 6 hours old (review H1).
-   - The resume transaction deletes any confirmed or superseded stop row through a definer function.
+   - Core refuses the resume with 409 `STOP_PENDING` while any stop row for the run exists (review H1). A confirmed stop is deleted by its settle (V16), so only stops still pending or in flight remain.
+   - One definer, `check_and_clear_agent_run_stop`, is called with the run locked. It checks for the stop row and filters on `tenant_id = current_setting('app.tenant_id')` (round 2 M4).
+   - **An abandoned stop fails the run** (round 2 M2). When a stop reaches 8 claims (about 94 minutes) or 6 hours, the same definer transaction:
+     - sets the run from `segment_lost` to `failed`;
+     - queues its cancel through `queue_agent_run_cancel`;
+     - audits it as `agentRunStopAbandoned`.
+
+     A resume is therefore never allowed while the old worker may be alive. If the AI service still answers 409 `RUN_ACTIVE` to a resume (old execution running), Core fails the run and compensates, as for any failed resume.
 
    Core never resumes on its own: decision 2, and the token belongs to the initiator. The run view shows `endReason`, so the portal can offer resume or cancel.
 8. **In the AI service, a resume waits for the old worker** (review H2). A resume is accepted only once the previous execution has returned.
    - The token, the segment number and the stop and cancel flags are captured per execution, bound to its segment. They are never read from the shared handle. So a slow old execution can neither use the new segment's token nor end or close the new segment.
+   - **Service shutdown** (SIGTERM: a deploy, a node drain, an eviction) ends each execution through its per-execution stop flag, never through the cancel event: `awaiting_resume`, `close=False`, no `complete_run` (round 2 H1). Today `RunManager.shutdown` sets the cancel event, which closes every running thread and would make the most common lost worker impossible to resume.
 
 *Fencing zombies*
 
@@ -122,18 +140,19 @@
       - when the stop arrives, the thread is marked `stopped` at segment n;
       - a resume sets `segment = :n, stopped = false WHERE segment < :n`.
 
-      So a zombie can write no checkpoint between the expiry and the resume, and none afterwards. It also cannot close the thread.
+      So a zombie can write no checkpoint once the stop has arrived (in any process) and none after the resume, and it cannot close the thread. Between the expiry and the stop's arrival it can still write, and the resume continues from those checkpoints. Point 11 keeps them free of state derived from refusals: the zombie ends at its first refused Core call without checkpointing a partial result (round 2 L5).
     - In local and test, where token signatures are not checked, a resume may advance the segment by exactly 1 (review L4).
 11. **Run-level refusals end the segment without writing state** (review H3). Core answers `run_not_running`, `token_from_earlier_segment` and `run_segment_ended` with a distinct code, `RUN_NOT_ACTIVE`, instead of generic `FORBIDDEN`.
-    - Every graph node, including `plan` and `index_evidence` (which today swallow non-401 refusals), treats that code as the end of the segment. A partial result is never checkpointed.
-12. **Deployment.** Until routing is sticky by thread, the AI service deploys with `maxSurge=0`, so two pods never run the same thread at once (review H4).
+    - Every Core call site treats that code as the end of the segment, and a partial result is never checkpointed. This includes `plan` and `index_evidence` (which today swallow non-401 refusals), `_escalate` (which today records a refusal as unescalated), calls the model forwards (`graphs/common.py`) and the Verification graph (which today fails and closes).
+    - `RUN_NOT_ACTIVE` (403) replaces today's 403 `FORBIDDEN` and the 429 `QUOTA_EXCEEDED` answered for `run_segment_ended` (round 2 L3).
+12. **Deployment.** Until routing is sticky by thread, the AI service deploys with `strategy: Recreate`, so old pods end before new ones start (review H4; round 2 M6). A rolling update with `maxSurge=0` does not count terminating pods, and a partitioned node keeps its pod. The guarantee therefore rests on the fences in points 5, 8, 10 and 11, not on the deployment.
 
 *Replay after resume*
 
 13. **What a resume replays, and its limits** (review M3).
     - The graph continues from its last checkpoint. A node that was running when the worker died runs again, and its state-changing calls reuse their keys (`uuid5(thread|step|tool)`). Core answers a call it has already committed from the stored result and does not run the tool again.
-    - **Segment-ending calls** (`complete_run`) put the segment into their step key. Core never replays a `complete_run` stored under an earlier segment: an ended segment is never taken as the end of the new one.
-    - A 409 `IDEMPOTENCY_KEY_REUSED` on a state-changing tool returns the stored result's ids. The graph records the call as committed, not refused, so a re-executed draft whose model text changed is not escalated twice or failed as unescalated.
+    - **Segment-ending calls** (`complete_run`) put the segment into their step key. Core never replays a `complete_run` stored under an earlier segment: a stored `complete_run` whose `segment_no` differs from the run's is refused with 409 `IDEMPOTENCY_KEY_REUSED` and no body. An ended segment is never taken as the end of the new one (round 2 L2).
+    - A 409 `IDEMPOTENCY_KEY_REUSED` on any other state-changing tool returns the stored result's ids (identifiers and verdicts of the caller's own run only, under tenant RLS). The graph records the call as committed, not refused, so a re-executed draft whose model text changed is not escalated twice or failed as unescalated.
     - If the reads change between segments (evidence can change during the 7-day gap), a re-executed node may take a different branch with a new key. Duplicates are then prevented by Core's per-requirement refusals (one live review per subject, `review_task_live`; AI proposals are refused while a review is open), not by idempotency.
     - The 500-call cap is per run, not per segment, and replays and re-executed reads count against it. A resumed run that reaches it ends as `limit`, as today. The contract's wording is corrected (review L1).
 
@@ -149,6 +168,15 @@
       - a zombie in `index_evidence` after the expiry leaves no checkpoint that the resume uses.
     - A divergent re-execution, where the evidence changed before the resume, creates no duplicate proposal or review.
     - Further cases: the third loss fails the run; a cancel supersedes a stop; the 7-day failure; a closed version.
+    - Round 2 additions (L7):
+      - **Graceful shutdown:** SIGTERM mid-segment leaves a `segment_lost` run that resumes from its checkpoint.
+      - **Stop in another process:** a stop handled by a process other than the zombie's sets the `stopped` flag in the database.
+      - **Upgrade race:** a cancel upgrade racing the settle of an in-flight stop still delivers the cancel.
+      - **Sweep keeps going:** a `STOPPING` answer does not block other cancels.
+      - **Abandonment:** after an abandoned stop, the resume is refused and the run is failed.
+      - **Escalation:** a zombie's `_escalate` refused with `RUN_NOT_ACTIVE` records nothing as unescalated.
+      - **Tenant isolation:** a cross-tenant `queue_agent_run_cancel` or `check_and_clear_agent_run_stop` is refused.
+    - A zombie is kept alive by a test hook that blocks its gateway (model) call. "Kill the worker" alone leaves no zombie to fence.
 
 **Alternatives.**
 - *Keep today's behaviour* (fail, then start a new run). It is safe, but it repeats work and model spend, and does not meet FR-AI-03. Rejected.
@@ -160,7 +188,8 @@
 - Zombies are fenced in Core (by token segment, and the run is not active while interrupted) and in checkpoints (by segment, the stopped flag and the closed check, all inside the write's own transaction).
 - Stops name their segment and cannot stop a later one.
 - In-process executions never share a token or a flag.
-- Only the initiator resumes, and only on a current, mutable version, after the stop is confirmed.
+- Only the initiator resumes, and only on a current, mutable version, once no stop row remains. An abandoned stop fails the run instead.
+- The new definers bind the tenant, and stop rows are owner-only.
 - A loss count enforced by a trigger and the 7-day limit cap what a crashing graph or a silent, compromised AI service can keep open.
 - Tokens stay in memory, and checkpoints stay content-free and encrypted.
 - **Residuals:**
@@ -178,7 +207,7 @@
 **Scalability.**
 - Three columns on `agent_run` and two on `ckpt_thread`; the fence is one conditional `UPDATE` per checkpoint write.
 - Stops share the cancel queue.
-- `maxSurge=0` slows rolling updates of the AI service until sticky routing exists.
+- `strategy: Recreate` briefly stops the AI service on every deploy until sticky routing exists. Runs that are interrupted by it resume.
 
 **Requirement impact.** FR-AI-03 (closes the worker-kill acceptance), FR-AI-04, NFR-AVL-06/07, gate 21. Changes to `INTERNAL_TOOL_CONTRACTS.md` §5:
 - expiry ends a run interrupted;
@@ -189,6 +218,8 @@
 - segment-scoped `complete_run`;
 - the result returned with 409 `IDEMPOTENCY_KEY_REUSED`;
 - the run-wide cap.
+
+It also changes the approved statement that the pending queue never holds an interrupted run (contract §5 and the V17 header): stop rows exist only for `segment_lost` runs.
 
 **Consequences and work if approved.** This is local work only, too large for one PR. Proposed split:
 - **R1, Core:** the migration (columns, triggers, definer functions, queue `kind`, the expiry, the 7-day and closed-version sweep), `RUN_NOT_ACTIVE`, `STOP_PENDING`, segment-scoped `complete_run` replay, stop sending, and the run view.
@@ -201,4 +232,4 @@ Each gets its own `security-reviewer` review.
 - **Q1.** Is the limit of 2 lost segments per run acceptable?
 - **Q2.** Is 7 days acceptable for an unresumed lost run? Within it, checkpoints stay inside the 30-day retention.
 - **Q3.** Should the portal notify the initiator of a lost run? This needs the notification service, which is not built yet.
-- **Q4.** Is the deployment constraint (`maxSurge=0` for the AI service until sticky routing) acceptable?
+- **Q4.** Is `strategy: Recreate` for the AI service acceptable until sticky routing exists? It means a short pause on every deploy, and runs interrupted by the pause become resumable `segment_lost` runs.
