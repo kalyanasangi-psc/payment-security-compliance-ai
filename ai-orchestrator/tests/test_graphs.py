@@ -142,6 +142,26 @@ def test_after_a_restart_the_run_waits_for_core_and_continues_from_its_checkpoin
         second.close()
 
 
+def test_after_a_restart_a_segment_end_report_is_a_new_call_not_a_replay(world: World) -> None:
+    """Gate 21 fix (a): end-of-segment reports are keyed by Core's segment number. A per-process
+    counter restarts at 1, so segment 2's limit report used to replay segment 1's stored answer and
+    leave the run "running" in Core until expiry."""
+    first = Harness(world, limits=Limits(max_steps=3))
+    run, handle = first.start(world.a, "validation_gaps", _evidence(world))
+    assert handle.status == "interrupted" and handle.last_code == "STEP_LIMIT"
+    first.close()
+    second = Harness(world, saver=first.saver, limits=Limits(max_steps=3))  # a new process
+    try:
+        handle = second.resume(run)
+        assert handle.status == "interrupted" and handle.last_code == "STEP_LIMIT"
+        assert world.core.runs[run.thread_id].status == "interrupted"
+        ends = [c for c in _calls(world, run.thread_id, "complete_run") if c.success]
+        assert [c.segment for c in ends] == [1, 2]
+        assert all(c.key is not None for c in ends)  # neither is a replay of the other
+    finally:
+        second.close()
+
+
 def test_invalid_model_output_falls_back_to_assessor_review(world: World) -> None:
     harness = Harness(world, script=None)
     harness.model._responses.extend(["not json"] * 3)

@@ -110,6 +110,19 @@ public final class Browser {
     return send(builder.build(), true);
   }
 
+  /** POST with CSRF, the given Idempotency-Key and extra headers (a client's retry). */
+  public HttpResponse<String> post(
+      String path, String json, UUID key, Map<String, String> headers) {
+    HttpRequest.Builder builder =
+        HttpRequest.newBuilder(URI.create(base + path))
+            .header("Content-Type", "application/json")
+            .header("Idempotency-Key", key.toString())
+            .header("X-CSRF-Token", csrfToken())
+            .POST(HttpRequest.BodyPublishers.ofString(json));
+    headers.forEach(builder::header);
+    return send(builder.build(), true);
+  }
+
   /** POST with CSRF, a fresh Idempotency-Key and extra headers. */
   public HttpResponse<String> post(String path, String json, Map<String, String> headers) {
     HttpRequest.Builder builder =

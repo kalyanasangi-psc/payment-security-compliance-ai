@@ -14,4 +14,18 @@ public final class AgentEvidence {
     UUID upload = EvidenceFlow.upload(by, assessmentId, requirements);
     return EvidenceFlow.accept(intake, tenantId, upload);
   }
+
+  /** Creates an upload and runs it to parsed (received, scanned clean, parsed). */
+  public static UUID parsedUpload(
+      EvidenceIntake intake, Actor by, String assessmentId, String... requirements) {
+    UUID upload = EvidenceFlow.upload(by, assessmentId, requirements);
+    EvidenceFlow.toParsed(intake, upload);
+    return upload;
+  }
+
+  /** The DLP stage's acceptance report for a parsed upload; the same report on every call. */
+  public static EvidenceIntake.Result acceptReport(
+      EvidenceIntake intake, UUID tenantId, UUID upload) {
+    return intake.accepted(upload, EvidenceFlow.cleaned(tenantId, upload));
+  }
 }

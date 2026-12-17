@@ -106,7 +106,10 @@ class RunHandle:
     cancel: threading.Event = field(default_factory=threading.Event)
     future: Future[None] | None = None
     last_code: str = ""
-    segments: int = 0
+    segments: int = 0  # segments executed by this process (status only)
+    # Core's segment number, from the signed token of the start or resume. End-of-segment reports
+    # are keyed by it, never by ``segments``, which restarts with the process (gate 21 fix a).
+    segment: int = 0
     context: RunContext | None = None
     model_requests: list[tuple[str, str]] = field(default_factory=list)  # (tool, outcome code), all segments
 
@@ -204,6 +207,7 @@ class RunManager:
             except ThreadExistsError:
                 raise RunRefusedError(409, "THREAD_EXISTS") from None
             handle = RunHandle(thread_id, claims.tenant, spec, assessment_version_id)
+            handle.segment = claims.segment
             self._runs[thread_id] = handle
             self._tokens.put(thread_id, token)
             initial.update(
@@ -247,6 +251,7 @@ class RunManager:
                 raise RunRefusedError(409, "RUN_CLOSED")
             self._require_capacity()
             self._tokens.put(thread_id, token)
+            handle.segment = token.claims.segment
             handle.cancel = threading.Event()
             handle.status = "accepted"
             compiled = self._compiled[(handle.spec.name, handle.spec.version)]
@@ -407,12 +412,12 @@ class RunManager:
             elif e.kind == "token":
                 self._finish(handle, "awaiting_resume", e.code, close=False)
             elif e.kind == "limit":
-                self._report(handle, "interrupted", f"complete|limit|{handle.segments}")
+                self._report(handle, "interrupted", f"complete|limit|{handle.segment}")
                 self._finish(handle, "interrupted", e.code, close=False)
             elif e.kind == "failed_reported":
                 self._finish(handle, "failed", e.code, close=True)
             else:
-                self._report(handle, "failed", "complete|failed")
+                self._report(handle, "failed", f"complete|failed|{handle.segment}")
                 self._finish(handle, "failed", e.code, close=True)
         except TokenUnavailableError:
             self._finish(handle, "awaiting_resume", "TOKEN_UNAVAILABLE", close=False)
@@ -420,13 +425,13 @@ class RunManager:
             if e.status == 401:
                 self._finish(handle, "awaiting_resume", "TOKEN_REFUSED", close=False)
             else:
-                self._report(handle, "failed", "complete|failed")
+                self._report(handle, "failed", f"complete|failed|{handle.segment}")
                 self._finish(handle, "failed", e.code, close=True)
         except CoreUnavailableError:
             self._finish(handle, "awaiting_resume", "CORE_UNAVAILABLE", close=False)
         except Exception as e:  # noqa: BLE001 - a run never takes the service down; type only, no content
             _LOG.error("run failed thread=%s error=%s", handle.thread_id, type(e).__name__)
-            self._report(handle, "failed", "complete|failed")
+            self._report(handle, "failed", f"complete|failed|{handle.segment}")
             self._finish(handle, "failed", "INTERNAL_ERROR", close=True)
 
     def _report(self, handle: RunHandle, outcome: str, step: str) -> None:

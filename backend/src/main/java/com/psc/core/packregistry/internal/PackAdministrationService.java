@@ -109,7 +109,7 @@ class PackAdministrationService implements PackAdministration {
       List<String> affectedRequirementIds,
       UUID operatorId,
       String operator) {
-    run(
+    action(
         store -> store.beginAction(operatorId, "raiseAdvisory", packId, packVersion),
         op -> {
           op.raiseAdvisory(
@@ -120,7 +120,7 @@ class PackAdministrationService implements PackAdministration {
 
   @Override
   public void entitle(UUID tenantId, String packId, UUID operatorId, String operator) {
-    run(
+    action(
         store -> store.beginAction(operatorId, "entitlePack", packId, null),
         op -> {
           op.entitle(tenantId, packId, operator);
@@ -130,7 +130,7 @@ class PackAdministrationService implements PackAdministration {
 
   @Override
   public void revoke(UUID tenantId, String packId, UUID operatorId, String operator) {
-    run(
+    action(
         store -> store.beginAction(operatorId, "revokePackEntitlement", packId, null),
         op -> {
           op.revoke(tenantId, packId, operator);
@@ -141,7 +141,7 @@ class PackAdministrationService implements PackAdministration {
   @Override
   public int syncSources(UUID operatorId, String operator) {
     Path register = required(sourceRegister, "psc.packs.source-register");
-    return run(
+    return action(
         store -> store.beginAction(operatorId, "syncSourceRegister", null, null),
         op -> op.syncSources(register, operator));
   }
@@ -154,6 +154,17 @@ class PackAdministrationService implements PackAdministration {
   /** Runs in its own transactions (request-time checks and single-operator actions). */
   private <T> T run(PackOperator.Gate gate, Work<T> work) {
     return execute(false, gate, work);
+  }
+
+  /**
+   * A single-operator action: joins the admin transaction open on this thread (the admin
+   * Idempotency-Key handling, so the action and its stored response commit together; gate 21 fix
+   * b), else runs in its own transactions. One pack write grant exists per transaction ({@code
+   * pack_write_grant} is unique per xact), so a request may join at most one such action (review
+   * I2).
+   */
+  private <T> T action(PackOperator.Gate gate, Work<T> work) {
+    return execute(db.transactionOpen(), gate, work);
   }
 
   /**

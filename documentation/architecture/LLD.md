@@ -305,10 +305,11 @@ Every 5 minutes: per tenant, take events committed up to the **snapshot horizon*
 
 | Failure | Detection | Behaviour |
 |---|---|---|
-| LLM timeout / throttling | Gateway | Retry with backoff (max 3); then node fails; run pauses with `lastError`; Core retries the run segment once, then raises an operator alert |
+| LLM timeout / throttling | Gateway | Retry with backoff (max 3); then node fails; run pauses with `lastError`; Core retries the run segment once, then raises an operator alert. **Conflict for review (gate 21, 2026-12-17):** the implemented contract says Core never retries a start or resume (`INTERNAL_TOOL_CONTRACTS.md` §5); this row is not changed silently |
 | Output schema invalid | Gateway | 2 repair attempts; then `OUTPUT_INVALID`, item marked `assessor_review_required` |
 | Tool call 409/412 | Tool client | Re-read and re-propose once |
 | Worker task crash | Worker manager | Job `FAILED` with reason; never `COMPLETED`; coverage shows test not completed |
+| AI service killed mid-run (gate 21) | Core's segment deadline | Completed tool results stay in Core; the run stays `running` until its deadline, then `AgentRunExpiry` fails it; a new run adds no duplicate proposal or open review. Resuming the killed run is not supported (FR-AI-03 open gap) |
 | Parser crash / timeout | Stage retry | DLQ after 3; upload `failed` |
 | DB failover | Connection pool | Retries idempotent operations; outbox ensures events are not lost |
 | Queue poison message | DLQ alarm | Operator replay after fix (idempotent consumers) |

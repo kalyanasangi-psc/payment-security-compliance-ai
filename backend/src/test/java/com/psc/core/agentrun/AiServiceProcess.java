@@ -227,6 +227,20 @@ final class AiServiceProcess implements AutoCloseable {
     }
   }
 
+  /**
+   * Kills the service at once (SIGKILL to the Python server and the {@code uv} parent): no
+   * shutdown, no answer to requests in flight (gate 21 worker kill).
+   */
+  void kill() throws InterruptedException {
+    if (process != null) {
+      process.descendants().forEach(ProcessHandle::destroyForcibly);
+      process.destroyForcibly();
+      process.waitFor(10, TimeUnit.SECONDS);
+      process = null;
+      out.clear();
+    }
+  }
+
   private void run(List<String> command) throws IOException, InterruptedException {
     Path log = Files.createTempFile(dir, "cmd", ".log");
     Process p =
