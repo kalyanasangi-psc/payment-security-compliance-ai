@@ -15,7 +15,8 @@ import tools.jackson.databind.json.JsonMapper;
  * Audit verifier command (ADR-0017 amendment 1): {@code ./gradlew auditVerify}. Connects as the
  * read-only {@code psc_audit_verifier} role. Environment: {@code PSC_DB_URL}, {@code
  * PSC_DB_AUDIT_VERIFIER_USER} (default {@code psc_audit_verifier}), {@code
- * PSC_DB_AUDIT_VERIFIER_PASSWORD}, {@code PSC_AUDIT_ANCHOR_DIR}, optional {@code
+ * PSC_DB_AUDIT_VERIFIER_PASSWORD}, {@code PSC_AUDIT_ANCHOR_DIR}, {@code
+ * PSC_AUDIT_APPROVER_REGISTRY} (needed once an epoch is declared), optional {@code
  * PSC_AUDIT_BACKLOG_LIMIT} (ISO-8601 duration, default PT15M), {@code PSC_AUDIT_CONFIRM_DELAY}
  * (default PT30S, before liveness findings are re-checked). Prints a JSON report; exit 0 =
  * verified, 1 = mismatch, 2 = environment error, 3 = unverified (no mismatch, but warnings such as
@@ -51,7 +52,7 @@ public final class AuditVerifierMain {
     return !result.verified() ? 1 : result.complete() ? 0 : 3;
   }
 
-  static int run(Map<String, String> env, PrintStream out) {
+  public static int run(Map<String, String> env, PrintStream out) {
     Map<String, Object> report = new LinkedHashMap<>();
     report.put("tool", "audit-verifier");
     try {
@@ -60,16 +61,30 @@ public final class AuditVerifierMain {
       String password = required(env, "PSC_DB_AUDIT_VERIFIER_PASSWORD");
       Duration backlog = Duration.parse(env.getOrDefault("PSC_AUDIT_BACKLOG_LIMIT", "PT15M"));
       Duration confirm = Duration.parse(env.getOrDefault("PSC_AUDIT_CONFIRM_DELAY", "PT30S"));
+      // Restore records are checked against the approver registry (amendment 2 point 10); with a
+      // declared epoch and no registry the verifier refuses to run (exit 2).
+      String registryFile = env.getOrDefault("PSC_AUDIT_APPROVER_REGISTRY", "");
+      Path anchorDir = Path.of(required(env, "PSC_AUDIT_ANCHOR_DIR")).toAbsolutePath().normalize();
+      // The registry must lie outside what the restore role can write (point 10, review A2b M4).
+      if (!registryFile.isBlank()
+          && Path.of(registryFile).toAbsolutePath().normalize().startsWith(anchorDir)) {
+        throw new IllegalArgumentException("the approver registry lies inside the anchor store");
+      }
+      java.util.Optional<com.psc.core.audit.internal.restore.ApproverRegistry> registry =
+          registryFile.isBlank()
+              ? java.util.Optional.empty()
+              : java.util.Optional.of(
+                  com.psc.core.audit.internal.restore.ApproverRegistry.load(Path.of(registryFile)));
       AuditVerifier verifier =
           new AuditVerifier(
               () -> DriverManager.getConnection(url, AuditBatchJob.properties(user, password)),
               new LocalAnchorStore(Path.of(required(env, "PSC_AUDIT_ANCHOR_DIR"))),
               backlog,
-              confirm);
+              confirm,
+              registry);
       AuditVerifier.Report result = verifier.verify();
-      // Warnings (an epoch boundary not yet checkable) are never a pass: status "unverified", exit
-      // 3
-      // (ADR-0017 amendment 2 point 18).
+      // Warnings (restore evidence not checkable locally) are never a pass: status "unverified",
+      // exit 3 (ADR-0017 amendment 2 point 18). Information never changes the status.
       report.put(
           "status",
           !result.verified() ? "mismatch" : result.complete() ? "verified" : "unverified");
@@ -77,6 +92,7 @@ public final class AuditVerifierMain {
       report.put("batches", result.batches());
       report.put("problems", result.problems());
       report.put("warnings", result.warnings());
+      report.put("information", result.information());
       out.println(JSON.writeValueAsString(report));
       return exitCode(result);
     } catch (SQLException

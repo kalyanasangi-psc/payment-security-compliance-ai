@@ -302,6 +302,57 @@ class AuditRestoreIntegrationTest {
         anchors.get("restores/" + restore + "/body.json").orElseThrow(), StandardCharsets.UTF_8);
   }
 
+  private static AuditVerifier.Report verify(String db, AnchorStore store) throws Exception {
+    return new AuditVerifier(
+            () -> as(db, "psc_audit_verifier"),
+            store,
+            Duration.ofHours(1),
+            Duration.ZERO,
+            Optional.of(ApproverRegistry.load(registry)))
+        .verify();
+  }
+
+  private static List<String> codes(AuditVerifier.Report report) {
+    return report.problems().stream().map(AuditVerifier.Problem::code).toList();
+  }
+
+  /** The anchor store as an attacker left it: objects replaced, hidden or added. */
+  private static final class Tampered implements AnchorStore {
+    private final java.util.Map<String, byte[]> replaced = new java.util.HashMap<>();
+    private final java.util.Set<String> hidden = new java.util.HashSet<>();
+
+    Tampered replace(String key, byte[] content) {
+      replaced.put(key, content);
+      return this;
+    }
+
+    Tampered hide(java.util.function.Predicate<String> keys) throws IOException {
+      anchors.keys().stream().filter(keys).forEach(hidden::add);
+      return this;
+    }
+
+    @Override
+    public Put putIfAbsent(String key, byte[] content) {
+      throw new UnsupportedOperationException("read only");
+    }
+
+    @Override
+    public Optional<byte[]> get(String key) throws IOException {
+      if (hidden.contains(key)) {
+        return Optional.empty();
+      }
+      return replaced.containsKey(key) ? Optional.of(replaced.get(key)) : anchors.get(key);
+    }
+
+    @Override
+    public List<String> keys() throws IOException {
+      java.util.TreeSet<String> keys = new java.util.TreeSet<>(anchors.keys());
+      keys.addAll(replaced.keySet());
+      keys.removeAll(hidden);
+      return List.copyOf(keys);
+    }
+  }
+
   /** Fails the first write of step 5: a crash after recovery committed, before the step object. */
   private static final class CrashingStore implements AnchorStore {
     private final AtomicBoolean crashed = new AtomicBoolean();
@@ -487,27 +538,179 @@ class AuditRestoreIntegrationTest {
             .isEqualTo(AuditMerkle.epochLink(batch2Root, chain, 1, declared.recordBodySha256()));
       }
     }
-    AuditVerifier.Report report =
-        new AuditVerifier(() -> as(COPY, "psc_audit_verifier"), anchors, Duration.ofHours(1))
-            .verify();
-    assertThat(report.problems())
+    AuditVerifier.Report report = verify(COPY, anchors);
+    // A2b: the boundary verifies. The lost batch, the recovered batch and the abandoned attempt
+    // are information; only the evidence B supplies stays a warning, so the status is
+    // "unverified" (exit 3), never a pass.
+    assertThat(report.problems()).isEmpty();
+    assertThat(report.information())
         .extracting(AuditVerifier.Problem::code)
-        .doesNotContain("EPOCH_LINK_MISMATCH", "XID_RANGE_GAP", "CHAIN_LINK_BROKEN");
+        .contains("LOST_IN_RESTORE", "RECOVERED_IN_RESTORE", "RESTORE_RECORD_SUPERSEDED");
+    assertThat(report.information())
+        .filteredOn(p -> p.code().equals("LOST_IN_RESTORE"))
+        .extracting(AuditVerifier.Problem::chain, AuditVerifier.Problem::batchNo)
+        .containsExactly(org.assertj.core.groups.Tuple.tuple(chain, 3L));
     assertThat(report.warnings())
         .extracting(AuditVerifier.Problem::code)
-        .contains("UNVERIFIABLE_LOCALLY");
-    // Until A2b the verifier does not read the record body: the lost batch and the abandoned
-    // attempt's body are reported as mismatches (exit 1), never as a pass.
-    assertThat(report.problems())
-        .extracting(AuditVerifier.Problem::code)
-        .containsExactlyInAnyOrder("RESTORE_RECORD_UNBOUND", "BATCH_ROW_MISSING");
-    assertThat(com.psc.core.audit.internal.merkle.AuditVerifierMain.exitCode(report)).isEqualTo(1);
+        .containsOnly("UNVERIFIABLE_LOCALLY");
+    assertThat(com.psc.core.audit.internal.merkle.AuditVerifierMain.exitCode(report)).isEqualTo(3);
     // The old timeline sees a restore record it does not know and stops.
     assertThat(batcher(SRC).runOnce().stopped()).isTrue();
   }
 
+  /** The database as an attacker left it: a scratch copy of the restored database, altered. */
+  private static List<String> tamperedDatabase(String... statements) throws Exception {
+    String scratch = "psc_restore_tamper";
+    copy(COPY, scratch, "test-tamper");
+    try (Connection c = superuser(scratch);
+        Statement s = c.createStatement()) {
+      s.execute("ALTER TABLE psc.audit_batch DISABLE TRIGGER USER");
+      s.execute("ALTER TABLE psc.audit_event DISABLE TRIGGER USER");
+      s.execute("ALTER TABLE psc.audit_epoch DISABLE TRIGGER USER");
+      for (String sql : statements) {
+        s.execute(sql);
+      }
+    }
+    try {
+      return codes(verify(scratch, anchors));
+    } finally {
+      exec("psc", "DROP DATABASE IF EXISTS " + scratch);
+    }
+  }
+
   @Test
   @Order(5)
+  void everyTamperedBoundaryIsAMismatch() throws Exception {
+    String bodyKey = "restores/" + RESTORE + "/body.json";
+    byte[] body = anchors.get(bodyKey).orElseThrow();
+    String abandonedKey = "restores/" + ABANDONED + "/body.json";
+    String lostKey = AnchorStore.key(chain, 3);
+    // The record body changed: a mismatch, and its lost batch is no longer information.
+    byte[] edited =
+        new String(body, StandardCharsets.UTF_8)
+            .replace("INC-0001", "INC-0002")
+            .getBytes(StandardCharsets.UTF_8);
+    AuditVerifier.Report editedReport = verify(COPY, new Tampered().replace(bodyKey, edited));
+    assertThat(codes(editedReport))
+        .contains("RESTORE_RECORD_INVALID", "BATCH_ROW_MISSING", "RESTORE_RECORD_UNBOUND");
+    assertThat(editedReport.information())
+        .extracting(AuditVerifier.Problem::code)
+        .doesNotContain("LOST_IN_RESTORE", "RECOVERED_IN_RESTORE", "RESTORE_RECORD_SUPERSEDED");
+    // Missing, or without its approvals.
+    assertThat(codes(verify(COPY, new Tampered().hide(k -> k.equals(bodyKey)))))
+        .contains("RESTORE_RECORD_MISSING");
+    assertThat(
+            codes(
+                verify(
+                    COPY,
+                    new Tampered().hide(k -> k.startsWith("restores/" + RESTORE + "/approvals/")))))
+        .contains("RESTORE_RECORD_INVALID");
+    // Another body planted, or the abandoned one replaced.
+    assertThat(
+            codes(
+                verify(
+                    COPY,
+                    new Tampered().replace("restores/" + UUID.randomUUID() + "/body.json", body))))
+        .containsExactly("RESTORE_RECORD_UNBOUND");
+    assertThat(
+            codes(
+                verify(
+                    COPY,
+                    new Tampered().replace(abandonedKey, "{}".getBytes(StandardCharsets.UTF_8)))))
+        .containsExactly("RESTORE_RECORD_UNBOUND");
+    // An anchor planted in an epoch no record explains.
+    assertThat(
+            codes(
+                verify(
+                    COPY,
+                    new Tampered()
+                        .replace(
+                            AnchorStore.key(chain, 7, 1), "{}".getBytes(StandardCharsets.UTF_8)))))
+        .containsExactly("BATCH_IN_UNKNOWN_EPOCH");
+    // A lost anchor that differs from the record, or that does not continue the chain.
+    String lostDoc = new String(anchors.get(lostKey).orElseThrow(), StandardCharsets.UTF_8);
+    String otherRoot =
+        lostDoc.replaceFirst(
+            "\"chainedRoot\":\"[0-9a-f]{64}\"", "\"chainedRoot\":\"" + "f".repeat(64) + "\"");
+    assertThat(
+            codes(
+                verify(
+                    COPY,
+                    new Tampered().replace(lostKey, otherRoot.getBytes(StandardCharsets.UTF_8)))))
+        .contains("RESTORE_RECORD_MISMATCH", "BATCH_ROW_MISSING");
+    String otherPrev =
+        lostDoc.replaceFirst(
+            "\"prevChainedRoot\":\"[0-9a-f]{64}\"",
+            "\"prevChainedRoot\":\"" + "e".repeat(64) + "\"");
+    assertThat(
+            codes(
+                verify(
+                    COPY,
+                    new Tampered().replace(lostKey, otherPrev.getBytes(StandardCharsets.UTF_8)))))
+        .contains("LOST_BATCH_MISMATCH", "BATCH_ROW_MISSING");
+
+    // The database tampered with, one change per scratch copy.
+    assertThat(
+            tamperedDatabase(
+                "UPDATE psc.audit_batch SET restore_id = gen_random_uuid()"
+                    + " WHERE restore_id IS NOT NULL"))
+        .as("a recovered row's restore id")
+        .contains("RESTORE_RECORD_MISMATCH");
+    assertThat(tamperedDatabase("DELETE FROM psc.audit_batch WHERE restore_id IS NOT NULL"))
+        .as("a recovered row deleted")
+        .contains("RESTORE_RECORD_MISMATCH");
+    assertThat(
+            tamperedDatabase(
+                "INSERT INTO psc.audit_event (tenant_id, action, outcome, txid) VALUES ('"
+                    + tenant
+                    + "', 'slipped-in', 'success', ((SELECT tail_horizon FROM psc.audit_epoch"
+                    + " WHERE epoch = 1)::text::bigint - 1)::text::xid8)"))
+        .as("a row slipped into the tail")
+        .contains("TAIL_MISMATCH");
+    assertThat(
+            tamperedDatabase(
+                "UPDATE psc.audit_epoch SET restore_point = restore_point - interval '1 second'"))
+        .as("the epoch row's restore point")
+        .contains("RESTORE_RECORD_MISMATCH");
+    assertThat(tamperedDatabase("DELETE FROM psc.audit_epoch"))
+        .as("the epoch row deleted")
+        .contains("RESTORE_RECORD_UNBOUND", "BATCH_IN_UNKNOWN_EPOCH");
+  }
+
+  @Test
+  @Order(6)
+  void theVerifierCommandFailsClosedWithoutAValidRegistry() throws Exception {
+    java.util.Map<String, String> env = new java.util.HashMap<>();
+    env.put("PSC_DB_URL", url(COPY));
+    env.put("PSC_DB_AUDIT_VERIFIER_PASSWORD", "psc_audit_verifier_local_only");
+    env.put("PSC_AUDIT_ANCHOR_DIR", anchorDir.toString());
+    env.put("PSC_AUDIT_CONFIRM_DELAY", "PT0S");
+    java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
+    java.io.PrintStream print = new java.io.PrintStream(out, true, StandardCharsets.UTF_8);
+    // No registry: a database with a declared epoch is not verified at all.
+    assertThat(com.psc.core.audit.internal.merkle.AuditVerifierMain.run(env, print)).isEqualTo(2);
+    assertThat(out.toString(StandardCharsets.UTF_8)).contains("\"status\":\"error\"");
+    // A registry inside the anchor store, or an unreadable one.
+    Path inside = anchorDir.resolve("registry.json");
+    Files.copy(registry, inside);
+    env.put("PSC_AUDIT_APPROVER_REGISTRY", inside.toString());
+    assertThat(com.psc.core.audit.internal.merkle.AuditVerifierMain.run(env, print)).isEqualTo(2);
+    Files.delete(inside);
+    Path broken = files.resolve("broken-registry.json");
+    Files.writeString(broken, "{\"approvers\":[{\"id\":\"x\"}]}");
+    env.put("PSC_AUDIT_APPROVER_REGISTRY", broken.toString());
+    assertThat(com.psc.core.audit.internal.merkle.AuditVerifierMain.run(env, print)).isEqualTo(2);
+    // The right registry: unverified, never a pass.
+    env.put("PSC_AUDIT_APPROVER_REGISTRY", registry.toString());
+    out.reset();
+    assertThat(com.psc.core.audit.internal.merkle.AuditVerifierMain.run(env, print)).isEqualTo(3);
+    assertThat(out.toString(StandardCharsets.UTF_8))
+        .contains("\"status\":\"unverified\"")
+        .contains("LOST_IN_RESTORE");
+  }
+
+  @Test
+  @Order(7)
   void theRolesCannotBypassTheProcedure() throws Exception {
     String insert =
         "INSERT INTO audit_batch (chain, epoch, batch_no, from_xid, to_xid, leaf_count,"
@@ -596,7 +799,7 @@ class AuditRestoreIntegrationTest {
   }
 
   @Test
-  @Order(6)
+  @Order(8)
   void aLostBatchCutBeforeTheRestorePointRefusesTheRestore() throws Exception {
     // A second restore of the restored database, taken before its epoch-1 batch 2.
     copy(COPY, SECOND, "test-second");

@@ -4,6 +4,7 @@ import com.psc.core.audit.internal.persistence.AuditBatchStore;
 import com.psc.core.audit.internal.persistence.AuditBatchStore.Batch;
 import com.psc.core.audit.internal.persistence.AuditSources;
 import com.psc.core.audit.internal.persistence.AuditSources.Chain;
+import com.psc.core.audit.internal.restore.ApproverRegistry;
 import java.io.IOException;
 import java.sql.Connection;
 import java.sql.SQLException;
@@ -34,11 +35,21 @@ public final class AuditVerifier {
 
   /**
    * Verification result. {@code warnings} are findings that are neither a pass nor a mismatch, such
-   * as an epoch boundary that can only be checked once the restore procedure exists (ADR-0017
-   * amendment 2, increment A2). {@link #verified()} means no mismatch; {@link #complete()} also
-   * means no warning. A report with warnings is never a pass (amendment 2 point 18).
+   * as restore evidence only the AWS adapters can check (ADR-0017 amendment 2 point 18). {@code
+   * information} lists accounted-for restore outcomes (lost, recovered, superseded: point 14).
+   * {@link #verified()} means no mismatch; {@link #complete()} also means no warning. A report with
+   * warnings is never a pass.
    */
-  public record Report(int chains, int batches, List<Problem> problems, List<Problem> warnings) {
+  public record Report(
+      int chains,
+      int batches,
+      List<Problem> problems,
+      List<Problem> warnings,
+      List<Problem> information) {
+
+    public Report(int chains, int batches, List<Problem> problems, List<Problem> warnings) {
+      this(chains, batches, problems, warnings, List.of());
+    }
 
     public boolean complete() {
       return problems.isEmpty() && warnings.isEmpty();
@@ -62,6 +73,7 @@ public final class AuditVerifier {
 
   private final Duration backlogLimit;
   private final Duration confirmDelay;
+  private final Optional<ApproverRegistry> registry;
 
   public AuditVerifier(
       AuditBatcher.Connections connections, AnchorStore anchors, Duration backlogLimit) {
@@ -78,6 +90,20 @@ public final class AuditVerifier {
       AnchorStore anchors,
       Duration backlogLimit,
       Duration confirmDelay) {
+    this(connections, anchors, backlogLimit, confirmDelay, Optional.empty());
+  }
+
+  /**
+   * {@code registry}: the approver registry the restore records' approvals are checked against.
+   * Without it, a database with a declared epoch cannot be verified (environment error).
+   */
+  public AuditVerifier(
+      AuditBatcher.Connections connections,
+      AnchorStore anchors,
+      Duration backlogLimit,
+      Duration confirmDelay,
+      Optional<ApproverRegistry> registry) {
+    this.registry = registry;
     this.connections = connections;
     this.anchors = anchors;
     this.backlogLimit = backlogLimit;
@@ -87,6 +113,9 @@ public final class AuditVerifier {
   public Report verify() throws SQLException, IOException {
     List<Problem> problems = new ArrayList<>();
     List<Problem> warnings = new ArrayList<>();
+    List<Problem> information = new ArrayList<>();
+    Map<String, List<Batch>> rowsByChain = new HashMap<>();
+    RestoreBoundaries.Outcome boundary;
     List<String> restoreBodies = new ArrayList<>();
     // Anchors are listed before the database snapshot, so an anchor written meanwhile is never
     // mistaken for one whose batch row was deleted (review 1.3b M5).
@@ -124,6 +153,7 @@ public final class AuditVerifier {
       for (String chainId : chains) {
         Chain chain = chainFor(chainId);
         List<Batch> rows = AuditBatchStore.chain(c, chainId);
+        rowsByChain.put(chainId, rows);
         batches += rows.size();
         String prev = AuditMerkle.ZERO;
         long expectedFrom = 0;
@@ -146,10 +176,6 @@ public final class AuditVerifier {
                 problems.add(new Problem(chainId, b.batchNo(), "EPOCH_LINK_MISMATCH"));
               }
             }
-            // The tail commitment and the restore record itself are checked by the restore
-            // procedure's boundary checks (A2): until then the boundary is unverified, which the
-            // verifier command reports as status "unverified" with a non-zero exit.
-            warnings.add(new Problem(chainId, b.batchNo(), "UNVERIFIABLE_LOCALLY"));
             prev = b.prevChainedRoot();
           }
           index++;
@@ -186,19 +212,39 @@ public final class AuditVerifier {
         }
         liveness(c, chain, rows.isEmpty(), expectedFrom, horizon, problems);
       }
+      if (!epochs.isEmpty() && registry.isEmpty()) {
+        throw new IllegalStateException("an approver registry is needed to verify restore records");
+      }
+      // The restore boundaries (amendment 2, increment A2b), on the same snapshot.
+      boundary =
+          new RestoreBoundaries(
+                  c,
+                  anchors,
+                  registry.orElse(ApproverRegistry.empty()),
+                  rowsByChain,
+                  problems,
+                  information,
+                  warnings)
+              .check(epochs, restoreBodies);
       c.rollback();
     }
     java.util.Set<String> bound = new java.util.HashSet<>();
     epochs.values().forEach(e -> bound.add(e.recordBodyKey()));
     for (String body : restoreBodies) {
-      if (!bound.contains(body)) {
-        // A restore record this database does not know: a restore in progress, an abandoned or
-        // superseded one, or a planted record; A2 classifies the legitimate cases (point 11).
-        problems.add(new Problem("-", 0, "RESTORE_RECORD_UNBOUND"));
+      if (!bound.contains(body) && !boundary.accountedBodies().contains(body)) {
+        // A restore record no declared record accounts for: a restore in progress, or a planted
+        // record (point 11).
+        problems.add(new Problem(RestoreBoundaries.restoreOf(body), 0, "RESTORE_RECORD_UNBOUND"));
       }
     }
-    orphans(anchorKeys, lastBatchNo, epochs, problems);
-    return new Report(chains.size(), batches, confirmLiveness(problems), List.copyOf(warnings));
+    boundary.lostKeys().forEach(anchorKeys::remove);
+    orphans(anchorKeys, lastBatchNo, epochs, boundary.superseded(), problems, information);
+    return new Report(
+        chains.size(),
+        batches,
+        confirmLiveness(problems),
+        List.copyOf(warnings),
+        List.copyOf(information));
   }
 
   private static String key(String chain, long epoch) {
@@ -264,13 +310,21 @@ public final class AuditVerifier {
       TreeMap<String, AnchorRef> remaining,
       Map<String, Long> lastBatchNo,
       Map<Long, AuditBatchStore.Epoch> epochs,
-      List<Problem> out)
+      java.util.Set<Long> superseded,
+      List<Problem> out,
+      List<Problem> information)
       throws SQLException {
     if (remaining.isEmpty()) {
       return;
     }
     try (Connection fresh = snapshot()) {
       for (AnchorRef a : remaining.values()) {
+        if (a.epoch() > 0 && !epochs.containsKey(a.epoch()) && superseded.contains(a.epoch())) {
+          // An epoch a valid, backed restore record lists as superseded: lost as a whole (point
+          // 11). Reported per anchor, so B can check each creation time (review A2b M2).
+          information.add(new Problem(a.chain(), a.batchNo(), "EPOCH_LOST_IN_RESTORE"));
+          continue;
+        }
         if (a.epoch() > 0 && !epochs.containsKey(a.epoch())) {
           out.add(new Problem(a.chain(), a.batchNo(), "BATCH_IN_UNKNOWN_EPOCH"));
           continue;

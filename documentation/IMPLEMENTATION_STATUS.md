@@ -141,6 +141,19 @@ Pre-requisites still open: B-03 launch geography (needed for 1.7), ADR-0014 IaC 
 - Deleting the L3 branch after #18 closed #19 instead of retargeting it, because the repository does not delete merged branches automatically. The branch was restored, #19 reopened and retargeted to `main`, and its CI re-run passed before the merge.
 - For the later PRs, each next PR was retargeted to `main` before its base branch was deleted. All 1.7 branches are deleted.
 
+### ADR-0017 amendment 2, increment A2b — The verifier's restore-boundary checks (local mode): **Implemented, in review (2026-12-17)**
+
+| Item | Result |
+|---|---|
+| Decision | ADR-0017 amendment 2 (D-19), plan A2b: the verifier checks every declared boundary against its record body (points 10, 11, 14, 15). No migration. |
+| Verifier | New `RestoreBoundaries`, sharing `RestoreRecord` (format, hashing, approvals) with the procedure.<ul><li>Record: present, hash, canonical and strict JSON, format, two approvals under the recorded registry, equal to the epoch row, `previousEpoch` rule.</li><li>Per chain: surviving → recovered → lost, contiguous; recovered rows listed and at or below X0; lost anchors equal to the record, without a row, chaining from the batch before, cut after R.</li><li>Tail `[start, H)` recomputed per chain.</li><li>Other bodies and superseded epochs only when a valid record lists them (epochs also need a re-verified approved body).</li><li>Report gains `information`; one `UNVERIFIABLE_LOCALLY` warning per epoch; a correct local restore exits 3.</li></ul> |
+| Command | `PSC_AUDIT_APPROVER_REGISTRY` required once an epoch is declared (exit 2 otherwise), never inside the anchor directory. |
+| Procedure | `lastSurviving` excludes rows recovered by an earlier attempt; R and event time to the microsecond; a lost anchor that does not continue the chain refuses the restore. |
+| Tests | <ul><li>**`AuditRestoreIntegrationTest`** (8): after the declared restore no problems, the lost/recovered/superseded information and exit 3; each tampering gives its own mismatch: body changed (information removed), missing, unapproved, planted, abandoned body replaced, planted later-epoch anchor, lost anchor changed or not continuing, recovered row re-tagged or deleted, a row slipped into the tail, the epoch row's restore point changed or the row deleted; the verifier command exits 2 without a registry, with one inside the anchor directory or a broken one, and 3 with the right one.</li><li>**Unit:** `RestoreRecordTest` (3: format, canonical bytes, duplicate keys, X0 = H, operator, sub-microsecond times, registry hash), `RestoreApprovalsTest` (operator, duplicates, mis-named and context-free signatures, other restore or hash).</li><li>`AuditEpochIntegrationTest`: epochs without a body give `RESTORE_RECORD_MISSING`; no registry is an error.</li></ul> |
+| Security review | `security-reviewer` subagent: 0 critical, 0 high; 4 medium, 7 low, all addressed: M1 (superseded epochs need a backed, approved body), M2 (per-anchor `EPOCH_LOST_IN_RESTORE`), M3 (lost-anchor chain continuity, also in the procedure), M4 (registry hash and location); L1 (epoch-row key and non-finite times give mismatches), L2 (duplicate keys, canonical bytes), L3 (X0 = H, recovered at or below X0, listed attempts, operator format), L4 (microsecond times), L5 (A2a-era restore ids abandoned, noted), L6 (findings name the restore record), L7 (no null registry; non-object anchors). |
+
+**Commands and results:** see the PR. **Not tested:** the superseded-epoch acceptance path end to end (it needs two declared restores across timelines); a verifier-level `cutAt ≤ R` case (the procedure refuses first); PostgreSQL before 14 (the baseline is 18). **Open:** increment B; gate 22 stays blocked.
+
 ### ADR-0017 amendment 2, increment A2a — The restore procedure (local mode): **Merged (2026-12-16; PR #29, merge `39b8b77`)**
 
 | Item | Result |

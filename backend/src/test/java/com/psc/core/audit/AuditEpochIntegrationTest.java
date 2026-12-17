@@ -373,7 +373,12 @@ class AuditEpochIntegrationTest {
       c.commit();
     }
     AuditVerifier.Report report =
-        new AuditVerifier(AuditEpochIntegrationTest::verifier, anchors, Duration.ofHours(1))
+        new AuditVerifier(
+                AuditEpochIntegrationTest::verifier,
+                anchors,
+                Duration.ofHours(1),
+                Duration.ZERO,
+                java.util.Optional.of(com.psc.core.audit.internal.restore.ApproverRegistry.empty()))
             .verify();
     assertThat(report.problems())
         .filteredOn(p -> p.chain().equals(tenantChain) && p.batchNo() == 1)
@@ -386,7 +391,16 @@ class AuditEpochIntegrationTest {
         .filteredOn(p -> p.chain().equals("platform"))
         .extracting(AuditVerifier.Problem::code)
         .contains("EPOCH_LINK_MISMATCH", "XID_RANGE_GAP", "BATCH_IN_UNKNOWN_EPOCH");
+    // Epochs declared without a restore record (A2b): every boundary is a mismatch.
+    assertThat(report.problems())
+        .extracting(AuditVerifier.Problem::code)
+        .contains("RESTORE_RECORD_MISSING");
     assertThat(report.verified()).isFalse();
     assertThat(report.complete()).isFalse();
+    // Without an approver registry a database with declared epochs is not verified at all.
+    org.assertj.core.api.Assertions.assertThatThrownBy(() ->
+            new AuditVerifier(AuditEpochIntegrationTest::verifier, anchors, Duration.ofHours(1))
+                .verify())
+        .isInstanceOf(IllegalStateException.class);
   }
 }
