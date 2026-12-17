@@ -39,7 +39,7 @@
 
 | | |
 |---|---|
-| Status | **Approved** 2026-12-16 by the product owner (rev 5; APPROVAL_DECISIONS D-19), after four independent security reviews (the fourth judged the design close; its five design-blocking items are fixed here). **Increments A1 and A2a implemented and merged, A2b implemented (in review)** (see "Implementation status"); B is not. It is a blocking precondition of the gate 22 DR drill (`operations/DR_DRILL_RUNBOOK.md` §3.3a, §5 step 4a) |
+| Status | **Approved** 2026-12-16 by the product owner (rev 5; APPROVAL_DECISIONS D-19), after four independent security reviews (the fourth judged the design close; its five design-blocking items are fixed here). **Increments A1, A2a and A2b implemented and merged** (see "Implementation status"); B is not. It is a blocking precondition of the gate 22 DR drill (`operations/DR_DRILL_RUNBOOK.md` §3.3a, §5 step 4a) |
 | Supersedes | Amendment 1, "Roles": "no owner policy or definer function is added". That still holds for `psc_audit` and `psc_audit_verifier`. Amendment 2 adds one definer function for `psc_audit_restore` (point 13) |
 | Sources | ADR-0017 rev 3 and amendment 1, ADR-0024, ADR-0030 §2, RELEASE_GATES 7 and 22, THREAT_MODEL TM-24/TM-62, `AuditBatcher` (`runOnce`, `anchorPending`, `batch`), `AuditSources` (boundary cap), `AuditVerifier`, `AnchorStore`, `LocalAnchorStore`, `AnchorDocument`, `AuditBatchStore`, V6 (`audit_batch`, `stamp_audit_batch`, `restrict_audit_role_events`) |
 
@@ -603,7 +603,7 @@ Amendment 1 is unchanged for epoch 0.
   batches (`BATCH_ROW_MISSING`) and any abandoned body (`RESTORE_RECORD_UNBOUND`) as mismatches
   (exit 1). It never reports a pass.
 
-**Increment A2b implemented (2026-12-17; in review): the verifier's boundary checks.**
+**Increment A2b implemented (2026-12-17; merged as PR #31, merge `3611a7e`): the verifier's boundary checks.**
 - **Per declared epoch** (`RestoreBoundaries`, sharing `RestoreRecord` with the procedure):
   - the body exists at the key derived from the restore id, hashes to `record_body_sha256`, is
     canonical JSON without duplicate keys, follows `psc-audit-restore-v1`, was approved under the
