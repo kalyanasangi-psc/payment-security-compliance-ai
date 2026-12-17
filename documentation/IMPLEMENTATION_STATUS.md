@@ -141,7 +141,7 @@ Pre-requisites still open: B-03 launch geography (needed for 1.7), ADR-0014 IaC 
 - Deleting the L3 branch after #18 closed #19 instead of retargeting it, because the repository does not delete merged branches automatically. The branch was restored, #19 reopened and retargeted to `main`, and its CI re-run passed before the merge.
 - For the later PRs, each next PR was retargeted to `main` before its base branch was deleted. All 1.7 branches are deleted.
 
-### Release gate 21 — Workflow failure recovery suite (local part): **Implemented, in review (2026-12-17)**
+### Release gate 21 — Workflow failure recovery suite (local part): **Merged (2026-12-17; PR #33, merge `c9d4fc6`)**
 
 | Item | Result |
 |---|---|
@@ -152,7 +152,7 @@ Pre-requisites still open: B-03 launch geography (needed for 1.7), ADR-0014 IaC 
 | Negative checks | Run once and reverted: without fix (b) case D1 reports one duplicate; without the review M2 fix case D3 reuses the assertion; without fix (a) the Python test leaves the run `running`. |
 | Security review | `security-reviewer` subagent: 0 critical, 0 high; M1 (failed pack action lost its audit row) and M2 (step-up assertion reusable after a rolled-back action) fixed, with D3 covering M2; L1 (sign-counter window) and L2 (connections held during step-up) resolved by moving verification out of the action transaction; L3 recorded; I2 documented; test-helper nits fixed. The fixes were not re-reviewed. M1's failure audit has no test (a pack database failure is not induced). |
 
-**Commands and results:** `./gradlew test --tests 'com.psc.core.recovery.WorkflowRecoveryGateTest'` → 10/10 cases passed, 0 lost, 0 duplicates; `--tests 'com.psc.core.agentrun.WorkflowRecoveryAiGateTest'` → passed (the worker killed after 4 calls with `save_draft_finding` blocked); `uv run pytest tests/pipeline/test_recovery_gate.py` → 5/5 cases, 0 lost, 0 duplicates; admin, pack-registry and identity tests → BUILD SUCCESSFUL after fix (b); `make ci` → exit 0, "all gates passed" (backend 529 tests, 0 failures; Python 457 + 163 + 43; frontend 1; Gitleaks no leaks; licence gate; Mermaid 42/42). The three gate reports say `passed: true`.
+**Commands and results:** `./gradlew test --tests 'com.psc.core.recovery.WorkflowRecoveryGateTest'` → 10/10 cases passed, 0 lost, 0 duplicates; `--tests 'com.psc.core.agentrun.WorkflowRecoveryAiGateTest'` → passed (the worker killed after 4 calls with `save_draft_finding` blocked); `uv run pytest tests/pipeline/test_recovery_gate.py` → 5/5 cases, 0 lost, 0 duplicates; admin, pack-registry and identity tests → BUILD SUCCESSFUL after fix (b); `make ci` → exit 0, "all gates passed" (backend 529 tests, 0 failures; Python 457 + 163 + 43; frontend 1; Gitleaks no leaks; licence gate; Mermaid 42/42). The three gate reports say `passed: true`. GitHub `make-ci` passed before the merge.
 
 **Not covered (listed in the reports):** outbox relay and consumers (ADR-0002 unbuilt), SQS redelivery, pod kill and database failover (AWS increment); expiry, pending-cancel and audit-batcher races are covered by their existing tests, not re-run under the gate.
 
