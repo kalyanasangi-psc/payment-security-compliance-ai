@@ -29,16 +29,18 @@ from langgraph.checkpoint.base import BaseCheckpointSaver
 from langgraph.types import Command
 
 from psc_ai_orchestrator import ids
-from psc_ai_orchestrator.checkpoint.saver import ThreadExistsError, ThreadInfo
+from psc_ai_orchestrator.checkpoint.saver import CheckpointFencedError, ThreadExistsError, ThreadInfo
 from psc_ai_orchestrator.core.client import (
     CoreToolClient,
     CoreUnavailableError,
+    RunNotActiveError,
     TokenUnavailableError,
     ToolError,
     ToolRefusedError,
 )
 from psc_ai_orchestrator.core.models import CompleteRunInput, RunCompleted
 from psc_ai_orchestrator.gateway.gateway import Gateway
+from psc_ai_orchestrator.gateway.types import GatewayStoppedError
 from psc_ai_orchestrator.graphs import GRAPHS, GraphSpec, InputError
 from psc_ai_orchestrator.graphs.common import Limits, RunContext, RunStoppedError
 from psc_ai_orchestrator.tokens import OboToken, TokenError, TokenStore
@@ -50,16 +52,27 @@ MAX_FUTURE_IAT = 60  # seconds of clock skew tolerated for a token's iat
 # The OBO token lifetime plus the skew margin: no start for the thread can carry a valid token later.
 TOMBSTONE_SECONDS = 15 * 60 + MAX_FUTURE_IAT  # review 1.5d L3: skew margin
 MAX_TOMBSTONES = 10_000  # bounded memory; the oldest tombstone is dropped first
+MAX_SEGMENT = 1_000_000  # Core's segment numbers, as the stop endpoint and checkpoint metadata bound them
 
 
 class Saver(Protocol):
     def register_thread(
-        self, thread_id: str, tenant_id: str, graph: str, graph_version: str, assessment_version_id: str
+        self,
+        thread_id: str,
+        tenant_id: str,
+        graph: str,
+        graph_version: str,
+        assessment_version_id: str,
+        segment: int = 1,
     ) -> None: ...
 
     def thread(self, thread_id: str) -> ThreadInfo | None: ...
 
-    def close_thread(self, thread_id: str) -> None: ...
+    def close_thread(self, thread_id: str, segment: int | None = None) -> bool: ...
+
+    def stop_thread(self, thread_id: str, segment: int) -> bool: ...
+
+    def advance_thread(self, thread_id: str, segment: int) -> bool: ...
 
     def purge(self, retention_days: int = 30) -> int: ...
 
@@ -84,6 +97,8 @@ def accept_token(
         raise RunRefusedError(400, "TOKEN_EXPIRED")
     if token.claims.issued_at > now + MAX_FUTURE_IAT:
         raise RunRefusedError(400, "TOKEN_NOT_YET_VALID")
+    if not 1 <= token.claims.segment <= MAX_SEGMENT:
+        raise RunRefusedError(400, "INVALID_TOKEN")  # R2 review L4: bounded like the stop endpoint
     return token
 
 
@@ -94,6 +109,18 @@ class RunRefusedError(Exception):
         super().__init__(code)
         self.status = status
         self.code = code
+
+
+@dataclass
+class Execution:
+    """One start or resume of a thread (ADR-0003 amendment 2): its own segment, stop and cancel
+    flags and completion, never shared with a later execution of the same thread."""
+
+    segment: int
+    stop: threading.Event = field(default_factory=threading.Event)
+    cancel: threading.Event = field(default_factory=threading.Event)
+    done: threading.Event = field(default_factory=threading.Event)
+    future: Future[None] | None = None
 
 
 @dataclass
@@ -110,6 +137,7 @@ class RunHandle:
     # Core's segment number, from the signed token of the start or resume. End-of-segment reports
     # are keyed by it, never by ``segments``, which restarts with the process (gate 21 fix a).
     segment: int = 0
+    execution: Execution | None = None
     context: RunContext | None = None
     model_requests: list[tuple[str, str]] = field(default_factory=list)  # (tool, outcome code), all segments
 
@@ -202,18 +230,27 @@ class RunManager:
             self._require_capacity()
             try:
                 self._saver.register_thread(
-                    thread_id, claims.tenant, graph, graph_version, assessment_version_id
+                    thread_id, claims.tenant, graph, graph_version, assessment_version_id, claims.segment
                 )
             except ThreadExistsError:
                 raise RunRefusedError(409, "THREAD_EXISTS") from None
             handle = RunHandle(thread_id, claims.tenant, spec, assessment_version_id)
             handle.segment = claims.segment
+            execution = Execution(claims.segment, cancel=handle.cancel)
+            handle.execution = execution
             self._runs[thread_id] = handle
             self._tokens.put(thread_id, token)
             initial.update(
                 threadId=thread_id, assessmentVersionId=assessment_version_id, graphVersion=graph_version
             )
-            handle.future = self._executor.submit(self._execute, handle, initial)
+            try:
+                execution.future = self._executor.submit(self._execute, handle, execution, initial)
+            except RuntimeError:
+                # The service is shutting down: nothing runs; Core fails the start (review M3).
+                self._runs.pop(thread_id, None)
+                self._tokens.drop_segment(thread_id, execution.segment)
+                raise RunRefusedError(503, "CAPACITY") from None
+            handle.future = execution.future
         _LOG.info("run started thread=%s graph=%s", thread_id, graph)
         return handle
 
@@ -245,22 +282,45 @@ class RunManager:
                 raise RunRefusedError(400, "TOKEN_NOT_FOR_RUN")
             if token.claims.assessment_version_id != handle.assessment_version_id:
                 raise RunRefusedError(400, "TOKEN_NOT_FOR_RUN")
+            previous = handle.execution
+            if previous is not None and token.claims.segment <= previous.segment:
+                # Not a later segment (a duplicate or an older token): never disturbs the current
+                # execution (R2 review L5).
+                raise RunRefusedError(409, "RUN_ACTIVE" if not previous.done.is_set() else "RUN_STOPPED")
+            if previous is not None and not previous.done.is_set():
+                # The previous segment's execution still runs here (a lost segment whose worker is
+                # slow, not dead): stop it, and let Core keep the run resumable (ADR-0003 am. 2).
+                previous.stop.set()
+                raise RunRefusedError(409, "PREVIOUS_SEGMENT_ACTIVE")
             if handle.status in ("accepted", "running"):
                 raise RunRefusedError(409, "RUN_ACTIVE")
             if handle.status in ("completed", "failed", "cancelled"):
                 raise RunRefusedError(409, "RUN_CLOSED")
             self._require_capacity()
-            self._tokens.put(thread_id, token)
-            handle.segment = token.claims.segment
-            handle.cancel = threading.Event()
-            handle.status = "accepted"
+            segment = token.claims.segment
             compiled = self._compiled[(handle.spec.name, handle.spec.version)]
-            pending = compiled.get_state(self._config(handle)).interrupts
+            # Read before the fence moves, so a failure here leaves nothing changed (review M3).
+            pending = compiled.get_state(self._config(handle, segment)).interrupts
+            # The checkpoint fence moves to the new segment (never backwards): no older execution,
+            # here or in another process, can write to the thread from now on.
+            if not self._saver.advance_thread(thread_id, segment):
+                raise RunRefusedError(409, "RUN_STOPPED")
             # A list, never a dict: LangGraph reads a dict as interrupt-id -> value. Identifiers only
             # (it is checkpointed as the resume write).
             resume_value = ["resumed", *([k, v] for k, v in sorted(decided.items()))]
             payload: Any = Command(resume=resume_value) if pending else None
-            handle.future = self._executor.submit(self._execute, handle, payload)
+            execution = Execution(segment)
+            try:
+                execution.future = self._executor.submit(self._execute, handle, execution, payload)
+            except RuntimeError:
+                # The service is shutting down: the run stays resumable (review M3).
+                raise RunRefusedError(503, "CAPACITY") from None
+            self._tokens.put(thread_id, token)
+            handle.segment = segment
+            handle.cancel = execution.cancel
+            handle.execution = execution
+            handle.status = "accepted"
+            handle.future = execution.future
         _LOG.info("run resumed thread=%s", thread_id)
         return handle
 
@@ -287,13 +347,44 @@ class RunManager:
                     return handle  # nothing to stop; not kept in memory
                 self._runs[thread_id] = handle
             handle.cancel.set()
+            if handle.execution is not None:
+                handle.execution.cancel.set()
             if handle.status not in ("accepted", "running"):
                 handle.status = "cancelled" if handle.status not in ("completed", "failed") else handle.status
                 self._tokens.drop(thread_id)
-                self._saver.close_thread(thread_id)
                 self._retire(handle)
+        # Core's cancel closes the thread whatever its segment or stopped flag (ADR-0003 am. 2 point
+        # 6; R2 review M2): a running or stopped execution is fenced out at once, and is retired when
+        # it returns.
+        self._saver.close_thread(thread_id)
         _LOG.info("run cancel requested thread=%s", thread_id)
         return handle
+
+    def stop(self, thread_id: str, segment: int) -> bool:
+        """Core's stop of a lost segment (ADR-0003 amendment 2). Stops this process's execution of
+        ``segment`` or an earlier one, keeping the thread open and resumable, and sets the checkpoint
+        fence so no execution of those segments, in any process, can write again. A later segment's
+        execution is left alone. True when nothing of those segments runs here any more (202);
+        False while one still does (409 STOPPING: Core asks again)."""
+        ids.require_uuid(thread_id, "thread id")
+        pending = False
+        with self._lock:
+            handle = self._runs.get(thread_id)
+            execution = handle.execution if handle is not None else None
+            if handle is not None and execution is not None and execution.segment <= segment:
+                if not execution.done.is_set():
+                    execution.stop.set()
+                    if execution.future is not None and execution.future.cancel():
+                        # Queued, never started: nothing to wait for.
+                        execution.done.set()
+                        handle.status = "awaiting_resume"
+                        handle.last_code = "STOPPED"
+                        self._tokens.drop_segment(thread_id, execution.segment)
+                    else:
+                        pending = True
+        self._saver.stop_thread(thread_id, segment)
+        _LOG.info("run stop thread=%s segment=%s pending=%s", thread_id, segment, pending)
+        return not pending
 
     def _tombstone(self, thread_id: str) -> None:
         """Caller holds the lock: remembers a cancelled thread; at most MAX_TOMBSTONES are kept."""
@@ -350,9 +441,13 @@ class RunManager:
         return handle
 
     def shutdown(self) -> None:
+        """Service shutdown (SIGTERM: a deploy, a drain, an eviction): every execution stops at its
+        next check without closing its thread, so Core can resume it (ADR-0003 amendment 2, round
+        2 H1); never the cancel event, which would close the threads."""
         with self._lock:
             for handle in self._runs.values():
-                handle.cancel.set()
+                if handle.execution is not None:
+                    handle.execution.stop.set()
         self._executor.shutdown(wait=True, cancel_futures=True)
 
     def _require_capacity(self) -> None:
@@ -367,80 +462,103 @@ class RunManager:
         return accept_token(value, thread_id, self._clock(), self._keys)
 
     @staticmethod
-    def _config(handle: RunHandle) -> RunnableConfig:
-        # Identifiers only (ADR-0018 rev 4): LangGraph copies these into checkpoint metadata.
+    def _config(handle: RunHandle, segment: int) -> RunnableConfig:
+        # Identifiers only (ADR-0018 rev 4): LangGraph copies these into checkpoint metadata. The
+        # segment is the execution's own (a snapshot), for the checkpoint fence (ADR-0003 am. 2).
         return {
             "configurable": {
                 "thread_id": handle.thread_id,
                 "assessment_version_id": handle.assessment_version_id,
                 "graph_version": handle.spec.version,
+                "segment": segment,
             }
         }
 
-    def _execute(self, handle: RunHandle, payload: Any) -> None:
-        handle.status = "running"
-        handle.segments += 1
-        ctx = RunContext(
-            thread_id=handle.thread_id,
-            tenant_id=handle.tenant_id,
-            assessment_version_id=handle.assessment_version_id,
-            graph=handle.spec.name,
-            graph_version=handle.spec.version,
-            tools=self._tools,
-            gateway=self._gateway,
-            tokens=self._tokens,
-            limits=self._limits,
-            cancel=handle.cancel,
-        )
-        handle.context = ctx
-        compiled = self._compiled[(handle.spec.name, handle.spec.version)]
+    def _execute(self, handle: RunHandle, execution: Execution, payload: Any) -> None:
         try:
-            self._invoke(handle, ctx, compiled, payload)
+            with self._lock:
+                if handle.execution is execution:
+                    handle.status = "running"
+            handle.segments += 1
+            ctx = RunContext(
+                thread_id=handle.thread_id,
+                tenant_id=handle.tenant_id,
+                assessment_version_id=handle.assessment_version_id,
+                graph=handle.spec.name,
+                graph_version=handle.spec.version,
+                tools=self._tools,
+                gateway=self._gateway,
+                tokens=self._tokens,
+                limits=self._limits,
+                cancel=execution.cancel,
+                segment=execution.segment,
+                stop=execution.stop,
+            )
+            handle.context = ctx
+            compiled = self._compiled[(handle.spec.name, handle.spec.version)]
+            try:
+                self._invoke(handle, execution, ctx, compiled, payload)
+            finally:
+                handle.model_requests.extend(ctx.model_requests)
         finally:
-            handle.model_requests.extend(ctx.model_requests)
+            execution.done.set()
 
-    def _invoke(self, handle: RunHandle, ctx: RunContext, compiled: Any, payload: Any) -> None:
+    def _invoke(
+        self, handle: RunHandle, execution: Execution, ctx: RunContext, compiled: Any, payload: Any
+    ) -> None:
+        segment = execution.segment
         try:
-            result = compiled.invoke(payload, self._config(handle), context=ctx, durability="sync")
+            result = compiled.invoke(payload, self._config(handle, segment), context=ctx, durability="sync")
             if isinstance(result, dict) and result.get("__interrupt__"):
-                self._finish(handle, "interrupted", "", close=False)
+                self._finish(handle, execution, "interrupted", "", close=False)
             else:
-                self._finish(handle, "completed", "", close=True)
+                self._finish(handle, execution, "completed", "", close=True)
         except RunStoppedError as e:
-            if e.kind == "cancelled":
-                self._finish(handle, "cancelled", e.code, close=True)
+            if e.kind == "stopped":
+                # Stopped by Core or by shutdown: the thread stays open, nothing is reported.
+                self._finish(handle, execution, "awaiting_resume", e.code, close=False)
+            elif e.kind == "cancelled":
+                self._finish(handle, execution, "cancelled", e.code, close=True)
             elif e.kind == "token":
-                self._finish(handle, "awaiting_resume", e.code, close=False)
+                self._finish(handle, execution, "awaiting_resume", e.code, close=False)
             elif e.kind == "limit":
-                self._report(handle, "interrupted", f"complete|limit|{handle.segment}")
-                self._finish(handle, "interrupted", e.code, close=False)
+                self._report(handle, execution, "interrupted", f"complete|limit|{segment}")
+                self._finish(handle, execution, "interrupted", e.code, close=False)
             elif e.kind == "failed_reported":
-                self._finish(handle, "failed", e.code, close=True)
+                self._finish(handle, execution, "failed", e.code, close=True)
             else:
-                self._report(handle, "failed", f"complete|failed|{handle.segment}")
-                self._finish(handle, "failed", e.code, close=True)
+                self._report(handle, execution, "failed", f"complete|failed|{segment}")
+                self._finish(handle, execution, "failed", e.code, close=True)
+        except RunNotActiveError as e:
+            # Core says the run is not active for this segment (or this execution was stopped or
+            # superseded): end without writing state or reporting (ADR-0003 amendment 2).
+            self._finish(handle, execution, "awaiting_resume", e.code, close=False)
+        except CheckpointFencedError:
+            self._finish(handle, execution, "awaiting_resume", "CHECKPOINT_FENCED", close=False)
+        except GatewayStoppedError:
+            self._finish(handle, execution, "awaiting_resume", "STOPPED", close=False)
         except TokenUnavailableError:
-            self._finish(handle, "awaiting_resume", "TOKEN_UNAVAILABLE", close=False)
+            self._finish(handle, execution, "awaiting_resume", "TOKEN_UNAVAILABLE", close=False)
         except ToolRefusedError as e:
             if e.status == 401:
-                self._finish(handle, "awaiting_resume", "TOKEN_REFUSED", close=False)
+                self._finish(handle, execution, "awaiting_resume", "TOKEN_REFUSED", close=False)
             else:
-                self._report(handle, "failed", f"complete|failed|{handle.segment}")
-                self._finish(handle, "failed", e.code, close=True)
+                self._report(handle, execution, "failed", f"complete|failed|{segment}")
+                self._finish(handle, execution, "failed", e.code, close=True)
         except CoreUnavailableError:
-            self._finish(handle, "awaiting_resume", "CORE_UNAVAILABLE", close=False)
+            self._finish(handle, execution, "awaiting_resume", "CORE_UNAVAILABLE", close=False)
         except Exception as e:  # noqa: BLE001 - a run never takes the service down; type only, no content
             _LOG.error("run failed thread=%s error=%s", handle.thread_id, type(e).__name__)
-            self._report(handle, "failed", f"complete|failed|{handle.segment}")
-            self._finish(handle, "failed", "INTERNAL_ERROR", close=True)
+            self._report(handle, execution, "failed", f"complete|failed|{segment}")
+            self._finish(handle, execution, "failed", "INTERNAL_ERROR", close=True)
 
-    def _report(self, handle: RunHandle, outcome: str, step: str) -> None:
+    def _report(self, handle: RunHandle, execution: Execution, outcome: str, step: str) -> None:
         """Best effort ``complete_run`` when the graph could not end the segment itself. The
         unescalated requirements come from the last checkpoint, so none is lost at a limit."""
         unreviewed: list[str] = []
         try:
             compiled = self._compiled[(handle.spec.name, handle.spec.version)]
-            values = compiled.get_state(self._config(handle)).values
+            values = compiled.get_state(self._config(handle, execution.segment)).values
             unreviewed = list(dict.fromkeys(values.get("unescalated") or []))
         except Exception:  # noqa: BLE001 - reporting must not fail the failure path
             _LOG.warning("no checkpoint state for thread=%s", handle.thread_id)
@@ -451,21 +569,31 @@ class RunManager:
                 CompleteRunInput(outcome=outcome, unreviewedRequirements=unreviewed or None),  # type: ignore[arg-type]
                 RunCompleted,
                 step=step,
+                segment=execution.segment,
+                stop=execution.stop,
             )
         except ToolError:
             _LOG.warning("complete_run(%s) not accepted for thread=%s", outcome, handle.thread_id)
 
-    def _finish(self, handle: RunHandle, status: str, code: str, *, close: bool) -> None:
+    def _finish(
+        self, handle: RunHandle, execution: Execution, status: str, code: str, *, close: bool
+    ) -> None:
         with self._lock:
-            handle.status = status
-            handle.last_code = code
-            if close or status in ("awaiting_resume", "interrupted"):
-                self._tokens.drop(handle.thread_id)
-            if close:
+            # An execution that a later one has replaced never changes the run's state or token.
+            current = handle.execution is execution
+            cancelled = execution.cancel.is_set()
+            if current:
+                handle.status = "cancelled" if cancelled else status
+                handle.last_code = code
+            if close or cancelled or status in ("awaiting_resume", "interrupted"):
+                self._tokens.drop_segment(handle.thread_id, execution.segment)
+            if (close or cancelled) and current:
                 self._retire(handle)
         if close:
             try:
-                self._saver.close_thread(handle.thread_id)
+                # Fenced: refused when the segment is no longer current, stopped or closed.
+                if not self._saver.close_thread(handle.thread_id, execution.segment):
+                    _LOG.warning("close refused by the fence thread=%s", handle.thread_id)
             except Exception:  # noqa: BLE001
                 _LOG.warning("could not close thread=%s", handle.thread_id)
         _LOG.info("run segment ended thread=%s status=%s code=%s", handle.thread_id, status, code or "-")

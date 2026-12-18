@@ -7,6 +7,7 @@ the AI service as a subprocess without a checkpoint database.
 
 from __future__ import annotations
 
+import dataclasses
 import threading
 from collections.abc import Callable, Sequence
 from typing import Any
@@ -17,7 +18,13 @@ from langgraph.checkpoint.memory import InMemorySaver
 
 from psc_ai_orchestrator import ids
 from psc_ai_orchestrator.checkpoint import metadata as metadata_check
-from psc_ai_orchestrator.checkpoint.saver import PlaintextRefusedError, ThreadExistsError, ThreadInfo
+from psc_ai_orchestrator.checkpoint.saver import (
+    CheckpointFencedError,
+    PlaintextRefusedError,
+    ThreadExistsError,
+    ThreadInfo,
+    segment_of,
+)
 
 
 class MemoryCheckpointSaver(InMemorySaver):
@@ -28,32 +35,64 @@ class MemoryCheckpointSaver(InMemorySaver):
         self._lock = threading.Lock()
 
     def register_thread(
-        self, thread_id: str, tenant_id: str, graph: str, graph_version: str, assessment_version_id: str
+        self,
+        thread_id: str,
+        tenant_id: str,
+        graph: str,
+        graph_version: str,
+        assessment_version_id: str,
+        segment: int = 1,
     ) -> None:
         ids.require_uuid(thread_id, "thread id")
         with self._lock:
             if thread_id in self._threads:
                 raise ThreadExistsError("thread already started")
             self._threads[thread_id] = ThreadInfo(
-                thread_id, tenant_id, graph, graph_version, assessment_version_id, False
+                thread_id, tenant_id, graph, graph_version, assessment_version_id, False, int(segment)
             )
 
     def thread(self, thread_id: str) -> ThreadInfo | None:
         with self._lock:
             return self._threads.get(thread_id)
 
-    def close_thread(self, thread_id: str) -> None:
+    def close_thread(self, thread_id: str, segment: int | None = None) -> bool:
         with self._lock:
             info = self._threads.get(thread_id)
-            if info is not None:
-                self._threads[thread_id] = ThreadInfo(
-                    info.thread_id,
-                    info.tenant_id,
-                    info.graph,
-                    info.graph_version,
-                    info.assessment_version_id,
-                    True,
-                )
+            if info is None:
+                return False
+            if segment is not None and not self._current(info, segment):
+                return False
+            self._threads[thread_id] = dataclasses.replace(info, closed=True)
+            return True
+
+    def stop_thread(self, thread_id: str, segment: int) -> bool:
+        with self._lock:
+            info = self._threads.get(thread_id)
+            if info is None or info.segment > segment:
+                return False
+            self._threads[thread_id] = dataclasses.replace(info, stopped=True)
+            return True
+
+    def advance_thread(self, thread_id: str, segment: int) -> bool:
+        with self._lock:
+            info = self._threads.get(thread_id)
+            if info is None or info.closed or info.segment >= segment:
+                return False
+            self._threads[thread_id] = dataclasses.replace(info, segment=segment, stopped=False)
+            return True
+
+    @staticmethod
+    def _current(info: ThreadInfo, segment: int | None) -> bool:
+        return not info.closed and not info.stopped and (segment is None or info.segment == segment)
+
+    def _fence(self, config: RunnableConfig) -> None:
+        """Caller holds the lock. Like the PostgreSQL saver: an unknown thread or a write that is not
+        the current segment's is refused (R2 review L2)."""
+        thread_id = str(config["configurable"]["thread_id"])
+        segment = segment_of(config)
+        info = self._threads.get(thread_id)
+        if info is None or not self._current(info, segment):
+            raise CheckpointFencedError("checkpoint write refused by the segment fence")
 
     def purge(self, retention_days: int = 30) -> int:
         return 0  # process memory only; gone on restart
@@ -71,11 +110,15 @@ class MemoryCheckpointSaver(InMemorySaver):
     ) -> RunnableConfig:
         metadata_check.check(get_checkpoint_metadata(config, metadata))
         self._check(str(config["configurable"]["thread_id"]), checkpoint)
-        return super().put(config, checkpoint, metadata, new_versions)
+        with self._lock:  # the fence and the write together, as one transaction would
+            self._fence(config)
+            return super().put(config, checkpoint, metadata, new_versions)
 
     def put_writes(
         self, config: RunnableConfig, writes: Sequence[tuple[str, Any]], task_id: str, task_path: str = ""
     ) -> None:
         for _, value in writes:
             self._check(str(config["configurable"]["thread_id"]), value)
-        super().put_writes(config, writes, task_id, task_path)
+        with self._lock:
+            self._fence(config)
+            super().put_writes(config, writes, task_id, task_path)

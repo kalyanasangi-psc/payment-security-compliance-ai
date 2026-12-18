@@ -68,6 +68,9 @@ class FakeLlm:
         self._model_id = model_id
         self._lock = threading.Lock()
         self.calls = 0
+        # Test hook only (ADR-0003 amendment 2 tests): while set to an unset Event, every call waits
+        # on it, so a test can keep an execution alive mid-segment (a "zombie") and stop it.
+        self.hold: threading.Event | None = None
 
     @classmethod
     def from_file(cls, mode: Mode, path: Path | None) -> FakeLlm:
@@ -81,6 +84,9 @@ class FakeLlm:
         return self._model_id
 
     def invoke(self, request: AdapterRequest) -> AdapterResponse:
+        hold = self.hold
+        if hold is not None:
+            hold.wait(timeout=30)
         with self._lock:
             self.calls += 1
             queued = self._responses.popleft() if self._responses else None

@@ -177,7 +177,22 @@ Only Core starts, resumes or cancels runs (ADR-0003). Core's client is `HttpAgen
     - A resume of a lost segment that the AI service answers with 409 `PREVIOUS_SEGMENT_ACTIVE` returns the run to `segment_lost`, keeping its original loss time, without counting a loss and without a cancel. Only with the setting on. A start, or a resume of a run interrupted for review, takes the ordinary failure path.
   - **Lost runs end** after 7 days without a resume, or when their version closes (`agentRunLostExpired`).
   - **Cancel settling.** The customer's cancel is queued in the cancelling transaction before the dispatch, and the dispatch settles it with (claim, generation), replacing the fixed claim 1.
-  - **`complete_run` replay.** A `complete_run` stored under an earlier segment is refused, never replayed, today with `FORBIDDEN` / `run_not_running`. `RUN_NOT_ACTIVE` comes with R2.
+  - **`complete_run` replay.** A `complete_run` stored under an earlier segment is refused, never replayed (403 `RUN_NOT_ACTIVE`).
+- **R2 (AI service and codes, 2026-12-18):**
+  - **`RUN_NOT_ACTIVE`** (403) replaces 403 `FORBIDDEN` for `run_not_running` and `token_from_earlier_segment`, and 429 `QUOTA_EXCEEDED` for `run_segment_ended` (calls and `refresh_obo`). The audit reasons are unchanged. The AI service treats it as the end of its segment at every call site: it is not a refusal of the requirement, and no partial result is checkpointed.
+  - **409 `IDEMPOTENCY_KEY_REUSED`** is now passed through instead of `CONFLICT`. For a state-changing tool other than `complete_run` it carries `storedResult`: the committed answer of this run's own call (identifiers and verdicts only). The AI service records the call as made.
+  - **Stop endpoint.** `POST /internal/runs/{thread}/stop` with body exactly `{"segment": n}` (1–1,000,000).
+    - It stops this process's execution of segment n or an earlier one, at its next check: before each node, each Core call and each model call.
+    - The answer is 202 `{"threadId", "status": "stopped"}` once nothing of those segments runs here, including an unknown thread, and 409 `STOPPING` while one still does.
+    - A later segment's execution is left alone.
+    - It always marks the checkpoint thread `stopped` at segment n.
+  - **Resume:**
+    - While the previous segment's execution still runs here, the AI service stops it and answers 409 `PREVIOUS_SEGMENT_ACTIVE`.
+    - If the checkpoint fence cannot move to the new segment, it answers 409 `RUN_STOPPED`.
+  - **Per execution.** The token, segment and stop and cancel flags belong to one execution. An old execution never uses a later segment's token (`SEGMENT_SUPERSEDED`), and never drops it.
+  - **Shutdown** (SIGTERM) stops executions without closing their threads.
+  - **Checkpoint fence.** `ckpt_thread.segment` and `stopped` (schema `ALTER … IF NOT EXISTS`). Writes, pending writes and an execution's close or delete are refused, in the write's own transaction, unless the segment is current and the thread is neither stopped nor closed. Core's cancel closes the thread unconditionally.
+  - **Segment end keys.** `complete|interrupted|<n>`, `complete|failed|unescalated|<n>` and `complete|completed|<n>` in the graphs.
 
 **Open points.**
 - *Late start after its own cancel (resolved in 1.5d; security review 1.5c-2 L3):* before 1.5d the AI service answered 404 to a cancel of an unknown thread, contrary to this contract. A start that arrived after its compensating cancel would then have run and held a live token, although Core refused its tool calls. The AI service now records a tombstone and answers 202, and refuses a later start with 409 `RUN_CANCELLED` (see Errors). Residual risk: tombstones are per process, so they are lost on restart and not shared between replicas.

@@ -86,6 +86,11 @@ class GatewayResponse[T: BaseModel]:
     withheld_units: int
 
 
+class GatewayStoppedError(Exception):
+    """The execution was stopped while its model call was being made or repaired (ADR-0003
+    amendment 2): not a model failure, so never a :class:`GatewayError` a graph would fall back on."""
+
+
 class GatewayError(Exception):
     """A stable code: OUTPUT_INVALID, BUDGET_EXCEEDED, DLP_REFUSED, MODEL_UNAVAILABLE."""
 

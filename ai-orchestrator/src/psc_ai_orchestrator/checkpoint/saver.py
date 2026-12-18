@@ -64,6 +64,28 @@ class PlaintextRefusedError(Exception):
     """The plaintext guard found something that must never be checkpointed."""
 
 
+class CheckpointFencedError(Exception):
+    """A write, close or delete by an execution whose segment is no longer the thread's current
+    one, or after the thread was stopped or closed (ADR-0003 amendment 2): refused, rolled back."""
+
+
+def segment_of(config: RunnableConfig) -> int:
+    """The writing execution's segment from ``configurable``. Required: a write without one is
+    refused rather than fenced on less (R2 review L1)."""
+    value = config.get("configurable", {}).get("segment")
+    if not isinstance(value, int) or isinstance(value, bool) or value < 1:
+        raise CheckpointFencedError("a checkpoint write must carry its segment")
+    return value
+
+
+# The fence, run in the write's own transaction: the thread is current for the segment (when one is
+# given), not stopped and not closed; no row means refused.
+_FENCE = (
+    "UPDATE ckpt_thread SET last_activity_at = now() WHERE thread_id = CAST(:t AS uuid) "
+    "AND NOT stopped AND closed_at IS NULL AND segment = :s RETURNING thread_id"
+)
+
+
 @dataclass(frozen=True, slots=True)
 class ThreadInfo:
     thread_id: str
@@ -72,6 +94,8 @@ class ThreadInfo:
     graph_version: str
     assessment_version_id: str
     closed: bool
+    segment: int = 1
+    stopped: bool = False
 
 
 def schema_sql() -> str:
@@ -142,21 +166,28 @@ class PostgresCheckpointSaver(BaseCheckpointSaver[str]):
     # ---------- Threads ----------
 
     def register_thread(
-        self, thread_id: str, tenant_id: str, graph: str, graph_version: str, assessment_version_id: str
+        self,
+        thread_id: str,
+        tenant_id: str,
+        graph: str,
+        graph_version: str,
+        assessment_version_id: str,
+        segment: int = 1,
     ) -> None:
         ids.require_uuid(thread_id, "thread id")
         ids.require_uuid(tenant_id, "tenant id")
         ids.require_uuid(assessment_version_id, "assessment version id")
         with self._pool.connection() as conn:
             rows = conn.run(
-                "INSERT INTO ckpt_thread (thread_id, tenant_id, graph, graph_version, assessment_version_id) "
-                "VALUES (CAST(:t AS uuid), CAST(:n AS uuid), :g, :v, CAST(:a AS uuid)) "
+                "INSERT INTO ckpt_thread (thread_id, tenant_id, graph, graph_version, assessment_version_id, "
+                "segment) VALUES (CAST(:t AS uuid), CAST(:n AS uuid), :g, :v, CAST(:a AS uuid), :s) "
                 "ON CONFLICT (thread_id) DO NOTHING RETURNING thread_id",
                 t=thread_id,
                 n=tenant_id,
                 g=graph,
                 v=graph_version,
                 a=assessment_version_id,
+                s=int(segment),
             )
         if not rows:
             raise ThreadExistsError("thread already started")
@@ -166,21 +197,57 @@ class PostgresCheckpointSaver(BaseCheckpointSaver[str]):
         with self._pool.connection() as conn:
             rows = conn.run(
                 "SELECT thread_id::text, tenant_id::text, graph, graph_version, assessment_version_id::text, "
-                "closed_at IS NOT NULL FROM ckpt_thread WHERE thread_id = CAST(:t AS uuid)",
+                "closed_at IS NOT NULL, segment, stopped FROM ckpt_thread WHERE thread_id = CAST(:t AS uuid)",
                 t=thread_id,
             )
         if not rows:
             return None
         r = rows[0]
-        return ThreadInfo(r[0], r[1], r[2], r[3], r[4], bool(r[5]))
+        return ThreadInfo(r[0], r[1], r[2], r[3], r[4], bool(r[5]), int(r[6]), bool(r[7]))
 
-    def close_thread(self, thread_id: str) -> None:
+    def close_thread(self, thread_id: str, segment: int | None = None) -> bool:
+        """Closes the thread. Core's cancel closes it whatever its segment (``segment`` None); an
+        execution's close carries its segment and is fenced like a write. False when refused."""
         with self._pool.connection() as conn:
-            conn.run(
-                "UPDATE ckpt_thread SET closed_at = now(), last_activity_at = now() WHERE thread_id = "
-                "CAST(:t AS uuid)",
+            if segment is None:
+                rows = conn.run(
+                    "UPDATE ckpt_thread SET closed_at = coalesce(closed_at, now()), last_activity_at = now() "
+                    "WHERE thread_id = CAST(:t AS uuid) RETURNING thread_id",
+                    t=thread_id,
+                )
+            else:
+                rows = conn.run(
+                    "UPDATE ckpt_thread SET closed_at = now(), last_activity_at = now() "
+                    "WHERE thread_id = CAST(:t AS uuid) AND segment = :s AND NOT stopped "
+                    "AND closed_at IS NULL RETURNING thread_id",
+                    t=thread_id,
+                    s=int(segment),
+                )
+        return bool(rows)
+
+    def stop_thread(self, thread_id: str, segment: int) -> bool:
+        """Core's stop of segment ``segment`` (ADR-0003 amendment 2): no execution of that segment or
+        an earlier one may write, close or delete from now on. A later segment is left alone."""
+        with self._pool.connection() as conn:
+            rows = conn.run(
+                "UPDATE ckpt_thread SET stopped = true, last_activity_at = now() "
+                "WHERE thread_id = CAST(:t AS uuid) AND segment <= :s RETURNING thread_id",
                 t=thread_id,
+                s=int(segment),
             )
+        return bool(rows)
+
+    def advance_thread(self, thread_id: str, segment: int) -> bool:
+        """A resume moves the fence to the new segment, never backwards; False when refused."""
+        with self._pool.connection() as conn:
+            rows = conn.run(
+                "UPDATE ckpt_thread SET segment = :s, stopped = false, last_activity_at = now() "
+                "WHERE thread_id = CAST(:t AS uuid) AND segment < :s AND closed_at IS NULL "
+                "RETURNING thread_id",
+                t=thread_id,
+                s=int(segment),
+            )
+        return bool(rows)
 
     def purge(self, retention_days: int = RETENTION_DAYS) -> int:
         """Deletes threads (and, by cascade, their checkpoints and writes) past retention."""
@@ -268,6 +335,7 @@ class PostgresCheckpointSaver(BaseCheckpointSaver[str]):
         thread_id = str(configurable["thread_id"])
         ns = str(configurable.get("checkpoint_ns", ""))
         merged = metadata_check.check(get_checkpoint_metadata(config, metadata))
+        segment = segment_of(config)
         kind, blob = self._seal(thread_id, checkpoint, f"c|{ns}|{checkpoint['id']}")
         with self._pool.connection() as conn:
             conn.run("START TRANSACTION")
@@ -287,10 +355,8 @@ class PostgresCheckpointSaver(BaseCheckpointSaver[str]):
                     p=blob,
                     m=json.dumps(merged),
                 )
-                conn.run(
-                    "UPDATE ckpt_thread SET last_activity_at = now() WHERE thread_id = CAST(:t AS uuid)",
-                    t=thread_id,
-                )
+                if not conn.run(_FENCE, t=thread_id, s=segment):
+                    raise CheckpointFencedError("checkpoint write refused by the segment fence")
                 conn.run("COMMIT")
             except Exception:
                 conn.run("ROLLBACK")
@@ -310,6 +376,7 @@ class PostgresCheckpointSaver(BaseCheckpointSaver[str]):
         thread_id = str(configurable["thread_id"])
         ns = str(configurable.get("checkpoint_ns", ""))
         checkpoint_id = str(configurable["checkpoint_id"])
+        segment = segment_of(config)
         sealed = [
             (
                 WRITES_IDX_MAP.get(channel, idx),
@@ -325,6 +392,8 @@ class PostgresCheckpointSaver(BaseCheckpointSaver[str]):
         with self._pool.connection() as conn:
             conn.run("START TRANSACTION")
             try:
+                if not conn.run(_FENCE, t=thread_id, s=segment):
+                    raise CheckpointFencedError("checkpoint write refused by the segment fence")
                 for idx, channel, kind, blob in sealed:
                     conn.run(
                         _WRITE_SPECIAL if idx < 0 else _WRITE,
@@ -439,9 +508,17 @@ class PostgresCheckpointSaver(BaseCheckpointSaver[str]):
             rows = conn.run(sql, **params)
         return iter([self._tuple(thread_id, str(r[5]), r[:5]) for r in rows])
 
-    def delete_thread(self, thread_id: str) -> None:
+    def delete_thread(self, thread_id: str, segment: int | None = None) -> None:
         with self._pool.connection() as conn:
-            conn.run("DELETE FROM ckpt_thread WHERE thread_id = CAST(:t AS uuid)", t=thread_id)
+            if segment is None:
+                conn.run("DELETE FROM ckpt_thread WHERE thread_id = CAST(:t AS uuid)", t=thread_id)
+            elif not conn.run(
+                "DELETE FROM ckpt_thread WHERE thread_id = CAST(:t AS uuid) AND segment = :s "
+                "AND NOT stopped AND closed_at IS NULL RETURNING thread_id",
+                t=thread_id,
+                s=int(segment),
+            ):
+                raise CheckpointFencedError("thread delete refused by the segment fence")
         self._tenants.pop(thread_id, None)
 
     def get_next_version(self, current: str | None, channel: None) -> str:

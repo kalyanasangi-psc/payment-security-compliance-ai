@@ -717,7 +717,7 @@
       "actor": "manager",
       "expect": {
         "status": 403,
-        "code": "FORBIDDEN",
+        "code": "RUN_NOT_ACTIVE",
         "audit": "tenant",
         "reason": "run_not_running"
       }
@@ -747,7 +747,7 @@
       "actor": "manager",
       "expect": {
         "status": 403,
-        "code": "FORBIDDEN",
+        "code": "RUN_NOT_ACTIVE",
         "audit": "tenant",
         "reason": "run_not_running"
       }
@@ -1287,7 +1287,7 @@
       "actor": "manager",
       "expect": {
         "status": 409,
-        "code": "CONFLICT",
+        "code": "IDEMPOTENCY_KEY_REUSED",
         "audit": "tenant",
         "reason": "idempotency_key_reused"
       }
@@ -1534,8 +1534,8 @@
       "setup": "segment_ended",
       "actor": "manager",
       "expect": {
-        "status": 429,
-        "code": "QUOTA_EXCEEDED",
+        "status": 403,
+        "code": "RUN_NOT_ACTIVE",
         "audit": "tenant",
         "reason": "run_segment_ended"
       }
@@ -1565,7 +1565,7 @@
       "actor": "manager",
       "expect": {
         "status": 403,
-        "code": "FORBIDDEN",
+        "code": "RUN_NOT_ACTIVE",
         "audit": "tenant",
         "reason": "run_not_running"
       }
@@ -1595,7 +1595,7 @@
       "actor": "manager",
       "expect": {
         "status": 403,
-        "code": "FORBIDDEN",
+        "code": "RUN_NOT_ACTIVE",
         "audit": "tenant",
         "reason": "token_from_earlier_segment"
       }

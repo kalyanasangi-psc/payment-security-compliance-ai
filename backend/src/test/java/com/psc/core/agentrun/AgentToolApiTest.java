@@ -176,6 +176,29 @@ class AgentToolApiTest extends ToolListenerIntegrationTest {
                     + " AND details ->> 'outcome' IN ('success', 'replayed')",
                 runId.toString()))
         .isEqualTo(2);
+    // The same key with another body (a re-executed step whose model text changed): refused, and
+    // the committed result comes back so the AI service records the call as made (ADR-0003 am. 2).
+    Object changed =
+        map(
+            "requirementId", "SDS-1.1",
+            "status", "applicable",
+            "justification", "The component keeps demo data at rest",
+            "citations",
+                List.of(
+                    map("kind", "catalogue", "ref", "SDS-1.1"),
+                    map("kind", "evidence", "ref", evidence.toString())));
+    HttpResponse<String> reused =
+        ai.call("propose_applicability", run.token(), thread, key, json(changed));
+    assertThat(reused.statusCode()).as(reused.body()).isEqualTo(409);
+    JsonNode problem = Json.read(reused.body());
+    assertThat(problem.path("code").asString()).isEqualTo("IDEMPOTENCY_KEY_REUSED");
+    assertThat(problem.path("storedResult")).isEqualTo(Json.read(proposed.body()));
+    assertThat(
+            Fixtures.count(
+                "SELECT count(*) FROM psc.status_proposal p JOIN psc.agent_run r"
+                    + " ON r.version_id = p.version_id WHERE r.id = ? AND p.source = 'ai'",
+                runId))
+        .isEqualTo(1);
 
     // A scope exclusion: pending approval, source ai, the initiator may not approve it.
     JsonNode scope =

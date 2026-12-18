@@ -179,7 +179,7 @@ def test_core_run_quota_interrupts_without_advancing() -> None:
         handle = harness.manager.wait(run.thread_id)
         assert handle.status == "interrupted" and handle.last_code == "CORE_QUOTA"
         state = harness.manager._compiled[("validation_gaps", "0.1.0")].get_state(
-            harness.manager._config(handle)
+            harness.manager._config(handle, handle.segment)
         )  # noqa: SLF001
         assert state.values["cursor"]["position"] < len(state.values["cursor"]["requirementBatch"])
     finally:

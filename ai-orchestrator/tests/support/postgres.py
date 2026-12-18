@@ -177,10 +177,12 @@ def plant_control(saver: object, marker: str) -> str:
         "updated_channels": None,
     }
     config = saver.put(  # type: ignore[attr-defined]
-        {"configurable": {"thread_id": thread, "checkpoint_ns": ""}},
+        {"configurable": {"thread_id": thread, "checkpoint_ns": "", "segment": 1}},
         checkpoint,
         {"source": "loop", "step": 0},
         {},
     )
-    saver.put_writes(config, [("proposals", [marker])], "control-task")  # type: ignore[attr-defined]
+    saver.put_writes(  # type: ignore[attr-defined]
+        {"configurable": {**config["configurable"], "segment": 1}}, [("proposals", [marker])], "control-task"
+    )
     return thread

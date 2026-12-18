@@ -176,11 +176,11 @@ class ToolDispatcher {
       throw refused("token_not_for_run");
     }
     if (!"running".equals(run.status())) {
-      throw refused("run_not_running");
+      throw inactive("run_not_running");
     }
     // A token of an earlier segment stops working when the run is resumed (review 1.6a L2).
     if (token.segment() != run.segmentNo()) {
-      throw refused("token_from_earlier_segment");
+      throw inactive("token_from_earlier_segment");
     }
     // A token never carries more than its graph's tools; anything else is not Core's token.
     Graph graph = Graph.byCode(run.graph()).orElseThrow(() -> forbidden("unknown_graph"));
@@ -188,7 +188,7 @@ class ToolDispatcher {
       throw forbidden("token_tools_exceed_graph");
     }
     if (!run.segmentEndsAt().toInstant().isAfter(clock.instant())) {
-      throw quota("run_segment_ended");
+      throw inactive("run_segment_ended");
     }
     if (!store.reserveCall(run.id(), MAX_CALLS)) {
       throw quota("run_call_cap");
@@ -200,11 +200,11 @@ class ToolDispatcher {
   private ResponseEntity<Object> serve(Attempt attempt, OboCall token, byte[] body) {
     Run run = store.lock(attempt.run().id()).orElseThrow(() -> refused("run_not_found"));
     if (!"running".equals(run.status())) {
-      throw refused("run_not_running");
+      throw inactive("run_not_running");
     }
     // Re-checked under the lock: a resume between admission and here starts a new segment.
     if (token.segment() != run.segmentNo()) {
-      throw refused("token_from_earlier_segment");
+      throw inactive("token_from_earlier_segment");
     }
     if (attempt.key() == null) {
       throw invalid(List.of(": Idempotency-Key must be a UUID"));
@@ -238,11 +238,18 @@ class ToolDispatcher {
       // A segment's end is never taken as the end of a later segment (ADR-0003 amendment 2,
       // round 2 L2): an earlier segment's stored complete_run is refused, not replayed.
       if ("complete_run".equals(tool.name()) && stored.get().segmentNo() != run.segmentNo()) {
-        throw refused("run_not_running");
+        throw inactive("run_not_running");
       }
       if (!stored.get().requestSha256().equals(attempt.sha256())) {
-        throw ApiException.conflict(
-            "IDEMPOTENCY_KEY_REUSED", "Idempotency-Key was used with a different request");
+        ApiException reused =
+            ApiException.conflict(
+                "IDEMPOTENCY_KEY_REUSED", "Idempotency-Key was used with a different request");
+        // The committed result of this run's own call (identifiers and verdicts only), so a
+        // re-executed step whose model text changed records the call as made (ADR-0003 am. 2).
+        if (stored.get().responseJson() != null && !"complete_run".equals(tool.name())) {
+          reused.withProperty("storedResult", json.readTree(stored.get().responseJson()));
+        }
+        throw reused;
       }
       if (stored.get().responseJson() != null) {
         auditCall(run, token, tool.name(), "replayed", null);
@@ -318,7 +325,7 @@ class ToolDispatcher {
                   token.certificateThumbprint(),
                   run.segmentEndsAt().toInstant()));
     } catch (IllegalArgumentException e) {
-      throw quota("run_segment_ended");
+      throw inactive("run_segment_ended");
     }
     store.recordCall(
         new AgentRunStore.NewCall(
@@ -476,6 +483,14 @@ class ToolDispatcher {
     return withReason(HttpStatus.FORBIDDEN, "FORBIDDEN", "The run is not active", reason);
   }
 
+  /**
+   * The run cannot act now: not running, a token of an earlier segment, or past its segment's
+   * deadline (ADR-0003 amendment 2). One code the AI service treats as the end of its segment.
+   */
+  private static ApiException inactive(String reason) {
+    return withReason(HttpStatus.FORBIDDEN, "RUN_NOT_ACTIVE", "The run is not active", reason);
+  }
+
   private static ApiException forbidden(String reason) {
     return withReason(HttpStatus.FORBIDDEN, "FORBIDDEN", "The tool is not allowed", reason);
   }
@@ -503,10 +518,12 @@ class ToolDispatcher {
         switch (e.status()) {
           case NOT_FOUND -> "TOOL_NOT_AVAILABLE".equals(code) ? code : "NOT_FOUND";
           case BAD_REQUEST -> "INVALID_INPUT";
-          case FORBIDDEN -> "FORBIDDEN";
+          case FORBIDDEN -> "RUN_NOT_ACTIVE".equals(code) ? code : "FORBIDDEN";
           case UNPROCESSABLE_CONTENT -> "GUARDRAIL_REJECTED";
           case CONFLICT, PRECONDITION_FAILED ->
-              "VERSION_IMMUTABLE".equals(code) ? code : "CONFLICT";
+              "VERSION_IMMUTABLE".equals(code) || "IDEMPOTENCY_KEY_REUSED".equals(code)
+                  ? code
+                  : "CONFLICT";
           case TOO_MANY_REQUESTS -> "QUOTA_EXCEEDED";
           default -> code;
         };

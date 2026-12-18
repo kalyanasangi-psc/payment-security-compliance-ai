@@ -193,6 +193,20 @@ class TokenStore:
         with self._lock:
             self._tokens.pop(thread_id, None)
 
+    def drop_if(self, thread_id: str, token: OboToken) -> None:
+        """Drops ``token`` only if it is still the thread's current one (an execution never drops a
+        token Core sent for a later segment; ADR-0003 amendment 2)."""
+        with self._lock:
+            if self._tokens.get(thread_id) is token:
+                del self._tokens[thread_id]
+
+    def drop_segment(self, thread_id: str, segment: int) -> None:
+        """Drops the thread's token only if it belongs to ``segment``."""
+        with self._lock:
+            current = self._tokens.get(thread_id)
+            if current is not None and current.claims.segment == segment:
+                del self._tokens[thread_id]
+
     def __len__(self) -> int:
         with self._lock:
             return len(self._tokens)

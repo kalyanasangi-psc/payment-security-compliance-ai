@@ -1,6 +1,7 @@
 """The runtime API Core calls (INTERNAL_TOOL_CONTRACTS.md §5; LLD §5.1).
 
-``POST /internal/runs``, ``POST /internal/runs/{threadId}/resume``, ``POST /internal/runs/{threadId}/cancel``
+``POST /internal/runs``, ``POST /internal/runs/{threadId}/resume``, ``POST /internal/runs/{threadId}/cancel``,
+``POST /internal/runs/{threadId}/stop`` (ADR-0003 amendment 2: stop a lost segment, keep the thread)
 (and ``GET /internal/runs/{threadId}`` for status, identifiers only). Only Core reaches it: the server
 requires a client certificate issued directly by the internal CA with Core's exact subject (checked
 in :mod:`server` before any HTTP is read). Bodies are strict JSON of bounded size with exactly the
@@ -123,6 +124,29 @@ def build_app(manager: RunManager, *, lifespan: Any = None) -> Starlette:
             return problem(e.status, e.code)
         return accepted(handle)
 
+    async def stop(request: Request) -> Response:
+        # Core's stop of a lost segment (ADR-0003 amendment 2): 202 once that segment's execution
+        # has returned here (or none runs here), 409 STOPPING while it still runs; the thread stays
+        # open and resumable either way.
+        try:
+            thread_id = _thread(request)
+            body = await _body(request)
+            segment = body.get("segment") if isinstance(body, dict) else None
+            if (
+                not isinstance(body, dict)
+                or set(body) != {"segment"}
+                or not isinstance(segment, int)
+                or isinstance(segment, bool)
+                or not 1 <= segment <= 1_000_000
+            ):
+                raise RunRefusedError(400, "INVALID_REQUEST")
+            confirmed = await run_in_threadpool(manager.stop, thread_id, segment)
+        except RunRefusedError as e:
+            return problem(e.status, e.code)
+        if not confirmed:
+            return problem(409, "STOPPING")
+        return JSONResponse({"threadId": thread_id, "status": "stopped"}, status_code=202)
+
     async def status(request: Request) -> Response:
         try:
             thread_id = _thread(request)
@@ -145,6 +169,7 @@ def build_app(manager: RunManager, *, lifespan: Any = None) -> Starlette:
             Route("/internal/runs", start, methods=["POST"]),
             Route("/internal/runs/{thread_id}/resume", resume, methods=["POST"]),
             Route("/internal/runs/{thread_id}/cancel", cancel, methods=["POST"]),
+            Route("/internal/runs/{thread_id}/stop", stop, methods=["POST"]),
             Route("/internal/runs/{thread_id}", status, methods=["GET"]),
         ],
         lifespan=lifespan,

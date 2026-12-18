@@ -114,6 +114,7 @@ def verify(state: GraphState, runtime: Runtime[RunContext]) -> dict[str, Any]:
         else:
             status, status_trust = found
             # independent_review_prompt
+            ctx.check_stop()
             try:
                 review = ctx.gateway.complete(
                     GatewayRequest(
@@ -128,6 +129,7 @@ def verify(state: GraphState, runtime: Runtime[RunContext]) -> dict[str, Any]:
                         assessment_version_id=ctx.assessment_version_id,
                     ),
                     VerificationReview,
+                    stop=ctx.stop,
                 ).output
             except GatewayError as e:
                 if e.code in ("BUDGET_EXCEEDED", "MODEL_UNAVAILABLE"):
@@ -167,7 +169,7 @@ def finish(state: GraphState, runtime: Runtime[RunContext]) -> dict[str, Any]:
         "complete_run",
         CompleteRunInput(outcome="completed"),
         RunCompleted,
-        step="complete|completed",
+        step=f"complete|completed|{ctx.segment}",
         log=ctx.log,
     )
     return dict(check_state({"outcome": "completed", "counters": counters(state, ctx)}))

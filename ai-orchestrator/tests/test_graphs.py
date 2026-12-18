@@ -79,7 +79,9 @@ def test_checkpointed_state_and_configurable_hold_identifiers_only(world: World)
             "graph_version",
             "checkpoint_ns",
             "checkpoint_id",
+            "segment",
         }
+        assert isinstance(public.get("segment", 1), int)
         # LangGraph's own entries hold the runtime context (tool client, gateway) but are never copied.
     for checkpoint in harness.saver.list({"configurable": {"thread_id": run.thread_id}}):
         values = {

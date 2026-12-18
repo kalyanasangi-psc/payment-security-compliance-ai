@@ -253,6 +253,10 @@ It also changes the approved statement that the pending queue never holds an int
   - The acknowledgement is written by psc_app through a one-column grant, which the trigger checks (running, same segment, once, value forced to `now()`), instead of an `ack_agent_run_segment` definer.
   - A fifth tenant-bound definer, `return_agent_run_to_lost`, implements point 7's `PREVIOUS_SEGMENT_ACTIVE`. It applies only to a resume of a lost segment, keeps the original loss time and counts no loss.
   - The resume trigger also enforces `STOP_PENDING` in the database.
+- **R2, as implemented (2026-12-18):** Core's `toolError()` rewrote every 403 to `FORBIDDEN` and every 409 to `CONFLICT`, so R2 changes it to pass `RUN_NOT_ACTIVE` and `IDEMPOTENCY_KEY_REUSED` (with `storedResult`) through. The gate 16 and fake-Core expectations change with it.
+  - `_stop_on_run_refusal` keeps treating a remaining 403 `FORBIDDEN` (`run_not_found`, `token_not_for_run`, tool-scope refusals) as the end of the segment, the conservative choice.
+  - Gateway calls get a deadline through the Bedrock adapter's timeouts (disabled until B-03). The stop flag is checked before every attempt, repair and retry. The fake model gains a test-only hold.
+  - **Deviation from point 10, last bullet:** local and test do not limit a resume to advancing by exactly one segment. After `PREVIOUS_SEGMENT_ACTIVE`, Core keeps the segment number it consumed (R1), so the next resume legitimately skips one. In local and test the peer is still the mTLS-pinned Core. Segments are bounded to 1–1,000,000 everywhere.
 - **R2, AI service:** the stop endpoint, per-execution capture of token, segment and flags, the wait for the old worker, the checkpoint segment fence (schema change in the checkpoint database), `RUN_NOT_ACTIVE` handling in every node, and committed handling of 409 `IDEMPOTENCY_KEY_REUSED`.
 - **R3:** the gate 21 AI case with PostgreSQL checkpoints, the further cases, and the contract and LLD updates.
 

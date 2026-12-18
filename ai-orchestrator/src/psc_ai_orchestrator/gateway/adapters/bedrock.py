@@ -14,6 +14,8 @@ from typing import Any
 
 from psc_ai_orchestrator.gateway.types import AdapterRequest, AdapterResponse, AdapterUnavailableError
 
+CONNECT_TIMEOUT_SECONDS = 5
+READ_TIMEOUT_SECONDS = 60
 _THROTTLING = frozenset({"ThrottlingException", "ServiceUnavailableException", "ModelTimeoutException"})
 
 
@@ -28,7 +30,18 @@ class BedrockConverse:
         self._model_id = model_id
         if client is None:
             boto3: Any = importlib.import_module("boto3")
-            client = boto3.client("bedrock-runtime", region_name=region)
+            botocore_config: Any = importlib.import_module("botocore.config")
+            # Every model call has a deadline (ADR-0003 amendment 2): a stopped execution waits at
+            # most this long before it sees its stop flag.
+            client = boto3.client(
+                "bedrock-runtime",
+                region_name=region,
+                config=botocore_config.Config(
+                    connect_timeout=CONNECT_TIMEOUT_SECONDS,
+                    read_timeout=READ_TIMEOUT_SECONDS,
+                    retries={"max_attempts": 1},
+                ),
+            )
         self._client = client
 
     @property
