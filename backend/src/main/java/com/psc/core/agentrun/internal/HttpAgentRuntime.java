@@ -266,6 +266,19 @@ public final class HttpAgentRuntime implements AgentRuntime, AutoCloseable {
   }
 
   @Override
+  public StopAnswer stop(UUID threadId, int segment) {
+    try {
+      call("stop", threadId, "/internal/runs/" + threadId + "/stop", Map.of("segment", segment));
+      return StopAnswer.CONFIRMED;
+    } catch (AgentRuntimeUnavailable e) {
+      if (e.conflict() && "STOPPING".equals(e.code())) {
+        return StopAnswer.STOPPING;
+      }
+      throw e;
+    }
+  }
+
+  @Override
   public void close() {
     client.close();
   }
@@ -336,14 +349,45 @@ public final class HttpAgentRuntime implements AgentRuntime, AutoCloseable {
     if (status == 409) {
       // The thread is already known or was cancelled before this request arrived (§5): refused,
       // and never retried. Logged with identifiers only.
-      LOG.warn("AI runtime {} refused for thread {}: status 409", operation, threadId);
-      throw AgentRuntimeUnavailable.conflict("AI runtime " + operation + " refused: status 409");
+      String code = problemCode(response);
+      if ("STOPPING".equals(code)) {
+        // Expected every 2 minutes while an old worker finishes (ADR-0003 amendment 2).
+        LOG.debug("AI runtime {} pending for thread {}: STOPPING", operation, threadId);
+      } else {
+        LOG.warn(
+            "AI runtime {} refused for thread {}: status 409 {}",
+            operation,
+            threadId,
+            code == null ? "-" : code);
+      }
+      throw AgentRuntimeUnavailable.conflict(
+          "AI runtime " + operation + " refused: status 409", code);
     }
     if (status != 200 && status != 202) {
       throw failed(operation, threadId, "status " + status, null);
     }
     checkAnswer(operation, threadId, response);
     LOG.debug("AI runtime {} accepted for thread {}", operation, threadId);
+  }
+
+  /**
+   * The {@code code} of a problem+json 409 answer (bounded body), only when it is a well-formed
+   * code; null otherwise. Nothing else of the body is read or logged (ADR-0003 amendment 2).
+   */
+  private static String problemCode(HttpResponse<byte[]> response) {
+    String type = response.headers().firstValue("Content-Type").orElse("");
+    String media = type.split(";", 2)[0].strip().toLowerCase(java.util.Locale.ROOT);
+    if (!"application/problem+json".equals(media) && !"application/json".equals(media)) {
+      return null;
+    }
+    try {
+      JsonNode answer = JSON.readTree(new String(response.body(), StandardCharsets.UTF_8));
+      String code =
+          answer != null && answer.path("code").isString() ? answer.path("code").asString() : null;
+      return code != null && code.matches("[A-Z][A-Z0-9_]{0,63}") ? code : null;
+    } catch (JacksonException e) {
+      return null;
+    }
   }
 
   private void checkAnswer(String operation, UUID threadId, HttpResponse<byte[]> response) {

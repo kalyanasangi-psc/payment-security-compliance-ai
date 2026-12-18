@@ -226,6 +226,58 @@ class HttpAgentRuntimeTest {
     assertThat(stub.received()).hasSize(1);
   }
 
+  // ---------- Stop (ADR-0003 amendment 2) ----------
+
+  @Test
+  void aStopSendsItsSegmentAndReadsOnlyAWellFormed409Code() {
+    AiServiceStub stub = stub();
+    UUID thread = UUID.randomUUID();
+    HttpAgentRuntime runtime = runtime(stub);
+    stub.answer(r -> AiServiceStub.Answer.json(202, "{\"threadId\":\"" + thread + "\"}"));
+    assertThat(runtime.stop(thread, 3)).isEqualTo(AgentRuntime.StopAnswer.CONFIRMED);
+    assertThat(stub.received().get(0).path()).isEqualTo("/internal/runs/" + thread + "/stop");
+    assertThat(stub.received().get(0).body()).contains("\"segment\":3");
+    stub.answer(r ->
+        new AiServiceStub.Answer(409, "application/problem+json", "{\"code\":\"STOPPING\"}", 0));
+    assertThat(runtime.stop(thread, 3)).isEqualTo(AgentRuntime.StopAnswer.STOPPING);
+    // Another code, a malformed code, a non-JSON body or another media type: unavailable, and
+    // the code is not passed on.
+    for (AiServiceStub.Answer answer :
+        java.util.List.of(
+            new AiServiceStub.Answer(
+                409, "application/problem+json", "{\"code\":\"RUN_CLOSED\"}", 0),
+            new AiServiceStub.Answer(409, "application/problem+json", "{\"code\":\"stopping\"}", 0),
+            new AiServiceStub.Answer(409, "application/problem+json", "not json", 0),
+            new AiServiceStub.Answer(409, "text/plain", "{\"code\":\"STOPPING\"}", 0))) {
+      stub.answer(r -> answer);
+      assertThatThrownBy(() -> runtime.stop(thread, 3))
+          .isExactlyInstanceOf(AgentRuntimeUnavailable.class)
+          .satisfies(e ->
+              assertThat(((AgentRuntimeUnavailable) e).code()).isIn((Object) null, "RUN_CLOSED"));
+    }
+    // A 202 that does not echo the thread is not a confirmation.
+    stub.answer(r -> AiServiceStub.Answer.json(202, "{}"));
+    assertThatThrownBy(() -> runtime.stop(thread, 3))
+        .isExactlyInstanceOf(AgentRuntimeUnavailable.class);
+  }
+
+  @Test
+  void aResumeRefusedWithPreviousSegmentActiveCarriesTheCode() {
+    AiServiceStub stub = stub();
+    stub.answer(r ->
+        new AiServiceStub.Answer(
+            409, "application/problem+json", "{\"code\":\"PREVIOUS_SEGMENT_ACTIVE\"}", 0));
+    HttpAgentRuntime runtime = runtime(stub);
+    assertThatThrownBy(
+            () -> runtime.resume(new AgentRuntime.Resume(UUID.randomUUID(), Map.of(), token())))
+        .isExactlyInstanceOf(AgentRuntimeUnavailable.class)
+        .satisfies(e -> {
+          assertThat(((AgentRuntimeUnavailable) e).conflict()).isTrue();
+          assertThat(((AgentRuntimeUnavailable) e).code()).isEqualTo("PREVIOUS_SEGMENT_ACTIVE");
+          assertThat(e.getMessage()).doesNotContain(TOKEN_VALUE);
+        });
+  }
+
   @Test
   void aSlowAnswerTimesOutAsUnavailable() {
     AiServiceStub stub = stub();

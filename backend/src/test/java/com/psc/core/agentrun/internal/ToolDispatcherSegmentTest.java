@@ -65,7 +65,9 @@ class ToolDispatcherSegmentTest {
         now,
         null,
         1,
-        java.util.List.of());
+        java.util.List.of(),
+        null,
+        0);
   }
 
   @Test

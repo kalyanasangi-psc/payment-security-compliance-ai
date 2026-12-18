@@ -205,7 +205,8 @@ class AgentRunExpiryTest extends ToolListenerIntegrationTest {
 
   private static List<UUID> sweep(Connection c) throws SQLException {
     List<UUID> ids = new ArrayList<>();
-    try (PreparedStatement s = c.prepareStatement("SELECT run_id FROM psc.expire_agent_runs(100)");
+    try (PreparedStatement s =
+            c.prepareStatement("SELECT run_id FROM psc.expire_agent_runs(100, false)");
         ResultSet rs = s.executeQuery()) {
       while (rs.next()) {
         ids.add(rs.getObject(1, UUID.class));
@@ -277,7 +278,7 @@ class AgentRunExpiryTest extends ToolListenerIntegrationTest {
             Fixtures.count(
                 "SELECT count(*) FROM pg_roles r WHERE r.rolname NOT IN ('psc_app', 'psc_owner')"
                     + " AND NOT r.rolsuper"
-                    + " AND has_function_privilege(r.oid, 'psc.expire_agent_runs(integer)',"
+                    + " AND has_function_privilege(r.oid, 'psc.expire_agent_runs(integer, boolean)',"
                     + " 'EXECUTE')"))
         .isZero();
     AgentToolSupport.cancelIfActive(
@@ -294,7 +295,9 @@ class AgentRunExpiryTest extends ToolListenerIntegrationTest {
                 "SELECT coalesce(string_agg(p.proname, ',' ORDER BY p.proname), '') FROM pg_proc p"
                     + " JOIN pg_namespace n ON n.oid = p.pronamespace"
                     + " WHERE n.nspname = 'psc' AND p.prosecdef AND p.prosrc ~ 'agent_run'"))
-        .isEqualTo("claim_agent_run_cancels,expire_agent_runs,settle_agent_run_cancels");
+        .isEqualTo(
+            "check_agent_run_stop,claim_agent_run_cancels,end_lost_agent_runs,expire_agent_runs,"
+                + "queue_agent_run_cancel,return_agent_run_to_lost,settle_agent_run_cancels");
   }
 
   @Test

@@ -68,6 +68,21 @@ public interface AgentRuntime {
   /** Asks the AI service to stop the run at the next node boundary (best effort). */
   void cancel(UUID threadId);
 
+  /** The AI service's answer to a stop (ADR-0003 amendment 2). */
+  enum StopAnswer {
+    /** 202: the segment's execution has returned (or never existed here); the fence is set. */
+    CONFIRMED,
+    /** 409 {@code STOPPING}: the old execution is still running; ask again later. */
+    STOPPING
+  }
+
+  /**
+   * Asks the AI service to stop the execution of the thread's segment {@code segment} (and every
+   * earlier one) without closing the thread, so the run stays resumable (ADR-0003 amendment 2).
+   * Anything but 202 or 409 {@code STOPPING} is {@link AgentRuntimeUnavailable}.
+   */
+  StopAnswer stop(UUID threadId, int segment);
+
   /**
    * The AI service is unavailable or refused the request: the only failure this port raises. A
    * refusal because the thread is already known or was cancelled before the start arrived (HTTP
@@ -80,23 +95,41 @@ public interface AgentRuntime {
 
     private final boolean conflict;
 
+    private final String code;
+
     public AgentRuntimeUnavailable(String message) {
-      this(message, null, false);
+      this(message, null, false, null);
     }
 
     /** Wraps the underlying failure (timeout, I/O, unexpected answer) as the contract requires. */
     public AgentRuntimeUnavailable(String message, Throwable cause) {
-      this(message, cause, false);
+      this(message, cause, false, null);
     }
 
-    private AgentRuntimeUnavailable(String message, Throwable cause, boolean conflict) {
+    private AgentRuntimeUnavailable(
+        String message, Throwable cause, boolean conflict, String code) {
       super(message, cause);
       this.conflict = conflict;
+      this.code = code;
     }
 
     /** The AI service refused the request with 409 (thread known or already cancelled). */
     public static AgentRuntimeUnavailable conflict(String message) {
-      return new AgentRuntimeUnavailable(message, null, true);
+      return new AgentRuntimeUnavailable(message, null, true, null);
+    }
+
+    /**
+     * A 409 with the problem {@code code} the AI service gave, when it was a well-formed code
+     * (ADR-0003 amendment 2: {@code STOPPING}, {@code PREVIOUS_SEGMENT_ACTIVE}); nothing else of
+     * the body is read.
+     */
+    public static AgentRuntimeUnavailable conflict(String message, String code) {
+      return new AgentRuntimeUnavailable(message, null, true, code);
+    }
+
+    /** The problem code of a 409, or null. */
+    public String code() {
+      return code;
     }
 
     /** Whether the AI service answered 409 rather than being unreachable or answering otherwise. */

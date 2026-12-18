@@ -249,7 +249,10 @@
 It also changes the approved statement that the pending queue never holds an interrupted run (contract §5 and the V17 header): stop rows exist only for `segment_lost` runs.
 
 **Consequences and work if approved.** This is local work only, too large for one PR. Proposed split:
-- **R1, Core:** the migration (columns, triggers, definer functions, queue `kind`, the expiry, the 7-day and closed-version sweep), `RUN_NOT_ACTIVE`, `STOP_PENDING`, segment-scoped `complete_run` replay, stop sending, and the run view.
+- **R1, Core:** the migration (columns, triggers, definer functions, queue `kind`, the expiry, the 7-day and closed-version sweep), `STOP_PENDING`, segment-scoped `complete_run` replay, stop sending, and the run view. Its new expiry is behind `psc.agent-run.resume-lost-segments` (off until R2 provides the stop endpoint). `RUN_NOT_ACTIVE` moved to R2, so that Core, the AI service and its fake Core change it together (R1 plan, approved 2026-12-18). Implementation deviations recorded with R1:
+  - The acknowledgement is written by psc_app through a one-column grant, which the trigger checks (running, same segment, once, value forced to `now()`), instead of an `ack_agent_run_segment` definer.
+  - A fifth tenant-bound definer, `return_agent_run_to_lost`, implements point 7's `PREVIOUS_SEGMENT_ACTIVE`. It applies only to a resume of a lost segment, keeps the original loss time and counts no loss.
+  - The resume trigger also enforces `STOP_PENDING` in the database.
 - **R2, AI service:** the stop endpoint, per-execution capture of token, segment and flags, the wait for the old worker, the checkpoint segment fence (schema change in the checkpoint database), `RUN_NOT_ACTIVE` handling in every node, and committed handling of 409 `IDEMPOTENCY_KEY_REUSED`.
 - **R3:** the gate 21 AI case with PostgreSQL checkpoints, the further cases, and the contract and LLD updates.
 
