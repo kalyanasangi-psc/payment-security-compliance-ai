@@ -211,6 +211,7 @@ def _draft(
     ]
     parts.extend(Data("evidence", "untrusted_tenant_content", e.model_dump(mode="json")) for e in evidence)
     parts.append(Data("rule_results", rules.trust, rules.data.model_dump(mode="json")))
+    ctx.check_stop()
     try:
         response = ctx.gateway.complete(
             GatewayRequest(
@@ -221,6 +222,7 @@ def _draft(
                 assessment_version_id=ctx.assessment_version_id,
             ),
             DraftFinding,
+            stop=ctx.stop,
         )
     except GatewayError as e:
         if e.code in ("BUDGET_EXCEEDED", "MODEL_UNAVAILABLE"):
@@ -484,7 +486,7 @@ def _all_processed(state: GraphState) -> bool:
 def report_interrupted(state: GraphState, runtime: Runtime[RunContext]) -> dict[str, Any]:
     ctx = _ctx(runtime)
     boundary(ctx)
-    _complete(ctx, "interrupted", "complete|interrupted", state)
+    _complete(ctx, "interrupted", f"complete|interrupted|{ctx.segment}", state)
     return dict(
         check_state({"cursor": {**(state.get("cursor") or {}), "phase": "review"}, "outcome": "interrupted"})
     )
@@ -507,10 +509,15 @@ def finish(state: GraphState, runtime: Runtime[RunContext]) -> dict[str, Any]:
         # the run as failed, naming the requirements, never as completed.
         remaining = [r for r in unescalated if not _escalate(ctx, r, "unresolved", "finish")]
         if remaining:
-            _complete(ctx, "failed", "complete|failed|unescalated", {**state, "unescalated": remaining})
+            _complete(
+                ctx,
+                "failed",
+                f"complete|failed|unescalated|{ctx.segment}",
+                {**state, "unescalated": remaining},
+            )
             raise RunStoppedError("failed_reported", "UNESCALATED_REQUIREMENTS")
         state = {**state, "unescalated": []}
-    _complete(ctx, "completed", "complete|completed", state)
+    _complete(ctx, "completed", f"complete|completed|{ctx.segment}", state)
     return dict(check_state({"outcome": "completed", "unescalated": [], "counters": counters(state, ctx)}))
 
 

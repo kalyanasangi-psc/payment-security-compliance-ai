@@ -169,6 +169,22 @@ def test_core_starts_resumes_and_cancels_runs(service: Service) -> None:
     status, _, answer = service.post(f"/internal/runs/{thread}/resume", resume)
     assert (status, answer["threadId"]) == (202, thread)
     _wait(service, thread, {"completed"})
+    # A stop of a segment that no longer runs here: 202 echoing the thread (ADR-0003 amendment 2);
+    # malformed stop bodies are refused.
+    status, content_type, answer = service.post(f"/internal/runs/{thread}/stop", b'{"segment": 2}')
+    assert (status, answer["threadId"], answer["status"]) == (202, thread, "stopped")
+    assert content_type.startswith("application/json")
+    for payload in (
+        b"{}",
+        b'{"segment": 0}',
+        b'{"segment": "2"}',
+        b'{"segment": true}',
+        b'{"segment": 2, "x": 1}',
+    ):
+        got, _, answer = service.post(f"/internal/runs/{thread}/stop", payload)
+        assert (got, answer.get("code")) == (400, "INVALID_REQUEST"), payload
+    status, _, answer = service.post(f"/internal/runs/{uuid.uuid4()}/stop", b'{"segment": 1}')
+    assert status == 202  # an unknown thread: nothing to stop
     status, _, answer = service.post(f"/internal/runs/{thread}/cancel", b"{}")
     assert (status, answer["threadId"]) == (202, thread)
     # The token never appears in the service's logs.

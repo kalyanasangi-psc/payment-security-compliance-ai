@@ -340,12 +340,20 @@ class Peer:
 
 
 class FakeCoreError(Exception):
-    def __init__(self, status: int, code: str, reason: str, violations: list[dict[str, str]] | None = None):
+    def __init__(
+        self,
+        status: int,
+        code: str,
+        reason: str,
+        violations: list[dict[str, str]] | None = None,
+        stored: str | None = None,
+    ):
         super().__init__(code)
         self.status = status
         self.code = code
         self.reason = reason
         self.violations = violations or []
+        self.stored = stored  # Core's storedResult on IDEMPOTENCY_KEY_REUSED (JSON text)
 
 
 def _rejected(code: str, message: str) -> FakeCoreError:
@@ -588,7 +596,14 @@ class FakeCore:
             with self.lock:
                 return self._handle(path, lowered, body, peer)
         except FakeCoreError as e:
-            problem = {"type": "about:blank", "status": e.status, "code": e.code, "violations": e.violations}
+            problem: dict[str, Any] = {
+                "type": "about:blank",
+                "status": e.status,
+                "code": e.code,
+                "violations": e.violations,
+            }
+            if e.stored is not None:
+                problem["storedResult"] = json.loads(e.stored)
             return RawResponse(e.status, "application/problem+json", json.dumps(problem).encode())
 
     def _platform_refusal(self, status: int, code: str, reason: str) -> FakeCoreError:
@@ -654,13 +669,13 @@ class FakeCore:
             ):
                 raise FakeCoreError(403, "FORBIDDEN", "token_not_for_run")
             if run.status != "running":
-                raise FakeCoreError(403, "FORBIDDEN", "run_not_running")
+                raise FakeCoreError(403, "RUN_NOT_ACTIVE", "run_not_running")
             if claims["seg"] != run.segment:
-                raise FakeCoreError(403, "FORBIDDEN", "token_from_earlier_segment")
+                raise FakeCoreError(403, "RUN_NOT_ACTIVE", "token_from_earlier_segment")
             if not set(claims["tools"]) <= set(self.tools_for(run.graph)):
                 raise FakeCoreError(403, "FORBIDDEN", "token_tools_exceed_graph")
             if run.segment_ends_at <= self.clock():
-                raise FakeCoreError(429, "QUOTA_EXCEEDED", "run_segment_ended")
+                raise FakeCoreError(403, "RUN_NOT_ACTIVE", "run_segment_ended")
             if run.calls >= MAX_CALLS:
                 raise FakeCoreError(429, "QUOTA_EXCEEDED", "run_call_cap")
             run.calls += 1
@@ -725,8 +740,16 @@ class FakeCore:
             None,
         )
         if stored is not None:
+            # Like Core (ADR-0003 amendment 2): an earlier segment's end is never replayed.
+            if tool == "complete_run" and stored.segment != run.segment:
+                raise FakeCoreError(403, "RUN_NOT_ACTIVE", "run_not_running")
             if stored.sha256 != sha:
-                raise FakeCoreError(409, "CONFLICT", "idempotency_key_reused")
+                raise FakeCoreError(
+                    409,
+                    "IDEMPOTENCY_KEY_REUSED",
+                    "idempotency_key_reused",
+                    stored=stored.response if tool != "complete_run" else None,
+                )
             if stored.response is not None:
                 return RawResponse(200, "application/json", stored.response.encode())
         if definition.per_run_limit is not None:
@@ -763,7 +786,7 @@ class FakeCore:
         granted = sorted(t for t in claims["tools"] if t in self.tools_for(run.graph))
         fresh_claims = self.claims_for(run, tools=granted)
         if fresh_claims["exp"] <= fresh_claims["iat"]:
-            raise FakeCoreError(429, "QUOTA_EXCEEDED", "run_segment_ended")
+            raise FakeCoreError(403, "RUN_NOT_ACTIVE", "run_segment_ended")
         token = self.sign({"alg": "EdDSA", "typ": "obo+jwt", "kid": self.kid}, fresh_claims)
         self.calls.append(CallRecord(run.run_id, "refresh_obo", key, sha, True, 200, None, None, run.segment))
         data = {"token": token, "expiresAt": str(fresh_claims["exp"]), "tools": granted}
@@ -1021,7 +1044,7 @@ class FakeCore:
             if a.get("summary"):
                 self._text(a["summary"])
             if run.status != "running":
-                raise FakeCoreError(403, "FORBIDDEN", "run_not_running")
+                raise FakeCoreError(403, "RUN_NOT_ACTIVE", "run_not_running")
             run.status = a["outcome"]
             run.unreviewed = list(a.get("unreviewedRequirements", []))
             return PLATFORM, {"runStatus": a["outcome"], "nextState": version.lifecycle_state}

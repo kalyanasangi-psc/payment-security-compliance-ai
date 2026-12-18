@@ -45,7 +45,8 @@ def _checkpoint(marker: str) -> dict[str, Any]:
 
 
 def _config(thread: str, **extra: object) -> dict[str, Any]:
-    return {"configurable": {"thread_id": thread, "checkpoint_ns": "", **extra}}
+    # Writes carry their execution's segment (ADR-0003 amendment 2); 1 unless a test says otherwise.
+    return {"configurable": {"thread_id": thread, "checkpoint_ns": "", "segment": 1, **extra}}
 
 
 def test_the_service_role_has_dml_only(postgres: Postgres) -> None:
@@ -64,7 +65,9 @@ def test_blobs_are_encrypted_and_round_trip(saver: PostgresCheckpointSaver, post
     marker = "marker-" + uuid.uuid4().hex
     cp = _checkpoint(marker)
     config = saver.put(_config(thread), cp, {"source": "loop", "step": 1, "parents": {}}, {})  # type: ignore[arg-type]
-    saver.put_writes(config, [("proposals", [marker])], "task-1")  # type: ignore[arg-type]
+    saver.put_writes(
+        {"configurable": {**config["configurable"], "segment": 1}}, [("proposals", [marker])], "task-1"
+    )  # type: ignore[arg-type]
     admin = postgres.admin()
     rows = admin.run("SELECT payload FROM ckpt_checkpoint UNION ALL SELECT payload FROM ckpt_write")
     admin.close()
@@ -73,7 +76,7 @@ def test_blobs_are_encrypted_and_round_trip(saver: PostgresCheckpointSaver, post
     assert loaded is not None
     assert loaded.checkpoint["channel_values"]["proposals"] == [marker]
     assert loaded.pending_writes[0][2] == [marker]
-    assert loaded.metadata == {"source": "loop", "step": 1, "parents": {}}
+    assert loaded.metadata == {"source": "loop", "step": 1, "parents": {}, "segment": 1}
 
 
 def test_a_blob_moved_to_another_thread_or_tenant_does_not_decrypt(
@@ -192,3 +195,44 @@ def test_graph_runs_checkpoint_to_postgres_and_resume_after_interrupt(
     assert rows
     for (meta,) in rows:
         metadata.check(json.loads(meta))
+
+
+def test_the_segment_fence_refuses_old_executions(saver: PostgresCheckpointSaver) -> None:
+    """ADR-0003 amendment 2: writes, writes of pending values and closes of an execution carry its
+    segment; after Core's stop, or once a resume has moved the fence, an older segment is refused in
+    the write's own transaction, and nothing of it is kept."""
+    from psc_ai_orchestrator.checkpoint.saver import CheckpointFencedError
+
+    thread, _ = _thread(saver)
+    marker = "fence-" + uuid.uuid4().hex
+    first = saver.put(_config(thread, segment=1), _checkpoint(marker), {"source": "loop", "step": 1}, {})  # type: ignore[arg-type]
+    saver.put_writes(
+        {"configurable": {**first["configurable"], "segment": 1}}, [("proposals", [marker])], "t1"
+    )  # type: ignore[arg-type]
+    assert saver.stop_thread(thread, 1)
+    info = saver.thread(thread)
+    assert info is not None and info.stopped and info.segment == 1 and not info.closed
+    with pytest.raises(CheckpointFencedError):
+        saver.put(_config(thread, segment=1), _checkpoint("zombie"), {"source": "loop", "step": 2}, {})  # type: ignore[arg-type]
+    with pytest.raises(CheckpointFencedError):
+        saver.put_writes(
+            {"configurable": {**first["configurable"], "segment": 1}}, [("proposals", ["z"])], "t2"
+        )  # type: ignore[arg-type]
+    assert saver.close_thread(thread, 1) is False
+    assert saver.advance_thread(thread, 2)
+    assert saver.advance_thread(thread, 2) is False
+    with pytest.raises(CheckpointFencedError):
+        saver.put(_config(thread, segment=1), _checkpoint("zombie"), {"source": "loop", "step": 3}, {})  # type: ignore[arg-type]
+    saver.put(_config(thread, segment=2), _checkpoint(marker), {"source": "loop", "step": 4}, {})  # type: ignore[arg-type]
+    assert saver.stop_thread(thread, 1) is False  # an earlier segment's stop leaves segment 2 alone
+    loaded = saver.get_tuple(_config(thread))  # type: ignore[arg-type]
+    assert loaded is not None and loaded.checkpoint["channel_values"]["proposals"] == [marker]
+    assert saver.close_thread(thread, 2) is True
+    assert saver.close_thread(thread) is True  # Core's cancel closes whatever the segment
+    with pytest.raises(CheckpointFencedError):  # a write that names no segment is refused (review L1)
+        saver.put(
+            {"configurable": {"thread_id": thread, "checkpoint_ns": ""}},
+            _checkpoint("x"),
+            {"source": "loop", "step": 5},
+            {},
+        )  # type: ignore[arg-type]

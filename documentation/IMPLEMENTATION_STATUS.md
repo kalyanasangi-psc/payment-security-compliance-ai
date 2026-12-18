@@ -141,6 +141,25 @@ Pre-requisites still open: B-03 launch geography (needed for 1.7), ADR-0014 IaC 
 - Deleting the L3 branch after #18 closed #19 instead of retargeting it, because the repository does not delete merged branches automatically. The branch was restored, #19 reopened and retargeted to `main`, and its CI re-run passed before the merge.
 - For the later PRs, each next PR was retargeted to `main` before its base branch was deleted. All 1.7 branches are deleted.
 
+### ADR-0003 amendment 2, increment R2 — The AI service's side of resuming a lost worker's run: **Implemented, in review (2026-12-18)**
+
+| Item | Result |
+|---|---|
+| Decision | ADR-0003 amendment 2 rev 4 (D-20); R2 plan approved 2026-12-18. `psc.agent-run.resume-lost-segments` stays off until R3. |
+| Core | <ul><li>`RUN_NOT_ACTIVE` (403) for `run_not_running`, `token_from_earlier_segment` and `run_segment_ended`.</li><li>`toolError()` passes it and `IDEMPOTENCY_KEY_REUSED` through. The latter carries `storedResult` for state-changing tools other than `complete_run`.</li><li>`ApiException` gains problem properties, which `ProblemHandler` writes.</li><li>Gate 16: six cases' expected codes updated; still 66 cases.</li></ul> |
+| AI service | <ul><li>Per-execution state: segment, stop and cancel flags, done.</li><li>The tool client is bound to its execution: segment-checked tokens, compare-and-drop.</li><li>`POST /internal/runs/{thread}/stop`: 202 or 409 `STOPPING`, and sets the database fence.</li><li>Resume: `PREVIOUS_SEGMENT_ACTIVE` while the old execution runs; `RUN_STOPPED` if the fence cannot advance.</li><li>Graceful shutdown keeps threads open.</li><li>`RunNotActiveError` and `CheckpointFencedError` end the segment without state or report.</li><li>Committed replays from `storedResult`.</li><li>Segment-scoped graph end keys.</li><li>Bedrock adapter timeouts; a test-only hold on the fake model.</li></ul> |
+| Checkpoints | `ckpt_thread.segment` and `stopped`. The fence runs in the write's transaction for `put` and `put_writes`, and for an execution's close and delete. `stop_thread` and `advance_thread`. The in-memory saver mirrors it. |
+| Tests | <ul><li>`test_lost_segments.py` (8): a stopped segment keeps its thread and resumes; a resume over the old execution is refused and stops it; an old execution never uses or drops the new token; shutdown keeps threads open and a new process resumes; `RUN_NOT_ACTIVE` ends the segment with nothing escalated or reported; a reused key is the committed call; a stopped execution makes no Core call; the in-memory fence.</li><li>The PostgreSQL fence (`test_checkpoint_saver.py`).</li><li>The stop route over mTLS (`test_server.py`).</li><li>The Core `storedResult` case (`AgentToolApiTest`).</li><li>Gate 16, the fidelity test and `ToolDispatcherSegmentTest` updated.</li></ul> |
+
+| Security review | `security-reviewer` subagent: 0 critical, 0 high. Fixes applied:<ul><li>**M1:** the segment is checked before any token refresh, so an old execution never sends or drops a later segment's token.</li><li>**M2:** Core's cancel closes the thread unconditionally, even while a stop is pending, and the run is retired when its execution returns.</li><li>**M3:** a resume reads state before moving the fence, and a refused submission changes nothing.</li><li>**L1:** a write must carry its segment.</li><li>**L2:** the in-memory saver writes under its lock and refuses unknown threads.</li><li>**L4:** token segments are bounded.</li><li>**L5:** a resume with the same or an earlier segment never stops the current execution.</li><li>**L6:** the stop flag is checked inside the gateway's attempts.</li><li>**L7:** tests added for M1, M2, L4, L5 and the stop of a queued execution.</li></ul>L3 (advance by exactly one in local and test) is not applied; the deviation is recorded in the ADR. The fixes were not re-reviewed. |
+
+**Commands and results:**
+- `uv run pytest` (ai-orchestrator) → 471 passed, including `test_lost_segments.py` (13), the PostgreSQL fence and the mTLS stop route.
+- `./gradlew test --tests 'com.psc.core.agentrun*'` → 102 tests, 0 failures, including gate 16 (66 cases) and both end-to-end suites with the real AI service.
+- `make ci` → exit 0, "all gates passed": backend 546 tests, 0 failures; Python 471 + 163 + 43; Gitleaks no leaks; licence gate; Mermaid 42/42.
+
+**Not in R2 (R3):** turning the setting on; gate 21's AI case with PostgreSQL checkpoints in the test service (SIGKILL and SIGTERM, a stop handled in another process); the LLD update.
+
 ### ADR-0003 amendment 2, increment R1 — Core side of resuming a lost AI worker's run: **Merged (2026-12-18; PR #36, merge `696c509`)**
 
 | Item | Result |

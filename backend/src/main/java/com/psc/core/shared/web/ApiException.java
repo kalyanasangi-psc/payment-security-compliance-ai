@@ -12,6 +12,9 @@ public final class ApiException extends RuntimeException {
   private final HttpStatus status;
   private final String code;
   private final transient List<Map<String, String>> violations;
+  // Further problem members (agent tool errors: storedResult, ADR-0003 amendment 2); never
+  // internal.
+  private final transient Map<String, Object> properties = new java.util.LinkedHashMap<>();
 
   public ApiException(HttpStatus status, String code, String detail) {
     this(status, code, detail, List.of());
@@ -50,6 +53,17 @@ public final class ApiException extends RuntimeException {
 
   public HttpStatus status() {
     return status;
+  }
+
+  /** Adds a problem member (written by ProblemHandler); returns this exception. */
+  public ApiException withProperty(String name, Object value) {
+    properties.put(name, value);
+    return this;
+  }
+
+  /** Further problem members, in insertion order. */
+  public Map<String, Object> properties() {
+    return java.util.Collections.unmodifiableMap(properties);
   }
 
   public String code() {

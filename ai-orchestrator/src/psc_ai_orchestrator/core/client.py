@@ -60,6 +60,18 @@ class CoreProtocolError(ToolError):
     """Core's answer is outside the contract."""
 
 
+class RunNotActiveError(ToolError):
+    """The run's current segment is no longer this execution's (ADR-0003 amendment 2): Core answered
+    403 ``RUN_NOT_ACTIVE`` (not running, an earlier segment's token, past the deadline), or locally the
+    execution was stopped or its segment superseded. Deliberately not a :class:`ToolRefusedError`, so
+    no call site can swallow it or escalate it as a refusal: it ends the segment."""
+
+    def __init__(self, code: str, *, local: bool = False) -> None:
+        super().__init__(code)
+        self.code = code
+        self.local = local
+
+
 class ToolRefusedError(ToolError):
     """Core (or a local pre-check, ``local=True``) refused the call with a stable code."""
 
@@ -123,21 +135,33 @@ class CoreToolClient:
         *,
         step: str,
         log: CallLog | None = None,
+        segment: int | None = None,
+        stop: threading.Event | None = None,
     ) -> Envelope[T]:
-        """Calls ``tool`` with a validated input model and parses the envelope into ``output``."""
+        """Calls ``tool`` with a validated input model and parses the envelope into ``output``.
+        ``segment`` and ``stop`` bind the call to one execution (ADR-0003 amendment 2)."""
         body = arguments.model_dump(mode="json", exclude_none=True)
-        status, data = self._send(thread_id, tool, body, step, log)
+        status, data = self._send(thread_id, tool, body, step, log, segment, stop)
         try:
             return Envelope[output].model_validate(data)  # type: ignore[valid-type]
         except ValidationError:
             raise CoreProtocolError(f"{tool}: answer outside the contract") from None
 
     def call_raw(
-        self, thread_id: str, tool: str, arguments: dict[str, Any], *, step: str, log: CallLog | None = None
+        self,
+        thread_id: str,
+        tool: str,
+        arguments: dict[str, Any],
+        *,
+        step: str,
+        log: CallLog | None = None,
+        segment: int | None = None,
+        stop: threading.Event | None = None,
     ) -> tuple[int, str]:
-        """A model-requested call, forwarded as is for Core to judge. Returns (status, code)."""
+        """A model-requested call, forwarded as is for Core to judge. Returns (status, code). A run
+        that is not active is not swallowed (:class:`RunNotActiveError` propagates)."""
         try:
-            status, _ = self._send(thread_id, tool, arguments, step, log)
+            status, _ = self._send(thread_id, tool, arguments, step, log, segment, stop)
             return status, ""
         except ToolRefusedError as e:
             return e.status, e.code
@@ -145,9 +169,18 @@ class CoreToolClient:
     # ---------- Transport ----------
 
     def _send(
-        self, thread_id: str, tool: str, body: dict[str, Any], step: str, log: CallLog | None
+        self,
+        thread_id: str,
+        tool: str,
+        body: dict[str, Any],
+        step: str,
+        log: CallLog | None,
+        segment: int | None = None,
+        stop: threading.Event | None = None,
     ) -> tuple[int, Any]:
         ids.require_uuid(thread_id, "thread id")
+        if stop is not None and stop.is_set():
+            raise RunNotActiveError("STOPPED", local=True)
         if ids.TOOL.fullmatch(tool) is None or tool == _REFRESH:
             raise ToolRefusedError(400, "INVALID_TOOL_NAME", local=True)
         try:
@@ -157,8 +190,8 @@ class CoreToolClient:
         if len(payload) > MAX_REQUEST:
             raise ToolRefusedError(413, "PAYLOAD_TOO_LARGE", local=True)
         key = idempotency_key(thread_id, f"{step}|{tool}")
-        token = self._current_token(thread_id)
-        response = self._post_with_retries(f"/internal/tools/{tool}", thread_id, token, key, payload)
+        token = self._current_token(thread_id, segment)
+        response = self._post_with_retries(f"/internal/tools/{tool}", thread_id, token, key, payload, stop)
         if log is not None:
             log.calls += 1
         try:
@@ -168,8 +201,14 @@ class CoreToolClient:
                 log.refused += 1
                 log.outcomes.append((tool, e.status, e.code))
             if e.status == 401:
-                # Core refused the token (expired, revoked membership, wrong binding): stop using it.
-                self._tokens.drop(thread_id)
+                # Core refused the token (expired, revoked membership, wrong binding): stop using it,
+                # unless Core has meanwhile sent a newer one.
+                self._tokens.drop_if(thread_id, token)
+            raise
+        except RunNotActiveError:
+            if log is not None:
+                log.refused += 1
+                log.outcomes.append((tool, response.status, "RUN_NOT_ACTIVE"))
             raise
         if log is not None:
             log.succeeded.append((tool, key))
@@ -177,7 +216,13 @@ class CoreToolClient:
         return response.status, data
 
     def _post_with_retries(
-        self, path: str, thread_id: str, token: OboToken, key: str, payload: bytes
+        self,
+        path: str,
+        thread_id: str,
+        token: OboToken,
+        key: str,
+        payload: bytes,
+        stop: threading.Event | None = None,
     ) -> RawResponse:
         headers = {
             "Authorization": token.bearer(),
@@ -190,6 +235,8 @@ class CoreToolClient:
         for attempt in range(self._attempts):
             if attempt:
                 self._sleep(self._backoff * (2 ** (attempt - 1)))
+                if stop is not None and stop.is_set():
+                    raise RunNotActiveError("STOPPED", local=True)
             try:
                 response = self._transport.post(path, headers, payload)
             except TransportError as e:
@@ -214,6 +261,14 @@ class CoreToolClient:
         code = body.get("code") if isinstance(body, dict) else None
         if not isinstance(code, str) or not code:
             raise CoreProtocolError(f"{tool}: status {response.status} without a problem code")
+        if response.status == 403 and code == "RUN_NOT_ACTIVE":
+            raise RunNotActiveError(code)
+        if response.status == 409 and code == "IDEMPOTENCY_KEY_REUSED":
+            stored = body.get("storedResult") if isinstance(body, dict) else None
+            if isinstance(stored, dict):
+                # This run's own committed call under the same key (a re-executed step whose model
+                # text changed): the call was made; its stored result is the answer (ADR-0003 am. 2).
+                return stored
         violations: tuple[str, ...] = ()
         raw = body.get("violations") if isinstance(body, dict) else None
         if isinstance(raw, list):
@@ -222,15 +277,21 @@ class CoreToolClient:
 
     # ---------- Tokens ----------
 
-    def _current_token(self, thread_id: str) -> OboToken:
+    def _current_token(self, thread_id: str, segment: int | None = None) -> OboToken:
         token = self._tokens.get(thread_id)
         if token is None:
             raise TokenUnavailableError("no token for the thread")
+        if segment is not None and token.claims.segment != segment:
+            # Core resumed the run: the stored token is the next segment's; this execution is old.
+            # Checked before any refresh, so it never sends or drops that token (R2 review M1).
+            raise RunNotActiveError("SEGMENT_SUPERSEDED", local=True)
         now = self._clock()
         if token.expires_within(self._margin, now):
             token = self._refresh(thread_id, token)
+        if segment is not None and token.claims.segment != segment:
+            raise RunNotActiveError("SEGMENT_SUPERSEDED", local=True)
         if token.expires_within(0, now):
-            self._tokens.drop(thread_id)
+            self._tokens.drop_if(thread_id, token)
             raise TokenUnavailableError("token expired")
         return token
 
@@ -261,7 +322,7 @@ class CoreToolClient:
             if response.status != 200:
                 _LOG.warning("token refresh refused for thread %s (status %s)", thread_id, response.status)
                 if response.status == 401:
-                    self._tokens.drop(thread_id)
+                    self._tokens.drop_if(thread_id, token)
                     raise TokenUnavailableError("token refused")
                 return token
             try:

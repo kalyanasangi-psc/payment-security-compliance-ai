@@ -34,6 +34,10 @@ def check(metadata: Mapping[str, object]) -> dict[str, object]:
         elif key == "step":
             if not isinstance(value, int) or isinstance(value, bool) or not -1 <= value <= 1_000_000:
                 raise MetadataNotIdentifiersError("metadata step is not a step number")
+        elif key == "segment":
+            # Core's segment number of the execution that wrote the checkpoint (ADR-0003 am. 2).
+            if not isinstance(value, int) or isinstance(value, bool) or not 1 <= value <= 1_000_000:
+                raise MetadataNotIdentifiersError("metadata segment is not a segment number")
         elif key == "parents":
             if not isinstance(value, Mapping) or len(value) > 16:
                 raise MetadataNotIdentifiersError("metadata parents is not a map of ids")

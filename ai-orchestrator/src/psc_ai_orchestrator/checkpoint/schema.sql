@@ -16,6 +16,10 @@ CREATE TABLE IF NOT EXISTS ckpt_thread (
     last_activity_at timestamptz NOT NULL DEFAULT now(),
     closed_at timestamptz
 );
+-- ADR-0003 amendment 2: the segment fence. Writes, closes and deletes of an execution carry its
+-- segment and are refused unless it is the thread's current one, it is not stopped and not closed.
+ALTER TABLE ckpt_thread ADD COLUMN IF NOT EXISTS segment integer NOT NULL DEFAULT 1 CHECK (segment >= 1);
+ALTER TABLE ckpt_thread ADD COLUMN IF NOT EXISTS stopped boolean NOT NULL DEFAULT false;
 CREATE INDEX IF NOT EXISTS ckpt_thread_retention ON ckpt_thread (COALESCE(closed_at, last_activity_at));
 CREATE TABLE IF NOT EXISTS ckpt_checkpoint (
     thread_id uuid NOT NULL REFERENCES ckpt_thread (thread_id) ON DELETE CASCADE,

@@ -12,13 +12,14 @@ import threading
 import time
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
-from typing import Any, TypedDict
+from typing import Any, TypedDict, TypeVar
 
 from pydantic import BaseModel, ValidationError
 
 from psc_ai_orchestrator import ids
 from psc_ai_orchestrator.core.client import CallLog, CoreToolClient, ToolRefusedError
 from psc_ai_orchestrator.core.models import (
+    Envelope,
     GetApplicableRequirementsInput,
     GetEvidenceInput,
     GetRequirementInput,
@@ -27,6 +28,8 @@ from psc_ai_orchestrator.core.models import (
 from psc_ai_orchestrator.gateway.gateway import Gateway
 from psc_ai_orchestrator.gateway.schemas import ToolRequest
 from psc_ai_orchestrator.tokens import TokenStore
+
+_T = TypeVar("_T", bound=BaseModel)
 
 # Tools a model may ask the graph to call: reads and escalation only, and only when the run's token
 # also carries them. Proposals are built by the graph from validated drafts, never forwarded from
@@ -61,12 +64,46 @@ MAX_REQUIREMENTS = 1000
 
 class RunStoppedError(Exception):
     """Ends the segment: ``cancelled``, ``limit`` (interrupted), ``token`` (wait for Core), ``failed``
-    (the manager reports ``complete_run(failed)``) or ``failed_reported`` (the graph already did)."""
+    (the manager reports ``complete_run(failed)``), ``failed_reported`` (the graph already did) or
+    ``stopped`` (Core stopped the segment or the service is shutting down: the thread stays open
+    and resumable, nothing is reported; ADR-0003 amendment 2)."""
 
     def __init__(self, kind: str, code: str) -> None:
         super().__init__(f"{kind}:{code}")
         self.kind = kind
         self.code = code
+
+
+class BoundTools:
+    """The tool client bound to one execution (ADR-0003 amendment 2): every call carries the
+    execution's segment and stop flag, so an old execution can neither use a later segment's token
+    nor call Core once stopped. Graph code cannot forget to pass them."""
+
+    def __init__(self, client: CoreToolClient, segment: int, stop: threading.Event) -> None:
+        self._client = client
+        self._segment = segment
+        self._stop = stop
+
+    def call(
+        self,
+        thread_id: str,
+        tool: str,
+        arguments: BaseModel,
+        output: type[_T],
+        *,
+        step: str,
+        log: CallLog | None = None,
+    ) -> Envelope[_T]:
+        return self._client.call(
+            thread_id, tool, arguments, output, step=step, log=log, segment=self._segment, stop=self._stop
+        )
+
+    def call_raw(
+        self, thread_id: str, tool: str, arguments: dict[str, Any], *, step: str, log: CallLog | None = None
+    ) -> tuple[int, str]:
+        return self._client.call_raw(
+            thread_id, tool, arguments, step=step, log=log, segment=self._segment, stop=self._stop
+        )
 
 
 @dataclass
@@ -76,15 +113,22 @@ class RunContext:
     assessment_version_id: str
     graph: str
     graph_version: str
-    tools: CoreToolClient
+    tools: CoreToolClient | BoundTools
     gateway: Gateway
     tokens: TokenStore
     limits: Limits = field(default_factory=Limits)
     cancel: threading.Event = field(default_factory=threading.Event)
+    # Core's segment number of this execution and its stop flag (ADR-0003 amendment 2); 0 = unbound.
+    segment: int = 0
+    stop: threading.Event = field(default_factory=threading.Event)
     segment_started: float = field(default_factory=time.monotonic)
     log: CallLog = field(default_factory=CallLog)
     model_requests: list[tuple[str, str]] = field(default_factory=list)  # (tool, outcome code)
     segment_steps: int = 0
+
+    def __post_init__(self) -> None:
+        if self.segment and isinstance(self.tools, CoreToolClient):
+            self.tools = BoundTools(self.tools, self.segment, self.stop)
 
     def __repr__(self) -> str:
         return f"RunContext(thread={self.thread_id}, graph={self.graph})"
@@ -95,6 +139,7 @@ class RunContext:
 
     def check(self, steps: int) -> None:
         """Called at every node boundary."""
+        self.check_stop()
         if self.cancel.is_set():
             raise RunStoppedError("cancelled", "CANCELLED")
         if steps >= self.limits.max_steps:
@@ -103,6 +148,11 @@ class RunContext:
             raise RunStoppedError("limit", "TOOL_CALL_LIMIT")
         if time.monotonic() - self.segment_started > self.limits.segment_seconds:
             raise RunStoppedError("limit", "SEGMENT_TIME")
+
+    def check_stop(self) -> None:
+        """Before every node and every model call: a stopped execution ends its segment at once."""
+        if self.stop.is_set():
+            raise RunStoppedError("stopped", "STOPPED")
 
     def forward_model_requests(
         self, requests: list[ToolRequest], step: str, subject: str, shown: frozenset[str]

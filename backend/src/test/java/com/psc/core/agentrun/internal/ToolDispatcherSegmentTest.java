@@ -122,13 +122,13 @@ class ToolDispatcherSegmentTest {
             dispatcher.dispatch(
                 "get_applicable_requirements", token, UUID.randomUUID().toString(), body))
         .isInstanceOfSatisfying(
-            ApiException.class, e -> assertThat(e.code()).isEqualTo("FORBIDDEN"));
+            ApiException.class, e -> assertThat(e.code()).isEqualTo("RUN_NOT_ACTIVE"));
     verify(tools, never()).execute(any(), any());
     ArgumentCaptor<AgentRunStore.NewCall> recorded =
         ArgumentCaptor.forClass(AgentRunStore.NewCall.class);
     verify(store).recordCall(recorded.capture());
     assertThat(recorded.getValue().success()).isFalse();
-    assertThat(recorded.getValue().errorCode()).isEqualTo("FORBIDDEN");
+    assertThat(recorded.getValue().errorCode()).isEqualTo("RUN_NOT_ACTIVE");
     @SuppressWarnings("unchecked")
     ArgumentCaptor<Map<String, String>> details = ArgumentCaptor.forClass(Map.class);
     verify(audit)

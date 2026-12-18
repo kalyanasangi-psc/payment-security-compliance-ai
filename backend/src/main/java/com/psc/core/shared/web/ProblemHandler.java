@@ -29,6 +29,7 @@ public class ProblemHandler {
     if (!e.violations().isEmpty()) {
       response.getBody().setProperty("violations", e.violations());
     }
+    e.properties().forEach((name, value) -> response.getBody().setProperty(name, value));
     return response;
   }
 

@@ -10,6 +10,7 @@ becomes instructions for a later call.
 from __future__ import annotations
 
 import logging
+import threading
 import time
 from collections.abc import Callable
 from typing import TypeVar
@@ -32,6 +33,7 @@ from psc_ai_orchestrator.gateway.types import (
     GatewayError,
     GatewayRequest,
     GatewayResponse,
+    GatewayStoppedError,
 )
 
 _LOG = logging.getLogger(__name__)
@@ -79,7 +81,11 @@ class Gateway:
         """Tokens used by the run so far (its budget counter)."""
         return self._ledger.used(thread_id)
 
-    def complete(self, request: GatewayRequest, output: type[T]) -> GatewayResponse[T]:
+    def complete(
+        self, request: GatewayRequest, output: type[T], *, stop: threading.Event | None = None
+    ) -> GatewayResponse[T]:
+        """``stop`` is the calling execution's stop flag (ADR-0003 amendment 2): checked before every
+        attempt, repair and retry, so a stopped execution spends no further model budget."""
         if TASK_SCHEMAS.get(request.task_type) is not output:
             raise GatewayError("OUTPUT_INVALID")
         started = time.monotonic()
@@ -94,6 +100,9 @@ class Gateway:
         outcome = "OUTPUT_INVALID"
         try:
             for attempt in range(1 + REPAIR_ATTEMPTS):
+                if stop is not None and stop.is_set():
+                    outcome = "STOPPED"
+                    raise GatewayStoppedError("STOPPED")
                 estimate_in = _estimate([system_prompt.text, *(m.text for m in messages)])
                 worst = estimate_in + request.max_tokens
                 if not self._ledger.reserve(request.thread_id, request.assessment_version_id, worst):
@@ -113,7 +122,7 @@ class Gateway:
                     )
                 )
                 try:
-                    response = self._invoke(adapter_request)
+                    response = self._invoke(adapter_request, stop)
                 except GatewayError:
                     # The provider may have billed a failed call: the reservation stands.
                     self._ledger.settle(request.thread_id, request.assessment_version_id, worst, worst)
@@ -170,10 +179,12 @@ class Gateway:
                 )
             )
 
-    def _invoke(self, request: AdapterRequest) -> AdapterResponse:
+    def _invoke(self, request: AdapterRequest, stop: threading.Event | None = None) -> AdapterResponse:
         for attempt in range(UNAVAILABLE_ATTEMPTS):
             if attempt:
                 self._sleep(0.5 * (2 ** (attempt - 1)))
+                if stop is not None and stop.is_set():
+                    raise GatewayStoppedError("STOPPED")
             try:
                 return self._adapter.invoke(request)
             except AdapterUnavailableError:
