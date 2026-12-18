@@ -156,7 +156,10 @@ Pre-requisites still open: B-03 launch geography (needed for 1.7), ADR-0014 IaC 
 - `make ci` → exit 0, "all gates passed": backend 546 tests, 0 failures; Python 458 + 163 + 43; frontend 1; Gitleaks no leaks; licence gate; Mermaid 42/42. GitHub `make-ci` passed before the merge.
 - One earlier `make ci` run had a single failure: gate 16's `segment-ended` case answered 403 instead of 429. That is a pre-existing race. The fixture moves a deadline into the past, and the application's own minute-by-minute expiry sweep can fail the run before the call. The suite then passed alone, and in the next full run.
 
-**Known flaky (pre-existing):** that `ToolAbuseSuiteTest` case. A fix would pause the scheduled sweep in that test context.
+**Flaky case fixed (2026-12-18, separate PR):** `ToolAbuseSuiteTest` now runs in its own context with `psc.housekeeping.interval=PT24H` and `@DirtiesContext(AFTER_CLASS)`. The scheduled sweep runs once at start-up, before any run exists, and never during the suite; the 429 assertion is unchanged.
+- The gate 16 suite passed 20 runs in a row: `./gradlew cleanTest test --tests 'com.psc.core.agentrun.ToolAbuseSuiteTest'`, 66/66 cases each time.
+- `make ci` → exit 0, "all gates passed" (backend 546 tests, 0 failures).
+- The race could not be reproduced on demand: with a 1-second sweep the case still passed, because the window is a few milliseconds. The fix removes it by construction.
 
 **Not in R1:** R2 (AI service stop endpoint, per-execution capture, checkpoint fence, graceful shutdown, `RUN_NOT_ACTIVE` on both sides, segment-scoped graph `complete_run` keys); R3 (turning the setting on, gate 21's AI case with PostgreSQL checkpoints, LLD).
 
