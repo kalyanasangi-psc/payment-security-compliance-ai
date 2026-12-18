@@ -141,7 +141,7 @@ Pre-requisites still open: B-03 launch geography (needed for 1.7), ADR-0014 IaC 
 - Deleting the L3 branch after #18 closed #19 instead of retargeting it, because the repository does not delete merged branches automatically. The branch was restored, #19 reopened and retargeted to `main`, and its CI re-run passed before the merge.
 - For the later PRs, each next PR was retargeted to `main` before its base branch was deleted. All 1.7 branches are deleted.
 
-### ADR-0003 amendment 2, increment R1 — Core side of resuming a lost AI worker's run: **Implemented, in review (2026-12-18)**
+### ADR-0003 amendment 2, increment R1 — Core side of resuming a lost AI worker's run: **Merged (2026-12-18; PR #36, merge `696c509`)**
 
 | Item | Result |
 |---|---|
@@ -153,7 +153,7 @@ Pre-requisites still open: B-03 launch geography (needed for 1.7), ADR-0014 IaC 
 
 **Commands and results:**
 - `./gradlew test --tests 'com.psc.core.agentrun*' --tests '*SchemaGuard*'` → 115 tests, 0 failures (`AgentRunLostSegmentTest` 13).
-- `make ci` → exit 0, "all gates passed": backend 546 tests, 0 failures; Python 458 + 163 + 43; frontend 1; Gitleaks no leaks; licence gate; Mermaid 42/42.
+- `make ci` → exit 0, "all gates passed": backend 546 tests, 0 failures; Python 458 + 163 + 43; frontend 1; Gitleaks no leaks; licence gate; Mermaid 42/42. GitHub `make-ci` passed before the merge.
 - One earlier `make ci` run had a single failure: gate 16's `segment-ended` case answered 403 instead of 429. That is a pre-existing race. The fixture moves a deadline into the past, and the application's own minute-by-minute expiry sweep can fail the run before the call. The suite then passed alone, and in the next full run.
 
 **Known flaky (pre-existing):** that `ToolAbuseSuiteTest` case. A fix would pause the scheduled sweep in that test context.
