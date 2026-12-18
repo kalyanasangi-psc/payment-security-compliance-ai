@@ -32,6 +32,8 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestInstance;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.test.annotation.DirtiesContext;
+import org.springframework.test.context.TestPropertySource;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 import tools.jackson.databind.node.ArrayNode;
@@ -45,6 +47,15 @@ import tools.jackson.databind.node.ObjectNode;
  * 1.6b adversarial fake model can replay it end to end. A report is written to {@code
  * build/tool-abuse-report.json}.
  */
+// The segment-ended case moves a run's deadline into the past; the application's scheduled expiry
+// sweep (AgentRunExpiry, paced by psc.housekeeping.interval) could fail that run before the case's
+// call and turn the expected 429 run_segment_ended into 403 run_not_running. Here the sweep runs
+// only once, at start-up, before any run exists; its own behaviour is covered by
+// AgentRunExpiryTest,
+// AgentRunPendingCancelTest and AgentRunLostSegmentTest, which call it directly. The extra context
+// is closed after the class so its database pools do not stay cached (Postgres connection limit).
+@TestPropertySource(properties = "psc.housekeeping.interval=PT24H")
+@DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 class ToolAbuseSuiteTest extends ToolListenerIntegrationTest {
 
