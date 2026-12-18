@@ -23,6 +23,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.dao.DataAccessException;
@@ -52,6 +53,9 @@ class AgentRunService {
 
   private static final Logger LOG = LoggerFactory.getLogger(AgentRunService.class);
 
+  // ADR-0003 amendment 2: lost segments are resumable only with this on (R2 provides the stop).
+  private final boolean resumeLostSegments;
+
   private final AgentRunStore store;
   private final VersionLookup versions;
   private final PackCatalogue catalogue;
@@ -73,7 +77,11 @@ class AgentRunService {
       AgentRuntime runtime,
       AuditLog audit,
       PlatformTransactionManager transactionManager,
-      RunInput inputs) {
+      RunInput inputs,
+      @org.springframework.beans.factory.annotation.Value(
+              "${psc.agent-run.resume-lost-segments:false}")
+          boolean resumeLostSegments) {
+    this.resumeLostSegments = resumeLostSegments;
     this.store = store;
     this.versions = versions;
     this.catalogue = catalogue;
@@ -99,14 +107,27 @@ class AgentRunService {
     private final UUID threadId;
     private final String action;
     private final boolean failRun;
+    // The segment a start or resume opens (acknowledged after a 202, V20); 0 for a cancel.
+    private final int segment;
+    // The cancel queued with a customer's cancel, settled once the AI service confirms it.
+    private final OwedCancel queued;
     private final AtomicBoolean used = new AtomicBoolean();
 
-    private Dispatch(Runnable call, UUID runId, UUID threadId, String action, boolean failRun) {
+    private Dispatch(
+        Runnable call,
+        UUID runId,
+        UUID threadId,
+        String action,
+        boolean failRun,
+        int segment,
+        OwedCancel queued) {
       this.call = call;
       this.runId = runId;
       this.threadId = threadId;
       this.action = action;
       this.failRun = failRun;
+      this.segment = segment;
+      this.queued = queued;
     }
 
     @Override
@@ -181,7 +202,7 @@ class AgentRunService {
     // The runtime is called only after the run is committed (security review 1.6a M2).
     return new Accepted(
         view(store.byId(runId).orElseThrow()),
-        new Dispatch(() -> runtime.start(start), runId, threadId, "startAgentRun", true));
+        new Dispatch(() -> runtime.start(start), runId, threadId, "startAgentRun", true, 1, null));
   }
 
   /**
@@ -230,6 +251,12 @@ class AgentRunService {
     if (pinned.immutable() || !pinned.versionId().equals(version.versionId())) {
       throw ApiException.conflict("VERSION_IMMUTABLE", "The assessment version is closed");
     }
+    // The previous segment's stop is not confirmed yet: its worker may still be running
+    // (ADR-0003 amendment 2, review H1).
+    if (store.stopPending(run.id())) {
+      throw ApiException.conflict(
+          "STOP_PENDING", "The run's previous segment is still being stopped; try again later");
+    }
     Graph graph = Graph.byCode(run.graph()).orElseThrow();
     if (!store.resume(run.id())) {
       throw ApiException.conflict("RUN_NOT_INTERRUPTED", "Only an interrupted run is resumed");
@@ -255,7 +282,13 @@ class AgentRunService {
     return new Accepted(
         view(store.byId(run.id()).orElseThrow()),
         new Dispatch(
-            () -> runtime.resume(resume), run.id(), run.threadId(), "resumeAgentRun", true));
+            () -> runtime.resume(resume),
+            run.id(),
+            run.threadId(),
+            "resumeAgentRun",
+            true,
+            resumed.segmentNo(),
+            null));
   }
 
   @Transactional(propagation = Propagation.MANDATORY)
@@ -266,6 +299,9 @@ class AgentRunService {
       throw ApiException.conflict("RUN_ENDED", "The run has already ended");
     }
     store.setStatus(run.id(), Set.of("running", "interrupted"), "cancelled");
+    // Queued with the cancellation, before the dispatch (V20): it supersedes a pending stop, and
+    // the dispatch clears it once the AI service confirms; otherwise the sweep retries it.
+    OwedCancel queued = store.queueCancel(run.id(), run.threadId());
     audit.record(
         "cancelAgentRun",
         AuditOutcome.SUCCESS,
@@ -277,7 +313,8 @@ class AgentRunService {
     UUID thread = run.threadId();
     return new Accepted(
         view(store.byId(run.id()).orElseThrow()),
-        new Dispatch(() -> runtime.cancel(thread), run.id(), thread, "cancelAgentRun", false));
+        new Dispatch(
+            () -> runtime.cancel(thread), run.id(), thread, "cancelAgentRun", false, 0, queued));
   }
 
   private OboToken mint(
@@ -335,8 +372,18 @@ class AgentRunService {
     try {
       dispatch.call.run();
     } catch (AgentRuntimeUnavailable e) {
-      // Whether the run is now ended (failed here, or cancelled by the call that just failed) and
-      // so owed a cancel the AI service has not confirmed.
+      if (resumeLostSegments
+          && "resumeAgentRun".equals(dispatch.action)
+          && e.conflict()
+          && PREVIOUS_SEGMENT_ACTIVE.equals(e.code())
+          && previousSegmentActive(dispatch)) {
+        throw ApiException.conflict(
+            PREVIOUS_SEGMENT_ACTIVE,
+            "The run's previous segment is still running in the AI service; try again later");
+      }
+      // The cancel owed for the run, once it is ended (failed here, or cancelled by the call that
+      // just failed); a customer's cancel was queued with the cancellation.
+      AtomicReference<OwedCancel> owed = new AtomicReference<>(dispatch.queued);
       AtomicBoolean ended = new AtomicBoolean(!dispatch.failRun);
       boolean recorded = false;
       try {
@@ -350,6 +397,11 @@ class AgentRunService {
             boolean failed = store.setStatus(dispatch.runId, Set.of("running"), "failed");
             details.put("runFailed", String.valueOf(failed));
             ended.set(failed);
+            if (failed) {
+              // Queued in the same transaction that failed the run (V20: only a run ended in this
+              // transaction may be queued), so the expiry sweep retries it if not confirmed.
+              owed.set(store.queueCancel(dispatch.runId, dispatch.threadId));
+            }
           }
           audit.record(
               dispatch.action,
@@ -360,60 +412,90 @@ class AgentRunService {
         });
         recorded = true;
       } finally {
-        // A customer's cancel is owed whether or not its failure was audited (the run is already
-        // cancelled); a failed start or resume only once the run is failed here. The trigger (V17)
-        // refuses anything that is not an ended run in any case.
-        boolean queued = false;
-        try {
-          queued = (!dispatch.failRun || (recorded && ended.get())) && queueCancel(dispatch);
-        } finally {
-          // Also when the failure could not be recorded (state unknown): the AI service must not
-          // keep the thread (security review 1.5c-2 L1). Not when the run left "running" by itself
-          // (completed, interrupted or cancelled): an interrupted thread stays resumable. The
-          // recording failure itself still propagates.
-          if (dispatch.failRun
-              && (!recorded || ended.get())
-              && compensate(dispatch.threadId)
-              && queued) {
-            settleConfirmed(dispatch);
-          }
+        // Also when the failure could not be recorded (state unknown): the AI service must not
+        // keep the thread (security review 1.5c-2 L1). Not when the run left "running" by itself
+        // (completed, interrupted or cancelled): an interrupted thread stays resumable. The
+        // recording failure itself still propagates.
+        if (dispatch.failRun
+            && (!recorded || ended.get())
+            && compensate(dispatch.threadId)
+            && recorded
+            && owed.get() != null) {
+          settleConfirmed(owed.get());
         }
       }
       if (dispatch.failRun) {
         throw unconfirmed();
       }
+      return;
+    }
+    if (dispatch.failRun) {
+      acknowledge(dispatch);
+    } else if (dispatch.queued != null) {
+      settleConfirmed(dispatch.queued);
     }
   }
 
+  static final String PREVIOUS_SEGMENT_ACTIVE = "PREVIOUS_SEGMENT_ACTIVE";
+
   /**
-   * Records durably, in a short transaction of its own, that the run's thread is owed a cancel, so
-   * the expiry sweep retries it until the AI service confirms it (V17). Best effort: a failure here
-   * leaves only the immediate cancel, as before.
+   * A resume reached an AI service process still running an earlier segment of the thread (possible
+   * without sticky routing): the run goes back to interrupted as lost, without counting a loss and
+   * without a cancel, so the initiator can resume again once that worker has returned (ADR-0003
+   * amendment 2, round 3 M2).
    */
-  private boolean queueCancel(Dispatch dispatch) {
+  private boolean previousSegmentActive(Dispatch dispatch) {
     try {
       return Boolean.TRUE.equals(
-          independent.execute(s -> store.queueCancel(dispatch.runId, dispatch.threadId)));
-    } catch (DataAccessException | TransactionException queueing) {
+          independent.execute(s -> {
+            // Only a resume of a lost segment, not yet acknowledged (V20 checks it); anything else
+            // takes the ordinary failure path below (review R1 M1).
+            if (!store.returnToLost(dispatch.runId, dispatch.segment)) {
+              return false;
+            }
+            audit.record(
+                dispatch.action,
+                AuditOutcome.FAILURE,
+                "agent_run",
+                dispatch.runId.toString(),
+                Map.of("reason", "previous_segment_active", "runReturnedToLost", "true"));
+            return true;
+          }));
+    } catch (DataAccessException | TransactionException e) {
+      // Not returned: the ordinary failure path fails the run and compensates (review R1 L4).
       LOG.warn(
-          "Could not queue the cancel of thread {} ({})",
+          "Could not return thread {} to lost ({})",
           dispatch.threadId,
-          queueing.getClass().getSimpleName());
+          e.getClass().getSimpleName());
       return false;
     }
   }
 
-  /** Clears a queued cancel the AI service has just confirmed (claim 1: queued above). */
-  private void settleConfirmed(Dispatch dispatch) {
+  /**
+   * Records that the AI service accepted the segment (V20): only an acknowledged segment becomes
+   * resumable when its worker is lost. Best effort: without it the segment fails at its deadline,
+   * as before.
+   */
+  private void acknowledge(Dispatch dispatch) {
     try {
-      independent.executeWithoutResult(s ->
-          store.settleCancels(
-              List.of(new OwedCancel(dispatch.runId, dispatch.threadId, 1)), List.of()));
+      independent.executeWithoutResult(s -> store.acknowledge(dispatch.runId, dispatch.segment));
+    } catch (DataAccessException | TransactionException acknowledging) {
+      LOG.warn(
+          "Could not record the acknowledgement of thread {} ({})",
+          dispatch.threadId,
+          acknowledging.getClass().getSimpleName());
+    }
+  }
+
+  /** Clears a queued cancel the AI service has just confirmed (fenced by claim and generation). */
+  private void settleConfirmed(OwedCancel queued) {
+    try {
+      independent.executeWithoutResult(s -> store.settleCancels(List.of(queued), List.of()));
     } catch (DataAccessException | TransactionException settling) {
       // The cancel stays queued and is sent again after its lease (idempotent at the AI service).
       LOG.warn(
           "Could not clear the confirmed cancel of thread {} ({})",
-          dispatch.threadId,
+          queued.threadId(),
           settling.getClass().getSimpleName());
     }
   }
@@ -484,6 +566,14 @@ class AgentRunService {
     // Requirements the last ended segment left without human review, as the AI service reported
     // them (identifiers only, V14); null while the current segment has not reported.
     view.put("unreviewedRequirements", run.unreviewedRequirements());
+    // Why the current segment ended interrupted (V20): segment_lost means its AI worker was lost
+    // and the initiator may resume it; pre-V20 interruptions read as reported.
+    view.put(
+        "endReason",
+        "interrupted".equals(run.status()) && run.endReason() == null
+            ? "reported"
+            : run.endReason());
+    view.put("segmentsLost", run.segmentsLost());
     return view;
   }
 }

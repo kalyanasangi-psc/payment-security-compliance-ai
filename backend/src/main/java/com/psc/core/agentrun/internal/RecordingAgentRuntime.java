@@ -22,6 +22,11 @@ public final class RecordingAgentRuntime implements AgentRuntime {
   private final List<Start> starts = new ArrayList<>();
   private final List<Resume> resumes = new ArrayList<>();
   private final List<UUID> cancels = new ArrayList<>();
+  private final List<String> stops = new ArrayList<>();
+  private final java.util.Map<String, String> conflictCodes =
+      new java.util.concurrent.ConcurrentHashMap<>();
+  private final AtomicReference<StopAnswer> stopAnswer =
+      new AtomicReference<>(StopAnswer.CONFIRMED);
   private final java.util.Set<String> failing = java.util.concurrent.ConcurrentHashMap.newKeySet();
   private final java.util.Set<String> conflicting =
       java.util.concurrent.ConcurrentHashMap.newKeySet();
@@ -47,9 +52,24 @@ public final class RecordingAgentRuntime implements AgentRuntime {
     conflicting.addAll(java.util.List.of(operations));
   }
 
+  /**
+   * Makes the named operation fail as an AI service answering 409 with this problem code would
+   * (ADR-0003 amendment 2: {@code PREVIOUS_SEGMENT_ACTIVE}), until {@link #recover()}.
+   */
+  public void conflictOn(String operation, String code) {
+    conflictCodes.put(operation, code);
+  }
+
+  /** The answer future stops get (202 by default), until {@link #recover()}. */
+  public void answerStops(StopAnswer answer) {
+    stopAnswer.set(answer);
+  }
+
   public void recover() {
     failing.clear();
     conflicting.clear();
+    conflictCodes.clear();
+    stopAnswer.set(StopAnswer.CONFIRMED);
     probe.set(operation -> {});
   }
 
@@ -63,6 +83,10 @@ public final class RecordingAgentRuntime implements AgentRuntime {
 
   private void check(String operation) {
     probe.get().accept(operation);
+    String code = conflictCodes.get(operation);
+    if (code != null) {
+      throw AgentRuntimeUnavailable.conflict("simulated runtime refusal: " + operation, code);
+    }
     if (conflicting.contains(operation)) {
       throw AgentRuntimeUnavailable.conflict("simulated runtime refusal: " + operation);
     }
@@ -107,6 +131,19 @@ public final class RecordingAgentRuntime implements AgentRuntime {
     check("cancel");
     trim(cancels);
     cancels.add(threadId);
+  }
+
+  @Override
+  public synchronized StopAnswer stop(UUID threadId, int segment) {
+    check("stop");
+    trim(stops);
+    stops.add(threadId + "#" + segment);
+    return stopAnswer.get();
+  }
+
+  /** Whether a stop of the thread's segment was sent. */
+  public synchronized boolean stopped(UUID threadId, int segment) {
+    return stops.contains(threadId + "#" + segment);
   }
 
   /** The latest start of a thread, if recorded. */

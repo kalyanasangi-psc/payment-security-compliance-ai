@@ -158,8 +158,8 @@ class SchemaGuardTest extends IntegrationTest {
   }
 
   /**
-   * The cancel queue (V16, V17): psc_app may only insert run, tenant and thread (the trigger fixes
-   * the rest); it never reads, changes or deletes rows, which stay with the definer functions.
+   * The cancel queue (V16, V17, V20): psc_app has no privilege on it at all since V20 (it queues
+   * cancels only through queue_agent_run_cancel); rows stay with the definer functions.
    */
   @Test
   void appRoleMayOnlyQueueCancelsByRunTenantAndThread() throws Exception {
@@ -177,9 +177,66 @@ class SchemaGuardTest extends IntegrationTest {
                         + " FROM pg_attribute WHERE attrelid = 'psc.agent_run_pending_cancel'::regclass"
                         + " AND attnum > 0 AND NOT attisdropped")) {
       assertThat(rs.next()).isTrue();
-      assertThat(rs.getString(1)).isEqualTo("run_id,tenant_id,thread_id");
+      assertThat(rs.getString(1)).isNull();
       assertThat(rs.getBoolean(2)).isFalse();
       assertThat(rs.getBoolean(3)).isFalse();
+    }
+  }
+
+  /**
+   * psc_app updates agent runs through a fixed column set; since V20 that includes only the segment
+   * acknowledgement (checked by the trigger), never the lost-segment columns.
+   */
+  @Test
+  void appRoleUpdatesAgentRunsOnlyThroughKnownColumns() throws Exception {
+    try (Connection c = Fixtures.superuser();
+        ResultSet rs =
+            c.createStatement()
+                .executeQuery(
+                    "SELECT string_agg(attname, ',' ORDER BY attname) FROM pg_attribute"
+                        + " WHERE attrelid = 'psc.agent_run'::regclass AND attnum > 0"
+                        + " AND NOT attisdropped"
+                        + " AND has_column_privilege('psc_app', 'psc.agent_run', attname,"
+                        + " 'UPDATE')")) {
+      assertThat(rs.next()).isTrue();
+      assertThat(rs.getString(1))
+          .isEqualTo(
+              "ended_at,row_version,segment_acknowledged_at,segment_ends_at,segment_no,"
+                  + "segment_started_at,status,tool_calls,unreviewed_requirements");
+    }
+  }
+
+  /** The owner policies on agent_run (V15, widened by V20) are pinned to their exact text. */
+  @Test
+  void ownerPoliciesOnAgentRunsAreTheReviewedOnes() throws Exception {
+    try (Connection c = Fixtures.superuser();
+        ResultSet rs =
+            c.createStatement()
+                .executeQuery(
+                    "SELECT policyname, cmd, regexp_replace(coalesce(qual, ''), '\\s+', ' ', 'g'),"
+                        + " regexp_replace(coalesce(with_check, ''), '\\s+', ' ', 'g')"
+                        + " FROM pg_policies WHERE schemaname = 'psc' AND tablename = 'agent_run'"
+                        + " AND 'psc_owner' = ANY (roles) ORDER BY policyname")) {
+      List<String> policies = new ArrayList<>();
+      while (rs.next()) {
+        policies.add(
+            rs.getString(1)
+                + "|"
+                + rs.getString(2)
+                + "|"
+                + rs.getString(3)
+                + "|"
+                + rs.getString(4));
+      }
+      assertThat(policies).hasSize(2);
+      assertThat(policies.get(0))
+          .startsWith("owner_fail_running_runs|UPDATE|")
+          .contains("'segment_lost'")
+          .contains("'failed'");
+      assertThat(policies.get(1))
+          .startsWith("owner_read_running_runs|SELECT|")
+          .contains("'segment_lost'")
+          .doesNotContain("cancelled");
     }
   }
 
@@ -260,13 +317,19 @@ class SchemaGuardTest extends IntegrationTest {
             "expire_agent_runs",
             // Retry the cancels owed for expired runs (V16): identifiers in and out only.
             "claim_agent_run_cancels",
-            "settle_agent_run_cancels");
+            "settle_agent_run_cancels",
+            // Fails lost runs past 7 days or on a closed version (V20, ADR-0003 amendment 2).
+            "end_lost_agent_runs");
     List<String> inTenant =
         List.of(
             "enumerate_requirement_status",
             "lock_requirement_status",
             "apply_requirement_transition",
-            "record_requirement_acceptance");
+            "record_requirement_acceptance",
+            // V20 (ADR-0003 amendment 2): cancel upsert, stop check, back to lost after a resume.
+            "queue_agent_run_cancel",
+            "check_agent_run_stop",
+            "return_agent_run_to_lost");
     List<String> failures = new ArrayList<>();
     List<String> found = new ArrayList<>();
     try (Connection c = Fixtures.superuser();

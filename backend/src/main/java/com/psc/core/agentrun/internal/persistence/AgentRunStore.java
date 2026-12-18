@@ -41,7 +41,9 @@ public class AgentRunStore {
       OffsetDateTime createdAt,
       OffsetDateTime endedAt,
       long rowVersion,
-      List<String> unreviewedRequirements) {
+      List<String> unreviewedRequirements,
+      String endReason,
+      int segmentsLost) {
 
     /** {@code unreviewedRequirements} is null while the current segment has not reported (V14). */
     public Run {
@@ -83,14 +85,14 @@ public class AgentRunStore {
       int responseBytes,
       String tokenJti) {}
 
-  /** The stored result of an earlier successful call with the same key. */
-  public record Stored(String requestSha256, String responseJson) {}
+  /** The stored result of an earlier successful call with the same key, and its segment. */
+  public record Stored(String requestSha256, String responseJson, int segmentNo) {}
 
   private static final String COLUMNS =
       "SELECT id, assessment_id, version_id, product_id, thread_id, graph, graph_version,"
           + " scope_table_version, subject_requirement_id, initiated_by, membership_id, status,"
           + " tool_calls, segment_no, segment_started_at, segment_ends_at, created_at, ended_at,"
-          + " row_version, unreviewed_requirements FROM agent_run";
+          + " row_version, unreviewed_requirements, end_reason, segments_lost FROM agent_run";
 
   private final TenantJdbc jdbc;
 
@@ -149,26 +151,63 @@ public class AgentRunStore {
         .optional();
   }
 
-  /** A run the expiry ended: identifiers only. */
-  public record Expired(UUID runId, UUID threadId) {}
-
   /**
-   * Fails running runs past their segment deadline in every tenant, audited in each run's tenant
-   * (V15 definer function, bounded, {@code SKIP LOCKED}); returns the runs it ended.
+   * A run the expiry ended, with what it is owed: identifiers only. {@code kind} is {@code cancel}
+   * (the run failed) or {@code stop} (a lost, acknowledged segment: the run is resumable, V20); a
+   * stop names its segment.
    */
-  public List<Expired> expireDue(int batch) {
-    return jdbc.sql("SELECT run_id, thread_id FROM expire_agent_runs(:b)")
-        .param("b", batch)
-        .query((rs, n) ->
-            new Expired(rs.getObject("run_id", UUID.class), rs.getObject("thread_id", UUID.class)))
-        .list();
+  public record Expired(UUID runId, UUID threadId, String kind, Integer segment, UUID generation) {
+
+    /** The owed row as just queued by the expiry (claim 1). */
+    public OwedCancel owed() {
+      return new OwedCancel(runId, threadId, 1, kind, segment, generation);
+    }
   }
 
   /**
-   * A cancel owed to the AI service for an expired run (V16): identifiers only, and the claim
-   * number that fences the settle (1 for a run {@link #expireDue} has just ended).
+   * Ends running runs past their segment deadline in every tenant, audited in each run's tenant
+   * (V15/V20 definer function, bounded, {@code SKIP LOCKED}): failed, or with {@code resumable}
+   * interrupted as lost when the AI service acknowledged the segment (ADR-0003 amendment 2).
    */
-  public record OwedCancel(UUID runId, UUID threadId, int claim) {}
+  public List<Expired> expireDue(int batch, boolean resumable) {
+    return jdbc.sql(
+            "SELECT run_id, thread_id, kind, segment_no, generation"
+                + " FROM expire_agent_runs(:b, :r)")
+        .param("b", batch)
+        .param("r", resumable)
+        .query((rs, n) -> expired(rs))
+        .list();
+  }
+
+  /** Fails lost runs nobody resumed within 7 days, or whose version closed (V20). */
+  public List<Expired> endLost(int batch) {
+    return jdbc.sql(
+            "SELECT run_id, thread_id, kind, segment_no, generation FROM end_lost_agent_runs(:b)")
+        .param("b", batch)
+        .query((rs, n) -> expired(rs))
+        .list();
+  }
+
+  private static Expired expired(ResultSet rs) throws SQLException {
+    return new Expired(
+        rs.getObject("run_id", UUID.class),
+        rs.getObject("thread_id", UUID.class),
+        rs.getString("kind"),
+        (Integer) rs.getObject("segment_no"),
+        rs.getObject("generation", UUID.class));
+  }
+
+  /**
+   * A cancel or stop owed to the AI service (V16, V20): identifiers only, and the claim number and
+   * generation that fence the settle.
+   */
+  public record OwedCancel(
+      UUID runId, UUID threadId, int claim, String kind, Integer segment, UUID generation) {
+
+    public boolean stop() {
+      return "stop".equals(kind);
+    }
+  }
 
   /**
    * Claims, in every tenant, due cancels still owed for expired runs (V16 definer function,
@@ -176,13 +215,18 @@ public class AgentRunStore {
    * tenant, on those past their attempt or age limit. Returns identifiers only, oldest first.
    */
   public List<OwedCancel> claimCancels(int batch) {
-    return jdbc.sql("SELECT run_id, thread_id, claim FROM claim_agent_run_cancels(:b)")
+    return jdbc.sql(
+            "SELECT run_id, thread_id, claim, kind, segment_no, generation"
+                + " FROM claim_agent_run_cancels(:b)")
         .param("b", batch)
         .query((rs, n) ->
             new OwedCancel(
                 rs.getObject("run_id", UUID.class),
                 rs.getObject("thread_id", UUID.class),
-                rs.getInt("claim")))
+                rs.getInt("claim"),
+                rs.getString("kind"),
+                (Integer) rs.getObject("segment_no"),
+                rs.getObject("generation", UUID.class)))
         .list();
   }
 
@@ -191,31 +235,103 @@ public class AgentRunStore {
    * (V16 definer function); a cancel re-claimed by another sweep since is left alone.
    */
   public void settleCancels(Collection<OwedCancel> confirmed, Collection<OwedCancel> unsent) {
+    settleCancels(confirmed, unsent, List.of());
+  }
+
+  /**
+   * As {@link #settleCancels(Collection, Collection)}, plus the stops the AI service answered 409
+   * STOPPING (the old worker is still running): not counted, due again in 2 minutes (V20).
+   */
+  public void settleCancels(
+      Collection<OwedCancel> confirmed,
+      Collection<OwedCancel> unsent,
+      Collection<OwedCancel> stopping) {
     jdbc.sql(
             "SELECT settle_agent_run_cancels(CAST(:c AS uuid[]), CAST(:cc AS integer[]),"
-                + " CAST(:u AS uuid[]), CAST(:uc AS integer[]))")
-        .param("c", confirmed.stream().map(OwedCancel::runId).toArray(UUID[]::new))
-        .param("cc", confirmed.stream().map(OwedCancel::claim).toArray(Integer[]::new))
-        .param("u", unsent.stream().map(OwedCancel::runId).toArray(UUID[]::new))
-        .param("uc", unsent.stream().map(OwedCancel::claim).toArray(Integer[]::new))
+                + " CAST(:cg AS uuid[]), CAST(:u AS uuid[]), CAST(:uc AS integer[]),"
+                + " CAST(:ug AS uuid[]), CAST(:s AS uuid[]), CAST(:sc AS integer[]),"
+                + " CAST(:sg AS uuid[]))")
+        .param("c", ids(confirmed))
+        .param("cc", claims(confirmed))
+        .param("cg", generations(confirmed))
+        .param("u", ids(unsent))
+        .param("uc", claims(unsent))
+        .param("ug", generations(unsent))
+        .param("s", ids(stopping))
+        .param("sc", claims(stopping))
+        .param("sg", generations(stopping))
         .query((rs, n) -> 1)
         .list();
   }
 
+  private static UUID[] ids(Collection<OwedCancel> owed) {
+    return owed.stream().map(OwedCancel::runId).toArray(UUID[]::new);
+  }
+
+  private static Integer[] claims(Collection<OwedCancel> owed) {
+    return owed.stream().map(OwedCancel::claim).toArray(Integer[]::new);
+  }
+
+  private static UUID[] generations(Collection<OwedCancel> owed) {
+    return owed.stream().map(OwedCancel::generation).toArray(UUID[]::new);
+  }
+
   /**
    * Records, in the bound tenant, that the AI service is owed a cancel for a run that ended failed
-   * or cancelled (V17: born claimed once and leased, so the expiry sweep retries it if it is not
-   * confirmed). False when one is already queued for the run.
+   * or cancelled in this transaction (V20 {@code queue_agent_run_cancel}: upgrades a pending stop,
+   * returns an existing cancel, or inserts one, born claimed once and leased, so the expiry sweep
+   * retries it if it is not confirmed). Returns the row the dispatch settles once confirmed.
    */
-  public boolean queueCancel(UUID runId, UUID threadId) {
-    return jdbc.sql(
-                "INSERT INTO agent_run_pending_cancel (run_id, tenant_id, thread_id)"
-                    + " VALUES (:r, :tenant, :t) ON CONFLICT DO NOTHING")
+  public OwedCancel queueCancel(UUID runId, UUID threadId) {
+    return jdbc.sql("SELECT claim, generation FROM queue_agent_run_cancel(:r, :t)")
+        .param("r", runId)
+        .param("t", threadId)
+        .query((rs, n) ->
+            new OwedCancel(
+                runId,
+                threadId,
+                rs.getInt("claim"),
+                "cancel",
+                null,
+                rs.getObject("generation", UUID.class)))
+        .single();
+  }
+
+  /** Whether a stop (or any owed row) is still pending for the run (V20; STOP_PENDING). */
+  public boolean stopPending(UUID runId) {
+    return Boolean.TRUE.equals(
+        jdbc.sql("SELECT check_agent_run_stop(:r)")
             .param("r", runId)
-            .param("tenant", tenant())
-            .param("t", threadId)
+            .query(Boolean.class)
+            .single());
+  }
+
+  /**
+   * Records that the AI service answered 202 to the start or resume of the run's current segment
+   * (V20: once per segment, only while running); false when the run left that segment.
+   */
+  public boolean acknowledge(UUID runId, int segment) {
+    return jdbc.sql(
+                "UPDATE agent_run SET segment_acknowledged_at = now() WHERE id = :id"
+                    + " AND status = 'running' AND segment_no = :s"
+                    + " AND segment_acknowledged_at IS NULL")
+            .param("id", runId)
+            .param("s", segment)
             .update()
         == 1;
+  }
+
+  /**
+   * A resume met a process still running an earlier segment: back to interrupted as lost, without
+   * counting a loss (V20); false when the run left that segment.
+   */
+  public boolean returnToLost(UUID runId, int segment) {
+    return Boolean.TRUE.equals(
+        jdbc.sql("SELECT return_agent_run_to_lost(:r, :s)")
+            .param("r", runId)
+            .param("s", segment)
+            .query(Boolean.class)
+            .single());
   }
 
   /** Moves a run to {@code to} from one of {@code from}; false when it was not in one of them. */
@@ -269,6 +385,19 @@ public class AgentRunStore {
 
   /** Resumes an interrupted run with a new 30-minute segment (database time). */
   public boolean resume(UUID runId) {
+    try {
+      return resumeRow(runId);
+    } catch (DataAccessException e) {
+      // V20: the database refuses a resume while the previous segment is still owed a stop.
+      if (DatabaseRefusals.reason(e).filter("agent_run_stop_pending"::equals).isPresent()) {
+        throw ApiException.conflict(
+            "STOP_PENDING", "The run's previous segment is still being stopped; try again later");
+      }
+      throw e;
+    }
+  }
+
+  private boolean resumeRow(UUID runId) {
     return jdbc.sql(
                 "UPDATE agent_run SET status = 'running', row_version = row_version + 1,"
                     + " unreviewed_requirements = NULL,"
@@ -315,12 +444,13 @@ public class AgentRunStore {
 
   public Optional<Stored> stored(UUID runId, String tool, UUID key) {
     return jdbc.sql(
-            "SELECT request_sha256, response_body::text FROM agent_tool_call WHERE run_id = :r"
-                + " AND tool = :t AND idempotency_key = :k AND outcome = 'success'")
+            "SELECT request_sha256, response_body::text, segment_no FROM agent_tool_call"
+                + " WHERE run_id = :r AND tool = :t AND idempotency_key = :k"
+                + " AND outcome = 'success'")
         .param("r", runId)
         .param("t", tool)
         .param("k", key)
-        .query((rs, n) -> new Stored(rs.getString(1), rs.getString(2)))
+        .query((rs, n) -> new Stored(rs.getString(1), rs.getString(2), rs.getInt(3)))
         .optional();
   }
 
@@ -432,7 +562,9 @@ public class AgentRunStore {
         rs.getObject("created_at", OffsetDateTime.class),
         rs.getObject("ended_at", OffsetDateTime.class),
         rs.getLong("row_version"),
-        unreviewed(rs.getArray("unreviewed_requirements")));
+        unreviewed(rs.getArray("unreviewed_requirements")),
+        rs.getString("end_reason"),
+        rs.getInt("segments_lost"));
   }
 
   private static List<String> unreviewed(java.sql.Array array) throws SQLException {

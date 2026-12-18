@@ -235,6 +235,11 @@ class ToolDispatcher {
     // Replay first: a stored result is returned even at a limit (review 1.6a L4).
     Optional<AgentRunStore.Stored> stored = store.stored(run.id(), tool.name(), attempt.key());
     if (stored.isPresent()) {
+      // A segment's end is never taken as the end of a later segment (ADR-0003 amendment 2,
+      // round 2 L2): an earlier segment's stored complete_run is refused, not replayed.
+      if ("complete_run".equals(tool.name()) && stored.get().segmentNo() != run.segmentNo()) {
+        throw refused("run_not_running");
+      }
       if (!stored.get().requestSha256().equals(attempt.sha256())) {
         throw ApiException.conflict(
             "IDEMPOTENCY_KEY_REUSED", "Idempotency-Key was used with a different request");
