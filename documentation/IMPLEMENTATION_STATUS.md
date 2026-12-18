@@ -141,7 +141,7 @@ Pre-requisites still open: B-03 launch geography (needed for 1.7), ADR-0014 IaC 
 - Deleting the L3 branch after #18 closed #19 instead of retargeting it, because the repository does not delete merged branches automatically. The branch was restored, #19 reopened and retargeted to `main`, and its CI re-run passed before the merge.
 - For the later PRs, each next PR was retargeted to `main` before its base branch was deleted. All 1.7 branches are deleted.
 
-### ADR-0003 amendment 2, increment R2 — The AI service's side of resuming a lost worker's run: **Implemented, in review (2026-12-18)**
+### ADR-0003 amendment 2, increment R2 — The AI service's side of resuming a lost worker's run: **Merged (2026-12-18; PR #39, merge `bf45f8a`)**
 
 | Item | Result |
 |---|---|
@@ -157,6 +157,7 @@ Pre-requisites still open: B-03 launch geography (needed for 1.7), ADR-0014 IaC 
 - `uv run pytest` (ai-orchestrator) → 471 passed, including `test_lost_segments.py` (13), the PostgreSQL fence and the mTLS stop route.
 - `./gradlew test --tests 'com.psc.core.agentrun*'` → 102 tests, 0 failures, including gate 16 (66 cases) and both end-to-end suites with the real AI service.
 - `make ci` → exit 0, "all gates passed": backend 546 tests, 0 failures; Python 471 + 163 + 43; Gitleaks no leaks; licence gate; Mermaid 42/42.
+- GitHub `make-ci` passed before the merge.
 
 **Not in R2 (R3):** turning the setting on; gate 21's AI case with PostgreSQL checkpoints in the test service (SIGKILL and SIGTERM, a stop handled in another process); the LLD update.
 
