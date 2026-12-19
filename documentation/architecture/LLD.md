@@ -309,7 +309,7 @@ Every 5 minutes: per tenant, take events committed up to the **snapshot horizon*
 | Output schema invalid | Gateway | 2 repair attempts; then `OUTPUT_INVALID`, item marked `assessor_review_required` |
 | Tool call 409/412 | Tool client | Re-read and re-propose once |
 | Worker task crash | Worker manager | Job `FAILED` with reason; never `COMPLETED`; coverage shows test not completed |
-| AI service killed mid-run (gate 21) | Core's segment deadline | Completed tool results stay in Core; the run stays `running` until its deadline, then `AgentRunExpiry` fails it; a new run adds no duplicate proposal or open review. Resuming the killed run is not supported (FR-AI-03 open gap) |
+| AI service killed mid-run (gate 21) | Core's segment deadline | Completed tool results stay in Core; the run stays `running` until its deadline, then `AgentRunExpiry` ends it `interrupted` (`segment_lost`) and owes the thread a stop (ADR-0003 amendment 2). A resume is refused with `STOP_PENDING` until a restarted AI service confirms the stop; the initiator's resume then continues the same thread from its PostgreSQL checkpoint, and a re-executed tool call replays by its key (no duplicate proposal or open review). A graceful shutdown (SIGTERM) keeps the thread open and takes the same path. A third lost segment, or 7 days without a resume, fails the run. Measured by gate 21 (`WorkflowRecoveryAiGateTest`, A1 SIGKILL, A2 SIGTERM) |
 | Parser crash / timeout | Stage retry | DLQ after 3; upload `failed` |
 | DB failover | Connection pool | Retries idempotent operations; outbox ensures events are not lost |
 | Queue poison message | DLQ alarm | Operator replay after fix (idempotent consumers) |

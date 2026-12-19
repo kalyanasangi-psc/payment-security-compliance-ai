@@ -178,6 +178,11 @@ psc:
     certificate-thumbprint: ${PSC_AGENT_RUNTIME_CERTIFICATE_THUMBPRINT:}
     connect-timeout: PT2S
     request-timeout: PT5S
+  # ADR-0003 amendment 2 (D-20, FR-AI-03): a run whose AI worker was lost ends interrupted
+  # (segment_lost) and is resumable once its stop is confirmed. Off in local/test (below), where the
+  # shared test contexts keep the failing path; the lost-segment and gate 21 tests turn it on.
+  agent-run:
+    resume-lost-segments: ${PSC_AGENT_RUN_RESUME_LOST_SEGMENTS:true}
   # OBO token signing key (ADR-0028 §3: its own key; Ed25519). Generated in memory in local/test;
   # required elsewhere until KMS signing (1.7). Base64 PKCS#8 private and X.509 public key.
   obo:
@@ -193,3 +198,6 @@ spring:
       on-profile: local | test
   flyway:
     enabled: true
+psc:
+  agent-run:
+    resume-lost-segments: false

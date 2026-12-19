@@ -141,6 +141,23 @@ Pre-requisites still open: B-03 launch geography (needed for 1.7), ADR-0014 IaC 
 - Deleting the L3 branch after #18 closed #19 instead of retargeting it, because the repository does not delete merged branches automatically. The branch was restored, #19 reopened and retargeted to `main`, and its CI re-run passed before the merge.
 - For the later PRs, each next PR was retargeted to `main` before its base branch was deleted. All 1.7 branches are deleted.
 
+### ADR-0003 amendment 2, increment R3 — Resuming lost runs turned on, gate 21 resumes from checkpoints: **In review (2026-12-19)**
+
+| Item | Result |
+|---|---|
+| Decision | ADR-0003 amendment 2 rev 4 (D-20); R3 plan approved 2026-12-19. |
+| Setting | `psc.agent-run.resume-lost-segments` (`PSC_AGENT_RUN_RESUME_LOST_SEGMENTS`) on by default; off in the `local \| test` profile, where `AgentRunLostSegmentTest` and gate 21's AI case turn it on. |
+| Test AI service | `testing.py`: `write-config --checkpoint-*` (PostgreSQL checkpoints, no TLS, test profile only), `init-checkpoints` (loopback only; role reset to login with no other privilege; schema applied as an administrator), `write-kek` (0600). `AiServiceProcess.useCheckpointDatabase()`: secrets created 0600 under the test's temporary directory; more credential variables stripped from the subprocess environment. |
+| Gate 21 AI case | `WorkflowRecoveryAiGateTest` rebuilt: A1 SIGKILL and A2 SIGTERM while `save_draft_finding` is blocked in Core. Both: thread still open, run `interrupted`/`segment_lost` after the deadline, resume 409 `STOP_PENDING`, the stop confirmed by the restarted service, resume 200, the same thread continues from its checkpoint, `save_draft_finding` replayed (1 success, 1 AI proposal, 0 duplicate reviews or keys), `segmentsLost` 1. Report: 2 cases, 0 lost, 0 duplicates, passed. |
+| Docs | LLD §13 row, RELEASE_GATES row 21 (FR-AI-03 gap closed; deployment precondition: `strategy: Recreate`, checkpoint TLS, KMS KEK), INTERNAL_TOOL_CONTRACTS §5, ADR-0003 R3 note. |
+| Security review | `security-reviewer`: no high or medium. L2–L7 fixed (secret files created 0600, KEK mode reset, admin password deleted in `finally`, role privileges reset, loopback-only set-up, wider environment filter); L1 recorded as the gate 21 deployment precondition. Fixes not re-reviewed. |
+
+**Requirements touched:** FR-AI-03 (closed), NFR-AVL-06/07 (gate 21).
+
+**Commands run and results:** `./gradlew test --tests 'com.psc.core.agentrun.WorkflowRecoveryAiGateTest'` → passed, report passed, 0 lost, 0 duplicates (before and after the review fixes). `uv run pytest tests/test_testing_checkpoints.py` → 5 passed (8 repeated runs after widening the test password characters to the fixture's `-` and `_`, which had failed one `make ci`). `make ci` → exit 0: backend 547 tests, 0 failures; Python 476 + 163 + 43 passed; Gitleaks no leaks; licence gate 874 packages, 0 not allowed; Mermaid 42/42.
+
+**Not covered:** a worker still alive in another process end to end (covered in-process by `test_lost_segments.py` and the checkpoint fence tests); a deployed environment (no manifests yet).
+
 ### ADR-0003 amendment 2, increment R2 — The AI service's side of resuming a lost worker's run: **Merged (2026-12-18; PR #39, merge `bf45f8a`)**
 
 | Item | Result |
@@ -199,7 +216,7 @@ Pre-requisites still open: B-03 launch geography (needed for 1.7), ADR-0014 IaC 
 **Not covered (listed in the reports):** outbox relay and consumers (ADR-0002 unbuilt), SQS redelivery, pod kill and database failover (AWS increment); expiry, pending-cancel and audit-batcher races are covered by their existing tests, not re-run under the gate.
 
 **Open:**
-- FR-AI-03: a killed AI worker's run does not resume. It fails at its segment deadline, and the user starts a new run. Resuming needs a contract and ADR change. ADR-0003 amendment 2 (rev 4) approved 2026-12-17 as D-20 after three security reviews (Q1 2 lost segments, Q2 7 days, Q3 no notification, Q4 `strategy: Recreate`); not yet implemented: R1 Core, R2 AI service, R3 gate 21 tests.
+- FR-AI-03: ~~a killed AI worker's run does not resume.~~ Closed by ADR-0003 amendment 2 (D-20): R1 (PR #36), R2 (PR #39) and R3 (2026-12-19, gate 21 A1/A2 resume from PostgreSQL checkpoints with no loss or duplicate).
 - LLD §13 says Core retries a run segment once, but the contract says Core never retries. This conflict is marked for review, not changed.
 
 **Known debt, recorded and not fixed:**
