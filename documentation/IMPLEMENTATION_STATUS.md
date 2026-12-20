@@ -141,7 +141,7 @@ Pre-requisites still open: B-03 launch geography (needed for 1.7), ADR-0014 IaC 
 - Deleting the L3 branch after #18 closed #19 instead of retargeting it, because the repository does not delete merged branches automatically. The branch was restored, #19 reopened and retargeted to `main`, and its CI re-run passed before the merge.
 - For the later PRs, each next PR was retargeted to `main` before its base branch was deleted. All 1.7 branches are deleted.
 
-### ADR-0003 amendment 2, increment R3 — Resuming lost runs turned on, gate 21 resumes from checkpoints: **In review (2026-12-19)**
+### ADR-0003 amendment 2, increment R3 — Resuming lost runs turned on, gate 21 resumes from checkpoints: **Merged (2026-12-20; PR #41, merge `b8817ca`)**
 
 | Item | Result |
 |---|---|
@@ -216,7 +216,7 @@ Pre-requisites still open: B-03 launch geography (needed for 1.7), ADR-0014 IaC 
 **Not covered (listed in the reports):** outbox relay and consumers (ADR-0002 unbuilt), SQS redelivery, pod kill and database failover (AWS increment); expiry, pending-cancel and audit-batcher races are covered by their existing tests, not re-run under the gate.
 
 **Open:**
-- FR-AI-03: ~~a killed AI worker's run does not resume.~~ Closed by ADR-0003 amendment 2 (D-20): R1 (PR #36), R2 (PR #39) and R3 (2026-12-19, gate 21 A1/A2 resume from PostgreSQL checkpoints with no loss or duplicate).
+- FR-AI-03: ~~a killed AI worker's run does not resume.~~ Closed by ADR-0003 amendment 2 (D-20): R1 (PR #36), R2 (PR #39) and R3 (PR #41, 2026-12-20; gate 21 A1/A2 resume from PostgreSQL checkpoints with no loss or duplicate).
 - LLD §13 says Core retries a run segment once, but the contract says Core never retries. This conflict is marked for review, not changed.
 
 **Known debt, recorded and not fixed:**
