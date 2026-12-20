@@ -53,6 +53,9 @@ final class AiServiceProcess implements AutoCloseable {
   private final TestCa.Pem client;
   private final List<String> out = Collections.synchronizedList(new ArrayList<>());
   private Process process;
+  // PostgreSQL checkpoints (ADR-0003 amendment 2, R3): set once by useCheckpointDatabase(), then
+  // every start uses the same database and KEK, so a restarted service resumes the old threads.
+  private List<String> checkpointArgs = List.of();
 
   /** Certificates and reserved ports; nothing runs yet. */
   AiServiceProcess() {
@@ -77,50 +80,142 @@ final class AiServiceProcess implements AutoCloseable {
   }
 
   /**
+   * From now on the service keeps its checkpoints in a {@code psc_checkpoints} database of the test
+   * PostgreSQL (role with DML only, schema applied as an administrator), encrypted under one KEK
+   * file that every start reuses. Secrets are random, written 0600 under {@link #dir} and deleted
+   * on {@link #close()}.
+   */
+  void useCheckpointDatabase() throws IOException, InterruptedException {
+    var postgres = com.psc.core.support.Containers.POSTGRES;
+    Path secrets = Files.createDirectories(dir.resolve("checkpoints"));
+    Path admin = privateFile(secrets.resolve("admin-password"), postgres.getPassword());
+    Path role =
+        privateFile(
+            secrets.resolve("role-password"), java.util.HexFormat.of().formatHex(randomBytes(24)));
+    Path kek = secrets.resolve("kek");
+    String host = postgres.getHost();
+    String dbPort =
+        String.valueOf(
+            postgres.getMappedPort(
+                org.testcontainers.postgresql.PostgreSQLContainer.POSTGRESQL_PORT));
+    try {
+      run(
+          List.of(
+              uv(),
+              "run",
+              "--frozen",
+              "--project",
+              AI_PROJECT.toString(),
+              "python",
+              "-I",
+              "-m",
+              "psc_ai_orchestrator.testing",
+              "init-checkpoints",
+              "--host",
+              host,
+              "--port",
+              dbPort,
+              "--admin-user",
+              postgres.getUsername(),
+              "--admin-password-file",
+              admin.toString(),
+              "--admin-database",
+              postgres.getDatabaseName(),
+              "--role-password-file",
+              role.toString()));
+      run(
+          List.of(
+              uv(),
+              "run",
+              "--frozen",
+              "--project",
+              AI_PROJECT.toString(),
+              "python",
+              "-I",
+              "-m",
+              "psc_ai_orchestrator.testing",
+              "write-kek",
+              "--out",
+              kek.toString()));
+    } finally {
+      Files.deleteIfExists(admin);
+    }
+    checkpointArgs =
+        List.of(
+            "--checkpoint-host",
+            host,
+            "--checkpoint-port",
+            dbPort,
+            "--checkpoint-password-file",
+            role.toString(),
+            "--checkpoint-kek-file",
+            kek.toString());
+  }
+
+  private static byte[] randomBytes(int n) {
+    byte[] bytes = new byte[n];
+    new java.security.SecureRandom().nextBytes(bytes);
+    return bytes;
+  }
+
+  private static Path privateFile(Path path, String value) throws IOException {
+    // Created 0600 before anything is written; the AI service refuses any other mode anyway.
+    Files.createFile(
+        path,
+        java.nio.file.attribute.PosixFilePermissions.asFileAttribute(
+            java.nio.file.attribute.PosixFilePermissions.fromString("rw-------")));
+    Files.writeString(path, value);
+    return path;
+  }
+
+  /**
    * Starts the service with the fake model in {@code mode} and the given script (JSON), and waits
    * for its readiness line.
    */
   void start(String mode, String script) throws IOException, InterruptedException {
     Path scriptFile = Files.writeString(dir.resolve("fake-script.json"), script);
     Path config = dir.resolve("ai.toml");
-    run(
-        List.of(
-            uv(),
-            "run",
-            "--frozen",
-            "--project",
-            AI_PROJECT.toString(),
-            "python",
-            "-I",
-            "-m",
-            "psc_ai_orchestrator.testing",
-            "write-config",
-            "--out",
-            config.toString(),
-            "--ca",
-            ca.toString(),
-            "--server-cert",
-            server.certificate().toString(),
-            "--server-key",
-            server.key().toString(),
-            "--client-cert",
-            client.certificate().toString(),
-            "--client-key",
-            client.key().toString(),
-            "--core-subject",
-            CORE_SUBJECT,
-            "--core-host",
-            "localhost",
-            "--core-port",
-            String.valueOf(toolPort),
-            "--port",
-            String.valueOf(port),
-            "--ready-file",
-            dir.resolve("ai.ready.json").toString(),
-            "--fake-mode",
-            mode,
-            "--fake-script",
-            scriptFile.toString()));
+    List<String> write =
+        new ArrayList<>(
+            List.of(
+                uv(),
+                "run",
+                "--frozen",
+                "--project",
+                AI_PROJECT.toString(),
+                "python",
+                "-I",
+                "-m",
+                "psc_ai_orchestrator.testing",
+                "write-config",
+                "--out",
+                config.toString(),
+                "--ca",
+                ca.toString(),
+                "--server-cert",
+                server.certificate().toString(),
+                "--server-key",
+                server.key().toString(),
+                "--client-cert",
+                client.certificate().toString(),
+                "--client-key",
+                client.key().toString(),
+                "--core-subject",
+                CORE_SUBJECT,
+                "--core-host",
+                "localhost",
+                "--core-port",
+                String.valueOf(toolPort),
+                "--port",
+                String.valueOf(port),
+                "--ready-file",
+                dir.resolve("ai.ready.json").toString(),
+                "--fake-mode",
+                mode,
+                "--fake-script",
+                scriptFile.toString()));
+    write.addAll(checkpointArgs);
+    run(write);
 
     process =
         withoutCredentials(
@@ -256,13 +351,18 @@ final class AiServiceProcess implements AutoCloseable {
     assertThat(p.exitValue()).as("%s%n%s", command, Files.readString(log)).isZero();
   }
 
-  /** Only the fake model is used: cloud and other credentials are not passed on. */
+  /**
+   * Only the fake model is used: cloud, database, package-index and other credentials are not
+   * passed on (by name; the checkpoint database's own secrets are files under {@link #dir}).
+   */
   private static ProcessBuilder withoutCredentials(ProcessBuilder builder) {
     builder
         .environment()
         .keySet()
         .removeIf(name ->
-            name.matches("(?i).*(AWS|AZURE|GOOGLE|TOKEN|SECRET|PASSWORD|CREDENTIAL|API_KEY).*"));
+            name.matches(
+                "(?i).*(AWS|AZURE|GOOGLE|TOKEN|SECRET|PASSWORD|PASSFILE|CREDENTIAL|API_KEY"
+                    + "|DATABASE_URL).*|(?i)PG.*|(?i)UV_INDEX.*|(?i).*_PAT"));
     return builder;
   }
 
