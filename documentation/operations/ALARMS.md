@@ -81,7 +81,9 @@ be built yet.
 | D-05 | Core logs: `Audit anchoring failed`, `Audit batching failed for chain`, `Audit batcher lock held elsewhere for … consecutive runs` (`AuditBatcher`); `Audit batch run failed` (`AuditBatchJob`) | **Yes** (log lines) | ≥ 1 in 15 min | P2 | The batcher is failing; D-01 will follow |
 | D-06 | Evidence bucket replication to the DR region (ADR-0024; NFR-AVL-05) | Needs S3 replication metrics | Replication latency > 15 min, or failed operations > 0 | P2 | DR evidence is falling behind |
 | D-07 | Cross-region snapshot copies of **both** the business and the checkpoint databases (ADR-0024, ADR-0021 rev 2) | Needs AWS Backup or RDS events | No completed copy within 60 min minus the copy time | P1 | The region-loss RPO of 1 h is at risk |
-| D-08 | Messages older than 15 min in any dead-letter queue (NFR-OBS-06, LLD) | Needs SQS | Age of oldest message > 15 min | P2 | Stuck work |
+| D-08 | Messages older than 15 min in any dead-letter queue (NFR-OBS-06, LLD). Local queue (V23): gauges `psc.events.queue.dead{queue}` and `psc.events.queue.dead_oldest_age{queue}` (`EventBacklogMetrics`) | **Partly.** Local queue: registered in Micrometer, not exported (G-05). SQS: needs the SQS adapter, whose DLQ metrics replace these gauges | SQS: age of oldest DLQ message > 15 min. Local queue: `psc.events.queue.dead` **increased** over 15 min on any queue (dead messages are kept 90 days with no redrive yet, so an age condition would stay firing and hide new dead letters) | P2 | Stuck work: a consumer cannot handle these events. Find the cause from the `eventDeadLettered` audit events (queue, type, reason). Redrive or deletion of dead messages needs an operator procedure (G-01) |
+| D-11 | Outbox relay lag (ADR-0002; V23): gauges `psc.events.outbox.unrelayed` and `psc.events.outbox.oldest_age` (age of the oldest unrelayed outbox event, all tenants), and the heartbeat `psc.events.backlog.last_success` | **Partly.** Registered in Micrometer, not exported (G-05) | **Maximum across Core pods** of `psc.events.outbox.oldest_age` > 5 min; or no Core pod has read the backlog recently: `now −` the **maximum across pods** of the heartbeat > 3 × `psc.events.metrics-interval` (default 30 s, so > 90 s). The aggregates are database-wide, so one reading pod is enough; the heartbeat is NaN (no data) until a pod's first read; missing data breaching | P2 | The relay has stopped or cannot keep up: domain events are written but not delivered. Check the `Domain-event job failed` warnings, the `psc-events` pool and the `psc_events` credential |
+| D-12 | Consumer lag (V23): `psc.events.queue.ready_oldest_age{queue}`, how long the oldest deliverable message of an active tenant has been waiting (messages under a lease, in backoff or of an inactive tenant are not counted) | **Partly.** Registered in Micrometer, not exported (G-05) | **Maximum across Core pods** > 15 min on any queue | P2 | The dispatcher for that queue has stopped or is failing every attempt; messages will dead-letter at the sixth receive (D-08) |
 
 ## Availability and capacity alarms (A-)
 
@@ -109,6 +111,8 @@ be built yet.
 - **G-05.** A metrics exporter for Core (OTLP registry or the OTel Java agent, ADR-0013), plus:
   - min-across-pods aggregation and a count of reporting pods;
   - a test that `psc.security.role_guard.last_success` arrives in CloudWatch under the agreed name.
+  - the same for the event backlog gauges of D-08, D-11 and D-12 (`psc.events.*`; each Core pod reports
+    the same database-wide aggregates, so the alarms take the maximum across pods).
 - **G-06.** EventBridge input transformers and the tenant-key inventory lookup (S-02, S-03, S-12).
 - **G-07.** CRL state gauges per listener, refreshed on a timer whatever the traffic (S-05).
 - **G-08.** Metrics for the NFR-OBS-05 security events and the AI workflow success rate.

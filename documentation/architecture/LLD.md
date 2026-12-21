@@ -315,6 +315,7 @@ Every 5 minutes: per tenant, take events committed up to the **snapshot horizon*
 | Outbox relay stops after publishing, before marking (gate 21 O1) | Relay lease (30 s) | The events are published again after the lease; the queue's message id and the consumer's ledger absorb the repeat (V21) |
 | Consumer crashes after committing its effect, before deleting the message (gate 21 O2) | Visibility lease | Redelivered; the consumer's ledger entry, committed with the effect, skips it |
 | Queue poison message | DLQ alarm | Dead-lettered at the sixth receive (`max_receives_exceeded`) or at once when the envelope does not match its row (`invalid_envelope`), audited as `eventDeadLettered` in the event's tenant (V21, local queue); operator replay after fix (idempotent consumers). The DLQ alarm comes with SQS |
+| Relay or consumer stalls (no error on the request path) | Backlog gauges (V23) | `EventBacklogMetrics` reports the age of the oldest unrelayed outbox event and of the oldest ready message per queue, and a heartbeat; alarms D-11 and D-12 (`operations/ALARMS.md`) |
 
 ## 14. Open items
 
