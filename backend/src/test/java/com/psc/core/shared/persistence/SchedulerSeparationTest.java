@@ -44,6 +44,7 @@ class SchedulerSeparationTest {
   private static final String AGENT_RUN = "agentRunScheduler";
   private static final String AUDIT_BATCH = "auditBatchScheduler";
   private static final String ROLE_GUARD_SCHEDULER = "roleGuardScheduler";
+  private static final String EVENTS = "eventScheduler";
 
   private static final String HOUSEKEEPING = "com.psc.core.shared.persistence.Housekeeping.purge";
   private static final String REVIEW_EXPIRY = "com.psc.core.review.internal.ReviewExpiry.requeue";
@@ -53,6 +54,10 @@ class SchedulerSeparationTest {
       "com.psc.core.packregistry.internal.persistence.PackAdminRoleGuard.recheck";
   private static final String AGENT_RUN_EXPIRY =
       "com.psc.core.agentrun.internal.AgentRunExpiry.expire";
+
+  /** The outbox relay (V21); the consumers' dispatch is scheduled on the same scheduler in code. */
+  private static final String OUTBOX_RELAY = "com.psc.core.shared.events.OutboxRelay.sweep";
+
   private static final String AUDIT_BATCH_JOB =
       "com.psc.core.audit.internal.merkle.AuditBatchJob.run";
 
@@ -62,7 +67,8 @@ class SchedulerSeparationTest {
           REVIEW_EXPIRY, DEFAULT,
           ADMIN_SESSIONS, DEFAULT,
           ROLE_GUARD, ROLE_GUARD_SCHEDULER,
-          AGENT_RUN_EXPIRY, AGENT_RUN);
+          AGENT_RUN_EXPIRY, AGENT_RUN,
+          OUTBOX_RELAY, EVENTS);
 
   /** Audit batching off: the application's usual test context. */
   @Nested
@@ -73,7 +79,7 @@ class SchedulerSeparationTest {
     @Test
     void unnamedJobsRunOnTheDefaultPoolAndAgentRunExpiryOnItsOwn() throws Exception {
       assertThat(context.getBeansOfType(TaskScheduler.class).keySet())
-          .containsExactlyInAnyOrder(DEFAULT, AGENT_RUN, ROLE_GUARD_SCHEDULER);
+          .containsExactlyInAnyOrder(DEFAULT, AGENT_RUN, ROLE_GUARD_SCHEDULER, EVENTS);
       assertThat(routing(context)).isEqualTo(DEFAULT_JOBS);
       assertThat(scheduler(context, DEFAULT).getPoolSize()).isEqualTo(SchedulingConfig.POOL_SIZE);
       // The schedulers (also Executors) leave Boot's application task executor in place.
@@ -123,7 +129,7 @@ class SchedulerSeparationTest {
     @Test
     void batchingKeepsItsOwnSchedulerAndUnnamedJobsStayOnTheDefault() throws Exception {
       assertThat(context.getBeansOfType(TaskScheduler.class).keySet())
-          .containsExactlyInAnyOrder(DEFAULT, AGENT_RUN, AUDIT_BATCH, ROLE_GUARD_SCHEDULER);
+          .containsExactlyInAnyOrder(DEFAULT, AGENT_RUN, AUDIT_BATCH, ROLE_GUARD_SCHEDULER, EVENTS);
       Map<String, String> expected = new HashMap<>(DEFAULT_JOBS);
       expected.put(AUDIT_BATCH_JOB, AUDIT_BATCH);
       assertThat(routing(context)).isEqualTo(expected);

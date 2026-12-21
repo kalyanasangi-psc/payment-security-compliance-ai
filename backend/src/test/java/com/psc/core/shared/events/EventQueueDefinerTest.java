@@ -1,0 +1,271 @@
+package com.psc.core.shared.events;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+import com.psc.core.support.Fixtures;
+import com.psc.core.support.IntegrationTest;
+import java.sql.Connection;
+import java.sql.PreparedStatement;
+import java.sql.ResultSet;
+import java.sql.SQLException;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.UUID;
+import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.TestInstance;
+
+/**
+ * The V21 queue definers, called as psc_app (security review of the outbox relay): receipts fence
+ * every settle, only events under a relay lease are enqueued or marked, the ledger takes only a
+ * message of the caller's tenant that it holds, a tenant that is not active is never received or
+ * bound, and returned messages are not counted. Uses its own queue name and cleans up its rows.
+ */
+@TestInstance(TestInstance.Lifecycle.PER_CLASS)
+class EventQueueDefinerTest extends IntegrationTest {
+
+  private static final String QUEUE = "test.definers";
+
+  private Fixtures.Tenant tenant;
+  private Fixtures.Tenant other;
+  private Fixtures.Tenant suspended;
+  private final List<UUID> events = new ArrayList<>();
+
+  @BeforeAll
+  void tenants() {
+    tenant = Fixtures.tenant("Queue definers A");
+    other = Fixtures.tenant("Queue definers B");
+    suspended = Fixtures.tenant("Queue definers C");
+    Fixtures.suspend(suspended);
+  }
+
+  @AfterAll
+  void cleanUp() {
+    for (UUID event : events) {
+      Fixtures.exec("DELETE FROM psc.event_message WHERE message_id = ?", event);
+      Fixtures.exec("DELETE FROM psc.consumed_event WHERE event_id = ?", event);
+      Fixtures.exec("DELETE FROM psc.outbox_event WHERE id = ?", event);
+    }
+  }
+
+  /** An outbox event written directly (superuser), optionally under a live relay lease. */
+  private UUID event(Fixtures.Tenant in, boolean leased) {
+    UUID id = UUID.randomUUID();
+    Fixtures.exec(
+        "INSERT INTO psc.outbox_event (id, tenant_id, event_type, subject_kind, subject_id,"
+            + " envelope, relay_claimed_until) VALUES (?, ?, 'assessment.created', 'assessment',"
+            + " 'x', jsonb_build_object('schemaVersion', '1.0', 'eventId', ?::text), "
+            + (leased ? "now() + interval '1 minute'" : "NULL")
+            + ")",
+        id,
+        in.id(),
+        id.toString());
+    events.add(id);
+    return id;
+  }
+
+  private static long scalar(Connection c, String sql, Object... args) throws SQLException {
+    try (PreparedStatement s = c.prepareStatement(sql)) {
+      for (int i = 0; i < args.length; i++) {
+        s.setObject(i + 1, args[i]);
+      }
+      try (ResultSet rs = s.executeQuery()) {
+        rs.next();
+        Object v = rs.getObject(1);
+        if (v == null) {
+          return -1;
+        }
+        if (v instanceof Boolean b) {
+          return b ? 1 : 0;
+        }
+        return v instanceof Number n ? n.longValue() : 0; // set_config answers text
+      }
+    }
+  }
+
+  private static String array(UUID... ids) {
+    List<String> s = new ArrayList<>();
+    for (UUID id : ids) {
+      s.add(id.toString());
+    }
+    return "{" + String.join(",", s) + "}";
+  }
+
+  /** Receives the queue as psc_app; returns (message, receipt) pairs. */
+  private static List<UUID[]> receive(Connection app) throws SQLException {
+    List<UUID[]> got = new ArrayList<>();
+    try (PreparedStatement s =
+        app.prepareStatement(
+            "SELECT message_id, receipt FROM psc.receive_event_messages(?, 100, 30)")) {
+      s.setString(1, QUEUE);
+      try (ResultSet rs = s.executeQuery()) {
+        while (rs.next()) {
+          got.add(new UUID[] {rs.getObject(1, UUID.class), rs.getObject(2, UUID.class)});
+        }
+      }
+    }
+    return got;
+  }
+
+  private static void visible(UUID event) {
+    Fixtures.exec(
+        "UPDATE psc.event_message SET visible_at = now() - interval '1 second'"
+            + " WHERE queue = ? AND message_id = ?",
+        QUEUE,
+        event);
+  }
+
+  @Test
+  void onlyLeasedEventsAreEnqueuedOrMarked() throws Exception {
+    UUID unleased = event(tenant, false);
+    try (Connection app = Fixtures.asApp()) {
+      assertThat(
+              scalar(
+                  app, "SELECT psc.enqueue_event_messages(?, ?::uuid[])", QUEUE, array(unleased)))
+          .isZero();
+      assertThat(scalar(app, "SELECT psc.relay_outbox_mark(?::uuid[])", array(unleased))).isZero();
+      UUID leased = event(tenant, true);
+      assertThat(
+              scalar(app, "SELECT psc.enqueue_event_messages(?, ?::uuid[])", QUEUE, array(leased)))
+          .isEqualTo(1);
+      assertThat(scalar(app, "SELECT psc.relay_outbox_mark(?::uuid[])", array(leased)))
+          .isEqualTo(1);
+    }
+    assertThat(
+            Fixtures.count(
+                "SELECT count(*) FROM psc.outbox_event WHERE id = ? AND relayed_at IS NULL",
+                unleased))
+        .isEqualTo(1);
+  }
+
+  @Test
+  void staleReceiptsSettleNothing() throws Exception {
+    UUID e = event(tenant, true);
+    try (Connection app = Fixtures.asApp()) {
+      scalar(app, "SELECT psc.enqueue_event_messages(?, ?::uuid[])", QUEUE, array(e));
+      UUID first = receive(app).stream().filter(m -> m[0].equals(e)).findFirst().orElseThrow()[1];
+      visible(e);
+      UUID second = receive(app).stream().filter(m -> m[0].equals(e)).findFirst().orElseThrow()[1];
+      assertThat(scalar(app, "SELECT psc.delete_event_message(?, ?, ?)", QUEUE, e, first)).isZero();
+      assertThat(scalar(app, "SELECT psc.release_event_message(?, ?, ?, 0)", QUEUE, e, first))
+          .isZero();
+      assertThat(
+              scalar(
+                  app,
+                  "SELECT psc.dead_letter_event_message(?, ?, ?, 'invalid_envelope')",
+                  QUEUE,
+                  e,
+                  first))
+          .isZero();
+      assertThat(
+              scalar(
+                  app,
+                  "SELECT psc.return_event_messages(?, ?::uuid[], ?::uuid[])",
+                  QUEUE,
+                  array(e),
+                  array(first)))
+          .isZero();
+      try (PreparedStatement s =
+          app.prepareStatement("SELECT psc.event_message_tenant(?, ?, ?)::text")) {
+        s.setString(1, QUEUE);
+        s.setObject(2, e);
+        s.setObject(3, first);
+        try (ResultSet rs = s.executeQuery()) {
+          rs.next();
+          assertThat(rs.getString(1)).isNull();
+        }
+        s.setObject(3, second);
+        try (ResultSet rs = s.executeQuery()) {
+          rs.next();
+          assertThat(rs.getString(1)).isEqualTo(tenant.id().toString());
+        }
+      }
+      assertThat(scalar(app, "SELECT psc.delete_event_message(?, ?, ?)", QUEUE, e, second))
+          .isEqualTo(1);
+    }
+  }
+
+  @Test
+  void theLedgerTakesOnlyAHeldMessageOfTheCallersTenant() throws Exception {
+    UUID e = event(tenant, true);
+    try (Connection app = Fixtures.asApp()) {
+      scalar(app, "SELECT psc.enqueue_event_messages(?, ?::uuid[])", QUEUE, array(e));
+      UUID receipt = receive(app).stream().filter(m -> m[0].equals(e)).findFirst().orElseThrow()[1];
+      app.setAutoCommit(false);
+      // Another tenant cannot write the event into its ledger to suppress it (review M1).
+      scalar(app, "SELECT set_config('app.tenant_id', ?, true)", other.id().toString());
+      assertThatThrownBy(
+              () -> scalar(app, "SELECT psc.record_consumed_event(?, ?, ?)", QUEUE, e, receipt))
+          .hasMessageContaining("psc:event_not_held");
+      app.rollback();
+      // Nor the owning tenant without holding the message.
+      scalar(app, "SELECT set_config('app.tenant_id', ?, true)", tenant.id().toString());
+      assertThatThrownBy(() ->
+              scalar(app, "SELECT psc.record_consumed_event(?, ?, ?)", QUEUE, e, UUID.randomUUID()))
+          .hasMessageContaining("psc:event_not_held");
+      app.rollback();
+      scalar(app, "SELECT set_config('app.tenant_id', ?, true)", tenant.id().toString());
+      assertThat(scalar(app, "SELECT psc.record_consumed_event(?, ?, ?)", QUEUE, e, receipt))
+          .isEqualTo(1);
+      assertThat(scalar(app, "SELECT psc.record_consumed_event(?, ?, ?)", QUEUE, e, receipt))
+          .isZero();
+      app.commit();
+      // A direct insert is not allowed at all.
+      scalar(app, "SELECT set_config('app.tenant_id', ?, true)", tenant.id().toString());
+      assertThatThrownBy(() ->
+              app.createStatement()
+                  .execute(
+                      "INSERT INTO psc.consumed_event (consumer, event_id, tenant_id) VALUES ('"
+                          + QUEUE
+                          + "', '"
+                          + UUID.randomUUID()
+                          + "', '"
+                          + tenant.id()
+                          + "')"))
+          .hasMessageContaining("permission denied");
+      app.rollback();
+    }
+  }
+
+  @Test
+  void anInactiveTenantsMessagesWaitUncounted() throws Exception {
+    UUID e = event(suspended, true);
+    try (Connection app = Fixtures.asApp()) {
+      assertThat(scalar(app, "SELECT psc.enqueue_event_messages(?, ?::uuid[])", QUEUE, array(e)))
+          .isEqualTo(1);
+      assertThat(receive(app)).noneMatch(m -> m[0].equals(e));
+    }
+    assertThat(
+            Fixtures.count(
+                "SELECT receive_count FROM psc.event_message WHERE queue = ? AND message_id = ?",
+                QUEUE,
+                e))
+        .isZero();
+  }
+
+  @Test
+  void returnedMessagesAreNotCounted() throws Exception {
+    UUID e = event(tenant, true);
+    try (Connection app = Fixtures.asApp()) {
+      scalar(app, "SELECT psc.enqueue_event_messages(?, ?::uuid[])", QUEUE, array(e));
+      UUID receipt = receive(app).stream().filter(m -> m[0].equals(e)).findFirst().orElseThrow()[1];
+      assertThat(
+              scalar(
+                  app,
+                  "SELECT psc.return_event_messages(?, ?::uuid[], ?::uuid[])",
+                  QUEUE,
+                  array(e),
+                  array(receipt)))
+          .isEqualTo(1);
+    }
+    assertThat(
+            Fixtures.count(
+                "SELECT receive_count FROM psc.event_message WHERE queue = ? AND message_id = ?"
+                    + " AND visible_at <= now() AND receipt IS NULL",
+                QUEUE,
+                e))
+        .isZero();
+  }
+}

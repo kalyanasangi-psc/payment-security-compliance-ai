@@ -125,6 +125,8 @@ Columns: owner module · T = tenant-scoped · versioning · retention class (§5
 |---|---|---|---|---|---|---|
 | Audit Event | audit | ✓ / platform | Append-only | R-AUD | Confidential | actor, action, subject, outcome, correlation_id, merkle batch |
 | Outbox Event *(added, ADR-0002)* | each module | ✓ | Append-only, purged after relay | R-OPS | Internal | common-event payload |
+| Event Message *(added, V21)* | shared events | ✓ | Local queue (SQS semantics): leased, deleted on consumption, dead-lettered after 5 receives | R-OPS (dead messages) | Internal | queue, message id, tenant (from the outbox row), envelope copy, receipt, receive count |
+| Consumed Event *(added, V21)* | shared events | ✓ | Idempotency ledger per consumer | R-OPS | Internal | consumer, event id, tenant, time |
 | LLM Trace *(added, ADR-0013)* | ai (stored in Core) | ✓ | Append-only | R-LLM | Restricted | prompt/response (**E**), model, tokens, cost |
 
 Total: the 52 entities of P12-S59 plus 11 supporting entities (10 marked *added*, 1 *projection*).
@@ -153,7 +155,9 @@ Implemented in `backend/src/main/resources/db/migration/` (Flyway, schema `psc`)
 | `webauthn_credential` | Per user (no tenant); FORCE RLS `own_credentials` on `app.user_id`; public key material only (attested credential data, counter, AAGUID, transports); status active/suspended/revoked |
 | `step_up_challenge` | Per user and tenant (RLS on both); bound to session hash, membership, purpose, action, resource and digest; single-use (`used_at`), TTL 120 s, purged an hour after expiry |
 | `stepup_recovery_request` | Tenant RLS (home tenant of the requester); one open request per user; requester cannot decide (CHECK); 24 h cool-down via `eligible_at` |
-| `outbox_event` | Tenant RLS; app role INSERT only; envelopes follow `common-event.schema.json` (ids only) |
+| `outbox_event` | Tenant RLS; app role INSERT only; envelopes follow `common-event.schema.json` (ids only). V21: `relay_claimed_until` lease; read, marked and purged only by the relay definers (`relay_outbox_claim`, `relay_outbox_mark`, `purge_event_tables`) |
+| `event_message` | Tenant RLS; no app-role privilege; reached only through the definers `enqueue_event_messages` (copies from the outbox row), `receive_event_messages`, `delete_event_message`, `release_event_message`, `return_event_messages`, `dead_letter_event_message` (receipt-fenced) and `event_message_tenant` (the system binding's tenant lookup) |
+| `consumed_event` | Tenant RLS; key (consumer, tenant, event); app role SELECT in its own tenant only; written only by `record_consumed_event` (bound tenant, a held message of that tenant on the consumer's queue); purged after 90 days by `purge_event_tables` |
 | Invitations | `guest`, `approved_by`, `scope`, `valid_to`, `cancelled_at`; ASCII emails; members bound to the tenant IdP, guests to the email + platform-verified domain of the guest's IdP |
 | `identity_provider.verified_domains` | Email domains the platform verified for the IdP; required for guest acceptance (TM-59) |
 | Definer functions | `my_guest_invitations()`, `accept_guest_invitation(id, correlation)` (writes membership, audit and outbox in the inviting tenant atomically; re-activates an expired guest membership), `approve_step_up_recovery(...)` (checks the approver is an active tenant-wide org_admin and the requester's home membership), `tenant_member_credential_status()`, `purge_step_up_challenges(batch)`; owner-only write policies exist solely for these functions |

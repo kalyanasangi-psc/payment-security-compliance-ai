@@ -36,7 +36,7 @@ Bedrock calls in local tests use the fake LLM by default; real-model runs are ex
 | Pack | Schema, cross-reference, rule regression, compatibility | `psc-pack validate / lint / test / compat` | Pack pipeline (gates 18, 19) |
 | Security | SAST, SCA, secrets, container/IaC, DAST, isolation suite, SSRF, confused-deputy, authorization, worker isolation, pen test | Semgrep (permissive rules), Trivy/OSV, Gitleaks, Checkov, ZAP (staging), custom suites | Gates 1–6, 16, 24 |
 | AI evaluation | Scope, applicability, planning, validation, findings, false compliance, citations, injection, leakage, regression | Expert-reviewed datasets; harness (Promptfoo/Ragas/DeepEval after evaluation) | Gates 8–17 |
-| Resilience | Fault injection (pod, worker, DB failover), replay, DLQ | Chaos tests | Gate 21 |
+| Resilience | Fault injection (pod, worker, DB failover), replay, DLQ | Chaos tests; locally `WorkflowRecoveryGateTest`, `WorkflowRecoveryAiGateTest`, `OutboxRecoveryGateTest` (relay and consumer faults, DLQ, tampered envelope) and the pipeline's `test_recovery_gate.py` | Gate 21 |
 | Performance / load | API, AI, ingestion, testing jobs | k6 or Gatling | Gate 23 |
 | DR | Region restore with replica keys | DR runbook | Gate 22 |
 | Accessibility | WCAG 2.2 AA | axe-core + manual audit | NFR-UX-01 |

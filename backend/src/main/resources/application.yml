@@ -183,6 +183,13 @@ psc:
   # shared test contexts keep the failing path; the lost-segment and gate 21 tests turn it on.
   agent-run:
     resume-lost-segments: ${PSC_AGENT_RUN_RESUME_LOST_SEGMENTS:true}
+  # Domain events (ADR-0002, V21): the outbox relay and the consumers' dispatch. The transport is
+  # the local PostgreSQL queue until the SQS adapter exists (any other value is refused).
+  events:
+    transport: ${PSC_EVENTS_TRANSPORT:local}
+    relay-interval: ${PSC_EVENTS_RELAY_INTERVAL:PT1S}
+    relay-lease-seconds: 30
+    dispatch-interval: ${PSC_EVENTS_DISPATCH_INTERVAL:PT1S}
   # OBO token signing key (ADR-0028 §3: its own key; Ed25519). Generated in memory in local/test;
   # required elsewhere until KMS signing (1.7). Base64 PKCS#8 private and X.509 public key.
   obo:
@@ -201,3 +208,15 @@ spring:
 psc:
   agent-run:
     resume-lost-segments: false
+
+---
+# Tests run the relay and the dispatch explicitly: every test context shares one database, so a
+# background relay in one cached context would race another test's fault injection.
+spring:
+  config:
+    activate:
+      on-profile: test
+psc:
+  events:
+    relay-interval: PT24H
+    dispatch-interval: PT24H

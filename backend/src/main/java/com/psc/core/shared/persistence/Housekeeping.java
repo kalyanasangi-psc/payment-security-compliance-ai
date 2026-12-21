@@ -7,8 +7,8 @@ import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
 
 /**
- * Bounded purges of expired rows (login requests after 10 minutes, idempotency keys after 24 hours)
- * through owner-defined functions, off the request path.
+ * Bounded purges of expired rows (login requests after 10 minutes, idempotency keys after 24 hours,
+ * domain-event rows after 90 days) through owner-defined functions, off the request path.
  */
 @Component
 class Housekeeping {
@@ -37,9 +37,17 @@ class Housekeeping {
             .param("b", BATCH)
             .query(Integer.class)
             .single();
-    if (logins + keys + challenges > 0) {
+    // Domain events (V21, DATA_MODEL R-OPS): relayed outbox rows, ledger rows and dead messages
+    // older than 90 days.
+    int events =
+        jdbc.sql("SELECT purge_event_tables(:b)").param("b", BATCH).query(Integer.class).single();
+    if (logins + keys + challenges + events > 0) {
       LOG.debug(
-          "Purged {} login requests, {} idempotency keys, {} challenges", logins, keys, challenges);
+          "Purged {} login requests, {} idempotency keys, {} challenges, {} event rows",
+          logins,
+          keys,
+          challenges,
+          events);
     }
   }
 }

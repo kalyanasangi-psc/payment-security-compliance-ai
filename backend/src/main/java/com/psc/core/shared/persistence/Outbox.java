@@ -17,8 +17,8 @@ import tools.jackson.databind.json.JsonMapper;
 
 /**
  * Transactional outbox (ADR-0002): domain events are written in the caller's transaction, in the
- * active tenant, as {@code common-event.schema.json} envelopes carrying ids only. A relay to SQS
- * arrives in a later increment.
+ * active tenant, as {@code common-event.schema.json} envelopes carrying ids only. {@code
+ * shared.events.OutboxRelay} relays them (V21; the local queue until the SQS adapter).
  */
 @Component
 public class Outbox {
