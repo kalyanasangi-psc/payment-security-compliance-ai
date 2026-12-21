@@ -190,6 +190,13 @@ psc:
     relay-interval: ${PSC_EVENTS_RELAY_INTERVAL:PT1S}
     relay-lease-seconds: 30
     dispatch-interval: ${PSC_EVENTS_DISPATCH_INTERVAL:PT1S}
+    # The relay's own database role (V22): required; Core refuses to start without the password.
+    db:
+      user: ${PSC_DB_EVENTS_USER:psc_events}
+      password: ${PSC_DB_EVENTS_PASSWORD:}
+      statement-timeout: ${PSC_DB_EVENTS_STATEMENT_TIMEOUT:30s}
+      lock-timeout: ${PSC_DB_EVENTS_LOCK_TIMEOUT:5s}
+      idle-in-transaction-timeout: ${PSC_DB_EVENTS_IDLE_IN_TRANSACTION_TIMEOUT:30s}
   # OBO token signing key (ADR-0028 §3: its own key; Ed25519). Generated in memory in local/test;
   # required elsewhere until KMS signing (1.7). Base64 PKCS#8 private and X.509 public key.
   obo:

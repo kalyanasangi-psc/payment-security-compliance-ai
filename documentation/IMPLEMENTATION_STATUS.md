@@ -141,6 +141,21 @@ Pre-requisites still open: B-03 launch geography (needed for 1.7), ADR-0014 IaC 
 - Deleting the L3 branch after #18 closed #19 instead of retargeting it, because the repository does not delete merged branches automatically. The branch was restored, #19 reopened and retargeted to `main`, and its CI re-run passed before the merge.
 - For the later PRs, each next PR was retargeted to `main` before its base branch was deleted. All 1.7 branches are deleted.
 
+### ADR-0002 local implementation, follow-up — Relay role split (`psc_events`, V22): **In review (2026-12-21)**
+
+| Item | Result |
+|---|---|
+| Decision | Plan approved 2026-12-21 (user's choice of next step): close the outbox relay review's M2 remainder, THREAT_MODEL TM-63 residual M. |
+| Data (V22) | The ten relay and queue definers are revoked from `psc_app` and granted to `psc_events` (created by IaC; locally by `00-roles.sql`: LOGIN, no elevated attribute, no table privilege). `psc_app` keeps `record_consumed_event` only. |
+| Core | <ul><li>`EventsDatabase`: its own Hikari pool (at most 3 connections, no idle ones; lazy in local/test, one connection checked at start-up elsewhere), session limits 30 s / 5 s / 30 s, required password (`PSC_DB_EVENTS_PASSWORD`; Core refuses to start without it).</li><li>`EventStore` split into `EventQueueStore` (events pool) and `EventLedger` (`psc_app`, tenant transaction).</li><li>`EventMessageTenants` reads as `psc_events`.</li><li>The event purge moved from `Housekeeping` to `EventHousekeeping` on the event scheduler.</li></ul> |
+| Guards | `SchemaGuardTest`: `psc_app` cannot execute the ten functions; `psc_events` can, holds no table or column privilege, no role membership and no elevated attribute; `record_consumed_event` stays `psc_app`'s alone. `EventQueueDefinerTest` runs the queue as `psc_events` and checks `psc_app` is refused. `ModuleBoundaryTest`: only the queue's persistence uses `EventsDatabase`. `SchedulerSeparationTest` pins the purge job. |
+| Docs | ADR-0002 note, THREAT_MODEL TM-63 (residual L), DATA_MODEL, `infrastructure/README.md` (`db_session_limits`), README local run command. |
+| Security review | `security-reviewer`: no high or medium; M2 closed. Fixed: L1 (outside local/test one events connection is checked at start-up, so a wrong password or missing role or grant fails fast), L2 (pool of 3: scheduler threads plus one), L3 (events-pool work refused inside an open transaction, tested), L4 (psc_app checked against every signature by name; psc_events pinned to exactly the ten functions), javadoc nit. Not done: an unrelayed-outbox age metric and alarm (with the alarm work, gate 22), and the TEMP-privilege note (no new exposure). Fixes not re-reviewed. |
+
+**Commands run and results:** `./gradlew test --tests 'com.psc.core.shared.events.*' --tests 'com.psc.core.recovery.OutboxRecoveryGateTest' --tests 'com.psc.core.tenancy.SchemaGuardTest' --tests 'com.psc.core.ModuleBoundaryTest' --tests '*SchedulerSeparationTest*'` → passed (gate 21 outbox: 8 cases, 0 lost, 0 duplicates). `make ci` → exit 0: backend 572 tests, 0 failures; Python 476 + 163 + 43 passed; Gitleaks no leaks; licence gate 874 packages, 0 not allowed; Mermaid 42/42; gate 21 outbox report 8 cases, 0 lost, 0 duplicates.
+
+**Local databases:** a database created before V22 needs `psc_events` added (from `00-roles.sql`) or its volume recreated before Core migrates.
+
 ### ADR-0002 local implementation — Outbox relay, local queue, idempotent consumers, gate 21 outbox cases: **Merged (2026-12-21; PR #43, merge `3ee0788`)**
 
 | Item | Result |

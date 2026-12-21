@@ -462,6 +462,112 @@ class SchemaGuardTest extends IntegrationTest {
     }
   }
 
+  /**
+   * The relay and queue definers run as psc_events only (V22; review of V21, M2): psc_app keeps the
+   * consumers' ledger definer alone, and psc_events holds no table privilege and no role.
+   */
+  @Test
+  void onlyTheEventsRoleRunsTheRelayAndQueueFunctions() throws Exception {
+    List<String> queueFunctions =
+        List.of(
+            "relay_outbox_claim(integer, integer)",
+            "relay_outbox_mark(uuid[])",
+            "enqueue_event_messages(text, uuid[])",
+            "receive_event_messages(text, integer, integer)",
+            "event_message_tenant(text, uuid, uuid)",
+            "delete_event_message(text, uuid, uuid)",
+            "release_event_message(text, uuid, uuid, integer)",
+            "return_event_messages(text, uuid[], uuid[])",
+            "dead_letter_event_message(text, uuid, uuid, text)",
+            "purge_event_tables(integer)");
+    List<String> failures = new ArrayList<>();
+    try (Connection c = Fixtures.superuser()) {
+      for (String fn : queueFunctions) {
+        try (var s =
+            c.prepareStatement(
+                "SELECT has_function_privilege('psc_app', ?, 'EXECUTE'),"
+                    + " has_function_privilege('psc_events', ?, 'EXECUTE')")) {
+          s.setString(1, "psc." + fn);
+          s.setString(2, "psc." + fn);
+          try (ResultSet rs = s.executeQuery()) {
+            rs.next();
+            if (rs.getBoolean(1)) {
+              failures.add("psc_app may execute " + fn);
+            }
+            if (!rs.getBoolean(2)) {
+              failures.add("psc_events may not execute " + fn);
+            }
+          }
+        }
+      }
+      // By name, every signature (review L4): no overload of these functions is psc_app's.
+      try (ResultSet rs =
+          c.createStatement()
+              .executeQuery(
+                  "SELECT p.oid::regprocedure::text FROM pg_proc p JOIN pg_namespace n"
+                      + " ON n.oid = p.pronamespace WHERE n.nspname = 'psc'"
+                      + " AND p.proname IN ('relay_outbox_claim', 'relay_outbox_mark',"
+                      + " 'enqueue_event_messages', 'receive_event_messages', 'event_message_tenant',"
+                      + " 'delete_event_message', 'release_event_message', 'return_event_messages',"
+                      + " 'dead_letter_event_message', 'purge_event_tables')"
+                      + " AND has_function_privilege('psc_app', p.oid, 'EXECUTE')")) {
+        while (rs.next()) {
+          failures.add("psc_app may execute " + rs.getString(1));
+        }
+      }
+      // psc_events may execute exactly these definers and nothing else of the schema (review L4).
+      List<String> eventsMay = new ArrayList<>();
+      try (ResultSet rs =
+          c.createStatement()
+              .executeQuery(
+                  "SELECT p.proname FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace"
+                      + " WHERE n.nspname = 'psc' AND p.prokind = 'f'"
+                      + " AND p.prorettype <> 'trigger'::regtype"
+                      + " AND has_function_privilege('psc_events', p.oid, 'EXECUTE')")) {
+        while (rs.next()) {
+          eventsMay.add(rs.getString(1));
+        }
+      }
+      assertThat(eventsMay)
+          .as("functions psc_events may execute")
+          .containsExactlyInAnyOrderElementsOf(
+              queueFunctions.stream().map(f -> f.substring(0, f.indexOf('('))).toList());
+      try (ResultSet rs =
+          c.createStatement()
+              .executeQuery(
+                  "SELECT has_function_privilege('psc_app',"
+                      + " 'psc.record_consumed_event(text, uuid, uuid)', 'EXECUTE'),"
+                      + " has_function_privilege('psc_events',"
+                      + " 'psc.record_consumed_event(text, uuid, uuid)', 'EXECUTE'),"
+                      + " (SELECT count(*) FROM information_schema.table_privileges"
+                      + " WHERE grantee = 'psc_events'),"
+                      + " (SELECT count(*) FROM information_schema.column_privileges"
+                      + " WHERE grantee = 'psc_events'),"
+                      + " (SELECT count(*) FROM pg_auth_members m JOIN pg_roles r"
+                      + " ON r.oid = m.member WHERE r.rolname = 'psc_events'),"
+                      + " (SELECT rolsuper OR rolcreatedb OR rolcreaterole OR rolbypassrls"
+                      + " FROM pg_roles WHERE rolname = 'psc_events')")) {
+        rs.next();
+        if (!rs.getBoolean(1)) {
+          failures.add("psc_app may not execute record_consumed_event");
+        }
+        if (rs.getBoolean(2)) {
+          failures.add("psc_events may execute record_consumed_event");
+        }
+        if (rs.getLong(3) + rs.getLong(4) > 0) {
+          failures.add("psc_events holds table or column privileges");
+        }
+        if (rs.getLong(5) > 0) {
+          failures.add("psc_events is a member of another role");
+        }
+        if (rs.getBoolean(6)) {
+          failures.add("psc_events has an elevated role attribute");
+        }
+      }
+    }
+    assertThat(failures).isEmpty();
+  }
+
   /** psc_app reaches the queue only through the definers, and outbox rows only by inserting. */
   @Test
   void appRoleHasNoDirectQueueOrOutboxReadAccess() throws Exception {

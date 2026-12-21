@@ -1,6 +1,6 @@
 package com.psc.core.shared.events;
 
-import com.psc.core.shared.events.persistence.EventStore;
+import com.psc.core.shared.events.persistence.EventQueueStore;
 import java.util.List;
 import java.util.Set;
 import java.util.UUID;
@@ -9,10 +9,7 @@ import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
-import org.springframework.transaction.PlatformTransactionManager;
-import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
-import org.springframework.transaction.support.TransactionTemplate;
 
 /**
  * The outbox relay (ADR-0002 rev 2). One run claims unrelayed events in a short transaction (each
@@ -31,15 +28,13 @@ public class OutboxRelay {
   /** Runs per scheduled sweep at most, so a backlog drains without holding the thread for ever. */
   static final int MAX_RUNS = 20;
 
-  private final EventStore store;
+  private final EventQueueStore store;
   private final EventPublisher publisher;
-  private final TransactionTemplate transaction;
   private final int leaseSeconds;
 
   OutboxRelay(
-      EventStore store,
+      EventQueueStore store,
       EventPublisher publisher,
-      PlatformTransactionManager transactionManager,
       @Value("${psc.events.relay-lease-seconds:30}") int leaseSeconds) {
     if (leaseSeconds < 5 || leaseSeconds > 300) {
       throw new IllegalStateException("psc.events.relay-lease-seconds must be 5-300");
@@ -47,8 +42,6 @@ public class OutboxRelay {
     this.store = store;
     this.publisher = publisher;
     this.leaseSeconds = leaseSeconds;
-    this.transaction = new TransactionTemplate(transactionManager);
-    this.transaction.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
   }
 
   @Scheduled(
@@ -74,7 +67,7 @@ public class OutboxRelay {
 
   /** The claim step alone, in its own transaction (fault injection: publish without a mark). */
   public List<OutboxRecord> claim() {
-    List<OutboxRecord> claimed = transaction.execute(status -> store.claim(BATCH, leaseSeconds));
+    List<OutboxRecord> claimed = store.claim(BATCH, leaseSeconds);
     return claimed == null ? List.of() : claimed;
   }
 
@@ -82,7 +75,7 @@ public class OutboxRelay {
   public void publishAndMark(List<OutboxRecord> claimed) {
     List<UUID> confirmed = publish(claimed);
     if (!confirmed.isEmpty()) {
-      transaction.execute(status -> store.mark(confirmed));
+      store.mark(confirmed);
     }
   }
 

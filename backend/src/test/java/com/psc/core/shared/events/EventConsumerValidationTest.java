@@ -55,7 +55,7 @@ class EventConsumerValidationTest {
 
   @Test
   void onlyTheLocalTransportIsAccepted() {
-    assertThatThrownBy(() -> new LocalQueuePublisher(null, List.of(), null, "sqs"))
+    assertThatThrownBy(() -> new LocalQueuePublisher(null, List.of(), "sqs"))
         .isInstanceOf(IllegalStateException.class)
         .hasMessageContaining("local");
   }

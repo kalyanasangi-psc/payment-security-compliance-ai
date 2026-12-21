@@ -107,6 +107,21 @@ class ModuleBoundaryTest {
           .haveFullyQualifiedName("com.psc.core.shared.security.SystemContext")
           .because("system bindings take the tenant from a server-side record (ADR-0010 am. 2)");
 
+  /** The relay's own database role (V22) is reached only by the event queue's persistence. */
+  @ArchTest
+  static final ArchRule onlyTheEventQueueUsesTheEventsDatabase =
+      noClasses()
+          .that()
+          .doNotHaveFullyQualifiedName("com.psc.core.shared.events.persistence.EventQueueStore")
+          .and()
+          .doNotHaveFullyQualifiedName("com.psc.core.shared.persistence.EventMessageTenants")
+          .and()
+          .doNotHaveFullyQualifiedName("com.psc.core.shared.persistence.EventsDatabase")
+          .should()
+          .dependOnClassesThat()
+          .haveFullyQualifiedName("com.psc.core.shared.persistence.EventsDatabase")
+          .because("psc_events runs the relay and queue functions only (V22)");
+
   /**
    * The cross-tenant queued-event tenant lookup (V21) is reached only through the system binding.
    */

@@ -58,6 +58,8 @@ class SchedulerSeparationTest {
   /** The outbox relay (V21); the consumers' dispatch is scheduled on the same scheduler in code. */
   private static final String OUTBOX_RELAY = "com.psc.core.shared.events.OutboxRelay.sweep";
 
+  private static final String EVENT_PURGE = "com.psc.core.shared.events.EventHousekeeping.purge";
+
   private static final String AUDIT_BATCH_JOB =
       "com.psc.core.audit.internal.merkle.AuditBatchJob.run";
 
@@ -68,7 +70,8 @@ class SchedulerSeparationTest {
           ADMIN_SESSIONS, DEFAULT,
           ROLE_GUARD, ROLE_GUARD_SCHEDULER,
           AGENT_RUN_EXPIRY, AGENT_RUN,
-          OUTBOX_RELAY, EVENTS);
+          OUTBOX_RELAY, EVENTS,
+          EVENT_PURGE, EVENTS);
 
   /** Audit batching off: the application's usual test context. */
   @Nested
