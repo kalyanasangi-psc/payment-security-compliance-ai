@@ -218,6 +218,66 @@ public final class AssessmentWorld {
                         bound(etag, "{}"))));
   }
 
+  /**
+   * Drives an SDS-1 assessment along the path {@code AssessmentLifecycleTest} asserts step by step
+   * to {@code approved_readiness}: profile confirmed, an approved scope exclusion, SDS-1.1
+   * applicable with a downgraded finding, SDS-1.2 not applicable (approved) and accepted by a
+   * second assessor. Returns the assessment id. Used by the gate 20 suite.
+   */
+  public String completeSds1() {
+    String justification =
+        "The component handles marketing content only and is outside the documented boundary.";
+    String id = createAssessment(manager);
+    move(manager, id, "discovery", "profile_confirmation");
+    String profile =
+        Fixtures.text(
+            "SELECT id::text FROM psc.review_task WHERE assessment_id = ?::uuid"
+                + " AND kind = 'profile_confirmation' AND status = 'open'",
+            id);
+    assertThat(decide(owner, profile, "approve").statusCode()).isEqualTo(200);
+    move(manager, id, "scoping");
+    JsonNode exclusion = created(scope(manager, id, "marketing-site", "out", justification));
+    move(manager, id, "scope_review");
+    assertThat(decide(assessor, exclusion.path("reviewId").asString(), "approve").statusCode())
+        .isEqualTo(200);
+    move(manager, id, "applicability");
+    ok(propose(manager, id, "SDS-1.1", "applicability", "applicable", "Component stores the data"));
+    JsonNode na =
+        ok(propose(manager, id, "SDS-1.2", "applicability", "not_applicable", justification));
+    assertThat(decide(assessor, na.path("reviewId").asString(), "approve").statusCode())
+        .isEqualTo(200);
+    move(manager, id, "planning", "collection", "validation", "verification", "gap_analysis");
+    move(manager, id, "reporting", "final_review");
+    ok(propose(assessor, id, "SDS-1.1", "finding", "satisfied", "Looks fine"));
+    ok(propose(manager, id, "SDS-1.2", "finding", "not_applicable", justification));
+    String reqEtag = requirement(manager, id, "SDS-1.2").path("etag").asString();
+    String acceptBody = "{\"decision\":\"accept\"}";
+    HttpResponse<String> accepted =
+        assessor2
+            .browser()
+            .post(
+                "/api/v1/assessments/" + id + "/requirements/SDS-1.2/acceptance",
+                acceptBody,
+                Map.of(
+                    "If-Match",
+                    reqEtag,
+                    "X-Step-Up-Assertion",
+                    assessor2
+                        .key()
+                        .approve(
+                            assessor2.browser(),
+                            "acceptRequirementConclusion",
+                            "requirement_status",
+                            id + ":SDS-1.2",
+                            bound(reqEtag, acceptBody))));
+    assertThat(accepted.statusCode()).as(accepted.body()).isEqualTo(200);
+    HttpResponse<String> done = complete(manager, id);
+    assertThat(done.statusCode()).as(done.body()).isEqualTo(200);
+    assertThat(Json.read(done.body()).path("lifecycleState").asString())
+        .isEqualTo("approved_readiness");
+    return id;
+  }
+
   public static HttpResponse<String> scope(
       Actor by, String assessmentId, String component, String decision, String justification) {
     Map<String, Object> body = new LinkedHashMap<>();

@@ -141,6 +141,19 @@ Pre-requisites still open: B-03 launch geography (needed for 1.7), ADR-0014 IaC 
 - Deleting the L3 branch after #18 closed #19 instead of retargeting it, because the repository does not delete merged branches automatically. The branch was restored, #19 reopened and retargeted to `main`, and its CI re-run passed before the merge.
 - For the later PRs, each next PR was retargeted to `main` before its base branch was deleted. All 1.7 branches are deleted.
 
+### Release gate 20 — Historical assessment preservation across pack, rule and runtime updates: **In review (2026-12-21)**
+
+| Item | Result |
+|---|---|
+| Decision | Plan approved 2026-12-21 (user's choice of next step): close the Phase 1 exit review's O-04. Tests only; no production code changed |
+| Suite | `assessment/HistoricalPreservationGateTest`. A synthetic SDS-1 assessment is completed (`AssessmentWorld.completeSds1`). Its version 1 is snapshotted: the `/versions/1` document, the current-version views while it is current, and the rows of `assessment_version`, `assessment_pack`, `requirement_status`, `status_proposal`, `requirement_status_history`, `lifecycle_history`, `scope_decision`, the cited rule evaluations, the pinned pack version and its rule versions. The snapshot is compared after each of five updates:<ul><li>U1: a new pack version with a changed rule expression, changed catalogue text and an added requirement;</li><li>U2: an advisory on the pinned version;</li><li>U3: its withdrawal;</li><li>U4: a further rules runtime registered;</li><li>U5: an approved migration creating version 2.</li></ul>No difference was found. A negative control changes one history row in a rolled-back transaction, and the comparison detects it. Report: `backend/build/historical-preservation-report.json` |
+| Findings | The version view's `packs[].advisory` turns true when an advisory is raised: it is a live notice about the pinned pack (FR-PACK-10), not a change to the recorded version. It is excluded from the digest and asserted separately. The SDS-1 path records no rule evaluations, because Core evaluates sufficiency rules only for an evidence-backed claim, so the evaluation set is compared but empty. U4 registers a runtime row; no second runtime is shipped (`RulesRuntime.CURRENT`) |
+| Negative check | With the application's guard on superseding a closed version removed (`AssessmentStore.supersede` without `immutable_at IS NULL`), the suite fails: the database's closed-version trigger refuses the migration with `VERSION_IMMUTABLE`. Reverted |
+| Docs | RELEASE_GATES row 20 (evidence column), TEST_STRATEGY, PHASE1_EXIT_REVIEW (gate 20 met; O-04 closed) |
+| Deviation from the plan | `AssessmentLifecycleTest` was not rewritten to use the new helper: it asserts at every step, which a shared helper would drop. The helper follows the same path |
+
+**Commands run and results:** `./gradlew test --tests 'com.psc.core.assessment.*'` → passed: `AssessmentLifecycleTest` 7, `HistoricalPreservationGateTest` 1, `ReviewMigrationIsolationTest` 8, `SecurityReviewFixesTest` 11. The report says 0 changed versions, 45 rows and 4 API documents compared, negative control detected. `make ci` → exit 0, "all gates passed": backend 579 tests, 0 failures; Python 476 + 43 + 163; Gitleaks no leaks; Mermaid 42/42.
+
 ### Phase 1 exit review: **Merged (2026-12-21; PR #49, merge `b27597e`)**
 
 The user chose this as the next step (2026-12-21). `review/PHASE1_EXIT_REVIEW.md` checks every Phase 1 exit gate (RELEASE_GATES §3) and the ROADMAP Phase 1 scope against the evidence in the repository. Documentation only.
@@ -149,7 +162,7 @@ The user chose this as the next step (2026-12-21). `review/PHASE1_EXIT_REVIEW.md
 - **Met (automated, synthetic):** gates 1 (API, database, local queue and checkpoints), 2, 3 (automated part), 15, 16, 17, 18, 19, 21 (local part) and 28 (local part), and the sample pack.
 - **Partly met:**
   - gate 7: no provenance-completeness report, and no 30-day verifier run with S3 anchors;
-  - gate 20: no test across a pack, rule or runtime update;
+  - gate 20: no test across a pack, rule or runtime update (closed 2026-12-21, entry above);
   - gate 24: no image signing or admission.
 - **Blocked:** gate 22 (drill) and the regional cell, on B-03, ADR-0014 and the AWS account.
 - **Independent verifier not engaged:** gates 1, 2, 3, 15, 16 and 22.
