@@ -18,7 +18,8 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestInstance;
 
 /**
- * The V21 queue definers, called as psc_app (security review of the outbox relay): receipts fence
+ * The V21 queue definers, called as psc_events (V22), and the ledger definer as psc_app (security
+ * review of the outbox relay): psc_app cannot run the relay or queue functions, receipts fence
  * every settle, only events under a relay lease are enqueued or marked, the ledger takes only a
  * message of the caller's tenant that it holds, a tenant that is not active is never received or
  * bound, and returned messages are not counted. Uses its own queue name and cleans up its rows.
@@ -93,7 +94,7 @@ class EventQueueDefinerTest extends IntegrationTest {
     return "{" + String.join(",", s) + "}";
   }
 
-  /** Receives the queue as psc_app; returns (message, receipt) pairs. */
+  /** Receives the queue on the given connection (psc_events); returns (message, receipt) pairs. */
   private static List<UUID[]> receive(Connection app) throws SQLException {
     List<UUID[]> got = new ArrayList<>();
     try (PreparedStatement s =
@@ -120,7 +121,7 @@ class EventQueueDefinerTest extends IntegrationTest {
   @Test
   void onlyLeasedEventsAreEnqueuedOrMarked() throws Exception {
     UUID unleased = event(tenant, false);
-    try (Connection app = Fixtures.asApp()) {
+    try (Connection app = Fixtures.asEvents()) {
       assertThat(
               scalar(
                   app, "SELECT psc.enqueue_event_messages(?, ?::uuid[])", QUEUE, array(unleased)))
@@ -143,7 +144,7 @@ class EventQueueDefinerTest extends IntegrationTest {
   @Test
   void staleReceiptsSettleNothing() throws Exception {
     UUID e = event(tenant, true);
-    try (Connection app = Fixtures.asApp()) {
+    try (Connection app = Fixtures.asEvents()) {
       scalar(app, "SELECT psc.enqueue_event_messages(?, ?::uuid[])", QUEUE, array(e));
       UUID first = receive(app).stream().filter(m -> m[0].equals(e)).findFirst().orElseThrow()[1];
       visible(e);
@@ -190,9 +191,12 @@ class EventQueueDefinerTest extends IntegrationTest {
   @Test
   void theLedgerTakesOnlyAHeldMessageOfTheCallersTenant() throws Exception {
     UUID e = event(tenant, true);
+    UUID receipt;
+    try (Connection queue = Fixtures.asEvents()) {
+      scalar(queue, "SELECT psc.enqueue_event_messages(?, ?::uuid[])", QUEUE, array(e));
+      receipt = receive(queue).stream().filter(m -> m[0].equals(e)).findFirst().orElseThrow()[1];
+    }
     try (Connection app = Fixtures.asApp()) {
-      scalar(app, "SELECT psc.enqueue_event_messages(?, ?::uuid[])", QUEUE, array(e));
-      UUID receipt = receive(app).stream().filter(m -> m[0].equals(e)).findFirst().orElseThrow()[1];
       app.setAutoCommit(false);
       // Another tenant cannot write the event into its ledger to suppress it (review M1).
       scalar(app, "SELECT set_config('app.tenant_id', ?, true)", other.id().toString());
@@ -232,7 +236,7 @@ class EventQueueDefinerTest extends IntegrationTest {
   @Test
   void anInactiveTenantsMessagesWaitUncounted() throws Exception {
     UUID e = event(suspended, true);
-    try (Connection app = Fixtures.asApp()) {
+    try (Connection app = Fixtures.asEvents()) {
       assertThat(scalar(app, "SELECT psc.enqueue_event_messages(?, ?::uuid[])", QUEUE, array(e)))
           .isEqualTo(1);
       assertThat(receive(app)).noneMatch(m -> m[0].equals(e));
@@ -248,7 +252,7 @@ class EventQueueDefinerTest extends IntegrationTest {
   @Test
   void returnedMessagesAreNotCounted() throws Exception {
     UUID e = event(tenant, true);
-    try (Connection app = Fixtures.asApp()) {
+    try (Connection app = Fixtures.asEvents()) {
       scalar(app, "SELECT psc.enqueue_event_messages(?, ?::uuid[])", QUEUE, array(e));
       UUID receipt = receive(app).stream().filter(m -> m[0].equals(e)).findFirst().orElseThrow()[1];
       assertThat(
@@ -267,5 +271,44 @@ class EventQueueDefinerTest extends IntegrationTest {
                 QUEUE,
                 e))
         .isZero();
+  }
+
+  @Test
+  void theCustomerFacingRoleCannotRunTheRelayOrQueue() throws Exception {
+    try (Connection app = Fixtures.asApp()) {
+      for (String sql :
+          new String[] {
+            "SELECT count(*) FROM psc.relay_outbox_claim(10, 30)",
+            "SELECT psc.relay_outbox_mark('{}'::uuid[])",
+            "SELECT count(*) FROM psc.receive_event_messages('" + QUEUE + "', 10, 30)",
+            "SELECT psc.purge_event_tables(10)",
+            "SELECT psc.event_message_tenant('" + QUEUE + "', gen_random_uuid(), gen_random_uuid())"
+          }) {
+        assertThatThrownBy(() -> app.createStatement().executeQuery(sql))
+            .as(sql)
+            .hasMessageContaining("permission denied");
+      }
+    }
+  }
+
+  @org.springframework.beans.factory.annotation.Autowired
+  private com.psc.core.shared.persistence.EventsDatabase eventsDatabase;
+
+  @org.springframework.beans.factory.annotation.Autowired
+  private org.springframework.transaction.PlatformTransactionManager transactions;
+
+  /** Queue work never runs inside another transaction (review of V22, L3). */
+  @Test
+  void eventsPoolWorkIsRefusedInsideAnOpenTransaction() {
+    var tx = new org.springframework.transaction.support.TransactionTemplate(transactions);
+    assertThatThrownBy(() ->
+            tx.executeWithoutResult(status ->
+                eventsDatabase.inTransaction(
+                    jdbc -> jdbc.sql("SELECT 1").query(Integer.class).single())))
+        .isInstanceOf(IllegalStateException.class)
+        .hasMessageContaining("inside an open transaction");
+    Integer one =
+        eventsDatabase.inTransaction(jdbc -> jdbc.sql("SELECT 1").query(Integer.class).single());
+    assertThat(one).isEqualTo(1);
   }
 }

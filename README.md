@@ -33,7 +33,7 @@ colima start && docker compose up -d
 ```
 
 ```bash
-cd backend && PSC_DB_URL=jdbc:postgresql://127.0.0.1:5432/psc PSC_DB_APP_PASSWORD=psc_app_local_only PSC_DB_OWNER_PASSWORD=psc_owner_local_only PSC_OIDC_CLIENT_ID=psc-core-local PSC_OIDC_CLIENT_SECRET=local-only PSC_OIDC_ISSUER_URI=http://localhost:8090/local PSC_CRYPTO_MODE=local-dev PSC_IDENTITY_IDP_RESOLUTION=issuer-claim ./gradlew bootRun
+cd backend && PSC_DB_URL=jdbc:postgresql://127.0.0.1:5432/psc PSC_DB_APP_PASSWORD=psc_app_local_only PSC_DB_OWNER_PASSWORD=psc_owner_local_only PSC_DB_EVENTS_PASSWORD=psc_events_local_only PSC_OIDC_CLIENT_ID=psc-core-local PSC_OIDC_CLIENT_SECRET=local-only PSC_OIDC_ISSUER_URI=http://localhost:8090/local PSC_CRYPTO_MODE=local-dev PSC_IDENTITY_IDP_RESOLUTION=issuer-claim ./gradlew bootRun
 ```
 
 Tenants, identity providers and invitations are inserted as fixtures until the admin APIs exist (see `backend/src/test/java/com/psc/core/support/Fixtures.java`). The mock IdP login page accepts any subject; put `{"idp":"<idp_key>","email":"…","email_verified":true}` in the claims box. The session cookie is `Secure`, so browsers send it only over HTTPS or to `localhost`.

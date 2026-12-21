@@ -1,6 +1,7 @@
 package com.psc.core.shared.events;
 
-import com.psc.core.shared.events.persistence.EventStore;
+import com.psc.core.shared.events.persistence.EventLedger;
+import com.psc.core.shared.events.persistence.EventQueueStore;
 import com.psc.core.shared.events.persistence.ReceivedMessage;
 import com.psc.core.shared.security.SystemContext;
 import com.psc.core.shared.security.TenantContextHolder;
@@ -54,7 +55,8 @@ public class EventDispatcher implements SmartInitializingSingleton, DisposableBe
   static final int VISIBILITY_SECONDS = 30;
   private static final int MAX_FIELD = 128;
 
-  private final EventStore store;
+  private final EventQueueStore store;
+  private final EventLedger ledger;
   private final SystemContext system;
   private final JsonMapper json;
   private final Map<String, EventConsumer> consumers;
@@ -64,7 +66,8 @@ public class EventDispatcher implements SmartInitializingSingleton, DisposableBe
   private final List<ScheduledFuture<?>> scheduled = new ArrayList<>();
 
   EventDispatcher(
-      EventStore store,
+      EventQueueStore store,
+      EventLedger ledger,
       SystemContext system,
       JsonMapper json,
       List<EventConsumer> consumers,
@@ -76,6 +79,7 @@ public class EventDispatcher implements SmartInitializingSingleton, DisposableBe
       throw new IllegalStateException("psc.events.dispatch-interval must be positive");
     }
     this.store = store;
+    this.ledger = ledger;
     this.system = system;
     this.json = json;
     this.consumers =
@@ -110,8 +114,7 @@ public class EventDispatcher implements SmartInitializingSingleton, DisposableBe
     if (consumer == null) {
       throw new IllegalArgumentException("unknown event consumer");
     }
-    List<ReceivedMessage> messages =
-        transaction.execute(status -> store.receive(consumer.name(), BATCH, VISIBILITY_SECONDS));
+    List<ReceivedMessage> messages = store.receive(consumer.name(), BATCH, VISIBILITY_SECONDS);
     if (messages == null || messages.isEmpty()) {
       return 0;
     }
@@ -125,7 +128,7 @@ public class EventDispatcher implements SmartInitializingSingleton, DisposableBe
       // not counted, so a message behind a poison one is never dead-lettered unhandled.
       if (next + 1 < messages.size()) {
         List<ReceivedMessage> tail = List.copyOf(messages.subList(next + 1, messages.size()));
-        transaction.execute(status -> store.returnUnhandled(consumer.name(), tail));
+        store.returnUnhandled(consumer.name(), tail);
       }
     }
     return messages.size();
@@ -134,7 +137,7 @@ public class EventDispatcher implements SmartInitializingSingleton, DisposableBe
   private void process(EventConsumer consumer, ReceivedMessage message) {
     Optional<EventEnvelope> envelope = envelope(consumer, message);
     if (envelope.isEmpty()) {
-      transaction.execute(status -> store.deadLetterInvalid(consumer.name(), message));
+      store.deadLetterInvalid(consumer.name(), message);
       LOG.warn(
           "Event {} on queue {} dead-lettered: envelope does not match its row",
           message.messageId(),
@@ -152,12 +155,12 @@ public class EventDispatcher implements SmartInitializingSingleton, DisposableBe
               () -> transaction.execute(status -> apply(consumer, message, event)));
       committed = true;
       if (held.isPresent()) {
-        transaction.execute(status -> store.delete(consumer.name(), message));
+        store.delete(consumer.name(), message);
       }
     } finally {
       if (!committed) {
         int delay = backoffSeconds(message.receiveCount());
-        transaction.execute(status -> store.release(consumer.name(), message, delay));
+        store.release(consumer.name(), message, delay);
         LOG.warn(
             "Consumer {} failed on event {} (receive {}); retried in {} s",
             consumer.name(),
@@ -174,7 +177,7 @@ public class EventDispatcher implements SmartInitializingSingleton, DisposableBe
     if (!bound.equals(event.tenantId())) {
       throw new IllegalStateException("event tenant does not match the bound tenant");
     }
-    if (store.recordConsumed(consumer.name(), message)) {
+    if (ledger.recordConsumed(consumer.name(), message)) {
       consumer.handle(event);
     }
     return Boolean.TRUE;

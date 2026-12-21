@@ -27,6 +27,12 @@ public final class Fixtures {
         Containers.jdbcUrl(), "psc_app", IntegrationTest.APP_PASSWORD);
   }
 
+  /** The outbox relay's role (V22). */
+  public static Connection asEvents() throws SQLException {
+    return DriverManager.getConnection(
+        Containers.jdbcUrl(), "psc_events", IntegrationTest.EVENTS_PASSWORD);
+  }
+
   public static Connection asOwner() throws SQLException {
     return DriverManager.getConnection(
         Containers.jdbcUrl(), "psc_owner", IntegrationTest.OWNER_PASSWORD);

@@ -17,6 +17,7 @@ public abstract class IntegrationTest {
   public static final String APP_PASSWORD = "psc_app_local_only";
   public static final String OWNER_PASSWORD = "psc_owner_local_only";
   public static final String ADMIN_PASSWORD = "psc_admin_local_only";
+  public static final String EVENTS_PASSWORD = "psc_events_local_only";
 
   /** Artifact directory and trusted-keys file for the admin listener's pack operations. */
   public static final java.nio.file.Path ADMIN_PACKS = adminPacks();
@@ -50,6 +51,7 @@ public abstract class IntegrationTest {
     registry.add("PSC_WORKFORCE_CLIENT_SECRET", () -> "test-only-not-a-secret");
     registry.add("PSC_WORKFORCE_ISSUER_URI", Containers::workforceIssuer);
     registry.add("PSC_DB_ADMIN_PASSWORD", () -> ADMIN_PASSWORD);
+    registry.add("PSC_DB_EVENTS_PASSWORD", () -> EVENTS_PASSWORD);
     registry.add("psc.admin.port", () -> "0");
     registry.add("psc.packs.artifact-dir", () -> ADMIN_PACKS.toString());
     registry.add(

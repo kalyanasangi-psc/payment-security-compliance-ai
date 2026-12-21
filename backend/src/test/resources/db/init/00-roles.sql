@@ -40,3 +40,11 @@ CREATE ROLE psc_admin LOGIN PASSWORD 'psc_admin_local_only' NOSUPERUSER NOCREATE
 GRANT USAGE ON SCHEMA psc TO psc_admin;
 ALTER ROLE psc_admin SET search_path = psc;
 ALTER ROLE psc_admin SET idle_in_transaction_session_timeout = '60s';
+
+-- Outbox relay and local event queue (ADR-0002 local implementation, V22): executes the relay and
+-- queue definers only; no table privileges. psc_app keeps only the consumers' ledger definer.
+CREATE ROLE psc_events LOGIN PASSWORD 'psc_events_local_only' NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS;
+GRANT USAGE ON SCHEMA psc TO psc_events;
+ALTER ROLE psc_events SET search_path = psc;
+ALTER ROLE psc_events SET timezone = 'UTC';
+ALTER ROLE psc_events SET idle_in_transaction_session_timeout = '30s';
