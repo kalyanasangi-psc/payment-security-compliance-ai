@@ -312,7 +312,9 @@ Every 5 minutes: per tenant, take events committed up to the **snapshot horizon*
 | AI service killed mid-run (gate 21) | Core's segment deadline | Completed tool results stay in Core; the run stays `running` until its deadline, then `AgentRunExpiry` ends it `interrupted` (`segment_lost`) and owes the thread a stop (ADR-0003 amendment 2). A resume is refused with `STOP_PENDING` until a restarted AI service confirms the stop; the initiator's resume then continues the same thread from its PostgreSQL checkpoint, and a re-executed tool call replays by its key (no duplicate proposal or open review). A graceful shutdown (SIGTERM) keeps the thread open and takes the same path. A third lost segment, or 7 days without a resume, fails the run. Measured by gate 21 (`WorkflowRecoveryAiGateTest`, A1 SIGKILL, A2 SIGTERM) |
 | Parser crash / timeout | Stage retry | DLQ after 3; upload `failed` |
 | DB failover | Connection pool | Retries idempotent operations; outbox ensures events are not lost |
-| Queue poison message | DLQ alarm | Operator replay after fix (idempotent consumers) |
+| Outbox relay stops after publishing, before marking (gate 21 O1) | Relay lease (30 s) | The events are published again after the lease; the queue's message id and the consumer's ledger absorb the repeat (V21) |
+| Consumer crashes after committing its effect, before deleting the message (gate 21 O2) | Visibility lease | Redelivered; the consumer's ledger entry, committed with the effect, skips it |
+| Queue poison message | DLQ alarm | Dead-lettered at the sixth receive (`max_receives_exceeded`) or at once when the envelope does not match its row (`invalid_envelope`), audited as `eventDeadLettered` in the event's tenant (V21, local queue); operator replay after fix (idempotent consumers). The DLQ alarm comes with SQS |
 
 ## 14. Open items
 

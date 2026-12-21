@@ -769,8 +769,8 @@ class WorkflowRecoveryGateTest extends IntegrationTest {
 
   static final List<String> LIMITATIONS =
       List.of(
-          "No outbox relay or consumer exists (ADR-0002 unbuilt): duplicate delivery of outbox"
-              + " events is not covered; outbox rows are counted at the producer only",
+          "Outbox rows are counted at the producer here; their relay and idempotent consumption"
+              + " (local queue, ADR-0002) are covered by workflow-recovery-outbox-report.json",
           "No pod-level kill of Core and no real database failover (Multi-AZ); faults are a"
               + " terminated database connection, a crash before commit and lost answers",
           "No SQS redelivery (AWS increment); the pipeline's redelivery is covered by the"
@@ -778,6 +778,6 @@ class WorkflowRecoveryGateTest extends IntegrationTest {
           "Agent-run expiry and pending-cancel races and the audit batcher are covered by"
               + " AgentRunExpiryTest, AgentRunPendingCancelTest and AuditMerkleIntegrationTest,"
               + " not re-run here",
-          "A worker killed mid-run does not resume (FR-AI-03 open gap): the run fails at its"
-              + " segment deadline; see workflow-recovery-ai-report.json");
+          "A worker lost mid-run is covered by workflow-recovery-ai-report.json (resumes from its"
+              + " checkpoint, ADR-0003 amendment 2)");
 }

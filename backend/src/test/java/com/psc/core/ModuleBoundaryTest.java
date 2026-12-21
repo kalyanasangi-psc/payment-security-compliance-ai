@@ -89,8 +89,9 @@ class ModuleBoundaryTest {
           .because("tenant context comes only from authenticated sessions (ADR-0008)");
 
   /**
-   * Only the evidence module's internals use the system binding (ADR-0010 amendment 2): it binds a
-   * tenant taken from an upload row, with no user and no roles.
+   * Only the evidence module's internals and the event dispatcher use the system binding (ADR-0010
+   * amendment 2; V21): it binds a tenant taken from an upload or queued-event row, with no user and
+   * no roles.
    */
   @ArchTest
   static final ArchRule onlyEvidenceInternalsUseTheSystemContext =
@@ -98,11 +99,28 @@ class ModuleBoundaryTest {
           .that()
           .resideOutsideOfPackages("com.psc.core.evidence.internal..")
           .and()
+          .doNotHaveFullyQualifiedName("com.psc.core.shared.events.EventDispatcher")
+          .and()
           .doNotHaveFullyQualifiedName("com.psc.core.shared.security.SystemContext")
           .should()
           .dependOnClassesThat()
           .haveFullyQualifiedName("com.psc.core.shared.security.SystemContext")
           .because("system bindings take the tenant from a server-side record (ADR-0010 am. 2)");
+
+  /**
+   * The cross-tenant queued-event tenant lookup (V21) is reached only through the system binding.
+   */
+  @ArchTest
+  static final ArchRule onlySystemContextLooksUpEventMessageTenants =
+      noClasses()
+          .that()
+          .doNotHaveFullyQualifiedName("com.psc.core.shared.security.SystemContext")
+          .and()
+          .doNotHaveFullyQualifiedName("com.psc.core.shared.persistence.EventMessageTenants")
+          .should()
+          .dependOnClassesThat()
+          .haveFullyQualifiedName("com.psc.core.shared.persistence.EventMessageTenants")
+          .because("event_message_tenant is the only cross-tenant read for event consumers");
 
   /** The cross-tenant upload lookup is reached only through the system binding. */
   @ArchTest

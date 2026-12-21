@@ -378,6 +378,115 @@ class SchemaGuardTest extends IntegrationTest {
   }
 
   /**
+   * Owner policies on the domain-event tables (V21) reach every psc_owner definer: only the relay
+   * and queue functions may mention them (security review L1: anywhere in the body,
+   * schema-qualified or not). The V3/V5/V7 definers that write their own tenant's outbox event may
+   * only insert into outbox_event; no definer that mentions these tables may run dynamic SQL.
+   */
+  @Test
+  void definersMentioningEventTablesAreKnown() throws Exception {
+    List<String> approved =
+        List.of(
+            "relay_outbox_claim",
+            "relay_outbox_mark",
+            "enqueue_event_messages",
+            "receive_event_messages",
+            "event_message_tenant",
+            "record_consumed_event",
+            "delete_event_message",
+            "release_event_message",
+            "return_event_messages",
+            "dead_letter_event_message",
+            "purge_event_tables");
+    java.util.regex.Pattern tables =
+        java.util.regex.Pattern.compile(
+            "\\b(psc\\.)?(outbox_event|event_message|consumed_event)\\b");
+    java.util.regex.Pattern outboxInsert =
+        java.util.regex.Pattern.compile("INSERT\\s+INTO\\s+(psc\\.)?outbox_event\\s*\\(");
+    List<String> failures = new ArrayList<>();
+    List<String> found = new ArrayList<>();
+    try (Connection c = Fixtures.superuser();
+        ResultSet rs =
+            c.createStatement()
+                .executeQuery(
+                    "SELECT p.proname, p.prosrc FROM pg_proc p JOIN pg_namespace n"
+                        + " ON n.oid = p.pronamespace WHERE n.nspname = 'psc' AND p.prosecdef")) {
+      while (rs.next()) {
+        String name = rs.getString(1);
+        String body = rs.getString(2).replaceAll("--[^\\n]*", "");
+        if (!tables.matcher(body).find()) {
+          continue;
+        }
+        if (java.util.regex.Pattern.compile(
+                "\\bEXECUTE\\b", java.util.regex.Pattern.CASE_INSENSITIVE)
+            .matcher(body)
+            .find()) {
+          failures.add(name + ": dynamic SQL in a definer that mentions the event tables");
+        }
+        if (approved.contains(name)) {
+          found.add(name);
+          continue;
+        }
+        String rest = outboxInsert.matcher(body).replaceAll("");
+        if (tables.matcher(rest).find()) {
+          failures.add(name + ": reads or changes the event tables");
+        }
+        // Each outbox insert writes a new row only: no read-back, no update of an existing one.
+        java.util.regex.Matcher insert = outboxInsert.matcher(body);
+        while (insert.find()) {
+          int end = body.indexOf(';', insert.start());
+          String statement = body.substring(insert.start(), end < 0 ? body.length() : end);
+          if (statement.matches("(?is).*\\b(DO\\s+UPDATE|RETURNING)\\b.*")) {
+            failures.add(name + ": outbox insert reads back or updates");
+          }
+        }
+      }
+    }
+    assertThat(found).containsExactlyInAnyOrderElementsOf(approved);
+    assertThat(failures).isEmpty();
+  }
+
+  /** The ledger definer binds the caller's tenant (security review M1). */
+  @Test
+  void theLedgerDefinerBindsTheCallersTenant() throws Exception {
+    try (Connection c = Fixtures.superuser();
+        ResultSet rs =
+            c.createStatement()
+                .executeQuery(
+                    "SELECT p.prosrc FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace"
+                        + " WHERE n.nspname = 'psc' AND p.proname = 'record_consumed_event'")) {
+      assertThat(rs.next()).isTrue();
+      assertThat(rs.getString(1))
+          .contains("v_tenant uuid := nullif(current_setting('app.tenant_id', true), '')::uuid")
+          .contains("m.tenant_id = v_tenant");
+    }
+  }
+
+  /** psc_app reaches the queue only through the definers, and outbox rows only by inserting. */
+  @Test
+  void appRoleHasNoDirectQueueOrOutboxReadAccess() throws Exception {
+    try (Connection c = Fixtures.superuser();
+        ResultSet rs =
+            c.createStatement()
+                .executeQuery(
+                    "SELECT has_any_column_privilege('psc_app', 'psc.event_message', 'SELECT'),"
+                        + " has_any_column_privilege('psc_app', 'psc.event_message', 'INSERT'),"
+                        + " has_any_column_privilege('psc_app', 'psc.event_message', 'UPDATE'),"
+                        + " has_table_privilege('psc_app', 'psc.event_message', 'DELETE'),"
+                        + " has_any_column_privilege('psc_app', 'psc.outbox_event', 'SELECT'),"
+                        + " has_any_column_privilege('psc_app', 'psc.outbox_event', 'UPDATE'),"
+                        + " has_table_privilege('psc_app', 'psc.outbox_event', 'DELETE'),"
+                        + " has_any_column_privilege('psc_app', 'psc.consumed_event', 'UPDATE'),"
+                        + " has_table_privilege('psc_app', 'psc.consumed_event', 'DELETE'),"
+                        + " has_any_column_privilege('psc_app', 'psc.consumed_event', 'INSERT')")) {
+      rs.next();
+      for (int i = 1; i <= 10; i++) {
+        assertThat(rs.getBoolean(i)).as("privilege %d", i).isFalse();
+      }
+    }
+  }
+
+  /**
    * A definer that calls an ordinary (security invoker) function runs it as psc_owner, so the owner
    * policies reach that helper too, and the definer check above cannot see it in the definer's own
    * source (security re-review 1.5d). Callable non-definer functions that read these tables must
