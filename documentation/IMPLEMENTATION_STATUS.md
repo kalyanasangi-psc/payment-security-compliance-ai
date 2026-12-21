@@ -141,7 +141,7 @@ Pre-requisites still open: B-03 launch geography (needed for 1.7), ADR-0014 IaC 
 - Deleting the L3 branch after #18 closed #19 instead of retargeting it, because the repository does not delete merged branches automatically. The branch was restored, #19 reopened and retargeted to `main`, and its CI re-run passed before the merge.
 - For the later PRs, each next PR was retargeted to `main` before its base branch was deleted. All 1.7 branches are deleted.
 
-### ADR-0002 local implementation — Outbox relay, local queue, idempotent consumers, gate 21 outbox cases: **In review (2026-12-21)**
+### ADR-0002 local implementation — Outbox relay, local queue, idempotent consumers, gate 21 outbox cases: **Merged (2026-12-21; PR #43, merge `3ee0788`)**
 
 | Item | Result |
 |---|---|
