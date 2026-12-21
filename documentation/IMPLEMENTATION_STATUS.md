@@ -141,7 +141,7 @@ Pre-requisites still open: B-03 launch geography (needed for 1.7), ADR-0014 IaC 
 - Deleting the L3 branch after #18 closed #19 instead of retargeting it, because the repository does not delete merged branches automatically. The branch was restored, #19 reopened and retargeted to `main`, and its CI re-run passed before the merge.
 - For the later PRs, each next PR was retargeted to `main` before its base branch was deleted. All 1.7 branches are deleted.
 
-### Release gate 20 — Historical assessment preservation across pack, rule and runtime updates: **In review (2026-12-21)**
+### Release gate 20 — Historical assessment preservation across pack, rule and runtime updates: **Merged (2026-12-21; PR #51, merge `8593b8d`)**
 
 | Item | Result |
 |---|---|
