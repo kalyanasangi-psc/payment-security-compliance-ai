@@ -125,6 +125,22 @@ tasks.register<JavaExec>("auditVerify") {
     }
 }
 
+// Evidence provenance verifier (release gate 7; V24): ./gradlew provenanceVerify
+// (exit 0 complete, 1 incomplete, 2 error). Read-only, as psc_provenance_verifier.
+tasks.register<JavaExec>("provenanceVerify") {
+    group = "verification"
+    description = "Checks every evidence version's mandatory provenance (read-only)."
+    classpath = sourceSets["main"].runtimeClasspath
+    mainClass = "com.psc.core.evidence.internal.provenance.ProvenanceVerifierMain"
+    isIgnoreExitValue = true
+    doLast {
+        val code = executionResult.get().exitValue
+        if (code != 0) {
+            throw GradleException("provenance verifier exit code $code (1 = incomplete, 2 = environment error)")
+        }
+    }
+}
+
 tasks.withType<Test> {
     useJUnitPlatform()
     // Keep captured test output (which can include synthetic credentials) out of the XML reports

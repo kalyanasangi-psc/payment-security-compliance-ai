@@ -26,7 +26,7 @@ SBOM_DIR := build/sbom
 CLAMAV_IMAGE = $(shell sed -n 's/^ *image: *\([^ ]*clamav[^ ]*@sha256:[0-9a-f]*\) *$$/\1/p' compose.yaml)
 DEMO_CLAMD_PORT ?= 13310
 
-.PHONY: help bootstrap ocr-check lint test packs infra-check secrets sast sca licences sbom docs-check ci clean audit-verify pipeline-demo
+.PHONY: help bootstrap ocr-check lint test packs infra-check secrets sast sca licences sbom docs-check ci clean audit-verify provenance-verify pipeline-demo
 
 help:
 	@echo "bootstrap  install hooks and dependencies"
@@ -117,6 +117,10 @@ ci: ocr-check lint test packs infra-check secrets sast sca licences sbom docs-ch
 # PSC_DB_AUDIT_VERIFIER_PASSWORD and PSC_AUDIT_ANCHOR_DIR. CI covers it in AuditMerkleIntegrationTest.
 audit-verify:
 	cd backend && ./gradlew --quiet auditVerify
+
+# Evidence provenance completeness (release gate 7; V24), read-only as psc_provenance_verifier.
+provenance-verify:
+	cd backend && ./gradlew --quiet provenanceVerify
 
 # Evidence pipeline demo (increment 1.5c-1): starts the pinned ClamAV and runs synthetic uploads
 # through scan, sandboxed parse and DLP against local stores and the in-memory Core intake.

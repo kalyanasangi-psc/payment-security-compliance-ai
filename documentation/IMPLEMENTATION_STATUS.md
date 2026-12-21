@@ -4,7 +4,7 @@
 |---|---|
 | Current phase | **Phase 0 complete → Phase 1 (Core Platform Foundation) authorised.** Phase 2 needs B-01/B-02; synthetic data only (CLAUDE.md §6). |
 | Architecture approval | **Granted 2026-11-30** by the product owner (Checkpoint B; `planning/APPROVAL_DECISIONS.md`) |
-| Last updated | 2026-12-21 |
+| Last updated | 2026-12-22 |
 
 ## Phase 0 progress
 
@@ -140,6 +140,21 @@ Pre-requisites still open: B-03 launch geography (needed for 1.7), ADR-0014 IaC 
 - The five PRs were stacked and merged in order with merge commits. Each had passed GitHub `make-ci` on its merged head.
 - Deleting the L3 branch after #18 closed #19 instead of retargeting it, because the repository does not delete merged branches automatically. The branch was restored, #19 reopened and retargeted to `main`, and its CI re-run passed before the merge.
 - For the later PRs, each next PR was retargeted to `main` before its base branch was deleted. All 1.7 branches are deleted.
+
+### Release gate 7, first half — Evidence provenance completeness check (V24): **In review (2026-12-22)**
+
+| Item | Result |
+|---|---|
+| Decision | Plan approved 2026-12-21 (user's choice of next step: close the provenance half of the exit review's O-03). The check must run against a real database, not only in tests. After the first security review, the user chose dedicated roles (2026-12-21) over amending ADR-0017, so the audit verifier is unchanged |
+| Data (V24) | <ul><li>`psc_provenance_reader` (NOLOGIN) owns `evidence_provenance_facts`. It holds column-level SELECT on evidence version, upload and mapping metadata (no object keys or file names) under SELECT-only RLS policies of its own.</li><li>`psc_provenance_verifier` (LOGIN) may only execute that function.</li><li>`psc_owner` is the reader's only member, `WITH INHERIT FALSE, SET TRUE`, so it can hand over the function without inheriting the reader's policies. V24 refuses to run if the roles are not like this.</li><li>The function returns identifiers, metadata columns, the upload's pipeline columns, a mapping count and an allow-listed provenance copy. A wrong-typed value is replaced by `malformed:<type>`. Pagination is on the primary key, at most 1000 rows a call.</li></ul> |
+| Core | <ul><li>`ProvenanceCheck`: the required fields of `evidence-record.schema.json` (pinned by a test) and the pipeline facts against the version's and the upload's columns, reported as low-cardinality codes:<ul><li>missing, malformed, hash and column mismatches;</li><li>pipeline missing, invalid or mismatched (DLP outcome must be clean or redacted; original hash equals the received hash);</li><li>transformations (with date-times), collector and principal, mappings.</li></ul></li><li>`ProvenanceVerifierMain`: `make provenance-verify` / `./gradlew provenanceVerify`, as `psc_provenance_verifier`, in one read-only snapshot bounded to 10 min. The report holds counts per code and failing (tenant, version) ids only. Exit 0 = complete, 1 = incomplete, 2 = error (also for any unexpected failure).</li></ul> |
+| Tests | <ul><li>`ProvenanceCompletenessGateTest`: clean and redacted evidence; every version in the database checked and complete; a version with its hash and transformations removed, then with wrong JSON types, is named with its codes, and no value appears in the report; `psc_owner` reads no evidence row with no tenant bound (rows present); `psc_app`, `psc_events` and `psc_audit_verifier` cannot run the function; the verifier cannot read the tables or become the reader. Report: `backend/build/provenance-completeness-report.json`.</li><li>`ProvenanceCheckTest` (5).</li><li>`SchemaGuardTest`: owner, result shape, allow-list, roles, exact column grants, policies, no inheritance; the definer lock-down test allows only this function's reader owner.</li></ul> |
+| Security review | `security-reviewer`, two rounds.<ul><li>Round 1: 1 high, giving `psc_audit_verifier` a definer contradicted ADR-0017. Fixed with dedicated roles, as the user chose.</li><li>Round 1 also found the session-switch-gated owner policies were not a boundary (removed), pagination without an index, wrong types passing, a deny-list filter and unexpected exits. All fixed.</li><li>Round 2: the earlier seven confirmed resolved. Fixed:<ul><li>N1: production role contract in `infrastructure/README.md`; V24 fails closed.</li><li>N2: the wrong executor assertion.</li><li>N3: the owner read check now runs where rows exist.</li><li>N4: the database's type markers tested.</li><li>N5: Javadoc.</li><li>N6: transaction bound to 10 min.</li><li>N7: principal recorded in both places or neither.</li></ul></li></ul>Round 2's fixes were not re-reviewed |
+| Docs | RELEASE_GATES row 7 (evidence column), PHASE1_EXIT_REVIEW (gate 7 first half met; O-03 narrowed), DATA_MODEL roles, THREAT_MODEL TM-64, `infrastructure/README.md` (`db_session_limits` and the role contract), TEST_STRATEGY |
+
+**Commands run and results:** `./gradlew test --tests 'com.psc.core.evidence.*' --tests 'com.psc.core.tenancy.SchemaGuardTest' --tests 'com.psc.core.ModuleBoundaryTest'` passed after the round 2 fixes. `make ci` → exit 0, "all gates passed": backend 587 tests, 0 failures. The verifier checked all 39 evidence versions the full suite created and found them complete. Python 476 + 43 + 163; Gitleaks no leaks; Mermaid 42/42. One earlier run failed at lint: Checkstyle forbids printing to stdout; fixed by printing through the passed stream, as `AuditVerifierMain` does.
+
+**Not run:** `make provenance-verify` against a local Compose database (none running here; the gate test runs the same command against the test database). **Local databases:** one created before V24 needs the two roles from `00-roles.sql` (or a new volume) before Core migrates. **Not done:** the 30-day Merkle verifier run (ADR-0017 increment B, AWS).
 
 ### Release gate 20 — Historical assessment preservation across pack, rule and runtime updates: **Merged (2026-12-21; PR #51, merge `8593b8d`)**
 

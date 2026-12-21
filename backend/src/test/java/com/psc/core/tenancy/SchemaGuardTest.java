@@ -107,7 +107,11 @@ class SchemaGuardTest extends IntegrationTest {
     }
   }
 
-  /** SECURITY DEFINER functions: owned by psc_owner, pinned search_path, no PUBLIC execute. */
+  /**
+   * SECURITY DEFINER functions: owned by psc_owner, pinned search_path, no PUBLIC execute. The one
+   * exception is the provenance facts definer, owned by the NOLOGIN reader with column-level reads
+   * (V24; pinned in {@link #theProvenanceCheckRunsUnderItsOwnRoles}).
+   */
   @Test
   void securityDefinerFunctionsAreLockedDown() throws Exception {
     List<String> failures = new ArrayList<>();
@@ -124,7 +128,9 @@ class SchemaGuardTest extends IntegrationTest {
       while (rs.next()) {
         found++;
         String name = rs.getString(1);
-        if (!"psc_owner".equals(rs.getString(2))) {
+        String owner =
+            "evidence_provenance_facts".equals(name) ? "psc_provenance_reader" : "psc_owner";
+        if (!owner.equals(rs.getString(2))) {
           failures.add(name + " owner");
         }
         if (!rs.getString(3).contains("search_path=psc, pg_temp")) {
@@ -319,7 +325,9 @@ class SchemaGuardTest extends IntegrationTest {
             "claim_agent_run_cancels",
             "settle_agent_run_cancels",
             // Fails lost runs past 7 days or on a closed version (V20, ADR-0003 amendment 2).
-            "end_lost_agent_runs");
+            "end_lost_agent_runs",
+            // Provenance facts for the read-only verifier (V24, gate 7): metadata only.
+            "evidence_provenance_facts");
     List<String> inTenant =
         List.of(
             "enumerate_requirement_status",
@@ -475,6 +483,143 @@ class SchemaGuardTest extends IntegrationTest {
               "TABLE(kind text, queue text, items bigint, oldest_age_seconds double precision)");
       assertThat(rs.getString(2)).isEqualTo("s");
       assertThat(rs.getString(3)).isEqualTo("{\"search_path=psc, pg_temp\"}");
+    }
+  }
+
+  /**
+   * The provenance check (V24, gate 7; review of V24, findings 1, 2 and 6): the facts definer is
+   * owned by the NOLOGIN reader, which holds exactly the listed evidence columns (no object key or
+   * file name) and nothing else; only the verifier login may execute it, and the verifier holds no
+   * table privilege and no membership. ADR-0017's verifier role is not involved.
+   */
+  @Test
+  void theProvenanceCheckRunsUnderItsOwnRoles() throws Exception {
+    String fn = "psc.evidence_provenance_facts(uuid, integer)";
+    try (Connection c = Fixtures.superuser()) {
+      try (var s =
+          c.prepareStatement(
+              "SELECT pg_get_function_result(p.oid), p.prosrc, p.proconfig::text,"
+                  + " pg_get_userbyid(p.proowner), p.prosecdef"
+                  + " FROM pg_proc p WHERE p.oid = ?::regprocedure")) {
+        s.setString(1, fn);
+        try (ResultSet rs = s.executeQuery()) {
+          assertThat(rs.next()).isTrue();
+          assertThat(rs.getString(1))
+              .isEqualTo(
+                  "TABLE(version_id uuid, tenant_id uuid, evidence_id uuid, version_no integer,"
+                      + " integrity_sha256 text, classification text, trust_level text,"
+                      + " collection_method text, collected_by uuid, provenance jsonb,"
+                      + " upload_id uuid, upload_same_tenant boolean, upload_stage text,"
+                      + " upload_evidence_id uuid, upload_received_sha256 text,"
+                      + " upload_scanner_version text, upload_parser_version text,"
+                      + " upload_dlp_ruleset_version text, mappings bigint)");
+          String body = rs.getString(2).replaceAll("--[^\\n]*", "");
+          assertThat(body)
+              .doesNotContainPattern(
+                  "(?i)\\b(INSERT|UPDATE|DELETE|MERGE|TRUNCATE|EXECUTE|set_config)\\b")
+              // An allow-list: the provenance object itself is never returned whole.
+              .doesNotContainPattern("v\\.provenance\\s*,")
+              .doesNotContain("sourceResource")
+              .doesNotContain("categories");
+          assertThat(rs.getString(3)).isEqualTo("{\"search_path=psc, pg_temp\"}");
+          assertThat(rs.getString(4)).isEqualTo("psc_provenance_reader");
+          assertThat(rs.getBoolean(5)).isTrue();
+        }
+      }
+      List<String> executors = new ArrayList<>();
+      try (var s =
+          c.prepareStatement(
+              "SELECT r.rolname FROM pg_roles r WHERE r.rolname LIKE 'psc%'"
+                  + " AND has_function_privilege(r.oid, ?::regprocedure, 'EXECUTE')"
+                  + " AND r.rolname <> 'psc_provenance_reader'")) {
+        s.setString(1, fn);
+        try (ResultSet rs = s.executeQuery()) {
+          while (rs.next()) {
+            executors.add(rs.getString(1));
+          }
+        }
+      }
+      // psc_owner is a member of the reader only to hand the function over, without inheriting
+      // its privileges, so the verifier alone may execute (review of V24, N2).
+      assertThat(executors).containsExactly("psc_provenance_verifier");
+      List<String> columns = new ArrayList<>();
+      try (ResultSet rs =
+          c.createStatement()
+              .executeQuery(
+                  "SELECT table_name || '.' || column_name FROM information_schema.column_privileges"
+                      + " WHERE grantee = 'psc_provenance_reader' AND privilege_type = 'SELECT'"
+                      + " ORDER BY 1")) {
+        while (rs.next()) {
+          columns.add(rs.getString(1));
+        }
+      }
+      assertThat(columns)
+          .containsExactlyInAnyOrder(
+              "evidence_mapping.evidence_version_id",
+              "evidence_mapping.tenant_id",
+              "evidence_upload.dlp_ruleset_version",
+              "evidence_upload.evidence_id",
+              "evidence_upload.id",
+              "evidence_upload.parser_version",
+              "evidence_upload.received_sha256",
+              "evidence_upload.scanner_version",
+              "evidence_upload.stage",
+              "evidence_upload.tenant_id",
+              "evidence_version.classification",
+              "evidence_version.collected_by",
+              "evidence_version.collection_method",
+              "evidence_version.evidence_id",
+              "evidence_version.id",
+              "evidence_version.integrity_sha256",
+              "evidence_version.provenance",
+              "evidence_version.tenant_id",
+              "evidence_version.trust_level",
+              "evidence_version.upload_id",
+              "evidence_version.version_no");
+      try (ResultSet rs =
+          c.createStatement()
+              .executeQuery(
+                  "SELECT"
+                      + " (SELECT count(*) FROM information_schema.table_privileges"
+                      + " WHERE grantee IN ('psc_provenance_reader', 'psc_provenance_verifier')),"
+                      + " (SELECT count(*) FROM information_schema.column_privileges"
+                      + " WHERE grantee = 'psc_provenance_verifier'),"
+                      + " (SELECT count(*) FROM pg_auth_members m JOIN pg_roles r ON r.oid = m.member"
+                      + " WHERE r.rolname IN ('psc_provenance_reader', 'psc_provenance_verifier')),"
+                      + " (SELECT string_agg(r.rolname, ',' ORDER BY r.rolname) FROM pg_auth_members"
+                      + " m JOIN pg_roles g ON g.oid = m.roleid JOIN pg_roles r ON r.oid = m.member"
+                      + " WHERE g.rolname = 'psc_provenance_reader'),"
+                      + " (SELECT rolcanlogin OR rolsuper OR rolbypassrls OR rolcreaterole"
+                      + " FROM pg_roles WHERE rolname = 'psc_provenance_reader'),"
+                      + " (SELECT rolsuper OR rolbypassrls OR rolcreaterole OR rolcreatedb"
+                      + " FROM pg_roles WHERE rolname = 'psc_provenance_verifier'),"
+                      + " (SELECT string_agg(tablename || ':' || cmd || ':' || qual, ';'"
+                      + " ORDER BY tablename) FROM pg_policies"
+                      + " WHERE 'psc_provenance_reader' = ANY (roles))")) {
+        rs.next();
+        assertThat(rs.getLong(1)).as("table privileges of the provenance roles").isZero();
+        assertThat(rs.getLong(2)).as("column privileges of the verifier").isZero();
+        assertThat(rs.getLong(3)).as("memberships held by the provenance roles").isZero();
+        assertThat(rs.getString(4)).as("members of the reader").isEqualTo("psc_owner");
+        assertThat(rs.getBoolean(5)).as("reader attributes").isFalse();
+        assertThat(rs.getBoolean(6)).as("verifier attributes").isFalse();
+        assertThat(rs.getString(7))
+            .isEqualTo(
+                "evidence_mapping:SELECT:true;evidence_upload:SELECT:true;"
+                    + "evidence_version:SELECT:true");
+      }
+      // psc_owner may hand the function over but does not inherit the reader's policies (the gate
+      // test shows it reads no evidence row with no tenant bound).
+      try (ResultSet rs =
+          c.createStatement()
+              .executeQuery(
+                  "SELECT m.inherit_option, m.set_option FROM pg_auth_members m"
+                      + " JOIN pg_roles g ON g.oid = m.roleid JOIN pg_roles r ON r.oid = m.member"
+                      + " WHERE g.rolname = 'psc_provenance_reader' AND r.rolname = 'psc_owner'")) {
+        assertThat(rs.next()).isTrue();
+        assertThat(rs.getBoolean(1)).as("psc_owner inherits the reader").isFalse();
+        assertThat(rs.getBoolean(2)).isTrue();
+      }
     }
   }
 

@@ -48,3 +48,18 @@ GRANT USAGE ON SCHEMA psc TO psc_events;
 ALTER ROLE psc_events SET search_path = psc;
 ALTER ROLE psc_events SET timezone = 'UTC';
 ALTER ROLE psc_events SET idle_in_transaction_session_timeout = '30s';
+
+-- Evidence provenance check (release gate 7, V24). psc_provenance_reader (NOLOGIN) owns the facts
+-- definer and holds column-level SELECT on the evidence metadata it reads, under its own RLS
+-- policies; psc_owner is a member only so that the migration can hand the function over, without
+-- inheriting (so the reader's policies and column grants never reach psc_owner's own definers).
+-- psc_provenance_verifier (LOGIN, the verifier command) may only execute that function.
+CREATE ROLE psc_provenance_reader NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS;
+GRANT USAGE ON SCHEMA psc TO psc_provenance_reader;
+GRANT psc_provenance_reader TO psc_owner WITH INHERIT FALSE, SET TRUE;
+CREATE ROLE psc_provenance_verifier LOGIN PASSWORD 'psc_provenance_verifier_local_only' NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS;
+GRANT USAGE ON SCHEMA psc TO psc_provenance_verifier;
+ALTER ROLE psc_provenance_verifier SET search_path = psc;
+ALTER ROLE psc_provenance_verifier SET timezone = 'UTC';
+ALTER ROLE psc_provenance_verifier SET statement_timeout = '60s';
+ALTER ROLE psc_provenance_verifier SET idle_in_transaction_session_timeout = '60s';
