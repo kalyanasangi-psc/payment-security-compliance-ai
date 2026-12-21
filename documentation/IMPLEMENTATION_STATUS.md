@@ -141,6 +141,21 @@ Pre-requisites still open: B-03 launch geography (needed for 1.7), ADR-0014 IaC 
 - Deleting the L3 branch after #18 closed #19 instead of retargeting it, because the repository does not delete merged branches automatically. The branch was restored, #19 reopened and retargeted to `main`, and its CI re-run passed before the merge.
 - For the later PRs, each next PR was retargeted to `main` before its base branch was deleted. All 1.7 branches are deleted.
 
+### ADR-0002 local implementation, follow-up — Event backlog metrics (V23): **In review (2026-12-21)**
+
+| Item | Result |
+|---|---|
+| Decision | Plan approved 2026-12-21 (user's choice of next step): the open item from the V22 review, no signal for a stalled relay or consumer. |
+| Data (V23) | `event_backlog()`: a read-only, cross-tenant definer executable by `psc_events` only. It returns aggregates without identifiers: the unrelayed outbox; per queue, the ready messages of active tenants (aged from `visible_at`; leased, backed-off and inactive-tenant messages excluded); per queue, the dead messages. |
+| Core | `EventBacklogMetrics` on the event scheduler (`psc.events.metrics-interval`, default 30 s; 24 h in tests). Gauges: `psc.events.outbox.unrelayed` and `.oldest_age`; `psc.events.queue.ready`, `.ready_oldest_age`, `.dead` and `.dead_oldest_age` tagged `queue` (at most 32 queues); heartbeat `psc.events.backlog.last_success`. A failed read keeps the values and does not move the heartbeat; an emptied queue reads 0. |
+| Guards and tests | `SchemaGuardTest`: `event_backlog` is in the psc_events-only pin and among the definers allowed to read the event tables, with no write statement in its body. `EventQueueDefinerTest`: the aggregates, the exclusions and the `psc_app` refusal. `EventBacklogMetricsTest`: gauges in the application registry, heartbeat, zero after the queue empties. `SchedulerSeparationTest`: the refresh is routed to the event scheduler. |
+| Docs | `operations/ALARMS.md`: D-08 revised (local signal; Partly), new D-11 (relay lag and heartbeat) and D-12 (consumer lag), G-05 extended. ADR-0002 note, DATA_MODEL, LLD §13, THREAT_MODEL TM-63 (detection; rating unchanged). |
+| Security review | `security-reviewer`: no critical or high. Fixed:<ul><li>**M1:** the new alarms clashed with the existing D-09 and D-10 (audit restore, snapshot deletion); renumbered D-11 and D-12.</li><li>**L2:** the backlog read runs under a 5 s transaction-local statement limit, so a large backlog cannot hold an event-scheduler thread.</li><li>**L3:** the local D-08 condition is an increase in the dead count, not the oldest dead age, which would stay firing for the 90-day retention.</li><li>**L4:** the heartbeat is NaN until the first read; D-11's heartbeat condition restated.</li><li>**L5:** TM-63 says the gauges detect stalls only, not a mark without an enqueue.</li><li>**L6:** unit tests for a failed read and the queue limit (`EventBacklogMetricsUnitTest`).</li><li>**L7:** the definer's result columns, volatility and search path pinned (`SchemaGuardTest`).</li><li>**I2:** each count and age are replaced together.</li></ul>Not applied: I1 (a non-paging count of inactive tenants' held messages) and I3 (an end-to-end age from `enqueued_at`; ready age restarts at each receive), both possible later. The fixes were not re-reviewed. |
+
+**Commands run and results:** `./gradlew test --tests 'com.psc.core.shared.events.*' --tests 'com.psc.core.tenancy.SchemaGuardTest' --tests '*SchedulerSeparationTest*' --tests 'com.psc.core.recovery.OutboxRecoveryGateTest' --tests 'com.psc.core.ModuleBoundaryTest'` → passed after the review fixes (gate 21 outbox 8 cases). `make ci` → exit 0, "all gates passed", no failure in the log: backend 578 tests, 0 failures; Python 476 + 163 + 43; frontend 1; Gitleaks no leaks; Mermaid 42/42. **Not tested:** the 5 s backlog limit firing on a large backlog; gauge export (no exporter).
+
+**Not done:** an exporter (ALARMS G-05), so no alarm can be built yet; runbooks, including a dead-message redrive procedure (G-01); SQS DLQ metrics (AWS increment); a reconciliation check for events marked relayed but never enqueued.
+
 ### ADR-0002 local implementation, follow-up — Relay role split (`psc_events`, V22): **Merged (2026-12-21; PR #45, merge `14856c8`)**
 
 | Item | Result |

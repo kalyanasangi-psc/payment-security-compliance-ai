@@ -113,6 +113,32 @@ public class EventQueueStore {
         jdbc.sql("SELECT purge_event_tables(:b)").param("b", batch).query(Integer.class).single());
   }
 
+  /**
+   * The backlog in aggregate (V23): the unrelayed outbox and, per queue, the ready and the dead
+   * messages, each as a count and the age of the oldest. No identifiers. Bounded to 5 s
+   * (transaction-local) so that a large backlog cannot hold an event-scheduler thread for the
+   * pool's full statement limit (review of V23, L2); a timeout leaves the heartbeat stale.
+   */
+  public List<BacklogRow> backlog() {
+    return db.inTransaction(jdbc -> {
+      jdbc.sql("SET LOCAL statement_timeout = '5s'").update();
+      return jdbc.sql("SELECT kind, queue, items, oldest_age_seconds FROM event_backlog()")
+          .query((rs, n) -> {
+            double age = rs.getDouble("oldest_age_seconds");
+            boolean none = rs.wasNull();
+            return new BacklogRow(
+                rs.getString("kind"), rs.getString("queue"), rs.getLong("items"), none ? 0 : age);
+          })
+          .list();
+    });
+  }
+
+  /**
+   * One aggregate of {@link #backlog()}: kind {@code outbox} (queue null), {@code ready} or {@code
+   * dead}; the age is 0 when there are no items.
+   */
+  public record BacklogRow(String kind, String queue, long items, double oldestAgeSeconds) {}
+
   private boolean settle(String sql, String queue, ReceivedMessage message, Integer delay) {
     return Boolean.TRUE.equals(
         db.inTransaction(jdbc -> {

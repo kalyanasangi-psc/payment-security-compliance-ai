@@ -190,6 +190,8 @@ psc:
     relay-interval: ${PSC_EVENTS_RELAY_INTERVAL:PT1S}
     relay-lease-seconds: 30
     dispatch-interval: ${PSC_EVENTS_DISPATCH_INTERVAL:PT1S}
+    # Backlog gauges (V23; operations/ALARMS.md D-08, D-11 and D-12): how often they are read.
+    metrics-interval: ${PSC_EVENTS_METRICS_INTERVAL:PT30S}
     # The relay's own database role (V22): required; Core refuses to start without the password.
     db:
       user: ${PSC_DB_EVENTS_USER:psc_events}
@@ -227,3 +229,4 @@ psc:
   events:
     relay-interval: PT24H
     dispatch-interval: PT24H
+    metrics-interval: PT24H

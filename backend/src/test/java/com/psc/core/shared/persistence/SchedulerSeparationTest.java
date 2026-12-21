@@ -60,6 +60,10 @@ class SchedulerSeparationTest {
 
   private static final String EVENT_PURGE = "com.psc.core.shared.events.EventHousekeeping.purge";
 
+  /** The event backlog gauges (V23). */
+  private static final String EVENT_BACKLOG =
+      "com.psc.core.shared.events.EventBacklogMetrics.refresh";
+
   private static final String AUDIT_BATCH_JOB =
       "com.psc.core.audit.internal.merkle.AuditBatchJob.run";
 
@@ -71,7 +75,8 @@ class SchedulerSeparationTest {
           ROLE_GUARD, ROLE_GUARD_SCHEDULER,
           AGENT_RUN_EXPIRY, AGENT_RUN,
           OUTBOX_RELAY, EVENTS,
-          EVENT_PURGE, EVENTS);
+          EVENT_PURGE, EVENTS,
+          EVENT_BACKLOG, EVENTS);
 
   /** Audit batching off: the application's usual test context. */
   @Nested

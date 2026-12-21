@@ -397,7 +397,10 @@ class SchemaGuardTest extends IntegrationTest {
             "release_event_message",
             "return_event_messages",
             "dead_letter_event_message",
-            "purge_event_tables");
+            "purge_event_tables",
+            "event_backlog");
+    // Read-only definers among them: aggregates out, nothing written (V23).
+    List<String> readOnly = List.of("event_backlog");
     java.util.regex.Pattern tables =
         java.util.regex.Pattern.compile(
             "\\b(psc\\.)?(outbox_event|event_message|consumed_event)\\b");
@@ -425,6 +428,14 @@ class SchemaGuardTest extends IntegrationTest {
         }
         if (approved.contains(name)) {
           found.add(name);
+          if (readOnly.contains(name)
+              && java.util.regex.Pattern.compile(
+                      "\\b(INSERT|UPDATE|DELETE|MERGE|TRUNCATE)\\b",
+                      java.util.regex.Pattern.CASE_INSENSITIVE)
+                  .matcher(body)
+                  .find()) {
+            failures.add(name + ": a read-only definer writes");
+          }
           continue;
         }
         String rest = outboxInsert.matcher(body).replaceAll("");
@@ -444,6 +455,27 @@ class SchemaGuardTest extends IntegrationTest {
     }
     assertThat(found).containsExactlyInAnyOrderElementsOf(approved);
     assertThat(failures).isEmpty();
+  }
+
+  /**
+   * The backlog definer (V23) returns aggregates only, is read-only and pins its search path
+   * (review of V23, L7): a later identifier or type column fails here.
+   */
+  @Test
+  void theBacklogDefinerReturnsAggregatesOnly() throws Exception {
+    try (Connection c = Fixtures.superuser();
+        ResultSet rs =
+            c.createStatement()
+                .executeQuery(
+                    "SELECT pg_get_function_result(p.oid), p.provolatile, p.proconfig::text"
+                        + " FROM pg_proc p WHERE p.oid = 'psc.event_backlog()'::regprocedure")) {
+      assertThat(rs.next()).isTrue();
+      assertThat(rs.getString(1))
+          .isEqualTo(
+              "TABLE(kind text, queue text, items bigint, oldest_age_seconds double precision)");
+      assertThat(rs.getString(2)).isEqualTo("s");
+      assertThat(rs.getString(3)).isEqualTo("{\"search_path=psc, pg_temp\"}");
+    }
   }
 
   /** The ledger definer binds the caller's tenant (security review M1). */
@@ -479,7 +511,8 @@ class SchemaGuardTest extends IntegrationTest {
             "release_event_message(text, uuid, uuid, integer)",
             "return_event_messages(text, uuid[], uuid[])",
             "dead_letter_event_message(text, uuid, uuid, text)",
-            "purge_event_tables(integer)");
+            "purge_event_tables(integer)",
+            "event_backlog()");
     List<String> failures = new ArrayList<>();
     try (Connection c = Fixtures.superuser()) {
       for (String fn : queueFunctions) {
@@ -509,7 +542,7 @@ class SchemaGuardTest extends IntegrationTest {
                       + " AND p.proname IN ('relay_outbox_claim', 'relay_outbox_mark',"
                       + " 'enqueue_event_messages', 'receive_event_messages', 'event_message_tenant',"
                       + " 'delete_event_message', 'release_event_message', 'return_event_messages',"
-                      + " 'dead_letter_event_message', 'purge_event_tables')"
+                      + " 'dead_letter_event_message', 'purge_event_tables', 'event_backlog')"
                       + " AND has_function_privilege('psc_app', p.oid, 'EXECUTE')")) {
         while (rs.next()) {
           failures.add("psc_app may execute " + rs.getString(1));

@@ -282,6 +282,7 @@ class EventQueueDefinerTest extends IntegrationTest {
             "SELECT psc.relay_outbox_mark('{}'::uuid[])",
             "SELECT count(*) FROM psc.receive_event_messages('" + QUEUE + "', 10, 30)",
             "SELECT psc.purge_event_tables(10)",
+            "SELECT count(*) FROM psc.event_backlog()",
             "SELECT psc.event_message_tenant('" + QUEUE + "', gen_random_uuid(), gen_random_uuid())"
           }) {
         assertThatThrownBy(() -> app.createStatement().executeQuery(sql))
@@ -289,6 +290,68 @@ class EventQueueDefinerTest extends IntegrationTest {
             .hasMessageContaining("permission denied");
       }
     }
+  }
+
+  private static final String BACKLOG_QUEUE = "test.backlog";
+
+  /** A message written directly (superuser) on the backlog queue; ages are SQL intervals. */
+  private void message(Fixtures.Tenant in, String visibleAt, String deadAt) {
+    UUID id = UUID.randomUUID();
+    events.add(id);
+    Fixtures.exec(
+        "INSERT INTO psc.event_message (queue, message_id, tenant_id, event_type, envelope,"
+            + " visible_at, dead_at, dead_reason) VALUES (?, ?, ?, 'assessment.created', '{}',"
+            + " now() + ?::interval, now() + ?::interval,"
+            + " CASE WHEN ?::text IS NULL THEN NULL ELSE 'max_receives_exceeded' END)",
+        BACKLOG_QUEUE,
+        id,
+        in.id(),
+        visibleAt,
+        deadAt,
+        deadAt);
+  }
+
+  /** event_backlog() as psc_events: kind or kind:queue to {items, oldest age seconds}. */
+  private static java.util.Map<String, double[]> backlog() throws SQLException {
+    java.util.Map<String, double[]> got = new java.util.HashMap<>();
+    try (Connection c = Fixtures.asEvents();
+        ResultSet rs =
+            c.createStatement()
+                .executeQuery(
+                    "SELECT kind, queue, items, oldest_age_seconds FROM psc.event_backlog()")) {
+      while (rs.next()) {
+        String key =
+            rs.getString(2) == null ? rs.getString(1) : rs.getString(1) + ":" + rs.getString(2);
+        double age = rs.getDouble(4);
+        got.put(key, new double[] {rs.getLong(3), rs.wasNull() ? -1 : age});
+      }
+    }
+    return got;
+  }
+
+  /**
+   * The backlog aggregates (V23): unrelayed outbox age; ready messages of active tenants only, aged
+   * from visible_at, without those in backoff; dead messages apart. No row for an empty kind.
+   */
+  @Test
+  void theBacklogCountsWhatWaits() throws Exception {
+    assertThat(backlog()).doesNotContainKeys("ready:" + BACKLOG_QUEUE, "dead:" + BACKLOG_QUEUE);
+    UUID old = event(tenant, false);
+    Fixtures.exec(
+        "UPDATE psc.outbox_event SET created_at = now() - interval '30 days' WHERE id = ?", old);
+    message(tenant, "-10 minutes", null);
+    message(tenant, "-1 minute", null);
+    message(tenant, "10 minutes", null); // in backoff or leased: not ready
+    message(suspended, "-2 hours", null); // waits for its tenant: not counted
+    message(tenant, "-3 hours", "-1 hour");
+
+    java.util.Map<String, double[]> b = backlog();
+    assertThat(b.get("outbox")[0]).isGreaterThanOrEqualTo(1);
+    assertThat(b.get("outbox")[1]).isGreaterThanOrEqualTo(30 * 86400.0);
+    assertThat(b.get("ready:" + BACKLOG_QUEUE)[0]).isEqualTo(2);
+    assertThat(b.get("ready:" + BACKLOG_QUEUE)[1]).isBetween(600.0, 3600.0);
+    assertThat(b.get("dead:" + BACKLOG_QUEUE)[0]).isEqualTo(1);
+    assertThat(b.get("dead:" + BACKLOG_QUEUE)[1]).isBetween(3600.0, 7200.0);
   }
 
   @org.springframework.beans.factory.annotation.Autowired
