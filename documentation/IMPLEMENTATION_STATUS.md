@@ -4,7 +4,7 @@
 |---|---|
 | Current phase | **Phase 0 complete → Phase 1 (Core Platform Foundation) authorised.** Phase 2 needs B-01/B-02; synthetic data only (CLAUDE.md §6). |
 | Architecture approval | **Granted 2026-11-30** by the product owner (Checkpoint B; `planning/APPROVAL_DECISIONS.md`) |
-| Last updated | 2026-12-16 |
+| Last updated | 2026-12-21 |
 
 ## Phase 0 progress
 
@@ -140,6 +140,22 @@ Pre-requisites still open: B-03 launch geography (needed for 1.7), ADR-0014 IaC 
 - The five PRs were stacked and merged in order with merge commits. Each had passed GitHub `make-ci` on its merged head.
 - Deleting the L3 branch after #18 closed #19 instead of retargeting it, because the repository does not delete merged branches automatically. The branch was restored, #19 reopened and retargeted to `main`, and its CI re-run passed before the merge.
 - For the later PRs, each next PR was retargeted to `main` before its base branch was deleted. All 1.7 branches are deleted.
+
+### Phase 1 exit review: **In review (2026-12-21)**
+
+The user chose this as the next step (2026-12-21). `review/PHASE1_EXIT_REVIEW.md` checks every Phase 1 exit gate (RELEASE_GATES §3) and the ROADMAP Phase 1 scope against the evidence in the repository. Documentation only.
+
+**Verdict: Phase 1 cannot exit yet.**
+- **Met (automated, synthetic):** gates 1 (API, database, local queue and checkpoints), 2, 3 (automated part), 15, 16, 17, 18, 19, 21 (local part) and 28 (local part), and the sample pack.
+- **Partly met:**
+  - gate 7: no provenance-completeness report, and no 30-day verifier run with S3 anchors;
+  - gate 20: no test across a pack, rule or runtime update;
+  - gate 24: no image signing or admission.
+- **Blocked:** gate 22 (drill) and the regional cell, on B-03, ADR-0014 and the AWS account.
+- **Independent verifier not engaged:** gates 1, 2, 3, 15, 16 and 22.
+- **Not built in Phase 1 scope:** retrieval, the metering model, the metrics exporter and the cell.
+
+The review also rolls up the carried debt and lists five document conflicts (K-01 to K-05) and the owner decisions. `make ci` → exit 0 (details in the review, §5).
 
 ### ADR-0002 local implementation, follow-up — Event backlog metrics (V23): **Merged (2026-12-21; PR #47, merge `b59e68d`)**
 
