@@ -8,6 +8,7 @@ import com.psc.core.support.Fixtures.Tenant;
 import com.psc.core.support.IntegrationTest;
 import com.psc.core.support.Json;
 import com.psc.core.support.Passkey;
+import com.psc.core.support.ReleaseGate;
 import com.psc.core.support.Users;
 import com.psc.pack.schema.PackSchemas;
 import java.net.http.HttpResponse;
@@ -24,6 +25,8 @@ import org.springframework.beans.factory.annotation.Value;
 import tools.jackson.databind.JsonNode;
 
 /** Lost-key recovery: admin approval, out-of-band check, 24 h cool-down (ADR-0028 §6, TM-48). */
+// Release gate 3 (authentication and authorization, automated part) evidence.
+@ReleaseGate(3)
 class RecoveryTest extends IntegrationTest {
 
   @Value("${local.server.port}")

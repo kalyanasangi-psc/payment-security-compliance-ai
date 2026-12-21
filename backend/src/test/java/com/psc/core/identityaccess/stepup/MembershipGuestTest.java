@@ -8,6 +8,7 @@ import com.psc.core.support.Fixtures.Tenant;
 import com.psc.core.support.IntegrationTest;
 import com.psc.core.support.Json;
 import com.psc.core.support.Passkey;
+import com.psc.core.support.ReleaseGate;
 import com.psc.core.support.Users;
 import java.net.http.HttpResponse;
 import java.time.OffsetDateTime;
@@ -21,6 +22,8 @@ import tools.jackson.databind.JsonNode;
 /**
  * Membership grants, revocation and guest acceptance with step-up (ADR-0009 rev 3, ADR-0032 §9).
  */
+// Release gate 3 (authentication and authorization, automated part) evidence.
+@ReleaseGate(3)
 class MembershipGuestTest extends IntegrationTest {
 
   @Value("${local.server.port}")

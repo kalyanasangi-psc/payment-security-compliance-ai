@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import com.psc.core.support.Fixtures;
 import com.psc.core.support.IntegrationTest;
+import com.psc.core.support.ReleaseGate;
 import java.sql.Connection;
 import java.sql.ResultSet;
 import java.util.ArrayList;
@@ -11,6 +12,8 @@ import java.util.List;
 import org.junit.jupiter.api.Test;
 
 /** Every tenant table is protected by forced row-level security; the app role cannot bypass it. */
+// Release gate 1 (multi-tenant isolation) evidence.
+@ReleaseGate(1)
 class SchemaGuardTest extends IntegrationTest {
 
   @Test

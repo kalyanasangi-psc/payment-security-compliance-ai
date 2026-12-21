@@ -8,6 +8,7 @@ import com.psc.core.support.Fixtures.Tenant;
 import com.psc.core.support.IntegrationTest;
 import com.psc.core.support.Json;
 import com.psc.core.support.Passkey;
+import com.psc.core.support.ReleaseGate;
 import com.psc.core.support.Users;
 import java.net.http.HttpResponse;
 import java.time.OffsetDateTime;
@@ -18,6 +19,8 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Value;
 
 /** Review H1: an org_admin limited to products cannot administer the tenant. */
+// Release gate 3 (authentication and authorization, automated part) evidence.
+@ReleaseGate(3)
 class ScopedAdministratorTest extends IntegrationTest {
 
   @Value("${local.server.port}")

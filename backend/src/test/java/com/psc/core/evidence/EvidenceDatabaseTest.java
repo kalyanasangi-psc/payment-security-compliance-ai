@@ -6,6 +6,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import com.psc.core.support.AssessmentWorld;
 import com.psc.core.support.Fixtures;
 import com.psc.core.support.IntegrationTest;
+import com.psc.core.support.ReleaseGate;
 import java.nio.file.Path;
 import java.sql.Connection;
 import java.sql.ResultSet;
@@ -475,6 +476,9 @@ class EvidenceDatabaseTest extends IntegrationTest {
         .contains("psc:evidence_record_immutable");
   }
 
+  // Release gate 1 (multi-tenant isolation) evidence.
+
+  @ReleaseGate(1)
   @Test
   void everyEvidenceTableIsIsolatedByTenant() throws Exception {
     for (String tenant : List.of(world.tenant.id().toString(), UUID.randomUUID().toString(), "")) {

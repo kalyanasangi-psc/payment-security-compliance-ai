@@ -6,6 +6,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import com.psc.core.support.Fixtures;
 import com.psc.core.support.Fixtures.Tenant;
 import com.psc.core.support.IntegrationTest;
+import com.psc.core.support.ReleaseGate;
 import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
@@ -16,6 +17,8 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
 /** Row-level security seen directly by the runtime role, bypassing the application. */
+// Release gate 1 (multi-tenant isolation) evidence.
+@ReleaseGate(1)
 class DatabaseIsolationTest extends IntegrationTest {
 
   private static final List<String> TENANT_TABLES =

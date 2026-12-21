@@ -141,6 +141,32 @@ Pre-requisites still open: B-03 launch geography (needed for 1.7), ADR-0014 IaC 
 - Deleting the L3 branch after #18 closed #19 instead of retargeting it, because the repository does not delete merged branches automatically. The branch was restored, #19 reopened and retargeted to `main`, and its CI re-run passed before the merge.
 - For the later PRs, each next PR was retargeted to `main` before its base branch was deleted. All 1.7 branches are deleted.
 
+### Phase 1 exit review O-05 — Machine-readable reports for gates 1, 3, 18 and 19: **In review (2026-12-22)**
+
+| Item | Result |
+|---|---|
+| Decision | Plan approved 2026-12-22 (user's choice of next step). Tests, build and CI only; no production code; gate criteria unchanged |
+| Recorder | `@ReleaseGate(n)` (test classes or methods) and `GateReportListener`, a JUnit Platform listener registered through `META-INF/services`. It writes `backend/build/gate-reports/gate-<n>.json`:<ul><li>outcome counts and the test names (never assertion messages);</li><li>`selection`: full, or filtered when Gradle ran with `--tests`, passed in by the build as a system property;</li><li>`passed` only when something ran and nothing failed or aborted.</li></ul>`junit-platform-launcher` moves from test runtime to test compile (same locked version; lockfile updated) |
+| Annotated | <ul><li>Gate 1: the database, API, schema-guard, tenant-JDBC, identity-database and review/migration isolation suites, and the evidence-table isolation test.</li><li>Gate 3: the permission matrix, authz contract, session, login-throttle, membership, step-up and admin-listener suites.</li><li>Gate 19: the approved-migration test.</li><li>Gate 20: the preservation suite and the lifecycle immutability test.</li></ul> |
+| Gate 18 | `make packs` keeps each pack's `psc-pack compat` output in `build/gate-reports/gate-18/`. `ci-cd/scripts/gate18_report.py` (stdlib, `python3 -I`) writes `build/gate-reports/gate-18.json`: per pack its status and issue codes, never messages, and `passed`. Tested by `ci-cd/scripts/tests/test_gate18_report.py` (3, run by `make infra-check`) |
+| CI | The `ci-reports` artifact also uploads the gate reports and every existing `*-report.json`. They were checked first: they hold category names and counts only, no values |
+| Docs | RELEASE_GATES rows 1, 3, 18 and 19 (evidence columns), PHASE1_EXIT_REVIEW (O-05 closed), TEST_STRATEGY |
+
+**Commands run and results:** `./gradlew test` in `backend` → exit 0, and every gate report says full and passed:
+
+| Gate | Tests passed |
+|---|---|
+| 1 | 50 |
+| 3 | 92 |
+| 19 | 1 |
+| 20 | 2 |
+
+`python3 -I ci-cd/scripts/tests/test_gate18_report.py` → 3 OK.
+
+`make ci` → exit 0, "all gates passed": backend 589 tests, 0 failures; gate reports 1 (50), 3 (92), 19 (1) and 20 (2) full and passed; gate 18 with 2 packs, passed; Python 476 + 43 + 163; Gitleaks no leaks; Mermaid 42/42. One earlier run failed at lint because `ruff format` wanted the new Python test reformatted; it was reformatted.
+
+Negative check, then removed: a temporary `@ReleaseGate(99)` class with one failing and one passing test, run with `--tests`. The report said filtered, not passed, with failed 1 and passed 1, and did not contain the assertion message.
+
 ### Release gate 7, first half — Evidence provenance completeness check (V24): **In review (2026-12-22)**
 
 | Item | Result |

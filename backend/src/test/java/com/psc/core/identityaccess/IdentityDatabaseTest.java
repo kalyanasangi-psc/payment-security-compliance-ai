@@ -6,6 +6,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import com.psc.core.support.Fixtures;
 import com.psc.core.support.Fixtures.Tenant;
 import com.psc.core.support.IntegrationTest;
+import com.psc.core.support.ReleaseGate;
 import com.psc.core.support.Users;
 import java.sql.Connection;
 import java.sql.PreparedStatement;
@@ -17,6 +18,8 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Value;
 
 /** Identity tables seen directly by the runtime role (defence in depth below the API). */
+// Release gate 1 (multi-tenant isolation) evidence.
+@ReleaseGate(1)
 class IdentityDatabaseTest extends IntegrationTest {
 
   @Value("${local.server.port}")

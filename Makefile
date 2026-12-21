@@ -66,10 +66,13 @@ test:
 	cd frontend && $(NPM) test --silent
 
 # Compliance packs (FR-PACK-06, gate 18 static part): validate + lint + regression, compat, bundle.
+# Gate 18 report: build/gate-reports/gate-18.json (per-pack compat results, codes only).
 packs:
 	$(SDK_GRADLE) installDist
 	for p in $(PACKS); do $(PSC_PACK) test compliance-packs/$$p 2>/dev/null >/dev/null || { $(PSC_PACK) test compliance-packs/$$p 2>/dev/null; exit 1; }; done
-	for p in $(PACKS); do $(PSC_PACK) compat compliance-packs/$$p 2>/dev/null >/dev/null || { $(PSC_PACK) compat compliance-packs/$$p 2>/dev/null; exit 1; }; done
+	rm -rf build/gate-reports/gate-18 && mkdir -p build/gate-reports/gate-18
+	for p in $(PACKS); do $(PSC_PACK) compat compliance-packs/$$p 2>/dev/null >build/gate-reports/gate-18/$$p.json || { cat build/gate-reports/gate-18/$$p.json; exit 1; }; done
+	python3 -I ci-cd/scripts/gate18_report.py build/gate-reports/gate-18 build/gate-reports/gate-18.json
 	set -o pipefail; for p in $(PACKS); do $(PSC_PACK) bundle compliance-packs/$$p --out build/packs 2>/dev/null | python3 -I -c 'import json,sys; d=json.load(sys.stdin); print(d["pack"], d["sha256"])' || exit 1; done
 
 # Infrastructure policies as reviewed data (increment 1.7 L3, L2): KMS key policies and the tenant-key
@@ -77,6 +80,7 @@ packs:
 # (ADR-0021; PyYAML from the ai-orchestrator lockfile). No AWS account, cluster or IaC tool needed.
 infra-check:
 	python3 -I ci-cd/scripts/tests/test_kms_policy_lint.py
+	python3 -I ci-cd/scripts/tests/test_gate18_report.py
 	python3 -I ci-cd/scripts/kms_policy_lint.py
 	cd ai-orchestrator && $(UV) run --frozen --quiet python -I ../ci-cd/scripts/tests/test_k8s_policy_lint.py
 	cd ai-orchestrator && $(UV) run --frozen --quiet python -I ../ci-cd/scripts/k8s_policy_lint.py
