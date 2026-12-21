@@ -141,7 +141,7 @@ Pre-requisites still open: B-03 launch geography (needed for 1.7), ADR-0014 IaC 
 - Deleting the L3 branch after #18 closed #19 instead of retargeting it, because the repository does not delete merged branches automatically. The branch was restored, #19 reopened and retargeted to `main`, and its CI re-run passed before the merge.
 - For the later PRs, each next PR was retargeted to `main` before its base branch was deleted. All 1.7 branches are deleted.
 
-### Phase 1 exit review: **In review (2026-12-21)**
+### Phase 1 exit review: **Merged (2026-12-21; PR #49, merge `b27597e`)**
 
 The user chose this as the next step (2026-12-21). `review/PHASE1_EXIT_REVIEW.md` checks every Phase 1 exit gate (RELEASE_GATES §3) and the ROADMAP Phase 1 scope against the evidence in the repository. Documentation only.
 
