@@ -39,11 +39,10 @@ earlier one), any namespace-wide policy other than `default-deny`, any file outs
 - **Applied file set.** "Everything else is denied" holds for pods in the `psc-*` namespaces and
   only if the deploy step applies exactly the linted files. Do not use a kustomize `namespace:`
   transformer: same-namespace peers would follow it.
-- **Rendered CIDRs are not checked.** The linter checks placeholders. Nothing yet checks that
-  they render to the real subnets, that the groups are disjoint, or that none overlaps the
-  node/pod subnets (with VPC CNI an ipBlock also matches pod IPs). A render check on the exact
-  rendered manifests belongs in the deploy pipeline. Until then, subnet separation is assumed,
-  not checked. The internet exception assumes the VPC uses RFC 1918 or 100.64/10 space.
+- **Rendered CIDRs are partly checked.** `modules/network` refuses overlapping groups, including the
+  node/pod subnets (with VPC CNI an ipBlock also matches pod IPs), and outputs a value for exactly the
+  CIDR placeholders used here (`make iac-check`). A check on the exact rendered manifests still
+  belongs in the deploy pipeline. The internet exception assumes the VPC uses RFC 1918 or 100.64/10 space.
 - **DNS is an exfiltration path.** Every workload resolves names through CoreDNS and the VPC
   resolver, which answers for public domains. So "no internet" means no direct connections, not
   no data path. A Route 53 Resolver DNS Firewall allowlist for the core VPC needs an ADR-0021

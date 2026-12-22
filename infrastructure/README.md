@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| Status | **Design document. No IaC code yet.** HCL may now be written: OpenTofu is approved, with its CLI for local `fmt` and `validate` only (ADR-0014, D-22, 2026-12-22). Nothing is planned or applied until the AWS accounts are approved |
+| Status | **Design, with the first module written.** `modules/network` exists; nothing has been planned or applied against AWS, and nothing is until the accounts are approved. OpenTofu runs locally and in CI without AWS access: `fmt`, `validate` and mocked tests (ADR-0014, D-22) |
 | Tool | **OpenTofu** (D-22). The layout, contracts and rules below use only features Terraform supports too (ADR-0014) |
 | Open inputs | Exact primary, DR and third regions (Europe first, D-21; proposal in ADR-0024 rev 3), AWS accounts and budget (PO question 4), HLD-O7 (RDS or Aurora Global). Decided: workload CA is AWS Private CA in general-purpose mode with complete CRLs (ADR-0018 amendment 2) |
 | Sources | HLD §7, ADR-0008, ADR-0010, ADR-0011, ADR-0012, ADR-0013, ADR-0014, ADR-0021, ADR-0023, ADR-0024, ADR-0030, `.claude/rules/infrastructure.md` |
@@ -13,8 +13,13 @@
 |---|---|---|
 | `policies/kms/` | 1.7 L3 | KMS key policy templates, the tenant-key guard SCP, and their linter (`make infra-check`) |
 | `k8s/` | 1.7 L2 | Core-cluster namespaces and NetworkPolicies, and their flow linter |
+| `policies/geographies.json` | 1.7 I1 | Regions a cell may use, per approved geography (ADR-0024 rev 3) |
+| `modules/network/` | 1.7 I1 | VPC, subnet groups, route tables and interface endpoints, with mocked tests |
 
-Both use `${name}` placeholders that the IaC fills; the linters check the templates.
+`make iac-check` runs the code rules (`ci-cd/scripts/iac_lint.py`), `fmt`, `validate` and the tests with an
+empty environment and a mocked provider, so it has no AWS credentials to use.
+
+`policies/kms/` and `k8s/` use `${name}` placeholders that the IaC fills; their linters check the templates.
 
 ## 2. Planned layout
 
@@ -24,7 +29,7 @@ infrastructure/
   policies/                  reviewed policy data (KMS now; SCPs, IAM boundaries, endpoint policies later)
   k8s/                       cluster manifests applied after the cluster exists
   modules/                   reusable modules, no provider configuration, no state
-    network/                 VPC (3 AZ), subnets per group (alb, app, parser, endpoint, db-business, db-checkpoint), VPC endpoints, Network Firewall, NAT
+    network/                 VPC (3 AZ), subnets per group (alb, app, parser, endpoint, db-business, db-checkpoint), VPC endpoints
     eks/                     cluster, node group per unit with taints, VPC CNI (network policy, POD_SECURITY_GROUP_ENFORCING_MODE=standard), Pod Identity associations
     data/                    business and checkpoint databases (separate instances and security groups, ADR-0021 rev 2), parameter groups with role defaults
     kms/                     tenant-key provisioning role, cell, quarantine and signing keys from policies/kms
@@ -54,7 +59,8 @@ infrastructure/
 ```
 
 No real account ids, regions or CIDRs are committed until the exact regions (B-03) and the account approval are
-recorded. `live/` holds only variable files, which are reviewed like code.
+recorded. `live/` holds the roots: providers, state configuration and
+the inputs of the modules, reviewed like code.
 
 ## 3. Variable contracts (what each root must provide)
 
@@ -62,7 +68,7 @@ recorded. `live/` holds only variable files, which are reviewed like code.
 |---|---|---|
 | `geography`, `region`, `dr_region` | Cell placement (ADR-0024 §1–2); `dr_region` in the same geography | all; `policies/kms` (`${region}`, `${dr_region}`) |
 | `core_account_id`, `testing_account_id`, `ci_account_id`, `pack_signing_account_id` | Account ids per HLD §7 | `policies/kms` principals |
-| `vpc_cidr`, pod and node CIDRs, and per-zone subnet CIDRs `alb_subnet_cidr_{a,b,c}`, `parser_subnet_cidr_*`, `endpoint_subnet_cidr_*`, `business_db_subnet_cidr_*`, `checkpoint_db_subnet_cidr_*` | Network plan; groups must be disjoint and must not overlap pod or node ranges | `k8s/network-policies` |
+| `vpc_cidr`, `service_cidr` (Kubernetes services), app subnets (nodes and pods share them), and per-zone subnet CIDRs `alb_subnet_cidr_{a,b,c}`, `parser_subnet_cidr_*`, `endpoint_subnet_cidr_*`, `business_db_subnet_cidr_*`, `checkpoint_db_subnet_cidr_*` | Network plan; groups must be disjoint and must not overlap pod or node ranges | `k8s/network-policies` |
 | `database_engine` | `rds` or `aurora-global` (HLD-O7) | `data`, DR runbook |
 | `psc_cluster_id` | Per-cluster identity, set as the custom server parameter `psc.cluster_id` in each database cluster's parameter group; the audit batcher refuses to batch unless it equals the current epoch's target cluster (ADR-0017 amendment 2) | `data` |
 | `db_session_limits` | Role defaults matching Core's `psc.db.*` / `psc.admin.db.*` (1.7 L1): `statement_timeout`, `lock_timeout`, `idle_in_transaction_session_timeout` and a transaction-age limit for every role, including `psc_owner` (migrations: `lock_timeout`), `psc_pack_admin`, `psc_audit`, `psc_audit_verifier` and `psc_events` (V22: the outbox relay's role; Core's `psc.events.db.*` defaults 30 s / 5 s / 30 s; LOGIN, no table privileges, EXECUTE on the relay and queue definers only, granted by migration V22, which needs the role to exist first), and `psc_provenance_verifier` (V24, gate 7: LOGIN, no table privileges, EXECUTE on `evidence_provenance_facts` only; 60 s statements, and the command bounds its transaction to 10 min). V24 also needs `psc_provenance_reader`: NOLOGIN, no elevated attribute, USAGE on schema `psc`, and its only member `psc_owner` granted exactly `GRANT psc_provenance_reader TO psc_owner WITH INHERIT FALSE, SET TRUE` (an inheriting grant would let every `psc_owner` definer read all tenants' evidence metadata; V24 refuses to run if it finds one). Also `max_prepared_transactions = 0`, and PUBLIC execute revoked on the advisory-lock functions (ADR-0017 amendment 1) | `data` |
@@ -74,12 +80,11 @@ recorded. `live/` holds only variable files, which are reviewed like code.
 Every variable gets a type and validation rules (CIDR syntax, 12-digit account ids, region in the
 geography, disjoint subnet groups), so a wrong value fails at plan time.
 
-## 4. Rules for the IaC code (when it is written)
+## 4. Rules for the IaC code
 
 1. **Compatible with both tools.** Use only language features both support at the pinned versions;
    CI runs `fmt -check` and `validate` with the chosen tool, and plans are reviewed in CI
-   (ADR-0014). Provider versions are pinned, and the provider lock file is committed once the tool
-   is chosen. The lock file is tool-specific, because the provider registry addresses differ.
+   (ADR-0014). Provider versions are pinned, and the provider lock file is committed. The lock file is tool-specific, because the provider registry addresses differ.
 2. **State.** One state per `live/` root, in a dedicated **state account** (not the log-archive or
    pack-signing account).
    - **Storage.** Encrypted S3 buckets (KMS) with versioning and locking. The DR-region roots keep
@@ -122,7 +127,41 @@ geography, disjoint subnet groups), so a wrong value fails at plan time.
 8. **Drift.** A scheduled plan, run with the read-only plan role, reports drift. Drift on a guarded
    resource raises alarm C-09 (`documentation/operations/ALARMS.md`).
 
-## 5. Order of work once the inputs arrive
+## 5. The network module, and what is not proven yet
+
+**What it does not create, on purpose**
+- No NAT gateway, and no internet route outside the ALB subnets. Workloads have no direct internet route
+  until the `egress` module adds the Network Firewall (ADR-0021 §3). DNS stays a way out: the VPC
+  resolver answers for public names (THREAT_MODEL TM-60).
+- No network ACLs of its own. Every subnet uses AWS's default, which allows everything, so the groups are
+  separated by security groups and NetworkPolicy only.
+- No rule admitting anyone to the Bedrock endpoint. The `eks` module admits the AI pods only.
+- No VPC flow logs. They belong to `detection`, and need this VPC's id. So the log destination exists first
+  (§6 step 1), and the flow log itself is added right after the VPC, before any workload.
+- No default endpoint policy. The module refuses to plan without a policy for every endpoint, and refuses
+  the plain ways to allow everything, or to allow by exclusion. Any non-empty condition passes, so this is a
+  crude check: review and a policy linter must judge the content. The policies are still to be written under `policies/`.
+
+**Open design points (security review, 2026-12-22)**
+- **Parser access to S3.** ADR-0010 limits the parser to an S3 endpoint whose policy names two buckets. This
+  module has one S3 endpoint, shared by the app subnets, so its policy cannot be that narrow. The parser
+  is therefore **not admitted**. Proposed: a second S3 endpoint for the parser alone, addressed by its own
+  name in the presigned URLs. Decide before the `parser` module, and record it in ADR-0010.
+- **Parser images and logs.** Fargate tasks pull their image and write logs through their own network
+  interface, so the parser probably needs the ECR and Logs endpoints too. ADR-0010 does not mention it.
+- **Other endpoints.** Whether the cluster also needs `eks`, `acm-pca` or others depends on the `eks` and
+  `internal-ca` designs. The endpoint set is fixed in the module, so adding one is a reviewed change.
+
+**What the mocked tests cannot show.** They check the module's logic, not AWS. In the dev account, confirm:
+- the endpoint services exist in the chosen region and zones, and S3 private DNS works without a gateway endpoint;
+- ECR image pulls work through the S3 interface endpoint;
+- subnet sizes fit the pods, given the VPC CNI's address use;
+- service quotas, and that the subnets really isolate as intended (reachability gate).
+
+The app subnets admit every pod to the shared endpoints on 443. NetworkPolicy, endpoint policies and
+IAM narrow that per workload (`k8s/README.md`).
+
+## 6. Order of work once the inputs arrive
 
 1. Accounts, the management root and organisation guardrails, the state account (Q4, ADR-0014),
    and `detection` and `log-archive`, so detection and alarms exist before any data does.

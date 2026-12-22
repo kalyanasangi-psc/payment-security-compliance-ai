@@ -31,3 +31,9 @@ frontend/dist/
 
 # Pack signing keys (dev only, ADR-0033 §3): never commit
 *.private
+
+# OpenTofu working files; state never belongs in the repository (infrastructure/README.md §4)
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfplan

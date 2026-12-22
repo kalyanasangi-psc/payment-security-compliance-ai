@@ -1,0 +1,177 @@
+"""Tests for the infrastructure code linter (standard library only; run with python3 -I)."""
+
+from __future__ import annotations
+
+import contextlib
+import io
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+import iac_lint as lint  # noqa: E402
+
+
+class IacLintTest(unittest.TestCase):
+    def setUp(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.dir = Path(tmp.name)
+        self.module = self.dir / "modules" / "m"
+        (self.module / "tests").mkdir(parents=True)
+        self.write(".terraform.lock.hcl", "")
+        self.write(
+            "main.tf",
+            'terraform {\n  required_providers {\n    aws = {\n      source  = "hashicorp/aws"\n'
+            '      version = "6.75.0"\n    }\n  }\n}\nresource "aws_vpc" "v" {}\n',
+        )
+        self.write("tests/m.tftest.hcl", 'mock_provider "aws" {}\n')
+
+    def write(self, name: str, text: str) -> None:
+        path = self.module / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
+
+    def refused(self, text: str, message: str, name: str = "bad.tf") -> None:
+        self.write(name, text)
+        errors = lint.lint(self.dir)
+        self.assertTrue(any(message in e for e in errors), f"{text!r} not refused: {errors}")
+        (self.module / name).unlink()
+        self.assertEqual(lint.lint(self.dir), [])
+
+    def accepted(self, text: str) -> None:
+        self.write("good.tf", text)
+        self.assertEqual(lint.lint(self.dir), [])
+        (self.module / "good.tf").unlink()
+
+    def test_the_repository_passes(self) -> None:
+        self.assertEqual(lint.lint(lint.DEFAULT_DIR), [])
+
+    def test_module_rules(self) -> None:
+        self.refused('provider "aws" {}', "block in a module")
+        self.refused('terraform {\n  backend "s3" {}\n}', "block in a module")
+        self.refused("terraform {\n  cloud {}\n}", "block in a module")
+        self.refused('provider "aws" {}', "use mock_provider", "tests/bad.tftest.hcl")
+
+    def test_opentofu_only_features(self) -> None:
+        self.refused("terraform {\n  encryption {\n  }\n}", "encryption block")
+        self.refused('x = cidrcontains("a", "b")', "cidrcontains")
+        self.refused("", "OpenTofu-only file", "bad.tofu")
+
+    def test_secrets_in_state(self) -> None:
+        for kind in ("aws_iam_access_key", "aws_secretsmanager_secret_version", "aws_eks_cluster_auth"):
+            self.refused(f'resource "{kind}" "x" {{}}', "secret in state")
+        self.refused('ephemeral "aws_kms_secrets" "x" {}', "ephemeral blocks")
+        self.refused('resource "aws_db_instance" "x" { password = var.p }', "argument password")
+        self.refused("  master_password = var.p", "argument master_password")
+        self.accepted("x = { manage_master_user_password = true }")
+
+    def test_literals(self) -> None:
+        account = "1234" * 3
+        self.refused(f'x = "{account}"', "literal account id")
+        self.refused(f'x = "arn:aws:iam::{account}:root"', "literal account id")
+        self.refused(f'x = "{account}"', "literal account id", "tests/bad.tftest.hcl")
+        self.refused('x = "eu-central-1"', "literal region")
+        self.refused('x = "com.amazonaws.us-east-1.s3"', "literal region")
+
+    def test_inline_policies(self) -> None:
+        self.refused('data "aws_iam_policy_document" "x" {}', "inline policy")
+        self.refused("p = jsonencode({ Statement = [] })", "inline policy")
+        self.refused('p = "{\\"Statement\\": []}"', "inline policy")
+        self.refused('p = <<EOT\n{"Statement": []}\nEOT', "inline policy")
+
+    def test_versions_and_files(self) -> None:
+        head = 'terraform { required_providers { aws = { source = "hashicorp/aws"'
+        self.refused(head + ', version = "~> 6.0" } } }', "not pinned exactly")
+        self.refused(head + " } } }", "not pinned exactly")
+        self.refused("{}", "variable", "real.auto.tfvars")
+        self.refused("{}", "state", "terraform.tfstate.backup")
+        self.refused("{}", "JSON", "main.tf.json")
+        self.refused("x", "unexpected file", "run.sh")
+
+    def test_code_that_runs_or_is_downloaded(self) -> None:
+        self.refused('resource "aws_vpc" "x" {\n  provisioner "local-exec" {}\n}', "provisioner block")
+        self.refused('resource "aws_vpc" "x" { provisioner "local-exec" {} }', "provisioner block")
+        self.refused('data "external" "x" {}', "not an AWS type")
+        self.refused('resource "random_password" "x" {}', "not an AWS type")
+        for source in ("git::https://example.test/m", "terraform-aws-modules/vpc/aws", "../../../../x"):
+            self.refused(f'module "x" {{ source = "{source}" }}', "literal path inside")
+        self.accepted('module "x" { source = "../m" }')
+        self.refused('variables {}\nrun "x" {}', "would use the real provider", "tests/bad.tftest.hcl")
+
+    def test_network_paths_must_be_listed(self) -> None:
+        for kind in ("aws_route", "aws_nat_gateway", "aws_vpc_security_group_egress_rule", "aws_eip"):
+            self.refused(f'resource "{kind}" "x" {{}}', "GUARDED does not list")
+
+    def test_inline_network_paths(self) -> None:
+        group = 'resource "aws_security_group" "x" {{ {} }}'
+        for text in (
+            group.format("ingress { from_port = 443 }"),
+            group.format('dynamic "ingress" { for_each = [1] }'),
+            group.format("egress = [{ from_port = 0 }]"),
+            'resource "aws_route_table" "x" {\n  route {\n  }\n}',
+            'resource "aws_route_table" "x" {\n  route = var.routes\n}',
+        ):
+            self.refused(text, "inline")
+        self.accepted(group.format("ingress = []\n  egress = [ ]"))
+        self.accepted("x = { route_table_id = 1 }\ny = local.ingress")
+
+    def test_module_sources_are_literal_and_other_sources_are_free(self) -> None:
+        self.refused('module "x" { source = var.src }', "literal path inside")
+        self.refused('module "x" { source = "./${var.x}" }', "literal path inside")
+        self.refused('module "x" {}', "literal path inside")
+        self.accepted('resource "aws_s3_object" "x" { source = "file.json" }')
+
+    def test_secret_arguments_in_objects(self) -> None:
+        self.refused('x = { "client_secret" = var.s }', "argument client_secret")
+        self.refused("x = { client_secret : var.s }", "argument client_secret")
+        self.accepted("x = var.client_secret == null")
+
+    def test_mock_must_replace_the_default_provider(self) -> None:
+        aliased = 'mock_provider "aws" {\n  alias = "other"\n}\n'
+        self.refused(aliased, "would use the real provider", "tests/bad.tftest.hcl")
+
+    def test_line_numbers(self) -> None:
+        self.refused('x = 1\n\n\nprovider "aws" {}', "bad.tf:4: provider block")
+
+    def test_nothing_hides_the_rest_of_a_file(self) -> None:
+        rest = '\nresource "aws_iam_access_key" "x" {}\n'
+        for prefix in (
+            'x = "${join("/*", var.x)}"',
+            'x = "${replace(var.x, "//", "/")}"',
+            'x = "arn/*"',
+            'x = <<EOT\n/* not a comment " \nEOT',
+            "x = <<-EOT\n  # text\n  EOT",
+            'x = <<END-POLICY\n/* text "\nEND-POLICY',
+            'x = "a \\" /* b"',
+            'x = "$${literal}/*"',
+        ):
+            self.refused(prefix + rest, "aws_iam_access_key puts a secret")
+        self.refused('x = "${replace(var.x, "#", "")}" y = "eu-central-1"', "literal region")
+        self.refused("/* never closed" + rest, "comment is not closed")
+        self.refused("x = <<EOT\nnever closed" + rest, "heredoc is not closed")
+        self.refused('x = "never closed' + rest, "string is not closed")
+
+    def test_missing_lock_tests_and_symlink(self) -> None:
+        (self.module / "link.tf").symlink_to(self.module / "main.tf")
+        (self.module / ".terraform.lock.hcl").unlink()
+        (self.module / "tests" / "m.tftest.hcl").unlink()
+        errors = "\n".join(lint.lint(self.dir))
+        for message in ("symlink", "no provider lock file", "no tests"):
+            self.assertIn(message, errors)
+
+    def test_comments_are_ignored_but_strings_are_not(self) -> None:
+        self.write("ok.tf", '# eu-central-1\n// provider "aws" {}\n/* encryption {\n} */\nx = "a # b"\n')
+        self.assertEqual(lint.lint(self.dir), [])
+        self.refused('x = "# eu-central-1"', "literal region")
+        self.refused('/* a */ provider "aws" {}', "block in a module")
+
+    def test_nothing_to_check_fails(self) -> None:
+        with tempfile.TemporaryDirectory() as empty, contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(lint.main(["lint", empty]), 1)
+
+
+if __name__ == "__main__":
+    unittest.main()

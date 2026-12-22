@@ -18,5 +18,6 @@
 
 - **Why.** Our licence policy forbids BUSL-1.1 (LICENSING_REGISTER), so Terraform would need an exception. OpenTofu is MPL-2.0, which the policy allows with notice; the general legal confirmation for that category is still open.
 - **Compatibility.** Code uses only features both tools support, so a return to Terraform stays possible. OpenTofu-only features, such as built-in state encryption, need their own review, because using one ends that compatibility.
-- **CLI.** It may be installed locally for `fmt` and `validate` only. `plan` and `apply` need AWS credentials, and wait for the account approval.
+- **CLI.** It may be used locally and in CI for `fmt`, `validate`, `init` without a backend, and `test` with a mocked provider (the last two approved with the I1 plan, 2026-12-22). None of these uses AWS credentials. `plan` and `apply` against an account wait for the account approval.
+- **Enforcement.** `ci-cd/scripts/iac_lint.py` rejects the OpenTofu-only features it knows, and `make iac-check` runs with an empty environment.
 - **Unchanged.** State in encrypted S3 with locking, plans reviewed in CI, and customer onboarding templates as CloudFormation. The Terraform onboarding templates the HLD plans for customers (D18) are written in HCL that works with both.
