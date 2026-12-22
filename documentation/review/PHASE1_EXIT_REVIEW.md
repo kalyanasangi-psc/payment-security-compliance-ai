@@ -110,6 +110,8 @@ Grouped by what they hold up. Each item points to its entry in `IMPLEMENTATION_S
 
 ## 4. Decisions needed from the product owner
 
+Options, trade-offs and recommendations are in `../planning/PHASE1_DECISION_BRIEF.md` (2026-12-22).
+
 | Decision | Unblocks |
 |---|---|
 | B-03 launch region and DR region | The cell, Bedrock (real-model runs of gates 15 and 17), KMS, gate 22, the 1.5c-2 AWS pipeline |

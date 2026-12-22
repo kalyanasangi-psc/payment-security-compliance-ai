@@ -143,6 +143,14 @@ Pre-requisites still open: B-03 launch geography (needed for 1.7), ADR-0014 IaC 
 - Deleting the L3 branch after #18 closed #19 instead of retargeting it, because the repository does not delete merged branches automatically. The branch was restored, #19 reopened and retargeted to `main`, and its CI re-run passed before the merge.
 - For the later PRs, each next PR was retargeted to `main` before its base branch was deleted. All 1.7 branches are deleted.
 
+### Phase 1 decision brief: **In review (2026-12-22)**
+
+`planning/PHASE1_DECISION_BRIEF.md` sets out options and a recommendation for the six decisions that block the Phase 1 exit: launch region, Terraform or OpenTofu, AWS dev account, database engine, independent verifiers and the unbuilt scope. Documentation only; **nothing in it is decided**.
+
+- **Region (B-03) and D-19 interact:** D-19 needs three regions in one geography. India has two, so choosing it needs an ADR-0017 amendment.
+- **Claude models by geography** (AWS page read 2026-12-22): Opus 5.5 and Sonnet 5.5 have EU and US profiles but no India one; Opus 5.6 has a US profile only.
+- **Retrieval can start before ADR-0006:** locally, with a fake embedding model, as 1.6b did for the language model.
+
 ### Phase 1 exit review O-05 — Machine-readable reports for gates 1, 3, 18 and 19: **Merged (2026-12-22; PR #55, merge `0b65256`)**
 
 | Item | Result |
