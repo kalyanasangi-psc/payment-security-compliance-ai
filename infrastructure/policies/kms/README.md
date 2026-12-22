@@ -88,7 +88,8 @@ validate `tenant_id` (UUID only): a `*` or `/` would widen the `SecretARN` condi
 ## Not verified yet (needs the AWS dev account)
 
 - IAM Access Analyzer `ValidatePolicy` and a real `CreateKey`/`PutKeyPolicy`/`ReplicateKey`
-  round trip. The linter checks templates, not the policies the IaC tool renders.
+  round trip. The linter checks the templates; `kms_render_check.py` checks the service and signing key
+  policies as `modules/kms` renders them. Nothing checks the rendered tenant key policies or the SCP yet.
 - **S3 encryption context:** S3 must pass the `purpose`/`tenant` context supplied with SSE-KMS
   (`x-amz-server-side-encryption-context`), including with S3 Bucket Keys off for evidence buckets.
 - **`aws:RequestTag` on `ReplicateKey`**, as both the key-policy condition and the SCP use it.

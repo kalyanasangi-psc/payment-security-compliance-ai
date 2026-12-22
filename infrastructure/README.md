@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| Status | **Design, with the first module written.** `modules/network` exists; nothing has been planned or applied against AWS, and nothing is until the accounts are approved. OpenTofu runs locally and in CI without AWS access: `fmt`, `validate` and mocked tests (ADR-0014, D-22) |
+| Status | **Design, with the first modules written.** `modules/network` and `modules/kms` exist; nothing has been planned or applied against AWS, and nothing is until the accounts are approved. OpenTofu runs locally and in CI without AWS access: `fmt`, `validate` and mocked tests (ADR-0014, D-22) |
 | Tool | **OpenTofu** (D-22). The layout, contracts and rules below use only features Terraform supports too (ADR-0014) |
 | Open inputs | Exact primary, DR and third regions (Europe first, D-21; proposal in ADR-0024 rev 3), AWS accounts and budget (PO question 4), HLD-O7 (RDS or Aurora Global). Decided: workload CA is AWS Private CA in general-purpose mode with complete CRLs (ADR-0018 amendment 2) |
 | Sources | HLD §7, ADR-0008, ADR-0010, ADR-0011, ADR-0012, ADR-0013, ADR-0014, ADR-0021, ADR-0023, ADR-0024, ADR-0030, `.claude/rules/infrastructure.md` |
@@ -15,6 +15,7 @@
 | `k8s/` | 1.7 L2 | Core-cluster namespaces and NetworkPolicies, and their flow linter |
 | `policies/geographies.json` | 1.7 I1 | Regions a cell may use, per approved geography (ADR-0024 rev 3) |
 | `modules/network/` | 1.7 I1 | VPC, subnet groups, route tables and interface endpoints, with mocked tests |
+| `modules/kms/` | 1.7 I1 | The cell's service and signing keys, from `policies/kms`; no tenant keys |
 
 `make iac-check` runs the code rules (`ci-cd/scripts/iac_lint.py`), `fmt`, `validate` and the tests with an
 empty environment and a mocked provider, so it has no AWS credentials to use.
@@ -104,7 +105,8 @@ geography, disjoint subnet groups), so a wrong value fails at plan time.
    - The rendered output is checked in the deploy pipeline (rendered CIDRs and ARNs; see the L2 and
      L3 READMEs).
    - IAM policy variables inside templates are escaped (`$${aws:...}`), so template rendering
-     leaves them alone. The linters reject unknown `${}` names.
+     leaves them alone. The linters reject unknown `${}` names. Key policies may not use them:
+     `modules/kms` treats any `${` left after rendering as an error.
 5. **Tag everything** (`.claude/rules/infrastructure.md`): `psc:cell`, `psc:unit`, `psc:env`.
    - `psc:key-class` goes on keys explicitly; the SCP depends on it.
    - Never put `psc:key-class` in default tags.
@@ -160,6 +162,47 @@ geography, disjoint subnet groups), so a wrong value fails at plan time.
 
 The app subnets admit every pod to the shared endpoints on 443. NetworkPolicy, endpoint policies and
 IAM narrow that per workload (`k8s/README.md`).
+
+### The key module
+
+- **Everything comes from `policies/kms/manifest.json`**: which keys exist, in which account, and their policies. The
+  module holds no policy text and never creates a tenant key.
+- **Who applies it.** `psc-key-admin`, in the account that owns the keys, because the policies let no other role manage
+  them. AWS's lockout check stays on. The module refuses credentials of another account or region. It does not check
+  the role name; AWS would refuse the wrong role.
+- **Rotation of signing keys** (ADR-0030 §3) takes two applies: add a generation and apply; publish its public key;
+  then list it as published, make it active and apply again. The module refuses to activate a generation that is not
+  listed as published, but it cannot check that it really was.
+- **Retired and compromised keys.** List a generation in `disabled`, or a service key in `disabled_service_keys`. A key
+  disabled only by hand would be enabled again by the next apply. Export the public key before disabling a signing
+  key: KMS may refuse to return it afterwards. Until a retired generation is disabled, its signer can still use it.
+- **Fixed at creation.** A key's algorithm cannot change; a different one needs a new key name in the manifest. The
+  policies let nobody change tags or descriptions, so treat `cell`, `environment` and the tag format as fixed too.
+- **Rendered policies are checked**, not only the templates: `ci-cd/scripts/kms_render_check.py`, with synthetic values.
+
+**Decide before the first apply**
+1. **Signing algorithm (K-06).** The manifest gives every signing key P-256 (`ECDSA_SHA_256`). That is right for test
+   jobs (ADR-0012, ES256). But OBO tokens (ADR-0018) and packs (ADR-0033: signed by the dev tool, verified by Core) use
+   Ed25519 today. Either that code moves to P-256, or those two keys become Ed25519, which also means changing the
+   templates' and the linter's `MessageType=DIGEST` rule, because plain Ed25519 signs the message itself.
+2. **Reading the rotation status.** The AWS provider probably asks for it on signing keys too, and their policy does not
+   grant `kms:GetKeyRotationStatus`. The first apply would then stop half-way and leave keys that `prevent_destroy`
+   will not replace. Proposed: grant this read-only action to the key admin in the signing template and manifest. That
+   changes reviewed policy data, so it needs approval.
+3. **Who applies, and who may read.** §2 plans one deploy role per root, but only `psc-key-admin` can manage these keys.
+   Proposed: a separate `kms` root for that role. The read-only plan role is in no key policy, so CI plans and the drift
+   job cannot see these keys. Either grant it four read actions, or detect policy changes with AWS Config.
+4. **Shared accounts and the DR region.** HLD §7 puts image and pack signing in shared accounts, but the module creates
+   those keys per cell. A second cell, or the DR region, would create more keys that verifiers must trust.
+
+**Before an apply, the roles must exist**: KMS rejects a policy that names a missing principal. That covers every role in
+the manifest, including the testing account's worker manager, which §6 creates later than the keys.
+
+**To confirm in the dev account**
+- AWS accepts the rendered policies, and `psc-key-admin` can create, read back, tag and alias the keys.
+- Each alias points to the right key: the mocked tests check only the key address the alias is given.
+- A key listed as disabled can be planned and applied without errors.
+- The tenant-key guard SCP does not block tagging a new service or signing key with `psc:key-class`.
 
 ## 6. Order of work once the inputs arrive
 

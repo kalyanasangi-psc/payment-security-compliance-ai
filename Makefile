@@ -92,6 +92,7 @@ infra-check:
 # No AWS credentials or calls; the pinned provider is downloaded and checked against the lock file.
 iac-check:
 	python3 -I ci-cd/scripts/tests/test_iac_lint.py
+	python3 -I ci-cd/scripts/tests/test_kms_render_check.py
 	python3 -I ci-cd/scripts/iac_lint.py
 	ci-cd/scripts/iac-check.sh $(TOFU)
 

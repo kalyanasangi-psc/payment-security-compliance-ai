@@ -4,7 +4,9 @@
 # Runs OpenTofu with an empty environment: no AWS credentials, profile, shared config or metadata
 # service, so nothing here can act on an AWS account. The only network access is `init`, which
 # downloads the pinned provider and checks it against the module's committed lock file. Working files
-# go under build/tofu; no state is written, because every backend is disabled and the provider is mocked.
+# go under build/tofu; no state is kept, because every backend is disabled and the tests mock the provider.
+# The last step evaluates the key module in `tofu console`, with the real provider plugin but no
+# credentials, and with an empty temporary state.
 set -euo pipefail
 
 cd "$(dirname "$0")/../.."
@@ -45,3 +47,10 @@ for path in infrastructure/modules/*/; do
   run_tofu "$path" "$module" validate -no-color
   run_tofu "$path" "$module" test -no-color
 done
+
+# The key policies as the module renders them, against the reviewed templates and the key rules.
+root="$PWD"
+( cd infrastructure/modules/kms
+  env -i PATH="$PATH" HOME="$work/home" AWS_EC2_METADATA_DISABLED=true AWS_CONFIG_FILE=/dev/null \
+    AWS_SHARED_CREDENTIALS_FILE=/dev/null TF_DATA_DIR="$work/kms" \
+    python3 -I "$root/ci-cd/scripts/kms_render_check.py" "$tofu_bin" console -no-color )

@@ -145,11 +145,22 @@ Pre-requisites still open: B-03 launch geography (needed for 1.7), ADR-0014 IaC 
 - Deleting the L3 branch after #18 closed #19 instead of retargeting it, because the repository does not delete merged branches automatically. The branch was restored, #19 reopened and retargeted to `main`, and its CI re-run passed before the merge.
 - For the later PRs, each next PR was retargeted to `main` before its base branch was deleted. All 1.7 branches are deleted.
 
-### Increment 1.7 I1 — OpenTofu toolchain and the network module: **In review (2026-12-22)**
+### Increment 1.7 I1, part 2 — The cell's key module: **In review (2026-12-22)**
 
 | Item | Result |
 |---|---|
-| Decision | Plan approved 2026-12-22. Code and mocked tests only: no AWS credentials, account ids, plans or changes. PR 2 of the plan (cell and signing keys) follows |
+| Decision | Second half of the I1 plan approved 2026-12-22. Code and mocked tests only; nothing is created in AWS |
+| `modules/kms` | Creates the service and signing keys the manifest places in one account, with the reviewed policies. Never tenant keys. Service keys rotate yearly. Signing keys are P-256 and rotate by generation behind an alias, which cannot move to a generation not listed as published. Keys listed as disabled stay disabled on every apply. 30-day deletion window, `prevent_destroy`, AWS's lockout check on. Refuses credentials of another account or region |
+| Rendered policies | `ci-cd/scripts/kms_render_check.py` renders all 10 policies in 4 accounts with the module's own code, compares them with the reviewed templates and applies the key rules. This closes part of the gap that the linter saw templates only |
+| Tests | 22 mocked runs (15 refused inputs) and 9 self-tests of the render check |
+| Security review | `security-reviewer`: 0 critical, 1 high, 5 medium, 8 low. Fixed: a key disabled by an admin would have been enabled by the next apply (H1), premature alias switch (M3), rotation tests that did not test the alias target (M5), and the low items in the module, tests and script. Recorded for decision: M1, M2 and M4, below. The re-review confirmed the fixes and found nothing that blocks merging; its 3 low points were fixed afterwards and not reviewed again |
+| To decide before the first apply | (`infrastructure/README.md` §5) Signing algorithm for OBO tokens and packs (K-06); `kms:GetKeyRotationStatus` for the admin of signing keys, a change to reviewed policy data; who applies and who may read the keys; per-cell or shared image and pack signing keys |
+
+### Increment 1.7 I1 — OpenTofu toolchain and the network module: **Merged (2026-12-22; PR #61, merge `35374b0`)**
+
+| Item | Result |
+|---|---|
+| Decision | Plan approved 2026-12-22. Code and mocked tests only: no AWS credentials, account ids, plans or changes. The key module follows as part 2 |
 | Toolchain | OpenTofu 1.13.12, checksum-pinned in CI. AWS provider 6.75.0, pinned exactly with a committed lock file. `make iac-check`, part of `make ci`, runs with an empty environment |
 | `modules/network` | A VPC in three zones with six subnet groups: ALB, app, parser, endpoint, business database, checkpoint database. No NAT, and an internet route for the ALB subnets only. Interface endpoints with a required policy each; Bedrock and S3 have security groups of their own, and nothing is admitted to Bedrock yet. Refuses a region outside the approved geography or different from the provider's own, non-private ranges, overlapping or stray subnets, and endpoint policies that allow everything |
 | Rules | `ci-cd/scripts/iac_lint.py`: no known OpenTofu-only features, provisioners, providers other than AWS, remote module sources, providers or backends in modules, secrets in state, literal accounts or regions, inline policies, or unpinned versions. Every route, gateway, endpoint and security group rule in a module must be on a reviewed list, and none may be written inline |

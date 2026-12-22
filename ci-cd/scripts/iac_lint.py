@@ -10,7 +10,7 @@ Reads every file under infrastructure/modules and infrastructure/live and fails 
 - a provider configuration, state backend or cloud block in a module (only live/ roots have them),
   and a test file without a mocked AWS provider (it would use the real one);
 - resource types and arguments that put a secret in state, and all ephemeral blocks (policy);
-- literal account ids, and regions outside tests;
+- literal account ids (tests may use twelve equal digits), and regions outside tests;
 - policy text written inline: policies come from infrastructure/policies, where they are linted;
 - a provider version that is missing or not pinned exactly, or a module without lock file or tests;
 - a route, gateway, endpoint, peering or security group rule in a module that GUARDED does not list,
@@ -58,6 +58,7 @@ REGION = re.compile(
     r"(?:central|north|south|east|west|northeast|northwest|southeast|southwest)-[1-9]\b"
 )
 ACCOUNT = re.compile(r"(?<![0-9A-Za-z.])[0-9]{12}(?![0-9A-Za-z.])")
+ACCOUNT_IN_TEST = re.compile(r"(?<![0-9A-Za-z.])(?!([0-9])\1{11})[0-9]{12}(?![0-9A-Za-z.])")
 HEREDOC = re.compile(r"<<-?\s*([A-Za-z_][\w-]*)[ \t]*\n")
 
 # Types that open a network path. A module may contain only the ones listed for it here, so adding a
@@ -205,7 +206,8 @@ def check_text(text: str, file: Path, modules: Path) -> list[tuple[int, str]]:
         scan(SECRET_ARGUMENT.pattern, "argument {0} would put a secret in state")
         scan(REGION.pattern, "literal region")
         scan(r'(?:^|[{,\s"\\])Statement\\?"?\s*[=:]', "inline policy; use infrastructure/policies")
-    scan(ACCOUNT.pattern, "literal account id")
+    # Tests may use the usual synthetic ids: one digit, twelve times.
+    scan(ACCOUNT_IN_TEST.pattern if is_test else ACCOUNT.pattern, "literal account id")
     for match in re.finditer(start + r'module\s+"[^"]*"\s*\{', code, re.M):
         body = _block(code, match.end())
         line = code.count("\n", 0, match.end()) + 1
