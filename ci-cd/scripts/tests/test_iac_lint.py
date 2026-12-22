@@ -73,6 +73,10 @@ class IacLintTest(unittest.TestCase):
         self.refused(f'x = "{account}"', "literal account id")
         self.refused(f'x = "arn:aws:iam::{account}:root"', "literal account id")
         self.refused(f'x = "{account}"', "literal account id", "tests/bad.tftest.hcl")
+        synthetic = "7" * 12
+        self.refused(f'x = "{synthetic}"', "literal account id")
+        self.write("tests/good.tftest.hcl", f'mock_provider "aws" {{}}\nx = "{synthetic}"\n')
+        self.assertEqual(lint.lint(self.dir), [])
         self.refused('x = "eu-central-1"', "literal region")
         self.refused('x = "com.amazonaws.us-east-1.s3"', "literal region")
 
