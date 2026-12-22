@@ -21,6 +21,10 @@ repositories {
     mavenCentral()
 }
 
+// CVE-2026-118028 (critical, RewriteValve; not used here): Spring Boot 4.2.0 manages Tomcat 11.0.27,
+// fixed in 11.0.29. Remove once the Spring Boot version manages 11.0.29 or later.
+extra["tomcat.version"] = "11.0.29"
+
 // Locked dependency versions (gradle.lockfile) let SCA tools see the full Java dependency graph.
 dependencyLocking {
     lockAllConfigurations()
