@@ -1,6 +1,6 @@
-# ADR-0014 — IaC tool: Terraform or OpenTofu (decision open)
+# ADR-0014 — IaC tool: OpenTofu
 
-| Status | Proposed · decision **open** pending legal review |
+| Status | **Approved** 2026-12-22 by the product owner (D-22): OpenTofu |
 |---|---|
 | Sources | P03-S11 (Terraform), CLAUDE.md §3, LICENSING_REGISTER §2 |
 
@@ -11,3 +11,12 @@
 **Security / Compliance.** Same; state in encrypted S3 with locking; plans reviewed in CI.
 **Cost.** None for either OSS CLI.
 **Requirement impact.** P03-S11; switching to OpenTofu would be a deviation needing approval.
+
+## Decision (2026-12-22, D-22)
+
+**OpenTofu** (option b). This is an approved deviation from P03-S11 and the CLAUDE.md §3 baseline. The text above is kept as the record of the options.
+
+- **Why.** Our licence policy forbids BUSL-1.1 (LICENSING_REGISTER), so Terraform would need an exception. OpenTofu is MPL-2.0, which the policy allows with notice; the general legal confirmation for that category is still open.
+- **Compatibility.** Code uses only features both tools support, so a return to Terraform stays possible. OpenTofu-only features, such as built-in state encryption, need their own review, because using one ends that compatibility.
+- **CLI.** It may be installed locally for `fmt` and `validate` only. `plan` and `apply` need AWS credentials, and wait for the account approval.
+- **Unchanged.** State in encrypted S3 with locking, plans reviewed in CI, and customer onboarding templates as CloudFormation. The Terraform onboarding templates the HLD plans for customers (D18) are written in HCL that works with both.

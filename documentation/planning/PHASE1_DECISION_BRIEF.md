@@ -3,7 +3,7 @@
 | Field | Value |
 |---|---|
 | For | The product owner |
-| Status | **Draft. Nothing here is decided.** Recommendations are proposals; an approved answer is recorded in `APPROVAL_DECISIONS.md` and, where stated, in an ADR |
+| Status | **Two of six decided** (2026-12-22). Decision 1: Europe gets the first cell (D-21). Decision 2: OpenTofu (D-22). The rest are proposals; an approved answer is recorded in `APPROVAL_DECISIONS.md` and, where stated, in an ADR |
 | Date | 2026-12-22. AWS, HashiCorp and OpenTofu pages were read on this date and change often; re-check before acting |
 | Basis | `../review/PHASE1_EXIT_REVIEW.md` §4 |
 
@@ -11,8 +11,8 @@ Phase 1 cannot exit until these are answered. Decisions 1 to 3 come first: the c
 
 | # | Decision | Recommendation | What you need to provide |
 |---|---|---|---|
-| 1 | Launch region (B-03) | Follow the first pilot customers. The EU and the US fit the current design; India needs one approved decision changed first | Where the first pilot customers are |
-| 2 | Terraform or OpenTofu (ADR-0014) | OpenTofu | Approval of the deviation from the Terraform baseline |
+| 1 | Launch region (B-03) | **Decided: Europe first** (D-21), then the USA, India and the Middle East | Confirmation of the exact regions (ADR-0024 rev 3 proposes Frankfurt, Ireland and Stockholm) |
+| 2 | Terraform or OpenTofu (ADR-0014) | **Decided: OpenTofu** (D-22) | Nothing more |
 | 3 | AWS dev account | Approve non-production accounts with a monthly cap | Account owner and the cap |
 | 4 | Database engine (HLD-O7) | RDS for PostgreSQL 18, Multi-AZ DB instance; Aurora Global only if a customer needs a region-loss data loss under 1 hour | Yes or no |
 | 5 | Independent verifiers | Engage them now, to start once the cell runs | Names or a budget |
@@ -45,7 +45,9 @@ London and Zurich are left out of the EU column because they are outside the EU.
   - D-19 must be amended, because there is no third region. For example, the anchors could sit in the DR region under a separate account. That weakens protection if the DR region is lost or compromised, so it needs a security review.
   - Legal advice on the Reserve Bank of India's payment-data storage rules. Its FAQ extends them to service providers and third-party vendors, with the authorised payment operator responsible [4]. The platform blocks full card numbers and transaction payloads by default, but customers may still ask for India-only storage.
 
-**Recommendation.** Choose the geography of the first pilot customers. If they are in India, decide the D-19 amendment at the same time. I have no information on where they are, so this brief does not name a region.
+- **Middle East** (added after your answer). Bedrock lists no Claude profile that stays in the geography: UAE, Bahrain and Israel offer global routing only [1], which our policy denies by default. Those regions are also in three different countries [2], so a customer who needs data kept in-country has no second region for recovery.
+
+**Decided 2026-12-22 (D-21).** Customers are expected in India, the Middle East, the USA and Europe. Europe gets the first cell, and the others follow as separate cells. ADR-0024 rev 3 lists what each needs first.
 
 ## 2. Terraform or OpenTofu (ADR-0014)
 

@@ -25,7 +25,7 @@
 |---|---|---|---|
 | B-01 | Licensed PCI SSC standards and testing procedures not available | All pack catalogues and rules (framework work is not blocked) | TBD |
 | B-02 | No named qualified domain reviewers (QSA/QPA etc.) | Rule/pack approval, Phase 2 release | TBD |
-| B-03 | Launch region and data-residency stance undecided | HLD, LLM gateway, cost estimates | TBD |
+| B-03 | **Partly resolved 2026-12-22 (D-21): Europe first**, then the USA, India and the Middle East. Exact primary, DR and third regions still to confirm (proposal in ADR-0024 rev 3) | The cell's IaC, cost estimates | Product owner |
 | B-05 | Owner of legal templates for testing authorization / rules of engagement not named (M-03) | Phase 4 security testing | TBD |
 | B-06 | Common Control Library source undecided: in-house vs licensed framework (A-11) | Cross-standard reuse design, cost | TBD |
 
@@ -145,9 +145,19 @@ Pre-requisites still open: B-03 launch geography (needed for 1.7), ADR-0014 IaC 
 - Deleting the L3 branch after #18 closed #19 instead of retargeting it, because the repository does not delete merged branches automatically. The branch was restored, #19 reopened and retargeted to `main`, and its CI re-run passed before the merge.
 - For the later PRs, each next PR was retargeted to `main` before its base branch was deleted. All 1.7 branches are deleted.
 
-### Phase 1 decision brief: **In review (2026-12-22)**
+### Decisions D-21 (Europe first) and D-22 (OpenTofu): **In review (2026-12-22)**
 
-`planning/PHASE1_DECISION_BRIEF.md` sets out options and a recommendation for the six decisions that block the Phase 1 exit: launch region, Terraform or OpenTofu, AWS dev account, database engine, independent verifiers and the unbuilt scope. Documentation only; **nothing in it is decided**.
+The product owner answered two of the brief's six decisions on 2026-12-22. Documentation only.
+
+- **D-21, launch geography (B-03):** customers are expected in India, the Middle East, the USA and Europe. The first cell is in Europe. ADR-0024 rev 3 records what each other geography needs, and proposes Frankfurt, Ireland and Stockholm; the exact regions are not decided.
+- **D-22, IaC tool (ADR-0014):** OpenTofu, an approved deviation from P03-S11. K-03 is settled and RK-16 closed. The CLI is allowed for `fmt` and `validate` only.
+- **Still blocking the cell:** the exact regions, the AWS account and budget, and the database engine (HLD-O7).
+- **Now unblocked:** writing and validating the cell's IaC locally, with regions and account ids as variables.
+- **Not changed:** CLAUDE.md §3 and the master requirements still name Terraform. CLAUDE.md needs the product owner's edit or go-ahead; the requirements baseline is not edited (D-22 records the deviation).
+
+### Phase 1 decision brief: **Merged (2026-12-22; PR #58, merge `b74da5b`)**
+
+`planning/PHASE1_DECISION_BRIEF.md` sets out options and a recommendation for the six decisions that block the Phase 1 exit: launch region, Terraform or OpenTofu, AWS dev account, database engine, independent verifiers and the unbuilt scope. Documentation only; nothing in it was decided when it was merged (see D-21 and D-22 above).
 
 - **Region (B-03) and D-19 interact:** D-19 needs three regions in one geography. India has two, so choosing it needs an ADR-0017 amendment.
 - **Claude models by geography** (AWS page read 2026-12-22): Opus 5.5 and Sonnet 5.5 have EU and US profiles but no India one; Opus 5.6 has a US profile only.

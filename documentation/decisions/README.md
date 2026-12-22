@@ -20,7 +20,7 @@
 | [ADR-0011](ADR-0011-edge-alb-waf.md) | Edge: ALB + WAF instead of API Gateway + NGINX | Proposed | — |
 | [ADR-0012](ADR-0012-testing-workers-isolation.md) | Testing workers: signed jobs, out-of-task egress proxy, stateless kill switch |  Proposed | — |
 | [ADR-0013](ADR-0013-observability-otel.md) | OpenTelemetry → ADOT → CloudWatch with scrubbing | Proposed | — |
-| [ADR-0014](ADR-0014-iac-terraform-opentofu.md) | IaC tool: Terraform or OpenTofu | Proposed — **decision open** (legal) | Licence review |
+| [ADR-0014](ADR-0014-iac-terraform-opentofu.md) | IaC tool: OpenTofu | Approved 2026-12-22 (D-22) | — |
 | [ADR-0015](ADR-0015-cicd-jenkins-signing.md) | Jenkins with ephemeral agents; signed artefacts and packs (amendment 1, approved 2026-12-05: interim GitHub Actions CI until Jenkins exists) | Proposed | — |
 | [ADR-0016](ADR-0016-frontend-single-app.md) | One React application with role-scoped areas | Proposed | — |
 | [ADR-0017](ADR-0017-audit-tamper-evidence.md) | Tamper-evident audit: Merkle batches anchored to Object Lock | Approved (Checkpoint B, D-03); amendment 1 approved 2026-12-01; amendment 2 (audit chains across a database restore) approved 2026-12-16 (D-19); increment A1 implemented, A2 and B not | — |
@@ -30,7 +30,7 @@
 | [ADR-0021](ADR-0021-data-access-and-cluster-segmentation.md) | Data-access boundaries and core cluster segmentation | Proposed | 0003, 0005, 0008 |
 | [ADR-0022](ADR-0022-target-ownership-and-test-authorization.md) | Target authority model (hostname vs IP) and two-person authorization | Proposed | 0012, B-05 |
 | [ADR-0023](ADR-0023-connectors-credentials-egress.md) | Outbound connectors: credentials, SSRF-safe egress, sandboxed rendering | Proposed | 0021 |
-| [ADR-0024](ADR-0024-regional-cells-keys-dr-deletion.md) | Regional cells, tenant keys, DR and honest deletion | Proposed | B-03, HLD-O7 |
+| [ADR-0024](ADR-0024-regional-cells-keys-dr-deletion.md) | Regional cells, tenant keys, DR and honest deletion | Proposed; Europe first (rev 3, D-21) | Exact regions, HLD-O7 |
 | [ADR-0025](ADR-0025-assessment-lifecycle-guarded-transitions.md) | Assessment lifecycle state machine and guarded transitions (amendment 1: implementation) | Proposed | 0003, 0007 |
 | [ADR-0026](ADR-0026-tenant-quotas-fairness.md) | Per-tenant quotas, rate limits and fair sharing | Proposed | 0004 |
 | [ADR-0027](ADR-0027-platform-pci-scope-and-real-data-gates.md) | Platform PCI/TPSP scope and gates before real customer data | Proposed | — |

@@ -104,7 +104,7 @@ Grouped by what they hold up. Each item points to its entry in `IMPLEMENTATION_S
 |---|---|---|
 | K-01 | LLD §13 says Core retries a run segment once; the internal tool contract says Core never retries | Gate 21 entry |
 | K-02 | ADR-0010's stage table gives the parser "S3 VPC endpoint only"; amendment 3 gives it the pipeline listener (8082) | 1.7 L2 entry |
-| K-03 | ADR-0014's default, Terraform (BUSL-1.1), against the licence policy's "BUSL-1.1 forbidden" | Pre-requisites; 1.7 question 2 |
+| K-03 | ~~ADR-0014's default, Terraform (BUSL-1.1), against the licence policy's "BUSL-1.1 forbidden"~~ Settled 2026-12-22: OpenTofu (D-22) | Pre-requisites; 1.7 question 2 |
 | K-04 | 1.7 L3 L-R4: ADR-0030 needs an amendment for the wider tenant-key guard | 1.7 L3 entry |
 | K-05 | OCR placement: ADR-0010 rev 3 against diagram D10 | 1.5a "Open for 1.5c" |
 
@@ -114,8 +114,8 @@ Options, trade-offs and recommendations are in `../planning/PHASE1_DECISION_BRIE
 
 | Decision | Unblocks |
 |---|---|
-| B-03 launch region and DR region | The cell, Bedrock (real-model runs of gates 15 and 17), KMS, gate 22, the 1.5c-2 AWS pipeline |
-| ADR-0014 Terraform or OpenTofu, with K-03 resolved; may a CLI be installed for local `fmt`/`validate` (1.7 Q3) | IaC code, the cell, gate 24 admission |
+| B-03: Europe first (D-21, 2026-12-22); **still open:** the exact primary, DR and third regions | The cell, Bedrock (real-model runs of gates 15 and 17), KMS, gate 22, the 1.5c-2 AWS pipeline |
+| ~~ADR-0014 Terraform or OpenTofu; local CLI (1.7 Q3)~~ Decided 2026-12-22: OpenTofu, CLI allowed for `fmt` and `validate` (D-22) | IaC code, the cell, gate 24 admission |
 | AWS dev account, budget and ownership (1.7 Q4) | Every AWS increment: cell, S3, SQS, KMS, Object Lock anchors, image signing |
 | HLD-O7: RDS Multi-AZ or Aurora Global (1.7 Q8) | The region-loss RPO in the drill |
 | SRE and independent observer for the drill (1.7 Q9); independent security tester and pen tester (gates 1, 3, 16) | Signing gates 1, 3, 16 and 22 |

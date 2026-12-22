@@ -24,3 +24,16 @@
 **Requirement impact.** FR-TEN-02, FR-TEN-05, NFR-AVL-03/04/05, NFR-PRV-01/04.
 
 **Rev 2 · 2026-11-30 (SR-15).** DB snapshot copies to the DR region use the cell's DR database key (not per-tenant replica keys). The deletion attestation therefore states: tenant-key crypto-shred for objects, secrets, encrypted columns, checkpoints and traces; database backup expiry within 35 days for everything else.
+
+**Rev 3 · 2026-12-22 (D-21, B-03).** Customers are expected in Europe, the USA, India and the Middle East. The first cell is in Europe. What each geography needs, from AWS pages read on 2026-12-22 (`../planning/PHASE1_DECISION_BRIEF.md`):
+
+| Geography | Fits this design | Before a cell can be built there |
+|---|---|---|
+| Europe (first) | Yes | The regions below |
+| USA | Yes | Nothing in the design |
+| India | No | It has two AWS regions, and D-19 needs a third for the audit anchors: an ADR-0017 amendment with a security review. Legal advice on payment-data storage |
+| Middle East | No | Bedrock lists no Claude profile that stays in the geography, only global routing, which decision 2 denies by default. The regions are also in different countries (UAE, Bahrain, Israel), so country-level residency leaves no in-country DR region |
+
+*Proposed, not decided:* primary `eu-central-1` (Frankfurt), DR `eu-west-1` (Ireland), third region for the audit anchors `eu-north-1` (Stockholm). All three are in the EU and list EU profiles for Claude Opus 5.5 and Sonnet 5.5. Confirm the profile's destination regions, service availability, quotas and prices first.
+
+**Middle East customers.** Until a cell exists there, a tenant can be placed in the European cell only if its contract and local law allow hosting outside its country. That is a legal question for each customer, not a technical default. No tenant is moved to global inference to work around it.
