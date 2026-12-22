@@ -1,0 +1,7 @@
+{
+  "about": "Regions a cell may use, per geography (ADR-0024 rev 3, D-21). Reviewed data: a geography is added only when its preconditions there are met. India and the Middle East are absent on purpose. London and Zurich are outside the EU.",
+  "geographies": {
+    "eu": ["eu-central-1", "eu-north-1", "eu-south-1", "eu-south-2", "eu-west-1", "eu-west-3"],
+    "us": ["us-east-1", "us-east-2", "us-west-1", "us-west-2"]
+  }
+}

@@ -28,6 +28,9 @@ env:
   SYFT_VERSION: 1.57.2
   SYFT_SHA256: ad92bd3ec1b94a3df01d4d0aec199afa9c42b72e86da436ff5f837914d32706b
   SEMGREP_VERSION: 1.187.0
+  # OpenTofu (MPL-2.0; ADR-0014, D-22), for make iac-check. This workflow has no AWS credentials.
+  TOFU_VERSION: 1.13.12
+  TOFU_SHA256: febcebe26ebe2929634b30af516666aa37ca41a96d327c05282180e3f135eaa7
   # OCR for the evidence parse stage (ADR-0010 amd. 4): Ubuntu 24.04 (noble) packages, pinned.
   # Apache-2.0 (tesseract-ocr and the eng traineddata); see LICENSING_REGISTER.md.
   TESSERACT_VERSION: 5.3.4-1build5
@@ -79,7 +82,9 @@ jobs:
           fetch "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz" "$GITLEAKS_SHA256" gitleaks.tgz
           fetch "https://github.com/aquasecurity/trivy/releases/download/v${TRIVY_VERSION}/trivy_${TRIVY_VERSION}_Linux-64bit.tar.gz" "$TRIVY_SHA256" trivy.tgz
           fetch "https://github.com/anchore/syft/releases/download/v${SYFT_VERSION}/syft_${SYFT_VERSION}_linux_amd64.tar.gz" "$SYFT_SHA256" syft.tgz
+          fetch "https://github.com/opentofu/opentofu/releases/download/v${TOFU_VERSION}/tofu_${TOFU_VERSION}_linux_amd64.tar.gz" "$TOFU_SHA256" tofu.tgz
           tar -xzf gitleaks.tgz -C "$bin" gitleaks
+          tar -xzf tofu.tgz -C "$bin" tofu
           tar -xzf trivy.tgz -C "$bin" trivy
           tar -xzf syft.tgz -C "$bin" syft
           uv tool install "semgrep==${SEMGREP_VERSION}"

@@ -16,6 +16,7 @@ NPM      := $(call tool,npm)
 NODE     := $(call tool,node)
 DOCKER   := $(call tool,docker)
 TESSERACT := $(call tool,tesseract)
+TOFU     := $(call tool,tofu)
 # Python projects (paths): the services and the shared libraries they depend on by path.
 PY_SERVICES := ai-orchestrator evidence-collection libs/psc-dlp
 SDK_GRADLE := cd compliance-pack-sdk && ../backend/gradlew --quiet
@@ -26,14 +27,15 @@ SBOM_DIR := build/sbom
 CLAMAV_IMAGE = $(shell sed -n 's/^ *image: *\([^ ]*clamav[^ ]*@sha256:[0-9a-f]*\) *$$/\1/p' compose.yaml)
 DEMO_CLAMD_PORT ?= 13310
 
-.PHONY: help bootstrap ocr-check lint test packs infra-check secrets sast sca licences sbom docs-check ci clean audit-verify provenance-verify pipeline-demo
+.PHONY: help bootstrap ocr-check lint test packs infra-check iac-check secrets sast sca licences sbom docs-check ci clean audit-verify provenance-verify pipeline-demo
 
 help:
 	@echo "bootstrap  install hooks and dependencies"
 	@echo "packs      psc-pack test/compat and bundle every synthetic pack"
 	@echo "ocr-check  Tesseract 5 with eng is installed (required by the evidence tests)"
 	@echo "infra-check  infrastructure policy linters and their self-tests (no cloud access)"
-	@echo "ci         ocr-check lint test packs infra-check secrets sast sca licences sbom docs-check"
+	@echo "iac-check  infrastructure code: rules, format, validation, mocked tests (no cloud access)"
+	@echo "ci         ocr-check lint test packs infra-check iac-check secrets sast sca licences sbom docs-check"
 	@echo "pipeline-demo  synthetic uploads through scan, parse and DLP (ClamAV in docker, in-memory Core)"
 
 bootstrap:
@@ -86,6 +88,13 @@ infra-check:
 	cd ai-orchestrator && $(UV) run --frozen --quiet python -I ../ci-cd/scripts/k8s_policy_lint.py
 	tools/test-ca/selftest.sh
 
+# Infrastructure code (ADR-0014, D-22): rules, format, validation and tests with a mocked provider.
+# No AWS credentials or calls; the pinned provider is downloaded and checked against the lock file.
+iac-check:
+	python3 -I ci-cd/scripts/tests/test_iac_lint.py
+	python3 -I ci-cd/scripts/iac_lint.py
+	ci-cd/scripts/iac-check.sh $(TOFU)
+
 secrets:
 	$(GITLEAKS) detect --config ci-cd/gitleaks.toml --redact --no-banner --exit-code 1
 	$(GITLEAKS) dir --config ci-cd/gitleaks.toml --redact --no-banner --exit-code 1 .
@@ -114,7 +123,7 @@ sbom:
 docs-check:
 	cd tools/docs && $(NODE) check-mermaid.mjs
 
-ci: ocr-check lint test packs infra-check secrets sast sca licences sbom docs-check
+ci: ocr-check lint test packs infra-check iac-check secrets sast sca licences sbom docs-check
 	@echo "make ci: all gates passed"
 
 # Audit verifier against a running database (ADR-0017 amendment 1); needs PSC_DB_URL,

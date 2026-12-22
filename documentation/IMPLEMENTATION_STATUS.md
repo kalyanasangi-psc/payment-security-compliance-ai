@@ -145,12 +145,24 @@ Pre-requisites still open: B-03 launch geography (needed for 1.7), ADR-0014 IaC 
 - Deleting the L3 branch after #18 closed #19 instead of retargeting it, because the repository does not delete merged branches automatically. The branch was restored, #19 reopened and retargeted to `main`, and its CI re-run passed before the merge.
 - For the later PRs, each next PR was retargeted to `main` before its base branch was deleted. All 1.7 branches are deleted.
 
-### Decisions D-21 (Europe first) and D-22 (OpenTofu): **In review (2026-12-22)**
+### Increment 1.7 I1 — OpenTofu toolchain and the network module: **In review (2026-12-22)**
+
+| Item | Result |
+|---|---|
+| Decision | Plan approved 2026-12-22. Code and mocked tests only: no AWS credentials, account ids, plans or changes. PR 2 of the plan (cell and signing keys) follows |
+| Toolchain | OpenTofu 1.13.12, checksum-pinned in CI. AWS provider 6.75.0, pinned exactly with a committed lock file. `make iac-check`, part of `make ci`, runs with an empty environment |
+| `modules/network` | A VPC in three zones with six subnet groups: ALB, app, parser, endpoint, business database, checkpoint database. No NAT, and an internet route for the ALB subnets only. Interface endpoints with a required policy each; Bedrock and S3 have security groups of their own, and nothing is admitted to Bedrock yet. Refuses a region outside the approved geography or different from the provider's own, non-private ranges, overlapping or stray subnets, and endpoint policies that allow everything |
+| Rules | `ci-cd/scripts/iac_lint.py`: no known OpenTofu-only features, provisioners, providers other than AWS, remote module sources, providers or backends in modules, secrets in state, literal accounts or regions, inline policies, or unpinned versions. Every route, gateway, endpoint and security group rule in a module must be on a reviewed list, and none may be written inline |
+| Tests | 27 mocked runs, 23 of them inputs that must be refused, and 18 linter self-tests. One test ties the module's outputs to the CIDR placeholders in `infrastructure/k8s` |
+| Security review | `security-reviewer`: 0 critical, 0 high, 7 medium, 11 low. Fixed: the provider's real region is compared with the cell's (M1), allow-all policies refused (M2), EKS auth, EC2 and load balancing endpoints added (M4), the linter's string and heredoc handling (M5), code that runs or is downloaded (M6), test claims and wiring (M7), and the low items. Recorded as open: the parser's S3 endpoint (M3). A re-review confirmed these and found 1 medium (rules written inline passed the linter) and 5 low, all fixed. That last set was not re-reviewed |
+| Not proven | Anything AWS decides at run time (`infrastructure/README.md` §5). Endpoint policies are not written yet, so no root can use the module |
+
+### Decisions D-21 (Europe first) and D-22 (OpenTofu): **Merged (2026-12-22; PR #59, merge `400a7ff`)**
 
 The product owner answered two of the brief's six decisions on 2026-12-22. Documentation only.
 
 - **D-21, launch geography (B-03):** customers are expected in India, the Middle East, the USA and Europe. The first cell is in Europe. ADR-0024 rev 3 records what each other geography needs, and proposes Frankfurt, Ireland and Stockholm; the exact regions are not decided.
-- **D-22, IaC tool (ADR-0014):** OpenTofu, an approved deviation from P03-S11. K-03 is settled and RK-16 closed. The CLI is allowed for `fmt` and `validate` only.
+- **D-22, IaC tool (ADR-0014):** OpenTofu, an approved deviation from P03-S11. K-03 is settled and RK-16 closed. The CLI is allowed for `fmt` and `validate`, extended with I1 to backend-less `init` and mocked tests.
 - **Still blocking the cell:** the exact regions, the AWS account and budget, and the database engine (HLD-O7).
 - **Now unblocked:** writing and validating the cell's IaC locally, with regions and account ids as variables.
 - **Not changed:** CLAUDE.md §3 and the master requirements still name Terraform. CLAUDE.md needs the product owner's edit or go-ahead; the requirements baseline is not edited (D-22 records the deviation).
