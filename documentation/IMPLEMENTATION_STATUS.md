@@ -167,7 +167,7 @@ Pre-requisites still open: B-03 launch geography (needed for 1.7), ADR-0014 IaC 
 
 Negative check, then removed: a temporary `@ReleaseGate(99)` class with one failing and one passing test, run with `--tests`. The report said filtered, not passed, with failed 1 and passed 1, and did not contain the assertion message.
 
-### Release gate 7, first half — Evidence provenance completeness check (V24): **In review (2026-12-22)**
+### Release gate 7, first half — Evidence provenance completeness check (V24): **Merged (2026-12-22; PR #53, merge `7059ac7`)**
 
 | Item | Result |
 |---|---|
