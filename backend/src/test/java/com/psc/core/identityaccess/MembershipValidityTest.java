@@ -6,6 +6,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import com.psc.core.support.Fixtures;
 import com.psc.core.support.Fixtures.Tenant;
 import com.psc.core.support.IntegrationTest;
+import com.psc.core.support.ReleaseGate;
 import com.psc.core.support.Users;
 import java.sql.Connection;
 import java.sql.ResultSet;
@@ -20,6 +21,8 @@ import org.springframework.beans.factory.annotation.Value;
  * stays active if the database clock steps back after it was created; a future-dated grant still
  * waits for its start.
  */
+// Release gate 3 (authentication and authorization, automated part) evidence.
+@ReleaseGate(3)
 class MembershipValidityTest extends IntegrationTest {
 
   @Value("${local.server.port}")

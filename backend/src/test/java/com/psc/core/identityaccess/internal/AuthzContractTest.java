@@ -6,6 +6,7 @@ import com.psc.core.shared.security.Authz;
 import com.psc.core.shared.security.PipelineAuthz;
 import com.psc.core.shared.security.PipelineIdentity;
 import com.psc.core.support.OpenApiSchemas;
+import com.psc.core.support.ReleaseGate;
 import com.tngtech.archunit.core.domain.JavaClasses;
 import com.tngtech.archunit.core.domain.JavaMethod;
 import com.tngtech.archunit.core.importer.ClassFileImporter;
@@ -26,6 +27,8 @@ import tools.jackson.databind.JsonNode;
  * Implemented operations agree with {@code openapi-core.yaml}: method + path map to the operation
  * whose {@code x-authz.action} equals {@link Authz}, and step-up flags match the permission matrix.
  */
+// Release gate 3 (authentication and authorization, automated part) evidence.
+@ReleaseGate(3)
 class AuthzContractTest {
 
   private record Operation(String id, String action, boolean stepUp) {}

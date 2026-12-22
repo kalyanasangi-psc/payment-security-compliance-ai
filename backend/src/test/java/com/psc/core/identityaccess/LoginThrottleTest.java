@@ -6,6 +6,7 @@ import com.psc.core.support.Browser;
 import com.psc.core.support.Fixtures;
 import com.psc.core.support.IntegrationTest;
 import com.psc.core.support.Json;
+import com.psc.core.support.ReleaseGate;
 import java.net.http.HttpResponse;
 import java.util.UUID;
 import org.junit.jupiter.api.AfterEach;
@@ -14,6 +15,8 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.test.context.TestPropertySource;
 
 /** Above the global cap of pending sign-ins, new sign-ins are refused with 429. */
+// Release gate 3 (authentication and authorization, automated part) evidence.
+@ReleaseGate(3)
 @TestPropertySource(properties = "psc.login.max-pending=1")
 class LoginThrottleTest extends IntegrationTest {
 

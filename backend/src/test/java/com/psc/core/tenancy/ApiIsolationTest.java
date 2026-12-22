@@ -8,6 +8,7 @@ import com.psc.core.support.Fixtures.Tenant;
 import com.psc.core.support.IntegrationTest;
 import com.psc.core.support.Json;
 import com.psc.core.support.OpenApiSchemas;
+import com.psc.core.support.ReleaseGate;
 import com.psc.core.support.Users;
 import java.net.http.HttpResponse;
 import java.util.UUID;
@@ -17,6 +18,8 @@ import org.springframework.beans.factory.annotation.Value;
 import tools.jackson.databind.JsonNode;
 
 /** Inter- and intra-tenant isolation through every implemented tenancy endpoint. */
+// Release gate 1 (multi-tenant isolation) evidence.
+@ReleaseGate(1)
 class ApiIsolationTest extends IntegrationTest {
 
   @Value("${local.server.port}")

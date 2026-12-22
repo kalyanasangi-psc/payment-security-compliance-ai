@@ -116,5 +116,11 @@ jobs:
             backend/build/test-results/test/*.xml
             compliance-pack-sdk/build/test-results/test/*.xml
             build/sbom/*.json
+            backend/build/gate-reports/*.json
+            build/gate-reports/*.json
+            backend/build/*-report.json
+            ai-orchestrator/build/*-report.json
+            evidence-collection/build/*-report.json
+            libs/psc-dlp/build/*-report.json
           if-no-files-found: ignore
           retention-days: 14

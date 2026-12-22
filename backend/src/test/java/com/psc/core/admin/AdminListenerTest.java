@@ -8,6 +8,7 @@ import com.psc.core.support.Fixtures;
 import com.psc.core.support.IntegrationTest;
 import com.psc.core.support.Json;
 import com.psc.core.support.Operators;
+import com.psc.core.support.ReleaseGate;
 import com.psc.core.support.Users;
 import java.net.http.HttpResponse;
 import java.util.List;
@@ -18,6 +19,8 @@ import org.springframework.beans.factory.annotation.Value;
 import tools.jackson.databind.JsonNode;
 
 /** Admin listener isolation and workforce sign-in (ADR-0034 §1–3, FR-IAM-09). */
+// Release gate 3 (authentication and authorization, automated part) evidence.
+@ReleaseGate(3)
 class AdminListenerTest extends IntegrationTest {
 
   @Value("${local.server.port}")

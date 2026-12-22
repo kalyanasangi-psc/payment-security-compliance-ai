@@ -4,12 +4,15 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.psc.core.shared.security.TenantContextHolder;
 import com.psc.core.support.IntegrationTest;
+import com.psc.core.support.ReleaseGate;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.transaction.support.TransactionTemplate;
 
 /** Statements are refused outside a transaction or after the tenant changed inside one. */
+// Release gate 1 (multi-tenant isolation) evidence.
+@ReleaseGate(1)
 class TenantJdbcGuardTest extends IntegrationTest {
 
   @Autowired private TenantJdbc jdbc;

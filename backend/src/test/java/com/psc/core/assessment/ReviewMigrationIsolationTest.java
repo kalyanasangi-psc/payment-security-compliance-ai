@@ -15,6 +15,7 @@ import com.psc.core.support.IntegrationTest;
 import com.psc.core.support.Json;
 import com.psc.core.support.OpenApiSchemas;
 import com.psc.core.support.PackFixtures;
+import com.psc.core.support.ReleaseGate;
 import com.psc.core.support.Users;
 import com.psc.pack.validate.PackContent;
 import java.net.http.HttpResponse;
@@ -31,6 +32,8 @@ import tools.jackson.databind.JsonNode;
  * Review queue (assignment, If-Match, SoD, expiry), pack migration through human approval (gate
  * 19), pack advisories (FR-PACK-10) and tenant isolation of every new endpoint.
  */
+// Release gate 1 (multi-tenant isolation) evidence.
+@ReleaseGate(1)
 class ReviewMigrationIsolationTest extends IntegrationTest {
 
   private static final String JUSTIFICATION =
@@ -169,6 +172,9 @@ class ReviewMigrationIsolationTest extends IntegrationTest {
     assertThat(requeued.path("overdue").asBoolean()).isTrue();
   }
 
+  // Release gate 19 (pack version migration) evidence.
+
+  @ReleaseGate(19)
   @Test
   void approvedMigrationCreatesANewVersionAndLeavesThePriorVersionUnchanged() throws Exception {
     Actor m = world.manager;

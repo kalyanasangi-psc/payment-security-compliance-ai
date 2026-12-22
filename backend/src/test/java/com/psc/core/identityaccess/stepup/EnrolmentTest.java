@@ -8,6 +8,7 @@ import com.psc.core.support.Fixtures.Tenant;
 import com.psc.core.support.IntegrationTest;
 import com.psc.core.support.Json;
 import com.psc.core.support.Passkey;
+import com.psc.core.support.ReleaseGate;
 import com.psc.core.support.Users;
 import java.net.http.HttpResponse;
 import java.sql.Connection;
@@ -19,6 +20,8 @@ import org.springframework.beans.factory.annotation.Value;
 import tools.jackson.databind.JsonNode;
 
 /** Credential enrolment and removal (ADR-0028 §6, ADR-0032 §6–7). */
+// Release gate 3 (authentication and authorization, automated part) evidence.
+@ReleaseGate(3)
 class EnrolmentTest extends IntegrationTest {
 
   @Value("${local.server.port}")

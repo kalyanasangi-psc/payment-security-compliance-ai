@@ -18,6 +18,7 @@ import com.psc.core.support.IntegrationTest;
 import com.psc.core.support.Json;
 import com.psc.core.support.OpenApiSchemas;
 import com.psc.core.support.Passkey;
+import com.psc.core.support.ReleaseGate;
 import java.net.http.HttpResponse;
 import java.nio.file.Path;
 import java.sql.Connection;
@@ -96,6 +97,9 @@ class AssessmentLifecycleTest extends IntegrationTest {
         assessmentId);
   }
 
+  // Release gate 20 (historical assessment preservation) evidence.
+
+  @ReleaseGate(20)
   @Test
   void syntheticAssessmentRunsToCompletionAndBecomesImmutable() throws Exception {
     Actor m = world.manager;

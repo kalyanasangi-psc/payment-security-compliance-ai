@@ -7,6 +7,7 @@ import com.psc.core.support.Fixtures;
 import com.psc.core.support.Fixtures.Tenant;
 import com.psc.core.support.IntegrationTest;
 import com.psc.core.support.Json;
+import com.psc.core.support.ReleaseGate;
 import java.net.http.HttpResponse;
 import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
@@ -14,6 +15,8 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Value;
 
 /** BFF sign-in, cookies, CSRF, rotation, logout and admission rules (ADR-0009, ADR-0028). */
+// Release gate 3 (authentication and authorization, automated part) evidence.
+@ReleaseGate(3)
 class SessionFlowTest extends IntegrationTest {
 
   @Value("${local.server.port}")

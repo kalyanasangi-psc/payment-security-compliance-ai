@@ -7,6 +7,7 @@ import com.psc.core.support.Fixtures;
 import com.psc.core.support.Fixtures.Tenant;
 import com.psc.core.support.IntegrationTest;
 import com.psc.core.support.Json;
+import com.psc.core.support.ReleaseGate;
 import com.psc.core.support.Users;
 import java.util.ArrayList;
 import java.util.List;
@@ -23,6 +24,8 @@ import org.springframework.beans.factory.annotation.Value;
  * endpoint. The expected table below is an independent copy of the approved matrix (not read from
  * the production code), so a change to {@code Action} without a matching change here fails.
  */
+// Release gate 3 (authentication and authorization, automated part) evidence.
+@ReleaseGate(3)
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 class RolePermissionMatrixTest extends IntegrationTest {
 

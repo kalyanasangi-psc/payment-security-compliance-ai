@@ -76,7 +76,8 @@ dependencies {
     testImplementation("org.bouncycastle:bcpkix-jdk18on:1.86")
     // Module boundaries enforced with ArchUnit until Spring Modulith 2.2 (Boot 4.2 line) is GA.
     testImplementation("com.tngtech.archunit:archunit-junit5:1.5.1")
-    testRuntimeOnly("org.junit.platform:junit-platform-launcher")
+    // Test-compile: the release-gate report listener (TestExecutionListener).
+    testImplementation("org.junit.platform:junit-platform-launcher")
 }
 
 tasks.withType<JavaCompile> {
@@ -143,6 +144,13 @@ tasks.register<JavaExec>("provenanceVerify") {
 
 tasks.withType<Test> {
     useJUnitPlatform()
+    // Release-gate reports say whether the whole suite ran or a --tests selection (GateReport).
+    systemProperty(
+        "psc.gate-report.filtered",
+        gradle.startParameter.taskRequests
+            .any { request -> request.args.contains("--tests") }
+            .toString(),
+    )
     // Keep captured test output (which can include synthetic credentials) out of the XML reports
     // that CI keeps as artefacts (ADR-0015 amendment 1).
     reports.junitXml.includeSystemOutLog = false

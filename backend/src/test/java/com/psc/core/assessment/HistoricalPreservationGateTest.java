@@ -11,6 +11,7 @@ import com.psc.core.support.IntegrationTest;
 import com.psc.core.support.Json;
 import com.psc.core.support.PackFixtures;
 import com.psc.core.support.Passkey;
+import com.psc.core.support.ReleaseGate;
 import com.psc.pack.validate.PackContent;
 import java.io.IOException;
 import java.net.http.HttpResponse;
@@ -47,6 +48,8 @@ import tools.jackson.databind.node.ObjectNode;
  * negative control shows the comparison detects a change. Report: {@code
  * build/historical-preservation-report.json}.
  */
+// Release gate 20 (historical assessment preservation) evidence.
+@ReleaseGate(20)
 class HistoricalPreservationGateTest extends IntegrationTest {
 
   static final Path REPORT = Path.of("build/historical-preservation-report.json");
