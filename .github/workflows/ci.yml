@@ -88,8 +88,15 @@ jobs:
       - name: Tesseract OCR (pinned packages; evidence-collection tests and gate 28)
         run: |
           set -euo pipefail
-          sudo apt-get update -q
-          sudo apt-get install -y -q --no-install-recommends \
+          # Only Ubuntu's own sources: the runner image also ships third-party ones (Microsoft's
+          # answered 403 on 2026-12-21 and failed the build before any gate ran). Signature checks
+          # and the exact version pins below are unchanged.
+          ubuntu_sources=/etc/apt/sources.list.d/ubuntu.sources
+          test -s "$ubuntu_sources"
+          apt_opts=(-o "Dir::Etc::sourcelist=$ubuntu_sources" -o "Dir::Etc::sourceparts=-"
+            -o "Acquire::Retries=3")
+          sudo apt-get "${apt_opts[@]}" update -q
+          sudo apt-get "${apt_opts[@]}" install -y -q --no-install-recommends \
             "tesseract-ocr=${TESSERACT_VERSION}" "tesseract-ocr-eng=${TESSERACT_ENG_VERSION}" \
             "libtesseract5=${LIBTESSERACT_VERSION}" "liblept5=${LEPTONICA_VERSION}"
           tesseract --version 2>&1 | head -1
