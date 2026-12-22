@@ -2,9 +2,9 @@
 
 | | |
 |---|---|
-| Status | **Design document. No IaC code yet.** HCL is not written until ADR-0014 (Terraform or OpenTofu) is decided, or a CLI is approved for local `validate` (PO questions 2 and 3). Unvalidated HCL would be untested code |
-| Tool | **Neutral.** The layout, contracts and rules below hold for Terraform and OpenTofu alike (ADR-0014: "write HCL compatible with both") |
-| Open inputs | B-03 (geography, primary and DR region), AWS accounts and budget (PO question 4), HLD-O7 (RDS or Aurora Global). Decided: workload CA is AWS Private CA in general-purpose mode with complete CRLs (ADR-0018 amendment 2) |
+| Status | **Design document. No IaC code yet.** HCL may now be written: OpenTofu is approved, with its CLI for local `fmt` and `validate` only (ADR-0014, D-22, 2026-12-22). Nothing is planned or applied until the AWS accounts are approved |
+| Tool | **OpenTofu** (D-22). The layout, contracts and rules below use only features Terraform supports too (ADR-0014) |
+| Open inputs | Exact primary, DR and third regions (Europe first, D-21; proposal in ADR-0024 rev 3), AWS accounts and budget (PO question 4), HLD-O7 (RDS or Aurora Global). Decided: workload CA is AWS Private CA in general-purpose mode with complete CRLs (ADR-0018 amendment 2) |
 | Sources | HLD §7, ADR-0008, ADR-0010, ADR-0011, ADR-0012, ADR-0013, ADR-0014, ADR-0021, ADR-0023, ADR-0024, ADR-0030, `.claude/rules/infrastructure.md` |
 
 ## 1. What exists here already
@@ -53,7 +53,7 @@ infrastructure/
     <cell>/<dr-region>/core/ DR cell (applied in the drill and on real region loss)
 ```
 
-No real account ids, regions or CIDRs are committed until B-03 and the account approval are
+No real account ids, regions or CIDRs are committed until the exact regions (B-03) and the account approval are
 recorded. `live/` holds only variable files, which are reviewed like code.
 
 ## 3. Variable contracts (what each root must provide)

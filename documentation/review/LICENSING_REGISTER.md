@@ -56,7 +56,7 @@ Key question for every tool: **may we run it as part of a multi-tenant commercia
 | Spring Boot / Spring Security | Apache-2.0 | — |
 | React | MIT | Enterprise UI library to be chosen (licence check, e.g. MUI X Pro is commercial) |
 | Jenkins | MIT | Plugins vary |
-| Terraform | **BUSL-1.1** since v1.6 (verify) | BUSL restricts offering competing services; internal IaC use is generally fine. OpenTofu (MPL-2.0) is an alternative. Needs an ADR. |
+| Terraform | **BUSL-1.1** since v1.6 (verify) | BUSL restricts offering competing services; internal IaC use is generally fine. **Not used:** OpenTofu (MPL-2.0) approved instead, 2026-12-22 (ADR-0014, D-22). |
 
 ## 3. Model providers and cloud services
 

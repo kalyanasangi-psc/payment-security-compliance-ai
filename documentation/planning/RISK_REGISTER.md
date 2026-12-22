@@ -29,9 +29,9 @@
 |---|---|---|---|---|---|---|
 | RK-12 | PCI SSC usage rights unavailable or restrictive (B-01, R-08) | H | VH | Reference-only fallback mode designed (framework §7); start licence discussion now | **H** until resolved | Product owner |
 | RK-13 | No qualified reviewers named (B-02, R-12) | H | VH | Engage QSA/QPA partners before Phase 2; budget reviewer effort | **H** until resolved | Product owner |
-| RK-14 | Required Claude models unavailable in launch geography (B-03) | M | H | Decide geography early in Phase 1; geography-based policy; verify inference profiles | M | Architect |
+| RK-14 | Required Claude models unavailable in a launch geography. Europe first (D-21): EU profiles exist for Opus 5.5 and Sonnet 5.5, not yet 5.6. India: some models. Middle East: none | M | H | Geography-based policy; verify inference profiles before each cell; no global routing by default | M | Architect |
 | RK-15 | Scanner licences prohibit SaaS use (R-09) | H | M | Prefer customer-owned scanner integrations; licence gate 25 | M | Legal |
-| RK-16 | Terraform BUSL position unclear (ADR-0014) | M | L | HCL compatible with OpenTofu | L | Legal |
+| RK-16 | Terraform BUSL position. **Closed** 2026-12-22: OpenTofu approved (ADR-0014, D-22) | — | — | Code stays compatible with both tools | — | — |
 | RK-17 | CEL insufficient for real rules (HLD-O5) | M | M | Pilot 20–30 rules early in Phase 2; Drools fallback | L | Architect |
 | RK-18 | Estimates too optimistic (low confidence before prototypes) | M | H | Re-estimate at Phase 1 exit; scope phases by gates, not dates | M | Programme lead |
 | RK-19 | Expert-reviewed datasets take longer than engineering | H | H | Start dataset work with reviewers in Phase 1; synthetic scenario generator (M-11) | M | AI eval engineer |

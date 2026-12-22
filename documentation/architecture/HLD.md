@@ -7,7 +7,7 @@
 | Inputs | `MASTER_PRODUCT_REQUIREMENTS_V1.2.md` (P03–P09, P12, P13), `REFERENCE_ARCHITECTURE.md`, `requirements/PRD.md`, `FRS.md`, `NFRS.md`, Checkpoint A decisions |
 | Decisions | ADR-0001 … ADR-0027 in `documentation/decisions/` (all Proposed) |
 | Diagrams | 26 Mermaid diagrams in `architecture/diagrams/` (D01–D26), rendered with mermaid 10.9.1 |
-| Open dependencies | B-03 launch geography (§7, ADR-0024); ADR-0006 embedding model; ADR-0014 IaC licence; HLD-O6/O7 |
+| Open dependencies | exact EU regions for the first cell (§7, ADR-0024 rev 3); ADR-0006 embedding model; HLD-O6/O7 |
 
 ---
 
@@ -136,7 +136,7 @@ Interfaces (**D04**): REST and chat streaming from the portal to Core; Core star
 
 ## 7. AWS deployment
 
-See **D05**. The deployable unit is a **regional cell** (ADR-0024); one cell at launch. Geography is configuration until B-03 is decided.
+See **D05**. The deployable unit is a **regional cell** (ADR-0024); one cell at launch, in Europe (D-21). The exact regions stay configuration until they are decided.
 
 | Account (per cell) | Contents |
 |---|---|
@@ -232,10 +232,10 @@ The platform's own PCI DSS / TPSP scope is assessed formally **before the first 
 
 | ID | Item | Effect |
 |---|---|---|
-| HLD-O1 | Launch geography (B-03) and Claude availability there, incl. whether geographic inference profiles are needed | Cell placement, DR region, residency policy — **precondition for HLD sign-off** |
+| HLD-O1 | **Geography decided: Europe first (D-21).** Still open: the exact regions, and Claude availability there, incl. whether geographic inference profiles are needed | Cell placement, DR region, residency policy — **precondition for HLD sign-off** |
 | HLD-O2 | ADR-0011 deviation (ALB + WAF) needs approval | Edge design |
 | HLD-O3 | ADR-0006 embedding model | Cost, sub-processor list |
-| HLD-O4 | ADR-0014 Terraform licence | IaC tooling |
+| HLD-O4 | **Closed** (D-22, OpenTofu): ADR-0014 Terraform licence | IaC tooling |
 | HLD-O5 | CEL sufficiency for real pack rules (needs B-01) | Possible switch to Drools |
 | HLD-O6 | AWS penetration-testing policy for testing from AWS | Phase 4a |
 | HLD-O7 | Aurora (Global Database) vs RDS | Region-loss RPO, cost |
