@@ -59,7 +59,9 @@ For each RPO the report states two values:
      with a complete CRL (ADR-0018 amendment 2), so the DR region needs the CA and the CRL copy
      path. Without them every internal
      listener answers 503 once the grace ends (alarm S-05).
-   - e. **DR copies of everything the rebuild needs:** signing keys and JWKS, container images (ECR
+   - e. **DR copies of everything the rebuild needs:** the DR region's own signing keys, with their
+     public keys already published (KMS keys here are not multi-region, so there is no copy of the primary's),
+     container images (ECR
      replication), the IaC state backend (`infrastructure/README.md` §4), CI access, and the
      tenant-directory and DNS switch.
 4. **Backups.** Hourly cross-region snapshot copies of both databases (business and checkpoint)

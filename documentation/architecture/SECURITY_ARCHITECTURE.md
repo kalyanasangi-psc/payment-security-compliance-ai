@@ -58,14 +58,14 @@ This document is the control catalogue for the platform itself. It is **not** a 
 | Quarantine key | KMS symmetric | Cell core account | Quarantine and intermediate buckets | Upload, scanner, DLP stage | Annual |
 | Results-quarantine key | KMS symmetric | Testing account | Results quarantine | Worker manager (via presigned URLs), Core ingestion (cross-account decrypt) | Annual |
 | Job-signing key | KMS asymmetric ECC P-256 | Core account | Signing test jobs (JWS) | Authorization service only | Manual annual rotation with overlapping JWKS; pinned set updated by signed config (ADR-0030) |
-| Image-signing key | KMS asymmetric | CI account | cosign image signatures | CI image-signing role | Manual annual rotation |
-| Pack-signing key | KMS asymmetric | Pack-signing account | Pack bundle signatures | Pack-signing service after two approvals | Manual annual rotation; compromise → pack advisory process |
-| Export-signing key | KMS asymmetric | Core account | Signed evidence export manifests | Reporting/export module | Manual annual rotation; public key published out of band; manifests carry `kid` only |
+| Image-signing key | KMS asymmetric ECC P-256 (D-23) | CI account; one key for all cells | cosign image signatures | CI image-signing role | Manual annual rotation |
+| Pack-signing key | KMS asymmetric ECC P-256 (D-23) | Pack-signing account; one key for all cells | Pack bundle signatures | Pack-signing service after two approvals | Manual annual rotation; compromise → pack advisory process |
+| Export-signing key | KMS asymmetric ECC P-256 (D-23) | Core account | Signed evidence export manifests | Reporting/export module | Manual annual rotation; public key published out of band; manifests carry `kid` only |
 | Audit anchor bucket | S3 Object Lock (compliance) | Log-archive account | Merkle roots | Audit batcher (write once) | 7-year retention (Phase 1: local write-once directory until 1.7, ADR-0017 amendment 1) |
 | Workload CA | AWS Private CA (general-purpose mode, complete CRL; certificates ≤ 24 h; ADR-0018 amendment 2) | Shared security account | mTLS certificates | cert-manager per cluster | Certificates ≤ 24 h |
-| Session token signing | KMS asymmetric | Core account | Internal platform session tokens (`aud=psc-api`) | identity-access | Manual rotation, overlapping JWKS (ADR-0030) |
-| Workforce token signing | KMS asymmetric | Core account | Operator tokens (`aud=psc-admin`) | identity-access | Manual rotation |
-| OBO token signing | KMS asymmetric | Core account | OBO tokens (`aud=psc-internal-tools`, certificate-bound) | assessment-lifecycle | Manual rotation |
+| Session token signing | KMS asymmetric ECC P-256 (D-23) | Core account | Internal platform session tokens (`aud=psc-api`) | identity-access | Manual rotation, overlapping JWKS (ADR-0030) |
+| Workforce token signing | KMS asymmetric ECC P-256 (D-23) | Core account | Operator tokens (`aud=psc-admin`) | identity-access | Manual rotation |
+| OBO token signing | KMS asymmetric ECC P-256 (D-23) | Core account | OBO tokens (`aud=psc-internal-tools`, certificate-bound) | assessment-lifecycle | Manual rotation |
 
 ## 4. Secrets inventory
 

@@ -1,0 +1,22 @@
+# Exceptions to the vulnerability scan. Each one is approved by the product owner, names one package version
+# and expires, after which the scan fails again (checked by ci-cd/scripts/scan_exceptions_lint.py). Add no entry without a decision in APPROVAL_DECISIONS.md.
+#
+# D-24 (approved 2026-12-24, 30 days): orjson, needed by langgraph-sdk and langsmith, has no fixed release.
+# The AI service blocks its serializer and parser (psc_ai_orchestrator/orjson_block.py). mypy, a development tool in
+# the same lock file, may still use orjson, on our own source code only.
+vulnerabilities:
+  - id: CVE-2026-120506
+    paths: [ai-orchestrator/uv.lock]
+    purls: ["pkg:pypi/orjson@3.13.0"]
+    expired_at: 2027-01-23
+    statement: "D-24: no fixed release; orjson.dumps is blocked in the AI service"
+  - id: CVE-2026-111186
+    paths: [ai-orchestrator/uv.lock]
+    purls: ["pkg:pypi/orjson@3.13.0"]
+    expired_at: 2027-01-23
+    statement: "D-24: no fixed release; orjson.dumps is blocked in the AI service"
+  - id: CVE-2026-111182
+    paths: [ai-orchestrator/uv.lock]
+    purls: ["pkg:pypi/orjson@3.13.0"]
+    expired_at: 2027-01-23
+    statement: "D-24: no fixed release; orjson.loads is blocked in the AI service"

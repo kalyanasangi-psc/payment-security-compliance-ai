@@ -1,4 +1,4 @@
-# KMS keys of one cell that IaC owns: service and signing keys (ADR-0030, SECURITY_ARCHITECTURE §3).
+# KMS keys that IaC owns, for one cell or for one shared account (cell = "shared", D-23): service and signing keys (ADR-0030, SECURITY_ARCHITECTURE §3).
 #
 # Which keys exist, who may use them and every policy come from the reviewed files in policies/kms. This
 # module holds no policy text. Tenant keys are never created here: the runtime provisioner does that.

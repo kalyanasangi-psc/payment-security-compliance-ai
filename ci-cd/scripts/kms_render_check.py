@@ -31,6 +31,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import kms_policy_lint as kms  # noqa: E402
 
 ACCOUNTS = {"core": "1" * 12, "testing": "2" * 12, "ci": "3" * 12, "pack_signing": "4" * 12}
+SHARED = {"ci", "pack_signing"}  # their keys serve every cell (D-23)
 REGION = "eu-central-1"
 VALUES = {f"{name}_account_id": value for name, value in ACCOUNTS.items()} | {"region": REGION}
 
@@ -65,7 +66,7 @@ def problems(rendered: dict[str, str], manifest: dict[str, Any], account: str) -
 
 def render(command: list[str], account: str) -> dict[str, str]:
     variables = {
-        "cell": "cell-1",
+        "cell": "shared" if account in SHARED else "cell-1",
         "environment": "dev",
         "geography": "eu",
         "region": REGION,

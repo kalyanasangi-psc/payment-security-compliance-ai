@@ -1,9 +1,13 @@
 variable "cell" {
-  description = "Cell name, for example cell-1 (ADR-0024)."
+  description = "Cell name, for example cell-1 (ADR-0024), or shared for the ci and pack_signing accounts, whose keys serve every cell (D-23)."
   type        = string
   validation {
-    condition     = can(regex("^cell-[1-9][0-9]{0,2}$", var.cell))
-    error_message = "cell must look like cell-1."
+    condition     = can(regex("^(cell-[1-9][0-9]{0,2}|shared)$", var.cell))
+    error_message = "cell must look like cell-1, or be shared."
+  }
+  validation {
+    condition     = contains(["ci", "pack_signing"], var.account) == (var.cell == "shared")
+    error_message = "The keys of the ci and pack_signing accounts are shared by all cells; those of core and testing belong to one cell."
   }
 }
 
@@ -17,7 +21,7 @@ variable "environment" {
 }
 
 variable "geography" {
-  description = "Residency geography of the cell. Must be listed in policies/geographies.json."
+  description = "Residency geography of the cell, or of the shared account's home region. Must be listed in policies/geographies.json."
   type        = string
   validation {
     condition     = contains(keys(jsondecode(file("${path.module}/../../policies/geographies.json")).geographies), var.geography)
@@ -26,7 +30,7 @@ variable "geography" {
 }
 
 variable "region" {
-  description = "AWS region of the cell. Must belong to the geography."
+  description = "AWS region of the cell, or the shared account's home region. Must belong to the geography."
   type        = string
   validation {
     condition     = contains(try(jsondecode(file("${path.module}/../../policies/geographies.json")).geographies[var.geography], []), var.region)

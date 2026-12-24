@@ -93,3 +93,17 @@ Under amendment 2, an assessment whose pinned version failed verification could 
 - The identity shown for a failing version comes from the version row, which is not covered by the signature when it fails. It is written only through the gate of ADR-0034 amendment 2 and is shown only alongside `integrityFailed: true`.
 - The lifecycle history of a cancellation does not record that the pinned version was failing; the `packIntegrityFailed` platform audit event does.
 
+## Amendment 4 — Packs signed with ECDSA P-256 (approved 2026-12-24)
+
+| Status | **Approved** 2026-12-24 by the product owner (D-23). **Not implemented yet**: the SDK still signs and verifies Ed25519 only |
+|---|---|
+
+1. **Change to §3.** Pack signatures use ECDSA P-256 with SHA-256, for local development keys and for the KMS key alike. The reason is the same as in ADR-0018 amendment 3.
+2. **One shared key.** The pack-signing key, like the image-signing key, exists once for all cells, in its shared account (HLD §7, ADR-0015). A pack is signed once and verified everywhere with the same public keys (after a rotation, several).
+3. **Existing packs.** Only synthetic packs exist, and no Ed25519 verification is kept. Installed versions cannot be changed or replaced by an equal version. A development database therefore has to be recreated or given new pack versions; an assessment pinned to an old one shows `integrityFailed` (amendment 3).
+4. **For the implementation.**
+   - The signed message stays `psc-pack-bundle-v1:` + digest. KMS is sent the SHA-256 of that whole message, never the bundle digest itself, which would drop the domain separation.
+   - The signature encoding (DER or 64 bytes) and the `alg` value of the `.sig` file are fixed in the plan, and any other is refused.
+   - Trusted keys must be on P-256; another curve is refused when the key is loaded.
+   - The Gitleaks rule recognises only Ed25519 private keys. It needs one for P-256 keys in the same change.
+   - An ECDSA signature is not unique for a message, so nothing may use the signature bytes as an identifier; the bundle digest stays the identity.

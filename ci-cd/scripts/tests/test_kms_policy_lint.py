@@ -141,6 +141,29 @@ class KmsPolicyLintTest(unittest.TestCase):
         self.mutate("signing-key.json", lambda p: statement(p, "SignerSignsWithThePinnedAlgorithm").pop("Condition"))
         self.assertFlags("pinned kms:SigningAlgorithm")
 
+    def test_sign_with_another_algorithm(self) -> None:
+        def manifest(m: dict[str, Any]) -> None:
+            next(k for k in m["keys"] if k["name"] == "pack-signing")["vars"]["signing_algorithm"] = "ED25519_SHA_512"
+
+        self.mutate("manifest.json", manifest)
+        self.assertFlags("pack-signing: SignerSignsWithThePinnedAlgorithm: kms:Sign needs the pinned")
+
+    def test_signing_key_relabelled_as_service(self) -> None:
+        def manifest(m: dict[str, Any]) -> None:
+            next(k for k in m["keys"] if k["name"] == "pack-signing")["class"] = "service"
+
+        self.mutate("manifest.json", manifest)
+        self.assertFlags("kms:Sign only on a key of class signing")
+
+    def test_every_key_admin_can_read_the_rotation_status(self) -> None:
+        """The provider probably asks for it when it reads a key back (D-23)."""
+        for spec in lint.load((self.dir / "manifest.json").read_text())["keys"]:
+            if spec["class"] != "tenant":
+                policy = lint.load(lint.fill((self.dir / spec["file"]).read_text(), spec.get("vars", {})))
+                admin = [s for s in policy["Statement"] if "kms:PutKeyPolicy" in lint.as_list(s["Action"])]
+                self.assertEqual(len(admin), 1, spec["name"])
+                self.assertIn("kms:GetKeyRotationStatus", admin[0]["Action"], spec["name"])
+
     def test_signing_key_used_for_decrypt(self) -> None:
         self.mutate("signing-key.json", lambda p: statement(p, "SignerPublishesThePublicKey")["Action"].append("kms:Decrypt"))
         self.assertFlags("signing keys allow only")

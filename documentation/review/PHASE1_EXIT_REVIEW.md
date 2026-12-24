@@ -107,7 +107,7 @@ Grouped by what they hold up. Each item points to its entry in `IMPLEMENTATION_S
 | K-03 | ~~ADR-0014's default, Terraform (BUSL-1.1), against the licence policy's "BUSL-1.1 forbidden"~~ Settled 2026-12-22: OpenTofu (D-22) | Pre-requisites; 1.7 question 2 |
 | K-04 | 1.7 L3 L-R4: ADR-0030 needs an amendment for the wider tenant-key guard | 1.7 L3 entry |
 | K-05 | OCR placement: ADR-0010 rev 3 against diagram D10 | 1.5a "Open for 1.5c" |
-| K-06 | Signing algorithm: the KMS key manifest gives every signing key P-256 (`ECDSA_SHA_256`). SECURITY_ARCHITECTURE §3, ADR-0012 and LLD §9.1 say so for the job-signing key only. OBO tokens (ADR-0018) and packs (ADR-0033) use Ed25519, as the code does | Found 2026-12-22 while writing `infrastructure/modules/kms` |
+| K-06 | **Decided 2026-12-24: P-256 for every key in the manifest (D-23); the token and pack code still has to change, and the restore approvers' keys (Ed25519, ADR-0017) are open.** As found: the KMS key manifest gives every signing key P-256 (`ECDSA_SHA_256`), but SECURITY_ARCHITECTURE §3, ADR-0012 and LLD §9.1 said so for the job-signing key only. OBO tokens (ADR-0018) and packs (ADR-0033) use Ed25519, as the code does | Found 2026-12-22 while writing `infrastructure/modules/kms` |
 
 ## 4. Decisions needed from the product owner
 
