@@ -86,6 +86,8 @@ infra-check:
 	python3 -I ci-cd/scripts/kms_policy_lint.py
 	cd ai-orchestrator && $(UV) run --frozen --quiet python -I ../ci-cd/scripts/tests/test_k8s_policy_lint.py
 	cd ai-orchestrator && $(UV) run --frozen --quiet python -I ../ci-cd/scripts/k8s_policy_lint.py
+	cd ai-orchestrator && $(UV) run --frozen --quiet python -I ../ci-cd/scripts/tests/test_scan_exceptions_lint.py
+	cd ai-orchestrator && $(UV) run --frozen --quiet python -I ../ci-cd/scripts/scan_exceptions_lint.py
 	tools/test-ca/selftest.sh
 
 # Infrastructure code (ADR-0014, D-22): rules, format, validation and tests with a mocked provider.

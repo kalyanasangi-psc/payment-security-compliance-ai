@@ -23,6 +23,7 @@ from support.tls_core import tls_core
 from support.world import World, build_world
 
 from psc_ai_orchestrator import testing
+from psc_ai_orchestrator.orjson_block import MESSAGE as ORJSON_BLOCKED
 
 
 @dataclass
@@ -100,7 +101,8 @@ def service(tmp_path: Path) -> Iterator[Service]:
             env=env,
         )
         stderr: list[str] = []
-        threading.Thread(target=lambda: stderr.extend(process.stderr or []), daemon=True).start()
+        reader = threading.Thread(target=lambda: stderr.extend(process.stderr or []), daemon=True)
+        reader.start()
         try:
             assert process.stdout is not None
             line = process.stdout.readline()
@@ -113,6 +115,8 @@ def service(tmp_path: Path) -> Iterator[Service]:
         finally:
             process.terminate()
             process.wait(timeout=20)
+            reader.join(timeout=20)
+            assert not [line for line in stderr if ORJSON_BLOCKED in line]
 
 
 def _start_body(
