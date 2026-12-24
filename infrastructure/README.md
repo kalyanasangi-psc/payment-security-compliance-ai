@@ -49,13 +49,16 @@ infrastructure/
     testing-account/         job, control and results-quarantine resources; worker manager; no route to core (ADR-0012)
     org-guardrails/          SCPs (tenant-key guard, log deletion, Bedrock invocation logging off), Config rules
   onboarding/                customer onboarding role templates as CloudFormation (ADR-0014; no IaC licence question)
-  live/                      one root per account and region; the only place with providers and state
+  live/                      one root per account and region, plus the `kms` roots; the only place with providers and state
     management/              organisation, SCP attachment, delegated administrators (or a delegated policy-admin account)
     state/                   the state account: state buckets (primary and DR region) and lock tables
     shared/                  CI, pack signing, global tenant directory
     log-archive/             log-archive account
     <cell>/<region>/core/    e.g. cell-1/<primary-region>/core
     <cell>/<region>/testing/
+    <cell>/<region>/kms-core/, kms-testing/    that account's service and signing keys, applied by its psc-key-admin (D-23)
+    <cell>/<dr-region>/kms-core/, kms-testing/ the DR region's own keys, created and published in advance
+    shared/kms-ci/, shared/kms-pack-signing/   one key set for all cells, in one home region (D-23)
     <cell>/<dr-region>/core/ DR cell (applied in the drill and on real region loss)
 ```
 
@@ -85,7 +88,7 @@ geography, disjoint subnet groups), so a wrong value fails at plan time.
 
 1. **Compatible with both tools.** Use only language features both support at the pinned versions;
    CI runs `fmt -check` and `validate` with the chosen tool, and plans are reviewed in CI
-   (ADR-0014). Provider versions are pinned, and the provider lock file is committed. The lock file is tool-specific, because the provider registry addresses differ.
+   (ADR-0014), except those of the `kms` roots (§5). Provider versions are pinned, and the provider lock file is committed. The lock file is tool-specific, because the provider registry addresses differ.
 2. **State.** One state per `live/` root, in a dedicated **state account** (not the log-archive or
    pack-signing account).
    - **Storage.** Encrypted S3 buckets (KMS) with versioning and locking. The DR-region roots keep
@@ -93,7 +96,8 @@ geography, disjoint subnet groups), so a wrong value fails at plan time.
      rebuild. Locking behaviour on failover is written down and exercised in the DR drill.
    - **Never elsewhere.** No local state, and no state in the repository.
    - **Roles.** Each root has a deploy role (read/write on its state) and a read-only **plan role**
-     (state read, no write) for CI plan reviews and the drift job.
+     (state read, no write) for CI plan reviews and the drift job. The `kms` roots have neither: only
+     that account's `psc-key-admin` reads and writes their state.
 3. **No secrets** in variables, state outputs or plans.
    - Database passwords and keys are created by AWS (managed master passwords, KMS) and read at
      runtime (Secrets Manager / Pod Identity).
@@ -112,7 +116,7 @@ geography, disjoint subnet groups), so a wrong value fails at plan time.
    - Never put `psc:key-class` in default tags.
    - Tenant keys are created and tagged by the runtime provisioner, not by IaC.
 6. **Least privilege.**
-   - No wildcard principals, and one deploy role per root.
+   - No wildcard principals, and one deploy role per root. The `kms` roots are applied by `psc-key-admin`.
    - Testing accounts have no route to core (ADR-0012).
    - The worker manager creates and reads back a security group per job before `RunTask`
      (ADR-0012 §7). IaC locks down the default VPC security group.
@@ -127,7 +131,7 @@ geography, disjoint subnet groups), so a wrong value fails at plan time.
    Tenant-key deletion goes through the offboarding workflow, never IaC. Drill-restored DR
    resources are removed only through the approved teardown procedure (DR runbook §5.11).
 8. **Drift.** A scheduled plan, run with the read-only plan role, reports drift. Drift on a guarded
-   resource raises alarm C-09 (`documentation/operations/ALARMS.md`).
+   resource raises alarm C-09 (`documentation/operations/ALARMS.md`). KMS keys are not covered; C-11 is (§5).
 
 ## 5. The network module, and what is not proven yet
 
@@ -180,20 +184,42 @@ IAM narrow that per workload (`k8s/README.md`).
   policies let nobody change tags or descriptions, so treat `cell`, `environment` and the tag format as fixed too.
 - **Rendered policies are checked**, not only the templates: `ci-cd/scripts/kms_render_check.py`, with synthetic values.
 
-**Decide before the first apply**
-1. **Signing algorithm (K-06).** The manifest gives every signing key P-256 (`ECDSA_SHA_256`). That is right for test
-   jobs (ADR-0012, ES256). But OBO tokens (ADR-0018) and packs (ADR-0033: signed by the dev tool, verified by Core) use
-   Ed25519 today. Either that code moves to P-256, or those two keys become Ed25519, which also means changing the
-   templates' and the linter's `MessageType=DIGEST` rule, because plain Ed25519 signs the message itself.
-2. **Reading the rotation status.** The AWS provider probably asks for it on signing keys too, and their policy does not
-   grant `kms:GetKeyRotationStatus`. The first apply would then stop half-way and leave keys that `prevent_destroy`
-   will not replace. Proposed: grant this read-only action to the key admin in the signing template and manifest. That
-   changes reviewed policy data, so it needs approval.
-3. **Who applies, and who may read.** §2 plans one deploy role per root, but only `psc-key-admin` can manage these keys.
-   Proposed: a separate `kms` root for that role. The read-only plan role is in no key policy, so CI plans and the drift
-   job cannot see these keys. Either grant it four read actions, or detect policy changes with AWS Config.
-4. **Shared accounts and the DR region.** HLD §7 puts image and pack signing in shared accounts, but the module creates
-   those keys per cell. A second cell, or the DR region, would create more keys that verifiers must trust.
+**Decided 2026-12-24 (D-23)**
+1. **Algorithm.** Every signing key in the manifest is P-256 (`ECDSA_SHA_256`), and the linter now fixes that. The code for OBO tokens
+   and packs still uses Ed25519 and changes next (ADR-0018 amendment 3, ADR-0033 amendment 4). Until then it cannot
+   use these keys.
+2. **Rotation status.** The admin of a signing key may read it, because the AWS provider probably asks when it reads a
+   key back. We did not find what KMS answers for a signing key; confirm it in the dev account.
+3. **Own root.** The keys are applied from a `kms` root of their own, by `psc-key-admin`, never by a deploy role. The
+   read-only plan role is in no key policy, so CI plans and the drift job do not cover these keys. Plans are made and
+   reviewed with `psc-key-admin` instead.
+4. **Shared keys.** The image and pack signing keys exist once for all cells. The module accepts only
+   `cell = "shared"` in the CI and pack-signing accounts, and refuses it elsewhere. It cannot see whether a second
+   `shared` root exists, in this region or another. Once the regions are decided, record the one home region under
+   `policies/` and check against it.
+
+**Decide before the first apply: what detects a changed key?** D-23 names AWS Config. AWS documents that IAM permissions
+have no effect on a key unless its key policy allows them. These policies name neither the account root nor Config's
+role, so Config can probably not read them. Two ways:
+- **CloudTrail alarm only** (`documentation/operations/ALARMS.md` C-11). CloudTrail logs KMS calls whatever the key
+  policy says, as long as the trail does not exclude KMS. No policy change. It shows the change, not the resulting state.
+- **Also let Config read** (`DescribeKey`, `GetKeyPolicy`, `GetKeyRotationStatus`, `ListResourceTags`) in every key
+  policy. This adds a comparison with the reviewed policy. It changes reviewed policy data and the linter's rule on
+  role names, so it needs approval. The check of tenant-key replicas (S-12) has the same problem.
+
+C-11 is needed in both cases.
+
+**Also open before the first apply** (security review, 2026-12-24)
+- **Restore approvers' keys.** ADR-0017 amendment 2 gives each approver a KMS key, and Core accepts Ed25519 from them.
+  They are in no manifest, and D-23 did not cover them. Move them to P-256 as well, or record the exception.
+- **Environments.** May production trust an image or pack signed for development? If the shared keys serve all
+  environments, `environment` needs a value for that, because the tag cannot be changed later. Otherwise there is one
+  shared set per environment.
+- **Signing after a region loss.** Keys stay in their region. The DR region therefore has its own keys, whose public
+  keys must be published in advance. If the shared home region is lost, no new image or pack can be signed, so not even
+  a fix can be deployed. Decide whether to keep a standby key in another region.
+- **Who may act as `psc-key-admin`.** The role can change a key's policy, so it could let itself sign, and would then
+  get around the two approvals for packs. Its trust policy needs MFA, short sessions and a second approver.
 
 **Before an apply, the roles must exist**: KMS rejects a policy that names a missing principal. That covers every role in
 the manifest, including the testing account's worker manager, which §6 creates later than the keys.

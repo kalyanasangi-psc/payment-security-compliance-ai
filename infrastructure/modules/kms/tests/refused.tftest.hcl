@@ -262,3 +262,75 @@ run "disabled_service_key_is_a_signing_key" {
   }
   expect_failures = [aws_kms_key.this]
 }
+
+# A second image-signing key for one cell, which every cluster would have to trust.
+run "image_signing_key_per_cell" {
+  command = plan
+  variables {
+    account = "ci"
+    cell    = "cell-1"
+  }
+  override_data {
+    target = data.aws_region.current
+    values = { region = "eu-central-1" }
+  }
+  override_data {
+    target = data.aws_caller_identity.current
+    values = { account_id = "333333333333" }
+  }
+  expect_failures = [var.cell]
+}
+
+# The same for packs.
+run "pack_signing_key_per_cell" {
+  command = plan
+  variables {
+    account = "pack_signing"
+    cell    = "cell-1"
+  }
+  override_data {
+    target = data.aws_region.current
+    values = { region = "eu-central-1" }
+  }
+  override_data {
+    target = data.aws_caller_identity.current
+    values = { account_id = "444444444444" }
+  }
+  expect_failures = [var.cell]
+}
+
+# Core's keys belong to one cell.
+run "core_keys_shared" {
+  command = plan
+  variables {
+    account = "core"
+    cell    = "shared"
+  }
+  override_data {
+    target = data.aws_region.current
+    values = { region = "eu-central-1" }
+  }
+  override_data {
+    target = data.aws_caller_identity.current
+    values = { account_id = "111111111111" }
+  }
+  expect_failures = [var.cell]
+}
+
+# So does the testing account's key.
+run "testing_keys_shared" {
+  command = plan
+  variables {
+    account = "testing"
+    cell    = "shared"
+  }
+  override_data {
+    target = data.aws_region.current
+    values = { region = "eu-central-1" }
+  }
+  override_data {
+    target = data.aws_caller_identity.current
+    values = { account_id = "222222222222" }
+  }
+  expect_failures = [var.cell]
+}

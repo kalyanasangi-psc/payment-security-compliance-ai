@@ -53,3 +53,16 @@
 4. **Cost.** General-purpose mode is priced higher per CA than short-lived mode (verify current pricing). The CA count (one per cell, or a shared CA in the security account) and its budget belong to the AWS account approval (1.7 question 4).
 5. **Still to verify in the account:** the Private CA CRL format against `CrlRevocation`, including the signature algorithm, the CRL number and the absence of critical extensions; the publication interval against `psc.internal-tls.crl-max-age` (default 1 day); and the copy path to the pods.
 
+## Amendment 3 — OBO tokens signed with ES256 (approved 2026-12-24)
+
+| Status | **Approved** 2026-12-24 by the product owner (D-23). **Not implemented yet**: the code still signs and accepts `EdDSA` only |
+|---|---|
+
+1. **Change to amendment 1 §2.** OBO tokens are signed with ECDSA P-256 and SHA-256: header `alg=ES256`. All other rules of the token stay.
+2. **Why.** The reviewed key policies pin `ECDSA_SHA_256` on a digest for every signing key (`infrastructure/policies/kms`), and test jobs are already specified as ES256 (ADR-0012, LLD §9.1).
+3. **For the implementation.**
+   - JWS carries the signature as exactly 64 bytes: `r` then `s`, each left-padded to 32. KMS and the JDK's default return DER, so Core converts it. The AI service converts it back for its library. Both check the length.
+   - KMS is sent the SHA-256 of the signing input as a digest, so nothing may hash it twice.
+   - Verification keys must be on P-256; another curve is refused when the key is loaded.
+   - Validators (Core and the AI service) accept `ES256` only. There is no period with two algorithms, because tokens live 15 minutes at most and nothing is deployed.
+   - An ECDSA signature is not unique for a message. `jti` stays the token's identity, never the signature or the whole token.

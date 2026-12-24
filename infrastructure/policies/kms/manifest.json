@@ -1,6 +1,6 @@
 {
   "schemaVersion": 2,
-  "about": "KMS key policy templates for one regional cell (ADR-0030, SECURITY_ARCHITECTURE §3), checked by ci-cd/scripts/kms_policy_lint.py. 'grants' is the reviewed allowlist of who may do what on each key; the linter also enforces fixed invariants that this file cannot relax. Tool-neutral: ${name} placeholders are filled by whichever IaC tool ADR-0014 selects. Tenant grants with cryptographic actions also list the purposes they may use.",
+  "about": "KMS key policy templates for one regional cell and the shared signing keys (ADR-0030, D-23, SECURITY_ARCHITECTURE §3), checked by ci-cd/scripts/kms_policy_lint.py. 'grants' is the reviewed allowlist of who may do what on each key; the linter also enforces fixed invariants that this file cannot relax. Tool-neutral: ${name} placeholders are filled by whichever IaC tool ADR-0014 selects. Tenant grants with cryptographic actions also list the purposes they may use.",
   "deploymentVariables": [
     "core_account_id",
     "testing_account_id",
@@ -256,6 +256,7 @@
           "actions": [
             "kms:DescribeKey",
             "kms:GetKeyPolicy",
+            "kms:GetKeyRotationStatus",
             "kms:PutKeyPolicy",
             "kms:EnableKey",
             "kms:DisableKey",
@@ -291,6 +292,7 @@
           "actions": [
             "kms:DescribeKey",
             "kms:GetKeyPolicy",
+            "kms:GetKeyRotationStatus",
             "kms:PutKeyPolicy",
             "kms:EnableKey",
             "kms:DisableKey",
@@ -326,6 +328,7 @@
           "actions": [
             "kms:DescribeKey",
             "kms:GetKeyPolicy",
+            "kms:GetKeyRotationStatus",
             "kms:PutKeyPolicy",
             "kms:EnableKey",
             "kms:DisableKey",
@@ -361,6 +364,7 @@
           "actions": [
             "kms:DescribeKey",
             "kms:GetKeyPolicy",
+            "kms:GetKeyRotationStatus",
             "kms:PutKeyPolicy",
             "kms:EnableKey",
             "kms:DisableKey",
@@ -396,6 +400,7 @@
           "actions": [
             "kms:DescribeKey",
             "kms:GetKeyPolicy",
+            "kms:GetKeyRotationStatus",
             "kms:PutKeyPolicy",
             "kms:EnableKey",
             "kms:DisableKey",
@@ -431,6 +436,7 @@
           "actions": [
             "kms:DescribeKey",
             "kms:GetKeyPolicy",
+            "kms:GetKeyRotationStatus",
             "kms:PutKeyPolicy",
             "kms:EnableKey",
             "kms:DisableKey",
@@ -466,6 +472,7 @@
           "actions": [
             "kms:DescribeKey",
             "kms:GetKeyPolicy",
+            "kms:GetKeyRotationStatus",
             "kms:PutKeyPolicy",
             "kms:EnableKey",
             "kms:DisableKey",

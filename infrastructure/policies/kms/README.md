@@ -1,6 +1,7 @@
 # KMS key policies (increment 1.7 L3)
 
-Reviewed key policy templates for one regional cell, written as data before any IaC tool or AWS
+Reviewed key policy templates for one regional cell and for the image and pack signing keys all cells share
+(D-23), written as data before any IaC tool or AWS
 account exists. They implement ADR-0030 and the key inventory in SECURITY_ARCHITECTURE §3.
 `make infra-check` runs `ci-cd/scripts/kms_policy_lint.py` and its self-tests on every change.
 
@@ -39,7 +40,7 @@ relax them; the manifest's `grants` list is the reviewed allowlist of who may do
   allowlist (below) is the preventive backstop; a detective check is listed under "Not verified".
 - Service keys: every cryptographic grant goes through `kms:ViaService` for the declared service;
   `kms:CreateGrant` only with `kms:GrantIsForAWSResource`.
-- Signing keys: `kms:Sign` only with one pinned `kms:SigningAlgorithm` and `kms:MessageType=DIGEST`;
+- Signing keys: `kms:Sign` only with `kms:SigningAlgorithm=ECDSA_SHA_256` (D-23) and `kms:MessageType=DIGEST`;
   no encrypt or decrypt. Key admins can switch aliases for rotation (ADR-0030 §3).
 - Every key keeps one `PutKeyPolicy` holder, so no key becomes unmanageable.
 - The SCP must be exactly the expected Deny statements, conditions included (an extra condition
@@ -100,7 +101,8 @@ validate `tenant_id` (UUID only): a `*` or `/` would widen the `SecretARN` condi
   is not blocked by the tag-immutability Deny; and that S3 and Secrets Manager call KMS with the
   caller's identity, so the crypto allowlist keeps the S3 and Secrets Manager paths working.
 - **Replica policy and tag in place after provisioning:** needs a detective control, such as an
-  AWS Config rule comparing each tenant key and replica with the reviewed template.
+  AWS Config rule comparing each tenant key and replica with the reviewed template. Config probably
+  cannot read these keys without a grant in the key policy (`infrastructure/README.md` §5).
 
 ## Not covered here
 

@@ -11,6 +11,7 @@
       "Action": [
         "kms:DescribeKey",
         "kms:GetKeyPolicy",
+        "kms:GetKeyRotationStatus",
         "kms:PutKeyPolicy",
         "kms:EnableKey",
         "kms:DisableKey",

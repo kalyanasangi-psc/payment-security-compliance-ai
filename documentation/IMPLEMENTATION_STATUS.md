@@ -4,7 +4,7 @@
 |---|---|
 | Current phase | **Phase 0 complete → Phase 1 (Core Platform Foundation) authorised.** Phase 2 needs B-01/B-02; synthetic data only (CLAUDE.md §6). |
 | Architecture approval | **Granted 2026-11-30** by the product owner (Checkpoint B; `planning/APPROVAL_DECISIONS.md`) |
-| Last updated | 2026-12-22 |
+| Last updated | 2026-12-24 |
 
 ## Phase 0 progress
 
@@ -145,7 +145,21 @@ Pre-requisites still open: B-03 launch geography (needed for 1.7), ADR-0014 IaC 
 - Deleting the L3 branch after #18 closed #19 instead of retargeting it, because the repository does not delete merged branches automatically. The branch was restored, #19 reopened and retargeted to `main`, and its CI re-run passed before the merge.
 - For the later PRs, each next PR was retargeted to `main` before its base branch was deleted. All 1.7 branches are deleted.
 
-### Increment 1.7 I1, part 2 — The cell's key module: **In review (2026-12-22)**
+### Increment 1.7 I1, part 3 — Key decisions applied (D-23): **In review (2026-12-24)**
+
+| Item | Result |
+|---|---|
+| Decision | D-23, approved 2026-12-24: P-256 for every signing key, rotation status readable by their admin, a `kms` root of its own, shared image and pack signing keys. Nothing is created in AWS |
+| Policy data | `kms:GetKeyRotationStatus` added for the admin of the 7 signing keys, in the template and the manifest. The linter fixes `ECDSA_SHA_256`, so the manifest cannot choose another algorithm |
+| `modules/kms` | The CI and pack-signing accounts accept only `cell = "shared"`; core and testing refuse it |
+| Tests | 26 mocked runs (19 refused inputs), 3 new linter tests, 10 rendered policies in 4 accounts match the templates |
+| Found | AWS Config, named in D-23, can probably not read keys whose policy names neither it nor the account root. Alarm C-11 (CloudTrail) is specified instead; whether Config also gets read access is open (`infrastructure/README.md` §5) |
+| Security review | `security-reviewer`: 0 critical, 0 high, 5 medium, 9 low, and 4 older points. Fixed: alarm C-11's scope, events and regions (M1, M2, L8), D-23's wording (M3), missing details in both ADR amendments (M4, L4, L5), DR roots and runbook (M5), contradictions in the README (L3, L6, L9), signing roles added to C-06 (P1), `kms:Sign` refused on other key classes (P3). Recorded as open in `infrastructure/README.md` §5: approvers' keys, environments and home region of the shared keys, signing after a region loss, who may act as key admin (P2). L7 accepted: that rule is a test, not a linter rule. The fixes were not reviewed again |
+| Checks | Every `make ci` target ran locally, in parallel parts. All passed except `sca` (next row). Backend 589 tests, 0 failures. After the review fixes, `infra-check`, `iac-check`, `docs-check`, `secrets` and `sast` ran again and passed |
+| **Blocked: `sca`** | Not caused by this change. `orjson` 3.13.0, a dependency of `langgraph-sdk` and `langsmith` in the AI service, has CVE-2026-120506 (critical), CVE-2026-111182 and CVE-2026-111186 (high), published 2026-12-08 and 2026-12-10. No fixed release exists (checked 2026-12-24). The service loads the library, but its whole test suite makes no call to `dumps` or `loads`. No exception was added to the gate; how to proceed is the product owner's decision |
+| Not done | OBO tokens and packs still use Ed25519 (ADR-0018 amendment 3, ADR-0033 amendment 4): next piece of work, with its own plan |
+
+### Increment 1.7 I1, part 2 — The cell's key module: **Merged (2026-12-22; PR #62, merge `f444e51`)**
 
 | Item | Result |
 |---|---|
@@ -154,7 +168,7 @@ Pre-requisites still open: B-03 launch geography (needed for 1.7), ADR-0014 IaC 
 | Rendered policies | `ci-cd/scripts/kms_render_check.py` renders all 10 policies in 4 accounts with the module's own code, compares them with the reviewed templates and applies the key rules. This closes part of the gap that the linter saw templates only |
 | Tests | 22 mocked runs (15 refused inputs) and 9 self-tests of the render check |
 | Security review | `security-reviewer`: 0 critical, 1 high, 5 medium, 8 low. Fixed: a key disabled by an admin would have been enabled by the next apply (H1), premature alias switch (M3), rotation tests that did not test the alias target (M5), and the low items in the module, tests and script. Recorded for decision: M1, M2 and M4, below. The re-review confirmed the fixes and found nothing that blocks merging; its 3 low points were fixed afterwards and not reviewed again |
-| To decide before the first apply | (`infrastructure/README.md` §5) Signing algorithm for OBO tokens and packs (K-06); `kms:GetKeyRotationStatus` for the admin of signing keys, a change to reviewed policy data; who applies and who may read the keys; per-cell or shared image and pack signing keys |
+| To decide before the first apply | Decided 2026-12-24 (D-23), except how Config reads the keys. (`infrastructure/README.md` §5) Signing algorithm for OBO tokens and packs (K-06); `kms:GetKeyRotationStatus` for the admin of signing keys, a change to reviewed policy data; who applies and who may read the keys; per-cell or shared image and pack signing keys |
 
 ### Increment 1.7 I1 — OpenTofu toolchain and the network module: **Merged (2026-12-22; PR #61, merge `35374b0`)**
 

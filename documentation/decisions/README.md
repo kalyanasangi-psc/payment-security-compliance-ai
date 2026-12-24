@@ -24,7 +24,7 @@
 | [ADR-0015](ADR-0015-cicd-jenkins-signing.md) | Jenkins with ephemeral agents; signed artefacts and packs (amendment 1, approved 2026-12-05: interim GitHub Actions CI until Jenkins exists) | Proposed | — |
 | [ADR-0016](ADR-0016-frontend-single-app.md) | One React application with role-scoped areas | Proposed | — |
 | [ADR-0017](ADR-0017-audit-tamper-evidence.md) | Tamper-evident audit: Merkle batches anchored to Object Lock | Approved (Checkpoint B, D-03); amendment 1 approved 2026-12-01; amendment 2 (audit chains across a database restore) approved 2026-12-16 (D-19); increment A1 implemented, A2 and B not | — |
-| [ADR-0018](ADR-0018-ai-to-core-authorization.md) | Service identity (Private CA mTLS) and on-behalf-of tokens | Approved (Checkpoint B, D-03); amendment 1 (2026-12-08), amendment 2 CRL-capable CA (2026-12-16, D-18) | 0003 |
+| [ADR-0018](ADR-0018-ai-to-core-authorization.md) | Service identity (Private CA mTLS) and on-behalf-of tokens | Approved (Checkpoint B, D-03); amendment 1 (2026-12-08), amendment 2 CRL-capable CA (2026-12-16, D-18), amendment 3 ES256 tokens (2026-12-24, D-23; not implemented yet) | 0003 |
 | [ADR-0019](ADR-0019-architecture-model-postgresql.md) | Customer architecture model in PostgreSQL, no graph DB | Proposed | — |
 | [ADR-0020](ADR-0020-reference-architecture-deviations.md) | Recorded deviations from the master reference architecture | Proposed | Checkpoint A |
 | [ADR-0021](ADR-0021-data-access-and-cluster-segmentation.md) | Data-access boundaries and core cluster segmentation | Proposed | 0003, 0005, 0008 |
@@ -39,5 +39,5 @@
 | [ADR-0030](ADR-0030-kms-key-policies-lifecycle.md) | KMS key policies, lifecycle and destruction guard | Proposed | 0008 |
 | [ADR-0031](ADR-0031-toolchain-version-baseline.md) | Toolchain and runtime version baseline | Approved | — |
 | [ADR-0032](ADR-0032-webauthn-step-up-implementation.md) | WebAuthn step-up implementation: library, challenge binding, enrolment, recovery | Approved | — |
-| [ADR-0033](ADR-0033-pack-registry-implementation.md) | Pack registry implementation: bundles, signing, installation, entitlement (amendment 1: namespaced approval principals; amendment 2: signature re-check before use; amendment 3: read and cancel an assessment whose pack fails verification) | Approved | — |
+| [ADR-0033](ADR-0033-pack-registry-implementation.md) | Pack registry implementation: bundles, signing, installation, entitlement (amendment 1: namespaced approval principals; amendment 2: signature re-check before use; amendment 3: read and cancel an assessment whose pack fails verification; amendment 4: P-256 signatures, not implemented yet) | Approved | — |
 | [ADR-0034](ADR-0034-admin-listener-implementation.md) | Admin listener implementation: workforce sessions, operators, two-person admin requests (amendment 2: gated pack writes, migrations as a job) | Approved | 0009, 0011, 0028, 0032, 0033 |

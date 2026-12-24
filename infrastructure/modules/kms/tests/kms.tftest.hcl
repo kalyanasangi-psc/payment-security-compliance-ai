@@ -82,6 +82,7 @@ run "ci_keys" {
   command = plan
   variables {
     account = "ci"
+    cell    = "shared"
   }
   override_data {
     target = data.aws_region.current
@@ -96,6 +97,10 @@ run "ci_keys" {
     error_message = "The ci account must hold only its own key."
   }
   assert {
+    condition     = { for k, x in aws_kms_alias.signing : k => x.name } == { "image-signing" = "alias/psc/shared/image-signing" } && alltrue([for k in aws_kms_key.this : k.tags["psc:cell"] == "shared"])
+    error_message = "The key serves every cell, so its alias and tag must name none."
+  }
+  assert {
     condition     = alltrue([for id, k in aws_kms_key.this : jsondecode(k.policy) == jsondecode(output.rendered_policies[split("/", id)[0]])])
     error_message = "Each key must carry its own rendered policy."
   }
@@ -105,6 +110,7 @@ run "pack_signing_keys" {
   command = plan
   variables {
     account = "pack_signing"
+    cell    = "shared"
   }
   override_data {
     target = data.aws_region.current
@@ -117,6 +123,10 @@ run "pack_signing_keys" {
   assert {
     condition     = toset(keys(aws_kms_key.this)) == toset(["pack-signing/1"])
     error_message = "The pack_signing account must hold only its own key."
+  }
+  assert {
+    condition     = { for k, x in aws_kms_alias.signing : k => x.name } == { "pack-signing" = "alias/psc/shared/pack-signing" } && alltrue([for k in aws_kms_key.this : k.tags["psc:cell"] == "shared"])
+    error_message = "The key serves every cell, so its alias and tag must name none."
   }
   assert {
     condition     = alltrue([for id, k in aws_kms_key.this : jsondecode(k.policy) == jsondecode(output.rendered_policies[split("/", id)[0]])])

@@ -82,6 +82,8 @@ TENANT_GUARDED = DESTRUCTIVE | {
     "kms:UpdateAlias",
     "kms:DeleteAlias",
 }
+# Every platform signing key is P-256 (D-23); the manifest cannot choose another algorithm.
+SIGNING_ALGORITHM = "ECDSA_SHA_256"
 SIGNING_USE = {"kms:Sign", "kms:GetPublicKey", "kms:DescribeKey"}
 FORBIDDEN_ROLES = {"psc-ai-orchestrator"}
 TENANT_TAG_KEY, TENANT_TAG_VALUE = "psc:key-class", "tenant"
@@ -229,6 +231,8 @@ def check_statement(
         errors.append(f"{sorted(set(actions) & guarded)} on a tenant key only for {OFFBOARDING}")
     if key_class != "tenant" and set(actions) & guarded and not all(is_key_admin(a) for a in arns):
         errors.append(f"{sorted(set(actions) & guarded)} only for a {KEY_ADMIN_ROLE} role")
+    if key_class != "signing" and "kms:Sign" in actions:
+        errors.append("kms:Sign only on a key of class signing")
     if "kms:CreateGrant" in actions and cond(stmt, "Bool", "kms:GrantIsForAWSResource") != "true":
         errors.append("kms:CreateGrant needs kms:GrantIsForAWSResource = true")
     if "kms:ReplicateKey" in actions and (
@@ -247,9 +251,8 @@ def check_statement(
         if extra:
             errors.append(f"signing keys allow only Sign, GetPublicKey and key administration, not {extra}")
         if "kms:Sign" in actions:
-            algorithm = cond(stmt, "StringEquals", "kms:SigningAlgorithm")
-            if not isinstance(algorithm, str) or "$" in algorithm or "*" in algorithm:
-                errors.append("kms:Sign needs one pinned kms:SigningAlgorithm")
+            if cond(stmt, "StringEquals", "kms:SigningAlgorithm") != SIGNING_ALGORITHM:
+                errors.append(f"kms:Sign needs the pinned kms:SigningAlgorithm {SIGNING_ALGORITHM}")
             if cond(stmt, "StringEquals", "kms:MessageType") != "DIGEST":
                 errors.append("kms:Sign needs kms:MessageType = DIGEST")
     elif key_class not in {"tenant", "service", "signing"}:

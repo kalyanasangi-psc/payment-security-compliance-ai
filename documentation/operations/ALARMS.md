@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| Status | **Specification only.** Nothing is deployed: the AWS account, region (B-03) and IaC tool (ADR-0014) are open |
+| Status | **Specification only.** Nothing is deployed: the AWS account and exact regions (B-03) are open |
 | Sources | ADR-0012 §7, ADR-0013, ADR-0017 (and amendment 1, rev 3), ADR-0021, ADR-0030 §2, SECURITY_ARCHITECTURE §2, NFR-AVL-01/02, NFR-OBS-05/06, THREAT_MODEL TM-53/TM-60, 1.3c review M6 (pack role guard), 1.7 L1 (session limits), 1.7 L4 (CRL revocation), RELEASE_GATES 7 and 22 |
 
 These alarms are written so that either IaC tool can implement them as CloudWatch alarms or
@@ -25,7 +25,10 @@ be built yet.
   O-01, so missing logs page instead of going quiet.
 - **Regions.** Every CloudTrail/EventBridge rule is deployed in the primary **and** the DR region
   (KMS and most control-plane events are regional), plus the organisation trail for global
-  services.
+  services. For the CI and pack-signing accounts, whose keys serve every cell, C-11 runs in **every
+  enabled region**: a key made in an unexpected region is what it must find.
+- **KMS events must stay in the trail.** CloudTrail can be told to leave them out
+  (`ExcludeManagementEventSources`). S-02, S-03, S-12 and C-11 all depend on that not being set.
 - **Payloads.** Notifications carry only event name, event id, time, principal ARN and resource
   ARN, through an input transformer. They never carry encryption context, request parameters,
   tenant ids, secret names, certificate text or evidence (ADR-0013). Security alarms (S-, C-)
@@ -43,10 +46,11 @@ be built yet.
 | C-03 | CloudWatch Logs `DeleteLogGroup`, `DeleteLogStream`, `PutRetentionPolicy` lowering retention on security log groups (ADR-0017 rev 3) | Needs the trail | Any event | P1 security | Possible log destruction |
 | C-04 | S3 on the audit-anchor bucket: `PutBucketPolicy`, `PutObjectRetention`, `PutObjectLockConfiguration`, any `DeleteObject` or `DeleteObjectVersion` (delete markers hide anchors), any `PutObject` without `If-None-Match: *`, `PutBucketLifecycleConfiguration`, `PutBucketVersioning` or `PutBucketReplication` (lifecycle rules and delete-marker replication can hide anchors), any request with `x-amz-bypass-governance-retention` (non-production uses governance mode, ADR-0017 §6) | Needs the log-archive account | Any event | P1 security | Audit anchors at risk |
 | C-05 | S3 `PutBucketReplication`, `PutBucketPolicy` on evidence buckets | Needs the trail | Any change outside an approved change | P1 security | Evidence could be sent to a foreign account |
-| C-06 | IAM `UpdateAssumeRolePolicy`, `AttachRolePolicy`, `PutRolePolicy`, `DetachRolePolicy` on `psc-core`, `psc-dlp-stage`, `psc-tenant-offboarding`, `psc-tenant-key-provisioner`, `psc-key-admin` | Needs the trail | Any event | P1 security | Assuming these roles grants tenant-key access (KMS README) |
+| C-06 | IAM `UpdateAssumeRolePolicy`, `AttachRolePolicy`, `PutRolePolicy`, `DetachRolePolicy` on `psc-core`, `psc-dlp-stage`, `psc-tenant-offboarding`, `psc-tenant-key-provisioner`, `psc-key-admin`, `psc-ci-image-signer`, `psc-pack-signing-service`; and `CreateRole`, `DeleteRole` or `DeleteRolePolicy` on any of them | Needs the trail | Any event | P1 security | Assuming these roles grants tenant-key access (KMS README), or lets someone sign images or packs for every cell |
 | C-07 | Root user sign-in or API call; AssumeRole by an unexpected principal into the roles of C-06 (TM-53) | Needs the trail | Any event | P1 security | Identify and contain |
 | C-08 | Break-glass or `psc_owner` database sessions (pgaudit, ADR-0017 §3, rev 3 (6)) | Needs pgaudit shipping | Any session outside a migration window | P1 security | Match to a ticket |
-| C-09 | IaC drift on a guarded resource: KMS keys and policies, SCPs, buckets, IAM roles above, NetworkPolicies (scheduled plan, `infrastructure/README.md` §4) | Needs the drift job | Any drift | P1 security | Someone changed a control outside IaC |
+| C-09 | IaC drift on a guarded resource: SCPs, buckets, IAM roles above, NetworkPolicies (scheduled plan, `infrastructure/README.md` §4). KMS keys are not covered: see C-11 | Needs the drift job | Any drift | P1 security | Someone changed a control outside IaC |
+| C-11 | CloudTrail on **service and signing keys** (tenant keys: S-02): `CreateKey`, `ReplicateKey`, `PutKeyPolicy`, `DisableKey`, `EnableKey`, `ScheduleKeyDeletion`, `CancelKeyDeletion`, `CreateAlias`, `UpdateAlias`, `DeleteAlias`, `CreateGrant`, `RevokeGrant`, `RetireGrant`, `DisableKeyRotation`, `TagResource`, `UntagResource`. **Which keys:** in the testing, CI and pack-signing accounts, any key. In core, any alias under `alias/psc/` and any key not in the tenant-key inventory, so an unknown key alarms too. Only exceptions: grants on the cell database key made through RDS, and `CreateKey` by `psc-tenant-key-provisioner` | Needs the trail | Any event, successful or denied, outside an approved run of a `kms` root | P1 security | The drift job (C-09) cannot read these keys (D-23), so this is the control that shows a change. An alias moved to another key, or a changed policy, means someone may sign tokens, jobs, images or packs |
 | C-10 | GuardDuty and Security Hub findings, severity ≥ high | Needs the services | Any finding | P1 security | Triage |
 
 ## Security alarms (S-)
@@ -113,7 +117,7 @@ be built yet.
   - a test that `psc.security.role_guard.last_success` arrives in CloudWatch under the agreed name.
   - the same for the event backlog gauges of D-08, D-11 and D-12 (`psc.events.*`; each Core pod reports
     the same database-wide aggregates, so the alarms take the maximum across pods).
-- **G-06.** EventBridge input transformers and the tenant-key inventory lookup (S-02, S-03, S-12).
+- **G-06.** EventBridge input transformers and the tenant-key inventory lookup (S-02, S-03, S-12, C-11).
 - **G-07.** CRL state gauges per listener, refreshed on a timer whatever the traffic (S-05).
 - **G-08.** Metrics for the NFR-OBS-05 security events and the AI workflow success rate.
 - **G-09.** The S3 Object Lock anchor adapter, and the batcher as its own deployment (1.3b "stays
