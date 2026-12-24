@@ -23,7 +23,7 @@ from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass, field
 from typing import Any, Protocol
 
-from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
+from cryptography.hazmat.primitives.asymmetric.ec import EllipticCurvePublicKey
 from langchain_core.runnables import RunnableConfig
 from langgraph.checkpoint.base import BaseCheckpointSaver
 from langgraph.types import Command
@@ -78,7 +78,7 @@ class Saver(Protocol):
 
 
 def accept_token(
-    value: object, thread_id: str, now: float, keys: list[Ed25519PublicKey] | None = None
+    value: object, thread_id: str, now: float, keys: list[EllipticCurvePublicKey] | None = None
 ) -> OboToken:
     """The checks a start or resume applies to Core's token before keeping it in memory. With
     Core's verification keys configured the signature is verified too (required outside local/test)."""
@@ -174,7 +174,7 @@ class RunManager:
         limits: Limits | None = None,
         workers: int = 8,
         max_active: int = 32,
-        verification_keys: list[Ed25519PublicKey] | None = None,
+        verification_keys: list[EllipticCurvePublicKey] | None = None,
         clock: Callable[[], float] = time.time,
     ) -> None:
         self._keys = verification_keys

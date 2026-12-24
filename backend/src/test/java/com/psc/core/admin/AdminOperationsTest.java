@@ -15,7 +15,7 @@ import com.psc.core.support.Operators;
 import com.psc.core.support.Operators.Operator;
 import com.psc.core.support.PackFixtures;
 import com.psc.core.support.Passkey;
-import com.psc.pack.bundle.Ed25519;
+import com.psc.pack.crypto.P256;
 import com.psc.pack.validate.PackContent;
 import java.net.http.HttpResponse;
 import java.nio.file.Files;
@@ -59,7 +59,7 @@ class AdminOperationsTest extends IntegrationTest {
                             "keyId",
                             PackFixtures.KEY_ID,
                             "publicKey",
-                            Ed25519.encodePublic(packs.trustedKey().getPublic()))))));
+                            P256.encodePublic(packs.trustedKey().getPublic()))))));
     suffix = UUID.randomUUID().toString().substring(0, 8);
   }
 

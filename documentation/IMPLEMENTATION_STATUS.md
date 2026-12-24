@@ -145,7 +145,22 @@ Pre-requisites still open: B-03 launch geography (needed for 1.7), ADR-0014 IaC 
 - Deleting the L3 branch after #18 closed #19 instead of retargeting it, because the repository does not delete merged branches automatically. The branch was restored, #19 reopened and retargeted to `main`, and its CI re-run passed before the merge.
 - For the later PRs, each next PR was retargeted to `main` before its base branch was deleted. All 1.7 branches are deleted.
 
-### Increment 1.7 I1, part 3 — Key decisions applied (D-23): **In review (2026-12-24)**
+### Increment 1.7 I1, part 4 — Tokens and packs signed with P-256 (D-23): **Committed locally, not merged (2026-12-24)**
+
+| Item | Result |
+|---|---|
+| Decision | D-23, ADR-0018 amendment 3 and ADR-0033 amendment 4; plan approved 2026-12-24. No transition period: Ed25519 is refused for both |
+| Shared class | `com.psc.pack.crypto.P256` in the pack SDK: ES256, always 64 bytes. It refuses other curves and points off the curve when a key is loaded, because the JDK does not |
+| Tokens | Core signs and accepts `ES256` only. The AI service accepts `ES256` and P-256 keys only |
+| Packs | The `.sig` file names `ES256`. No database migration. **A development database with installed packs must be recreated or given new pack versions** |
+| Test gap closed | The end-to-end tests never gave the AI service Core's public key, so it did not check Core's signature there. Now it does, and a test shows that it refuses a token under another key |
+| Refusals made clear | Core outside local/test does not start with an unusable pack trust file (before, every pack request failed). The AI service stops with a clear message for a wrong key file |
+| Secret scan | Gitleaks rules for P-256 private keys. `make secrets` first tests the rules with generated keys. JWK files are not covered |
+| Security review | `security-reviewer`: 0 critical, 0 high, 1 medium (this file was out of date), 7 low; all fixed. The second review of the fixes found 1 medium point, that revoking the only trusted pack key would have stopped Core, and 1 low point in ADR-0033. Both are fixed; those two fixes were not reviewed again |
+| Checks | Every `make ci` target ran locally on the final code, in parallel parts, and passed: backend 594 tests, pack SDK 50, AI service 482, 0 failures. `psc-pack-sign` tried by hand with a synthetic pack: the signature verifies, a changed bundle does not. Not run: GitHub CI, anything against AWS KMS |
+| Not done | A signer that calls KMS and converts its DER signatures (needs the AWS account); the restore approvers' keys stay Ed25519 (ADR-0017, open decision) |
+
+### Increment 1.7 I1, part 3 — Key decisions applied (D-23): **Merged (2026-12-24; PR #63, merge `991b93a`)**
 
 | Item | Result |
 |---|---|
@@ -157,7 +172,7 @@ Pre-requisites still open: B-03 launch geography (needed for 1.7), ADR-0014 IaC 
 | Security review | `security-reviewer`: 0 critical, 0 high, 5 medium, 9 low, and 4 older points. Fixed: alarm C-11's scope, events and regions (M1, M2, L8), D-23's wording (M3), missing details in both ADR amendments (M4, L4, L5), DR roots and runbook (M5), contradictions in the README (L3, L6, L9), signing roles added to C-06 (P1), `kms:Sign` refused on other key classes (P3). Recorded as open in `infrastructure/README.md` §5: approvers' keys, environments and home region of the shared keys, signing after a region loss, who may act as key admin (P2). L7 accepted: that rule is a test, not a linter rule. The fixes were not reviewed again |
 | Checks | Every `make ci` target ran locally, in parallel parts. All passed except `sca`, which passes since D-24 (next row). Backend 589 tests, 0 failures. After the review fixes, `infra-check`, `iac-check`, `docs-check`, `secrets` and `sast` ran again and passed |
 | `orjson` (D-24) | Not caused by this change. `orjson` 3.13.0, a dependency of `langgraph-sdk` and `langsmith` in the AI service, has CVE-2026-120506 (critical), CVE-2026-111182 and CVE-2026-111186 (high), published 2026-12-08 and 2026-12-10, and no fixed release (checked 2026-12-24). The product owner approved an exception until **2027-01-23**. The AI service now replaces `orjson.dumps` and `loads` with functions that refuse, before LangChain loads; its whole test suite passes that way. The exception was tried with an expired date, another version, another path and a missing entry: the scan failed each time. `scan_exceptions_lint.py` (in `infra-check`) refuses any exception that is not approved, narrow and limited to 30 days. The block does not cover mypy, a development tool. `security-reviewer`: 5 low, all fixed, not reviewed again. **To do:** when a fixed release appears, update the lock file and remove the exception and the block |
-| Not done | OBO tokens and packs still use Ed25519 (ADR-0018 amendment 3, ADR-0033 amendment 4): next piece of work, with its own plan |
+| Not done here | Moving OBO tokens and packs to P-256: done in part 4, above |
 
 ### Increment 1.7 I1, part 2 — The cell's key module: **Merged (2026-12-22; PR #62, merge `f444e51`)**
 
@@ -628,7 +643,7 @@ Gate 22 also needs B-03, HLD-O7 and question 9.
 |---|---|
 | Decisions | ADR-0003 amendment 1 and ADR-0004 amendment 1 (approved 2026-12-09); ADR-0004 status corrected to Approved (Checkpoint B); product-owner choices: minimal dependencies without LGPL, fake LLM, Starlette + Uvicorn, shared DLP library, Validation & Gaps and Verification graphs |
 | Shared DLP | `libs/psc-dlp` (`psc_dlp`): the 1.5a engine, rules and tests moved unchanged; used by evidence-collection, the AI service and Core's build |
-| AI service | Runtime API (TLS 1.3, Core's client certificate only); OBO tokens held in memory per thread, verified against Core's Ed25519 key, refreshed with matching claims; Core tool client with typed inputs; at most 32 active runs |
+| AI service | Runtime API (TLS 1.3, Core's client certificate only); OBO tokens held in memory per thread, verified against Core's Ed25519 key (P-256 since 2026-12-24), refreshed with matching claims; Core tool client with typed inputs; at most 32 active runs |
 | Gateway | DLP on every message before any model call, versioned prompts with pinned digests, atomic budgets, schema validation with two repairs; fake model (scripted and adversarial) refused outside local and test; Bedrock adapter disabled until B-03 |
 | Graphs | Validation & Gaps (every requirement enumerated, up to 1000; refusals and cut evidence escalate to an assessor; never completes with unreviewed requirements) and Verification (any refusal fails the run) |
 | Checkpoints | Custom PostgreSQL saver (pg8000), AES-256-GCM per-tenant data keys, identifiers-only metadata, 30-day purge; tracing off in every entry point |
@@ -648,7 +663,7 @@ Gate 22 also needs B-03, HLD-O7 and question 9.
 |---|---|
 | Decisions | ADR-0018 amendment 1 (approved 2026-12-08); ADR-0003, 0018, 0028, 0029 status lines corrected to Approved (Checkpoint B) |
 | Tool listener | Fourth connector, TLS 1.3, AI service certificate from the internal CA; `/internal/tools/**` only; shared TLS code with the pipeline listener |
-| OBO tokens | Ed25519 JWS (JDK), bound to tenant, membership, scope, assessment version, thread, graph, tools, segment and the AI service certificate; 15 minutes; `refresh_obo` never widens |
+| OBO tokens | Ed25519 JWS (JDK; ES256 since 2026-12-24), bound to tenant, membership, scope, assessment version, thread, graph, tools, segment and the AI service certificate; 15 minutes; `refresh_obo` never widens |
 | Runs | Flyway V13 (`agent_run`, `agent_tool_call`, scope-decision source and citations, `verification_result`); `startAgentRun`, `getAgentRun`, `resumeAgentRun`, `cancelAgentRun`; runtime called after commit through the `AgentRuntime` port |
 | Tools | 11 Phase 1 tools; proposals only, AI-sourced and attributed; envelope, idempotency, caps and limits; every call audited without content |
 | Guardrails | New guard G16: every AI conclusion escalates to an assessor; AI proposals never override a person's decision or review (`STATUS_HUMAN_OWNED`) |

@@ -99,6 +99,7 @@ iac-check:
 	ci-cd/scripts/iac-check.sh $(TOFU)
 
 secrets:
+	cd ai-orchestrator && GITLEAKS="$(GITLEAKS)" $(UV) run --frozen --quiet python -I ../ci-cd/scripts/tests/test_gitleaks_rules.py
 	$(GITLEAKS) detect --config ci-cd/gitleaks.toml --redact --no-banner --exit-code 1
 	$(GITLEAKS) dir --config ci-cd/gitleaks.toml --redact --no-banner --exit-code 1 .
 

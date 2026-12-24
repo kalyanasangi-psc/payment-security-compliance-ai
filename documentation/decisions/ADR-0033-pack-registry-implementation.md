@@ -10,7 +10,7 @@
 **Decision.**
 1. **SDK.** `compliance-pack-sdk/` is a Java 25 Gradle project used by Core (composite build) and by the `psc-pack` CLI, so schema validation, cross-reference checks, canonical JSON, bundle digests and the rules runtime have one implementation. Schemas stay single-sourced in `documentation/architecture/schemas/`.
 2. **Bundle.** `<packId>-<packVersion>.pscpack` = canonical JSON (RFC 8785 subset) of `{"format": "psc-pack-bundle/1", "files": {<path>: <parsed JSON>}}`; the bundle digest is SHA-256 of those bytes. Approvers approve this digest.
-3. **Signing.** `PackSigner` / `PackVerifier` interfaces; Phase 1 uses Ed25519 detached signatures (`<bundle>.sig` JSON: keyId, alg, digest, signature) made by a dev-only `psc-pack-sign` tool with locally generated keys that are never committed. Core verifies against configured trusted public keys only. A KMS-backed signer and the signing service replace this in increment 1.7 (ADR-0015, ADR-0030).
+3. **Signing.** (Algorithm changed to ES256 by amendment 4.) `PackSigner` / `PackVerifier` interfaces; Phase 1 uses Ed25519 detached signatures (`<bundle>.sig` JSON: keyId, alg, digest, signature) made by a dev-only `psc-pack-sign` tool with locally generated keys that are never committed. Core verifies against configured trusted public keys only. A KMS-backed signer and the signing service replace this in increment 1.7 (ADR-0015, ADR-0030).
 4. **Installation (interim).** An audited operator command in Core (no HTTP endpoint) installs a bundle that is read only from the configured artifact directory by `packId`, `packVersion` and expected SHA-256 (no arbitrary paths). It verifies digest, signature, schemas and cross-references, source-register status, approvals (≥ 2 distinct approvers, author excluded, installer is not an approver) and that executable extensions are absent; failures are refused and recorded in the platform audit trail. The admin listener with workforce identity replaces the operator command in its own increment before production use.
 5. **Data.** Pack data is platform-wide (not tenant data): standards, packs, versions, artefacts, requirements, testing procedures, rules, rule versions, rules-runtime versions and advisories, readable but not writable by the runtime role; writes use a dedicated `psc_pack_admin` role. Tenants get packs through `pack_entitlement` rows (FORCE RLS). Rule evaluations are tenant data.
 6. **Registry states.** `published`, `advisory`, `superseded`, `withdrawn` (as in `PackSummary`); authoring states (draft, validated, in review, approved, signed) live in the manifest and the CLI. Installing a newer version supersedes the published one; advisory applies to published or superseded versions; withdrawal follows an advisory; withdrawn versions cannot be pinned.
@@ -95,7 +95,7 @@ Under amendment 2, an assessment whose pinned version failed verification could 
 
 ## Amendment 4 — Packs signed with ECDSA P-256 (approved 2026-12-24)
 
-| Status | **Approved** 2026-12-24 by the product owner (D-23). **Not implemented yet**: the SDK still signs and verifies Ed25519 only |
+| Status | **Approved** 2026-12-24 by the product owner (D-23). Implemented 2026-12-24 with local keys; signing with KMS comes with the AWS account |
 |---|---|
 
 1. **Change to §3.** Pack signatures use ECDSA P-256 with SHA-256, for local development keys and for the KMS key alike. The reason is the same as in ADR-0018 amendment 3.
@@ -103,7 +103,8 @@ Under amendment 2, an assessment whose pinned version failed verification could 
 3. **Existing packs.** Only synthetic packs exist, and no Ed25519 verification is kept. Installed versions cannot be changed or replaced by an equal version. A development database therefore has to be recreated or given new pack versions; an assessment pinned to an old one shows `integrityFailed` (amendment 3).
 4. **For the implementation.**
    - The signed message stays `psc-pack-bundle-v1:` + digest. KMS is sent the SHA-256 of that whole message, never the bundle digest itself, which would drop the domain separation.
-   - The signature encoding (DER or 64 bytes) and the `alg` value of the `.sig` file are fixed in the plan, and any other is refused.
+   - In the `.sig` file `algorithm` is `ES256` and `signature` is base64 of exactly 64 bytes (`r` then `s`), as in tokens. Anything else is refused. KMS returns DER, which its signer must convert.
    - Trusted keys must be on P-256; another curve is refused when the key is loaded.
-   - The Gitleaks rule recognises only Ed25519 private keys. It needs one for P-256 keys in the same change.
+   - Outside local/test, Core reads the trust store at start-up and does not start if the file is unreadable, malformed or holds a key that is not P-256. An explicit empty list (`{"keys":[]}`) is valid: it is how the last key is revoked. Core then starts, logs that nothing is trusted, and every version fails its check (amendments 2 and 3).
+   - Gitleaks has rules for P-256 private keys (PKCS#8 and SEC1) next to the Ed25519 one.
    - An ECDSA signature is not unique for a message, so nothing may use the signature bytes as an identifier; the bundle digest stays the identity.

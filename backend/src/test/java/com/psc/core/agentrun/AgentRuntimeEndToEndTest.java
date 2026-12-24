@@ -11,6 +11,7 @@ import com.psc.core.support.Fixtures;
 import com.psc.core.support.IntegrationTest;
 import com.psc.core.support.Json;
 import com.psc.core.support.TestCa;
+import com.psc.pack.crypto.P256;
 import java.net.http.HttpResponse;
 import java.nio.file.Files;
 import java.time.Duration;
@@ -22,8 +23,11 @@ import java.util.UUID;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.boot.test.system.CapturedOutput;
+import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
@@ -43,6 +47,7 @@ import tools.jackson.databind.json.JsonMapper;
 // Its own context (the AI service URL and stores) is closed after the class so that its database
 // pools do not stay cached next to the shared contexts (Postgres connection limit).
 @DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
+@ExtendWith(OutputCaptureExtension.class)
 class AgentRuntimeEndToEndTest extends IntegrationTest {
 
   private static final Duration RUN_TIMEOUT = Duration.ofSeconds(90);
@@ -65,6 +70,7 @@ class AgentRuntimeEndToEndTest extends IntegrationTest {
     registry.add("psc.agent-runtime.trust-store", () -> STORES.resolve("trust.p12").toString());
     registry.add("psc.agent-runtime.trust-store-password", () -> TestCa.STORE_PASSWORD);
     registry.add("psc.agent-runtime.certificate-thumbprint", () -> SERVICE.thumbprint);
+    SERVICE.registerOboKeys(registry);
   }
 
   @AfterEach
@@ -170,6 +176,50 @@ class AgentRuntimeEndToEndTest extends IntegrationTest {
                 bare))
         .isEqualTo(1);
     AgentToolSupport.cancelIfActive(world.manager, bare, bareRun);
+  }
+
+  // ---------- Core's token signature, checked by the AI service ----------
+
+  @Test
+  void theAiServiceRefusesATokenThatCoreSKeyDidNotSign(CapturedOutput output) throws Exception {
+    AssessmentWorld world =
+        new AssessmentWorld(port, Files.createTempDirectory("psc-e2e-key"), "sds-1");
+    String assessment = applicableAssessment(world);
+    String script = "{\"draft_finding\": {\"proposedStatus\": \"not_satisfied\"}}";
+
+    // The service trusts another key: it refuses the start, so nothing runs.
+    SERVICE.start("scripted", script, P256.generate().getPublic());
+    HttpResponse<String> refused =
+        world
+            .manager
+            .browser()
+            .post(
+                "/api/v1/assessments/" + assessment + "/agent-runs",
+                "{\"graph\":\"validation_gaps\"}");
+    assertThat(refused.statusCode()).as(refused.body()).isEqualTo(503);
+    // The service answered and refused; it was not unreachable.
+    assertThat(output.getAll()).contains("AI runtime start failed").contains(": status 400");
+    UUID failed =
+        UUID.fromString(
+            Fixtures.text(
+                "SELECT id::text FROM psc.agent_run WHERE assessment_id = ?::uuid", assessment));
+    assertThat(Fixtures.text("SELECT status FROM psc.agent_run WHERE id = ?", failed))
+        .isEqualTo("failed");
+    assertThat(
+            Fixtures.count(
+                "SELECT count(*) FROM psc.audit_event WHERE action = 'agentToolCall'"
+                    + " AND subject_id = ?",
+                failed.toString()))
+        .isZero();
+    SERVICE.stop();
+
+    // With Core's own key, and nothing else changed, the same start is accepted and runs.
+    SERVICE.start("scripted", script);
+    UUID run = start(world, assessment, "{\"graph\":\"validation_gaps\"}");
+    assertThat(awaitStatus(run, Set.of("interrupted", "completed", "failed")))
+        .as("tool calls: %s", trace(run))
+        .isEqualTo("interrupted");
+    AgentToolSupport.cancelIfActive(world.manager, assessment, run);
   }
 
   // ---------- Refused proposal and review request: reported, never silent ----------

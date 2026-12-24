@@ -13,11 +13,11 @@ import tools.jackson.databind.node.ArrayNode;
 import tools.jackson.databind.node.ObjectNode;
 
 /**
- * Mints OBO tokens: compact JWS, {@code alg=EdDSA} (Ed25519 via the JDK), {@code typ=obo+jwt},
- * {@code kid}; claims {@code iss=psc-core}, {@code aud=psc-internal-tools}, principal, tenant,
- * membership, product scope, assessment version, thread, run segment ({@code seg}), graph, tools,
- * {@code iat}, {@code exp} (at most 15 minutes and never beyond the run segment), {@code jti} and
- * {@code cnf.x5t#S256}.
+ * Mints OBO tokens: compact JWS, {@code alg=ES256} (P-256 via the JDK), {@code typ=obo+jwt}, {@code
+ * kid}; claims {@code iss=psc-core}, {@code aud=psc-internal-tools}, principal, tenant, membership,
+ * product scope, assessment version, thread, run segment ({@code seg}), graph, tools, {@code iat},
+ * {@code exp} (at most 15 minutes and never beyond the run segment), {@code jti} and {@code
+ * cnf.x5t#S256}.
  */
 @Component
 class OboTokens implements OboIssuer {

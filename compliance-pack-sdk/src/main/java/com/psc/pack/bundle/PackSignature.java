@@ -9,9 +9,9 @@ import tools.jackson.databind.node.ObjectNode;
  * Detached bundle signature ({@code <bundle>.sig}, ADR-0033 §3).
  *
  * @param keyId identifier of the signing key
- * @param algorithm signature algorithm ({@code Ed25519} in Phase 1)
+ * @param algorithm signature algorithm ({@code ES256}, ADR-0033 amendment 4)
  * @param bundleSha256 hex SHA-256 of the canonical bundle bytes
- * @param signature base64 signature over {@link #message(String)}
+ * @param signature base64 of the 64-byte signature over {@link #message(String)}
  */
 public record PackSignature(String keyId, String algorithm, String bundleSha256, String signature) {
 

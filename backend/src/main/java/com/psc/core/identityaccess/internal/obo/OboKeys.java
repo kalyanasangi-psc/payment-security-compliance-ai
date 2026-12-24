@@ -1,16 +1,11 @@
 package com.psc.core.identityaccess.internal.obo;
 
+import com.psc.pack.crypto.P256;
 import java.nio.charset.StandardCharsets;
 import java.security.GeneralSecurityException;
-import java.security.KeyFactory;
 import java.security.KeyPair;
-import java.security.KeyPairGenerator;
 import java.security.PrivateKey;
 import java.security.PublicKey;
-import java.security.Signature;
-import java.security.spec.PKCS8EncodedKeySpec;
-import java.security.spec.X509EncodedKeySpec;
-import java.util.Base64;
 import java.util.Optional;
 import java.util.UUID;
 import org.slf4j.Logger;
@@ -21,7 +16,7 @@ import org.springframework.core.env.Profiles;
 import org.springframework.stereotype.Component;
 
 /**
- * The OBO signing key (Ed25519, JDK provider; ADR-0028 §3: its own key, separate from every other
+ * The OBO signing key (P-256, JDK provider; ADR-0028 §3: its own key, separate from every other
  * token type). In the local and test profiles a key is generated in memory at start-up unless one
  * is configured; elsewhere Core refuses to start without {@code psc.obo.key-id}, {@code
  * psc.obo.private-key} (base64 PKCS#8) and {@code psc.obo.public-key} (base64 X.509), and checks
@@ -29,8 +24,6 @@ import org.springframework.stereotype.Component;
  */
 @Component
 class OboKeys {
-
-  static final String ALGORITHM = "Ed25519";
 
   private static final Logger LOG = LoggerFactory.getLogger(OboKeys.class);
   private static final java.util.regex.Pattern KEY_ID =
@@ -52,7 +45,7 @@ class OboKeys {
             "psc.obo.key-id, psc.obo.private-key and psc.obo.public-key are required outside the"
                 + " local and test profiles");
       }
-      KeyPair pair = generate();
+      KeyPair pair = P256.generate();
       this.keyId = "local-" + UUID.randomUUID();
       this.privateKey = pair.getPrivate();
       this.publicKey = pair.getPublic();
@@ -67,13 +60,10 @@ class OboKeys {
       throw new IllegalStateException("psc.obo.key-id is not a valid key id");
     }
     try {
-      KeyFactory factory = KeyFactory.getInstance(ALGORITHM);
-      this.privateKey =
-          factory.generatePrivate(new PKCS8EncodedKeySpec(Base64.getDecoder().decode(privateKey)));
-      this.publicKey =
-          factory.generatePublic(new X509EncodedKeySpec(Base64.getDecoder().decode(publicKey)));
+      this.privateKey = P256.decodePrivate(privateKey);
+      this.publicKey = P256.decodePublic(publicKey);
     } catch (GeneralSecurityException | IllegalArgumentException e) {
-      throw new IllegalStateException("psc.obo signing keys are not Ed25519 keys", e);
+      throw new IllegalStateException("psc.obo signing keys are not P-256 keys", e);
     }
     this.keyId = keyId;
     if (!pairs(this.privateKey, this.publicKey)) {
@@ -91,44 +81,11 @@ class OboKeys {
   }
 
   byte[] sign(byte[] input) {
-    try {
-      Signature signature = Signature.getInstance(ALGORITHM);
-      signature.initSign(privateKey);
-      signature.update(input);
-      return signature.sign();
-    } catch (GeneralSecurityException e) {
-      throw new IllegalStateException("OBO signing failed", e);
-    }
-  }
-
-  static boolean verify(PublicKey key, byte[] input, byte[] signatureBytes) {
-    try {
-      Signature signature = Signature.getInstance(ALGORITHM);
-      signature.initVerify(key);
-      signature.update(input);
-      return signature.verify(signatureBytes);
-    } catch (GeneralSecurityException e) {
-      return false;
-    }
-  }
-
-  private static KeyPair generate() {
-    try {
-      return KeyPairGenerator.getInstance(ALGORITHM).generateKeyPair();
-    } catch (GeneralSecurityException e) {
-      throw new IllegalStateException("Ed25519 is not available", e);
-    }
+    return P256.sign(privateKey, input);
   }
 
   private static boolean pairs(PrivateKey privateKey, PublicKey publicKey) {
     byte[] probe = ("psc-obo-key-check-" + UUID.randomUUID()).getBytes(StandardCharsets.US_ASCII);
-    try {
-      Signature signature = Signature.getInstance(ALGORITHM);
-      signature.initSign(privateKey);
-      signature.update(probe);
-      return verify(publicKey, probe, signature.sign());
-    } catch (GeneralSecurityException e) {
-      return false;
-    }
+    return P256.verify(publicKey, probe, P256.sign(privateKey, probe));
   }
 }

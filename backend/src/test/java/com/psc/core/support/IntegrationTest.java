@@ -31,7 +31,7 @@ public abstract class IntegrationTest {
           "{\"keys\":[{\"keyId\":\""
               + PackFixtures.KEY_ID
               + "\",\"publicKey\":\""
-              + com.psc.pack.bundle.Ed25519.encodePublic(PackFixtures.SHARED_KEY.getPublic())
+              + com.psc.pack.crypto.P256.encodePublic(PackFixtures.SHARED_KEY.getPublic())
               + "\"}]}");
       return dir;
     } catch (java.io.IOException e) {

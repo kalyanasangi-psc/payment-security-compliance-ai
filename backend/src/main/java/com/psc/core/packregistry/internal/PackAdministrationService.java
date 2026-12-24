@@ -3,7 +3,7 @@ package com.psc.core.packregistry.internal;
 import com.psc.core.packregistry.PackAdministration;
 import com.psc.core.packregistry.internal.persistence.AdminPackQueries;
 import com.psc.core.shared.persistence.AdminDatabase;
-import com.psc.pack.bundle.Ed25519;
+import com.psc.pack.bundle.PackSignatures;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -180,8 +180,8 @@ class PackAdministrationService implements PackAdministration {
     try {
       Path artifacts = required(artifactDir, "psc.packs.artifact-dir");
       var verifier =
-          Ed25519.verifier(
-              Ed25519.trustedKeys(
+          PackSignatures.verifier(
+              PackSignatures.trustedKeys(
                   Files.readAllBytes(required(trustedKeys, "psc.packs.trusted-keys"))));
       operator =
           join

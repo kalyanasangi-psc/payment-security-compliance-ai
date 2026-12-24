@@ -6,9 +6,10 @@ import com.psc.core.packregistry.internal.persistence.PackIntegrityQueries;
 import com.psc.core.packregistry.internal.persistence.PackIntegrityQueries.StoredVersion;
 import com.psc.core.shared.web.ApiException;
 import com.psc.pack.bundle.Bundle;
-import com.psc.pack.bundle.Ed25519;
 import com.psc.pack.bundle.PackSignature;
+import com.psc.pack.bundle.PackSignatures;
 import com.psc.pack.bundle.PackVerifier;
+import com.psc.pack.crypto.P256;
 import com.psc.pack.json.CanonicalJson;
 import com.psc.pack.json.Json;
 import com.psc.pack.validate.PackContent;
@@ -18,6 +19,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.security.GeneralSecurityException;
 import java.security.MessageDigest;
+import java.security.PublicKey;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
@@ -80,10 +82,18 @@ class PackIntegrity {
       Environment environment,
       @Value("${psc.packs.trusted-keys:}") String trustedKeys) {
     this(queries, audit, trustedKeys, Clock.systemUTC());
-    if (trustedKeys.isBlank() && !environment.acceptsProfiles(Profiles.of("local | test"))) {
+    if (!environment.acceptsProfiles(Profiles.of("local | test"))) {
       // Without trusted keys no pack can be used; refuse to start rather than fail every request.
-      throw new IllegalStateException(
-          "psc.packs.trusted-keys is required outside the local and test profiles");
+      if (trustedKeys.isBlank()) {
+        throw new IllegalStateException(
+            "psc.packs.trusted-keys is required outside the local and test profiles");
+      }
+      try {
+        trust();
+      } catch (ApiException e) {
+        throw new IllegalStateException(
+            "psc.packs.trusted-keys is not a readable file of P-256 keys", e);
+      }
     }
   }
 
@@ -187,7 +197,7 @@ class PackIntegrity {
       return "stored files do not match the recorded digest";
     }
     PackSignature signature =
-        new PackSignature(stored.signingKeyId(), Ed25519.ALGORITHM, digest, stored.signature());
+        new PackSignature(stored.signingKeyId(), P256.ALGORITHM, digest, stored.signature());
     if (!verifier.verify(signature, digest)) {
       return "signature is not valid for a trusted key";
     }
@@ -301,8 +311,12 @@ class PackIntegrity {
         throw new IOException("no trusted keys configured");
       }
       byte[] bytes = Files.readAllBytes(Path.of(trustedKeys));
-      Trust loaded =
-          new Trust(Bundle.sha256Hex(bytes), Ed25519.verifier(Ed25519.trustedKeys(bytes)), now);
+      Map<String, PublicKey> keys = PackSignatures.trustedKeys(bytes);
+      if (keys.isEmpty()) {
+        // Valid: the last key was revoked. Every version fails its check; Core keeps running.
+        LOG.error("SECURITY: no pack signing key is trusted");
+      }
+      Trust loaded = new Trust(Bundle.sha256Hex(bytes), PackSignatures.verifier(keys), now);
       trust = loaded;
       return loaded;
     } catch (IOException | GeneralSecurityException | IllegalArgumentException e) {

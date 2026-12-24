@@ -17,6 +17,18 @@ paths = [
 
 [[rules]]
 id = "ed25519-pkcs8-private-key"
-description = "Ed25519 private key in base64 PKCS#8 (pack signing keys, ADR-0033)"
+description = "Ed25519 private key in base64 PKCS#8 (restore approvers' keys, ADR-0017)"
 regex = '''MC4CAQAwBQYDK2VwBCIEI[A-Za-z0-9+/]{20,}={0,2}'''
 tags = ["key", "ed25519"]
+
+[[rules]]
+id = "p256-pkcs8-private-key"
+description = "P-256 private key in base64 PKCS#8 (token and pack signing keys, ADR-0018 and ADR-0033)"
+regex = '''(M[A-Za-z0-9+/]{2}CAQ[AE]wEwYHKoZIzj0CAQYIKoZIzj0DAQcE|MIG[A-Za-z0-9+/]AgE[AB]MBMGByqGSM49AgEGCCqGSM49AwEHB)[A-Za-z0-9+/]{20,}={0,2}'''
+tags = ["key", "p256"]
+
+[[rules]]
+id = "p256-sec1-private-key"
+description = "256-bit elliptic curve private key in base64 SEC1"
+regex = '''M[A-Za-z0-9+/]{2}CAQEEI[A-Za-z0-9+/]{40,}={0,2}'''
+tags = ["key", "p256"]
