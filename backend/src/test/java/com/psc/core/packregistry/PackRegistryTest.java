@@ -16,7 +16,7 @@ import com.psc.core.support.OpenApiSchemas;
 import com.psc.core.support.PackFixtures;
 import com.psc.core.support.Users;
 import com.psc.pack.bundle.Bundle;
-import com.psc.pack.bundle.Ed25519;
+import com.psc.pack.crypto.P256;
 import com.psc.pack.rules.RuleResult;
 import com.psc.pack.rules.RulesRuntime;
 import com.psc.pack.validate.PackContent;
@@ -160,7 +160,7 @@ class PackRegistryTest extends IntegrationTest {
         .as("bundle changed after signing")
         .isEqualTo("SIGNATURE_INVALID");
 
-    String untrusted = packs.stage(pack, Ed25519.generate());
+    String untrusted = packs.stage(pack, P256.generate());
     assertThatThrownBy(() ->
             operator.install(
                 pack.packId(), pack.packVersion(), untrusted, "email:ops.alice@ops.example.test"))

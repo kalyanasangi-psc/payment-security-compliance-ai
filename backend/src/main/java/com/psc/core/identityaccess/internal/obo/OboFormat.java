@@ -1,12 +1,13 @@
 package com.psc.core.identityaccess.internal.obo;
 
+import com.psc.pack.crypto.P256;
 import java.util.Set;
 import java.util.regex.Pattern;
 
-/** The OBO token format (ADR-0018 rev 3, ADR-0028 §3, ADR-0018 amendment for 1.6a). */
+/** The OBO token format (ADR-0018 rev 3, ADR-0028 §3, ADR-0018 amendments 1 and 3). */
 final class OboFormat {
 
-  static final String ALG = "EdDSA";
+  static final String ALG = P256.ALGORITHM;
   static final String TYP = "obo+jwt";
   static final String ISSUER = "psc-core";
   static final String AUDIENCE = "psc-internal-tools";

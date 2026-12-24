@@ -88,6 +88,7 @@ class WorkflowRecoveryAiGateTest extends IntegrationTest {
     registry.add("psc.agent-runtime.trust-store", () -> STORES.resolve("trust.p12").toString());
     registry.add("psc.agent-runtime.trust-store-password", () -> TestCa.STORE_PASSWORD);
     registry.add("psc.agent-runtime.certificate-thumbprint", () -> SERVICE.thumbprint);
+    SERVICE.registerOboKeys(registry);
   }
 
   private final List<Map<String, Object>> results = new ArrayList<>();

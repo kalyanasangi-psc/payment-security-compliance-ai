@@ -59,6 +59,7 @@ def config_text(
     fake_mode: str = "scripted",
     fake_script: Path | None = None,
     checkpoints: dict[str, Any] | None = None,
+    obo_public_key: Path | None = None,
 ) -> str:
     lines = [
         'profile = "test"',
@@ -82,6 +83,7 @@ def config_text(
         f"port = {int(core_port)}",
         f"client_cert = {_quote(str(client_cert))}",
         f"client_key = {_quote(str(client_key))}",
+        *([f"obo_public_key = {_quote(str(obo_public_key))}"] if obo_public_key is not None else []),
         "",
         "[checkpoints]",
         *(_checkpoint_lines(checkpoints) if checkpoints is not None else ['mode = "memory"']),
@@ -184,6 +186,7 @@ def main(argv: list[str] | None = None) -> int:
     write.add_argument("--core-host", default="localhost")
     write.add_argument("--core-port", type=int, required=True)
     write.add_argument("--port", type=int, default=0)
+    write.add_argument("--obo-public-key", type=Path)
     write.add_argument("--ready-file", type=Path)
     write.add_argument("--fake-mode", choices=("scripted", "adversarial"), default="scripted")
     write.add_argument("--fake-script", type=Path)
@@ -238,6 +241,7 @@ def main(argv: list[str] | None = None) -> int:
             server_key=args.server_key.resolve(),
             client_cert=args.client_cert.resolve(),
             client_key=args.client_key.resolve(),
+            obo_public_key=args.obo_public_key.resolve() if args.obo_public_key else None,
             core_subject=args.core_subject,
             core_host=args.core_host,
             core_port=args.core_port,

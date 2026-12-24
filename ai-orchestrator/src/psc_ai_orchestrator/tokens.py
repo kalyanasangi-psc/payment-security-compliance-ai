@@ -5,9 +5,10 @@ A token is kept in a :class:`TokenStore` keyed by thread id and nowhere else: ne
 ``repr``/``str`` and refuses to be pickled or copied into a serialiser, so an accidental write fails
 instead of leaking.
 
-The AI service does not verify Core's signature (Core does, on every call); it reads the claims only
-to check that a start or resume matches the token (thread, graph, assessment version), to find the
-tenant for checkpoint encryption, and to know when to refresh. Claims never grant anything here.
+Core verifies its signature on every tool call. The AI service verifies it too when a token arrives,
+if Core's public key is configured (required outside local/test). It reads the claims only to check
+that a start or resume matches the token (thread, graph, assessment version), to find the tenant for
+checkpoint encryption, and to know when to refresh. Claims never grant anything here.
 """
 
 from __future__ import annotations
@@ -19,8 +20,10 @@ import time
 from dataclasses import dataclass
 from typing import Any, NoReturn
 
-from cryptography.exceptions import InvalidSignature
-from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
+from cryptography.exceptions import InvalidSignature, UnsupportedAlgorithm
+from cryptography.hazmat.primitives import hashes
+from cryptography.hazmat.primitives.asymmetric import ec
+from cryptography.hazmat.primitives.asymmetric.utils import encode_dss_signature
 from cryptography.hazmat.primitives.serialization import load_pem_public_key
 
 from psc_ai_orchestrator import ids, jsonutil
@@ -28,6 +31,9 @@ from psc_ai_orchestrator import ids, jsonutil
 # Core's compact form (OboFormat.COMPACT) and size bound.
 _COMPACT = re.compile(r"^[A-Za-z0-9_-]{2,1024}\.[A-Za-z0-9_-]{2,6000}\.[A-Za-z0-9_-]{86}$")
 MAX_LENGTH = 8192
+# ES256 (ADR-0018 amendment 3): r then s, 32 bytes each.
+_ALG = "ES256"
+_SIGNATURE_BYTES = 64
 
 
 class TokenError(ValueError):
@@ -109,8 +115,8 @@ class OboToken:
         """The ``Authorization`` header value. The only place the token leaves this object."""
         return "Bearer " + self._value
 
-    def verify(self, keys: list[Ed25519PublicKey]) -> bool:
-        """Core's signature (EdDSA, ``typ=obo+jwt``, ``iss``/``aud``) under one of ``keys``.
+    def verify(self, keys: list[ec.EllipticCurvePublicKey]) -> bool:
+        """Core's signature (ES256, ``typ=obo+jwt``, ``iss``/``aud``) under one of ``keys``.
 
         Optional in local/test; required elsewhere (``core.obo_public_key``), so that the tenant
         used to select checkpoint keys is Core's, not merely whatever the mTLS peer sent."""
@@ -121,7 +127,7 @@ class OboToken:
             raw = _b64(signature)
         except (jsonutil.StrictJsonError, ValueError):
             return False
-        if not isinstance(header, dict) or header.get("alg") != "EdDSA" or header.get("typ") != "obo+jwt":
+        if not isinstance(header, dict) or header.get("alg") != _ALG or header.get("typ") != "obo+jwt":
             return False
         if (
             not isinstance(claims, dict)
@@ -129,9 +135,14 @@ class OboToken:
             or claims.get("aud") != "psc-internal-tools"
         ):
             return False
+        if len(raw) != _SIGNATURE_BYTES:
+            return False
+        # The library takes DER; the token carries the two numbers side by side.
+        half = _SIGNATURE_BYTES // 2
+        der = encode_dss_signature(int.from_bytes(raw[:half]), int.from_bytes(raw[half:]))
         for key in keys:
             try:
-                key.verify(raw, f"{head}.{body}".encode("ascii"))
+                key.verify(der, f"{head}.{body}".encode("ascii"), ec.ECDSA(hashes.SHA256()))
                 return True
             except InvalidSignature:
                 continue
@@ -215,16 +226,19 @@ class TokenStore:
         return f"TokenStore(<{len(self)} tokens>)"
 
 
-def load_verification_keys(pem: bytes) -> list[Ed25519PublicKey]:
-    """Core's OBO verification key(s) from a PEM file (one or more PUBLIC KEY blocks, Ed25519)."""
-    keys: list[Ed25519PublicKey] = []
+def load_verification_keys(pem: bytes) -> list[ec.EllipticCurvePublicKey]:
+    """Core's OBO verification key(s) from a PEM file (one or more PUBLIC KEY blocks, P-256)."""
+    keys: list[ec.EllipticCurvePublicKey] = []
     marker = b"-----END PUBLIC KEY-----"
     for block in pem.split(marker):
         if b"-----BEGIN PUBLIC KEY-----" not in block:
             continue
-        key = load_pem_public_key(block + marker)
-        if not isinstance(key, Ed25519PublicKey):
-            raise TokenError("OBO verification keys must be Ed25519")
+        try:
+            key = load_pem_public_key(block + marker)  # refuses a point that is not on the curve
+        except (ValueError, UnsupportedAlgorithm) as e:
+            raise TokenError("OBO verification keys must be P-256") from e
+        if not isinstance(key, ec.EllipticCurvePublicKey) or not isinstance(key.curve, ec.SECP256R1):
+            raise TokenError("OBO verification keys must be P-256")
         keys.append(key)
     if not keys:
         raise TokenError("no OBO verification key in the file")

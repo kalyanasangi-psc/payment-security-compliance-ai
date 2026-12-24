@@ -23,7 +23,9 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+from cryptography.hazmat.primitives import hashes
+from cryptography.hazmat.primitives.asymmetric import ec
+from cryptography.hazmat.primitives.asymmetric.utils import decode_dss_signature, encode_dss_signature
 from psc_dlp import scan_text
 
 from psc_ai_orchestrator.core.transport import RawResponse, TransportError
@@ -375,7 +377,7 @@ class FakeCore:
         ]
         self.scope_reduction = [t.lower() for t in vocab["scopeReductionTerms"]]
         self.independent_basis = [t.lower() for t in vocab["independentScopeBasisTerms"]]
-        self.key = Ed25519PrivateKey.generate()
+        self.key = ec.generate_private_key(ec.SECP256R1())
         self.kid = "obo-test-1"
         self.lock = threading.RLock()
         self.memberships: dict[str, Membership] = {}
@@ -487,12 +489,15 @@ class FakeCore:
         self,
         header: dict[str, Any] | str,
         claims: dict[str, Any] | str,
-        signer: Ed25519PrivateKey | None = None,
+        signer: ec.EllipticCurvePrivateKey | None = None,
     ) -> str:
         h = header if isinstance(header, str) else json.dumps(header, separators=(",", ":"))
         c = claims if isinstance(claims, str) else json.dumps(claims, separators=(",", ":"))
         signing_input = f"{b64(h.encode())}.{b64(c.encode())}"
-        signature = (signer or self.key).sign(signing_input.encode("ascii"))
+        r, s = decode_dss_signature(
+            (signer or self.key).sign(signing_input.encode("ascii"), ec.ECDSA(hashes.SHA256()))
+        )
+        signature = r.to_bytes(32) + s.to_bytes(32)
         token = f"{signing_input}.{b64(signature)}"
         self.issued_tokens.append(token)
         return token
@@ -524,7 +529,7 @@ class FakeCore:
         claims = self.claims_for(run, tools=tools)
         if lifetime is not None:
             claims["exp"] = claims["iat"] + lifetime
-        return self.sign({"alg": "EdDSA", "typ": "obo+jwt", "kid": self.kid}, claims)
+        return self.sign({"alg": "ES256", "typ": "obo+jwt", "kid": self.kid}, claims)
 
     def _verify_token(self, token: str | None) -> tuple[dict[str, Any] | None, str]:
         if token is None:
@@ -542,14 +547,15 @@ class FakeCore:
             return None, "token_malformed"
         if not isinstance(header, dict) or set(header) != {"alg", "typ", "kid"}:
             return None, "token_bad_header"
-        if header.get("alg") != "EdDSA":
+        if header.get("alg") != "ES256":
             return None, "token_bad_algorithm"
         if header.get("typ") != "obo+jwt":
             return None, "token_wrong_type"
         if header.get("kid") != self.kid:
             return None, "token_unknown_key"
         try:
-            self.key.public_key().verify(signature, f"{h64}.{c64}".encode("ascii"))
+            der = encode_dss_signature(int.from_bytes(signature[:32]), int.from_bytes(signature[32:]))
+            self.key.public_key().verify(der, f"{h64}.{c64}".encode("ascii"), ec.ECDSA(hashes.SHA256()))
         except Exception:  # noqa: BLE001
             return None, "token_bad_signature"
         expected = {
@@ -787,7 +793,7 @@ class FakeCore:
         fresh_claims = self.claims_for(run, tools=granted)
         if fresh_claims["exp"] <= fresh_claims["iat"]:
             raise FakeCoreError(403, "RUN_NOT_ACTIVE", "run_segment_ended")
-        token = self.sign({"alg": "EdDSA", "typ": "obo+jwt", "kid": self.kid}, fresh_claims)
+        token = self.sign({"alg": "ES256", "typ": "obo+jwt", "kid": self.kid}, fresh_claims)
         self.calls.append(CallRecord(run.run_id, "refresh_obo", key, sha, True, 200, None, None, run.segment))
         data = {"token": token, "expiresAt": str(fresh_claims["exp"]), "tools": granted}
         return RawResponse(200, "application/json", json.dumps({"trust": PLATFORM, "data": data}).encode())

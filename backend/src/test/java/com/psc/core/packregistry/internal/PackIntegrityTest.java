@@ -10,17 +10,23 @@ import com.psc.core.shared.web.ApiException;
 import com.psc.core.support.Fixtures;
 import com.psc.core.support.IntegrationTest;
 import com.psc.core.support.PackFixtures;
-import com.psc.pack.bundle.Ed25519;
+import com.psc.pack.bundle.PackSignatures;
+import com.psc.pack.crypto.P256;
 import com.psc.pack.validate.PackContent;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.security.KeyPairGenerator;
+import java.security.spec.ECGenParameterSpec;
 import java.time.Clock;
+import java.util.List;
 import java.util.UUID;
 import java.util.function.Supplier;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.http.HttpStatus;
+import org.springframework.mock.env.MockEnvironment;
 import org.springframework.transaction.support.TransactionTemplate;
 
 /**
@@ -136,13 +142,68 @@ class PackIntegrityTest extends IntegrationTest {
   @Test
   void aSignatureFromAnotherKeyIsRefused() {
     String other =
-        Ed25519.signer(PackFixtures.KEY_ID, Ed25519.generate().getPrivate())
+        PackSignatures.signer(PackFixtures.KEY_ID, P256.generate().getPrivate())
             .sign(
                 Fixtures.text("SELECT bundle_sha256 FROM psc.pack_version WHERE id = ?", versionId))
             .signature();
     tamper(
         "pack_version", "UPDATE psc.pack_version SET signature = ? WHERE id = ?", other, versionId);
     assertRefused();
+  }
+
+  @Test
+  void anUnusableTrustStoreFailsClosedAndStopsProductionFromStarting() throws Exception {
+    KeyPairGenerator p384 = KeyPairGenerator.getInstance("EC");
+    p384.initialize(new ECGenParameterSpec("secp384r1"));
+    String format = "{\"keys\":[{\"keyId\":\"" + PackFixtures.KEY_ID + "\",\"publicKey\":\"%s\"}]}";
+    MockEnvironment production = new MockEnvironment();
+    production.setActiveProfiles("prod");
+    int n = 0;
+    for (String content :
+        List.of(
+            "{",
+            "{}",
+            format.formatted("not-base64!"),
+            format.formatted(P256.encodePublic(p384.generateKeyPair().getPublic())),
+            format.formatted(
+                P256.encodePublic(
+                    KeyPairGenerator.getInstance("Ed25519").generateKeyPair().getPublic())))) {
+      Path file = Files.writeString(artifacts.resolve("bad-keys-" + n++ + ".json"), content);
+      PackIntegrity integrity =
+          new PackIntegrity(queries, audit, file.toString(), Clock.systemUTC());
+      assertThatThrownBy(() ->
+              inTx(() -> {
+                integrity.require(versionId);
+                return null;
+              }))
+          .as(content)
+          .isInstanceOfSatisfying(
+              ApiException.class,
+              e -> assertThat(e.status()).isEqualTo(HttpStatus.SERVICE_UNAVAILABLE));
+      assertThatThrownBy(() -> new PackIntegrity(queries, audit, production, file.toString()))
+          .as(content)
+          .isInstanceOf(IllegalStateException.class)
+          .hasMessageContaining("psc.packs.trusted-keys");
+    }
+    String good = ADMIN_PACKS.resolve("trusted-keys.json").toString();
+    assertThat(new PackIntegrity(queries, audit, production, good)).isNotNull();
+  }
+
+  /** Revoking the only key must not take Core down: versions fail their check, reads go on. */
+  @Test
+  void anEmptyTrustStoreTrustsNothingButCoreRuns() throws Exception {
+    Path empty = Files.writeString(artifacts.resolve("no-keys.json"), "{\"keys\":[]}");
+    MockEnvironment production = new MockEnvironment();
+    production.setActiveProfiles("prod");
+    PackIntegrity integrity = new PackIntegrity(queries, audit, production, empty.toString());
+    assertThat(inTx(() -> integrity.verifies(versionId))).isFalse();
+    assertThatThrownBy(() ->
+            inTx(() -> {
+              integrity.require(versionId);
+              return null;
+            }))
+        .isInstanceOfSatisfying(
+            ApiException.class, e -> assertThat(e.status()).isEqualTo(HttpStatus.CONFLICT));
   }
 
   @Test
@@ -153,7 +214,7 @@ class PackIntegrityTest extends IntegrationTest {
         "{\"keys\":[{\"keyId\":\""
             + PackFixtures.KEY_ID
             + "\",\"publicKey\":\""
-            + Ed25519.encodePublic(Ed25519.generate().getPublic())
+            + P256.encodePublic(P256.generate().getPublic())
             + "\"}]}");
     PackIntegrity rotated = new PackIntegrity(queries, audit, keys.toString(), Clock.systemUTC());
     assertThatThrownBy(() ->

@@ -305,3 +305,28 @@ def test_tracing_sdks_are_switched_off(module: str) -> None:
     argv = [sys.executable, "-I", "-c", code, module]
     out = subprocess.run(argv, capture_output=True, text=True, check=True, timeout=60, env=env)  # noqa: S603
     assert out.stdout.strip() == "False []"
+
+
+def test_a_verification_key_that_is_not_p256_stops_the_service_from_starting(tmp_path: Path) -> None:
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+    from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
+
+    world = build_world()
+    pem = tmp_path / "core-obo.pem"
+    pem.write_bytes(
+        Ed25519PrivateKey.generate()
+        .public_key()
+        .public_bytes(Encoding.PEM, PublicFormat.SubjectPublicKeyInfo)
+    )
+    config = _write_config(tmp_path, world, world.ca, 9, obo_public_key=pem)
+    ended = subprocess.run(  # noqa: S603 - fixed argv
+        [sys.executable, "-I", "-m", "psc_ai_orchestrator.server", "--config", str(config)],
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=False,
+    )
+    assert ended.returncode == 2, ended.stderr
+    assert "refusing to start: core.obo_public_key" in ended.stderr
+    assert "Traceback" not in ended.stderr
+    assert "PSC_AI_READY" not in ended.stdout

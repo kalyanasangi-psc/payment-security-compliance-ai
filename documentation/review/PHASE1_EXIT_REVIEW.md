@@ -62,7 +62,7 @@ Since 2026-12-22 every Phase 1 gate with an automated suite writes a report: gat
 | LangGraph runtime and gateway | Built (fake LLM) | 1.6b; R1–R3 resume. Bedrock waits for B-03 |
 | Audit (Merkle, anchors, verifier, restore) | Built locally | 1.3b, ADR-0017 amendment 2 A1–A2b; increment B (S3 Object Lock, CloudTrail, KMS approvals) is blocked |
 | **Observability** | **Partly built** | Logs with scrubbing; Micrometer gauges (role guard, event backlog). No exporter or OpenTelemetry (ALARMS G-05); alarms are specified only (`documentation/operations/ALARMS.md`) |
-| CI/CD and signing | Partly built | `make ci` gates on GitHub; pack signing (Ed25519, re-verified by Core). Image signing and admission are not built (gate 24) |
+| CI/CD and signing | Partly built | `make ci` gates on GitHub; pack signing (P-256, re-verified by Core). Image signing and admission are not built (gate 24) |
 | Minimal reviewer queue | Built (API only) | 1.3 (`backend/src/main/java/com/psc/core/review/`); there is no portal UI (`frontend/` is the skeleton). Review delegation and conflict declarations are open |
 | **Metering model** | **Not built** | Only run limits exist (call caps, per-tool limits); the admin API answers `cellsKeysQuotas: not_yet_available` |
 | **One regional cell** | **Not built (blocked)** | 1.7 L1–L6 are local deliverables: session limits, KMS policies, network policies, CRL revocation, alarm and drill documents, IaC contracts. The cell waits for B-03, ADR-0014 and the AWS account |
@@ -107,7 +107,7 @@ Grouped by what they hold up. Each item points to its entry in `IMPLEMENTATION_S
 | K-03 | ~~ADR-0014's default, Terraform (BUSL-1.1), against the licence policy's "BUSL-1.1 forbidden"~~ Settled 2026-12-22: OpenTofu (D-22) | Pre-requisites; 1.7 question 2 |
 | K-04 | 1.7 L3 L-R4: ADR-0030 needs an amendment for the wider tenant-key guard | 1.7 L3 entry |
 | K-05 | OCR placement: ADR-0010 rev 3 against diagram D10 | 1.5a "Open for 1.5c" |
-| K-06 | **Decided 2026-12-24: P-256 for every key in the manifest (D-23); the token and pack code still has to change, and the restore approvers' keys (Ed25519, ADR-0017) are open.** As found: the KMS key manifest gives every signing key P-256 (`ECDSA_SHA_256`), but SECURITY_ARCHITECTURE §3, ADR-0012 and LLD §9.1 said so for the job-signing key only. OBO tokens (ADR-0018) and packs (ADR-0033) use Ed25519, as the code does | Found 2026-12-22 while writing `infrastructure/modules/kms` |
+| K-06 | **Decided 2026-12-24: P-256 for every key in the manifest (D-23); tokens and packs changed the same day. The restore approvers' keys (Ed25519, ADR-0017) are open.** As found: the KMS key manifest gives every signing key P-256 (`ECDSA_SHA_256`), but SECURITY_ARCHITECTURE §3, ADR-0012 and LLD §9.1 said so for the job-signing key only. OBO tokens (ADR-0018) and packs (ADR-0033) used Ed25519, as the code did | Found 2026-12-22 while writing `infrastructure/modules/kms` |
 
 ## 4. Decisions needed from the product owner
 

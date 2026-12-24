@@ -46,7 +46,7 @@ class Core(_Section):
     port: int = Field(ge=1, le=65535)
     client_cert: Path
     client_key: Path
-    # Core's OBO verification public key(s), PEM (Ed25519). Required outside local/test; when set,
+    # Core's OBO verification public key(s), PEM (P-256). Required outside local/test; when set,
     # every token Core sends is verified before its tenant is used for checkpoint keys.
     obo_public_key: Path | None = None
     timeout_seconds: float = Field(default=15.0, gt=0, le=60)

@@ -1,8 +1,9 @@
 package com.psc.pack.cli;
 
 import com.psc.pack.bundle.Bundle;
-import com.psc.pack.bundle.Ed25519;
 import com.psc.pack.bundle.PackSignature;
+import com.psc.pack.bundle.PackSignatures;
+import com.psc.pack.crypto.P256;
 import java.io.IOException;
 import java.io.PrintStream;
 import java.nio.charset.StandardCharsets;
@@ -49,7 +50,7 @@ public final class PscPackSign {
   private static int keygen(Path dir, String keyId, PrintStream out) throws IOException {
     requireKeyId(keyId);
     Files.createDirectories(dir);
-    KeyPair pair = Ed25519.generate();
+    KeyPair pair = P256.generate();
     Path privateKey = dir.resolve(keyId + ".private");
     // Created with owner-only permissions (no umask window) and never overwritten.
     try {
@@ -59,9 +60,8 @@ public final class PscPackSign {
     } catch (UnsupportedOperationException e) {
       Files.createFile(privateKey);
     }
-    Files.writeString(
-        privateKey, Ed25519.encodePrivate(pair.getPrivate()), StandardCharsets.US_ASCII);
-    String publicKey = Ed25519.encodePublic(pair.getPublic());
+    Files.writeString(privateKey, P256.encodePrivate(pair.getPrivate()), StandardCharsets.US_ASCII);
+    String publicKey = P256.encodePublic(pair.getPublic());
     Files.writeString(
         dir.resolve(keyId + ".public"),
         publicKey,
@@ -90,9 +90,9 @@ public final class PscPackSign {
     Bundle.read(bytes);
     String digest = Bundle.sha256Hex(bytes);
     var key =
-        Ed25519.decodePrivate(
+        P256.decodePrivate(
             Files.readString(dir.resolve(keyId + ".private"), StandardCharsets.US_ASCII));
-    PackSignature signature = Ed25519.signer(keyId, key).sign(digest);
+    PackSignature signature = PackSignatures.signer(keyId, key).sign(digest);
     Path sig = Path.of(bundle + ".sig");
     Files.writeString(sig, signature.toJson() + "\n", StandardCharsets.UTF_8);
     out.println(

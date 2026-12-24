@@ -2,7 +2,8 @@ package com.psc.core.support;
 
 import com.psc.core.packregistry.internal.PackOperator;
 import com.psc.pack.bundle.Bundle;
-import com.psc.pack.bundle.Ed25519;
+import com.psc.pack.bundle.PackSignatures;
+import com.psc.pack.crypto.P256;
 import com.psc.pack.json.Json;
 import com.psc.pack.validate.PackContent;
 import java.io.IOException;
@@ -31,7 +32,7 @@ public final class PackFixtures {
    * One signing key for the whole test JVM: Core re-verifies installed packs against the configured
    * trust store before use (ADR-0033 amendment 2), which {@link IntegrationTest} writes with it.
    */
-  public static final KeyPair SHARED_KEY = Ed25519.generate();
+  public static final KeyPair SHARED_KEY = P256.generate();
 
   private final KeyPair trusted = SHARED_KEY;
 
@@ -45,7 +46,7 @@ public final class PackFixtures {
             DriverManager.getConnection(
                 Containers.jdbcUrl(), "psc_pack_admin", PACK_ADMIN_PASSWORD),
         artifacts,
-        Ed25519.verifier(Map.of(KEY_ID, trusted.getPublic())));
+        PackSignatures.verifier(Map.of(KEY_ID, trusted.getPublic())));
   }
 
   public KeyPair trustedKey() {
@@ -98,7 +99,7 @@ public final class PackFixtures {
       String digest = Bundle.sha256Hex(bytes);
       Files.writeString(
           Path.of(file + ".sig"),
-          Ed25519.signer(KEY_ID, key.getPrivate()).sign(digest).toJson(),
+          PackSignatures.signer(KEY_ID, key.getPrivate()).sign(digest).toJson(),
           StandardCharsets.UTF_8);
       return digest;
     } catch (IOException e) {

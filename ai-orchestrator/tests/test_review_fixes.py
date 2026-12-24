@@ -408,7 +408,7 @@ def test_more_requirements_than_the_state_bound_fail_clearly() -> None:
 
 
 def test_a_refreshed_token_not_signed_by_core_is_not_used() -> None:
-    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+    from cryptography.hazmat.primitives.asymmetric import ec
 
     from psc_ai_orchestrator.core.client import CoreToolClient
     from psc_ai_orchestrator.core.models import ApplicableRequirements, GetApplicableRequirementsInput
@@ -421,7 +421,7 @@ def test_a_refreshed_token_not_signed_by_core_is_not_used() -> None:
     current = OboToken(core.mint(run, lifetime=60))
     tokens.put(run.thread_id, current)
     # The client trusts another key: Core's refresh answer does not verify and must not be used.
-    trusted = [Ed25519PrivateKey.generate().public_key()]
+    trusted = [ec.generate_private_key(ec.SECP256R1()).public_key()]
     transport = core.transport()
     client = CoreToolClient(transport, tokens, sleep=lambda s: None, verification_keys=trusted)
     client.call(run.thread_id, "get_applicable_requirements", GetApplicableRequirementsInput(),
@@ -437,14 +437,14 @@ def test_tokens_with_crit_or_a_future_iat_are_refused() -> None:
     world = build_world()
     core = world.core
     run = core.create_run(world.a.version, "validation_gaps", world.a.manager)
-    crit = core.sign({"alg": "EdDSA", "typ": "obo+jwt", "kid": core.kid, "crit": ["x"]}, core.claims_for(run))
+    crit = core.sign({"alg": "ES256", "typ": "obo+jwt", "kid": core.kid, "crit": ["x"]}, core.claims_for(run))
     with pytest.raises(RunRefusedError) as refused:
         accept_token(crit, run.thread_id, time.time())
     assert refused.value.code == "INVALID_TOKEN"
     claims = core.claims_for(run)
     claims["iat"] = int(time.time()) + 300
     claims["exp"] = claims["iat"] + 600
-    future = core.sign({"alg": "EdDSA", "typ": "obo+jwt", "kid": core.kid}, claims)
+    future = core.sign({"alg": "ES256", "typ": "obo+jwt", "kid": core.kid}, claims)
     with pytest.raises(RunRefusedError) as early:
         accept_token(future, run.thread_id, time.time())
     assert early.value.code == "TOKEN_NOT_YET_VALID"

@@ -1,6 +1,7 @@
 package com.psc.core.identityaccess.internal.obo;
 
 import com.psc.core.identityaccess.OboCall;
+import com.psc.pack.crypto.P256;
 import java.nio.charset.StandardCharsets;
 import java.security.PublicKey;
 import java.time.Clock;
@@ -22,9 +23,9 @@ import tools.jackson.databind.json.JsonMapper;
 
 /**
  * Verifies an OBO token presented on the internal tool listener. Strict: bounded size, exactly
- * three base64url segments, exactly the expected header members ({@code alg=EdDSA}, {@code
- * typ=obo+jwt}, a known {@code kid}) and claims, no duplicate JSON keys, an Ed25519 signature by
- * the current key, {@code iss}, {@code aud}, a lifetime of at most 15 minutes, and {@code exp} and
+ * three base64url segments, exactly the expected header members ({@code alg=ES256}, {@code
+ * typ=obo+jwt}, a known {@code kid}) and claims, no duplicate JSON keys, a P-256 signature by the
+ * current key, {@code iss}, {@code aud}, a lifetime of at most 15 minutes, and {@code exp} and
  * {@code iat} within a small clock skew. Certificate binding and the thread header are checked by
  * the listener against the returned call. Every failure names a reason for the audit trail; the
  * caller sees one undifferentiated 401.
@@ -96,7 +97,7 @@ public class OboValidator {
       return Result.refused("unknown_key");
     }
     byte[] input = (parts[0] + "." + parts[1]).getBytes(StandardCharsets.US_ASCII);
-    if (signature.length != 64 || !OboKeys.verify(key.get(), input, signature)) {
+    if (!P256.verify(key.get(), input, signature)) {
       return Result.refused("bad_signature");
     }
     if (claims == null || !claims.isObject() || !keys(claims).equals(OboFormat.CLAIMS)) {

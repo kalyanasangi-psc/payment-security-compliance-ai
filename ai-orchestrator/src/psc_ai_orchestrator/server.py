@@ -54,7 +54,7 @@ from psc_ai_orchestrator.graphs.common import Limits  # noqa: E402
 from psc_ai_orchestrator.runtime import config as config_module  # noqa: E402
 from psc_ai_orchestrator.runtime.api import build_app  # noqa: E402
 from psc_ai_orchestrator.runtime.runs import RunManager  # noqa: E402
-from psc_ai_orchestrator.tokens import TokenStore, load_verification_keys  # noqa: E402
+from psc_ai_orchestrator.tokens import TokenError, TokenStore, load_verification_keys  # noqa: E402
 
 _LOG = logging.getLogger("psc_ai_orchestrator")
 _JWS = re.compile(r"[A-Za-z0-9_-]{2,}\.[A-Za-z0-9_-]{2,}\.[A-Za-z0-9_-]{40,}")
@@ -211,7 +211,12 @@ def build_service(cfg: config_module.Config, *, adapter: Any = None, audit: Any 
         client_context(cfg.tls.ca, cfg.core.client_cert, cfg.core.client_key),
         timeout=cfg.core.timeout_seconds,
     )
-    keys = load_verification_keys(cfg.core.obo_public_key.read_bytes()) if cfg.core.obo_public_key else None
+    keys = None
+    if cfg.core.obo_public_key:
+        try:
+            keys = load_verification_keys(cfg.core.obo_public_key.read_bytes())
+        except (OSError, TokenError) as e:
+            raise config_module.ConfigError(f"core.obo_public_key: {e}") from e
     tools = CoreToolClient(transport, tokens, verification_keys=keys)
     if adapter is None:
         adapter = FakeLlm.from_file(cfg.model.fake_mode, cfg.model.fake_script)
@@ -310,11 +315,10 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     configure_logging()
     try:
-        cfg = config_module.load(args.config)
+        run(config_module.load(args.config))
     except config_module.ConfigError as e:
         _LOG.error("refusing to start: %s", e)
         return 2
-    run(cfg)
     return 0
 
 

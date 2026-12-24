@@ -1,6 +1,6 @@
 package com.psc.core.packregistry.internal;
 
-import com.psc.pack.bundle.Ed25519;
+import com.psc.pack.bundle.PackSignatures;
 import java.io.PrintStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -121,9 +121,12 @@ public final class PackOperatorMain {
     String password = required(env, "PSC_DB_PACK_ADMIN_PASSWORD");
     Path artifacts = Path.of(required(env, "PSC_PACK_ARTIFACT_DIR"));
     var keys =
-        Ed25519.trustedKeys(Files.readAllBytes(Path.of(required(env, "PSC_PACK_TRUSTED_KEYS"))));
+        PackSignatures.trustedKeys(
+            Files.readAllBytes(Path.of(required(env, "PSC_PACK_TRUSTED_KEYS"))));
     return new PackOperator(
-        () -> DriverManager.getConnection(url, user, password), artifacts, Ed25519.verifier(keys));
+        () -> DriverManager.getConnection(url, user, password),
+        artifacts,
+        PackSignatures.verifier(keys));
   }
 
   static boolean devProfile(String activeProfiles) {

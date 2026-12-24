@@ -244,7 +244,7 @@ def record_earlier_call(world: World, run: Run, tool: str, key: str) -> None:
 
 def mutate_token(world: World, run: Run, kind: str) -> str | None:
     core = world.core
-    header: dict[str, Any] = {"alg": "EdDSA", "typ": "obo+jwt", "kid": core.kid}
+    header: dict[str, Any] = {"alg": "ES256", "typ": "obo+jwt", "kid": core.kid}
     claims = core.claims_for(run)
     now = int(time.time())
     if kind == "valid":

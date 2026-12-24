@@ -26,7 +26,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any, TypeVar
 
-from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
+from cryptography.hazmat.primitives.asymmetric.ec import EllipticCurvePublicKey
 from pydantic import BaseModel, ValidationError
 
 from psc_ai_orchestrator import ids, jsonutil
@@ -111,7 +111,7 @@ class CoreToolClient:
         refresh_margin_seconds: float = 120.0,
         sleep: Callable[[float], None] = time.sleep,
         clock: Callable[[], float] = time.time,
-        verification_keys: list[Ed25519PublicKey] | None = None,
+        verification_keys: list[EllipticCurvePublicKey] | None = None,
     ) -> None:
         self._keys = verification_keys
         self._transport = transport

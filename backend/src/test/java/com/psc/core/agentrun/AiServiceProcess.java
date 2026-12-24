@@ -7,6 +7,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import com.psc.core.support.Json;
 import com.psc.core.support.PackFixtures;
 import com.psc.core.support.TestCa;
+import com.psc.pack.crypto.P256;
 import java.io.BufferedReader;
 import java.io.IOException;
 import java.io.InputStreamReader;
@@ -16,14 +17,18 @@ import java.net.ServerSocket;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.security.KeyPair;
+import java.security.PublicKey;
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.Base64;
 import java.util.Collections;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
+import org.springframework.test.context.DynamicPropertyRegistry;
 import tools.jackson.databind.JsonNode;
 
 /**
@@ -48,6 +53,7 @@ final class AiServiceProcess implements AutoCloseable {
   final String thumbprint;
   final Path coreKeyStore;
 
+  private final KeyPair oboKeys = P256.generate();
   private final Path ca;
   private final TestCa.Pem server;
   private final TestCa.Pem client;
@@ -173,6 +179,12 @@ final class AiServiceProcess implements AutoCloseable {
    * for its readiness line.
    */
   void start(String mode, String script) throws IOException, InterruptedException {
+    start(mode, script, oboKeys.getPublic());
+  }
+
+  /** As {@link #start(String, String)}, with {@code trusted} as Core's token verification key. */
+  void start(String mode, String script, PublicKey trusted)
+      throws IOException, InterruptedException {
     Path scriptFile = Files.writeString(dir.resolve("fake-script.json"), script);
     Path config = dir.resolve("ai.toml");
     List<String> write =
@@ -208,6 +220,8 @@ final class AiServiceProcess implements AutoCloseable {
                 String.valueOf(toolPort),
                 "--port",
                 String.valueOf(port),
+                "--obo-public-key",
+                oboPublicKey(trusted).toString(),
                 "--ready-file",
                 dir.resolve("ai.ready.json").toString(),
                 "--fake-mode",
@@ -272,6 +286,21 @@ final class AiServiceProcess implements AutoCloseable {
     assertThat(readiness.path("port").asInt()).as(output()).isEqualTo(port);
     // The service reports the thumbprint of the client certificate Core binds tokens to.
     assertThat(readiness.path("clientCertificateThumbprint").asString()).isEqualTo(thumbprint);
+  }
+
+  /** Core's token signing key for this test; the service gets its public part. */
+  void registerOboKeys(DynamicPropertyRegistry registry) {
+    registry.add("psc.obo.key-id", () -> "e2e-obo-1");
+    registry.add("psc.obo.private-key", () -> P256.encodePrivate(oboKeys.getPrivate()));
+    registry.add("psc.obo.public-key", () -> P256.encodePublic(oboKeys.getPublic()));
+  }
+
+  private Path oboPublicKey(PublicKey key) throws IOException {
+    return Files.writeString(
+        dir.resolve("core-obo.pem"),
+        "-----BEGIN PUBLIC KEY-----\n"
+            + Base64.getMimeEncoder(64, new byte[] {'\n'}).encodeToString(key.getEncoded())
+            + "\n-----END PUBLIC KEY-----\n");
   }
 
   /** The service's stdout and stderr, for failure messages. */

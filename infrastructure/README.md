@@ -185,9 +185,9 @@ IAM narrow that per workload (`k8s/README.md`).
 - **Rendered policies are checked**, not only the templates: `ci-cd/scripts/kms_render_check.py`, with synthetic values.
 
 **Decided 2026-12-24 (D-23)**
-1. **Algorithm.** Every signing key in the manifest is P-256 (`ECDSA_SHA_256`), and the linter now fixes that. The code for OBO tokens
-   and packs still uses Ed25519 and changes next (ADR-0018 amendment 3, ADR-0033 amendment 4). Until then it cannot
-   use these keys.
+1. **Algorithm.** Every signing key in the manifest is P-256 (`ECDSA_SHA_256`), and the linter now fixes that. OBO tokens and
+   packs use P-256 since 2026-12-24 (ADR-0018 amendment 3, ADR-0033 amendment 4), with local keys. A signer that calls
+   KMS, and converts its DER signatures to 64 bytes, is still to be built.
 2. **Rotation status.** The admin of a signing key may read it, because the AWS provider probably asks when it reads a
    key back. We did not find what KMS answers for a signing key; confirm it in the dev account.
 3. **Own root.** The keys are applied from a `kms` root of their own, by `psc-key-admin`, never by a deploy role. The

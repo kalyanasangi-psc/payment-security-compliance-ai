@@ -6,11 +6,16 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import com.psc.core.identityaccess.OboCall;
 import com.psc.core.identityaccess.OboIssuer;
 import com.psc.core.identityaccess.OboToken;
+import com.psc.pack.crypto.P256;
+import java.math.BigInteger;
 import java.security.KeyPair;
 import java.security.KeyPairGenerator;
+import java.security.interfaces.ECPublicKey;
+import java.security.spec.ECGenParameterSpec;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneOffset;
+import java.util.Arrays;
 import java.util.Base64;
 import java.util.List;
 import java.util.Set;
@@ -62,7 +67,7 @@ class OboTokensTest {
     assertThat(token.toString()).doesNotContain(token.value());
     assertThat(token.expiresAt()).isEqualTo(NOW.plus(OboIssuer.LIFETIME));
     ObjectNode header = OboTestTokens.header(token.value());
-    assertThat(header.path("alg").asString()).isEqualTo("EdDSA");
+    assertThat(header.path("alg").asString()).isEqualTo("ES256");
     assertThat(header.path("typ").asString()).isEqualTo("obo+jwt");
     OboCall call = validator.verify(token.value()).call().orElseThrow();
     assertThat(call.tenantId()).isEqualTo(grant.tenantId());
@@ -101,6 +106,9 @@ class OboTokensTest {
     ObjectNode claims = OboTestTokens.claims(valid);
 
     assertThat(reason(tokens.sign(header.deepCopy().put("alg", "none"), claims)))
+        .isEqualTo("bad_algorithm");
+    assertThat(reason(tokens.sign(header.deepCopy().put("alg", "EdDSA"), claims)))
+        .as("the former algorithm")
         .isEqualTo("bad_algorithm");
     assertThat(reason(tokens.sign(header.deepCopy().put("typ", "JWT"), claims)))
         .isEqualTo("wrong_type");
@@ -148,9 +156,58 @@ class OboTokensTest {
             + "."
             + Base64.getUrlEncoder().withoutPadding().encodeToString(signature);
     assertThat(reason(flipped)).isEqualTo("bad_signature");
+    assertThat(reason(withSignature(valid, new byte[64]))).isEqualTo("bad_signature");
+    assertThat(reason(withSignature(valid, new byte[63]))).isEqualTo("malformed");
     assertThat(reason(parts[0] + "." + parts[1])).isEqualTo("malformed");
     assertThat(reason("a".repeat(9000))).isEqualTo("malformed");
     assertThat(reason(null)).isEqualTo("malformed");
+  }
+
+  private static String withSignature(String token, byte[] signature) {
+    return token.substring(0, token.lastIndexOf('.') + 1)
+        + Base64.getUrlEncoder().withoutPadding().encodeToString(signature);
+  }
+
+  /** (r, n - s) is valid too, so a token is identified by its jti, never by its signature. */
+  @Test
+  void aMirroredSignatureIsTheSameToken() {
+    OboToken token = tokens.mint(grant(NOW.plusSeconds(600)));
+    String value = token.value();
+    byte[] raw = Base64.getUrlDecoder().decode(value.substring(value.lastIndexOf('.') + 1));
+    BigInteger order = ((ECPublicKey) P256.generate().getPublic()).getParams().getOrder();
+    BigInteger s = order.subtract(new BigInteger(1, Arrays.copyOfRange(raw, 32, 64)));
+    byte[] tail = s.toByteArray();
+    int skip = Math.max(0, tail.length - 32);
+    Arrays.fill(raw, 32, 64, (byte) 0);
+    System.arraycopy(tail, skip, raw, 64 - (tail.length - skip), tail.length - skip);
+    String mirrored = withSignature(value, raw);
+    assertThat(mirrored).isNotEqualTo(value);
+    assertThat(validator.verify(mirrored).call().orElseThrow().jti()).isEqualTo(token.jti());
+  }
+
+  @Test
+  void onlyP256KeysAreAccepted() throws Exception {
+    KeyPairGenerator p384 = KeyPairGenerator.getInstance("EC");
+    p384.initialize(new ECGenParameterSpec("secp384r1"));
+    KeyPair good = P256.generate();
+    for (KeyPair other :
+        List.of(
+            p384.generateKeyPair(), KeyPairGenerator.getInstance("Ed25519").generateKeyPair())) {
+      assertThatThrownBy(() ->
+              keys(
+                  "prod",
+                  "k1",
+                  P256.encodePrivate(other.getPrivate()),
+                  P256.encodePublic(good.getPublic())))
+          .hasMessageContaining("not P-256");
+      assertThatThrownBy(() ->
+              keys(
+                  "prod",
+                  "k1",
+                  P256.encodePrivate(good.getPrivate()),
+                  P256.encodePublic(other.getPublic())))
+          .hasMessageContaining("not P-256");
+    }
   }
 
   @Test
@@ -158,8 +215,8 @@ class OboTokensTest {
     assertThatThrownBy(() -> keys("prod", "", "", ""))
         .isInstanceOf(IllegalStateException.class)
         .hasMessageContaining("psc.obo.key-id");
-    KeyPair one = KeyPairGenerator.getInstance("Ed25519").generateKeyPair();
-    KeyPair two = KeyPairGenerator.getInstance("Ed25519").generateKeyPair();
+    KeyPair one = P256.generate();
+    KeyPair two = P256.generate();
     String privateOne = Base64.getEncoder().encodeToString(one.getPrivate().getEncoded());
     String publicOne = Base64.getEncoder().encodeToString(one.getPublic().getEncoded());
     String publicTwo = Base64.getEncoder().encodeToString(two.getPublic().getEncoded());
