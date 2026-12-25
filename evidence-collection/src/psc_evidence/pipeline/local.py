@@ -320,26 +320,35 @@ class InMemoryCoreIntake:
             return IntakeResult("rejected", True)
 
     def parsed(
-        self, identity: str, upload_id: UUID, parser_version: str, intermediate_sha256: str
+        self,
+        identity: str,
+        upload_id: UUID,
+        parser_version: str,
+        intermediate_sha256: str,
+        original_sha256: str,
     ) -> IntakeResult:
         with self._lock:
             args: dict[str, object] = {
                 "parserVersion": parser_version,
                 "intermediateSha256": intermediate_sha256,
+                "originalSha256": original_sha256,
             }
             u = self._enter(identity, "parsed", upload_id, args)
             _require(bool(TOOL_VERSION.match(parser_version)), "INVALID_INPUT")
             _require(
-                isinstance(intermediate_sha256, str) and bool(SHA256.match(intermediate_sha256)),
+                all(isinstance(h, str) and SHA256.match(h) for h in (intermediate_sha256, original_sha256)),
                 "INVALID_INPUT",
             )
             if u.stage == "parsed":
                 _require(
-                    parser_version == u.parser_version and intermediate_sha256 == u.intermediate_sha256,
+                    parser_version == u.parser_version
+                    and intermediate_sha256 == u.intermediate_sha256
+                    and original_sha256 == u.received_sha256,
                     "CONFLICTING_OUTCOME",
                 )
                 return IntakeResult(u.stage, False)
             _stage(u, "scanned")
+            _require(original_sha256 == u.received_sha256, "ORIGINAL_HASH_MISMATCH")
             u.stage, u.parser_version, u.intermediate_sha256 = "parsed", parser_version, intermediate_sha256
             return IntakeResult("parsed", True)
 
@@ -472,8 +481,12 @@ class _IdentityView:
     ) -> IntakeResult:
         return self._core.scanned(self._identity, upload_id, scanner_version, verdict, reason)
 
-    def parsed(self, upload_id: UUID, parser_version: str, intermediate_sha256: str) -> IntakeResult:
-        return self._core.parsed(self._identity, upload_id, parser_version, intermediate_sha256)
+    def parsed(
+        self, upload_id: UUID, parser_version: str, intermediate_sha256: str, original_sha256: str
+    ) -> IntakeResult:
+        return self._core.parsed(
+            self._identity, upload_id, parser_version, intermediate_sha256, original_sha256
+        )
 
     def accepted(self, upload_id: UUID, cleaned: Cleaned) -> IntakeResult:
         return self._core.accepted(self._identity, upload_id, cleaned)

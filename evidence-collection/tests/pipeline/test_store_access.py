@@ -14,7 +14,7 @@ from conftest import World
 from malicious_corpus import eicar, substituted_intermediate
 
 from psc_evidence.pipeline.local import LocalObjectStore
-from psc_evidence.pipeline.ports import Message, ObjectInfo, Stage
+from psc_evidence.pipeline.ports import Message, ObjectInfo, Stage, StoreUnavailableError
 from psc_evidence.pipeline.stages import STAGES, Pipeline, dlp, submit
 
 _MANIFEST = Path(__file__).parents[3] / "infrastructure" / "policies" / "s3" / "manifest.json"
@@ -126,6 +126,39 @@ def test_a_repeated_report_does_not_write_the_evidence_again(world: World) -> No
     world.core.unavailable_calls = 1  # Core cannot be reached for the first "accepted"
     assert dlp(_as_role(world, Stage.DLP, refused), message).status == "accepted"
     assert refused == [] and len(world.evidence.keys()) == 1
+
+
+def test_an_evidence_write_that_worked_but_reported_an_error(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    refused: list[str] = []
+    message = _dlp_message(world, refused)
+    put, keys = world.evidence.put, []
+
+    def uncertain(key: str, data: bytes, content_type: str) -> None:
+        put(key, data, content_type)
+        keys.append(key)
+        if len(keys) == 1:
+            raise StoreUnavailableError("answer lost")
+
+    monkeypatch.setattr(world.evidence, "put", uncertain)
+    assert dlp(_as_role(world, Stage.DLP, refused), message).status == "accepted"
+    assert refused == [] and len(set(keys)) == 2
+    assert world.evidence.keys() == [keys[1]]  # the uncertain object is gone
+
+
+def test_a_repeated_parse_report_needs_no_more_either(world: World) -> None:
+    refused: list[str] = []
+    upload_id, key = world.upload(b"a,b\n1,2\n", "text/csv")
+    submit(world.pipeline, upload_id, key)
+    for stage in Stage:
+        message = world.queue.receive(stage)
+        assert message is not None
+        if stage is Stage.PARSE:
+            world.core.unavailable_calls = 1  # Core cannot be reached for the first "parsed"
+        outcome = STAGES[stage](_as_role(world, stage, refused), message)
+    assert outcome.status == "accepted" and refused == []
+    assert world.intermediate.keys() == [] and world.quarantine.keys() == []
 
 
 def test_the_policy_store_refuses_what_the_policy_refuses(world: World) -> None:

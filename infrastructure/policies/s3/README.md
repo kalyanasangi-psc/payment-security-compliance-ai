@@ -34,8 +34,9 @@ The pipeline's own tests run each stage with only the object actions in the mani
 - Sign the browser upload as `psc-upload`. Core creates that upload today, so Core must assume this role for it; signed
   as `psc-core` it is refused.
 - Send `If-None-Match: *` with every write to intermediate and evidence. A retry whose first attempt had succeeded
-  gets 412. The DLP stage cannot read evidence to check. Before the first `accepted` report it may use a new key;
-  after it, it repeats only the report (built), because Core refuses the same upload with another key.
+  gets 412. The DLP stage cannot read evidence to check. Before the first `accepted` report it uses a new key
+  for every attempt and deletes the uncertain one; after it, it repeats only the report (both built), because Core
+  refuses the same upload with another key.
 - Write evidence with a single `PutObject`, naming the tenant key by its full ARN and sending the `tenant` and
   `purpose` encryption context. Multipart uploads are refused.
 - Expect 403, not 404, for a missing object, because the stages may not list the bucket.

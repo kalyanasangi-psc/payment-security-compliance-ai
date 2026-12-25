@@ -19,7 +19,7 @@ import re
 import time
 from collections import OrderedDict
 from collections.abc import Callable, Iterator
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, BinaryIO, Literal, Protocol
@@ -461,7 +461,7 @@ def _parse_body(p: Pipeline, u: _Upload, intake: CoreIntake, cleanup: _Cleanup) 
     intermediate_key = f"{u.prefix}parsed-{uuid4().hex}"
     p.intermediate.put(intermediate_key, envelope, "application/json")
     cleanup.on_error(lambda: p.intermediate.delete(intermediate_key))
-    parsed = intake.parsed(u.upload_id, PARSER_VERSION, intermediate_sha256)
+    parsed = intake.parsed(u.upload_id, PARSER_VERSION, intermediate_sha256, sha256)
     return _forward(
         p,
         Stage.PARSE,
@@ -521,11 +521,8 @@ def _dlp_body(p: Pipeline, u: _Upload, intake: CoreIntake, cleanup: _Cleanup) ->
         transformations.append(Transformation("ocr", OCR_TOOL, ocr_version, parsed_at))
     if redacted:
         transformations.append(Transformation("redact", DLP_TOOL, p.dlp.ruleset_version, p.clock()))
-    # One key and one report per invocation: a retry repeats the same put and the same call, so a
-    # report that reached Core before a lost response is replayed as a no-op.
-    key = f"{u.prefix}{uuid4()}"
-    cleaned = Cleaned(
-        object_key=key,
+    report = Cleaned(
+        object_key="",  # set once the object is stored
         integrity_sha256=hashlib.sha256(cleaned_bytes).hexdigest(),
         classification=CLASSIFICATION,
         dlp_outcome=DlpOutcome.REDACTED if redacted else DlpOutcome.CLEAN,
@@ -536,19 +533,40 @@ def _dlp_body(p: Pipeline, u: _Upload, intake: CoreIntake, cleanup: _Cleanup) ->
         original_sha256=original_sha256,
         input_sha256=input_sha256,
     )
-    cleanup.evidence_key = key
+    stored: Cleaned | None = None
+    unanswered = False
 
-    stored = False
+    def store() -> Cleaned:
+        # A new key per attempt: the bucket refuses a second write to a key, and a write that
+        # reported an error may still have succeeded. Core knows none of these keys yet.
+        key = f"{u.prefix}{uuid4()}"
+        try:
+            p.evidence.put(key, cleaned_bytes, "application/json")
+        except Exception:
+            if not _best_effort(lambda: p.evidence.delete(key)):
+                _LOG.warning("upload %s: an unreported evidence object may remain", u.upload_id)
+            raise
+        cleanup.evidence_key = key
+        return replace(report, object_key=key)
 
     def deliver() -> StageOutcome:
-        nonlocal stored
-        if not stored:  # a retry repeats only the report: the bucket refuses a second write
-            p.evidence.put(key, cleaned_bytes, "application/json")
-            stored = True
+        nonlocal stored, unanswered
+        if stored is None:
+            stored = store()
+        # From here a retry repeats this very report, so one that reached Core before its answer
+        # was lost is replayed as a no-op.
+        key = stored.object_key
         try:
-            intake.accepted(u.upload_id, cleaned)
-        except IntakeRefusedError:
-            _best_effort(lambda: p.evidence.delete(key))  # not recorded: remove our copy
+            intake.accepted(u.upload_id, stored)
+        except IntakeUnavailableError:
+            unanswered = True
+            raise
+        except IntakeRefusedError as e:
+            # Not recorded: remove our copy. After an unanswered attempt Core may have recorded it
+            # all the same; then only "rejected or failed" (UPLOAD_TERMINAL) proves otherwise, and
+            # any other refusal is left to _fail, which asks Core first.
+            if not unanswered or e.code == "UPLOAD_TERMINAL":
+                _best_effort(lambda: p.evidence.delete(key))
             raise
         cleanup.evidence_key = None
         _delete_upload_objects(p, Stage.DLP, u)

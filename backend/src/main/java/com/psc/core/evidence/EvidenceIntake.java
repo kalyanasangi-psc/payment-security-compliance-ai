@@ -110,8 +110,11 @@ public interface EvidenceIntake {
    * The parser wrote its intermediate output.
    *
    * @param intermediateSha256 SHA-256 of that output, which the DLP stage's input must match
+   * @param originalSha256 SHA-256 of the original the parser read, which must be the scanned one
+   *     ({@code ORIGINAL_HASH_MISMATCH} otherwise)
    */
-  Result parsed(UUID uploadId, String parserVersion, String intermediateSha256);
+  Result parsed(
+      UUID uploadId, String parserVersion, String intermediateSha256, String originalSha256);
 
   /**
    * The DLP stage stored the cleaned content: creates the evidence record, version and mappings.

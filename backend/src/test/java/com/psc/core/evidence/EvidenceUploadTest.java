@@ -220,7 +220,7 @@ class EvidenceUploadTest extends IntegrationTest {
     intake.scanned(uploadId, "scanner-1.0.0", EvidenceIntake.Verdict.CLEAN, null);
     assertThat(EvidenceFlow.status(uploader, uploadId).path("stage").asString())
         .isEqualTo("parsing");
-    intake.parsed(uploadId, "parser-1.0.0", EvidenceFlow.intermediate(uploadId));
+    intake.parsed(uploadId, "parser-1.0.0", EvidenceFlow.intermediate(uploadId), hash);
     assertThat(EvidenceFlow.status(uploader, uploadId).path("stage").asString()).isEqualTo("dlp");
     assertThat(requirement(uploader, assessmentId, "SDS-1.1").path("evidenceCollection").asString())
         .isEqualTo("not_requested");
@@ -302,7 +302,7 @@ class EvidenceUploadTest extends IntegrationTest {
 
     // Out of order: parsed before scanned.
     assertRefused(
-        () -> intake.parsed(uploadId, "parser-1.0.0", EvidenceFlow.intermediate(uploadId)),
+        () -> intake.parsed(uploadId, "parser-1.0.0", EvidenceFlow.intermediate(uploadId), hash),
         "STAGE_ORDER");
     assertThat(intake.received(uploadId, hash, SIZE).changed()).isTrue();
     // Same outcome replayed: no-op. A conflicting hash: refused.
@@ -319,7 +319,7 @@ class EvidenceUploadTest extends IntegrationTest {
     assertThat(
             intake.scanned(uploadId, "scanner-1.0.0", EvidenceIntake.Verdict.CLEAN, null).changed())
         .isFalse();
-    intake.parsed(uploadId, "parser-1.0.0", EvidenceFlow.intermediate(uploadId));
+    intake.parsed(uploadId, "parser-1.0.0", EvidenceFlow.intermediate(uploadId), hash);
     UUID evidenceId =
         intake.accepted(uploadId, EvidenceFlow.cleaned(tenant, uploadId)).evidenceId();
     // Accepted again with the same content: no-op with the same record.

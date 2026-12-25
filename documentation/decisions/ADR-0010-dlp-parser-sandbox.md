@@ -1,6 +1,6 @@
 # ADR-0010 — Untrusted content pipeline: quarantine, scanner, microVM parser, independent DLP stage
 
-| Status | **Approved** 2026-11-30 at Checkpoint B (D-03, `planning/APPROVAL_DECISIONS.md`) · rev 3 · amendments 1–3 approved 2026-12-07, amendment 4 on 2026-12-10, amendment 5 on 2026-12-24, amendment 6 on 2026-12-25 |
+| Status | **Approved** 2026-11-30 at Checkpoint B (D-03, `planning/APPROVAL_DECISIONS.md`) · rev 3 · amendments 1–3 approved 2026-12-07, amendment 4 on 2026-12-10, amendment 5 on 2026-12-24, amendments 6 and 7 on 2026-12-25 |
 |---|---|
 | Sources | P07-S35, P09-S49, C-06, C-07, R-06 |
 
@@ -176,10 +176,31 @@ bucket policies refuse that read, so every upload would have failed on S3.
 - **Unscanned content with a clean scan record.** Someone who overwrites the quarantined file after the scan, forges the
   parse message with the new file's hash, and then intercepts the DLP message and puts the old hash back, gets the new file
   accepted. It passes the parser and DLP, but not the malware scan, and its provenance names the wrong original. The
-  DLP stage's second read made this harder. *Proposed, not approved:* the parser reports the hash of the original it
-  read with `parsed`, and Core compares it with the receipt. This changes the pipeline contract.
+  DLP stage's second read made this harder. Closed by amendment 7.
 - **Original left behind.** A forged last segment in the quarantine key makes the DLP stage delete a file that does not
   exist, so the original stays until the lifecycle rule. The sweep (amendment 5) must therefore also cover accepted uploads.
 
 **Required of the `sqs` module.** Queue policies that let only the right role send to **and receive from** each queue, or
 signed messages (amendment 3 residual). One of them must be in place before the pipeline runs on AWS.
+
+## Amendment 7 — The parser reports which original it read (approved 2026-12-25)
+
+| Status | **Approved** 2026-12-25 by the product owner |
+|---|---|
+
+`parsed` gets a third required field, `originalSha256`: the hash of the bytes the parser read. Core compares it with the
+hash recorded on receipt and refuses another one (`ORIGINAL_HASH_MISMATCH`), so the upload never reaches the DLP stage.
+This closes the first residual of amendment 6: forged stage messages can no longer pass off unscanned content under the
+scanned file's hash. A replay that names another original is refused as `CONFLICTING_OUTCOME`.
+
+Core stores nothing new, so there is no migration. Core and the parser must be deployed together; nothing is deployed yet.
+
+**Unchanged.** A compromised parser can still report the expected hash (TM-07). Tampering with the queues can still make
+uploads fail or leave an original behind, so the requirement on the `sqs` module stays.
+
+**Residuals (security review, 2026-12-25).** Both need someone who can overwrite the quarantined file.
+- The binding starts at the scan. A file replaced before it is scanned and accepted normally, but the provenance names
+  the original uploader. Only create-only uploads would prevent this (`infrastructure/policies/s3/README.md`).
+- The hash does not cover the content type. The same bytes stored again with another type are parsed differently, which
+  can cost the DLP stage context. *To decide with the S3 adapters:* the parser reports the type it used and Core compares
+  it with the upload record.

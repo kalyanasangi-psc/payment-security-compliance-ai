@@ -84,7 +84,10 @@ class PipelineIntakeController {
 
   record ScannedBody(@NotNull String scannerVersion, @NotNull WireVerdict verdict, String reason) {}
 
-  record ParsedBody(@NotNull String parserVersion, @NotNull String intermediateSha256) {}
+  record ParsedBody(
+      @NotNull String parserVersion,
+      @NotNull String intermediateSha256,
+      @NotNull String originalSha256) {}
 
   record TransformationBody(
       @NotNull String step, @NotNull String tool, @NotNull String version, @NotNull Instant at) {}
@@ -138,7 +141,10 @@ class PipelineIntakeController {
   StageResult parsed(
       PipelineCaller caller, @PathVariable UUID uploadId, @Valid @RequestBody ParsedBody body) {
     return call(
-        caller, () -> intake.parsed(uploadId, body.parserVersion(), body.intermediateSha256()));
+        caller,
+        () ->
+            intake.parsed(
+                uploadId, body.parserVersion(), body.intermediateSha256(), body.originalSha256()));
   }
 
   @PostMapping("/accepted")

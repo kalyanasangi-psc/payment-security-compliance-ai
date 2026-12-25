@@ -145,20 +145,20 @@ Pre-requisites still open: B-03 launch geography (needed for 1.7), ADR-0014 IaC 
 - Deleting the L3 branch after #18 closed #19 instead of retargeting it, because the repository does not delete merged branches automatically. The branch was restored, #19 reopened and retargeted to `main`, and its CI re-run passed before the merge.
 - For the later PRs, each next PR was retargeted to `main` before its base branch was deleted. All 1.7 branches are deleted.
 
-### 1.5c-2 preparation — The DLP stage no longer reads the original: **Committed locally, not merged (2026-12-25)**
+### 1.5c-2 preparation — The DLP stage no longer reads the original; the parser reports which one it read: **Committed locally, not merged (2026-12-25)**
 
 | Item | Result |
 |---|---|
-| Decision | ADR-0010 amendment 6, approved 2026-12-25 |
-| Change | The DLP stage reports the scanner's hash from the message instead of hashing the quarantined original again. Core compares it with the recorded hash, as before. No change in Core |
+| Decision | ADR-0010 amendments 6 and 7, approved 2026-12-25 |
+| Change | The DLP stage reports the scanner's hash from the message instead of hashing the quarantined original again. Core compares it with the recorded hash, as before. **Amendment 7:** `parsed` also carries the hash of the original the parser read, and Core refuses another one than the scanned original. No migration |
 | Given up | An original swapped or deleted after the parse no longer fails the upload. It cannot change the evidence |
-| **Residual, decision needed** | Someone who can overwrite the quarantined file and tamper with both later queues could get unscanned content accepted. The second read made that harder. Proposed: the parser reports the original's hash and Core checks it (contract change). In any case the `sqs` module must restrict who sends and receives (ADR-0010 amendment 6, TM-65) |
-| Also fixed | A repeated `accepted` report wrote the evidence object again, which the bucket policy refuses. Now only the report is repeated |
-| Tests | `test_store_access.py` runs each stage with only the object actions of the reviewed S3 manifest, on success and failure paths; it fails on the old code. The old test for a swap before DLP now checks that the swapped bytes never reach the evidence. New: a forged original hash is refused by Core, on acceptance and on rejection; a message without a hash fails |
-| Security review | `security-reviewer`: 1 medium (the residual above), 1 low-medium (an original can be left behind; recorded), 3 low, fixed, and 1 note on the test double's check order, not changed. The fixes were not reviewed again |
-| Checks | Every `make ci` target passed locally, in parallel parts. After the review fixes, the evidence collection suite (174 tests), the two Core pipeline test classes (11 tests, one end to end with the real Python stages), and the document, infrastructure, secret and code scans passed again. Not run: GitHub CI, anything against AWS |
+| Still open | Forged queue messages can make uploads fail or leave an original behind. The `sqs` module must restrict who sends to and receives from each queue, or messages must be signed (TM-65). Someone who can overwrite the quarantined file could replace it before the scan (wrong uploader in the provenance) or change its content type (ADR-0010 amendment 7, residuals) |
+| Also fixed | A repeated `accepted` report wrote the evidence object again, which the bucket policy refuses. Now only the report is repeated. A lock conflict in Core (`CONCURRENT_UPDATE`) was taken as a final refusal although the contract says to retry, and could delete an evidence object that Core then recorded; it is retried now, and after an unanswered report nothing is deleted before Core has recorded the failure. A first write that worked but reported an error no longer blocks the retry |
+| Tests | `test_store_access.py` runs each stage with only the object actions of the reviewed S3 manifest, on success and failure paths; it fails on the old code. The old test for a swap before DLP now checks that the swapped bytes never reach the evidence. New: a forged original hash is refused by Core, on acceptance and on rejection; a message without a hash fails. The attack from the review (original replaced after the scan, forged parse message) is refused by Core at `parsed`, in Python and Java |
+| Security review | `security-reviewer`: amendment 6: 1 medium (unscanned content through forged messages; closed by amendment 7), 1 low-medium (an original can be left behind; recorded), 3 low, fixed, and 1 note on the test double's check order, not changed. Amendment 7: no way found to get unscanned content accepted; 1 medium (the deleted evidence object above, older code), fixed; 4 low, fixed, except the content type, which is recorded as a residual. These last fixes were not reviewed again |
+| Checks | Every `make ci` target passed locally, in parallel parts. The backend suite (595 tests, one of them end to end with the real Python stages) broke off once, because a second local test run deleted its result files; run again alone, it passed. The evidence collection suite (181 tests) and the document, infrastructure, secret and code scans passed again after the last fixes. Not run: GitHub CI, anything against AWS |
 
-### Increment 1.7 I1, part 5 — Evidence storage module: **Committed locally, not merged (2026-12-25)**
+### Increment 1.7 I1, part 5 — Evidence storage module: **Merged (2026-12-25; PR #65, merge `7c850da`)**
 
 | Item | Result |
 |---|---|

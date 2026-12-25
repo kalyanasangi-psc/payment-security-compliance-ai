@@ -39,6 +39,7 @@ from psc_evidence.pipeline.ports import (
 
 _MAX_RESPONSE = 64 * 1024
 _RETRYABLE = frozenset({408, 425, 429})
+_CONTENTION = "CONCURRENT_UPDATE"  # a 409 that decides nothing: the contract says retry
 _PATH = "/internal/evidence/uploads/{upload}/{operation}"
 
 
@@ -73,8 +74,14 @@ class HttpsCoreIntake:
         body = {"scannerVersion": scanner_version, "verdict": verdict.value, "reason": reason}
         return self._post(upload_id, "scanned", body)
 
-    def parsed(self, upload_id: UUID, parser_version: str, intermediate_sha256: str) -> IntakeResult:
-        body = {"parserVersion": parser_version, "intermediateSha256": intermediate_sha256}
+    def parsed(
+        self, upload_id: UUID, parser_version: str, intermediate_sha256: str, original_sha256: str
+    ) -> IntakeResult:
+        body = {
+            "parserVersion": parser_version,
+            "intermediateSha256": intermediate_sha256,
+            "originalSha256": original_sha256,
+        }
         return self._post(upload_id, "parsed", body)
 
     def accepted(self, upload_id: UUID, cleaned: Cleaned) -> IntakeResult:
@@ -149,6 +156,8 @@ def _result(status: int, data: bytes) -> IntakeResult:
         if not (isinstance(code, str) and code):
             # Not Core's refusal (Core always sends a problem code): a proxy or gateway answered.
             raise IntakeUnavailableError(f"core intake status {status} without a problem code")
+        if code == _CONTENTION:
+            raise IntakeUnavailableError("core intake: concurrent update")
         raise IntakeRefusedError(code)
     if not isinstance(body, dict) or not isinstance(body.get("stage"), str):
         raise IntakeUnavailableError("core intake response malformed")
