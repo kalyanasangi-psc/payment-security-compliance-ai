@@ -183,7 +183,7 @@ The platform's own PCI DSS / TPSP scope is assessed formally **before the first 
 | Knowledge and RAG | Core retrieval with tenant + ABAC predicates; enumeration not RAG | ADR-0005, D13 |
 | LLM gateway | Bedrock-only; geography policy; fair share of quota | ADR-0004, ADR-0026, D24 |
 | Workflow reliability | Core-started runs, content-free encrypted checkpoints, idempotency, DLQs, budgets | ADR-0003, ADR-0002 |
-| Quotas and fairness | PostgreSQL counters; per-tenant semaphores; FIFO group = tenant | ADR-0026 |
+| Quotas and fairness | PostgreSQL counters; per-tenant semaphores; message group = tenant (ingestion: standard queues, ADR-0010 amendment 8) | ADR-0026 |
 | Connectors and egress | Secrets per connection; SSRF-safe proxy; sandboxed rendering | ADR-0023 |
 | Testing isolation | Signed jobs, no return path, per-task SG, ownership proofs, two-person authorization | ADR-0012, ADR-0022 |
 | Audit | Merkle batches every 5 min anchored to Object Lock in log archive; platform chain | ADR-0017 |

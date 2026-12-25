@@ -1,6 +1,6 @@
 # ADR-0010 — Untrusted content pipeline: quarantine, scanner, microVM parser, independent DLP stage
 
-| Status | **Approved** 2026-11-30 at Checkpoint B (D-03, `planning/APPROVAL_DECISIONS.md`) · rev 3 · amendments 1–3 approved 2026-12-07, amendment 4 on 2026-12-10, amendment 5 on 2026-12-24, amendments 6 and 7 on 2026-12-25 |
+| Status | **Approved** 2026-11-30 at Checkpoint B (D-03, `planning/APPROVAL_DECISIONS.md`) · rev 3 · amendments 1–3 approved 2026-12-07, amendment 4 on 2026-12-10, amendment 5 on 2026-12-24, amendments 6–8 on 2026-12-25 |
 |---|---|
 | Sources | P07-S35, P09-S49, C-06, C-07, R-06 |
 
@@ -204,3 +204,27 @@ uploads fail or leave an original behind, so the requirement on the `sqs` module
 - The hash does not cover the content type. The same bytes stored again with another type are parsed differently, which
   can cost the DLP stage context. *To decide with the S3 adapters:* the parser reports the type it used and Core compares
   it with the upload record.
+
+## Amendment 8 — Standard queues, restricted by queue policies (approved 2026-12-25)
+
+| Status | **Approved** 2026-12-25 by the product owner (plan of the `sqs` module) |
+|---|---|
+
+1. **Standard queues instead of FIFO** (LLD §8.1, ADR-0026). S3 cannot send its events to a FIFO queue. In a FIFO queue
+   grouped by tenant, one file being parsed would also hold back all other files of that tenant. The order is not needed:
+   uploads are independent, and Core checks the order of the stages.
+2. **Fairness.** The parse and DLP messages carry the tenant as message group. On standard queues SQS then prefers other
+   tenants when one has most of the messages in flight ("fair queues"). It sets no limit per tenant. AWS documents no way for S3 to set the group,
+   so the scan queue has no such fairness. The upload limits in Core that ADR-0026 plans are the control there.
+3. **Access.** Each queue policy names one sender and one receiver and denies everyone else
+   (`infrastructure/policies/sqs`). This is meant to meet the requirement of amendment 6, once it is applied and proven in the dev account. **Messages are not signed**, which closes that
+   residual of amendment 3: a signature would only guard against the same roles that may send, and these can report
+   false results to Core anyway (TM-07).
+
+**Given up.** FIFO's duplicate filter. It covers five minutes only, so the stages must handle duplicates either way.
+
+**Required before the pipeline runs on AWS**
+- **Duplicates.** A repeated DLP message is dead-lettered today as a conflict, with an operator alert. Core must tell a
+  repeat of finished work from a wrong order (also open since amendment 3).
+- **Stuck uploads.** A lost or expired message, or one that SQS moves to a dead-letter queue, leaves the upload without an
+  outcome. The sweep of amendment 5 must cover these cases and report the upload as `failed`.

@@ -21,7 +21,7 @@ flowchart TB
     AZ --> S3P["S3 tenant prefix + tenant key"]
     S3P --> KA["KMS key A + replica"]
     S3P --> KB["KMS key B + replica"]
-    AZ --> QUE["Queue messages: server-set tenant, FIFO group = tenant"]
+    AZ --> QUE["Queue messages: server-set tenant, message group = tenant"]
     AZ --> CKP["Checkpoint threads minted by Core, tenant-encrypted"]
     AZ --> LOGS["Logs tagged by tenant, scrubbed"]
     AZ --> QUOTA["Per-tenant quotas and fair share"]

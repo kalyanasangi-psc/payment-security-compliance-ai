@@ -145,14 +145,26 @@ Pre-requisites still open: B-03 launch geography (needed for 1.7), ADR-0014 IaC 
 - Deleting the L3 branch after #18 closed #19 instead of retargeting it, because the repository does not delete merged branches automatically. The branch was restored, #19 reopened and retargeted to `main`, and its CI re-run passed before the merge.
 - For the later PRs, each next PR was retargeted to `main` before its base branch was deleted. All 1.7 branches are deleted.
 
-### 1.5c-2 preparation — The DLP stage no longer reads the original; the parser reports which one it read: **Committed locally, not merged (2026-12-25)**
+### Increment 1.7 I1, part 6 — Queue module: **Committed locally, not merged (2026-12-25)**
+
+| Item | Result |
+|---|---|
+| Scope | `infrastructure/modules/sqs`: the scan, parse and DLP queues, each with a dead-letter queue, and the quarantine bucket's event notification. `modules/network` outputs the SQS endpoint id. Nothing is created in AWS |
+| Queue policies | `infrastructure/policies/sqs`, checked by `sqs_policy_lint.py` (exact statements, AWS quotas) and `sqs_render_check.py`. One sender and one receiver per queue; everyone else is denied. Nobody can read or replay dead letters yet |
+| Approved with the plan | ADR-0010 amendment 8: standard queues instead of FIFO, because S3 cannot send to a FIFO queue; no signed messages |
+| Needed before the pipeline runs on AWS | The queue code in the evidence service; Core telling a repeated message from a wrong order; the 24-hour sweep, also for uploads whose message was lost or dead-lettered; an approved way to replay dead letters (ALARMS G-01) |
+| Tests | 16 mocked runs (13 refused inputs), 11 linter and render tests, 6 rendered policies match the templates |
+| Security review | `security-reviewer`: 0 critical, 0 high, 2 medium, 8 low. Medium: a queue existed for a moment without its policy (fixed: the policy is set when the queue is created); AWS may refuse some of the denied actions (first item of the dev-account checklist). Low: fixed or documented. New finding: S3's events hold the uploader's IP address, so the plan's statement that messages hold only ids, keys and hashes was wrong for the scan queue. The fixes were not reviewed again |
+| Checks | Every `make ci` target ran locally, in parallel parts, and passed (backend 595 tests), except the format check of `ci-cd/scripts`, which found two errors. After fixing them and the review findings, the script, infrastructure, document, secret and code scans passed again. Not run: GitHub CI, anything against AWS |
+
+### 1.5c-2 preparation — The DLP stage no longer reads the original; the parser reports which one it read: **Merged (2026-12-25; PR #66, merge `a3425ac`)**
 
 | Item | Result |
 |---|---|
 | Decision | ADR-0010 amendments 6 and 7, approved 2026-12-25 |
 | Change | The DLP stage reports the scanner's hash from the message instead of hashing the quarantined original again. Core compares it with the recorded hash, as before. **Amendment 7:** `parsed` also carries the hash of the original the parser read, and Core refuses another one than the scanned original. No migration |
 | Given up | An original swapped or deleted after the parse no longer fails the upload. It cannot change the evidence |
-| Still open | Forged queue messages can make uploads fail or leave an original behind. The `sqs` module must restrict who sends to and receives from each queue, or messages must be signed (TM-65). Someone who can overwrite the quarantined file could replace it before the scan (wrong uploader in the provenance) or change its content type (ADR-0010 amendment 7, residuals) |
+| Still open | Forged queue messages can make uploads fail or leave an original behind. Queue policies now restrict who sends and receives (entry above; TM-65). Someone who can overwrite the quarantined file could replace it before the scan (wrong uploader in the provenance) or change its content type (ADR-0010 amendment 7, residuals) |
 | Also fixed | A repeated `accepted` report wrote the evidence object again, which the bucket policy refuses. Now only the report is repeated. A lock conflict in Core (`CONCURRENT_UPDATE`) was taken as a final refusal although the contract says to retry, and could delete an evidence object that Core then recorded; it is retried now, and after an unanswered report nothing is deleted before Core has recorded the failure. A first write that worked but reported an error no longer blocks the retry |
 | Tests | `test_store_access.py` runs each stage with only the object actions of the reviewed S3 manifest, on success and failure paths; it fails on the old code. The old test for a swap before DLP now checks that the swapped bytes never reach the evidence. New: a forged original hash is refused by Core, on acceptance and on rejection; a message without a hash fails. The attack from the review (original replaced after the scan, forged parse message) is refused by Core at `parsed`, in Python and Java |
 | Security review | `security-reviewer`: amendment 6: 1 medium (unscanned content through forged messages; closed by amendment 7), 1 low-medium (an original can be left behind; recorded), 3 low, fixed, and 1 note on the test double's check order, not changed. Amendment 7: no way found to get unscanned content accepted; 1 medium (the deleted evidence object above, older code), fixed; 4 low, fixed, except the content type, which is recorded as a residual. These last fixes were not reviewed again |

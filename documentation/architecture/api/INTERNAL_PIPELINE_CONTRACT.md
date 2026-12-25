@@ -1,6 +1,6 @@
 # Internal pipeline contract (Core intake)
 
-Status: **draft for review**, increment 1.5c-1 | ADR-0010 rev 3 (amendments 1–7), ADR-0034 (listener pattern)
+Status: **draft for review**, increment 1.5c-1 | ADR-0010 rev 3 (amendments 1–8), ADR-0034 (listener pattern)
 
 This is the HTTP contract between the evidence pipeline stages (scanner, parser, DLP) and Core's
 `EvidenceIntake`. It is internal: it is **not** part of `openapi-core.yaml`, it is served only on
@@ -147,6 +147,7 @@ when every stage is honest. What they rely on, and what they do not cover:
   stages.
 - Forged stage messages cannot get content accepted that was not scanned, because `parsed` names the original the
   parser read (ADR-0010 amendment 7). They can still make an upload fail or leave its original undeleted.
+  On AWS the queue policies let one role send to each queue (`infrastructure/policies/sqs`).
 - The binding starts at the scan, not at the upload. A file replaced before the scan is scanned and accepted
   normally, and the provenance names the original uploader.
 - The hashes do not cover the object's content type. Rewriting the same bytes with another type changes how the

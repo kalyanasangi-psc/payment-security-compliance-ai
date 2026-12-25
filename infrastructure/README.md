@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| Status | **Design, with the first modules written.** `modules/network`, `modules/kms` and `modules/s3-evidence` exist; nothing has been planned or applied against AWS, and nothing is until the accounts are approved. OpenTofu runs locally and in CI without AWS access: `fmt`, `validate` and mocked tests (ADR-0014, D-22) |
+| Status | **Design, with the first modules written.** `modules/network`, `modules/kms`, `modules/s3-evidence` and `modules/sqs` exist; nothing has been planned or applied against AWS, and nothing is until the accounts are approved. OpenTofu runs locally and in CI without AWS access: `fmt`, `validate` and mocked tests (ADR-0014, D-22) |
 | Tool | **OpenTofu** (D-22). The layout, contracts and rules below use only features Terraform supports too (ADR-0014) |
 | Open inputs | Exact primary, DR and third regions (Europe first, D-21; proposal in ADR-0024 rev 3), AWS accounts and budget (PO question 4), HLD-O7 (RDS or Aurora Global). Decided: workload CA is AWS Private CA in general-purpose mode with complete CRLs (ADR-0018 amendment 2) |
 | Sources | HLD §7, ADR-0008, ADR-0010, ADR-0011, ADR-0012, ADR-0013, ADR-0014, ADR-0021, ADR-0023, ADR-0024, ADR-0030, `.claude/rules/infrastructure.md` |
@@ -18,6 +18,8 @@
 | `modules/kms/` | 1.7 I1 | The cell's service and signing keys, from `policies/kms`; no tenant keys |
 | `policies/s3/` | 1.7 I1 | Bucket policies of the evidence pipeline, and their linter (`make infra-check`) |
 | `modules/s3-evidence/` | 1.7 I1 | The quarantine, intermediate and evidence buckets, from `policies/s3` |
+| `policies/sqs/` | 1.7 I1 | Queue policies of the evidence pipeline, and their linter (`make infra-check`) |
+| `modules/sqs/` | 1.7 I1 | The scan, parse and DLP queues with their dead-letter queues, from `policies/sqs` |
 
 `make iac-check` runs the code rules (`ci-cd/scripts/iac_lint.py`), `fmt`, `validate` and the tests with an
 empty environment and a mocked provider, so it has no AWS credentials to use.
@@ -29,7 +31,7 @@ empty environment and a mocked provider, so it has no AWS credentials to use.
 ```
 infrastructure/
   README.md                  this document
-  policies/                  reviewed policy data (KMS and S3 now; SCPs, IAM boundaries, endpoint policies later)
+  policies/                  reviewed policy data (KMS, S3 and SQS now; SCPs, IAM boundaries, endpoint policies later)
   k8s/                       cluster manifests applied after the cluster exists
   modules/                   reusable modules, no provider configuration, no state
     network/                 VPC (3 AZ), subnets per group (alb, app, parser, endpoint, db-business, db-checkpoint), VPC endpoints
@@ -37,7 +39,7 @@ infrastructure/
     data/                    business and checkpoint databases (separate instances and security groups, ADR-0021 rev 2), parameter groups with role defaults
     kms/                     tenant-key provisioning role, cell, quarantine and signing keys from policies/kms
     s3-evidence/             quarantine and intermediate (unversioned, short-lived), evidence (tenant keys); no replication yet (ADR-0024 rev 4)
-    sqs/                     queues with dead-letter queues and message binding (1.5c-2)
+    sqs/                     the pipeline's queues with dead-letter queues, and the quarantine bucket's events
     edge/                    ALB (target type ip) with customer and admin listeners, WAF (ADR-0011)
     identity/                Cognito pool and IdP registration from configuration (ADR-0024 §5)
     observability/           ADOT collector, log groups, alarms from documentation/operations/ALARMS.md
@@ -260,6 +262,27 @@ needs the policy applied again.
 
 **To confirm in the dev account:** the list in `policies/s3/README.md`, real expiry times, and an upload from the
 portal's origin and from a foreign one.
+
+### The queue module
+
+Who may send and receive is in `policies/sqs/README.md`. The queues themselves:
+
+| | Scan | Parse | DLP | Dead-letter queues |
+|---|---|---|---|---|
+| Messages kept | 4 days | 4 days | 4 days | 14 days; for messages moved by SQS, counted from the first sending |
+| Hidden after a receive | 5 min | 15 min | 5 min | Nobody receives |
+| Deliveries before the dead-letter queue | 3 | 3 | 3 | – |
+
+- **Standard queues, not FIFO** (ADR-0010 amendment 8).
+- **Encryption with SQS's own keys.** Messages hold no file content: ids, object keys and hashes, and in the scan
+  queue also the uploader's IP address, which S3 puts in its events. A key of our own would need S3 added to its key policy.
+- **The module owns the quarantine bucket's notifications.** A bucket has one notification configuration. Configuring
+  another one elsewhere would replace this one, and uploads would stop being scanned (alarm C-05).
+- **Files uploaded before the notification exists are never announced.** Apply this module before the first upload.
+
+**Before an apply:** the quarantine bucket, the SQS endpoint and the roles in `policies/sqs/manifest.json` must exist.
+
+**To confirm in the dev account:** the list in `policies/sqs/README.md`.
 
 ## 6. Order of work once the inputs arrive
 

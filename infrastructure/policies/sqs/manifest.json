@@ -1,0 +1,47 @@
+{
+  "deploymentVariables": [
+    "core_account_id",
+    "quarantine_bucket",
+    "queue",
+    "region",
+    "sqs_endpoint_ids"
+  ],
+  "queues": [
+    {
+      "name": "scan",
+      "file": "scan-queue.json",
+      "sender": "s3.amazonaws.com",
+      "receiver": "arn:aws:iam::${core_account_id}:role/psc-scanner"
+    },
+    {
+      "name": "parse",
+      "file": "parse-queue.json",
+      "sender": "arn:aws:iam::${core_account_id}:role/psc-scanner",
+      "receiver": "arn:aws:iam::${core_account_id}:role/psc-scanner"
+    },
+    {
+      "name": "dlp",
+      "file": "dlp-queue.json",
+      "sender": "arn:aws:iam::${core_account_id}:role/psc-scanner",
+      "receiver": "arn:aws:iam::${core_account_id}:role/psc-dlp-stage"
+    },
+    {
+      "name": "scan-dead",
+      "file": "scan-dead-queue.json",
+      "sender": "arn:aws:iam::${core_account_id}:role/psc-scanner",
+      "receiver": null
+    },
+    {
+      "name": "parse-dead",
+      "file": "parse-dead-queue.json",
+      "sender": "arn:aws:iam::${core_account_id}:role/psc-scanner",
+      "receiver": null
+    },
+    {
+      "name": "dlp-dead",
+      "file": "dlp-dead-queue.json",
+      "sender": "arn:aws:iam::${core_account_id}:role/psc-dlp-stage",
+      "receiver": null
+    }
+  ]
+}
