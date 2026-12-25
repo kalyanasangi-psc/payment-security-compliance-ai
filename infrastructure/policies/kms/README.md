@@ -78,7 +78,7 @@ validate `tenant_id` (UUID only): a `*` or `/` would widen the `SecretARN` condi
 - **S3 and Secrets Manager replication to the DR region** (ADR-0024): no replication role is
   granted yet. It needs Decrypt on the primary and Encrypt on the replica, and the replicated
   objects must keep the `purpose`/`tenant` context. This waits until that behaviour is confirmed
-  in the account.
+  in the account. For S3, ADR-0024 rev 4 recommends a second copy by the DLP stage instead.
 - **DLP-stage multipart writes.** The DLP stage has `GenerateDataKey` only on tenant keys
   (inventory: encrypt only). S3 multipart uploads with SSE-KMS also need `Decrypt`, so evidence
   objects must be written with a single `PutObject` (≤ 5 GB) unless this is widened.

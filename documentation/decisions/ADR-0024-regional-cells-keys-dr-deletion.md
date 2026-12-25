@@ -37,3 +37,18 @@
 *Proposed, not decided:* primary `eu-central-1` (Frankfurt), DR `eu-west-1` (Ireland), third region for the audit anchors `eu-north-1` (Stockholm). All three are in the EU and list EU profiles for Claude Opus 5.5 and Sonnet 5.5. Confirm the profile's destination regions, service availability, quotas and prices first.
 
 **Middle East customers.** Until a cell exists there, a tenant can be placed in the European cell only if its contract and local law allow hosting outside its country. That is a legal question for each customer, not a technical default. No tenant is moved to global inference to work around it.
+
+**Rev 4 · 2026-12-24 (evidence storage module). Open: how evidence reaches the DR region.** S3 cross-region replication
+under replica keys, as decided above, cannot be built as designed:
+- The tenant-key policies and the guard SCP let only Core and the DLP stage use tenant keys. A replication role would be refused.
+- S3 can pick the matching replica key by itself, but the documentation of our pinned AWS provider (6.75.0) does not
+  offer that setting. AWS does not document whether the copy keeps the `tenant` and `purpose` encryption context,
+  which the key policies need.
+
+`modules/s3-evidence` therefore sets up no replication, and NFR-AVL-05 is not met across regions. Two ways out, to be
+decided before the gate 22 drill:
+
+| Option | For | Against |
+|---|---|---|
+| A replication role | S3 does the copying and reports its delay | One role could decrypt every tenant's evidence. Key policies, SCP and both linters change. Context behaviour must be proven first |
+| **The DLP stage writes a second copy** (recommended) | The replica-key policy already allows it, and no role gains access to evidence | We build the retries, the backlog alarm (instead of D-06) and the deletion of both copies |

@@ -84,6 +84,8 @@ infra-check:
 	python3 -I ci-cd/scripts/tests/test_kms_policy_lint.py
 	python3 -I ci-cd/scripts/tests/test_gate18_report.py
 	python3 -I ci-cd/scripts/kms_policy_lint.py
+	python3 -I ci-cd/scripts/tests/test_s3_policy_lint.py
+	python3 -I ci-cd/scripts/s3_policy_lint.py
 	cd ai-orchestrator && $(UV) run --frozen --quiet python -I ../ci-cd/scripts/tests/test_k8s_policy_lint.py
 	cd ai-orchestrator && $(UV) run --frozen --quiet python -I ../ci-cd/scripts/k8s_policy_lint.py
 	cd ai-orchestrator && $(UV) run --frozen --quiet python -I ../ci-cd/scripts/tests/test_scan_exceptions_lint.py

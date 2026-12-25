@@ -1,0 +1,75 @@
+{
+  "deploymentVariables": [
+    "bucket",
+    "core_account_id",
+    "quarantine_key_arn",
+    "region",
+    "s3_endpoint_ids"
+  ],
+  "buckets": [
+    {
+      "name": "quarantine",
+      "file": "quarantine-bucket.json",
+      "grants": [
+        {
+          "principal": "arn:aws:iam::${core_account_id}:role/psc-upload",
+          "actions": [
+            "s3:PutObject"
+          ]
+        },
+        {
+          "principal": "arn:aws:iam::${core_account_id}:role/psc-scanner",
+          "actions": [
+            "s3:GetObject",
+            "s3:DeleteObject"
+          ]
+        },
+        {
+          "principal": "arn:aws:iam::${core_account_id}:role/psc-dlp-stage",
+          "actions": [
+            "s3:DeleteObject"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "intermediate",
+      "file": "intermediate-bucket.json",
+      "grants": [
+        {
+          "principal": "arn:aws:iam::${core_account_id}:role/psc-scanner",
+          "actions": [
+            "s3:PutObject",
+            "s3:DeleteObject"
+          ]
+        },
+        {
+          "principal": "arn:aws:iam::${core_account_id}:role/psc-dlp-stage",
+          "actions": [
+            "s3:GetObject",
+            "s3:DeleteObject"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "evidence",
+      "file": "evidence-bucket.json",
+      "grants": [
+        {
+          "principal": "arn:aws:iam::${core_account_id}:role/psc-dlp-stage",
+          "actions": [
+            "s3:PutObject",
+            "s3:DeleteObject"
+          ]
+        },
+        {
+          "principal": "arn:aws:iam::${core_account_id}:role/psc-core",
+          "actions": [
+            "s3:GetObject"
+          ]
+        }
+      ]
+    }
+  ]
+}
