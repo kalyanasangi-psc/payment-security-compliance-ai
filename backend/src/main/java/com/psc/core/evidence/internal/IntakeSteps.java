@@ -28,6 +28,7 @@ import java.util.UUID;
 import java.util.regex.Pattern;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
+import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 import tools.jackson.databind.node.ArrayNode;
 import tools.jackson.databind.node.ObjectNode;
@@ -50,6 +51,9 @@ class IntakeSteps {
   static final String COLLECTOR_IDENTITY = "psc-core-upload-intake";
   static final String COLLECTOR_VERSION = "1.0.0";
   static final String SOURCE_SYSTEM = "psc-portal-upload";
+
+  /** The stages before an outcome, in order. */
+  private static final List<String> ORDER = List.of("created", "received", "scanned", "parsed");
 
   private static final Set<String> TERMINAL = Set.of("accepted", "rejected", "failed");
   private static final Pattern SHA256 = Pattern.compile("^[a-f0-9]{64}$");
@@ -90,7 +94,7 @@ class IntakeSteps {
     Upload u = lock(uploadId);
     require(sha256 != null && SHA256.matcher(sha256).matches(), "INVALID_INPUT");
     require(sizeBytes >= 1, "INVALID_INPUT");
-    if ("received".equals(u.stage())) {
+    if (reached(u, "received")) {
       require(
           sha256.equals(u.receivedSha256())
               && Long.valueOf(sizeBytes).equals(u.receivedSizeBytes()),
@@ -110,24 +114,19 @@ class IntakeSteps {
     require(verdict != null && validVersion(scannerVersion), "INVALID_INPUT");
     if (verdict == Verdict.CLEAN) {
       require(reason == null, "INVALID_INPUT");
-      if ("scanned".equals(u.stage())
-          || ("rejected".equals(u.stage()) && "scan".equals(u.rejectionStage()))) {
-        require(
-            "scanned".equals(u.stage()) && scannerVersion.equals(u.scannerVersion()),
-            "CONFLICTING_OUTCOME");
+      if (reached(u, "scanned")) {
+        // Clean again, possibly with newer signatures: the same outcome. The first version stays.
         return unchanged(u);
       }
+      require(!scanRejected(u), "CONFLICTING_OUTCOME");
       requireStage(u, "received");
       store.markScanned(uploadId, scannerVersion);
       return applied(SCANNED, uploadId, "scanned", Map.of("verdict", "clean"));
     }
     require(validReason(reason), "INVALID_INPUT");
-    if ("scanned".equals(u.stage())
-        || ("rejected".equals(u.stage()) && "scan".equals(u.rejectionStage()))) {
+    if (scanRejected(u)) {
       require(
-          "rejected".equals(u.stage())
-              && scannerVersion.equals(u.scannerVersion())
-              && reason.equals(u.rejectionReason()),
+          scannerVersion.equals(u.scannerVersion()) && reason.equals(u.rejectionReason()),
           "CONFLICTING_OUTCOME");
       return unchanged(u);
     }
@@ -147,7 +146,7 @@ class IntakeSteps {
             && originalSha256 != null
             && SHA256.matcher(originalSha256).matches(),
         "INVALID_INPUT");
-    if ("parsed".equals(u.stage())) {
+    if (reached(u, "parsed")) {
       require(
           parserVersion.equals(u.parserVersion())
               && intermediateSha256.equals(u.intermediateSha256())
@@ -173,11 +172,16 @@ class IntakeSteps {
       // must match what was recorded (review 1.5b L3, re-review item 5).
       EvidenceStore.StoredVersion stored =
           store.versionOfUpload(uploadId).orElseThrow(() -> new Refused("CONFLICTING_OUTCOME"));
-      require(
-          stored.objectKey().equals(cleaned.objectKey())
-              && cleaned.rulesetVersion().equals(u.dlpRulesetVersion())
-              && json.readTree(stored.provenanceJson()).equals(provenance(u, cleaned)),
-          "CONFLICTING_OUTCOME");
+      require(cleaned.rulesetVersion().equals(u.dlpRulesetVersion()), "CONFLICTING_OUTCOME");
+      JsonNode recorded = json.readTree(stored.provenanceJson());
+      JsonNode reported = provenance(u, cleaned);
+      if (!stored.objectKey().equals(cleaned.objectKey())) {
+        // A repeated DLP message stores the same content under another key (ADR-0010 amendment 9).
+        // The code tells the stage that its own copy is not the recorded one.
+        require(withoutTimes(recorded).equals(withoutTimes(reported)), "CONFLICTING_OUTCOME");
+        throw new Refused("ALREADY_ACCEPTED");
+      }
+      require(recorded.equals(reported), "CONFLICTING_OUTCOME");
       return unchanged(u);
     }
     requireStage(u, "parsed");
@@ -264,9 +268,10 @@ class IntakeSteps {
   }
 
   @Transactional
-  public Result failed(UUID uploadId, String reason) {
+  public Result failed(UUID uploadId, RejectionStage stage, String reason, boolean handover) {
     Upload u = lock(uploadId);
-    require(validReason(reason), "INVALID_INPUT");
+    require(stage != null && validReason(reason), "INVALID_INPUT");
+    require(!handover || stage != RejectionStage.DLP, "INVALID_INPUT"); // DLP hands over to no one
     if ("failed".equals(u.stage())) {
       require(reason.equals(u.failureReason()), "CONFLICTING_OUTCOME");
       return unchanged(u);
@@ -274,6 +279,22 @@ class IntakeSteps {
     if (TERMINAL.contains(u.stage())) {
       throw new Refused("UPLOAD_TERMINAL");
     }
+    // Only the stage whose turn it is may fail the upload: a late repeat of an earlier stage's
+    // message must not fail an upload that is doing fine (ADR-0010 amendment 9).
+    String first =
+        switch (stage) {
+          case SCAN -> "created";
+          case PARSE -> "scanned";
+          case DLP -> "parsed";
+        };
+    String last =
+        switch (stage) {
+          case SCAN -> handover ? "scanned" : "received";
+          case PARSE -> handover ? "parsed" : "scanned";
+          case DLP -> "parsed";
+        };
+    require(reached(u, first), "STAGE_ORDER");
+    require(ORDER.indexOf(u.stage()) <= ORDER.indexOf(last), "STAGE_PASSED");
     store.markFailed(uploadId, reason);
     return applied(FAILED, uploadId, "failed", Map.of("reason", reason));
   }
@@ -303,19 +324,39 @@ class IntakeSteps {
         "ORIGINAL_HASH_MISMATCH");
   }
 
-  /** The call needs the upload in {@code expected}; anything else is out of order or terminal. */
+  /** The upload has no outcome yet and is at {@code stage} or further on. */
+  private static boolean reached(Upload u, String stage) {
+    return ORDER.indexOf(u.stage()) >= ORDER.indexOf(stage);
+  }
+
+  private static boolean scanRejected(Upload u) {
+    return "rejected".equals(u.stage()) && "scan".equals(u.rejectionStage());
+  }
+
+  /**
+   * The call needs the upload in {@code expected}. Callers answer matching repeats first, so a
+   * report for an upload that is further on contradicts what is recorded.
+   */
   private static void requireStage(Upload u, String expected) {
     if (expected.equals(u.stage())) {
       return;
     }
-    throw new Refused(TERMINAL.contains(u.stage()) ? "UPLOAD_TERMINAL" : "STAGE_ORDER");
+    require(!TERMINAL.contains(u.stage()), "UPLOAD_TERMINAL");
+    throw new Refused(reached(u, expected) ? "CONFLICTING_OUTCOME" : "STAGE_ORDER");
+  }
+
+  /** A copy of the provenance without the times at which the stages ran. */
+  private static JsonNode withoutTimes(JsonNode provenance) {
+    JsonNode copy = provenance.deepCopy();
+    copy.path("transformations").forEach(step -> ((ObjectNode) step).remove("at"));
+    return copy;
   }
 
   private static boolean validVersion(String version) {
     return version != null && TOOL_VERSION.matcher(version).matches();
   }
 
-  private static boolean validReason(String reason) {
+  static boolean validReason(String reason) {
     return reason != null && REASON.matcher(reason).matches();
   }
 

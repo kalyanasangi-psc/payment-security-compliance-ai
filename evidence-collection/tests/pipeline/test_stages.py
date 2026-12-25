@@ -194,18 +194,203 @@ def test_refused_acceptance_removes_the_evidence_copy(tmp_path: Path, clamd: Cla
 
 def test_stage_order_refusal_is_dead_lettered_not_failed(world: World) -> None:
     upload_id, key = world.upload(b"a,b\n1,2\n", "text/csv")
+    # A parse message for an upload that was never scanned: not assumed harmless. It is dead-lettered
+    # for an operator, and the upload is neither failed nor cleaned up.
+    early = parse(world.pipeline, Message(upload_id, key, sha256=sha256(b"a,b\n1,2\n")))
+    assert (early.status, early.reason) == ("dropped", "refused_stage_order")
+    # The same when the early message fails before its report: here its hash does not match.
+    failing = parse(world.pipeline, Message(upload_id, key, sha256="0" * 64))
+    assert (failing.status, failing.reason) == ("dropped", "object_changed")
+    assert [(s, r) for s, _, r in world.queue.dead_letters] == [
+        (Stage.PARSE, "refused_stage_order"),
+        (Stage.PARSE, "object_changed"),
+    ]
+    assert world.core.uploads[upload_id].stage == "created"
+    assert world.quarantine.keys() == [key] and world.intermediate.keys() == []
     submit(world.pipeline, upload_id, key)
-    scan(world.pipeline, world.queue.receive(Stage.SCAN))  # type: ignore[arg-type]
-    parse(world.pipeline, world.queue.receive(Stage.PARSE))  # type: ignore[arg-type]
-    # A scan message arriving once the upload is already parsed: Core refuses with STAGE_ORDER.
-    # Not assumed harmless: dead-lettered for an operator; the upload is not failed or cleaned.
-    stale = scan(world.pipeline, Message(upload_id, key))
-    assert (stale.status, stale.reason) == ("dropped", "refused_stage_order")
-    assert [(s, r) for s, _, r in world.queue.dead_letters] == [(Stage.SCAN, "refused_stage_order")]
+    assert run_until_idle(world.pipeline)[-1].status == "accepted"
+
+
+HANDLERS = {Stage.SCAN: scan, Stage.PARSE: parse, Stage.DLP: dlp}
+
+
+@pytest.mark.parametrize("restarted", [False, True], ids=["same-worker", "other-worker"])
+@pytest.mark.parametrize(
+    ("done", "repeated"),
+    [(done, repeated) for done in range(1, 4) for repeated in range(1, done + 1)],
+)
+def test_a_repeated_message_changes_nothing(
+    world: World, done: int, repeated: int, restarted: bool, caplog: pytest.LogCaptureFixture
+) -> None:
+    """After ``done`` stages, the message of stage ``repeated`` comes again (SQS delivers at least
+    once). The upload is accepted once, with no operator alert and nothing left behind."""
+    upload_id, key = world.upload(b"a,b\n1,2\n", "text/csv")
+    submit(world.pipeline, upload_id, key)
+    messages: list[Message] = []
+    for stage in list(Stage)[:done]:
+        message = world.queue.receive(stage)
+        assert message is not None
+        messages.append(message)
+        HANDLERS[stage](world.pipeline, message)
+    worker = dataclasses.replace(world.pipeline) if restarted else world.pipeline
+    HANDLERS[list(Stage)[repeated - 1]](worker, messages[repeated - 1])
+    run_until_idle(worker)
+    assert world.core.uploads[upload_id].stage == "accepted"
+    assert len(world.evidence.keys()) == 1
+    assert world.leftovers() == [f"evidence:{k}" for k in world.evidence.all_files()]
+    assert world.queue.dead_letters == [] and "ALERT" not in caplog.text
+
+
+class _DownStore(LocalObjectStore):
+    def head(self, key: str) -> Any:
+        raise StoreUnavailableError("down")
+
+
+@pytest.mark.parametrize("stage", [Stage.SCAN, Stage.PARSE])
+def test_a_repeat_that_fails_does_not_fail_the_upload(world: World, tmp_path: Path, stage: Stage) -> None:
+    data = b"a,b\n1,2\n"
+    upload_id, message = _to_dlp(world, data)
+    broken = dataclasses.replace(world.pipeline, quarantine=_DownStore(tmp_path / "down"))
+    repeat = Message(upload_id, message.quarantine_key, sha256=sha256(data))
+    outcome = HANDLERS[stage](broken, repeat)
+    assert (outcome.status, outcome.reason) == ("dropped", "duplicate")
     assert world.core.uploads[upload_id].stage == "parsed"
+    assert world.quarantine.keys() == [message.quarantine_key]
+    assert world.queue.dead_letters == []
+    assert dlp(world.pipeline, message).status == "accepted"
+
+
+def test_a_file_changed_before_a_repeat_alerts(world: World, caplog: pytest.LogCaptureFixture) -> None:
+    data = b"a,b\n1,2\n"
+    upload_id, message = _to_dlp(world, data)
+    world.quarantine.put(message.quarantine_key, b"a,b\nreplaced,9\n", "text/csv")
+    repeat = Message(upload_id, message.quarantine_key, sha256=sha256(data))
+    outcome = parse(world.pipeline, repeat)
+    assert (outcome.status, outcome.reason) == ("dropped", "object_changed")
+    assert [(s, r) for s, _, r in world.queue.dead_letters] == [(Stage.PARSE, "object_changed")]
+    assert "ALERT" in caplog.text
+    # The first run's result does not depend on the file any more.
+    assert world.core.uploads[upload_id].stage == "parsed"
+    assert dlp(world.pipeline, message).status == "accepted"
+
+
+def test_a_changed_file_alerts_after_the_outcome_too(world: World) -> None:
+    data = b"a,b\n1,2\n"
+    upload_id, message = _to_dlp(world, data)
+    assert dlp(world.pipeline, message).status == "accepted"
+    world.quarantine.put(message.quarantine_key, b"a,b\nreplaced,9\n", "text/csv")  # uploaded again
+    parse(world.pipeline, Message(upload_id, message.quarantine_key, sha256=sha256(data)))
+    assert [(s, r) for s, _, r in world.queue.dead_letters] == [(Stage.PARSE, "object_changed")]
+    assert world.quarantine.keys() == [] and len(world.evidence.keys()) == 1
+
+
+@pytest.mark.parametrize("stage", [Stage.SCAN, Stage.PARSE])
+def test_a_lost_last_answer_does_not_strand_the_upload_silently(world: World, stage: Stage) -> None:
+    """Core records the report of the last attempt, but the answer never arrives. Nobody has sent the
+    next message then, so an operator must learn of it. A redelivery completes the upload."""
+    upload_id, key = world.upload(b"a,b\n1,2\n", "text/csv")
+    submit(world.pipeline, upload_id, key)
+    message = world.queue.receive(Stage.SCAN)
+    if stage is Stage.PARSE:
+        assert message is not None
+        scan(world.pipeline, message)
+        message = world.queue.receive(Stage.PARSE)
+    assert message is not None
+    view: Any = world.pipeline.intakes.scanner if stage is Stage.SCAN else world.pipeline.intakes.parser
+    method = "scanned" if stage is Stage.SCAN else "parsed"
+    real, attempts = getattr(view, method), []
+
+    def lost(*args: Any) -> Any:
+        attempts.append(args)
+        if len(attempts) == world.pipeline.config.retries + 1:
+            real(*args)
+        raise IntakeUnavailableError("no answer")
+
+    setattr(view, method, lost)
+    assert HANDLERS[stage](world.pipeline, message).status == "dropped"
+    assert world.core.uploads[upload_id].stage == method
+    assert [s for s, _, _ in world.queue.dead_letters] == [stage]
     assert world.quarantine.keys() == [key]
-    outcomes = run_until_idle(world.pipeline)
-    assert outcomes[-1].status == "accepted"
+    setattr(view, method, real)
+    HANDLERS[stage](world.pipeline, message)
+    assert run_until_idle(world.pipeline)[-1].status == "accepted"
+
+
+def test_an_undeletable_evidence_copy_is_reported(world: World, tmp_path: Path) -> None:
+    _, message = _to_dlp(world, b"a,b\n1,2\n")
+    world.core._ruleset_version = "0.0.0-other"  # Core refuses the acceptance
+    world.pipeline.evidence = _UndeletableStore(tmp_path / "stuck-evidence")
+    dlp(world.pipeline, message)
+    assert [(s, r) for s, _, r in world.queue.dead_letters] == [(Stage.DLP, "cleanup_failed")]
+
+
+def test_a_dlp_repeat_with_another_rule_set_is_quiet_after_acceptance(world: World) -> None:
+    """Another worker accepts the upload; then Core is redeployed with a new rule set and refuses
+    this worker's report before looking at the stage. The upload has its outcome."""
+    upload_id, message = _to_dlp(world, b"a,b\n1,2\n")
+    view = world.pipeline.intakes.dlp
+    accepted = view.accepted
+    calls: list[str] = []
+
+    def redeployed(upload: UUID, cleaned: Any) -> Any:
+        calls.append(cleaned.object_key)
+        if len(calls) == 1:
+            assert dlp(dataclasses.replace(world.pipeline), message).status == "accepted"
+            raise IntakeRefusedError("DLP_RULESET_MISMATCH")
+        return accepted(upload, cleaned)
+
+    view.accepted = redeployed  # type: ignore[method-assign]
+    assert dlp(world.pipeline, message).status == "dropped"
+    assert world.core.uploads[upload_id].stage == "accepted"
+    assert world.evidence.keys() == [calls[1]] and world.queue.dead_letters == []
+
+
+def test_an_undecided_evidence_object_is_reported(world: World) -> None:
+    """No answer to the first report, then a conflict: whether Core recorded the object is unknown,
+    so it is kept, and the operator is told."""
+    _, message = _to_dlp(world, b"a,b\n1,2\n")
+    answers = [IntakeUnavailableError("no answer"), IntakeRefusedError("CONFLICTING_OUTCOME")]
+
+    def refuse(upload: UUID, cleaned: Any) -> Any:
+        raise answers.pop(0)
+
+    world.pipeline.intakes.dlp.accepted = refuse  # type: ignore[method-assign]
+    assert dlp(world.pipeline, message).status == "dropped"
+    assert len(world.evidence.keys()) == 1
+    assert "accepted_ambiguous" in [r for _, _, r in world.queue.dead_letters]
+
+
+def test_a_repeat_that_fails_after_the_upload_failed_is_quiet(world: World) -> None:
+    upload_id, message = _to_dlp(world, b"a,b\n1,2\n")
+    world.core.as_identity("dlp").failed(upload_id, "timeout")
+    world.intermediate.delete(message.intermediate_key or "")
+    assert dlp(world.pipeline, message).status == "dropped"  # object_missing, another reason
+    assert world.queue.dead_letters == [] and world.leftovers() == []
+
+
+@pytest.mark.parametrize("answer_lost", [False, True])
+def test_two_dlp_runs_at_once_leave_one_evidence_object(world: World, answer_lost: bool) -> None:
+    """Another worker accepts the upload while this one is about to report."""
+    upload_id, message = _to_dlp(world, f"card\n{_test_pan()}\n".encode())
+    view = world.pipeline.intakes.dlp
+    accepted = view.accepted
+    calls: list[str] = []
+
+    def slow(upload: UUID, cleaned: Any) -> Any:
+        calls.append(cleaned.object_key)
+        if len(calls) == 1:
+            assert dlp(dataclasses.replace(world.pipeline), message).status == "accepted"
+            if answer_lost:
+                raise IntakeUnavailableError("no answer")
+        return accepted(upload, cleaned)
+
+    view.accepted = slow  # type: ignore[method-assign]
+    outcome = dlp(world.pipeline, message)
+    assert (outcome.status, outcome.reason) == ("dropped", "refused_already_accepted")
+    recorded = world.core.uploads[upload_id].cleaned
+    assert recorded is not None and recorded.object_key == calls[1] != calls[0]
+    assert world.evidence.keys() == [recorded.object_key]
+    assert world.queue.dead_letters == [] and world.quarantine.keys() == []
 
 
 def test_duplicate_scan_in_the_same_worker_is_dropped_quietly(world: World) -> None:
@@ -279,10 +464,9 @@ def test_unscanned_content_with_forged_messages_is_caught_by_core(world: World) 
     assert world.dlp.calls == 0 and world.leftovers() == []
 
 
-def test_unscanned_content_is_caught_after_a_second_scan_too(world: World) -> None:
-    """A clean replacement scanned again by another worker: Core refuses the second "received" with
-    STAGE_ORDER, which the scan stage tolerates, and the same verdict is a replay. The new hash
-    travels on, but Core still holds the first one."""
+def test_a_file_changed_between_two_scans_is_refused(world: World) -> None:
+    """A clean replacement scanned again by another worker: Core still holds the first hash. The
+    replacement goes no further, and an operator is alerted."""
     upload_id, key = world.upload(b"a,b\n1,2\n", "text/csv")
     submit(world.pipeline, upload_id, key)
     message = world.queue.receive(Stage.SCAN)
@@ -290,11 +474,14 @@ def test_unscanned_content_is_caught_after_a_second_scan_too(world: World) -> No
     scan(world.pipeline, message)
     world.quarantine.put(key, b"a,b\nreplaced,9\n", "text/csv")
     second = dataclasses.replace(world.pipeline)  # another worker: remembers no forwarded messages
-    assert scan(second, message).status == "forwarded"
-    assert world.queue.receive(Stage.PARSE) is not None  # the first worker's message
-    forwarded = world.queue.receive(Stage.PARSE)
-    assert forwarded is not None and forwarded.sha256 == sha256(b"a,b\nreplaced,9\n")
-    assert parse(world.pipeline, forwarded).reason == "refused_original_hash_mismatch"
+    again = scan(second, message)
+    assert (again.status, again.reason) == ("dropped", "refused_conflicting_outcome")
+    assert [(s, r) for s, _, r in world.queue.dead_letters] == [(Stage.SCAN, "refused_conflicting_outcome")]
+    assert world.queue.receive(Stage.PARSE) is not None  # the first worker's message, and no other
+    assert world.queue.receive(Stage.PARSE) is None
+    # Even a forged parse message with the replacement's hash is refused.
+    forged = Message(upload_id, key, sha256=sha256(b"a,b\nreplaced,9\n"))
+    assert parse(world.pipeline, forged).reason == "refused_original_hash_mismatch"
     assert world.queue.receive(Stage.DLP) is None and world.dlp.calls == 0
 
 
@@ -476,6 +663,57 @@ def test_crash_between_intake_and_send_progresses_on_redelivery(
     outcomes = run_until_idle(fresh)
     assert outcomes[-1].status == "accepted"
     assert world.core.uploads[upload_id].stage == "accepted"
+
+
+class _DownQueue(LocalStageQueue):
+    """Sending to ``stage`` never works."""
+
+    def __init__(self, stage: Stage) -> None:
+        super().__init__()
+        self._stage = stage
+
+    def send(self, stage: Stage, message: Message) -> None:
+        if stage is self._stage:
+            raise QueueUnavailableError("down")
+        super().send(stage, message)
+
+
+@pytest.mark.parametrize("stage", [Stage.PARSE, Stage.DLP])
+def test_a_message_that_cannot_be_sent_fails_the_upload(tmp_path: Path, clamd: Clamd, stage: Stage) -> None:
+    world = make_world(tmp_path, clamd.scanner)
+    world.pipeline.queue = world.queue = _DownQueue(stage)
+    outcomes = world.run(b"a,b\n1,2\n", "text/csv")
+    assert outcomes[-1].status == "failed"
+    record = next(iter(world.core.uploads.values()))
+    assert record.stage == "failed"
+    assert world.core.calls[-1].arguments["handover"] is True
+    assert world.leftovers() == [] and world.queue.dead_letters == []
+
+
+@pytest.mark.parametrize("stage", [Stage.SCAN, Stage.PARSE])
+def test_a_repeat_that_cannot_send_leaves_the_upload_alone(world: World, stage: Stage) -> None:
+    """Another worker may have sent the message already, so this is for an operator to decide."""
+    data = b"a,b\n1,2\n"
+    upload_id, key = world.upload(data, "text/csv")
+    submit(world.pipeline, upload_id, key)
+    message = world.queue.receive(Stage.SCAN)
+    assert message is not None
+    scan(world.pipeline, message)
+    if stage is Stage.PARSE:
+        message = world.queue.receive(Stage.PARSE)
+        assert message is not None
+        parse(world.pipeline, message)
+    before = world.core.uploads[upload_id].stage
+    known = set(world.intermediate.keys())
+    down = _DownQueue(Stage.PARSE if stage is Stage.SCAN else Stage.DLP)
+    outcome = HANDLERS[stage](dataclasses.replace(world.pipeline, queue=down), message)
+    assert outcome.status == "dropped"
+    assert [s for s, _, _ in down.dead_letters] == [stage]
+    # The operator learns which intermediate object this run left.
+    left = set(world.intermediate.keys()) - known
+    assert left == ({down.dead_letters[0][1].intermediate_key} if stage is Stage.PARSE else set())
+    assert world.core.uploads[upload_id].stage == before and world.quarantine.keys() == [key]
+    assert run_until_idle(world.pipeline)[-1].status == "accepted"
 
 
 def test_oversize_object_is_refused_unread(tmp_path: Path, clamd: Clamd) -> None:

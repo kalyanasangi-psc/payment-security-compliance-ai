@@ -1,6 +1,6 @@
 # Internal pipeline contract (Core intake)
 
-Status: **draft for review**, increment 1.5c-1 | ADR-0010 rev 3 (amendments 1–8), ADR-0034 (listener pattern)
+Status: **draft for review**, increment 1.5c-1 | ADR-0010 rev 3 (amendments 1–9), ADR-0034 (listener pattern)
 
 This is the HTTP contract between the evidence pipeline stages (scanner, parser, DLP) and Core's
 `EvidenceIntake`. It is internal: it is **not** part of `openapi-core.yaml`, it is served only on
@@ -81,7 +81,7 @@ row. Each call maps to one `EvidenceIntake` method (backend `com.psc.core.eviden
 | `parsed` | parser | `parsed(uploadId, parserVersion, intermediateSha256, originalSha256)` | `{"parserVersion": "<tool version>", "intermediateSha256": "<64 lower-case hex of the intermediate object the parser wrote>", "originalSha256": "<64 lower-case hex of the original bytes the parser read>"}`; all required. Core records the hash; a replay with another hash is `409 CONFLICTING_OUTCOME` |
 | `accepted` | dlp | `accepted(uploadId, cleaned)` | see below |
 | `rejected` | parser (`stage: "parse"` only), dlp (`stage: "dlp"` only) | `rejected(uploadId, stage, reason, originalSha256)` | `{"stage": "parse" \| "dlp", "reason": "<code>", "originalSha256": "<64 lower-case hex>"}`; `originalSha256` is required and must equal the hash recorded on receipt (`409 ORIGINAL_HASH_MISMATCH` otherwise); only that hash is kept. Another stage for the caller is 403: no identity may record a verdict for a stage it did not run |
-| `failed` | scanner, parser, dlp | `failed(uploadId, reason)` | `{"reason": "<code>"}` (processing failure, not a content verdict) |
+| `failed` | scanner, parser, dlp | `failed(uploadId, stage, reason, handover)` | `{"reason": "<code>", "handover": <bool, default false>}` (processing failure, not a content verdict). Core takes the stage from the caller's identity |
 
 `accepted` body:
 
@@ -179,6 +179,30 @@ Every operation is idempotent by content: repeating a call with the same report 
 Transitions are one-time and forward only. Callers may therefore retry on timeouts and 5xx without
 an idempotency key.
 
+Repeated messages (ADR-0010 amendment 9):
+- `received`, `scanned` (clean) and `parsed` are also repeats when the upload is further on without an outcome.
+  `stage` in the answer is then the upload's current stage, which tells the caller not to send the next message.
+- A clean scan is a repeat whatever the scanner version; the first version stays recorded.
+- After an outcome the answer is `UPLOAD_TERMINAL`. Exceptions: a repeat of the report that led to it, and a report that
+  contradicts that outcome at the same step (`CONFLICTING_OUTCOME`), such as another reason for a failure.
+- A refused `scanned`, `rejected` or `failed` is audited with the reason it reported (`reportedReason`).
+- `accepted` with the same content under another object key, whatever the processing times, is `ALREADY_ACCEPTED`:
+  the caller deletes its own copy.
+
+`failed` counts only while it is the caller's turn:
+
+| Identity | Upload stage | Also with `handover: true` |
+| --- | --- | --- |
+| scanner | `created`, `received` | `scanned` |
+| parser | `scanned` | `parsed` |
+| dlp | `parsed` | not allowed (`INVALID_INPUT`) |
+
+`handover` means that the stage has reported its result but could not send the next stage's message. A caller sets it
+only if its own report was answered `changed: true`.
+
+The full table of answers is `evidence-collection/tests/pipeline/intake_cases.json`; it is tested against Core and
+against the pipeline tests' in-memory Core. It covers the order of stages, not the other checks of each report.
+
 ## 3. Identity-to-operation matrix
 
 | Identity | received | scanned | parsed | accepted | rejected | failed |
@@ -217,8 +241,10 @@ carries the fingerprint too. In-process calls with no pipeline caller have neith
 | 403 | `FORBIDDEN` | wrong method on an internal path | no |
 | 404 | `NOT_FOUND` | path not served on this listener | no |
 | 404 | `UNKNOWN_UPLOAD` | upload does not exist or its tenant is not active | yes (platform event) |
-| 409 | `STAGE_ORDER` | call out of order | yes (upload's tenant) |
+| 409 | `STAGE_ORDER` | call too early: an earlier stage has not reported | yes (upload's tenant) |
 | 409 | `UPLOAD_TERMINAL` | upload already accepted, rejected or failed | yes |
+| 409 | `STAGE_PASSED` | `failed` from a stage the upload has already passed | yes |
+| 409 | `ALREADY_ACCEPTED` | `accepted` with the recorded content under another object key | yes |
 | 409 | `CONFLICTING_OUTCOME` | a different report for a stage already reported | yes |
 | 409 | `INVALID_INPUT` | a field fails the intake's format checks (hash, version, reason, classification, rule-set version, key prefix, rejected DLP outcome) | yes |
 | 409 | `ORIGINAL_HASH_MISMATCH` | `parsed`, `accepted` or `rejected` names an original other than the one scanned (recorded on receipt) | yes |

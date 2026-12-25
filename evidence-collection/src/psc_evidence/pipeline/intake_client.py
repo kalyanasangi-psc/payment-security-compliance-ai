@@ -93,8 +93,8 @@ class HttpsCoreIntake:
         body = {"stage": stage.value, "reason": reason, "originalSha256": original_sha256}
         return self._post(upload_id, "rejected", body)
 
-    def failed(self, upload_id: UUID, reason: str) -> IntakeResult:
-        return self._post(upload_id, "failed", {"reason": reason})
+    def failed(self, upload_id: UUID, reason: str, *, handover: bool = False) -> IntakeResult:
+        return self._post(upload_id, "failed", {"reason": reason, "handover": handover})
 
     def _post(self, upload_id: UUID, operation: str, body: dict[str, Any]) -> IntakeResult:
         path = _PATH.format(upload=UUID(str(upload_id)), operation=operation)

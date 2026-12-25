@@ -643,6 +643,46 @@ class PipelineIntakeTest extends IntegrationTest {
         .isEqualTo("CONFLICTING_OUTCOME");
   }
 
+  /** ADR-0010 amendment 9: the stage of a failure comes from the certificate only. */
+  @Test
+  void aFailureCountsOnlyAtTheCallersOwnStage() throws Exception {
+    UUID uploadId = EvidenceFlow.upload(world.manager, assessmentId, "SDS-1.1");
+    Map<String, Object> failure = body("reason", "timeout");
+    Map<String, Object> handover = body("reason", "timeout", "handover", true);
+    status(scanner.report(uploadId, "received", received(uploadId)), 200);
+    assertThat(code(parser.report(uploadId, "failed", handover))).isEqualTo("STAGE_ORDER");
+    assertThat(code(dlp.report(uploadId, "failed", failure))).isEqualTo("STAGE_ORDER");
+    status(
+        scanner.report(
+            uploadId, "scanned", body("scannerVersion", "clamav-1.4.3", "verdict", "clean")),
+        200);
+    assertThat(code(scanner.report(uploadId, "failed", failure))).isEqualTo("STAGE_PASSED");
+    assertThat(code(dlp.report(uploadId, "failed", handover))).isEqualTo("INVALID_INPUT");
+    // A caller cannot name another stage.
+    Map<String, Object> spoofed = body("reason", "timeout", "stage", "parse");
+    assertThat(scanner.report(uploadId, "failed", spoofed).statusCode()).isEqualTo(400);
+    status(parser.report(uploadId, "parsed", parsedBody(uploadId)), 200);
+    assertThat(code(scanner.report(uploadId, "failed", handover))).isEqualTo("STAGE_PASSED");
+    assertThat(code(parser.report(uploadId, "failed", failure))).isEqualTo("STAGE_PASSED");
+    assertThat(stage(uploadId)).isEqualTo("parsed");
+    assertThat(
+            Fixtures.count(
+                "SELECT count(*) FROM psc.audit_event WHERE subject_id = ? AND outcome = 'denied'"
+                    + " AND action = 'evidenceUploadFailed'"
+                    + " AND details ->> 'reason' = 'STAGE_PASSED'"
+                    + " AND details ->> 'reportedReason' = 'timeout'"
+                    + " AND details ->> 'identity' = 'scanner'",
+                uploadId.toString()))
+        .isEqualTo(2);
+    // The parser reported its result but could not hand over.
+    assertThat(status(parser.report(uploadId, "failed", handover), 200).path("stage").asString())
+        .isEqualTo("failed");
+  }
+
+  private static String code(HttpResponse<String> response) {
+    return status(response, 409).path("code").asString();
+  }
+
   @Test
   void rejectedAndFailedReportsAndRefusalCodes() throws Exception {
     UUID uploadId = EvidenceFlow.upload(world.manager, assessmentId, "SDS-1.1");
@@ -666,6 +706,10 @@ class PipelineIntakeTest extends IntegrationTest {
 
     UUID other = EvidenceFlow.upload(world.manager, assessmentId, "SDS-1.1");
     status(scanner.report(other, "received", received(other)), 200);
+    status(
+        scanner.report(
+            other, "scanned", body("scannerVersion", "clamav-1.4.3", "verdict", "clean")),
+        200);
     assertThat(
             status(parser.report(other, "failed", body("reason", "parser_timeout")), 200)
                 .path("stage")

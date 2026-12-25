@@ -1,6 +1,6 @@
 # ADR-0010 — Untrusted content pipeline: quarantine, scanner, microVM parser, independent DLP stage
 
-| Status | **Approved** 2026-11-30 at Checkpoint B (D-03, `planning/APPROVAL_DECISIONS.md`) · rev 3 · amendments 1–3 approved 2026-12-07, amendment 4 on 2026-12-10, amendment 5 on 2026-12-24, amendments 6–8 on 2026-12-25 |
+| Status | **Approved** 2026-11-30 at Checkpoint B (D-03, `planning/APPROVAL_DECISIONS.md`) · rev 3 · amendments 1–3 approved 2026-12-07, amendment 4 on 2026-12-10, amendment 5 on 2026-12-24, amendments 6–9 on 2026-12-25 |
 |---|---|
 | Sources | P07-S35, P09-S49, C-06, C-07, R-06 |
 
@@ -112,8 +112,8 @@
 - The pipeline port must be reachable only by the pipeline tasks (network policy, 1.7); recorded for the infrastructure gates.
 - No certificate revocation for pipeline identities yet (short-lived certificates from the private CA, 1.7).
 - Locally, macOS refuses the address-space limit, so a memory watchdog is used; the hard limit applies on Linux and in the Fargate task (1.5c-2), which is also where "no egress, no database secret" is verified.
-- With SQS (1.5c-2), a duplicate DLP message would be dead-lettered as a conflicting outcome; messages need de-duplication first.
-- From the 1.5c-1 security review of the Python pipeline, still open for 1.5c-2: messages between stages need binding (a keyed signature from the previous stage) once they travel over SQS; Core should return distinct codes for "already ahead" and "behind" so the pipeline can tell a replay from a skipped stage; the presigned POST policy must sign `Content-Type`, so the declared type cannot be changed by the uploader; the parser's isolation (separate user, read-only root, no store mounts, no egress) is part of gate #28 sign-off only with the Fargate task.
+- With SQS (1.5c-2), a duplicate DLP message would be dead-lettered as a conflicting outcome; messages need de-duplication first. *(Closed by amendment 9.)*
+- From the 1.5c-1 security review of the Python pipeline, still open for 1.5c-2: messages between stages need binding (a keyed signature from the previous stage) once they travel over SQS; Core should return distinct codes for "already ahead" and "behind" so the pipeline can tell a replay from a skipped stage *(closed by amendment 9)*; the presigned POST policy must sign `Content-Type`, so the declared type cannot be changed by the uploader; the parser's isolation (separate user, read-only root, no store mounts, no egress) is part of gate #28 sign-off only with the Fargate task.
 - The local start-up sweep removes intermediate objects by age; with durable queues or several workers sharing a store (1.5c-2) it must be replaced by S3 lifecycle rules so objects that queued messages still need are not deleted.
 
 ## Amendment 4 — PDF, Office and OCR parsing, minimal stack (approved 2026-12-10)
@@ -225,6 +225,47 @@ uploads fail or leave an original behind, so the requirement on the `sqs` module
 
 **Required before the pipeline runs on AWS**
 - **Duplicates.** A repeated DLP message is dead-lettered today as a conflict, with an operator alert. Core must tell a
-  repeat of finished work from a wrong order (also open since amendment 3).
+  repeat of finished work from a wrong order (also open since amendment 3). *(Closed by amendment 9.)*
 - **Stuck uploads.** A lost or expired message, or one that SQS moves to a dead-letter queue, leaves the upload without an
   outcome. The sweep of amendment 5 must cover these cases and report the upload as `failed`.
+
+## Amendment 9 — Repeated messages (approved 2026-12-25)
+
+| Status | **Approved** 2026-12-25 by the product owner (plan "Handle repeated messages") |
+|---|---|
+
+SQS may deliver any message twice, at any time. A repeat must change nothing and alert nobody; a contradiction must alert.
+
+1. **A matching late report is a no-op.** `received`, `scanned` (clean) and `parsed` answer `changed: false` with the
+   upload's current stage when it is already further on. A report that differs from the record is
+   `CONFLICTING_OUTCOME`, and one that comes too early stays `STAGE_ORDER`. A second clean scan matches even with another
+   scanner version, because signature updates change the version daily; the first version stays recorded. A second scan
+   that finds malware is a conflict.
+2. **A stage can fail an upload only while it is its turn.** Core takes the stage from the certificate. Afterwards the
+   answer is `STAGE_PASSED`, and the repeat is dropped without touching the upload's objects. That is quiet only
+   if something was down, the file is already gone, or Core refused the stage's report for a reason other than a hash that
+   does not match. If the repeat found something wrong with the content, such as a changed file, an operator is alerted.
+   So is a report whose answer was lost, because then nobody may have sent the next message. Core's audit event names the
+   reported reason. Exception: a stage that
+   has reported its result but cannot send the next message reports `failed` with `handover: true`, which counts right
+   after that result. It does so only if its own report changed Core. Otherwise another run may have sent the message,
+   and the case goes to an operator.
+3. **A second acceptance of the same content** under another object key is `ALREADY_ACCEPTED`. The DLP stage then deletes
+   its own copy.
+
+**Residuals**
+- Two runs of the *same* stage at the same time are not told apart: if one fails, the upload fails, and the user uploads
+  again. The queue code makes this rare by keeping a message hidden while it is worked on. Preventing it needs a claim
+  per attempt in Core.
+- If Core cannot be reached, or refuses the worker itself (for example a revoked certificate), a stage still deletes the
+  upload's original after its last attempt, as before. If that run was a repeat, the first run may fail for the missing file.
+- A second scan that finds malware alerts an operator but does not stop an upload that is already further on. See the next
+  point for one that has its outcome.
+- **After an outcome Core answers every other report with `UPLOAD_TERMINAL`,** also one that contradicts the first run: a
+  scan of a changed file, malware, or a rejection of accepted content. The stage deletes the file and alerts nobody. The
+  recorded evidence is not affected, and the refusal is in Core's audit trail, with the reported reason if there is one.
+- **Repeats that still alert although nothing is wrong:** the scanner fails while reading (reported as `scan_error`), or a
+  new parser or DLP rule set gives another result before the upload has its outcome.
+- **Uploads that stay without an outcome until the sweep** (not built): a worker dies between its report and the next
+  message, and the redelivery then conflicts; or the answer to its report was lost and the queue is down, so it cannot
+  tell its own report from another run's.

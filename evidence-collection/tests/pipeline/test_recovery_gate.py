@@ -34,14 +34,11 @@ REPORT = Path(__file__).resolve().parents[2] / "build" / "workflow-recovery-pipe
 DATA = b"control,owner\nCHG-1,ops\n"
 
 LIMITATIONS = [
-    "In-process queue (LocalStageQueue); SQS redelivery, visibility timeouts and FIFO dedup come"
-    " with the AWS increment",
+    "In-process queue (LocalStageQueue); SQS redelivery, and visibility timeouts come with the AWS increment",
     "The in-memory Core intake mirrors Core's one-time stages (fidelity tested against Core in"
     " PipelineEndToEndTest); Core's own retries are in backend workflow-recovery-report.json",
     "An acceptance whose answer is lost on every attempt is dead-lettered as accepted_ambiguous"
     " for an operator: not lost and not duplicated, but not settled automatically",
-    "A redelivery after acceptance is dead-lettered with an alert (object_missing) instead of"
-    " being dropped quietly: operator noise, no data effect (known debt)",
 ]
 
 
@@ -129,11 +126,11 @@ def _redelivered_after_acceptance(tmp: Path, clamd: Clamd) -> dict[str, Any]:
         "P2",
         "every stage message redelivered to a restarted worker after the upload was accepted",
         after,
-        f"redelivered outcomes {outcomes}; Core and the evidence unchanged. Known debt: each"
-        " redelivery is dead-lettered with an alert (object_missing) instead of being dropped as"
-        " a replay of a terminal upload",
+        f"redelivered outcomes {outcomes}; Core and the evidence unchanged, no dead letter",
     )
     if after["evidenceObjects"] != first["evidenceObjects"] or after["stage"] != first["stage"]:
+        result["passed"] = False
+    if outcomes != ["dropped"] * 3 or after["deadLetters"]:
         result["passed"] = False
     return result
 

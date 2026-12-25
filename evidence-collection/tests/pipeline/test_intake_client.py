@@ -173,7 +173,7 @@ def test_operations_use_the_contract_paths_and_bodies(server: Server) -> None:
         "originalSha256": "a" * 64,
     }
     assert bodies[3] == {"stage": "dlp", "reason": "dlp_prohibited_content", "originalSha256": "b" * 64}
-    assert bodies[4] == {"reason": "scanner_unavailable"}
+    assert bodies[4] == {"reason": "scanner_unavailable", "handover": False}
     assert bodies[5] == {
         "objectKey": f"t/{upload}/k",
         "integritySha256": "c" * 64,

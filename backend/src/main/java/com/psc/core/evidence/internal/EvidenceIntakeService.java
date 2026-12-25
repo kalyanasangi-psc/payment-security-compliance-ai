@@ -42,6 +42,7 @@ class EvidenceIntakeService implements EvidenceIntake {
     return run(
         uploadId,
         IntakeSteps.SCANNED,
+        reported(reason),
         () -> steps.scanned(uploadId, scannerVersion, verdict, reason));
   }
 
@@ -65,15 +66,31 @@ class EvidenceIntakeService implements EvidenceIntake {
     return run(
         uploadId,
         IntakeSteps.REJECTED,
+        reported(reason),
         () -> steps.rejected(uploadId, stage, reason, originalSha256));
   }
 
   @Override
-  public Result failed(UUID uploadId, String reason) {
-    return run(uploadId, IntakeSteps.FAILED, () -> steps.failed(uploadId, reason));
+  public Result failed(UUID uploadId, RejectionStage stage, String reason, boolean handover) {
+    return run(
+        uploadId,
+        IntakeSteps.FAILED,
+        reported(reason),
+        () -> steps.failed(uploadId, stage, reason, handover));
+  }
+
+  /** A refused report keeps its reason, such as malware or a changed file, in the audit trail. */
+  private static Map<String, String> reported(String reason) {
+    return IntakeSteps.validReason(reason) ? Map.of("reportedReason", reason) : Map.of();
   }
 
   private Result run(UUID uploadId, String action, Supplier<Result> step) {
+    return run(uploadId, action, Map.of(), step);
+  }
+
+  /** {@code reported}: what a refused report said, for the audit event. */
+  private Result run(
+      UUID uploadId, String action, Map<String, String> reported, Supplier<Result> step) {
     if (uploadId == null) {
       throw refusedPlatform(action, "none", "UNKNOWN_UPLOAD");
     }
@@ -84,30 +101,32 @@ class EvidenceIntakeService implements EvidenceIntake {
               try {
                 return step.get();
               } catch (Refused e) {
-                throw refused(action, uploadId, e.code());
+                throw refused(action, uploadId, e.code(), reported);
               } catch (ApiException e) {
                 // A database guard or a transition refusal: the step rolled back.
-                throw refused(action, uploadId, e.code());
+                throw refused(action, uploadId, e.code(), reported);
               } catch (DataAccessException | IllegalStateException e) {
                 // Not a refusal: audited all the same, then rethrown (review 1.5b L6). A lock wait
                 // past lock_timeout is answered 409 CONCURRENT_UPDATE and audited as such (1.7 L1).
                 audit(
                     action,
                     uploadId,
-                    DatabaseRefusals.lockNotAvailable(e) ? "CONCURRENT_UPDATE" : "INTERNAL_ERROR");
+                    DatabaseRefusals.lockNotAvailable(e) ? "CONCURRENT_UPDATE" : "INTERNAL_ERROR",
+                    reported);
                 throw e;
               }
             })
         .orElseThrow(() -> refusedPlatform(action, uploadId.toString(), "UNKNOWN_UPLOAD"));
   }
 
-  private Refused refused(String action, UUID uploadId, String code) {
-    audit(action, uploadId, code);
+  private Refused refused(String action, UUID uploadId, String code, Map<String, String> reported) {
+    audit(action, uploadId, code, reported);
     return new Refused(code);
   }
 
-  private void audit(String action, UUID uploadId, String code) {
-    Map<String, String> details = new HashMap<>(Map.of("reason", code, "source", "pipeline"));
+  private void audit(String action, UUID uploadId, String code, Map<String, String> reported) {
+    Map<String, String> details = new HashMap<>(reported);
+    details.putAll(Map.of("reason", code, "source", "pipeline"));
     IntakeReporter.addTo(details);
     audit.recordIndependently(
         action, AuditOutcome.DENIED, "evidence_upload", uploadId.toString(), details);

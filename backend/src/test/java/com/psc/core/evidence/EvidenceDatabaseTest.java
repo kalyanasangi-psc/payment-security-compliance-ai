@@ -332,7 +332,7 @@ class EvidenceDatabaseTest extends IntegrationTest {
     // Rejected at dlp and failed keep the recorded hash.
     UUID toFail = EvidenceFlow.upload(world.manager, assessmentId, "SDS-1.1");
     EvidenceFlow.toParsed(intake, toFail);
-    intake.failed(toFail, "dlp_timeout");
+    intake.failed(toFail, EvidenceIntake.RejectionStage.DLP, "dlp_timeout", false);
     UUID toReject = EvidenceFlow.upload(world.manager, assessmentId, "SDS-1.1");
     EvidenceFlow.toParsed(intake, toReject);
     intake.rejected(toReject, EvidenceIntake.RejectionStage.DLP, "prohibited_content", null);
@@ -394,7 +394,11 @@ class EvidenceDatabaseTest extends IntegrationTest {
                     + "', 'internal', 'T2_manual_upload', 'manual_upload',"
                     + " '{\"pipeline\": {\"intermediateSha256\": null}}')"))
         .contains("psc:evidence_upload_mismatch");
-    assertThat(intake.failed(legacy, "dlp_input_unverifiable").stage()).isEqualTo("failed");
+    assertThat(
+            intake
+                .failed(legacy, EvidenceIntake.RejectionStage.DLP, "dlp_input_unverifiable", false)
+                .stage())
+        .isEqualTo("failed");
   }
 
   /** Terminal stages write only their own columns (re-review item 2). */

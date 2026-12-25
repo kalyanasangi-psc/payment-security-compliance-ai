@@ -129,6 +129,12 @@ public interface EvidenceIntake {
    */
   Result rejected(UUID uploadId, RejectionStage stage, String reason, String originalSha256);
 
-  /** Processing failed (not a content verdict). */
-  Result failed(UUID uploadId, String reason);
+  /**
+   * Processing failed at a stage (not a content verdict). Counts only while it is that stage's
+   * turn: {@code STAGE_PASSED} once the upload has moved on, {@code STAGE_ORDER} before.
+   *
+   * @param handover the stage has reported its result but could not send the next stage's message;
+   *     then also accepted right after that result. Not for the DLP stage, which sends none.
+   */
+  Result failed(UUID uploadId, RejectionStage stage, String reason, boolean handover);
 }

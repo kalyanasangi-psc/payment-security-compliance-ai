@@ -145,14 +145,26 @@ Pre-requisites still open: B-03 launch geography (needed for 1.7), ADR-0014 IaC 
 - Deleting the L3 branch after #18 closed #19 instead of retargeting it, because the repository does not delete merged branches automatically. The branch was restored, #19 reopened and retargeted to `main`, and its CI re-run passed before the merge.
 - For the later PRs, each next PR was retargeted to `main` before its base branch was deleted. All 1.7 branches are deleted.
 
-### Increment 1.7 I1, part 6 — Queue module: **Committed locally, not merged (2026-12-25)**
+### 1.5c-2 preparation — Repeated messages: **Committed locally, not merged (2026-12-25)**
+
+| Item | Result |
+|---|---|
+| Decision | ADR-0010 amendment 9, approved 2026-12-25 with the plan |
+| Fixed | A late repeat of a message raised an operator alert, could fail an upload that was doing fine, and a second DLP run counted as a contradiction |
+| Change | Core answers a matching late report as a no-op; new refusals `STAGE_PASSED` and `ALREADY_ACCEPTED`; `failed` counts only from the stage whose turn it is, with `handover` for a next message that cannot be sent. The stages drop repeats quietly and alert on contradictions; the exceptions are in the amendment's residuals. No migration |
+| Still open | Two runs of one stage at the same time: if one fails, the upload fails (amendment 9, residuals). The queue code, the 24-hour sweep and replaying dead letters |
+| Tests | One table of 26 reports at 9 upload stages runs against Core (`PipelineRepeatsTest`) and the in-memory Core (`test_intake_cases.py`). Pipeline tests repeat every message at every later point, to the same and to another worker. On the old code, 20 of the pipeline tests as first written and 106 of the 234 table cases fail (some of these only because the old code has no `handover` parameter) |
+| Security review | `security-reviewer`, twice. First: 0 critical, 0 high, 1 medium (a changed file found by a repeat was dropped without an alert; fixed), 6 low. Second, on those fixes: 2 medium, 3 low. Fixed: an upload could wait unnoticed when the answer to a stage's last report was lost. Recorded, not changed: after an outcome Core answers contradictions with `UPLOAD_TERMINAL`, so they are audited but alert nobody (amendment 9, residuals). Low findings fixed or recorded. The last fixes were not reviewed again |
+| Checks | Every `make ci` target passed locally on the final code, in parallel parts: backend 597 tests (one of them end to end with the real Python stages), evidence collection 444. Not run: GitHub CI, anything against AWS or real SQS |
+
+### Increment 1.7 I1, part 6 — Queue module: **Merged (2026-12-25; PR #67, merge `8027e70`)**
 
 | Item | Result |
 |---|---|
 | Scope | `infrastructure/modules/sqs`: the scan, parse and DLP queues, each with a dead-letter queue, and the quarantine bucket's event notification. `modules/network` outputs the SQS endpoint id. Nothing is created in AWS |
 | Queue policies | `infrastructure/policies/sqs`, checked by `sqs_policy_lint.py` (exact statements, AWS quotas) and `sqs_render_check.py`. One sender and one receiver per queue; everyone else is denied. Nobody can read or replay dead letters yet |
 | Approved with the plan | ADR-0010 amendment 8: standard queues instead of FIFO, because S3 cannot send to a FIFO queue; no signed messages |
-| Needed before the pipeline runs on AWS | The queue code in the evidence service; Core telling a repeated message from a wrong order; the 24-hour sweep, also for uploads whose message was lost or dead-lettered; an approved way to replay dead letters (ALARMS G-01) |
+| Needed before the pipeline runs on AWS | The queue code in the evidence service; Core telling a repeated message from a wrong order (done, entry above); the 24-hour sweep, also for uploads whose message was lost or dead-lettered; an approved way to replay dead letters (ALARMS G-01) |
 | Tests | 16 mocked runs (13 refused inputs), 11 linter and render tests, 6 rendered policies match the templates |
 | Security review | `security-reviewer`: 0 critical, 0 high, 2 medium, 8 low. Medium: a queue existed for a moment without its policy (fixed: the policy is set when the queue is created); AWS may refuse some of the denied actions (first item of the dev-account checklist). Low: fixed or documented. New finding: S3's events hold the uploader's IP address, so the plan's statement that messages hold only ids, keys and hashes was wrong for the scan queue. The fixes were not reviewed again |
 | Checks | Every `make ci` target ran locally, in parallel parts, and passed (backend 595 tests), except the format check of `ci-cd/scripts`, which found two errors. After fixing them and the review findings, the script, infrastructure, document, secret and code scans passed again. Not run: GitHub CI, anything against AWS |
