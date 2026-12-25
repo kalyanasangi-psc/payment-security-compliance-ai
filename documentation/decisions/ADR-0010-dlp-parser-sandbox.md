@@ -1,6 +1,6 @@
 # ADR-0010 — Untrusted content pipeline: quarantine, scanner, microVM parser, independent DLP stage
 
-| Status | **Approved** 2026-11-30 at Checkpoint B (D-03, `planning/APPROVAL_DECISIONS.md`) · rev 3 · amendment 1 approved 2026-12-07 |
+| Status | **Approved** 2026-11-30 at Checkpoint B (D-03, `planning/APPROVAL_DECISIONS.md`) · rev 3 · amendments 1–3 approved 2026-12-07, amendment 4 on 2026-12-10, amendment 5 on 2026-12-24 |
 |---|---|
 | Sources | P07-S35, P09-S49, C-06, C-07, R-06 |
 
@@ -134,3 +134,25 @@
 
 **Residuals.** Listed items are not OCR'd or read (a DLP coverage gap, recorded in the evaluation); a PAN split across two units is not detected, because DLP checks each unit separately; JBIG2, JPX, CCITT and CMYK page images are refused rather than read; the parser's process isolation is still the local runner until the Fargate task (amendment 3 residuals).
 
+## Amendment 5 — How the 24-hour limit is met (approved 2026-12-24)
+
+| Status | **Approved** 2026-12-24 by the product owner, with the plan for the evidence storage module (increment 1.7 I1, part 5) |
+|---|---|
+
+The stage table asks for "lifecycle expiry 24 h". S3 cannot do that: a lifecycle rule counts whole days from creation,
+rounds up to the next midnight UTC and runs asynchronously. A one-day rule can therefore take about 48 hours, and longer
+if S3 is behind. The limit of 24 hours stays (FR-ING-09, TM-09). It is met differently:
+
+1. **The pipeline deletes** the quarantine and intermediate objects at every terminal outcome, as today.
+2. **A scheduled sweep** in the evidence service deletes what is left of uploads that got stuck, before they are 24
+   hours old. It is built with the S3 adapters (1.5c-2 AWS), must not delete an object a queued message still needs
+   without failing that upload, and raises an alarm when it cannot delete. It replaces the lifecycle rule that
+   amendment 3's residuals proposed for this. It needs its own review: to find the objects it must read the keys from
+   Core's upload records, because no pipeline role may list a bucket.
+3. **The one-day lifecycle rule** is only the safety net, and also removes unfinished multipart uploads.
+
+**Residuals.** Until the sweep exists, a stuck upload can stay longer than 24 hours, so FR-ING-09 is not met for that case.
+
+**Overwrites.** The intermediate and evidence buckets refuse a write to an existing key. For quarantine this is open:
+AWS does not document create-only writes for browser form uploads (`infrastructure/policies/s3/README.md`). Pinning a
+version, as the pipeline contract proposed, is not possible in an unversioned bucket.

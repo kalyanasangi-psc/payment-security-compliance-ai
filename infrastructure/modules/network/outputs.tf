@@ -26,3 +26,8 @@ output "k8s_cidr_values" {
     }
   ]...)
 }
+
+output "s3_endpoint_id" {
+  description = "The S3 interface endpoint. The buckets of modules/s3-evidence accept object requests through it only, except browser uploads."
+  value       = aws_vpc_endpoint.interface["s3"].id
+}

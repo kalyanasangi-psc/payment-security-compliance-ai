@@ -5,8 +5,8 @@
 # service, so nothing here can act on an AWS account. The only network access is `init`, which
 # downloads the pinned provider and checks it against the module's committed lock file. Working files
 # go under build/tofu; no state is kept, because every backend is disabled and the tests mock the provider.
-# The last step evaluates the key module in `tofu console`, with the real provider plugin but no
-# credentials, and with an empty temporary state.
+# The key and evidence storage modules are also evaluated in `tofu console`, with the real provider
+# plugin but no credentials, and with an empty temporary state.
 set -euo pipefail
 
 cd "$(dirname "$0")/../.."
@@ -18,7 +18,7 @@ run_tofu() { # directory, working-file name, then OpenTofu arguments
   local dir="$1" name="$2"
   shift 2
   (
-    cd "$dir"
+    cd "$dir" || exit 1
     env -i PATH="$PATH" HOME="$work/home" \
       AWS_EC2_METADATA_DISABLED=true AWS_CONFIG_FILE=/dev/null AWS_SHARED_CREDENTIALS_FILE=/dev/null \
       TF_PLUGIN_CACHE_DIR="$work/plugins" TF_DATA_DIR="$work/$name" \
@@ -39,18 +39,46 @@ if [ -e infrastructure/live ]; then echo "infrastructure/live is not covered by 
 
 run_tofu . fmt fmt -check -recursive infrastructure
 
+# One after the other: the modules share the provider cache, which is not safe for parallel writes.
+modules=""
 for path in infrastructure/modules/*/; do
   module="$(basename "$path")"
-  echo "iac-check: $module"
+  modules="$modules $module"
   # One retry: the provider registry is a network dependency.
   init_module "$module" || { sleep 10; init_module "$module"; } || { cat "$work/$module.init.log"; exit 1; }
-  run_tofu "$path" "$module" validate -no-color
-  run_tofu "$path" "$module" test -no-color
 done
 
-# The key policies as the module renders them, against the reviewed templates and the key rules.
-root="$PWD"
-( cd infrastructure/modules/kms
-  env -i PATH="$PATH" HOME="$work/home" AWS_EC2_METADATA_DISABLED=true AWS_CONFIG_FILE=/dev/null \
-    AWS_SHARED_CREDENTIALS_FILE=/dev/null TF_DATA_DIR="$work/kms" \
-    python3 -I "$root/ci-cd/scripts/kms_render_check.py" "$tofu_bin" console -no-color )
+# The policies as a module renders them, against the reviewed templates and rules.
+render_check() { # module, checking script
+  local script="$PWD/ci-cd/scripts/$2"
+  ( cd "infrastructure/modules/$1" || exit 1
+    env -i PATH="$PATH" HOME="$work/home" AWS_EC2_METADATA_DISABLED=true AWS_CONFIG_FILE=/dev/null \
+      AWS_SHARED_CREDENTIALS_FILE=/dev/null TF_DATA_DIR="$work/$1" \
+      python3 -I "$script" "$tofu_bin" console -no-color )
+}
+
+check_module() { # && throughout: set -e does not apply to a function called in a condition
+  run_tofu "infrastructure/modules/$1" "$1" validate -no-color &&
+    run_tofu "infrastructure/modules/$1" "$1" test -no-color &&
+    case "$1" in
+      kms) render_check kms kms_render_check.py ;;
+      s3-evidence) render_check s3-evidence s3_render_check.py ;;
+    esac
+}
+
+# Side by side: each module has its own working files.
+pids=""
+for module in $modules; do
+  check_module "$module" >"$work/$module.check.log" 2>&1 &
+  pids="$pids $!"
+done
+failed=0
+for module in $modules; do
+  pid="${pids# }"; pid="${pid%% *}"; pids="${pids# }"; pids="${pids#"$pid"}"
+  result=0
+  wait "$pid" || result=$?
+  echo "iac-check: $module"
+  cat "$work/$module.check.log"
+  if [ "$result" -ne 0 ]; then echo "iac-check: $module FAILED"; failed=1; fi
+done
+exit "$failed"

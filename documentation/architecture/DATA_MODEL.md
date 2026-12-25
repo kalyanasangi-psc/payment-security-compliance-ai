@@ -364,7 +364,7 @@ erDiagram
 | R-COM | Subscription, usage | 7 years (financial records) | No | Retained for accounting, no evidence content |
 | R-REF | Packs, rules, knowledge, prompts | Indefinite (history preserved) | — | Not tenant data |
 | Checkpoints | LangGraph state | ≤ 30 days after workflow closure | No | Crypto-shred |
-| Quarantine | Untrusted uploads | ≤ 24 h, unversioned, no backup | No | — |
+| Quarantine | Untrusted uploads | ≤ 24 h (pipeline and sweep; the S3 rule is a slower safety net, ADR-0010 amendment 5), unversioned, no backup | No | — |
 
 Backups and snapshots expire within 35 days, which bounds every "deleted" claim (ADR-0024). Values need legal confirmation (NFR-OP-02).
 

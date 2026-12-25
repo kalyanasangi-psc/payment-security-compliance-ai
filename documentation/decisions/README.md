@@ -16,7 +16,7 @@
 | [ADR-0007](ADR-0007-rules-engine-cel.md) | Normative rules in Java with CEL + decision tables | Proposed | — |
 | [ADR-0008](ADR-0008-tenancy-pool-rls-cmk.md) | Pool tenancy with RLS and per-tenant KMS keys | Proposed | — |
 | [ADR-0009](ADR-0009-identity-cognito-abac.md) | Identity: IdP-bound tenants, memberships, workforce IdP for operators |  Proposed | — |
-| [ADR-0010](ADR-0010-dlp-parser-sandbox.md) | Untrusted content pipeline: quarantine, microVM parser (incl. OCR), independent DLP (amendment 1, approved 2026-12-07: own DLP engine and rule set) | Approved (Checkpoint B, D-03) | — |
+| [ADR-0010](ADR-0010-dlp-parser-sandbox.md) | Untrusted content pipeline: quarantine, microVM parser (incl. OCR), independent DLP (amendment 1, approved 2026-12-07: own DLP engine and rule set; amendment 5: the 24-hour limit is met by the pipeline and a sweep, not by S3 lifecycle) | Approved (Checkpoint B, D-03) | — |
 | [ADR-0011](ADR-0011-edge-alb-waf.md) | Edge: ALB + WAF instead of API Gateway + NGINX | Proposed | — |
 | [ADR-0012](ADR-0012-testing-workers-isolation.md) | Testing workers: signed jobs, out-of-task egress proxy, stateless kill switch |  Proposed | — |
 | [ADR-0013](ADR-0013-observability-otel.md) | OpenTelemetry → ADOT → CloudWatch with scrubbing | Proposed | — |
@@ -30,7 +30,7 @@
 | [ADR-0021](ADR-0021-data-access-and-cluster-segmentation.md) | Data-access boundaries and core cluster segmentation | Proposed | 0003, 0005, 0008 |
 | [ADR-0022](ADR-0022-target-ownership-and-test-authorization.md) | Target authority model (hostname vs IP) and two-person authorization | Proposed | 0012, B-05 |
 | [ADR-0023](ADR-0023-connectors-credentials-egress.md) | Outbound connectors: credentials, SSRF-safe egress, sandboxed rendering | Proposed | 0021 |
-| [ADR-0024](ADR-0024-regional-cells-keys-dr-deletion.md) | Regional cells, tenant keys, DR and honest deletion | Proposed; Europe first (rev 3, D-21) | Exact regions, HLD-O7 |
+| [ADR-0024](ADR-0024-regional-cells-keys-dr-deletion.md) | Regional cells, tenant keys, DR and honest deletion | Proposed; Europe first (rev 3, D-21); evidence copy to the DR region open (rev 4) | Exact regions, HLD-O7 |
 | [ADR-0025](ADR-0025-assessment-lifecycle-guarded-transitions.md) | Assessment lifecycle state machine and guarded transitions (amendment 1: implementation) | Proposed | 0003, 0007 |
 | [ADR-0026](ADR-0026-tenant-quotas-fairness.md) | Per-tenant quotas, rate limits and fair sharing | Proposed | 0004 |
 | [ADR-0027](ADR-0027-platform-pci-scope-and-real-data-gates.md) | Platform PCI/TPSP scope and gates before real customer data | Proposed | — |

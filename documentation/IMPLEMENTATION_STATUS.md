@@ -4,7 +4,7 @@
 |---|---|
 | Current phase | **Phase 0 complete → Phase 1 (Core Platform Foundation) authorised.** Phase 2 needs B-01/B-02; synthetic data only (CLAUDE.md §6). |
 | Architecture approval | **Granted 2026-11-30** by the product owner (Checkpoint B; `planning/APPROVAL_DECISIONS.md`) |
-| Last updated | 2026-12-24 |
+| Last updated | 2026-12-25 |
 
 ## Phase 0 progress
 
@@ -145,7 +145,21 @@ Pre-requisites still open: B-03 launch geography (needed for 1.7), ADR-0014 IaC 
 - Deleting the L3 branch after #18 closed #19 instead of retargeting it, because the repository does not delete merged branches automatically. The branch was restored, #19 reopened and retargeted to `main`, and its CI re-run passed before the merge.
 - For the later PRs, each next PR was retargeted to `main` before its base branch was deleted. All 1.7 branches are deleted.
 
-### Increment 1.7 I1, part 4 — Tokens and packs signed with P-256 (D-23): **Committed locally, not merged (2026-12-24)**
+### Increment 1.7 I1, part 5 — Evidence storage module: **Committed locally, not merged (2026-12-25)**
+
+| Item | Result |
+|---|---|
+| Scope | `infrastructure/modules/s3-evidence`: the quarantine, intermediate and evidence buckets of ADR-0010. Nothing is created in AWS |
+| Bucket policies | `infrastructure/policies/s3`, checked by `s3_policy_lint.py` (exact Deny statements, fixed holders of the most sensitive rights, matching key rights) and `s3_render_check.py`. Everyone but the named pipeline roles is refused; object requests come only through the cell's S3 endpoints, except browser uploads |
+| Approved with the plan | ADR-0010 amendment 5: S3 lifecycle rules cannot delete within 24 hours, so the pipeline and a sweep do it. **The sweep is not built**, so FR-ING-09 is not met for stuck uploads |
+| **Blocks 1.5c-2: DLP reads the original** | `stages.py` lets the DLP stage hash the quarantined original again. ADR-0010 and the bucket policy do not allow that read; the quarantine key would, because intermediate uses the same key. Proposed: use the scan's hash from the message. That removes a check, so the product owner decides (`infrastructure/policies/s3/README.md`) |
+| Open decisions | How evidence reaches the DR region (ADR-0024 rev 4), before gate 22; browser POST or signed PUT if S3 cannot refuse overwrites for POST; who restores deleted evidence, and whether the DLP stage keeps its delete right |
+| `iac-check` | Checks the modules side by side. Tried with a stub that fails: each failure is reported and the exit code is 1 |
+| Tests | 20 mocked runs (18 refused inputs), 17 linter and render tests, 3 rendered policies match the templates |
+| Security review | `security-reviewer`: 0 critical, 1 high, 3 medium, 7 low. High: the DLP read, above, recorded as open. Fixed or documented: quarantine reads and deletes limited to the cell's endpoints (M1), limits of delete and restore written down and alarm C-12 specified (M2), pipeline and IaC roles added to C-06 (M3), all low points. The second review found 3 low points of wording, all fixed; nothing else new |
+| Checks | Every `make ci` target ran locally, in parallel parts: backend 594 tests, AI service 482, evidence collection 163. The machine was overloaded: one malicious-file test and one diagram timed out and passed when repeated. Infrastructure and document checks ran again after the review fixes. Not run: GitHub CI, anything against AWS |
+
+### Increment 1.7 I1, part 4 — Tokens and packs signed with P-256 (D-23): **Merged (2026-12-24; PR #64, merge `7bd8e0e`)**
 
 | Item | Result |
 |---|---|
@@ -157,7 +171,7 @@ Pre-requisites still open: B-03 launch geography (needed for 1.7), ADR-0014 IaC 
 | Refusals made clear | Core outside local/test does not start with an unusable pack trust file (before, every pack request failed). The AI service stops with a clear message for a wrong key file |
 | Secret scan | Gitleaks rules for P-256 private keys. `make secrets` first tests the rules with generated keys. JWK files are not covered |
 | Security review | `security-reviewer`: 0 critical, 0 high, 1 medium (this file was out of date), 7 low; all fixed. The second review of the fixes found 1 medium point, that revoking the only trusted pack key would have stopped Core, and 1 low point in ADR-0033. Both are fixed; those two fixes were not reviewed again |
-| Checks | Every `make ci` target ran locally on the final code, in parallel parts, and passed: backend 594 tests, pack SDK 50, AI service 482, 0 failures. `psc-pack-sign` tried by hand with a synthetic pack: the signature verifies, a changed bundle does not. Not run: GitHub CI, anything against AWS KMS |
+| Checks | Every `make ci` target ran locally on the final code, in parallel parts, and passed: backend 594 tests, pack SDK 50, AI service 482, 0 failures. `psc-pack-sign` tried by hand with a synthetic pack: the signature verifies, a changed bundle does not. GitHub CI passed. Not run: anything against AWS KMS |
 | Not done | A signer that calls KMS and converts its DER signatures (needs the AWS account); the restore approvers' keys stay Ed25519 (ADR-0017, open decision) |
 
 ### Increment 1.7 I1, part 3 — Key decisions applied (D-23): **Merged (2026-12-24; PR #63, merge `991b93a`)**

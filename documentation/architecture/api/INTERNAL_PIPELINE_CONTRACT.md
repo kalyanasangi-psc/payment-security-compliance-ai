@@ -147,9 +147,12 @@ when every stage is honest. What they rely on, and what they do not cover:
   stages.
 
 **1.5c-2 residual: quarantine-object pinning.** The quarantine object is read by key, and nothing
-yet stops it being overwritten between the scan and the parse. 1.5c-2 pins it: the quarantine
-bucket denies overwrites (or uses object lock), and the scanner reports the S3 `VersionId` it
-scanned so that later stages read exactly that version.
+yet stops it being overwritten between the scan and the parse; the hash checks detect it. Reading a
+fixed S3 `VersionId` is not possible, because the bucket is unversioned (ADR-0010). Whether the
+bucket can refuse overwrites depends on S3 supporting create-only browser form uploads, which AWS
+does not document: to be tested in the dev account (`infrastructure/policies/s3/README.md`). The
+bucket policies do refuse a write to an existing key in the intermediate and evidence buckets, but a
+role that may also delete there (scanner, DLP stage) can still delete the object and write it again.
 
 ### Response (200)
 
@@ -240,8 +243,8 @@ and transport errors with bounded backoff, then report `failed`.
   the port could lock out the real stages. Review 1.5c recommends a release gate for it in 1.5c-2.
 - The `remote` audit detail is `getRemoteAddr()`, which Tomcat's RemoteIpValve may rewrite from
   `X-Forwarded-For` for requests from internal-proxy address ranges; treat it as indicative.
-- Known follow-ups (not in 1.5c-1): quarantine-object pinning (S3 `VersionId` or deny overwrite,
-  1.5c-2, section 2); write access per stage prefix (IAM, 1.5c-2); integrity check of the stored
+- Known follow-ups (not in 1.5c-1): quarantine-object pinning (deny overwrite,
+  1.5c-2, section 2); write access per stage (bucket policies written, 1.7 I1 part 5; IAM, 1.5c-2); integrity check of the stored
   cleaned object; writing a pending `suppressed_refusals` summary on a
   timer and at shutdown (today it is written with the next refusal, section 1);
   refusing to start when a production marker profile is combined with `local`/`test`.

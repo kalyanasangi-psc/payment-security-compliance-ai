@@ -1,0 +1,195 @@
+{
+  "Version": "2012-10-17",
+  "Id": "psc-quarantine-bucket",
+  "Statement": [
+    {
+      "Sid": "UploadService",
+      "Effect": "Allow",
+      "Principal": {
+        "AWS": "arn:aws:iam::${core_account_id}:role/psc-upload"
+      },
+      "Action": "s3:PutObject",
+      "Resource": "arn:aws:s3:::${bucket}/*"
+    },
+    {
+      "Sid": "ScannerAndParserLauncher",
+      "Effect": "Allow",
+      "Principal": {
+        "AWS": "arn:aws:iam::${core_account_id}:role/psc-scanner"
+      },
+      "Action": [
+        "s3:GetObject",
+        "s3:DeleteObject"
+      ],
+      "Resource": "arn:aws:s3:::${bucket}/*"
+    },
+    {
+      "Sid": "DlpStage",
+      "Effect": "Allow",
+      "Principal": {
+        "AWS": "arn:aws:iam::${core_account_id}:role/psc-dlp-stage"
+      },
+      "Action": "s3:DeleteObject",
+      "Resource": "arn:aws:s3:::${bucket}/*"
+    },
+    {
+      "Sid": "PlaintextTransport",
+      "Effect": "Deny",
+      "Principal": "*",
+      "Action": "s3:*",
+      "Resource": [
+        "arn:aws:s3:::${bucket}",
+        "arn:aws:s3:::${bucket}/*"
+      ],
+      "Condition": {
+        "Bool": {
+          "aws:SecureTransport": "false"
+        }
+      }
+    },
+    {
+      "Sid": "OldTls",
+      "Effect": "Deny",
+      "Principal": "*",
+      "Action": "s3:*",
+      "Resource": [
+        "arn:aws:s3:::${bucket}",
+        "arn:aws:s3:::${bucket}/*"
+      ],
+      "Condition": {
+        "NumericLessThan": {
+          "s3:TlsVersion": "1.2"
+        }
+      }
+    },
+    {
+      "Sid": "WritesByOthers",
+      "Effect": "Deny",
+      "Principal": "*",
+      "Action": "s3:PutObject",
+      "Resource": "arn:aws:s3:::${bucket}/*",
+      "Condition": {
+        "ArnNotEquals": {
+          "aws:PrincipalArn": [
+            "arn:aws:iam::${core_account_id}:role/psc-upload"
+          ]
+        }
+      }
+    },
+    {
+      "Sid": "ReadsByOthers",
+      "Effect": "Deny",
+      "Principal": "*",
+      "Action": "s3:GetObject",
+      "Resource": "arn:aws:s3:::${bucket}/*",
+      "Condition": {
+        "ArnNotEquals": {
+          "aws:PrincipalArn": [
+            "arn:aws:iam::${core_account_id}:role/psc-scanner"
+          ]
+        }
+      }
+    },
+    {
+      "Sid": "DeletesByOthers",
+      "Effect": "Deny",
+      "Principal": "*",
+      "Action": "s3:DeleteObject",
+      "Resource": "arn:aws:s3:::${bucket}/*",
+      "Condition": {
+        "ArnNotEquals": {
+          "aws:PrincipalArn": [
+            "arn:aws:iam::${core_account_id}:role/psc-scanner",
+            "arn:aws:iam::${core_account_id}:role/psc-dlp-stage"
+          ]
+        }
+      }
+    },
+    {
+      "Sid": "EveryOtherObjectAction",
+      "Effect": "Deny",
+      "Principal": "*",
+      "NotAction": [
+        "s3:GetObject",
+        "s3:PutObject",
+        "s3:DeleteObject"
+      ],
+      "Resource": "arn:aws:s3:::${bucket}/*"
+    },
+    {
+      "Sid": "Listing",
+      "Effect": "Deny",
+      "Principal": "*",
+      "Action": [
+        "s3:ListBucket",
+        "s3:ListBucketVersions",
+        "s3:ListBucketMultipartUploads"
+      ],
+      "Resource": "arn:aws:s3:::${bucket}",
+      "Condition": {
+        "ArnNotEquals": {
+          "aws:PrincipalArn": [
+            "arn:aws:iam::${core_account_id}:role/psc-iac-deployer",
+            "arn:aws:iam::${core_account_id}:role/psc-iac-plan"
+          ]
+        }
+      }
+    },
+    {
+      "Sid": "WritesWithAnotherEncryption",
+      "Effect": "Deny",
+      "Principal": "*",
+      "Action": "s3:PutObject",
+      "Resource": "arn:aws:s3:::${bucket}/*",
+      "Condition": {
+        "StringNotEquals": {
+          "s3:x-amz-server-side-encryption": "aws:kms"
+        },
+        "Null": {
+          "s3:x-amz-server-side-encryption": "false"
+        }
+      }
+    },
+    {
+      "Sid": "WritesWithAnotherKey",
+      "Effect": "Deny",
+      "Principal": "*",
+      "Action": "s3:PutObject",
+      "Resource": "arn:aws:s3:::${bucket}/*",
+      "Condition": {
+        "ArnNotEquals": {
+          "s3:x-amz-server-side-encryption-aws-kms-key-id": "${quarantine_key_arn}"
+        },
+        "Null": {
+          "s3:x-amz-server-side-encryption": "false"
+        }
+      }
+    },
+    {
+      "Sid": "WritesWithCustomerKeys",
+      "Effect": "Deny",
+      "Principal": "*",
+      "Action": "s3:PutObject",
+      "Resource": "arn:aws:s3:::${bucket}/*",
+      "Condition": {
+        "Null": {
+          "s3:x-amz-server-side-encryption-customer-algorithm": "false"
+        }
+      }
+    },
+    {
+      "Sid": "OutsideTheCellsEndpointsExceptUploads",
+      "Effect": "Deny",
+      "Principal": "*",
+      "NotAction": "s3:PutObject",
+      "Resource": "arn:aws:s3:::${bucket}/*",
+      "Condition": {
+        "StringNotEquals": {
+          "aws:SourceVpce": [
+            "${s3_endpoint_ids}"
+          ]
+        }
+      }
+    }
+  ]
+}

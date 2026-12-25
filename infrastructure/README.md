@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| Status | **Design, with the first modules written.** `modules/network` and `modules/kms` exist; nothing has been planned or applied against AWS, and nothing is until the accounts are approved. OpenTofu runs locally and in CI without AWS access: `fmt`, `validate` and mocked tests (ADR-0014, D-22) |
+| Status | **Design, with the first modules written.** `modules/network`, `modules/kms` and `modules/s3-evidence` exist; nothing has been planned or applied against AWS, and nothing is until the accounts are approved. OpenTofu runs locally and in CI without AWS access: `fmt`, `validate` and mocked tests (ADR-0014, D-22) |
 | Tool | **OpenTofu** (D-22). The layout, contracts and rules below use only features Terraform supports too (ADR-0014) |
 | Open inputs | Exact primary, DR and third regions (Europe first, D-21; proposal in ADR-0024 rev 3), AWS accounts and budget (PO question 4), HLD-O7 (RDS or Aurora Global). Decided: workload CA is AWS Private CA in general-purpose mode with complete CRLs (ADR-0018 amendment 2) |
 | Sources | HLD §7, ADR-0008, ADR-0010, ADR-0011, ADR-0012, ADR-0013, ADR-0014, ADR-0021, ADR-0023, ADR-0024, ADR-0030, `.claude/rules/infrastructure.md` |
@@ -16,6 +16,8 @@
 | `policies/geographies.json` | 1.7 I1 | Regions a cell may use, per approved geography (ADR-0024 rev 3) |
 | `modules/network/` | 1.7 I1 | VPC, subnet groups, route tables and interface endpoints, with mocked tests |
 | `modules/kms/` | 1.7 I1 | The cell's service and signing keys, from `policies/kms`; no tenant keys |
+| `policies/s3/` | 1.7 I1 | Bucket policies of the evidence pipeline, and their linter (`make infra-check`) |
+| `modules/s3-evidence/` | 1.7 I1 | The quarantine, intermediate and evidence buckets, from `policies/s3` |
 
 `make iac-check` runs the code rules (`ci-cd/scripts/iac_lint.py`), `fmt`, `validate` and the tests with an
 empty environment and a mocked provider, so it has no AWS credentials to use.
@@ -27,14 +29,14 @@ empty environment and a mocked provider, so it has no AWS credentials to use.
 ```
 infrastructure/
   README.md                  this document
-  policies/                  reviewed policy data (KMS now; SCPs, IAM boundaries, endpoint policies later)
+  policies/                  reviewed policy data (KMS and S3 now; SCPs, IAM boundaries, endpoint policies later)
   k8s/                       cluster manifests applied after the cluster exists
   modules/                   reusable modules, no provider configuration, no state
     network/                 VPC (3 AZ), subnets per group (alb, app, parser, endpoint, db-business, db-checkpoint), VPC endpoints
     eks/                     cluster, node group per unit with taints, VPC CNI (network policy, POD_SECURITY_GROUP_ENFORCING_MODE=standard), Pod Identity associations
     data/                    business and checkpoint databases (separate instances and security groups, ADR-0021 rev 2), parameter groups with role defaults
     kms/                     tenant-key provisioning role, cell, quarantine and signing keys from policies/kms
-    s3-evidence/             quarantine and intermediate (unversioned, 24 h), evidence (tenant keys, replication to DR)
+    s3-evidence/             quarantine and intermediate (unversioned, short-lived), evidence (tenant keys); no replication yet (ADR-0024 rev 4)
     sqs/                     queues with dead-letter queues and message binding (1.5c-2)
     edge/                    ALB (target type ip) with customer and admin listeners, WAF (ADR-0011)
     identity/                Cognito pool and IdP registration from configuration (ADR-0024 §5)
@@ -229,6 +231,37 @@ the manifest, including the testing account's worker manager, which §6 creates 
 - Each alias points to the right key: the mocked tests check only the key address the alias is given.
 - A key listed as disabled can be planned and applied without errors.
 - The tenant-key guard SCP does not block tagging a new service or signing key with `psc:key-class`.
+
+### The evidence storage module
+
+Who may do what is in `policies/s3/README.md`. The buckets themselves:
+
+| | Quarantine | Intermediate | Evidence |
+|---|---|---|---|
+| Versioning | Off | Off | On; deleted versions go after 30 days |
+| Expiry | 1 day, as a safety net | 1 day, as a safety net | None: retention is a business process |
+| Default key | Quarantine key | Quarantine key | None on purpose: a write that names no tenant key is refused |
+| Browser access (CORS) | POST from the portal's exact origins | None | None |
+
+All three block public access and ACLs, keep S3 Bucket Keys off (they would replace the encryption context), and
+are guarded against destruction.
+
+- **Exports and reports need another bucket.** The API gives browsers download links for them (`getExport`, `getReport`).
+  The evidence bucket refuses requests from outside the cell, and no API returns evidence objects themselves.
+- **The DLP stage's code does not fit yet.** It reads the quarantined original, which ADR-0010 and the policy refuse.
+  This blocks the S3 adapters (`policies/s3/README.md`).
+- **The 24-hour limit is not met by S3 alone.** A one-day rule can take about 48 hours or more. The pipeline deletes
+  files when processing ends. For stuck uploads, a sweep in the evidence service is still to be built (ADR-0010 amendment 5).
+- **No copy in the DR region yet** (ADR-0024 rev 4). A decision is needed before the gate 22 drill.
+- **The names contain a random suffix.** Choose it once per cell and region; changing it would replace the buckets,
+  which the guard refuses.
+
+**Before an apply:** the roles in `policies/s3/manifest.json` must exist, because S3 rejects a policy that grants to a
+missing principal. The quarantine key and the S3 endpoint must exist too. A role that is deleted and created again
+needs the policy applied again.
+
+**To confirm in the dev account:** the list in `policies/s3/README.md`, real expiry times, and an upload from the
+portal's origin and from a foreign one.
 
 ## 6. Order of work once the inputs arrive
 
