@@ -48,6 +48,9 @@ class SchedulerSeparationTest {
 
   private static final String HOUSEKEEPING = "com.psc.core.shared.persistence.Housekeeping.purge";
   private static final String REVIEW_EXPIRY = "com.psc.core.review.internal.ReviewExpiry.requeue";
+  private static final String UPLOAD_EXPIRY = "com.psc.core.evidence.internal.UploadExpiry.expire";
+  private static final String UPLOAD_BACKLOG =
+      "com.psc.core.evidence.internal.UploadExpiry.measure";
   private static final String ADMIN_SESSIONS =
       "com.psc.core.identityaccess.internal.persistence.AdminSessionStore.purgeExpired";
   private static final String ROLE_GUARD =
@@ -71,6 +74,8 @@ class SchedulerSeparationTest {
       Map.of(
           HOUSEKEEPING, DEFAULT,
           REVIEW_EXPIRY, DEFAULT,
+          UPLOAD_EXPIRY, DEFAULT,
+          UPLOAD_BACKLOG, DEFAULT,
           ADMIN_SESSIONS, DEFAULT,
           ROLE_GUARD, ROLE_GUARD_SCHEDULER,
           AGENT_RUN_EXPIRY, AGENT_RUN,

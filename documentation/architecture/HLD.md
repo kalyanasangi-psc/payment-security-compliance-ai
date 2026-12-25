@@ -140,7 +140,7 @@ See **D05**. The deployable unit is a **regional cell** (ADR-0024); one cell at 
 
 | Account (per cell) | Contents |
 |---|---|
-| Production core | VPC (3 AZ); EKS with a node group per unit, default-deny NetworkPolicy, security groups for pods; RDS/Aurora PostgreSQL Multi-AZ (business + checkpoint DBs); S3 quarantine/intermediate (unversioned, 24 h by the pipeline and a sweep, ADR-0010 amendment 5) and evidence (tenant keys); KMS multi-region tenant keys; Secrets Manager (connector secrets); SQS; Cognito (customers); VPC endpoints incl. Bedrock; Network Firewall; SSRF-safe egress proxy; Fargate parser tasks |
+| Production core | VPC (3 AZ); EKS with a node group per unit, default-deny NetworkPolicy, security groups for pods; RDS/Aurora PostgreSQL Multi-AZ (business + checkpoint DBs); S3 quarantine/intermediate (unversioned, 24 h by the pipeline and a sweep, ADR-0010 amendments 5 and 10) and evidence (tenant keys); KMS multi-region tenant keys; Secrets Manager (connector secrets); SQS; Cognito (customers); VPC endpoints incl. Bedrock; Network Firewall; SSRF-safe egress proxy; Fargate parser tasks |
 | Production testing | Job, control and results-quarantine resources; worker manager; Fargate tasks and ephemeral EC2 per job; Network Firewall + DNS Firewall; static egress IPs; per-tenant testing VPCs (4b) |
 | Non-production core / testing | Same shape, synthetic data, single-AZ testing network |
 | Shared | Global tenant directory; CI (Jenkins, ECR); pack-signing service; log archive (audit anchors, Object Lock); workforce IdP |

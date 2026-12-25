@@ -27,6 +27,15 @@
       "Resource": "arn:aws:s3:::${bucket}/*"
     },
     {
+      "Sid": "Sweeper",
+      "Effect": "Allow",
+      "Principal": {
+        "AWS": "arn:aws:iam::${core_account_id}:role/psc-sweeper"
+      },
+      "Action": "s3:DeleteObject",
+      "Resource": "arn:aws:s3:::${bucket}/*"
+    },
+    {
       "Sid": "PlaintextTransport",
       "Effect": "Deny",
       "Principal": "*",
@@ -94,7 +103,8 @@
         "ArnNotEquals": {
           "aws:PrincipalArn": [
             "arn:aws:iam::${core_account_id}:role/psc-scanner",
-            "arn:aws:iam::${core_account_id}:role/psc-dlp-stage"
+            "arn:aws:iam::${core_account_id}:role/psc-dlp-stage",
+            "arn:aws:iam::${core_account_id}:role/psc-sweeper"
           ]
         }
       }
@@ -196,6 +206,30 @@
           "s3:if-none-match": "true"
         }
       }
+    },
+    {
+      "Sid": "OtherNames",
+      "Effect": "Deny",
+      "Principal": "*",
+      "Action": "s3:PutObject",
+      "NotResource": [
+        "arn:aws:s3:::${bucket}/*/*/parsed-01",
+        "arn:aws:s3:::${bucket}/*/*/parsed-02",
+        "arn:aws:s3:::${bucket}/*/*/parsed-03",
+        "arn:aws:s3:::${bucket}/*/*/parsed-04",
+        "arn:aws:s3:::${bucket}/*/*/parsed-05",
+        "arn:aws:s3:::${bucket}/*/*/parsed-06",
+        "arn:aws:s3:::${bucket}/*/*/parsed-07",
+        "arn:aws:s3:::${bucket}/*/*/parsed-08",
+        "arn:aws:s3:::${bucket}/*/*/parsed-09",
+        "arn:aws:s3:::${bucket}/*/*/parsed-10",
+        "arn:aws:s3:::${bucket}/*/*/parsed-11",
+        "arn:aws:s3:::${bucket}/*/*/parsed-12",
+        "arn:aws:s3:::${bucket}/*/*/parsed-13",
+        "arn:aws:s3:::${bucket}/*/*/parsed-14",
+        "arn:aws:s3:::${bucket}/*/*/parsed-15",
+        "arn:aws:s3:::${bucket}/*/*/parsed-16"
+      ]
     }
   ]
 }

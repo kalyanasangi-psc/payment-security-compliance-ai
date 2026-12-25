@@ -8,6 +8,7 @@ import com.psc.core.evidence.EvidenceIntake.Transformation;
 import com.psc.core.evidence.EvidenceIntake.Verdict;
 import com.psc.core.shared.dlp.DlpRuleset;
 import com.psc.core.support.AssessmentWorld.Actor;
+import com.psc.core.support.Fixtures;
 import com.psc.core.support.Json;
 import com.psc.core.support.Passkey;
 import java.net.http.HttpResponse;
@@ -102,6 +103,14 @@ final class EvidenceFlow {
     EvidenceIntake.Result result = intake.accepted(uploadId, cleaned(tenantId, uploadId));
     assertThat(result.stage()).isEqualTo("accepted");
     return result.evidenceId();
+  }
+
+  /** Makes a finished upload due for the sweeper (V25), without waiting 13 hours. */
+  static void dueForCleanup(UUID uploadId) {
+    Fixtures.exec(
+        "UPDATE psc.evidence_upload_cleanup SET uploaded_at = now() - interval '13 hours'"
+            + " WHERE upload_id = ?",
+        uploadId);
   }
 
   static JsonNode status(Actor by, UUID uploadId) {

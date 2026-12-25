@@ -170,7 +170,7 @@ For each RPO the report states two values:
 | # | Check | Pass criterion |
 |---|---|---|
 | C1 | Row counts per tenant, both databases, against the inventory | Equal, minus only rows written after the RPO point |
-| C2 | Evidence ↔ database consistency, both directions | Every object up to the RPO point is present with the same hash. Rows pointing to objects that are not there, and objects with no row, are listed and explained by the RPO gap. No quarantine objects are replicated |
+| C2 | Evidence ↔ database consistency, both directions | Every object up to the RPO point is present with the same hash. Rows pointing to objects that are not there, and objects with no row, are listed and explained by the RPO gap. No quarantine objects are replicated. After a restore in the same region, uploads made after the restore point are unknown to the sweep: confirm that S3's one-day rule removed their originals and parser output (ADR-0010 amendment 10) |
 | C3 | Tenant isolation | A synthetic user of tenant A sees nothing of tenants B or C over the API; RLS and the cross-tenant suite pass in the restored cell |
 | C4 | Audit chain (ADR-0017 amendment 2, §3.3a) | 0 mismatches up to the restore point. Every anchor beyond it is recovered, lost or superseded as recorded. The new epoch and the fail-back epoch verify, including the tail commitment. Expected alarms only: D-02 while evidence is pending, D-09 for the restore and failover events (Scenario A's exempt failover included), and C-04 for the fence |
 | C5 | Keys | Replica keys decrypt. No key policy differs from the reviewed template. No guarded KMS call outside the drill plan (S-02 history). No call to the primary region in Scenario B |

@@ -1,13 +1,14 @@
 """HTTPS client for Core's internal pipeline intake, with mutual TLS (increment 1.5c).
 
 One client per stage identity: the client certificate's subject is the identity (scanner, parser,
-dlp) and Core allows each identity only its own operations. The server certificate is verified
+dlp, sweeper) and Core allows each identity only its own operations. The server certificate is verified
 against a dedicated CA file and the host name is checked. Wire contract (mirrors
 ``PipelineIntakeController``):
 
 * ``POST /internal/evidence/uploads/{uploadId}/{received|scanned|parsed|accepted|rejected|failed}``
   with ``Content-Type: application/json``; enums travel in lower case.
 * 200 with ``{"stage", "changed", "evidenceId"}``.
+* The sweeper: ``POST /internal/evidence/cleanups/claim`` and ``.../uploads/{uploadId}/cleaned``.
 * 404 / 409 (and other 4xx) problem+json with a stable ``code``: refused, never retried.
 * 408, 425, 429, 5xx, a 4xx without a problem ``code`` (a proxy's), timeouts and connection or
   TLS failures: unavailable (retried by the stage).
@@ -30,6 +31,7 @@ from uuid import UUID
 
 from psc_evidence.pipeline.ports import (
     Cleaned,
+    DueUpload,
     IntakeRefusedError,
     IntakeResult,
     IntakeUnavailableError,
@@ -54,8 +56,8 @@ def client_context(ca_file: Path, cert_file: Path, key_file: Path) -> ssl.SSLCon
     return context
 
 
-class HttpsCoreIntake:
-    """A ``CoreIntake`` for one stage identity over mutual TLS."""
+class _CoreClient:
+    """Posts JSON to Core's pipeline listener over mutual TLS."""
 
     def __init__(self, host: str, port: int, context: ssl.SSLContext, *, timeout: float = 30.0) -> None:
         if context.verify_mode is not ssl.CERT_REQUIRED or not context.check_hostname:
@@ -64,6 +66,32 @@ class HttpsCoreIntake:
         self._port = port
         self._context = context
         self._timeout = timeout
+
+    def _send(self, path: str, body: dict[str, Any]) -> dict[str, Any]:
+        """The answer's JSON object; raises as the ports say."""
+        payload = json.dumps(body, separators=(",", ":"), allow_nan=False).encode("utf-8")
+        connection = http.client.HTTPSConnection(
+            self._host, self._port, context=self._context, timeout=self._timeout
+        )
+        try:
+            connection.request(
+                "POST",
+                path,
+                body=payload,
+                headers={"Content-Type": "application/json", "Accept": "application/json"},
+            )
+            response = connection.getresponse()
+            data = response.read(_MAX_RESPONSE + 1)
+            status = response.status
+        except (OSError, http.client.HTTPException) as e:  # includes ssl.SSLError and timeouts
+            raise IntakeUnavailableError(f"core intake unreachable ({type(e).__name__})") from None
+        finally:
+            connection.close()
+        return _answer(status, data)
+
+
+class HttpsCoreIntake(_CoreClient):
+    """A ``CoreIntake`` for one stage identity."""
 
     def received(self, upload_id: UUID, sha256: str, size_bytes: int) -> IntakeResult:
         return self._post(upload_id, "received", {"sha256": sha256, "sizeBytes": size_bytes})
@@ -98,25 +126,33 @@ class HttpsCoreIntake:
 
     def _post(self, upload_id: UUID, operation: str, body: dict[str, Any]) -> IntakeResult:
         path = _PATH.format(upload=UUID(str(upload_id)), operation=operation)
-        payload = json.dumps(body, separators=(",", ":"), allow_nan=False).encode("utf-8")
-        connection = http.client.HTTPSConnection(
-            self._host, self._port, context=self._context, timeout=self._timeout
-        )
+        return _result(self._send(path, body))
+
+
+class HttpsCoreCleanups(_CoreClient):
+    """``CoreCleanups`` for the sweeper identity."""
+
+    def due(self, limit: int) -> list[DueUpload]:
+        uploads = self._send("/internal/evidence/cleanups/claim", {"limit": limit}).get("uploads")
         try:
-            connection.request(
-                "POST",
-                path,
-                body=payload,
-                headers={"Content-Type": "application/json", "Accept": "application/json"},
-            )
-            response = connection.getresponse()
-            data = response.read(_MAX_RESPONSE + 1)
-            status = response.status
-        except (OSError, http.client.HTTPException) as e:  # includes ssl.SSLError and timeouts
-            raise IntakeUnavailableError(f"core intake unreachable ({type(e).__name__})") from None
-        finally:
-            connection.close()
-        return _result(status, data)
+            if not isinstance(uploads, list):
+                raise TypeError
+            return [DueUpload(UUID(u["uploadId"]), _text(u["objectKey"])) for u in uploads]
+        except (TypeError, KeyError, ValueError, AttributeError):
+            raise IntakeUnavailableError("core intake response malformed") from None
+
+    def cleaned(self, upload_id: UUID) -> bool:
+        path = _PATH.format(upload=UUID(str(upload_id)), operation="cleaned")
+        changed = self._send(path, {}).get("changed")
+        if not isinstance(changed, bool):
+            raise IntakeUnavailableError("core intake response malformed")
+        return changed
+
+
+def _text(value: object) -> str:
+    if not isinstance(value, str):
+        raise TypeError
+    return value
 
 
 def accepted_body(cleaned: Cleaned) -> dict[str, Any]:
@@ -142,7 +178,7 @@ def accepted_body(cleaned: Cleaned) -> dict[str, Any]:
     }
 
 
-def _result(status: int, data: bytes) -> IntakeResult:
+def _answer(status: int, data: bytes) -> dict[str, Any]:
     if len(data) > _MAX_RESPONSE:
         raise IntakeUnavailableError("core intake response too large")
     if status in _RETRYABLE or status >= 500:
@@ -159,7 +195,13 @@ def _result(status: int, data: bytes) -> IntakeResult:
         if code == _CONTENTION:
             raise IntakeUnavailableError("core intake: concurrent update")
         raise IntakeRefusedError(code)
-    if not isinstance(body, dict) or not isinstance(body.get("stage"), str):
+    if not isinstance(body, dict):
+        raise IntakeUnavailableError("core intake response malformed")
+    return body
+
+
+def _result(body: dict[str, Any]) -> IntakeResult:
+    if not isinstance(body.get("stage"), str):
         raise IntakeUnavailableError("core intake response malformed")
     changed = body.get("changed")
     evidence = body.get("evidenceId")

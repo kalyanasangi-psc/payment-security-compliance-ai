@@ -54,6 +54,7 @@ class PipelineEndToEndTest extends IntegrationTest {
   private static final String SCANNER = "CN=psc-scanner,OU=pipeline,O=PSC Test";
   private static final String PARSER = "CN=psc-parser,OU=pipeline,O=PSC Test";
   private static final String DLP = "CN=psc-dlp,OU=pipeline,O=PSC Test";
+  private static final String SWEEPER = "CN=psc-sweeper,OU=pipeline,O=PSC Test";
 
   private static final Path EVIDENCE_COLLECTION = PackFixtures.REPO.resolve("evidence-collection");
   private static final Pattern CLAMAV_IMAGE =
@@ -75,6 +76,7 @@ class PipelineEndToEndTest extends IntegrationTest {
     registry.add("psc.pipeline.subjects.scanner", () -> SCANNER);
     registry.add("psc.pipeline.subjects.parser", () -> PARSER);
     registry.add("psc.pipeline.subjects.dlp", () -> DLP);
+    registry.add("psc.pipeline.subjects.sweeper", () -> SWEEPER);
   }
 
   private static Path tlsDirectory() {
@@ -260,6 +262,66 @@ class PipelineEndToEndTest extends IntegrationTest {
                 "SELECT count(*) FROM psc.audit_event WHERE subject_id = ? AND action ="
                     + " 'evidenceAccepted' AND details ->> 'identity' = 'dlp'",
                 clean.toString()))
+        .isEqualTo(1);
+  }
+
+  /** The real sweeper against this Core: a failed upload's files go, evidence and others stay. */
+  @Test
+  void thePythonSweeperDeletesWhatAStuckUploadLeft() throws Exception {
+    AssessmentWorld world =
+        new AssessmentWorld(port, Files.createDirectories(work.resolve("packs")), "sds-1");
+    String assessmentId = world.createAssessment(world.manager);
+    UUID stuck = EvidenceFlow.upload(world.manager, assessmentId, "SDS-1.1");
+    UUID recent = EvidenceFlow.upload(world.manager, assessmentId, "SDS-1.1");
+    Path stores = work.resolve("stores");
+    Path original = null;
+    List<Path> kept = new ArrayList<>();
+    for (UUID id : List.of(stuck, recent)) {
+      String key = Fixtures.text("SELECT object_key FROM psc.evidence_upload WHERE id = ?", id);
+      Path file = stores.resolve("quarantine").resolve(key);
+      Files.createDirectories(file.getParent());
+      Files.writeString(file, "synthetic original");
+      Path output = stores.resolve("intermediate").resolve(key).resolveSibling("parsed-07");
+      Files.createDirectories(output.getParent());
+      Files.writeString(output, "synthetic parser output");
+      if (id.equals(stuck)) {
+        original = file;
+      } else {
+        kept.add(file);
+        kept.add(output);
+      }
+    }
+    Fixtures.exec(
+        "UPDATE psc.evidence_upload SET stage = 'failed', failed_at = now(),"
+            + " failure_reason = 'not_finished_in_time' WHERE id = ?",
+        stuck);
+    EvidenceFlow.dueForCleanup(stuck);
+
+    Path pem = Files.createDirectories(work.resolve("pem"));
+    TestCa.Pem files = CA.client(SWEEPER).writePem(pem, "sweeper");
+    String output =
+        demo(
+            "--sweep",
+            stores.toString(),
+            "--core-url",
+            "https://localhost:" + listener.port(),
+            "--ca-file",
+            CA.writeCertificatePem(pem, "ca").toString(),
+            "--sweeper-cert",
+            files.certificate().toString(),
+            "--sweeper-key",
+            files.key().toString());
+    assertThat(Json.read(output).path("failed").asInt()).isZero();
+    assertThat(Json.read(output).path("cleaned").asInt()).isGreaterThanOrEqualTo(1);
+    assertThat(original).doesNotExist();
+    try (var left = Files.walk(stores)) {
+      assertThat(left.filter(Files::isRegularFile)).containsExactlyInAnyOrderElementsOf(kept);
+    }
+    assertThat(
+            Fixtures.count(
+                "SELECT count(*) FROM psc.audit_event WHERE subject_id = ? AND action ="
+                    + " 'evidenceUploadCleaned' AND details ->> 'identity' = 'sweeper'",
+                stuck.toString()))
         .isEqualTo(1);
   }
 

@@ -116,7 +116,10 @@ class AuthzContractTest {
             "POST /internal/evidence/uploads/{uploadId}/accepted", Set.of(PipelineIdentity.DLP),
             "POST /internal/evidence/uploads/{uploadId}/rejected",
                 Set.of(PipelineIdentity.PARSER, PipelineIdentity.DLP),
-            "POST /internal/evidence/uploads/{uploadId}/failed", Set.of(PipelineIdentity.values()));
+            "POST /internal/evidence/uploads/{uploadId}/failed",
+                Set.of(PipelineIdentity.SCANNER, PipelineIdentity.PARSER, PipelineIdentity.DLP),
+            "POST /internal/evidence/uploads/{uploadId}/cleaned", Set.of(PipelineIdentity.SWEEPER),
+            "POST /internal/evidence/cleanups/claim", Set.of(PipelineIdentity.SWEEPER));
     JavaClasses classes =
         new ClassFileImporter()
             .withImportOption(ImportOption.Predefined.DO_NOT_INCLUDE_TESTS)

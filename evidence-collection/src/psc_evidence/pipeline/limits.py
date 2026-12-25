@@ -143,6 +143,7 @@ DLP_INPUT_INVALID = "dlp_input_invalid"
 # Processing failures (reported with "failed", not as a content verdict).
 OBJECT_MISSING = "object_missing"
 OBJECT_CHANGED = "object_changed"  # the quarantine bytes differ from those scanned (TOCTOU)
+OUTPUT_NAMES_TAKEN = "output_names_taken"  # no free name for the parser output (ADR-0010 amendment 10)
 INTERNAL_ERROR = "internal_error"
 
 # The only reasons a parser child may report; anything else is parse_output_invalid. The sandbox

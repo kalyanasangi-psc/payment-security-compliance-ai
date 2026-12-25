@@ -108,7 +108,7 @@ resource "aws_s3_bucket_versioning" "this" {
 }
 
 # A safety net only. S3 counts whole days and rounds up to midnight UTC, so a one-day rule can take about
-# 48 hours. The pipeline deletes objects itself; a sweep must catch the rest (ADR-0010 amendment 5).
+# 48 hours. The pipeline deletes objects itself; the sweep catches the rest (ADR-0010 amendment 10).
 resource "aws_s3_bucket_lifecycle_configuration" "transient" {
   for_each = local.transient
 

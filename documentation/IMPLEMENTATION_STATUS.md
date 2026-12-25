@@ -145,17 +145,31 @@ Pre-requisites still open: B-03 launch geography (needed for 1.7), ADR-0014 IaC 
 - Deleting the L3 branch after #18 closed #19 instead of retargeting it, because the repository does not delete merged branches automatically. The branch was restored, #19 reopened and retargeted to `main`, and its CI re-run passed before the merge.
 - For the later PRs, each next PR was retargeted to `main` before its base branch was deleted. All 1.7 branches are deleted.
 
-### 1.5c-2 preparation — Repeated messages: **Committed locally, not merged (2026-12-25)**
+### 1.5c-2 preparation — The sweep for stuck uploads: **Committed locally, not merged (2026-12-25)**
+
+| Item | Result |
+|---|---|
+| Decision | ADR-0010 amendment 10, approved 2026-12-25 with the plan |
+| Requirement | FR-ING-09 (originals and parser output gone within 24 hours). **Still open: the sweep does not run on AWS yet** |
+| Core | V25: uploads without an outcome fail after 12 hours; finished uploads are handed out for deletion after 13 hours until it is confirmed. The migration only adds objects. Metrics for alarm D-13 (not exported, G-05) |
+| Evidence service | `sweep.py`: deletes the original and all 16 possible parser outputs, then reports. Parser output is named `parsed-01` to `parsed-16`. The start-up clean-up by age is gone |
+| Access | Fourth pipeline identity `sweeper` with two operations in Core. AWS role `psc-sweeper` may only delete, and only in the quarantine and intermediate buckets (fixed in the linter). The intermediate bucket refuses other names |
+| Needed before it runs on AWS | The S3 adapter, a scheduled job, the certificate and role, and a decision on who picks the parser's output name (`infrastructure/policies/s3/README.md`) |
+| Security review | `security-reviewer`: 0 critical, 0 high, 3 medium, 7 low, 5 info. Medium, all fixed: uploads that always fail could block others; no policy enforced the output names; this entry was missing. Low: fixed or recorded in the amendment. The fixes were not reviewed again |
+| Tests | `UploadSweepTest`, `UploadExpiryTest`, `test_sweep.py` (a message lost at each stage ends in a failed upload and empty stores), the sweeper with only its bucket rights, and the real Python sweeper against Core over mutual TLS |
+| Checks | Every `make ci` target passed locally, in parallel parts: backend 611 tests, evidence collection 464. Not run: anything against AWS |
+
+### 1.5c-2 preparation — Repeated messages: **Merged (2026-12-25; PR #68, merge `a6804a8`)**
 
 | Item | Result |
 |---|---|
 | Decision | ADR-0010 amendment 9, approved 2026-12-25 with the plan |
 | Fixed | A late repeat of a message raised an operator alert, could fail an upload that was doing fine, and a second DLP run counted as a contradiction |
 | Change | Core answers a matching late report as a no-op; new refusals `STAGE_PASSED` and `ALREADY_ACCEPTED`; `failed` counts only from the stage whose turn it is, with `handover` for a next message that cannot be sent. The stages drop repeats quietly and alert on contradictions; the exceptions are in the amendment's residuals. No migration |
-| Still open | Two runs of one stage at the same time: if one fails, the upload fails (amendment 9, residuals). The queue code, the 24-hour sweep and replaying dead letters |
+| Still open | Two runs of one stage at the same time: if one fails, the upload fails (amendment 9, residuals). The queue code and replaying dead letters (the sweep is done, entry above) |
 | Tests | One table of 26 reports at 9 upload stages runs against Core (`PipelineRepeatsTest`) and the in-memory Core (`test_intake_cases.py`). Pipeline tests repeat every message at every later point, to the same and to another worker. On the old code, 20 of the pipeline tests as first written and 106 of the 234 table cases fail (some of these only because the old code has no `handover` parameter) |
 | Security review | `security-reviewer`, twice. First: 0 critical, 0 high, 1 medium (a changed file found by a repeat was dropped without an alert; fixed), 6 low. Second, on those fixes: 2 medium, 3 low. Fixed: an upload could wait unnoticed when the answer to a stage's last report was lost. Recorded, not changed: after an outcome Core answers contradictions with `UPLOAD_TERMINAL`, so they are audited but alert nobody (amendment 9, residuals). Low findings fixed or recorded. The last fixes were not reviewed again |
-| Checks | Every `make ci` target passed locally on the final code, in parallel parts: backend 597 tests (one of them end to end with the real Python stages), evidence collection 444. Not run: GitHub CI, anything against AWS or real SQS |
+| Checks | Every `make ci` target passed locally on the final code, in parallel parts: backend 597 tests (one of them end to end with the real Python stages), evidence collection 444. GitHub CI passed before the merge. Not run: anything against AWS or real SQS |
 
 ### Increment 1.7 I1, part 6 — Queue module: **Merged (2026-12-25; PR #67, merge `8027e70`)**
 
@@ -164,7 +178,7 @@ Pre-requisites still open: B-03 launch geography (needed for 1.7), ADR-0014 IaC 
 | Scope | `infrastructure/modules/sqs`: the scan, parse and DLP queues, each with a dead-letter queue, and the quarantine bucket's event notification. `modules/network` outputs the SQS endpoint id. Nothing is created in AWS |
 | Queue policies | `infrastructure/policies/sqs`, checked by `sqs_policy_lint.py` (exact statements, AWS quotas) and `sqs_render_check.py`. One sender and one receiver per queue; everyone else is denied. Nobody can read or replay dead letters yet |
 | Approved with the plan | ADR-0010 amendment 8: standard queues instead of FIFO, because S3 cannot send to a FIFO queue; no signed messages |
-| Needed before the pipeline runs on AWS | The queue code in the evidence service; Core telling a repeated message from a wrong order (done, entry above); the 24-hour sweep, also for uploads whose message was lost or dead-lettered; an approved way to replay dead letters (ALARMS G-01) |
+| Needed before the pipeline runs on AWS | The queue code in the evidence service; Core telling a repeated message from a wrong order (done, entry above); the 24-hour sweep (built, entry above; not running on AWS); an approved way to replay dead letters (ALARMS G-01) |
 | Tests | 16 mocked runs (13 refused inputs), 11 linter and render tests, 6 rendered policies match the templates |
 | Security review | `security-reviewer`: 0 critical, 0 high, 2 medium, 8 low. Medium: a queue existed for a moment without its policy (fixed: the policy is set when the queue is created); AWS may refuse some of the denied actions (first item of the dev-account checklist). Low: fixed or documented. New finding: S3's events hold the uploader's IP address, so the plan's statement that messages hold only ids, keys and hashes was wrong for the scan queue. The fixes were not reviewed again |
 | Checks | Every `make ci` target ran locally, in parallel parts, and passed (backend 595 tests), except the format check of `ci-cd/scripts`, which found two errors. After fixing them and the review findings, the script, infrastructure, document, secret and code scans passed again. Not run: GitHub CI, anything against AWS |
@@ -188,7 +202,7 @@ Pre-requisites still open: B-03 launch geography (needed for 1.7), ADR-0014 IaC 
 |---|---|
 | Scope | `infrastructure/modules/s3-evidence`: the quarantine, intermediate and evidence buckets of ADR-0010. Nothing is created in AWS |
 | Bucket policies | `infrastructure/policies/s3`, checked by `s3_policy_lint.py` (exact Deny statements, fixed holders of the most sensitive rights, matching key rights) and `s3_render_check.py`. Everyone but the named pipeline roles is refused; object requests come only through the cell's S3 endpoints, except browser uploads |
-| Approved with the plan | ADR-0010 amendment 5: S3 lifecycle rules cannot delete within 24 hours, so the pipeline and a sweep do it. **The sweep is not built**, so FR-ING-09 is not met for stuck uploads |
+| Approved with the plan | ADR-0010 amendment 5: S3 lifecycle rules cannot delete within 24 hours, so the pipeline and a sweep do it. The sweep is built since (entry above) but does not run on AWS, so FR-ING-09 is still open for stuck uploads |
 | DLP read of the original | Found here, fixed in the entry above (ADR-0010 amendment 6) |
 | Open decisions | How evidence reaches the DR region (ADR-0024 rev 4), before gate 22; browser POST or signed PUT if S3 cannot refuse overwrites for POST; who restores deleted evidence, and whether the DLP stage keeps its delete right |
 | `iac-check` | Checks the modules side by side. Tried with a stub that fails: each failure is reported and the exit code is 1 |

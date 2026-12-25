@@ -53,6 +53,7 @@ from psc_evidence.pipeline.ports import (
     IntakeUnavailableError,
     InvalidKeyError,
     Message,
+    ObjectExistsError,
     ObjectNotFoundError,
     ObjectStore,
     RejectionStage,
@@ -133,7 +134,7 @@ class PipelineConfig:
     parser_command: tuple[str, ...] | None = None
     # Parent of the parser work directories (default: parser.WORK_ROOT).
     work_root: Path | None = None
-    # Orphans (parser work directories, intermediate objects) older than this are swept at
+    # Parser work directories older than this are removed at
     # start-up; default twice the parser wall-clock limit.
     sweep_after_seconds: float | None = None
     # The pinned Tesseract for images the parser exports (OCR runs in this process, after the
@@ -184,9 +185,9 @@ class Pipeline:
         )
 
     def startup(self, now: float | None = None) -> int:
-        """Start-up sweep after a crash or kill: parser work directories and intermediate objects
-        older than the threshold. Returns the number removed. Quarantine objects are not swept
-        here (Core expires uploads; S3 lifecycle rules in 1.5c-2)."""
+        """Removes this worker's old parser work directories after a crash or kill; returns how many.
+        Stored objects are left alone, because a queued message may still need them: the sweeper
+        deletes them once the upload has its outcome (:mod:`psc_evidence.pipeline.sweep`)."""
         version = self.ocr_engine().version()  # checked once, at start-up
         if version is None:
             _LOG.warning("no usable Tesseract 5: uploads that need OCR will be rejected (ocr_unavailable)")
@@ -195,11 +196,7 @@ class Pipeline:
         older = self.config.sweep_after_seconds
         if older is None:
             older = 2 * self.config.parser_limits.wall_seconds
-        removed = sweep_workdirs(self.config.work_root, older, now)
-        sweep = getattr(self.intermediate, "sweep", None)
-        if callable(sweep):
-            removed += int(sweep(older, now))
-        return removed
+        return sweep_workdirs(self.config.work_root, older, now)
 
 
 @dataclass(frozen=True, slots=True)
@@ -243,7 +240,9 @@ class _Upload:
             raise _FailedError(codes.OBJECT_CHANGED)
 
 
-_INTERMEDIATE_LEAF = re.compile(r"^parsed-[0-9a-f]{32}$")
+# Parser output has one of these names, so that the sweeper can delete it without listing the bucket
+# (ADR-0010 amendment 10). One is taken per run that has not cleaned up after itself.
+INTERMEDIATE_LEAVES = tuple(f"parsed-{n:02d}" for n in range(1, 17))
 
 
 def _upload(message: Message) -> _Upload:
@@ -266,9 +265,16 @@ def _upload(message: Message) -> _Upload:
     )
     if message.intermediate_key is not None:
         leaf = validate_key(message.intermediate_key).removeprefix(upload.prefix)
-        if leaf == message.intermediate_key or not _INTERMEDIATE_LEAF.match(leaf):
+        if leaf == message.intermediate_key or leaf not in INTERMEDIATE_LEAVES:
             raise InvalidKeyError("intermediate key does not match the upload")
     return upload
+
+
+def transient_keys(upload_id: UUID, quarantine_key: str) -> tuple[str, list[str]]:
+    """The upload's original and every key its parser output can have; :class:`InvalidKeyError` (or
+    ValueError) if the key is not this upload's."""
+    u = _upload(Message(upload_id, quarantine_key))
+    return u.quarantine_key, [u.prefix + leaf for leaf in INTERMEDIATE_LEAVES]
 
 
 # ---------- Stage entry points ----------
@@ -413,7 +419,7 @@ def _forward(
     further_on = result.stage != _REPORTED[stage]
     if further_on or (not result.changed and p.already_forwarded(stage, u.upload_id)):
         if discard is not None:
-            _best_effort(discard)
+            best_effort(discard)
         return StageOutcome(stage, u.upload_id, "dropped", "duplicate")
 
     def send() -> StageOutcome:
@@ -458,10 +464,7 @@ def _parse_body(p: Pipeline, u: _Upload, intake: CoreIntake, cleanup: _Cleanup) 
         (b'{"document":', result.output, ocr, b',"parserVersion":', dumps(PARSER_VERSION), b"}")
     )
     intermediate_sha256 = hashlib.sha256(envelope).hexdigest()
-    # A key per invocation: a redelivered parse message never overwrites or deletes the
-    # intermediate object another invocation handed to the DLP stage.
-    intermediate_key = f"{u.prefix}parsed-{uuid4().hex}"
-    p.intermediate.put(intermediate_key, envelope, "application/json")
+    intermediate_key = _store_intermediate(p, u, envelope)
     cleanup.on_error(lambda: p.intermediate.delete(intermediate_key))
     parsed = cleanup.report(lambda: intake.parsed(u.upload_id, PARSER_VERSION, intermediate_sha256, sha256))
     return _forward(
@@ -474,6 +477,20 @@ def _parse_body(p: Pipeline, u: _Upload, intake: CoreIntake, cleanup: _Cleanup) 
         cleanup,
         discard=lambda: p.intermediate.delete(intermediate_key),
     )
+
+
+def _store_intermediate(p: Pipeline, u: _Upload, envelope: bytes) -> str:
+    """Writes under the first free name and returns the key, so a repeated parse message never
+    overwrites another run's object. A write that reported an error may have succeeded; its name
+    then stays taken until the sweep. Residual: ADR-0010 amendment 10 (a repeated delete)."""
+    for leaf in INTERMEDIATE_LEAVES:
+        key = u.prefix + leaf
+        try:
+            p.intermediate.put_new(key, envelope, "application/json")
+        except ObjectExistsError:
+            continue
+        return key
+    raise _FailedError(codes.OUTPUT_NAMES_TAKEN)
 
 
 @dataclass
@@ -749,7 +766,7 @@ class _Cleanup:
 
     def run(self) -> None:
         for action in reversed(self.undo):
-            _best_effort(action)
+            best_effort(action)
         self.undo.clear()
 
 
@@ -841,7 +858,7 @@ def _fail(
     # Core answers "failed" with CONFLICTING_OUTCOME only for an upload that failed for another reason.
     if answer in ("UPLOAD_TERMINAL", "CONFLICTING_OUTCOME") and cleanup.evidence_key is None:
         for action in cleanup.terminal:
-            _best_effort(action)
+            best_effort(action)
         if not quiet:
             _delete_upload_objects(p, stage, u)
             return _replayed(p, stage, u, reason, settled=False)
@@ -856,7 +873,7 @@ def _fail(
     if not reported:
         p.queue.dead_letter(stage, u.message(), reason)
     for action in cleanup.terminal:
-        _best_effort(action)
+        best_effort(action)
     _delete_upload_objects(p, stage, u)
     _LOG.warning("stage %s: upload %s failed: %s", stage.value, u.upload_id, reason)
     return StageOutcome(stage, u.upload_id, "failed", reason)
@@ -864,7 +881,7 @@ def _fail(
 
 def _drop_evidence(p: Pipeline, u: _Upload, key: str) -> None:
     """Deletes an evidence object that Core has not recorded."""
-    if not _best_effort(lambda: p.evidence.delete(key)):
+    if not best_effort(lambda: p.evidence.delete(key)):
         p.queue.dead_letter(Stage.DLP, u.message(), "cleanup_failed")
         _LOG.error("ALERT upload %s: unrecorded evidence object %s remains", u.upload_id, key)
 
@@ -898,15 +915,15 @@ def _replayed(
 
 def _delete_upload_objects(p: Pipeline, stage: Stage, u: _Upload) -> None:
     """Terminal outcome: no quarantine or intermediate copy remains."""
-    ok = _best_effort(lambda: p.quarantine.delete(u.quarantine_key))
+    ok = best_effort(lambda: p.quarantine.delete(u.quarantine_key))
     if u.intermediate_key is not None:
         key = u.intermediate_key
-        ok = _best_effort(lambda: p.intermediate.delete(key)) and ok
+        ok = best_effort(lambda: p.intermediate.delete(key)) and ok
     if not ok:
         p.queue.dead_letter(stage, u.message(), "cleanup_failed")
 
 
-def _best_effort(action: Callable[[], None], attempts: int = 3) -> bool:
+def best_effort(action: Callable[[], None], attempts: int = 3) -> bool:
     for _ in range(attempts):
         try:
             action()

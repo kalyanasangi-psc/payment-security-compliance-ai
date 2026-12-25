@@ -21,10 +21,11 @@ from uuid import uuid4
 
 import pytest
 
-from psc_evidence.pipeline.intake_client import HttpsCoreIntake, client_context
+from psc_evidence.pipeline.intake_client import HttpsCoreCleanups, HttpsCoreIntake, client_context
 from psc_evidence.pipeline.ports import (
     Cleaned,
     DlpOutcome,
+    DueUpload,
     IntakeRefusedError,
     IntakeUnavailableError,
     RejectionStage,
@@ -191,6 +192,44 @@ def test_operations_use_the_contract_paths_and_bodies(server: Server) -> None:
     assert {r["subject"] for r in server.requests} == {"dlp"}
     assert {r["contentType"] for r in server.requests} == {"application/json"}
     assert not any("tenant" in json.dumps(b).lower() for b in bodies)
+
+
+def _cleanups(server: Server) -> HttpsCoreCleanups:
+    pki = server.pki
+    context = client_context(pki / "test-ca.crt", pki / "dlp.crt", pki / "dlp.key")
+    return HttpsCoreCleanups("localhost", server.port, context, timeout=5)
+
+
+def test_the_sweepers_operations(server: Server) -> None:
+    upload = uuid4()
+    server.responses = [
+        (200, {"uploads": [{"uploadId": str(upload), "objectKey": f"t/{upload}/k"}]}),
+        (200, {"changed": True}),
+        (200, {"changed": False}),
+        (409, {"code": "CLEANUP_NOT_CLAIMED"}),
+    ]
+    client = _cleanups(server)
+    assert client.due(50) == [DueUpload(upload, f"t/{upload}/k")]
+    assert client.cleaned(upload) is True and client.cleaned(upload) is False
+    with pytest.raises(IntakeRefusedError):
+        client.cleaned(upload)
+    assert [(r["path"], r["body"]) for r in server.requests[:2]] == [
+        ("/internal/evidence/cleanups/claim", {"limit": 50}),
+        (f"/internal/evidence/uploads/{upload}/cleaned", {}),
+    ]
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [{}, {"uploads": None}, {"uploads": [1]}, {"uploads": [{"uploadId": "x", "objectKey": "k"}]},
+     {"uploads": [{"uploadId": str(uuid4()), "objectKey": 1}]}],
+)  # fmt: skip
+def test_malformed_sweep_answers_are_unavailable(server: Server, answer: dict[str, object]) -> None:
+    server.responses = [(200, answer), (200, answer)]
+    with pytest.raises(IntakeUnavailableError):
+        _cleanups(server).due(1)
+    with pytest.raises(IntakeUnavailableError):
+        _cleanups(server).cleaned(uuid4())
 
 
 def test_refusals_carry_the_core_code(server: Server) -> None:

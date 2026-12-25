@@ -29,6 +29,12 @@
           "actions": [
             "s3:DeleteObject"
           ]
+        },
+        {
+          "principal": "arn:aws:iam::${core_account_id}:role/psc-sweeper",
+          "actions": [
+            "s3:DeleteObject"
+          ]
         }
       ]
     },
@@ -47,6 +53,12 @@
           "principal": "arn:aws:iam::${core_account_id}:role/psc-dlp-stage",
           "actions": [
             "s3:GetObject",
+            "s3:DeleteObject"
+          ]
+        },
+        {
+          "principal": "arn:aws:iam::${core_account_id}:role/psc-sweeper",
+          "actions": [
             "s3:DeleteObject"
           ]
         }

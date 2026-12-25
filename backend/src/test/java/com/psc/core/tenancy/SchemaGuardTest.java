@@ -330,7 +330,14 @@ class SchemaGuardTest extends IntegrationTest {
             // Fails lost runs past 7 days or on a closed version (V20, ADR-0003 amendment 2).
             "end_lost_agent_runs",
             // Provenance facts for the read-only verifier (V24, gate 7): metadata only.
-            "evidence_provenance_facts");
+            "evidence_provenance_facts",
+            // The sweep for stuck uploads (V25, ADR-0010 amendment 10): a trigger function; the
+            // others return ids, quarantine keys or aggregates.
+            "owe_upload_cleanup",
+            "fail_overdue_uploads",
+            "claim_upload_cleanups",
+            "complete_upload_cleanup",
+            "evidence_cleanup_backlog");
     List<String> inTenant =
         List.of(
             "enumerate_requirement_status",

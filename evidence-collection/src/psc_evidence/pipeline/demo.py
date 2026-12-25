@@ -4,7 +4,8 @@ Runs scan (a real clamd), the sandboxed parser and DLP against local stores. By 
 the in-memory intake. With ``--core-url`` the stages report to a real Core pipeline listener over
 mutual TLS, one client certificate per stage identity, for uploads Core created (``--manifest``:
 ``[{"sample", "uploadId", "objectKey"}]``); ``--samples`` prints the synthetic samples' names,
-content types and sizes so a caller can create matching uploads first. Prints one JSON line per
+content types and sizes so a caller can create matching uploads first. ``--sweep DIR`` runs the
+sweeper once against Core and the local stores under DIR instead. Prints one JSON line per
 upload. Synthetic data only; the EICAR test string is assembled at run time.
 """
 
@@ -20,10 +21,11 @@ from urllib.parse import urlsplit
 from uuid import UUID, uuid4
 
 from psc_evidence.pipeline.clamav import ClamdScanner
-from psc_evidence.pipeline.intake_client import HttpsCoreIntake, client_context
+from psc_evidence.pipeline.intake_client import HttpsCoreCleanups, HttpsCoreIntake, client_context
 from psc_evidence.pipeline.local import InMemoryCoreIntake, LocalObjectStore, LocalStageQueue
 from psc_evidence.pipeline.ports import StageIntakes
 from psc_evidence.pipeline.stages import EngineDlp, Pipeline, run_until_idle, submit
+from psc_evidence.pipeline.sweep import sweep
 
 IDENTITIES = ("scanner", "parser", "dlp")
 
@@ -57,19 +59,23 @@ def _arguments(argv: list[str] | None) -> argparse.Namespace:
     parser.add_argument("--core-url", help="https://host:port of Core's pipeline listener")
     parser.add_argument("--manifest", type=Path, help="uploads Core created, one per sample")
     parser.add_argument("--ca-file", type=Path, help="CA that issued Core's server certificate")
-    for identity in IDENTITIES:
+    parser.add_argument("--sweep", type=Path, help="run the sweeper on the stores under this directory")
+    for identity in (*IDENTITIES, "sweeper"):
         parser.add_argument(f"--{identity}-cert", type=Path)
         parser.add_argument(f"--{identity}-key", type=Path)
     args = parser.parse_args(argv)
     if args.core_url:
-        needed = ["manifest", "ca_file"] + [f"{i}_{p}" for i in IDENTITIES for p in ("cert", "key")]
+        identities = ("sweeper",) if args.sweep else IDENTITIES
+        needed = ["ca_file"] + [f"{i}_{p}" for i in identities for p in ("cert", "key")]
+        if not args.sweep:
+            needed.append("manifest")
         missing = [n for n in needed if getattr(args, n) is None]
         if missing:
             parser.error("--core-url needs " + ", ".join("--" + n.replace("_", "-") for n in missing))
         if urlsplit(args.core_url).scheme != "https":
             parser.error("--core-url must be https")
-    elif args.manifest:
-        parser.error("--manifest needs --core-url")
+    elif args.manifest or args.sweep:
+        parser.error("--manifest and --sweep need --core-url")
     return args
 
 
@@ -91,6 +97,20 @@ def https_intakes(args: argparse.Namespace) -> StageIntakes:
         for identity in IDENTITIES
     }
     return StageIntakes(clients["scanner"], clients["parser"], clients["dlp"])
+
+
+def _sweep_against_core(args: argparse.Namespace) -> int:
+    url = urlsplit(args.core_url)
+    if not url.hostname or not url.port:
+        raise ValueError("--core-url needs a host and a port")
+    context = client_context(args.ca_file, args.sweeper_cert, args.sweeper_key)
+    result = sweep(
+        LocalObjectStore(args.sweep / "quarantine"),
+        LocalObjectStore(args.sweep / "intermediate"),
+        HttpsCoreCleanups(url.hostname, url.port, context),
+    )
+    print(json.dumps({"cleaned": result.cleaned, "failed": result.failed}))
+    return 0 if result.failed == 0 else 1
 
 
 def _wait_for(scanner: ClamdScanner, seconds: float) -> bool:
@@ -145,6 +165,8 @@ def main(argv: list[str] | None = None) -> int:
             )
         )
         return 0
+    if args.sweep:
+        return _sweep_against_core(args)
     host, _, port = args.clamd.rpartition(":")
     scanner = ClamdScanner(host, int(port))
     if not _wait_for(scanner, args.wait):

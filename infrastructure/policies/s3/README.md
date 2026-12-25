@@ -8,10 +8,11 @@ what the module makes of them.
 |---|---|---|---|
 | Write | `psc-upload` | `psc-scanner`, which signs the parser's upload | `psc-dlp-stage` |
 | Read | `psc-scanner` | `psc-dlp-stage` | `psc-core` |
-| Delete | `psc-scanner`, `psc-dlp-stage` | `psc-scanner`, `psc-dlp-stage` | `psc-dlp-stage` (leaves a delete marker) |
+| Delete | `psc-scanner`, `psc-dlp-stage`, `psc-sweeper` | `psc-scanner`, `psc-dlp-stage`, `psc-sweeper` | `psc-dlp-stage` (leaves a delete marker) |
 | Key | Quarantine key only | Quarantine key only | A multi-Region key (`mrk-…`) of this account and region, named in every write |
 | Only through the cell's S3 endpoints | Yes, except uploads, which come from browsers | Yes | Yes |
 | Writing to an existing key refused | **No** (see below) | Yes | Yes |
+| Names | Any | Only `…/parsed-01` to `parsed-16`, which the sweeper deletes | Any |
 
 **Why so many Deny statements.** In one account an IAM policy can allow S3 access without the bucket policy. So the
 Deny statements decide who gets in, and the Allow statements repeat it. Everyone is refused any object action other
@@ -23,7 +24,8 @@ than read, write and delete: versions, tags, ACLs and whatever S3 adds later. On
 - Each policy has exactly the Deny statements the linter builds. A missing, changed or extra one fails.
 - The Allow statements and the Deny exceptions match `manifest.json`, with role ARNs of the core account only.
 - Fixed in the code, whatever the manifest says: the AI service has no access; who reads quarantine, who writes and
-  reads intermediate, and who writes and deletes evidence; no role both reads quarantined originals and writes
+  reads intermediate, who writes evidence, and who deletes in each bucket; the sweeper only deletes, and never
+  evidence (ADR-0010 amendment 10); no role both reads quarantined originals and writes
   evidence; nobody may delete an object version.
 - Each reader and writer also holds the matching right in `policies/kms/manifest.json`.
 
@@ -39,6 +41,10 @@ The pipeline's own tests run each stage with only the object actions in the mani
   refuses the same upload with another key.
 - Write evidence with a single `PutObject`, naming the tenant key by its full ARN and sending the `tenant` and
   `purpose` encryption context. Multipart uploads are refused.
+- Parser output: try `parsed-01` to `parsed-16` in turn. 412 means the name is taken (`ObjectExistsError`); 409
+  `ConditionalRequestConflict` is a temporary error. **To decide:** the parser task has no role and gets one signed URL,
+  but nobody may list which name is free. Either the launcher signs all 16, or it writes the output itself.
+- Report every storage error as `StoreUnavailableError`, so that it is tried again.
 - Expect 403, not 404, for a missing object, because the stages may not list the bucket.
 
 ## Not covered

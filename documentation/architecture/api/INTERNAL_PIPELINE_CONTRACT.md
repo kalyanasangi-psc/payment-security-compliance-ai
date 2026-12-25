@@ -1,9 +1,9 @@
 # Internal pipeline contract (Core intake)
 
-Status: **draft for review**, increment 1.5c-1 | ADR-0010 rev 3 (amendments 1–9), ADR-0034 (listener pattern)
+Status: **draft for review**, increment 1.5c-1 | ADR-0010 rev 3 (amendments 1–10), ADR-0034 (listener pattern)
 
 This is the HTTP contract between the evidence pipeline stages (scanner, parser, DLP) and Core's
-`EvidenceIntake`. It is internal: it is **not** part of `openapi-core.yaml`, it is served only on
+`EvidenceIntake`, and between the sweeper and Core. It is internal: it is **not** part of `openapi-core.yaml`, it is served only on
 the pipeline listener, and it is authorized by the caller's client-certificate identity instead of
 an `x-authz` action. `AuthzContractTest` and `ModuleBoundaryTest` enforce this carve-out.
 
@@ -16,13 +16,13 @@ an `x-authz` action. `AuthzContractTest` and `ModuleBoundaryTest` enforce this c
 | Server certificate | `psc.pipeline.key-store` (PKCS12, exactly one private key) and `psc.pipeline.key-store-password` |
 | Client CA | `psc.pipeline.trust-store` (PKCS12 holding **exactly one** CA certificate with keyCertSign, no keys) and `psc.pipeline.trust-store-password` |
 | Limits | 16 worker threads, 64 connections, accept queue 16, 5 s connection and keep-alive timeouts; TLS sessions resumable for 300 s (cache 1,000) |
-| Identities | `psc.pipeline.subjects.scanner`, `.parser`, `.dlp`: one exact X.500 subject each, all distinct |
+| Identities | `psc.pipeline.subjects.scanner`, `.parser`, `.dlp`, `.sweeper`: one exact X.500 subject each, all distinct |
 | Paths | only `/internal/**` on this port; every other path is 404 here, and `/internal/**` is 404 on the customer and admin listeners (including encoded, case, `//` and `;param` variants) |
 | Session, cookies, CSRF | none (stateless; callers are services, never browsers) |
 | Body | `Content-Type: application/json`, `Content-Length` required, at most 64 KiB; unknown fields are rejected |
 
 Outside the `local` and `test` profiles Core **refuses to start** without the trust store, key store,
-both store passwords (a password-less PKCS12 store skips its integrity check) and all three subjects. In `local`/`test` the listener is off unless the trust store is configured.
+both store passwords (a password-less PKCS12 store skips its integrity check) and all four subjects. In `local`/`test` the listener is off unless the trust store is configured.
 
 ### Client certificate verification
 
@@ -70,7 +70,8 @@ with a complete CRL (ADR-0018 amendment 2).
 
 ## 2. Endpoints
 
-All endpoints are `POST /internal/evidence/uploads/{uploadId}/{operation}`. `{uploadId}` is the
+Stage reports are `POST /internal/evidence/uploads/{uploadId}/{operation}`; the sweeper's two operations are at the end
+of this section. `{uploadId}` is the
 upload's UUID. No request carries a tenant, assessment or version: Core takes them from the upload
 row. Each call maps to one `EvidenceIntake` method (backend `com.psc.core.evidence.EvidenceIntake`).
 
@@ -203,6 +204,20 @@ only if its own report was answered `changed: true`.
 The full table of answers is `evidence-collection/tests/pipeline/intake_cases.json`; it is tested against Core and
 against the pipeline tests' in-memory Core. It covers the order of stages, not the other checks of each report.
 
+### The sweeper's operations (ADR-0010 amendment 10)
+
+| Operation | Request body | Response (200) |
+| --- | --- | --- |
+| `POST /internal/evidence/cleanups/claim` | `{"limit": <1–100>}` | `{"uploads": [{"uploadId": "<uuid>", "objectKey": "<tenant>/<upload>/<uuid>"}]}`: finished uploads older than 13 hours whose deletion is not confirmed. Each is handed out again after 10 minutes until it is |
+| `POST /internal/evidence/uploads/{uploadId}/cleaned` | `{}` | `{"changed": <bool>}`; false if Core already knew. Audited in the upload's tenant as `evidenceUploadCleaned` |
+
+The sweeper reports `cleaned` only after deleting the original and all of `<tenant>/<upload>/parsed-01` to `parsed-16`.
+These operations also cover uploads of suspended tenants. Refusals with 403, 404 and 409 are
+audited as platform events, and so is every claim that hands out work (`evidenceCleanupsClaimed`: count, certificate).
+
+Core itself fails an upload that has no outcome 12 hours after its creation (`evidenceUploadFailed`, `raisedBy: system`);
+later stage reports get `UPLOAD_TERMINAL`.
+
 ## 3. Identity-to-operation matrix
 
 | Identity | received | scanned | parsed | accepted | rejected | failed |
@@ -210,6 +225,9 @@ against the pipeline tests' in-memory Core. It covers the order of stages, not t
 | scanner | yes | yes | – | – | – | yes |
 | parser | – | – | yes | – | yes, `stage: "parse"` only | yes |
 | dlp | – | – | – | yes | yes, `stage: "dlp"` only | yes |
+| sweeper | – | – | – | – | – | – |
+
+Only the sweeper may call `cleanups/claim` and `cleaned`.
 
 A scan rejection is reported by the scanner through `scanned` with `verdict: "rejected"`, never
 through `rejected`. Any other combination is refused with `403 PIPELINE_IDENTITY_NOT_PERMITTED` and
@@ -240,9 +258,10 @@ carries the fingerprint too. In-process calls with no pipeline caller have neith
 | 403 | `PIPELINE_IDENTITY_NOT_PERMITTED` | identity may not call this operation, or may not reject at that stage | yes, `pipeline<Operation>` |
 | 403 | `FORBIDDEN` | wrong method on an internal path | no |
 | 404 | `NOT_FOUND` | path not served on this listener | no |
-| 404 | `UNKNOWN_UPLOAD` | upload does not exist or its tenant is not active | yes (platform event) |
+| 404 | `UNKNOWN_UPLOAD` | upload does not exist or, for stage reports, its tenant is not active | yes (platform event) |
 | 409 | `STAGE_ORDER` | call too early: an earlier stage has not reported | yes (upload's tenant) |
 | 409 | `UPLOAD_TERMINAL` | upload already accepted, rejected or failed | yes |
+| 409 | `CLEANUP_NOT_CLAIMED` | `cleaned` for an upload that was never handed out for deletion | yes (platform event) |
 | 409 | `STAGE_PASSED` | `failed` from a stage the upload has already passed | yes |
 | 409 | `ALREADY_ACCEPTED` | `accepted` with the recorded content under another object key | yes |
 | 409 | `CONFLICTING_OUTCOME` | a different report for a stage already reported | yes |

@@ -29,6 +29,7 @@ from test_stages import _FlakyQueue, _Killed
 from psc_evidence.pipeline.local import LocalStageQueue
 from psc_evidence.pipeline.ports import IntakeUnavailableError, Message, Stage
 from psc_evidence.pipeline.stages import dlp, parse, run_until_idle, scan, submit
+from psc_evidence.pipeline.sweep import sweep
 
 REPORT = Path(__file__).resolve().parents[2] / "build" / "workflow-recovery-pipeline-report.json"
 DATA = b"control,owner\nCHG-1,ops\n"
@@ -93,16 +94,16 @@ def _crash_between_report_and_send(tmp: Path, clamd: Clamd, stage: Stage) -> dic
     {Stage.SCAN: scan, Stage.PARSE: parse}[previous](fresh, redelivered)
     run_until_idle(fresh)
     orphans = _effects(world, upload_id)["leftovers"]
-    # The killed attempt's intermediate copy is an orphan; the startup sweep removes it once it is
-    # older than the parser's wall time.
-    fresh.startup(now=time.time() + 3 * fresh.config.parser_limits.wall_seconds)
+    # The killed attempt's intermediate copy is an orphan; the sweeper removes it (amendment 10).
+    world.core.hours = 13
+    sweep(world.quarantine, world.intermediate, world.core)
     return _judge(
         f"P1-{stage.value}",
         f"worker killed after Core recorded the {previous.value} report, before sending to"
         f" {stage.value}; the message is redelivered to a new worker",
         _effects(world, upload_id),
         f"redelivery completed the upload once; {len(orphans)} orphaned file(s) of the killed"
-        " attempt removed by the startup sweep",
+        " attempt removed by the sweeper",
     )
 
 

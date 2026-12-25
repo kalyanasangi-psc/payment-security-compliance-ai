@@ -16,6 +16,7 @@ from malicious_corpus import eicar, substituted_intermediate
 from psc_evidence.pipeline.local import LocalObjectStore
 from psc_evidence.pipeline.ports import Message, ObjectInfo, Stage, StoreUnavailableError
 from psc_evidence.pipeline.stages import STAGES, Pipeline, dlp, submit
+from psc_evidence.pipeline.sweep import sweep
 
 _MANIFEST = Path(__file__).parents[3] / "infrastructure" / "policies" / "s3" / "manifest.json"
 # The scanner's role also launches the parser and signs its two URLs (ADR-0010 stage 3).
@@ -55,6 +56,10 @@ class PolicyStore:
             self._refused.append(f"{self._name} overwrite")
             raise PermissionError("overwrite")
         self._inner.put(key, data, content_type)
+
+    def put_new(self, key: str, data: bytes, content_type: str) -> None:
+        self._need("s3:PutObject")
+        self._inner.put_new(key, data, content_type)
 
     def delete(self, key: str) -> None:
         self._need("s3:DeleteObject")
@@ -159,6 +164,24 @@ def test_a_repeated_parse_report_needs_no_more_either(world: World) -> None:
         outcome = STAGES[stage](_as_role(world, stage, refused), message)
     assert outcome.status == "accepted" and refused == []
     assert world.intermediate.keys() == [] and world.quarantine.keys() == []
+
+
+def test_the_sweeper_needs_only_to_delete(world: World) -> None:
+    refused: list[str] = []
+    message = _dlp_message(world, refused)
+    world.core.hours = 13
+    assert world.core.expire() == [message.upload_id]
+    stores = dict(world.stores())
+    result = sweep(
+        PolicyStore(stores["quarantine"], "quarantine", "psc-sweeper", refused),
+        PolicyStore(stores["intermediate"], "intermediate", "psc-sweeper", refused),
+        world.core,
+    )
+    assert (result.cleaned, result.failed, refused) == (1, 0, [])
+    assert world.leftovers() == []
+    evidence = PolicyStore(stores["evidence"], "evidence", "psc-sweeper", refused)
+    with pytest.raises(PermissionError):
+        evidence.delete("any")
 
 
 def test_the_policy_store_refuses_what_the_policy_refuses(world: World) -> None:

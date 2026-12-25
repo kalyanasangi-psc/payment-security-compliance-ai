@@ -90,7 +90,7 @@ class S3PolicyLintTest(unittest.TestCase):
         private = {"OutsideTheCellsEndpoints", "Overwrites"}
         expected = {
             "quarantine": common | own_key | {"OutsideTheCellsEndpointsExceptUploads"},
-            "intermediate": common | own_key | private,
+            "intermediate": common | own_key | private | {"OtherNames"},
             "evidence": common | private | {"WritesWithoutKms", "WritesWithoutTenantKey"},
         }
         for bucket, sids in expected.items():
@@ -139,6 +139,16 @@ class S3PolicyLintTest(unittest.TestCase):
             with self.subTest(bucket=bucket, action=action):
                 self.grant(bucket, role, action)
                 self.assert_problem(f"{bucket}: {action} is only for")
+
+    def test_the_sweeper_only_deletes_and_never_evidence(self) -> None:
+        for bucket, action in (("quarantine", "s3:GetObject"), ("intermediate", "s3:GetObject"),
+                               ("quarantine", "s3:PutObject"), ("evidence", "s3:DeleteObject"),
+                               ("evidence", "s3:GetObject")):  # fmt: skip
+            with self.subTest(bucket=bucket, action=action):
+                self.grant(bucket, "psc-sweeper", action)
+                self.assert_problem(f"{bucket}: {ROLE}psc-sweeper may only delete, and never evidence")
+        self.grant("quarantine", "psc-upload", "s3:DeleteObject")
+        self.assert_problem("quarantine: s3:DeleteObject is only for")
 
     def test_reader_of_originals_that_writes_evidence(self) -> None:
         self.grant("quarantine", "psc-dlp-stage", "s3:GetObject")

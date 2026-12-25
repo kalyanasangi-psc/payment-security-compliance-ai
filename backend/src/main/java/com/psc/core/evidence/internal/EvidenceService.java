@@ -133,13 +133,14 @@ class EvidenceService {
 
   /**
    * A fresh presigned POST for an upload still awaiting its object; once the object has arrived (or
-   * the upload ended) a replayed create is a conflict, never a second upload slot.
+   * the upload ended, or is past the 12 hours after which the sweep fails it, V25) a replayed
+   * create is a conflict, never a second upload slot.
    */
   @Transactional(propagation = Propagation.MANDATORY)
   Map<String, Object> presigned(UUID uploadId) {
     Upload upload = store.findUpload(uploadId).orElseThrow(ApiException::notFound);
     visible(versions.byId(upload.versionId()).orElse(null));
-    if (!"created".equals(upload.stage())) {
+    if (!"created".equals(upload.stage()) || !store.mayReceiveFile(uploadId)) {
       throw ApiException.conflict(
           "UPLOAD_NOT_AWAITING", "The upload is no longer awaiting its file");
     }
