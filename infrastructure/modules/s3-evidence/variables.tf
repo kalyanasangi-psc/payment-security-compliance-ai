@@ -62,11 +62,20 @@ variable "quarantine_key_arn" {
 }
 
 variable "s3_endpoint_ids" {
-  description = "S3 interface endpoints of the cell. Object requests are accepted through these only, except uploads to quarantine."
+  description = "S3 endpoints of the cell's core network. Object requests are accepted through these only, except uploads to quarantine."
   type        = set(string)
   validation {
     condition     = length(var.s3_endpoint_ids) > 0 && alltrue([for id in var.s3_endpoint_ids : can(regex("^vpce-[0-9a-f]{8,17}$", id))])
     error_message = "At least one endpoint id is needed, and each must look like vpce-0123456789abcdef0."
+  }
+}
+
+variable "parser_s3_endpoint_id" {
+  description = "The parser tasks' own S3 endpoint, from modules/parser. The quarantine and intermediate buckets accept requests through it, the evidence bucket does not."
+  type        = string
+  validation {
+    condition     = can(regex("^vpce-[0-9a-f]{8,17}$", var.parser_s3_endpoint_id)) && !contains(var.s3_endpoint_ids, var.parser_s3_endpoint_id)
+    error_message = "parser_s3_endpoint_id must look like vpce-0123456789abcdef0 and be another endpoint than the core network's."
   }
 }
 

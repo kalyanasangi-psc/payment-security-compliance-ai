@@ -13,7 +13,7 @@ Reads every file under infrastructure/modules and infrastructure/live and fails 
 - literal account ids (tests may use twelve equal digits), and regions outside tests;
 - policy text written inline: policies come from infrastructure/policies, where they are linted;
 - a provider version that is missing or not pinned exactly, or a module without lock file or tests;
-- a route, gateway, endpoint, peering or security group rule in a module that GUARDED does not list,
+- a route, gateway, endpoint, peering, resolver or security group rule in a module that GUARDED does not list,
   or one written inside a security group or route table;
 - state, plan and variable files, symlinks, and files of an unexpected type.
 
@@ -61,15 +61,19 @@ ACCOUNT = re.compile(r"(?<![0-9A-Za-z.])[0-9]{12}(?![0-9A-Za-z.])")
 ACCOUNT_IN_TEST = re.compile(r"(?<![0-9A-Za-z.])(?!([0-9])\1{11})[0-9]{12}(?![0-9A-Za-z.])")
 HEREDOC = re.compile(r"<<-?\s*([A-Za-z_][\w-]*)[ \t]*\n")
 
-# Types that open a network path. A module may contain only the ones listed for it here, so adding a
-# path means changing reviewed code. The tests of a module cannot show that something is absent.
+# Types that open a network path, the resolver's among them: DNS carries data too. A module may contain only
+# the ones listed for it here, so adding a path means changing reviewed code. The tests of a module cannot
+# show that something is absent.
 GUARDED_TYPES = re.compile(
     r"aws_(default_)?(route|nat_gateway|internet_gateway(_attachment)?|egress_only_internet_gateway|"
     r"vpc_security_group_(ingress|egress)_rule|security_group_rule|vpc_security_group_rules_exclusive|"
     r"vpc_peering_connection\w*|vpc_ipv[46]_cidr_block_association|vpn_\w+|customer_gateway|dx_\w+|"
     r"ec2_transit_gateway\w*|vpclattice_\w+|network_interface_sg_attachment|eip|eip_association|"
     r"vpc_endpoint|route_table_association|vpc_endpoint_route_table_association|"
-    r"ec2_instance_connect_endpoint|vpc_endpoint_service|vpc_endpoint_security_group_association|vpc_endpoint_policy|main_route_table_association)"
+    r"vpc_endpoint_service|vpc_endpoint_security_group_association|vpc_endpoint_policy|main_route_table_association|"
+    r"route53_resolver_\w+|route53_zone(_association)?|route53profiles_\w+|vpc_dhcp_options(_association)?|"
+    r"networkmanager_\w+|ec2_client_vpn_\w+|vpc_security_group_vpc_association|vpc_endpoint_subnet_association|"
+    r"network_interface(_attachment)?|ec2_instance_connect_endpoint)"
 )
 GUARDED = {
     ("network", "aws_route", "alb_internet"),
@@ -77,7 +81,37 @@ GUARDED = {
     ("network", "aws_route_table_association", "this"),
     ("network", "aws_vpc_endpoint", "interface"),
     ("network", "aws_vpc_security_group_ingress_rule", "endpoint_from_app"),
+    ("parser", "aws_route_table_association", "this"),
+    ("parser", "aws_vpc_endpoint", "s3"),
+    ("parser", "aws_vpc_endpoint", "registry"),
+    ("parser", "aws_vpc_security_group_egress_rule", "task_to_s3"),
+    ("parser", "aws_vpc_security_group_egress_rule", "task_to_registry"),
+    ("parser", "aws_vpc_security_group_ingress_rule", "registry_from_task"),
+    ("parser", "aws_route53_resolver_firewall_config", "this"),
+    ("parser", "aws_route53_resolver_firewall_domain_list", "allowed"),
+    ("parser", "aws_route53_resolver_firewall_domain_list", "everything"),
+    ("parser", "aws_route53_resolver_firewall_rule_group", "this"),
+    ("parser", "aws_route53_resolver_firewall_rule", "allow"),
+    ("parser", "aws_route53_resolver_firewall_rule", "block"),
+    ("parser", "aws_route53_resolver_firewall_rule_group_association", "this"),
+    ("parser", "aws_default_route_table", "locked"),
+    ("parser", "aws_default_security_group", "locked"),
+    ("parser", "aws_ecs_cluster", "this"),
+    ("parser", "aws_ecs_task_definition", "this"),
+    ("parser", "aws_iam_role", "this"),
+    ("parser", "aws_iam_role_policies_exclusive", "this"),
+    ("parser", "aws_iam_role_policy", "this"),
+    ("parser", "aws_iam_role_policy_attachments_exclusive", "this"),
+    ("parser", "aws_route_table", "this"),
+    ("parser", "aws_security_group", "registry"),
+    ("parser", "aws_security_group", "task"),
+    ("parser", "aws_subnet", "this"),
+    ("parser", "aws_vpc", "parser"),
 }
+# In these modules every resource must be listed in GUARDED, whatever its type, and none may come from
+# another module: they isolate hostile files, and a second task definition or role would matter as well.
+CLOSED = {"parser"}
+CLOSED_DATA = {("aws_region", "current"), ("aws_caller_identity", "current")}
 
 
 class Unreadable(ValueError):
@@ -185,6 +219,12 @@ def check_text(text: str, file: Path, modules: Path) -> list[tuple[int, str]]:
         # Rules and routes written inside a security group or route table would not show as a resource.
         scan(start + r"(ingress|egress|route)\s*\{", "inline {0} block; use a resource that GUARDED lists")
         scan(start + r'dynamic\s+"(ingress|egress|route)"', "inline {0} block; use a resource that GUARDED lists")
+        scan(r"\b(managed_policy_arns|inline_policy)\b", "{0} on a role; use aws_iam_role_policy")
+        if module in CLOSED:
+            # The tests see one environment only, and never what drift is ignored.
+            scan(r"\s\?\s", "conditional in a closed module")
+            scan(r"\b(ignore_changes)\b", "{0} in a closed module")
+            scan(start + r"(removed|import|moved)\s*\{", "{0} block in a closed module")
         scan(start + r"(ingress|egress|route)\s*=(?!\s*\[\s*\])", "inline {0}; only an empty list is allowed")
     if is_test:
         scan(start + r'provider\s+"', "real provider in a test; use mock_provider")
@@ -200,7 +240,12 @@ def check_text(text: str, file: Path, modules: Path) -> list[tuple[int, str]]:
             found.append((line, f"{name} puts a secret in state"))
         if name == "aws_iam_policy_document":
             found.append((line, "inline policy; use infrastructure/policies"))
-        if kind == "resource" and in_module and GUARDED_TYPES.fullmatch(name) and (module, name, label) not in GUARDED:
+        listed = (module, name, label) in GUARDED
+        if kind == "resource" and module in CLOSED and not is_test and not listed:
+            found.append((line, f"{name}.{label} is not listed in GUARDED, and {module} is a closed module"))
+        elif kind == "data" and module in CLOSED and (name, label) not in CLOSED_DATA:
+            found.append((line, f"data source {name}.{label} is not listed for the closed module {module}"))
+        elif kind == "resource" and in_module and GUARDED_TYPES.fullmatch(name) and not listed:
             found.append((line, f"{name}.{label} opens a network path that GUARDED does not list"))
     if not is_test:
         scan(SECRET_ARGUMENT.pattern, "argument {0} would put a secret in state")
@@ -211,6 +256,8 @@ def check_text(text: str, file: Path, modules: Path) -> list[tuple[int, str]]:
     for match in re.finditer(start + r'module\s+"[^"]*"\s*\{', code, re.M):
         body = _block(code, match.end())
         line = code.count("\n", 0, match.end()) + 1
+        if module in CLOSED:
+            found.append((line, f"module block in {module}, which is a closed module"))
         source = re.search(r'(?:^|[{;\n])\s*source\s*=\s*"([^"$%]*)"\s*(?:$|[;}\n])', body)
         if not source or not _source_ok(source.group(1), file, modules):
             found.append((line, "module source must be a literal path inside infrastructure/modules"))

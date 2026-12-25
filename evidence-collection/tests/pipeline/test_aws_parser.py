@@ -7,8 +7,10 @@ import dataclasses
 import hashlib
 import json
 import logging
+import re
 from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, urlsplit
@@ -22,7 +24,15 @@ from malicious_corpus import Item, corpus, eicar
 from parser_tasks import HOSTILE, Ecs, launcher, make_ecs
 from test_aws_sqs import _consumer, _drain, _hidden_and_waiting, _upload, cloud  # noqa: F401 - a fixture
 
-from psc_evidence.pipeline.aws_parser import LINK_SECONDS, MAX_OVERRIDES, FargateParser, ParserTasks
+from psc_evidence.pipeline import aws_parser
+from psc_evidence.pipeline.aws_parser import (
+    GRACE_SECONDS,
+    LINK_SECONDS,
+    MAX_OVERRIDES,
+    OLD_SECONDS,
+    FargateParser,
+    ParserTasks,
+)
 from psc_evidence.pipeline.aws_s3 import S3ObjectStore, s3_client
 from psc_evidence.pipeline.aws_sqs import PLATFORM
 from psc_evidence.pipeline.limits import ParserLimits
@@ -454,6 +464,147 @@ def test_a_task_that_never_ends_is_stopped(setup: Setup, caplog: pytest.LogCaptu
     [stopped] = setup.ecs.called("stop_task")
     assert stopped["cluster"] == setup.tasks.cluster and "did not end in time" in caplog.text
     assert len(setup.ecs.called("describe_tasks")) < 120
+
+
+class _Cluster:
+    """ECS with tasks of given ages, a few to a page."""
+
+    def __init__(self, ages: dict[str, float], now: float, page: int = 2) -> None:
+        self.created = {arn: datetime.fromtimestamp(now - age, UTC) for arn, age in ages.items()}
+        self.page = page
+        self.calls: list[str] = []
+        self.stopped: list[str] = []
+        self.clusters: set[str] = set()
+
+    def list_tasks(self, cluster: str, desiredStatus: str, nextToken: str = "0") -> Any:  # noqa: N803 - AWS's names
+        assert desiredStatus == "RUNNING"
+        self.calls.append("ListTasks")
+        self.clusters.add(cluster)
+        start, arns = int(nextToken), list(self.created)
+        end = start + self.page
+        return {"taskArns": arns[start:end]} | ({"nextToken": str(end)} if end < len(arns) else {})
+
+    def describe_tasks(self, cluster: str, tasks: list[str]) -> Any:
+        assert 0 < len(tasks) <= 100
+        self.calls.append("DescribeTasks")
+        self.clusters.add(cluster)
+        return {"tasks": [{"taskArn": arn, "createdAt": self.created[arn]} for arn in tasks]}
+
+    def stop_task(self, cluster: str, task: str, reason: str) -> None:
+        self.clusters.add(cluster)
+        self.stopped.append(task)
+        if task == "stubborn":
+            raise _error("ServerException", 500)
+
+
+def _watcher(setup: Setup, client: Any, clock: _Clock) -> FargateParser:
+    store = setup.ecs.aws.store("quarantine")
+    return FargateParser(client, setup.tasks, store, store, clock=clock)
+
+
+def test_old_tasks_are_stopped_and_young_ones_not(setup: Setup, caplog: pytest.LogCaptureFixture) -> None:
+    clock = _Clock()
+    ages = {
+        "new": 0,
+        "stubborn": 5000,
+        "at its end": LINK_SECONDS + 60,
+        "old": OLD_SECONDS + 1,
+        "older": 9999,
+    }
+    cluster = _Cluster(ages, clock.now)
+    _watcher(setup, cluster, clock).stop_old_tasks()
+    assert cluster.stopped == ["stubborn", "old", "older"]
+    assert cluster.clusters == {setup.tasks.cluster}
+    assert caplog.text.count("ALERT parser: an old task") == 3
+
+
+def test_a_look_for_old_tasks_ends_when_ecs_is_slow(setup: Setup) -> None:
+    clock = _Clock()
+
+    class Slow(_Cluster):
+        def stop_task(self, cluster: str, task: str, reason: str) -> None:
+            super().stop_task(cluster, task, reason)
+            clock.now += 20
+
+    cluster = Slow({f"task {n}": 9999 for n in range(9)}, clock.now, page=9)
+    _watcher(setup, cluster, clock).stop_old_tasks()
+    assert cluster.stopped == ["task 0", "task 1"]
+
+
+def test_a_waiting_launcher_never_takes_its_own_task_for_an_old_one() -> None:
+    assert OLD_SECONDS > LINK_SECONDS + GRACE_SECONDS + 10 + 300  # and five minutes between the clocks
+
+
+def test_old_tasks_are_looked_for_once_a_minute(setup: Setup) -> None:
+    clock = _Clock()
+    cluster = _Cluster({}, clock.now)
+    watcher = _watcher(setup, cluster, clock)
+    for _ in range(12):
+        watcher.stop_old_tasks()
+        clock.now += 10
+    assert cluster.calls == ["ListTasks"] * 2
+
+
+def test_a_launcher_that_waits_for_its_task_looks_too(setup: Setup) -> None:
+    setup.parse(setup.job())
+    assert setup.ecs.called("list_tasks") == [{"cluster": setup.tasks.cluster, "desiredStatus": "RUNNING"}]
+    assert setup.ecs.called("stop_task") == []
+
+
+@pytest.mark.parametrize("broken", ["list_tasks", "describe_tasks"])
+def test_without_an_answer_the_work_goes_on(
+    setup: Setup, caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch, broken: str
+) -> None:
+    clock = _Clock()
+    cluster = _Cluster({"old": 9999}, clock.now)
+
+    def refuse(**_: Any) -> Any:
+        raise _error("AccessDeniedException")
+
+    monkeypatch.setattr(cluster, broken, refuse)
+    _watcher(setup, cluster, clock).stop_old_tasks()
+    assert cluster.stopped == [] and "not looked for (AccessDeniedException)" in caplog.text
+
+
+def test_the_next_look_goes_on_where_a_slow_one_stopped(setup: Setup) -> None:
+    clock = _Clock()
+
+    class Slow(_Cluster):
+        def describe_tasks(self, cluster: str, tasks: list[str]) -> Any:
+            clock.now += 31
+            return super().describe_tasks(cluster, tasks)
+
+    cluster = Slow({"a": 9999, "b": 0, "c": 0, "d": 9999}, clock.now)
+    watcher = _watcher(setup, cluster, clock)
+    watcher.stop_old_tasks()
+    assert cluster.stopped == ["a"]
+    clock.now += 60
+    watcher.stop_old_tasks()
+    assert cluster.stopped == ["a", "d"]
+
+
+def test_ten_failed_looks_raise_an_alert(setup: Setup, caplog: pytest.LogCaptureFixture) -> None:
+    clock = _Clock()
+    watcher = _watcher(setup, object(), clock)
+    for _ in range(10):
+        assert "ALERT" not in caplog.text
+        watcher.stop_old_tasks()
+        clock.now += 60
+    assert "ALERT parser: old tasks cannot be looked for" in caplog.text
+
+
+def test_the_launchers_policy_allows_exactly_its_calls() -> None:
+    """The ECS calls in the code and the reviewed policy in infrastructure/policies/iam."""
+    repository = Path(__file__).resolve().parents[3]
+    policy = json.loads((repository / "infrastructure/policies/iam/parser-launcher.json").read_text())
+    actions = [s["Action"] for s in policy["Statement"]]
+    allowed = {a for entry in actions for a in ([entry] if isinstance(entry, str) else entry)}
+    code = Path(aws_parser.__file__).read_text()
+    called = {
+        "ecs:" + "".join(w.title() for w in m.split("_")) for m in re.findall(r"_client\.(\w+)\(", code)
+    }
+    # Starting a task with tags and an execution role needs these two as well.
+    assert allowed == called | {"ecs:TagResource", "iam:PassRole"}
 
 
 def test_a_task_that_never_starts_says_nothing_about_the_file(

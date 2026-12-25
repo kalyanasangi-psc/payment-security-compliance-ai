@@ -2,15 +2,16 @@
 mock_provider "aws" {}
 
 variables {
-  cell               = "cell-1"
-  environment        = "dev"
-  geography          = "eu"
-  region             = "eu-central-1"
-  account_id         = "111111111111"
-  name_suffix        = "a1b2c3d4"
-  quarantine_key_arn = "arn:aws:kms:eu-central-1:111111111111:key/00000000-0000-4000-8000-00000000000a"
-  s3_endpoint_ids    = ["vpce-0123456789abcdef0"]
-  portal_origins     = ["https://portal.example.com"]
+  cell                  = "cell-1"
+  environment           = "dev"
+  geography             = "eu"
+  region                = "eu-central-1"
+  account_id            = "111111111111"
+  name_suffix           = "a1b2c3d4"
+  quarantine_key_arn    = "arn:aws:kms:eu-central-1:111111111111:key/00000000-0000-4000-8000-00000000000a"
+  s3_endpoint_ids       = ["vpce-0123456789abcdef0"]
+  parser_s3_endpoint_id = "vpce-0cccccccccccccccc"
+  portal_origins        = ["https://portal.example.com"]
 }
 
 run "other_region" {
@@ -294,4 +295,38 @@ run "no_origin" {
     values = { account_id = "111111111111" }
   }
   expect_failures = [var.portal_origins]
+}
+
+# The parsers' endpoint must be one of its own.
+run "evidence_through_the_parsers_endpoint" {
+  command = plan
+  variables {
+    parser_s3_endpoint_id = "vpce-0123456789abcdef0"
+  }
+  override_data {
+    target = data.aws_region.current
+    values = { region = "eu-central-1" }
+  }
+  override_data {
+    target = data.aws_caller_identity.current
+    values = { account_id = "111111111111" }
+  }
+  expect_failures = [var.parser_s3_endpoint_id]
+}
+
+# The parsers' endpoint must be one of its own.
+run "no_parser_endpoint" {
+  command = plan
+  variables {
+    parser_s3_endpoint_id = ""
+  }
+  override_data {
+    target = data.aws_region.current
+    values = { region = "eu-central-1" }
+  }
+  override_data {
+    target = data.aws_caller_identity.current
+    values = { account_id = "111111111111" }
+  }
+  expect_failures = [var.parser_s3_endpoint_id]
 }

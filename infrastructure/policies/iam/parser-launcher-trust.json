@@ -1,0 +1,23 @@
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "LauncherPods",
+      "Effect": "Allow",
+      "Principal": {
+        "Service": "pods.eks.amazonaws.com"
+      },
+      "Action": [
+        "sts:AssumeRole",
+        "sts:TagSession"
+      ],
+      "Condition": {
+        "StringEquals": {
+          "aws:RequestTag/eks-cluster-arn": "${eks_cluster_arn}",
+          "aws:RequestTag/kubernetes-namespace": "psc-evidence",
+          "aws:RequestTag/kubernetes-service-account": "parser-launcher"
+        }
+      }
+    }
+  ]
+}

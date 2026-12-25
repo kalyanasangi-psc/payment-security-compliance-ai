@@ -135,10 +135,6 @@ class _NotOurs:
         raise PermissionError(f"this stage has no access to {self._what}")
 
 
-def _nothing_more() -> bool:
-    return True
-
-
 def stage_consumer(settings: Settings, stage: Stage) -> tuple[Consumer, Callable[[], bool]]:
     """The stage's consumer, and whether what it depends on is ready."""
     region, emulator = settings.region, settings.emulator
@@ -166,10 +162,16 @@ def stage_consumer(settings: Settings, stage: Stage) -> tuple[Consumer, Callable
         targets = ["dlp-dead"]
     else:
         intermediate = store("intermediate")
-        parser = FargateParser(
+        fargate = FargateParser(
             ecs_client(region, emulator), settings.parser_tasks(), store("quarantine"), intermediate
         )
-        check = _nothing_more
+        parser = fargate
+
+        def parser_ready() -> bool:
+            fargate.stop_old_tasks()
+            return True
+
+        check = parser_ready
         intakes = StageIntakes(others, intake, others)
         targets = ["dlp", "parse-dead"]
     queue = SqsStageQueue(sqs, {name: settings.queue(name) for name in targets})
@@ -181,12 +183,13 @@ def stage_consumer(settings: Settings, stage: Stage) -> tuple[Consumer, Callable
     consumer = Consumer(sqs, timer, pipeline, queue, stage, url, settings.bucket("quarantine"))
 
     def ready() -> bool:
+        usable = check()  # first: old parser tasks are stopped even while the certificate is unusable
         try:
             intake.use(settings.core()[2])  # certificates are short-lived: take renewed ones
         except (ValueError, OSError) as e:
             _LOG.error("ALERT certificate files unusable (%s)", type(e).__name__)
             return False
-        return check() and intake.accepts_us()
+        return usable and intake.accepts_us()
 
     return consumer, ready
 

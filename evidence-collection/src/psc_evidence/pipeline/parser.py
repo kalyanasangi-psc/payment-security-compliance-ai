@@ -156,7 +156,6 @@ _EOCD_SIZE = 22
 _LOCAL_HEADER = b"PK\x03\x04"
 _DATA_DESCRIPTOR = b"PK\x07\x08"
 _READ_CHUNK = 64 * 1024
-WORK_ROOT = Path(tempfile.gettempdir()) / "psc-pipeline" / "parse"
 _WORKDIR_PREFIX = "psc-parse-"
 _OUTPUT = "out.json"
 
@@ -891,7 +890,7 @@ def run_sandboxed(
     """
     if KIND_BY_TYPE.get(content_type.strip().lower()) in _LARGE_MEMORY_KINDS:
         limits = replace(limits, memory_bytes=max(limits.memory_bytes, limits.document_memory_bytes))
-    root_fd = _open_root(work_root or WORK_ROOT)
+    root_fd = _open_root(work_root or default_work_root())
     try:
         workdir_name = _make_workdir(root_fd)
         # Opened before the child starts: the child is placed in it by descriptor (fchdir) and
@@ -926,6 +925,11 @@ def run_sandboxed(
         os.close(workdir_fd)
         shutil.rmtree(workdir_name, dir_fd=root_fd, ignore_errors=True)
         os.close(root_fd)
+
+
+def default_work_root() -> Path:
+    """Raises FileNotFoundError if no temporary directory is writable."""
+    return Path(tempfile.gettempdir()) / "psc-pipeline" / "parse"
 
 
 def _open_root(root: Path) -> int:
@@ -1052,7 +1056,7 @@ def _with_ocr(
 def sweep_workdirs(root: Path | None = None, older_than: float = 1200.0, now: float | None = None) -> int:
     """Removes parser work directories left by a killed stage (start-up sweep). Only this
     module's own ``psc-parse-*`` directories older than ``older_than`` seconds are touched."""
-    base = root or WORK_ROOT
+    base = root or default_work_root()
     if not base.is_dir():
         return 0
     limit = (time.time() if now is None else now) - older_than

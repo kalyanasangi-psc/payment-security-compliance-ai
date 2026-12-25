@@ -23,6 +23,7 @@ import os
 import re
 import ssl
 import sys
+import tempfile
 import threading
 import time
 from collections.abc import Mapping, Sequence
@@ -247,6 +248,11 @@ def main(argv: Sequence[str] | None = None) -> int:
     threading.excepthook = lambda a: _say(f"thread ended: {a.exc_type.__name__}")
     if os.geteuid() == 0:
         _say("must not run as root")
+        return EXIT_BAD_START
+    try:
+        tempfile.gettempdir()  # tries to write there
+    except FileNotFoundError:
+        _say("no writable directory")
         return EXIT_BAD_START
     try:
         _hide_memory()

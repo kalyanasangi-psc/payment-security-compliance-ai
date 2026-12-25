@@ -183,7 +183,7 @@ class S3RenderCheckTest(unittest.TestCase):
             text = (s3.DEFAULT_DIR / f"{name}-bucket.json").read_text()
             values = {"bucket": f"psc-cell-1-dev-{name}-eu-central-1-a1b2c3d4", "core_account_id": "1" * 12,
                       "region": "eu-central-1", "quarantine_key_arn": render.KEY,
-                      "s3_endpoint_ids": '", "'.join(render.ENDPOINTS)}  # fmt: skip
+                      "s3_endpoint_ids": '", "'.join(render.endpoints(name))}  # fmt: skip
             self.rendered[name] = kms.fill(text, values)
 
     def test_correct_rendering_passes(self) -> None:

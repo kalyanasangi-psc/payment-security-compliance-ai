@@ -67,30 +67,6 @@ override_resource {
   values = { id = "rtb-app-c" }
 }
 override_resource {
-  target = aws_subnet.this["parser-a"]
-  values = { id = "subnet-parser-a" }
-}
-override_resource {
-  target = aws_route_table.this["parser-a"]
-  values = { id = "rtb-parser-a" }
-}
-override_resource {
-  target = aws_subnet.this["parser-b"]
-  values = { id = "subnet-parser-b" }
-}
-override_resource {
-  target = aws_route_table.this["parser-b"]
-  values = { id = "rtb-parser-b" }
-}
-override_resource {
-  target = aws_subnet.this["parser-c"]
-  values = { id = "subnet-parser-c" }
-}
-override_resource {
-  target = aws_route_table.this["parser-c"]
-  values = { id = "rtb-parser-c" }
-}
-override_resource {
   target = aws_subnet.this["endpoint-a"]
   values = { id = "subnet-endpoint-a" }
 }
@@ -174,13 +150,12 @@ variables {
   subnet_cidrs = {
     alb           = { a = "10.20.0.0/24", b = "10.20.1.0/24", c = "10.20.2.0/24" }
     app           = { a = "10.20.32.0/19", b = "10.20.64.0/19", c = "10.20.96.0/19" }
-    parser        = { a = "10.20.4.0/24", b = "10.20.5.0/24", c = "10.20.6.0/24" }
     endpoint      = { a = "10.20.8.0/24", b = "10.20.9.0/24", c = "10.20.10.0/24" }
     business_db   = { a = "10.20.12.0/24", b = "10.20.13.0/24", c = "10.20.14.0/24" }
     checkpoint_db = { a = "10.20.16.0/24", b = "10.20.17.0/24", c = "10.20.18.0/24" }
   }
   endpoint_policies = {
-    for s in ["bedrock-runtime", "ec2", "ecr.api", "ecr.dkr", "eks-auth", "elasticloadbalancing", "kms", "logs", "s3", "secretsmanager", "sqs", "sts"] :
+    for s in ["bedrock-runtime", "ec2", "ecr.api", "ecr.dkr", "ecs", "eks-auth", "elasticloadbalancing", "kms", "logs", "s3", "secretsmanager", "sqs", "sts"] :
     s => "{\"Version\":\"2012-10-17\",\"Statement\":[{\"Sid\":\"${replace(s, ".", "")}\",\"Effect\":\"Deny\",\"Principal\":\"*\",\"Action\":\"*\",\"Resource\":\"*\"}]}"
   }
 }
@@ -191,8 +166,8 @@ run "layout" {
     error_message = "Every subnet must have its own range and lie in its own zone."
   }
   assert {
-    condition     = length(aws_subnet.this) == 18 && alltrue([for s in aws_subnet.this : s.map_public_ip_on_launch == false])
-    error_message = "Six groups in three zones, and no subnet hands out public addresses."
+    condition     = length(aws_subnet.this) == 15 && alltrue([for s in aws_subnet.this : s.map_public_ip_on_launch == false])
+    error_message = "Five groups in three zones, and no subnet hands out public addresses."
   }
   # That no other route, gateway or rule resource exists is checked by iac_lint.py, not here.
   assert {
@@ -203,7 +178,7 @@ run "layout" {
     condition = alltrue([
       for k in keys(aws_subnet.this) :
       aws_route_table_association.this[k].subnet_id == "subnet-${k}" && aws_route_table_association.this[k].route_table_id == "rtb-${k}"
-    ]) && length(aws_route_table_association.this) == 18
+    ]) && length(aws_route_table_association.this) == 15
     error_message = "Each subnet must be associated with the route table of the same name."
   }
   assert {
@@ -223,7 +198,7 @@ run "endpoints" {
     condition = alltrue([
       for k, e in aws_vpc_endpoint.interface :
       e.service_name == "com.amazonaws.eu-central-1.${k}" && e.subnet_ids == toset(["subnet-endpoint-a", "subnet-endpoint-b", "subnet-endpoint-c"])
-    ]) && length(aws_vpc_endpoint.interface) == 12
+    ]) && length(aws_vpc_endpoint.interface) == 13
     error_message = "Every endpoint must be in the cell's region and in the three endpoint subnets."
   }
   assert {

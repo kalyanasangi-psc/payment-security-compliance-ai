@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| Status | **Design, with the first modules written.** `modules/network`, `modules/kms`, `modules/s3-evidence` and `modules/sqs` exist; nothing has been planned or applied against AWS, and nothing is until the accounts are approved. OpenTofu runs locally and in CI without AWS access: `fmt`, `validate` and mocked tests (ADR-0014, D-22) |
+| Status | **Design, with the first modules written.** `modules/network`, `modules/kms`, `modules/s3-evidence`, `modules/sqs` and `modules/parser` exist; nothing has been planned or applied against AWS, and nothing is until the accounts are approved. OpenTofu runs locally and in CI without AWS access: `fmt`, `validate` and mocked tests (ADR-0014, D-22) |
 | Tool | **OpenTofu** (D-22). The layout, contracts and rules below use only features Terraform supports too (ADR-0014) |
 | Open inputs | Exact primary, DR and third regions (Europe first, D-21; proposal in ADR-0024 rev 3), AWS accounts and budget (PO question 4), HLD-O7 (RDS or Aurora Global). Decided: workload CA is AWS Private CA in general-purpose mode with complete CRLs (ADR-0018 amendment 2) |
 | Sources | HLD §7, ADR-0008, ADR-0010, ADR-0011, ADR-0012, ADR-0013, ADR-0014, ADR-0021, ADR-0023, ADR-0024, ADR-0030, `.claude/rules/infrastructure.md` |
@@ -20,6 +20,8 @@
 | `modules/s3-evidence/` | 1.7 I1 | The quarantine, intermediate and evidence buckets, from `policies/s3` |
 | `policies/sqs/` | 1.7 I1 | Queue policies of the evidence pipeline, and their linter (`make infra-check`) |
 | `modules/sqs/` | 1.7 I1 | The scan, parse and DLP queues with their dead-letter queues, from `policies/sqs` |
+| `policies/iam/`, `policies/endpoints/` | 1.7 I1 | Roles and endpoint policies of the parser tasks, and their linter (`make infra-check`). Other roles and endpoints follow |
+| `modules/parser/` | 1.7 I1 | Network, cluster, task definition and roles of the isolated parser tasks |
 
 `make iac-check` runs the code rules (`ci-cd/scripts/iac_lint.py`), `fmt`, `validate` and the tests with an
 empty environment and a mocked provider, so it has no AWS credentials to use.
@@ -31,10 +33,10 @@ empty environment and a mocked provider, so it has no AWS credentials to use.
 ```
 infrastructure/
   README.md                  this document
-  policies/                  reviewed policy data (KMS, S3 and SQS now; SCPs, IAM boundaries, endpoint policies later)
+  policies/                  reviewed policy data (KMS, S3, SQS, the parser's roles and endpoints now; SCPs, IAM boundaries, the core endpoints' policies later)
   k8s/                       cluster manifests applied after the cluster exists
   modules/                   reusable modules, no provider configuration, no state
-    network/                 VPC (3 AZ), subnets per group (alb, app, parser, endpoint, db-business, db-checkpoint), VPC endpoints
+    network/                 VPC (3 AZ), subnets per group (alb, app, endpoint, db-business, db-checkpoint), VPC endpoints
     eks/                     cluster, node group per unit with taints, VPC CNI (network policy, POD_SECURITY_GROUP_ENFORCING_MODE=standard), Pod Identity associations
     data/                    business and checkpoint databases (separate instances and security groups, ADR-0021 rev 2), parameter groups with role defaults
     kms/                     tenant-key provisioning role, cell, quarantine and signing keys from policies/kms
@@ -46,7 +48,7 @@ infrastructure/
     detection/               organisation CloudTrail, Config recorder and rules, GuardDuty, Security Hub, VPC Flow Logs, Route 53 Resolver query logging / DNS Firewall (TM-60)
     log-archive/             Object Lock bucket for audit anchors and logs (ADR-0017)
     egress/                  Network Firewall policy, SSRF-safe egress proxy (ADR-0021 §3, ADR-0023)
-    parser/                  Fargate parser task definition and its isolated network (ADR-0010)
+    parser/                  Fargate parser tasks: own VPC, cluster, task definition, launcher and execution roles (ADR-0010 amendment 13)
     registry/                ECR repositories with replication to the DR region and signed-image admission inputs
     portal/                  CloudFront and S3 for the static portal (ADR-0021 §4)
     internal-ca/             AWS Private CA (general-purpose mode, complete CRL; ADR-0018 amendment 2), cert-manager issuer, CRL copy to the pods
@@ -152,21 +154,13 @@ geography, disjoint subnet groups), so a wrong value fails at plan time.
   the plain ways to allow everything, or to allow by exclusion. Any non-empty condition passes, so this is a
   crude check: review and a policy linter must judge the content. The policies are still to be written under `policies/`.
 
-**Open design points (security review, 2026-12-22)**
-- **Parser access to S3.** ADR-0010 limits the parser to an S3 endpoint whose policy names two buckets. This
-  module has one S3 endpoint, shared by the app subnets, so its policy cannot be that narrow. The parser
-  is therefore **not admitted**. Proposed: a second S3 endpoint for the parser alone, addressed by its own
-  name in the presigned URLs. Decide before the `parser` module, and record it in ADR-0010.
-- **Parser images and logs.** Fargate tasks pull their image and write logs through their own network
-  interface, so the parser probably needs the ECR and Logs endpoints too. ADR-0010 does not mention it.
-- **ECS endpoint.** The parser launcher (ADR-0010 amendment 12) starts tasks through the ECS API, which has no
-  endpoint here yet. Add it with the `parser` module.
+**Open design point (security review, 2026-12-22)**
 - **Other endpoints.** Whether the cluster also needs `eks`, `acm-pca` or others depends on the `eks` and
   `internal-ca` designs. The endpoint set is fixed in the module, so adding one is a reviewed change.
 
 **What the mocked tests cannot show.** They check the module's logic, not AWS. In the dev account, confirm:
 - the endpoint services exist in the chosen region and zones, and S3 private DNS works without a gateway endpoint;
-- ECR image pulls work through the S3 interface endpoint;
+- the cluster's ECR image pulls work through the S3 interface endpoint (AWS documents the gateway endpoint for this);
 - subnet sizes fit the pods, given the VPC CNI's address use;
 - service quotas, and that the subnets really isolate as intended (reachability gate).
 
@@ -287,13 +281,50 @@ Who may send and receive is in `policies/sqs/README.md`. The queues themselves:
 
 **To confirm in the dev account:** the list in `policies/sqs/README.md`.
 
+### The parser module
+
+Why it looks like this is in ADR-0010 amendment 13. Who may do what is in `policies/iam/README.md` and
+`policies/endpoints/README.md`.
+
+- **A VPC with three subnets and nothing else in it.** No internet gateway, no peering. A gateway endpoint for S3, two interface
+  endpoints for ECR, and a DNS Firewall that lets five names through.
+- **`iac_lint.py` lists every resource of this module.** A new one of any type fails until it is added there.
+- **The container definition is compared as a whole** (`parser_render_check.py`), so a log, a shell or another user fails.
+- **Old revisions of the task definition stay,** so that a worker can go back to one. A worker uses a new revision only when
+  its setting `PSC_PARSER_TASK_DEFINITION` names it.
+
+**Order in a root.** Take the bucket names from `modules/s3-evidence`, and give that module this one's endpoint id as
+`parser_s3_endpoint_id`. The quarantine and intermediate buckets accept it, the evidence bucket does not. Apply the module after `eks`, because the launcher's trust policy names the
+cluster. The launcher's pods need a Pod Identity association with its session tags on, which is AWS's default.
+
+**Before an apply:**
+- the image is in the `psc-parser` repository of the region, its signature is checked, and the repository's policy lets the execution role pull (the
+  registry is in another account);
+- the account has the ECS service-linked role;
+- no EventBridge rule forwards ECS task events.
+
+**To confirm in the dev account**
+- **First, and before any real file:** who signs the downloads of image layers, so that `ReadImageLayers` can be limited to that identity (ADR-0010
+  amendment 13, the open way out). Then try to get data out with keys of a foreign account.
+- A task starts and pulls its image with these endpoints, without a log configuration, and `/work` is writable for user 10001.
+- The execution role's condition on the VPC holds for Fargate's own pull, and a task in another network gets no image.
+- The links work through the gateway endpoint; a link of another role, another bucket and an unsigned request are refused.
+- From inside a task nothing else answers: other DNS names, public addresses, the core VPC, another task.
+- A second plan shows no change (ECS may drop the empty `command`), and the association can still be changed with its mutation protection on.
+- Whether the execution role's trust policy may name our account as the source, as AWS shows for task roles.
+- A failing DNS Firewall resolves nothing. Allowed names resolve although S3's names point on to others.
+- ECS accepts each of the launcher's calls, among them `ListTasks` limited to the cluster and tags copied from the task definition, and
+  refuses another cluster, task definition or role.
+- What the task metadata service tells the program, and what CloudTrail and ECS events show of the links.
+
 ## 6. Order of work once the inputs arrive
 
 1. Accounts, the management root and organisation guardrails, the state account (Q4, ADR-0014),
    and `detection` and `log-archive`, so detection and alarms exist before any data does.
 2. `network`, `egress` and `eks` for the dev cell; reachability gate (L2 assumptions).
-3. `kms` and `data` (L3 decisions; L1 role defaults); `s3-evidence` and `sqs` (1.5c-2 AWS).
-4. `internal-ca`, `registry`, `parser`, `edge`, `portal`, `identity` and `observability` (alarms
+3. `kms`, `data` (L3 decisions; L1 role defaults) and `registry`; `s3-evidence`, `parser` and `sqs` together (1.5c-2 AWS), because
+   the buckets and the parsers' endpoint name each other.
+4. `internal-ca`, `edge`, `portal`, `identity` and `observability` (alarms
    from `ALARMS.md`).
 5. `testing-account`.
 6. DR region and the gate 22 drill (`documentation/operations/DR_DRILL_RUNBOOK.md`).

@@ -237,6 +237,18 @@ def test_a_renewed_certificate_is_taken_and_a_refused_one_stops_the_work(
     assert ready()
 
 
+def test_old_tasks_are_stopped_even_with_an_unusable_certificate(
+    aws: Aws,
+    server: Server,  # noqa: F811
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    env, looks = _env(aws, server), []
+    _, ready = stage_consumer(Settings(env, aws.url), Stage.PARSE)
+    monkeypatch.setattr(FargateParser, "stop_old_tasks", lambda _self: looks.append(1))
+    Path(env["PSC_CORE_CERT_FILE"]).write_bytes((server.pki / "rogue.crt").read_bytes())
+    assert not ready() and looks == [1]
+
+
 class _Stop:
     """Records the pauses instead of making them."""
 

@@ -80,7 +80,6 @@ variable "subnet_cidrs" {
   type = object({
     alb           = object({ a = string, b = string, c = string })
     app           = object({ a = string, b = string, c = string })
-    parser        = object({ a = string, b = string, c = string })
     endpoint      = object({ a = string, b = string, c = string })
     business_db   = object({ a = string, b = string, c = string })
     checkpoint_db = object({ a = string, b = string, c = string })
@@ -100,7 +99,7 @@ variable "endpoint_policies" {
   type        = map(string)
   validation {
     condition = toset(keys(var.endpoint_policies)) == toset([
-      "bedrock-runtime", "ec2", "ecr.api", "ecr.dkr", "eks-auth", "elasticloadbalancing", "kms", "logs", "s3", "secretsmanager", "sqs", "sts",
+      "bedrock-runtime", "ec2", "ecr.api", "ecr.dkr", "ecs", "eks-auth", "elasticloadbalancing", "kms", "logs", "s3", "secretsmanager", "sqs", "sts",
     ])
     error_message = "endpoint_policies needs exactly one policy for every endpoint."
   }

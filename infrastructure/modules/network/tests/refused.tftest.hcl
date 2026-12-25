@@ -17,13 +17,12 @@ variables {
   subnet_cidrs = {
     alb           = { a = "10.20.0.0/24", b = "10.20.1.0/24", c = "10.20.2.0/24" }
     app           = { a = "10.20.32.0/19", b = "10.20.64.0/19", c = "10.20.96.0/19" }
-    parser        = { a = "10.20.4.0/24", b = "10.20.5.0/24", c = "10.20.6.0/24" }
     endpoint      = { a = "10.20.8.0/24", b = "10.20.9.0/24", c = "10.20.10.0/24" }
     business_db   = { a = "10.20.12.0/24", b = "10.20.13.0/24", c = "10.20.14.0/24" }
     checkpoint_db = { a = "10.20.16.0/24", b = "10.20.17.0/24", c = "10.20.18.0/24" }
   }
   endpoint_policies = {
-    for s in ["bedrock-runtime", "ec2", "ecr.api", "ecr.dkr", "eks-auth", "elasticloadbalancing", "kms", "logs", "s3", "secretsmanager", "sqs", "sts"] :
+    for s in ["bedrock-runtime", "ec2", "ecr.api", "ecr.dkr", "ecs", "eks-auth", "elasticloadbalancing", "kms", "logs", "s3", "secretsmanager", "sqs", "sts"] :
     s => "{\"Version\":\"2012-10-17\",\"Statement\":[{\"Sid\":\"${replace(s, ".", "")}\",\"Effect\":\"Deny\",\"Principal\":\"*\",\"Action\":\"*\",\"Resource\":\"*\"}]}"
   }
 }
@@ -36,7 +35,6 @@ run "overlapping_subnets" {
     subnet_cidrs = {
       alb           = { a = "10.20.0.0/24", b = "10.20.1.0/24", c = "10.20.2.0/24" }
       app           = { a = "10.20.32.0/19", b = "10.20.64.0/19", c = "10.20.96.0/19" }
-      parser        = { a = "10.20.4.0/24", b = "10.20.5.0/24", c = "10.20.6.0/24" }
       endpoint      = { a = "10.20.8.0/24", b = "10.20.9.0/24", c = "10.20.10.0/24" }
       business_db   = { a = "10.20.12.0/24", b = "10.20.13.0/24", c = "10.20.14.0/24" }
       checkpoint_db = { a = "10.20.12.128/25", b = "10.20.17.0/24", c = "10.20.18.0/24" }
@@ -52,8 +50,7 @@ run "subnet_outside_vpc" {
     subnet_cidrs = {
       alb           = { a = "10.20.0.0/24", b = "10.20.1.0/24", c = "10.20.2.0/24" }
       app           = { a = "10.20.32.0/19", b = "10.20.64.0/19", c = "10.20.96.0/19" }
-      parser        = { a = "10.20.4.0/24", b = "10.21.5.0/24", c = "10.20.6.0/24" }
-      endpoint      = { a = "10.20.8.0/24", b = "10.20.9.0/24", c = "10.20.10.0/24" }
+      endpoint      = { a = "10.20.8.0/24", b = "10.21.9.0/24", c = "10.20.10.0/24" }
       business_db   = { a = "10.20.12.0/24", b = "10.20.13.0/24", c = "10.20.14.0/24" }
       checkpoint_db = { a = "10.20.16.0/24", b = "10.20.17.0/24", c = "10.20.18.0/24" }
     }
@@ -77,7 +74,6 @@ run "host_bits" {
     subnet_cidrs = {
       alb           = { a = "10.20.0.5/24", b = "10.20.1.0/24", c = "10.20.2.0/24" }
       app           = { a = "10.20.32.0/19", b = "10.20.64.0/19", c = "10.20.96.0/19" }
-      parser        = { a = "10.20.4.0/24", b = "10.20.5.0/24", c = "10.20.6.0/24" }
       endpoint      = { a = "10.20.8.0/24", b = "10.20.9.0/24", c = "10.20.10.0/24" }
       business_db   = { a = "10.20.12.0/24", b = "10.20.13.0/24", c = "10.20.14.0/24" }
       checkpoint_db = { a = "10.20.16.0/24", b = "10.20.17.0/24", c = "10.20.18.0/24" }
@@ -93,7 +89,6 @@ run "ipv6_subnet" {
     subnet_cidrs = {
       alb           = { a = "fd00::/64", b = "10.20.1.0/24", c = "10.20.2.0/24" }
       app           = { a = "10.20.32.0/19", b = "10.20.64.0/19", c = "10.20.96.0/19" }
-      parser        = { a = "10.20.4.0/24", b = "10.20.5.0/24", c = "10.20.6.0/24" }
       endpoint      = { a = "10.20.8.0/24", b = "10.20.9.0/24", c = "10.20.10.0/24" }
       business_db   = { a = "10.20.12.0/24", b = "10.20.13.0/24", c = "10.20.14.0/24" }
       checkpoint_db = { a = "10.20.16.0/24", b = "10.20.17.0/24", c = "10.20.18.0/24" }
@@ -162,7 +157,7 @@ run "empty_endpoint_policy" {
   command = plan
   variables {
     endpoint_policies = {
-      for s in ["bedrock-runtime", "ec2", "ecr.api", "ecr.dkr", "eks-auth", "elasticloadbalancing", "kms", "logs", "s3", "secretsmanager", "sqs", "sts"] : s => "{\"Statement\":[]}"
+      for s in ["bedrock-runtime", "ec2", "ecr.api", "ecr.dkr", "ecs", "eks-auth", "elasticloadbalancing", "kms", "logs", "s3", "secretsmanager", "sqs", "sts"] : s => "{\"Statement\":[]}"
     }
   }
   expect_failures = [var.endpoint_policies]
@@ -183,7 +178,7 @@ run "allow_all_policy" {
   command = plan
   variables {
     endpoint_policies = {
-      for s in ["bedrock-runtime", "ec2", "ecr.api", "ecr.dkr", "eks-auth", "elasticloadbalancing", "kms", "logs", "s3", "secretsmanager", "sqs", "sts"] :
+      for s in ["bedrock-runtime", "ec2", "ecr.api", "ecr.dkr", "ecs", "eks-auth", "elasticloadbalancing", "kms", "logs", "s3", "secretsmanager", "sqs", "sts"] :
       s => s == "sqs" ? "{\"Statement\":[{\"Effect\":\"Allow\",\"Principal\":\"*\",\"Action\":\"*\",\"Resource\":\"*\"}]}" : "{\"Statement\":[{\"Effect\":\"Deny\",\"Principal\":\"*\",\"Action\":\"*\",\"Resource\":\"*\"}]}"
     }
   }
@@ -195,7 +190,7 @@ run "allow_all_as_single_object" {
   command = plan
   variables {
     endpoint_policies = {
-      for s in ["bedrock-runtime", "ec2", "ecr.api", "ecr.dkr", "eks-auth", "elasticloadbalancing", "kms", "logs", "s3", "secretsmanager", "sqs", "sts"] :
+      for s in ["bedrock-runtime", "ec2", "ecr.api", "ecr.dkr", "ecs", "eks-auth", "elasticloadbalancing", "kms", "logs", "s3", "secretsmanager", "sqs", "sts"] :
       s => s == "sqs" ? "{\"Statement\":{\"Effect\":\"Allow\",\"Principal\":\"*\",\"Action\":[\"*\"],\"Resource\":[\"*\"]}}" : "{\"Statement\":[{\"Effect\":\"Deny\",\"Principal\":\"*\",\"Action\":\"*\",\"Resource\":\"*\"}]}"
     }
   }
@@ -207,7 +202,7 @@ run "allow_whole_service" {
   command = plan
   variables {
     endpoint_policies = {
-      for s in ["bedrock-runtime", "ec2", "ecr.api", "ecr.dkr", "eks-auth", "elasticloadbalancing", "kms", "logs", "s3", "secretsmanager", "sqs", "sts"] :
+      for s in ["bedrock-runtime", "ec2", "ecr.api", "ecr.dkr", "ecs", "eks-auth", "elasticloadbalancing", "kms", "logs", "s3", "secretsmanager", "sqs", "sts"] :
       s => s == "sqs" ? "{\"Statement\":[{\"Effect\":\"Allow\",\"Principal\":\"*\",\"Action\":\"sqs:*\",\"Resource\":\"*\"}]}" : "{\"Statement\":[{\"Effect\":\"Deny\",\"Principal\":\"*\",\"Action\":\"*\",\"Resource\":\"*\"}]}"
     }
   }
@@ -219,7 +214,7 @@ run "allow_all_as_arn" {
   command = plan
   variables {
     endpoint_policies = {
-      for s in ["bedrock-runtime", "ec2", "ecr.api", "ecr.dkr", "eks-auth", "elasticloadbalancing", "kms", "logs", "s3", "secretsmanager", "sqs", "sts"] :
+      for s in ["bedrock-runtime", "ec2", "ecr.api", "ecr.dkr", "ecs", "eks-auth", "elasticloadbalancing", "kms", "logs", "s3", "secretsmanager", "sqs", "sts"] :
       s => s == "sqs" ? "{\"Statement\":[{\"Effect\":\"Allow\",\"Principal\":\"*\",\"Action\":\"*\",\"Resource\":\"arn:aws:sqs:*:*:*\"}]}" : "{\"Statement\":[{\"Effect\":\"Deny\",\"Principal\":\"*\",\"Action\":\"*\",\"Resource\":\"*\"}]}"
     }
   }
@@ -231,7 +226,7 @@ run "allow_all_with_empty_condition" {
   command = plan
   variables {
     endpoint_policies = {
-      for s in ["bedrock-runtime", "ec2", "ecr.api", "ecr.dkr", "eks-auth", "elasticloadbalancing", "kms", "logs", "s3", "secretsmanager", "sqs", "sts"] :
+      for s in ["bedrock-runtime", "ec2", "ecr.api", "ecr.dkr", "ecs", "eks-auth", "elasticloadbalancing", "kms", "logs", "s3", "secretsmanager", "sqs", "sts"] :
       s => s == "sqs" ? "{\"Statement\":[{\"Effect\":\"Allow\",\"Principal\":\"*\",\"Action\":\"sqs:*\",\"Resource\":\"*\",\"Condition\":{}}]}" : "{\"Statement\":[{\"Effect\":\"Deny\",\"Principal\":\"*\",\"Action\":\"*\",\"Resource\":\"*\"}]}"
     }
   }
@@ -243,7 +238,7 @@ run "allow_by_exclusion" {
   command = plan
   variables {
     endpoint_policies = {
-      for s in ["bedrock-runtime", "ec2", "ecr.api", "ecr.dkr", "eks-auth", "elasticloadbalancing", "kms", "logs", "s3", "secretsmanager", "sqs", "sts"] :
+      for s in ["bedrock-runtime", "ec2", "ecr.api", "ecr.dkr", "ecs", "eks-auth", "elasticloadbalancing", "kms", "logs", "s3", "secretsmanager", "sqs", "sts"] :
       s => s == "sqs" ? "{\"Statement\":[{\"Effect\":\"Allow\",\"Principal\":\"*\",\"NotAction\":\"sqs:DeleteQueue\",\"Resource\":\"*\"}]}" : "{\"Statement\":[{\"Effect\":\"Deny\",\"Principal\":\"*\",\"Action\":\"*\",\"Resource\":\"*\"}]}"
     }
   }
@@ -255,7 +250,7 @@ run "statement_without_effect" {
   command = plan
   variables {
     endpoint_policies = {
-      for s in ["bedrock-runtime", "ec2", "ecr.api", "ecr.dkr", "eks-auth", "elasticloadbalancing", "kms", "logs", "s3", "secretsmanager", "sqs", "sts"] :
+      for s in ["bedrock-runtime", "ec2", "ecr.api", "ecr.dkr", "ecs", "eks-auth", "elasticloadbalancing", "kms", "logs", "s3", "secretsmanager", "sqs", "sts"] :
       s => s == "sqs" ? "{\"Statement\":[{}]}" : "{\"Statement\":[{\"Effect\":\"Deny\",\"Principal\":\"*\",\"Action\":\"*\",\"Resource\":\"*\"}]}"
     }
   }
@@ -269,7 +264,6 @@ run "large_ipv6_subnet" {
     subnet_cidrs = {
       alb           = { a = "fd00::/28", b = "10.20.1.0/24", c = "10.20.2.0/24" }
       app           = { a = "10.20.32.0/24", b = "10.20.33.0/24", c = "10.20.34.0/24" }
-      parser        = { a = "10.20.4.0/24", b = "10.20.5.0/24", c = "10.20.6.0/24" }
       endpoint      = { a = "10.20.8.0/24", b = "10.20.9.0/24", c = "10.20.10.0/24" }
       business_db   = { a = "10.20.12.0/24", b = "10.20.13.0/24", c = "10.20.14.0/24" }
       checkpoint_db = { a = "10.20.16.0/24", b = "10.20.17.0/24", c = "10.20.18.0/24" }
@@ -301,7 +295,7 @@ run "scoped_policy_is_accepted" {
   command = plan
   variables {
     endpoint_policies = {
-      for s in ["bedrock-runtime", "ec2", "ecr.api", "ecr.dkr", "eks-auth", "elasticloadbalancing", "kms", "logs", "s3", "secretsmanager", "sqs", "sts"] :
+      for s in ["bedrock-runtime", "ec2", "ecr.api", "ecr.dkr", "ecs", "eks-auth", "elasticloadbalancing", "kms", "logs", "s3", "secretsmanager", "sqs", "sts"] :
       s => s == "sqs" ? "{\"Statement\":[{\"Effect\":\"Allow\",\"Principal\":\"*\",\"Action\":[\"sqs:SendMessage\"],\"Resource\":\"*\"},{\"Effect\":\"Allow\",\"Principal\":\"*\",\"Action\":\"sqs:*\",\"Resource\":\"*\",\"Condition\":{\"StringEquals\":{\"aws:ResourceOrgID\":\"o-synthetic\"}}}]}" : "{\"Statement\":[{\"Effect\":\"Deny\",\"Principal\":\"*\",\"Action\":\"*\",\"Resource\":\"*\"}]}"
     }
   }
