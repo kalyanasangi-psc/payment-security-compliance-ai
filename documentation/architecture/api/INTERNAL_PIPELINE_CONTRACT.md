@@ -1,6 +1,6 @@
 # Internal pipeline contract (Core intake)
 
-Status: **draft for review**, increment 1.5c-1 | ADR-0010 rev 3 (amendment 3 pending), ADR-0034 (listener pattern)
+Status: **draft for review**, increment 1.5c-1 | ADR-0010 rev 3 (amendments 1–6), ADR-0034 (listener pattern)
 
 This is the HTTP contract between the evidence pipeline stages (scanner, parser, DLP) and Core's
 `EvidenceIntake`. It is internal: it is **not** part of `openapi-core.yaml`, it is served only on
@@ -145,9 +145,13 @@ when every stage is honest. What they rely on, and what they do not cover:
 - Only the parser may write the intermediate prefix and only the DLP stage the evidence prefix
   (IAM and bucket policy, 1.5c-2); otherwise anyone with write access can replace an object between
   stages.
+- They do not stop someone who can read and write the stage queues as well as overwrite the quarantine object:
+  `parsed` does not say which original was parsed (ADR-0010 amendment 6, residuals).
 
 **1.5c-2 residual: quarantine-object pinning.** The quarantine object is read by key, and nothing
-yet stops it being overwritten between the scan and the parse; the hash checks detect it. Reading a
+yet stops it being overwritten between the scan and the parse; the parse stage's hash check detects it.
+The DLP stage does not read the original and passes on the scanner's hash (ADR-0010 amendment 6), so a
+swap after the parse goes unnoticed; it cannot change the evidence. Reading a
 fixed S3 `VersionId` is not possible, because the bucket is unversioned (ADR-0010). Whether the
 bucket can refuse overwrites depends on S3 supporting create-only browser form uploads, which AWS
 does not document: to be tested in the dev account (`infrastructure/policies/s3/README.md`). The

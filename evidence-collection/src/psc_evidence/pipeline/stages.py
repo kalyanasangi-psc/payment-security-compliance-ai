@@ -501,8 +501,12 @@ def _dlp_body(p: Pipeline, u: _Upload, intake: CoreIntake, cleanup: _Cleanup) ->
         document = validate_document(envelope["document"], p.config.parser_limits.max_units)
     except (ValueError, KeyError, TypeError, RecursionError):
         raise _FailedError(codes.DLP_INPUT_INVALID) from None
-    original_sha256 = _digest(p.quarantine, u.quarantine_key)[0]
-    u.require_scanned(original_sha256)
+    # The scanner's hash, checked by the parse stage against the bytes it parsed. This stage has no
+    # access to the original (ADR-0010 amendment 6); Core compares the hash with the one it
+    # recorded on receipt (ORIGINAL_HASH_MISMATCH), so a forged message is refused there.
+    original_sha256 = u.sha256
+    if original_sha256 is None:
+        raise _FailedError(codes.OBJECT_CHANGED)
     verdict = _apply_dlp(p.dlp, document)
     if verdict.reason is not None or verdict.document is None:
         reason = verdict.reason or codes.DLP_INPUT_INVALID
@@ -534,8 +538,13 @@ def _dlp_body(p: Pipeline, u: _Upload, intake: CoreIntake, cleanup: _Cleanup) ->
     )
     cleanup.evidence_key = key
 
+    stored = False
+
     def deliver() -> StageOutcome:
-        p.evidence.put(key, cleaned_bytes, "application/json")
+        nonlocal stored
+        if not stored:  # a retry repeats only the report: the bucket refuses a second write
+            p.evidence.put(key, cleaned_bytes, "application/json")
+            stored = True
         try:
             intake.accepted(u.upload_id, cleaned)
         except IntakeRefusedError:

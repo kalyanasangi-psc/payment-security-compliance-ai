@@ -1,6 +1,6 @@
 # ADR-0010 — Untrusted content pipeline: quarantine, scanner, microVM parser, independent DLP stage
 
-| Status | **Approved** 2026-11-30 at Checkpoint B (D-03, `planning/APPROVAL_DECISIONS.md`) · rev 3 · amendments 1–3 approved 2026-12-07, amendment 4 on 2026-12-10, amendment 5 on 2026-12-24 |
+| Status | **Approved** 2026-11-30 at Checkpoint B (D-03, `planning/APPROVAL_DECISIONS.md`) · rev 3 · amendments 1–3 approved 2026-12-07, amendment 4 on 2026-12-10, amendment 5 on 2026-12-24, amendment 6 on 2026-12-25 |
 |---|---|
 | Sources | P07-S35, P09-S49, C-06, C-07, R-06 |
 
@@ -99,11 +99,11 @@
 | Deviation (§72) | ClamAV (GPL-2.0) runs under a recorded licence exception: the unmodified official image `clamav/clamav-debian:1.5.1`, pinned by digest, as a separate process reached over the clamd socket, never linked or bundled (`ci-cd/licence-exceptions.json`, `review/LICENSING_REGISTER.md`) |
 
 1. **Split.** 1.5c-1 runs the whole pipeline behind ports with local implementations (filesystem object store, in-process queues). 1.5c-2 adds the AWS implementations (S3 presigner, quarantine and intermediate buckets, SQS, Fargate parser tasks), PDF and Office parsing with OCR after a Docling evaluation, and the NFR-PERF-08 measurement.
-2. **Stages** (`evidence-collection/src/psc_evidence/pipeline/`). Messages carry only the upload id and object keys; the tenant is never taken from a message.
+2. **Stages** (`evidence-collection/src/psc_evidence/pipeline/`). Messages carry only the upload id, object keys and hashes; the tenant is never taken from a message.
    - *Scan:* the quarantine object is streamed to clamd (`INSTREAM`, size cap, timeouts; any error fails closed).
    - *Parse:* a child process (`python -I`) with CPU, memory, file-size and open-file limits, sockets disabled and a wall-clock timeout. Text formats (text, log, CSV, JSON, XML, YAML as text) and zip archives of them; archive depth ≤ 2, ≤ 1,000 entries, ≤ 100 MB uncompressed, compression ratio ≤ 100, no absolute or `..` paths; type checked by content against the declared type; XML without DOCTYPE or entities; bounded JSON depth. PDF and Office are refused (`unsupported_type`) until 1.5c-2. The input cap equals the published upload limit (209,715,200 bytes); an object over it is reported `failed` (`too_large`) without being read, as a capacity limit rather than a verdict on its content. The parser child's memory limit is 3 GiB (measured peak about 1.6 GiB for a 200 MiB worst-case text input); inputs that expand further are rejected (`parse_resource_limit`). The 1.5c-2 parser task needs at least 4 GiB.
    - *DLP:* the 1.5a engine on the parse output; the cleaned output is written under `<tenant>/<upload>/`.
-   - Each stage retries three times with backoff, then reports `failed`. Terminal outcomes delete the quarantine and intermediate objects. A refusal for an upload that has already finished, or an exact replay, drops the message; stage-order and conflicting-outcome refusals are dead-lettered with an operator alert and leave the upload as it is. The scan stage hashes exactly the bytes it streams to ClamAV; the hash travels with the messages, later stages re-hash what they read (`object_changed` on a mismatch), and Core refuses an acceptance or rejection whose original hash differs from the one recorded on receipt. ClamAV runs with a pinned `clamd.conf` that reports content it could not fully scan (limits, encryption, broken files) instead of passing it.
+   - Each stage retries three times with backoff, then reports `failed`. Terminal outcomes delete the quarantine and intermediate objects. A refusal for an upload that has already finished, or an exact replay, drops the message; stage-order and conflicting-outcome refusals are dead-lettered with an operator alert and leave the upload as it is. The scan stage hashes exactly the bytes it streams to ClamAV; the hash travels with the messages, the parse stage re-hashes what it reads (`object_changed` on a mismatch; the DLP stage did too until amendment 6), and Core refuses an acceptance or rejection whose original hash differs from the one recorded on receipt. ClamAV runs with a pinned `clamd.conf` that reports content it could not fully scan (limits, encryption, broken files) instead of passing it.
 3. **Core intake over mTLS.** A third connector (TLS 1.3, client certificates issued directly by the single pipeline CA and marked for client use) maps the certificate's exact subject to a pipeline identity. Each identity may report only its own stage: scanner — received, scanned, failed; parser — parsed, rejected (parse stage), failed; DLP — accepted, rejected (DLP stage), failed. Anything else is refused with 403 and audited; the customer and admin listeners return 404 for `/internal/**`. Outside local and test, Core does not start without the trust store, key store and the three subjects. Contract: `architecture/api/INTERNAL_PIPELINE_CONTRACT.md`.
 4. **Signed DLP attestation** is not added: with per-stage identities only the DLP identity can report a DLP result. TM-07 now concerns compromise of the DLP host itself, which ADR-0021's separate node group and the absence of database access address (1.7).
 5. **Gate #28** (malicious-file handling) is defined in `planning/RELEASE_GATES.md` and run in CI: the corpus is generated at test time.
@@ -156,3 +156,30 @@ if S3 is behind. The limit of 24 hours stays (FR-ING-09, TM-09). It is met diffe
 **Overwrites.** The intermediate and evidence buckets refuse a write to an existing key. For quarantine this is open:
 AWS does not document create-only writes for browser form uploads (`infrastructure/policies/s3/README.md`). Pinning a
 version, as the pipeline contract proposed, is not possible in an unversioned bucket.
+
+## Amendment 6 — The DLP stage never reads the original (approved 2026-12-25)
+
+| Status | **Approved** 2026-12-25 by the product owner |
+|---|---|
+
+The stage table lets the DLP stage read parse output only, but its code also hashed the quarantined original again. The
+bucket policies refuse that read, so every upload would have failed on S3.
+
+1. The DLP stage reports the scanner's hash, which it gets with the message. The parse stage has checked that hash
+   against the bytes it parsed. Core compares it with the hash recorded on receipt and refuses another one
+   (`ORIGINAL_HASH_MISMATCH`), so forging a DLP message alone does not get other content accepted.
+2. **What is given up.** An original swapped or deleted after the parse no longer fails the upload. The evidence still
+   comes from the scanned and parsed bytes, and the DLP stage deletes the original without reading it.
+3. A test runs every stage with only the object actions in `infrastructure/policies/s3/manifest.json`.
+
+**Residuals (security review, 2026-12-25).** Both need someone who can tamper with the queues, which exist only locally today.
+- **Unscanned content with a clean scan record.** Someone who overwrites the quarantined file after the scan, forges the
+  parse message with the new file's hash, and then intercepts the DLP message and puts the old hash back, gets the new file
+  accepted. It passes the parser and DLP, but not the malware scan, and its provenance names the wrong original. The
+  DLP stage's second read made this harder. *Proposed, not approved:* the parser reports the hash of the original it
+  read with `parsed`, and Core compares it with the receipt. This changes the pipeline contract.
+- **Original left behind.** A forged last segment in the quarantine key makes the DLP stage delete a file that does not
+  exist, so the original stays until the lifecycle rule. The sweep (amendment 5) must therefore also cover accepted uploads.
+
+**Required of the `sqs` module.** Queue policies that let only the right role send to **and receive from** each queue, or
+signed messages (amendment 3 residual). One of them must be in place before the pipeline runs on AWS.

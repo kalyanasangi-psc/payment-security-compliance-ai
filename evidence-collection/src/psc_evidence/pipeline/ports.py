@@ -96,7 +96,8 @@ class Stage(StrEnum):
 class Message:
     """A stage message: the upload id, object keys and the SHA-256 of the bytes the scanner saw;
     never a tenant. The scan stage sets ``sha256`` (one pass: hashed while streamed to clamd);
-    later stages refuse an object whose bytes no longer match it (``object_changed``). The
+    the parse stage refuses an object whose bytes no longer match it (``object_changed``), and the
+    DLP stage, which never reads the original, passes it on for Core to compare. The
     intermediate key is set by the parse stage for the DLP stage."""
 
     upload_id: UUID

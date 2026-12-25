@@ -231,16 +231,39 @@ def test_duplicate_parse_is_dropped_quietly(world: World) -> None:
     assert world.leftovers() == [f"evidence:{k}" for k in world.evidence.all_files()]
 
 
-def test_object_swapped_before_dlp_is_refused(world: World) -> None:
-    upload_id, key = world.upload(b"a,b\n1,2\n", "text/csv")
-    submit(world.pipeline, upload_id, key)
-    scan(world.pipeline, world.queue.receive(Stage.SCAN))  # type: ignore[arg-type]
-    parse(world.pipeline, world.queue.receive(Stage.PARSE))  # type: ignore[arg-type]
-    world.quarantine.put(key, b"a,b\n9,9\n", "text/csv")
-    outcome = dlp(world.pipeline, world.queue.receive(Stage.DLP))  # type: ignore[arg-type]
+@pytest.mark.parametrize("swapped", [True, False], ids=["swapped", "deleted"])
+def test_original_changed_after_parse_never_reaches_the_evidence(world: World, swapped: bool) -> None:
+    """The DLP stage may not read the original (ADR-0010 amendment 6), so it does not notice: the
+    evidence comes from the scanned and parsed bytes, and a swapped file is deleted unread."""
+    data = b"a,b\n1,2\n"
+    upload_id, message = _to_dlp(world, data)
+    if swapped:
+        world.quarantine.put(message.quarantine_key, b"a,b\nswapped,9\n", "text/csv")
+    else:
+        world.quarantine.delete(message.quarantine_key)
+    outcome = dlp(world.pipeline, message)
+    assert outcome.status == "accepted" and world.core.accepted_uploads() == [upload_id]
+    cleaned, stored = _accepted(world)
+    assert b"swapped" not in stored
+    assert cleaned.original_sha256 == sha256(data)  # type: ignore[attr-defined]
+    assert world.quarantine.keys() == [] and world.intermediate.keys() == []
+
+
+@pytest.mark.parametrize("data", [b"a,b\n1,2\n", b"note\nPIN: 4821\n"], ids=["accepted", "rejected"])
+def test_forged_original_hash_is_caught_by_core(world: World, data: bytes) -> None:
+    upload_id, message = _to_dlp(world, data, "text/plain")
+    outcome = dlp(world.pipeline, dataclasses.replace(message, sha256="0" * 64))
+    assert (outcome.status, outcome.reason) == ("failed", "refused_original_hash_mismatch")
+    record = world.core.uploads[upload_id]
+    assert record.stage == "failed" and record.cleaned is None
+    assert world.leftovers() == []
+
+
+def test_dlp_without_the_scanned_hash_is_refused(world: World) -> None:
+    _, message = _to_dlp(world, b"a,b\n1,2\n")
+    outcome = dlp(world.pipeline, dataclasses.replace(message, sha256=None))
     assert (outcome.status, outcome.reason) == ("failed", "object_changed")
-    assert world.core.uploads[upload_id].stage == "failed"
-    assert world.core.accepted_uploads() == [] and world.leftovers() == []
+    assert world.dlp.calls == 0 and world.leftovers() == []
 
 
 def test_parse_without_the_scanned_hash_is_refused(world: World) -> None:
@@ -417,9 +440,9 @@ def test_rejection_with_another_hash_is_refused(world: World) -> None:
     assert refused.value.code == "ORIGINAL_HASH_MISMATCH"
 
 
-def _to_dlp(world: World, data: bytes) -> tuple[UUID, Message]:
+def _to_dlp(world: World, data: bytes, content_type: str = "text/csv") -> tuple[UUID, Message]:
     """Runs scan and parse; returns the DLP message (not yet processed)."""
-    upload_id, key = world.upload(data, "text/csv")
+    upload_id, key = world.upload(data, content_type)
     submit(world.pipeline, upload_id, key)
     scan(world.pipeline, world.queue.receive(Stage.SCAN))  # type: ignore[arg-type]
     parse(world.pipeline, world.queue.receive(Stage.PARSE))  # type: ignore[arg-type]
