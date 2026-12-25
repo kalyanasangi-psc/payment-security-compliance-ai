@@ -67,7 +67,9 @@ class PipelineSecurityConfig {
             auth.dispatcherTypeMatchers(DispatcherType.ERROR)
                 .permitAll()
                 .requestMatchers(
-                    HttpMethod.POST, PipelineListener.INTERNAL + "evidence/uploads/*/*")
+                    HttpMethod.POST,
+                    PipelineListener.INTERNAL + "evidence/uploads/*/*",
+                    PipelineListener.INTERNAL + "evidence/cleanups/claim")
                 .authenticated()
                 .anyRequest()
                 .denyAll())

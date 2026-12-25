@@ -44,7 +44,7 @@ import org.springframework.stereotype.Component;
  * CA.
  *
  * <p>Outside the local and test profiles the application refuses to start without the trust store
- * (exactly one CA certificate), the server key store, both store passwords and all three subjects.
+ * (exactly one CA certificate), the server key store, both store passwords and all four subjects.
  * In local and test the listener is off unless the trust store is configured.
  */
 @Component
@@ -73,6 +73,7 @@ public class PipelineListener implements WebServerFactoryCustomizer<TomcatServle
       @Value("${psc.pipeline.subjects.scanner:}") String scanner,
       @Value("${psc.pipeline.subjects.parser:}") String parser,
       @Value("${psc.pipeline.subjects.dlp:}") String dlp,
+      @Value("${psc.pipeline.subjects.sweeper:}") String sweeper,
       @Value("${psc.pipeline.crl:}") String crl,
       @Value("${psc.internal-tls.crl-grace:PT1H}") Duration crlGrace,
       @Value("${psc.internal-tls.crl-max-age:P1D}") Duration crlMaxAge) {
@@ -90,7 +91,7 @@ public class PipelineListener implements WebServerFactoryCustomizer<TomcatServle
       this.revocation = null;
       return;
     }
-    this.subjects = subjects(scanner, parser, dlp);
+    this.subjects = subjects(scanner, parser, dlp, sweeper);
     if (keyStore.isBlank()) {
       throw new IllegalStateException("psc.pipeline.key-store is required with a trust store");
     }
@@ -196,11 +197,12 @@ public class PipelineListener implements WebServerFactoryCustomizer<TomcatServle
   // ---------- Configuration ----------
 
   private static Map<PipelineIdentity, X500Principal> subjects(
-      String scanner, String parser, String dlp) {
+      String scanner, String parser, String dlp, String sweeper) {
     Map<PipelineIdentity, X500Principal> result = new EnumMap<>(PipelineIdentity.class);
     result.put(PipelineIdentity.SCANNER, principal("scanner", scanner));
     result.put(PipelineIdentity.PARSER, principal("parser", parser));
     result.put(PipelineIdentity.DLP, principal("dlp", dlp));
+    result.put(PipelineIdentity.SWEEPER, principal("sweeper", sweeper));
     if (new HashSet<>(result.values()).size() != result.size()) {
       throw new IllegalStateException("psc.pipeline.subjects must be distinct per identity");
     }

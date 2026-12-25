@@ -192,17 +192,19 @@ class ModuleBoundaryTest {
           .beAnnotatedWith(com.psc.core.shared.security.AgentToolAuthz.class);
 
   /**
-   * The pipeline carve-out is narrow: only the evidence module's internal intake adapter declares
-   * pipeline operations, and never together with a user-facing {@code @Authz} action.
+   * The pipeline carve-out is narrow: only the evidence module's internal intake adapter and the
+   * sweeper's controller (ADR-0010 amendment 10) declare pipeline operations, and never together
+   * with a user-facing {@code @Authz} action.
    */
   @ArchTest
-  static final ArchRule pipelineOperationsOnlyInTheEvidenceIntakeAdapter =
+  static final ArchRule pipelineOperationsOnlyInTheEvidenceAdapters =
       methods()
           .that()
           .areAnnotatedWith(com.psc.core.shared.security.PipelineAuthz.class)
           .should()
           .beDeclaredInClassesThat()
-          .haveFullyQualifiedName("com.psc.core.evidence.internal.PipelineIntakeController")
+          .haveNameMatching(
+              "com\\.psc\\.core\\.evidence\\.internal\\.Pipeline(Intake|Cleanup)Controller")
           .andShould()
           .notBeAnnotatedWith(com.psc.core.shared.security.Authz.class)
           .because("internal pipeline endpoints are an explicit, reviewed carve-out (1.5c)");

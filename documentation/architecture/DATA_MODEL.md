@@ -209,8 +209,10 @@ Implemented in `backend/src/main/resources/db/migration/` (Flyway, schema `psc`)
 | `evidence_version` | Immutable (trigger); integrity hash, classification, trust level (`T2_manual_upload` for uploads), collection method, uploader, provenance (the `evidence-record.schema.json` fields Core derives) |
 | `evidence_mapping` | Append-only; version → requirement on the pinned assessment version (foreign key to the requirement's status row) |
 | `evidence_upload_tenant(upload)` | Definer function: the upload's tenant only, for the pipeline intake (ADR-0010 rev 3: the tenant comes from the upload record) |
+| `evidence_upload_cleanup` (V25) | The deletion each upload owes (ADR-0010 amendment 10): one row per upload, written by a trigger with the upload; attempts, last attempt, `cleaned_at`. Identifiers and times only. FORCE RLS; `psc_app` has no privilege on it |
+| V25 functions | Definer functions across tenants, suspended ones included, for `psc_app` only: `fail_overdue_uploads` (12 h), `claim_upload_cleanups` (13 h, again after 10 min), `complete_upload_cleanup`, `evidence_cleanup_backlog` (count and age). Failures and deletions are audited in the upload's tenant |
 
-All four tables are tenant tables (FORCE RLS, `tenant_isolation`). "Evidence Requirement" in §2.5 is the `EvidenceRequest` of the API; it is built with evidence planning, not in 1.5b.
+All these tables are tenant tables (FORCE RLS, `tenant_isolation`). "Evidence Requirement" in §2.5 is the `EvidenceRequest` of the API; it is built with evidence planning, not in 1.5b.
 
 ### 2.16 Physical notes (increment 1.6a, ADR-0018 amendment 1)
 
@@ -364,7 +366,7 @@ erDiagram
 | R-COM | Subscription, usage | 7 years (financial records) | No | Retained for accounting, no evidence content |
 | R-REF | Packs, rules, knowledge, prompts | Indefinite (history preserved) | — | Not tenant data |
 | Checkpoints | LangGraph state | ≤ 30 days after workflow closure | No | Crypto-shred |
-| Quarantine | Untrusted uploads | ≤ 24 h (pipeline and sweep; the S3 rule is a slower safety net, ADR-0010 amendment 5), unversioned, no backup | No | — |
+| Quarantine | Untrusted uploads | ≤ 24 h (pipeline and sweep; the S3 rule is a slower safety net, ADR-0010 amendments 5 and 10), unversioned, no backup | No | — |
 
 Backups and snapshots expire within 35 days, which bounds every "deleted" claim (ADR-0024). Values need legal confirmation (NFR-OP-02).
 

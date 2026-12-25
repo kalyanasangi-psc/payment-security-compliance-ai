@@ -29,6 +29,7 @@ class PipelineListenerTest {
   private static final String SCANNER = "CN=psc-scanner,OU=pipeline,O=PSC Test";
   private static final String PARSER = "CN=psc-parser,OU=pipeline,O=PSC Test";
   private static final String DLP = "CN=psc-dlp,OU=pipeline,O=PSC Test";
+  private static final String SWEEPER = "CN=psc-sweeper,OU=pipeline,O=PSC Test";
   private static final String PASSWORD = TestCa.STORE_PASSWORD;
 
   private static final TestCa CA = TestCa.create("psc-unit-pipeline-ca");
@@ -87,6 +88,7 @@ class PipelineListenerTest {
         SCANNER,
         PARSER,
         dlp,
+        SWEEPER,
         crlFile == null ? "" : crlFile.toString(),
         java.time.Duration.ofHours(1),
         java.time.Duration.ofDays(1));

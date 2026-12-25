@@ -46,6 +46,7 @@ class PipelineIntakeTest extends IntegrationTest {
   private static final String SCANNER = "CN=psc-scanner,OU=pipeline,O=PSC Test";
   private static final String PARSER = "CN=psc-parser,OU=pipeline,O=PSC Test";
   private static final String DLP = "CN=psc-dlp,OU=pipeline,O=PSC Test";
+  private static final String SWEEPER = "CN=psc-sweeper,OU=pipeline,O=PSC Test";
 
   private static final TestCa CA = TestCa.create("psc-test-pipeline-ca");
   private static final TestCa ROGUE = TestCa.create("psc-test-rogue-ca");
@@ -63,6 +64,7 @@ class PipelineIntakeTest extends IntegrationTest {
     registry.add("psc.pipeline.subjects.scanner", () -> SCANNER);
     registry.add("psc.pipeline.subjects.parser", () -> PARSER);
     registry.add("psc.pipeline.subjects.dlp", () -> DLP);
+    registry.add("psc.pipeline.subjects.sweeper", () -> SWEEPER);
     registry.add("psc.pipeline.crl", () -> STORES.resolve("pipeline.crl").toString());
   }
 
@@ -677,6 +679,62 @@ class PipelineIntakeTest extends IntegrationTest {
     // The parser reported its result but could not hand over.
     assertThat(status(parser.report(uploadId, "failed", handover), 200).path("stage").asString())
         .isEqualTo("failed");
+  }
+
+  /** ADR-0010 amendment 10: the sweeper's two operations, and nothing else for it. */
+  @Test
+  void theSweeperIsGivenDueUploadsAndReportsThemCleaned() throws Exception {
+    Caller sweeper = new Caller(CA.client(SWEEPER));
+    UUID uploadId = EvidenceFlow.upload(world.manager, assessmentId, "SDS-1.1");
+    String claim = "/internal/evidence/cleanups/claim";
+    for (Caller stage : List.of(scanner, parser, dlp)) {
+      assertThat(status(stage.post(claim, "{\"limit\": 1}"), 403).path("code").asString())
+          .isEqualTo("PIPELINE_IDENTITY_NOT_PERMITTED");
+      status(stage.report(uploadId, "cleaned", body()), 403);
+    }
+    status(sweeper.report(uploadId, "received", received(uploadId)), 403);
+    status(sweeper.report(uploadId, "failed", body("reason", "timeout")), 403);
+    status(sweeper.report(uploadId, "accepted", accepted(world.tenant.id(), uploadId)), 403);
+    assertThat(stage(uploadId)).isEqualTo("created");
+    for (String bad : List.of("{}", "{\"limit\": 0}", "{\"limit\": 101}", "{\"tenant\": 1}")) {
+      status(sweeper.post(claim, bad), 400);
+    }
+
+    assertThat(code(sweeper.report(uploadId, "cleaned", body()))).isEqualTo("CLEANUP_NOT_CLAIMED");
+    assertThat(
+            Fixtures.count(
+                "SELECT count(*) FROM psc.platform_audit_event WHERE action ="
+                    + " 'evidenceUploadCleaned' AND outcome = 'denied' AND details ->> 'uploadId' = ?"
+                    + " AND details ->> 'reason' = 'CLEANUP_NOT_CLAIMED'"
+                    + " AND details ->> 'identity' = 'sweeper'",
+                uploadId.toString()))
+        .isEqualTo(1);
+    status(sweeper.report(UUID.randomUUID(), "cleaned", body()), 404);
+    status(sweeper.report(uploadId, "cleaned", body("tenantId", "x")), 400);
+
+    status(scanner.report(uploadId, "failed", body("reason", "timeout")), 200);
+    EvidenceFlow.dueForCleanup(uploadId);
+    JsonNode due = status(sweeper.post(claim, "{\"limit\": 100}"), 200).path("uploads");
+    JsonNode mine =
+        due.valueStream()
+            .filter(u -> u.path("uploadId").asString().equals(uploadId.toString()))
+            .findFirst()
+            .orElseThrow();
+    assertThat(mine.path("objectKey").asString())
+        .startsWith(world.tenant.id() + "/" + uploadId + "/");
+    assertThat(mine.size()).isEqualTo(2);
+    assertThat(
+            Fixtures.count(
+                "SELECT count(*) FROM psc.platform_audit_event WHERE action ="
+                    + " 'evidenceCleanupsClaimed' AND details ->> 'identity' = 'sweeper'"
+                    + " AND (details ->> 'count')::int = ? AND occurred_at > now() - interval '1 minute'"
+                    + " AND details ->> 'certificateSha256' ~ '^[0-9a-f]{64}$'",
+                due.size()))
+        .isPositive();
+    assertThat(status(sweeper.report(uploadId, "cleaned", body()), 200).path("changed").asBoolean())
+        .isTrue();
+    assertThat(status(sweeper.report(uploadId, "cleaned", body()), 200).path("changed").asBoolean())
+        .isFalse();
   }
 
   private static String code(HttpResponse<String> response) {

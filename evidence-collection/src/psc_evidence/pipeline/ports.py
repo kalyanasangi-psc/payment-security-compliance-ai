@@ -47,6 +47,10 @@ class ObjectNotFoundError(Exception):
     """The object does not exist (terminal for the stage)."""
 
 
+class ObjectExistsError(Exception):
+    """A create-only write found an object under that key; nothing was written."""
+
+
 class InvalidKeyError(ValueError):
     """An object key outside the allowed shape (path traversal, absolute, too long...)."""
 
@@ -79,6 +83,10 @@ class ObjectStore(Protocol):
     def get(self, key: str, max_bytes: int) -> bytes: ...
 
     def put(self, key: str, data: bytes, content_type: str) -> None: ...
+
+    def put_new(self, key: str, data: bytes, content_type: str) -> None:
+        """Create-only (S3: ``If-None-Match: *``): :class:`ObjectExistsError` if the key is taken."""
+        ...
 
     def delete(self, key: str) -> None: ...
 
@@ -228,6 +236,27 @@ class StageIntakes:
     dlp: CoreIntake
 
 
+# ---------- The sweeper's view of Core (ADR-0010 amendment 10) ----------
+
+
+@dataclass(frozen=True, slots=True)
+class DueUpload:
+    """A finished upload whose original and parser output are due for deletion."""
+
+    upload_id: UUID
+    object_key: str
+
+
+class CoreCleanups(Protocol):
+    """Raises like :class:`CoreIntake`."""
+
+    def due(self, limit: int) -> list[DueUpload]: ...
+
+    def cleaned(self, upload_id: UUID) -> bool:
+        """Everything is deleted; False if Core already knew."""
+        ...
+
+
 def machine_code(text: str, prefix: str = "") -> str:
     """``text`` as a reason code (``[a-z][a-z0-9_]{0,63}``); never empty."""
     slug = re.sub(r"[^a-z0-9]+", "_", text.lower()).strip("_")
@@ -242,13 +271,16 @@ __all__: Sequence[str] = (
     "SHA256",
     "TOOL_VERSION",
     "Cleaned",
+    "CoreCleanups",
     "CoreIntake",
     "DlpOutcome",
+    "DueUpload",
     "IntakeRefusedError",
     "IntakeResult",
     "IntakeUnavailableError",
     "InvalidKeyError",
     "Message",
+    "ObjectExistsError",
     "ObjectInfo",
     "ObjectNotFoundError",
     "ObjectStore",

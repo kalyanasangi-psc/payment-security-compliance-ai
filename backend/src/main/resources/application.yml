@@ -143,6 +143,7 @@ psc:
       scanner: ${PSC_PIPELINE_SUBJECT_SCANNER:}
       parser: ${PSC_PIPELINE_SUBJECT_PARSER:}
       dlp: ${PSC_PIPELINE_SUBJECT_DLP:}
+      sweeper: ${PSC_PIPELINE_SUBJECT_SWEEPER:}
     # CRL issued by the pipeline CA (DER file kept current by the deployment); revoked client
     # certificates are refused. Required outside local/test (1.7 L4).
     crl: ${PSC_PIPELINE_CRL:}

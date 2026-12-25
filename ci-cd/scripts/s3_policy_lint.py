@@ -39,10 +39,13 @@ ACTIONS = {READ, WRITE, DELETE}
 ROLE = "arn:aws:iam::${core_account_id}:role/"
 DLP_STAGE = ROLE + "psc-dlp-stage"
 SCANNER = ROLE + "psc-scanner"
+SWEEPER = ROLE + "psc-sweeper"
 # Changing one of these needs a change of this reviewed code, not only of the manifest.
 FIXED_HOLDERS = {
     ("quarantine", READ): [SCANNER],
+    ("quarantine", DELETE): [SCANNER, DLP_STAGE, SWEEPER],
     ("intermediate", WRITE): [SCANNER],
+    ("intermediate", DELETE): [SCANNER, DLP_STAGE, SWEEPER],
     ("intermediate", READ): [DLP_STAGE],
     ("evidence", WRITE): [DLP_STAGE],
     ("evidence", DELETE): [DLP_STAGE],
@@ -52,6 +55,8 @@ IAC_ROLES = [ROLE + "psc-iac-deployer", ROLE + "psc-iac-plan"]
 # Tenant keys are multi-Region keys; no other key of this kind exists in the account.
 TENANT_KEYS = "arn:aws:kms:${region}:${core_account_id}:key/mrk-*"
 VARIABLES = {"bucket", "core_account_id", "region", "quarantine_key_arn", "s3_endpoint_ids"}
+# The only names parser output may have; the sweeper deletes exactly these (ADR-0010 amendment 10).
+OUTPUT_NAMES = [f"{BUCKET}/*/*/parsed-{n:02d}" for n in range(1, 17)]
 SSE = "s3:x-amz-server-side-encryption"
 SSE_KEY = SSE + "-aws-kms-key-id"
 SSE_C = SSE + "-customer-algorithm"
@@ -105,6 +110,8 @@ def expected_denies(name: str, holders: dict[str, list[str]]) -> dict[str, dict[
         denies["OutsideTheCellsEndpoints"] = deny("s3:*", OBJECTS, elsewhere)
     else:  # browsers upload from outside; nothing else may happen there
         denies["OutsideTheCellsEndpointsExceptUploads"] = deny(WRITE, OBJECTS, elsewhere, others=True)
+    if name == "intermediate":
+        denies["OtherNames"] = {"Effect": "Deny", "Principal": "*", "Action": WRITE, "NotResource": OUTPUT_NAMES}
     if rules["createOnly"]:
         denies["Overwrites"] = deny(WRITE, OBJECTS, {"Null": {"s3:if-none-match": "true"}})
     return denies
@@ -173,6 +180,11 @@ def check_access(holders: dict[str, dict[str, list[str]]], keys: dict[str, Any])
     for (bucket, action), roles in FIXED_HOLDERS.items():
         if holders[bucket][action] != roles:
             errors.append(f"{bucket}: {action} is only for {roles} (ADR-0010)")
+    # It deletes what stuck uploads leave behind, without ever reading or writing (ADR-0010 amendment 10).
+    for bucket, by_action in holders.items():
+        for action, roles in by_action.items():
+            if SWEEPER in roles and (action != DELETE or bucket == "evidence"):
+                errors.append(f"{bucket}: {SWEEPER} may only delete, and never evidence")
     if both := set(holders["quarantine"][READ]) & set(holders["evidence"][WRITE]):
         errors.append(f"{sorted(both)} may read quarantined originals and write evidence (ADR-0010)")
     for bucket, by_action in holders.items():

@@ -33,6 +33,15 @@
       "Resource": "arn:aws:s3:::${bucket}/*"
     },
     {
+      "Sid": "Sweeper",
+      "Effect": "Allow",
+      "Principal": {
+        "AWS": "arn:aws:iam::${core_account_id}:role/psc-sweeper"
+      },
+      "Action": "s3:DeleteObject",
+      "Resource": "arn:aws:s3:::${bucket}/*"
+    },
+    {
       "Sid": "PlaintextTransport",
       "Effect": "Deny",
       "Principal": "*",
@@ -100,7 +109,8 @@
         "ArnNotEquals": {
           "aws:PrincipalArn": [
             "arn:aws:iam::${core_account_id}:role/psc-scanner",
-            "arn:aws:iam::${core_account_id}:role/psc-dlp-stage"
+            "arn:aws:iam::${core_account_id}:role/psc-dlp-stage",
+            "arn:aws:iam::${core_account_id}:role/psc-sweeper"
           ]
         }
       }

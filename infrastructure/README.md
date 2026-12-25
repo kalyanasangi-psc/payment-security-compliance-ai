@@ -251,7 +251,8 @@ are guarded against destruction.
 - **Exports and reports need another bucket.** The API gives browsers download links for them (`getExport`, `getReport`).
   The evidence bucket refuses requests from outside the cell, and no API returns evidence objects themselves.
 - **The 24-hour limit is not met by S3 alone.** A one-day rule can take about 48 hours or more. The pipeline deletes
-  files when processing ends. For stuck uploads, a sweep in the evidence service is still to be built (ADR-0010 amendment 5).
+  files when processing ends. For stuck uploads there is a sweep in the evidence service, which still
+  needs its S3 adapter and a scheduled job (ADR-0010 amendment 10).
 - **No copy in the DR region yet** (ADR-0024 rev 4). A decision is needed before the gate 22 drill.
 - **The names contain a random suffix.** Choose it once per cell and region; changing it would replace the buckets,
   which the guard refuses.

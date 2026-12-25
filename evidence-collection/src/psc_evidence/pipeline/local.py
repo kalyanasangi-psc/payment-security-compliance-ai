@@ -14,7 +14,6 @@ import json
 import os
 import re
 import threading
-import time
 from collections import deque
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
@@ -28,11 +27,13 @@ from psc_evidence.pipeline.ports import (
     TOOL_VERSION,
     Cleaned,
     DlpOutcome,
+    DueUpload,
     IntakeRefusedError,
     IntakeResult,
     IntakeUnavailableError,
     InvalidKeyError,
     Message,
+    ObjectExistsError,
     ObjectInfo,
     ObjectNotFoundError,
     RejectionStage,
@@ -100,18 +101,38 @@ class LocalObjectStore:
         return data
 
     def put(self, key: str, data: bytes, content_type: str) -> None:
-        path = self._path(key)
-        meta = self._path(key, meta=True)
         try:
-            for target, payload in ((path, data), (meta, content_type.encode("utf-8"))):
-                target.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-                temp = target.with_name(f".{target.name}.{uuid4().hex}")
-                fd = os.open(temp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
-                with io.open(fd, "wb") as out:  # noqa: UP020 - descriptor opened above
-                    out.write(payload)
-                os.replace(temp, target)
+            os.replace(self._temporary(self._path(key), data), self._path(key))
+            self._put_content_type(key, content_type)
         except OSError as e:
             raise StoreUnavailableError("local store") from e
+
+    def put_new(self, key: str, data: bytes, content_type: str) -> None:
+        path = self._path(key)
+        try:
+            temp = self._temporary(path, data)
+            try:
+                os.link(temp, path)  # atomic: fails if the key is taken
+            finally:
+                temp.unlink()
+            self._put_content_type(key, content_type)
+        except FileExistsError as e:
+            raise ObjectExistsError(key) from e
+        except OSError as e:
+            raise StoreUnavailableError("local store") from e
+
+    def _put_content_type(self, key: str, content_type: str) -> None:
+        meta = self._path(key, meta=True)
+        os.replace(self._temporary(meta, content_type.encode("utf-8")), meta)
+
+    @staticmethod
+    def _temporary(target: Path, payload: bytes) -> Path:
+        target.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+        temp = target.with_name(f".{target.name}.{uuid4().hex}")
+        fd = os.open(temp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+        with io.open(fd, "wb") as out:  # noqa: UP020 - descriptor opened above
+            out.write(payload)
+        return temp
 
     def delete(self, key: str) -> None:
         for path in (self._path(key), self._path(key, meta=True)):
@@ -137,33 +158,6 @@ class LocalObjectStore:
             for directory, _dirs, filenames in os.walk(self._root)
             for name in filenames
         )
-
-    def sweep(self, older_than: float, now: float | None = None) -> int:
-        """Deletes objects (with their sidecars) and stray temporary files whose modification
-        time is at least ``older_than`` seconds ago: orphans of a killed stage. Returns the
-        number of objects removed."""
-        limit = (time.time() if now is None else now) - older_than
-        removed = 0
-        for key in self.keys():
-            name = key.rsplit("/", 1)[-1]
-            path = self._root / key
-            try:
-                if path.lstat().st_mtime > limit:
-                    continue
-                if name.startswith("."):  # an interrupted put's temporary file
-                    path.unlink(missing_ok=True)
-                else:
-                    self.delete(key)
-                removed += 1
-            except (OSError, InvalidKeyError, StoreUnavailableError):
-                continue
-        for directory, _dirs, filenames in os.walk(self._root / _META):
-            for name in filenames:
-                path = Path(directory) / name
-                key = str(path.relative_to(self._root / _META))
-                if not (self._root / key).exists() and path.lstat().st_mtime <= limit:
-                    path.unlink(missing_ok=True)
-        return removed
 
 
 class LocalStageQueue:
@@ -233,6 +227,10 @@ class UploadRecord:
     failure_reason: str | None = None
     cleaned: Cleaned | None = None
     evidence_id: UUID | None = None
+    # The sweep, in hours on InMemoryCoreIntake.hours.
+    created_at: float = 0.0
+    handed_out_at: float | None = None
+    objects_deleted: bool = False
 
 
 @dataclass
@@ -251,6 +249,7 @@ class InMemoryCoreIntake:
         self.uploads: dict[UUID, UploadRecord] = {}
         self.calls: list[IntakeCall] = []
         self.unavailable_calls = 0  # the next N calls fail as if Core were unreachable
+        self.hours = 0.0  # the clock of the sweep; tests move it
         self._lock = threading.Lock()
 
     def register(
@@ -259,6 +258,7 @@ class InMemoryCoreIntake:
         """Creates an upload as Core's createUpload does; the key is ``<tenant>/<upload>/<uuid>``."""
         upload = upload_id or uuid4()
         record = UploadRecord(upload, tenant_id, f"{tenant_id}/{upload}/{uuid4()}", content_type, size_bytes)
+        record.created_at = self.hours
         self.uploads[upload] = record
         return record
 
@@ -275,9 +275,7 @@ class InMemoryCoreIntake:
     def _enter(
         self, identity: str, method: str, upload_id: UUID, arguments: dict[str, object]
     ) -> UploadRecord:
-        if self.unavailable_calls > 0:
-            self.unavailable_calls -= 1
-            raise IntakeUnavailableError("core unavailable (simulated)")
+        self._available()
         self.calls.append(IntakeCall(identity, method, upload_id, arguments))
         if method not in IDENTITY_METHODS[identity]:
             raise IntakeRefusedError("PIPELINE_IDENTITY_NOT_PERMITTED")
@@ -430,6 +428,50 @@ class InMemoryCoreIntake:
             _require(_ORDER.index(u.stage) <= _ORDER.index(last), "STAGE_PASSED")
             u.stage, u.failure_reason = "failed", reason
             return IntakeResult("failed", True)
+
+    # ---------- The sweep (V25 semantics) ----------
+
+    def expire(self) -> list[UUID]:
+        """Core's scheduled job: fails uploads without an outcome 12 hours after their creation."""
+        with self._lock:
+            overdue = [
+                u for u in self.uploads.values() if u.stage in _ORDER and self.hours - u.created_at >= 12
+            ]
+            for u in overdue:
+                u.failure_reason = "not_received_in_time" if u.stage == "created" else "not_finished_in_time"
+                u.stage = "failed"
+            return [u.upload_id for u in overdue]
+
+    def due(self, limit: int) -> list[DueUpload]:
+        with self._lock:
+            self._available()
+            due = [
+                u
+                for u in self.uploads.values()
+                if u.stage in _TERMINAL
+                and not u.objects_deleted
+                and self.hours - u.created_at >= 13
+                and (u.handed_out_at is None or self.hours - u.handed_out_at >= 1 / 6)
+            ]
+            due.sort(key=lambda u: (u.handed_out_at is not None, u.handed_out_at or 0.0, u.created_at))
+            for u in due[:limit]:
+                u.handed_out_at = self.hours
+            return [DueUpload(u.upload_id, u.object_key) for u in due[:limit]]
+
+    def cleaned(self, upload_id: UUID) -> bool:
+        with self._lock:
+            self._available()
+            u = self.uploads.get(upload_id)
+            if u is None:
+                raise IntakeRefusedError("UNKNOWN_UPLOAD")
+            _require(u.handed_out_at is not None, "CLEANUP_NOT_CLAIMED")
+            changed, u.objects_deleted = not u.objects_deleted, True
+            return changed
+
+    def _available(self) -> None:
+        if self.unavailable_calls > 0:
+            self.unavailable_calls -= 1
+            raise IntakeUnavailableError("core unavailable (simulated)")
 
     def _validate(self, u: UploadRecord, c: Cleaned) -> None:
         _require(c.ruleset_version == self._ruleset_version, "DLP_RULESET_MISMATCH")

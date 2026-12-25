@@ -115,6 +115,15 @@ public class EvidenceStore {
     this.jdbc = jdbc;
   }
 
+  /** Younger than the 12 hours after which the sweep fails an upload without an outcome (V25). */
+  public boolean mayReceiveFile(UUID uploadId) {
+    return jdbc.sql(
+            "SELECT created_at > now() - interval '12 hours' FROM evidence_upload WHERE id = :id")
+        .param("id", uploadId)
+        .query(Boolean.class)
+        .single();
+  }
+
   public void insertUpload(NewUpload u) {
     guarded(() ->
         jdbc.sql(

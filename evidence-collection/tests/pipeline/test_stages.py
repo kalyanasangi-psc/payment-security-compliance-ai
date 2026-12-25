@@ -42,6 +42,7 @@ from psc_evidence.pipeline.stages import (
     scan,
     submit,
 )
+from psc_evidence.pipeline.sweep import sweep
 
 
 def _luhn(body: str) -> str:
@@ -572,7 +573,7 @@ class _Killed(BaseException):
     """Stands in for the process dying mid-stage (not caught by the stage's handlers)."""
 
 
-def test_startup_sweep_removes_what_a_killed_stage_left(world: World, tmp_path: Path) -> None:
+def test_what_a_killed_stage_left_is_removed(world: World) -> None:
     # 1. A stage killed after writing its intermediate object.
     upload_id, key = world.upload(b"a,b\n1,2\n", "text/csv")
     submit(world.pipeline, upload_id, key)
@@ -601,17 +602,24 @@ def test_startup_sweep_removes_what_a_killed_stage_left(world: World, tmp_path: 
     parent.send_signal(signal.SIGKILL)
     parent.wait()
     assert any(world.work_root.iterdir())
-    # Recent orphans are kept (they may belong to a running stage); old ones are swept.
+    # A recent work directory is kept (it may belong to a running stage); an old one is removed.
     assert world.pipeline.startup() == 0
     removed = world.pipeline.startup(now=time.time() + 3 * world.pipeline.config.parser_limits.wall_seconds)
-    assert removed >= 2
-    assert world.intermediate.all_files() == [] and list(world.work_root.iterdir()) == []
+    assert removed >= 1 and list(world.work_root.iterdir()) == []
+    # The worker never removes stored objects by age: a queued message may need them. The sweeper does.
+    assert len(world.intermediate.keys()) == 1
+    world.core.hours = 13
+    world.core.expire()
+    assert sweep(world.quarantine, world.intermediate, world.core).cleaned == 1
+    assert world.leftovers() == []
 
 
 def test_intermediate_key_of_another_upload_is_refused(world: World) -> None:
     upload_id, key = world.upload(b"a,b\n", "text/csv")
-    other = f"{world.tenant}/{uuid4()}/parsed-{uuid4().hex}"
+    other = f"{world.tenant}/{uuid4()}/parsed-01"
     assert dlp(world.pipeline, Message(upload_id, key, other)).status == "dropped"
+    unknown = f"{world.tenant}/{upload_id}/parsed-17"  # a name the sweeper would not delete
+    assert dlp(world.pipeline, Message(upload_id, key, unknown)).status == "dropped"
     assert dlp(world.pipeline, Message(upload_id, key, None)).status == "dropped"
     assert world.core.calls == [] and world.quarantine.keys() == [key]
 

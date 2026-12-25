@@ -1,6 +1,6 @@
 # ADR-0010 — Untrusted content pipeline: quarantine, scanner, microVM parser, independent DLP stage
 
-| Status | **Approved** 2026-11-30 at Checkpoint B (D-03, `planning/APPROVAL_DECISIONS.md`) · rev 3 · amendments 1–3 approved 2026-12-07, amendment 4 on 2026-12-10, amendment 5 on 2026-12-24, amendments 6–9 on 2026-12-25 |
+| Status | **Approved** 2026-11-30 at Checkpoint B (D-03, `planning/APPROVAL_DECISIONS.md`) · rev 3 · amendments 1–3 approved 2026-12-07, amendment 4 on 2026-12-10, amendment 5 on 2026-12-24, amendments 6–10 on 2026-12-25 |
 |---|---|
 | Sources | P07-S35, P09-S49, C-06, C-07, R-06 |
 
@@ -114,7 +114,7 @@
 - Locally, macOS refuses the address-space limit, so a memory watchdog is used; the hard limit applies on Linux and in the Fargate task (1.5c-2), which is also where "no egress, no database secret" is verified.
 - With SQS (1.5c-2), a duplicate DLP message would be dead-lettered as a conflicting outcome; messages need de-duplication first. *(Closed by amendment 9.)*
 - From the 1.5c-1 security review of the Python pipeline, still open for 1.5c-2: messages between stages need binding (a keyed signature from the previous stage) once they travel over SQS; Core should return distinct codes for "already ahead" and "behind" so the pipeline can tell a replay from a skipped stage *(closed by amendment 9)*; the presigned POST policy must sign `Content-Type`, so the declared type cannot be changed by the uploader; the parser's isolation (separate user, read-only root, no store mounts, no egress) is part of gate #28 sign-off only with the Fargate task.
-- The local start-up sweep removes intermediate objects by age; with durable queues or several workers sharing a store (1.5c-2) it must be replaced by S3 lifecycle rules so objects that queued messages still need are not deleted.
+- The local start-up sweep removes intermediate objects by age; with durable queues or several workers sharing a store (1.5c-2) it must be replaced by S3 lifecycle rules so objects that queued messages still need are not deleted. *(Closed by amendment 10.)*
 
 ## Amendment 4 — PDF, Office and OCR parsing, minimal stack (approved 2026-12-10)
 
@@ -152,6 +152,7 @@ if S3 is behind. The limit of 24 hours stays (FR-ING-09, TM-09). It is met diffe
 3. **The one-day lifecycle rule** is only the safety net, and also removes unfinished multipart uploads.
 
 **Residuals.** Until the sweep exists, a stuck upload can stay longer than 24 hours, so FR-ING-09 is not met for that case.
+*(The sweep is amendment 10. It is built, but does not run on AWS yet.)*
 
 **Overwrites.** The intermediate and evidence buckets refuse a write to an existing key. For quarantine this is open:
 AWS does not document create-only writes for browser form uploads (`infrastructure/policies/s3/README.md`). Pinning a
@@ -178,7 +179,7 @@ bucket policies refuse that read, so every upload would have failed on S3.
   accepted. It passes the parser and DLP, but not the malware scan, and its provenance names the wrong original. The
   DLP stage's second read made this harder. Closed by amendment 7.
 - **Original left behind.** A forged last segment in the quarantine key makes the DLP stage delete a file that does not
-  exist, so the original stays until the lifecycle rule. The sweep (amendment 5) must therefore also cover accepted uploads.
+  exist, so the original stays until the lifecycle rule. The sweep (amendment 5) must therefore also cover accepted uploads. *(It does: amendment 10.)*
 
 **Required of the `sqs` module.** Queue policies that let only the right role send to **and receive from** each queue, or
 signed messages (amendment 3 residual). One of them must be in place before the pipeline runs on AWS.
@@ -227,7 +228,7 @@ uploads fail or leave an original behind, so the requirement on the `sqs` module
 - **Duplicates.** A repeated DLP message is dead-lettered today as a conflict, with an operator alert. Core must tell a
   repeat of finished work from a wrong order (also open since amendment 3). *(Closed by amendment 9.)*
 - **Stuck uploads.** A lost or expired message, or one that SQS moves to a dead-letter queue, leaves the upload without an
-  outcome. The sweep of amendment 5 must cover these cases and report the upload as `failed`.
+  outcome. The sweep of amendment 5 must cover these cases and report the upload as `failed`. *(It does: amendment 10.)*
 
 ## Amendment 9 — Repeated messages (approved 2026-12-25)
 
@@ -266,6 +267,51 @@ SQS may deliver any message twice, at any time. A repeat must change nothing and
   recorded evidence is not affected, and the refusal is in Core's audit trail, with the reported reason if there is one.
 - **Repeats that still alert although nothing is wrong:** the scanner fails while reading (reported as `scan_error`), or a
   new parser or DLP rule set gives another result before the upload has its outcome.
-- **Uploads that stay without an outcome until the sweep** (not built): a worker dies between its report and the next
+- **Uploads that stay without an outcome until the sweep** (amendment 10, 12 hours): a worker dies between its report and the next
   message, and the redelivery then conflicts; or the answer to its report was lost and the queue is down, so it cannot
   tell its own report from another run's.
+
+## Amendment 10 — The sweep for stuck uploads (approved 2026-12-25)
+
+| Status | **Approved** 2026-12-25 by the product owner (plan "The 24-hour sweep for stuck uploads") |
+|---|---|
+
+Amendment 5 asked for a sweep, because S3's one-day rule can take about 48 hours. Amendments 6, 8 and 9 rely on it.
+
+| Age of the upload | What happens |
+|---|---|
+| 12 h | Core sets an upload without an outcome to `failed` (`not_received_in_time` or `not_finished_in_time`). Its form can no longer be renewed |
+| 13 h | The original and the parser output of every finished upload are due for one final deletion, whatever the outcome |
+| 20 h, 24 h | Alarm D-13 while the deletion is not confirmed |
+
+1. **Fail first, delete later.** A late message then finds a finished upload, which every stage already handles. The hour
+   between covers a form issued just before the 12 hours; forms are valid for 15 minutes.
+2. **Every upload is swept once,** accepted and rejected ones too: the normal clean-up may have failed, and a form can be
+   used again after it. Core creates the task together with the upload (V25), so none can be missed.
+3. **A separate identity, `sweeper`,** with its own client certificate and AWS role `psc-sweeper`. It may only delete, and
+   only in the quarantine and intermediate buckets. In Core it may only ask for due uploads and report them cleaned.
+4. **Fixed names for parser output,** `parsed-01` to `parsed-16` under the upload's prefix, so that the sweeper can delete
+   it without listing a bucket. The bucket policy refuses other names. The parser takes the first free name and never overwrites. If all are taken, the upload
+   fails (`output_names_taken`).
+5. **A deletion that is not confirmed** is handed out again after 10 minutes. Uploads never tried come first, so failing
+   ones cannot block the others. Core measures the backlog itself, so a sweeper that does not run raises the alarm too.
+6. The worker's start-up no longer deletes parser output by age (amendment 3, residuals).
+
+**Consequences.** A backlog of more than 12 hours fails uploads that were only waiting, although the queues keep messages
+for 4 days. That is the price of the 24-hour limit.
+
+**Residuals.**
+- **It does not run on AWS yet.** It needs the S3 adapter and a scheduled job. FR-ING-09 stays open until both have run in
+  the dev account.
+- Core trusts the sweeper's report: a compromised sweeper can report deletions it did not make, or delete the files of
+  uploads still in progress, if it knows their keys. It cannot read content.
+- Core tells the sweeper the upload and tenant ids of due uploads of all tenants; both are part of the object key.
+  Each hand-out is audited with the certificate.
+- A browser upload that began before its form expired and is still running after the sweep is caught only by the
+  one-day rule. So is parser output written by a stage that still runs after 13 hours.
+- **A repeated delete can hit another run's output.** Run A deletes its `parsed-01` but gets no answer; run B takes the
+  free name; A repeats the delete. The DLP stage then finds nothing and the upload fails. Nothing is disclosed.
+- **After a database restore** Core does not know the uploads made after the restore point, nor their clean-up. Their files
+  stay until the one-day rule, unless a queued message leads a stage to them. Alarm D-13 does not see this.
+- Copies in the evidence bucket that Core did not record are not swept. They are cleaned content, and an operator is told
+  (amendment 9).
