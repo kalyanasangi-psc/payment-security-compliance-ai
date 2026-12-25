@@ -214,7 +214,9 @@ class CoreIntake(Protocol):
         self, upload_id: UUID, stage: RejectionStage, reason: str, original_sha256: str | None
     ) -> IntakeResult: ...
 
-    def failed(self, upload_id: UUID, reason: str) -> IntakeResult: ...
+    def failed(self, upload_id: UUID, reason: str, *, handover: bool = False) -> IntakeResult:
+        """``handover``: this stage has reported its result but could not send the next message."""
+        ...
 
 
 @dataclass(frozen=True, slots=True)

@@ -364,7 +364,9 @@ class EvidenceUploadTest extends IntegrationTest {
                     original.inputSha256())),
         "CONFLICTING_OUTCOME");
     // After terminal: refused.
-    assertRefused(() -> intake.failed(uploadId, "parser_crashed"), "UPLOAD_TERMINAL");
+    assertRefused(
+        () -> intake.failed(uploadId, EvidenceIntake.RejectionStage.PARSE, "parser_crashed", false),
+        "UPLOAD_TERMINAL");
     assertRefused(
         () ->
             intake.rejected(
@@ -505,7 +507,9 @@ class EvidenceUploadTest extends IntegrationTest {
         .isZero();
     // An unknown upload is refused and recorded as a platform event.
     UUID unknown = UUID.randomUUID();
-    assertRefused(() -> intake.failed(unknown, "parser_crashed"), "UNKNOWN_UPLOAD");
+    assertRefused(
+        () -> intake.failed(unknown, EvidenceIntake.RejectionStage.PARSE, "parser_crashed", false),
+        "UNKNOWN_UPLOAD");
     assertThat(
             Fixtures.count(
                 "SELECT count(*) FROM psc.platform_audit_event WHERE action = 'evidenceUploadFailed'"
@@ -514,7 +518,9 @@ class EvidenceUploadTest extends IntegrationTest {
         .isEqualTo(1);
     // A tenant that is not active has no intake: refused like an unknown upload (review L2).
     Fixtures.suspend(world.tenant);
-    assertRefused(() -> intake.failed(uploadId, "parser_crashed"), "UNKNOWN_UPLOAD");
+    assertRefused(
+        () -> intake.failed(uploadId, EvidenceIntake.RejectionStage.PARSE, "parser_crashed", false),
+        "UNKNOWN_UPLOAD");
     assertThat(Fixtures.text("SELECT stage FROM psc.evidence_upload WHERE id = ?", uploadId))
         .isEqualTo("received");
   }

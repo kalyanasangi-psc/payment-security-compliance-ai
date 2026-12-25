@@ -35,7 +35,8 @@ The account's root user is the exception: AWS documents it as the way back in wh
 - **When giving up:** send the message with its reason to the stage's own dead-letter queue, then delete the original.
   At the scan stage send only the upload id, object key and reason, not S3's event.
 - **Never log S3's event.** It holds the uploader's IP address.
-- **Duplicates:** SQS may deliver any message twice, and S3 may send an event twice.
+- **Duplicates:** SQS may deliver any message twice, and S3 may send an event twice. The stages handle this (ADR-0010
+  amendment 9), except two runs of one stage at the same time, which the hidden time must prevent.
 - Take the queue URLs from configuration, so that no right to look them up is needed.
 
 ## Not covered

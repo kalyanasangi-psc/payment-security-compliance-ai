@@ -72,6 +72,13 @@ class PipelineIntakeController {
   private static final Map<PipelineIdentity, WireStage> REJECTS_AT =
       Map.of(PipelineIdentity.PARSER, WireStage.PARSE, PipelineIdentity.DLP, WireStage.DLP);
 
+  /** The stage whose failures each identity reports; never taken from the request. */
+  private static final Map<PipelineIdentity, RejectionStage> FAILS_AT =
+      Map.of(
+          PipelineIdentity.SCANNER, RejectionStage.SCAN,
+          PipelineIdentity.PARSER, RejectionStage.PARSE,
+          PipelineIdentity.DLP, RejectionStage.DLP);
+
   /** Wire form of {@link DlpOutcome}; a rejected outcome is reported through {@code rejected}. */
   enum WireDlpOutcome {
     @JsonProperty("clean")
@@ -107,7 +114,8 @@ class PipelineIntakeController {
   record RejectedBody(
       @NotNull WireStage stage, @NotNull String reason, @NotNull String originalSha256) {}
 
-  record FailedBody(@NotNull String reason) {}
+  /** {@code handover}: the next stage's message could not be sent; absent means false. */
+  record FailedBody(@NotNull String reason, Boolean handover) {}
 
   /** Response of every operation; {@code evidenceId} only once accepted. */
   record StageResult(String stage, boolean changed, UUID evidenceId) {}
@@ -196,7 +204,9 @@ class PipelineIntakeController {
       identities = {PipelineIdentity.SCANNER, PipelineIdentity.PARSER, PipelineIdentity.DLP})
   StageResult failed(
       PipelineCaller caller, @PathVariable UUID uploadId, @Valid @RequestBody FailedBody body) {
-    return call(caller, () -> intake.failed(uploadId, body.reason()));
+    RejectionStage stage = FAILS_AT.get(caller.identity());
+    boolean handover = Boolean.TRUE.equals(body.handover());
+    return call(caller, () -> intake.failed(uploadId, stage, body.reason(), handover));
   }
 
   /**

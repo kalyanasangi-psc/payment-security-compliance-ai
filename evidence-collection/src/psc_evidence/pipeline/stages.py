@@ -49,6 +49,7 @@ from psc_evidence.pipeline.ports import (
     CoreIntake,
     DlpOutcome,
     IntakeRefusedError,
+    IntakeResult,
     IntakeUnavailableError,
     InvalidKeyError,
     Message,
@@ -74,10 +75,15 @@ TEXT_CHUNK_CHARS = 4_000_000  # below the DLP engine's 5,000,000-character unit 
 CLASSIFICATION = "restricted"
 DLP_TOOL = "psc-dlp"
 # Refusals after which Core will not take a "failed" report for this upload from this identity.
-_NO_FAILED_REPORT = frozenset({"UNKNOWN_UPLOAD", "UPLOAD_TERMINAL", "FORBIDDEN"})
-# Refusals that mean the upload already moved past this stage (an at-least-once redelivery):
-# the message is dropped; the upload is neither failed nor cleaned up from here.
-_REPLAY = frozenset({"STAGE_ORDER", "UPLOAD_TERMINAL", "CONFLICTING_OUTCOME"})
+_NO_FAILED_REPORT = frozenset({"UNKNOWN_UPLOAD", "UPLOAD_TERMINAL", "PIPELINE_IDENTITY_NOT_PERMITTED"})
+# Refusals after which the message is dropped and the upload is not failed: it has its outcome
+# already, or the report contradicts what Core recorded (see _replayed).
+_REPLAY = frozenset({"STAGE_ORDER", "UPLOAD_TERMINAL", "CONFLICTING_OUTCOME", "ALREADY_ACCEPTED"})
+_SETTLED = frozenset({"UPLOAD_TERMINAL", "ALREADY_ACCEPTED"})
+# Refusals that mean that a stage worked on other bytes than the one before it.
+_MISMATCH = frozenset({"ORIGINAL_HASH_MISMATCH", "INPUT_HASH_MISMATCH"})
+# The upload's stage in Core right after this stage's report.
+_REPORTED = {Stage.SCAN: "scanned", Stage.PARSE: "parsed"}
 
 Status = Literal["forwarded", "accepted", "rejected", "failed", "dropped"]
 
@@ -374,21 +380,15 @@ def _scan_body(p: Pipeline, u: _Upload, intake: CoreIntake, cleanup: _Cleanup) -
         if reader.size > cap:
             raise _FailedError(codes.TOO_LARGE)
     sha256, size = reader.hexdigest(), reader.size
-    try:
-        intake.received(u.upload_id, sha256, size)
-    except IntakeRefusedError as e:
-        # Core replays "received" only while the upload is still at received. A redelivered
-        # scan message after Core recorded the verdict gets STAGE_ORDER here; the scanned() call
-        # below decides: an identical verdict is a no-op (forwarded or dropped as a duplicate),
-        # anything else is refused again and dead-lettered.
-        if e.code != "STAGE_ORDER":
-            raise
+    # A repeated message with the same bytes is a no-op in Core, however far the upload is. Other
+    # bytes than the first time are refused and dead-lettered.
+    intake.received(u.upload_id, sha256, size)
     if reason is not None:
         intake.scanned(u.upload_id, version, Verdict.REJECTED, reason)
         _delete_upload_objects(p, Stage.SCAN, u)
         return StageOutcome(Stage.SCAN, u.upload_id, "rejected", reason)
-    scanned = intake.scanned(u.upload_id, version, Verdict.CLEAN, None)
-    return _forward(p, Stage.SCAN, Stage.PARSE, u, scanned.changed, u.message(sha256=sha256), cleanup)
+    scanned = cleanup.report(lambda: intake.scanned(u.upload_id, version, Verdict.CLEAN, None))
+    return _forward(p, Stage.SCAN, Stage.PARSE, u, scanned, u.message(sha256=sha256), cleanup)
 
 
 def _forward(
@@ -396,7 +396,7 @@ def _forward(
     stage: Stage,
     target: Stage,
     u: _Upload,
-    changed: bool,
+    result: IntakeResult,
     message: Message,
     cleanup: _Cleanup,
     discard: Callable[[], None] | None = None,
@@ -405,13 +405,13 @@ def _forward(
 
     * A retry after this point resends only the message (``cleanup.retry_with``): the intake call
       is not repeated and nothing handed to the next stage is deleted before the send succeeded.
-    * ``changed`` false (Core already had this report) is forwarded unless this worker already
-      forwarded it: that is the redelivery after a crash between the intake call and the send,
-      and it must progress. A duplicate this worker already forwarded is dropped quietly. Across
-      workers a duplicate can still reach the next stage, whose intake replay is then a no-op
-      (scan, parse) or a dead-lettered conflict (dlp; SQS de-duplication in 1.5c-2).
+    * If Core already had this report and the upload is further on, the message is a duplicate and
+      is dropped quietly. If the upload is still at this stage's result, it is forwarded unless
+      this worker already did so: a worker may have died between the intake call and the send, and
+      the upload must progress. A duplicate sent on that way ends quietly at the next stage.
     """
-    if not changed and p.already_forwarded(stage, u.upload_id):
+    further_on = result.stage != _REPORTED[stage]
+    if further_on or (not result.changed and p.already_forwarded(stage, u.upload_id)):
         if discard is not None:
             _best_effort(discard)
         return StageOutcome(stage, u.upload_id, "dropped", "duplicate")
@@ -425,6 +425,8 @@ def _forward(
     if discard is not None:
         cleanup.on_terminal(discard)
     cleanup.retry_with = send
+    cleanup.handover = result.changed
+    cleanup.unsent = message
     return send()
 
 
@@ -461,13 +463,13 @@ def _parse_body(p: Pipeline, u: _Upload, intake: CoreIntake, cleanup: _Cleanup) 
     intermediate_key = f"{u.prefix}parsed-{uuid4().hex}"
     p.intermediate.put(intermediate_key, envelope, "application/json")
     cleanup.on_error(lambda: p.intermediate.delete(intermediate_key))
-    parsed = intake.parsed(u.upload_id, PARSER_VERSION, intermediate_sha256, sha256)
+    parsed = cleanup.report(lambda: intake.parsed(u.upload_id, PARSER_VERSION, intermediate_sha256, sha256))
     return _forward(
         p,
         Stage.PARSE,
         Stage.DLP,
         u,
-        parsed.changed,
+        parsed,
         u.message(intermediate_key, intermediate_sha256=intermediate_sha256),
         cleanup,
         discard=lambda: p.intermediate.delete(intermediate_key),
@@ -543,8 +545,7 @@ def _dlp_body(p: Pipeline, u: _Upload, intake: CoreIntake, cleanup: _Cleanup) ->
         try:
             p.evidence.put(key, cleaned_bytes, "application/json")
         except Exception:
-            if not _best_effort(lambda: p.evidence.delete(key)):
-                _LOG.warning("upload %s: an unreported evidence object may remain", u.upload_id)
+            _drop_evidence(p, u, key)
             raise
         cleanup.evidence_key = key
         return replace(report, object_key=key)
@@ -563,10 +564,14 @@ def _dlp_body(p: Pipeline, u: _Upload, intake: CoreIntake, cleanup: _Cleanup) ->
             raise
         except IntakeRefusedError as e:
             # Not recorded: remove our copy. After an unanswered attempt Core may have recorded it
-            # all the same; then only "rejected or failed" (UPLOAD_TERMINAL) proves otherwise, and
-            # any other refusal is left to _fail, which asks Core first.
-            if not unanswered or e.code == "UPLOAD_TERMINAL":
-                _best_effort(lambda: p.evidence.delete(key))
+            # all the same; then only UPLOAD_TERMINAL (rejected or failed) and ALREADY_ACCEPTED (the
+            # same content under another key) prove otherwise.
+            if not unanswered or e.code in _SETTLED:
+                cleanup.evidence_key = None
+                _drop_evidence(p, u, key)
+            elif e.code in _REPLAY:
+                # Not passed to _fail, which would report the undecided object.
+                _undecided_evidence(p, u, key)
             raise
         cleanup.evidence_key = None
         _delete_upload_objects(p, Stage.DLP, u)
@@ -723,12 +728,24 @@ class _Cleanup:
     # Objects to delete only on a terminal failure (e.g. an intermediate handed to the next stage
     # whose message could never be sent).
     terminal: list[Callable[[], None]] = field(default_factory=list)
+    # Set once Core holds this stage's report and only the next stage's message is left to send:
+    # whether this run's own report changed Core. If not, another run may have sent the message.
+    handover: bool | None = None
+    unsent: Message | None = None  # that message
+    unanswered: bool = False  # Core may hold this run's report although no answer came
 
     def on_error(self, action: Callable[[], None]) -> None:
         self.undo.append(action)
 
     def on_terminal(self, action: Callable[[], None]) -> None:
         self.terminal.append(action)
+
+    def report(self, call: Callable[[], IntakeResult]) -> IntakeResult:
+        try:
+            return call()
+        except IntakeUnavailableError:
+            self.unanswered = True
+            raise
 
     def run(self) -> None:
         for action in reversed(self.undo):
@@ -761,11 +778,11 @@ def _run(p: Pipeline, stage: Stage, message: Message, intake: CoreIntake, body: 
             cleanup.run()
             reason = machine_code(e.code, "refused_")
             if e.code in _REPLAY:
-                return _replayed(p, stage, u, reason, terminal=e.code == "UPLOAD_TERMINAL")
+                return _replayed(p, stage, u, reason, settled=e.code in _SETTLED)
             return _fail(p, stage, u, intake, reason, cleanup, refused=e.code)
         except ObjectNotFoundError:
             cleanup.run()
-            return _fail(p, stage, u, intake, codes.OBJECT_MISSING, cleanup)
+            return _fail(p, stage, u, intake, codes.OBJECT_MISSING, cleanup, by_chance=True)
         except _FailedError as e:
             cleanup.run()
             return _fail(p, stage, u, intake, e.reason, cleanup)
@@ -773,7 +790,7 @@ def _run(p: Pipeline, stage: Stage, message: Message, intake: CoreIntake, body: 
             cleanup.run()
             _LOG.error("stage %s: upload %s failed (%s)", stage.value, u.upload_id, type(e).__name__)
             return _fail(p, stage, u, intake, codes.INTERNAL_ERROR, cleanup)
-    return _fail(p, stage, u, intake, last, cleanup)
+    return _fail(p, stage, u, intake, last, cleanup, by_chance=True)
 
 
 def _fail(
@@ -784,27 +801,58 @@ def _fail(
     reason: str,
     cleanup: _Cleanup,
     refused: str | None = None,
+    *,
+    by_chance: bool = False,
 ) -> StageOutcome:
-    """Terminal failure: report ``failed`` (bounded retries), delete the upload's objects."""
+    """Terminal failure: report ``failed`` (bounded retries), delete the upload's objects. If the
+    upload has moved on or has its outcome, this was a repeated message, and nothing failed. That
+    is quiet only if the failure says nothing about the content (``by_chance``: something was down,
+    or the object is gone already) or Core refused and audited the report itself (``refused``) for
+    another reason than a hash that does not match.
+    Anything else, such as a changed file, contradicts the first run and alerts an operator."""
+    quiet = by_chance or (refused is not None and refused not in _MISMATCH)
+    if cleanup.handover is False:
+        # Another run may have sent the next message, so the upload may be fine: an operator decides.
+        return _replayed(p, stage, u, reason, settled=False, message=cleanup.unsent)
     reported = False
+    answer: str | None = None
     if refused not in _NO_FAILED_REPORT:
         for attempt in range(p.config.retries + 1):
             try:
-                intake.failed(u.upload_id, reason)
+                intake.failed(u.upload_id, reason, handover=cleanup.handover is True)
                 reported = True
                 break
             except IntakeUnavailableError:
                 if attempt < p.config.retries:
                     p.sleep(min(p.config.backoff_seconds * 2**attempt, p.config.backoff_max_seconds))
-            except IntakeRefusedError:
+            except IntakeRefusedError as e:
+                answer = e.code
                 break
+    if answer == "STAGE_ORDER" and cleanup.evidence_key is not None:
+        _drop_evidence(p, u, cleanup.evidence_key)  # certainly not recorded
+    # Passed after an unanswered report: probably by this very run, and then nobody has sent the
+    # next message.
+    if answer == "STAGE_ORDER" or (answer == "STAGE_PASSED" and (cleanup.unanswered or not quiet)):
+        return _replayed(p, stage, u, reason, settled=False)
+    if answer == "STAGE_PASSED":
+        # The upload's objects belong to the stage that has it now.
+        _LOG.info("stage %s: upload %s repeat dropped: %s", stage.value, u.upload_id, reason)
+        return StageOutcome(stage, u.upload_id, "dropped", "duplicate")
+    # Core answers "failed" with CONFLICTING_OUTCOME only for an upload that failed for another reason.
+    if answer in ("UPLOAD_TERMINAL", "CONFLICTING_OUTCOME") and cleanup.evidence_key is None:
+        for action in cleanup.terminal:
+            _best_effort(action)
+        if not quiet:
+            _delete_upload_objects(p, stage, u)
+            return _replayed(p, stage, u, reason, settled=False)
+        return _replayed(p, stage, u, machine_code(answer, "refused_"), settled=True)
     if cleanup.evidence_key is not None:
         if reported:
-            _best_effort(lambda: p.evidence.delete(cleanup.evidence_key or ""))
+            _drop_evidence(p, u, cleanup.evidence_key)
         else:
             # Core may have recorded the evidence before the response was lost: keep the object
             # and leave the decision to an operator.
-            p.queue.dead_letter(stage, u.message(), "accepted_ambiguous")
+            _undecided_evidence(p, u, cleanup.evidence_key)
     if not reported:
         p.queue.dead_letter(stage, u.message(), reason)
     for action in cleanup.terminal:
@@ -814,17 +862,37 @@ def _fail(
     return StageOutcome(stage, u.upload_id, "failed", reason)
 
 
-def _replayed(p: Pipeline, stage: Stage, u: _Upload, reason: str, *, terminal: bool) -> StageOutcome:
-    """Core refused a report because the upload is elsewhere. A terminal upload is dropped quietly
-    and keeps no quarantine copy. A stage-order or conflicting refusal is not assumed to be a
-    harmless replay: it is dead-lettered and alerted for an operator (review M1); the upload is
-    neither failed nor cleaned up from here."""
-    if terminal:
+def _drop_evidence(p: Pipeline, u: _Upload, key: str) -> None:
+    """Deletes an evidence object that Core has not recorded."""
+    if not _best_effort(lambda: p.evidence.delete(key)):
+        p.queue.dead_letter(Stage.DLP, u.message(), "cleanup_failed")
+        _LOG.error("ALERT upload %s: unrecorded evidence object %s remains", u.upload_id, key)
+
+
+def _undecided_evidence(p: Pipeline, u: _Upload, key: str) -> None:
+    p.queue.dead_letter(Stage.DLP, u.message(), "accepted_ambiguous")
+    _LOG.error("ALERT upload %s: Core may or may not have recorded %s", u.upload_id, key)
+
+
+def _replayed(
+    p: Pipeline,
+    stage: Stage,
+    u: _Upload,
+    reason: str,
+    *,
+    settled: bool,
+    message: Message | None = None,
+) -> StageOutcome:
+    """The message is dropped without failing the upload. If the upload is settled (it has its
+    outcome), quietly, and no quarantine copy stays. Anything else is not assumed to be a harmless
+    repeat, because Core answers those as no-ops: it is dead-lettered and alerted for an operator
+    (review M1), and nothing is cleaned up from here."""
+    if settled:
         _delete_upload_objects(p, stage, u)
         _LOG.info("stage %s: upload %s message dropped: %s", stage.value, u.upload_id, reason)
     else:
-        p.queue.dead_letter(stage, u.message(), reason)
-        _LOG.error("ALERT stage %s: upload %s refused by Core: %s", stage.value, u.upload_id, reason)
+        p.queue.dead_letter(stage, message or u.message(), reason)
+        _LOG.error("ALERT stage %s: upload %s needs an operator: %s", stage.value, u.upload_id, reason)
     return StageOutcome(stage, u.upload_id, "dropped", reason)
 
 

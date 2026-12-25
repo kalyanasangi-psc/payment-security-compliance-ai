@@ -16,7 +16,7 @@ import re
 import threading
 import time
 from collections import deque
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import BinaryIO
@@ -192,6 +192,13 @@ class LocalStageQueue:
 _CLASSIFICATIONS = frozenset({"public", "internal", "confidential", "restricted"})
 _STEPS = frozenset({"parse", "ocr", "redact", "normalize", "chunk", "embed"})
 _TERMINAL = frozenset({"accepted", "rejected", "failed"})
+_ORDER = ("created", "received", "scanned", "parsed")  # the stages before an outcome
+# When each identity may report "failed": from, until, and until when it could not hand over.
+_FAILS_AT = {
+    "scanner": ("created", "received", "scanned"),
+    "parser": ("scanned", "scanned", "parsed"),
+    "dlp": ("parsed", "parsed", None),
+}
 
 # The plan's identity table, plus what each stage must report on its own path (see the 1.5c
 # report): scanner -> received, scanned, failed; parser -> parsed, rejected(parse), failed;
@@ -273,7 +280,7 @@ class InMemoryCoreIntake:
             raise IntakeUnavailableError("core unavailable (simulated)")
         self.calls.append(IntakeCall(identity, method, upload_id, arguments))
         if method not in IDENTITY_METHODS[identity]:
-            raise IntakeRefusedError("FORBIDDEN")
+            raise IntakeRefusedError("PIPELINE_IDENTITY_NOT_PERMITTED")
         record = self.uploads.get(upload_id)
         if record is None:
             raise IntakeRefusedError("UNKNOWN_UPLOAD")
@@ -283,7 +290,7 @@ class InMemoryCoreIntake:
         with self._lock:
             u = self._enter(identity, "received", upload_id, {"sha256": sha256, "sizeBytes": size_bytes})
             _require(bool(SHA256.match(sha256)) and size_bytes >= 1, "INVALID_INPUT")
-            if u.stage == "received":
+            if _reached(u, "received"):
                 _require(sha256 == u.received_sha256 and size_bytes == u.received_size, "CONFLICTING_OUTCOME")
                 return IntakeResult(u.stage, False)
             _stage(u, "created")
@@ -304,15 +311,18 @@ class InMemoryCoreIntake:
             _require(bool(TOOL_VERSION.match(scanner_version)), "INVALID_INPUT")
             if verdict is Verdict.CLEAN:
                 _require(reason is None, "INVALID_INPUT")
-                if u.stage == "scanned":
-                    _require(scanner_version == u.scanner_version, "CONFLICTING_OUTCOME")
+                if _reached(u, "scanned"):
                     return IntakeResult(u.stage, False)
+                _require(u.rejection_stage != "scan", "CONFLICTING_OUTCOME")
                 _stage(u, "received")
                 u.stage, u.scanner_version = "scanned", scanner_version
                 return IntakeResult("scanned", True)
             _require(reason is not None and bool(REASON.match(reason)), "INVALID_INPUT")
             if u.stage == "rejected" and u.rejection_stage == "scan":
-                _require(reason == u.rejection_reason, "CONFLICTING_OUTCOME")
+                _require(
+                    scanner_version == u.scanner_version and reason == u.rejection_reason,
+                    "CONFLICTING_OUTCOME",
+                )
                 return IntakeResult(u.stage, False)
             _stage(u, "received")
             u.stage, u.scanner_version, u.rejection_stage = "rejected", scanner_version, "scan"
@@ -339,7 +349,7 @@ class InMemoryCoreIntake:
                 all(isinstance(h, str) and SHA256.match(h) for h in (intermediate_sha256, original_sha256)),
                 "INVALID_INPUT",
             )
-            if u.stage == "parsed":
+            if _reached(u, "parsed"):
                 _require(
                     parser_version == u.parser_version
                     and intermediate_sha256 == u.intermediate_sha256
@@ -357,9 +367,15 @@ class InMemoryCoreIntake:
             u = self._enter(identity, "accepted", upload_id, {"cleaned": cleaned})
             self._validate(u, cleaned)
             if u.stage == "accepted":
+                if u.cleaned is not None and cleaned.object_key != u.cleaned.object_key:
+                    _require(_same_content(cleaned, u.cleaned), "CONFLICTING_OUTCOME")
+                    raise IntakeRefusedError("ALREADY_ACCEPTED")
                 _require(cleaned == u.cleaned, "CONFLICTING_OUTCOME")
                 return IntakeResult(u.stage, False, u.evidence_id)
             _stage(u, "parsed")
+            _require(cleaned.original_sha256 == u.received_sha256, "ORIGINAL_HASH_MISMATCH")
+            # The DLP input must be the intermediate object the parser reported.
+            _require(cleaned.input_sha256 == u.intermediate_sha256, "INPUT_HASH_MISMATCH")
             u.stage, u.cleaned, u.evidence_id = "accepted", cleaned, uuid4()
             return IntakeResult("accepted", True, u.evidence_id)
 
@@ -374,11 +390,10 @@ class InMemoryCoreIntake:
         with self._lock:
             args: dict[str, object] = {"stage": stage, "reason": reason, "originalSha256": original_sha256}
             u = self._enter(identity, "rejected", upload_id, args)
-            _require(IDENTITY_REJECT_STAGE.get(identity) is stage, "FORBIDDEN")
+            _require(IDENTITY_REJECT_STAGE.get(identity) is stage, "PIPELINE_IDENTITY_NOT_PERMITTED")
             _require(bool(REASON.match(reason)), "INVALID_INPUT")
             # Required (INTERNAL_PIPELINE_CONTRACT.md): the original as scanned.
             _require(original_sha256 is not None and bool(SHA256.match(original_sha256)), "INVALID_INPUT")
-            _require(original_sha256 == u.received_sha256, "ORIGINAL_HASH_MISMATCH")
             sha = original_sha256 or u.received_sha256
             if u.stage == "rejected":
                 _require(
@@ -389,6 +404,7 @@ class InMemoryCoreIntake:
                 )
                 return IntakeResult(u.stage, False)
             _stage(u, {"scan": "received", "parse": "scanned", "dlp": "parsed"}[stage.value])
+            _require(original_sha256 == u.received_sha256, "ORIGINAL_HASH_MISMATCH")
             u.stage, u.rejection_stage, u.rejection_reason, u.original_sha256 = (
                 "rejected",
                 stage.value,
@@ -397,15 +413,21 @@ class InMemoryCoreIntake:
             )
             return IntakeResult("rejected", True)
 
-    def failed(self, identity: str, upload_id: UUID, reason: str) -> IntakeResult:
+    def failed(self, identity: str, upload_id: UUID, reason: str, *, handover: bool = False) -> IntakeResult:
         with self._lock:
-            u = self._enter(identity, "failed", upload_id, {"reason": reason})
+            u = self._enter(identity, "failed", upload_id, {"reason": reason, "handover": handover})
             _require(bool(REASON.match(reason)), "INVALID_INPUT")
+            first, last, handed = _FAILS_AT[identity]
+            if handover:
+                _require(handed is not None, "INVALID_INPUT")
+                last = handed or last
             if u.stage == "failed":
                 _require(reason == u.failure_reason, "CONFLICTING_OUTCOME")
                 return IntakeResult(u.stage, False)
             if u.stage in _TERMINAL:
                 raise IntakeRefusedError("UPLOAD_TERMINAL")
+            _require(_reached(u, first), "STAGE_ORDER")
+            _require(_ORDER.index(u.stage) <= _ORDER.index(last), "STAGE_PASSED")
             u.stage, u.failure_reason = "failed", reason
             return IntakeResult("failed", True)
 
@@ -418,9 +440,6 @@ class InMemoryCoreIntake:
             and bool(SHA256.match(c.input_sha256)),
             "INVALID_INPUT",
         )
-        _require(c.original_sha256 == u.received_sha256, "ORIGINAL_HASH_MISMATCH")
-        # The DLP input must be the intermediate object the parser reported.
-        _require(c.input_sha256 == u.intermediate_sha256, "INPUT_HASH_MISMATCH")
         prefix = f"{u.tenant_id}/{u.upload_id}/"
         leaf = c.object_key[len(prefix) :]
         _require(
@@ -461,9 +480,26 @@ def _require(condition: bool, code: str) -> None:
         raise IntakeRefusedError(code)
 
 
+def _reached(u: UploadRecord, stage: str) -> bool:
+    """The upload has no outcome yet and is at ``stage`` or further on."""
+    return u.stage in _ORDER and _ORDER.index(u.stage) >= _ORDER.index(stage)
+
+
 def _stage(u: UploadRecord, expected: str) -> None:
+    """Callers answer matching repeats first: a report for an upload further on contradicts it."""
     if u.stage != expected:
-        raise IntakeRefusedError("UPLOAD_TERMINAL" if u.stage in _TERMINAL else "STAGE_ORDER")
+        _require(u.stage not in _TERMINAL, "UPLOAD_TERMINAL")
+        raise IntakeRefusedError("CONFLICTING_OUTCOME" if _reached(u, expected) else "STAGE_ORDER")
+
+
+def _same_content(a: Cleaned, b: Cleaned) -> bool:
+    """Equal except for the object key and the times at which the stages ran."""
+
+    def comparable(c: Cleaned) -> Cleaned:
+        steps = tuple(replace(t, at=datetime.min) for t in c.transformations)
+        return replace(c, object_key="", transformations=steps)
+
+    return comparable(a) == comparable(b)
 
 
 class _IdentityView:
@@ -496,5 +532,5 @@ class _IdentityView:
     ) -> IntakeResult:
         return self._core.rejected(self._identity, upload_id, stage, reason, original_sha256)
 
-    def failed(self, upload_id: UUID, reason: str) -> IntakeResult:
-        return self._core.failed(self._identity, upload_id, reason)
+    def failed(self, upload_id: UUID, reason: str, *, handover: bool = False) -> IntakeResult:
+        return self._core.failed(self._identity, upload_id, reason, handover=handover)
