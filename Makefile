@@ -27,7 +27,7 @@ SBOM_DIR := build/sbom
 CLAMAV_IMAGE = $(shell sed -n 's/^ *image: *\([^ ]*clamav[^ ]*@sha256:[0-9a-f]*\) *$$/\1/p' compose.yaml)
 DEMO_CLAMD_PORT ?= 13310
 
-.PHONY: help bootstrap ocr-check lint test packs infra-check iac-check secrets sast sca licences sbom docs-check ci parser-image clean audit-verify provenance-verify pipeline-demo
+.PHONY: help bootstrap ocr-check lint test packs infra-check iac-check secrets sast sca licences sbom docs-check ci parser-image parser-image-hashes clean audit-verify provenance-verify pipeline-demo
 
 help:
 	@echo "bootstrap  install hooks and dependencies"
@@ -89,6 +89,8 @@ infra-check:
 	python3 -I ci-cd/scripts/s3_policy_lint.py
 	python3 -I ci-cd/scripts/tests/test_sqs_policy_lint.py
 	python3 -I ci-cd/scripts/sqs_policy_lint.py
+	python3 -I ci-cd/scripts/tests/test_ecr_policy_lint.py
+	python3 -I ci-cd/scripts/ecr_policy_lint.py
 	python3 -I ci-cd/scripts/tests/test_parser_policy_lint.py
 	python3 -I ci-cd/scripts/parser_policy_lint.py
 	python3 -I ci-cd/scripts/tests/test_parser_image_check.py
@@ -169,6 +171,13 @@ parser-image:
 	$(DOCKER) run --rm $(PARSER_LIMITS) $(PARSER_IMAGE)-test
 	# A wrong start must end with 2, the platform's fault: no settings, root, /work of somebody else.
 	for user in 10001:10001 0:0 10002:10002; do code=0; $(DOCKER) run --rm $(PARSER_LIMITS) --user $$user $(PARSER_IMAGE) || code=$$?; [ $$code = 2 ] || { echo "user $$user: exit code $$code"; exit 1; }; done
+
+# The expected package lists of the parser image, to compare with or put into packages.sha256.
+parser-image-hashes:
+	cd evidence-collection && $(DOCKER) build $(DOCKER_BUILD_FLAGS) -q -f parser-image/Dockerfile --target hashes -t $(PARSER_IMAGE)-hashes .
+	mkdir -p $(PARSER_DIR)
+	for arch in aarch64 x86_64; do $(DOCKER) run --rm --network none $(PARSER_IMAGE)-hashes cat /lists/$$arch/lib/apk/db/installed > $(PARSER_DIR)/packages-$$arch.txt || exit 1; done
+	@$(DOCKER) run --rm --network none $(PARSER_IMAGE)-hashes
 
 # Audit verifier against a running database (ADR-0017 amendment 1); needs PSC_DB_URL,
 # PSC_DB_AUDIT_VERIFIER_PASSWORD and PSC_AUDIT_ANCHOR_DIR. CI covers it in AuditMerkleIntegrationTest.

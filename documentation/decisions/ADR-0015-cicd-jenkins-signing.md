@@ -47,3 +47,37 @@ The job `parser-image` builds the image of the parser tasks, checks, tests and s
 **It does not push or sign:** the workflow still has no credentials and only reads the repository. What it builds is thrown away, except for the SBOM.
 Signing and promotion stay with Jenkins. It is a workflow of its own (`parser-image.yml`) because Alpine's updates stop it until the lock file follows. Merging does not
 depend on it until the owner makes it a required check. GitHub stops weekly runs of a public repository after 60 days without activity.
+
+## Amendment 3 — The container registry (approved 2026-12-26)
+
+| Status | **Approved** 2026-12-26 by the product owner, with the plan. This approves only the amendment |
+|---|---|
+| Adds | Where images live, who may push, pull and delete, and rules for signing. The ADR's points 1, 2 and 4 stay |
+
+1. **One registry in the CI account for all cells and environments,** with a copy in every region that runs a cell and in its DR region. What was
+   tested is what runs, and a cell never pulls from another region. Images hold no customer data, so copies may cross geographies.
+2. **Repositories are added one by one,** when their image and the role that pulls it exist. The first is `psc-parser`.
+3. **Access** (`infrastructure/policies/ecr`): `psc-ci-image-pusher` and `psc-ci-image-signer` push, in the home region only.
+   `psc-iac-deployer` changes settings and deletes. Everybody else is denied both, also other roles of the CI account. Named roles in the core accounts pull.
+   **This does not stop an administrator of the CI account,** who could change who may take these roles, or change the replication settings, for example
+   to copy an image in from an unused region. The signature check is what must stop such an image, and an organisation rule (SCP) must limit it.
+4. **Tags never move,** without exceptions. After a key rotation nothing is signed again; verifiers accept the public keys of all generations.
+5. **Nothing is deleted automatically.** ECR does not know which image is running or needed for a rollback.
+6. **AWS's own encryption,** and AWS's basic scan on push. Continuous rescans of deployed images need Amazon Inspector (cost), to be decided with
+   the `detection` module.
+7. **No signature goes to a public transparency log** (Sigstore's Rekor). It would publish our image digests and signing times, and is data egress.
+   The signing step must switch it off explicitly.
+
+**Open before the first push**
+- **An SCP for the CI account** (recommended, not approved yet). It would reserve the registry's replication, registry policy, pull-through and
+  creation-template settings for `psc-iac-deployer`, close ECR in unused regions, and protect the trust policies of the three CI roles.
+- **Home region, copy regions and core accounts in one reviewed file,** once the regions are decided. Until then each root states them itself, so two roots
+  could both claim to be the home, or a home root could drop its copies.
+
+**Open before the signing step is built**
+- **Signature format.** Cosign's documentation says it stores signatures as OCI referrers. The documentation of the policy-controller (point 4 of the ADR)
+  supports the newer bundle format for attestations only, not for plain signatures. Try both together first.
+- **Fargate checks no signature.** AWS documents a check for ECS services, through a hook, and not for single tasks like the parser's. The pipeline must verify the
+  signature before it gives the digest to `modules/parser`.
+- **Who pushes before Jenkins exists.** GitHub's CI has no AWS access (amendments 1 and 2).
+- Whether production may run what was signed for development (`infrastructure/README.md` §5).

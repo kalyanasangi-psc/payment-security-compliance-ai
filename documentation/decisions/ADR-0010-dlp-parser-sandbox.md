@@ -517,7 +517,7 @@ for ECS in the core VPC, three zones each), and about 0.09 USD per hour of a run
   the lock file includes a look for others by hand.
 - **Not proven on Fargate:** that `/work` gets its owner together with a read-only file system, and Alpine's name lookup behind the DNS Firewall.
 - **Not reproducible bit for bit,** because old packages disappear. Digest and SBOM say what was built.
-- **Whoever takes over the build, or changes the image later, could forge** the package database together with the files. The check finds mistakes and
-  accidental changes. **To settle before the image is signed:** expected hashes kept outside the image. The build's own Python is not locked to a
-  version, only signed by Alpine.
+- **What the check proves.** Since 2026-12-26 the repository holds the hash of the package list for both architectures (`packages.sha256`), with every file's
+  own hash in it, so an image with changed Alpine files fails. These hashes are SHA-1, as Alpine publishes them. Not covered: the compiled Python files of `pypdf`
+  and our modules, which are compared inside the image only. The build's own Python is not locked to a version, only signed by Alpine.
 - The open way out of amendment 13 is unchanged.

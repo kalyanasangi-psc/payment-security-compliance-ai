@@ -19,7 +19,12 @@ Alpine removes a package's old version when it publishes a new one. Then the bui
    and change the version there.
 3. **Look up the known weaknesses without a fix** for `libexpat`, `tiff`, `libpng`, `libjpeg-turbo`, `libwebp`, `leptonica`, `tesseract-ocr` and
    `python3`. The scanner does not show them for Alpine.
-4. Run `make parser-image`.
+4. Run `make parser-image-hashes` and put its two lines into `packages.sha256`. It computes the package lists for ARM and x86 from
+   Alpine's packages, without running anything of the other architecture. CI builds for x86 independently and must come to the same.
+   Nothing checks the ARM line independently; only local builds use it. The full lists are in `build/parser-image/packages-*.txt`.
+   A hash says nothing to a reviewer, so put the difference to the old x86 list into the pull request. The old list is in the artifact `parser-image-sbom`
+   of the last weekly run on `main`, kept for 90 days; it cannot be made again once Alpine has removed a package.
+5. Run `make parser-image`.
 
 The weekly run on `main` shows new findings. The security lead (gate #24) receives them and acts within the times of NFR-SEC-05: Critical 7 days,
 High 30 days. GitHub notifies whoever last changed the schedule; that person passes a failure on.
