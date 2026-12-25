@@ -24,6 +24,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+from aws_emulator import aws, emulator  # noqa: E402, F401 - fixtures
 from psc_dlp import DlpResult  # noqa: E402
 
 from psc_evidence.pipeline.clamav import ClamdScanner  # noqa: E402

@@ -145,7 +145,23 @@ Pre-requisites still open: B-03 launch geography (needed for 1.7), ADR-0014 IaC 
 - Deleting the L3 branch after #18 closed #19 instead of retargeting it, because the repository does not delete merged branches automatically. The branch was restored, #19 reopened and retargeted to `main`, and its CI re-run passed before the merge.
 - For the later PRs, each next PR was retargeted to `main` before its base branch was deleted. All 1.7 branches are deleted.
 
-### 1.5c-2 preparation — The sweep for stuck uploads: **Committed locally, not merged (2026-12-25)**
+### 1.5c-2 preparation — S3 and SQS adapters: **Committed locally, not merged (2026-12-25)**
+
+| Item | Result |
+|---|---|
+| Decision | ADR-0010 amendment 11, approved 2026-12-25 with the plan |
+| Requirement | FR-ING-09 and the pipeline's storage and queue rules. **Still open: nothing has run on AWS** |
+| Built | `aws_s3.py`, `aws_sqs.py` and `worker.py` in the evidence service: the scan and DLP stages and the sweeper run against S3 and SQS |
+| Not built | The launcher of the isolated parser tasks (the parse stage refuses to start), Core's signed browser upload, images, scheduled jobs and roles |
+| Interim | The tenants' key ARNs come from a mounted file until tenant provisioning supplies them |
+| New packages | `botocore` 1.45.8 at run time; `moto` 5.2.7, `flask` and `flask-cors` for tests only |
+| Scan gate | `ci-cd/trivy.yaml` skips three files of the installed `moto` package: two published test keys and a made-up id |
+| Found by the tests | A download that breaks off was taken as complete, and checks ending in `$` accepted a line break after a hash or object key. Both fixed |
+| Security review | `security-reviewer`, two reviews. First: 0 critical, 0 high, 4 medium, 8 low. Second, of the fixes: 1 high (a Core that refuses the worker's certificate drained the queue and deleted originals), 3 medium, 2 low. All fixed or recorded in the amendment. Third, of those fixes: 0 critical, 0 high, 2 medium, 3 low; fixed or recorded, and these last small fixes were not reviewed again |
+| Tests | `test_aws_s3.py` (the same rules for the local and the S3 store, what is sent, error answers), `test_aws_sqs.py` (messages, crashes, the whole pipeline and the sweep on the emulator), `test_worker.py` (settings, real worker processes) |
+| Checks | Every `make ci` target passed locally, in parallel parts: backend 611 tests, evidence collection 626. After the last small fixes these ran again: evidence collection, the end-to-end test against Core, licences, documents, secrets, SAST, SCA, OCR and infrastructure checks. Not run: anything against AWS |
+
+### 1.5c-2 preparation — The sweep for stuck uploads: **Merged (2026-12-25; PR #69, merge `c6c3b42`)**
 
 | Item | Result |
 |---|---|
@@ -154,7 +170,7 @@ Pre-requisites still open: B-03 launch geography (needed for 1.7), ADR-0014 IaC 
 | Core | V25: uploads without an outcome fail after 12 hours; finished uploads are handed out for deletion after 13 hours until it is confirmed. The migration only adds objects. Metrics for alarm D-13 (not exported, G-05) |
 | Evidence service | `sweep.py`: deletes the original and all 16 possible parser outputs, then reports. Parser output is named `parsed-01` to `parsed-16`. The start-up clean-up by age is gone |
 | Access | Fourth pipeline identity `sweeper` with two operations in Core. AWS role `psc-sweeper` may only delete, and only in the quarantine and intermediate buckets (fixed in the linter). The intermediate bucket refuses other names |
-| Needed before it runs on AWS | The S3 adapter, a scheduled job, the certificate and role, and a decision on who picks the parser's output name (`infrastructure/policies/s3/README.md`) |
+| Needed before it runs on AWS | The S3 adapter (since built, see above), a scheduled job, the certificate and role, and a decision on who picks the parser's output name (`infrastructure/policies/s3/README.md`) |
 | Security review | `security-reviewer`: 0 critical, 0 high, 3 medium, 7 low, 5 info. Medium, all fixed: uploads that always fail could block others; no policy enforced the output names; this entry was missing. Low: fixed or recorded in the amendment. The fixes were not reviewed again |
 | Tests | `UploadSweepTest`, `UploadExpiryTest`, `test_sweep.py` (a message lost at each stage ends in a failed upload and empty stores), the sweeper with only its bucket rights, and the real Python sweeper against Core over mutual TLS |
 | Checks | Every `make ci` target passed locally, in parallel parts: backend 611 tests, evidence collection 464. Not run: anything against AWS |

@@ -1,4 +1,4 @@
-"""Local implementations of the pipeline ports (development and tests only; AWS in 1.5c-2).
+"""Local implementations of the pipeline ports: development and tests only (AWS: ``aws_s3``, ``aws_sqs``).
 
 * :class:`LocalObjectStore`: files under a root directory, keys validated, no path traversal.
 * :class:`LocalStageQueue`: in-process queues with a dead-letter list.
@@ -49,7 +49,7 @@ _META = ".meta"
 
 
 def validate_key(key: str) -> str:
-    if not isinstance(key, str) or len(key) > 1024 or not _KEY.match(key) or ".." in key.split("/"):
+    if not isinstance(key, str) or len(key) > 1024 or not _KEY.fullmatch(key) or ".." in key.split("/"):
         raise InvalidKeyError("invalid object key")
     return key
 

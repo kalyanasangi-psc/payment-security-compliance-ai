@@ -1,8 +1,8 @@
 """Ports of the evidence pipeline (ADR-0010; increment 1.5c-1).
 
-Local implementations live in :mod:`psc_evidence.pipeline.local`; AWS implementations (S3, SQS,
-Fargate parser tasks) come in 1.5c-2. Nothing here carries a tenant: the tenant is derived from
-the Core-generated quarantine key, and Core re-derives it from its own upload record.
+Local implementations live in :mod:`psc_evidence.pipeline.local`, those for S3 and SQS in ``aws_s3``
+and ``aws_sqs``. The isolated parser tasks are not built yet (1.5c-2). Nothing here carries a tenant: the
+tenant is derived from the Core-generated quarantine key, and Core re-derives it from its own record.
 """
 
 from __future__ import annotations
@@ -17,7 +17,7 @@ from uuid import UUID
 
 # Machine reason codes, as Core validates them (IntakeSteps.REASON).
 REASON = re.compile(r"^[a-z][a-z0-9_]{0,63}$")
-SHA256 = re.compile(r"^[a-f0-9]{64}$")
+SHA256 = re.compile(r"^[a-f0-9]{64}\Z")  # not $, which allows a line break after it
 TOOL_VERSION = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._+:-]{0,63}$")
 
 
@@ -82,7 +82,9 @@ class ObjectStore(Protocol):
 
     def get(self, key: str, max_bytes: int) -> bytes: ...
 
-    def put(self, key: str, data: bytes, content_type: str) -> None: ...
+    def put(self, key: str, data: bytes, content_type: str) -> None:
+        """For a key nobody uses yet; S3 refuses to replace an object."""
+        ...
 
     def put_new(self, key: str, data: bytes, content_type: str) -> None:
         """Create-only (S3: ``If-None-Match: *``): :class:`ObjectExistsError` if the key is taken."""
@@ -117,9 +119,9 @@ class Message:
 
 
 class StageQueue(Protocol):
-    def send(self, stage: Stage, message: Message) -> None: ...
+    """What a stage may do. Receiving is the runner's job: ``run_until_idle`` or ``aws_sqs.Consumer``."""
 
-    def receive(self, stage: Stage) -> Message | None: ...
+    def send(self, stage: Stage, message: Message) -> None: ...
 
     def dead_letter(self, stage: Stage, message: Message, reason: str) -> None: ...
 

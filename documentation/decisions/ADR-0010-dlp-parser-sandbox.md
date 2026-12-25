@@ -260,6 +260,7 @@ SQS may deliver any message twice, at any time. A repeat must change nothing and
   per attempt in Core.
 - If Core cannot be reached, or refuses the worker itself (for example a revoked certificate), a stage still deletes the
   upload's original after its last attempt, as before. If that run was a repeat, the first run may fail for the missing file.
+  *(On SQS no longer: amendment 11, point 6.)*
 - A second scan that finds malware alerts an operator but does not stop an upload that is already further on. See the next
   point for one that has its outcome.
 - **After an outcome Core answers every other report with `UPLOAD_TERMINAL`,** also one that contradicts the first run: a
@@ -301,7 +302,7 @@ Amendment 5 asked for a sweep, because S3's one-day rule can take about 48 hours
 for 4 days. That is the price of the 24-hour limit.
 
 **Residuals.**
-- **It does not run on AWS yet.** It needs the S3 adapter and a scheduled job. FR-ING-09 stays open until both have run in
+- **It does not run on AWS yet.** The S3 adapter is built (amendment 11); a scheduled job is still missing. FR-ING-09 stays open until both have run in
   the dev account.
 - Core trusts the sweeper's report: a compromised sweeper can report deletions it did not make, or delete the files of
   uploads still in progress, if it knows their keys. It cannot read content.
@@ -315,3 +316,56 @@ for 4 days. That is the price of the 24-hour limit.
   stay until the one-day rule, unless a queued message leads a stage to them. Alarm D-13 does not see this.
 - Copies in the evidence bucket that Core did not record are not swept. They are cleaned content, and an operator is told
   (amendment 9).
+
+## Amendment 11 — S3 and SQS in the evidence service (approved 2026-12-25)
+
+| Status | **Approved** 2026-12-25 by the product owner (plan "S3 and SQS adapters for the evidence service") |
+|---|---|
+
+1. **Library.** `botocore`, pinned, only in the evidence service. Its own retries are off for S3: the stages retry, and a
+   hidden retry of a write that had succeeded would report its own object as "name taken".
+2. **Tests** use the emulator `moto` instead of LocalStack, whose image needs an account and a token since March 2026.
+   The emulator does not enforce bucket, queue or key policies.
+3. **The parse stage does not start on AWS.** The worker refuses it until every file is parsed in an isolated task of its
+   own (stage 3 above). The scan and DLP stages and the sweeper do start.
+4. **The tenant's encryption key** comes from a mounted file, tenant id to key ARN, which must name `mrk-` keys of the
+   cell's own account and region, each for one tenant. A tenant without a key fails (`tenant_key_missing`); no other key
+   is used. This is an interim source. Tenant provisioning must replace it before there are real customers.
+5. **A message is deleted only after its stage has returned.** Until then it is kept hidden, for at most one hour (parse:
+   two). If the stage crashes, SQS delivers it again. Of an unreadable message the worker puts only a reason code in the
+   dead-letter queue, because S3's event holds the uploader's IP address.
+6. **An outage must not use up the queue.** If a stage gives up and Core cannot be told, or refuses the worker's
+   certificate, the message and the original stay (before, and still in the local runner: dead letter and deletion).
+   A worker takes no message until Core has accepted its certificate and the scanner or key file is usable. It slows
+   down, to one message in five minutes, while the platform keeps failing them. Failures that may be the file's or the
+   tenant's fault cost 5 seconds each, and up to a minute if several tenants are affected. After the third delivery the upload fails after 12 hours and is swept (amendment 10).
+7. **A refused read (403 `AccessDenied`) counts as a missing object,** because S3 answers so when the reader may not list
+   the bucket. Any other refusal is a storage error.
+8. **The environment cannot redirect the traffic.** Proxies, other endpoints, other certificate authorities and AWS's
+   configuration files are ignored, every S3 and SQS request is checked for the region's own host, and only the
+   credentials that EKS gives the pod are used, never the node's. Variables that load other code or send the pod's token
+   elsewhere stop the start.
+
+**Residuals.**
+- **Not proven on AWS.** The checklists in `infrastructure/policies/s3` and `sqs` stay open, and so does FR-ING-09.
+- **A wrong read policy fails uploads** as `object_missing`. The worker slows down and alerts after three in a row, but
+  each upload it still takes is lost. So is each one taken during a storage outage, if Core can be told.
+- **Two workers on one message.** If the hidden time cannot be extended, or a stage runs longer than the limit, another
+  worker gets the same message (see amendment 9), and an alert is logged. The upload may fail; no wrong evidence results.
+- Whoever can change the key file can point a tenant to another tenant's key. The key policy then refuses the write,
+  because the encryption context names the tenant. This too is unproven until the dev account exists.
+- While Core cannot be reached, each delivery of a DLP message can leave one evidence copy that Core may not have
+  recorded, so up to three. Each is cleaned content, and an alert names it.
+- One tenant can still slow the scan stage: a file that clamd works on for about two minutes looks like a scanner that
+  does not answer. So can a disabled tenant key at the DLP stage. *To measure in the dev account:* a time limit in clamd.
+- One bad entry in the key file stops the DLP stage for all tenants until it is corrected. Nothing is lost for 12 hours.
+- An event that SQS itself moves to `scan-dead` after three deliveries still holds the uploader's IP address.
+- The worker does not check which role it was given. The bucket and queue policies refuse a wrong one.
+- The switch for the emulator ships with the worker. It accepts only plain HTTP on the same machine and never uses real
+  credentials.
+
+**When deploying.** A stopping worker finishes its message, so the pod needs a grace period that covers a stage. Do not
+run the scan stage for users before the parse stage exists: clean uploads would wait and fail after 12 hours.
+
+**Still to decide or build:** the launcher of the isolated parser tasks, and with it who picks the output name (proposal:
+the launcher signs all 16 links).

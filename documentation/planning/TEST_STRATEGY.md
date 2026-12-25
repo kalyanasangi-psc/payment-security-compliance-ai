@@ -17,7 +17,7 @@
 
 | Tier | Where | Contents | Used for |
 |---|---|---|---|
-| Local | Developer machine (Docker Desktop) | PostgreSQL + pgvector container; LocalStack (S3, SQS, KMS, Secrets Manager); mock OIDC (Keycloak or mock server) for Cognito; **fake LLM** returning recorded responses; deliberately vulnerable target containers (e.g. OWASP Juice Shop) | Unit, integration, contract, UI, DLP and guardrail tests; pack authoring with `psc-pack` |
+| Local | Developer machine (Docker Desktop) | PostgreSQL + pgvector container; moto (S3, SQS; ADR-0010 amendment 11. LocalStack needs an account since March 2026); mock OIDC (Keycloak or mock server) for Cognito; **fake LLM** returning recorded responses; deliberately vulnerable target containers (e.g. OWASP Juice Shop) | Unit, integration, contract, UI, DLP and guardrail tests; pack authoring with `psc-pack` |
 | Dev (AWS) | Non-production account per cell | Real Cognito, KMS multi-region keys, S3 Object Lock (governance mode), Bedrock (dev account), testing account with single-AZ network | Cross-account STS, Bedrock behaviour and cost, key and audit mechanics, worker isolation, kill switch |
 | Staging | Production-like account | Same shape as production; synthetic tenants at pilot load | DAST, AI evaluation, isolation suite, load and DR drills, release gates |
 | Production | Cell accounts | Real tenants after ADR-0027 conditions | Smoke tests and monitoring only |
@@ -30,7 +30,7 @@ Bedrock calls in local tests use the fake LLM by default; real-model runs are ex
 |---|---|---|---|
 | Unit | Java modules, Python graphs/nodes, React components | JUnit 5, pytest, Vitest | CI, coverage ≥ 80% new code, 100% guard/authz paths (NFR-MNT-06) |
 | Module boundary | Spring Modulith-style architecture tests | ArchUnit / Modulith verification | CI: 0 illegal dependencies |
-| Integration | DB (Testcontainers), queues, S3 (LocalStack), Bedrock fake | Testcontainers, LocalStack | CI |
+| Integration | DB (Testcontainers), queues, S3 (moto; it enforces no AWS policies), Bedrock fake | Testcontainers, moto | CI |
 | Contract | OpenAPI and agent-tool schemas | Schema validation in CI; consumer-driven contract tests (portal ↔ Core, AI ↔ Core) | CI |
 | End-to-end | Customer journey on synthetic tenant | Playwright | Staging |
 | Pack | Schema, cross-reference, rule regression, compatibility | `psc-pack validate / lint / test / compat` | Pack pipeline (gates 18, 19) |

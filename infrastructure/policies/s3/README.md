@@ -31,9 +31,12 @@ than read, write and delete: versions, tags, ACLs and whatever S3 adds later. On
 
 The pipeline's own tests run each stage with only the object actions in the manifest (`evidence-collection/tests/pipeline/test_store_access.py`).
 
-## What the adapters in the evidence service must do (1.5c-2)
+## What the adapters must do (1.5c-2)
 
-- Sign the browser upload as `psc-upload`. Core creates that upload today, so Core must assume this role for it; signed
+Built in `pipeline/aws_s3.py` (ADR-0010 amendment 11), except the browser upload and the parser's output. Tested against
+an emulator that does not enforce these policies.
+
+- **Not built:** sign the browser upload as `psc-upload`. Core creates that upload today, so Core must assume this role for it; signed
   as `psc-core` it is refused.
 - Send `If-None-Match: *` with every write to intermediate and evidence. A retry whose first attempt had succeeded
   gets 412. The DLP stage cannot read evidence to check. Before the first `accepted` report it uses a new key
@@ -43,9 +46,11 @@ The pipeline's own tests run each stage with only the object actions in the mani
   `purpose` encryption context. Multipart uploads are refused.
 - Parser output: try `parsed-01` to `parsed-16` in turn. 412 means the name is taken (`ObjectExistsError`); 409
   `ConditionalRequestConflict` is a temporary error. **To decide:** the parser task has no role and gets one signed URL,
-  but nobody may list which name is free. Either the launcher signs all 16, or it writes the output itself.
+  but nobody may list which name is free. Either the launcher signs all 16, or it writes the output itself. It is decided with the
+  launcher; until then the parse stage does not start on AWS.
 - Report every storage error as `StoreUnavailableError`, so that it is tried again.
-- Expect 403, not 404, for a missing object, because the stages may not list the bucket.
+- Expect 403 `AccessDenied`, not 404, for a missing object, because the stages may not list the bucket. The code asks with
+  GET only, because the answer to a HEAD does not say why it was refused.
 
 ## Not covered
 
@@ -59,7 +64,7 @@ The pipeline's own tests run each stage with only the object actions in the mani
   stays for 30 days.
 - **Restoring deleted evidence.** Nobody may read an old version, so a restore within the 30 days needs an approved,
   temporary policy change. That procedure is still to be written. Alarm C-12 reports deletes. Taking the delete away from
-  the DLP stage, and leaving unrecorded objects to a clean-up job, is an alternative to decide with the adapters.
+  the DLP stage, and leaving unrecorded objects to a clean-up job, is an alternative still to be decided.
 - **The roles themselves.** The policies trust role names, and a role deleted and created again under the same name
   passes the Deny statements. Trust and permission policies of these roles are part of the boundary. Alarm C-06 watches them.
 - **Changes to the bucket itself** (policy, versioning, lifecycle, replication). IAM limits them; alarm C-05 reports them.

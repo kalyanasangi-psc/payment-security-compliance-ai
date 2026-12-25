@@ -150,3 +150,15 @@ Product-owner decision 2026-12-10 (minimal stack instead of Docling; evaluation 
 | Tesseract OCR | 5.5.5 (local, Homebrew); 5.3.4-1build5 (CI, Ubuntu 24.04 `tesseract-ocr`) | Apache-2.0 | Runtime system binary | Separate process, not linked; Leptonica (BSD-2-Clause) and image libraries come with the package |
 | Tesseract `eng` traineddata | 1:4.1.0-2 (CI `tesseract-ocr-eng`) | Apache-2.0 | Runtime data | English only |
 
+
+## 10. Increment 1.5c-2 additions — S3 and SQS adapters (2026-12-25)
+
+Product-owner decision 2026-12-25 (ADR-0010 amendment 11). Pinned in `evidence-collection/pyproject.toml` and `uv.lock`; passed the licence gate.
+
+| Component | Version | Licence | Scope | Note |
+|---|---|---|---|---|
+| botocore | 1.45.8 | Apache-2.0 | Runtime (evidence-collection) | AWS client library; `boto3` is not used at run time |
+| jmespath (MIT), python-dateutil (BSD-3-Clause), tzdata (Apache-2.0), urllib3 (MIT) | as locked | as named | Runtime (transitive of botocore) | — |
+| moto | 5.2.7 | Apache-2.0 | Tests only | AWS emulator, with boto3, cryptography, requests, werkzeug, responses, xmltodict and others as locked |
+| flask, flask-cors | 3.1.3, 6.0.5 | BSD-3-Clause, MIT | Tests only | For moto's HTTP server. Its `server` extra is not used: it brings many more packages, one (`regex`) outside the licence policy |
+| certifi | 2026.11.20 | MPL-2.0 | Tests only (transitive of requests) | Allowed with notice |

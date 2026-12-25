@@ -10,9 +10,11 @@ from pathlib import Path
 from typing import BinaryIO
 
 import pytest
+from aws_emulator import Aws
 from conftest import World
 from malicious_corpus import eicar, substituted_intermediate
 
+from psc_evidence.pipeline.aws_s3 import S3ObjectStore
 from psc_evidence.pipeline.local import LocalObjectStore
 from psc_evidence.pipeline.ports import Message, ObjectInfo, Stage, StoreUnavailableError
 from psc_evidence.pipeline.stages import STAGES, Pipeline, dlp, submit
@@ -26,7 +28,9 @@ _ROLES = {Stage.SCAN: "psc-scanner", Stage.PARSE: "psc-scanner", Stage.DLP: "psc
 class PolicyStore:
     """A store that refuses, and records, what the bucket policy refuses the role."""
 
-    def __init__(self, inner: LocalObjectStore, bucket: str, role: str, refused: list[str]) -> None:
+    def __init__(
+        self, inner: LocalObjectStore | S3ObjectStore, bucket: str, role: str, refused: list[str]
+    ) -> None:
         spec = next(b for b in json.loads(_MANIFEST.read_text())["buckets"] if b["name"] == bucket)
         self._actions = {
             a for g in spec["grants"] if g["principal"].endswith(f":role/{role}") for a in g["actions"]
@@ -52,7 +56,8 @@ class PolicyStore:
 
     def put(self, key: str, data: bytes, content_type: str) -> None:
         self._need("s3:PutObject")
-        if key in self._inner.keys():  # the policies refuse a write to an existing key
+        # The policies refuse a write to an existing key; the S3 store does so itself.
+        if isinstance(self._inner, LocalObjectStore) and key in self._inner.keys():
             self._refused.append(f"{self._name} overwrite")
             raise PermissionError("overwrite")
         self._inner.put(key, data, content_type)
@@ -98,6 +103,22 @@ def test_stages_need_no_more_than_the_bucket_policies(
     assert refused == []
     assert statuses[-1] == last
     assert world.quarantine.keys() == [] and world.intermediate.keys() == []
+
+
+def test_the_s3_stores_need_no_more_either(world: World, aws: Aws) -> None:
+    aws.add_tenant(world.tenant)
+    stores = {name: aws.store(name) for name in aws.buckets}
+    refused: list[str] = []
+    record = world.core.register(world.tenant, "text/csv", 8)
+    aws.upload(record.object_key, b"a,b\n1,2\n", "text/csv")
+    submit(world.pipeline, record.upload_id, record.object_key)
+    for stage in Stage:
+        message = world.queue.receive(stage)
+        assert message is not None
+        held = {n: PolicyStore(s, n, _ROLES[stage], refused) for n, s in stores.items()}
+        outcome = STAGES[stage](dataclasses.replace(world.pipeline, **held), message)  # type: ignore[arg-type]
+    assert outcome.status == "accepted" and refused == []
+    assert [len(aws.keys(name)) for name in ("quarantine", "intermediate", "evidence")] == [0, 0, 1]
 
 
 def _dlp_message(world: World, refused: list[str]) -> Message:

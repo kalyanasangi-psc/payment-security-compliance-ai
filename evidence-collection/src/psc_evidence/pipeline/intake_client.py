@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import http.client
 import json
+import logging
 import ssl
 from pathlib import Path
 from typing import Any
@@ -39,6 +40,7 @@ from psc_evidence.pipeline.ports import (
     Verdict,
 )
 
+_LOG = logging.getLogger(__name__)
 _MAX_RESPONSE = 64 * 1024
 _RETRYABLE = frozenset({408, 425, 429})
 _CONTENTION = "CONCURRENT_UPDATE"  # a 409 that decides nothing: the contract says retry
@@ -56,16 +58,39 @@ def client_context(ca_file: Path, cert_file: Path, key_file: Path) -> ssl.SSLCon
     return context
 
 
+def _require_verification(context: ssl.SSLContext) -> None:
+    if context.verify_mode is not ssl.CERT_REQUIRED or not context.check_hostname:
+        raise ValueError("the intake client requires server verification")
+
+
 class _CoreClient:
     """Posts JSON to Core's pipeline listener over mutual TLS."""
 
     def __init__(self, host: str, port: int, context: ssl.SSLContext, *, timeout: float = 30.0) -> None:
-        if context.verify_mode is not ssl.CERT_REQUIRED or not context.check_hostname:
-            raise ValueError("the intake client requires server verification")
+        _require_verification(context)
         self._host = host
         self._port = port
         self._context = context
         self._timeout = timeout
+
+    def use(self, context: ssl.SSLContext) -> None:
+        """Another context, for example with a renewed certificate."""
+        _require_verification(context)
+        self._context = context
+
+    def accepts_us(self) -> bool:
+        """Whether Core answers this worker's certificate. Connecting proves nothing: in TLS 1.3 a refusal
+        comes only with the first answer. Core refuses the empty report after it has checked the
+        certificate and before it looks at any upload; it does not audit it."""
+        try:
+            self._send(_PATH.format(upload=UUID(int=0), operation="failed"), {})
+        except IntakeRefusedError as e:
+            if e.code == "INVALID_REQUEST":
+                return True
+            _LOG.warning("core refuses this worker: %s", e.code)
+        except IntakeUnavailableError:
+            _LOG.warning("core intake unreachable")
+        return False
 
     def _send(self, path: str, body: dict[str, Any]) -> dict[str, Any]:
         """The answer's JSON object; raises as the ports say."""

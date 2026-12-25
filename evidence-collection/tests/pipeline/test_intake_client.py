@@ -57,12 +57,16 @@ def _leaf(directory: Path, ca: str, name: str, subject: str, san: str | None) ->
              cwd=directory)  # fmt: skip
 
 
+PROBE = "/internal/evidence/uploads/00000000-0000-0000-0000-000000000000/failed"
+
+
 @dataclass
 class Server:
     port: int
     pki: Path
     requests: list[dict[str, object]] = field(default_factory=list)
     responses: list[tuple[int, dict[str, object]]] = field(default_factory=list)
+    probe: tuple[int, dict[str, object]] = (400, {"code": "INVALID_REQUEST"})
 
 
 @pytest.fixture
@@ -84,6 +88,10 @@ def server(tmp_path: Path) -> Iterator[Server]:
     class Handler(BaseHTTPRequestHandler):
         def do_POST(self) -> None:  # noqa: N802 - http.server API
             length = int(self.headers.get("Content-Length", "0"))
+            if self.path == PROBE:  # as Core: refused before any upload is looked at, not recorded
+                self.rfile.read(length)
+                self._reply(*state.probe)
+                return
             peer = self.connection.getpeercert()  # type: ignore[attr-defined]
             subject = dict(item[0] for item in peer["subject"]) if peer else {}
             state.requests.append(
@@ -97,6 +105,9 @@ def server(tmp_path: Path) -> Iterator[Server]:
             status, body = (
                 state.responses.pop(0) if state.responses else (200, {"stage": "received", "changed": True})
             )
+            self._reply(status, body)
+
+        def _reply(self, status: int, body: dict[str, object]) -> None:
             payload = json.dumps(body).encode()
             self.send_response(status)
             self.send_header(
@@ -131,6 +142,26 @@ def _client(
         client_context(pki / f"{ca}.crt", pki / f"{cert}.crt", pki / f"{cert}.key"),
         timeout=5,
     )
+
+
+def test_a_worker_knows_whether_core_accepts_it(server: Server) -> None:
+    assert _client(server).accepts_us() and server.requests == []
+    assert not _client(server, cert="rogue").accepts_us()  # refused in the TLS handshake
+    for answer in (
+        (401, {"code": "PIPELINE_UNAUTHENTICATED"}),
+        (403, {"code": "PIPELINE_FORBIDDEN"}),
+        (503, {"code": "REVOCATION_STATUS_UNAVAILABLE"}),
+        (200, {"stage": "failed", "changed": True}),
+    ):
+        server.probe = answer
+        assert not _client(server).accepts_us()
+
+
+def test_a_new_context_must_verify_the_server_too(server: Server) -> None:
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+    context.check_hostname = False
+    with pytest.raises(ValueError):
+        _client(server).use(context)
 
 
 def test_operations_use_the_contract_paths_and_bodies(server: Server) -> None:

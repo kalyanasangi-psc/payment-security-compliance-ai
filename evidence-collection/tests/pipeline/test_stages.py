@@ -325,6 +325,39 @@ def test_an_undeletable_evidence_copy_is_reported(world: World, tmp_path: Path) 
     assert [(s, r) for s, _, r in world.queue.dead_letters] == [(Stage.DLP, "cleanup_failed")]
 
 
+def test_a_retry_never_reports_a_deleted_evidence_object(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Core refuses, the copy goes, its last clean-up step fails, and Core then accepts the retry."""
+    _, message = _to_dlp(world, b"a,b\n1,2\n")
+    view, delete = world.pipeline.intakes.dlp, world.evidence.delete
+    accepted, answers = view.accepted, [IntakeRefusedError("UNKNOWN_UPLOAD")]
+
+    def report(upload: UUID, cleaned: Any) -> Any:
+        if answers:
+            raise answers.pop()
+        return accepted(upload, cleaned)
+
+    lost = [True] * 10
+
+    def uncertain(key: str) -> None:
+        delete(key)
+        if lost:
+            lost.pop()
+            raise StoreUnavailableError("answer lost")
+
+    def queue_down(*_: object) -> None:
+        lost.clear()
+        raise QueueUnavailableError("down")
+
+    view.accepted = report  # type: ignore[method-assign]
+    monkeypatch.setattr(world.evidence, "delete", uncertain)
+    monkeypatch.setattr(world.queue, "dead_letter", queue_down)
+    assert dlp(world.pipeline, message).status == "accepted"
+    cleaned = world.core.uploads[message.upload_id].cleaned
+    assert cleaned is not None and world.evidence.keys() == [cleaned.object_key]
+
+
 def test_a_dlp_repeat_with_another_rule_set_is_quiet_after_acceptance(world: World) -> None:
     """Another worker accepts the upload; then Core is redeployed with a new rule set and refuses
     this worker's report before looking at the stage. The upload has its outcome."""

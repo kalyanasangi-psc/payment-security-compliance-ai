@@ -22,7 +22,7 @@ from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, BinaryIO, Literal, Protocol
+from typing import Any, BinaryIO, Literal, Protocol, cast
 from uuid import UUID, uuid4
 
 from psc_dlp import DlpResult, Ruleset, load, scan_seams, scan_structured, scan_text
@@ -77,6 +77,10 @@ CLASSIFICATION = "restricted"
 DLP_TOOL = "psc-dlp"
 # Refusals after which Core will not take a "failed" report for this upload from this identity.
 _NO_FAILED_REPORT = frozenset({"UNKNOWN_UPLOAD", "UPLOAD_TERMINAL", "PIPELINE_IDENTITY_NOT_PERMITTED"})
+# Core refuses the worker itself, for example its revoked certificate. That says nothing of the upload.
+_WORKER_REFUSED = frozenset(
+    {"PIPELINE_UNAUTHENTICATED", "PIPELINE_FORBIDDEN", "PIPELINE_IDENTITY_NOT_PERMITTED"}
+)
 # Refusals after which the message is dropped and the upload is not failed: it has its outcome
 # already, or the report contradicts what Core recorded (see _replayed).
 _REPLAY = frozenset({"STAGE_ORDER", "UPLOAD_TERMINAL", "CONFLICTING_OUTCOME", "ALREADY_ACCEPTED"})
@@ -140,6 +144,9 @@ class PipelineConfig:
     # The pinned Tesseract for images the parser exports (OCR runs in this process, after the
     # parser child exits). No usable binary: documents that need OCR are ocr_unavailable.
     ocr: OcrConfig = field(default_factory=OcrConfig)
+    # The queue delivers a message again if the stage raises (SQS). A stage that cannot reach Core then
+    # keeps the upload for the next delivery instead of giving it up.
+    redelivers: bool = False
 
 
 @dataclass
@@ -277,11 +284,31 @@ def transient_keys(upload_id: UUID, quarantine_key: str) -> tuple[str, list[str]
     return u.quarantine_key, [u.prefix + leaf for leaf in INTERMEDIATE_LEAVES]
 
 
+def message_for(quarantine_key: str) -> Message:
+    """The scan message for an object in the quarantine bucket; :class:`InvalidKeyError` or ValueError
+    if the key does not have Core's shape."""
+    parts = validate_key(quarantine_key).split("/")
+    if len(parts) != 3:
+        raise InvalidKeyError("quarantine key does not name an upload")
+    message = Message(UUID(parts[1]), quarantine_key)
+    _upload(message)
+    return message
+
+
+def tenant_of(message: Message) -> str:
+    """The tenant in the message's checked key; raises like :func:`message_for`."""
+    return _upload(message).tenant
+
+
+class KeepMessageError(Exception):
+    """Core knows nothing of the failure, and nothing was deleted: the message must stay queued."""
+
+
 # ---------- Stage entry points ----------
 
 
 def submit(p: Pipeline, upload_id: UUID, quarantine_key: str) -> None:
-    """The quarantine object exists (S3 event in 1.5c-2): start the scan stage."""
+    """The quarantine object exists (on AWS S3 sends the event itself): start the scan stage."""
     p.queue.send(Stage.SCAN, Message(upload_id, quarantine_key))
 
 
@@ -307,12 +334,17 @@ STAGES: dict[Stage, Callable[[Pipeline, Message], StageOutcome]] = {
 }
 
 
+class ReceivingQueue(StageQueue, Protocol):
+    def receive(self, stage: Stage) -> Message | None: ...
+
+
 def run_until_idle(p: Pipeline, max_messages: int = 100_000) -> list[StageOutcome]:
-    """Drains the local queues in stage order (the local runner; SQS consumers in 1.5c-2)."""
+    """Drains the local queues in stage order (the local runner; for SQS see ``aws_sqs.Consumer``)."""
+    queue = cast(ReceivingQueue, p.queue)
     outcomes: list[StageOutcome] = []
     while len(outcomes) < max_messages:
         for stage in Stage:
-            message = p.queue.receive(stage)
+            message = queue.receive(stage)
             if message is not None:
                 outcomes.append(STAGES[stage](p, message))
                 break
@@ -585,6 +617,7 @@ def _dlp_body(p: Pipeline, u: _Upload, intake: CoreIntake, cleanup: _Cleanup) ->
             # same content under another key) prove otherwise.
             if not unanswered or e.code in _SETTLED:
                 cleanup.evidence_key = None
+                stored, unanswered = None, False  # a retry must not report the deleted object
                 _drop_evidence(p, u, key)
             elif e.code in _REPLAY:
                 # Not passed to _fail, which would report the undecided object.
@@ -826,7 +859,8 @@ def _fail(
     is quiet only if the failure says nothing about the content (``by_chance``: something was down,
     or the object is gone already) or Core refused and audited the report itself (``refused``) for
     another reason than a hash that does not match.
-    Anything else, such as a changed file, contradicts the first run and alerts an operator."""
+    Anything else, such as a changed file, contradicts the first run and alerts an operator.
+    :class:`KeepMessageError` if Core cannot be told, or refuses this worker, and the queue delivers again."""
     quiet = by_chance or (refused is not None and refused not in _MISMATCH)
     if cleanup.handover is False:
         # Another run may have sent the next message, so the upload may be fine: an operator decides.
@@ -845,6 +879,11 @@ def _fail(
             except IntakeRefusedError as e:
                 answer = e.code
                 break
+    untold = answer is None and not reported and refused not in _NO_FAILED_REPORT
+    if p.config.redelivers and (untold or answer in _WORKER_REFUSED or refused in _WORKER_REFUSED):
+        if cleanup.evidence_key is not None:
+            _undecided_evidence(p, u, cleanup.evidence_key)
+        raise KeepMessageError(reason)
     if answer == "STAGE_ORDER" and cleanup.evidence_key is not None:
         _drop_evidence(p, u, cleanup.evidence_key)  # certainly not recorded
     # Passed after an unanswered report: probably by this very run, and then nobody has sent the
@@ -882,13 +921,14 @@ def _fail(
 def _drop_evidence(p: Pipeline, u: _Upload, key: str) -> None:
     """Deletes an evidence object that Core has not recorded."""
     if not best_effort(lambda: p.evidence.delete(key)):
-        p.queue.dead_letter(Stage.DLP, u.message(), "cleanup_failed")
+        # First the log: if the queue is down as well, nothing else would name the object.
         _LOG.error("ALERT upload %s: unrecorded evidence object %s remains", u.upload_id, key)
+        p.queue.dead_letter(Stage.DLP, u.message(), "cleanup_failed")
 
 
 def _undecided_evidence(p: Pipeline, u: _Upload, key: str) -> None:
-    p.queue.dead_letter(Stage.DLP, u.message(), "accepted_ambiguous")
     _LOG.error("ALERT upload %s: Core may or may not have recorded %s", u.upload_id, key)
+    p.queue.dead_letter(Stage.DLP, u.message(), "accepted_ambiguous")
 
 
 def _replayed(
