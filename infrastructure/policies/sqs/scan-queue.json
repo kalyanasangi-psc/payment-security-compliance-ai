@@ -1,0 +1,121 @@
+{
+  "Version": "2012-10-17",
+  "Id": "psc-scan-queue",
+  "Statement": [
+    {
+      "Sid": "QuarantineBucketEvents",
+      "Effect": "Allow",
+      "Principal": {
+        "Service": "s3.amazonaws.com"
+      },
+      "Action": "sqs:SendMessage",
+      "Resource": "arn:aws:sqs:${region}:${core_account_id}:${queue}",
+      "Condition": {
+        "ArnEquals": {
+          "aws:SourceArn": "arn:aws:s3:::${quarantine_bucket}"
+        },
+        "StringEquals": {
+          "aws:SourceAccount": "${core_account_id}"
+        }
+      }
+    },
+    {
+      "Sid": "Receiver",
+      "Effect": "Allow",
+      "Principal": {
+        "AWS": "arn:aws:iam::${core_account_id}:role/psc-scanner"
+      },
+      "Action": [
+        "sqs:ReceiveMessage",
+        "sqs:DeleteMessage",
+        "sqs:ChangeMessageVisibility"
+      ],
+      "Resource": "arn:aws:sqs:${region}:${core_account_id}:${queue}"
+    },
+    {
+      "Sid": "SendingByOthers",
+      "Effect": "Deny",
+      "Principal": "*",
+      "Action": "sqs:SendMessage",
+      "Resource": "arn:aws:sqs:${region}:${core_account_id}:${queue}",
+      "Condition": {
+        "ArnNotEquals": {
+          "aws:SourceArn": "arn:aws:s3:::${quarantine_bucket}"
+        }
+      }
+    },
+    {
+      "Sid": "ReceivingByOthers",
+      "Effect": "Deny",
+      "Principal": "*",
+      "Action": [
+        "sqs:ReceiveMessage",
+        "sqs:DeleteMessage",
+        "sqs:ChangeMessageVisibility"
+      ],
+      "Resource": "arn:aws:sqs:${region}:${core_account_id}:${queue}",
+      "Condition": {
+        "ArnNotEquals": {
+          "aws:PrincipalArn": "arn:aws:iam::${core_account_id}:role/psc-scanner"
+        }
+      }
+    },
+    {
+      "Sid": "OutsideTheCellsEndpoints",
+      "Effect": "Deny",
+      "Principal": "*",
+      "Action": [
+        "sqs:ReceiveMessage",
+        "sqs:DeleteMessage",
+        "sqs:ChangeMessageVisibility"
+      ],
+      "Resource": "arn:aws:sqs:${region}:${core_account_id}:${queue}",
+      "Condition": {
+        "StringNotEquals": {
+          "aws:SourceVpce": [
+            "${sqs_endpoint_ids}"
+          ]
+        }
+      }
+    },
+    {
+      "Sid": "PlaintextTransport",
+      "Effect": "Deny",
+      "Principal": "*",
+      "Action": "sqs:*",
+      "Resource": "arn:aws:sqs:${region}:${core_account_id}:${queue}",
+      "Condition": {
+        "Bool": {
+          "aws:SecureTransport": "false"
+        }
+      }
+    },
+    {
+      "Sid": "AdministrationByOthers",
+      "Effect": "Deny",
+      "Principal": "*",
+      "Action": [
+        "sqs:AddPermission",
+        "sqs:RemovePermission",
+        "sqs:SetQueueAttributes",
+        "sqs:DeleteQueue"
+      ],
+      "Resource": "arn:aws:sqs:${region}:${core_account_id}:${queue}",
+      "Condition": {
+        "ArnNotEquals": {
+          "aws:PrincipalArn": "arn:aws:iam::${core_account_id}:role/psc-iac-deployer"
+        }
+      }
+    },
+    {
+      "Sid": "PurgingAndMoving",
+      "Effect": "Deny",
+      "Principal": "*",
+      "Action": [
+        "sqs:PurgeQueue",
+        "sqs:StartMessageMoveTask"
+      ],
+      "Resource": "arn:aws:sqs:${region}:${core_account_id}:${queue}"
+    }
+  ]
+}

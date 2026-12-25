@@ -213,14 +213,17 @@ The authoritative repository uses the same algorithm over `knowledge_chunk` filt
 
 ### 8.1 Stage messages
 
-| Queue (FIFO, group = tenant) | Producer → consumer | Message |
+Standard queues with a dead-letter queue each; message group = tenant for `ingest.scanned` and `ingest.parsed` (ADR-0010 amendment 8). In AWS
+they are the `scan`, `parse` and `dlp` queues of `infrastructure/modules/sqs`.
+
+| Queue | Producer → consumer | Message |
 |---|---|---|
-| `ingest.received` | S3 event → scanner | `{objectKey, tenant, uploadId, source}` |
-| `ingest.scanned` | scanner → parser launcher | `{uploadId, verdict}` |
-| `ingest.parsed` | parser task (incl. OCR and embedded/hidden-content extraction) → DLP service | `{uploadId, parseOutputKey, parserVersion}` — the DLP service receives text and structured output only |
+| `ingest.received` | S3 event → scanner | The S3 event; the upload comes from the object key |
+| `ingest.scanned` | scanner → parser launcher | `{uploadId, quarantineKey, sha256}`; only clean files are sent |
+| `ingest.parsed` | parser task (incl. OCR and embedded/hidden-content extraction) → DLP service, sent by the parser launcher | `{uploadId, quarantineKey, intermediateKey, sha256, intermediateSha256}` — the DLP service receives text and structured output only |
 | `ingest.cleaned` | DLP → Core evidence API (HTTP) | Evidence record + provenance |
 
-The evidence API derives tenant and assessment from the server-side upload/job record keyed by `uploadId`/`jobId` and enforces one-time stage transitions; any tenant value in a message is ignored (ADR-0010 rev 3). Retries: each stage retries 3 times with backoff, then DLQ + operator alert; the upload status becomes `failed` (visible to the uploader). Parser tasks time out after 10 minutes.
+The evidence API derives tenant and assessment from the server-side upload/job record keyed by `uploadId`/`jobId` and enforces one-time stage transitions; any tenant value in a message is ignored (ADR-0010 rev 3). Retries: each stage tries 4 times with backoff, then reports the upload `failed` (visible to the uploader) and alerts an operator through the DLQ if it could not. If the stage itself dies, SQS delivers the message again, up to 3 deliveries (so at most 12 tries), and then moves it to the DLQ. The upload then has no outcome until the sweep reports it `failed` (ADR-0010 amendment 8; not built). Parser tasks time out after 10 minutes.
 
 ### 8.2 Collector interface
 

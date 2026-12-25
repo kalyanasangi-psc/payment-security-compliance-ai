@@ -1,0 +1,96 @@
+{
+  "Version": "2012-10-17",
+  "Id": "psc-dlp-dead-queue",
+  "Statement": [
+    {
+      "Sid": "Sender",
+      "Effect": "Allow",
+      "Principal": {
+        "AWS": "arn:aws:iam::${core_account_id}:role/psc-dlp-stage"
+      },
+      "Action": "sqs:SendMessage",
+      "Resource": "arn:aws:sqs:${region}:${core_account_id}:${queue}"
+    },
+    {
+      "Sid": "SendingByOthers",
+      "Effect": "Deny",
+      "Principal": "*",
+      "Action": "sqs:SendMessage",
+      "Resource": "arn:aws:sqs:${region}:${core_account_id}:${queue}",
+      "Condition": {
+        "ArnNotEquals": {
+          "aws:PrincipalArn": "arn:aws:iam::${core_account_id}:role/psc-dlp-stage"
+        }
+      }
+    },
+    {
+      "Sid": "Receiving",
+      "Effect": "Deny",
+      "Principal": "*",
+      "Action": [
+        "sqs:ReceiveMessage",
+        "sqs:DeleteMessage",
+        "sqs:ChangeMessageVisibility"
+      ],
+      "Resource": "arn:aws:sqs:${region}:${core_account_id}:${queue}"
+    },
+    {
+      "Sid": "OutsideTheCellsEndpoints",
+      "Effect": "Deny",
+      "Principal": "*",
+      "Action": [
+        "sqs:SendMessage",
+        "sqs:ReceiveMessage",
+        "sqs:DeleteMessage",
+        "sqs:ChangeMessageVisibility"
+      ],
+      "Resource": "arn:aws:sqs:${region}:${core_account_id}:${queue}",
+      "Condition": {
+        "StringNotEquals": {
+          "aws:SourceVpce": [
+            "${sqs_endpoint_ids}"
+          ]
+        }
+      }
+    },
+    {
+      "Sid": "PlaintextTransport",
+      "Effect": "Deny",
+      "Principal": "*",
+      "Action": "sqs:*",
+      "Resource": "arn:aws:sqs:${region}:${core_account_id}:${queue}",
+      "Condition": {
+        "Bool": {
+          "aws:SecureTransport": "false"
+        }
+      }
+    },
+    {
+      "Sid": "AdministrationByOthers",
+      "Effect": "Deny",
+      "Principal": "*",
+      "Action": [
+        "sqs:AddPermission",
+        "sqs:RemovePermission",
+        "sqs:SetQueueAttributes",
+        "sqs:DeleteQueue"
+      ],
+      "Resource": "arn:aws:sqs:${region}:${core_account_id}:${queue}",
+      "Condition": {
+        "ArnNotEquals": {
+          "aws:PrincipalArn": "arn:aws:iam::${core_account_id}:role/psc-iac-deployer"
+        }
+      }
+    },
+    {
+      "Sid": "PurgingAndMoving",
+      "Effect": "Deny",
+      "Principal": "*",
+      "Action": [
+        "sqs:PurgeQueue",
+        "sqs:StartMessageMoveTask"
+      ],
+      "Resource": "arn:aws:sqs:${region}:${core_account_id}:${queue}"
+    }
+  ]
+}
