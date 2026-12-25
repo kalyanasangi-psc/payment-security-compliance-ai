@@ -249,6 +249,10 @@ carries the fingerprint too. In-process calls with no pipeline caller have neith
 
 ## 4. Errors (problem+json, RFC 9457)
 
+**Readiness.** A worker asks whether Core accepts its certificate by posting `{}` to `failed` for the all-zero upload id.
+Core answers 400 `INVALID_REQUEST` once the certificate has been accepted; it is not audited and touches no upload. It
+does not prove that the identity may call the stage's operations.
+
 | Status | `code` | When | Audited |
 | --- | --- | --- | --- |
 | 400 | `INVALID_REQUEST` | malformed JSON, unknown field, missing required field, unknown enum value, non-UUID `uploadId` | no (never reaches the intake) |

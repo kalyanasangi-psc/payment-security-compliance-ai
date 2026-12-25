@@ -28,12 +28,16 @@ The account's root user is the exception: AWS documents it as the way back in wh
 
 ## What the queue code in the evidence service must do (1.5c-2)
 
+Built in `pipeline/aws_sqs.py` (ADR-0010 amendment 11). Tested against an emulator that does not enforce these policies.
+
 - **Scan queue:** read the S3 event, ignore S3's test event, and take the upload from the object key (which S3
   URL-encodes). Refuse an event that names another bucket.
-- **While working:** extend the time the message stays hidden. SQS allows 12 hours in total.
+- **While working:** extend the time the message stays hidden. SQS allows 12 hours in total. The code stops after
+  one hour (parse: two).
 - **When sending to parse and DLP:** set the tenant as message group. It comes from the checked object key.
 - **When giving up:** send the message with its reason to the stage's own dead-letter queue, then delete the original.
-  At the scan stage send only the upload id, object key and reason, not S3's event.
+  At the scan stage send only the upload id, object key and reason, not S3's event. Of a
+  message that cannot be read, send only the reason.
 - **Never log S3's event.** It holds the uploader's IP address.
 - **Duplicates:** SQS may deliver any message twice, and S3 may send an event twice. The stages handle this (ADR-0010
   amendment 9), except two runs of one stage at the same time, which the hidden time must prevent.

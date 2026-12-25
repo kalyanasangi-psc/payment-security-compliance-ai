@@ -8,6 +8,12 @@ skip-dirs:
   - "**/node_modules/.cache"
   - "**/.venv"
   - "knowledge-base"
+scan:
+  skip-files:
+    # The AWS emulator (moto, tests only), in its installed package: two published test keys and an
+    # example value that looks like an access key id.
+    - "**/.venv/lib/python*/site-packages/moto/moto_proxy/*.key"
+    - "**/.venv/lib/python*/site-packages/moto/ec2/models/elastic_network_interfaces.py"
 license:
   # Gate policy derived from LICENSING_REGISTER: forbidden -> CRITICAL, restricted -> HIGH.
   forbidden: [AGPL-1.0, AGPL-3.0, SSPL-1.0, BUSL-1.1, CC-BY-NC-1.0, CC-BY-NC-2.0, CC-BY-NC-3.0, CC-BY-NC-4.0, Commons-Clause]

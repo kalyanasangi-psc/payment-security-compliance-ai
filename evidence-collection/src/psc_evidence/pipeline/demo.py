@@ -126,11 +126,14 @@ def _run_against_core(args: argparse.Namespace, scanner: ClamdScanner) -> int:
     samples = {name: (data, content_type) for name, data, content_type in _samples()}
     manifest = json.loads(args.manifest.read_text(encoding="utf-8"))
     engine = EngineDlp()
+    intakes = https_intakes(args)
+    clients = (intakes.scanner, intakes.parser, intakes.dlp)
+    if not all(isinstance(client, HttpsCoreIntake) and client.accepts_us() for client in clients):
+        print("Core does not accept a stage's certificate", file=sys.stderr)
+        return 1
     with tempfile.TemporaryDirectory(prefix="psc-demo-") as root:
         stores = [LocalObjectStore(Path(root) / n) for n in ("quarantine", "intermediate", "evidence")]
-        pipeline = Pipeline(
-            stores[0], stores[1], stores[2], LocalStageQueue(), scanner, https_intakes(args), engine
-        )
+        pipeline = Pipeline(stores[0], stores[1], stores[2], LocalStageQueue(), scanner, intakes, engine)
         for entry in manifest:
             data, content_type = samples[entry["sample"]]
             upload_id = UUID(entry["uploadId"])
