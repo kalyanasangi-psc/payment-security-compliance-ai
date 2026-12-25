@@ -72,7 +72,7 @@ final class EvidenceFlow {
     String hash = sha256("synthetic-original-" + uploadId);
     intake.received(uploadId, hash, SIZE);
     intake.scanned(uploadId, "scanner-1.0.0", Verdict.CLEAN, null);
-    intake.parsed(uploadId, "parser-1.0.0", intermediate(uploadId));
+    intake.parsed(uploadId, "parser-1.0.0", intermediate(uploadId), hash);
     return hash;
   }
 

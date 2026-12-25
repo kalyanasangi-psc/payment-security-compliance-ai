@@ -1,6 +1,6 @@
 # Internal pipeline contract (Core intake)
 
-Status: **draft for review**, increment 1.5c-1 | ADR-0010 rev 3 (amendment 3 pending), ADR-0034 (listener pattern)
+Status: **draft for review**, increment 1.5c-1 | ADR-0010 rev 3 (amendments 1–7), ADR-0034 (listener pattern)
 
 This is the HTTP contract between the evidence pipeline stages (scanner, parser, DLP) and Core's
 `EvidenceIntake`. It is internal: it is **not** part of `openapi-core.yaml`, it is served only on
@@ -78,7 +78,7 @@ row. Each call maps to one `EvidenceIntake` method (backend `com.psc.core.eviden
 | --- | --- | --- | --- |
 | `received` | scanner | `received(uploadId, sha256, sizeBytes)` | `{"sha256": "<64 lower-case hex>", "sizeBytes": <int ≥ 1, ≤ declared size>}` |
 | `scanned` | scanner | `scanned(uploadId, scannerVersion, verdict, reason)` | `{"scannerVersion": "<tool version>", "verdict": "clean" \| "rejected", "reason": "<code>"}`; `reason` only (and required) when `rejected` |
-| `parsed` | parser | `parsed(uploadId, parserVersion, intermediateSha256)` | `{"parserVersion": "<tool version>", "intermediateSha256": "<64 lower-case hex of the intermediate object the parser wrote>"}`; both required. Core records the hash; a replay with another hash is `409 CONFLICTING_OUTCOME` |
+| `parsed` | parser | `parsed(uploadId, parserVersion, intermediateSha256, originalSha256)` | `{"parserVersion": "<tool version>", "intermediateSha256": "<64 lower-case hex of the intermediate object the parser wrote>", "originalSha256": "<64 lower-case hex of the original bytes the parser read>"}`; all required. Core records the hash; a replay with another hash is `409 CONFLICTING_OUTCOME` |
 | `accepted` | dlp | `accepted(uploadId, cleaned)` | see below |
 | `rejected` | parser (`stage: "parse"` only), dlp (`stage: "dlp"` only) | `rejected(uploadId, stage, reason, originalSha256)` | `{"stage": "parse" \| "dlp", "reason": "<code>", "originalSha256": "<64 lower-case hex>"}`; `originalSha256` is required and must equal the hash recorded on receipt (`409 ORIGINAL_HASH_MISMATCH` otherwise); only that hash is kept. Another stage for the caller is 403: no identity may record a verdict for a stage it did not run |
 | `failed` | scanner, parser, dlp | `failed(uploadId, reason)` | `{"reason": "<code>"}` (processing failure, not a content verdict) |
@@ -108,7 +108,7 @@ versions are `^[A-Za-z0-9][A-Za-z0-9._+:-]{0,63}$`; transformation `step` is one
 `<tenant>/<upload>/` prefix; `categories` ≤ 64 and `transformations` ≤ 32 entries. A DLP result of
 "rejected" is reported through `rejected` with `stage: "dlp"`, never through `accepted`.
 
-`originalSha256` is required on `accepted` and on `rejected` and must equal the hash the scanner
+`originalSha256` is required on `parsed`, `accepted` and `rejected` and must equal the hash the scanner
 reported in `received` (the hash of the bytes it scanned). Otherwise the report is refused with
 `409 ORIGINAL_HASH_MISMATCH` (audited, with the reporting identity). This detects content that
 changed between scan and parse when the parser and DLP stages are honest (scan-to-parse TOCTOU,
@@ -145,9 +145,17 @@ when every stage is honest. What they rely on, and what they do not cover:
 - Only the parser may write the intermediate prefix and only the DLP stage the evidence prefix
   (IAM and bucket policy, 1.5c-2); otherwise anyone with write access can replace an object between
   stages.
+- Forged stage messages cannot get content accepted that was not scanned, because `parsed` names the original the
+  parser read (ADR-0010 amendment 7). They can still make an upload fail or leave its original undeleted.
+- The binding starts at the scan, not at the upload. A file replaced before the scan is scanned and accepted
+  normally, and the provenance names the original uploader.
+- The hashes do not cover the object's content type. Rewriting the same bytes with another type changes how the
+  parser reads them, which can cost the DLP stage context (a CSV read as plain text loses its column names).
 
 **1.5c-2 residual: quarantine-object pinning.** The quarantine object is read by key, and nothing
-yet stops it being overwritten between the scan and the parse; the hash checks detect it. Reading a
+yet stops it being overwritten between the scan and the parse; the parse stage's hash check detects it.
+The DLP stage does not read the original and passes on the scanner's hash (ADR-0010 amendment 6), so a
+swap after the parse goes unnoticed; it cannot change the evidence. Reading a
 fixed S3 `VersionId` is not possible, because the bucket is unversioned (ADR-0010). Whether the
 bucket can refuse overwrites depends on S3 supporting create-only browser form uploads, which AWS
 does not document: to be tested in the dev account (`infrastructure/policies/s3/README.md`). The
@@ -212,7 +220,7 @@ carries the fingerprint too. In-process calls with no pipeline caller have neith
 | 409 | `UPLOAD_TERMINAL` | upload already accepted, rejected or failed | yes |
 | 409 | `CONFLICTING_OUTCOME` | a different report for a stage already reported | yes |
 | 409 | `INVALID_INPUT` | a field fails the intake's format checks (hash, version, reason, classification, rule-set version, key prefix, rejected DLP outcome) | yes |
-| 409 | `ORIGINAL_HASH_MISMATCH` | `accepted` or `rejected` names an original other than the one scanned (recorded on receipt) | yes |
+| 409 | `ORIGINAL_HASH_MISMATCH` | `parsed`, `accepted` or `rejected` names an original other than the one scanned (recorded on receipt) | yes |
 | 409 | `INPUT_HASH_MISMATCH` | `accepted` names an input other than the intermediate the parser reported | yes |
 | 409 | `INTERMEDIATE_HASH_MISSING` | `accepted` for an upload parsed before V12 (no recorded intermediate hash) | yes |
 | 409 | `SIZE_EXCEEDS_DECLARED` | received size larger than the declared upload size | yes |

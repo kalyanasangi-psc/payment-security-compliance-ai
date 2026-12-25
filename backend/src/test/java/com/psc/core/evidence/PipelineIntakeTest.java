@@ -214,7 +214,12 @@ class PipelineIntakeTest extends IntegrationTest {
 
   private static Map<String, Object> parsedBody(UUID uploadId) {
     return body(
-        "parserVersion", "parser-1.0.0", "intermediateSha256", EvidenceFlow.intermediate(uploadId));
+        "parserVersion",
+        "parser-1.0.0",
+        "intermediateSha256",
+        EvidenceFlow.intermediate(uploadId),
+        "originalSha256",
+        original(uploadId));
   }
 
   private static String fingerprint(TestCa.Issued issued) throws Exception {
@@ -385,6 +390,51 @@ class PipelineIntakeTest extends IntegrationTest {
   }
 
   @Test
+  void theParserMustHaveReadTheScannedOriginal() throws Exception {
+    UUID uploadId = EvidenceFlow.upload(world.manager, assessmentId, "SDS-1.1");
+    status(scanner.report(uploadId, "received", received(uploadId)), 200);
+    Map<String, Object> swapped = new LinkedHashMap<>(parsedBody(uploadId));
+    swapped.put("originalSha256", EvidenceFlow.sha256("swapped-after-scan"));
+    // Out of order with a wrong hash: the stage code wins, so no hash oracle.
+    assertThat(status(parser.report(uploadId, "parsed", swapped), 409).path("code").asString())
+        .isEqualTo("STAGE_ORDER");
+    status(
+        scanner.report(
+            uploadId, "scanned", body("scannerVersion", "clamav-1.4.3", "verdict", "clean")),
+        200);
+
+    // Another original than the scanned one: 409, audited, and nothing recorded.
+    assertThat(status(parser.report(uploadId, "parsed", swapped), 409).path("code").asString())
+        .isEqualTo("ORIGINAL_HASH_MISMATCH");
+    assertThat(
+            Fixtures.count(
+                "SELECT count(*) FROM psc.audit_event WHERE subject_id = ? AND outcome = 'denied'"
+                    + " AND action = 'evidenceUploadParsed'"
+                    + " AND details ->> 'reason' = 'ORIGINAL_HASH_MISMATCH'"
+                    + " AND details ->> 'identity' = 'parser'",
+                uploadId.toString()))
+        .isEqualTo(1);
+    Map<String, Object> missing = new LinkedHashMap<>(parsedBody(uploadId));
+    missing.remove("originalSha256");
+    assertThat(parser.report(uploadId, "parsed", missing).statusCode()).isEqualTo(400);
+    Map<String, Object> malformed = new LinkedHashMap<>(parsedBody(uploadId));
+    malformed.put("originalSha256", "ABC");
+    assertThat(status(parser.report(uploadId, "parsed", malformed), 409).path("code").asString())
+        .isEqualTo("INVALID_INPUT");
+    assertThat(stage(uploadId)).isEqualTo("scanned");
+
+    status(parser.report(uploadId, "parsed", parsedBody(uploadId)), 200);
+    // A replay is a no-op; one that names another original is a conflicting report.
+    assertThat(
+            status(parser.report(uploadId, "parsed", parsedBody(uploadId)), 200)
+                .path("changed")
+                .asBoolean())
+        .isFalse();
+    assertThat(status(parser.report(uploadId, "parsed", swapped), 409).path("code").asString())
+        .isEqualTo("CONFLICTING_OUTCOME");
+  }
+
+  @Test
   void theDlpInputMustBeTheParsersRecordedOutput() throws Exception {
     UUID tenant = world.tenant.id();
     UUID uploadId = EvidenceFlow.upload(world.manager, assessmentId, "SDS-1.1");
@@ -395,15 +445,21 @@ class PipelineIntakeTest extends IntegrationTest {
         200);
 
     // parsed needs the intermediate hash: missing is 400, malformed is refused by the intake.
-    assertThat(
-            parser.report(uploadId, "parsed", body("parserVersion", "parser-1.0.0")).statusCode())
-        .isEqualTo(400);
+    Map<String, Object> noHash = new LinkedHashMap<>(parsedBody(uploadId));
+    noHash.remove("intermediateSha256");
+    assertThat(parser.report(uploadId, "parsed", noHash).statusCode()).isEqualTo(400);
     assertThat(
             status(
                     parser.report(
                         uploadId,
                         "parsed",
-                        body("parserVersion", "parser-1.0.0", "intermediateSha256", "ABC")),
+                        body(
+                            "parserVersion",
+                            "parser-1.0.0",
+                            "intermediateSha256",
+                            "ABC",
+                            "originalSha256",
+                            original(uploadId))),
                     409)
                 .path("code")
                 .asString())
@@ -423,7 +479,9 @@ class PipelineIntakeTest extends IntegrationTest {
                             "parserVersion",
                             "parser-1.0.0",
                             "intermediateSha256",
-                            EvidenceFlow.sha256("other-output"))),
+                            EvidenceFlow.sha256("other-output"),
+                            "originalSha256",
+                            original(uploadId))),
                     409)
                 .path("code")
                 .asString())

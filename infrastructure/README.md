@@ -248,8 +248,6 @@ are guarded against destruction.
 
 - **Exports and reports need another bucket.** The API gives browsers download links for them (`getExport`, `getReport`).
   The evidence bucket refuses requests from outside the cell, and no API returns evidence objects themselves.
-- **The DLP stage's code does not fit yet.** It reads the quarantined original, which ADR-0010 and the policy refuse.
-  This blocks the S3 adapters (`policies/s3/README.md`).
 - **The 24-hour limit is not met by S3 alone.** A one-day rule can take about 48 hours or more. The pipeline deletes
   files when processing ends. For stuck uploads, a sweep in the evidence service is still to be built (ADR-0010 amendment 5).
 - **No copy in the DR region yet** (ADR-0024 rev 4). A decision is needed before the gate 22 drill.

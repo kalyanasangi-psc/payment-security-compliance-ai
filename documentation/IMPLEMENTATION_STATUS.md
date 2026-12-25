@@ -145,18 +145,31 @@ Pre-requisites still open: B-03 launch geography (needed for 1.7), ADR-0014 IaC 
 - Deleting the L3 branch after #18 closed #19 instead of retargeting it, because the repository does not delete merged branches automatically. The branch was restored, #19 reopened and retargeted to `main`, and its CI re-run passed before the merge.
 - For the later PRs, each next PR was retargeted to `main` before its base branch was deleted. All 1.7 branches are deleted.
 
-### Increment 1.7 I1, part 5 — Evidence storage module: **Committed locally, not merged (2026-12-25)**
+### 1.5c-2 preparation — The DLP stage no longer reads the original; the parser reports which one it read: **Committed locally, not merged (2026-12-25)**
+
+| Item | Result |
+|---|---|
+| Decision | ADR-0010 amendments 6 and 7, approved 2026-12-25 |
+| Change | The DLP stage reports the scanner's hash from the message instead of hashing the quarantined original again. Core compares it with the recorded hash, as before. **Amendment 7:** `parsed` also carries the hash of the original the parser read, and Core refuses another one than the scanned original. No migration |
+| Given up | An original swapped or deleted after the parse no longer fails the upload. It cannot change the evidence |
+| Still open | Forged queue messages can make uploads fail or leave an original behind. The `sqs` module must restrict who sends to and receives from each queue, or messages must be signed (TM-65). Someone who can overwrite the quarantined file could replace it before the scan (wrong uploader in the provenance) or change its content type (ADR-0010 amendment 7, residuals) |
+| Also fixed | A repeated `accepted` report wrote the evidence object again, which the bucket policy refuses. Now only the report is repeated. A lock conflict in Core (`CONCURRENT_UPDATE`) was taken as a final refusal although the contract says to retry, and could delete an evidence object that Core then recorded; it is retried now, and after an unanswered report nothing is deleted before Core has recorded the failure. A first write that worked but reported an error no longer blocks the retry |
+| Tests | `test_store_access.py` runs each stage with only the object actions of the reviewed S3 manifest, on success and failure paths; it fails on the old code. The old test for a swap before DLP now checks that the swapped bytes never reach the evidence. New: a forged original hash is refused by Core, on acceptance and on rejection; a message without a hash fails. The attack from the review (original replaced after the scan, forged parse message) is refused by Core at `parsed`, in Python and Java |
+| Security review | `security-reviewer`: amendment 6: 1 medium (unscanned content through forged messages; closed by amendment 7), 1 low-medium (an original can be left behind; recorded), 3 low, fixed, and 1 note on the test double's check order, not changed. Amendment 7: no way found to get unscanned content accepted; 1 medium (the deleted evidence object above, older code), fixed; 4 low, fixed, except the content type, which is recorded as a residual. These last fixes were not reviewed again |
+| Checks | Every `make ci` target passed locally, in parallel parts. The backend suite (595 tests, one of them end to end with the real Python stages) broke off once, because a second local test run deleted its result files; run again alone, it passed. The evidence collection suite (181 tests) and the document, infrastructure, secret and code scans passed again after the last fixes. Not run: GitHub CI, anything against AWS |
+
+### Increment 1.7 I1, part 5 — Evidence storage module: **Merged (2026-12-25; PR #65, merge `7c850da`)**
 
 | Item | Result |
 |---|---|
 | Scope | `infrastructure/modules/s3-evidence`: the quarantine, intermediate and evidence buckets of ADR-0010. Nothing is created in AWS |
 | Bucket policies | `infrastructure/policies/s3`, checked by `s3_policy_lint.py` (exact Deny statements, fixed holders of the most sensitive rights, matching key rights) and `s3_render_check.py`. Everyone but the named pipeline roles is refused; object requests come only through the cell's S3 endpoints, except browser uploads |
 | Approved with the plan | ADR-0010 amendment 5: S3 lifecycle rules cannot delete within 24 hours, so the pipeline and a sweep do it. **The sweep is not built**, so FR-ING-09 is not met for stuck uploads |
-| **Blocks 1.5c-2: DLP reads the original** | `stages.py` lets the DLP stage hash the quarantined original again. ADR-0010 and the bucket policy do not allow that read; the quarantine key would, because intermediate uses the same key. Proposed: use the scan's hash from the message. That removes a check, so the product owner decides (`infrastructure/policies/s3/README.md`) |
+| DLP read of the original | Found here, fixed in the entry above (ADR-0010 amendment 6) |
 | Open decisions | How evidence reaches the DR region (ADR-0024 rev 4), before gate 22; browser POST or signed PUT if S3 cannot refuse overwrites for POST; who restores deleted evidence, and whether the DLP stage keeps its delete right |
 | `iac-check` | Checks the modules side by side. Tried with a stub that fails: each failure is reported and the exit code is 1 |
 | Tests | 20 mocked runs (18 refused inputs), 17 linter and render tests, 3 rendered policies match the templates |
-| Security review | `security-reviewer`: 0 critical, 1 high, 3 medium, 7 low. High: the DLP read, above, recorded as open. Fixed or documented: quarantine reads and deletes limited to the cell's endpoints (M1), limits of delete and restore written down and alarm C-12 specified (M2), pipeline and IaC roles added to C-06 (M3), all low points. The second review found 3 low points of wording, all fixed; nothing else new |
+| Security review | `security-reviewer`: 0 critical, 1 high, 3 medium, 7 low. High: the DLP stage's code read the original, which the policy refuses; fixed in the entry above. Fixed or documented: quarantine reads and deletes limited to the cell's endpoints (M1), limits of delete and restore written down and alarm C-12 specified (M2), pipeline and IaC roles added to C-06 (M3), all low points. The second review found 3 low points of wording, all fixed; nothing else new |
 | Checks | The `make ci` targets ran locally, in parallel parts, except the format check of `ci-cd/scripts`, which the local runner left out; the first GitHub CI run failed on it, and it is fixed: backend 594 tests, AI service 482, evidence collection 163. The machine was overloaded: one malicious-file test and one diagram timed out and passed when repeated. Infrastructure and document checks ran again after the review fixes. Not run: GitHub CI, anything against AWS |
 
 ### Increment 1.7 I1, part 4 — Tokens and packs signed with P-256 (D-23): **Merged (2026-12-24; PR #64, merge `7bd8e0e`)**

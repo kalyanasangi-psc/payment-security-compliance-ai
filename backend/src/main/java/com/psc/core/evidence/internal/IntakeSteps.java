@@ -137,21 +137,28 @@ class IntakeSteps {
   }
 
   @Transactional
-  public Result parsed(UUID uploadId, String parserVersion, String intermediateSha256) {
+  public Result parsed(
+      UUID uploadId, String parserVersion, String intermediateSha256, String originalSha256) {
     Upload u = lock(uploadId);
     require(
         validVersion(parserVersion)
             && intermediateSha256 != null
-            && SHA256.matcher(intermediateSha256).matches(),
+            && SHA256.matcher(intermediateSha256).matches()
+            && originalSha256 != null
+            && SHA256.matcher(originalSha256).matches(),
         "INVALID_INPUT");
     if ("parsed".equals(u.stage())) {
       require(
           parserVersion.equals(u.parserVersion())
-              && intermediateSha256.equals(u.intermediateSha256()),
+              && intermediateSha256.equals(u.intermediateSha256())
+              && originalSha256.equals(u.receivedSha256()),
           "CONFLICTING_OUTCOME");
       return unchanged(u);
     }
     requireStage(u, "scanned");
+    // Binds the intermediate to the scanned original (ADR-0010 amendment 7): without it, forged
+    // stage messages could pass off unscanned content under the scanned file's hash.
+    requireScannedOriginal(u, originalSha256);
     store.markParsed(uploadId, parserVersion, intermediateSha256);
     return applied(PARSED, uploadId, "parsed", Map.of());
   }
