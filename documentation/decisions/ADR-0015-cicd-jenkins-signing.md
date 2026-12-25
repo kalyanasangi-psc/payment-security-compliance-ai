@@ -37,3 +37,13 @@ There is no Jenkins controller yet (it arrives with increment 1.7), so pull requ
 - Requiring the check before merge is a repository setting (branch protection on `main`) that the owner must turn on.
 - Updating a pinned action or scanner is a manual change; no update bot is configured.
 
+## Amendment 2 — GitHub's CI builds and scans the parser image (approved 2026-12-25)
+
+| Status | **Approved** 2026-12-25 by the product owner, with the plan for ADR-0010 amendment 14. This approves only the amendment |
+|---|---|
+| Changes | Amendment 1, point 3 ("no image build") |
+
+The job `parser-image` builds the image of the parser tasks, checks, tests and scans it, on every pull request, on `main` and weekly.
+**It does not push or sign:** the workflow still has no credentials and only reads the repository. What it builds is thrown away, except for the SBOM.
+Signing and promotion stay with Jenkins. It is a workflow of its own (`parser-image.yml`) because Alpine's updates stop it until the lock file follows. Merging does not
+depend on it until the owner makes it a required check. GitHub stops weekly runs of a public repository after 60 days without activity.

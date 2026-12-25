@@ -306,7 +306,9 @@ cluster. The launcher's pods need a Pod Identity association with its session ta
 **To confirm in the dev account**
 - **First, and before any real file:** who signs the downloads of image layers, so that `ReadImageLayers` can be limited to that identity (ADR-0010
   amendment 13, the open way out). Then try to get data out with keys of a foreign account.
-- A task starts and pulls its image with these endpoints, without a log configuration, and `/work` is writable for user 10001.
+- A task starts and pulls its image with these endpoints, without a log configuration, and `/work` is writable for user 10001, together with the
+  read-only file system.
+- Alpine's name lookup works behind the DNS Firewall. It asks for IPv4 and IPv6 at once and is stricter than Debian's about odd answers.
 - The execution role's condition on the VPC holds for Fargate's own pull, and a task in another network gets no image.
 - The links work through the gateway endpoint; a link of another role, another bucket and an unsigned request are refused.
 - From inside a task nothing else answers: other DNS names, public addresses, the core VPC, another task.

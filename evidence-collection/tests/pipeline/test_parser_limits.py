@@ -228,6 +228,11 @@ attempt("connect", lambda: socket.create_connection(("127.0.0.1", 9), timeout=1)
 attempt("dns", lambda: socket.getaddrinfo("example.invalid", 443))
 attempt("subprocess", lambda: subprocess.run(["/bin/echo", "x"], check=False))
 attempt("system", lambda: os.system("true"))
+def interpreter():
+    import _interpreters
+    _interpreters.create()
+attempt("interpreter", interpreter)
+attempt("renamed", lambda: sys.audit("import", "x._interpreters", None, None, None, None))
 handles = []
 def many_files():
     for _ in range(64):
@@ -249,6 +254,8 @@ def test_sandbox_blocks_network_processes_and_files() -> None:
         "dns": "blocked",
         "subprocess": "blocked",
         "system": "blocked",
+        "interpreter": "blocked",
+        "renamed": "blocked",
         "files": "oserror",
     }
 

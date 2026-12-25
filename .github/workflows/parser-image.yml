@@ -1,0 +1,81 @@
+# The image of the isolated parser tasks (ADR-0010 amendment 14, ADR-0015 amendment 2): built, checked,
+# tested and scanned, never pushed or signed. Apart from ci.yml, because an update of Alpine stops it until
+# packages.lock follows. As there: no secrets, a read-only token, no pull_request_target.
+name: parser-image
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+  # Weekly on main: new weaknesses in the packages appear without a change of ours.
+  schedule:
+    - cron: '17 4 * * 1'
+
+permissions:
+  contents: read
+
+concurrency:
+  # Only a pull request's superseded runs are cancelled; every other run has a group of its own.
+  group: parser-image-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: true
+
+env:
+  # Keep in step with ci.yml.
+  TRIVY_VERSION: 0.76.2
+  TRIVY_SHA256: bc0fc726e017b8927a62b2d3531d7a84ee01769daf5c99ed866dced54089fdbf
+  SYFT_VERSION: 1.57.2
+  SYFT_SHA256: ad92bd3ec1b94a3df01d4d0aec199afa9c42b72e86da436ff5f837914d32706b
+
+jobs:
+  parser-image:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: '0.13.10'
+
+      - name: Scanners (pinned and checksum-verified)
+        run: |
+          set -euo pipefail
+          bin="$HOME/.local/bin"
+          mkdir -p "$bin" "$RUNNER_TEMP/dl"
+          cd "$RUNNER_TEMP/dl"
+          fetch() { # url sha256 file
+            curl -fsSL --retry 3 -o "$3" "$1"
+            echo "$2  $3" | sha256sum --check --strict -
+          }
+          fetch "https://github.com/aquasecurity/trivy/releases/download/v${TRIVY_VERSION}/trivy_${TRIVY_VERSION}_Linux-64bit.tar.gz" "$TRIVY_SHA256" trivy.tgz
+          fetch "https://github.com/anchore/syft/releases/download/v${SYFT_VERSION}/syft_${SYFT_VERSION}_linux_amd64.tar.gz" "$SYFT_SHA256" syft.tgz
+          tar -xzf trivy.tgz -C "$bin" trivy
+          tar -xzf syft.tgz -C "$bin" syft
+          echo "$bin" >> "$GITHUB_PATH"
+
+      # Fargate runs the tasks on x86 (modules/parser, runtime_platform).
+      - name: Build, check, test and scan the image
+        run: make parser-image PARSER_ARCH=amd64
+
+      - name: The launcher with the image (S3 emulator)
+        working-directory: evidence-collection
+        env:
+          PSC_PARSER_IMAGE: psc-parser
+        run: |
+          set -euo pipefail
+          uv run --frozen pytest -rs tests/pipeline/test_parser_image.py | tee result.txt
+          if grep -q skipped result.txt; then echo "a test was skipped"; exit 1; fi
+
+      - name: SBOM of the image
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: parser-image-sbom
+          path: build/sbom/parser-image.cdx.json
+          if-no-files-found: ignore
+          retention-days: 14

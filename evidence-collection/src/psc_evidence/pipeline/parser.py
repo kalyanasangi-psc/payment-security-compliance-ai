@@ -750,8 +750,11 @@ def validate_document(doc: object, max_units: int = ParserLimits().max_units) ->
 # ---------- Child process ----------
 
 
-def _deny(event: str, _args: tuple[object, ...]) -> None:
-    if event.startswith(_BLOCKED_EVENTS):
+def _deny(event: str, args: tuple[object, ...]) -> None:
+    # Another interpreter would not have this hook. Creating one raises no event, importing its module does.
+    if event.startswith(_BLOCKED_EVENTS) or (
+        event == "import" and str(args[0]).rpartition(".")[2] == "_interpreters"
+    ):
         raise PermissionError(f"blocked in the parser sandbox: {event}")
 
 
