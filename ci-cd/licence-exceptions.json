@@ -40,6 +40,78 @@
       "reason": "ClamAV malware scanner for the evidence pipeline (ADR-0010 stage 2, increment 1.5c). Unmodified upstream container image (Cisco Talos official build; the multi-arch clamav/clamav-debian variant of docker.io/clamav/clamav, which has no arm64 manifest), run as a separate process in its own container and used only over the clamd TCP socket protocol (INSTREAM); never linked, imported or bundled into our artefacts. GPL section 3 source offer: corresponding source at https://github.com/Cisco-Talos/clamav for the tagged release, kept with this image reference. Signature databases (Cisco Talos) are distributed under their own terms, recorded in LICENSING_REGISTER. A new image version, a modified image or any in-process use needs a new review.",
       "approvedBy": "Product owner (chat, increment 1.5c)",
       "date": "2026-12-07"
+    },
+    {
+      "package": "apk:libgcc",
+      "version": "15.2.0-r9",
+      "licence": "GPL-2.0-or-later AND LGPL-2.1-or-later",
+      "reason": "GPL-3.0-or-later with the GCC Runtime Library Exception 3.1 (read in GCC 15's libgcc2.c, libgomp.h and the libstdc++ manual); Alpine's field does not name the exception. It lets programs compiled with GCC be combined with the library under terms of one's choice. Unmodified shared library. Parser image only (ADR-0010 amendment 14), run by ourselves and not handed to customers; that would need a new review. Pending the general legal confirmation (LICENSING_REGISTER).",
+      "approvedBy": "Product owner (approved plan, parser image)",
+      "date": "2026-12-25"
+    },
+    {
+      "package": "apk:libstdc++",
+      "version": "15.2.0-r9",
+      "licence": "GPL-2.0-or-later AND LGPL-2.1-or-later",
+      "reason": "GPL-3.0-or-later with the GCC Runtime Library Exception 3.1 (read in GCC 15's libgcc2.c, libgomp.h and the libstdc++ manual); Alpine's field does not name the exception. It lets programs compiled with GCC be combined with the library under terms of one's choice. Unmodified shared library. Parser image only (ADR-0010 amendment 14), run by ourselves and not handed to customers; that would need a new review. Pending the general legal confirmation (LICENSING_REGISTER).",
+      "approvedBy": "Product owner (approved plan, parser image)",
+      "date": "2026-12-25"
+    },
+    {
+      "package": "apk:libgomp",
+      "version": "15.2.0-r9",
+      "licence": "GPL-2.0-or-later AND LGPL-2.1-or-later",
+      "reason": "GPL-3.0-or-later with the GCC Runtime Library Exception 3.1 (read in GCC 15's libgcc2.c, libgomp.h and the libstdc++ manual); Alpine's field does not name the exception. It lets programs compiled with GCC be combined with the library under terms of one's choice. Unmodified shared library. Parser image only (ADR-0010 amendment 14), run by ourselves and not handed to customers; that would need a new review. Pending the general legal confirmation (LICENSING_REGISTER).",
+      "approvedBy": "Product owner (approved plan, parser image)",
+      "date": "2026-12-25"
+    },
+    {
+      "package": "apk:xz-libs",
+      "version": "5.8.5-r0",
+      "licence": "GPL-2.0-or-later AND 0BSD AND Public-Domain AND LGPL-2.1-or-later",
+      "reason": "Alpine's field covers all of XZ Utils. The package holds only liblzma, which is 0BSD (its header lzma.h says so); the GPL and LGPL parts belong to tools that are not in the image. Parser image only (ADR-0010 amendment 14), run by ourselves and not handed to customers; that would need a new review. Pending the general legal confirmation (LICENSING_REGISTER).",
+      "approvedBy": "Product owner (approved plan, parser image)",
+      "date": "2026-12-25"
+    },
+    {
+      "package": "apk:libbz2",
+      "version": "1.0.8-r6",
+      "licence": "bzip2-1.0.6",
+      "reason": "BSD-style permissive licence (LICENSE of bzip2 1.0.8 read); the policy does not know its SPDX name. Parser image only (ADR-0010 amendment 14), run by ourselves and not handed to customers; that would need a new review. Pending the general legal confirmation (LICENSING_REGISTER).",
+      "approvedBy": "Product owner (approved plan, parser image)",
+      "date": "2026-12-25"
+    },
+    {
+      "package": "apk:libpng",
+      "version": "1.6.59-r0",
+      "licence": "Libpng",
+      "reason": "PNG Reference Library License 2, permissive (read in png.h); the policy does not know its SPDX name. Parser image only (ADR-0010 amendment 14), run by ourselves and not handed to customers; that would need a new review. Pending the general legal confirmation (LICENSING_REGISTER).",
+      "approvedBy": "Product owner (approved plan, parser image)",
+      "date": "2026-12-25"
+    },
+    {
+      "package": "apk:libjpeg-turbo",
+      "version": "3.1.3-r0",
+      "licence": "BSD-3-Clause AND IJG AND Zlib",
+      "reason": "IJG licence for the libjpeg library, permissive; a distributed product must name the Independent JPEG Group in its documentation (LICENSE.md read). Parser image only (ADR-0010 amendment 14), run by ourselves and not handed to customers; that would need a new review. Pending the general legal confirmation (LICENSING_REGISTER).",
+      "approvedBy": "Product owner (approved plan, parser image)",
+      "date": "2026-12-25"
+    },
+    {
+      "package": "apk:tiff",
+      "version": "4.7.2-r0",
+      "licence": "libtiff",
+      "reason": "Permissive licence of its own (read in tiffio.h): notices stay, the authors' names are not used for advertising. Parser image only (ADR-0010 amendment 14), run by ourselves and not handed to customers; that would need a new review. Pending the general legal confirmation (LICENSING_REGISTER).",
+      "approvedBy": "Product owner (approved plan, parser image)",
+      "date": "2026-12-25"
+    },
+    {
+      "package": "apk:leptonica",
+      "version": "1.87.0-r0",
+      "licence": "custom",
+      "reason": "BSD-2-Clause text (read in allheaders.h); Alpine names it 'custom'. Parser image only (ADR-0010 amendment 14), run by ourselves and not handed to customers; that would need a new review. Pending the general legal confirmation (LICENSING_REGISTER).",
+      "approvedBy": "Product owner (approved plan, parser image)",
+      "date": "2026-12-25"
     }
   ]
 }

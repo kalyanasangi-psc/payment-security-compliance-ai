@@ -65,6 +65,7 @@ class Ecs:
     ocr: OcrConfig | None = None
     stop_code: str | None = "EssentialContainerExited"
     image_missing: bool = False
+    image: str | None = None  # the parser image: a container of it instead of a process (Linux only)
     before_start: Callable[[], None] = lambda: None
     calls: list[tuple[str, dict[str, Any]]] = field(default_factory=list)
     processes: dict[str, subprocess.Popen[bytes]] = field(default_factory=dict)
@@ -90,6 +91,9 @@ class Ecs:
         }
         log = self.root.parent / f"task-{len(self.logs)}.log"
         self.logs.append(log)
+        if self.image:
+            self.processes[answer["tasks"][0]["taskArn"]] = self._container(environment, log)
+            return answer
         with log.open("wb") as out:
             self.processes[answer["tasks"][0]["taskArn"]] = subprocess.Popen(  # noqa: S603 - fixed argv
                 [sys.executable, "-I", "-c", self.program or _PARSER, self.aws.url, json.dumps(options)],
@@ -98,6 +102,21 @@ class Ecs:
                 stderr=out,
             )
         return answer
+
+    def _container(self, environment: dict[str, str], log: Path) -> subprocess.Popen[bytes]:
+        """With the restrictions of the real task, but on this machine's network, where the emulator is."""
+        given = {name: value for name, value in environment.items() if name.startswith("PSC_")}
+        command = ["docker", "run", "--rm", "--network", "host", "--read-only", "--cap-drop", "ALL"]
+        command += ["--security-opt", "no-new-privileges", "--ulimit", "nofile=1024:1024", "--memory", "8g"]
+        for name in given:
+            command += ["--env", name]
+        with log.open("wb") as out:
+            return subprocess.Popen(  # noqa: S603 - fixed argv
+                [*command, str(self.image), "--emulator", self.aws.url],
+                env=given | {name: os.environ[name] for name in ("PATH", "HOME") if name in os.environ},
+                stdout=out,
+                stderr=out,
+            )
 
     def describe_tasks(self, **call: Any) -> dict[str, Any]:
         self.calls.append(("describe_tasks", call))

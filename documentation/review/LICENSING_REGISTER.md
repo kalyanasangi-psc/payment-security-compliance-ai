@@ -162,3 +162,17 @@ Product-owner decision 2026-12-25 (ADR-0010 amendment 11). Pinned in `evidence-c
 | moto | 5.2.7 | Apache-2.0 | Tests only | AWS emulator, with boto3, cryptography, requests, werkzeug, responses, xmltodict and others as locked |
 | flask, flask-cors | 3.1.3, 6.0.5 | BSD-3-Clause, MIT | Tests only | For moto's HTTP server. Its `server` extra is not used: it brings many more packages, one (`regex`) outside the licence policy |
 | certifi | 2026.11.20 | MPL-2.0 | Tests only (transitive of requests) | Allowed with notice |
+
+## 11. The parser image (2026-12-25)
+
+Product-owner decision 2026-12-25 (ADR-0010 amendment 14). 29 unmodified Alpine 3.25 packages; versions in `evidence-collection/parser-image/packages.lock`, checked by
+`licence_gate.py --apk`. The exceptions are recorded per version in `ci-cd/licence-exceptions.json`. **Pending the general legal confirmation. They cover running
+the image ourselves, not handing it to customers.**
+
+| Packages | Licence | Note |
+|---|---|---|
+| libgcc, libstdc++, libgomp | GPL-3.0-or-later with the GCC Runtime Library Exception 3.1 | Exception by approval; Alpine's field omits the GCC exception. Texts read in GCC's sources |
+| xz-libs | 0BSD for liblzma, the only content | Exception by approval; the GPL and LGPL parts are tools that are not in the package |
+| libbz2, libpng, libjpeg-turbo, tiff, leptonica | bzip2, PNG Reference Library 2, IJG with BSD-3-Clause and Zlib, libtiff, BSD-2-Clause | Permissive; exceptions because the gate does not know the names. Texts read in the packages' headers or upstream |
+| ca-certificates-bundle | MPL-2.0 AND MIT | Allowed with notice |
+| The other 19 (Python, OpenSSL, musl, Tesseract and others) | MIT, BSD, Apache-2.0, PSF-2.0, Zlib | Allowed |

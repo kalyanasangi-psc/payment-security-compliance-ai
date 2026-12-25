@@ -52,7 +52,7 @@ def _env(job: Any) -> dict[str, str]:
         "PSC_QUARANTINE_BUCKET": Q,
         "PSC_INTERMEDIATE_BUCKET": M,
         "PSC_PARSE_JOB": text,
-    }
+    } | {name: os.environ[name] for name in ("TMPDIR",) if name in os.environ}  # as the parser image sets it
 
 
 def test_the_links_go_to_the_two_buckets_over_tls() -> None:

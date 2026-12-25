@@ -3,8 +3,9 @@
 
 Reads licences of every installed dependency (npm via license-checker-rseidelsohn, Python via
 pip-licenses), normalises them to SPDX identifiers and checks them against
-ci-cd/licence-policy.json. Unknown, restricted and forbidden licences fail unless an approved
-exception exists. Usage: licence_gate.py <npm-dir>... --python <service-dir>...
+ci-cd/licence-policy.json. For the parser image (--apk) it reads Alpine's package database.
+Unknown, restricted and forbidden licences fail unless an approved exception exists.
+Usage: licence_gate.py <npm-dir>... --python <service-dir>... --cyclonedx <sbom>... --apk <database>...
 """
 
 from __future__ import annotations
@@ -148,13 +149,23 @@ def cyclonedx_packages(sbom: Path) -> list[tuple[str, str, str]]:
     return rows
 
 
+def apk_packages(database: Path) -> list[tuple[str, str, str]]:
+    rows = []
+    for entry in database.read_text(encoding="utf-8").strip().split("\n\n"):
+        fields = dict(line.split(":", 1) for line in entry.splitlines() if line[:2] in ("P:", "V:", "L:"))
+        rows.append((f"apk:{fields['P']}", fields["V"], fields.get("L", "UNKNOWN")))
+    return rows
+
+
 def main(argv: list[str]) -> int:
-    npm_dirs, py_dirs, sboms, target = [], [], [], None
+    npm_dirs, py_dirs, sboms, apks, target = [], [], [], [], None
     for arg in argv:
         if arg == "--python":
             target = py_dirs
         elif arg == "--cyclonedx":
             target = sboms
+        elif arg == "--apk":
+            target = apks
         else:
             (target if target is not None else npm_dirs).append(ROOT / arg)
     failures, warnings, notices, total = [], [], [], 0
@@ -187,6 +198,12 @@ def main(argv: list[str]) -> int:
                 warnings.append(line)
             else:
                 failures.append(line)
+    for database in apks:
+        for name, version, lic in apk_packages(database):
+            total += 1
+            v = verdict(lic)
+            if v != "allowed" and not excepted(name, version, lic):
+                (notices if v == "notice" else failures).append(f"{v.upper():10} {name}@{version} — {lic}")
     print(f"Licence gate: {total} packages checked, {len(failures)} not allowed, {len(warnings)} internal-tooling warnings")
     for f in sorted(failures):
         print("  " + f)

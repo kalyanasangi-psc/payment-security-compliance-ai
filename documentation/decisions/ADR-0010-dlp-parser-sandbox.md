@@ -1,6 +1,6 @@
 # ADR-0010 — Untrusted content pipeline: quarantine, scanner, microVM parser, independent DLP stage
 
-| Status | **Approved** 2026-11-30 at Checkpoint B (D-03, `planning/APPROVAL_DECISIONS.md`) · rev 3 · amendments 1–3 approved 2026-12-07, amendment 4 on 2026-12-10, amendment 5 on 2026-12-24, amendments 6–13 on 2026-12-25 |
+| Status | **Approved** 2026-11-30 at Checkpoint B (D-03, `planning/APPROVAL_DECISIONS.md`) · rev 3 · amendments 1–3 approved 2026-12-07, amendment 4 on 2026-12-10, amendment 5 on 2026-12-24, amendments 6–14 on 2026-12-25 |
 |---|---|
 | Sources | P07-S35, P09-S49, C-06, C-07, R-06 |
 
@@ -481,9 +481,43 @@ buckets, whose endpoints refuse them. If the identity cannot be named, this desi
   pipeline must check the signature before it sets the digest.
 - **GuardDuty** can add a container of its own to Fargate tasks. Exclude this cluster when `detection` is built.
 - **No flow logs or resolver logs yet.** They come with `detection`.
-- **The image does not exist yet.** It must hold `python` with the evidence service and Tesseract, and a directory `/work` that belongs
+- **The image** is built since amendment 14. It must hold `python` with the evidence service and Tesseract, and a directory `/work` that belongs
   to user 10001 and is declared as a volume, because AWS otherwise gives it to root. A task without a
   writable directory ends with the exit code for wrong settings, so three tenants in a row stop the stage (amendment 12).
 
 **Cost once applied** (Frankfurt list prices of 2026-12, before tax and data): about 79 USD a month per cell for the endpoints (two for ECR here, one
 for ECS in the core VPC, three zones each), and about 0.09 USD per hour of a running task.
+
+## Amendment 14 — The parser image (approved 2026-12-25)
+
+| Status | **Approved** 2026-12-25 by the product owner, with the plan |
+|---|---|
+| Closes | The image left open in amendments 12 and 13. Push and signature stay open (`registry` module, Jenkins) |
+
+1. **Source: Alpine 3.25,** supported until November 2028. Both candidates were built and scanned on 2026-12-25. The same image from Debian 13 packages had
+   68 High or Critical entries without a fix, some of them in the XML parser that reads uploads, and its Tesseract brings curl, Kerberos, LDAP and
+   libxml2 along. The one from Alpine had none, and both read the same from 20 synthetic documents. This was a one-time comparison on an ARM machine with
+   Trivy's database of that day; its raw results were not kept.
+2. **Contents.** The final stage starts from nothing and receives 29 packages, `pypdf` and the parser's own modules. No shell, package manager or other
+   program than Python and Tesseract. A file that takes over the program still has Python itself, so this makes an attack harder and is no boundary.
+   The boundary is the task and its network.
+3. **Python 3.14 for the parser,** because Alpine 3.25 has no 3.13. The rest of the evidence service stays on 3.13. The parser's tests and gate #28's
+   corpus run inside the image, under Docker's equivalents of the task's restrictions, except for two tests that need the launcher or the DLP stage, and
+   the corpus items that are not about parsing.
+4. **Exact versions** in `packages.lock`. Alpine removes old versions, so its updates stop the build until the lock file follows.
+5. **Checks** (`make parser-image`): the finished image holds only the listed packages and files, and its settings are those of the task
+   definition; licences; vulnerability scan, and that the scanner saw every package; SBOM; tests. Packages' files are compared with the hashes in Alpine's
+   database, `pypdf` with its wheel, compiled files with their sources. A CI job of its own runs them, also weekly (ADR-0015 amendment 2).
+6. **Licences.** Nine packages have recorded exceptions (`LICENSING_REGISTER.md` §11). They hold while we run the image ourselves. Giving it to customers
+   is distribution and needs a new review.
+
+**Residuals.**
+- **No findings does not mean no weaknesses.** For Alpine the scanner knows only those with a fix. Known without one: CVE-2026-137992 in `libexpat` up to
+  2.11.0, about attribute declarations. They need a DOCTYPE, where our parser stops; the child's limits are the second line. Every change of
+  the lock file includes a look for others by hand.
+- **Not proven on Fargate:** that `/work` gets its owner together with a read-only file system, and Alpine's name lookup behind the DNS Firewall.
+- **Not reproducible bit for bit,** because old packages disappear. Digest and SBOM say what was built.
+- **Whoever takes over the build, or changes the image later, could forge** the package database together with the files. The check finds mistakes and
+  accidental changes. **To settle before the image is signed:** expected hashes kept outside the image. The build's own Python is not locked to a
+  version, only signed by Alpine.
+- The open way out of amendment 13 is unchanged.

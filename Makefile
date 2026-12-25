@@ -27,7 +27,7 @@ SBOM_DIR := build/sbom
 CLAMAV_IMAGE = $(shell sed -n 's/^ *image: *\([^ ]*clamav[^ ]*@sha256:[0-9a-f]*\) *$$/\1/p' compose.yaml)
 DEMO_CLAMD_PORT ?= 13310
 
-.PHONY: help bootstrap ocr-check lint test packs infra-check iac-check secrets sast sca licences sbom docs-check ci clean audit-verify provenance-verify pipeline-demo
+.PHONY: help bootstrap ocr-check lint test packs infra-check iac-check secrets sast sca licences sbom docs-check ci parser-image clean audit-verify provenance-verify pipeline-demo
 
 help:
 	@echo "bootstrap  install hooks and dependencies"
@@ -36,6 +36,7 @@ help:
 	@echo "infra-check  infrastructure policy linters and their self-tests (no cloud access)"
 	@echo "iac-check  infrastructure code: rules, format, validation, mocked tests (no cloud access)"
 	@echo "ci         ocr-check lint test packs infra-check iac-check secrets sast sca licences sbom docs-check"
+	@echo "parser-image  build, check, test and scan the image of the parser tasks (Docker; own CI job)"
 	@echo "pipeline-demo  synthetic uploads through scan, parse and DLP (ClamAV in docker, in-memory Core)"
 
 bootstrap:
@@ -90,6 +91,7 @@ infra-check:
 	python3 -I ci-cd/scripts/sqs_policy_lint.py
 	python3 -I ci-cd/scripts/tests/test_parser_policy_lint.py
 	python3 -I ci-cd/scripts/parser_policy_lint.py
+	python3 -I ci-cd/scripts/tests/test_parser_image_check.py
 	cd ai-orchestrator && $(UV) run --frozen --quiet python -I ../ci-cd/scripts/tests/test_k8s_policy_lint.py
 	cd ai-orchestrator && $(UV) run --frozen --quiet python -I ../ci-cd/scripts/k8s_policy_lint.py
 	cd ai-orchestrator && $(UV) run --frozen --quiet python -I ../ci-cd/scripts/tests/test_scan_exceptions_lint.py
@@ -135,6 +137,38 @@ docs-check:
 
 ci: ocr-check lint test packs infra-check iac-check secrets sast sca licences sbom docs-check
 	@echo "make ci: all gates passed"
+
+# The image of the parser tasks (ADR-0010 amendment 14): built, checked, tested in itself, scanned. Not
+# pushed or signed. Not part of `ci`: Alpine's updates would stop it (parser-image/README.md, Updating).
+# DOCKER_BUILD_FLAGS: e.g. --add-host, where the builder cannot resolve names. PARSER_ARCH: what CI expects.
+PARSER_IMAGE := psc-parser
+PARSER_DIR := build/parser-image
+PARSER_ARCH ?= $(shell $(DOCKER) version --format '{{.Server.Arch}}')
+DOCKER_BUILD_FLAGS ?=
+# As in modules/parser, without any network.
+PARSER_LIMITS := --network none --read-only --cap-drop ALL --security-opt no-new-privileges --ulimit nofile=1024:1024 --memory 4g
+parser-image:
+	mkdir -p $(PARSER_DIR) $(SBOM_DIR)
+	cd evidence-collection && $(DOCKER) build $(DOCKER_BUILD_FLAGS) -f parser-image/Dockerfile --target parser -t $(PARSER_IMAGE) .
+	$(DOCKER) save $(PARSER_IMAGE) -o $(PARSER_DIR)/image.tar
+	python3 -I ci-cd/scripts/parser_image_check.py $(PARSER_DIR)/image.tar --architecture $(PARSER_ARCH) --apk-database $(PARSER_DIR)/apk-installed
+	python3 -I ci-cd/scripts/licence_gate.py --apk $(PARSER_DIR)/apk-installed
+	$(TRIVY) image --config ci-cd/trivy.yaml --scanners vuln,secret --quiet --input $(PARSER_DIR)/image.tar
+	$(TRIVY) image --config ci-cd/trivy.yaml --scanners vuln --quiet --format json --list-all-pkgs --exit-code 0 --input $(PARSER_DIR)/image.tar --output $(PARSER_DIR)/scan.json
+	python3 -I ci-cd/scripts/parser_image_check.py $(PARSER_DIR)/image.tar --scan-report $(PARSER_DIR)/scan.json
+	# The scanner must know weaknesses for this Alpine release: with an old libexpat it has to find some.
+	mkdir -p $(PARSER_DIR)/old/lib/apk/db $(PARSER_DIR)/old/etc
+	sed -n 's/^alpine-release \([0-9.]*\)-r.*/\1/p' evidence-collection/parser-image/packages.lock > $(PARSER_DIR)/old/etc/alpine-release
+	sed '/^P:libexpat$$/,/^V:/s/^V:.*/V:2.2.0-r0/' $(PARSER_DIR)/apk-installed > $(PARSER_DIR)/old/lib/apk/db/installed
+	code=0; $(TRIVY) rootfs --config ci-cd/trivy.yaml --scanners vuln --quiet --exit-code 7 $(PARSER_DIR)/old > $(PARSER_DIR)/old.txt || code=$$?; [ $$code = 7 ] && grep -q libexpat $(PARSER_DIR)/old.txt || { echo "the scanner finds nothing in an old libexpat (exit code $$code)"; exit 1; }
+	$(SYFT) scan docker-archive:$(PARSER_DIR)/image.tar -q -o cyclonedx-json=$(SBOM_DIR)/parser-image.cdx.json
+	cd evidence-collection && $(DOCKER) build $(DOCKER_BUILD_FLAGS) -f parser-image/Dockerfile --target test -t $(PARSER_IMAGE)-test .
+	# The tests must run on the very files that were checked above.
+	layer() { $(DOCKER) image inspect $$1 --format '{{index .RootFS.Layers 0}}'; }; first=$$(layer $(PARSER_IMAGE)) && [ -n "$$first" ] && [ "$$first" = "$$(layer $(PARSER_IMAGE)-test)" ] || { echo "the test image is built on another image"; exit 1; }
+	$(DOCKER) run --rm $(PARSER_LIMITS) --entrypoint python $(PARSER_IMAGE)-test -I -S /test/tests/parser_image/compiled.py
+	$(DOCKER) run --rm $(PARSER_LIMITS) $(PARSER_IMAGE)-test
+	# A wrong start must end with 2, the platform's fault: no settings, root, /work of somebody else.
+	for user in 10001:10001 0:0 10002:10002; do code=0; $(DOCKER) run --rm $(PARSER_LIMITS) --user $$user $(PARSER_IMAGE) || code=$$?; [ $$code = 2 ] || { echo "user $$user: exit code $$code"; exit 1; }; done
 
 # Audit verifier against a running database (ADR-0017 amendment 1); needs PSC_DB_URL,
 # PSC_DB_AUDIT_VERIFIER_PASSWORD and PSC_AUDIT_ANCHOR_DIR. CI covers it in AuditMerkleIntegrationTest.

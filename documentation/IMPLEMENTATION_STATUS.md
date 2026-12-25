@@ -145,7 +145,22 @@ Pre-requisites still open: B-03 launch geography (needed for 1.7), ADR-0014 IaC 
 - Deleting the L3 branch after #18 closed #19 instead of retargeting it, because the repository does not delete merged branches automatically. The branch was restored, #19 reopened and retargeted to `main`, and its CI re-run passed before the merge.
 - For the later PRs, each next PR was retargeted to `main` before its base branch was deleted. All 1.7 branches are deleted.
 
-### Increment 1.7 I1, part 7 — Parser module: **Committed locally, not merged (2026-12-25)**
+### 1.5c-2 preparation — The parser image: **Committed locally, not merged (2026-12-25)**
+
+| Item | Result |
+|---|---|
+| Scope | `evidence-collection/parser-image`: the image of the isolated parser tasks, from 29 Alpine 3.25 packages, `pypdf` and ten of our modules, without a shell. In `parser.py` the audit hook now also refuses a second interpreter. Built, checked, tested and scanned by `make parser-image` and a CI job of its own. Not pushed, not signed, nothing on AWS |
+| Decision | ADR-0010 amendment 14 and ADR-0015 amendment 2, approved 2026-12-25 with the plan |
+| Requirement | FR-ING-03 (sandboxed parsing), gates #24 and #28 in part |
+| Python | 3.14 in the image, 3.13 in the rest of the service. `pyproject.toml` stays at 3.13 although the plan said to allow both: the shared DLP library would have to follow, and the image does not use that field |
+| Known weakness | CVE-2026-137992 (`libexpat` 2.11.0, no fix yet). Our parser refuses the DOCTYPE it needs. The scanner does not show Alpine's unfixed ones |
+| **Open before any real file** | The way out in amendment 13 (AWS's image-layer bucket), unchanged |
+| Not built | `registry` module, push and signature, `live/` roots, the launcher's deployment, the other services' images |
+| Tests | **On ARM only; x86, which Fargate uses, is built first in CI.** In the image: 211 passed, 2 left out (they need the launcher or the DLP stage), under Docker's equivalents of the task's limits. 69 compiled files compared with their sources. Self-tests of the image check: 14. The scanner reported no weakness, and found those of an old `libexpat` put there on purpose. **Not run yet:** launcher, real container and S3 emulator together (4 tests, Linux only, in CI) |
+| Security review | `security-reviewer`, two reviews. First: 0 high, 3 medium (the check trusted names instead of contents; compiled files were not compared; names with `..`), 11 low. Second, of the fixes: 0 high, 0 medium, 6 low. All fixed, except expected hashes kept outside the image: recorded in amendment 14, to settle before the image is signed. The fixes to the second review were not reviewed again |
+| Checks | Every `make ci` target passed locally, in parallel parts: evidence collection 776 passed, 7 skipped (they need Linux). `test_matching_is_linear_on_adversarial_input` in `libs/psc-dlp` exceeded its time limit once while everything ran at once, and passed alone. Backend, frontend, AI service, packs, infrastructure modules, dependency scan and SBOM ran before the review fixes, which did not touch them. Not run: anything against AWS |
+
+### Increment 1.7 I1, part 7 — Parser module: **Merged (2026-12-25; PR #72, merge `3312d83`)**
 
 | Item | Result |
 |---|---|
@@ -155,7 +170,7 @@ Pre-requisites still open: B-03 launch geography (needed for 1.7), ADR-0014 IaC 
 | Policies | `infrastructure/policies/iam` (first roles in IaC) and `policies/endpoints`, checked by `parser_policy_lint.py` (exact statements) and `parser_render_check.py`, which also fixes the whole container definition |
 | Launcher | Stops tasks older than 22 minutes, about once a minute (the plan said 17; review finding on differing clocks). A task without a writable directory now counts as a platform fault |
 | **Open before any real file** | A taken-over task could give away its own file through AWS's image-layer bucket (amendment 13). Can only be closed once the dev account shows who signs those downloads |
-| Not built | The image: base image, licences, scanning and a CI job need a plan. Then `registry`, the `live/` roots and the launcher's deployment |
+| Not built | The image (built since, see above), `registry`, the `live/` roots and the launcher's deployment |
 | Cost once applied | About 79 USD a month per cell for endpoints, plus the running tasks (amendment 13) |
 | Tests | `modules/parser`: 29 mocked runs (21 refused inputs). Linter and render checks with their self-tests (9), new rules of `iac_lint.py` (the parser module is closed: every resource must be listed), the storage module's two new refused inputs, and tests for old tasks, a missing writable directory and an unusable certificate |
 | Security review | `security-reviewer`, two reviews. First: 1 high (the open way out above; recorded, cannot be fixed without AWS), 3 medium (a wrong image would have failed every upload; checks that did not look at what the resources use; resource types the linter missed), 9 low. Second, of the fixes: 0 high, 3 medium (a DNS block limited to one query type and policies on the role itself would have passed; the way out is not named in gate #28), 8 low. Fixed or recorded, except gate #28, whose wording needs the product owner. The fixes to the second review were not reviewed again |

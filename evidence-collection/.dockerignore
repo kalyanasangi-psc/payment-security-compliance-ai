@@ -1,0 +1,11 @@
+# Only what the parser image and its tests need goes to the build (parser-image/Dockerfile).
+*
+!uv.lock
+!parser-image
+!src/psc_evidence
+!clamav/clamd.conf
+!tests/pipeline/malicious_corpus.py
+!tests/pipeline/synthetic_docs.py
+!tests/pipeline/test_parser_*.py
+!tests/parser_image
+**/__pycache__
