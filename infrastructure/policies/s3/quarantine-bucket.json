@@ -12,10 +12,22 @@
       "Resource": "arn:aws:s3:::${bucket}/*"
     },
     {
-      "Sid": "ScannerAndParserLauncher",
+      "Sid": "Scanner",
       "Effect": "Allow",
       "Principal": {
         "AWS": "arn:aws:iam::${core_account_id}:role/psc-scanner"
+      },
+      "Action": [
+        "s3:GetObject",
+        "s3:DeleteObject"
+      ],
+      "Resource": "arn:aws:s3:::${bucket}/*"
+    },
+    {
+      "Sid": "ParserLauncher",
+      "Effect": "Allow",
+      "Principal": {
+        "AWS": "arn:aws:iam::${core_account_id}:role/psc-parser-launcher"
       },
       "Action": [
         "s3:GetObject",
@@ -94,7 +106,8 @@
       "Condition": {
         "ArnNotEquals": {
           "aws:PrincipalArn": [
-            "arn:aws:iam::${core_account_id}:role/psc-scanner"
+            "arn:aws:iam::${core_account_id}:role/psc-scanner",
+            "arn:aws:iam::${core_account_id}:role/psc-parser-launcher"
           ]
         }
       }
@@ -109,6 +122,7 @@
         "ArnNotEquals": {
           "aws:PrincipalArn": [
             "arn:aws:iam::${core_account_id}:role/psc-scanner",
+            "arn:aws:iam::${core_account_id}:role/psc-parser-launcher",
             "arn:aws:iam::${core_account_id}:role/psc-dlp-stage",
             "arn:aws:iam::${core_account_id}:role/psc-sweeper"
           ]

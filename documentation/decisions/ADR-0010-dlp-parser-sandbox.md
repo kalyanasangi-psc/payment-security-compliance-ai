@@ -1,6 +1,6 @@
 # ADR-0010 — Untrusted content pipeline: quarantine, scanner, microVM parser, independent DLP stage
 
-| Status | **Approved** 2026-11-30 at Checkpoint B (D-03, `planning/APPROVAL_DECISIONS.md`) · rev 3 · amendments 1–3 approved 2026-12-07, amendment 4 on 2026-12-10, amendment 5 on 2026-12-24, amendments 6–10 on 2026-12-25 |
+| Status | **Approved** 2026-11-30 at Checkpoint B (D-03, `planning/APPROVAL_DECISIONS.md`) · rev 3 · amendments 1–3 approved 2026-12-07, amendment 4 on 2026-12-10, amendment 5 on 2026-12-24, amendments 6–12 on 2026-12-25 |
 |---|---|
 | Sources | P07-S35, P09-S49, C-06, C-07, R-06 |
 
@@ -10,7 +10,7 @@
 |---|---|---|---|---|
 | 1 Upload | Browser → S3 | — | **Quarantine bucket** via presigned **POST** with `content-length-range` and a server-generated key `tenant/job/uuid` | — |
 | 2 Scan | Scanner task | One object (presigned GET) | Verdict to Core | ClamAV signatures from an internal mirror refreshed by a separate job |
-| 3 Parse | **Fargate task per file** (microVM isolation), no IAM role | One object (presigned GET) | Parse output to the **intermediate bucket** (presigned PUT) | S3 VPC endpoint only, endpoint policy limited to those two buckets |
+| 3 Parse | **Fargate task per file** (microVM isolation), no IAM role, started by the parser launcher (amendment 12) | One object (presigned GET) | Parse output to the **intermediate bucket** (presigned PUT) | S3 VPC endpoint only, endpoint policy limited to those two buckets. Never Core: the launcher reports |
 | 4 DLP | Separate **DLP service** (own node group / tasks) | Parse output as data | **Sole writer** to the evidence bucket (tenant CMK) and sole caller of Core's evidence API | Core API + S3 only |
 
 - **Quarantine and intermediate buckets:** separate from the evidence bucket, **unversioned**, excluded from replication and AWS Backup, encrypted with an environment key (not tenant keys), Object Ownership enforced, lifecycle expiry 24 h. Deletion is a plain `DeleteObject` (no versions exist).
@@ -367,5 +367,81 @@ for 4 days. That is the price of the 24-hour limit.
 **When deploying.** A stopping worker finishes its message, so the pod needs a grace period that covers a stage. Do not
 run the scan stage for users before the parse stage exists: clean uploads would wait and fail after 12 hours.
 
-**Still to decide or build:** the launcher of the isolated parser tasks, and with it who picks the output name (proposal:
-the launcher signs all 16 links).
+*(Points 3 and the open question of the output name: settled by amendment 12.)*
+
+## Amendment 12 — The parser launcher (approved 2026-12-25)
+
+| Status | **Approved** 2026-12-25 by the product owner (plan "The parser launcher") |
+|---|---|
+
+1. **One task per file.** The parse worker is a launcher: it parses nothing. It starts an isolated task, waits for it,
+   judges what it wrote, reports to Core and sends the DLP message. The task (`parser_task.py`) gets one job and ends.
+2. **Two links per run,** valid for 15 minutes: one to read the upload, one to create one output object. The launcher
+   picks the first free name. The links need AWS's signature version 4, which the code demands: version 2, botocore's
+   own choice in four of our regions, leaves the create-only header unsigned. Signing all 16 names, as proposed before, does not fit: ECS allows 8,192 characters for all
+   that a task is given, and one link has about 2,000.
+3. **The task is not trusted.** Before it opens the file it checks that these are the scanned bytes (`object_changed`).
+   After that nothing it says counts, not even its exit code. The launcher reads the stored object, checks its size, frame and
+   parser version, and computes the hash itself. No usable object means another try, never an outcome for the file. A
+   rejection counts only with a known reason. The DLP stage validates the document as before.
+4. **Runs cannot be mixed up.** Each write link carries the run's id inside its signature, and S3 keeps it with the
+   object. Two runs for one upload may pick the same name; the slower one finds the other's id, leaves the object alone and
+   tries again.
+5. **A role of its own, `psc-parser-launcher`.** It reads the quarantine bucket, writes, reads and deletes in the
+   intermediate bucket, receives from the parse queue and sends to the DLP queue. The scanner's role loses all of this.
+   No role holds both ends of a queue any more. A role that signs a link must hold the right itself; reading the
+   output is new, because somebody other than the task must compute its hash.
+6. **The task never reaches Core.** The network rule that let the parser subnets in is removed.
+7. **If no task can run** (no capacity, no image, throttling, refused access) nothing is known about the file: the message
+   stays and the upload is not failed. If a task runs but leaves no result, one more is started, then the upload fails
+   (`parser_task_failed`). More tries would let a hostile file hold a worker for an hour. If the tasks of three tenants in
+   a row end within 3 minutes with the exit codes for wrong settings or no way to S3, that counts as "no task can run". Here
+   the exit code is only a hint, and it can only keep a message, never decide about a file.
+8. **A task's result is used once it exists.** If Core or S3 does not answer after that, only the report or the read is
+   repeated, not the task. Only if S3 stays away for about half a minute does a new task start; the old output is then left to the sweep.
+   Otherwise the output is deleted when the stage gives up.
+9. **The DLP stage has a memory limit of its own,** at 90 % of its pod's, and does not start without one. It is now the first
+   to decode what the task wrote. A document built to fill the memory then fails its own upload
+   (`out_of_memory`, a processing failure and not a verdict on the content) and not the worker.
+10. **Time.** In a task the parser child has 3 minutes and OCR 8 (locally 10 each), so that both fit into the links' life
+   with 4 minutes left for the start and the transfers. The task ends itself when its links do. The launcher stops it if that does not work.
+
+**Residuals.**
+- **The isolation is not proven.** It depends on the `parser` module: no task role, no way out but S3, a user other than root, a
+  read-only file system. Gate #28's isolation part stays open until the dev account.
+- **A compromised task** can return any document or a false rejection for its own file, as before (TM-07). It can use its links
+  until they expire, but only from inside the cell's S3 endpoints. The size of its output is not signed; the launcher
+  discards what is too large.
+- **A hostile file can hold a worker for about 31 minutes** (two tasks until their links end), and the DLP stage for as long as its
+  document takes. Several such files slow all tenants of the cell. Tasks per upload and tenant are not measured yet.
+- **Uploads fail until a third tenant is seen** if tasks start but cannot work, for example with a wrong bucket setting. This
+  holds for each worker, and again after each restart; in a cell with fewer than three active tenants it does not end. Alarm A-06
+  reports wrong settings at the first task.
+- **A lost race for the name** counts as one of the two tries.
+- **The memory that the DLP stage needs is not measured.** A pod that is too small fails large, harmless documents. Alarm A-06
+  reports it. *Before use on AWS:* measure the largest permitted documents and set the pod's limit from that.
+- **The links' end.** A link also ends with the session of the role that signed it, which may be up to 5 minutes earlier. The file is then
+  tried again.
+- **Links in AWS's records.** Whoever may describe tasks sees the job with both links while they are valid. The same may be true
+  of CloudTrail and of ECS's events in EventBridge, which AWS does not document; to be checked in the dev account.
+- **A document with many scanned pages** can run out of OCR time earlier than locally (`ocr_failed`).
+- **A launcher that dies** leaves a task that still writes. The next delivery takes the next name; the sweep deletes the rest.
+  A compromised task whose launcher died runs on, because ECS has no time limit of its own.
+- **Time and throughput are not measured.** Starting a task counts against NFR-PERF-08, and a launcher handles one file at a
+  time, which NFR-PERF-07 will need many of.
+- If ECS keeps refusing, a message goes to the dead-letter queue after the third delivery and the upload fails after 12
+  hours, as with any stage.
+
+**Still to decide or build:** the `parser` module with cluster, task definition, image, launcher role and network. It must have:
+- no task role; `iam:PassRole` for the execution role only; the launcher's role may run, describe, list, stop and tag tasks of this
+  cluster only;
+- the program as the container's first process, without a shell or an init process: another process would hold the links in its
+  environment, where the parser child could read them;
+- a user other than root, a read-only file system, no traffic between tasks, no DNS beyond the endpoints (DNS is a way out);
+- a job that stops tasks older than their links, and an alarm on the number of tasks started;
+- no log of the task that many can read: a compromised task can write file content there, past the DLP stage;
+- no rule that forwards ECS task events with their overrides.
+
+*Optional:* a limit on the age of a signature (`s3:signatureAge`) in the bucket policies. Open there:
+a small network of its own, or the existing parser subnets with their own S3 endpoint. The task's image layers also come through
+S3 and ECR, which the table above does not mention.

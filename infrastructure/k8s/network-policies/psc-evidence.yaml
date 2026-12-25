@@ -1,5 +1,5 @@
-# Evidence unit: scanner and DLP stage reach clamd, Core's pipeline listener and VPC endpoints
-# (S3 and SQS interface endpoints) and the Pod Identity agent; clamd reaches nothing. No internet,
+# Evidence unit: the scanner reaches clamd; scanner, parser launcher and DLP stage reach Core's pipeline listener and VPC endpoints
+# (S3, SQS and, for the launcher, ECS interface endpoints) and the Pod Identity agent; clamd reaches nothing. No internet,
 # except DNS through the VPC resolver (see README). ADR-0010, ADR-0021.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
@@ -41,6 +41,45 @@ spec:
             matchLabels: {app.kubernetes.io/name: clamd}
       ports:
         - {protocol: TCP, port: 3310}
+    - to:
+        - namespaceSelector:
+            matchLabels: {kubernetes.io/metadata.name: psc-core}
+          podSelector:
+            matchLabels: {app.kubernetes.io/name: core}
+      ports:
+        - {protocol: TCP, port: 8082}
+    - to:
+        - ipBlock: {cidr: "${endpoint_subnet_cidr_a}"}
+        - ipBlock: {cidr: "${endpoint_subnet_cidr_b}"}
+        - ipBlock: {cidr: "${endpoint_subnet_cidr_c}"}
+      ports:
+        - {protocol: TCP, port: 443}
+    # EKS Pod Identity agent on the node (credentials for AWS SDK calls; SECURITY_ARCHITECTURE §2).
+    - to:
+        - ipBlock: {cidr: 169.254.170.23/32}
+      ports:
+        - {protocol: TCP, port: 80}
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - {protocol: UDP, port: 53}
+        - {protocol: TCP, port: 53}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: parser-launcher-egress
+  namespace: psc-evidence
+spec:
+  podSelector:
+    matchLabels: {app.kubernetes.io/name: parser-launcher}
+  policyTypes: [Egress]
+  egress:
     - to:
         - namespaceSelector:
             matchLabels: {kubernetes.io/metadata.name: psc-core}

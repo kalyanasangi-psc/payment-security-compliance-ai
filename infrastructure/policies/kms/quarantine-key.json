@@ -40,18 +40,30 @@
       }
     },
     {
-      "Sid": "ScannerAndDlpReadAndWriteIntermediate",
+      "Sid": "PipelineReads",
       "Effect": "Allow",
       "Principal": {
         "AWS": [
           "arn:aws:iam::${core_account_id}:role/psc-scanner",
+          "arn:aws:iam::${core_account_id}:role/psc-parser-launcher",
           "arn:aws:iam::${core_account_id}:role/psc-dlp-stage"
         ]
       },
-      "Action": [
-        "kms:Decrypt",
-        "kms:GenerateDataKey"
-      ],
+      "Action": "kms:Decrypt",
+      "Resource": "*",
+      "Condition": {
+        "StringEquals": {
+          "kms:ViaService": "s3.${region}.amazonaws.com"
+        }
+      }
+    },
+    {
+      "Sid": "ParserOutput",
+      "Effect": "Allow",
+      "Principal": {
+        "AWS": "arn:aws:iam::${core_account_id}:role/psc-parser-launcher"
+      },
+      "Action": "kms:GenerateDataKey",
       "Resource": "*",
       "Condition": {
         "StringEquals": {

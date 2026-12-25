@@ -1,5 +1,5 @@
 # Core unit: public API and admin listeners behind the ALB, the pipeline listener (only scanner,
-# DLP stage and the Fargate parser) and the tool listener (only the AI service). ADR-0021 §2.
+# parser launcher and DLP stage) and the tool listener (only the AI service). ADR-0021 §2.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -46,9 +46,10 @@ spec:
             matchLabels: {kubernetes.io/metadata.name: psc-evidence}
           podSelector:
             matchLabels: {app.kubernetes.io/name: dlp-stage}
-        - ipBlock: {cidr: "${parser_subnet_cidr_a}"}
-        - ipBlock: {cidr: "${parser_subnet_cidr_b}"}
-        - ipBlock: {cidr: "${parser_subnet_cidr_c}"}
+        - namespaceSelector:
+            matchLabels: {kubernetes.io/metadata.name: psc-evidence}
+          podSelector:
+            matchLabels: {app.kubernetes.io/name: parser-launcher}
       ports:
         - {protocol: TCP, port: 8082}
 ---

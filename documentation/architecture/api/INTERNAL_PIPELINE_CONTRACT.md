@@ -140,10 +140,12 @@ when every stage is honest. What they rely on, and what they do not cover:
   writing other content (TM-07 residual).
 - Each stage must hash exactly the bytes it uses, from the same read: the scanner the bytes it
   streams to ClamAV, the parser the bytes it writes, the DLP stage the bytes it processes. A stage
-  that hashes a separate read moves the swap inside that stage. Core cannot check this.
+  that hashes a separate read moves the swap inside that stage. Core cannot check this. On AWS the parser task checks
+  the original's hash on the bytes it parses, and the launcher hashes the stored output, because it does not trust the
+  task (ADR-0010 amendment 12).
 - Core does not read the stored cleaned object, so it never compares it with `integritySha256`; an
   overwrite in the evidence bucket after acceptance is not detected at intake.
-- Only the parser may write the intermediate prefix and only the DLP stage the evidence prefix
+- Only the parser launcher's role, which signs the parser task's link, may write the intermediate prefix and only the DLP stage the evidence prefix
   (IAM and bucket policy, 1.5c-2); otherwise anyone with write access can replace an object between
   stages.
 - Forged stage messages cannot get content accepted that was not scanned, because `parsed` names the original the
@@ -162,7 +164,7 @@ fixed S3 `VersionId` is not possible, because the bucket is unversioned (ADR-001
 bucket can refuse overwrites depends on S3 supporting create-only browser form uploads, which AWS
 does not document: to be tested in the dev account (`infrastructure/policies/s3/README.md`). The
 bucket policies do refuse a write to an existing key in the intermediate and evidence buckets, but a
-role that may also delete there (scanner, DLP stage) can still delete the object and write it again.
+role that may also delete there (parser launcher, DLP stage) can still delete the object and write it again.
 
 ### Response (200)
 

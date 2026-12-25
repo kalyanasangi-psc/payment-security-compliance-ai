@@ -39,14 +39,16 @@ ACTIONS = {READ, WRITE, DELETE}
 ROLE = "arn:aws:iam::${core_account_id}:role/"
 DLP_STAGE = ROLE + "psc-dlp-stage"
 SCANNER = ROLE + "psc-scanner"
+LAUNCHER = ROLE + "psc-parser-launcher"
 SWEEPER = ROLE + "psc-sweeper"
 # Changing one of these needs a change of this reviewed code, not only of the manifest.
 FIXED_HOLDERS = {
-    ("quarantine", READ): [SCANNER],
-    ("quarantine", DELETE): [SCANNER, DLP_STAGE, SWEEPER],
-    ("intermediate", WRITE): [SCANNER],
-    ("intermediate", DELETE): [SCANNER, DLP_STAGE, SWEEPER],
-    ("intermediate", READ): [DLP_STAGE],
+    ("quarantine", WRITE): [ROLE + "psc-upload"],
+    ("quarantine", READ): [SCANNER, LAUNCHER],
+    ("quarantine", DELETE): [SCANNER, LAUNCHER, DLP_STAGE, SWEEPER],
+    ("intermediate", WRITE): [LAUNCHER],
+    ("intermediate", DELETE): [LAUNCHER, DLP_STAGE, SWEEPER],
+    ("intermediate", READ): [LAUNCHER, DLP_STAGE],
     ("evidence", WRITE): [DLP_STAGE],
     ("evidence", DELETE): [DLP_STAGE],
 }

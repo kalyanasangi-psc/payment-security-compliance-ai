@@ -41,13 +41,13 @@ class SqsPolicyLintTest(unittest.TestCase):
 
     def test_who_may_use_each_queue(self) -> None:
         """Written out from the policies, so that a change of the linter's own table fails here."""
-        scanner, dlp = ROLE + "psc-scanner", ROLE + "psc-dlp-stage"
+        scanner, launcher, dlp = (ROLE + f"psc-{name}" for name in ("scanner", "parser-launcher", "dlp-stage"))
         table = {
             "scan": ({"Service": "s3.amazonaws.com"}, {"AWS": scanner}),
-            "parse": ({"AWS": scanner}, {"AWS": scanner}),
-            "dlp": ({"AWS": scanner}, {"AWS": dlp}),
+            "parse": ({"AWS": scanner}, {"AWS": launcher}),
+            "dlp": ({"AWS": launcher}, {"AWS": dlp}),
             "scan-dead": ({"AWS": scanner}, None),
-            "parse-dead": ({"AWS": scanner}, None),
+            "parse-dead": ({"AWS": launcher}, None),
             "dlp-dead": ({"AWS": dlp}, None),
         }
         for name, (sender, receiver) in table.items():
@@ -62,7 +62,7 @@ class SqsPolicyLintTest(unittest.TestCase):
 
     def test_the_protections_each_queue_must_have(self) -> None:
         """Written out in full, not taken from the linter, so that weakening both together fails here."""
-        scanner, dlp = ROLE + "psc-scanner", ROLE + "psc-dlp-stage"
+        scanner, launcher, dlp = (ROLE + f"psc-{name}" for name in ("scanner", "parser-launcher", "dlp-stage"))
         receive = ["sqs:ReceiveMessage", "sqs:DeleteMessage", "sqs:ChangeMessageVisibility"]
         bucket = {"ArnNotEquals": {"aws:SourceArn": "arn:aws:s3:::${quarantine_bucket}"}}
 
@@ -72,10 +72,10 @@ class SqsPolicyLintTest(unittest.TestCase):
         outside = {"StringNotEquals": {"aws:SourceVpce": ["${sqs_endpoint_ids}"]}}
         for name, others, receiver in (
             ("scan", bucket, scanner),
-            ("parse", unless(scanner), scanner),
-            ("dlp", unless(scanner), dlp),
+            ("parse", unless(scanner), launcher),
+            ("dlp", unless(launcher), dlp),
             ("scan-dead", unless(scanner), None),
-            ("parse-dead", unless(scanner), None),
+            ("parse-dead", unless(launcher), None),
             ("dlp-dead", unless(dlp), None),
         ):
             with self.subTest(queue=name):

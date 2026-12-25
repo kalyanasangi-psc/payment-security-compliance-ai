@@ -134,6 +134,8 @@ def aws_client(
         }
     session = _session(region)
     config = Config(
+        # Without it links have version 2 in some regions, which does not sign If-None-Match.
+        signature_version="s3v4" if service == "s3" else None,
         connect_timeout=5,
         read_timeout=timeout,
         retries={"total_max_attempts": attempts, "mode": "standard"},
@@ -229,6 +231,46 @@ class S3ObjectStore:
             modified.astimezone(UTC) if isinstance(modified, datetime) else None,
         )
 
+    def is_free(self, key: str) -> bool:
+        try:
+            self._read(self._client.get_object, key, expected=True)["Body"].close()
+        except ObjectNotFoundError:
+            return True
+        return False
+
+    def open_run(self, key: str) -> tuple[BinaryIO, int, str | None]:
+        """The object's content, its size, and the run its signed link was made for (:meth:`sign_write`)."""
+        answer = self._read(self._client.get_object, key, expected=True)
+        stream = cast(BinaryIO, _Download(answer["Body"]))
+        return stream, int(answer["ContentLength"]), answer.get("Metadata", {}).get("run")
+
+    def sign_read(self, key: str, seconds: int) -> str:
+        """A link to read this one object. Whoever has it needs no other right: treat it as a secret."""
+        return self._sign("get_object", key, seconds)
+
+    def sign_write(self, key: str, run: str, seconds: int) -> str:
+        """A link to create this one object. The signature covers the headers ``If-None-Match: *``,
+        the content type and ``run``, so its user can neither replace an object nor pass for another run."""
+        return self._sign(
+            "put_object",
+            key,
+            seconds,
+            ContentType="application/json",
+            IfNoneMatch="*",
+            Metadata={"run": run},
+        )
+
+    def _sign(self, action: str, key: str, seconds: int, **more: Any) -> str:
+        validate_key(key)
+        named = {"Bucket": self._bucket, "Key": key, "ExpectedBucketOwner": self._account_id}
+        try:
+            link = self._client.generate_presigned_url(action, Params=named | more, ExpiresIn=seconds)
+        except Exception as e:  # noqa: BLE001 - as below
+            raise self._unavailable("sign", e) from None
+        if "X-Amz-Algorithm=AWS4-HMAC-SHA256&" not in link:
+            raise StoreUnavailableError("sign")
+        return str(link)
+
     def open(self, key: str) -> BinaryIO:
         return cast(BinaryIO, _Download(self._read(self._client.get_object, key)["Body"]))
 
@@ -289,7 +331,10 @@ class S3ObjectStore:
             "SSEKMSEncryptionContext": base64.b64encode(context.encode("ascii")).decode("ascii"),
         }
 
-    def _read(self, call: Callable[..., dict[str, Any]], key: str) -> dict[str, Any]:
+    def _read(
+        self, call: Callable[..., dict[str, Any]], key: str, *, expected: bool = False
+    ) -> dict[str, Any]:
+        """``expected``: that the object is missing is nothing unusual."""
         validate_key(key)
         try:
             return call(Bucket=self._bucket, Key=key, ExpectedBucketOwner=self._account_id)
@@ -298,7 +343,8 @@ class S3ObjectStore:
             asked = e.operation_name == "GetObject"
             if asked and _status(e) == 403 and _code(e) == "AccessDenied":
                 # The usual answer for a missing object, but a wrong policy looks the same.
-                _LOG.warning("s3 %s: a read was refused, taken as a missing object", self._bucket)
+                if not expected:
+                    _LOG.warning("s3 %s: a read was refused, taken as a missing object", self._bucket)
                 raise ObjectNotFoundError(key) from None
             if asked and _code(e) == "NoSuchKey":
                 raise ObjectNotFoundError(key) from None

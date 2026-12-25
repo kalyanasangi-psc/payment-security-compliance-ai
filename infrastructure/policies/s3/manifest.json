@@ -25,6 +25,13 @@
           ]
         },
         {
+          "principal": "arn:aws:iam::${core_account_id}:role/psc-parser-launcher",
+          "actions": [
+            "s3:GetObject",
+            "s3:DeleteObject"
+          ]
+        },
+        {
           "principal": "arn:aws:iam::${core_account_id}:role/psc-dlp-stage",
           "actions": [
             "s3:DeleteObject"
@@ -43,9 +50,10 @@
       "file": "intermediate-bucket.json",
       "grants": [
         {
-          "principal": "arn:aws:iam::${core_account_id}:role/psc-scanner",
+          "principal": "arn:aws:iam::${core_account_id}:role/psc-parser-launcher",
           "actions": [
             "s3:PutObject",
+            "s3:GetObject",
             "s3:DeleteObject"
           ]
         },

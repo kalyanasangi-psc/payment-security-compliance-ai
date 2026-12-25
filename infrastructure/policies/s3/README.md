@@ -6,9 +6,9 @@ what the module makes of them.
 
 | | Quarantine | Intermediate | Evidence |
 |---|---|---|---|
-| Write | `psc-upload` | `psc-scanner`, which signs the parser's upload | `psc-dlp-stage` |
-| Read | `psc-scanner` | `psc-dlp-stage` | `psc-core` |
-| Delete | `psc-scanner`, `psc-dlp-stage`, `psc-sweeper` | `psc-scanner`, `psc-dlp-stage`, `psc-sweeper` | `psc-dlp-stage` (leaves a delete marker) |
+| Write | `psc-upload` | `psc-parser-launcher`, which signs the parser task's upload | `psc-dlp-stage` |
+| Read | `psc-scanner`, `psc-parser-launcher` (signs the task's download) | `psc-parser-launcher` (hashes the output), `psc-dlp-stage` | `psc-core` |
+| Delete | `psc-scanner`, `psc-parser-launcher`, `psc-dlp-stage`, `psc-sweeper` | `psc-parser-launcher`, `psc-dlp-stage`, `psc-sweeper` | `psc-dlp-stage` (leaves a delete marker) |
 | Key | Quarantine key only | Quarantine key only | A multi-Region key (`mrk-…`) of this account and region, named in every write |
 | Only through the cell's S3 endpoints | Yes, except uploads, which come from browsers | Yes | Yes |
 | Writing to an existing key refused | **No** (see below) | Yes | Yes |
@@ -33,7 +33,7 @@ The pipeline's own tests run each stage with only the object actions in the mani
 
 ## What the adapters must do (1.5c-2)
 
-Built in `pipeline/aws_s3.py` (ADR-0010 amendment 11), except the browser upload and the parser's output. Tested against
+Built in `pipeline/aws_s3.py` and `pipeline/aws_parser.py` (ADR-0010 amendments 11 and 12), except the browser upload. Tested against
 an emulator that does not enforce these policies.
 
 - **Not built:** sign the browser upload as `psc-upload`. Core creates that upload today, so Core must assume this role for it; signed
@@ -44,10 +44,10 @@ an emulator that does not enforce these policies.
   refuses the same upload with another key.
 - Write evidence with a single `PutObject`, naming the tenant key by its full ARN and sending the `tenant` and
   `purpose` encryption context. Multipart uploads are refused.
-- Parser output: try `parsed-01` to `parsed-16` in turn. 412 means the name is taken (`ObjectExistsError`); 409
-  `ConditionalRequestConflict` is a temporary error. **To decide:** the parser task has no role and gets one signed URL,
-  but nobody may list which name is free. Either the launcher signs all 16, or it writes the output itself. It is decided with the
-  launcher; until then the parse stage does not start on AWS.
+- Parser output: the launcher tries to read `parsed-01` to `parsed-16` in turn and signs a link for the first name it
+  does not find. The signature covers `If-None-Match: *`, the content type, the bucket's owner and `x-amz-meta-run`, the
+  run's id. The launcher takes an object only if it carries its own run's id. 409 `ConditionalRequestConflict` is a
+  temporary error.
 - Report every storage error as `StoreUnavailableError`, so that it is tried again.
 - Expect 403 `AccessDenied`, not 404, for a missing object, because the stages may not list the bucket. The code asks with
   GET only, because the answer to a HEAD does not say why it was refused.
@@ -60,7 +60,7 @@ an emulator that does not enforce these policies.
 - **Wrong tenant's key.** The policy cannot tell whose `mrk-…` key it is. The key policies bind each key to its
   tenant's encryption context.
 - **Delete, then write again.** The DLP stage may delete and write evidence, so it can replace an object in two steps;
-  the scanner can do the same in intermediate. Core does not notice (`INTERNAL_PIPELINE_CONTRACT.md`). The old evidence version
+  the parser launcher can do the same in intermediate. Core does not notice (`INTERNAL_PIPELINE_CONTRACT.md`). The old evidence version
   stays for 30 days.
 - **Restoring deleted evidence.** Nobody may read an old version, so a restore within the 30 days needs an approved,
   temporary policy change. That procedure is still to be written. Alarm C-12 reports deletes. Taking the delete away from
@@ -78,4 +78,6 @@ Lifecycle deletions are not affected: AWS documents that a bucket policy cannot 
 - AWS accepts the policies, and IAM Access Analyzer finds nothing.
 - Requests carry what the conditions read: the role ARN for assumed roles, `aws:SourceVpce` through the interface
   endpoint, `s3:if-none-match`, and the key ARN when the bucket default applies.
+- S3 refuses a parser link without one of its signed headers, for another name, after 15 minutes, for a taken name, and
+  from outside the cell's endpoints. A link does not outlive the session of the role that signed it.
 - The pipeline's normal path works, and each refusal in the table above is really refused.

@@ -15,7 +15,7 @@
       "Sid": "Receiver",
       "Effect": "Allow",
       "Principal": {
-        "AWS": "arn:aws:iam::${core_account_id}:role/psc-scanner"
+        "AWS": "arn:aws:iam::${core_account_id}:role/psc-parser-launcher"
       },
       "Action": [
         "sqs:ReceiveMessage",
@@ -48,7 +48,7 @@
       "Resource": "arn:aws:sqs:${region}:${core_account_id}:${queue}",
       "Condition": {
         "ArnNotEquals": {
-          "aws:PrincipalArn": "arn:aws:iam::${core_account_id}:role/psc-scanner"
+          "aws:PrincipalArn": "arn:aws:iam::${core_account_id}:role/psc-parser-launcher"
         }
       }
     },

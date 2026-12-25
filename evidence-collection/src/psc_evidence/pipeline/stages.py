@@ -36,8 +36,11 @@ from psc_evidence.pipeline.parser import (
     PARSER_TOOL,
     PARSER_TOOL_VERSION,
     PARSER_VERSION,
+    ParseRejectedError,
     SandboxResult,
     dumps,
+    envelope,
+    kind_of,
     loads,
     run_sandboxed,
     sweep_workdirs,
@@ -54,8 +57,15 @@ from psc_evidence.pipeline.ports import (
     InvalidKeyError,
     Message,
     ObjectExistsError,
+    ObjectInfo,
     ObjectNotFoundError,
     ObjectStore,
+    Parsed,
+    ParseJob,
+    ParserRunner,
+    ParserTaskFailedError,
+    ParserUnavailableError,
+    ParseStoppedError,
     RejectionStage,
     Scanner,
     ScanResult,
@@ -161,6 +171,8 @@ class Pipeline:
     config: PipelineConfig = field(default_factory=PipelineConfig)
     sleep: Callable[[float], None] = time.sleep
     clock: Callable[[], datetime] = lambda: datetime.now(UTC).replace(microsecond=0)
+    # None: a child process of this worker, for development and tests (_LocalParser).
+    parser: ParserRunner | None = None
     # (stage, upload) pairs this worker has forwarded, oldest first (bounded). A fresh worker
     # (after a crash) starts empty, so a redelivered message is forwarded again.
     _forwarded: OrderedDict[tuple[Stage, UUID], None] = field(
@@ -470,59 +482,89 @@ def _forward(
 
 def _parse_body(p: Pipeline, u: _Upload, intake: CoreIntake, cleanup: _Cleanup) -> StageOutcome:
     info = p.quarantine.head(u.quarantine_key)
-    limit = p.config.parser_limits.max_input_bytes
-    if info.size > limit:
-        sha256 = _digest(p.quarantine, u.quarantine_key)[0]
-        u.require_scanned(sha256)
-        result = SandboxResult(None, codes.TOO_LARGE)
+    sha256 = u.sha256
+    if sha256 is None:
+        raise _FailedError(codes.OBJECT_CHANGED)
+    refused = _refused_unread(info, p.config.parser_limits)
+    if refused is not None:
+        u.require_scanned(_digest(p.quarantine, u.quarantine_key)[0])
+        result = Parsed(reason=refused)
     else:
-        data = p.quarantine.get(u.quarantine_key, limit)
-        sha256 = hashlib.sha256(data).hexdigest()
-        u.require_scanned(sha256)
-        result = p.parse_content(data, info.content_type)
-    if result.output is None:
-        reason = result.reason or codes.PARSE_OUTPUT_INVALID
+        names = tuple(u.prefix + leaf for leaf in INTERMEDIATE_LEAVES)
+        try:
+            result = (p.parser or _LocalParser(p)).parse(
+                ParseJob(u.quarantine_key, info.content_type, sha256, names)
+            )
+        except ParseStoppedError as e:
+            raise _FailedError(e.reason) from None
+    intermediate_key, intermediate_sha256 = result.key, result.sha256
+
+    # A retry from here on repeats only the report: parsing again would cost another task.
+    def reject(reason: str) -> StageOutcome:
         intake.rejected(u.upload_id, RejectionStage.PARSE, reason, sha256)
         _delete_upload_objects(p, Stage.PARSE, u)
         return StageOutcome(Stage.PARSE, u.upload_id, "rejected", reason)
-    # The validated document bytes as the child wrote them, wrapped without re-serialising. The
-    # bytes depend only on the input and the parser version (no timestamp): a redelivered parse
-    # reports the same intermediateSha256, which Core treats as a replay, not a conflict. The
-    # parse time is the intermediate object's write time (read by the DLP stage).
-    # When OCR produced units, the envelope names the Tesseract version (sorted keys, canonical);
-    # the DLP stage records it as the "ocr" transformation.
-    ocr = b',"ocr":' + dumps({"tool": OCR_TOOL, "version": result.ocr_version}) if result.ocr_version else b""
-    envelope = b"".join(
-        (b'{"document":', result.output, ocr, b',"parserVersion":', dumps(PARSER_VERSION), b"}")
-    )
-    intermediate_sha256 = hashlib.sha256(envelope).hexdigest()
-    intermediate_key = _store_intermediate(p, u, envelope)
-    cleanup.on_error(lambda: p.intermediate.delete(intermediate_key))
-    parsed = cleanup.report(lambda: intake.parsed(u.upload_id, PARSER_VERSION, intermediate_sha256, sha256))
-    return _forward(
-        p,
-        Stage.PARSE,
-        Stage.DLP,
-        u,
-        parsed,
-        u.message(intermediate_key, intermediate_sha256=intermediate_sha256),
-        cleanup,
-        discard=lambda: p.intermediate.delete(intermediate_key),
-    )
+
+    def deliver() -> StageOutcome:
+        parsed = cleanup.report(
+            lambda: intake.parsed(u.upload_id, PARSER_VERSION, intermediate_sha256, sha256)
+        )
+        return _forward(
+            p,
+            Stage.PARSE,
+            Stage.DLP,
+            u,
+            parsed,
+            u.message(intermediate_key, intermediate_sha256=intermediate_sha256),
+            cleanup,
+            discard=lambda: p.intermediate.delete(intermediate_key),
+        )
+
+    if result.reason is not None:
+        reason = result.reason
+        cleanup.retry_with = lambda: reject(reason)
+    else:
+        cleanup.on_error(lambda: p.intermediate.delete(intermediate_key))
+        cleanup.retry_with = deliver
+    return cleanup.retry_with()
 
 
-def _store_intermediate(p: Pipeline, u: _Upload, envelope: bytes) -> str:
-    """Writes under the first free name and returns the key, so a repeated parse message never
-    overwrites another run's object. A write that reported an error may have succeeded; its name
-    then stays taken until the sweep. Residual: ADR-0010 amendment 10 (a repeated delete)."""
-    for leaf in INTERMEDIATE_LEAVES:
-        key = u.prefix + leaf
-        try:
-            p.intermediate.put_new(key, envelope, "application/json")
-        except ObjectExistsError:
-            continue
-        return key
-    raise _FailedError(codes.OUTPUT_NAMES_TAKEN)
+def _refused_unread(info: ObjectInfo, limits: ParserLimits) -> str | None:
+    if info.size > limits.max_input_bytes:
+        return codes.TOO_LARGE
+    try:
+        kind_of(info.content_type)
+    except ParseRejectedError as e:
+        return e.reason
+    return None
+
+
+class _LocalParser:
+    """Parses in a child process of this worker. On AWS every file has its own isolated task instead
+    (:mod:`psc_evidence.pipeline.aws_parser`)."""
+
+    def __init__(self, p: Pipeline) -> None:
+        self._p = p
+
+    def parse(self, job: ParseJob) -> Parsed:
+        p = self._p
+        data = p.quarantine.get(job.quarantine_key, p.config.parser_limits.max_input_bytes)
+        if hashlib.sha256(data).hexdigest() != job.sha256:
+            raise ParseStoppedError(codes.OBJECT_CHANGED)
+        result = p.parse_content(data, job.content_type)
+        if result.output is None:
+            return Parsed(reason=result.reason or codes.PARSE_OUTPUT_INVALID)
+        output = envelope(result.output, result.ocr_version)
+        # Under the first free name, so a repeated parse message never overwrites another run's object.
+        # A write that reported an error may have succeeded; its name then stays taken until the sweep.
+        # Residual: ADR-0010 amendment 10 (a repeated delete).
+        for key in job.output_keys:
+            try:
+                p.intermediate.put_new(key, output, "application/json")
+            except ObjectExistsError:
+                continue
+            return Parsed(key, hashlib.sha256(output).hexdigest())
+        raise ParseStoppedError(codes.OUTPUT_NAMES_TAKEN)
 
 
 @dataclass
@@ -559,6 +601,8 @@ def _dlp_body(p: Pipeline, u: _Upload, intake: CoreIntake, cleanup: _Cleanup) ->
     if original_sha256 is None:
         raise _FailedError(codes.OBJECT_CHANGED)
     verdict = _apply_dlp(p.dlp, document)
+    if verdict.reason == codes.DLP_OUT_OF_MEMORY:
+        raise MemoryError  # not a verdict on the content
     if verdict.reason is not None or verdict.document is None:
         reason = verdict.reason or codes.DLP_INPUT_INVALID
         intake.rejected(u.upload_id, RejectionStage.DLP, reason, original_sha256)
@@ -804,6 +848,8 @@ class _Cleanup:
 
 
 Body = Callable[[Pipeline, _Upload, CoreIntake, _Cleanup], StageOutcome]
+# A hostile file can make each of its tasks last until its links end, and the worker waits for it.
+PARSER_TASK_TRIES = 2
 
 
 def _run(p: Pipeline, stage: Stage, message: Message, intake: CoreIntake, body: Body) -> StageOutcome:
@@ -814,16 +860,23 @@ def _run(p: Pipeline, stage: Stage, message: Message, intake: CoreIntake, body: 
         return StageOutcome(stage, message.upload_id, "dropped", "invalid_message")
     cleanup = _Cleanup()
     last = codes.INTERNAL_ERROR
+    failed_tasks = 0
     for attempt in range(p.config.retries + 1):
         try:
             if cleanup.retry_with is not None:
                 return cleanup.retry_with()
             return body(p, u, intake, cleanup)
         except TransientError as e:
-            cleanup.run()
             last = e.reason
-            if attempt < p.config.retries:
-                p.sleep(min(p.config.backoff_seconds * 2**attempt, p.config.backoff_max_seconds))
+            failed_tasks += isinstance(e, ParserTaskFailedError)
+            final = attempt == p.config.retries or failed_tasks == PARSER_TASK_TRIES
+            if final or cleanup.retry_with is None:
+                cleanup.run()  # else the next try still needs what this one stored
+            if final:
+                if isinstance(e, ParserUnavailableError) and p.config.redelivers:
+                    raise KeepMessageError(last) from None  # says nothing of the file
+                break
+            p.sleep(min(p.config.backoff_seconds * 2**attempt, p.config.backoff_max_seconds))
         except IntakeRefusedError as e:
             cleanup.run()
             reason = machine_code(e.code, "refused_")
@@ -836,10 +889,17 @@ def _run(p: Pipeline, stage: Stage, message: Message, intake: CoreIntake, body: 
         except _FailedError as e:
             cleanup.run()
             return _fail(p, stage, u, intake, e.reason, cleanup)
+        except MemoryError:
+            last = codes.OUT_OF_MEMORY
+            break  # reported below: until this block ends, the error holds the document in memory
         except Exception as e:  # noqa: BLE001 - fail closed; never log content
             cleanup.run()
             _LOG.error("stage %s: upload %s failed (%s)", stage.value, u.upload_id, type(e).__name__)
             return _fail(p, stage, u, intake, codes.INTERNAL_ERROR, cleanup)
+    if last == codes.OUT_OF_MEMORY:
+        cleanup.retry_with = None
+        cleanup.run()
+        _LOG.error("ALERT stage %s: upload %s needs more memory than there is", stage.value, u.upload_id)
     return _fail(p, stage, u, intake, last, cleanup, by_chance=True)
 
 

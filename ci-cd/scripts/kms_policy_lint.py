@@ -84,6 +84,15 @@ TENANT_GUARDED = DESTRUCTIVE | {
 }
 # Every platform signing key is P-256 (D-23); the manifest cannot choose another algorithm.
 SIGNING_ALGORITHM = "ECDSA_SHA_256"
+# Who may use the quarantine key (quarantine and intermediate buckets), and for what. Only the browser upload and
+# the parser launcher write there (ADR-0010 amendment 12).
+_CELL_ROLE = "arn:aws:iam::${core_account_id}:role/"
+QUARANTINE_USERS = {
+    _CELL_ROLE + "psc-upload": {"kms:GenerateDataKey", "kms:Decrypt"},
+    _CELL_ROLE + "psc-parser-launcher": {"kms:GenerateDataKey", "kms:Decrypt"},
+    _CELL_ROLE + "psc-scanner": {"kms:Decrypt"},
+    _CELL_ROLE + "psc-dlp-stage": {"kms:Decrypt"},
+}
 SIGNING_USE = {"kms:Sign", "kms:GetPublicKey", "kms:DescribeKey"}
 FORBIDDEN_ROLES = {"psc-ai-orchestrator"}
 TENANT_TAG_KEY, TENANT_TAG_VALUE = "psc:key-class", "tenant"
@@ -297,6 +306,11 @@ def check_key(spec: dict[str, Any], policy: dict[str, Any]) -> list[str]:
             errors.append(f"manifest grant to {principal} names unknown purposes {unknown}")
         allowed.setdefault(principal, set()).update(actions)
         purposes.setdefault(principal, set()).update(grant.get("purposes", []))
+    if spec["name"] == "quarantine":
+        users = {arn: used for arn, actions in allowed.items() if (used := actions & CRYPTO_ACTIONS)}
+        if users != QUARANTINE_USERS:
+            wrong = sorted(a for a in users | QUARANTINE_USERS if users.get(a) != QUARANTINE_USERS.get(a))
+            errors.append(f"the quarantine key's users are fixed in the linter; wrong for {wrong}")
     if policy.get("Version") != "2012-10-17":
         errors.append("Version must be 2012-10-17")
     sids: set[str] = set()

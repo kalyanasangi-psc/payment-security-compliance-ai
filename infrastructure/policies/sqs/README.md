@@ -7,9 +7,10 @@ checks what the module makes of them.
 | Queue | May send | May receive |
 |---|---|---|
 | `scan` | S3, for this cell's quarantine bucket only | `psc-scanner` |
-| `parse` | `psc-scanner` | `psc-scanner`, which also launches the parser |
-| `dlp` | `psc-scanner` | `psc-dlp-stage` |
-| `scan-dead`, `parse-dead` | `psc-scanner`; SQS after three deliveries | Nobody |
+| `parse` | `psc-scanner` | `psc-parser-launcher` |
+| `dlp` | `psc-parser-launcher` | `psc-dlp-stage` |
+| `scan-dead` | `psc-scanner`; SQS after three deliveries | Nobody |
+| `parse-dead` | `psc-parser-launcher`; SQS after three deliveries | Nobody |
 | `dlp-dead` | `psc-dlp-stage`; SQS after three deliveries | Nobody |
 
 **Why so many Deny statements.** In one account an IAM policy can allow access without the queue policy. So the Deny
@@ -45,9 +46,8 @@ Built in `pipeline/aws_sqs.py` (ADR-0010 amendment 11). Tested against an emulat
 
 ## Not covered
 
-- **The scanner role holds both ends of the parse queue,** so it could skip the scan. It could also report a false
-  scan result to Core, so the queue adds nothing to what a compromised scanner can do (TM-07). A separate role for
-  the parser launcher is to be decided with the `parser` module; it would also change the bucket and key policies.
+- **A compromised scanner** can still report a false scan result to Core and send the matching message (TM-07). Since
+  ADR-0010 amendment 12 it can no longer receive from the parse queue or touch parser output.
 - **Dead letters.** Nobody can read or replay them, and they disappear after 14 days. An operator procedure and role
   need approval first (ALARMS G-01).
 - **Personal data in the scan queue.** S3's event names the uploader's IP address. An event that SQS itself moves to
