@@ -49,6 +49,11 @@ _LOG = logging.getLogger(__name__)
 CONTAINER = "parser"  # its name in the task definition
 LINK_SECONDS = 900
 GRACE_SECONDS = 30  # after the links end, and with them the task
+# A task older than this outlived its links, its own timer and the launcher that started it. Two clocks are
+# compared, ours and ECS's; AWS accepts signed requests up to 5 minutes apart.
+OLD_SECONDS = LINK_SECONDS + 420
+LOOK_SECONDS = 60  # between two looks for old tasks
+LONGEST_LOOK = 30  # seconds, checked between calls; the next look goes on from there
 MISSING_SECONDS = 60  # a new task may be unknown to ECS for a moment
 MAX_OVERRIDES = 8192  # ECS counts the JSON of everything a task is given
 _FIRST_PAUSE, _LONGEST_PAUSE = 2.0, 10.0
@@ -125,6 +130,9 @@ class FargateParser:
         self._clock = clock
         self._link_seconds = link_seconds
         self._could_not_work: set[str] = set()  # tenants
+        self._looked = float("-inf")
+        self._next_page: dict[str, str] = {}
+        self._failed_looks = 0
 
     def parse(self, job: ParseJob) -> Parsed:
         try:
@@ -232,6 +240,7 @@ class FargateParser:
         while self._clock() < until + GRACE_SECONDS:
             self._sleep(pause)
             pause = min(pause * 1.25, _LONGEST_PAUSE)
+            self.stop_old_tasks()
             try:
                 answer = self._client.describe_tasks(cluster=self._tasks.cluster, tasks=[task.arn])
             except Exception as e:  # noqa: BLE001 - the task goes on; ask again
@@ -266,6 +275,37 @@ class FargateParser:
             self._client.stop_task(cluster=self._tasks.cluster, task=task.arn, reason="given up")
         except Exception as e:  # noqa: BLE001 - it ends itself with its links
             _LOG.warning("parser: a task could not be stopped (%s)", _kind(e))
+
+    def stop_old_tasks(self) -> None:
+        """ECS has no time limit, and a launcher that died stops nothing. So every launcher looks at all
+        tasks of the cluster, about once a minute while it works. A failure is no reason to stop working."""
+        now = self._clock()
+        if now - self._looked < LOOK_SECONDS:
+            return
+        self._looked = now
+        cluster = self._tasks.cluster
+        try:
+            while self._clock() - now < LONGEST_LOOK:
+                page = self._client.list_tasks(cluster=cluster, desiredStatus="RUNNING", **self._next_page)
+                arns = page.get("taskArns", [])  # at most 100, as many as describe_tasks takes
+                seen = self._client.describe_tasks(cluster=cluster, tasks=arns)["tasks"] if arns else []
+                self._failed_looks = 0
+                # Set before the tasks are stopped, so that one that cannot be does not hold up the others.
+                self._next_page = {"nextToken": page["nextToken"]} if page.get("nextToken") else {}
+                for task in seen:
+                    if "createdAt" in task and now - task["createdAt"].timestamp() > OLD_SECONDS:
+                        _LOG.error("ALERT parser: an old task was still running")
+                        self._stop(_Task(str(task["taskArn"])))
+                        if self._clock() - now >= LONGEST_LOOK:
+                            return  # the rest of this page has its turn after the other pages
+                if not self._next_page:
+                    return
+        except Exception as e:  # noqa: BLE001 - botocore raises more than its own error classes
+            self._next_page = {}
+            self._failed_looks += 1
+            _LOG.warning("parser: old tasks were not looked for (%s)", _kind(e))
+            if self._failed_looks % 10 == 0:
+                _LOG.error("ALERT parser: old tasks cannot be looked for")
 
     # ---------- What it wrote ----------
 

@@ -10,7 +10,7 @@ what the module makes of them.
 | Read | `psc-scanner`, `psc-parser-launcher` (signs the task's download) | `psc-parser-launcher` (hashes the output), `psc-dlp-stage` | `psc-core` |
 | Delete | `psc-scanner`, `psc-parser-launcher`, `psc-dlp-stage`, `psc-sweeper` | `psc-parser-launcher`, `psc-dlp-stage`, `psc-sweeper` | `psc-dlp-stage` (leaves a delete marker) |
 | Key | Quarantine key only | Quarantine key only | A multi-Region key (`mrk-…`) of this account and region, named in every write |
-| Only through the cell's S3 endpoints | Yes, except uploads, which come from browsers | Yes | Yes |
+| Only through the cell's S3 endpoints | Yes, except uploads, which come from browsers | Yes | Yes, and not through the parser tasks' own endpoint |
 | Writing to an existing key refused | **No** (see below) | Yes | Yes |
 | Names | Any | Only `…/parsed-01` to `parsed-16`, which the sweeper deletes | Any |
 

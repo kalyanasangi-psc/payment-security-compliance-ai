@@ -30,7 +30,8 @@ locals {
       region             = var.region
       quarantine_key_arn = var.quarantine_key_arn
       # The placeholder stands inside a JSON list: ["${s3_endpoint_ids}"].
-      s3_endpoint_ids = join("\", \"", sort(var.s3_endpoint_ids))
+      # The parser tasks have no business with evidence, so their endpoint is not accepted there.
+      s3_endpoint_ids = join("\", \"", sort(spec.name == "evidence" ? var.s3_endpoint_ids : setunion(var.s3_endpoint_ids, [var.parser_s3_endpoint_id])))
     })
   }
 }

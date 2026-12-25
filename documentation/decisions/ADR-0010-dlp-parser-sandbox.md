@@ -1,6 +1,6 @@
 # ADR-0010 — Untrusted content pipeline: quarantine, scanner, microVM parser, independent DLP stage
 
-| Status | **Approved** 2026-11-30 at Checkpoint B (D-03, `planning/APPROVAL_DECISIONS.md`) · rev 3 · amendments 1–3 approved 2026-12-07, amendment 4 on 2026-12-10, amendment 5 on 2026-12-24, amendments 6–12 on 2026-12-25 |
+| Status | **Approved** 2026-11-30 at Checkpoint B (D-03, `planning/APPROVAL_DECISIONS.md`) · rev 3 · amendments 1–3 approved 2026-12-07, amendment 4 on 2026-12-10, amendment 5 on 2026-12-24, amendments 6–13 on 2026-12-25 |
 |---|---|
 | Sources | P07-S35, P09-S49, C-06, C-07, R-06 |
 
@@ -10,7 +10,7 @@
 |---|---|---|---|---|
 | 1 Upload | Browser → S3 | — | **Quarantine bucket** via presigned **POST** with `content-length-range` and a server-generated key `tenant/job/uuid` | — |
 | 2 Scan | Scanner task | One object (presigned GET) | Verdict to Core | ClamAV signatures from an internal mirror refreshed by a separate job |
-| 3 Parse | **Fargate task per file** (microVM isolation), no IAM role, started by the parser launcher (amendment 12) | One object (presigned GET) | Parse output to the **intermediate bucket** (presigned PUT) | S3 VPC endpoint only, endpoint policy limited to those two buckets. Never Core: the launcher reports |
+| 3 Parse | **Fargate task per file** (microVM isolation), no IAM role, started by the parser launcher (amendment 12) | One object (presigned GET) | Parse output to the **intermediate bucket** (presigned PUT) | A VPC of its own (amendment 13): those two buckets, AWS's image layers and the parser image's repository, each through an endpoint limited to it. Never Core: the launcher reports |
 | 4 DLP | Separate **DLP service** (own node group / tasks) | Parse output as data | **Sole writer** to the evidence bucket (tenant CMK) and sole caller of Core's evidence API | Core API + S3 only |
 
 - **Quarantine and intermediate buckets:** separate from the evidence bucket, **unversioned**, excluded from replication and AWS Backup, encrypted with an environment key (not tenant keys), Object Ownership enforced, lifecycle expiry 24 h. Deletion is a plain `DeleteObject` (no versions exist).
@@ -432,16 +432,58 @@ run the scan stage for users before the parse stage exists: clean uploads would 
 - If ECS keeps refusing, a message goes to the dead-letter queue after the third delivery and the upload fails after 12
   hours, as with any stage.
 
-**Still to decide or build:** the `parser` module with cluster, task definition, image, launcher role and network. It must have:
-- no task role; `iam:PassRole` for the execution role only; the launcher's role may run, describe, list, stop and tag tasks of this
-  cluster only;
-- the program as the container's first process, without a shell or an init process: another process would hold the links in its
-  environment, where the parser child could read them;
-- a user other than root, a read-only file system, no traffic between tasks, no DNS beyond the endpoints (DNS is a way out);
-- a job that stops tasks older than their links, and an alarm on the number of tasks started;
-- no log of the task that many can read: a compromised task can write file content there, past the DLP stage;
-- no rule that forwards ECS task events with their overrides.
+*(What was still to decide or build here: settled by amendment 13, except the image.)*
 
-*Optional:* a limit on the age of a signature (`s3:signatureAge`) in the bucket policies. Open there:
-a small network of its own, or the existing parser subnets with their own S3 endpoint. The task's image layers also come through
-S3 and ECR, which the table above does not mention.
+## Amendment 13 — The parsers' own network (approved 2026-12-25)
+
+| Status | **Approved** 2026-12-25 by the product owner (plan "The `parser` module") |
+|---|---|
+
+1. **A VPC of its own.** Parser tasks run in a small VPC without internet gateway and without a connection to the core VPC,
+   not in subnets of the core VPC as planned before. The main reason is DNS: no security group or network ACL can stop
+   queries to a VPC's resolver, and the DNS Firewall applies to a whole VPC. It also keeps S3's normal host names in the links, and one
+   wrong security group rule cannot open a way to Core or a database.
+2. **What a task can reach,** each through an endpoint with a policy of its own:
+   - S3: read in the quarantine bucket and create in the intermediate bucket, both only with links signed by the launcher; and
+     read AWS's own bucket with image layers;
+   - ECR: the one repository `psc-parser`, only as the execution role. A task needs this path because Fargate pulls the image
+     through the task's own network interface. The program cannot get that role's credentials;
+   - DNS: exactly the five names this needs. Every other name is refused, also if the firewall fails.
+3. **Rights.** The task has no role. The launcher may start, describe, list, stop and tag tasks of this one cluster, from this one task
+   definition, and may give a task only the execution role. That role can pull this one image, and only from inside this VPC: a
+   task started in another network gets no image.
+4. **The container.** The program is the first process, without a shell or init process. A user other than root, a read-only file system
+   with one writable directory that ends with the task, no Linux capabilities, the image fixed by digest.
+5. **No log.** A task that a file has taken over could write the file's content there, past the DLP stage. The launcher
+   logs how each task ended. The task's own short messages are lost, which makes faults harder to find.
+6. **Old tasks.** ECS has no time limit. About once a minute, or up to five minutes apart while the stage slows down, each launcher looks at the cluster's tasks and stops those older than 22
+   minutes: the links' 15, and room for clocks that differ. If no launcher runs, an old task lives until one does.
+7. **Reviewed data.** The policies are in `infrastructure/policies/iam` and `endpoints`. A linter accepts exactly these statements,
+   and a second check compares what the module makes of them, and the whole container definition.
+
+**Open, and to be settled before the first real file: one way out remains** (security review, 2026-12-25). Every task
+must be able to read AWS's bucket with image layers, and we do not know yet which AWS identity signs those downloads. So the endpoint cannot limit
+who reads there. A file that has taken over its task could bring AWS keys of the attacker's account, ask that bucket for objects whose
+names carry the file's content, and the refused requests may appear in the attacker's own CloudTrail. It could give away its own
+file, before the DLP stage; other tenants' files stay out of reach. *In the dev account:* find the signing identity and
+limit the statement `ReadImageLayers` to it, then repeat the attempt with keys of a foreign account, also against ECR and our own
+buckets, whose endpoints refuse them. If the identity cannot be named, this design needs another decision.
+
+**Residuals.**
+- **Not proven on AWS.** Mocked tests check our logic only. Gate #28's isolation part stays open until the checklist in
+  `infrastructure/README.md` §5 is done.
+- **Links in AWS's records.** AWS's own example of an ECS task event shows the task's environment in clear. Whoever may create event rules
+  or describe tasks in the core account can read links while they are valid. The bucket policies refuse their use from outside
+  our endpoints. No rule may forward these events. CloudTrail may hide the environment; AWS does not document it.
+- **A launcher that is taken over** can choose another command, subnet or older image version for a task, and could give the program the execution
+  role, which can pull this one image. It cannot give it any other right. Deregister old revisions with known weaknesses.
+- **ECS does not check the image's signature,** as the cluster's admission does. The digest fixes the image; the deploy
+  pipeline must check the signature before it sets the digest.
+- **GuardDuty** can add a container of its own to Fargate tasks. Exclude this cluster when `detection` is built.
+- **No flow logs or resolver logs yet.** They come with `detection`.
+- **The image does not exist yet.** It must hold `python` with the evidence service and Tesseract, and a directory `/work` that belongs
+  to user 10001 and is declared as a volume, because AWS otherwise gives it to root. A task without a
+  writable directory ends with the exit code for wrong settings, so three tenants in a row stop the stage (amendment 12).
+
+**Cost once applied** (Frankfurt list prices of 2026-12, before tax and data): about 79 USD a month per cell for the endpoints (two for ECR here, one
+for ECS in the core VPC, three zones each), and about 0.09 USD per hour of a running task.

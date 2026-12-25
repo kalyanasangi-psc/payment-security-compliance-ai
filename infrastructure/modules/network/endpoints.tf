@@ -3,8 +3,8 @@
 #
 # Three security groups, all without egress:
 #   shared  - every endpoint except S3 and Bedrock; HTTPS from the app subnets
-#   s3      - HTTPS from the app subnets. The parser is not admitted: ADR-0010 wants its S3 access limited
-#             to two buckets, which this shared endpoint's policy cannot express (open, README §5)
+#   s3      - HTTPS from the app subnets. The parser tasks have a VPC and an S3 endpoint of their own
+#             (modules/parser)
 #   bedrock - no rule here: the eks module admits the AI pods' security group only (ADR-0021 §3)
 
 locals {

@@ -145,7 +145,23 @@ Pre-requisites still open: B-03 launch geography (needed for 1.7), ADR-0014 IaC 
 - Deleting the L3 branch after #18 closed #19 instead of retargeting it, because the repository does not delete merged branches automatically. The branch was restored, #19 reopened and retargeted to `main`, and its CI re-run passed before the merge.
 - For the later PRs, each next PR was retargeted to `main` before its base branch was deleted. All 1.7 branches are deleted.
 
-### 1.5c-2 preparation — The parser launcher: **Committed locally, not merged (2026-12-25)**
+### Increment 1.7 I1, part 7 — Parser module: **Committed locally, not merged (2026-12-25)**
+
+| Item | Result |
+|---|---|
+| Scope | `infrastructure/modules/parser`: a VPC of its own for the isolated parser tasks, with endpoints, DNS allowlist, cluster, task definition, and the launcher's and execution roles. `modules/network` loses the parser subnets and gains the ECS endpoint. `modules/s3-evidence` takes the parsers' endpoint for quarantine and intermediate, not for evidence. Nothing is created in AWS |
+| Decision | ADR-0010 amendment 13, approved 2026-12-25 with the plan |
+| Requirement | FR-ING-03 (sandboxed parsing). **Still open:** the isolation is not proven before the dev account (gate #28) |
+| Policies | `infrastructure/policies/iam` (first roles in IaC) and `policies/endpoints`, checked by `parser_policy_lint.py` (exact statements) and `parser_render_check.py`, which also fixes the whole container definition |
+| Launcher | Stops tasks older than 22 minutes, about once a minute (the plan said 17; review finding on differing clocks). A task without a writable directory now counts as a platform fault |
+| **Open before any real file** | A taken-over task could give away its own file through AWS's image-layer bucket (amendment 13). Can only be closed once the dev account shows who signs those downloads |
+| Not built | The image: base image, licences, scanning and a CI job need a plan. Then `registry`, the `live/` roots and the launcher's deployment |
+| Cost once applied | About 79 USD a month per cell for endpoints, plus the running tasks (amendment 13) |
+| Tests | `modules/parser`: 29 mocked runs (21 refused inputs). Linter and render checks with their self-tests (9), new rules of `iac_lint.py` (the parser module is closed: every resource must be listed), the storage module's two new refused inputs, and tests for old tasks, a missing writable directory and an unusable certificate |
+| Security review | `security-reviewer`, two reviews. First: 1 high (the open way out above; recorded, cannot be fixed without AWS), 3 medium (a wrong image would have failed every upload; checks that did not look at what the resources use; resource types the linter missed), 9 low. Second, of the fixes: 0 high, 3 medium (a DNS block limited to one query type and policies on the role itself would have passed; the way out is not named in gate #28), 8 low. Fixed or recorded, except gate #28, whose wording needs the product owner. The fixes to the second review were not reviewed again |
+| Checks | Every `make ci` target passed locally, in parallel parts: backend 611 tests, evidence collection 775 (three more need Linux: they were skipped here and run in CI). Backend, frontend, AI service and dependency scan ran before the review fixes, which did not touch them. Not run: anything against AWS |
+
+### 1.5c-2 preparation — The parser launcher: **Merged (2026-12-25; PR #71, merge `2689073`)**
 
 | Item | Result |
 |---|---|
@@ -155,7 +171,7 @@ Pre-requisites still open: B-03 launch geography (needed for 1.7), ADR-0014 IaC 
 | Roles | `psc-parser-launcher` is new. The scanner's role loses the intermediate bucket and the receiving end of the parse queue. The DLP stage and the scanner may only decrypt with the quarantine key |
 | DLP stage | Does not start on AWS without a memory limit on its container (new) |
 | Network rules | The launcher may reach Core and AWS endpoints. The parser subnets no longer reach Core |
-| Not built | The `parser` module: cluster, task definition, image, launcher role, network and ECS endpoint. Core's signed browser upload |
+| Not built | The parser image. Core's signed browser upload. (The `parser` module: see part 7) |
 | Security review | `security-reviewer`, two reviews. First: 1 high (in four regions the links would have had an old signature that leaves out the create-only header), 4 medium, 6 low. Second, of the fixes: 0 high, 1 medium (too little memory at the DLP stage was recorded as a verdict on the content), 7 low. All fixed or recorded in the amendment. The last fixes were not reviewed again |
 | Tests | `test_aws_parser.py` (the launcher against moto, every task a real process; the parser items of the malicious-file corpus; hostile tasks; ECS failures; the whole pipeline and the sweep), `test_parser_task.py`, `test_store_access.py` and `test_worker.py` for the new role |
 | Checks | Every `make ci` target passed locally, in parallel parts: backend 611 tests, evidence collection 763, DLP engine 44. Three evidence tests need Linux and passed in a container there: the memory limit (two) and the protection of the links. The backend, SDK, pack and frontend checks ran before the review fixes, which did not touch them. Not run: anything against AWS |

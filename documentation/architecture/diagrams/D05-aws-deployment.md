@@ -25,11 +25,14 @@ flowchart TB
             end
             RDS[("RDS / Aurora PostgreSQL Multi-AZ<br/>business DB instance")]
             CKDB[("Checkpoint DB instance<br/>own SG, AI pods only")]
-            VPCE["VPC endpoints: S3, SQS, KMS, Secrets, Bedrock, Logs"]
+            VPCE["VPC endpoints: S3, SQS, ECS, KMS, Secrets, Bedrock, Logs"]
             NFW["Network Firewall, per-workload allowlist"]
             PROXY["SSRF-safe egress proxy"]
         end
-        PARSE["Fargate parser tasks<br/>no role, no egress"]
+        subgraph PVPC["Parser VPC, 3 AZ, no internet, own DNS allowlist"]
+            PARSE["Fargate parser tasks<br/>no role"]
+            PEP["Endpoints: S3 (2 buckets, image layers), ECR (1 image)"]
+        end
         S3Q[("S3 quarantine + intermediate<br/>unversioned, 24 h")]
         S3E[("S3 evidence, tenant MRK keys")]
         KMS["KMS multi-region tenant keys"]
@@ -59,7 +62,7 @@ flowchart TB
     NAI --> CKDB
     NCORE --> S3E
     NEV --> S3E
-    PARSE --> S3Q
+    PARSE --> PEP --> S3Q
     NCOL --> PROXY --> NFW
     NCORE --> TQ
     EB --> BG

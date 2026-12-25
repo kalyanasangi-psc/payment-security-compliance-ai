@@ -1,0 +1,26 @@
+{
+  "deploymentVariables": [
+    "core_account_id",
+    "intermediate_bucket",
+    "quarantine_bucket",
+    "region",
+    "registry_account_id"
+  ],
+  "endpoints": [
+    {
+      "service": "s3",
+      "network": "parser",
+      "file": "parser-s3.json"
+    },
+    {
+      "service": "ecr.api",
+      "network": "parser",
+      "file": "parser-ecr.json"
+    },
+    {
+      "service": "ecr.dkr",
+      "network": "parser",
+      "file": "parser-ecr.json"
+    }
+  ]
+}

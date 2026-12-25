@@ -22,7 +22,7 @@ egress. Workloads are selected by `app.kubernetes.io/name`.
 | scanner | clamd | 3310 | Malware scan (ADR-0010) |
 | core, core-migrate, audit-batcher | business database subnets | 5432 | Only Core holds business database credentials (ADR-0021 §1) |
 | ai-orchestrator | checkpoint database subnets | 5432 | Its own checkpoint database (ADR-0021 rev 2) |
-| core, ai-orchestrator, scanner, parser-launcher, dlp-stage | VPC endpoint subnets | 443 | AWS APIs through interface endpoints (Bedrock, S3, SQS, KMS, Secrets Manager; ECS for the launcher, an endpoint the network module does not have yet) |
+| core, ai-orchestrator, scanner, parser-launcher, dlp-stage | VPC endpoint subnets | 443 | AWS APIs through interface endpoints (Bedrock, S3, SQS, KMS, Secrets Manager; ECS for the launcher) |
 | core | internet except 10/8, 172.16/12, 192.168/16, 100.64/10, 169.254/16 | 443 | Identity provider metadata and keys; Network Firewall enforces the domain allowlist (ADR-0021 §3) |
 | core, ai-orchestrator, scanner, parser-launcher, dlp-stage | EKS Pod Identity agent 169.254.170.23 | 80 | AWS credentials (SECURITY_ARCHITECTURE §2) |
 | every workload above except clamd | kube-dns | 53 UDP/TCP | Name resolution |

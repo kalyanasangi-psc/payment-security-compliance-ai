@@ -24,6 +24,12 @@ import s3_policy_lint as s3  # noqa: E402
 ACCOUNT, REGION, SUFFIX = "1" * 12, "eu-central-1", "a1b2c3d4"
 KEY = f"arn:aws:kms:{REGION}:{ACCOUNT}:key/00000000-0000-4000-8000-00000000000a"
 ENDPOINTS = ["vpce-0123456789abcdef0", "vpce-0aaaaaaaaaaaaaaaa"]
+PARSER_ENDPOINT = "vpce-0cccccccccccccccc"
+
+
+def endpoints(bucket: str) -> list[str]:
+    """The parser tasks reach the two buckets of the pipeline, never the evidence."""
+    return ENDPOINTS if bucket == "evidence" else sorted([*ENDPOINTS, PARSER_ENDPOINT])
 
 
 def problems(rendered: dict[str, str]) -> list[str]:
@@ -42,7 +48,7 @@ def problems(rendered: dict[str, str]) -> list[str]:
             "region": REGION,
             "quarantine_key_arn": KEY,
         }
-        expected = kms.fill(template, values).replace('"${s3_endpoint_ids}"', json.dumps(ENDPOINTS)[1:-1])
+        expected = kms.fill(template, values).replace('"${s3_endpoint_ids}"', json.dumps(endpoints(name))[1:-1])
         if "${" in rendered[name]:
             found.append(f"{name}: placeholder left in the policy")
         try:
@@ -63,6 +69,7 @@ def render(command: list[str]) -> dict[str, str]:
         "name_suffix": SUFFIX,
         "quarantine_key_arn": KEY,
         "s3_endpoint_ids": json.dumps(ENDPOINTS),
+        "parser_s3_endpoint_id": PARSER_ENDPOINT,
         "portal_origins": '["https://portal.example.com"]',
     }
     with tempfile.TemporaryDirectory() as empty:

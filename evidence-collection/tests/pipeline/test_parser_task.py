@@ -259,6 +259,19 @@ def test_what_the_program_prints_names_no_link(s3: _S3) -> None:
     assert (done.returncode, done.stderr) == (parser_task.EXIT_BAD_START, "parser task: cannot start: link\n")
 
 
+def test_without_a_writable_directory_the_settings_are_wrong(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A wrong image must count as the platform's fault, not as that of every tenant's file."""
+
+    def none() -> str:
+        raise FileNotFoundError("no usable temporary directory")
+
+    monkeypatch.setattr(parser_task.tempfile, "gettempdir", none)
+    assert parser_task.main([]) == parser_task.EXIT_BAD_START
+    assert "no writable directory" in capsys.readouterr().err
+
+
 def test_root_is_refused(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
     monkeypatch.setattr(os, "geteuid", lambda: 0)
     monkeypatch.setattr(sys, "excepthook", sys.excepthook)

@@ -106,8 +106,36 @@ class IacLintTest(unittest.TestCase):
         self.refused('variables {}\nrun "x" {}', "would use the real provider", "tests/bad.tftest.hcl")
 
     def test_network_paths_must_be_listed(self) -> None:
-        for kind in ("aws_route", "aws_nat_gateway", "aws_vpc_security_group_egress_rule", "aws_eip"):
+        for kind in ("aws_route", "aws_nat_gateway", "aws_vpc_security_group_egress_rule", "aws_eip",
+                     "aws_route53_resolver_firewall_rule", "aws_route53_resolver_endpoint", "aws_vpc_dhcp_options",
+                     "aws_route53_zone", "aws_networkmanager_vpc_attachment", "aws_ec2_client_vpn_endpoint"):  # fmt: skip
             self.refused(f'resource "{kind}" "x" {{}}', "GUARDED does not list")
+
+    def test_a_closed_module_takes_listed_resources_only(self) -> None:
+        file = self.dir / "modules" / "parser" / "x.tf"
+
+        def found(text: str) -> list[str]:
+            return [message for _, message in lint.check_text(text, file, self.dir / "modules")]
+
+        self.assertEqual(found('resource "aws_ecs_task_definition" "this" {}'), [])
+        for text in (
+            'resource "aws_ecs_task_definition" "second" {}',
+            'resource "aws_iam_role_policy_attachment" "x" {}',
+            'resource "aws_s3_bucket" "x" {}',
+            'module "x" { source = "../network" }',
+        ):
+            self.assertTrue(any("closed module" in m for m in found(text)), text)
+        for text in (
+            'data "aws_lambda_invocation" "x" {}',
+            'x = var.environment == "prod" ? 1 : 2',
+            "lifecycle { ignore_changes = [policy] }",
+            "removed {\n  from = aws_vpc.parser\n}",
+        ):
+            self.assertTrue(any("closed module" in m for m in found(text)), text)
+
+    def test_policies_on_a_role_itself(self) -> None:
+        self.refused('resource "aws_iam_role" "x" { managed_policy_arns = var.p }', "managed_policy_arns on a role")
+        self.refused('resource "aws_iam_role" "x" {\n  inline_policy {\n  }\n}', "inline_policy on a role")
 
     def test_inline_network_paths(self) -> None:
         group = 'resource "aws_security_group" "x" {{ {} }}'

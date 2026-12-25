@@ -140,7 +140,7 @@ See **D05**. The deployable unit is a **regional cell** (ADR-0024); one cell at 
 
 | Account (per cell) | Contents |
 |---|---|
-| Production core | VPC (3 AZ); EKS with a node group per unit, default-deny NetworkPolicy, security groups for pods; RDS/Aurora PostgreSQL Multi-AZ (business + checkpoint DBs); S3 quarantine/intermediate (unversioned, 24 h by the pipeline and a sweep, ADR-0010 amendments 5 and 10) and evidence (tenant keys); KMS multi-region tenant keys; Secrets Manager (connector secrets); SQS; Cognito (customers); VPC endpoints incl. Bedrock; Network Firewall; SSRF-safe egress proxy; Fargate parser tasks |
+| Production core | VPC (3 AZ); EKS with a node group per unit, default-deny NetworkPolicy, security groups for pods; RDS/Aurora PostgreSQL Multi-AZ (business + checkpoint DBs); S3 quarantine/intermediate (unversioned, 24 h by the pipeline and a sweep, ADR-0010 amendments 5 and 10) and evidence (tenant keys); KMS multi-region tenant keys; Secrets Manager (connector secrets); SQS; Cognito (customers); VPC endpoints incl. Bedrock; Network Firewall; SSRF-safe egress proxy. Fargate parser tasks in a separate small VPC without internet (ADR-0010 amendment 13) |
 | Production testing | Job, control and results-quarantine resources; worker manager; Fargate tasks and ephemeral EC2 per job; Network Firewall + DNS Firewall; static egress IPs; per-tenant testing VPCs (4b) |
 | Non-production core / testing | Same shape, synthetic data, single-AZ testing network |
 | Shared | Global tenant directory; CI (Jenkins, ECR); pack-signing service; log archive (audit anchors, Object Lock); workforce IdP |
@@ -157,7 +157,7 @@ See **D20** and **D16**.
 |---|---|---|
 | TB0 → TB1 | Browser → edge | TLS, WAF, platform token (Core token exchange, ADR-0009) |
 | TB0 → TB2 | File upload → quarantine | Presigned POST with size policy; server-generated keys; no app read access |
-| TB2 → TB2P | Quarantine → parser | One-object presigned GET; microVM; no role; no egress |
+| TB2 → TB2P | Quarantine → parser | One-object presigned GET; microVM; no role; own VPC without internet, endpoints and DNS limited to what a task needs (ADR-0010 amendment 13) |
 | TB2P → TB2D | Parser → DLP | Parse output passed as data; DLP is a separate service |
 | TB2D → TB3 | DLP → trusted stores | DLP is the sole writer to the evidence bucket and evidence API |
 | TB3 ↔ TB4 | Core ↔ AI | mTLS (Private CA) + fresh OBO token; AI has no tenant-data credentials |

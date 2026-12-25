@@ -1,0 +1,22 @@
+{
+  "deploymentVariables": [
+    "core_account_id",
+    "eks_cluster_arn",
+    "name",
+    "parser_vpc_id",
+    "region",
+    "registry_account_id"
+  ],
+  "roles": [
+    {
+      "name": "psc-parser-launcher",
+      "trust": "parser-launcher-trust.json",
+      "permissions": "parser-launcher.json"
+    },
+    {
+      "name": "psc-parser-execution",
+      "trust": "parser-execution-trust.json",
+      "permissions": "parser-execution.json"
+    }
+  ]
+}

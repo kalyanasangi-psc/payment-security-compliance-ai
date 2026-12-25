@@ -146,7 +146,7 @@ class PipelineConfig:
     backoff_max_seconds: float = 8.0
     # Replaces the parser child's interpreter and module (tests only; see run_sandboxed).
     parser_command: tuple[str, ...] | None = None
-    # Parent of the parser work directories (default: parser.WORK_ROOT).
+    # Parent of the parser work directories (default: parser.default_work_root).
     work_root: Path | None = None
     # Parser work directories older than this are removed at
     # start-up; default twice the parser wall-clock limit.

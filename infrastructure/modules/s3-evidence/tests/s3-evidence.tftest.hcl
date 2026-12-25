@@ -2,15 +2,16 @@
 mock_provider "aws" {}
 
 variables {
-  cell               = "cell-1"
-  environment        = "dev"
-  geography          = "eu"
-  region             = "eu-central-1"
-  account_id         = "111111111111"
-  name_suffix        = "a1b2c3d4"
-  quarantine_key_arn = "arn:aws:kms:eu-central-1:111111111111:key/00000000-0000-4000-8000-00000000000a"
-  s3_endpoint_ids    = ["vpce-0123456789abcdef0"]
-  portal_origins     = ["https://portal.example.com"]
+  cell                  = "cell-1"
+  environment           = "dev"
+  geography             = "eu"
+  region                = "eu-central-1"
+  account_id            = "111111111111"
+  name_suffix           = "a1b2c3d4"
+  quarantine_key_arn    = "arn:aws:kms:eu-central-1:111111111111:key/00000000-0000-4000-8000-00000000000a"
+  s3_endpoint_ids       = ["vpce-0123456789abcdef0"]
+  parser_s3_endpoint_id = "vpce-0cccccccccccccccc"
+  portal_origins        = ["https://portal.example.com"]
 }
 
 # Plans only: the buckets carry prevent_destroy, which a test's clean-up would run into.
@@ -80,7 +81,11 @@ run "two_endpoints" {
     values = { account_id = "111111111111" }
   }
   assert {
-    condition     = alltrue([for k in ["quarantine", "intermediate", "evidence"] : toset(one([for s in jsondecode(output.rendered_policies[k]).Statement : s.Condition.StringNotEquals["aws:SourceVpce"] if startswith(s.Sid, "OutsideTheCellsEndpoints")])) == toset(["vpce-0123456789abcdef0", "vpce-0aaaaaaaaaaaaaaaa"])])
-    error_message = "Every listed endpoint is admitted, and no other."
+    condition = { for k in ["quarantine", "intermediate", "evidence"] : k => toset(one([for s in jsondecode(output.rendered_policies[k]).Statement : s.Condition.StringNotEquals["aws:SourceVpce"] if startswith(s.Sid, "OutsideTheCellsEndpoints")])) } == {
+      quarantine   = toset(["vpce-0123456789abcdef0", "vpce-0aaaaaaaaaaaaaaaa", "vpce-0cccccccccccccccc"])
+      intermediate = toset(["vpce-0123456789abcdef0", "vpce-0aaaaaaaaaaaaaaaa", "vpce-0cccccccccccccccc"])
+      evidence     = toset(["vpce-0123456789abcdef0", "vpce-0aaaaaaaaaaaaaaaa"])
+    }
+    error_message = "Every listed endpoint is admitted, the parsers' one not to the evidence, and no other."
   }
 }
