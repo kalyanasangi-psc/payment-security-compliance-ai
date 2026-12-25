@@ -16,15 +16,15 @@ egress. Workloads are selected by `app.kubernetes.io/name`.
 | From | To | Port | Why |
 |---|---|---|---|
 | ALB subnets | core | 8080, 8081 | Public API and admin listener (ADR-0011, ADR-0034) |
-| scanner, dlp-stage (psc-evidence); Fargate parser subnets | core | 8082 | Pipeline listener, mTLS (1.5c) |
+| scanner, parser-launcher, dlp-stage (psc-evidence) | core | 8082 | Pipeline listener, mTLS (1.5c). Parser tasks never reach Core (ADR-0010 amendment 12) |
 | ai-orchestrator | core | 8083 | Tool listener, mTLS (1.6a) |
 | core | ai-orchestrator | 8443 | Agent runtime, mTLS (1.6b) |
 | scanner | clamd | 3310 | Malware scan (ADR-0010) |
 | core, core-migrate, audit-batcher | business database subnets | 5432 | Only Core holds business database credentials (ADR-0021 §1) |
 | ai-orchestrator | checkpoint database subnets | 5432 | Its own checkpoint database (ADR-0021 rev 2) |
-| core, ai-orchestrator, scanner, dlp-stage | VPC endpoint subnets | 443 | AWS APIs through interface endpoints (Bedrock, S3, SQS, KMS, Secrets Manager) |
+| core, ai-orchestrator, scanner, parser-launcher, dlp-stage | VPC endpoint subnets | 443 | AWS APIs through interface endpoints (Bedrock, S3, SQS, KMS, Secrets Manager; ECS for the launcher, an endpoint the network module does not have yet) |
 | core | internet except 10/8, 172.16/12, 192.168/16, 100.64/10, 169.254/16 | 443 | Identity provider metadata and keys; Network Firewall enforces the domain allowlist (ADR-0021 §3) |
-| core, ai-orchestrator, scanner, dlp-stage | EKS Pod Identity agent 169.254.170.23 | 80 | AWS credentials (SECURITY_ARCHITECTURE §2) |
+| core, ai-orchestrator, scanner, parser-launcher, dlp-stage | EKS Pod Identity agent 169.254.170.23 | 80 | AWS credentials (SECURITY_ARCHITECTURE §2) |
 | every workload above except clamd | kube-dns | 53 UDP/TCP | Name resolution |
 
 The flow table lives in `k8s_policy_lint.py`, so adding a flow means changing reviewed code. The
@@ -89,9 +89,6 @@ earlier one), any namespace-wide policy other than `default-deny`, any file outs
 - **ClamAV signatures differ from ADR-0010.** ADR-0010 stage 2 wants signatures from an internal
   mirror refreshed by a separate job. Here clamd has no egress at all, so signatures are only as
   fresh as the pinned image until the mirror job and its flow exist.
-- **Document conflict.** ADR-0010's stage table says the parser has "S3 VPC endpoint only", but
-  amendment 3 and this policy give it Core 8082 (the pipeline listener). The ADR table needs
-  amending.
 - **Not added yet.** Pack operator, audit verifier and other jobs get no policies until they are
   deployed; under default deny they have no network.
 - **Not validated against the Kubernetes schema.** `kubeconform` is not approved yet (PO

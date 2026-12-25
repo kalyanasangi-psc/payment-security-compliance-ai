@@ -1,11 +1,10 @@
-"""Runs one stage of the evidence pipeline, or the sweeper, against S3 and SQS (ADR-0010 amendment 11).
+"""Runs one stage of the evidence pipeline, or the sweeper, on AWS (ADR-0010 amendments 11 and 12).
 
-``python -I -m psc_evidence.pipeline.worker --stage scan|dlp`` works until it is stopped (SIGTERM);
+``python -I -m psc_evidence.pipeline.worker --stage scan|parse|dlp`` works until it is stopped (SIGTERM);
 ``--sweep`` makes one bounded run. Each runs under its own AWS role and its own client certificate for
 Core, and only its own settings are read. A missing or malformed setting stops the start.
 
-The parse stage does not start here: ADR-0010 wants every file parsed in an isolated task of its own, and
-the launcher of those tasks does not exist yet.
+The parse stage parses nothing here: it starts an isolated task for every file (:mod:`.aws_parser`).
 """
 
 from __future__ import annotations
@@ -14,6 +13,7 @@ import argparse
 import logging
 import os
 import re
+import resource
 import signal
 import sys
 import threading
@@ -24,6 +24,7 @@ from urllib.parse import urlsplit
 
 from botocore.exceptions import BotoCoreError
 
+from psc_evidence.pipeline.aws_parser import FargateParser, ParserTasks, ecs_client
 from psc_evidence.pipeline.aws_s3 import S3ObjectStore, TenantKeyFile, s3_client
 from psc_evidence.pipeline.aws_sqs import PLATFORM, Consumer, SqsStageQueue, sqs_client, timer_client
 from psc_evidence.pipeline.clamav import ClamdScanner
@@ -76,6 +77,23 @@ class Settings:
         base = self.emulator or f"https://sqs.{self.region}.amazonaws.com"
         return self._ours(name, rf"{re.escape(base)}/{self.account_id}/{_CELL}-ingest-{re.escape(queue)}")
 
+    def parser_tasks(self) -> ParserTasks:
+        ecs = rf"arn:aws:ecs:{re.escape(self.region)}:{self.account_id}"
+        subnet = r"subnet-(?:[0-9a-f]{8}|[0-9a-f]{17})"
+        subnets = self._match("PSC_PARSER_SUBNETS", rf"{subnet}(?:,{subnet}){{0,15}}").split(",")
+        if len(set(subnets)) != len(subnets):
+            raise SettingsError("PSC_PARSER_SUBNETS names a subnet twice")
+        return ParserTasks(
+            cluster=self._ours("PSC_PARSER_CLUSTER", rf"{ecs}:cluster/{_CELL}-parser"),
+            # With the revision: a new one is used only after this worker was told so.
+            task_definition=self._ours(
+                "PSC_PARSER_TASK_DEFINITION", rf"{ecs}:task-definition/{_CELL}-parser:[1-9][0-9]{{0,8}}"
+            ),
+            subnets=tuple(subnets),
+            security_group=self._match("PSC_PARSER_SECURITY_GROUP", r"sg-(?:[0-9a-f]{8}|[0-9a-f]{17})"),
+            account_id=self.account_id,
+        )
+
     def _ours(self, name: str, pattern: str) -> str:
         """All buckets and queues must belong to one cell and environment."""
         value = self._match(name, pattern)
@@ -117,6 +135,10 @@ class _NotOurs:
         raise PermissionError(f"this stage has no access to {self._what}")
 
 
+def _nothing_more() -> bool:
+    return True
+
+
 def stage_consumer(settings: Settings, stage: Stage) -> tuple[Consumer, Callable[[], bool]]:
     """The stage's consumer, and whether what it depends on is ready."""
     region, emulator = settings.region, settings.emulator
@@ -130,6 +152,7 @@ def stage_consumer(settings: Settings, stage: Stage) -> tuple[Consumer, Callable
     evidence: Any = _NotOurs("the evidence bucket")
     intermediate: Any = _NotOurs("the intermediate bucket")
     scanner: Any = _NotOurs("the scanner")
+    parser: Any = _NotOurs("the parser")
     if stage is Stage.SCAN:
         scanner = ClamdScanner(*settings.address("PSC_CLAMD"))
         check = scanner.ping
@@ -142,10 +165,18 @@ def stage_consumer(settings: Settings, stage: Stage) -> tuple[Consumer, Callable
         intakes = StageIntakes(others, others, intake)
         targets = ["dlp-dead"]
     else:
-        raise SettingsError("the parse stage needs the isolated parser tasks, which are not built yet")
+        intermediate = store("intermediate")
+        parser = FargateParser(
+            ecs_client(region, emulator), settings.parser_tasks(), store("quarantine"), intermediate
+        )
+        check = _nothing_more
+        intakes = StageIntakes(others, intake, others)
+        targets = ["dlp", "parse-dead"]
     queue = SqsStageQueue(sqs, {name: settings.queue(name) for name in targets})
     config = PipelineConfig(redelivers=True)
-    pipeline = Pipeline(store("quarantine"), intermediate, evidence, queue, scanner, intakes, config=config)
+    pipeline = Pipeline(
+        store("quarantine"), intermediate, evidence, queue, scanner, intakes, config=config, parser=parser
+    )
     url = settings.queue(stage.value)
     consumer = Consumer(sqs, timer, pipeline, queue, stage, url, settings.bucket("quarantine"))
 
@@ -201,6 +232,17 @@ def run_sweep(settings: Settings) -> int:
     return 0 if result.failed == 0 else 1
 
 
+def limit_memory(limit_file: Path = Path("/sys/fs/cgroup/memory.max")) -> None:
+    """The DLP stage is the first to decode a parser's output, which a hostile parser may have made to
+    fill the memory. A limit below the pod's turns that into a failure of this one upload."""
+    try:
+        allowed = int(limit_file.read_text())
+    except (OSError, ValueError):  # "max" is no limit
+        raise SettingsError("the memory limit of the container is missing") from None
+    most = allowed // 10 * 9
+    resource.setrlimit(resource.RLIMIT_AS, (most, most))
+
+
 class _TypesOnly(logging.Formatter):
     """Names an exception's type. Its text may hold ARNs or parts of a request."""
 
@@ -233,6 +275,8 @@ def main(argv: list[str] | None = None) -> int:
         settings = Settings(os.environ, args.emulator)
         if args.sweep:
             return run_sweep(settings)
+        if Stage(args.stage) is Stage.DLP and args.emulator is None:
+            limit_memory()
         consumer, ready = stage_consumer(settings, Stage(args.stage))
     except (ValueError, OSError, BotoCoreError) as e:  # ssl.SSLError is an OSError
         text = str(e) if isinstance(e, SettingsError) else type(e).__name__

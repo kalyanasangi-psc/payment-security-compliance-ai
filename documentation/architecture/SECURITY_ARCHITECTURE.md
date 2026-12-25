@@ -55,7 +55,7 @@ This document is the control catalogue for the platform itself. It is **not** a 
 |---|---|---|---|---|---|
 | Tenant key (per tenant) | KMS multi-region symmetric CMK + replica in DR region | Cell core account | Evidence objects, encrypted columns, checkpoints, LLM traces, connector secrets | Per-purpose grants with encryption-context and ViaService conditions: Core; DLP stage (encrypt evidence objects); AI service **only** via Core-issued wrapped per-thread data keys | Annual automatic rotation; deletion only via two-person offboarding role (SCP guard, ADR-0030) |
 | Cell database key | KMS symmetric (+ DR-region key) | Cell core account | RDS/Aurora storage, snapshots, PITR | RDS service | Annual; backups expire ≤ 35 days |
-| Quarantine key | KMS symmetric | Cell core account | Quarantine and intermediate buckets | Upload, scanner, DLP stage | Annual |
+| Quarantine key | KMS symmetric | Cell core account | Quarantine and intermediate buckets | Upload, scanner, parser launcher, DLP stage | Annual |
 | Results-quarantine key | KMS symmetric | Testing account | Results quarantine | Worker manager (via presigned URLs), Core ingestion (cross-account decrypt) | Annual |
 | Job-signing key | KMS asymmetric ECC P-256 | Core account | Signing test jobs (JWS) | Authorization service only | Manual annual rotation with overlapping JWKS; pinned set updated by signed config (ADR-0030) |
 | Image-signing key | KMS asymmetric ECC P-256 (D-23) | CI account; one key for all cells | cosign image signatures | CI image-signing role | Manual annual rotation |

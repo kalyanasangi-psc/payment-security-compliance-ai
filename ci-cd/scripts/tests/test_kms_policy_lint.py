@@ -58,6 +58,23 @@ class KmsPolicyLintTest(unittest.TestCase):
         self.mutate("cell-database-key.json", lambda p: statement(p, "KeyAdmin").update(Principal=root))
         self.assertFlags("account-root principal")
 
+    def test_the_quarantine_keys_users_are_fixed(self) -> None:
+        for role, action in (
+            ("psc-scanner", "kms:GenerateDataKey"),
+            ("psc-dlp-stage", "kms:GenerateDataKey"),
+            ("psc-core", "kms:Decrypt"),
+        ):
+            with self.subTest(role=role):
+                arn = "arn:aws:iam::${core_account_id}:role/" + role
+
+                def grant(m: dict[str, Any], arn: str = arn, action: str = action) -> None:
+                    key = next(k for k in m["keys"] if k["name"] == "quarantine")
+                    key["grants"].append({"principal": arn, "actions": [action]})
+
+                self.mutate("manifest.json", grant)
+                self.assertFlags("the quarantine key's users are fixed")
+                shutil.copy(lint.DEFAULT_DIR / "manifest.json", self.dir / "manifest.json")
+
     def test_missing_purpose_condition(self) -> None:
         self.mutate("tenant-key.json", lambda p: statement(p, "CoreEncryptedColumns").pop("Condition"))
         self.assertFlags("without a kms:EncryptionContext:purpose condition")

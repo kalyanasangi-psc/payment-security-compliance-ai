@@ -17,13 +17,19 @@ from conftest import Clamd
 from test_intake_client import Server, server  # noqa: F401 - the fixture
 
 from psc_evidence.pipeline import worker
+from psc_evidence.pipeline.aws_parser import FargateParser
 from psc_evidence.pipeline.ports import QueueUnavailableError, Stage
 from psc_evidence.pipeline.worker import Settings, SettingsError, run_stage, stage_consumer
 
 
 def _env(aws: Aws, server: Server, clamd_port: int = 3310) -> dict[str, str]:  # noqa: F811
     urls = {f"PSC_QUEUE_URL_{q.upper().replace('-', '_')}": url for q, url in aws.queues.items()}
+    cell = aws.buckets["quarantine"].split("-quarantine")[0]
     return urls | {
+        "PSC_PARSER_CLUSTER": f"arn:aws:ecs:{REGION}:{ACCOUNT}:cluster/{cell}-parser",
+        "PSC_PARSER_TASK_DEFINITION": f"arn:aws:ecs:{REGION}:{ACCOUNT}:task-definition/{cell}-parser:7",
+        "PSC_PARSER_SUBNETS": "subnet-0123456789abcdef0,subnet-0123abcd",
+        "PSC_PARSER_SECURITY_GROUP": "sg-0123456789abcdef0",
         "PSC_AWS_REGION": REGION,
         "PSC_AWS_ACCOUNT_ID": ACCOUNT,
         **{f"PSC_{kind.upper()}_BUCKET": name for kind, name in aws.buckets.items()},
@@ -43,6 +49,9 @@ _COMMON = ["PSC_AWS_REGION", "PSC_AWS_ACCOUNT_ID", "PSC_QUARANTINE_BUCKET", "PSC
 _NEEDED = {
     Stage.SCAN: [*_COMMON, "PSC_CLAMD_HOST", "PSC_CLAMD_PORT", "PSC_QUEUE_URL_SCAN", "PSC_QUEUE_URL_PARSE",
                  "PSC_QUEUE_URL_SCAN_DEAD"],
+    Stage.PARSE: [*_COMMON, "PSC_INTERMEDIATE_BUCKET", "PSC_PARSER_CLUSTER", "PSC_PARSER_TASK_DEFINITION",
+                  "PSC_PARSER_SUBNETS", "PSC_PARSER_SECURITY_GROUP", "PSC_QUEUE_URL_PARSE",
+                  "PSC_QUEUE_URL_DLP", "PSC_QUEUE_URL_PARSE_DEAD"],
     Stage.DLP: [*_COMMON, "PSC_INTERMEDIATE_BUCKET", "PSC_EVIDENCE_BUCKET", "PSC_TENANT_KEYS_FILE",
                 "PSC_QUEUE_URL_DLP", "PSC_QUEUE_URL_DLP_DEAD"],
 }  # fmt: skip
@@ -85,16 +94,83 @@ def test_wrong_values_are_refused(aws: Aws, server: Server, name: str, value: st
         stage_consumer(Settings(_env(aws, server) | {name: value}, aws.url), Stage.SCAN)
 
 
-def test_the_parse_stage_does_not_start(
+@pytest.mark.parametrize(
+    ("name", "value"),
+    [
+        ("PSC_PARSER_CLUSTER", f"arn:aws:ecs:{REGION}:000000000000:cluster/{{cell}}-parser"),
+        ("PSC_PARSER_CLUSTER", f"arn:aws:ecs:{REGION}:{ACCOUNT}:cluster/psc-cell-999-dev-parser"),
+        ("PSC_PARSER_CLUSTER", f"arn:aws:ecs:{REGION}:{ACCOUNT}:cluster/{{cell}}-other"),
+        ("PSC_PARSER_TASK_DEFINITION", f"arn:aws:ecs:{REGION}:{ACCOUNT}:task-definition/{{cell}}-parser"),
+        ("PSC_PARSER_TASK_DEFINITION", f"arn:aws:ecs:eu-west-1:{ACCOUNT}:task-definition/{{cell}}-parser:1"),
+        ("PSC_PARSER_SUBNETS", "subnet-0123abcd,subnet-0123abcd"),
+        ("PSC_PARSER_SUBNETS", "subnet-0123abcd,"),
+        ("PSC_PARSER_SUBNETS", ",".join(f"subnet-{n:08x}" for n in range(17))),
+        ("PSC_PARSER_SECURITY_GROUP", "sg-0123abcd,sg-0123abce"),
+    ],
+)
+def test_wrong_parser_settings_are_refused(aws: Aws, server: Server, name: str, value: str) -> None:  # noqa: F811
+    env = _env(aws, server)
+    cell = aws.buckets["quarantine"].split("-quarantine")[0]
+    with pytest.raises(SettingsError, match=name):
+        stage_consumer(Settings(env | {name: value.format(cell=cell)}, aws.url), Stage.PARSE)
+
+
+def test_the_dlp_worker_needs_a_memory_limit(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    set_to: list[Any] = []
+    monkeypatch.setattr(worker.resource, "setrlimit", lambda kind, limits: set_to.append((kind, limits)))
+    limit = tmp_path / "memory.max"
+    for text in (None, "max\n", ""):
+        if text is not None:
+            limit.write_text(text)
+        with pytest.raises(SettingsError, match="memory limit"):
+            worker.limit_memory(limit)
+    limit.write_text("1000\n")
+    worker.limit_memory(limit)
+    assert set_to == [(worker.resource.RLIMIT_AS, (900, 900))]
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="macOS refuses RLIMIT_AS")
+def test_too_much_memory_is_an_error_and_not_the_end(tmp_path: Path) -> None:
+    (tmp_path / "memory.max").write_text(str(1024**3))
+    code = (
+        "import sys, pathlib; from psc_evidence.pipeline.worker import limit_memory\n"
+        "limit_memory(pathlib.Path(sys.argv[1]))\n"
+        "try: x = bytearray(2 * 1024**3)\n"
+        "except MemoryError: print('refused')"
+    )
+    done = subprocess.run(  # noqa: S603 - fixed argv
+        [sys.executable, "-I", "-c", code, str(tmp_path / "memory.max")], capture_output=True, text=True
+    )
+    assert done.stdout == "refused\n", done.stderr
+
+
+def test_a_missing_setting_stops_the_start(
     aws: Aws,
     server: Server,  # noqa: F811
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    for name, value in _env(aws, server).items():
+    env = _env(aws, server) | {"PSC_PARSER_CLUSTER": ""}
+    for name, value in env.items():
         monkeypatch.setenv(name, value)
     assert worker.main(["--stage", "parse", "--emulator", aws.url]) == 2
-    assert "isolated parser tasks" in capsys.readouterr().err
+    assert capsys.readouterr().err == "cannot start: PSC_PARSER_CLUSTER is missing or malformed\n"
+
+
+def test_the_parse_worker_starts_tasks_and_parses_nothing_itself(aws: Aws, server: Server) -> None:  # noqa: F811
+    consumer, ready = stage_consumer(Settings(_env(aws, server), aws.url), Stage.PARSE)
+    p: Any = consumer._pipeline
+    assert isinstance(p.parser, FargateParser) and ready()
+    with pytest.raises(PermissionError):
+        p.evidence.put("a", b"", "")
+    for other in (p.scanner, p.intakes.scanner, p.intakes.dlp):
+        with pytest.raises(PermissionError):
+            other.failed()
+    assert set(p.queue._urls) == {"dlp", "parse-dead"}
+    scan, _ = stage_consumer(Settings(_env(aws, server), aws.url), Stage.SCAN)
+    parser: Any = scan._pipeline.parser
+    with pytest.raises(PermissionError):
+        parser.parse(None)
 
 
 @pytest.mark.parametrize(

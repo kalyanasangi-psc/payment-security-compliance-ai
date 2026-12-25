@@ -39,12 +39,21 @@ _RETRY_SECONDS = 5.0
 # Outcomes that point at the platform, whoever's upload it was.
 _PLATFORM = frozenset(
     {"dependency_unavailable", "storage_unavailable", "scanner_unavailable", "queue_unavailable",
-     "intake_unavailable", "refused_dlp_ruleset_mismatch", "refused_invalid_request",
+     "parser_unavailable", "intake_unavailable", "refused_dlp_ruleset_mismatch", "refused_invalid_request",
      "refused_invalid_input",
      "object_missing"}  # a repeat that finds nothing is "dropped", not "failed"
 )  # fmt: skip
 # These may be the platform's fault, or that of one file or tenant.
-_UNCLEAR = frozenset({"internal_error", "scan_error", "tenant_key_missing", "refused_unknown_upload"})
+_UNCLEAR = frozenset(
+    {
+        "internal_error",
+        "out_of_memory",
+        "scan_error",
+        "parser_task_failed",
+        "tenant_key_missing",
+        "refused_unknown_upload",
+    }
+)
 
 # The wire names of each stage's message, all required (LLD section 8.1).
 _FIELDS = {

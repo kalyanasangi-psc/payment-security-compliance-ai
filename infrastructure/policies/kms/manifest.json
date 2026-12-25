@@ -190,14 +190,19 @@
         {
           "principal": "arn:aws:iam::${core_account_id}:role/psc-scanner",
           "actions": [
-            "kms:GenerateDataKey",
             "kms:Decrypt"
+          ]
+        },
+        {
+          "principal": "arn:aws:iam::${core_account_id}:role/psc-parser-launcher",
+          "actions": [
+            "kms:Decrypt",
+            "kms:GenerateDataKey"
           ]
         },
         {
           "principal": "arn:aws:iam::${core_account_id}:role/psc-dlp-stage",
           "actions": [
-            "kms:GenerateDataKey",
             "kms:Decrypt"
           ]
         }

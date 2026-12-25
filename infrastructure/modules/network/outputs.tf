@@ -21,7 +21,7 @@ output "endpoint_security_group_ids" {
 output "k8s_cidr_values" {
   description = "Values for the CIDR placeholders in infrastructure/k8s, by placeholder name."
   value = merge([
-    for g in ["alb", "parser", "endpoint", "business_db", "checkpoint_db"] : {
+    for g in ["alb", "endpoint", "business_db", "checkpoint_db"] : {
       for z in ["a", "b", "c"] : "${g}_subnet_cidr_${z}" => var.subnet_cidrs[g][z]
     }
   ]...)

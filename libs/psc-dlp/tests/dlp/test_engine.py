@@ -11,7 +11,7 @@ from pathlib import Path
 import pytest
 from corpus import Gen, luhn_digit
 
-from psc_dlp import Limits, RulesetError, load, scan_structured, scan_text, validators
+from psc_dlp import Limits, RulesetError, load, scan_seams, scan_structured, scan_text, validators
 from psc_dlp import rules as rules_module
 from psc_dlp.normalise import normalise
 
@@ -208,6 +208,19 @@ def test_an_engine_error_fails_closed(monkeypatch: pytest.MonkeyPatch) -> None:
     result = scan_text(f"card {PAN}")
     assert result.outcome == "rejected"
     assert result.reason == "engine error"
+
+
+def test_too_little_memory_fails_closed_with_its_own_reason(monkeypatch: pytest.MonkeyPatch) -> None:
+    def full(text: str, span: tuple[int, int]) -> list[tuple[int, int]]:
+        raise MemoryError
+
+    monkeypatch.setitem(validators.VALIDATORS, "pan", full)
+    for result in (
+        scan_text(f"card {PAN}"),
+        scan_structured({"a": f"card {PAN}"}),
+        scan_seams([f"card {PAN[:8]}", PAN[8:]], separator=""),
+    ):
+        assert (result.outcome, result.reason) == ("rejected", "out of memory")
 
 
 def test_limits_fail_closed() -> None:

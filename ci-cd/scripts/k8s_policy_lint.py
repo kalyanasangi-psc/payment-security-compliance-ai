@@ -49,7 +49,7 @@ INTERNET_EXCEPT = ["10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "100.64.0.0/
 POD_IDENTITY = "pod-identity-agent"
 POD_IDENTITY_CIDR = "169.254.170.23/32"
 DEFAULT_DENY = "default-deny"
-SUBNET_GROUPS = {"alb_subnet", "parser_subnet", "business_db_subnet", "checkpoint_db_subnet", "endpoint_subnet"}
+SUBNET_GROUPS = {"alb_subnet", "business_db_subnet", "checkpoint_db_subnet", "endpoint_subnet"}
 PLAIN_PORT = re.compile(r"[1-9][0-9]{0,4}")
 ZONED = re.compile(r"^\$\{([a-z_]+)_cidr_([abc])\}$")
 PSA = ("enforce", "audit", "warn")
@@ -63,6 +63,7 @@ def _dns(src: str) -> set[Flow]:
 
 CORE, AI = "psc-core/core", "psc-ai/ai-orchestrator"
 SCANNER, DLP, CLAMD = "psc-evidence/scanner", "psc-evidence/dlp-stage", "psc-evidence/clamd"
+LAUNCHER = "psc-evidence/parser-launcher"
 MIGRATE, BATCHER = "psc-core/core-migrate", "psc-core/audit-batcher"
 
 # Reviewed flow table (source, destination, protocol, port).
@@ -71,7 +72,7 @@ EXPECTED_INGRESS: set[Flow] = {
     ("alb_subnet", CORE, "TCP", 8081),
     (SCANNER, CORE, "TCP", 8082),
     (DLP, CORE, "TCP", 8082),
-    ("parser_subnet", CORE, "TCP", 8082),
+    (LAUNCHER, CORE, "TCP", 8082),
     (AI, CORE, "TCP", 8083),
     (CORE, AI, "TCP", 8443),
     (SCANNER, CLAMD, "TCP", 3310),
@@ -89,13 +90,16 @@ EXPECTED_EGRESS: set[Flow] = {
     (SCANNER, CLAMD, "TCP", 3310),
     (SCANNER, CORE, "TCP", 8082),
     (SCANNER, "endpoint_subnet", "TCP", 443),
+    (LAUNCHER, CORE, "TCP", 8082),
+    (LAUNCHER, "endpoint_subnet", "TCP", 443),
     (DLP, CORE, "TCP", 8082),
     (DLP, "endpoint_subnet", "TCP", 443),
     (CORE, POD_IDENTITY, "TCP", 80),
     (AI, POD_IDENTITY, "TCP", 80),
     (SCANNER, POD_IDENTITY, "TCP", 80),
+    (LAUNCHER, POD_IDENTITY, "TCP", 80),
     (DLP, POD_IDENTITY, "TCP", 80),
-} | set().union(*(_dns(p) for p in (CORE, MIGRATE, BATCHER, AI, SCANNER, DLP)))
+} | set().union(*(_dns(p) for p in (CORE, MIGRATE, BATCHER, AI, SCANNER, LAUNCHER, DLP)))
 
 
 def one_label(selector: Any, key: str) -> str | None:

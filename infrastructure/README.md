@@ -76,7 +76,7 @@ the inputs of the modules, reviewed like code.
 |---|---|---|
 | `geography`, `region`, `dr_region` | Cell placement (ADR-0024 §1–2); `dr_region` in the same geography | all; `policies/kms` (`${region}`, `${dr_region}`) |
 | `core_account_id`, `testing_account_id`, `ci_account_id`, `pack_signing_account_id` | Account ids per HLD §7 | `policies/kms` principals |
-| `vpc_cidr`, `service_cidr` (Kubernetes services), app subnets (nodes and pods share them), and per-zone subnet CIDRs `alb_subnet_cidr_{a,b,c}`, `parser_subnet_cidr_*`, `endpoint_subnet_cidr_*`, `business_db_subnet_cidr_*`, `checkpoint_db_subnet_cidr_*` | Network plan; groups must be disjoint and must not overlap pod or node ranges | `k8s/network-policies` |
+| `vpc_cidr`, `service_cidr` (Kubernetes services), app subnets (nodes and pods share them), and per-zone subnet CIDRs `alb_subnet_cidr_{a,b,c}`, `endpoint_subnet_cidr_*`, `business_db_subnet_cidr_*`, `checkpoint_db_subnet_cidr_*` | Network plan; groups must be disjoint and must not overlap pod or node ranges | `k8s/network-policies` |
 | `database_engine` | `rds` or `aurora-global` (HLD-O7) | `data`, DR runbook |
 | `psc_cluster_id` | Per-cluster identity, set as the custom server parameter `psc.cluster_id` in each database cluster's parameter group; the audit batcher refuses to batch unless it equals the current epoch's target cluster (ADR-0017 amendment 2) | `data` |
 | `db_session_limits` | Role defaults matching Core's `psc.db.*` / `psc.admin.db.*` (1.7 L1): `statement_timeout`, `lock_timeout`, `idle_in_transaction_session_timeout` and a transaction-age limit for every role, including `psc_owner` (migrations: `lock_timeout`), `psc_pack_admin`, `psc_audit`, `psc_audit_verifier` and `psc_events` (V22: the outbox relay's role; Core's `psc.events.db.*` defaults 30 s / 5 s / 30 s; LOGIN, no table privileges, EXECUTE on the relay and queue definers only, granted by migration V22, which needs the role to exist first), and `psc_provenance_verifier` (V24, gate 7: LOGIN, no table privileges, EXECUTE on `evidence_provenance_facts` only; 60 s statements, and the command bounds its transaction to 10 min). V24 also needs `psc_provenance_reader`: NOLOGIN, no elevated attribute, USAGE on schema `psc`, and its only member `psc_owner` granted exactly `GRANT psc_provenance_reader TO psc_owner WITH INHERIT FALSE, SET TRUE` (an inheriting grant would let every `psc_owner` definer read all tenants' evidence metadata; V24 refuses to run if it finds one). Also `max_prepared_transactions = 0`, and PUBLIC execute revoked on the advisory-lock functions (ADR-0017 amendment 1) | `data` |
@@ -159,6 +159,8 @@ geography, disjoint subnet groups), so a wrong value fails at plan time.
   name in the presigned URLs. Decide before the `parser` module, and record it in ADR-0010.
 - **Parser images and logs.** Fargate tasks pull their image and write logs through their own network
   interface, so the parser probably needs the ECR and Logs endpoints too. ADR-0010 does not mention it.
+- **ECS endpoint.** The parser launcher (ADR-0010 amendment 12) starts tasks through the ECS API, which has no
+  endpoint here yet. Add it with the `parser` module.
 - **Other endpoints.** Whether the cluster also needs `eks`, `acm-pca` or others depends on the `eks` and
   `internal-ca` designs. The endpoint set is fixed in the module, so adding one is a reviewed change.
 

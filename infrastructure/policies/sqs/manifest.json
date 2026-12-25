@@ -17,12 +17,12 @@
       "name": "parse",
       "file": "parse-queue.json",
       "sender": "arn:aws:iam::${core_account_id}:role/psc-scanner",
-      "receiver": "arn:aws:iam::${core_account_id}:role/psc-scanner"
+      "receiver": "arn:aws:iam::${core_account_id}:role/psc-parser-launcher"
     },
     {
       "name": "dlp",
       "file": "dlp-queue.json",
-      "sender": "arn:aws:iam::${core_account_id}:role/psc-scanner",
+      "sender": "arn:aws:iam::${core_account_id}:role/psc-parser-launcher",
       "receiver": "arn:aws:iam::${core_account_id}:role/psc-dlp-stage"
     },
     {
@@ -34,7 +34,7 @@
     {
       "name": "parse-dead",
       "file": "parse-dead-queue.json",
-      "sender": "arn:aws:iam::${core_account_id}:role/psc-scanner",
+      "sender": "arn:aws:iam::${core_account_id}:role/psc-parser-launcher",
       "receiver": null
     },
     {

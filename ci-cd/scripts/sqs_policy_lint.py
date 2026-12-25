@@ -31,6 +31,7 @@ QUEUE = "arn:aws:sqs:${region}:${core_account_id}:${queue}"
 BUCKET = "arn:aws:s3:::${quarantine_bucket}"
 ROLE = "arn:aws:iam::${core_account_id}:role/"
 SCANNER = ROLE + "psc-scanner"
+LAUNCHER = ROLE + "psc-parser-launcher"
 DLP_STAGE = ROLE + "psc-dlp-stage"
 DEPLOYER = ROLE + "psc-iac-deployer"
 S3 = "s3.amazonaws.com"
@@ -56,14 +57,14 @@ class Access(NamedTuple):
     receiver: str | None
 
 
-# The scanner role also launches the parser, so it sends to and receives from the parse queue. A dead-letter
+# No role holds both ends of a queue, so none can skip a stage or feed itself. A dead-letter
 # queue takes messages from the stage that gives up on them, and from SQS itself after too many deliveries.
 QUEUES = {
     "scan": Access(S3, SCANNER),
-    "parse": Access(SCANNER, SCANNER),
-    "dlp": Access(SCANNER, DLP_STAGE),
+    "parse": Access(SCANNER, LAUNCHER),
+    "dlp": Access(LAUNCHER, DLP_STAGE),
     "scan-dead": Access(SCANNER, None),
-    "parse-dead": Access(SCANNER, None),
+    "parse-dead": Access(LAUNCHER, None),
     "dlp-dead": Access(DLP_STAGE, None),
 }
 

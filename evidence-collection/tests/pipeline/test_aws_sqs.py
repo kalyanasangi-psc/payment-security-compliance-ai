@@ -291,7 +291,7 @@ def test_the_queue_is_down(aws: Aws) -> None:
 
 @pytest.fixture
 def cloud(world: World, aws: Aws) -> World:
-    """The world's stages on S3 and SQS. The parse stage runs here only: on AWS it does not start."""
+    """The world's stages on S3 and SQS, the parser as a child process (with tasks: test_aws_parser)."""
     p = world.pipeline
     p.quarantine, p.intermediate = aws.store("quarantine"), aws.store("intermediate")
     p.evidence, p.queue = aws.store("evidence"), aws.queue()

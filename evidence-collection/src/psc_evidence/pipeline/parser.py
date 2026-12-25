@@ -13,7 +13,7 @@ Two halves:
 
 **The local runner is for development and tests only.** An audit hook and rlimits in a child of
 the same user are not an isolation boundary: release gate #28's isolation sign-off depends on the
-1.5c-2 parser task (Fargate, no egress, no database credentials, its own IAM role). Memory: Linux
+parser task (:mod:`.parser_task`: Fargate, no egress, no role, no database credentials). Memory: Linux
 enforces RLIMIT_AS (failure to set it is fatal there); macOS refuses RLIMIT_AS, so a watchdog
 thread polls peak RSS every 10 ms and exits the child once it passes the limit. The watchdog
 cannot pre-empt a single large allocation made inside C code; it only bounds what is then
@@ -58,6 +58,7 @@ from psc_evidence.pipeline.limits import ParserLimits
 from psc_evidence.pipeline.ocr import (
     EXPORT_DIR,
     EXPORT_NAME,
+    OCR_TOOL,
     OcrImage,
     OcrRejectedError,
     Tesseract,
@@ -67,6 +68,8 @@ from psc_evidence.pipeline.ocr import (
 PARSER_TOOL = "psc-parser"
 PARSER_TOOL_VERSION = "1.2.0"  # 1.5d: OCR of supplementary PDF images
 PARSER_VERSION = f"{PARSER_TOOL}-{PARSER_TOOL_VERSION}"
+ENVELOPE_START = b'{"document":'
+ENVELOPE_END = f',"parserVersion":"{PARSER_VERSION}"}}'.encode()
 
 # Declared content types (Core's upload record / object metadata) and archive entry extensions.
 KIND_BY_TYPE: dict[str, str] = {
@@ -763,14 +766,19 @@ def _set_limit(which: int, soft: int, hard: int | None = None) -> bool:
     return True
 
 
-def _watch_memory(limit: int) -> None:
-    """Fallback where RLIMIT_AS is not enforced (macOS): exit once peak RSS passes the limit."""
+def _check_memory(limit: int) -> None:
+    """Exits if peak RSS has passed the limit."""
     import resource
 
     scale = 1 if sys.platform == "darwin" else 1024  # ru_maxrss is bytes on macOS, KiB on Linux
+    if resource.getrusage(resource.RUSAGE_SELF).ru_maxrss * scale > limit:
+        os._exit(EXIT_RESOURCE)
+
+
+def _watch_memory(limit: int) -> None:
+    """Fallback where RLIMIT_AS is not enforced (macOS)."""
     while True:
-        if resource.getrusage(resource.RUSAGE_SELF).ru_maxrss * scale > limit:
-            os._exit(EXIT_RESOURCE)
+        _check_memory(limit)
         time.sleep(0.01)
 
 
@@ -815,6 +823,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         except ParseRejectedError as e:
             result = {"rejected": e.reason}
         payload = dumps(result)
+        _check_memory(limits.memory_bytes)  # on a busy machine the watchdog may not have run in time
         fd = os.open(args["--out"], os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
         with os.fdopen(fd, "wb") as out:
             out.write(payload)
@@ -839,6 +848,16 @@ class SandboxResult:
     output: bytes | None
     reason: str | None
     ocr_version: str | None = None
+
+
+def envelope(output: bytes, ocr_version: str | None) -> bytes:
+    """The parse stage's output object: the validated document bytes as the child wrote them, wrapped
+    without re-serialising. The bytes depend only on the input and the parser version (no timestamp): a
+    repeated parse has the same hash, which Core treats as a replay, not a conflict. When OCR produced
+    units, the envelope names the Tesseract version (sorted keys, canonical); the DLP stage records it
+    as the "ocr" transformation."""
+    ocr = b',"ocr":' + dumps({"tool": OCR_TOOL, "version": ocr_version}) if ocr_version else b""
+    return b"".join((ENVELOPE_START, output, ocr, ENVELOPE_END))
 
 
 @dataclass(frozen=True, slots=True)

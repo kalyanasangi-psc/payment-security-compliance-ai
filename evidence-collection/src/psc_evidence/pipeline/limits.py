@@ -145,6 +145,13 @@ OBJECT_MISSING = "object_missing"
 OBJECT_CHANGED = "object_changed"  # the quarantine bytes differ from those scanned (TOCTOU)
 OUTPUT_NAMES_TAKEN = "output_names_taken"  # no free name for the parser output (ADR-0010 amendment 10)
 INTERNAL_ERROR = "internal_error"
+OUT_OF_MEMORY = "out_of_memory"  # of the stage itself
+DLP_OUT_OF_MEMORY = "dlp_out_of_memory"  # as the DLP engine reports it
+
+# Set by whoever runs the child, not by the child.
+SANDBOX_REASONS = frozenset(
+    {PARSE_TIMEOUT, PARSE_RESOURCE_LIMIT, PARSE_CRASHED, PARSE_OUTPUT_INVALID, OCR_UNAVAILABLE}
+)
 
 # The only reasons a parser child may report; anything else is parse_output_invalid. The sandbox
 # reasons above and ocr_unavailable are set by the parent only.

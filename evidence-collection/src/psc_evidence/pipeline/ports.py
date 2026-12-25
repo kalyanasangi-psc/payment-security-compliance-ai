@@ -1,8 +1,8 @@
 """Ports of the evidence pipeline (ADR-0010; increment 1.5c-1).
 
-Local implementations live in :mod:`psc_evidence.pipeline.local`, those for S3 and SQS in ``aws_s3``
-and ``aws_sqs``. The isolated parser tasks are not built yet (1.5c-2). Nothing here carries a tenant: the
-tenant is derived from the Core-generated quarantine key, and Core re-derives it from its own record.
+Local implementations live in :mod:`psc_evidence.pipeline.local`, those for AWS in ``aws_s3``,
+``aws_sqs`` and ``aws_parser`` (one isolated task per file). Nothing here carries a tenant: the tenant is
+derived from the Core-generated quarantine key, and Core re-derives it from its own record.
 """
 
 from __future__ import annotations
@@ -41,6 +41,26 @@ class IntakeUnavailableError(TransientError):
 
 class QueueUnavailableError(TransientError):
     reason = "queue_unavailable"
+
+
+class ParserUnavailableError(TransientError):
+    """No parser task could run. Nothing is known about the file."""
+
+    reason = "parser_unavailable"
+
+
+class ParserTaskFailedError(TransientError):
+    """A parser task ended without a usable result: the file's fault, or the platform's."""
+
+    reason = "parser_task_failed"
+
+
+class ParseStoppedError(Exception):
+    """Parsing cannot go on and trying again will not help. ``reason`` is a machine code."""
+
+    def __init__(self, reason: str) -> None:
+        super().__init__(reason)
+        self.reason = reason
 
 
 class ObjectNotFoundError(Exception):
@@ -150,6 +170,33 @@ class Scanner(Protocol):
     def version(self) -> str: ...
 
     def scan(self, stream: Readable, max_bytes: int) -> ScanResult: ...
+
+
+# ---------- Parser ----------
+
+
+@dataclass(frozen=True, slots=True)
+class ParseJob:
+    quarantine_key: str
+    content_type: str
+    sha256: str  # of the bytes the scanner saw; other bytes are not parsed
+    output_keys: tuple[str, ...]  # the names the output may have, in the order to try
+
+
+@dataclass(frozen=True, slots=True)
+class Parsed:
+    """The stored output and its hash, or the reason why the file is rejected."""
+
+    key: str = ""
+    sha256: str = ""
+    reason: str | None = None
+
+
+class ParserRunner(Protocol):
+    def parse(self, job: ParseJob) -> Parsed:
+        """Parses the upload and stores the output under a free name. Raises :class:`TransientError` or
+        :class:`ParseStoppedError`; then no output of this run is left that it knows of."""
+        ...
 
 
 # ---------- Core intake (mirrors com.psc.core.evidence.EvidenceIntake) ----------
@@ -286,6 +333,12 @@ __all__: Sequence[str] = (
     "ObjectInfo",
     "ObjectNotFoundError",
     "ObjectStore",
+    "ParseJob",
+    "ParseStoppedError",
+    "Parsed",
+    "ParserRunner",
+    "ParserTaskFailedError",
+    "ParserUnavailableError",
     "QueueUnavailableError",
     "Readable",
     "RejectionStage",

@@ -21,6 +21,7 @@ from psc_dlp.rules import CATEGORIES, Rule, Ruleset, load
 from psc_dlp.validators import VALIDATORS, Span
 
 Outcome = Literal["clean", "redacted", "rejected"]
+OUT_OF_MEMORY = "out of memory"
 _LOG = logging.getLogger(__name__)
 _MAX_PASSES = 3
 # The engine's own version (the rule set is versioned separately). 1.1.0 (increment 1.5d): seam
@@ -225,6 +226,8 @@ def scan_text(text: str, *, limits: Limits | None = None, ruleset: Ruleset | Non
         return _rejected(rules, "redaction did not converge", findings)
     except _TooManyError:
         return _rejected(rules, "too many findings")
+    except MemoryError:
+        return _rejected(rules, OUT_OF_MEMORY)  # says nothing about the content; the caller may tell it apart
     except Exception:  # noqa: BLE001 - fail closed on any engine error, without logging content
         _LOG.error("DLP scan failed; content rejected (ruleset %s)", rules.version)
         return _rejected(rules, "engine error")
@@ -415,6 +418,8 @@ def scan_seams(
         return _rejected(rules, e.reason, e.findings)
     except _TooManyError:
         return _rejected(rules, "too many findings")
+    except MemoryError:
+        return _rejected(rules, OUT_OF_MEMORY)  # says nothing about the content; the caller may tell it apart
     except Exception:  # noqa: BLE001 - fail closed on any engine error, without logging content
         _LOG.error("DLP seam scan failed; content rejected (ruleset %s)", rules.version)
         return _rejected(rules, "engine error")
@@ -525,6 +530,8 @@ def scan_structured(
         return _rejected(rules, "too many findings", findings)
     except _RejectError as e:
         return _rejected(rules, e.reason, findings)
+    except MemoryError:
+        return _rejected(rules, OUT_OF_MEMORY)  # says nothing about the content; the caller may tell it apart
     except Exception:  # noqa: BLE001 - fail closed
         _LOG.error("DLP structured scan failed; content rejected (ruleset %s)", rules.version)
         return _rejected(rules, "engine error")

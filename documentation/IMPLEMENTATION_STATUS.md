@@ -145,7 +145,22 @@ Pre-requisites still open: B-03 launch geography (needed for 1.7), ADR-0014 IaC 
 - Deleting the L3 branch after #18 closed #19 instead of retargeting it, because the repository does not delete merged branches automatically. The branch was restored, #19 reopened and retargeted to `main`, and its CI re-run passed before the merge.
 - For the later PRs, each next PR was retargeted to `main` before its base branch was deleted. All 1.7 branches are deleted.
 
-### 1.5c-2 preparation — S3 and SQS adapters: **Committed locally, not merged (2026-12-25)**
+### 1.5c-2 preparation — The parser launcher: **Committed locally, not merged (2026-12-25)**
+
+| Item | Result |
+|---|---|
+| Decision | ADR-0010 amendment 12, approved 2026-12-25 with the plan |
+| Requirement | FR-ING-03 (sandboxed parsing) and the parser output rules of FR-ING-09. **Still open: nothing has run on AWS**, and gate #28's isolation part needs the dev account |
+| Built | `aws_parser.py` starts one task per file and judges its output; `parser_task.py` is the program in the task; the parse stage of `worker.py` starts on AWS settings |
+| Roles | `psc-parser-launcher` is new. The scanner's role loses the intermediate bucket and the receiving end of the parse queue. The DLP stage and the scanner may only decrypt with the quarantine key |
+| DLP stage | Does not start on AWS without a memory limit on its container (new) |
+| Network rules | The launcher may reach Core and AWS endpoints. The parser subnets no longer reach Core |
+| Not built | The `parser` module: cluster, task definition, image, launcher role, network and ECS endpoint. Core's signed browser upload |
+| Security review | `security-reviewer`, two reviews. First: 1 high (in four regions the links would have had an old signature that leaves out the create-only header), 4 medium, 6 low. Second, of the fixes: 0 high, 1 medium (too little memory at the DLP stage was recorded as a verdict on the content), 7 low. All fixed or recorded in the amendment. The last fixes were not reviewed again |
+| Tests | `test_aws_parser.py` (the launcher against moto, every task a real process; the parser items of the malicious-file corpus; hostile tasks; ECS failures; the whole pipeline and the sweep), `test_parser_task.py`, `test_store_access.py` and `test_worker.py` for the new role |
+| Checks | Every `make ci` target passed locally, in parallel parts: backend 611 tests, evidence collection 763, DLP engine 44. Three evidence tests need Linux and passed in a container there: the memory limit (two) and the protection of the links. The backend, SDK, pack and frontend checks ran before the review fixes, which did not touch them. Not run: anything against AWS |
+
+### 1.5c-2 preparation — S3 and SQS adapters: **Merged (2026-12-25; PR #70, merge `3279d9e`)**
 
 | Item | Result |
 |---|---|

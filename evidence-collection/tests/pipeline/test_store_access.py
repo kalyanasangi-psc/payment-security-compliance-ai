@@ -13,6 +13,7 @@ import pytest
 from aws_emulator import Aws
 from conftest import World
 from malicious_corpus import eicar, substituted_intermediate
+from parser_tasks import launcher, make_ecs
 
 from psc_evidence.pipeline.aws_s3 import S3ObjectStore
 from psc_evidence.pipeline.local import LocalObjectStore
@@ -21,8 +22,7 @@ from psc_evidence.pipeline.stages import STAGES, Pipeline, dlp, submit
 from psc_evidence.pipeline.sweep import sweep
 
 _MANIFEST = Path(__file__).parents[3] / "infrastructure" / "policies" / "s3" / "manifest.json"
-# The scanner's role also launches the parser and signs its two URLs (ADR-0010 stage 3).
-_ROLES = {Stage.SCAN: "psc-scanner", Stage.PARSE: "psc-scanner", Stage.DLP: "psc-dlp-stage"}
+_ROLES = {Stage.SCAN: "psc-scanner", Stage.PARSE: "psc-parser-launcher", Stage.DLP: "psc-dlp-stage"}
 
 
 class PolicyStore:
@@ -65,6 +65,28 @@ class PolicyStore:
     def put_new(self, key: str, data: bytes, content_type: str) -> None:
         self._need("s3:PutObject")
         self._inner.put_new(key, data, content_type)
+
+    # A link gives its user the signer's own right, so the signer must hold it.
+
+    def is_free(self, key: str) -> bool:
+        self._need("s3:GetObject")
+        return self._s3().is_free(key)
+
+    def open_run(self, key: str) -> tuple[BinaryIO, int, str | None]:
+        self._need("s3:GetObject")
+        return self._s3().open_run(key)
+
+    def sign_read(self, key: str, seconds: int) -> str:
+        self._need("s3:GetObject")
+        return self._s3().sign_read(key, seconds)
+
+    def sign_write(self, key: str, run: str, seconds: int) -> str:
+        self._need("s3:PutObject")
+        return self._s3().sign_write(key, run, seconds)
+
+    def _s3(self) -> S3ObjectStore:
+        assert isinstance(self._inner, S3ObjectStore)
+        return self._inner
 
     def delete(self, key: str) -> None:
         self._need("s3:DeleteObject")
@@ -119,6 +141,46 @@ def test_the_s3_stores_need_no_more_either(world: World, aws: Aws) -> None:
         outcome = STAGES[stage](dataclasses.replace(world.pipeline, **held), message)  # type: ignore[arg-type]
     assert outcome.status == "accepted" and refused == []
     assert [len(aws.keys(name)) for name in ("quarantine", "intermediate", "evidence")] == [0, 0, 1]
+
+
+@pytest.mark.parametrize("data", [b"a,b\n1,2\n", b'"', b"a"], ids=["parsed", "rejected", "changed"])
+def test_the_launcher_needs_no_more_either(world: World, aws: Aws, tmp_path: Path, data: bytes) -> None:
+    refused: list[str] = []
+    role = _ROLES[Stage.PARSE]
+    held = {n: PolicyStore(aws.store(n), n, role, refused) for n in aws.buckets}
+    record = world.core.register(world.tenant, "text/csv", len(data))
+    aws.upload(record.object_key, data, "text/csv")
+    submit(world.pipeline, record.upload_id, record.object_key)
+    scanner = {n: PolicyStore(aws.store(n), n, _ROLES[Stage.SCAN], refused) for n in aws.buckets}
+    message = world.queue.receive(Stage.SCAN)
+    assert message is not None
+    STAGES[Stage.SCAN](dataclasses.replace(world.pipeline, **scanner), message)  # type: ignore[arg-type]
+    if data == b"a":
+        aws.upload(record.object_key, b"b", "text/csv")
+    message = world.queue.receive(Stage.PARSE)
+    assert message is not None
+    ecs, tasks = make_ecs(aws, tmp_path / "tasks" / "work")
+    parser = launcher(ecs, tasks, held["quarantine"], held["intermediate"])
+    try:
+        outcome = STAGES[Stage.PARSE](dataclasses.replace(world.pipeline, parser=parser, **held), message)  # type: ignore[arg-type]
+    finally:
+        ecs.end()
+    expected = {b'"': ("rejected", "malformed_csv"), b"a": ("failed", "object_changed")}
+    assert (outcome.status, outcome.reason) == expected.get(data, ("forwarded", None)) and refused == []
+
+
+def test_only_the_launcher_touches_parser_output_before_dlp(world: World) -> None:
+    refused: list[str] = []
+    scanner = _as_role(world, Stage.SCAN, refused).intermediate
+    for use in (
+        lambda: scanner.put_new("a/b", b"x", "t/t"),
+        lambda: scanner.head("a/b"),
+        lambda: scanner.delete("a/b"),
+    ):
+        with pytest.raises(PermissionError):
+            use()
+    with pytest.raises(PermissionError):
+        _as_role(world, Stage.PARSE, refused).evidence.put("a/b", b"x", "t/t")
 
 
 def _dlp_message(world: World, refused: list[str]) -> Message:

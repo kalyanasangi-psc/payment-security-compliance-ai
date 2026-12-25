@@ -135,7 +135,11 @@ class S3PolicyLintTest(unittest.TestCase):
     def test_a_second_holder_of_a_fixed_right(self) -> None:
         for bucket, role, action in (("evidence", "psc-core", "s3:PutObject"), ("evidence", "psc-core", "s3:DeleteObject"),
                                      ("quarantine", "psc-upload", "s3:GetObject"), ("intermediate", "psc-upload", "s3:PutObject"),
-                                     ("intermediate", "psc-scanner", "s3:GetObject")):  # fmt: skip
+                                     ("intermediate", "psc-scanner", "s3:GetObject"),
+                                     ("intermediate", "psc-scanner", "s3:PutObject"),
+                                     ("quarantine", "psc-scanner", "s3:PutObject"),
+                                     ("quarantine", "psc-parser-launcher", "s3:PutObject"),
+                                     ("evidence", "psc-parser-launcher", "s3:PutObject")):  # fmt: skip
             with self.subTest(bucket=bucket, action=action):
                 self.grant(bucket, role, action)
                 self.assert_problem(f"{bucket}: {action} is only for")
