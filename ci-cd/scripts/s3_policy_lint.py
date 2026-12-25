@@ -94,9 +94,7 @@ def expected_denies(name: str, holders: dict[str, list[str]]) -> dict[str, dict[
     else:
         # No header means the bucket's default key, which is right. kms without a key means AWS's own key.
         denies |= {
-            "WritesWithAnotherEncryption": deny(
-                WRITE, OBJECTS, {"StringNotEquals": {SSE: "aws:kms"}, "Null": {SSE: "false"}}
-            ),
+            "WritesWithAnotherEncryption": deny(WRITE, OBJECTS, {"StringNotEquals": {SSE: "aws:kms"}, "Null": {SSE: "false"}}),
             "WritesWithAnotherKey": deny(
                 WRITE, OBJECTS, {"ArnNotEquals": {SSE_KEY: "${quarantine_key_arn}"}, "Null": {SSE: "false"}}
             ),

@@ -157,7 +157,7 @@ Pre-requisites still open: B-03 launch geography (needed for 1.7), ADR-0014 IaC 
 | `iac-check` | Checks the modules side by side. Tried with a stub that fails: each failure is reported and the exit code is 1 |
 | Tests | 20 mocked runs (18 refused inputs), 17 linter and render tests, 3 rendered policies match the templates |
 | Security review | `security-reviewer`: 0 critical, 1 high, 3 medium, 7 low. High: the DLP read, above, recorded as open. Fixed or documented: quarantine reads and deletes limited to the cell's endpoints (M1), limits of delete and restore written down and alarm C-12 specified (M2), pipeline and IaC roles added to C-06 (M3), all low points. The second review found 3 low points of wording, all fixed; nothing else new |
-| Checks | Every `make ci` target ran locally, in parallel parts: backend 594 tests, AI service 482, evidence collection 163. The machine was overloaded: one malicious-file test and one diagram timed out and passed when repeated. Infrastructure and document checks ran again after the review fixes. Not run: GitHub CI, anything against AWS |
+| Checks | The `make ci` targets ran locally, in parallel parts, except the format check of `ci-cd/scripts`, which the local runner left out; the first GitHub CI run failed on it, and it is fixed: backend 594 tests, AI service 482, evidence collection 163. The machine was overloaded: one malicious-file test and one diagram timed out and passed when repeated. Infrastructure and document checks ran again after the review fixes. Not run: GitHub CI, anything against AWS |
 
 ### Increment 1.7 I1, part 4 — Tokens and packs signed with P-256 (D-23): **Merged (2026-12-24; PR #64, merge `7bd8e0e`)**
 
