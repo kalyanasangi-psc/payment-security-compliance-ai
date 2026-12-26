@@ -1,0 +1,166 @@
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "RegistryPutsByOthers",
+      "Effect": "Deny",
+      "Action": "ecr:Put*",
+      "Resource": "*",
+      "Condition": {
+        "ArnNotEquals": {
+          "aws:PrincipalArn": [
+            "arn:aws:iam::${ci_account_id}:role/psc-ci-image-pusher",
+            "arn:aws:iam::${ci_account_id}:role/psc-ci-image-signer",
+            "arn:aws:iam::${ci_account_id}:role/psc-iac-deployer"
+          ]
+        }
+      }
+    },
+    {
+      "Sid": "RegistryPushingByOthers",
+      "Effect": "Deny",
+      "Action": [
+        "ecr:CompleteLayerUpload",
+        "ecr:InitiateLayerUpload",
+        "ecr:PutImage",
+        "ecr:UploadLayerPart"
+      ],
+      "Resource": "*",
+      "Condition": {
+        "ArnNotEquals": {
+          "aws:PrincipalArn": [
+            "arn:aws:iam::${ci_account_id}:role/psc-ci-image-pusher",
+            "arn:aws:iam::${ci_account_id}:role/psc-ci-image-signer"
+          ]
+        }
+      }
+    },
+    {
+      "Sid": "RegistryAdministrationByOthers",
+      "Effect": "Deny",
+      "Action": [
+        "ecr:BatchDelete*",
+        "ecr:Create*",
+        "ecr:Delete*",
+        "ecr:Deregister*",
+        "ecr:PutImageScanningConfiguration",
+        "ecr:PutImageTagMutability",
+        "ecr:PutLifecyclePolicy",
+        "ecr:PutRegistry*",
+        "ecr:PutReplication*",
+        "ecr:Register*",
+        "ecr:Set*",
+        "ecr:Start*",
+        "ecr:Stop*",
+        "ecr:Tag*",
+        "ecr:Untag*",
+        "ecr:Update*"
+      ],
+      "Resource": "*",
+      "Condition": {
+        "ArnNotEquals": {
+          "aws:PrincipalArn": "arn:aws:iam::${ci_account_id}:role/psc-iac-deployer"
+        }
+      }
+    },
+    {
+      "Sid": "RegistryFeaturesNotUsed",
+      "Effect": "Deny",
+      "Action": [
+        "ecr-public:*",
+        "ecr:BatchImport*",
+        "ecr:CreatePullThroughCacheRule",
+        "ecr:CreateRepositoryCreationTemplate",
+        "ecr:PutAccountSetting",
+        "ecr:PutRegistryPolicy",
+        "ecr:PutSigningConfiguration",
+        "ecr:Replicate*",
+        "ecr:UpdatePullThroughCacheRule",
+        "ecr:UpdateRepositoryCreationTemplate"
+      ],
+      "Resource": "*"
+    },
+    {
+      "Sid": "RegistryOnlyInItsRegions",
+      "Effect": "Deny",
+      "Action": "ecr:*",
+      "Resource": "*",
+      "Condition": {
+        "StringNotEquals": {
+          "aws:RequestedRegion": [
+            "${registry_regions}"
+          ]
+        }
+      }
+    },
+    {
+      "Sid": "GuardedRolesOnlyByManagement",
+      "Effect": "Deny",
+      "Action": [
+        "iam:Attach*",
+        "iam:Create*",
+        "iam:Delete*",
+        "iam:Detach*",
+        "iam:PassRole",
+        "iam:Put*",
+        "iam:Tag*",
+        "iam:Untag*",
+        "iam:Update*"
+      ],
+      "Resource": [
+        "arn:aws:iam::${ci_account_id}:role/psc-ci-image-pusher",
+        "arn:aws:iam::${ci_account_id}:role/psc-ci-image-signer",
+        "arn:aws:iam::${ci_account_id}:role/psc-iac-deployer",
+        "arn:aws:iam::${ci_account_id}:role/psc-key-admin",
+        "arn:aws:iam::${ci_account_id}:role/OrganizationAccountAccessRole"
+      ],
+      "Condition": {
+        "ArnNotEquals": {
+          "aws:PrincipalArn": "arn:aws:iam::${ci_account_id}:role/OrganizationAccountAccessRole"
+        }
+      }
+    },
+    {
+      "Sid": "GuardedRolesNotTakenFromInside",
+      "Effect": "Deny",
+      "Action": "sts:AssumeRole",
+      "Resource": [
+        "arn:aws:iam::${ci_account_id}:role/psc-ci-image-pusher",
+        "arn:aws:iam::${ci_account_id}:role/psc-ci-image-signer",
+        "arn:aws:iam::${ci_account_id}:role/psc-iac-deployer",
+        "arn:aws:iam::${ci_account_id}:role/psc-key-admin",
+        "arn:aws:iam::${ci_account_id}:role/OrganizationAccountAccessRole"
+      ]
+    },
+    {
+      "Sid": "SignInProvidersOnlyByManagement",
+      "Effect": "Deny",
+      "Action": [
+        "iam:AddClientIDToOpenIDConnectProvider",
+        "iam:CreateOpenIDConnectProvider",
+        "iam:CreateSAMLProvider",
+        "iam:DeleteOpenIDConnectProvider",
+        "iam:DeleteSAMLProvider",
+        "iam:RemoveClientIDFromOpenIDConnectProvider",
+        "iam:TagOpenIDConnectProvider",
+        "iam:TagSAMLProvider",
+        "iam:UntagOpenIDConnectProvider",
+        "iam:UntagSAMLProvider",
+        "iam:UpdateOpenIDConnectProvider*",
+        "iam:UpdateSAMLProvider"
+      ],
+      "Resource": "*",
+      "Condition": {
+        "ArnNotEquals": {
+          "aws:PrincipalArn": "arn:aws:iam::${ci_account_id}:role/OrganizationAccountAccessRole"
+        }
+      }
+    },
+    {
+      "Sid": "StayInTheOrganisation",
+      "Effect": "Deny",
+      "Action": "organizations:LeaveOrganization",
+      "Resource": "*"
+    }
+  ]
+}

@@ -60,7 +60,7 @@ depend on it until the owner makes it a required check. GitHub stops weekly runs
 3. **Access** (`infrastructure/policies/ecr`): `psc-ci-image-pusher` and `psc-ci-image-signer` push, in the home region only.
    `psc-iac-deployer` changes settings and deletes. Everybody else is denied both, also other roles of the CI account. Named roles in the core accounts pull.
    **This does not stop an administrator of the CI account,** who could change who may take these roles, or change the replication settings, for example
-   to copy an image in from an unused region. The signature check is what must stop such an image, and an organisation rule (SCP) must limit it.
+   to copy an image in from an unused region. The signature check is what must stop such an image, and an organisation rule (SCP, amendment 4) limits it.
 4. **Tags never move,** without exceptions. After a key rotation nothing is signed again; verifiers accept the public keys of all generations.
 5. **Nothing is deleted automatically.** ECR does not know which image is running or needed for a rollback.
 6. **AWS's own encryption,** and AWS's basic scan on push. Continuous rescans of deployed images need Amazon Inspector (cost), to be decided with
@@ -69,8 +69,7 @@ depend on it until the owner makes it a required check. GitHub stops weekly runs
    The signing step must switch it off explicitly.
 
 **Open before the first push**
-- **An SCP for the CI account** (recommended, not approved yet). It would reserve the registry's replication, registry policy, pull-through and
-  creation-template settings for `psc-iac-deployer`, close ECR in unused regions, and protect the trust policies of the three CI roles.
+- **The SCP of the CI account** (amendment 4) attached, and its denials tried.
 - **Home region, copy regions and core accounts in one reviewed file,** once the regions are decided. Until then each root states them itself, so two roots
   could both claim to be the home, or a home root could drop its copies.
 
@@ -81,3 +80,41 @@ depend on it until the owner makes it a required check. GitHub stops weekly runs
   signature before it gives the digest to `modules/parser`.
 - **Who pushes before Jenkins exists.** GitHub's CI has no AWS access (amendments 1 and 2).
 - Whether production may run what was signed for development (`infrastructure/README.md` §5).
+
+## Amendment 4 — An organisation rule for the CI account (approved 2026-12-26)
+
+| Status | **Approved** 2026-12-26 by the product owner, with the plan. This approves only the amendment, not attaching the rule on AWS |
+|---|---|
+| Adds | A service control policy (SCP) that also binds administrators and the root user of the CI account. They cannot change it, but could get around it through whatever may take the five roles, see below |
+
+The policy is `infrastructure/policies/scp/ci-account.json`; `modules/org-guardrails` attaches it from the management account.
+
+1. **The registry.** Only `psc-ci-image-pusher` and `psc-ci-image-signer` push. Only `psc-iac-deployer` changes repositories, replication and scan settings.
+   Everybody else in the account reads. It repeats the repository policies on purpose, and also covers a repository without a policy.
+2. **What we do not use is denied to everybody:** a registry policy, pull-through caches, creation templates, ECR's own signing setup, account-wide ECR
+   settings, and public repositories. Each is another way in or out.
+3. **ECR is closed outside the registry's regions.**
+4. **Five roles change only from the management account:** the three above, `psc-key-admin` and `OrganizationAccountAccessRole`. The last is how the management
+   account acts in this one, and the only exception. It gains nothing, because the management account can remove the SCP. The price is a step in
+   the management account for every change to these roles.
+   **Nobody inside the account can take one of the five,** so an administrator cannot go through another role. This came from the security review, after the plan.
+5. **Sign-in providers** (OIDC, SAML) also change only from the management account, because Jenkins may later get its roles through one.
+6. **The account cannot leave the organisation,** and must not be the management account, where SCPs have no effect.
+
+**Condition before the first push, for the roles' trust policies.** An SCP does not see a role being taken by a service (EKS Pod Identity), from another account, or with a
+sign-in provider's token. If Jenkins runs in a cluster in the CI account, whoever administers that cluster could start a program that gets the pusher's or signer's role. So no
+guarded role may trust the account as a whole, an unguarded role, or a cluster or provider that administrators of the CI account control. Keeping Jenkins'
+identity out of their reach, for example in an account of its own, is to be decided with Jenkins.
+
+**Ways that are left to take the four `psc-` roles:** a named role in another account, or a sign-in provider that administrators of the CI account do not control. That includes
+people: somebody signed in to the CI account, also through IAM Identity Center, cannot switch to `psc-key-admin` or `psc-iac-deployer`. The way must exist before the first apply of
+the CI account's keys or of the registry.
+
+**What it does not stop**
+- Closing the account, which its root user may be able to do. Whether an SCP can prevent it is not checked; alarm C-02 is specified to report it.
+- Whoever controls Jenkins, `psc-iac-deployer` or `psc-key-admin`: these roles keep their power. The signature check must stop a bad image.
+- The management account itself. Access to it must be very small, and alarm C-02 must exist.
+- AWS's service-linked roles, so replication keeps working, and principals of other accounts, which the repository policies refuse.
+
+**To check first:** AWS creates `OrganizationAccountAccessRole` only in accounts created inside the organisation. With AWS Control Tower, or an
+invited account, the exception must name another role, or nobody could change the five roles while the SCP is attached.

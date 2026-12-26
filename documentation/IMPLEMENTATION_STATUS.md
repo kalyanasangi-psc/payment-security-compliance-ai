@@ -145,7 +145,21 @@ Pre-requisites still open: B-03 launch geography (needed for 1.7), ADR-0014 IaC 
 - Deleting the L3 branch after #18 closed #19 instead of retargeting it, because the repository does not delete merged branches automatically. The branch was restored, #19 reopened and retargeted to `main`, and its CI re-run passed before the merge.
 - For the later PRs, each next PR was retargeted to `main` before its base branch was deleted. All 1.7 branches are deleted.
 
-### Increment 1.7 I1, part 8 — Registry module: **Committed locally, not merged (2026-12-26)**
+### Increment 1.7 I1, part 9 — SCP of the CI account: **Committed locally, not merged (2026-12-26)**
+
+| Item | Result |
+|---|---|
+| Scope | `infrastructure/policies/scp`: an organisation rule that limits who fills and changes the registry, who changes five roles and the sign-in providers of the CI account, and where ECR may be used. `infrastructure/modules/org-guardrails` attaches it from the management account. Nothing is created in AWS |
+| Decision | ADR-0015 amendment 4, approved 2026-12-26 with the plan. Attaching it needs a separate approval |
+| Requirement | NFR-SEC-10 and gate #24 in part; threat TM-25 |
+| **Open before it is attached** | The organisation and the CI account; whether `OrganizationAccountAccessRole` is the right name (Control Tower and invited accounts differ); the registry's regions; who may take the CI roles (condition in amendment 4) |
+| Difference from the plan | One denial more, from the security review: nobody inside the account can take one of the five roles |
+| Not built | The tenant-key guard's and other SCPs' attachment, the CI roles, the organisation, `live/` roots, the reviewed file for regions and accounts |
+| Tests | `modules/org-guardrails`: 12 mocked runs (three environments, 9 refused inputs). Policy linter and render check with 14 self-tests, among them a table of who may use each of the 65 ECR actions, in a used and an unused region, and who may change or take the five roles. `iac_lint.py`: organisation resources anywhere else fail (25 self-tests in all). The evaluator behind the table is ours, not AWS's |
+| Security review | `security-reviewer`, two reviews. First: 1 high (an administrator could have taken a protected role through another role, and the documents claimed more than the policy did), 2 medium, 5 low. Second, of the fixes: 0 high, 1 medium (no document named the ways left to take the roles), 3 low. Fixed in the policy or the documents. Who may take the roles stays a condition for their trust policies, and closing the account a limit that is not checked. The fixes to the second review were not reviewed again |
+| Checks | Every `make ci` target and `make parser-image` passed locally, in parallel parts. The dependency scan stopped once, because a test beside it replaced a file it was reading, and passed when repeated alone. The suites that the review fixes did not touch ran before them. Not run: anything against AWS |
+
+### Increment 1.7 I1, part 8 — Registry module: **Merged (2026-12-26; PR #74, merge `f617712`)**
 
 | Item | Result |
 |---|---|
@@ -153,10 +167,10 @@ Pre-requisites still open: B-03 launch geography (needed for 1.7), ADR-0014 IaC 
 | Decision | ADR-0015 amendment 3, approved 2026-12-26 with the plan |
 | Requirement | NFR-SEC-10 and gate #24 in part; threat TM-25 |
 | Difference from the plan | Replication names each repository instead of the prefix `psc-`, because AWS would create an unlisted one in the copy region itself, without our policy. It still matches names that begin the same |
-| **Open before the first push** | An SCP for the CI account (recommended, needs approval), and one reviewed file for home region, copy regions and core accounts |
+| **Open before the first push** | The SCP of the CI account attached and tried (written since, see above), and one reviewed file for home region, copy regions and core accounts |
 | Not built | The CI roles' trust policies, push, signing, verification, admission control, `live/` roots, other repositories |
 | **Open before signing** | Cosign's signature format against the admission controller's; Fargate checks no signature, so the pipeline must; who pushes before Jenkins exists (amendment 3) |
-| Tests | `modules/registry`: 18 mocked runs (home and copy in three environments, 11 refused inputs). Policy linter and render check with self-tests (9); new rules of `iac_lint.py` (24 self-tests in all): the registry module is closed, ECR resources anywhere else fail, and buckets, keys, queues, databases, user pools and repositories need `prevent_destroy`. Image check: 16 self-tests, among them a forged package database. The ARM hash matches the built image; the x86 one is compared first in CI |
+| Tests | `modules/registry`: 18 mocked runs (home and copy in three environments, 11 refused inputs). Policy linter and render check with self-tests (9); new rules of `iac_lint.py` (24 self-tests in all): the registry module is closed, ECR resources anywhere else fail, and buckets, keys, queues, databases, user pools and repositories need `prevent_destroy`. Image check: 16 self-tests, among them a forged package database. The ARM hash matches the built image; the x86 one matched in CI |
 | Security review | `security-reviewer`, two reviews. First: 0 high, 5 medium (the push rules could be bypassed by an administrator through replication, and the ADR denied it; two roots could contradict each other; the closed-module rule covered only its own folder; environments could differ unseen; alarm gaps), 8 low. Second, of the fixes: 0 high, 0 medium, 4 low. Fixed, except the SCP and the reviewed region file, which are open points before the first push. The fixes to the second review were not reviewed again |
 | Checks | Every `make ci` target and `make parser-image` passed locally, in parallel parts: evidence collection 776 passed, 7 skipped (they need Linux), 211 tests in the parser image. Backend, frontend, AI service, packs, dependency scan, SBOM and the DLP library ran before the review fixes, which did not touch them. Not run: anything against AWS |
 

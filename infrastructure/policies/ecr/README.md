@@ -21,8 +21,8 @@ Who may use the image repositories in the CI account (ADR-0015 amendment 3, TM-2
   exist, and the role's own module needs the image first. The role also needs its own IAM permission, which `policies/iam` limits
   to the parsers' network.
 - **Not covered by these policies:** the registry's replication and scan settings. They belong to the account. Somebody with administrator rights in
-  the CI account could use them to copy an image into the copy regions from elsewhere, or change who may take the roles above. An SCP is recommended
-  before the first push (ADR-0015 amendment 3); alarms C-06 and C-15 are specified to report it, once the organisation's
+  the CI account could use them to copy an image into the copy regions from elsewhere, or change who may take the roles above. The SCP in
+  `policies/scp` denies both, but not control over what those roles' trust policies name, and must be attached before the first push (ADR-0015 amendment 4); alarms C-06 and C-15 are specified to report it, once the organisation's
   trail exists.
 
 ## Rules the linter enforces (`ci-cd/scripts/ecr_policy_lint.py`)
