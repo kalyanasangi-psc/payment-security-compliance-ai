@@ -90,7 +90,8 @@ validate `tenant_id` (UUID only): a `*` or `/` would widen the `SecretARN` condi
 
 - IAM Access Analyzer `ValidatePolicy` and a real `CreateKey`/`PutKeyPolicy`/`ReplicateKey`
   round trip. The linter checks the templates; `kms_render_check.py` checks the service and signing key
-  policies as `modules/kms` renders them. Nothing checks the rendered tenant key policies or the SCP yet.
+  policies as `modules/kms` renders them, and `scp_render_check.py` the SCP as `modules/org-guardrails` renders it.
+  Nothing checks the rendered tenant key policies yet.
 - **S3 encryption context:** S3 must pass the `purpose`/`tenant` context supplied with SSE-KMS
   (`x-amz-server-side-encryption-context`), including with S3 Bucket Keys off for evidence buckets.
 - **`aws:RequestTag` on `ReplicateKey`**, as both the key-policy condition and the SCP use it.
@@ -109,7 +110,7 @@ validate `tenant_id` (UUID only): a `*` or `/` would widen the `SecretARN` condi
 - **Two-person approval** for the offboarding role (trust policy, session tags, MFA) and for pack
   signing ("after two approvals"); CloudTrail alarms on guarded calls (ADR-0030 §2).
 - **Trust policies:** anyone who can assume `psc-core` or `psc-dlp-stage` gets their tenant-key
-  access.
+  access. An SCP stops only callers inside the account, not a cluster or another account.
 - **SCP limits:** SCPs do not apply to the management account or to service-linked roles. The AI
   deny matches the role name, so a renamed or pathed AI role would escape it (key policies would
   still refuse it, because the role is in no grant).
@@ -117,8 +118,8 @@ validate `tenant_id` (UUID only): a `*` or `/` would widen the `SecretARN` condi
   the job, export, session, workforce and OBO keys share `psc-core`. Core can wrap checkpoint keys
   for any thread; binding a thread to its OBO token is an application control. LLM traces must be
   encrypted through Core, the only holder of the `trace` purpose.
-- **The rest of the SCP set** in `.claude/rules/infrastructure.md` (log-deletion guard, Bedrock
-  invocation logging off).
+- **The other SCPs** are in `policies/scp`. One of them protects the roles that this guard excepts
+  (ADR-0030 amendment 1). None is attached yet.
 - **Decrypt for multipart uploads:** `psc-upload` (quarantine key) and `psc-worker-manager`
   (results-quarantine key) now hold `Decrypt` through S3, so they can read objects if their IAM
   policies allow `s3:GetObject`. Their IAM policies must not grant it; the worker manager hands out

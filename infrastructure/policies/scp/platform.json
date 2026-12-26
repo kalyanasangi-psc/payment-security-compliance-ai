@@ -1,0 +1,332 @@
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "LogsDeletedOnlyByManagement",
+      "Effect": "Deny",
+      "Action": [
+        "logs:DeleteLogGroup",
+        "logs:DeleteLogStream"
+      ],
+      "Resource": "*",
+      "Condition": {
+        "ArnNotLike": {
+          "aws:PrincipalArn": [
+            "arn:aws:iam::*:role/OrganizationAccountAccessRole"
+          ]
+        }
+      }
+    },
+    {
+      "Sid": "LogSettingsByOthers",
+      "Effect": "Deny",
+      "Action": [
+        "logs:AssociateKmsKey",
+        "logs:AssociateSourceToS3TableIntegration",
+        "logs:CreateDelivery",
+        "logs:CreateExportTask",
+        "logs:CreateLogDelivery",
+        "logs:CreateScheduledQuery",
+        "logs:DeleteAccountPolicy",
+        "logs:DeleteDataProtectionPolicy",
+        "logs:DeleteDelivery*",
+        "logs:DeleteDestination",
+        "logs:DeleteLogDelivery",
+        "logs:DeleteMetricFilter",
+        "logs:DeletePipelineRule",
+        "logs:DeleteResourcePolicy",
+        "logs:DeleteRetentionPolicy",
+        "logs:DeleteSubscriptionFilter",
+        "logs:DeleteTransformer",
+        "logs:DisassociateKmsKey",
+        "logs:DisassociateSourceFromS3TableIntegration",
+        "logs:Integrate*",
+        "logs:Link",
+        "logs:PutAccountPolicy",
+        "logs:PutBearerTokenAuthentication",
+        "logs:PutDataProtectionPolicy",
+        "logs:PutDelivery*",
+        "logs:PutDestination*",
+        "logs:PutIntegration",
+        "logs:PutLogGroupDeletionProtection",
+        "logs:PutMetricFilter",
+        "logs:PutPipelineRule",
+        "logs:PutResourcePolicy",
+        "logs:PutRetentionPolicy",
+        "logs:PutStorageTierPolicy",
+        "logs:PutSubscriptionFilter",
+        "logs:PutTransformer",
+        "logs:UpdateDeliveryConfiguration",
+        "logs:UpdateLogDelivery",
+        "logs:UpdateScheduledQuery"
+      ],
+      "Resource": "*",
+      "Condition": {
+        "ArnNotLike": {
+          "aws:PrincipalArn": [
+            "arn:aws:iam::*:role/psc-iac-deployer",
+            "arn:aws:iam::*:role/OrganizationAccountAccessRole"
+          ]
+        }
+      }
+    },
+    {
+      "Sid": "DetectionOffOnlyByManagement",
+      "Effect": "Deny",
+      "Action": [
+        "access-analyzer:DeleteAnalyzer",
+        "access-analyzer:DeleteServiceLinkedAnalyzer",
+        "cloudtrail:DeleteEventDataStore",
+        "cloudtrail:DeleteTrail",
+        "cloudtrail:StopEventDataStoreIngestion",
+        "cloudtrail:StopLogging",
+        "config:DeleteConfigRule",
+        "config:DeleteConfigurationRecorder",
+        "config:DeleteConformancePack",
+        "config:DeleteDeliveryChannel",
+        "config:DeleteEvaluationResults",
+        "config:DeleteOrganization*",
+        "config:DeleteServiceLinkedConfigurationRecorder",
+        "config:DisassociateResourceTypes",
+        "config:StopConfigurationRecorder",
+        "ec2:DeleteFlowLogs",
+        "guardduty:DeleteDetector",
+        "guardduty:DeleteMalwareProtectionPlan",
+        "guardduty:DeleteMembers",
+        "guardduty:DeletePublishingDestination",
+        "guardduty:DisableOrganizationAdminAccount",
+        "guardduty:Disassociate*",
+        "guardduty:StopMonitoringMembers",
+        "route53resolver:DeleteResolverQueryLogConfig",
+        "route53resolver:DisassociateResolverQueryLogConfig",
+        "securityhub:BatchDisableStandards",
+        "securityhub:DeleteMembers",
+        "securityhub:Disable*",
+        "securityhub:Disassociate*"
+      ],
+      "Resource": "*",
+      "Condition": {
+        "ArnNotLike": {
+          "aws:PrincipalArn": [
+            "arn:aws:iam::*:role/OrganizationAccountAccessRole"
+          ]
+        }
+      }
+    },
+    {
+      "Sid": "DetectionSettingsByOthers",
+      "Effect": "Deny",
+      "Action": [
+        "access-analyzer:ApplyArchiveRule",
+        "access-analyzer:CreateArchiveRule",
+        "access-analyzer:DeleteArchiveRule",
+        "access-analyzer:UpdateAnalyzer",
+        "access-analyzer:UpdateArchiveRule",
+        "cloudtrail:DeleteResourcePolicy",
+        "cloudtrail:PutEventConfiguration",
+        "cloudtrail:PutEventSelectors",
+        "cloudtrail:PutInsightSelectors",
+        "cloudtrail:PutResourcePolicy",
+        "cloudtrail:UpdateEventDataStore",
+        "cloudtrail:UpdateTrail",
+        "config:DeleteAggregationAuthorization",
+        "config:DeleteConfigurationAggregator",
+        "config:DeleteRemediationConfiguration",
+        "config:DeleteRetentionConfiguration",
+        "config:PutConfigRule",
+        "config:PutConfigurationAggregator",
+        "config:PutConfigurationRecorder",
+        "config:PutConformancePack",
+        "config:PutDeliveryChannel",
+        "config:PutOrganization*",
+        "config:PutRemediationConfigurations",
+        "config:PutRemediationExceptions",
+        "config:PutRetentionConfiguration",
+        "guardduty:CreateFilter",
+        "guardduty:CreateIPSet",
+        "guardduty:CreateTrustedEntitySet",
+        "guardduty:DeleteCustomDetectionRule*",
+        "guardduty:DeleteFilter",
+        "guardduty:DeleteIPSet",
+        "guardduty:DeleteThreat*",
+        "guardduty:DeleteTrustedEntitySet",
+        "guardduty:UpdateCustomDetectionRule*",
+        "guardduty:UpdateDetector",
+        "guardduty:UpdateFilter",
+        "guardduty:UpdateIPSet",
+        "guardduty:UpdateMalware*",
+        "guardduty:UpdateMemberDetectors",
+        "guardduty:UpdateOrganizationConfiguration",
+        "guardduty:UpdatePublishingDestination",
+        "guardduty:UpdateThreat*",
+        "guardduty:UpdateTrustedEntitySet",
+        "route53resolver:PutResolverQueryLogConfigPolicy",
+        "securityhub:BatchDeleteAutomationRules",
+        "securityhub:BatchUpdateAutomationRules",
+        "securityhub:BatchUpdateStandardsControlAssociations",
+        "securityhub:CreateAutomationRule*",
+        "securityhub:CreateConfigurationPolicy",
+        "securityhub:DeleteAggregatorV2",
+        "securityhub:DeleteAutomationRuleV2",
+        "securityhub:DeleteConfigurationPolicy",
+        "securityhub:DeleteFindingAggregator",
+        "securityhub:PutCSPMOrganizationsImportStatus",
+        "securityhub:StartConfigurationPolicy*",
+        "securityhub:UpdateAggregatorV2",
+        "securityhub:UpdateAutomationRuleV2",
+        "securityhub:UpdateConfigurationPolicy",
+        "securityhub:UpdateFindingAggregator",
+        "securityhub:UpdateFindings",
+        "securityhub:UpdateOrganizationConfiguration",
+        "securityhub:UpdateSecurityControl",
+        "securityhub:UpdateSecurityHub*",
+        "securityhub:UpdateStandardsControl"
+      ],
+      "Resource": "*",
+      "Condition": {
+        "ArnNotLike": {
+          "aws:PrincipalArn": [
+            "arn:aws:iam::*:role/psc-iac-deployer",
+            "arn:aws:iam::*:role/OrganizationAccountAccessRole"
+          ]
+        }
+      }
+    },
+    {
+      "Sid": "BedrockKeepsNoRequests",
+      "Effect": "Deny",
+      "Action": [
+        "bedrock:PutAccountDataRetentionStorage",
+        "bedrock:PutModelInvocationLoggingConfiguration",
+        "bedrock:PutOrganizationDataRetentionStorage",
+        "bedrock:PutProjectDataRetentionStorage"
+      ],
+      "Resource": "*"
+    },
+    {
+      "Sid": "BedrockRetentionOnlyNone",
+      "Effect": "Deny",
+      "Action": [
+        "bedrock:PutAccountDataRetention",
+        "bedrock:CreateProject",
+        "bedrock:UpdateProject"
+      ],
+      "Resource": "*",
+      "Condition": {
+        "StringNotEquals": {
+          "bedrock:DataRetentionMode": "none"
+        }
+      }
+    },
+    {
+      "Sid": "MantleRetentionOnlyNone",
+      "Effect": "Deny",
+      "Action": [
+        "bedrock-mantle:PutAccountDataRetention",
+        "bedrock-mantle:CreateProject",
+        "bedrock-mantle:UpdateProject"
+      ],
+      "Resource": "*",
+      "Condition": {
+        "StringNotEquals": {
+          "bedrock-mantle:DataRetentionMode": "none"
+        }
+      }
+    },
+    {
+      "Sid": "GuardedRolesOnlyByManagement",
+      "Effect": "Deny",
+      "Action": [
+        "iam:Attach*",
+        "iam:Create*",
+        "iam:Delete*",
+        "iam:Detach*",
+        "iam:PassRole",
+        "iam:Put*",
+        "iam:Tag*",
+        "iam:Untag*",
+        "iam:Update*"
+      ],
+      "Resource": [
+        "arn:aws:iam::*:role/psc-iac-deployer",
+        "arn:aws:iam::*:role/psc-key-admin",
+        "arn:aws:iam::*:role/psc-pack-signing-service",
+        "arn:aws:iam::*:role/OrganizationAccountAccessRole"
+      ],
+      "Condition": {
+        "ArnNotLike": {
+          "aws:PrincipalArn": [
+            "arn:aws:iam::*:role/OrganizationAccountAccessRole"
+          ]
+        }
+      }
+    },
+    {
+      "Sid": "GuardedRolesNotTakenFromInside",
+      "Effect": "Deny",
+      "Action": "sts:AssumeRole",
+      "Resource": [
+        "arn:aws:iam::*:role/psc-iac-deployer",
+        "arn:aws:iam::*:role/psc-key-admin",
+        "arn:aws:iam::*:role/psc-pack-signing-service",
+        "arn:aws:iam::*:role/OrganizationAccountAccessRole"
+      ],
+      "Condition": {
+        "StringEqualsIfExists": {
+          "aws:ResourceAccount": "$${aws:PrincipalAccount}"
+        }
+      }
+    },
+    {
+      "Sid": "SignInProvidersOnlyByManagement",
+      "Effect": "Deny",
+      "Action": [
+        "iam:AddClientIDToOpenIDConnectProvider",
+        "iam:CreateOpenIDConnectProvider",
+        "iam:CreateSAMLProvider",
+        "iam:DeleteOpenIDConnectProvider",
+        "iam:DeleteSAMLProvider",
+        "iam:RemoveClientIDFromOpenIDConnectProvider",
+        "iam:TagOpenIDConnectProvider",
+        "iam:TagSAMLProvider",
+        "iam:UntagOpenIDConnectProvider",
+        "iam:UntagSAMLProvider",
+        "iam:UpdateOpenIDConnectProvider*",
+        "iam:UpdateSAMLProvider"
+      ],
+      "Resource": "*",
+      "Condition": {
+        "ArnNotLike": {
+          "aws:PrincipalArn": [
+            "arn:aws:iam::*:role/OrganizationAccountAccessRole"
+          ]
+        }
+      }
+    },
+    {
+      "Sid": "RegionsOnlyByManagement",
+      "Effect": "Deny",
+      "Action": [
+        "account:DisableRegion",
+        "account:EnableRegion"
+      ],
+      "Resource": "*",
+      "Condition": {
+        "ArnNotLike": {
+          "aws:PrincipalArn": [
+            "arn:aws:iam::*:role/OrganizationAccountAccessRole"
+          ]
+        }
+      }
+    },
+    {
+      "Sid": "StayInTheOrganisation",
+      "Effect": "Deny",
+      "Action": [
+        "account:CloseAccount",
+        "organizations:LeaveOrganization"
+      ],
+      "Resource": "*"
+    }
+  ]
+}

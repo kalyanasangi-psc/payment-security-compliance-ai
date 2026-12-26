@@ -145,7 +145,22 @@ Pre-requisites still open: B-03 launch geography (needed for 1.7), ADR-0014 IaC 
 - Deleting the L3 branch after #18 closed #19 instead of retargeting it, because the repository does not delete merged branches automatically. The branch was restored, #19 reopened and retargeted to `main`, and its CI re-run passed before the merge.
 - For the later PRs, each next PR was retargeted to `main` before its base branch was deleted. All 1.7 branches are deleted.
 
-### Increment 1.7 I1, part 9 — SCP of the CI account: **Committed locally, not merged (2026-12-26)**
+### Increment 1.7 I1, part 10 — The other organisation rules: **Committed locally, not merged (2026-12-26)**
+
+| Item | Result |
+|---|---|
+| Scope | `infrastructure/policies/scp`: rules for every platform account, for each core account and for the log-archive account. `infrastructure/modules/org-guardrails` attaches them, the CI account's rule and the tenant-key guard. Nothing is created in AWS |
+| Decision | ADR-0014 amendment 1, with ADR-0013 amendment 1 (Bedrock data retention `none`), ADR-0017 amendment 3 and ADR-0030 amendment 1; approved 2026-12-26 with the plan. Attaching them needs a separate approval |
+| Requirement | NFR-SEC-03 and NFR-SEC-12 in part; threats TM-24, TM-53, TM-56 |
+| **Open before they are attached** | The organisation, its unit and accounts; whether `OrganizationAccountAccessRole` is the right name; the DR regions; the protected roles' trust policies; a try in test accounts |
+| **Open before the first real AI request** | Bedrock's data retention set to `none` in every account and region used. Claude Opus 5.6 and Fable 5, 5.1 and 5.2 are not available then |
+| Difference from the plan | More is denied than planned, mostly after the security review: changing or deleting a database, backup plans and vault locks except through `psc-iac-deployer` or the management account; changing sign-in providers; closing an account; switching regions on or off; exporting a snapshot; the log archive's keys and object encryption. The module must be given every account of the unit |
+| Not built | The organisation, the roles, the modules `detection`, `log-archive` and `data`, AWS Config rules, `live/` roots |
+| Tests | `modules/org-guardrails`: 27 mocked runs, 23 of them refused inputs. Policy linter and render check with 25 self-tests. They ask fifteen callers for each changing action that AWS lists, and every action must be denied or judged open. The tenant-key guard has such a table too. The evaluator is ours, not AWS's |
+| Security review | `security-reviewer`, two reviews. First: 5 high (one rule also blocked permitted callers from other accounts; four left open a call with the same effect as a denied one), 7 medium, 5 low. Second, of the fixes: 0 high, 5 medium, 5 low. Fixed in the rules, or recorded as conditions, limits or points to try in a test account. The fixes to the second review were not reviewed again |
+| Checks | Every `make ci` target and `make parser-image` passed locally, in parallel parts. The infrastructure, secret, static-analysis and document checks were repeated after the last fixes; the application suites, which these fixes do not touch, ran before them. Not run: anything against AWS |
+
+### Increment 1.7 I1, part 9 — SCP of the CI account: **Merged (2026-12-26; PR #75, merge `17924f3`)**
 
 | Item | Result |
 |---|---|

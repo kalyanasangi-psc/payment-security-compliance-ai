@@ -78,7 +78,7 @@ GUARDED_TYPES = re.compile(
     r"network_interface(_attachment)?|ec2_instance_connect_endpoint|"
     # Not a network path, but the way by which code gets in (ADR-0015 amendment 3).
     r"ecr_\w+|ecrpublic_\w+|"
-    # The organisation and its rules, which limit every account (amendment 4).
+    # The organisation and its rules, which limit every account (ADR-0014 amendment 1).
     r"organizations_\w+)"
 )
 GUARDED = {
@@ -87,8 +87,8 @@ GUARDED = {
     ("network", "aws_route_table_association", "this"),
     ("network", "aws_vpc_endpoint", "interface"),
     ("network", "aws_vpc_security_group_ingress_rule", "endpoint_from_app"),
-    ("org-guardrails", "aws_organizations_policy", "ci_account"),
-    ("org-guardrails", "aws_organizations_policy_attachment", "ci_account"),
+    ("org-guardrails", "aws_organizations_policy", "this"),
+    ("org-guardrails", "aws_organizations_policy_attachment", "this"),
     ("parser", "aws_route_table_association", "this"),
     ("parser", "aws_vpc_endpoint", "s3"),
     ("parser", "aws_vpc_endpoint", "registry"),
@@ -143,6 +143,7 @@ KEPT = {
 CLOSED_DATA = {
     ("aws_caller_identity", "current"),
     ("aws_organizations_organization", "current"),
+    ("aws_organizations_organizational_unit_descendant_accounts", "platform"),
     ("aws_region", "current"),
 }
 

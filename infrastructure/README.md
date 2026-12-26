@@ -24,8 +24,8 @@
 | `modules/parser/` | 1.7 I1 | Network, cluster, task definition and roles of the isolated parser tasks |
 | `policies/ecr/` | 1.7 I1 | Repository policies of the container registry, and their linter (`make infra-check`) |
 | `modules/registry/` | 1.7 I1 | The image repositories in the CI account and their copies in other regions |
-| `policies/scp/` | 1.7 I1 | The organisation rule (SCP) of the CI account, and its linter (`make infra-check`) |
-| `modules/org-guardrails/` | 1.7 I1 | Attaches that SCP from the management account. Other SCPs follow |
+| `policies/scp/` | 1.7 I1 | The organisation rules (SCPs), and their linter (`make infra-check`) |
+| `modules/org-guardrails/` | 1.7 I1 | Attaches these SCPs and the tenant-key guard from the management account |
 
 `make iac-check` runs the code rules (`ci-cd/scripts/iac_lint.py`), `fmt`, `validate` and the tests with an
 empty environment and a mocked provider, so it has no AWS credentials to use.
@@ -37,7 +37,7 @@ empty environment and a mocked provider, so it has no AWS credentials to use.
 ```
 infrastructure/
   README.md                  this document
-  policies/                  reviewed policy data (KMS, S3, SQS, ECR, the parser's roles and endpoints, the CI account's SCP now; other SCPs, IAM boundaries, the core endpoints' policies later)
+  policies/                  reviewed policy data (KMS, S3, SQS, ECR, the parser's roles and endpoints, SCPs now; IAM boundaries, the core endpoints' policies later)
   k8s/                       cluster manifests applied after the cluster exists
   modules/                   reusable modules, no provider configuration, no state
     network/                 VPC (3 AZ), subnets per group (alb, app, endpoint, db-business, db-checkpoint), VPC endpoints
@@ -57,7 +57,7 @@ infrastructure/
     portal/                  CloudFront and S3 for the static portal (ADR-0021 §4)
     internal-ca/             AWS Private CA (general-purpose mode, complete CRL; ADR-0018 amendment 2), cert-manager issuer, CRL copy to the pods
     testing-account/         job, control and results-quarantine resources; worker manager; no route to core (ADR-0012)
-    org-guardrails/          SCPs: the CI account's now (ADR-0015 amendment 4); tenant-key guard, log deletion, Bedrock invocation logging off, and Config rules later
+    org-guardrails/          SCPs now (ADR-0014 amendment 1): log deletion, detection, Bedrock, tenant-key guard, backups, log archive, CI account; Config rules later
   onboarding/                customer onboarding role templates as CloudFormation (ADR-0014; no IaC licence question)
   live/                      one root per account and region, plus the `kms` roots; the only place with providers and state
     management/              organisation, SCP attachment (`org-guardrails` accepts no delegated account), delegated administrators
@@ -346,7 +346,7 @@ apply it: AWS refuses a policy that locks out whoever sets it. If that role is l
 **Two roots can contradict each other.** Nothing compares the inputs of the roots yet: a second root could claim to be the home, and a home root with an empty
 `copy_regions` removes the replication. Once the regions are decided, record them in one reviewed file under `policies/`, and check the inputs against it.
 
-**Before the first push:** the SCP of the CI account must be attached and tried (next section).
+**Before the first push:** the SCPs of the CI account must be attached and tried (next section).
 
 **To decide before the first apply:** the home region (the keys' home region, D-23, is the natural choice), the value of `environment` for a registry that
 serves all environments, and who may act as `psc-ci-image-pusher` and `psc-ci-image-signer`.
@@ -360,26 +360,53 @@ serves all environments, and who may act as `psc-ci-image-pusher` and `psc-ci-im
 
 ### The org-guardrails module
 
-Attaches the SCP of the CI account (ADR-0015 amendment 4). Who may still do what is in `policies/scp/README.md`.
+Attaches the organisation rules (ADR-0014 amendment 1, ADR-0015 amendment 4). Who may still do what is in `policies/scp/README.md`.
 
-- **Applied in the management account.** It refuses other credentials, a CI account that is not in the organisation, and one that is the management account.
+- **Applied in the management account.** It refuses other credentials, and a CI, log-archive or core account that is the management account or is given twice.
+  It also refuses to run unless the accounts it is given are exactly those in the unit.
+- **`platform_unit_id`** is the unit of every platform account, also the testing and pack-signing accounts (`other_accounts`). A new account in the unit must be named here before the next apply; a closed one until AWS
+  no longer lists it. A platform account outside the unit and not named here goes unnoticed.
+- **`core_accounts`** gives each core account its DR region. It may be empty at first. **A core account named under `other_accounts` by mistake gets neither its rule nor the tenant-key guard.** Changing a DR region
+  changes where customers' keys may be copied.
 - **`registry_regions`** is the home region and all copies, the same as in the registry's roots. Nothing compares them yet.
   A cluster in the CI account must run in one of them, because elsewhere its nodes cannot pull AWS's own images.
 - **Before it:** the organisation has all features and the SCP policy type enabled, and AWS's `FullAWSAccess` stays attached everywhere. Without that one, everything is denied.
-- **Check before attaching** that no public repository and no changed account-wide ECR setting exists: afterwards nobody can remove it.
-- **The roles' trust policies** must meet the condition in ADR-0015 amendment 4. Nobody signed in to the CI account can take them, so a named role in another
-  account, or a suitable sign-in provider, must exist before the first apply of its keys or of the registry.
-- **`OrganizationAccountAccessRole` must exist in the CI account** and trust only the management account. AWS creates it only in accounts created inside the organisation.
+- **Check before attaching** that no public repository and no changed account-wide ECR setting exists in the CI account, and no snapshot is shared: afterwards an existing public repository cannot be removed, nor a share withdrawn.
+- **The roles' trust policies** must meet the conditions in ADR-0014 amendment 1 and ADR-0015 amendment 4. Nobody signed in to an account can take its protected roles, so a named role in another
+  account, itself protected there, or a suitable sign-in provider, must exist before the first apply there.
+- **`OrganizationAccountAccessRole` must exist in every account of the unit** and trust only the management account. AWS creates it only in accounts created inside the organisation.
+- **Set Bedrock's data retention to `none`** in every account and region used, before the first real request (ADR-0013 amendment 1). The rule only prevents other values.
+- **Tearing down** a development environment needs a step from the management account for its log groups, detection and protected roles.
 
-**Order:** create the CI account; attach the SCP; create the CI roles from the management account; apply the registry; try the calls below; push the first image.
+**Order:** create the unit and its accounts; attach the rules; create the protected roles from the management account. For the CI account: create the CI roles from the management account; apply the registry; try the calls below; push the first image.
 
 **To drop a copy region:** take it out of the home root's `copy_regions` and apply; delete its repositories; check that none came back; only then shorten
 `registry_regions`. Replication is not held by the SCP, so in another order it could create a repository without our policy that nobody can delete.
 **To add one,** extend `registry_regions` first.
 
-**To take the SCP away** needs a reviewed change, because both resources refuse destruction.
+**If the log archive locks out `psc-iac-deployer`** by a wrong bucket policy, nobody in that account can repair it, not even the root user. The management account must take `log-archive` off
+for the repair, which is an emergency change with alarm C-02.
 
-**To confirm in a test account under the same SCP,** never first in the real one
+**To take a rule away** needs a reviewed change, because both resources refuse destruction.
+
+**To confirm in test accounts under the same rules,** never first in the real ones. In every account
+- An administrator and the root user cannot delete a log group, stop a trail, switch off GuardDuty, change or take a protected role, change a sign-in provider, close the account, or switch on Bedrock's request logging.
+- A role in another account that the trust policy names can take `psc-iac-deployer`; the same role in the same account cannot. This shows that AWS sends `aws:ResourceAccount` with the call.
+- An IAM workload identity provider cannot give out a protected role.
+- Bedrock's data retention can be set to `none` and to nothing else, on both endpoints. The models we use answer under `none`, and no response is stored.
+- `psc-iac-deployer` can still create and change log groups and detection. The management account can still remove both.
+
+In a core account
+- Offboarding can delete a customer's key, and nobody else can. A key can be copied to the DR region and to no other.
+- The backup job runs, and expired recovery points disappear. Which role deletes them?
+- Nobody can share a snapshot, and AWS Backup's own copies to the DR region still work.
+- An administrator cannot change a database's backup retention, nor its parameter groups.
+- AWS Backup can switch on continuous backup of a database. If it does so with the plan's role, that role must be excepted and protected.
+
+In the log-archive account
+- Nobody can delete an object or change its encryption key; an expiry rule still deletes it.
+
+In the CI account
 - AWS accepts the policy, and the registry module still applies in the home region and a copy.
 - An administrator and the root user cannot push, create a repository, set replication, change, pass or take one of the five roles, or add a sign-in provider.
 - Nobody can use ECR in another region, create a public repository or a pull-through cache, or leave the organisation.

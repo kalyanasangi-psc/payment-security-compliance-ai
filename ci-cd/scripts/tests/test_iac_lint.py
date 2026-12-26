@@ -159,8 +159,8 @@ class IacLintTest(unittest.TestCase):
             self.refused(text, "GUARDED does not list")
             if kind != "aws_organizations_account":
                 own = self.dir / "modules" / "org-guardrails" / "x.tf"
-                found = lint.check_text(f'resource "{kind}" "ci_account" {{}}', own, self.dir / "modules")
-                self.assertEqual([m for _, m in found], [f"{kind}.ci_account needs prevent_destroy = true"])
+                found = lint.check_text(f'resource "{kind}" "this" {{}}', own, self.dir / "modules")
+                self.assertEqual([m for _, m in found], [f"{kind}.this needs prevent_destroy = true"])
             for path in ("live/management/x.tf", "modules/org-guardrails/x.tf"):
                 found = lint.check_text(text, self.dir / path, self.dir / "modules")
                 self.assertEqual(len(found), 1, (kind, path, found))

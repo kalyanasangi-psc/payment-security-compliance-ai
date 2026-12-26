@@ -1,6 +1,6 @@
 # ADR-0030 — KMS key policies, key lifecycle and destruction guard
 
-| Status | Proposed · 2026-11-30 (resolves SR-14, SR-26; supports SR-04, SR-05) |
+| Status | Proposed · 2026-11-30 (resolves SR-14, SR-26; supports SR-04, SR-05); amendment 1 approved 2026-12-26 |
 |---|---|
 | Sources | P09-S47, P09-S53, ADR-0008, SECURITY_REVIEW |
 
@@ -10,3 +10,7 @@
 4. **Symmetric tenant and environment keys:** automatic annual rotation.
 
 **Requirement impact.** NFR-SEC-03, SECURITY_ARCHITECTURE §3.
+
+**Amendment 1 · 2026-12-26 (approved by the product owner, with ADR-0014 amendment 1).** The guard of point 2 is attached by `modules/org-guardrails` to each core account, with that account's DR region. Its text
+is unchanged. A second rule protects its exceptions: `psc-tenant-offboarding` and `psc-tenant-key-provisioner` change only from the management account; `psc-core` and `psc-dlp-stage` only through
+`psc-iac-deployer` or the management account; nobody inside the account can take any of them. The wider guard list in `infrastructure/policies/kms/README.md` still needs its own approval.

@@ -111,7 +111,7 @@ people: somebody signed in to the CI account, also through IAM Identity Center, 
 the CI account's keys or of the registry.
 
 **What it does not stop**
-- Closing the account, which its root user may be able to do. Whether an SCP can prevent it is not checked; alarm C-02 is specified to report it.
+- Closing the account, which its root user may be able to do. ADR-0014 amendment 1 denies it for every platform account; whether that stops the root user is to be tried. Alarm C-02 is specified to report it.
 - Whoever controls Jenkins, `psc-iac-deployer` or `psc-key-admin`: these roles keep their power. The signature check must stop a bad image.
 - The management account itself. Access to it must be very small, and alarm C-02 must exist.
 - AWS's service-linked roles, so replication keeps working, and principals of other accounts, which the repository policies refuse.
