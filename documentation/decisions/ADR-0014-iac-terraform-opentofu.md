@@ -43,6 +43,7 @@ them from the management account. Who may still do what is listed in `infrastruc
 2. **Each core account** also gets `core-account.json` and the tenant-key guard with its own DR region. The roles that guard and the backup rule except cannot be changed by the
    account's administrators, otherwise the exceptions would be worth nothing.
 3. **The log-archive account** also gets `log-archive.json`. Nobody deletes objects or buckets there. Expiry rules keep working, because they are not a caller.
+   Since ADR-0017 amendment 4 (2026-12-26) the rules also protect `psc-audit-batcher` and `psc-audit-restore` in core accounts and `psc-audit-verifier` here, like `psc-core`.
 4. **Nobody inside an account can take one of its protected roles,** not even another protected role. This is the lesson of ADR-0015 amendment 4. Callers from other accounts are left to the
    role's trust policy, see the first condition below.
 5. **Databases** in a core account, and their parameter groups with the audit settings, are changed or deleted only by `psc-iac-deployer` or the management account. Setting a database's backup retention to 0 deletes its automated backups,

@@ -1,0 +1,349 @@
+{
+  "Version": "2012-10-17",
+  "Id": "psc-anchors-bucket",
+  "Statement": [
+    {
+      "Sid": "Batcher",
+      "Effect": "Allow",
+      "Principal": {
+        "AWS": "arn:aws:iam::${core_account_id}:role/psc-audit-batcher"
+      },
+      "Action": "s3:PutObject",
+      "Resource": "arn:aws:s3:::${bucket}/chains/*"
+    },
+    {
+      "Sid": "Restore",
+      "Effect": "Allow",
+      "Principal": {
+        "AWS": "arn:aws:iam::${core_account_id}:role/psc-audit-restore"
+      },
+      "Action": "s3:PutObject",
+      "Resource": "arn:aws:s3:::${bucket}/restores/*"
+    },
+    {
+      "Sid": "Verifier",
+      "Effect": "Allow",
+      "Principal": {
+        "AWS": "arn:aws:iam::${log_archive_account_id}:role/psc-audit-verifier"
+      },
+      "Action": "s3:PutObject",
+      "Resource": "arn:aws:s3:::${bucket}/restores/????????-????-????-????-????????????/verification.json"
+    },
+    {
+      "Sid": "Readers",
+      "Effect": "Allow",
+      "Principal": {
+        "AWS": [
+          "arn:aws:iam::${core_account_id}:role/psc-audit-batcher",
+          "arn:aws:iam::${core_account_id}:role/psc-audit-restore",
+          "arn:aws:iam::${log_archive_account_id}:role/psc-audit-verifier"
+        ]
+      },
+      "Action": "s3:GetObject",
+      "Resource": "arn:aws:s3:::${bucket}/*"
+    },
+    {
+      "Sid": "Listing",
+      "Effect": "Allow",
+      "Principal": {
+        "AWS": [
+          "arn:aws:iam::${core_account_id}:role/psc-audit-batcher",
+          "arn:aws:iam::${core_account_id}:role/psc-audit-restore",
+          "arn:aws:iam::${log_archive_account_id}:role/psc-audit-verifier"
+        ]
+      },
+      "Action": "s3:ListBucket",
+      "Resource": "arn:aws:s3:::${bucket}"
+    },
+    {
+      "Sid": "OldVersions",
+      "Effect": "Allow",
+      "Principal": {
+        "AWS": [
+          "arn:aws:iam::${core_account_id}:role/psc-audit-restore",
+          "arn:aws:iam::${log_archive_account_id}:role/psc-audit-verifier"
+        ]
+      },
+      "Action": "s3:GetObjectVersion",
+      "Resource": "arn:aws:s3:::${bucket}/*"
+    },
+    {
+      "Sid": "VersionListing",
+      "Effect": "Allow",
+      "Principal": {
+        "AWS": [
+          "arn:aws:iam::${core_account_id}:role/psc-audit-restore",
+          "arn:aws:iam::${log_archive_account_id}:role/psc-audit-verifier"
+        ]
+      },
+      "Action": "s3:ListBucketVersions",
+      "Resource": "arn:aws:s3:::${bucket}"
+    },
+    {
+      "Sid": "Locks",
+      "Effect": "Allow",
+      "Principal": {
+        "AWS": "arn:aws:iam::${log_archive_account_id}:role/psc-audit-verifier"
+      },
+      "Action": "s3:GetObjectRetention",
+      "Resource": "arn:aws:s3:::${bucket}/*"
+    },
+    {
+      "Sid": "PlaintextTransport",
+      "Effect": "Deny",
+      "Principal": "*",
+      "Action": "s3:*",
+      "Resource": [
+        "arn:aws:s3:::${bucket}",
+        "arn:aws:s3:::${bucket}/*"
+      ],
+      "Condition": {
+        "Bool": {
+          "aws:SecureTransport": "false"
+        }
+      }
+    },
+    {
+      "Sid": "OldTls",
+      "Effect": "Deny",
+      "Principal": "*",
+      "Action": "s3:*",
+      "Resource": [
+        "arn:aws:s3:::${bucket}",
+        "arn:aws:s3:::${bucket}/*"
+      ],
+      "Condition": {
+        "NumericLessThan": {
+          "s3:TlsVersion": "1.2"
+        }
+      }
+    },
+    {
+      "Sid": "AnchorsByOthers",
+      "Effect": "Deny",
+      "Principal": "*",
+      "Action": "s3:PutObject",
+      "Resource": "arn:aws:s3:::${bucket}/chains/*",
+      "Condition": {
+        "ArnNotEquals": {
+          "aws:PrincipalArn": [
+            "arn:aws:iam::${core_account_id}:role/psc-audit-batcher"
+          ]
+        }
+      }
+    },
+    {
+      "Sid": "RestoreRecordsByOthers",
+      "Effect": "Deny",
+      "Principal": "*",
+      "Action": "s3:PutObject",
+      "Resource": "arn:aws:s3:::${bucket}/restores/*",
+      "Condition": {
+        "ArnNotEquals": {
+          "aws:PrincipalArn": [
+            "arn:aws:iam::${core_account_id}:role/psc-audit-restore",
+            "arn:aws:iam::${log_archive_account_id}:role/psc-audit-verifier"
+          ]
+        }
+      }
+    },
+    {
+      "Sid": "ReportsByOthers",
+      "Effect": "Deny",
+      "Principal": "*",
+      "Action": "s3:PutObject",
+      "Resource": "arn:aws:s3:::${bucket}/restores/????????-????-????-????-????????????/verification.json",
+      "Condition": {
+        "ArnNotEquals": {
+          "aws:PrincipalArn": [
+            "arn:aws:iam::${log_archive_account_id}:role/psc-audit-verifier"
+          ]
+        }
+      }
+    },
+    {
+      "Sid": "VerifierWritesOnlyReports",
+      "Effect": "Deny",
+      "Principal": "*",
+      "Action": "s3:PutObject",
+      "NotResource": [
+        "arn:aws:s3:::${bucket}/restores/????????-????-????-????-????????????/verification.json"
+      ],
+      "Condition": {
+        "ArnEquals": {
+          "aws:PrincipalArn": "arn:aws:iam::${log_archive_account_id}:role/psc-audit-verifier"
+        }
+      }
+    },
+    {
+      "Sid": "OutsideTheCurrentEpoch",
+      "Effect": "Deny",
+      "Principal": "*",
+      "Action": "s3:PutObject",
+      "NotResource": [
+        "${writable_objects}"
+      ]
+    },
+    {
+      "Sid": "Overwrites",
+      "Effect": "Deny",
+      "Principal": "*",
+      "Action": "s3:PutObject",
+      "Resource": "arn:aws:s3:::${bucket}/*",
+      "Condition": {
+        "Null": {
+          "s3:if-none-match": "true"
+        }
+      }
+    },
+    {
+      "Sid": "WritesWithAnotherEncryption",
+      "Effect": "Deny",
+      "Principal": "*",
+      "Action": "s3:PutObject",
+      "Resource": "arn:aws:s3:::${bucket}/*",
+      "Condition": {
+        "StringNotEquals": {
+          "s3:x-amz-server-side-encryption": "AES256"
+        },
+        "Null": {
+          "s3:x-amz-server-side-encryption": "false"
+        }
+      }
+    },
+    {
+      "Sid": "WritesWithCustomerKeys",
+      "Effect": "Deny",
+      "Principal": "*",
+      "Action": "s3:PutObject",
+      "Resource": "arn:aws:s3:::${bucket}/*",
+      "Condition": {
+        "Null": {
+          "s3:x-amz-server-side-encryption-customer-algorithm": "false"
+        }
+      }
+    },
+    {
+      "Sid": "WritesToAnotherStorageClass",
+      "Effect": "Deny",
+      "Principal": "*",
+      "Action": "s3:PutObject",
+      "Resource": "arn:aws:s3:::${bucket}/*",
+      "Condition": {
+        "StringNotEquals": {
+          "s3:x-amz-storage-class": "STANDARD"
+        },
+        "Null": {
+          "s3:x-amz-storage-class": "false"
+        }
+      }
+    },
+    {
+      "Sid": "ReadsByOthers",
+      "Effect": "Deny",
+      "Principal": "*",
+      "Action": "s3:GetObject",
+      "Resource": "arn:aws:s3:::${bucket}/*",
+      "Condition": {
+        "ArnNotEquals": {
+          "aws:PrincipalArn": [
+            "arn:aws:iam::${core_account_id}:role/psc-audit-batcher",
+            "arn:aws:iam::${core_account_id}:role/psc-audit-restore",
+            "arn:aws:iam::${log_archive_account_id}:role/psc-audit-verifier"
+          ]
+        }
+      }
+    },
+    {
+      "Sid": "LocksReadByOthers",
+      "Effect": "Deny",
+      "Principal": "*",
+      "Action": "s3:GetObjectRetention",
+      "Resource": "arn:aws:s3:::${bucket}/*",
+      "Condition": {
+        "ArnNotEquals": {
+          "aws:PrincipalArn": [
+            "arn:aws:iam::${log_archive_account_id}:role/psc-audit-verifier"
+          ]
+        }
+      }
+    },
+    {
+      "Sid": "OldVersionsByOthers",
+      "Effect": "Deny",
+      "Principal": "*",
+      "Action": "s3:GetObjectVersion",
+      "Resource": "arn:aws:s3:::${bucket}/*",
+      "Condition": {
+        "ArnNotEquals": {
+          "aws:PrincipalArn": [
+            "arn:aws:iam::${core_account_id}:role/psc-audit-restore",
+            "arn:aws:iam::${log_archive_account_id}:role/psc-audit-verifier"
+          ]
+        }
+      }
+    },
+    {
+      "Sid": "EveryOtherObjectAction",
+      "Effect": "Deny",
+      "Principal": "*",
+      "NotAction": [
+        "s3:GetObject",
+        "s3:GetObjectVersion",
+        "s3:GetObjectRetention",
+        "s3:PutObject"
+      ],
+      "Resource": "arn:aws:s3:::${bucket}/*"
+    },
+    {
+      "Sid": "ListingByOthers",
+      "Effect": "Deny",
+      "Principal": "*",
+      "Action": "s3:ListBucket",
+      "Resource": "arn:aws:s3:::${bucket}",
+      "Condition": {
+        "ArnNotEquals": {
+          "aws:PrincipalArn": [
+            "arn:aws:iam::${core_account_id}:role/psc-audit-batcher",
+            "arn:aws:iam::${core_account_id}:role/psc-audit-restore",
+            "arn:aws:iam::${log_archive_account_id}:role/psc-audit-verifier",
+            "arn:aws:iam::${log_archive_account_id}:role/psc-iac-deployer",
+            "arn:aws:iam::${log_archive_account_id}:role/psc-iac-plan"
+          ]
+        }
+      }
+    },
+    {
+      "Sid": "VersionListingByOthers",
+      "Effect": "Deny",
+      "Principal": "*",
+      "Action": "s3:ListBucketVersions",
+      "Resource": "arn:aws:s3:::${bucket}",
+      "Condition": {
+        "ArnNotEquals": {
+          "aws:PrincipalArn": [
+            "arn:aws:iam::${core_account_id}:role/psc-audit-restore",
+            "arn:aws:iam::${log_archive_account_id}:role/psc-audit-verifier",
+            "arn:aws:iam::${log_archive_account_id}:role/psc-iac-deployer",
+            "arn:aws:iam::${log_archive_account_id}:role/psc-iac-plan"
+          ]
+        }
+      }
+    },
+    {
+      "Sid": "UploadListingByOthers",
+      "Effect": "Deny",
+      "Principal": "*",
+      "Action": "s3:ListBucketMultipartUploads",
+      "Resource": "arn:aws:s3:::${bucket}",
+      "Condition": {
+        "ArnNotEquals": {
+          "aws:PrincipalArn": [
+            "arn:aws:iam::${log_archive_account_id}:role/psc-iac-deployer",
+            "arn:aws:iam::${log_archive_account_id}:role/psc-iac-plan"
+          ]
+        }
+      }
+    }
+  ]
+}

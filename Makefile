@@ -87,6 +87,8 @@ infra-check:
 	python3 -I ci-cd/scripts/kms_policy_lint.py
 	python3 -I ci-cd/scripts/tests/test_s3_policy_lint.py
 	python3 -I ci-cd/scripts/s3_policy_lint.py
+	python3 -I ci-cd/scripts/tests/test_log_archive_policy_lint.py
+	python3 -I ci-cd/scripts/log_archive_policy_lint.py
 	python3 -I ci-cd/scripts/tests/test_sqs_policy_lint.py
 	python3 -I ci-cd/scripts/sqs_policy_lint.py
 	python3 -I ci-cd/scripts/tests/test_ecr_policy_lint.py

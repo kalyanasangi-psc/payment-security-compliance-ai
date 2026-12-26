@@ -82,6 +82,14 @@ GUARDED_TYPES = re.compile(
     r"organizations_\w+)"
 )
 GUARDED = {
+    ("audit-anchors", "aws_s3_bucket", "this"),
+    ("audit-anchors", "aws_s3_bucket_public_access_block", "this"),
+    ("audit-anchors", "aws_s3_bucket_ownership_controls", "this"),
+    ("audit-anchors", "aws_s3_bucket_versioning", "this"),
+    ("audit-anchors", "aws_s3_bucket_object_lock_configuration", "this"),
+    ("audit-anchors", "aws_s3_bucket_server_side_encryption_configuration", "this"),
+    ("audit-anchors", "aws_s3_bucket_policy", "this"),
+    ("audit-anchors", "aws_s3_bucket_lifecycle_configuration", "this"),
     ("network", "aws_route", "alb_internet"),
     ("network", "aws_internet_gateway", "core"),
     ("network", "aws_route_table_association", "this"),
@@ -119,12 +127,22 @@ GUARDED = {
     ("registry", "aws_ecr_repository_policy", "this"),
     ("registry", "aws_ecr_registry_scanning_configuration", "this"),
     ("registry", "aws_ecr_replication_configuration", "this"),
+    ("trail-archive", "aws_s3_bucket", "this"),
+    ("trail-archive", "aws_s3_bucket_public_access_block", "this"),
+    ("trail-archive", "aws_s3_bucket_ownership_controls", "this"),
+    ("trail-archive", "aws_s3_bucket_versioning", "this"),
+    ("trail-archive", "aws_s3_bucket_object_lock_configuration", "this"),
+    ("trail-archive", "aws_s3_bucket_server_side_encryption_configuration", "this"),
+    ("trail-archive", "aws_s3_bucket_policy", "this"),
+    ("trail-archive", "aws_s3_bucket_lifecycle_configuration", "this"),
 }
 # In these modules every resource must be listed in GUARDED, whatever its type, and none may come from
 # another module. parser isolates hostile files, where a second task definition or role would matter as well;
 # registry decides what runs, where a public repository or a pull-through cache would be a way in;
-# org-guardrails acts in the management account.
-CLOSED = {"org-guardrails", "parser", "registry"}
+# org-guardrails acts in the management account; audit-anchors and trail-archive hold what must never change.
+CLOSED = {"audit-anchors", "org-guardrails", "parser", "registry", "trail-archive"}
+# Locked for good: the lock is written out in main.tf, and objects expire by age only.
+LOCKED = {"audit-anchors", "trail-archive"}
 # Serves every environment alike, so none may get settings of its own.
 ENVIRONMENT_FREE = {"org-guardrails", "registry"}
 # What cannot be brought back once it is gone (infrastructure/README.md §4.7).
@@ -138,6 +156,7 @@ KEPT = {
     "aws_organizations_policy_attachment",
     "aws_rds_cluster",
     "aws_s3_bucket",
+    "aws_s3_bucket_object_lock_configuration",
     "aws_sqs_queue",
 }
 CLOSED_DATA = {
@@ -259,6 +278,19 @@ def check_text(text: str, file: Path, modules: Path) -> list[tuple[int, str]]:
             scan(r"\s\?\s", "conditional in a closed module")
             scan(r"\b(ignore_changes)\b", "{0} in a closed module")
             scan(start + r"(removed|import|moved)\s*\{", "{0} block in a closed module")
+        if module in LOCKED:
+            scan(r"\b(mode|days|years|lock_days|expiry_days)\s*=[^\n]*\bvar\.", "{0} of a lock or expiry from a variable")
+            scan(start + r"(tag|and)\s*\{", "expiry by {0}")
+            # The render check reads local.policy, so nothing else may reach the bucket or the output.
+            for name, block in (
+                ("policy", r'resource\s+"aws_s3_bucket_policy"\s+"[^"]*"'),
+                ("value", r'output\s+"rendered_policy"'),
+            ):
+                for match in re.finditer(start + block + r"\s*\{", code, re.M):
+                    body = _block(code, match.end())
+                    if not re.search(rf"^\s*{name}\s*=\s*local\.policy\s*$", body, re.M):
+                        found.append((code.count("\n", 0, match.end()) + 1, f"{name} is not local.policy"))
+            scan(r"^\s*(days)\s*=(?!\s*(?:each\.value|local\.retention\.lock_days)\s*$)", "{0} is not from local.retention")
         if module in ENVIRONMENT_FREE and file.name != "variables.tf":
             scan(r'^(?!\s*"psc:env"\s*=\s*var\.environment\s*$).*\b(var\.environment)\b', "{0} outside the psc:env tag")
         scan(start + r"(ingress|egress|route)\s*=(?!\s*\[\s*\])", "inline {0}; only an empty list is allowed")
@@ -290,6 +322,10 @@ def check_text(text: str, file: Path, modules: Path) -> list[tuple[int, str]]:
                 found.append((line, f"{name}.{label} needs prevent_destroy = true"))
     if not is_test:
         scan(SECRET_ARGUMENT.pattern, "argument {0} would put a secret in state")
+        for match in re.finditer(start + r'resource\s+"aws_cloudtrail"\s+"[^"]*"\s*\{', code, re.M):
+            if re.search(r"\bkms_key_id\b", _block(code, match.end())):
+                line = code.count("\n", 0, match.end()) + 1
+                found.append((line, "a trail with a KMS key could make its archive unreadable (ADR-0017 amendment 4)"))
         scan(REGION.pattern, "literal region")
         scan(r'(?:^|[{,\s"\\])Statement\\?"?\s*[=:]', "inline policy; use infrastructure/policies")
     # Tests may use the usual synthetic ids: one digit, twelve times.

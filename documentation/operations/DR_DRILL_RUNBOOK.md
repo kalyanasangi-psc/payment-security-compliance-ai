@@ -132,18 +132,26 @@ For each RPO the report states two values:
      points 3–5).
 4a. **Audit restore procedure** (ADR-0017 amendment 2, point 8). It is a resumable state machine and
     runs before any migration job and before Core is deployed:
+    - anchor the pending batches (`anchorPendingOnly`), as `psc-audit-batcher` in a workload of its own, because the restore role may not write anchors.
+      It must have finished without failures or conflicts before the restore tool starts, so that its audit events lie below X0;
     - record X0 and H;
     - check the restored cluster's configuration (pgaudit, `track_commit_timestamp`, log exports,
       no prepared transactions);
     - collect the evidence;
-    - anchor the pending batches (`anchorPendingOnly`);
-    - fence the old timeline: set the IaC epoch variable in the log-archive bucket policy to "none"
-      (C-04 is expected);
-    - list the anchors;
+    - prepare the check of the fence: as the batcher, repeat the create-only write of an **existing** anchor **of the
+      current epoch**. It must answer 412;
+    - fence the old timeline: set `current_epoch = "none"` in the cell's root of `modules/audit-anchors`
+      and apply it as `psc-iac-deployer` of the log-archive account (C-04 is expected). Check that only the bucket
+      policy changes. Then send the very same request again. Only the change from 412 to 403 shows the fence: an anchor of
+      another epoch, a wrong role or a missing header gives 403 without any fence. Repeat for 10 minutes after the last
+      answer other than 403, because S3 spreads a policy with a delay (time and order of these checks to be confirmed
+      in a test account). Never try a new name: without the fence it would stay locked for years as a false anchor.
+      If the current epoch has no anchor yet, compare the bucket's live policy with the rendered one and wait 10 minutes;
+    - list the anchors, and list them once more before the epoch row: nothing may have been added;
     - recover batches with `to_xid ≤ X0`;
     - take the tail commitment;
     - write the record body and collect two registry-bound approvals;
-    - insert the epoch row, then unfence.
+    - insert the epoch row, then unfence: set `current_epoch` to the new epoch and apply.
 
     Only then run migrations and deploy Core. The epoch must be declared within 4 h of the restore event (alarm D-09, `RESTORE_STALE`). CloudTrail evidence still pending validation does not hold Core back; the verifier reports `RESTORE_EVIDENCE_PENDING` until it validates.
 5. **Keys.**

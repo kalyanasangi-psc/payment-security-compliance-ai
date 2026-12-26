@@ -32,7 +32,21 @@
         "s3:PutLifecycleConfiguration",
         "s3:PutObjectLegalHold",
         "s3:PutObjectRetention",
-        "s3:PutReplicationConfiguration"
+        "s3:PutReplicationConfiguration",
+        "s3:CreateBucketMetadataTableConfiguration",
+        "s3:PutAnalyticsConfiguration",
+        "s3:PutBucketCORS",
+        "s3:PutBucketDefaultStorageClass",
+        "s3:PutBucketNotification",
+        "s3:PutBucketRequestPayment",
+        "s3:PutBucketWebsite",
+        "s3:PutIntelligentTieringConfiguration",
+        "s3:PutInventoryConfiguration",
+        "s3:PutMetricsConfiguration",
+        "s3:PutStorageLensConfiguration",
+        "s3:UpdateBucketMetadataAnnotationTableConfiguration",
+        "s3:UpdateBucketMetadataInventoryTableConfiguration",
+        "s3:UpdateBucketMetadataJournalTableConfiguration"
       ],
       "Resource": "*",
       "Condition": {
@@ -58,6 +72,41 @@
           "aws:PrincipalArn": [
             "arn:aws:iam::*:role/OrganizationAccountAccessRole"
           ]
+        }
+      }
+    },
+    {
+      "Sid": "VerifierByOthers",
+      "Effect": "Deny",
+      "Action": [
+        "iam:Attach*",
+        "iam:Create*",
+        "iam:Delete*",
+        "iam:Detach*",
+        "iam:PassRole",
+        "iam:Put*",
+        "iam:Tag*",
+        "iam:Untag*",
+        "iam:Update*"
+      ],
+      "Resource": "arn:aws:iam::*:role/psc-audit-verifier",
+      "Condition": {
+        "ArnNotLike": {
+          "aws:PrincipalArn": [
+            "arn:aws:iam::*:role/psc-iac-deployer",
+            "arn:aws:iam::*:role/OrganizationAccountAccessRole"
+          ]
+        }
+      }
+    },
+    {
+      "Sid": "VerifierNotTakenFromInside",
+      "Effect": "Deny",
+      "Action": "sts:AssumeRole",
+      "Resource": "arn:aws:iam::*:role/psc-audit-verifier",
+      "Condition": {
+        "StringEqualsIfExists": {
+          "aws:ResourceAccount": "$${aws:PrincipalAccount}"
         }
       }
     }

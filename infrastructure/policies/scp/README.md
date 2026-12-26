@@ -30,8 +30,8 @@ placeholders and attaches them. `make infra-check` checks the templates; `make i
 | In a core account, besides | Who may |
 |---|---|
 | Create, change, delete or pass on `psc-tenant-offboarding`, `psc-tenant-key-provisioner`, `psc-backup-lifecycle` | The management account |
-| The same for `psc-core`, `psc-dlp-stage` | `psc-iac-deployer`, the management account |
-| Take one of these five from inside the account | Nobody. Callers from another account need the role's trust policy |
+| The same for `psc-core`, `psc-dlp-stage`, `psc-audit-batcher`, `psc-audit-restore` | `psc-iac-deployer`, the management account |
+| Take one of these seven from inside the account | Nobody. Callers from another account need the role's trust policy |
 | Delete database snapshots, automated backups, recovery points or vaults, or shorten their life | `psc-backup-lifecycle` |
 | Share a snapshot or vault with another account, export a snapshot, or copy a database to a data warehouse by an integration | Nobody. Copies by AWS Backup need cross-account backup, which only the management account can switch on |
 | Change backup plans, a vault's lock or who may use it; stop a backup job; change or delete a database or its parameter groups, or detach its DR copy | `psc-iac-deployer`, the management account |
@@ -39,8 +39,12 @@ placeholders and attaches them. `make infra-check` checks the templates; `make i
 | In the log-archive account, besides | Who may |
 |---|---|
 | Delete objects, versions, their tags, or buckets; bypass a lock; change an object's encryption key | Nobody. Expiry rules keep working |
-| Change bucket policy, expiry, versioning, replication, encryption, public access, or a lock | `psc-iac-deployer` |
+| Change bucket policy, expiry, versioning, replication, encryption, public access, or a lock; set up inventories, metadata tables, events, analytics, metrics, Storage Lens, website, CORS, requester-pays, tiering or a default storage class | `psc-iac-deployer` |
 | Disable or delete a key, or change its policy | The management account |
+| Create, change, delete or pass on `psc-audit-verifier` | `psc-iac-deployer`, the management account |
+| Take it from inside the account | Nobody. Callers from another account need the role's trust policy. Whoever controls the program that runs as it needs no taking (ADR-0014 amendment 1) |
+
+Overwriting by writers from other accounts is refused by the bucket policies in `policies/log-archive`, which this rule does not replace.
 
 | In the CI account | Who may |
 |---|---|
@@ -59,7 +63,7 @@ placeholders and attaches them. `make infra-check` checks the templates; `make i
 - **Who may take the guarded roles is only half covered.** The SCP stops callers inside the account. It does not see a service such as EKS Pod Identity, another
   account, or a sign-in provider's token. The roles' trust policies must carry that part, see ADR-0014 amendment 1 and ADR-0015 amendment 4.
 - **Give the guarded roles inline policies only.** The SCP does not protect a managed policy that is attached to them.
-- **A service cannot be given a guarded role,** not even by `psc-iac-deployer`, except `psc-core` and `psc-dlp-stage`. If Jenkins needs that, the CI rule has to change.
+- **A service cannot be given a guarded role,** not even by `psc-iac-deployer`, except `psc-core`, `psc-dlp-stage` and the three `psc-audit-` roles. If Jenkins needs that, the CI rule has to change.
 - **Stars stand only at the end of an action.** AWS has not always accepted them elsewhere in an SCP.
 
 ## Rules the linter enforces (`ci-cd/scripts/scp_policy_lint.py`)

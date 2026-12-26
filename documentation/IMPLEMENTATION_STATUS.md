@@ -145,7 +145,23 @@ Pre-requisites still open: B-03 launch geography (needed for 1.7), ADR-0014 IaC 
 - Deleting the L3 branch after #18 closed #19 instead of retargeting it, because the repository does not delete merged branches automatically. The branch was restored, #19 reopened and retargeted to `main`, and its CI re-run passed before the merge.
 - For the later PRs, each next PR was retargeted to `main` before its base branch was deleted. All 1.7 branches are deleted.
 
-### Increment 1.7 I1, part 10 — The other organisation rules: **Committed locally, not merged (2026-12-26)**
+### Increment 1.7 I1, part 11 — The log archive: **Committed locally, not merged (2026-12-26)**
+
+| Item | Result |
+|---|---|
+| Scope | `infrastructure/policies/log-archive` (two bucket policies), `modules/audit-anchors` (one locked bucket per cell and environment) and `modules/trail-archive` (one for the organisation's CloudTrail record). The organisation rules also protect the roles `psc-audit-batcher`, `psc-audit-restore` and `psc-audit-verifier`. Nothing is created in AWS |
+| Decision | ADR-0017 amendment 4, approved 2026-12-26 with the plan. Creating the buckets needs a separate approval; a production lock cannot be undone |
+| Requirement | FR-PROV-04, NFR-SEC-06 and NFR-SEC-07 in part; threat TM-24; the bucket part of gap G-09 |
+| Scan exception | The scan refuses buckets without a key of ours (AWS-0132, high). The product owner approved a permanent exception for these two module files (D-25). `scan_exceptions_lint.py` accepts no other one, and now also refuses ignore comments in infrastructure code |
+| **To decide** | Who reads the CloudTrail evidence of a restore: amendment 2 gives it to the restore tool, the policy only to the verifier. As it stands, a restore outside local mode cannot finish its first step |
+| **Open before an apply** | The third region and the accounts; the three roles; a try in a test organisation, first of all whether CloudTrail delivers into a locked bucket |
+| Difference from the plan | After the security review: the verifier may read an object's lock date; anchors in an archive storage class are refused; fourteen more bucket settings, such as inventories and requester-pays, are left to `psc-iac-deployer` in the log-archive account |
+| Not built | The S3 adapter in Core, the batcher, `anchorPendingOnly` and the verifier as workloads of their own, the roles, the trail (`detection`), the approver registry, a bucket for platform logs, `live/` roots |
+| Tests | 24 and 17 mocked runs. Policy linter and render check with 15 self-tests, which ask sixteen callers for every object action that AWS lists, in four epochs, and compare the names with `LocalAnchorStore.java`. The evaluator is ours, not AWS's |
+| Security review | `security-reviewer`, two reviews. First: 0 high, 5 medium, 6 low. Second, of the fixes: 0 high, 1 medium, 3 low. All fixed or recorded as limits, one as the open decision above. The fixes to the second review were not reviewed again |
+| Checks | Every `make ci` target and `make parser-image` passed locally, in parallel parts. The infrastructure, secret, static-analysis and document checks were repeated after the last fixes; the application suites, which these fixes do not touch, ran before them. One evidence test (`parser_memory_limit` in the malicious corpus) failed once while the machine was overloaded, then passed three times alone and once with its whole suite. On macOS the parser's memory limit is only a watchdog for development; Linux enforces it. Not run: anything against AWS |
+
+### Increment 1.7 I1, part 10 — The other organisation rules: **Merged (2026-12-26; PR #76, merge `db33ea2`)**
 
 | Item | Result |
 |---|---|

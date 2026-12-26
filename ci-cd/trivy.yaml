@@ -18,5 +18,5 @@ license:
   # Gate policy derived from LICENSING_REGISTER: forbidden -> CRITICAL, restricted -> HIGH.
   forbidden: [AGPL-1.0, AGPL-3.0, SSPL-1.0, BUSL-1.1, CC-BY-NC-1.0, CC-BY-NC-2.0, CC-BY-NC-3.0, CC-BY-NC-4.0, Commons-Clause]
   restricted: [GPL-1.0, GPL-2.0, GPL-3.0, LGPL-2.0, LGPL-2.1, LGPL-3.0, MPL-1.1, EUPL-1.1, EUPL-1.2, OSL-3.0, CPAL-1.0]
-# Approved, expiring exceptions only.
+# Approved exceptions only: expiring ones for vulnerabilities, and one for configuration (D-25).
 ignorefile: ci-cd/trivyignore.yaml

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import datetime as dt
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 from typing import Any
@@ -13,6 +14,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import scan_exceptions_lint as lint  # noqa: E402
 
 DECISIONS = "| D-90 | Exception for CVE-2026-12345 | file | Approved 2026-01-01 by the product owner |\n"
+DECISIONS += "| D-25 | Exception for AWS-0132 | file | Approved 2026-01-01 by the product owner |\n"
 
 
 class ScanExceptionsLintTest(unittest.TestCase):
@@ -24,7 +26,8 @@ class ScanExceptionsLintTest(unittest.TestCase):
             "expired_at": dt.date(2026, 1, 31),
             "statement": "D-90: reason",
         } | changes
-        return lint.problems({"vulnerabilities": [{k: v for k, v in entry.items() if v is not None}]}, DECISIONS)
+        vulnerabilities = [{k: v for k, v in entry.items() if v is not None}]
+        return lint.problems({"vulnerabilities": vulnerabilities, "misconfigurations": lint.MISCONFIGURATIONS}, DECISIONS)
 
     def test_a_narrow_expiring_entry_passes(self) -> None:
         self.assertEqual(self.check(), [])
@@ -52,7 +55,29 @@ class ScanExceptionsLintTest(unittest.TestCase):
             self.assertTrue(self.check(**change), change)
 
     def test_other_kinds_of_exception(self) -> None:
-        self.assertTrue(lint.problems({"vulnerabilities": [], "secrets": [{"id": "x"}]}, DECISIONS))
+        whole = {"vulnerabilities": [], "misconfigurations": lint.MISCONFIGURATIONS}
+        self.assertEqual(lint.problems(whole, DECISIONS), [])
+        self.assertTrue(lint.problems(whole | {"secrets": [{"id": "x"}]}, DECISIONS))
+        self.assertTrue(lint.problems(whole, DECISIONS.replace("D-25", "D-26")))
+        one = lint.MISCONFIGURATIONS[0]
+        for change in (
+            [],
+            [one, one | {"id": "AWS-0086"}],
+            [one | {"id": "AWS-0086"}],
+            [one | {"paths": [*one["paths"], "infrastructure/modules/s3-evidence/main.tf"]}],
+            [one | {"paths": ["**"]}],
+            [{"id": "AWS-0132"}],
+        ):
+            self.assertTrue(lint.problems(whole | {"misconfigurations": change}, DECISIONS), change)
+
+    def test_ignore_comments(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            file = Path(tmp) / "main.tf"
+            file.write_text("# plain\n")
+            self.assertEqual(lint.inline(Path(tmp)), [])
+            for text in ("#trivy:ignore:AWS-0132", "# tfsec:ignore:*"):
+                file.write_text(text)
+                self.assertTrue(lint.inline(Path(tmp)), text)
 
 
 if __name__ == "__main__":

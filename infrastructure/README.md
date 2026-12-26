@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| Status | **Design, with the first modules written.** `modules/network`, `modules/kms`, `modules/s3-evidence`, `modules/sqs`, `modules/parser` and `modules/registry` exist; nothing has been planned or applied against AWS, and nothing is until the accounts are approved. OpenTofu runs locally and in CI without AWS access: `fmt`, `validate` and mocked tests (ADR-0014, D-22) |
+| Status | **Design, with the first modules written.** `modules/network`, `modules/kms`, `modules/s3-evidence`, `modules/sqs`, `modules/parser`, `modules/registry`, `modules/org-guardrails`, `modules/audit-anchors` and `modules/trail-archive` exist; nothing has been planned or applied against AWS, and nothing is until the accounts are approved. OpenTofu runs locally and in CI without AWS access: `fmt`, `validate` and mocked tests (ADR-0014, D-22) |
 | Tool | **OpenTofu** (D-22). The layout, contracts and rules below use only features Terraform supports too (ADR-0014) |
 | Open inputs | Exact primary, DR and third regions (Europe first, D-21; proposal in ADR-0024 rev 3), AWS accounts and budget (PO question 4), HLD-O7 (RDS or Aurora Global). Decided: workload CA is AWS Private CA in general-purpose mode with complete CRLs (ADR-0018 amendment 2) |
 | Sources | HLD §7, ADR-0008, ADR-0010, ADR-0011, ADR-0012, ADR-0013, ADR-0014, ADR-0021, ADR-0023, ADR-0024, ADR-0030, `.claude/rules/infrastructure.md` |
@@ -26,6 +26,9 @@
 | `modules/registry/` | 1.7 I1 | The image repositories in the CI account and their copies in other regions |
 | `policies/scp/` | 1.7 I1 | The organisation rules (SCPs), and their linter (`make infra-check`) |
 | `modules/org-guardrails/` | 1.7 I1 | Attaches these SCPs and the tenant-key guard from the management account |
+| `policies/log-archive/` | 1.7 I1 | Bucket policies of the log archive, and their linter (`make infra-check`) |
+| `modules/audit-anchors/` | 1.7 I1 | The locked bucket for one cell's audit anchors |
+| `modules/trail-archive/` | 1.7 I1 | The locked bucket for the organisation's CloudTrail record |
 
 `make iac-check` runs the code rules (`ci-cd/scripts/iac_lint.py`), `fmt`, `validate` and the tests with an
 empty environment and a mocked provider, so it has no AWS credentials to use.
@@ -50,7 +53,8 @@ infrastructure/
     identity/                Cognito pool and IdP registration from configuration (ADR-0024 §5)
     observability/           ADOT collector, log groups, alarms from documentation/operations/ALARMS.md
     detection/               organisation CloudTrail, Config recorder and rules, GuardDuty, Security Hub, VPC Flow Logs, Route 53 Resolver query logging / DNS Firewall (TM-60)
-    log-archive/             Object Lock bucket for audit anchors and logs (ADR-0017)
+    audit-anchors/           locked bucket for one cell's audit anchors (ADR-0017 amendment 4)
+    trail-archive/           locked bucket for the organisation's CloudTrail record (ADR-0017 amendment 4); platform logs follow with observability
     egress/                  Network Firewall policy, SSRF-safe egress proxy (ADR-0021 §3, ADR-0023)
     parser/                  Fargate parser tasks: own VPC, cluster, task definition, launcher and execution roles (ADR-0010 amendment 13)
     registry/                ECR repositories in the CI account, applied once per region: home and copies (ADR-0015 amendment 3)
@@ -64,7 +68,8 @@ infrastructure/
     state/                   the state account: state buckets (primary and DR region) and lock tables
     shared/                  CI, pack signing, global tenant directory
     shared/registry/<region>/   the container registry: one root per region, copies first
-    log-archive/             log-archive account
+    log-archive/trail/       log-archive account: the CloudTrail bucket, in the third region
+    log-archive/<cell>-<env>/   log-archive account: the anchor bucket of one cell; its `current_epoch` blocks writes after a restore
     <cell>/<region>/core/    e.g. cell-1/<primary-region>/core
     <cell>/<region>/testing/
     <cell>/<region>/kms-core/, kms-testing/    that account's service and signing keys, applied by its psc-key-admin (D-23)
@@ -405,6 +410,7 @@ In a core account
 
 In the log-archive account
 - Nobody can delete an object or change its encryption key; an expiry rule still deletes it.
+- An administrator can neither change nor take `psc-audit-verifier`.
 
 In the CI account
 - AWS accepts the policy, and the registry module still applies in the home region and a copy.
@@ -416,10 +422,35 @@ In the CI account
 - If a cluster runs there: a node starts.
 - What CloudTrail shows of a denied call.
 
+### The log-archive modules
+
+Why they look like this is in ADR-0017 amendment 4. Who may do what is in `policies/log-archive/README.md`.
+
+| | `audit-anchors` | `trail-archive` |
+|---|---|---|
+| One per | Cell and environment | Organisation |
+| Lock in production | 7 years, compliance mode | 366 days, compliance mode |
+| Lock elsewhere | 30 days, governance mode | 1 day, governance mode, only for a separate test organisation |
+| Expiry | None in production; otherwise 365 days | 400 days; 7 in a test organisation |
+
+- **A production apply cannot be taken back.** What is written once stays for the whole period, and the bucket with it. Try everything with `environment = "dev"` first.
+- **Lock and expiry are written out in the modules** and are not inputs. `iac_lint.py` refuses a variable there, an expiry by tag, and any resource it does not list.
+- **`current_epoch`** starts at `"0"`. After a restore: `"none"`, then the next number (DR runbook, step 4a). Going back to an old number would let the old timeline write again; nothing but review prevents it.
+- **`cell_regions`** names the primary and DR region, which the bucket must avoid. For the trail, those of all cells. Nothing compares them with the cells' roots yet.
+- **No replication.** The loss of the third region would take the anchors with it. The database's own records and their chain remain.
+- **The trail must not name a KMS key,** and must be the one whose name and home region the module gets. A trail with another name or in another region cannot write.
+
+**Order.** Attach the organisation rules; create the three `psc-audit-` roles, because S3 refuses a policy that names a missing role; then the buckets; then the trail. A role that is deleted and created
+again needs the policy applied again.
+
+**Decide before the restore works outside local mode:** who reads the CloudTrail evidence (ADR-0017 amendment 4, open conflict).
+
+**To confirm in a test organisation:** the list in `policies/log-archive/README.md`, before the first production apply.
+
 ## 6. Order of work once the inputs arrive
 
 1. Accounts, the management root and organisation guardrails, the state account (Q4, ADR-0014),
-   and `detection` and `log-archive`, so detection and alarms exist before any data does.
+   `trail-archive`, `audit-anchors` and `detection`, so detection and alarms exist before any data does.
 2. `network`, `egress` and `eks` for the dev cell; reachability gate (L2 assumptions).
 3. `kms`, `data` (L3 decisions; L1 role defaults) and `registry`; `s3-evidence`, `parser` and `sqs` together (1.5c-2 AWS), because
    the buckets and the parsers' endpoint name each other.

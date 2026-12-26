@@ -146,6 +146,36 @@ class IacLintTest(unittest.TestCase):
             found = lint.check_text(text, file, self.dir / "modules")
             self.assertTrue(any("closed module" in message for _, message in found), text)
 
+    def test_the_archives_lock_is_written_out(self) -> None:
+        for module in sorted(lint.LOCKED):
+            file = self.dir / "modules" / module / "x.tf"
+            for text, wrong in (
+                ('mode = "COMPLIANCE"\ndays = local.retention.lock_days', None),
+                ("days = each.value", None),
+                ('resource "aws_s3_bucket_policy" "this" {\n  policy = local.policy\n}', None),
+                ('output "rendered_policy" {\n  value = local.policy\n}', None),
+                ("days = 1", "not from local.retention"),
+                ('resource "aws_s3_bucket_policy" "this" {\n  policy = templatefile("a", {})\n}', "policy is not local.policy"),
+                ('resource "aws_s3_bucket_policy" "this" {\n  policy = local.other\n}', "policy is not local.policy"),
+                ('output "rendered_policy" {\n  value = templatefile("a", {})\n}', "value is not local.policy"),
+                ('output "rendered_policy" {\n  value = local.policy_2\n}', "value is not local.policy"),
+                ("mode = local.retention.mode", None),
+                ("mode = var.mode", "from a variable"),
+                ('prod = { mode = "COMPLIANCE", lock_days = var.days }', "from a variable"),
+                ("lock_days = max(1, var.days)", "from a variable"),
+                ("filter {\n  tag {\n  }\n}", "expiry by tag"),
+                ("filter {\n  and {\n  }\n}", "expiry by and"),
+                ('resource "aws_s3_bucket_replication_configuration" "this" {}', "closed module"),
+                ('resource "aws_s3_bucket_object_lock_configuration" "this" {}', "prevent_destroy"),
+            ):
+                found = [message for _, message in lint.check_text(text, file, self.dir / "modules")]
+                self.assertEqual(any(wrong in m for m in found) if wrong else found == [], True, (module, text, found))
+
+    def test_a_trail_takes_no_key(self) -> None:
+        trail = 'resource "aws_cloudtrail" "x" {\n  name = "a"\n'
+        self.accepted(trail + "}")
+        self.refused(trail + "  kms_key_id = var.key\n}", "a trail with a KMS key")
+
     def test_a_registry_belongs_in_its_own_module(self) -> None:
         for kind in ("aws_ecr_replication_configuration", "aws_ecr_registry_policy", "aws_ecrpublic_repository"):
             self.refused(f'resource "{kind}" "x" {{}}', "GUARDED does not list")
