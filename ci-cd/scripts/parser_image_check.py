@@ -4,9 +4,9 @@
 It reads the archive of `docker save` and accepts only the locked Alpine packages, pypdf, our listed
 modules exactly as they are in this repository, and the few files that assemble.py adds. No shell, nothing
 writable but /work. Packages' files are compared with the hashes in Alpine's database, pypdf with its wheel.
-That database comes from the image itself: this finds mistakes and accidental changes, not somebody who
-forges both. User, start command, volume and environment must be those of the task definition that
-parser_render_check.py expects of modules/parser, so that image and module cannot drift apart.
+packages.sha256 in the repository says what that database must be. User, start command, volume and
+environment must be those of the task definition that parser_render_check.py expects of modules/parser, so
+that image and module cannot drift apart.
 Standard library only. Usage: parser_image_check.py <image.tar> [--architecture amd64] [--apk-database <copy>]
    or: parser_image_check.py <image.tar> --scan-report <Trivy's JSON>
 """
@@ -39,6 +39,7 @@ PROGRAMS = {"python", "python3", "python3.14", "tesseract"}
 NAME = re.compile(r"[\w.+/ ()@,=-]+", re.ASCII)
 # The user, and the name by which the task definition starts Python (a link).
 ADDED = {"etc/passwd": b"parser:x:10001:10001::/:/none\n", "etc/group": b"parser:x:10001:\n", "usr/bin/python": b"python3"}
+APK_NAMES = {"amd64": "x86_64", "arm64": "aarch64"}
 # Members of the image's settings that say nothing about what it does.
 HARMLESS = {"ArgsEscaped", "Domainname", "Hostname", "Image"}
 
@@ -131,7 +132,8 @@ def problems(
         return file.read()
 
     [manifest] = json.loads(member("manifest.json"))
-    found = config_problems(json.loads(member(manifest["Config"])), architecture)
+    config = json.loads(member(manifest["Config"]))
+    found = config_problems(config, architecture)
     if len(manifest["Layers"]) != 1:
         return [*found, "more than one layer: the image must start from nothing"], ""
     contents: dict[str, bytes] = {}
@@ -165,6 +167,9 @@ def problems(
     if versions != locked:
         different = sorted(n for n in versions.keys() | locked.keys() if versions.get(n) != locked.get(n))
         found.append(f"packages differ from packages.lock: {different}")
+    hashes = dict(line.split() for line in read_lines(service / "parser-image/packages.sha256"))
+    if assemble.digest(database) != hashes.get(APK_NAMES.get(config.get("architecture"), "")):
+        found.append(f"the package list differs from packages.sha256: {assemble.digest(database)}")
     # Not from a package: exactly these, with exactly these contents.
     wanted = ADDED | {
         f"{SITE}psc_evidence/{m}": (service / "src/psc_evidence" / m).read_bytes()

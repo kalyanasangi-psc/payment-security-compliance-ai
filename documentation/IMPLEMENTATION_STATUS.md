@@ -4,7 +4,7 @@
 |---|---|
 | Current phase | **Phase 0 complete → Phase 1 (Core Platform Foundation) authorised.** Phase 2 needs B-01/B-02; synthetic data only (CLAUDE.md §6). |
 | Architecture approval | **Granted 2026-11-30** by the product owner (Checkpoint B; `planning/APPROVAL_DECISIONS.md`) |
-| Last updated | 2026-12-25 |
+| Last updated | 2026-12-26 |
 
 ## Phase 0 progress
 
@@ -145,7 +145,22 @@ Pre-requisites still open: B-03 launch geography (needed for 1.7), ADR-0014 IaC 
 - Deleting the L3 branch after #18 closed #19 instead of retargeting it, because the repository does not delete merged branches automatically. The branch was restored, #19 reopened and retargeted to `main`, and its CI re-run passed before the merge.
 - For the later PRs, each next PR was retargeted to `main` before its base branch was deleted. All 1.7 branches are deleted.
 
-### 1.5c-2 preparation — The parser image: **Committed locally, not merged (2026-12-25)**
+### Increment 1.7 I1, part 8 — Registry module: **Committed locally, not merged (2026-12-26)**
+
+| Item | Result |
+|---|---|
+| Scope | `infrastructure/modules/registry`: the image repositories in the CI account, applied once per region (home and copies), with `infrastructure/policies/ecr`. First repository: `psc-parser`. `packages.sha256` fixes what the parser image's package list must be, for ARM and x86. Nothing is created in AWS, pushed or signed |
+| Decision | ADR-0015 amendment 3, approved 2026-12-26 with the plan |
+| Requirement | NFR-SEC-10 and gate #24 in part; threat TM-25 |
+| Difference from the plan | Replication names each repository instead of the prefix `psc-`, because AWS would create an unlisted one in the copy region itself, without our policy. It still matches names that begin the same |
+| **Open before the first push** | An SCP for the CI account (recommended, needs approval), and one reviewed file for home region, copy regions and core accounts |
+| Not built | The CI roles' trust policies, push, signing, verification, admission control, `live/` roots, other repositories |
+| **Open before signing** | Cosign's signature format against the admission controller's; Fargate checks no signature, so the pipeline must; who pushes before Jenkins exists (amendment 3) |
+| Tests | `modules/registry`: 18 mocked runs (home and copy in three environments, 11 refused inputs). Policy linter and render check with self-tests (9); new rules of `iac_lint.py` (24 self-tests in all): the registry module is closed, ECR resources anywhere else fail, and buckets, keys, queues, databases, user pools and repositories need `prevent_destroy`. Image check: 16 self-tests, among them a forged package database. The ARM hash matches the built image; the x86 one is compared first in CI |
+| Security review | `security-reviewer`, two reviews. First: 0 high, 5 medium (the push rules could be bypassed by an administrator through replication, and the ADR denied it; two roots could contradict each other; the closed-module rule covered only its own folder; environments could differ unseen; alarm gaps), 8 low. Second, of the fixes: 0 high, 0 medium, 4 low. Fixed, except the SCP and the reviewed region file, which are open points before the first push. The fixes to the second review were not reviewed again |
+| Checks | Every `make ci` target and `make parser-image` passed locally, in parallel parts: evidence collection 776 passed, 7 skipped (they need Linux), 211 tests in the parser image. Backend, frontend, AI service, packs, dependency scan, SBOM and the DLP library ran before the review fixes, which did not touch them. Not run: anything against AWS |
+
+### 1.5c-2 preparation — The parser image: **Merged (2026-12-25; PR #73, merge `fda581d`)**
 
 | Item | Result |
 |---|---|
@@ -155,8 +170,8 @@ Pre-requisites still open: B-03 launch geography (needed for 1.7), ADR-0014 IaC 
 | Python | 3.14 in the image, 3.13 in the rest of the service. `pyproject.toml` stays at 3.13 although the plan said to allow both: the shared DLP library would have to follow, and the image does not use that field |
 | Known weakness | CVE-2026-137992 (`libexpat` 2.11.0, no fix yet). Our parser refuses the DOCTYPE it needs. The scanner does not show Alpine's unfixed ones |
 | **Open before any real file** | The way out in amendment 13 (AWS's image-layer bucket), unchanged |
-| Not built | `registry` module, push and signature, `live/` roots, the launcher's deployment, the other services' images |
-| Tests | **On ARM only; x86, which Fargate uses, is built first in CI.** In the image: 211 passed, 2 left out (they need the launcher or the DLP stage), under Docker's equivalents of the task's limits. 69 compiled files compared with their sources. Self-tests of the image check: 14. The scanner reported no weakness, and found those of an old `libexpat` put there on purpose. **Not run yet:** launcher, real container and S3 emulator together (4 tests, Linux only, in CI) |
+| Not built | `registry` module (built since, see above), push and signature, `live/` roots, the launcher's deployment, the other services' images |
+| Tests | On ARM here and on x86 in CI, in the image: 211 passed, 2 left out (they need the launcher or the DLP stage), under Docker's equivalents of the task's limits. 69 compiled files compared with their sources. Self-tests of the image check: 14. The scanner reported no weakness, and found those of an old `libexpat` put there on purpose. Launcher, real container and S3 emulator together: 4 tests, passed in CI on x86 |
 | Security review | `security-reviewer`, two reviews. First: 0 high, 3 medium (the check trusted names instead of contents; compiled files were not compared; names with `..`), 11 low. Second, of the fixes: 0 high, 0 medium, 6 low. All fixed, except expected hashes kept outside the image: recorded in amendment 14, to settle before the image is signed. The fixes to the second review were not reviewed again |
 | Checks | Every `make ci` target passed locally, in parallel parts: evidence collection 776 passed, 7 skipped (they need Linux). `test_matching_is_linear_on_adversarial_input` in `libs/psc-dlp` exceeded its time limit once while everything ran at once, and passed alone. Backend, frontend, AI service, packs, infrastructure modules, dependency scan and SBOM ran before the review fixes, which did not touch them. Not run: anything against AWS |
 

@@ -133,6 +133,47 @@ class IacLintTest(unittest.TestCase):
         ):
             self.assertTrue(any("closed module" in m for m in found(text)), text)
 
+    def test_the_registry_is_a_closed_module(self) -> None:
+        file = self.dir / "modules" / "registry" / "x.tf"
+        for text in (
+            'resource "aws_ecrpublic_repository" "x" {}',
+            'resource "aws_ecr_pull_through_cache_rule" "x" {}',
+            'resource "aws_ecr_replication_configuration" "second" {}',
+            'resource "aws_ecr_registry_policy" "x" {}',
+            'resource "aws_ecr_lifecycle_policy" "x" {}',
+            "lifecycle { ignore_changes = [image_tag_mutability] }",
+        ):
+            found = lint.check_text(text, file, self.dir / "modules")
+            self.assertTrue(any("closed module" in message for _, message in found), text)
+
+    def test_a_registry_belongs_in_its_own_module(self) -> None:
+        for kind in ("aws_ecr_replication_configuration", "aws_ecr_registry_policy", "aws_ecrpublic_repository"):
+            self.refused(f'resource "{kind}" "x" {{}}', "GUARDED does not list")
+            root = self.dir / "live" / "shared" / "x.tf"
+            found = lint.check_text(f'resource "{kind}" "x" {{}}', root, self.dir / "modules")
+            self.assertTrue(any("GUARDED does not list" in message for _, message in found))
+
+    def test_the_registry_treats_environments_alike(self) -> None:
+        file = self.dir / "modules" / "registry" / "x.tf"
+        for text, wrong in (
+            ('tags = {\n    "psc:env"  = var.environment\n}', False),
+            ('x = lookup({ prod = "MUTABLE" }, var.environment, "IMMUTABLE")', True),
+            ('x = "${var.environment}-a"', True),
+            ('"psc:env" = var.environment, x = 1', True),
+        ):
+            found = [message for _, message in lint.check_text(text, file, self.dir / "modules")]
+            self.assertEqual(found == ["var.environment outside the psc:env tag"], wrong, (text, found))
+
+    def test_what_must_not_be_destroyed(self) -> None:
+        for kind in lint.KEPT - {"aws_ecr_repository"}:
+            block = f'resource "{kind}" "x" {{\n  lifecycle {{\n    prevent_destroy = VALUE\n  }}\n}}'
+            self.accepted(block.replace("VALUE", "true"))
+            self.refused(block.replace("VALUE", "false"), "needs prevent_destroy")
+            self.refused(f'resource "{kind}" "x" {{}}\nlocals {{\n  prevent_destroy = true\n}}', "needs prevent_destroy")
+        file = self.dir / "modules" / "registry" / "x.tf"
+        found = lint.check_text('resource "aws_ecr_repository" "this" {}', file, self.dir / "modules")
+        self.assertEqual([m for _, m in found], ["aws_ecr_repository.this needs prevent_destroy = true"])
+
     def test_policies_on_a_role_itself(self) -> None:
         self.refused('resource "aws_iam_role" "x" { managed_policy_arns = var.p }', "managed_policy_arns on a role")
         self.refused('resource "aws_iam_role" "x" {\n  inline_policy {\n  }\n}', "inline_policy on a role")

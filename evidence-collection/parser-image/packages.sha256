@@ -1,0 +1,4 @@
+# Hash of the package list, with every file's own hash, that the finished image must hold
+# (`make parser-image-hashes`, README.md, Updating). Changes together with packages.lock.
+aarch64 f45f3c18ef291235a9d7721318e375b221e2faeb17e2bae62937dd46bce5a33d
+x86_64 b932e15ce261ea148158762e0188e7e3d53cfec6b3fa2abc0babe2e0ad25462b

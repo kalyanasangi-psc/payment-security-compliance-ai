@@ -61,6 +61,7 @@ class ParserImageCheckTest(unittest.TestCase):
         (self.service / "parser-image").mkdir()
         (self.service / "src/psc_evidence").mkdir(parents=True)
         (self.service / "parser-image/packages.lock").write_text("# note\nmusl 1.2-r0\npython3 3.14-r0\ntesseract-ocr 5.5-r0\n")
+        self.expect(DATABASE)
         (self.service / "parser-image/modules.txt").write_text("__init__.py\n")
         (self.service / "src/psc_evidence/__init__.py").write_text("ours")
         self.files = {
@@ -92,6 +93,10 @@ class ParserImageCheckTest(unittest.TestCase):
             },
         }
         self.layers = 1
+
+    def expect(self, database: str, name: str = "x86_64") -> None:
+        text = f"# note\n{name} {check.assemble.digest(database)}\n"
+        (self.service / "parser-image/packages.sha256").write_text(text)
 
     def problems(self, architecture: str | None = "amd64") -> list[str]:
         def pack(entries: list[tuple[tarfile.TarInfo, bytes]]) -> bytes:
@@ -142,6 +147,7 @@ class ParserImageCheckTest(unittest.TestCase):
     def test_the_architecture(self) -> None:
         self.config["architecture"] = "arm64"
         self.assert_found("built for arm64")
+        self.expect(DATABASE, "aarch64")
         self.assertEqual(self.problems(None), [])
 
     def test_files_that_do_not_belong_there(self) -> None:
@@ -259,12 +265,32 @@ class ParserImageCheckTest(unittest.TestCase):
         self.add("usr/bin/python", type=tarfile.SYMTYPE, linkname="/work/python")
         self.assert_found("usr/bin/python differs")
 
+    def test_the_expected_hashes(self) -> None:
+        """Somebody changes a file and its hash in the image's own database: only the repository can tell."""
+        changed = DATABASE.replace(f"R:tesseract\nZ:{X}", f"R:tesseract\nZ:{check.digest(b'changed')}")
+        self.add("lib/apk/db/installed", changed.encode())
+        self.add("usr/bin/tesseract", b"changed", mode=0o755)
+        [problem] = self.problems()
+        self.assertIn("packages.sha256", problem)
+        self.expect(changed)
+        self.assertEqual(self.problems(), [])
+        self.expect(changed, "aarch64")
+        self.assert_found("packages.sha256")
+        self.config["architecture"] = "riscv64"
+        self.assert_found("packages.sha256")
+
+    def test_the_order_of_packages_does_not_matter(self) -> None:
+        self.add("lib/apk/db/installed", "\n\n".join(reversed(DATABASE.strip().split("\n\n"))).encode())
+        self.assertEqual(self.problems(), [])
+
     def test_more_layers(self) -> None:
         self.layers = 2
         self.assert_found("more than one layer")
 
     def test_the_real_lists_are_read(self) -> None:
         self.assertEqual(len(check.read_lines(check.SERVICE / "parser-image/packages.lock")), 29)
+        hashes = dict(line.split() for line in check.read_lines(check.SERVICE / "parser-image/packages.sha256"))
+        self.assertEqual(set(hashes), set(check.APK_NAMES.values()))
 
 
 if __name__ == "__main__":

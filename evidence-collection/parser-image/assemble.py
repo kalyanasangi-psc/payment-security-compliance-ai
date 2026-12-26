@@ -3,6 +3,7 @@
 assemble.py image <root>   trims the packages apk has installed in <root> to packages.lock, and adds
                            pypdf, our modules, the user and /work
 assemble.py tests <folder> the test runner's packages, for the test stage (never shipped)
+assemble.py lists <folder> prints packages.sha256 from what apk has installed in <folder>/<architecture>
 
 Standard library only.
 """
@@ -93,6 +94,12 @@ def list_what_is_there(root: Path) -> None:
     database.write_text("\n".join(out) + "\n")
 
 
+def digest(database: str) -> str:
+    """Of the packages' list, whatever the order in which apk wrote the packages."""
+    entries = sorted(database.strip().split("\n\n"))
+    return hashlib.sha256("\n\n".join(entries).encode()).hexdigest()
+
+
 def fetch(name: str, lock: Path) -> bytes:
     """The package's wheel as uv.lock has it, checked against its hash."""
     [package] = [p for p in tomllib.loads(lock.read_text())["package"] if p["name"] == name]
@@ -111,7 +118,7 @@ def wheel(name: str, target: Path) -> None:
         archive.extractall(target)
 
 
-def image(root: Path) -> None:
+def only_packages(root: Path) -> None:
     trim(root)
     for program in (root / "usr/bin").iterdir():
         if program.name not in PROGRAMS:
@@ -122,6 +129,11 @@ def image(root: Path) -> None:
     for module in (library / "lib-dynload").glob(INTERPRETERS):
         module.unlink()
     list_what_is_there(root)
+
+
+def image(root: Path) -> None:
+    only_packages(root)
+    library = root / "usr/lib/python3.14"
     (root / "usr/bin/python").symlink_to("python3")
     packages = library / "site-packages"
     wheel("pypdf", packages)
@@ -163,8 +175,12 @@ def main(argv: list[str]) -> None:
     elif what == "tests":
         for name in TEST_PACKAGES:
             wheel(name, Path(target))
+    elif what == "lists":
+        for root in sorted(Path(target).iterdir()):
+            only_packages(root)
+            print(root.name, digest((root / DATABASE).read_text()))
     else:
-        sys.exit("image or tests")
+        sys.exit("image, tests or lists")
 
 
 if __name__ == "__main__":

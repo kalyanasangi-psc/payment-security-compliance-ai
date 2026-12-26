@@ -13,8 +13,10 @@ Reads every file under infrastructure/modules and infrastructure/live and fails 
 - literal account ids (tests may use twelve equal digits), and regions outside tests;
 - policy text written inline: policies come from infrastructure/policies, where they are linted;
 - a provider version that is missing or not pinned exactly, or a module without lock file or tests;
-- a route, gateway, endpoint, peering, resolver or security group rule in a module that GUARDED does not list,
+- a route, gateway, endpoint, peering, resolver or security group rule or container registry that GUARDED does not list,
   or one written inside a security group or route table;
+- a database, bucket, key, queue, user pool or image repository without prevent_destroy;
+- an environment that changes more than a tag in a module that serves all environments;
 - state, plan and variable files, symlinks, and files of an unexpected type.
 
 It reads text, not the parsed language, so it supports review and does not replace it: names built
@@ -73,7 +75,9 @@ GUARDED_TYPES = re.compile(
     r"vpc_endpoint_service|vpc_endpoint_security_group_association|vpc_endpoint_policy|main_route_table_association|"
     r"route53_resolver_\w+|route53_zone(_association)?|route53profiles_\w+|vpc_dhcp_options(_association)?|"
     r"networkmanager_\w+|ec2_client_vpn_\w+|vpc_security_group_vpc_association|vpc_endpoint_subnet_association|"
-    r"network_interface(_attachment)?|ec2_instance_connect_endpoint)"
+    r"network_interface(_attachment)?|ec2_instance_connect_endpoint|"
+    # Not a network path, but the way by which code gets in (ADR-0015 amendment 3).
+    r"ecr_\w+|ecrpublic_\w+)"
 )
 GUARDED = {
     ("network", "aws_route", "alb_internet"),
@@ -107,10 +111,28 @@ GUARDED = {
     ("parser", "aws_security_group", "task"),
     ("parser", "aws_subnet", "this"),
     ("parser", "aws_vpc", "parser"),
+    ("registry", "aws_ecr_repository", "this"),
+    ("registry", "aws_ecr_repository_policy", "this"),
+    ("registry", "aws_ecr_registry_scanning_configuration", "this"),
+    ("registry", "aws_ecr_replication_configuration", "this"),
 }
 # In these modules every resource must be listed in GUARDED, whatever its type, and none may come from
-# another module: they isolate hostile files, and a second task definition or role would matter as well.
-CLOSED = {"parser"}
+# another module. parser isolates hostile files, where a second task definition or role would matter as well;
+# registry decides what runs, where a public repository or a pull-through cache would be a way in.
+CLOSED = {"parser", "registry"}
+# Serves every environment alike, so none may get settings of its own.
+ENVIRONMENT_FREE = {"registry"}
+# What cannot be brought back once it is gone (infrastructure/README.md §4.7).
+# A module with another such type, for example a file system, must extend this.
+KEPT = {
+    "aws_cognito_user_pool",
+    "aws_db_instance",
+    "aws_ecr_repository",
+    "aws_kms_key",
+    "aws_rds_cluster",
+    "aws_s3_bucket",
+    "aws_sqs_queue",
+}
 CLOSED_DATA = {("aws_region", "current"), ("aws_caller_identity", "current")}
 
 
@@ -221,10 +243,12 @@ def check_text(text: str, file: Path, modules: Path) -> list[tuple[int, str]]:
         scan(start + r'dynamic\s+"(ingress|egress|route)"', "inline {0} block; use a resource that GUARDED lists")
         scan(r"\b(managed_policy_arns|inline_policy)\b", "{0} on a role; use aws_iam_role_policy")
         if module in CLOSED:
-            # The tests see one environment only, and never what drift is ignored.
+            # The tests see few environments, and never what drift is ignored.
             scan(r"\s\?\s", "conditional in a closed module")
             scan(r"\b(ignore_changes)\b", "{0} in a closed module")
             scan(start + r"(removed|import|moved)\s*\{", "{0} block in a closed module")
+        if module in ENVIRONMENT_FREE and file.name != "variables.tf":
+            scan(r'^(?!\s*"psc:env"\s*=\s*var\.environment\s*$).*\b(var\.environment)\b', "{0} outside the psc:env tag")
         scan(start + r"(ingress|egress|route)\s*=(?!\s*\[\s*\])", "inline {0}; only an empty list is allowed")
     if is_test:
         scan(start + r'provider\s+"', "real provider in a test; use mock_provider")
@@ -245,8 +269,11 @@ def check_text(text: str, file: Path, modules: Path) -> list[tuple[int, str]]:
             found.append((line, f"{name}.{label} is not listed in GUARDED, and {module} is a closed module"))
         elif kind == "data" and module in CLOSED and (name, label) not in CLOSED_DATA:
             found.append((line, f"data source {name}.{label} is not listed for the closed module {module}"))
-        elif kind == "resource" and in_module and GUARDED_TYPES.fullmatch(name) and not listed:
-            found.append((line, f"{name}.{label} opens a network path that GUARDED does not list"))
+        elif kind == "resource" and GUARDED_TYPES.fullmatch(name) and not listed:
+            found.append((line, f"{name}.{label} opens a network path or a registry that GUARDED does not list"))
+        if kind == "resource" and name in KEPT and not is_test:
+            if not re.search(r"\bprevent_destroy\s*=\s*true\b", _block(code, code.index("{", match.end()) + 1)):
+                found.append((line, f"{name}.{label} needs prevent_destroy = true"))
     if not is_test:
         scan(SECRET_ARGUMENT.pattern, "argument {0} would put a secret in state")
         scan(REGION.pattern, "literal region")

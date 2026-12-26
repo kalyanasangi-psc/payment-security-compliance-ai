@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| Status | **Design, with the first modules written.** `modules/network`, `modules/kms`, `modules/s3-evidence`, `modules/sqs` and `modules/parser` exist; nothing has been planned or applied against AWS, and nothing is until the accounts are approved. OpenTofu runs locally and in CI without AWS access: `fmt`, `validate` and mocked tests (ADR-0014, D-22) |
+| Status | **Design, with the first modules written.** `modules/network`, `modules/kms`, `modules/s3-evidence`, `modules/sqs`, `modules/parser` and `modules/registry` exist; nothing has been planned or applied against AWS, and nothing is until the accounts are approved. OpenTofu runs locally and in CI without AWS access: `fmt`, `validate` and mocked tests (ADR-0014, D-22) |
 | Tool | **OpenTofu** (D-22). The layout, contracts and rules below use only features Terraform supports too (ADR-0014) |
 | Open inputs | Exact primary, DR and third regions (Europe first, D-21; proposal in ADR-0024 rev 3), AWS accounts and budget (PO question 4), HLD-O7 (RDS or Aurora Global). Decided: workload CA is AWS Private CA in general-purpose mode with complete CRLs (ADR-0018 amendment 2) |
 | Sources | HLD §7, ADR-0008, ADR-0010, ADR-0011, ADR-0012, ADR-0013, ADR-0014, ADR-0021, ADR-0023, ADR-0024, ADR-0030, `.claude/rules/infrastructure.md` |
@@ -22,6 +22,8 @@
 | `modules/sqs/` | 1.7 I1 | The scan, parse and DLP queues with their dead-letter queues, from `policies/sqs` |
 | `policies/iam/`, `policies/endpoints/` | 1.7 I1 | Roles and endpoint policies of the parser tasks, and their linter (`make infra-check`). Other roles and endpoints follow |
 | `modules/parser/` | 1.7 I1 | Network, cluster, task definition and roles of the isolated parser tasks |
+| `policies/ecr/` | 1.7 I1 | Repository policies of the container registry, and their linter (`make infra-check`) |
+| `modules/registry/` | 1.7 I1 | The image repositories in the CI account and their copies in other regions |
 
 `make iac-check` runs the code rules (`ci-cd/scripts/iac_lint.py`), `fmt`, `validate` and the tests with an
 empty environment and a mocked provider, so it has no AWS credentials to use.
@@ -33,7 +35,7 @@ empty environment and a mocked provider, so it has no AWS credentials to use.
 ```
 infrastructure/
   README.md                  this document
-  policies/                  reviewed policy data (KMS, S3, SQS, the parser's roles and endpoints now; SCPs, IAM boundaries, the core endpoints' policies later)
+  policies/                  reviewed policy data (KMS, S3, SQS, ECR, the parser's roles and endpoints now; SCPs, IAM boundaries, the core endpoints' policies later)
   k8s/                       cluster manifests applied after the cluster exists
   modules/                   reusable modules, no provider configuration, no state
     network/                 VPC (3 AZ), subnets per group (alb, app, endpoint, db-business, db-checkpoint), VPC endpoints
@@ -49,7 +51,7 @@ infrastructure/
     log-archive/             Object Lock bucket for audit anchors and logs (ADR-0017)
     egress/                  Network Firewall policy, SSRF-safe egress proxy (ADR-0021 §3, ADR-0023)
     parser/                  Fargate parser tasks: own VPC, cluster, task definition, launcher and execution roles (ADR-0010 amendment 13)
-    registry/                ECR repositories with replication to the DR region and signed-image admission inputs
+    registry/                ECR repositories in the CI account, applied once per region: home and copies (ADR-0015 amendment 3)
     portal/                  CloudFront and S3 for the static portal (ADR-0021 §4)
     internal-ca/             AWS Private CA (general-purpose mode, complete CRL; ADR-0018 amendment 2), cert-manager issuer, CRL copy to the pods
     testing-account/         job, control and results-quarantine resources; worker manager; no route to core (ADR-0012)
@@ -59,6 +61,7 @@ infrastructure/
     management/              organisation, SCP attachment, delegated administrators (or a delegated policy-admin account)
     state/                   the state account: state buckets (primary and DR region) and lock tables
     shared/                  CI, pack signing, global tenant directory
+    shared/registry/<region>/   the container registry: one root per region, copies first
     log-archive/             log-archive account
     <cell>/<region>/core/    e.g. cell-1/<primary-region>/core
     <cell>/<region>/testing/
@@ -318,6 +321,40 @@ cluster. The launcher's pods need a Pod Identity association with its session ta
 - ECS accepts each of the launcher's calls, among them `ListTasks` limited to the cluster and tags copied from the task definition, and
   refuses another cluster, task definition or role.
 - What the task metadata service tells the program, and what CloudTrail and ECS events show of the links.
+
+### The registry module
+
+Why it looks like this is in ADR-0015 amendment 3. Who may do what is in `policies/ecr/README.md`.
+
+- **Applied once per region,** in the CI account, always with the same `home_region`, `copy_regions` and `core_account_ids`. The region decides whether
+  it becomes the home, which takes pushes, or a copy.
+- **Copy regions first, then the home region.** Otherwise replication creates the missing repository itself, without our policy and with tags that can move.
+- **A closed module:** `iac_lint.py` lists every resource, so a public repository or a pull-through cache fails, and in any other module
+  or root every ECR resource does.
+- **It owns the account's replication and scan settings** in each region. A second place that sets them would replace these.
+- **Images pushed before a copy region is added are not copied.** Use AWS's backfill, or push the image again under a new tag.
+- **Changing a repository's name or encryption replaces it,** which the guard refuses.
+
+**Order with the parser.** The registry comes first. It needs the core accounts' numbers, and `psc-iac-deployer` of the CI account must exist and
+apply it: AWS refuses a policy that locks out whoever sets it. If that role is lost, create it again under the same name. Then an image must be pushed, signed and verified; then
+`modules/parser` takes `repository_urls["psc-parser"]` with the digest.
+
+**Withdrawing a bad image.** AWS does not copy deletions. Delete the digest in the home region and in every copy, and stop what runs it.
+
+**Two roots can contradict each other.** Nothing compares the inputs of the roots yet: a second root could claim to be the home, and a home root with an empty
+`copy_regions` removes the replication. Once the regions are decided, record them in one reviewed file under `policies/`, and check the inputs against it.
+
+**To decide before the first push:** an SCP for the CI account (ADR-0015 amendment 3).
+
+**To decide before the first apply:** the home region (the keys' home region, D-23, is the natural choice), the value of `environment` for a registry that
+serves all environments, and who may act as `psc-ci-image-pusher` and `psc-ci-image-signer`.
+
+**To confirm in the dev account**
+- AWS accepts both policies, and the role in the core account can pull, through its endpoints, while another role there cannot.
+- **The denials do not stop AWS's replication** out of the home region or into a copy, and an image arrives in a copy with the same digest.
+- **Signatures are copied too.** AWS's pages do not say. If they are not, a copy's image could not be verified there, and the policy would have to let the signer push.
+- Another role in the CI account cannot push, delete or change settings; nobody can push to a copy.
+- AWS's basic scanner knows Alpine 3.25, and what it costs, if anything.
 
 ## 6. Order of work once the inputs arrive
 

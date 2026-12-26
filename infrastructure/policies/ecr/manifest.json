@@ -1,0 +1,15 @@
+{
+  "about": "Repository policies of the container registry (ADR-0015 amendment 3), checked by ci-cd/scripts/ecr_policy_lint.py. 'repositories' names the role in each core account that may pull. The two list placeholders stand inside a JSON list.",
+  "deploymentVariables": [
+    "ci_account_id",
+    "core_account_roots",
+    "puller_role_arns"
+  ],
+  "repositories": {
+    "psc-parser": "psc-parser-execution"
+  },
+  "policies": {
+    "home": "repository.json",
+    "copy": "replica.json"
+  }
+}
