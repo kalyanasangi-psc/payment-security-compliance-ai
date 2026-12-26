@@ -32,15 +32,17 @@ Everybody else is refused, administrators of the account included. Nobody may de
 - The tests ask every caller for every object action on AWS's list (`tests/data/s3_object_actions.json`, read on 2026-12-26), for each epoch, with right and wrong names,
   with and without the create-only header. The evaluator is ours, not AWS's.
 
-## What the S3 adapter must do (rest of G-09)
+## What the S3 adapter does (`S3AnchorStore.java`, ADR-0017 amendment 5)
 
-- Write with a single `PutObject`, `If-None-Match: *` and a checksum: S3 asks for one when an object gets a lock. Send no lock settings, ACL or tags; the bucket sets the lock.
-- **Look at versions.** An expiry rule or a delete marker hides an object, even a locked one, and its name can then be written again. Only the verifier can find that: it lists versions
-  (`ANCHOR_VERSIONED`), and should also check each object's lock mode and date. The batcher may not list versions, so its check before each run cannot see a hidden anchor.
-- **`anchorPendingOnly` runs as the batcher,** in a workload of its own, before the fence and before the restore tool. Today `AuditRestore` calls it in its own process; as `psc-audit-restore` it would get 403.
+Built and tested against an emulator, which checks no permissions.
+
+- Writes with a single `PutObject`, `If-None-Match: *` and a checksum: S3 asks for one when an object gets a lock. It sends no lock settings, ACL or tags; the bucket sets the lock.
+- **The verifier looks at versions.** An expiry rule or a delete marker hides an object, even a locked one, and its name can then be written again. Only the verifier can find that: it lists versions
+  (`ANCHOR_VERSIONED`), and checks each object's lock mode and date (`ANCHOR_LOCK_WEAK`). The batcher may not list versions. It notices a hidden anchor only at the next number of a chain, where S3's answer names the delete marker.
+- **Pending anchors are written by the batcher program** (`anchor-pending`), in a workload of its own, before the fence and before the restore tool. `AuditRestore`, which exists for local mode only, still calls the same step in its own process; as `psc-audit-restore` it would get 403.
   The restore role must not be widened for it.
-- On 412, read the object and compare it. On 409, try again.
-- 403 on a write means that the epoch is fenced or the role is wrong. It must raise an alarm and not count as "already there".
+- On 412 it reads the object and compares it. On 409 it tries again.
+- 403 on a write means that the epoch is fenced or the role is wrong. It counts as a failure, never as "already there", and the run reports `attention` (D-01).
 
 ## Not covered
 
@@ -54,6 +56,6 @@ Everybody else is refused, administrators of the account included. Nobody may de
 1. **First: CloudTrail delivers into a bucket with a default lock,** and also its digest files. We found no AWS page that says so. Use `environment = "dev"`, whose lock ends after a day. Nobody can lift it earlier, because bypassing is denied to everybody.
 2. A second write, a write without the header, an upload in parts and a delete are refused, each with the real roles. A delete is refused to the root user too.
 3. `current_epoch = "none"` refuses a batcher's write within how long.
-4. A missing anchor answers 404 to all three roles.
+4. A missing anchor answers 404 with the code `NoSuchKey` to all three roles, and a name hidden by a delete marker answers with `x-amz-delete-marker`.
 5. Expiry deletes objects after the lock and not before.
 6. The administrator of the log-archive account can neither read nor list.

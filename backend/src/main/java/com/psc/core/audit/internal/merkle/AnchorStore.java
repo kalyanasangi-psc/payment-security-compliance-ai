@@ -5,13 +5,13 @@ import java.util.List;
 import java.util.Optional;
 
 /**
- * Write-once anchor storage for batch roots (ADR-0017 amendment 1). Phase 1: a local directory;
- * 1.7: S3 Object Lock (compliance mode) in the log-archive account with {@code If-None-Match: *}.
- * Keys are {@code chains/<chain>/<batch_no, 12 digits>.json} in epoch 0 and {@code
- * chains/<chain>/e<epoch, 4 digits>/<batch_no, 12 digits>.json} from epoch 1 (ADR-0017 amendment
- * 2); restore records live under {@code restores/<restore id>/}. Implementations report every
- * storage failure as {@link IOException} (an SDK-based adapter wraps its unchecked exceptions), so
- * the batcher can isolate a failing anchor.
+ * Write-once anchor storage for batch roots (ADR-0017 amendment 1): a local directory for
+ * development and tests, or a locked S3 bucket in the log-archive account (amendment 5). Keys are
+ * {@code chains/<chain>/<batch_no, 12 digits>.json} in epoch 0 and {@code chains/<chain>/e<epoch, 4
+ * digits>/<batch_no, 12 digits>.json} from epoch 1 (ADR-0017 amendment 2); restore records live
+ * under {@code restores/<restore id>/}. Implementations report every storage failure as {@link
+ * IOException} (an SDK-based adapter wraps its unchecked exceptions), so the batcher can isolate a
+ * failing anchor.
  */
 public interface AnchorStore {
 
@@ -20,6 +20,15 @@ public interface AnchorStore {
     CREATED,
     EXISTS_SAME,
     EXISTS_DIFFERENT
+  }
+
+  /** An object too large to be an anchor or a restore record. */
+  final class InvalidObject extends IOException {
+    private static final long serialVersionUID = 1L;
+
+    InvalidObject() {
+      super("an object in the anchor store is too large");
+    }
   }
 
   /** Writes the anchor if the key is new; never overwrites. */
@@ -31,12 +40,23 @@ public interface AnchorStore {
   List<String> keys() throws IOException;
 
   /**
-   * Whether a key exists (a HEAD request on S3); used by the batcher's restore pre-check. Anything
-   * but a definite "absent" must throw, never return false (an S3 adapter treats a 403 as an
-   * error).
+   * Whether a key exists ; used by the batcher's restore pre-check. Anything but a definite
+   * "absent" must throw, never return false (an S3 adapter treats a 403 as an error).
    */
   default boolean exists(String key) throws IOException {
     return get(key).isPresent();
+  }
+
+  /** A stored object that its storage does not protect as it should, with a finding code. */
+  record Weakness(String key, String code) {}
+
+  /**
+   * Weaknesses of the objects of the last {@link #keys()} listing, for the verifier: an object with
+   * more than one version or a delete marker, or a lock weaker than expected. Empty for storage
+   * without versions and locks.
+   */
+  default List<Weakness> weaknesses() throws IOException {
+    return List.of();
   }
 
   /** The epoch-0 key of a batch (amendment 1 form). */

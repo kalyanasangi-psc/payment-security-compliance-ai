@@ -89,6 +89,7 @@ earlier one), any namespace-wide policy other than `default-deny`, any file outs
 - **ClamAV signatures differ from ADR-0010.** ADR-0010 stage 2 wants signatures from an internal
   mirror refreshed by a separate job. Here clamd has no egress at all, so signatures are only as
   fresh as the pinned image until the mirror job and its flow exist.
+- **The audit batcher** is a program of its own since ADR-0017 amendment 5 (`AuditBatchMain`), but has no manifest: its image, role and way to the third region are open.
 - **Not added yet.** Pack operator, audit verifier and other jobs get no policies until they are
   deployed; under default deny they have no network.
 - **Not validated against the Kubernetes schema.** `kubeconform` is not approved yet (PO

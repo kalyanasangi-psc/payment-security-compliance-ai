@@ -54,6 +54,16 @@ dependencies {
     runtimeOnly("org.postgresql:postgresql")
     // Increment 1.4: Compliance Pack SDK (composite build) for pack installation and rules (ADR-0033).
     implementation("com.psc:compliance-pack-sdk")
+    // Audit anchors in S3 (ADR-0017 amendment 5). HTTP through the JDK's own client: no Netty, no Apache
+    // HTTP client and no native code (aws-crt); AnchorStoresTest fails if one of them comes back.
+    implementation(platform("software.amazon.awssdk:bom:2.61.7"))
+    implementation("software.amazon.awssdk:url-connection-client")
+    implementation("software.amazon.awssdk:s3") {
+        exclude(group = "software.amazon.awssdk", module = "netty-nio-client")
+        exclude(group = "software.amazon.awssdk", module = "apache-client")
+        exclude(group = "software.amazon.awssdk", module = "apache5-client")
+        exclude(group = "software.amazon.awssdk.crt", module = "aws-crt")
+    }
     // Increment 1.2b: WebAuthn step-up (ADR-0032).
     implementation("com.webauthn4j:webauthn4j-core:0.32.0.RELEASE")
     // webauthn4j signatures carry JetBrains nullability annotations (compile-time only, Apache-2.0).
@@ -111,6 +121,15 @@ tasks.register<JavaExec>("auditRestore") {
             throw GradleException("audit restore exit code $code (1 refused, 2 error, 4 waiting for approvals)")
         }
     }
+}
+
+// Audit batcher (ADR-0017 amendment 5): ./gradlew auditBatch, or once with --args="anchor-pending"
+// (exit 0 done, 1 not everything anchored, 2 error). A workload of its own outside local and test.
+tasks.register<JavaExec>("auditBatch") {
+    group = "application"
+    description = "Seals audit records and writes their anchors every five minutes until stopped."
+    classpath = sourceSets["main"].runtimeClasspath
+    mainClass = "com.psc.core.audit.internal.merkle.AuditBatchMain"
 }
 
 // Audit verifier (ADR-0017 amendment 1): ./gradlew auditVerify (exit 0 verified, 1 mismatch, 2 error)
@@ -186,11 +205,12 @@ spotless {
     }
 }
 
-// Review 1.3c M6: the interim pack operator command and the migration job are not part of the
-// production Core artefact.
+// Review 1.3c M6: the interim pack operator command, the migration job and the audit batcher are not
+// part of the production Core artefact.
 tasks.named<org.springframework.boot.gradle.tasks.bundling.BootJar>("bootJar") {
     exclude("com/psc/core/packregistry/internal/PackOperatorMain*.class")
     exclude("com/psc/core/shared/persistence/MigrateMain*.class")
+    exclude("com/psc/core/audit/internal/merkle/AuditBatchMain*.class")
 }
 
 // The migration job (review 1.3c M6 follow-up): runs Flyway as the owner role and exits.
@@ -202,8 +222,21 @@ val migrateJar by tasks.registering(org.springframework.boot.gradle.tasks.bundli
     targetJavaVersion.set(java.targetCompatibility)
     classpath(sourceSets.main.map { it.runtimeClasspath })
     exclude("com/psc/core/packregistry/internal/PackOperatorMain*.class")
+    exclude("com/psc/core/audit/internal/merkle/AuditBatchMain*.class")
 }
-tasks.named("assemble") { dependsOn(migrateJar) }
+
+// The audit batcher (ADR-0017 amendment 5): its own workload, because only its role writes anchors.
+val auditBatchJar by tasks.registering(org.springframework.boot.gradle.tasks.bundling.BootJar::class) {
+    group = "build"
+    description = "Packages the audit batcher."
+    archiveClassifier.set("audit-batch")
+    mainClass.set("com.psc.core.audit.internal.merkle.AuditBatchMain")
+    targetJavaVersion.set(java.targetCompatibility)
+    classpath(sourceSets.main.map { it.runtimeClasspath })
+    exclude("com/psc/core/packregistry/internal/PackOperatorMain*.class")
+    exclude("com/psc/core/shared/persistence/MigrateMain*.class")
+}
+tasks.named("assemble") { dependsOn(migrateJar, auditBatchJar) }
 
 // One DLP rule set for every unit (ADR-0010 amendment 1): Core packages the file of the shared
 // psc-dlp package (libs/psc-dlp), for log scrubbing and the assessment version pin.

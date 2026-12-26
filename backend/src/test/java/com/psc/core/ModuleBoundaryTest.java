@@ -46,6 +46,18 @@ class ModuleBoundaryTest {
           .orShould()
           .callConstructor(ProcessBuilder.class, List.class);
 
+  /** AWS is called only by the adapters listed here (ADR-0017 amendment 5). */
+  @ArchTest
+  static final ArchRule onlyAdaptersUseTheAwsLibrary =
+      noClasses()
+          .that()
+          .haveNameNotMatching(
+              "com\\.psc\\.core\\.audit\\.internal\\.merkle\\.(S3AnchorStore|AnchorStores)(\\$.*)?")
+          .should()
+          .dependOnClassesThat()
+          .resideInAPackage("software.amazon.awssdk..")
+          .because("each use of AWS is a reviewed adapter with its own role");
+
   /** Only persistence packages touch JDBC; everything else goes through repositories. */
   @ArchTest
   static final ArchRule jdbcOnlyInPersistencePackages =

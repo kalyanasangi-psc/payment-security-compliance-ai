@@ -721,3 +721,48 @@ Expiry of production anchors after seven years: possible later, whereas a deleti
 **Not in this amendment:** the S3 adapter in Core's code and the batcher and verifier as deployments of their own (G-09), the roles, the trail, the approver registry, a bucket for platform and database session logs.
 
 **Cost.** About 8,640 writes a month per tenant, roughly 5 cents, and a few dollars a month of CloudTrail storage at first. CloudTrail data events on the anchor bucket (C-04, D-09) cost extra and are decided with `detection`.
+
+## Amendment 5 — Anchors go to S3 (approved 2026-12-26)
+
+Approved by the product owner with the plan. It builds the code part of gap G-09. Nothing is created or called on AWS; the code runs against an emulator.
+
+1. **New library: AWS SDK for Java 2** (`s3`, `url-connection-client`; Apache-2.0). Later adapters for keys, queues and uploads use it too. It sends through the JDK's own HTTP client. Netty, Apache HTTP and
+   the native `aws-crt` are excluded, and a test fails if one returns. Only the adapter classes named in `ModuleBoundaryTest` may use the library.
+2. **`S3AnchorStore`** writes with one `PutObject`, `If-None-Match: *`, a SHA-256 checksum and the account that must own the bucket.
+   - **412:** the stored object is read and compared. **409:** tried again, three times at most.
+   - **Only S3's `NoSuchKey` means "absent".** A refusal, a timeout, a missing bucket or a list that breaks off is an error. The chain is skipped and the next run tries again. An oversized object under an anchor's name counts as a conflict,
+     or as an anchor ahead of the chain; both stop that chain until somebody looks.
+   - **The check before each run reads the object** instead of using `HeadObject`, because a HEAD answer cannot tell a missing object from a missing bucket. S3 marks the answer for a name that a delete marker hides;
+     such a name counts as existing, so the chain stops.
+   - **Credentials** come only from the workload's own role (EKS Pod Identity or an ECS task role). The programs refuse to start with a setting that would send the library, or the workload's token, to
+     another address or through a proxy, with any `aws.*` system property, and with the name of an access point, directory or table bucket.
+3. **The batcher is a program of its own,** `AuditBatchMain`, run as `psc-audit-batcher`: every five minutes until it is stopped, or once with `anchor-pending` (amendment 2, point 8, step 2).
+   It prints one line per run with counts only. The job inside Core stays for local and test environments, for good.
+   **It anchors only for the cluster it was told** (`PSC_AUDIT_CLUSTER_ID`). It compares this with the server's `psc.cluster_id` and checks that the session is `psc_audit`, on every connection: an anchor of the
+   wrong database, such as a copy made for an investigation, could never be taken back.
+   The setting must belong to the server and not to the database, whose settings travel with a copy. **Condition:** every cluster has a parameter group of its own; a copy that shares one passes this check.
+   The database address may carry TLS parameters only. With local anchors the database must be a local or test one.
+   It is packaged on its own (`auditBatchJar`) and left out of Core's artefact.
+4. **The verifier** lists versions and reads each object's lock. All findings are mismatches:
+   - `ANCHOR_VERSIONED`: more than one version, or a delete marker.
+   - `ANCHOR_LOCK_WEAK`: no lock, another mode, or a shorter time than expected. The expected lock is a setting of the verifier, so the bucket does not vouch for itself.
+   - `ANCHOR_INVALID`: an object too large to be an anchor.
+
+   If the verification breaks off midway, the report says `incomplete` and keeps what was found: exit 1 with findings, 2 without. It also names the store, bucket and expected lock.
+5. **Logs of the two programs** go to standard error through the same scrubbing as Core's; the library's debug lines are off. Before, a command without Spring wrote debug lines to standard output.
+
+**Alternatives.** Signing requests ourselves: one library less, but security code of our own. Letting Core write anchors: a break-in at Core could then forge them (amendment 4, point 3).
+
+**Residuals**
+- **The emulator is not AWS.** It checks no permissions and enforces locks only in part. The list in `infrastructure/policies/log-archive/README.md` stays open.
+- **A hidden anchor** is seen by the batcher only at the next number of a chain. For all others the verifier finds it.
+- **Development and staging anchors expire after a year.** The verifier then reports them as missing and hidden. Not solved here: such an environment must be rebuilt within the year.
+- **The verifier reads every anchor, one after the other,** and the batcher lists the whole bucket once an hour. A busy tenant makes about 8,640 anchors a month. At an assumed 20 ms per read, a year of ten such
+  tenants takes about six hours, and forty tenants take longer than the 26 hours of alarm D-02. Before that the verifier needs parallel reads or a verified starting point, and the listing must not be kept in memory.
+- **An S3 outage makes a run long:** each chain waits up to 90 seconds in turn. Nothing is lost, but D-01 fires.
+- **The verifier accepts local anchors for any database.** Whoever sets it up wrongly gets a report that names the store `local`; D-02 must check that name.
+- **The network path** to the third region is undecided, so the batcher cannot reach the bucket in production yet.
+
+**Not in this amendment:** the restore procedure on AWS (`auditRestore` refuses S3), who reads its CloudTrail evidence, container images, roles and Kubernetes manifests, metrics (G-03) and the verifier's schedule (G-04).
+
+**Cost.** None now. Later one small container per cell.
