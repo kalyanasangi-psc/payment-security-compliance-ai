@@ -160,6 +160,7 @@ Pre-requisites still open: B-03 launch geography (needed for 1.7), ADR-0014 IaC 
 | Tests | 24 and 17 mocked runs. Policy linter and render check with 15 self-tests, which ask sixteen callers for every object action that AWS lists, in four epochs, and compare the names with `LocalAnchorStore.java`. The evaluator is ours, not AWS's |
 | Security review | `security-reviewer`, two reviews. First: 0 high, 5 medium, 6 low. Second, of the fixes: 0 high, 1 medium, 3 low. All fixed or recorded as limits, one as the open decision above. The fixes to the second review were not reviewed again |
 | Checks | Every `make ci` target and `make parser-image` passed locally, in parallel parts. The infrastructure, secret, static-analysis and document checks were repeated after the last fixes; the application suites, which these fixes do not touch, ran before them. One evidence test (`parser_memory_limit` in the malicious corpus) failed once while the machine was overloaded, then passed three times alone and once with its whole suite. On macOS the parser's memory limit is only a watchdog for development; Linux enforces it. Not run: anything against AWS |
+| CI | The first run of PR #77 lost its runner during `iac-check`, probably for lack of memory: all nine modules at once took 12 GB on the development Mac. The script now checks three at a time (up to 8 GB); every module still gets every check |
 
 ### Increment 1.7 I1, part 10 — The other organisation rules: **Merged (2026-12-26; PR #76, merge `db33ea2`)**
 

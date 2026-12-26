@@ -16,7 +16,7 @@ mkdir -p "$work/home" "$work/plugins"
 
 run_tofu() { # directory, working-file name, then OpenTofu arguments
   local dir="$1" name="$2"
-  shift 2
+  shift 3
   (
     cd "$dir" || exit 1
     env -i PATH="$PATH" HOME="$work/home" \
@@ -72,19 +72,29 @@ check_module() { # && throughout: set -e does not apply to a function called in 
     esac
 }
 
-# Side by side: each module has its own working files.
-pids=""
-for module in $modules; do
-  check_module "$module" >"$work/$module.check.log" 2>&1 &
-  pids="$pids $!"
-done
+# Three at a time (up to 8 GB): each module has its own working files, but one can need over two gigabytes. All
+# nine at once took 12 GB, and the CI runner was lost (PR #77).
 failed=0
-for module in $modules; do
-  pid="${pids# }"; pid="${pid%% *}"; pids="${pids# }"; pids="${pids#"$pid"}"
-  result=0
-  wait "$pid" || result=$?
-  echo "iac-check: $module"
-  cat "$work/$module.check.log"
-  if [ "$result" -ne 0 ]; then echo "iac-check: $module FAILED"; failed=1; fi
+check_together() { # modules
+  local module pid pids="" result
+  for module in "$@"; do
+    check_module "$module" >"$work/$module.check.log" 2>&1 &
+    pids="$pids $!"
+  done
+  for module in "$@"; do
+    pid="${pids# }"; pid="${pid%% *}"; pids="${pids# }"; pids="${pids#"$pid"}"
+    result=0
+    wait "$pid" || result=$?
+    echo "iac-check: $module"
+    cat "$work/$module.check.log"
+    if [ "$result" -ne 0 ]; then echo "iac-check: $module FAILED"; failed=1; fi
+  done
+}
+# shellcheck disable=SC2086 # module names hold no spaces
+set -- $modules
+while [ $# -gt 3 ]; do
+  check_together "$1" "$2" "$3"
+  shift 3
 done
+if [ $# -gt 0 ]; then check_together "$@"; fi
 exit "$failed"
