@@ -110,6 +110,9 @@ BACKUP_LIFECYCLE = ROLE + "psc-backup-lifecycle"
 CORE_MANAGED_ROLES = [ROLE + "psc-tenant-offboarding", ROLE + "psc-tenant-key-provisioner", BACKUP_LIFECYCLE]
 # They read customers' data (TENANT_CRYPTO_USERS in kms_policy_lint.py).
 CORE_DATA_ROLES = [ROLE + arn.rsplit("/", 1)[1] for arn in kms.TENANT_CRYPTO_USERS]
+# They write the audit anchors and the records of a restore, and check both (ADR-0017 amendment 4).
+CORE_AUDIT_ROLES = [ROLE + "psc-audit-batcher", ROLE + "psc-audit-restore"]
+AUDIT_VERIFIER = ROLE + "psc-audit-verifier"
 
 DETECTION_OFF = [
     "access-analyzer:DeleteAnalyzer",
@@ -338,6 +341,22 @@ ARCHIVE_SETTINGS = [
     "s3:PutObjectLegalHold",
     "s3:PutObjectRetention",
     "s3:PutReplicationConfiguration",
+    # Reports and events of S3's own carry the names of objects past the bucket policy; requester-pays keeps
+    # writers of other accounts out; a default storage class could make new objects unreadable.
+    "s3:CreateBucketMetadataTableConfiguration",
+    "s3:PutAnalyticsConfiguration",
+    "s3:PutBucketCORS",
+    "s3:PutBucketDefaultStorageClass",
+    "s3:PutBucketNotification",
+    "s3:PutBucketRequestPayment",
+    "s3:PutBucketWebsite",
+    "s3:PutIntelligentTieringConfiguration",
+    "s3:PutInventoryConfiguration",
+    "s3:PutMetricsConfiguration",
+    "s3:PutStorageLensConfiguration",
+    "s3:UpdateBucketMetadataAnnotationTableConfiguration",
+    "s3:UpdateBucketMetadataInventoryTableConfiguration",
+    "s3:UpdateBucketMetadataJournalTableConfiguration",
 ]
 # Without its key an archive is as good as deleted.
 ARCHIVE_KEYS = ["kms:DeleteImportedKeyMaterial", "kms:DisableKey", "kms:PutKeyPolicy", "kms:ScheduleKeyDeletion"]
@@ -381,8 +400,18 @@ def core_account() -> list[dict[str, Any]]:
     """For each core account, besides platform() and the tenant-key guard, whose exceptions it protects."""
     return [
         deny("KeyRolesOnlyByManagement", ROLE_CHANGES, but(PLATFORM_MANAGEMENT), CORE_MANAGED_ROLES),
-        deny("DataRolesByOthers", ROLE_CHANGES, but(PLATFORM_DEPLOYER, PLATFORM_MANAGEMENT), CORE_DATA_ROLES),
-        deny("CoreRolesNotTakenFromInside", "sts:AssumeRole", FROM_INSIDE, [*CORE_MANAGED_ROLES, *CORE_DATA_ROLES]),
+        deny(
+            "DataAndAuditRolesByOthers",
+            ROLE_CHANGES,
+            but(PLATFORM_DEPLOYER, PLATFORM_MANAGEMENT),
+            [*CORE_DATA_ROLES, *CORE_AUDIT_ROLES],
+        ),
+        deny(
+            "CoreRolesNotTakenFromInside",
+            "sts:AssumeRole",
+            FROM_INSIDE,
+            [*CORE_MANAGED_ROLES, *CORE_DATA_ROLES, *CORE_AUDIT_ROLES],
+        ),
         deny("BackupsDeletedOnlyByLifecycle", BACKUP_DELETION, but(BACKUP_LIFECYCLE)),
         deny("BackupsNotShared", BACKUP_SHARING),
         deny("BackupSettingsByOthers", BACKUP_SETTINGS, but(PLATFORM_DEPLOYER, PLATFORM_MANAGEMENT)),
@@ -396,6 +425,8 @@ def log_archive() -> list[dict[str, Any]]:
         deny("ArchiveNotDeleted", ARCHIVE_DELETION),
         deny("ArchiveSettingsByOthers", ARCHIVE_SETTINGS, but(PLATFORM_DEPLOYER)),
         deny("ArchiveKeysOnlyByManagement", ARCHIVE_KEYS, but(PLATFORM_MANAGEMENT)),
+        deny("VerifierByOthers", ROLE_CHANGES, but(PLATFORM_DEPLOYER, PLATFORM_MANAGEMENT), AUDIT_VERIFIER),
+        deny("VerifierNotTakenFromInside", "sts:AssumeRole", FROM_INSIDE, AUDIT_VERIFIER),
     ]
 
 

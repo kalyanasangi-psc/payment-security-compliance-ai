@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
-"""Checks the vulnerability scan's exceptions (ci-cd/trivyignore.yaml).
+"""Checks the security scan's exceptions (ci-cd/trivyignore.yaml).
 
 Trivy accepts an entry with only an id, which would hide that finding everywhere and for ever. Every
 entry here must name one CVE, exact files, exact package versions, the decision that approved it, and an
-expiry date at most 30 days after the day that decision was made (APPROVAL_DECISIONS.md). Only
-vulnerabilities can be excepted. Trivy itself applies the expiry.
+expiry date at most 30 days after the day that decision was made (APPROVAL_DECISIONS.md). Trivy itself
+applies the expiry. Besides vulnerabilities, only the configuration finding written out below is excepted,
+without expiry (D-25). Ignore comments in infrastructure code would get around all this and are refused.
 Needs PyYAML, from the AI service's locked environment, like k8s_policy_lint.py.
 """
 
@@ -21,12 +22,25 @@ import yaml
 ROOT = Path(__file__).resolve().parents[2]
 FIELDS = {"id", "paths", "purls", "expired_at", "statement"}
 MAX_DAYS = 30
+# D-25: a lost key of ours would make the locked archive unreadable, so these two buckets use S3's own.
+MISCONFIGURATIONS = [
+    {
+        "id": "AWS-0132",
+        "paths": ["infrastructure/modules/audit-anchors/main.tf", "infrastructure/modules/trail-archive/main.tf"],
+        "statement": "D-25: S3's own key, because a lost key would make the locked archive unreadable",
+    }
+]
+INLINE = re.compile(r"(?:trivy|tfsec):ignore", re.I)
 
 
 def problems(document: Any, decisions: str) -> list[str]:
-    if not isinstance(document, dict) or set(document) != {"vulnerabilities"}:
-        return ["only a 'vulnerabilities' list is allowed"]
+    if not isinstance(document, dict) or set(document) != {"vulnerabilities", "misconfigurations"}:
+        return ["only the lists 'vulnerabilities' and 'misconfigurations' are allowed"]
     found: list[str] = []
+    if document["misconfigurations"] != MISCONFIGURATIONS:
+        found.append("misconfigurations: only the one of D-25, exactly as in scan_exceptions_lint.py")
+    if not re.search(r"^\| D-25 \|.*AWS-0132.*Approved \d{4}-\d{2}-\d{2}", decisions, re.M):
+        found.append("misconfigurations: D-25 is not in the decisions")
     for entry in document["vulnerabilities"] or []:
         if not isinstance(entry, dict) or set(entry) != FIELDS:
             found.append(f"{entry!r}: needs exactly {sorted(FIELDS)}")
@@ -50,14 +64,26 @@ def problems(document: Any, decisions: str) -> list[str]:
     return found
 
 
+def inline(root: Path) -> list[str]:
+    """Ignore comments in infrastructure code."""
+    files = (p for p in sorted(root.rglob("*")) if p.is_file() and ".terraform" not in p.parts)
+    return [
+        f"{path.relative_to(root)}: ignore comment for the scanner"
+        for path in files
+        if INLINE.search(path.read_text(encoding="utf-8", errors="replace"))
+    ]
+
+
 def main() -> int:
     document = yaml.safe_load((ROOT / "ci-cd" / "trivyignore.yaml").read_text(encoding="utf-8"))
     decisions = (ROOT / "documentation" / "planning" / "APPROVAL_DECISIONS.md").read_text(encoding="utf-8")
-    found = problems(document, decisions)
+    found = problems(document, decisions) + inline(ROOT / "infrastructure")
     for problem in found:
         print(f"scan exceptions: {problem}", file=sys.stderr)
     if not found:
-        print(f"scan exceptions: {len(document['vulnerabilities'] or [])} approved, narrow and expiring")
+        print(
+            f"scan exceptions: {len(document['vulnerabilities'] or [])} approved, narrow and expiring; 1 for configuration (D-25)"
+        )
     return 1 if found else 0
 
 

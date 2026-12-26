@@ -5,7 +5,7 @@
 # service, so nothing here can act on an AWS account. The only network access is `init`, which
 # downloads the pinned provider and checks it against the module's committed lock file. Working files
 # go under build/tofu; no state is kept, because every backend is disabled and the tests mock the provider.
-# The key, evidence storage, queue, registry, organisation-rule and parser modules are also evaluated in `tofu console`, with the real provider
+# The key, evidence storage, log archive, queue, registry, organisation-rule and parser modules are also evaluated in `tofu console`, with the real provider
 # plugin but no credentials, and with an empty temporary state.
 set -euo pipefail
 
@@ -49,12 +49,12 @@ for path in infrastructure/modules/*/; do
 done
 
 # The policies as a module renders them, against the reviewed templates and rules.
-render_check() { # module, checking script
-  local script="$PWD/ci-cd/scripts/$2"
+render_check() { # module, checking script, and for a script of several modules which one
+  local script="$PWD/ci-cd/scripts/$2" which="${3:-}"
   ( cd "infrastructure/modules/$1" || exit 1
     env -i PATH="$PATH" HOME="$work/home" AWS_EC2_METADATA_DISABLED=true AWS_CONFIG_FILE=/dev/null \
       AWS_SHARED_CREDENTIALS_FILE=/dev/null TF_DATA_DIR="$work/$1" \
-      python3 -I "$script" "$tofu_bin" console -no-color )
+      python3 -I "$script" ${which:+"$which"} "$tofu_bin" console -no-color )
 }
 
 check_module() { # && throughout: set -e does not apply to a function called in a condition
@@ -63,6 +63,8 @@ check_module() { # && throughout: set -e does not apply to a function called in 
     case "$1" in
       kms) render_check kms kms_render_check.py ;;
       s3-evidence) render_check s3-evidence s3_render_check.py ;;
+      audit-anchors) render_check audit-anchors log_archive_render_check.py anchors ;;
+      trail-archive) render_check trail-archive log_archive_render_check.py trail ;;
       sqs) render_check sqs sqs_render_check.py ;;
       registry) render_check registry ecr_render_check.py ;;
       org-guardrails) render_check org-guardrails scp_render_check.py ;;
@@ -70,19 +72,29 @@ check_module() { # && throughout: set -e does not apply to a function called in 
     esac
 }
 
-# Side by side: each module has its own working files.
-pids=""
-for module in $modules; do
-  check_module "$module" >"$work/$module.check.log" 2>&1 &
-  pids="$pids $!"
-done
+# Three at a time (up to 8 GB): each module has its own working files, but one can need over two gigabytes. All
+# nine at once took 12 GB, and the CI runner was lost (PR #77).
 failed=0
-for module in $modules; do
-  pid="${pids# }"; pid="${pid%% *}"; pids="${pids# }"; pids="${pids#"$pid"}"
-  result=0
-  wait "$pid" || result=$?
-  echo "iac-check: $module"
-  cat "$work/$module.check.log"
-  if [ "$result" -ne 0 ]; then echo "iac-check: $module FAILED"; failed=1; fi
+check_together() { # modules
+  local module pid pids="" result
+  for module in "$@"; do
+    check_module "$module" >"$work/$module.check.log" 2>&1 &
+    pids="$pids $!"
+  done
+  for module in "$@"; do
+    pid="${pids# }"; pid="${pid%% *}"; pids="${pids# }"; pids="${pids#"$pid"}"
+    result=0
+    wait "$pid" || result=$?
+    echo "iac-check: $module"
+    cat "$work/$module.check.log"
+    if [ "$result" -ne 0 ]; then echo "iac-check: $module FAILED"; failed=1; fi
+  done
+}
+# shellcheck disable=SC2086 # module names hold no spaces
+set -- $modules
+while [ $# -gt 3 ]; do
+  check_together "$1" "$2" "$3"
+  shift 3
 done
+if [ $# -gt 0 ]; then check_together "$@"; fi
 exit "$failed"

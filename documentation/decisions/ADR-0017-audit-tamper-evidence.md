@@ -1,6 +1,6 @@
 # ADR-0017 — Tamper-evident audit: Merkle batches anchored to Object Lock
 
-| Status | Proposed · rev 3 · 2026-11-30 (AR-28 applied); approved through Checkpoint B (D-03); amendment 1 approved 2026-12-01; amendment 2 approved 2026-12-16 (D-19), not yet implemented; amendment 3 approved 2026-12-26 |
+| Status | Proposed · rev 3 · 2026-11-30 (AR-28 applied); approved through Checkpoint B (D-03); amendment 1 approved 2026-12-01; amendment 2 approved 2026-12-16 (D-19), not yet implemented; amendments 3 and 4 approved 2026-12-26 |
 |---|---|
 | Sources | P04-S21, P12-S62, M-15, M-05 |
 
@@ -673,3 +673,51 @@ Approved by the product owner with ADR-0014 amendment 1; not attached yet. It gi
 - **To try in a test account:** which role AWS Backup uses to delete an expired recovery point. If it is ours, it must be `psc-backup-lifecycle`.
 - **Deleting a whole database** can take its automated backups with it. Only `psc-iac-deployer` and the management account can do it; the later `data` module must also set deletion protection.
   Its backup selections must name resources and not go by tag, because removing a tag would end the backups.
+
+## Amendment 4 — The buckets of the log archive (approved 2026-12-26)
+
+Approved by the product owner with the plan. The modules and policies exist; nothing is created on AWS, and creating it needs a separate approval. It carries out amendment 2, points 8 and 12, and decision 1.
+
+1. **Two modules.** `audit-anchors` makes one bucket per cell and environment, so that blocking writes after a restore touches one cell only. `trail-archive` makes one bucket for the organisation's
+   CloudTrail record.
+2. **Lock and expiry,** fixed per environment in the modules and not an input:
+
+   | | Production | Development and staging |
+   |---|---|---|
+   | Anchors | 7 years (2,557 days), compliance mode. No expiry; deleting them afterwards is a later decision | 30 days, governance mode; expiry after one year |
+   | CloudTrail record | 1 year (366 days), compliance mode; expiry after 400 days | None of its own: one trail serves the whole organisation. A separate test organisation gets 1 day, governance mode, and expiry after 7 days |
+
+   **Compliance mode cannot be undone.** Nobody can delete an object earlier or shorten its lock, not even AWS's root user.
+3. **Three roles of their own:** `psc-audit-batcher` and `psc-audit-restore` in the core account, `psc-audit-verifier` in the log-archive account. Core's role `psc-core` no longer writes anchors: otherwise a
+   break-in at Core could. The rights are in `infrastructure/policies/log-archive/README.md`. The restore cannot write the verifier's report about it.
+4. **Every write is create-only.** The bucket policy refuses `PutObject` without `If-None-Match: *`, for writers of every account.
+5. **`current_epoch`** is a number or `none`. For an epoch from 1 on the policy names the full pattern of the anchors, which is narrower than point 8 asked. `none` refuses every anchor and leaves `restores/` open.
+6. **S3's own encryption key,** not a KMS key of ours. AWS recommends KMS for CloudTrail. We do not follow it here, because whoever loses or destroys that key makes the archive unreadable, lock or no lock.
+   Anchors hold checksums, chain names and tenant ids; the bucket policy limits who reads.
+   The configuration scan has a permanent exception for exactly these two buckets (D-25).
+7. **The organisation rules protect the three roles** (ADR-0014 amendment 1). They change only through `psc-iac-deployer` or the management account, and nobody inside the account can take them.
+   **Condition for the verifier's deployment:** whoever can change or enter the program that runs as `psc-audit-verifier` acts as it without taking the role (ADR-0014 amendment 1, conditions).
+8. **After the security review** the rule of the log-archive account also reserves for `psc-iac-deployer`: inventories, metadata tables, events, analytics, metrics, Storage Lens, website, CORS, requester-pays, tiering and the default
+   storage class. The verifier may read an object's lock date. Anchors in another storage class than `STANDARD` are refused.
+
+**Open conflict with amendment 2, point 4.** The restore tool must collect CloudTrail's log and digest files, but only `psc-audit-verifier` may read them. As the policies stand, a restore outside local
+mode cannot finish step 1. To decide before the adapters of increment B: either `psc-audit-restore` reads the record of its own account, or the verifier copies the evidence, for which its write right would have to grow.
+Do not loosen the policy during an emergency.
+
+**Alternatives.** One bucket for everything: a mistake while blocking one cell would hit all. A KMS key with a deletion guard: better protection against reading, but one more way to lose the archive.
+Expiry of production anchors after seven years: possible later, whereas a deletion cannot be taken back.
+
+**Residuals**
+- **CloudTrail and a locked bucket.** We found no AWS page that confirms delivery into a bucket with a default lock. It is tried in a test organisation first; failed deliveries would leave gaps.
+- **Whoever controls `psc-iac-deployer` in the log-archive account** can change the policy and shorten the lock for new objects. With an expiry rule they can also hide locked
+  objects behind delete markers, and the hidden names can be written again. The locked versions stay, but a plain read does not show them. The verifier's version listing and alarm C-04 report it.
+- **The batcher's role can write a false anchor** for a number not yet used. The verifier finds it.
+- **Closing the account** would end the archive. The organisation rule denies it from inside; whether that also stops the root user is to be tried.
+- **Development and staging anchors expire after a year, their batch rows do not.** From then on the verifier reports them as missing (D-02). Such an environment must be rebuilt within the year, or
+  the verifier must learn the limit; to decide with the adapter.
+- **The trail's encryption.** `iac_lint.py` refuses a KMS key on a trail. The bucket policy does not, until a test shows which header CloudTrail sends.
+- **The network path** from a cell to the third region is undecided, so the policy does not check it.
+
+**Not in this amendment:** the S3 adapter in Core's code and the batcher and verifier as deployments of their own (G-09), the roles, the trail, the approver registry, a bucket for platform and database session logs.
+
+**Cost.** About 8,640 writes a month per tenant, roughly 5 cents, and a few dollars a month of CloudTrail storage at first. CloudTrail data events on the anchor bucket (C-04, D-09) cost extra and are decided with `detection`.

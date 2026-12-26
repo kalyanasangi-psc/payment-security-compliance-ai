@@ -13,10 +13,11 @@ from fnmatch import fnmatchcase
 from pathlib import Path
 from typing import Any
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+sys.path[:0] = [str(Path(__file__).resolve().parents[1]), str(Path(__file__).resolve().parent)]
 
 import scp_policy_lint as scp  # noqa: E402
 import scp_render_check as render  # noqa: E402
+from policy_evaluator import matches  # noqa: E402
 
 ACCOUNT = "arn:aws:iam::" + "3" * 12
 ROLE = ACCOUNT + ":role/"
@@ -58,34 +59,6 @@ def filled(name: str) -> str:
     return text.replace("${registry_regions}", 'eu-central-1", "eu-west-1').replace("$${", "${")
 
 
-def arn_like(value: str, pattern: str) -> bool:
-    """AWS compares the six parts of an ARN one by one, so a star does not reach across a colon."""
-    parts, patterns = value.split(":", 5), pattern.split(":", 5)
-    return len(parts) == len(patterns) and all(fnmatchcase(a, b) for a, b in zip(parts, patterns, strict=True))
-
-
-def holds(operator: str, actual: Any, wanted: list[str]) -> bool:
-    """One condition. A missing key fails a positive comparison and satisfies a negated one."""
-    equal = {"StringEquals": str.__eq__, "ArnEquals": arn_like, "ArnLike": arn_like}
-    if operator == "ForAnyValue:StringEquals":
-        return any(value in wanted for value in actual or [])
-    if operator.endswith("IfExists"):
-        return actual is None or holds(operator.removesuffix("IfExists"), actual, wanted)
-    positive = operator.replace("Not", "")
-    if positive not in equal:
-        raise ValueError(f"the evaluator does not know {operator}")
-    matches = actual is not None and any(equal[positive](actual, value) for value in wanted)
-    return matches != ("Not" in operator)
-
-
-def resolved(value: str, keys: dict[str, Any]) -> str:
-    """Fills the one variable of AWS's that the rules use, and refuses any other."""
-    value = value.replace("${aws:PrincipalAccount}", keys["aws:PrincipalAccount"])
-    if "${" in value:
-        raise ValueError(f"the evaluator does not know {value}")
-    return value
-
-
 def denied(names: Iterable[str], who: str, action: str, resource: str = "*", **context: Any) -> bool:
     """Whether one of the policies denies the call. Ours, not AWS's."""
     keys = {"aws:PrincipalArn": who, "aws:RequestedRegion": "eu-west-1"}
@@ -98,17 +71,8 @@ def denied(names: Iterable[str], who: str, action: str, resource: str = "*", **c
     for name in names:
         for statement in json.loads(filled(name))["Statement"]:
             if statement["Effect"] != "Deny" or set(statement) - {"Sid", "Effect", "Action", "Resource", "Condition"}:
-                raise ValueError("the evaluator does not know this statement")
-            conditions = [
-                holds(operator, keys.get(key), [resolved(value, keys) for value in scp.kms.as_list(wanted)])
-                for operator, body in statement.get("Condition", {}).items()
-                for key, wanted in body.items()
-            ]
-            if (
-                any(fnmatchcase(action.lower(), a.lower()) for a in scp.kms.as_list(statement["Action"]))
-                and any(r == "*" or fnmatchcase(resource, r) for r in scp.kms.as_list(statement["Resource"]))
-                and all(conditions)
-            ):
+                raise ValueError("an SCP of ours only denies")
+            if matches(statement, who, action, resource, keys):
                 return True
     return False
 
@@ -187,6 +151,9 @@ CORE_ROLES = {
         "core": "psc-core",
         "dlp": "psc-dlp-stage",
         "backup": "psc-backup-lifecycle",
+        "batcher": "psc-audit-batcher",
+        "restore": "psc-audit-restore",
+        "verifier": "psc-audit-verifier",
         "ai": "psc-ai-orchestrator",
         "admin": "Admin",
         "path": "x/psc-iac-deployer",
@@ -275,7 +242,12 @@ DeleteObjectVersion DeleteObjectVersionAnnotation DeleteObjectVersionTagging Rep
 ARCHIVE_SETTINGS = """DeleteBucketPolicy PauseReplication PutAccountPublicAccessBlock PutBucketAbac PutBucketAcl
 PutBucketLogging PutBucketObjectLockConfiguration PutBucketOwnershipControls PutBucketPolicy PutBucketPublicAccessBlock
 PutBucketVersioning PutEncryptionConfiguration PutLifecycleConfiguration PutObjectLegalHold PutObjectRetention
-PutReplicationConfiguration""".split()
+PutReplicationConfiguration
+CreateBucketMetadataTableConfiguration PutAnalyticsConfiguration PutBucketCORS PutBucketDefaultStorageClass
+PutBucketNotification PutBucketRequestPayment PutBucketWebsite PutIntelligentTieringConfiguration
+PutInventoryConfiguration PutMetricsConfiguration PutStorageLensConfiguration
+UpdateBucketMetadataAnnotationTableConfiguration UpdateBucketMetadataInventoryTableConfiguration
+UpdateBucketMetadataJournalTableConfiguration""".split()
 ARCHIVE_KEYS = ["DeleteImportedKeyMaterial", "DisableKey", "PutKeyPolicy", "ScheduleKeyDeletion"]
 BEDROCK_KEEPING = """PutAccountDataRetentionStorage PutModelInvocationLoggingConfiguration
 PutOrganizationDataRetentionStorage PutProjectDataRetentionStorage""".split()
@@ -322,12 +294,14 @@ class PlatformAccountsTest(unittest.TestCase):
                 self.check(KIND, f"iam:{change}", ["management"], CORE_ROLES[role])
             for role in ("offboarding", "provisioner", "backup"):
                 self.check(["core"], f"iam:{change}", ["management"], CORE_ROLES[role])
-            for role in ("core", "dlp"):
+            for role in ("core", "dlp", "batcher", "restore"):
                 self.check(["core"], f"iam:{change}", ["management", "deployer"], CORE_ROLES[role])
+            self.check(["archive"], f"iam:{change}", ["management", "deployer"], CORE_ROLES["verifier"])
             self.check(KIND, f"iam:{change}", CORE_ROLES, CORE_ROLES["admin"])
         for role in by_management:
             self.check(KIND, "sts:AssumeRole", [], CORE_ROLES[role])
-        for role in ("offboarding", "provisioner", "backup", "core", "dlp"):
+        self.check(["archive"], "sts:AssumeRole", [], CORE_ROLES["verifier"])
+        for role in ("offboarding", "provisioner", "backup", "core", "dlp", "batcher", "restore"):
             self.check(["core"], "sts:AssumeRole", [], CORE_ROLES[role])
         self.check(KIND, "sts:AssumeRole", CORE_ROLES, CORE_ROLES["admin"])
         for service in ("account", "organizations"):
@@ -469,7 +443,7 @@ class ScpPolicyLintTest(unittest.TestCase):
         self.assertEqual(scp.lint(scp.DEFAULT_DIR), [])
 
     def test_every_statement_is_required_and_exact(self) -> None:
-        for name, count in (("ci-account", 9), ("core-account", 7), ("log-archive", 3), ("platform", 12)):
+        for name, count in (("ci-account", 9), ("core-account", 7), ("log-archive", 5), ("platform", 12)):
             with self.subTest(name=name):
                 self.check_exact(name, count)
 

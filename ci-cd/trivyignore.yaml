@@ -1,5 +1,5 @@
-# Exceptions to the vulnerability scan. Each one is approved by the product owner, names one package version
-# and expires, after which the scan fails again (checked by ci-cd/scripts/scan_exceptions_lint.py). Add no entry without a decision in APPROVAL_DECISIONS.md.
+# Exceptions to the security scan. Each one is approved by the product owner. One for a vulnerability names one package
+# version and expires, after which the scan fails again (checked by ci-cd/scripts/scan_exceptions_lint.py). Add no entry without a decision in APPROVAL_DECISIONS.md.
 #
 # D-24 (approved 2026-12-24, 30 days): orjson, needed by langgraph-sdk and langsmith, has no fixed release.
 # The AI service blocks its serializer and parser (psc_ai_orchestrator/orjson_block.py). mypy, a development tool in
@@ -20,3 +20,9 @@ vulnerabilities:
     purls: ["pkg:pypi/orjson@3.13.0"]
     expired_at: 2027-01-23
     statement: "D-24: no fixed release; orjson.loads is blocked in the AI service"
+# D-25 (approved 2026-12-26, no expiry): the two locked buckets of the log archive use S3's own encryption key. The linter
+# accepts exactly this entry.
+misconfigurations:
+  - id: AWS-0132
+    paths: [infrastructure/modules/audit-anchors/main.tf, infrastructure/modules/trail-archive/main.tf]
+    statement: "D-25: S3's own key, because a lost key would make the locked archive unreadable"

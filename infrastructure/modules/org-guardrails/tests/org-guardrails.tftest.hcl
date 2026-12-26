@@ -37,7 +37,7 @@ run "dev" {
     error_message = "The policies are the rendered SCPs."
   }
   assert {
-    condition     = { for name, policy in output.rendered_policies : name => length(jsondecode(policy).Statement) } == { ci-account = 9, core-account = 7, log-archive = 3, platform = 12, tenant-keys-111111111111 = 6, tenant-keys-222222222222 = 6 }
+    condition     = { for name, policy in output.rendered_policies : name => length(jsondecode(policy).Statement) } == { ci-account = 9, core-account = 7, log-archive = 5, platform = 12, tenant-keys-111111111111 = 6, tenant-keys-222222222222 = 6 }
     error_message = "Every SCP has its statements and there is no other."
   }
   assert {
@@ -76,7 +76,7 @@ run "staging" {
     error_message = "The policies are the rendered SCPs."
   }
   assert {
-    condition     = { for name, policy in output.rendered_policies : name => length(jsondecode(policy).Statement) } == { ci-account = 9, core-account = 7, log-archive = 3, platform = 12, tenant-keys-111111111111 = 6, tenant-keys-222222222222 = 6 }
+    condition     = { for name, policy in output.rendered_policies : name => length(jsondecode(policy).Statement) } == { ci-account = 9, core-account = 7, log-archive = 5, platform = 12, tenant-keys-111111111111 = 6, tenant-keys-222222222222 = 6 }
     error_message = "Every SCP has its statements and there is no other."
   }
   assert {
@@ -115,7 +115,7 @@ run "prod" {
     error_message = "The policies are the rendered SCPs."
   }
   assert {
-    condition     = { for name, policy in output.rendered_policies : name => length(jsondecode(policy).Statement) } == { ci-account = 9, core-account = 7, log-archive = 3, platform = 12, tenant-keys-111111111111 = 6, tenant-keys-222222222222 = 6 }
+    condition     = { for name, policy in output.rendered_policies : name => length(jsondecode(policy).Statement) } == { ci-account = 9, core-account = 7, log-archive = 5, platform = 12, tenant-keys-111111111111 = 6, tenant-keys-222222222222 = 6 }
     error_message = "Every SCP has its statements and there is no other."
   }
   assert {
