@@ -16,7 +16,7 @@ mkdir -p "$work/home" "$work/plugins"
 
 run_tofu() { # directory, working-file name, then OpenTofu arguments
   local dir="$1" name="$2"
-  shift 3
+  shift 2
   (
     cd "$dir" || exit 1
     env -i PATH="$PATH" HOME="$work/home" \
