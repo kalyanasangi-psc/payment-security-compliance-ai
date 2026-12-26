@@ -1,8 +1,8 @@
-output "rendered_policy" {
-  description = "The SCP as sent to AWS. ci-cd/scripts/scp_render_check.py compares it with the reviewed template."
-  value       = local.policy
+output "rendered_policies" {
+  description = "The SCPs as sent to AWS, by name. ci-cd/scripts/scp_render_check.py compares them with the reviewed templates."
+  value       = local.policies
   precondition {
-    condition     = !strcontains(local.policy, "$${")
-    error_message = "The policy still contains a placeholder."
+    condition     = !strcontains(replace(jsonencode(local.policies), "$${aws:PrincipalAccount}", ""), "$${")
+    error_message = "A policy still contains a placeholder."
   }
 }

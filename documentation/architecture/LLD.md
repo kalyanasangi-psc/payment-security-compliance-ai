@@ -180,7 +180,7 @@ GatewayResponse { output (schema-validated), citations[], model, modelVersion, p
 
 | Step | Rule |
 |---|---|
-| Policy | Allowed providers and geography from tenant model policy; global inference profile denied unless allowed (ADR-0024). Bedrock model-invocation logging kept disabled by SCP/Config; external tracing SDKs blocked (ADR-0013 rev 3) |
+| Policy | Allowed providers and geography from tenant model policy; global inference profile denied unless allowed (ADR-0024). Bedrock model-invocation logging kept disabled by SCP/Config and data retention set to `none`, which rules out models that require retention (ADR-0013 amendment 1); external tracing SDKs blocked (ADR-0013 rev 3) |
 | Budget | Atomic decrement of assessment and tenant budgets; fair-share semaphore (ADR-0026) |
 | Minimisation | Only task-scoped context; evidence content passes the DLP service first; evidence never in the system role |
 | Output | JSON-schema validation; up to 2 repair retries; then fail with `OUTPUT_INVALID` |

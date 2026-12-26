@@ -1,10 +1,12 @@
 {
-  "about": "Service control policy of the CI account (ADR-0015 amendment 4), checked by ci-cd/scripts/scp_policy_lint.py. The placeholder registry_regions stands inside a JSON list. The tenant-key guard is in policies/kms.",
-  "deploymentVariables": [
-    "ci_account_id",
-    "registry_regions"
-  ],
+  "about": "Organisation rules, SCPs (ADR-0014 amendment 1; ADR-0015 amendment 4 for the CI account), checked by ci-cd/scripts/scp_policy_lint.py. Each entry is a file <name>.json with the placeholders it uses; registry_regions stands inside a JSON list. The tenant-key guard is in policies/kms.",
   "policies": {
-    "ci-account": "ci-account.json"
+    "ci-account": [
+      "ci_account_id",
+      "registry_regions"
+    ],
+    "core-account": [],
+    "log-archive": [],
+    "platform": []
   }
 }

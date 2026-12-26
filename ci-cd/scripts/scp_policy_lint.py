@@ -1,15 +1,15 @@
 #!/usr/bin/env python3
-"""Linter for the service control policy of the CI account (ADR-0015 amendment 4, TM-25).
+"""Linter for the organisation rules, SCPs (ADR-0014 amendment 1; ADR-0015 amendment 4 for the CI account).
 
-Checks the reviewed template under infrastructure/policies/scp. It must consist of exactly the statements that
-expected() builds: a missing, changed or extra one fails, because an extra condition narrows a Deny. The role
-names come from ecr_policy_lint.py, so this policy and the repository policies name the same roles.
+Checks the reviewed templates under infrastructure/policies/scp. Each must consist of exactly the statements
+that its function here builds: a missing, changed or extra one fails, because an extra condition narrows a Deny.
+The CI account's role names come from ecr_policy_lint.py, so its policy and the repository policies agree.
 
 An SCP grants nothing, and does not apply to the management account, to AWS's service-linked roles or to
 principals of other accounts. The tenant-key guard is another SCP, checked by kms_policy_lint.py.
 
-It checks the template; scp_render_check.py checks what the module makes of it. Only a test account shows
-what AWS makes of it. Standard library only.
+It checks the templates; scp_render_check.py checks what the module makes of them. Only a test account shows
+what AWS makes of them. Standard library only.
 Usage: scp_policy_lint.py [policy-dir]   (default: infrastructure/policies/scp)
 """
 
@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import json
 import sys
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -26,8 +27,6 @@ import ecr_policy_lint as ecr  # noqa: E402
 import kms_policy_lint as kms  # noqa: E402
 
 DEFAULT_DIR = kms.ROOT / "infrastructure" / "policies" / "scp"
-FILE = "ci-account.json"
-VARIABLES = {"ci_account_id", "registry_regions"}
 # AWS's limit, counted without the spaces that the module leaves out.
 MAX_LENGTH = 10240
 
@@ -95,14 +94,313 @@ SIGN_IN_PROVIDERS = [
     "iam:UpdateSAMLProvider",
 ]
 
+# From here on for the other accounts. The account is a star: as a caller that is always the account the SCP
+# is attached to. As a resource it is any account, so taking a role needs FROM_INSIDE. A star does not reach
+# across a colon, and a role with a path has another name.
+ROLE = "arn:aws:iam::*:role/"
+# The caller's own account. The template writes $${ for a variable of AWS, because ${ is one of ours. IfExists:
+# a request without the key is denied as well.
+CALLERS_ACCOUNT = "$${aws:PrincipalAccount}"
+FROM_INSIDE = {"StringEqualsIfExists": {"aws:ResourceAccount": CALLERS_ACCOUNT}}
+PLATFORM_MANAGEMENT = ROLE + "OrganizationAccountAccessRole"
+PLATFORM_DEPLOYER = ROLE + "psc-iac-deployer"
+PLATFORM_ROLES = [PLATFORM_DEPLOYER, ROLE + "psc-key-admin", ROLE + "psc-pack-signing-service", PLATFORM_MANAGEMENT]
+BACKUP_LIFECYCLE = ROLE + "psc-backup-lifecycle"
+# They destroy or create customers' keys, or delete backups.
+CORE_MANAGED_ROLES = [ROLE + "psc-tenant-offboarding", ROLE + "psc-tenant-key-provisioner", BACKUP_LIFECYCLE]
+# They read customers' data (TENANT_CRYPTO_USERS in kms_policy_lint.py).
+CORE_DATA_ROLES = [ROLE + arn.rsplit("/", 1)[1] for arn in kms.TENANT_CRYPTO_USERS]
+
+DETECTION_OFF = [
+    "access-analyzer:DeleteAnalyzer",
+    "access-analyzer:DeleteServiceLinkedAnalyzer",
+    "cloudtrail:DeleteEventDataStore",
+    "cloudtrail:DeleteTrail",
+    "cloudtrail:StopEventDataStoreIngestion",
+    "cloudtrail:StopLogging",
+    "config:DeleteConfigRule",
+    "config:DeleteConfigurationRecorder",
+    "config:DeleteConformancePack",
+    "config:DeleteDeliveryChannel",
+    "config:DeleteEvaluationResults",
+    "config:DeleteOrganization*",
+    "config:DeleteServiceLinkedConfigurationRecorder",
+    "config:DisassociateResourceTypes",
+    "config:StopConfigurationRecorder",
+    "ec2:DeleteFlowLogs",
+    "guardduty:DeleteDetector",
+    "guardduty:DeleteMalwareProtectionPlan",
+    "guardduty:DeleteMembers",
+    "guardduty:DeletePublishingDestination",
+    "guardduty:DisableOrganizationAdminAccount",
+    "guardduty:Disassociate*",
+    "guardduty:StopMonitoringMembers",
+    "route53resolver:DeleteResolverQueryLogConfig",
+    "route53resolver:DisassociateResolverQueryLogConfig",
+    "securityhub:BatchDisableStandards",
+    "securityhub:DeleteMembers",
+    "securityhub:Disable*",
+    "securityhub:Disassociate*",
+]
+# Settings that weaken detection or hide findings. Archiving a single finding is daily work and stays open.
+DETECTION_SETTINGS = [
+    "access-analyzer:ApplyArchiveRule",
+    "access-analyzer:CreateArchiveRule",
+    "access-analyzer:DeleteArchiveRule",
+    "access-analyzer:UpdateAnalyzer",
+    "access-analyzer:UpdateArchiveRule",
+    "cloudtrail:DeleteResourcePolicy",
+    "cloudtrail:PutEventConfiguration",
+    "cloudtrail:PutEventSelectors",
+    "cloudtrail:PutInsightSelectors",
+    "cloudtrail:PutResourcePolicy",
+    "cloudtrail:UpdateEventDataStore",
+    "cloudtrail:UpdateTrail",
+    "config:DeleteAggregationAuthorization",
+    "config:DeleteConfigurationAggregator",
+    "config:DeleteRemediationConfiguration",
+    "config:DeleteRetentionConfiguration",
+    "config:PutConfigRule",
+    "config:PutConfigurationAggregator",
+    "config:PutConfigurationRecorder",
+    "config:PutConformancePack",
+    "config:PutDeliveryChannel",
+    "config:PutOrganization*",
+    "config:PutRemediationConfigurations",
+    "config:PutRemediationExceptions",
+    "config:PutRetentionConfiguration",
+    "guardduty:CreateFilter",
+    "guardduty:CreateIPSet",
+    "guardduty:CreateTrustedEntitySet",
+    "guardduty:DeleteCustomDetectionRule*",
+    "guardduty:DeleteFilter",
+    "guardduty:DeleteIPSet",
+    "guardduty:DeleteThreat*",
+    "guardduty:DeleteTrustedEntitySet",
+    "guardduty:UpdateCustomDetectionRule*",
+    "guardduty:UpdateDetector",
+    "guardduty:UpdateFilter",
+    "guardduty:UpdateIPSet",
+    "guardduty:UpdateMalware*",
+    "guardduty:UpdateMemberDetectors",
+    "guardduty:UpdateOrganizationConfiguration",
+    "guardduty:UpdatePublishingDestination",
+    "guardduty:UpdateThreat*",
+    "guardduty:UpdateTrustedEntitySet",
+    "route53resolver:PutResolverQueryLogConfigPolicy",
+    "securityhub:BatchDeleteAutomationRules",
+    "securityhub:BatchUpdateAutomationRules",
+    "securityhub:BatchUpdateStandardsControlAssociations",
+    "securityhub:CreateAutomationRule*",
+    "securityhub:CreateConfigurationPolicy",
+    "securityhub:DeleteAggregatorV2",
+    "securityhub:DeleteAutomationRuleV2",
+    "securityhub:DeleteConfigurationPolicy",
+    "securityhub:DeleteFindingAggregator",
+    "securityhub:PutCSPMOrganizationsImportStatus",
+    "securityhub:StartConfigurationPolicy*",
+    "securityhub:UpdateAggregatorV2",
+    "securityhub:UpdateAutomationRuleV2",
+    "securityhub:UpdateConfigurationPolicy",
+    "securityhub:UpdateFindingAggregator",
+    # By a filter, so it can hide everything at once; BatchUpdateFindings names each finding and stays open.
+    "securityhub:UpdateFindings",
+    "securityhub:UpdateOrganizationConfiguration",
+    "securityhub:UpdateSecurityControl",
+    "securityhub:UpdateSecurityHub*",
+    "securityhub:UpdateStandardsControl",
+]
+# How long logs are kept, and what masks, forwards, copies, transforms or encrypts them.
+LOG_SETTINGS = [
+    "logs:AssociateKmsKey",
+    "logs:AssociateSourceToS3TableIntegration",
+    "logs:CreateDelivery",
+    "logs:CreateExportTask",
+    "logs:CreateLogDelivery",
+    "logs:CreateScheduledQuery",
+    "logs:DeleteAccountPolicy",
+    "logs:DeleteDataProtectionPolicy",
+    "logs:DeleteDelivery*",
+    "logs:DeleteDestination",
+    "logs:DeleteLogDelivery",
+    "logs:DeleteMetricFilter",
+    "logs:DeletePipelineRule",
+    "logs:DeleteResourcePolicy",
+    "logs:DeleteRetentionPolicy",
+    "logs:DeleteSubscriptionFilter",
+    "logs:DeleteTransformer",
+    "logs:DisassociateKmsKey",
+    "logs:DisassociateSourceFromS3TableIntegration",
+    "logs:Integrate*",
+    "logs:Link",
+    "logs:PutAccountPolicy",
+    "logs:PutBearerTokenAuthentication",
+    "logs:PutDataProtectionPolicy",
+    "logs:PutDelivery*",
+    "logs:PutDestination*",
+    "logs:PutIntegration",
+    "logs:PutLogGroupDeletionProtection",
+    "logs:PutMetricFilter",
+    "logs:PutPipelineRule",
+    "logs:PutResourcePolicy",
+    "logs:PutRetentionPolicy",
+    "logs:PutStorageTierPolicy",
+    "logs:PutSubscriptionFilter",
+    "logs:PutTransformer",
+    "logs:UpdateDeliveryConfiguration",
+    "logs:UpdateLogDelivery",
+    "logs:UpdateScheduledQuery",
+]
+# Bedrock's two ways of keeping requests: logging, and storage for "data retention" (ADR-0013 amendment 1).
+BEDROCK_KEEPING = [
+    "bedrock:PutAccountDataRetentionStorage",
+    "bedrock:PutModelInvocationLoggingConfiguration",
+    "bedrock:PutOrganizationDataRetentionStorage",
+    "bedrock:PutProjectDataRetentionStorage",
+]
+RETENTION_MODE = ["PutAccountDataRetention", "CreateProject", "UpdateProject"]
+BACKUP_DELETION = [
+    "backup:DeleteBackupVault",
+    "backup:DeleteBackupVaultLockConfiguration",
+    "backup:DeleteRecoveryPoint",
+    "backup:Disassociate*",
+    "backup:UpdateRecoveryPointLifecycle",
+    "rds:DeleteDBClusterAutomatedBackup",
+    "rds:DeleteDBClusterGroupAutomatedBackup",
+    "rds:DeleteDBClusterGroupSnapshot",
+    "rds:DeleteDBClusterSnapshot",
+    "rds:DeleteDBInstanceAutomatedBackup",
+    "rds:DeleteDBSnapshot",
+    "rds:StopDBInstanceAutomatedBackupsReplication",
+]
+# An export to a bucket is a copy as well.
+BACKUP_SHARING = [
+    "backup:AssociateBackupVaultMpaApprovalTeam",
+    "backup:CreateBackupAccessPoint",
+    "backup:PutBackupVaultSharingPolicy",
+    "rds:CreateIntegration",
+    "rds:ModifyDBClusterSnapshotAttribute",
+    "rds:ModifyDBSnapshotAttribute",
+    "rds:StartExportTask",
+]
+# What ends or shortens backups without deleting one: a vault's access and lock, the plans, and the databases.
+# Setting a database's backup retention to 0 deletes its automated backups, and no condition key shows that.
+BACKUP_SETTINGS = [
+    "backup:DeleteBackupPlan",
+    "backup:DeleteBackupSelection",
+    "backup:DeleteBackupVaultAccessPolicy",
+    "backup:PutBackupVaultAccessPolicy",
+    "backup:PutBackupVaultLockConfiguration",
+    "backup:StopBackupJob",
+    "backup:UpdateBackupPlan",
+    "backup:UpdateRegionSettings",
+]
+# The parameter groups hold the database's audit settings. ADR-0017 forbids blue/green deployments.
+DATABASE_CHANGES = [
+    "rds:CreateBlueGreenDeployment",
+    "rds:DeleteDBCluster",
+    "rds:DeleteDBClusterGroup",
+    "rds:DeleteDBInstance",
+    "rds:DeleteGlobalCluster",
+    "rds:ModifyDBCluster",
+    "rds:ModifyDBClusterGroup",
+    "rds:ModifyDBClusterParameterGroup",
+    "rds:ModifyDBInstance",
+    "rds:ModifyDBParameterGroup",
+    "rds:ModifyGlobalCluster",
+    "rds:RemoveFromGlobalCluster",
+    "rds:ResetDBClusterParameterGroup",
+    "rds:ResetDBParameterGroup",
+    "rds:SwitchoverBlueGreenDeployment",
+]
+ARCHIVE_DELETION = [
+    "s3:BypassGovernanceRetention",
+    "s3:DeleteBucket",
+    "s3:DeleteObject*",
+    "s3:ReplicateDelete",
+    # To a key of a foreign account, for example.
+    "s3:UpdateObjectEncryption",
+]
+ARCHIVE_SETTINGS = [
+    "s3:DeleteBucketPolicy",
+    "s3:PauseReplication",
+    "s3:PutAccountPublicAccessBlock",
+    "s3:PutBucketAbac",
+    "s3:PutBucketAcl",
+    "s3:PutBucketLogging",
+    "s3:PutBucketObjectLockConfiguration",
+    "s3:PutBucketOwnershipControls",
+    "s3:PutBucketPolicy",
+    "s3:PutBucketPublicAccessBlock",
+    "s3:PutBucketVersioning",
+    "s3:PutEncryptionConfiguration",
+    "s3:PutLifecycleConfiguration",
+    "s3:PutObjectLegalHold",
+    "s3:PutObjectRetention",
+    "s3:PutReplicationConfiguration",
+]
+# Without its key an archive is as good as deleted.
+ARCHIVE_KEYS = ["kms:DeleteImportedKeyMaterial", "kms:DisableKey", "kms:PutKeyPolicy", "kms:ScheduleKeyDeletion"]
+
 
 def deny(sid: str, action: Any, condition: Any = None, resource: Any = "*") -> dict[str, Any]:
     body = {"Sid": sid, "Effect": "Deny", "Action": action, "Resource": resource}
     return body if condition is None else body | {"Condition": condition}
 
 
-def expected() -> list[dict[str, Any]]:
-    """The statements. A negated condition also matches when its key is missing."""
+def but(*roles: str) -> dict[str, Any]:
+    """Everybody except these roles, in any account. A negated condition also matches when its key is missing."""
+    return {"ArnNotLike": {"aws:PrincipalArn": list(roles)}}
+
+
+def platform() -> list[dict[str, Any]]:
+    """For every platform account, through the organisational unit that holds them."""
+
+    def only_none(service: str) -> dict[str, Any]:
+        return {"StringNotEquals": {f"{service}:DataRetentionMode": "none"}}
+
+    return [
+        deny("LogsDeletedOnlyByManagement", ["logs:DeleteLogGroup", "logs:DeleteLogStream"], but(PLATFORM_MANAGEMENT)),
+        deny("LogSettingsByOthers", LOG_SETTINGS, but(PLATFORM_DEPLOYER, PLATFORM_MANAGEMENT)),
+        deny("DetectionOffOnlyByManagement", DETECTION_OFF, but(PLATFORM_MANAGEMENT)),
+        deny("DetectionSettingsByOthers", DETECTION_SETTINGS, but(PLATFORM_DEPLOYER, PLATFORM_MANAGEMENT)),
+        deny("BedrockKeepsNoRequests", BEDROCK_KEEPING),
+        # Two endpoints with separate settings. A call that names no mode is denied as well.
+        deny("BedrockRetentionOnlyNone", [f"bedrock:{a}" for a in RETENTION_MODE], only_none("bedrock")),
+        deny("MantleRetentionOnlyNone", [f"bedrock-mantle:{a}" for a in RETENTION_MODE], only_none("bedrock-mantle")),
+        deny("GuardedRolesOnlyByManagement", ROLE_CHANGES, but(PLATFORM_MANAGEMENT), PLATFORM_ROLES),
+        deny("GuardedRolesNotTakenFromInside", "sts:AssumeRole", FROM_INSIDE, PLATFORM_ROLES),
+        deny("SignInProvidersOnlyByManagement", SIGN_IN_PROVIDERS, but(PLATFORM_MANAGEMENT)),
+        # A region that is switched off takes its keys, backups and detection with it; a new one has no detection.
+        deny("RegionsOnlyByManagement", ["account:DisableRegion", "account:EnableRegion"], but(PLATFORM_MANAGEMENT)),
+        deny("StayInTheOrganisation", ["account:CloseAccount", "organizations:LeaveOrganization"]),
+    ]
+
+
+def core_account() -> list[dict[str, Any]]:
+    """For each core account, besides platform() and the tenant-key guard, whose exceptions it protects."""
+    return [
+        deny("KeyRolesOnlyByManagement", ROLE_CHANGES, but(PLATFORM_MANAGEMENT), CORE_MANAGED_ROLES),
+        deny("DataRolesByOthers", ROLE_CHANGES, but(PLATFORM_DEPLOYER, PLATFORM_MANAGEMENT), CORE_DATA_ROLES),
+        deny("CoreRolesNotTakenFromInside", "sts:AssumeRole", FROM_INSIDE, [*CORE_MANAGED_ROLES, *CORE_DATA_ROLES]),
+        deny("BackupsDeletedOnlyByLifecycle", BACKUP_DELETION, but(BACKUP_LIFECYCLE)),
+        deny("BackupsNotShared", BACKUP_SHARING),
+        deny("BackupSettingsByOthers", BACKUP_SETTINGS, but(PLATFORM_DEPLOYER, PLATFORM_MANAGEMENT)),
+        deny("DatabaseChangesByOthers", DATABASE_CHANGES, but(PLATFORM_DEPLOYER, PLATFORM_MANAGEMENT)),
+    ]
+
+
+def log_archive() -> list[dict[str, Any]]:
+    """For the log-archive account, besides platform(). Expiry rules are not principals and keep working."""
+    return [
+        deny("ArchiveNotDeleted", ARCHIVE_DELETION),
+        deny("ArchiveSettingsByOthers", ARCHIVE_SETTINGS, but(PLATFORM_DEPLOYER)),
+        deny("ArchiveKeysOnlyByManagement", ARCHIVE_KEYS, but(PLATFORM_MANAGEMENT)),
+    ]
+
+
+def ci_account() -> list[dict[str, Any]]:
+    """For the CI account, besides platform(). A negated condition also matches when its key is missing."""
     ecr_roles = {"ArnNotEquals": {"aws:PrincipalArn": [*ecr.WRITERS, ecr.DEPLOYER]}}
     writers = {"ArnNotEquals": {"aws:PrincipalArn": ecr.WRITERS}}
     deployer = {"ArnNotEquals": {"aws:PrincipalArn": ecr.DEPLOYER}}
@@ -123,11 +421,20 @@ def expected() -> list[dict[str, Any]]:
     ]
 
 
-def check_policy(policy: dict[str, Any]) -> list[str]:
+# Name: the statements, and the placeholders the template may use. The file is <name>.json.
+POLICIES: dict[str, tuple[Callable[[], list[dict[str, Any]]], set[str]]] = {
+    "ci-account": (ci_account, {"ci_account_id", "registry_regions"}),
+    "core-account": (core_account, set()),
+    "log-archive": (log_archive, set()),
+    "platform": (platform, set()),
+}
+
+
+def check_policy(name: str, policy: dict[str, Any]) -> list[str]:
     errors = [] if policy.get("Version") == "2012-10-17" else ["Version must be 2012-10-17"]
     if extra := sorted(set(policy) - {"Version", "Statement"}):
         errors.append(f"unexpected policy members {extra}")
-    wanted = {s["Sid"]: s for s in expected()}
+    wanted = {s["Sid"]: s for s in POLICIES[name][0]()}
     seen: set[str] = set()
     for actual in kms.as_list(policy.get("Statement")):
         sid = actual.get("Sid")
@@ -145,21 +452,28 @@ def check_policy(policy: dict[str, Any]) -> list[str]:
 
 def lint(policy_dir: Path) -> list[str]:
     files = {p.name for p in policy_dir.glob("*.json")}
-    if files != {"manifest.json", FILE}:
-        return [f"the files must be manifest.json and {FILE}, found {sorted(files)}"]
+    wanted = {"manifest.json", *(f"{name}.json" for name in POLICIES)}
+    if files != wanted:
+        return [f"the files must be {sorted(wanted)}, found {sorted(files)}"]
     try:
         manifest = kms.load((policy_dir / "manifest.json").read_text(encoding="utf-8"))
-        text = (policy_dir / FILE).read_text(encoding="utf-8")
-        policy = kms.load(text)
     except kms.LintError as error:
-        return [str(error)]
+        return [f"manifest: {error}"]
     problems = []
-    if manifest["policies"] != {"ci-account": FILE}:
-        problems.append(f"manifest: policies must name only {FILE}")
-    if set(manifest["deploymentVariables"]) != VARIABLES:
-        problems.append(f"manifest: deploymentVariables must be {sorted(VARIABLES)}")
-    problems += [f"undeclared placeholder ${{{p}}}" for p in sorted(set(kms.PLACEHOLDER.findall(text)) - VARIABLES)]
-    return problems + check_policy(policy)
+    if manifest["policies"] != {name: sorted(variables) for name, (_, variables) in POLICIES.items()}:
+        problems.append("manifest: policies and their placeholders differ from scp_policy_lint.py")
+    for name, (_, variables) in POLICIES.items():
+        text = (policy_dir / f"{name}.json").read_text(encoding="utf-8")
+        errors = [
+            f"undeclared placeholder ${{{p}}}"
+            for p in sorted(set(kms.PLACEHOLDER.findall(text.replace(CALLERS_ACCOUNT, ""))) - variables)
+        ]
+        try:
+            errors += check_policy(name, kms.load(text))
+        except kms.LintError as error:
+            errors.append(str(error))
+        problems += [f"{name}: {error}" for error in errors]
+    return problems
 
 
 def main(argv: list[str]) -> int:
@@ -168,7 +482,7 @@ def main(argv: list[str]) -> int:
         print(f"scp-policy: {problem}", file=sys.stderr)
     if problems:
         return 1
-    print("scp-policy: the SCP of the CI account passes")
+    print(f"scp-policy: {len(POLICIES)} organisation rules pass")
     return 0
 
 

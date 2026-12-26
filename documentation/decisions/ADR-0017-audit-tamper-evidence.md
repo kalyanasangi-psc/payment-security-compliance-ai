@@ -1,6 +1,6 @@
 # ADR-0017 — Tamper-evident audit: Merkle batches anchored to Object Lock
 
-| Status | Proposed · rev 3 · 2026-11-30 (AR-28 applied); approved through Checkpoint B (D-03); amendment 1 approved 2026-12-01; amendment 2 approved 2026-12-16 (D-19), not yet implemented |
+| Status | Proposed · rev 3 · 2026-11-30 (AR-28 applied); approved through Checkpoint B (D-03); amendment 1 approved 2026-12-01; amendment 2 approved 2026-12-16 (D-19), not yet implemented; amendment 3 approved 2026-12-26 |
 |---|---|
 | Sources | P04-S21, P12-S62, M-15, M-05 |
 
@@ -656,3 +656,20 @@ Not yet built:
    **15 minutes** (point 5), to be confirmed against the engine's measured lag in the account.
 
 The gate 7 wording of point 16 is approved and added to RELEASE_GATES.
+
+## Amendment 3 — The organisation rules for backups and the log archive (approved 2026-12-26)
+
+Approved by the product owner with ADR-0014 amendment 1; not attached yet. It gives amendment 2 its SCPs.
+
+- **The lifecycle role** of amendment 2, point 5 is called `psc-backup-lifecycle`. In a core account only it deletes snapshots, automated backups and recovery points, or shortens their
+  life. It changes only from the management account. Nobody shares a snapshot with another account or exports it to a bucket.
+  Backup plans, vault locks and the databases themselves change only through `psc-iac-deployer` or the management account.
+- **Copies to another account** by AWS Backup are possible only if the management account switches on cross-account backup. It must stay off.
+- **The log archive** (amendment 2, point 12). Nobody in the account deletes objects or buckets, bypasses a lock, or changes which key encrypts an object. Bucket policy, expiry rules, versioning, replication and lock
+  settings change only through `psc-iac-deployer`. Its keys are disabled, deleted or given another policy only from the management account.
+- **Development buckets** are emptied by their expiry rules, not by a caller.
+- **Left to the bucket policy,** in the later `log-archive` module: refusing `PutObject` without `If-None-Match: *`, and delete-marker replication. Expiry rules must not select objects by tag, because
+  administrators can still set tags. The SCP does not reach writers from other accounts.
+- **To try in a test account:** which role AWS Backup uses to delete an expired recovery point. If it is ours, it must be `psc-backup-lifecycle`.
+- **Deleting a whole database** can take its automated backups with it. Only `psc-iac-deployer` and the management account can do it; the later `data` module must also set deletion protection.
+  Its backup selections must name resources and not go by tag, because removing a tag would end the backups.

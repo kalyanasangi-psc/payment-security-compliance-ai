@@ -1,4 +1,4 @@
-"""Tests for the linter of the CI account's SCP and its render check (standard library only; run with python3 -I)."""
+"""Tests for the linter of the organisation rules and its render check (standard library only; run with python3 -I)."""
 
 from __future__ import annotations
 
@@ -8,7 +8,7 @@ import shutil
 import sys
 import tempfile
 import unittest
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from fnmatch import fnmatchcase
 from pathlib import Path
 from typing import Any
@@ -45,36 +45,84 @@ PutRegistryPolicy PutSigningConfiguration ReplicateImage ReplicateImageDelete Up
 UpdateRepositoryCreationTemplate""".split()
 
 
-def filled() -> str:
-    text = (scp.DEFAULT_DIR / scp.FILE).read_text()
-    return text.replace("${ci_account_id}", "3" * 12).replace("${registry_regions}", 'eu-central-1", "eu-west-1')
+# What AWS lists, so that a misspelt action or one that AWS adds later is noticed.
+AWS: dict[str, Any] = json.loads((Path(__file__).parent / "data" / "aws_actions.json").read_text())
+ACTIONS: dict[str, list[str]] = AWS["actions"]
+GUARD = scp.kms.DEFAULT_DIR / "scp-tenant-key-guard.json"
 
 
-def denied(who: str, action: str, region: str = "eu-west-1", resource: str = "*") -> bool:
-    """Whether the policy denies the call. Ours, not AWS's, and only for the operators this policy uses."""
-    context = {"aws:PrincipalArn": who, "aws:RequestedRegion": region}
-    for statement in json.loads(filled())["Statement"]:
-        if statement["Effect"] != "Deny" or set(statement) - {"Sid", "Effect", "Action", "Resource", "Condition"}:
-            raise ValueError("the evaluator does not know this statement")
-        actions, resources = scp.kms.as_list(statement["Action"]), scp.kms.as_list(statement["Resource"])
-        applies = any(fnmatchcase(action.lower(), a.lower()) for a in actions) and ("*" in resources or resource in resources)
-        for operator, keys in statement.get("Condition", {}).items():
-            if operator not in ("ArnNotEquals", "StringNotEquals"):
-                raise ValueError("the evaluator does not know this operator")
-            applies = applies and all(context[key] not in scp.kms.as_list(values) for key, values in keys.items())
-        if applies:
-            return True
+def filled(name: str) -> str:
+    text = GUARD.read_text() if name == "tenant-keys" else (scp.DEFAULT_DIR / f"{name}.json").read_text()
+    for placeholder, value in (("ci_account_id", "3" * 12), ("core_account_id", "1" * 12), ("dr_region", "eu-west-1")):
+        text = text.replace(f"${{{placeholder}}}", value)
+    return text.replace("${registry_regions}", 'eu-central-1", "eu-west-1').replace("$${", "${")
+
+
+def arn_like(value: str, pattern: str) -> bool:
+    """AWS compares the six parts of an ARN one by one, so a star does not reach across a colon."""
+    parts, patterns = value.split(":", 5), pattern.split(":", 5)
+    return len(parts) == len(patterns) and all(fnmatchcase(a, b) for a, b in zip(parts, patterns, strict=True))
+
+
+def holds(operator: str, actual: Any, wanted: list[str]) -> bool:
+    """One condition. A missing key fails a positive comparison and satisfies a negated one."""
+    equal = {"StringEquals": str.__eq__, "ArnEquals": arn_like, "ArnLike": arn_like}
+    if operator == "ForAnyValue:StringEquals":
+        return any(value in wanted for value in actual or [])
+    if operator.endswith("IfExists"):
+        return actual is None or holds(operator.removesuffix("IfExists"), actual, wanted)
+    positive = operator.replace("Not", "")
+    if positive not in equal:
+        raise ValueError(f"the evaluator does not know {operator}")
+    matches = actual is not None and any(equal[positive](actual, value) for value in wanted)
+    return matches != ("Not" in operator)
+
+
+def resolved(value: str, keys: dict[str, Any]) -> str:
+    """Fills the one variable of AWS's that the rules use, and refuses any other."""
+    value = value.replace("${aws:PrincipalAccount}", keys["aws:PrincipalAccount"])
+    if "${" in value:
+        raise ValueError(f"the evaluator does not know {value}")
+    return value
+
+
+def denied(names: Iterable[str], who: str, action: str, resource: str = "*", **context: Any) -> bool:
+    """Whether one of the policies denies the call. Ours, not AWS's."""
+    keys = {"aws:PrincipalArn": who, "aws:RequestedRegion": "eu-west-1"}
+    keys |= {"aws:PrincipalAccount": who.split(":")[4]}
+    if resource.startswith("arn:"):
+        keys["aws:ResourceAccount"] = resource.split(":")[4]
+    keys |= context.pop("keys", {})
+    if context:
+        raise ValueError("unknown argument")
+    for name in names:
+        for statement in json.loads(filled(name))["Statement"]:
+            if statement["Effect"] != "Deny" or set(statement) - {"Sid", "Effect", "Action", "Resource", "Condition"}:
+                raise ValueError("the evaluator does not know this statement")
+            conditions = [
+                holds(operator, keys.get(key), [resolved(value, keys) for value in scp.kms.as_list(wanted)])
+                for operator, body in statement.get("Condition", {}).items()
+                for key, wanted in body.items()
+            ]
+            if (
+                any(fnmatchcase(action.lower(), a.lower()) for a in scp.kms.as_list(statement["Action"]))
+                and any(r == "*" or fnmatchcase(resource, r) for r in scp.kms.as_list(statement["Resource"]))
+                and all(conditions)
+            ):
+                return True
     return False
 
 
-class DecisionTableTest(unittest.TestCase):
+class CiAccountTest(unittest.TestCase):
     def check(self, action: str, allowed: list[str], **where: str) -> None:
         for who in EVERYBODY:
             with self.subTest(action=action, who=who):
-                self.assertEqual(denied(who, action, **where), who not in allowed)
+                region = {"aws:RequestedRegion": where.get("region", "eu-west-1")}
+                resource = where.get("resource", "*")
+                self.assertEqual(denied(["ci-account"], who, action, resource, keys=region), who not in allowed)
 
     def test_every_ecr_action_in_the_registrys_regions(self) -> None:
-        self.assertEqual(len({*READ, *PUSH, *ADMINISTRATION, *NOBODY}), 27 + 4 + 24 + 10)
+        self.assertEqual(sorted([*READ, *PUSH, *ADMINISTRATION, *NOBODY]), ACTIONS["ecr"])
         for region in ("eu-central-1", "eu-west-1"):
             for actions, allowed in (
                 (READ, EVERYBODY),
@@ -94,7 +142,7 @@ class DecisionTableTest(unittest.TestCase):
     def test_calls_that_aws_may_add(self) -> None:
         for action in ("ecr:PutSomethingNew", "ecr:CreateSomethingNew", "ecr:UpdateSomethingNew"):
             for who in OTHERS:
-                self.assertTrue(denied(who, action))
+                self.assertTrue(denied(["ci-account"], who, action))
 
     def test_guarded_roles(self) -> None:
         changes = """AttachRolePolicy CreateRole DeleteRole DeleteRolePermissionsBoundary DeleteRolePolicy DetachRolePolicy
@@ -126,6 +174,282 @@ class DecisionTableTest(unittest.TestCase):
             self.check(action, EVERYBODY, region="us-east-1")
 
 
+CORE = "arn:aws:iam::" + "1" * 12
+CORE_ROLES = {
+    name: f"{CORE}:role/{role}"
+    for name, role in {
+        "management": "OrganizationAccountAccessRole",
+        "deployer": "psc-iac-deployer",
+        "key_admin": "psc-key-admin",
+        "pack_signing": "psc-pack-signing-service",
+        "offboarding": "psc-tenant-offboarding",
+        "provisioner": "psc-tenant-key-provisioner",
+        "core": "psc-core",
+        "dlp": "psc-dlp-stage",
+        "backup": "psc-backup-lifecycle",
+        "ai": "psc-ai-orchestrator",
+        "admin": "Admin",
+        "path": "x/psc-iac-deployer",
+        "longer": "psc-iac-deployer-2",
+    }.items()
+} | {"root": f"{CORE}:root", "user": f"{CORE}:user/psc-iac-deployer"}
+KIND = {"core": ["platform", "core-account", "tenant-keys"], "other": ["platform"], "archive": ["platform", "log-archive"]}
+
+# Written out here, not taken from the linter. What is in neither list stays open to everybody.
+MANAGEMENT_ONLY = {
+    "logs": "DeleteLogGroup DeleteLogStream",
+    "ec2": "DeleteFlowLogs",
+    "route53resolver": "DeleteResolverQueryLogConfig DisassociateResolverQueryLogConfig",
+    "access-analyzer": "DeleteAnalyzer DeleteServiceLinkedAnalyzer",
+    "cloudtrail": "DeleteEventDataStore DeleteTrail StopEventDataStoreIngestion StopLogging",
+    "config": """DeleteConfigRule DeleteConfigurationRecorder DeleteConformancePack DeleteDeliveryChannel DeleteEvaluationResults
+    DeleteOrganizationConfigRule DeleteOrganizationConformancePack DeleteServiceLinkedConfigurationRecorder
+    DisassociateResourceTypes StopConfigurationRecorder""",
+    "guardduty": """DeleteDetector DeleteMalwareProtectionPlan DeleteMembers DeletePublishingDestination
+    DisableOrganizationAdminAccount DisassociateFromAdministratorAccount DisassociateFromMasterAccount DisassociateMembers
+    StopMonitoringMembers""",
+    "securityhub": """BatchDisableStandards DeleteMembers DisableImportFindingsForProduct DisableOrganizationAdminAccount
+    DisableSecurityHub DisableSecurityHubFeatureV2 DisableSecurityHubV2 DisassociateFromAdministratorAccount
+    DisassociateFromMasterAccount DisassociateMembers""",
+}
+DEPLOYER_TOO = {
+    "logs": """AssociateKmsKey AssociateSourceToS3TableIntegration CreateDelivery CreateExportTask CreateLogDelivery
+    CreateScheduledQuery IntegrateWithDataset IntegrateWithS3Table Link PutBearerTokenAuthentication PutIntegration
+    UpdateScheduledQuery DeleteAccountPolicy DeleteDataProtectionPolicy DeleteDelivery
+    DeleteDeliveryDestination DeleteDeliveryDestinationPolicy
+    DeleteDeliverySource DeleteDestination DeleteLogDelivery DeleteMetricFilter DeletePipelineRule DeleteResourcePolicy
+    DeleteRetentionPolicy DeleteSubscriptionFilter DeleteTransformer DisassociateKmsKey
+    DisassociateSourceFromS3TableIntegration PutAccountPolicy PutDataProtectionPolicy PutDeliveryDestination
+    PutDeliveryDestinationPolicy PutDeliverySource PutDestination PutDestinationPolicy PutLogGroupDeletionProtection
+    PutMetricFilter PutPipelineRule PutResourcePolicy PutRetentionPolicy PutStorageTierPolicy PutSubscriptionFilter
+    PutTransformer UpdateDeliveryConfiguration UpdateLogDelivery""",
+    "ec2": "",
+    "route53resolver": "PutResolverQueryLogConfigPolicy",
+    "access-analyzer": "ApplyArchiveRule CreateArchiveRule DeleteArchiveRule UpdateAnalyzer UpdateArchiveRule",
+    "cloudtrail": """DeleteResourcePolicy PutEventConfiguration PutEventSelectors PutInsightSelectors PutResourcePolicy
+    UpdateEventDataStore UpdateTrail""",
+    "config": """DeleteAggregationAuthorization DeleteConfigurationAggregator DeleteRemediationConfiguration
+    PutConfigurationAggregator PutRemediationConfigurations PutRemediationExceptions
+    DeleteRetentionConfiguration PutConfigRule PutConfigurationRecorder PutConformancePack
+    PutDeliveryChannel
+    PutOrganizationConfigRule PutOrganizationConformancePack PutRetentionConfiguration""",
+    "guardduty": """CreateFilter CreateIPSet CreateTrustedEntitySet DeleteCustomDetectionRuleAssociation
+    DeleteCustomDetectionRuleOrgConfiguration DeleteFilter DeleteIPSet DeleteThreatEntitySet DeleteThreatIntelSet
+    DeleteTrustedEntitySet UpdateCustomDetectionRuleAssociation UpdateCustomDetectionRuleOrgConfiguration UpdateDetector
+    UpdateFilter UpdateIPSet UpdateMalwareProtectionPlan UpdateMalwareScanSettings UpdateMemberDetectors
+    UpdateOrganizationConfiguration UpdatePublishingDestination UpdateThreatEntitySet UpdateThreatIntelSet
+    UpdateTrustedEntitySet""",
+    "securityhub": """CreateConfigurationPolicy PutCSPMOrganizationsImportStatus StartConfigurationPolicyAssociation
+    UpdateFindings BatchDeleteAutomationRules BatchUpdateAutomationRules BatchUpdateStandardsControlAssociations
+    CreateAutomationRule CreateAutomationRuleV2 DeleteAggregatorV2 DeleteAutomationRuleV2 DeleteConfigurationPolicy
+    DeleteFindingAggregator StartConfigurationPolicyDisassociation UpdateAggregatorV2 UpdateAutomationRuleV2
+    UpdateConfigurationPolicy UpdateFindingAggregator UpdateOrganizationConfiguration UpdateSecurityControl
+    UpdateSecurityHubConfiguration UpdateSecurityHubV2 UpdateStandardsControl""",
+}
+ROLE_CHANGES = """AttachRolePolicy CreateRole DeleteRole DeleteRolePermissionsBoundary DeleteRolePolicy DetachRolePolicy PassRole
+PutRolePermissionsBoundary PutRolePolicy TagRole UntagRole UpdateAssumeRolePolicy UpdateRole UpdateRoleDescription""".split()
+BACKUP_DELETION = """backup:DeleteBackupVault backup:DeleteBackupVaultLockConfiguration backup:DeleteRecoveryPoint
+backup:DisassociateRecoveryPoint backup:DisassociateRecoveryPointFromParent backup:DisassociateBackupVaultMpaApprovalTeam
+backup:UpdateRecoveryPointLifecycle rds:DeleteDBClusterAutomatedBackup rds:DeleteDBClusterGroupAutomatedBackup
+rds:DeleteDBClusterGroupSnapshot rds:DeleteDBClusterSnapshot rds:DeleteDBInstanceAutomatedBackup rds:DeleteDBSnapshot
+rds:StopDBInstanceAutomatedBackupsReplication""".split()
+BACKUP_SHARING = """backup:CreateBackupAccessPoint rds:CreateIntegration
+backup:AssociateBackupVaultMpaApprovalTeam backup:PutBackupVaultSharingPolicy
+    rds:ModifyDBClusterSnapshotAttribute rds:ModifyDBSnapshotAttribute
+rds:StartExportTask""".split()
+
+BACKUP_SETTINGS = """backup:StopBackupJob rds:CreateBlueGreenDeployment rds:SwitchoverBlueGreenDeployment
+rds:RemoveFromGlobalCluster rds:ModifyDBParameterGroup rds:ModifyDBClusterParameterGroup rds:ResetDBParameterGroup
+rds:ResetDBClusterParameterGroup
+backup:DeleteBackupPlan backup:DeleteBackupSelection backup:DeleteBackupVaultAccessPolicy
+backup:PutBackupVaultAccessPolicy backup:PutBackupVaultLockConfiguration backup:UpdateBackupPlan
+backup:UpdateRegionSettings rds:DeleteDBCluster rds:DeleteDBClusterGroup rds:DeleteDBInstance rds:DeleteGlobalCluster
+rds:ModifyDBCluster rds:ModifyDBClusterGroup rds:ModifyDBInstance rds:ModifyGlobalCluster""".split()
+PROVIDER_CHANGES = """AddClientIDToOpenIDConnectProvider CreateOpenIDConnectProvider CreateSAMLProvider
+DeleteOpenIDConnectProvider DeleteSAMLProvider RemoveClientIDFromOpenIDConnectProvider TagOpenIDConnectProvider
+TagSAMLProvider UntagOpenIDConnectProvider UntagSAMLProvider UpdateOpenIDConnectProvider
+UpdateOpenIDConnectProviderThumbprint
+UpdateSAMLProvider""".split()
+ARCHIVE_DELETION = """BypassGovernanceRetention DeleteBucket DeleteObject DeleteObjectAnnotation DeleteObjectTagging
+DeleteObjectVersion DeleteObjectVersionAnnotation DeleteObjectVersionTagging ReplicateDelete UpdateObjectEncryption""".split()
+ARCHIVE_SETTINGS = """DeleteBucketPolicy PauseReplication PutAccountPublicAccessBlock PutBucketAbac PutBucketAcl
+PutBucketLogging PutBucketObjectLockConfiguration PutBucketOwnershipControls PutBucketPolicy PutBucketPublicAccessBlock
+PutBucketVersioning PutEncryptionConfiguration PutLifecycleConfiguration PutObjectLegalHold PutObjectRetention
+PutReplicationConfiguration""".split()
+ARCHIVE_KEYS = ["DeleteImportedKeyMaterial", "DisableKey", "PutKeyPolicy", "ScheduleKeyDeletion"]
+BEDROCK_KEEPING = """PutAccountDataRetentionStorage PutModelInvocationLoggingConfiguration
+PutOrganizationDataRetentionStorage PutProjectDataRetentionStorage""".split()
+RETENTION_MODE = ["CreateProject", "PutAccountDataRetention", "UpdateProject"]
+
+
+class PlatformAccountsTest(unittest.TestCase):
+    """What the rules mean together, for the accounts they are attached to."""
+
+    def check(self, kinds: Iterable[str], action: str, allowed: Iterable[str], resource: str = "*", **keys: Any) -> None:
+        for kind in kinds:
+            for name, who in CORE_ROLES.items():
+                with self.subTest(kind=kind, action=action, who=name, resource=resource, keys=keys):
+                    self.assertEqual(denied(KIND[kind], who, action, resource, keys=keys), name not in allowed)
+
+    def test_logs_and_detection(self) -> None:
+        for service, text in MANAGEMENT_ONLY.items():
+            managed, deployed = set(text.split()), set(DEPLOYER_TOO[service].split())
+            self.assertEqual((managed | deployed) - set(ACTIONS[service]), set())
+            for action in ACTIONS[service]:
+                allowed = ["management"] if action in managed else CORE_ROLES
+                self.check(KIND, f"{service}:{action}", ["management", "deployer"] if action in deployed else allowed)
+
+    def test_bedrock_keeps_nothing(self) -> None:
+        for service in ("bedrock", "bedrock-mantle"):
+            for action in set(ACTIONS[service]) - set(RETENTION_MODE):
+                self.check(
+                    ["core"], f"{service}:{action}", [] if service == "bedrock" and action in BEDROCK_KEEPING else CORE_ROLES
+                )
+            key = f"{service}:DataRetentionMode"
+            for action in RETENTION_MODE:
+                self.check(KIND, f"{service}:{action}", [])
+                self.check(KIND, f"{service}:{action}", CORE_ROLES, **{key: "none"})
+                for mode in ("default", "aws_review", "provider_data_share", "inherit"):
+                    self.check(KIND, f"{service}:{action}", [], **{key: mode})
+        for action in ("bedrock:DeleteModelInvocationLoggingConfiguration", "bedrock:InvokeModel"):
+            self.check(KIND, action, CORE_ROLES)
+
+    def test_guarded_roles(self) -> None:
+        by_management = ["deployer", "key_admin", "pack_signing", "management"]
+        for change in ROLE_CHANGES:
+            self.assertIn(change, ACTIONS["iam"])
+            for role in by_management:
+                self.check(KIND, f"iam:{change}", ["management"], CORE_ROLES[role])
+            for role in ("offboarding", "provisioner", "backup"):
+                self.check(["core"], f"iam:{change}", ["management"], CORE_ROLES[role])
+            for role in ("core", "dlp"):
+                self.check(["core"], f"iam:{change}", ["management", "deployer"], CORE_ROLES[role])
+            self.check(KIND, f"iam:{change}", CORE_ROLES, CORE_ROLES["admin"])
+        for role in by_management:
+            self.check(KIND, "sts:AssumeRole", [], CORE_ROLES[role])
+        for role in ("offboarding", "provisioner", "backup", "core", "dlp"):
+            self.check(["core"], "sts:AssumeRole", [], CORE_ROLES[role])
+        self.check(KIND, "sts:AssumeRole", CORE_ROLES, CORE_ROLES["admin"])
+        for service in ("account", "organizations"):
+            for action in ACTIONS[service]:
+                closing = f"{service}:{action}" in ("account:CloseAccount", "organizations:LeaveOrganization")
+                allowed = ["management"] if action in ("DisableRegion", "EnableRegion") else CORE_ROLES
+                self.check(KIND, f"{service}:{action}", [] if closing else allowed)
+        for action in PROVIDER_CHANGES:
+            self.check(KIND, f"iam:{action}", ["management"])
+
+    def test_taking_roles_across_accounts(self) -> None:
+        """The rules cover the caller's own account. The trust policy decides about callers from other accounts."""
+        jenkins = f"arn:aws:iam::{'3' * 12}:role/jenkins"
+        for name in ("deployer", "key_admin", "pack_signing", "management", "core", "offboarding", "backup"):
+            self.assertFalse(denied(["platform", "ci-account"], jenkins, "sts:AssumeRole", CORE_ROLES[name]), name)
+            other = CORE_ROLES[name].replace("1" * 12, "2" * 12)
+            self.check(["core"], "sts:AssumeRole", CORE_ROLES, other)
+            # Without the key it is not known whose role it is.
+            self.check(["core"], "sts:AssumeRole", [], CORE_ROLES[name], **{"aws:ResourceAccount": None})
+
+    def test_backups(self) -> None:
+        for service in ("backup", "rds"):
+            for name in ACTIONS[service]:
+                action = f"{service}:{name}"
+                allowed: Iterable[str] = CORE_ROLES
+                if action in BACKUP_DELETION:
+                    allowed = ["backup"]
+                elif action in BACKUP_SHARING:
+                    allowed = []
+                elif action in BACKUP_SETTINGS:
+                    allowed = ["deployer", "management"]
+                self.check(["core"], action, allowed)
+                self.check(["other"], action, CORE_ROLES)
+
+    def test_log_archive(self) -> None:
+        self.assertEqual({*ARCHIVE_DELETION, *ARCHIVE_SETTINGS} - set(ACTIONS["s3"]), set())
+        for action in ACTIONS["s3"]:
+            allowed = [] if action in ARCHIVE_DELETION else ["deployer"] if action in ARCHIVE_SETTINGS else CORE_ROLES
+            self.check(["archive"], f"s3:{action}", allowed)
+            self.check(["other"], f"s3:{action}", CORE_ROLES)
+        for action in ACTIONS["kms"]:
+            self.check(["archive"], f"kms:{action}", ["management"] if action in ARCHIVE_KEYS else CORE_ROLES)
+
+    def test_customers_keys(self) -> None:
+        tenant = {"aws:ResourceTag/psc:key-class": "tenant"}
+        crypto = """Encrypt Decrypt ReEncryptFrom ReEncryptTo GenerateDataKey GenerateDataKeyWithoutPlaintext GenerateDataKeyPair
+        GenerateDataKeyPairWithoutPlaintext GenerateMac VerifyMac DeriveSharedSecret""".split()
+        offboarding = """ScheduleKeyDeletion CancelKeyDeletion DisableKey PutKeyPolicy DisableKeyRotation ImportKeyMaterial
+        DeleteImportedKeyMaterial UpdatePrimaryRegion CreateGrant CreateAlias UpdateAlias DeleteAlias""".split()
+        everybody = set(CORE_ROLES) - {"ai"}
+        for action in ACTIONS["kms"]:
+            allowed: Iterable[str] = everybody
+            if action in crypto:
+                allowed = ["core", "dlp"]
+            elif action in offboarding:
+                allowed = ["offboarding"]
+            elif action == "ReplicateKey":
+                allowed = []  # without the region and the tag
+            self.check(["core"], f"kms:{action}", allowed, **tenant)
+            # Other keys have their own key policies.
+            self.check(["core"], f"kms:{action}", CORE_ROLES, **{"aws:ResourceTag/psc:key-class": "service"})
+        for region, tag, allowed in (("eu-west-1", "tenant", everybody), ("us-east-1", "tenant", []), ("eu-west-1", "x", [])):
+            keys = {"kms:ReplicaRegion": region, "aws:RequestTag/psc:key-class": tag}
+            self.check(["core"], "kms:ReplicateKey", allowed, **tenant, **keys)
+        for tags, allowed in ((["psc:key-class", "a"], []), (["a"], everybody)):
+            self.check(["core"], "kms:UntagResource", allowed, **tenant, **{"aws:TagKeys": tags})
+
+    def test_every_action_is_decided(self) -> None:
+        """A new action of AWS's must be denied or judged harmless; it must not pass unnoticed."""
+        decided = {service: {*text.split(), *DEPLOYER_TOO[service].split()} for service, text in MANAGEMENT_ONLY.items()}
+        decided |= {
+            "account": {"CloseAccount", "DisableRegion", "EnableRegion"},
+            "organizations": {"LeaveOrganization"},
+            "sts": {"AssumeRole"},
+            "iam": {*ROLE_CHANGES, *PROVIDER_CHANGES},
+            "s3": {*ARCHIVE_DELETION, *ARCHIVE_SETTINGS},
+            "kms": set(ARCHIVE_KEYS),
+            "bedrock": {*BEDROCK_KEEPING, *RETENTION_MODE},
+            "bedrock-mantle": set(RETENTION_MODE),
+        }
+        for service in ("backup", "rds"):
+            actions = [*BACKUP_DELETION, *BACKUP_SHARING, *BACKUP_SETTINGS]
+            decided[service] = {a.split(":")[1] for a in actions if a.startswith(f"{service}:")}
+        self.assertEqual(set(AWS["open"]), set(ACTIONS) - {"ecr", "ecr-public"})
+        for service, opened in AWS["open"].items():
+            with self.subTest(service=service):
+                self.assertEqual(sorted([*opened, *decided[service]]), ACTIONS[service])
+                for action in opened:
+                    for kind, names in KIND.items():
+                        self.assertFalse(
+                            denied(names, CORE_ROLES["admin"], f"{service}:{action}", CORE_ROLES["admin"]), (kind, action)
+                        )
+
+    def test_condition_keys_exist(self) -> None:
+        """A key that AWS does not know for an action would make a negated condition deny everybody."""
+        seen = 0
+        for name in (*scp.POLICIES, "tenant-keys"):
+            for statement in json.loads(filled(name))["Statement"]:
+                keys = [k for body in statement.get("Condition", {}).values() for k in body if not k.startswith("aws:")]
+                for key in keys:
+                    for action in scp.kms.as_list(statement["Action"]):
+                        self.assertIn(key, AWS["condition_keys"][action])
+                        seen += 1
+        self.assertEqual(seen, 7)
+
+    def test_the_module_attaches_what_it_lists(self) -> None:
+        """Policy IDs are unknown in a plan, so the module's own tests cannot see a mix-up here."""
+        code = (scp.DEFAULT_DIR.parents[1] / "modules" / "org-guardrails" / "main.tf").read_text()
+        self.assertRegex(
+            code, r"for_each += local\.attachments\n +policy_id += aws_organizations_policy\.this\[each\.value\.policy\]\.id\n"
+        )
+
+    def test_every_action_exists(self) -> None:
+        reads = {"iam:PassRole", "organizations:LeaveOrganization"}
+        for name in (*scp.POLICIES, "tenant-keys"):
+            for statement in json.loads(filled(name))["Statement"]:
+                for action in scp.kms.as_list(statement["Action"]):
+                    service, pattern = action.split(":")
+                    known = any(fnmatchcase(listed, pattern) for listed in ACTIONS[service])
+                    self.assertTrue(known or action in reads, f"{name}: AWS does not list {action}")
+
+
 class ScpPolicyLintTest(unittest.TestCase):
     def setUp(self) -> None:
         self.dir = Path(self.enterContext(tempfile.TemporaryDirectory())) / "scp"
@@ -145,9 +469,14 @@ class ScpPolicyLintTest(unittest.TestCase):
         self.assertEqual(scp.lint(scp.DEFAULT_DIR), [])
 
     def test_every_statement_is_required_and_exact(self) -> None:
-        path = self.dir / scp.FILE
+        for name, count in (("ci-account", 9), ("core-account", 7), ("log-archive", 3), ("platform", 12)):
+            with self.subTest(name=name):
+                self.check_exact(name, count)
+
+    def check_exact(self, name: str, count: int) -> None:
+        path = self.dir / f"{name}.json"
         original = json.loads(path.read_text())
-        self.assertEqual(len(original["Statement"]), 9)
+        self.assertEqual(len(original["Statement"]), count)
         for i, statement in enumerate(original["Statement"]):
             sid = statement["Sid"]
             for change in (
@@ -159,39 +488,44 @@ class ScpPolicyLintTest(unittest.TestCase):
                 changed = copy.deepcopy(original)
                 change(changed["Statement"][i])
                 path.write_text(json.dumps(changed))
-                self.assert_problem(f"{sid}: not one of the exact statements")
+                self.assert_problem(f"{name}: {sid}: not one of the exact statements")
             removed = copy.deepcopy(original)
             del removed["Statement"][i]
             path.write_text(json.dumps(removed))
-            self.assert_problem(f"missing statement {sid}")
+            self.assert_problem(f"{name}: missing statement {sid}")
+        path.write_text(json.dumps(original))
+        self.assertEqual(scp.lint(self.dir), [])
 
     def test_another_excepted_role(self) -> None:
         def add(policy: Any) -> None:
             policy["Statement"][5]["Condition"]["ArnNotEquals"]["aws:PrincipalArn"] = [scp.MANAGEMENT, scp.ecr.DEPLOYER]
 
-        self.edit(scp.FILE, add)
-        self.assert_problem("GuardedRolesOnlyByManagement: not one of the exact")
+        self.edit("ci-account.json", add)
+        self.assert_problem("ci-account: GuardedRolesOnlyByManagement: not one of the exact")
+        shutil.copyfile(self.dir / "log-archive.json", self.dir / "core-account.json")
+        self.assert_problem("core-account: missing statement KeyRolesOnlyByManagement")
 
     def test_extra_statement_and_size(self) -> None:
-        self.edit(scp.FILE, lambda p: p["Statement"].append(scp.deny("Extra", ["s3:*"] * 2000)))
+        self.edit("ci-account.json", lambda p: p["Statement"].append(scp.deny("Extra", ["s3:*"] * 2000)))
         self.assert_problem("Extra: not one of the exact")
         self.assert_problem("more than AWS's limit")
 
     def test_stars_only_at_the_end(self) -> None:
-        for statement in scp.expected():
-            for action in scp.kms.as_list(statement["Action"]):
-                self.assertNotRegex(action, r"[*?].")
+        for build, _ in scp.POLICIES.values():
+            for statement in build():
+                for action in scp.kms.as_list(statement["Action"]):
+                    self.assertNotRegex(action, r"[*?].")
 
     def test_manifest_placeholders_and_files(self) -> None:
         for change, message in (
-            ({"policies": {"ci-account": "other.json"}}, "policies must name only"),
-            ({"deploymentVariables": []}, "deploymentVariables must be"),
+            ({"policies": {"ci-account": []}}, "policies and their placeholders differ"),
+            ({"policies": {}}, "policies and their placeholders differ"),
         ):
             original = (self.dir / "manifest.json").read_text()
             self.edit("manifest.json", lambda m, c=change: m.update(c))
             self.assert_problem(message)
             (self.dir / "manifest.json").write_text(original)
-        path = self.dir / scp.FILE
+        path = self.dir / "ci-account.json"
         text = path.read_text()
         path.write_text(text.replace("${ci_account_id}", "${core_account_id}"))
         self.assert_problem("undeclared placeholder ${core_account_id}")
@@ -204,11 +538,31 @@ class ScpPolicyLintTest(unittest.TestCase):
 
 class ScpRenderCheckTest(unittest.TestCase):
     def test_rendering(self) -> None:
-        text = json.dumps(json.loads(filled()))
-        self.assertEqual(render.problems(text), [])
-        for old, new in (("3" * 12, "4" * 12), ("eu-west-1", "us-east-1"), ("3" * 12, "${ci_account_id}"), ("Deny", "Allow")):
-            self.assertTrue(render.problems(text.replace(old, new)))
-        self.assertIn("limit", render.problems(text + " " * scp.MAX_LENGTH)[0])
+        good = render.expected()
+        self.assertEqual(
+            sorted(good),
+            ["ci-account", "core-account", "log-archive", "platform", f"tenant-keys-{'1' * 12}", f"tenant-keys-{'2' * 12}"],
+        )
+        self.assertEqual(render.problems({name: json.dumps(policy) for name, policy in good.items()}), [])
+        guard = f"tenant-keys-{'1' * 12}"
+        for name, old, new in (
+            ("ci-account", "3" * 12, "4" * 12),
+            ("ci-account", "3" * 12, "${ci_account_id}"),
+            ("platform", "Deny", "Allow"),
+            (guard, "eu-west-1", "us-west-2"),
+            (guard, "1" * 12, "2" * 12),
+        ):
+            text = {n: json.dumps(policy) for n, policy in good.items()}
+            self.assertIn(old, text[name])
+            text[name] = text[name].replace(old, new)
+            self.assertEqual(len(render.problems(text)), 1, (name, old, new))
+        text = {name: json.dumps(policy) for name, policy in good.items()}
+        text["platform"], text["log-archive"] = text["log-archive"], text["platform"]
+        self.assertEqual(len(render.problems(text)), 2)
+        text = {name: json.dumps(policy) for name, policy in good.items()}
+        self.assertIn("limit", render.problems(text | {"platform": " " * (scp.MAX_LENGTH + 1)})[0])
+        del text["platform"]
+        self.assertIn("rendered", render.problems(text)[0])
 
 
 if __name__ == "__main__":

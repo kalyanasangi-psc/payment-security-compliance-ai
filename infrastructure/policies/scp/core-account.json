@@ -1,0 +1,169 @@
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "KeyRolesOnlyByManagement",
+      "Effect": "Deny",
+      "Action": [
+        "iam:Attach*",
+        "iam:Create*",
+        "iam:Delete*",
+        "iam:Detach*",
+        "iam:PassRole",
+        "iam:Put*",
+        "iam:Tag*",
+        "iam:Untag*",
+        "iam:Update*"
+      ],
+      "Resource": [
+        "arn:aws:iam::*:role/psc-tenant-offboarding",
+        "arn:aws:iam::*:role/psc-tenant-key-provisioner",
+        "arn:aws:iam::*:role/psc-backup-lifecycle"
+      ],
+      "Condition": {
+        "ArnNotLike": {
+          "aws:PrincipalArn": [
+            "arn:aws:iam::*:role/OrganizationAccountAccessRole"
+          ]
+        }
+      }
+    },
+    {
+      "Sid": "DataRolesByOthers",
+      "Effect": "Deny",
+      "Action": [
+        "iam:Attach*",
+        "iam:Create*",
+        "iam:Delete*",
+        "iam:Detach*",
+        "iam:PassRole",
+        "iam:Put*",
+        "iam:Tag*",
+        "iam:Untag*",
+        "iam:Update*"
+      ],
+      "Resource": [
+        "arn:aws:iam::*:role/psc-core",
+        "arn:aws:iam::*:role/psc-dlp-stage"
+      ],
+      "Condition": {
+        "ArnNotLike": {
+          "aws:PrincipalArn": [
+            "arn:aws:iam::*:role/psc-iac-deployer",
+            "arn:aws:iam::*:role/OrganizationAccountAccessRole"
+          ]
+        }
+      }
+    },
+    {
+      "Sid": "CoreRolesNotTakenFromInside",
+      "Effect": "Deny",
+      "Action": "sts:AssumeRole",
+      "Resource": [
+        "arn:aws:iam::*:role/psc-tenant-offboarding",
+        "arn:aws:iam::*:role/psc-tenant-key-provisioner",
+        "arn:aws:iam::*:role/psc-backup-lifecycle",
+        "arn:aws:iam::*:role/psc-core",
+        "arn:aws:iam::*:role/psc-dlp-stage"
+      ],
+      "Condition": {
+        "StringEqualsIfExists": {
+          "aws:ResourceAccount": "$${aws:PrincipalAccount}"
+        }
+      }
+    },
+    {
+      "Sid": "BackupsDeletedOnlyByLifecycle",
+      "Effect": "Deny",
+      "Action": [
+        "backup:DeleteBackupVault",
+        "backup:DeleteBackupVaultLockConfiguration",
+        "backup:DeleteRecoveryPoint",
+        "backup:Disassociate*",
+        "backup:UpdateRecoveryPointLifecycle",
+        "rds:DeleteDBClusterAutomatedBackup",
+        "rds:DeleteDBClusterGroupAutomatedBackup",
+        "rds:DeleteDBClusterGroupSnapshot",
+        "rds:DeleteDBClusterSnapshot",
+        "rds:DeleteDBInstanceAutomatedBackup",
+        "rds:DeleteDBSnapshot",
+        "rds:StopDBInstanceAutomatedBackupsReplication"
+      ],
+      "Resource": "*",
+      "Condition": {
+        "ArnNotLike": {
+          "aws:PrincipalArn": [
+            "arn:aws:iam::*:role/psc-backup-lifecycle"
+          ]
+        }
+      }
+    },
+    {
+      "Sid": "BackupsNotShared",
+      "Effect": "Deny",
+      "Action": [
+        "backup:AssociateBackupVaultMpaApprovalTeam",
+        "backup:CreateBackupAccessPoint",
+        "backup:PutBackupVaultSharingPolicy",
+        "rds:CreateIntegration",
+        "rds:ModifyDBClusterSnapshotAttribute",
+        "rds:ModifyDBSnapshotAttribute",
+        "rds:StartExportTask"
+      ],
+      "Resource": "*"
+    },
+    {
+      "Sid": "BackupSettingsByOthers",
+      "Effect": "Deny",
+      "Action": [
+        "backup:DeleteBackupPlan",
+        "backup:DeleteBackupSelection",
+        "backup:DeleteBackupVaultAccessPolicy",
+        "backup:PutBackupVaultAccessPolicy",
+        "backup:PutBackupVaultLockConfiguration",
+        "backup:StopBackupJob",
+        "backup:UpdateBackupPlan",
+        "backup:UpdateRegionSettings"
+      ],
+      "Resource": "*",
+      "Condition": {
+        "ArnNotLike": {
+          "aws:PrincipalArn": [
+            "arn:aws:iam::*:role/psc-iac-deployer",
+            "arn:aws:iam::*:role/OrganizationAccountAccessRole"
+          ]
+        }
+      }
+    },
+    {
+      "Sid": "DatabaseChangesByOthers",
+      "Effect": "Deny",
+      "Action": [
+        "rds:CreateBlueGreenDeployment",
+        "rds:DeleteDBCluster",
+        "rds:DeleteDBClusterGroup",
+        "rds:DeleteDBInstance",
+        "rds:DeleteGlobalCluster",
+        "rds:ModifyDBCluster",
+        "rds:ModifyDBClusterGroup",
+        "rds:ModifyDBClusterParameterGroup",
+        "rds:ModifyDBInstance",
+        "rds:ModifyDBParameterGroup",
+        "rds:ModifyGlobalCluster",
+        "rds:RemoveFromGlobalCluster",
+        "rds:ResetDBClusterParameterGroup",
+        "rds:ResetDBParameterGroup",
+        "rds:SwitchoverBlueGreenDeployment"
+      ],
+      "Resource": "*",
+      "Condition": {
+        "ArnNotLike": {
+          "aws:PrincipalArn": [
+            "arn:aws:iam::*:role/psc-iac-deployer",
+            "arn:aws:iam::*:role/OrganizationAccountAccessRole"
+          ]
+        }
+      }
+    }
+  ]
+}

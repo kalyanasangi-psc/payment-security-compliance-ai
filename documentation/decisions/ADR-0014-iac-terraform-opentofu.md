@@ -1,6 +1,6 @@
 # ADR-0014 — IaC tool: OpenTofu
 
-| Status | **Approved** 2026-12-22 by the product owner (D-22): OpenTofu |
+| Status | **Approved** 2026-12-22 by the product owner (D-22): OpenTofu; amendment 1 (organisation rules) approved 2026-12-26 |
 |---|---|
 | Sources | P03-S11 (Terraform), CLAUDE.md §3, LICENSING_REGISTER §2 |
 
@@ -21,3 +21,53 @@
 - **CLI.** It may be used locally and in CI for `fmt`, `validate`, `init` without a backend, and `test` with a mocked provider (the last two approved with the I1 plan, 2026-12-22). None of these uses AWS credentials. `plan` and `apply` against an account wait for the account approval.
 - **Enforcement.** `ci-cd/scripts/iac_lint.py` rejects the OpenTofu-only features it knows, and `make iac-check` runs with an empty environment.
 - **Unchanged.** State in encrypted S3 with locking, plans reviewed in CI, and customer onboarding templates as CloudFormation. The Terraform onboarding templates the HLD plans for customers (D18) are written in HCL that works with both.
+
+## Amendment 1 — The platform's organisation rules (approved 2026-12-26)
+
+| Status | **Approved** 2026-12-26 by the product owner, with the plan. This approves only the amendment, not attaching the rules on AWS |
+|---|---|
+| Adds | Three service control policies (SCPs) beside the CI account's (ADR-0015 amendment 4), and the attachment of the tenant-key guard (ADR-0030) |
+
+An SCP also binds an account's administrators and its root user. The policies are in `infrastructure/policies/scp` and `policies/kms`; `modules/org-guardrails` attaches
+them from the management account. Who may still do what is listed in `infrastructure/policies/scp/README.md`.
+
+1. **One organisational unit holds every platform account,** and one rule (`platform.json`) is attached to it. A new account in the unit is covered at once. The module names
+   every account of the unit and refuses to run if the two lists differ, so a core account cannot be left without its own rules unnoticed.
+   - Log groups and log streams are deleted, and detection is removed or stopped, only from the management account. Detection means CloudTrail, Config, GuardDuty, Security Hub,
+     Access Analyzer, network flow logs and DNS query logs.
+   - `psc-iac-deployer` may also change log and detection settings. Nobody else can. **Through settings it can still make detection useless,** for example record nothing.
+   - `psc-iac-deployer`, `psc-key-admin`, `psc-pack-signing-service` and `OrganizationAccountAccessRole` change only from the management account.
+   - Sign-in providers (OIDC, SAML) change only from the management account, because a protected role may trust one.
+   - Bedrock's request logging stays off, and its data retention can only be `none` (ADR-0013 amendment 1).
+   - No account can leave the organisation or be closed from inside. Regions are switched on and off only from the management account: with a region go its keys, backups and detection.
+2. **Each core account** also gets `core-account.json` and the tenant-key guard with its own DR region. The roles that guard and the backup rule except cannot be changed by the
+   account's administrators, otherwise the exceptions would be worth nothing.
+3. **The log-archive account** also gets `log-archive.json`. Nobody deletes objects or buckets there. Expiry rules keep working, because they are not a caller.
+4. **Nobody inside an account can take one of its protected roles,** not even another protected role. This is the lesson of ADR-0015 amendment 4. Callers from other accounts are left to the
+   role's trust policy, see the first condition below.
+5. **Databases** in a core account, and their parameter groups with the audit settings, are changed or deleted only by `psc-iac-deployer` or the management account. Setting a database's backup retention to 0 deletes its automated backups,
+   and switching off its deletion protection opens the way to deleting it. **Price:** an urgent change, such as a bigger instance, goes through the deployer too.
+
+**Price.** Tearing down a development environment, its log groups included, needs a step from the management account.
+
+**Conditions before attaching**
+- The conditions of ADR-0015 amendment 4 on trust policies hold for every protected role in every account: no trust in the account as a whole, in a role that is not protected in its own
+  account, or in a
+  cluster, sign-in provider or workload identity provider that the account's administrators control. Nor in a compute service (Lambda, ECS, EC2) whose code they can change or enter:
+  they would act as the role without taking it. This matters most for offboarding, backups and pack signing.
+- **The role by which Jenkins deploys has no name yet and is not protected.** Whoever takes it would be `psc-iac-deployer` in every account that trusts it. Before any role trusts it, it must
+  join the protected roles in these rules, in the account where it lives. This is decided with Jenkins. An SCP does not see a role being taken by a service, another account or a sign-in provider's token.
+  For `psc-core` and `psc-dlp-stage`, which run in the core cluster, that means: whoever administers the cluster can still get them.
+- `OrganizationAccountAccessRole` exists in every account of the unit and trusts only the management account. With AWS Control Tower the name differs, and the rules must change.
+- Protected roles get inline policies only. The rules do not protect a managed policy attached to them.
+
+**What the rules do not stop**
+- The management account, AWS's service-linked roles, principals of other accounts, and whoever controls `psc-iac-deployer`.
+- Alarms and event rules being changed (CloudWatch, EventBridge), and logs of services not named above.
+- The roles by which logs are delivered, for example those of flow logs and Config. Breaking one stops the logs. The later `detection` module must use service-linked roles or
+  delivery to S3, or these roles must be protected too.
+- AWS's newer IAM workload identity providers: whether they can give out a protected role is not known. To be tried.
+- Failover of a global database, which can lose data, stays open to administrators, because it is an emergency step. Who does it is decided with the `data` module.
+- They set nothing. Detection and Bedrock's retention must be set up in every account and region.
+- Whether the denial of closing an account also stops its root user is to be tried.
+- The evaluator behind the tests is ours, not AWS's. Every rule is tried in a test account first.
