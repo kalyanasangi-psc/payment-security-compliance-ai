@@ -145,7 +145,21 @@ Pre-requisites still open: B-03 launch geography (needed for 1.7), ADR-0014 IaC 
 - Deleting the L3 branch after #18 closed #19 instead of retargeting it, because the repository does not delete merged branches automatically. The branch was restored, #19 reopened and retargeted to `main`, and its CI re-run passed before the merge.
 - For the later PRs, each next PR was retargeted to `main` before its base branch was deleted. All 1.7 branches are deleted.
 
-### Increment 1.7 I1, part 11 — The log archive: **Committed locally, not merged (2026-12-26)**
+### Increment 1.7 I1, part 12 — Anchors go to S3: **Committed locally, not merged (2026-12-26)**
+
+| Item | Result |
+|---|---|
+| Scope | `S3AnchorStore` (locked bucket, create-only), `AuditBatchMain` (the batcher as a program, with `anchor-pending`), the verifier's findings `ANCHOR_VERSIONED`, `ANCHOR_LOCK_WEAK` and `ANCHOR_INVALID`. Nothing is created or called on AWS |
+| Decision | ADR-0017 amendment 5, approved 2026-12-26 with the plan, with the AWS SDK for Java 2 as a new library |
+| Requirement | FR-PROV-04, NFR-SEC-06 and NFR-SEC-07 in part; threat TM-24; the code part of gap G-09 |
+| Difference from the plan | The check before each run reads the object instead of using `HeadObject`, whose answer cannot tell a missing object from a missing bucket. It also notices a hidden anchor at a chain's next number. The two programs now log to standard error, scrubbed. After the security review: the batcher checks the database cluster and session on every connection and is packaged apart from Core; a failure midway no longer hides what the verifier found |
+| **To decide** | Who reads the CloudTrail evidence of a restore (recommended: the restore role, for its own account only); the network path from a cell to the third region |
+| Not built | Images, roles, manifests and schedules of the batcher and the verifier; the restore procedure on AWS; metrics (G-03) |
+| Tests | One contract test for the local and the S3 store; S3 against `moto` in a locked bucket with versions; answers `moto` never gives, from a small server; the whole path from audit record to verifier with PostgreSQL; the batcher as a real process, stopped while idle and during a run. Seven protections were removed one at a time; each time a test failed. The programs accept no other server address, so the real process ran with local anchors, and S3 was reached through the same code from the tests |
+| Security review | `security-reviewer`, two reviews. First: 0 high, 3 medium, 7 low. Second, of the fixes: 0 high, 2 medium, 6 low. All fixed or recorded as limits in amendment 5. The fixes to the second review were not reviewed again |
+| Checks | Every `make ci` target passed locally, in parallel parts (702 Core tests). `iac-check` and the frontend and pack checks ran before the fixes to the second review, which do not touch them. After one last change to the verifier the format, style, audit and module-boundary tests were repeated, not the whole Core suite. Not run: anything against AWS, `make parser-image` (unchanged) |
+
+### Increment 1.7 I1, part 11 — The log archive: **Merged (2026-12-26; PR #77, merge `e8ef323`)**
 
 | Item | Result |
 |---|---|
@@ -156,7 +170,7 @@ Pre-requisites still open: B-03 launch geography (needed for 1.7), ADR-0014 IaC 
 | **To decide** | Who reads the CloudTrail evidence of a restore: amendment 2 gives it to the restore tool, the policy only to the verifier. As it stands, a restore outside local mode cannot finish its first step |
 | **Open before an apply** | The third region and the accounts; the three roles; a try in a test organisation, first of all whether CloudTrail delivers into a locked bucket |
 | Difference from the plan | After the security review: the verifier may read an object's lock date; anchors in an archive storage class are refused; fourteen more bucket settings, such as inventories and requester-pays, are left to `psc-iac-deployer` in the log-archive account |
-| Not built | The S3 adapter in Core, the batcher, `anchorPendingOnly` and the verifier as workloads of their own, the roles, the trail (`detection`), the approver registry, a bucket for platform logs, `live/` roots |
+| Not built | The S3 adapter in Core and the batcher as a program (built since, entry above); the roles, the trail (`detection`), the approver registry, a bucket for platform logs, `live/` roots |
 | Tests | 24 and 17 mocked runs. Policy linter and render check with 15 self-tests, which ask sixteen callers for every object action that AWS lists, in four epochs, and compare the names with `LocalAnchorStore.java`. The evaluator is ours, not AWS's |
 | Security review | `security-reviewer`, two reviews. First: 0 high, 5 medium, 6 low. Second, of the fixes: 0 high, 1 medium, 3 low. All fixed or recorded as limits, one as the open decision above. The fixes to the second review were not reviewed again |
 | Checks | Every `make ci` target and `make parser-image` passed locally, in parallel parts. The infrastructure, secret, static-analysis and document checks were repeated after the last fixes; the application suites, which these fixes do not touch, ran before them. One evidence test (`parser_memory_limit` in the malicious corpus) failed once while the machine was overloaded, then passed three times alone and once with its whole suite. On macOS the parser's memory limit is only a watchdog for development; Linux enforces it. Not run: anything against AWS |

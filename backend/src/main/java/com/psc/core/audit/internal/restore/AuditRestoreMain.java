@@ -56,9 +56,12 @@ public final class AuditRestoreMain {
     Map<String, Object> report = new LinkedHashMap<>();
     report.put("tool", "audit-restore");
     try {
-      if (!"local".equals(env.getOrDefault("PSC_AUDIT_RESTORE_MODE", ""))) {
+      if (!"local".equals(env.getOrDefault("PSC_AUDIT_RESTORE_MODE", ""))
+          || !"local".equals(env.getOrDefault("PSC_AUDIT_ANCHOR_STORE", "local"))) {
         report.put("status", "error");
-        report.put("message", "only local mode exists; the AWS adapters arrive with increment B");
+        report.put(
+            "message",
+            "only local mode with local anchors exists; the AWS adapters arrive with increment B");
         out.println(JSON.writeValueAsString(report));
         return 2;
       }
@@ -123,7 +126,7 @@ public final class AuditRestoreMain {
   }
 
   /** Local mode needs a server whose {@code psc.cluster_id} names a local or test cluster. */
-  static boolean localCluster(String clusterId) {
+  public static boolean localCluster(String clusterId) {
     return clusterId != null && clusterId.matches("^(local|test)-[a-z0-9-]{1,64}$");
   }
 

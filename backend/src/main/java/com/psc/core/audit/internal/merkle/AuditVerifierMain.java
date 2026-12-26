@@ -4,8 +4,8 @@ import java.io.IOException;
 import java.io.PrintStream;
 import java.nio.file.Path;
 import java.sql.DriverManager;
-import java.sql.SQLException;
 import java.time.Duration;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -15,13 +15,15 @@ import tools.jackson.databind.json.JsonMapper;
  * Audit verifier command (ADR-0017 amendment 1): {@code ./gradlew auditVerify}. Connects as the
  * read-only {@code psc_audit_verifier} role. Environment: {@code PSC_DB_URL}, {@code
  * PSC_DB_AUDIT_VERIFIER_USER} (default {@code psc_audit_verifier}), {@code
- * PSC_DB_AUDIT_VERIFIER_PASSWORD}, {@code PSC_AUDIT_ANCHOR_DIR}, {@code
+ * PSC_DB_AUDIT_VERIFIER_PASSWORD}, the anchor store ({@link AnchorStores}; without {@code
+ * PSC_AUDIT_ANCHOR_STORE} the local directory {@code PSC_AUDIT_ANCHOR_DIR}), {@code
  * PSC_AUDIT_APPROVER_REGISTRY} (needed once an epoch is declared), optional {@code
  * PSC_AUDIT_BACKLOG_LIMIT} (ISO-8601 duration, default PT15M), {@code PSC_AUDIT_CONFIRM_DELAY}
  * (default PT30S, before liveness findings are re-checked). Prints a JSON report; exit 0 =
  * verified, 1 = mismatch, 2 = environment error, 3 = unverified (no mismatch, but warnings such as
- * an epoch boundary not yet checkable; never a pass). Run the class directly (not through Gradle)
- * to keep the exit codes.
+ * an epoch boundary not yet checkable; never a pass). If it breaks off, the report says {@code
+ * incomplete} and keeps what was found: exit 1 with findings, else 2. Run the class directly (not
+ * through Gradle) to keep the exit codes.
  */
 public final class AuditVerifierMain {
 
@@ -30,6 +32,7 @@ public final class AuditVerifierMain {
   private AuditVerifierMain() {}
 
   public static void main(String[] args) {
+    CommandLogging.configure();
     PrintStream out = System.out;
     int code = 2;
     boolean reported = false;
@@ -53,21 +56,35 @@ public final class AuditVerifierMain {
   }
 
   public static int run(Map<String, String> env, PrintStream out) {
+    return run(env, out, AnchorStores::forVerifier);
+  }
+
+  static int run(Map<String, String> given, PrintStream out, AnchorStores.Opener opener) {
+    Map<String, String> env = new HashMap<>(given);
+    if (!env.getOrDefault(AnchorStores.DIR, "").isBlank()) {
+      env.putIfAbsent(AnchorStores.STORE, "local");
+    }
     Map<String, Object> report = new LinkedHashMap<>();
     report.put("tool", "audit-verifier");
     try {
-      String url = required(env, "PSC_DB_URL");
+      String url = AnchorStores.databaseUrl(env);
       String user = env.getOrDefault("PSC_DB_AUDIT_VERIFIER_USER", "psc_audit_verifier");
-      String password = required(env, "PSC_DB_AUDIT_VERIFIER_PASSWORD");
+      String password = AnchorStores.required(env, "PSC_DB_AUDIT_VERIFIER_PASSWORD");
       Duration backlog = Duration.parse(env.getOrDefault("PSC_AUDIT_BACKLOG_LIMIT", "PT15M"));
       Duration confirm = Duration.parse(env.getOrDefault("PSC_AUDIT_CONFIRM_DELAY", "PT30S"));
       // Restore records are checked against the approver registry (amendment 2 point 10); with a
       // declared epoch and no registry the verifier refuses to run (exit 2).
       String registryFile = env.getOrDefault("PSC_AUDIT_APPROVER_REGISTRY", "");
-      Path anchorDir = Path.of(required(env, "PSC_AUDIT_ANCHOR_DIR")).toAbsolutePath().normalize();
       // The registry must lie outside what the restore role can write (point 10, review A2b M4).
-      if (!registryFile.isBlank()
-          && Path.of(registryFile).toAbsolutePath().normalize().startsWith(anchorDir)) {
+      if (!AnchorStores.isS3(env)
+          && !registryFile.isBlank()
+          && Path.of(registryFile)
+              .toAbsolutePath()
+              .normalize()
+              .startsWith(
+                  Path.of(AnchorStores.required(env, AnchorStores.DIR))
+                      .toAbsolutePath()
+                      .normalize())) {
         throw new IllegalArgumentException("the approver registry lies inside the anchor store");
       }
       java.util.Optional<com.psc.core.audit.internal.restore.ApproverRegistry> registry =
@@ -78,10 +95,11 @@ public final class AuditVerifierMain {
       AuditVerifier verifier =
           new AuditVerifier(
               () -> DriverManager.getConnection(url, AuditBatchJob.properties(user, password)),
-              new LocalAnchorStore(Path.of(required(env, "PSC_AUDIT_ANCHOR_DIR"))),
+              opener.open(env),
               backlog,
               confirm,
               registry);
+      report.put("anchorStore", AnchorStores.description(env));
       AuditVerifier.Report result = verifier.verify();
       // Warnings (restore evidence not checkable locally) are never a pass: status "unverified",
       // exit 3 (ADR-0017 amendment 2 point 18). Information never changes the status.
@@ -95,8 +113,16 @@ public final class AuditVerifierMain {
       report.put("information", result.information());
       out.println(JSON.writeValueAsString(report));
       return exitCode(result);
-    } catch (SQLException
-        | IOException
+    } catch (AuditVerifier.Incomplete e) {
+      // What was found before the failure is never lost: a mismatch stays a mismatch.
+      boolean mismatch = !e.problems().isEmpty();
+      report.put("status", mismatch ? "mismatch" : "error");
+      report.put("incomplete", true);
+      report.put("errorType", e.getCause().getClass().getSimpleName());
+      report.put("problems", e.problems());
+      out.println(JSON.writeValueAsString(report));
+      return mismatch ? 1 : 2;
+    } catch (IOException
         | IllegalArgumentException
         | java.time.format.DateTimeParseException
         | java.io.UncheckedIOException
@@ -110,13 +136,5 @@ public final class AuditVerifierMain {
       out.println(JSON.writeValueAsString(report));
       return 2;
     }
-  }
-
-  private static String required(Map<String, String> env, String name) {
-    String value = env.get(name);
-    if (value == null || value.isBlank()) {
-      throw new IllegalArgumentException(name + " is required");
-    }
-    return value;
   }
 }

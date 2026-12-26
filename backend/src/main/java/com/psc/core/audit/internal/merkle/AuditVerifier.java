@@ -67,7 +67,7 @@ public final class AuditVerifier {
   private record AnchorRef(String chain, long epoch, long batchNo) {}
 
   private final AuditBatcher.Connections connections;
-  private final AnchorStore anchors;
+  private final Reading anchors;
   private static final java.util.Set<String> LIVENESS =
       java.util.Set.of("CHAIN_MISSING", "UNBATCHED_BACKLOG", "HORIZON_STALLED");
 
@@ -105,13 +105,99 @@ public final class AuditVerifier {
       Optional<ApproverRegistry> registry) {
     this.registry = registry;
     this.connections = connections;
-    this.anchors = anchors;
+    this.anchors = new Reading(anchors);
     this.backlogLimit = backlogLimit;
     this.confirmDelay = confirmDelay;
   }
 
-  public Report verify() throws SQLException, IOException {
+  /**
+   * The verification broke off, for example because the database failed. {@link #problems} were
+   * found before that and stand; nothing else was checked.
+   */
+  static final class Incomplete extends IOException {
+    private static final long serialVersionUID = 1L;
+    private final transient List<Problem> problems;
+
+    Incomplete(List<Problem> problems, Exception cause) {
+      super("the audit verification broke off", cause);
+      this.problems = problems;
+    }
+
+    List<Problem> problems() {
+      return problems;
+    }
+  }
+
+  /**
+   * The store during one verification: it is listed once, and an object that is too large to be
+   * anything counts as unreadable and is noted, so it cannot stop the other checks.
+   */
+  private static final class Reading implements AnchorStore {
+    private final AnchorStore store;
+    private final TreeSet<String> invalid = new TreeSet<>();
+    private List<String> listed;
+
+    Reading(AnchorStore store) {
+      this.store = store;
+    }
+
+    void begin() {
+      invalid.clear();
+      listed = null;
+    }
+
+    @Override
+    public Put putIfAbsent(String key, byte[] content) throws IOException {
+      throw new IOException("the verifier writes no anchors");
+    }
+
+    @Override
+    public Optional<byte[]> get(String key) throws IOException {
+      try {
+        return store.get(key);
+      } catch (InvalidObject e) {
+        invalid.add(key);
+        return Optional.empty();
+      }
+    }
+
+    @Override
+    public List<String> keys() throws IOException {
+      if (listed == null) {
+        listed = List.copyOf(store.keys());
+      }
+      return listed;
+    }
+
+    @Override
+    public List<Weakness> weaknesses() throws IOException {
+      return store.weaknesses();
+    }
+  }
+
+  public Report verify() throws IOException {
     List<Problem> problems = new ArrayList<>();
+    anchors.begin();
+    try {
+      return verify(problems);
+    } catch (SQLException
+        | IOException
+        | IllegalArgumentException
+        | IllegalStateException
+        | ArithmeticException
+        | java.io.UncheckedIOException e) {
+      invalid(problems);
+      try {
+        storage(problems);
+      } catch (IOException also) {
+        e.addSuppressed(also);
+      }
+      // Findings about delays need a second look that did not take place.
+      throw new Incomplete(problems.stream().filter(p -> !LIVENESS.contains(p.code())).toList(), e);
+    }
+  }
+
+  private Report verify(List<Problem> problems) throws SQLException, IOException {
     List<Problem> warnings = new ArrayList<>();
     List<Problem> information = new ArrayList<>();
     Map<String, List<Batch>> rowsByChain = new HashMap<>();
@@ -239,12 +325,38 @@ public final class AuditVerifier {
     }
     boundary.lostKeys().forEach(anchorKeys::remove);
     orphans(anchorKeys, lastBatchNo, epochs, boundary.superseded(), problems, information);
+    invalid(problems);
+    storage(problems);
     return new Report(
         chains.size(),
         batches,
         confirmLiveness(problems),
         List.copyOf(warnings),
         List.copyOf(information));
+  }
+
+  /**
+   * Objects the storage does not protect as expected: hidden or repeated ({@code ANCHOR_VERSIONED})
+   * or with a weak lock ({@code ANCHOR_LOCK_WEAK}; amendment 5). Always a mismatch.
+   */
+  private void storage(List<Problem> problems) throws IOException {
+    for (AnchorStore.Weakness w : anchors.weaknesses()) {
+      problems.add(problem(w.key(), w.code()));
+    }
+  }
+
+  /** Objects that were too large to read: a mismatch each. */
+  private void invalid(List<Problem> problems) {
+    anchors.invalid.forEach(key -> problems.add(problem(key, "ANCHOR_INVALID")));
+  }
+
+  private static Problem problem(String key, String code) {
+    Matcher m = ANCHOR.matcher(key);
+    if (m.matches()) {
+      return new Problem(m.group(1), Long.parseLong(m.group(3)), code);
+    }
+    boolean restore = RESTORE.matcher(key).matches();
+    return new Problem(restore ? "restore:" + key.split("/")[1] : "-", 0, code);
   }
 
   private static String key(String chain, long epoch) {
@@ -351,6 +463,9 @@ public final class AuditVerifier {
       problems.add(new Problem(b.chain(), b.batchNo(), "ANCHOR_KEY_MISMATCH"));
     }
     Optional<byte[]> stored = anchors.get(key);
+    if (anchors.invalid.contains(key)) {
+      return; // reported as ANCHOR_INVALID
+    }
     if (stored.isEmpty()) {
       // A batch committed moments ago may not be anchored yet (re-review N5).
       if (b.anchored() || b.ageSeconds() >= backlogLimit.toSeconds()) {

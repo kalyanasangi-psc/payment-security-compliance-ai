@@ -17,8 +17,9 @@ import org.springframework.stereotype.Component;
  * Runs the Merkle batcher every {@code psc.audit.batch.interval} (default 5 minutes) as the {@code
  * psc_audit} role, through its own connection (not the application's pool or tenant context).
  * Enabled with {@code psc.audit.batch.enabled}; missing configuration fails startup, and so does
- * enabling it outside the {@code local} and {@code test} profiles while anchors are local files
- * (not write-once storage; S3 Object Lock anchors arrive in 1.7).
+ * enabling it outside the {@code local} and {@code test} profiles. That is for good: only the
+ * batcher's own role may write anchors to S3, so there {@link AuditBatchMain} runs as a workload of
+ * its own (ADR-0017 amendment 5).
  */
 @Component
 @ConditionalOnProperty(name = "psc.audit.batch.enabled", havingValue = "true")
@@ -37,7 +38,7 @@ class AuditBatchJob {
       Environment environment)
       throws IOException {
     if (!environment.acceptsProfiles(Profiles.of("local | test"))) {
-      // Local anchors are not write-once storage; S3 Object Lock anchors arrive in 1.7.
+      // Local anchors are not write-once storage; elsewhere AuditBatchMain runs on its own.
       throw new IllegalStateException(
           "audit batching with local anchors is for the local and test profiles only");
     }

@@ -401,6 +401,6 @@ class AuditEpochIntegrationTest {
     org.assertj.core.api.Assertions.assertThatThrownBy(() ->
             new AuditVerifier(AuditEpochIntegrationTest::verifier, anchors, Duration.ofHours(1))
                 .verify())
-        .isInstanceOf(IllegalStateException.class);
+        .hasCauseInstanceOf(IllegalStateException.class);
   }
 }

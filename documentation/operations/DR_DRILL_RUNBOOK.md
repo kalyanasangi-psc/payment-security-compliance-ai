@@ -132,7 +132,7 @@ For each RPO the report states two values:
      points 3–5).
 4a. **Audit restore procedure** (ADR-0017 amendment 2, point 8). It is a resumable state machine and
     runs before any migration job and before Core is deployed:
-    - anchor the pending batches (`anchorPendingOnly`), as `psc-audit-batcher` in a workload of its own, because the restore role may not write anchors.
+    - anchor the pending batches: run the batcher program once with `anchor-pending` (exit 0 = all anchored) and `PSC_AUDIT_CLUSTER_ID` set to the **restored** cluster's `psc.cluster_id`, compared by a second person because a wrong anchor stays, as `psc-audit-batcher` in a workload of its own, because the restore role may not write anchors.
       It must have finished without failures or conflicts before the restore tool starts, so that its audit events lie below X0;
     - record X0 and H;
     - check the restored cluster's configuration (pgaudit, `track_commit_timestamp`, log exports,
