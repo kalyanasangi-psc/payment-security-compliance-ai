@@ -13,9 +13,9 @@ Reads every file under infrastructure/modules and infrastructure/live and fails 
 - literal account ids (tests may use twelve equal digits), and regions outside tests;
 - policy text written inline: policies come from infrastructure/policies, where they are linted;
 - a provider version that is missing or not pinned exactly, or a module without lock file or tests;
-- a route, gateway, endpoint, peering, resolver or security group rule or container registry that GUARDED does not list,
-  or one written inside a security group or route table;
-- a database, bucket, key, queue, user pool or image repository without prevent_destroy;
+- a route, gateway, endpoint, peering, resolver or security group rule, container registry or organisation resource that
+  GUARDED does not list, or a rule or route written inside a security group or route table;
+- a database, bucket, key, queue, user pool, image repository or organisation rule without prevent_destroy;
 - an environment that changes more than a tag in a module that serves all environments;
 - state, plan and variable files, symlinks, and files of an unexpected type.
 
@@ -77,7 +77,9 @@ GUARDED_TYPES = re.compile(
     r"networkmanager_\w+|ec2_client_vpn_\w+|vpc_security_group_vpc_association|vpc_endpoint_subnet_association|"
     r"network_interface(_attachment)?|ec2_instance_connect_endpoint|"
     # Not a network path, but the way by which code gets in (ADR-0015 amendment 3).
-    r"ecr_\w+|ecrpublic_\w+)"
+    r"ecr_\w+|ecrpublic_\w+|"
+    # The organisation and its rules, which limit every account (amendment 4).
+    r"organizations_\w+)"
 )
 GUARDED = {
     ("network", "aws_route", "alb_internet"),
@@ -85,6 +87,8 @@ GUARDED = {
     ("network", "aws_route_table_association", "this"),
     ("network", "aws_vpc_endpoint", "interface"),
     ("network", "aws_vpc_security_group_ingress_rule", "endpoint_from_app"),
+    ("org-guardrails", "aws_organizations_policy", "ci_account"),
+    ("org-guardrails", "aws_organizations_policy_attachment", "ci_account"),
     ("parser", "aws_route_table_association", "this"),
     ("parser", "aws_vpc_endpoint", "s3"),
     ("parser", "aws_vpc_endpoint", "registry"),
@@ -118,10 +122,11 @@ GUARDED = {
 }
 # In these modules every resource must be listed in GUARDED, whatever its type, and none may come from
 # another module. parser isolates hostile files, where a second task definition or role would matter as well;
-# registry decides what runs, where a public repository or a pull-through cache would be a way in.
-CLOSED = {"parser", "registry"}
+# registry decides what runs, where a public repository or a pull-through cache would be a way in;
+# org-guardrails acts in the management account.
+CLOSED = {"org-guardrails", "parser", "registry"}
 # Serves every environment alike, so none may get settings of its own.
-ENVIRONMENT_FREE = {"registry"}
+ENVIRONMENT_FREE = {"org-guardrails", "registry"}
 # What cannot be brought back once it is gone (infrastructure/README.md §4.7).
 # A module with another such type, for example a file system, must extend this.
 KEPT = {
@@ -129,11 +134,17 @@ KEPT = {
     "aws_db_instance",
     "aws_ecr_repository",
     "aws_kms_key",
+    "aws_organizations_policy",
+    "aws_organizations_policy_attachment",
     "aws_rds_cluster",
     "aws_s3_bucket",
     "aws_sqs_queue",
 }
-CLOSED_DATA = {("aws_region", "current"), ("aws_caller_identity", "current")}
+CLOSED_DATA = {
+    ("aws_caller_identity", "current"),
+    ("aws_organizations_organization", "current"),
+    ("aws_region", "current"),
+}
 
 
 class Unreadable(ValueError):
@@ -270,7 +281,9 @@ def check_text(text: str, file: Path, modules: Path) -> list[tuple[int, str]]:
         elif kind == "data" and module in CLOSED and (name, label) not in CLOSED_DATA:
             found.append((line, f"data source {name}.{label} is not listed for the closed module {module}"))
         elif kind == "resource" and GUARDED_TYPES.fullmatch(name) and not listed:
-            found.append((line, f"{name}.{label} opens a network path or a registry that GUARDED does not list"))
+            found.append(
+                (line, f"{name}.{label} is a network path, registry or organisation resource that GUARDED does not list")
+            )
         if kind == "resource" and name in KEPT and not is_test:
             if not re.search(r"\bprevent_destroy\s*=\s*true\b", _block(code, code.index("{", match.end()) + 1)):
                 found.append((line, f"{name}.{label} needs prevent_destroy = true"))

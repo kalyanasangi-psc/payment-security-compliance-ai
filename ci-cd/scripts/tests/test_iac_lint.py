@@ -153,19 +153,32 @@ class IacLintTest(unittest.TestCase):
             found = lint.check_text(f'resource "{kind}" "x" {{}}', root, self.dir / "modules")
             self.assertTrue(any("GUARDED does not list" in message for _, message in found))
 
-    def test_the_registry_treats_environments_alike(self) -> None:
-        file = self.dir / "modules" / "registry" / "x.tf"
+    def test_organisation_resources_belong_in_their_own_module(self) -> None:
+        for kind in ("aws_organizations_policy_attachment", "aws_organizations_account", "aws_organizations_policy"):
+            text = f'resource "{kind}" "x" {{\n  lifecycle {{\n    prevent_destroy = true\n  }}\n}}'
+            self.refused(text, "GUARDED does not list")
+            if kind != "aws_organizations_account":
+                own = self.dir / "modules" / "org-guardrails" / "x.tf"
+                found = lint.check_text(f'resource "{kind}" "ci_account" {{}}', own, self.dir / "modules")
+                self.assertEqual([m for _, m in found], [f"{kind}.ci_account needs prevent_destroy = true"])
+            for path in ("live/management/x.tf", "modules/org-guardrails/x.tf"):
+                found = lint.check_text(text, self.dir / path, self.dir / "modules")
+                self.assertEqual(len(found), 1, (kind, path, found))
+
+    def test_shared_modules_treat_environments_alike(self) -> None:
         for text, wrong in (
             ('tags = {\n    "psc:env"  = var.environment\n}', False),
             ('x = lookup({ prod = "MUTABLE" }, var.environment, "IMMUTABLE")', True),
             ('x = "${var.environment}-a"', True),
             ('"psc:env" = var.environment, x = 1', True),
         ):
-            found = [message for _, message in lint.check_text(text, file, self.dir / "modules")]
-            self.assertEqual(found == ["var.environment outside the psc:env tag"], wrong, (text, found))
+            for module in ("registry", "org-guardrails"):
+                file = self.dir / "modules" / module / "x.tf"
+                found = [message for _, message in lint.check_text(text, file, self.dir / "modules")]
+                self.assertEqual(found == ["var.environment outside the psc:env tag"], wrong, (module, text, found))
 
     def test_what_must_not_be_destroyed(self) -> None:
-        for kind in lint.KEPT - {"aws_ecr_repository"}:
+        for kind in lint.KEPT - {"aws_ecr_repository", "aws_organizations_policy", "aws_organizations_policy_attachment"}:
             block = f'resource "{kind}" "x" {{\n  lifecycle {{\n    prevent_destroy = VALUE\n  }}\n}}'
             self.accepted(block.replace("VALUE", "true"))
             self.refused(block.replace("VALUE", "false"), "needs prevent_destroy")
