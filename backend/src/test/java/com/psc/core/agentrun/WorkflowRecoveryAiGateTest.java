@@ -165,7 +165,7 @@ class WorkflowRecoveryAiGateTest extends IntegrationTest {
     Thread stopping = null;
     try {
       run = start(world, assessment);
-      Faults.awaitLockWaiter("psc_app", Duration.ofSeconds(60));
+      awaitBlockedCall(run);
       callsAtLoss = successes(run);
       if (graceful) {
         // SIGTERM in the background (stop() waits for the process); the blocked call then returns.
@@ -301,7 +301,7 @@ class WorkflowRecoveryAiGateTest extends IntegrationTest {
       }
       Thread.sleep(100);
     }
-    throw new AssertionError("the blocked call did not complete: " + Trace.of(run));
+    throw new AssertionError("the blocked call did not complete" + state(run));
   }
 
   private static String status(UUID run) {
@@ -366,8 +366,43 @@ class WorkflowRecoveryAiGateTest extends IntegrationTest {
       }
       Thread.sleep(200);
     }
-    throw new AssertionError(
-        "run " + run + " still " + status + "\n" + Trace.of(run) + "\n" + SERVICE.output());
+    throw new AssertionError("run " + run + " still " + status + state(run));
+  }
+
+  /** Waits until the run's call is blocked in Core; if it never is, says how far the run got. */
+  private static void awaitBlockedCall(UUID run) {
+    try {
+      Faults.awaitLockWaiter("psc_app", Duration.ofSeconds(60));
+    } catch (AssertionError e) {
+      throw new AssertionError(e.getMessage() + state(run), e);
+    }
+  }
+
+  /**
+   * What a failure needs to be explained: the run, its tool calls, Core's database sessions and the
+   * AI service's output. Read before the service is stopped, which discards its output.
+   */
+  private static String state(UUID run) {
+    String row =
+        Fixtures.text(
+            "SELECT concat_ws(' ', status, 'reason=' || coalesce(end_reason, '-'),"
+                + " 'segment=' || segment_no, 'started=' || segment_started_at, 'now=' || now())"
+                + " FROM psc.agent_run WHERE id = ?",
+            run);
+    String sessions =
+        Fixtures.text(
+            "SELECT coalesce(string_agg(concat_ws(' ', pid, state, wait_event_type, wait_event,"
+                + " left(regexp_replace(query, '\\s+', ' ', 'g'), 100)), E'\\n  '), '-')"
+                + " FROM pg_stat_activity WHERE usename = ?",
+            "psc_app");
+    return "\nrun: "
+        + row
+        + "\ncalls: "
+        + Trace.of(run)
+        + "\npsc_app sessions:\n  "
+        + sessions
+        + "\nAI service:\n"
+        + SERVICE.output();
   }
 
   /** The run's audited tool calls, for the report and failure messages. */

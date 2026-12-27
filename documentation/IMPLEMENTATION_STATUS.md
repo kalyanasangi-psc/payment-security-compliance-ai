@@ -145,7 +145,7 @@ Pre-requisites still open: B-03 launch geography (needed for 1.7), ADR-0014 IaC 
 - Deleting the L3 branch after #18 closed #19 instead of retargeting it, because the repository does not delete merged branches automatically. The branch was restored, #19 reopened and retargeted to `main`, and its CI re-run passed before the merge.
 - For the later PRs, each next PR was retargeted to `main` before its base branch was deleted. All 1.7 branches are deleted.
 
-### Increment 1.7 I1, part 15 — Security Hub checks the settings: **Committed locally, not merged (2026-12-27)**
+### Increment 1.7 I1, part 15 — Security Hub checks the settings: **Merged (2026-12-27; PR #81, merge `169a270`)**
 
 | Item | Result |
 |---|---|
@@ -159,6 +159,9 @@ Pre-requisites still open: B-03 launch geography (needed for 1.7), ADR-0014 IaC 
 | Tests | 26 linter tests, among them findings through the rule's text (critical and failed fires; high, passed, archived, handled and GuardDuty's own do not) and the message with its five fields. A list written by hand in a test proves that the module's calls and their undoing are watched. 42 mocked runs of the two modules, 35 of them refusals. 29 deliberate faults in a copy, each noticed by a test or a check |
 | Security review | `security-reviewer` (read only): nothing critical or high, five medium, eight low points. Fixed: switching on by hand was not watched; three resources could be destroyed; what a missing recorder looks like; what findings hold; how a finding can be silenced; steps and lists after an apply. Left for a decision: the two organisation rules and the geography above. To confirm on AWS: whether Security Hub's own calls keep C-01b on. The reviewer has not looked at the fixes again |
 | Checks | Pass: `make infra-check`, `iac-check`, `sca`, `secrets`, `sast`, `docs-check`; `ruff check` and `ruff format --check` on `ci-cd/scripts`. Not run here: the application's tests, because its code did not change (CI runs them). Not tried: anything on AWS |
+
+**Open: a recovery test failed once in CI (2026-12-27, PR #81, run 52086476793, first attempt).** `WorkflowRecoveryAiGateTest`, case A2: the run was started, but no call of it was ever blocked in Core within a minute. The same commit passed when CI ran again, and five local runs passed. The cause is not known; a rare real fault in starting or
+resuming a run is not excluded. The test now reports the run, its tool calls, Core's database sessions and the AI service's output when it fails. **If it fails again, read that report before running CI again.**
 
 ### Increment 1.7 I1, part 14 — GuardDuty and its alarm: **Merged (2026-12-27; PR #80, merge `a7bade0`)**
 
