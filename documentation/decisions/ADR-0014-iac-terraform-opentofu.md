@@ -1,6 +1,6 @@
 # ADR-0014 — IaC tool: OpenTofu
 
-| Status | **Approved** 2026-12-22 by the product owner (D-22): OpenTofu; amendment 1 (organisation rules) approved 2026-12-26 |
+| Status | **Approved** 2026-12-22 by the product owner (D-22): OpenTofu; amendment 1 (organisation rules) approved 2026-12-26; amendment 2 (Security Hub's findings) approved 2026-12-27 |
 |---|---|
 | Sources | P03-S11 (Terraform), CLAUDE.md §3, LICENSING_REGISTER §2 |
 
@@ -73,3 +73,32 @@ them from the management account. Who may still do what is listed in `infrastruc
 - They set nothing. Detection and Bedrock's retention must be set up in every account and region.
 - Whether the denial of closing an account also stops its root user is to be tried.
 - The evaluator behind the tests is ours, not AWS's. Every rule is tried in a test account first.
+
+## Amendment 2 — Who may change Security Hub's findings and switch it on (approved 2026-12-27)
+
+| Status | **Approved** 2026-12-27 by the product owner, with the plan. This approves only the amendment, not attaching the rules on AWS |
+|---|---|
+| Changes | `platform.json`, the rule for every platform account (amendment 1), and alarm C-01b |
+
+AWS lets every account change the status and severity of its own findings. So whoever made a wrong setting could also silence alarm C-10b about it (ADR-0013 amendment 4).
+
+1. **Findings are changed only from the security account.** In every other platform account nobody can, not even `psc-iac-deployer` or `OrganizationAccountAccessRole`. The calls `BatchUpdateFindings` and `BatchUpdateFindingsV2` use one
+   permission. The older `UpdateFindings` works by a filter, and automation rules change findings by themselves. They can hide everything at once, so in the security account they stay with the deployer and the management account.
+   The rule covers changes made through Security Hub. Findings of GuardDuty and Access Analyzer can still be archived in those services.
+2. **Security Hub is switched on only by `psc-iac-deployer` and the management account.** The newer call takes the paid plan when it names none.
+3. **Nobody switches on its network scan** (`EnableSecurityHubFeatureV2`). It belongs to the paid plan and would scan our networks without the authorisation that our own tests need.
+4. **C-01b reports a finding changed outside the security account.** The organisation rules do not bind the management account or an account outside the platform's unit, so there the alarm is the only guard.
+5. **Nobody accepts an invitation by which an outside account would manage our Security Hub or GuardDuty** (decided 2026-12-27, after the security review). Such an administrator could read and change an account's findings, and no rule of ours binds it. We only use membership through the organisation. An attempt raises C-01b.
+
+**Price.** A team that owns an account cannot mark its findings as handled. The security team does it.
+
+**What this does not stop**
+- In the security account everybody with the permission can still silence a finding, and no alarm reports it. Limiting it to named roles waits for the decision who works there.
+- Whoever may take a role in the security account counts as inside it, wherever they come from. The roles' trust policies decide that.
+- Whoever controls `psc-iac-deployer` can still switch checks off. C-01b reports it.
+- **An account can keep a check from seeing a resource,** for example with a bucket policy that denies AWS Config. No finding is changed, but the check may give no result or keep its last one. For buckets C-05 reports the change of the policy; other resources may have no alarm.
+- An outside administrator that an account accepted before these rules were attached stays. That is checked by hand before (`infrastructure/README.md`).
+- Open and undecided: Security Hub's own export (`StartExportJobV2`), connectors and tickets, which can send findings elsewhere. GuardDuty's export is already limited.
+- The security account's number is an input of `org-guardrails`. With a wrong one, nobody in the right account could work on findings, and the other account could. The module refuses a number that is not in the unit or has another task.
+
+**To confirm in a test organisation:** AWS switches accounts on through its own service role, which these rules do not touch; a refused change raises S-03; in which account CloudTrail records a change that the security account makes to a finding of another one.

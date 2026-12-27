@@ -28,6 +28,7 @@ LOG_ARCHIVE = "4" * 12
 # Two core accounts with different DR regions, so that a mix-up shows.
 CORE = {"1" * 12: "eu-west-1", "2" * 12: "us-west-2"}
 OTHER = "6" * 12
+SECURITY = "7" * 12
 UNIT = "ou-abcd-12345678"
 REGIONS = ["eu-central-1", "eu-west-1"]
 ENVIRONMENTS = ("dev", "staging", "prod")
@@ -38,6 +39,7 @@ def expected() -> dict[str, Any]:
     texts["ci-account"] = kms.fill(texts["ci-account"], {"ci_account_id": CI}).replace(
         '"${registry_regions}"', json.dumps(REGIONS)[1:-1]
     )
+    texts["platform"] = kms.fill(texts["platform"], {"security_account_id": SECURITY})
     guard = (kms.DEFAULT_DIR / "scp-tenant-key-guard.json").read_text(encoding="utf-8")
     for account, region in CORE.items():
         texts[f"tenant-keys-{account}"] = kms.fill(guard, {"core_account_id": account, "dr_region": region})
@@ -71,6 +73,7 @@ def render(command: list[str], environment: str) -> dict[str, str]:
         "platform_unit_id": UNIT,
         "ci_account_id": CI,
         "log_archive_account_id": LOG_ARCHIVE,
+        "security_account_id": SECURITY,
         "other_accounts": json.dumps([OTHER]),
         "core_accounts": json.dumps(CORE),
         "registry_regions": json.dumps(REGIONS),

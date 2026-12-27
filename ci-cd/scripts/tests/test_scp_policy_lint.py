@@ -49,12 +49,14 @@ UpdateRepositoryCreationTemplate""".split()
 # What AWS lists, so that a misspelt action or one that AWS adds later is noticed.
 AWS: dict[str, Any] = json.loads((Path(__file__).parent / "data" / "aws_actions.json").read_text())
 ACTIONS: dict[str, list[str]] = AWS["actions"]
+SECURITY = "7" * 12
 GUARD = scp.kms.DEFAULT_DIR / "scp-tenant-key-guard.json"
 
 
 def filled(name: str) -> str:
     text = GUARD.read_text() if name == "tenant-keys" else (scp.DEFAULT_DIR / f"{name}.json").read_text()
-    for placeholder, value in (("ci_account_id", "3" * 12), ("core_account_id", "1" * 12), ("dr_region", "eu-west-1")):
+    values = {"ci_account_id": "3" * 12, "core_account_id": "1" * 12, "security_account_id": SECURITY, "dr_region": "eu-west-1"}
+    for placeholder, value in values.items():
         text = text.replace(f"${{{placeholder}}}", value)
     return text.replace("${registry_regions}", 'eu-central-1", "eu-west-1').replace("$${", "${")
 
@@ -208,9 +210,10 @@ DEPLOYER_TOO = {
     UpdateOrganizationConfiguration UpdatePublishingDestination UpdateThreatEntitySet UpdateThreatIntelSet
     UpdateTrustedEntitySet""",
     "securityhub": """CreateConfigurationPolicy PutCSPMOrganizationsImportStatus StartConfigurationPolicyAssociation
-    UpdateFindings BatchDeleteAutomationRules BatchUpdateAutomationRules BatchUpdateStandardsControlAssociations
-    CreateAutomationRule CreateAutomationRuleV2 DeleteAggregatorV2 DeleteAutomationRuleV2 DeleteConfigurationPolicy
-    DeleteFindingAggregator StartConfigurationPolicyDisassociation UpdateAggregatorV2 UpdateAutomationRuleV2
+    BatchDeleteAutomationRules BatchUpdateStandardsControlAssociations
+    DeleteAggregatorV2 DeleteAutomationRuleV2 DeleteConfigurationPolicy
+    DeleteFindingAggregator EnableSecurityHub EnableSecurityHubV2
+    StartConfigurationPolicyDisassociation UpdateAggregatorV2
     UpdateConfigurationPolicy UpdateFindingAggregator UpdateOrganizationConfiguration UpdateSecurityControl
     UpdateSecurityHubConfiguration UpdateSecurityHubV2 UpdateStandardsControl""",
 }
@@ -250,7 +253,22 @@ PutInventoryConfiguration PutMetricsConfiguration PutStorageLensConfiguration
 UpdateBucketMetadataAnnotationTableConfiguration UpdateBucketMetadataInventoryTableConfiguration
 UpdateBucketMetadataJournalTableConfiguration""".split()
 ARCHIVE_KEYS = ["DeleteImportedKeyMaterial", "DisableKey", "PutKeyPolicy", "ScheduleKeyDeletion"]
-GUARDDUTY_NEVER = {"CreateInvestigation", "CreateMalwareProtectionPlan", "SendObjectMalwareScan", "StartMalwareScan"}
+NEVER = {
+    "guardduty": {
+        "AcceptAdministratorInvitation",
+        "AcceptInvitation",
+        "CreateInvestigation",
+        "CreateMalwareProtectionPlan",
+        "SendObjectMalwareScan",
+        "StartMalwareScan",
+    },
+    "securityhub": {"AcceptAdministratorInvitation", "AcceptInvitation", "EnableSecurityHubFeatureV2"},
+}
+# Closed in every account but the security account.
+FINDINGS = {
+    *("BatchUpdateFindings", "UpdateFindings"),
+    *("BatchUpdateAutomationRules", "CreateAutomationRule", "CreateAutomationRuleV2", "UpdateAutomationRuleV2"),
+}
 BEDROCK_KEEPING = """PutAccountDataRetentionStorage PutModelInvocationLoggingConfiguration
 PutOrganizationDataRetentionStorage PutProjectDataRetentionStorage""".split()
 RETENTION_MODE = ["CreateProject", "PutAccountDataRetention", "UpdateProject"]
@@ -271,9 +289,19 @@ class PlatformAccountsTest(unittest.TestCase):
             self.assertEqual((managed | deployed) - set(ACTIONS[service]), set())
             for action in ACTIONS[service]:
                 allowed = ["management"] if action in managed else CORE_ROLES
-                if service == "guardduty" and action in GUARDDUTY_NEVER:
+                if action in NEVER.get(service, ()) or (service == "securityhub" and action in FINDINGS):
                     allowed = []
                 self.check(KIND, f"{service}:{action}", ["management", "deployer"] if action in deployed else allowed)
+
+    def test_findings_are_changed_in_the_security_account(self) -> None:
+        for name, who in CORE_ROLES.items():
+            inside = who.replace("1" * 12, SECURITY)
+            for action in (*sorted(FINDINGS), "EnableSecurityHubV2", *sorted(NEVER["securityhub"])):
+                allowed: Iterable[str] = CORE_ROLES if action == "BatchUpdateFindings" else ("deployer", "management")
+                if action in NEVER["securityhub"]:
+                    allowed = ()
+                with self.subTest(who=name, action=action):
+                    self.assertEqual(denied(KIND["other"], inside, f"securityhub:{action}"), name not in allowed)
 
     def test_bedrock_keeps_nothing(self) -> None:
         for service in ("bedrock", "bedrock-mantle"):
@@ -380,7 +408,8 @@ class PlatformAccountsTest(unittest.TestCase):
             "account": {"CloseAccount", "DisableRegion", "EnableRegion"},
             "organizations": {"LeaveOrganization"},
             "sts": {"AssumeRole"},
-            "guardduty": decided["guardduty"] | GUARDDUTY_NEVER,
+            "guardduty": decided["guardduty"] | NEVER["guardduty"],
+            "securityhub": decided["securityhub"] | NEVER["securityhub"] | FINDINGS,
             "iam": {*ROLE_CHANGES, *PROVIDER_CHANGES},
             "s3": {*ARCHIVE_DELETION, *ARCHIVE_SETTINGS},
             "kms": set(ARCHIVE_KEYS),
@@ -448,7 +477,7 @@ class ScpPolicyLintTest(unittest.TestCase):
         self.assertEqual(scp.lint(scp.DEFAULT_DIR), [])
 
     def test_every_statement_is_required_and_exact(self) -> None:
-        for name, count in (("ci-account", 9), ("core-account", 7), ("log-archive", 5), ("platform", 13)):
+        for name, count in (("ci-account", 9), ("core-account", 7), ("log-archive", 5), ("platform", 15)):
             with self.subTest(name=name):
                 self.check_exact(name, count)
 
@@ -528,6 +557,7 @@ class ScpRenderCheckTest(unittest.TestCase):
             ("ci-account", "3" * 12, "4" * 12),
             ("ci-account", "3" * 12, "${ci_account_id}"),
             ("platform", "Deny", "Allow"),
+            ("platform", SECURITY, "6" * 12),
             (guard, "eu-west-1", "us-west-2"),
             (guard, "1" * 12, "2" * 12),
         ):

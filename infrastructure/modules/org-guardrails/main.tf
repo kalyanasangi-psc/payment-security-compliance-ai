@@ -25,7 +25,8 @@ locals {
   policies = merge(
     {
       for name in keys(local.manifest.policies) : name => jsonencode(jsondecode(templatefile("${local.policies_dir}/scp/${name}.json", {
-        ci_account_id = var.ci_account_id
+        ci_account_id       = var.ci_account_id
+        security_account_id = var.security_account_id
         # This placeholder stands inside a JSON list: ["${registry_regions}"].
         registry_regions = join("\", \"", sort(var.registry_regions))
       })))
@@ -49,7 +50,7 @@ locals {
     { for account in keys(var.core_accounts) : "tenant-keys-${account}" => { policy = "tenant-keys-${account}", target = account } },
   )
 
-  named_accounts = concat([var.ci_account_id, var.log_archive_account_id], keys(var.core_accounts), tolist(var.other_accounts))
+  named_accounts = concat([var.ci_account_id, var.log_archive_account_id, var.security_account_id], keys(var.core_accounts), tolist(var.other_accounts))
   unit_accounts  = data.aws_organizations_organizational_unit_descendant_accounts.platform.accounts[*].id
 }
 

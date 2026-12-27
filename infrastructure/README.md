@@ -372,12 +372,13 @@ serves all environments, and who may act as `psc-ci-image-pusher` and `psc-ci-im
 
 ### The org-guardrails module
 
-Attaches the organisation rules (ADR-0014 amendment 1, ADR-0015 amendment 4). Who may still do what is in `policies/scp/README.md`.
+Attaches the organisation rules (ADR-0014 amendments 1 and 2, ADR-0015 amendment 4). Who may still do what is in `policies/scp/README.md`.
 
-- **Applied in the management account.** It refuses other credentials, and a CI, log-archive or core account that is the management account or is given twice.
+- **Applied in the management account.** It refuses other credentials, and a CI, log-archive, security or core account that is the management account or is given twice.
   It also refuses to run unless the accounts it is given are exactly those in the unit.
 - **`platform_unit_id`** is the unit of every platform account, also the testing and pack-signing accounts (`other_accounts`). A new account in the unit must be named here before the next apply; a closed one until AWS
   no longer lists it. A platform account outside the unit and not named here goes unnoticed.
+- **`security_account_id`** is the account of `guardduty` and `security-hub`, and only there can findings of Security Hub be changed. The same as in the roots of the detection modules; nothing compares them yet.
 - **`core_accounts`** gives each core account its DR region. It may be empty at first. **A core account named under `other_accounts` by mistake gets neither its rule nor the tenant-key guard.** Changing a DR region
   changes where customers' keys may be copied.
 - **`registry_regions`** is the home region and all copies, the same as in the registry's roots. Nothing compares them yet.
@@ -401,11 +402,17 @@ for the repair, which is an emergency change with alarm C-02.
 
 **To take a rule away** needs a reviewed change, because both resources refuse destruction.
 
+**Before attaching the rules,** read in every account and region whether Security Hub or GuardDuty has an administrator accepted by invitation (`GetAdministratorAccount`). The rules stop new ones but do not remove an old one.
+Read also Security Hub's automation rules, and findings with a status other than `NEW`: what was hidden before stays hidden, and C-10b stays quiet about it.
+
 **To confirm in test accounts under the same rules,** never first in the real ones. In every account
 - An administrator and the root user cannot delete a log group, stop a trail, switch off GuardDuty, change or take a protected role, change a sign-in provider, close the account, or switch on Bedrock's request logging.
 - A role in another account that the trust policy names can take `psc-iac-deployer`; the same role in the same account cannot. This shows that AWS sends `aws:ResourceAccount` with the call.
 - An IAM workload identity provider cannot give out a protected role.
 - Bedrock's data retention can be set to `none` and to nothing else, on both endpoints. The models we use answer under `none`, and no response is stored.
+- An administrator, the root user and `psc-iac-deployer` cannot change a finding in Security Hub or make an automation rule for it. In the security account an administrator can change a finding.
+- An administrator cannot switch Security Hub on. AWS still switches it on by itself in a new account.
+- Nobody can switch on Security Hub's network scan or accept an invitation from another account's Security Hub or GuardDuty.
 - `psc-iac-deployer` can still create and change log groups and detection. The management account can still remove both.
 
 In a core account
@@ -470,7 +477,7 @@ Why it looks like this is in ADR-0013 amendment 2. What raises an alarm is in `p
 Why they look like this is in ADR-0013 amendment 3. What is on is in `policies/detection/guardduty.json`.
 
 - **Two roots.** `org-detection` in the management account, then `guardduty` in the security account with the home region as the provider's region. Both get the same `optin_regions`; their outputs `regions` must be equal.
-- **Before the first apply.** Create the security account, put it into the platform unit and name it under `other_accounts` of `org-guardrails`. In the organisation, give GuardDuty trusted access and enable the policy type for AI services.
+- **Before the first apply.** Create the security account, put it into the platform unit and name it as `security_account_id` of `org-guardrails`. In the organisation, give GuardDuty trusted access and enable the policy type for AI services.
 - **Look for earlier detectors first,** in every account and region. What is off here is not switched off where GuardDuty already runs. After the apply, read the protections of each such account, and of the
   management account, and switch off what should be off (`UpdateMemberDetectors`).
 - **Apply `guardduty` right after `org-detection`.** Naming the administrator may switch GuardDuty on in the security account, with AWS's defaults. Then import those detectors in the root, one per region, before the apply.

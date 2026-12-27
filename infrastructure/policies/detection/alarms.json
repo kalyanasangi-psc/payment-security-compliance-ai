@@ -37,7 +37,7 @@
         {
           "source": "guardduty.amazonaws.com",
           "names": [
-            "CreateFilter", "CreateIPSet", "CreateInvestigation", "CreateMalwareProtectionPlan",
+            "Accept*", "CreateFilter", "CreateIPSet", "CreateInvestigation", "CreateMalwareProtectionPlan",
             "CreatePublishingDestination", "CreateTrustedEntitySet", "Delete*", "Disable*", "Disassociate*",
             "SendObjectMalwareScan", "StartMalwareScan", "StopMonitoringMembers", "Update*"
           ],
@@ -46,7 +46,7 @@
         {
           "source": "securityhub.amazonaws.com",
           "names": [
-            "BatchDeleteAutomationRules", "BatchDisableStandards", "BatchUpdateAutomationRules",
+            "Accept*", "BatchDeleteAutomationRules", "BatchDisableStandards", "BatchUpdateAutomationRules",
             "BatchUpdateStandardsControlAssociations", "CreateAggregatorV2", "CreateAutomationRule*",
             "CreateConfigurationPolicy", "CreateFindingAggregator", "Delete*", "Disable*", "Disassociate*",
             "EnableOrganizationAdminAccount", "EnableSecurityHub*", "Put*", "StartConfigurationPolicy*", "Update*"
@@ -77,6 +77,11 @@
             "UpdateEventBus"
           ],
           "is": {"recipientAccountId": ["${security_account_id}"]}
+        },
+        {
+          "source": "securityhub.amazonaws.com",
+          "names": ["BatchUpdateFindings*"],
+          "not": {"recipientAccountId": ["${security_account_id}"]}
         }
       ]
     },

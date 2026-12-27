@@ -105,6 +105,9 @@ class AlarmsTest(unittest.TestCase):
             ("C-01b", event("guardduty:CreateInvestigation", account=SECURITY)),
             ("C-01b", event("guardduty:StartMalwareScan")),
             ("C-01b", event("guardduty:CreatePublishingDestination")),
+            ("C-01b", event("guardduty:AcceptAdministratorInvitation", account=MANAGEMENT)),
+            ("C-01b", event("securityhub:AcceptInvitation", account=MANAGEMENT)),
+            ("C-01b", event("securityhub:AcceptAdministratorInvitation")),
             ("C-06", event("iam:DeleteRolePolicy", account=SECURITY, **role("psc-findings-forwarder"))),
             ("C-03", event("oam:CreateLink")),
             ("C-04", event("s3:PutBucketObjectLockConfiguration", account=ARCHIVE)),
@@ -419,11 +422,35 @@ class SecurityHubTest(unittest.TestCase):
         EnableSecurityHubFeatureV2""".split():
             seen = fired(event(f"securityhub:{call}", account=SECURITY))
             self.assertTrue({"C-01", "C-01b"} & set(seen), call)
+        for call in ("BatchUpdateFindings", "BatchUpdateFindingsV2"):
+            for account in (CORE, MANAGEMENT):
+                self.assertIn("C-01b", fired(event(f"securityhub:{call}", account=account)), (call, account))
+            # Working on findings there is daily work.
+            self.assertEqual(fired(event(f"securityhub:{call}", account=SECURITY)), set())
         for call in ("CreatePolicy", "AttachPolicy", "DetachPolicy", "UpdatePolicy", "DisablePolicyType"):
             self.assertIn("C-02", fired(event(f"organizations:{call}", account=MANAGEMENT)), call)
 
 
 class LintTest(unittest.TestCase):
+    def test_the_exception_for_the_security_account_is_exact(self) -> None:
+        ours = {"recipientAccountId": ["${security_account_id}"]}
+        rules = json.loads((lint.DEFAULT_DIR / "alarms.json").read_text())["alarms"]["C-01b"]["rules"]
+        last = len(rules) - 1
+        self.assertEqual(rules[last], lint.FINDINGS_CHANGED)
+        for number, change in (
+            (last, {"others_than": ["psc-core"]}),
+            (last, {"not": ours | {"userIdentity.invokedBy": ["guardduty.amazonaws.com"]}}),
+            (last, {"not": {"recipientAccountId": ["${management_account_id}"]}}),
+            (last, {"not": {"recipientAccountId": ["${management_account_id}", "${security_account_id}"]}}),
+            # No other rule may be blind in the security account.
+            *((n, {"not": rules[n].get("not", {}) | ours}) for n in range(last) if "is" not in rules[n]),
+        ):
+
+            def apply(document: Any, number: int = number, change: Any = change) -> None:
+                document["alarms"]["C-01b"]["rules"][number].update(change)
+
+            self.assertTrue(self.changed("alarms", apply), (number, change))
+
     def test_security_hub_is_exact(self) -> None:
         changes: list[Callable[[Any], Any]] = [
             lambda d: d["standards"].pop(),
@@ -676,7 +703,6 @@ OWN_ADDITIONS = {
     "C-01b DisableAlarmActions",
     "C-01b DisableRule",
     "C-01b EnableOrganizationAdminAccount",
-    "C-01b EnableSecurityHub*",
     "C-01b PutAlarmMuteRule",
     "C-01b PutDataProtectionPolicy",
     "C-01b PutMetricAlarm",

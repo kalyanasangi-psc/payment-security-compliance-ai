@@ -11,7 +11,7 @@ override_data {
 }
 override_data {
   target = data.aws_organizations_organizational_unit_descendant_accounts.platform
-  values = { accounts = [{ id = "111111111111", arn = "", email = "", joined_method = "", joined_timestamp = "", name = "", state = "ACTIVE", status = "ACTIVE" }, { id = "222222222222", arn = "", email = "", joined_method = "", joined_timestamp = "", name = "", state = "ACTIVE", status = "ACTIVE" }, { id = "333333333333", arn = "", email = "", joined_method = "", joined_timestamp = "", name = "", state = "ACTIVE", status = "ACTIVE" }, { id = "444444444444", arn = "", email = "", joined_method = "", joined_timestamp = "", name = "", state = "ACTIVE", status = "ACTIVE" }, { id = "666666666666", arn = "", email = "", joined_method = "", joined_timestamp = "", name = "", state = "ACTIVE", status = "ACTIVE" }] }
+  values = { accounts = [{ id = "111111111111", arn = "", email = "", joined_method = "", joined_timestamp = "", name = "", state = "ACTIVE", status = "ACTIVE" }, { id = "222222222222", arn = "", email = "", joined_method = "", joined_timestamp = "", name = "", state = "ACTIVE", status = "ACTIVE" }, { id = "333333333333", arn = "", email = "", joined_method = "", joined_timestamp = "", name = "", state = "ACTIVE", status = "ACTIVE" }, { id = "444444444444", arn = "", email = "", joined_method = "", joined_timestamp = "", name = "", state = "ACTIVE", status = "ACTIVE" }, { id = "666666666666", arn = "", email = "", joined_method = "", joined_timestamp = "", name = "", state = "ACTIVE", status = "ACTIVE" }, { id = "777777777777", arn = "", email = "", joined_method = "", joined_timestamp = "", name = "", state = "ACTIVE", status = "ACTIVE" }] }
 }
 
 variables {
@@ -20,6 +20,7 @@ variables {
   platform_unit_id       = "ou-abcd-12345678"
   ci_account_id          = "333333333333"
   log_archive_account_id = "444444444444"
+  security_account_id    = "777777777777"
   core_accounts          = { "111111111111" = "eu-west-1", "222222222222" = "us-west-2" }
   other_accounts         = ["666666666666"]
   registry_regions       = ["eu-west-1", "eu-central-1"]
@@ -37,7 +38,7 @@ run "dev" {
     error_message = "The policies are the rendered SCPs."
   }
   assert {
-    condition     = { for name, policy in output.rendered_policies : name => length(jsondecode(policy).Statement) } == { ci-account = 9, core-account = 7, log-archive = 5, platform = 13, tenant-keys-111111111111 = 6, tenant-keys-222222222222 = 6 }
+    condition     = { for name, policy in output.rendered_policies : name => length(jsondecode(policy).Statement) } == { ci-account = 9, core-account = 7, log-archive = 5, platform = 15, tenant-keys-111111111111 = 6, tenant-keys-222222222222 = 6 }
     error_message = "Every SCP has its statements and there is no other."
   }
   assert {
@@ -59,6 +60,10 @@ run "dev" {
   assert {
     condition     = one([for s in jsondecode(output.rendered_policies["ci-account"]).Statement : s.Condition.StringNotEquals["aws:RequestedRegion"] if s.Sid == "RegistryOnlyInItsRegions"]) == ["eu-central-1", "eu-west-1"]
     error_message = "ECR is open in the given regions only."
+  }
+  assert {
+    condition     = one([for s in jsondecode(output.rendered_policies["platform"]).Statement : s.Condition.StringNotEquals["aws:PrincipalAccount"] if s.Sid == "FindingsChangedOnlyInSecurity"]) == "777777777777"
+    error_message = "Findings are changed in the security account only."
   }
   assert {
     condition     = alltrue([for p in aws_organizations_policy.this : p.tags["psc:cell"] == "shared" && p.tags["psc:unit"] == "org-guardrails" && p.tags["psc:env"] == "dev"])
@@ -76,7 +81,7 @@ run "staging" {
     error_message = "The policies are the rendered SCPs."
   }
   assert {
-    condition     = { for name, policy in output.rendered_policies : name => length(jsondecode(policy).Statement) } == { ci-account = 9, core-account = 7, log-archive = 5, platform = 13, tenant-keys-111111111111 = 6, tenant-keys-222222222222 = 6 }
+    condition     = { for name, policy in output.rendered_policies : name => length(jsondecode(policy).Statement) } == { ci-account = 9, core-account = 7, log-archive = 5, platform = 15, tenant-keys-111111111111 = 6, tenant-keys-222222222222 = 6 }
     error_message = "Every SCP has its statements and there is no other."
   }
   assert {
@@ -98,6 +103,10 @@ run "staging" {
   assert {
     condition     = one([for s in jsondecode(output.rendered_policies["ci-account"]).Statement : s.Condition.StringNotEquals["aws:RequestedRegion"] if s.Sid == "RegistryOnlyInItsRegions"]) == ["eu-central-1", "eu-west-1"]
     error_message = "ECR is open in the given regions only."
+  }
+  assert {
+    condition     = one([for s in jsondecode(output.rendered_policies["platform"]).Statement : s.Condition.StringNotEquals["aws:PrincipalAccount"] if s.Sid == "FindingsChangedOnlyInSecurity"]) == "777777777777"
+    error_message = "Findings are changed in the security account only."
   }
   assert {
     condition     = alltrue([for p in aws_organizations_policy.this : p.tags["psc:cell"] == "shared" && p.tags["psc:unit"] == "org-guardrails" && p.tags["psc:env"] == "staging"])
@@ -115,7 +124,7 @@ run "prod" {
     error_message = "The policies are the rendered SCPs."
   }
   assert {
-    condition     = { for name, policy in output.rendered_policies : name => length(jsondecode(policy).Statement) } == { ci-account = 9, core-account = 7, log-archive = 5, platform = 13, tenant-keys-111111111111 = 6, tenant-keys-222222222222 = 6 }
+    condition     = { for name, policy in output.rendered_policies : name => length(jsondecode(policy).Statement) } == { ci-account = 9, core-account = 7, log-archive = 5, platform = 15, tenant-keys-111111111111 = 6, tenant-keys-222222222222 = 6 }
     error_message = "Every SCP has its statements and there is no other."
   }
   assert {
@@ -137,6 +146,10 @@ run "prod" {
   assert {
     condition     = one([for s in jsondecode(output.rendered_policies["ci-account"]).Statement : s.Condition.StringNotEquals["aws:RequestedRegion"] if s.Sid == "RegistryOnlyInItsRegions"]) == ["eu-central-1", "eu-west-1"]
     error_message = "ECR is open in the given regions only."
+  }
+  assert {
+    condition     = one([for s in jsondecode(output.rendered_policies["platform"]).Statement : s.Condition.StringNotEquals["aws:PrincipalAccount"] if s.Sid == "FindingsChangedOnlyInSecurity"]) == "777777777777"
+    error_message = "Findings are changed in the security account only."
   }
   assert {
     condition     = alltrue([for p in aws_organizations_policy.this : p.tags["psc:cell"] == "shared" && p.tags["psc:unit"] == "org-guardrails" && p.tags["psc:env"] == "prod"])

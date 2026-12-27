@@ -1,6 +1,6 @@
 # Organisation rules
 
-Service control policies (SCPs) for the platform's accounts (ADR-0014 amendment 1; ADR-0015 amendment 4 for the CI account). `modules/org-guardrails` fills the
+Service control policies (SCPs) for the platform's accounts (ADR-0014 amendments 1 and 2; ADR-0015 amendment 4 for the CI account). `modules/org-guardrails` fills the
 placeholders and attaches them. `make infra-check` checks the templates; `make iac-check` checks what the module makes of them.
 
 | File | Attached to |
@@ -18,9 +18,11 @@ placeholders and attaches them. `make infra-check` checks the templates; `make i
 | Delete log groups and log streams | The management account |
 | Change how long logs are kept, or what masks, forwards, exports, transforms or encrypts them | `psc-iac-deployer`, the management account |
 | Remove or stop CloudTrail, Config, GuardDuty, Security Hub, Access Analyzer, network flow logs or DNS query logs | The management account |
-| Change their settings, or hide findings by a filter or rule | `psc-iac-deployer`, the management account. **Settings can also make detection useless,** for example record nothing. Archiving named findings stays open to all |
+| Change their settings, switch Security Hub on by hand, or hide findings of GuardDuty or Access Analyzer by a filter or rule | `psc-iac-deployer`, the management account. **Settings can also make detection useless,** for example record nothing. Archiving named findings of GuardDuty and Access Analyzer stays open to all |
+| Accept an invitation by which another account would manage Security Hub or GuardDuty | Nobody |
+| Change a finding in Security Hub, for example mark it as handled. By a filter or an automation rule: only `psc-iac-deployer` and `OrganizationAccountAccessRole` of that account | Everybody whose permissions allow it, but only in the security account (ADR-0014 amendment 2) |
 | Switch on Bedrock's request logging, or set up storage for retained requests | Nobody |
-| Start GuardDuty's AI analyst, which may process findings in other regions; start a malware scan of a disk or file, or set one up for stored files | Nobody |
+| Start GuardDuty's AI analyst, which may process findings in other regions; start a malware scan of a disk or file, or set one up for stored files; switch on Security Hub's network scan | Nobody |
 | Export GuardDuty's findings to a bucket | `psc-iac-deployer`, the management account |
 | Set Bedrock's data retention, or create or change a Bedrock project | Everybody whose permissions allow it, but only with the mode `none` |
 | Create, change, delete or pass on `psc-iac-deployer`, `psc-key-admin`, `psc-pack-signing-service`, `OrganizationAccountAccessRole` | The management account |

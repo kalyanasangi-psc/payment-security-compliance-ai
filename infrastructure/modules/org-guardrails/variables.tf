@@ -52,6 +52,19 @@ variable "log_archive_account_id" {
   }
 }
 
+variable "security_account_id" {
+  description = "The security account, which manages GuardDuty and Security Hub. Only there can findings of Security Hub be changed. The same as in modules/org-detection, modules/guardduty, modules/security-hub and modules/org-trail."
+  type        = string
+  validation {
+    condition     = can(regex("^[0-9]{12}$", var.security_account_id))
+    error_message = "security_account_id must have 12 digits."
+  }
+  validation {
+    condition     = !contains([var.management_account_id, var.ci_account_id, var.log_archive_account_id], var.security_account_id)
+    error_message = "The security account must be an account of its own."
+  }
+}
+
 variable "core_accounts" {
   description = "The DR region of each core account, by account ID. Only accounts named here get the core rule and the tenant-key guard. Empty until the first core account exists."
   type        = map(string)
@@ -60,7 +73,7 @@ variable "core_accounts" {
     error_message = "Every core account must have 12 digits."
   }
   validation {
-    condition     = length(setintersection(keys(var.core_accounts), [var.management_account_id, var.ci_account_id, var.log_archive_account_id])) == 0
+    condition     = length(setintersection(keys(var.core_accounts), [var.management_account_id, var.ci_account_id, var.log_archive_account_id, var.security_account_id])) == 0
     error_message = "A core account must be an account of its own."
   }
   validation {
@@ -77,7 +90,7 @@ variable "other_accounts" {
     error_message = "Every account must have 12 digits."
   }
   validation {
-    condition     = length(setintersection(var.other_accounts, concat([var.management_account_id, var.ci_account_id, var.log_archive_account_id], keys(var.core_accounts)))) == 0
+    condition     = length(setintersection(var.other_accounts, concat([var.management_account_id, var.ci_account_id, var.log_archive_account_id, var.security_account_id], keys(var.core_accounts)))) == 0
     error_message = "other_accounts names an account that already has a role here."
   }
 }

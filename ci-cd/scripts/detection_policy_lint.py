@@ -253,6 +253,15 @@ def names_call(rule: dict[str, Any], source: str | None, call: str) -> bool:
     return "names" not in rule or any(fnmatchcase(call, name) for name in rule["names"])
 
 
+# The one exception for an account: where the organisation rule allows this call, it is daily work. In the management
+# account, which no organisation rule binds, this alarm is the only guard, so the rule must be exactly this.
+FINDINGS_CHANGED = {
+    "source": "securityhub.amazonaws.com",
+    "names": ["BatchUpdateFindings*"],
+    "not": {"recipientAccountId": ["${security_account_id}"]},
+}
+
+
 def sees_guarded(rule: dict[str, Any], action: str, archive_only: bool) -> bool:
     """The same for a call that an organisation rule guards, wherever that rule applies. A rule with a condition
     does not count, except the conditions named here: they are what the organisation rule says too."""
@@ -261,6 +270,8 @@ def sees_guarded(rule: dict[str, Any], action: str, archive_only: bool) -> bool:
     conditions = set(rule.get("is", {})) - {"recipientAccountId", "requestParameters.roleName"}
     if action == "sts:AssumeRole":
         conditions -= {"requestParameters.roleArn"}
+    if action == "securityhub:BatchUpdateFindings" and "recipientAccountId" in rule.get("not", {}):
+        return rule == FINDINGS_CHANGED
     if conditions or rule.get("absent") or set(rule.get("not", {})) - {"eventName", "eventCategory", "userIdentity.invokedBy"}:
         return False
     if accounts and not (archive_only and accounts == ["${log_archive_account_id}"]):

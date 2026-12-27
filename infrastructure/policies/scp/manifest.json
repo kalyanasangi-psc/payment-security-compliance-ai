@@ -7,6 +7,8 @@
     ],
     "core-account": [],
     "log-archive": [],
-    "platform": []
+    "platform": [
+      "security_account_id"
+    ]
   }
 }
