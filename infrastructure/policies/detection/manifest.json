@@ -1,0 +1,63 @@
+{
+  "about": "Policies of the organisation trail (ADR-0013 amendment 2), checked by ci-cd/scripts/detection_policy_lint.py: each is a file <name>.json with the placeholders it uses. homeRegions: where the trail may live, regions that AWS enables in every account by default; from any other, accounts that have not enabled it would send nothing. notCovered: calls that ALARMS.md or an organisation rule names and no alarm here sees, with the reason.",
+  "policies": {
+    "alarms": [
+      "log_archive_account_id",
+      "management_account_id"
+    ],
+    "topic": [
+      "management_account_id",
+      "topic_arn",
+      "trail_region"
+    ],
+    "trail-role-permissions": [
+      "log_group",
+      "management_account_id",
+      "organization_id",
+      "trail_region"
+    ],
+    "trail-role-trust": [
+      "management_account_id",
+      "trail_arn"
+    ]
+  },
+  "homeRegions": [
+    "eu-central-1",
+    "eu-north-1",
+    "eu-west-1",
+    "eu-west-3",
+    "us-east-1",
+    "us-east-2",
+    "us-west-1",
+    "us-west-2"
+  ],
+  "notCovered": {
+    "ecr:ReplicateImage": "ECR copies every image to the other regions. A copy from a wrong region is not told apart yet.",
+    "ecr:ReplicateImageDelete": "ECR deletes a copy with its image. The deletion itself is watched.",
+    "C-15 ReplicateImage": "ECR copies every image to the other regions. A copy from a wrong region is not told apart yet.",
+    "iam:PassRole": "Handing a role to a service is no call of its own. The call that does it, for example RunTask, names the role.",
+    "ecr:CompleteLayerUpload": "A step of every push. PutImage, which ends the push, is watched, and a refused step is S-03.",
+    "ecr:InitiateLayerUpload": "A step of every push. PutImage, which ends the push, is watched, and a refused step is S-03.",
+    "ecr:UploadLayerPart": "A step of every push. PutImage, which ends the push, is watched, and a refused step is S-03.",
+    "kms:Decapsulate": "Everyday use of a key. If an organisation rule refuses it, S-03b fires.",
+    "kms:Decrypt": "Everyday use of a key. If an organisation rule refuses it, S-03b fires.",
+    "kms:DeriveSharedSecret": "Everyday use of a key. If an organisation rule refuses it, S-03b fires.",
+    "kms:Encapsulate": "Everyday use of a key. If an organisation rule refuses it, S-03b fires.",
+    "kms:Encrypt": "Everyday use of a key. If an organisation rule refuses it, S-03b fires.",
+    "kms:GenerateDataKey": "Everyday use of a key. If an organisation rule refuses it, S-03b fires.",
+    "kms:GenerateDataKeyPair": "Everyday use of a key. If an organisation rule refuses it, S-03b fires.",
+    "kms:GenerateDataKeyPairWithoutPlaintext": "Everyday use of a key. If an organisation rule refuses it, S-03b fires.",
+    "kms:GenerateDataKeyWithoutPlaintext": "Everyday use of a key. If an organisation rule refuses it, S-03b fires.",
+    "kms:GenerateMac": "Everyday use of a key. If an organisation rule refuses it, S-03b fires.",
+    "kms:GenerateRandom": "Everyday use of a key. If an organisation rule refuses it, S-03b fires.",
+    "kms:ReEncryptFrom": "Everyday use of a key. If an organisation rule refuses it, S-03b fires.",
+    "kms:ReEncryptTo": "Everyday use of a key. If an organisation rule refuses it, S-03b fires.",
+    "kms:Sign": "Everyday use of a key. If an organisation rule refuses it, S-03b fires.",
+    "kms:Verify": "Everyday use of a key. If an organisation rule refuses it, S-03b fires.",
+    "kms:VerifyMac": "Everyday use of a key. If an organisation rule refuses it, S-03b fires.",
+    "logs:CreateLogDelivery": "A permission only. The service that sets up the delivery makes the call, under another name.",
+    "logs:IntegrateWithDataset": "A permission only. The service that sets up the delivery makes the call, under another name.",
+    "logs:IntegrateWithS3Table": "A permission only. The service that sets up the delivery makes the call, under another name.",
+    "logs:Link": "A permission only. The call is CreateLink of the service oam, which C-03 watches."
+  }
+}

@@ -172,7 +172,7 @@ class IacLintTest(unittest.TestCase):
                 self.assertEqual(any(wrong in m for m in found) if wrong else found == [], True, (module, text, found))
 
     def test_a_trail_takes_no_key(self) -> None:
-        trail = 'resource "aws_cloudtrail" "x" {\n  name = "a"\n'
+        trail = 'resource "aws_cloudtrail" "x" {\n  name = "a"\n  lifecycle {\n    prevent_destroy = true\n  }\n'
         self.accepted(trail + "}")
         self.refused(trail + "  kms_key_id = var.key\n}", "a trail with a KMS key")
 
@@ -202,7 +202,7 @@ class IacLintTest(unittest.TestCase):
             ('x = "${var.environment}-a"', True),
             ('"psc:env" = var.environment, x = 1', True),
         ):
-            for module in ("registry", "org-guardrails"):
+            for module in ("registry", "org-guardrails", "org-trail"):
                 file = self.dir / "modules" / module / "x.tf"
                 found = [message for _, message in lint.check_text(text, file, self.dir / "modules")]
                 self.assertEqual(found == ["var.environment outside the psc:env tag"], wrong, (module, text, found))

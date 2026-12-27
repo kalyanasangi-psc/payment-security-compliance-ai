@@ -1,0 +1,17 @@
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "WriteTheTrail",
+      "Effect": "Allow",
+      "Action": [
+        "logs:CreateLogStream",
+        "logs:PutLogEvents"
+      ],
+      "Resource": [
+        "arn:aws:logs:${trail_region}:${management_account_id}:log-group:${log_group}:log-stream:${management_account_id}_CloudTrail_${trail_region}*",
+        "arn:aws:logs:${trail_region}:${management_account_id}:log-group:${log_group}:log-stream:${organization_id}_*"
+      ]
+    }
+  ]
+}

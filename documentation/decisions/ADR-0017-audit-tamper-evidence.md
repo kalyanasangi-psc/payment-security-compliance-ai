@@ -720,7 +720,7 @@ Expiry of production anchors after seven years: possible later, whereas a deleti
 
 **Not in this amendment:** the S3 adapter in Core's code and the batcher and verifier as deployments of their own (G-09), the roles, the trail, the approver registry, a bucket for platform and database session logs.
 
-**Cost.** About 8,640 writes a month per tenant, roughly 5 cents, and a few dollars a month of CloudTrail storage at first. CloudTrail data events on the anchor bucket (C-04, D-09) cost extra and are decided with `detection`.
+**Cost.** About 8,640 writes a month per tenant, roughly 5 cents, and a few dollars a month of CloudTrail storage at first. CloudTrail data events on the anchor bucket (C-04, D-09) cost extra; ADR-0013 amendment 2 decides them.
 
 ## Amendment 5 — Anchors go to S3 (approved 2026-12-26)
 
