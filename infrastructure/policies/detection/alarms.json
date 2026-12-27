@@ -1,0 +1,327 @@
+{
+  "about": "Alarms on the organisation's CloudTrail record (ADR-0013 amendment 2), by their IDs in documentation/operations/ALARMS.md. Each rule becomes one filter of modules/org-trail; all its members must hold. source: the AWS service. names: any of these calls, a star only at the end. changes: only calls that change something. is, not: any or none of these values; a missing field counts as 'not'. others_than: a caller that is not one of these roles. absent: these fields are missing. %...% is a regular expression. Checked by ci-cd/scripts/detection_policy_lint.py.",
+  "alarms": {
+    "C-01": {
+      "title": "Detection is switched off",
+      "rules": [
+        {"source": "cloudtrail.amazonaws.com", "changes": true},
+        {
+          "source": "config.amazonaws.com",
+          "names": [
+            "DeleteConfigurationRecorder", "DeleteDeliveryChannel", "DeleteServiceLinkedConfigurationRecorder",
+            "StopConfigurationRecorder"
+          ]
+        },
+        {
+          "source": "guardduty.amazonaws.com",
+          "names": ["DeleteDetector", "DisableOrganizationAdminAccount", "StopMonitoringMembers", "UpdateDetector"]
+        },
+        {"source": "securityhub.amazonaws.com", "names": ["Disable*"]},
+        {"source": "ec2.amazonaws.com", "names": ["DeleteFlowLogs"]},
+        {
+          "source": "route53resolver.amazonaws.com",
+          "names": ["DeleteResolverQueryLogConfig", "DisassociateResolverQueryLogConfig"]
+        }
+      ]
+    },
+    "C-01b": {
+      "title": "Settings of detection or of these alarms are changed",
+      "rules": [
+        {
+          "source": "config.amazonaws.com",
+          "names": [
+            "Delete*", "Disassociate*", "PutConfig*", "PutConformancePack", "PutDeliveryChannel", "PutOrganization*",
+            "PutRemediation*", "PutRetentionConfiguration", "Stop*"
+          ]
+        },
+        {
+          "source": "guardduty.amazonaws.com",
+          "names": [
+            "CreateFilter", "CreateIPSet", "CreateTrustedEntitySet", "Delete*", "Disable*", "Disassociate*",
+            "StopMonitoringMembers", "Update*"
+          ],
+          "not": {"eventName": ["UpdateFindingsFeedback"]}
+        },
+        {
+          "source": "securityhub.amazonaws.com",
+          "names": [
+            "BatchDeleteAutomationRules", "BatchDisableStandards", "BatchUpdateAutomationRules",
+            "BatchUpdateStandardsControlAssociations", "CreateAutomationRule*", "CreateConfigurationPolicy", "Delete*",
+            "Disable*", "Disassociate*", "Put*", "StartConfigurationPolicy*", "Update*"
+          ]
+        },
+        {
+          "source": "access-analyzer.amazonaws.com",
+          "names": ["ApplyArchiveRule", "CreateArchiveRule", "Delete*", "UpdateAnalyzer", "UpdateArchiveRule"]
+        },
+        {"source": "route53resolver.amazonaws.com", "names": ["PutResolverQueryLogConfigPolicy"]},
+        {
+          "source": "monitoring.amazonaws.com",
+          "names": ["DeleteAlarms", "DisableAlarmActions", "PutAlarmMuteRule", "PutMetricAlarm", "SetAlarmState"],
+          "is": {"recipientAccountId": ["${management_account_id}"]}
+        },
+        {
+          "source": "sns.amazonaws.com",
+          "names": [
+            "AddPermission", "DeleteTopic", "PutDataProtectionPolicy", "RemovePermission", "SetSubscriptionAttributes",
+            "SetTopicAttributes", "Subscribe", "Unsubscribe"
+          ],
+          "is": {"recipientAccountId": ["${management_account_id}"]}
+        }
+      ]
+    },
+    "C-02": {
+      "title": "An organisation rule, account or region is changed",
+      "rules": [{"source": "organizations.amazonaws.com", "changes": true}, {"source": "account.amazonaws.com", "changes": true}]
+    },
+    "C-03": {
+      "title": "Logs are deleted, or their settings changed",
+      "rules": [
+        {
+          "source": "logs.amazonaws.com",
+          "names": [
+            "Associate*", "CreateDelivery", "CreateExportTask", "CreateScheduledQuery", "Delete*", "Disassociate*", "Put*",
+            "Update*"
+          ],
+          "not": {"eventName": ["DeleteQueryDefinition", "PutLogEvents", "PutQueryDefinition"]}
+        },
+        {
+          "source": "oam.amazonaws.com",
+          "names": ["CreateLink", "CreateSink", "DeleteLink", "DeleteSink", "PutSinkPolicy", "UpdateLink"]
+        }
+      ]
+    },
+    "C-04": {
+      "title": "The log archive is changed, or an audit anchor refused or deleted",
+      "rules": [
+        {
+          "source": "s3.amazonaws.com",
+          "changes": true,
+          "is": {"recipientAccountId": ["${log_archive_account_id}"]},
+          "not": {"eventName": ["PutObject"]}
+        },
+        {"source": "s3.amazonaws.com", "names": ["PutObject"], "is": {"errorCode": ["AccessDenied*"]}},
+        {
+          "source": "kms.amazonaws.com",
+          "changes": true,
+          "is": {"recipientAccountId": ["${log_archive_account_id}"]},
+          "not": {"eventName": ["Decrypt", "Encrypt", "GenerateDataKey"]}
+        }
+      ]
+    },
+    "C-05": {
+      "title": "The settings of a bucket are changed",
+      "rules": [{"source": "s3.amazonaws.com", "changes": true, "not": {"eventCategory": ["Data"]}}]
+    },
+    "C-06": {
+      "title": "A role of ours or a sign-in provider is changed",
+      "rules": [
+        {
+          "source": "iam.amazonaws.com",
+          "changes": true,
+          "is": {
+            "requestParameters.roleName": ["%^[Oo][Rr][Gg][Aa][Nn][Ii][Zz][Aa][Tt][Ii][Oo][Nn][Aa][Cc][Cc][Oo][Uu][Nn][Tt]%", "%^[Pp][Ss][Cc]-%"]
+          }
+        },
+        {
+          "source": "iam.amazonaws.com",
+          "changes": true,
+          "is": {"errorCode": ["AccessDenied*"]},
+          "absent": ["requestParameters.roleName"]
+        },
+        {"source": "iam.amazonaws.com", "names": ["CreatePolicyVersion", "DeletePolicyVersion", "SetDefaultPolicyVersion"]},
+        {
+          "source": "iam.amazonaws.com",
+          "names": [
+            "AddClientIDToOpenIDConnectProvider", "CreateOpenIDConnectProvider", "CreateSAMLProvider",
+            "DeleteOpenIDConnectProvider", "DeleteSAMLProvider", "RemoveClientIDFromOpenIDConnectProvider",
+            "TagOpenIDConnectProvider", "TagSAMLProvider", "UntagOpenIDConnectProvider", "UntagSAMLProvider",
+            "UpdateOpenIDConnectProvider*", "UpdateSAMLProvider"
+          ]
+        },
+        {
+          "source": "iam.amazonaws.com",
+          "names": [
+            "AssociateWorkloadIdentity*", "CreateWorkloadIdentity*", "DeleteWorkloadIdentity*", "DisableWorkloadIdentity*",
+            "DisassociateWorkloadIdentity*", "EnableWorkloadIdentity*", "PutWorkloadIdentity*", "TagWorkloadIdentity*",
+            "UntagWorkloadIdentity*", "UpdateWorkloadIdentity*"
+          ]
+        }
+      ]
+    },
+    "C-07": {
+      "title": "The root user or the management role is used",
+      "rules": [
+        {"is": {"userIdentity.type": ["Root"]}, "not": {"eventType": ["AwsServiceEvent"]}, "absent": ["userIdentity.invokedBy"]},
+        {"source": "sts.amazonaws.com", "names": ["AssumeRoot"]},
+        {
+          "source": "sts.amazonaws.com",
+          "names": ["AssumeRole"],
+          "is": {"requestParameters.roleArn": ["*:role/OrganizationAccountAccessRole"]}
+        }
+      ]
+    },
+    "C-11": {
+      "title": "A key is changed (also S-02)",
+      "rules": [
+        {
+          "source": "kms.amazonaws.com",
+          "names": [
+            "CancelKeyDeletion", "ConnectCustomKeyStore", "CreateAlias", "CreateCustomKeyStore", "DeleteAlias",
+            "DeleteCustomKeyStore", "DeleteImportedKeyMaterial", "DisableKey", "DisableKeyRotation", "DisconnectCustomKeyStore",
+            "EnableKey", "EnableKeyRotation", "ImportKeyMaterial", "PutKeyPolicy", "RotateKeyOnDemand", "ScheduleKeyDeletion",
+            "SynchronizeMultiRegionKey", "TagResource", "UntagResource", "UpdateAlias", "UpdateCustomKeyStore",
+            "UpdateKeyDescription", "UpdatePrimaryRegion"
+          ]
+        },
+        {"source": "kms.amazonaws.com", "names": ["CreateKey", "ReplicateKey"], "others_than": ["psc-tenant-key-provisioner"]},
+        {
+          "source": "kms.amazonaws.com",
+          "names": ["CreateGrant", "RetireGrant", "RevokeGrant"],
+          "not": {"userIdentity.invokedBy": ["rds.amazonaws.com"]}
+        }
+      ]
+    },
+    "C-12": {
+      "title": "Evidence or an anchor is deleted by somebody else than the DLP stage",
+      "rules": [
+        {
+          "source": "s3.amazonaws.com",
+          "names": ["DeleteObject", "DeleteObjectVersion", "DeleteObjects"],
+          "others_than": ["psc-dlp-stage"]
+        }
+      ]
+    },
+    "C-13": {
+      "title": "A queue is opened, changed or emptied",
+      "rules": [
+        {
+          "source": "sqs.amazonaws.com",
+          "names": [
+            "AddPermission", "CancelMessageMoveTask", "DeleteQueue", "PurgeQueue", "RemovePermission", "SetQueueAttributes",
+            "StartMessageMoveTask"
+          ]
+        }
+      ]
+    },
+    "C-14": {
+      "title": "A network path or the parsers' tasks are changed",
+      "rules": [
+        {
+          "source": "ec2.amazonaws.com",
+          "names": [
+            "AcceptVpcPeeringConnection", "AssociateDhcpOptions", "AssociateRouteTable", "AttachInternetGateway",
+            "AttachVpnGateway", "AuthorizeSecurityGroupEgress", "AuthorizeSecurityGroupIngress", "CreateRoute",
+            "CreateTransitGatewayVpcAttachment", "CreateVpcEndpoint", "CreateVpcPeeringConnection", "EnableVgwRoutePropagation",
+            "ModifySecurityGroupRules", "ModifyVpcAttribute", "ModifyVpcEndpoint", "ReplaceRoute",
+            "ReplaceRouteTableAssociation"
+          ]
+        },
+        {
+          "source": "route53resolver.amazonaws.com",
+          "names": ["CreateFirewallRule", "Delete*", "Disassociate*", "ImportFirewallDomains", "Update*"]
+        },
+        {"source": "route53.amazonaws.com", "names": ["AssociateVPCWithHostedZone"]},
+        {
+          "source": "ecs.amazonaws.com",
+          "names": ["CreateService", "ExecuteCommand", "RegisterTaskDefinition", "StartTask", "UpdateService"]
+        },
+        {"source": "ecs.amazonaws.com", "names": ["RunTask"], "others_than": ["psc-parser-launcher"]},
+        {
+          "source": "events.amazonaws.com",
+          "names": ["CreateArchive", "PutRule", "PutTargets", "UpdateArchive"],
+          "not": {"userIdentity.invokedBy": ["guardduty.amazonaws.com"]}
+        }
+      ]
+    },
+    "C-15": {
+      "title": "The container registry is changed",
+      "rules": [
+        {
+          "source": "ecr.amazonaws.com",
+          "changes": true,
+          "not": {
+            "eventName": [
+              "CompleteLayerUpload", "InitiateLayerUpload", "PutImage", "ReplicateImage", "ReplicateImageDelete",
+              "UploadLayerPart"
+            ]
+          }
+        },
+        {"source": "ecr.amazonaws.com", "names": ["PutImage"], "others_than": ["psc-ci-image-pusher", "psc-ci-image-signer"]},
+        {"source": "ecr-public.amazonaws.com", "changes": true}
+      ]
+    },
+    "S-03": {
+      "title": "An organisation rule refused a call",
+      "rules": [{"is": {"errorMessage": ["%service\\scontrol\\spolicy%"]}, "not": {"eventSource": ["kms.amazonaws.com"]}}]
+    },
+    "S-03b": {
+      "title": "An organisation rule refused a call on a key",
+      "rules": [{"source": "kms.amazonaws.com", "is": {"errorMessage": ["%service\\scontrol\\spolicy%"]}}]
+    },
+    "S-07": {
+      "title": "Bedrock may keep requests",
+      "rules": [
+        {
+          "names": [
+            "DeleteAccountDataRetentionStorage", "DeleteModelInvocationLoggingConfiguration",
+            "DeleteOrganizationDataRetentionStorage", "DeleteProjectDataRetentionStorage", "PutAccountDataRetention*",
+            "PutModelInvocationLoggingConfiguration", "PutOrganizationDataRetentionStorage", "PutProjectDataRetentionStorage"
+          ]
+        },
+        {"source": "bedrock.amazonaws.com", "names": ["CreateProject", "UpdateProject"]},
+        {"source": "bedrock-mantle.amazonaws.com", "names": ["CreateProject", "UpdateProject"]}
+      ]
+    },
+    "D-09": {
+      "title": "A database is restored or switched over, or a restore is recorded",
+      "rules": [
+        {
+          "source": "rds.amazonaws.com",
+          "names": [
+            "CreateBlueGreenDeployment", "DeleteBlueGreenDeployment", "Failover*", "Promote*", "Reboot*", "Restore*",
+            "Switchover*"
+          ]
+        },
+        {"source": "backup.amazonaws.com", "names": ["StartRestoreJob"]},
+        {"source": "s3.amazonaws.com", "names": ["PutObject"], "is": {"requestParameters.key": ["restores/*"]}}
+      ]
+    },
+    "D-10": {
+      "title": "A backup or database is deleted, shared or its settings changed",
+      "rules": [
+        {
+          "source": "rds.amazonaws.com",
+          "names": [
+            "DeleteDBClusterAutomatedBackup", "DeleteDBClusterGroupAutomatedBackup", "DeleteDBClusterGroupSnapshot",
+            "DeleteDBClusterSnapshot", "DeleteDBInstanceAutomatedBackup", "DeleteDBSnapshot",
+            "StopDBInstanceAutomatedBackupsReplication"
+          ],
+          "others_than": ["psc-backup-lifecycle"]
+        },
+        {
+          "source": "backup.amazonaws.com",
+          "names": [
+            "DeleteBackupVault", "DeleteBackupVaultLockConfiguration", "DeleteRecoveryPoint", "Disassociate*",
+            "UpdateRecoveryPointLifecycle"
+          ],
+          "others_than": ["psc-backup-lifecycle"]
+        },
+        {
+          "source": "rds.amazonaws.com",
+          "names": [
+            "CreateIntegration", "DeleteDBCluster", "DeleteDBClusterGroup", "DeleteDBInstance", "DeleteGlobalCluster", "Modify*",
+            "RemoveFromGlobalCluster", "Reset*", "StartExportTask"
+          ]
+        },
+        {
+          "source": "backup.amazonaws.com",
+          "names": [
+            "AssociateBackupVaultMpaApprovalTeam", "CreateBackupAccessPoint", "DeleteBackupPlan", "DeleteBackupSelection",
+            "DeleteBackupVaultAccessPolicy", "PutBackupVault*", "StopBackupJob", "UpdateBackupPlan", "UpdateRegionSettings"
+          ]
+        }
+      ]
+    }
+  }
+}

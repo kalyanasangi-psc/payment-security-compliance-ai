@@ -29,6 +29,8 @@
 | `policies/log-archive/` | 1.7 I1 | Bucket policies of the log archive, and their linter (`make infra-check`) |
 | `modules/audit-anchors/` | 1.7 I1 | The locked bucket for one cell's audit anchors |
 | `modules/trail-archive/` | 1.7 I1 | The locked bucket for the organisation's CloudTrail record |
+| `policies/detection/` | 1.7 I1 | The alarms on CloudTrail and the policies of the trail, and their linter (`make infra-check`) |
+| `modules/org-trail/` | 1.7 I1 | The organisation's trail, its log group and the alarms on it |
 
 `make iac-check` runs the code rules (`ci-cd/scripts/iac_lint.py`), `fmt`, `validate` and the tests with an
 empty environment and a mocked provider, so it has no AWS credentials to use.
@@ -52,7 +54,8 @@ infrastructure/
     edge/                    ALB (target type ip) with customer and admin listeners, WAF (ADR-0011)
     identity/                Cognito pool and IdP registration from configuration (ADR-0024 §5)
     observability/           ADOT collector, log groups, alarms from documentation/operations/ALARMS.md
-    detection/               organisation CloudTrail, Config recorder and rules, GuardDuty, Security Hub, VPC Flow Logs, Route 53 Resolver query logging / DNS Firewall (TM-60)
+    org-trail/               organisation CloudTrail, its log group and the alarms on it (ADR-0013 amendment 2)
+    detection/               GuardDuty, Security Hub, Config recorder and rules, VPC Flow Logs, Route 53 Resolver query logging / DNS Firewall (TM-60)
     audit-anchors/           locked bucket for one cell's audit anchors (ADR-0017 amendment 4)
     trail-archive/           locked bucket for the organisation's CloudTrail record (ADR-0017 amendment 4); platform logs follow with observability
     egress/                  Network Firewall policy, SSRF-safe egress proxy (ADR-0021 §3, ADR-0023)
@@ -65,6 +68,7 @@ infrastructure/
   onboarding/                customer onboarding role templates as CloudFormation (ADR-0014; no IaC licence question)
   live/                      one root per account and region, plus the `kms` roots; the only place with providers and state
     management/              organisation, SCP attachment (`org-guardrails` accepts no delegated account), delegated administrators
+    management/trail/        the organisation's trail and its alarms, in the trail's home region
     state/                   the state account: state buckets (primary and DR region) and lock tables
     shared/                  CI, pack signing, global tenant directory
     shared/registry/<region>/   the container registry: one root per region, copies first
@@ -446,6 +450,17 @@ again needs the policy applied again.
 **Decide before the restore works outside local mode:** who reads the CloudTrail evidence (ADR-0017 amendment 4, open conflict).
 
 **To confirm in a test organisation:** the list in `policies/log-archive/README.md`, before the first production apply.
+
+### The trail module (`org-trail`)
+
+Why it looks like this is in ADR-0013 amendment 2. What raises an alarm is in `policies/detection/README.md`.
+
+- **One per organisation,** applied in the management account. No organisation rule protects it there.
+- **Order.** Give CloudTrail trusted access in the organisation; create the bucket (`trail-archive`, same trail name and home region); apply this module; subscribe the on-call to the topic and confirm it with `AuthenticateOnUnsubscribe=true`, otherwise anybody with a message can end the subscription;
+  raise one alarm on purpose. Until somebody is subscribed, every alarm goes nowhere.
+- **`bucket_name`** is the output of `trail-archive`. **`anchor_buckets` and `evidence_buckets`** must grow with every new cell, otherwise C-04, C-12 and D-09 do not see its objects. The output `watched_buckets` shows them; nothing compares them with the cells' roots yet.
+- **Applying it raises C-01, C-03 and C-06** through its own changes.
+- **To confirm in a test organisation:** the list in `policies/detection/README.md`.
 
 ## 6. Order of work once the inputs arrive
 

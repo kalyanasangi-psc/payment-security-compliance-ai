@@ -1,6 +1,6 @@
 # ADR-0013 — OpenTelemetry → ADOT collector → CloudWatch/X-Ray with scrubbing
 
-| Status | Proposed · rev 2 · 2026-11-30 (AR-06, AR-22, AR-29 applied); amendment 1 (Bedrock data retention) approved 2026-12-26 |
+| Status | Proposed · rev 2 · 2026-11-30 (AR-06, AR-22, AR-29 applied); amendment 1 (Bedrock data retention) approved 2026-12-26; amendment 2 (CloudTrail and its alarms) approved 2026-12-27 |
 |---|---|
 | Sources | P03-S11, P12-S62, NFR-OBS-01…06 |
 
@@ -23,3 +23,21 @@
 - **Not covered:** Bedrock features that store content as their purpose, such as sessions, agent memory, batch jobs, files and knowledge bases. We use none of them.
   The `bedrock-mantle` endpoint may also store the response of an ordinary request; a request there must switch that off. What `none` does to them is not known;
   using one needs its own decision.
+
+**Amendment 2 · 2026-12-27 (approved by the product owner, with the plan).** The organisation's CloudTrail record and the alarms on it. Code and tests exist; nothing is created on AWS, which needs a separate approval.
+1. **One trail for the whole organisation,** in the management account (`modules/org-trail`). It records every account and region, KMS included, and writes to the locked bucket of ADR-0017 amendment 4.
+   Its home region must be one that AWS enables in every account by default; from any other, accounts without that region would send nothing.
+2. **The alarms stand in one place.** The trail also sends its events to a log group beside it, kept for 90 days. Filters count the events of each alarm, and the first event raises it. The filters are
+   reviewed data (`infrastructure/policies/detection/alarms.json`). The linter fails if a call that an organisation rule guards has neither an alarm nor a stated reason.
+3. **A message names the alarm, not the person.** Who did it stands in the log group. The most serious signals have an alarm of their own, so that a harmless
+   one does not hide them. Everything goes to one topic, `psc-alarms-p1-security`. Who receives it is entered by hand and is not in the repository.
+4. **Object events cost extra,** so only three kinds are recorded: writes to the audit-anchor buckets, deletions in the evidence buckets, and changes in the trail's own bucket except CloudTrail's plain writes. This decides the open cost item of ADR-0017 amendment 4: about one cent per tenant and month.
+5. **No key of ours** on the trail or the topic (D-26). The log group uses AWS's own encryption as well.
+- **Alternative: EventBridge rules.** Faster, but needed in every account and region, and a forgotten region would be blind. CloudTrail Lake is closed to new customers.
+- **Price.** CloudTrail delivers after about five minutes on average, without a guarantee. So these alarms do not promise the five minutes of NFR-OBS-05, whose events come from Core itself.
+- **Cost, estimated.** $10 to $20 a month at first: 18 metrics, 19 alarms, and $0.50 per GB of log intake, which grows with use.
+- **What the log group holds.** Every management event of every account: names of people and roles, IP addresses, tenant IDs in object names and in the encryption context of keys, and possibly the parser's
+  signed links (valid for 15 minutes; to check before the first real file). Whoever may read logs in the management account can read it. Only the on-call and the platform's security team should.
+- **Residuals.** Whoever controls the management account can switch all this off. CloudTrail does not send events over 256 KB to a log group. An alarm that is on sends no second message. Event names and
+  filters are tried in a test organisation first (`infrastructure/policies/detection/README.md`).
+- **Later:** GuardDuty and Security Hub, Config, network flow logs, DNS logs.

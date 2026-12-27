@@ -67,13 +67,14 @@ check_module() { # && throughout: set -e does not apply to a function called in 
       trail-archive) render_check trail-archive log_archive_render_check.py trail ;;
       sqs) render_check sqs sqs_render_check.py ;;
       registry) render_check registry ecr_render_check.py ;;
+      org-trail) render_check org-trail detection_render_check.py ;;
       org-guardrails) render_check org-guardrails scp_render_check.py ;;
       parser) render_check parser parser_render_check.py ;;
     esac
 }
 
 # Three at a time (up to 8 GB): each module has its own working files, but one can need over two gigabytes. All
-# nine at once took 12 GB, and the CI runner was lost (PR #77).
+# nine modules at once took 12 GB, and the CI runner was lost (PR #77).
 failed=0
 check_together() { # modules
   local module pid pids="" result

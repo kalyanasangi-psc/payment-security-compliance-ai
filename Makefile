@@ -95,6 +95,8 @@ infra-check:
 	python3 -I ci-cd/scripts/ecr_policy_lint.py
 	python3 -I ci-cd/scripts/tests/test_scp_policy_lint.py
 	python3 -I ci-cd/scripts/scp_policy_lint.py
+	python3 -I ci-cd/scripts/tests/test_detection_policy_lint.py
+	python3 -I ci-cd/scripts/detection_policy_lint.py
 	python3 -I ci-cd/scripts/tests/test_parser_policy_lint.py
 	python3 -I ci-cd/scripts/parser_policy_lint.py
 	python3 -I ci-cd/scripts/tests/test_parser_image_check.py

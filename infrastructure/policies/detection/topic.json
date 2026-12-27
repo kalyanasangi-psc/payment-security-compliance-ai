@@ -1,0 +1,22 @@
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "OurAlarms",
+      "Effect": "Allow",
+      "Principal": {
+        "Service": "cloudwatch.amazonaws.com"
+      },
+      "Action": "sns:Publish",
+      "Resource": "${topic_arn}",
+      "Condition": {
+        "StringEquals": {
+          "aws:SourceAccount": "${management_account_id}"
+        },
+        "ArnLike": {
+          "aws:SourceArn": "arn:aws:cloudwatch:${trail_region}:${management_account_id}:alarm:psc-trail-*"
+        }
+      }
+    }
+  ]
+}

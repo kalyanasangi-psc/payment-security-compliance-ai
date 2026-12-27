@@ -4,8 +4,8 @@
 Trivy accepts an entry with only an id, which would hide that finding everywhere and for ever. Every
 entry here must name one CVE, exact files, exact package versions, the decision that approved it, and an
 expiry date at most 30 days after the day that decision was made (APPROVAL_DECISIONS.md). Trivy itself
-applies the expiry. Besides vulnerabilities, only the configuration finding written out below is excepted,
-without expiry (D-25). Ignore comments in infrastructure code would get around all this and are refused.
+applies the expiry. Besides vulnerabilities, only the configuration findings written out below are excepted,
+without expiry (D-25, D-26). Ignore comments in infrastructure code would get around all this and are refused.
 Needs PyYAML, from the AI service's locked environment, like k8s_policy_lint.py.
 """
 
@@ -28,8 +28,20 @@ MISCONFIGURATIONS = [
         "id": "AWS-0132",
         "paths": ["infrastructure/modules/audit-anchors/main.tf", "infrastructure/modules/trail-archive/main.tf"],
         "statement": "D-25: S3's own key, because a lost key would make the locked archive unreadable",
-    }
+    },
+    # D-26: the same archive, and a topic whose alarms a lost key would silence.
+    {
+        "id": "AWS-0015",
+        "paths": ["infrastructure/modules/org-trail/main.tf"],
+        "statement": "D-26: no key of ours on the trail, because a lost key would make the locked archive unreadable",
+    },
+    {
+        "id": "AWS-0095",
+        "paths": ["infrastructure/modules/org-trail/main.tf"],
+        "statement": "D-26: no key of ours on the alarm topic, because a lost key would silence every alarm",
+    },
 ]
+DECISIONS = {"AWS-0132": "D-25", "AWS-0015": "D-26", "AWS-0095": "D-26"}
 INLINE = re.compile(r"(?:trivy|tfsec):ignore", re.I)
 
 
@@ -38,9 +50,10 @@ def problems(document: Any, decisions: str) -> list[str]:
         return ["only the lists 'vulnerabilities' and 'misconfigurations' are allowed"]
     found: list[str] = []
     if document["misconfigurations"] != MISCONFIGURATIONS:
-        found.append("misconfigurations: only the one of D-25, exactly as in scan_exceptions_lint.py")
-    if not re.search(r"^\| D-25 \|.*AWS-0132.*Approved \d{4}-\d{2}-\d{2}", decisions, re.M):
-        found.append("misconfigurations: D-25 is not in the decisions")
+        found.append("misconfigurations: only those of D-25 and D-26, exactly as in scan_exceptions_lint.py")
+    for finding, decision in DECISIONS.items():
+        if not re.search(rf"^\| {decision} \|.*{finding}.*Approved \d{{4}}-\d{{2}}-\d{{2}}", decisions, re.M):
+            found.append(f"misconfigurations: {finding} is not in {decision} of the decisions")
     for entry in document["vulnerabilities"] or []:
         if not isinstance(entry, dict) or set(entry) != FIELDS:
             found.append(f"{entry!r}: needs exactly {sorted(FIELDS)}")
@@ -82,7 +95,8 @@ def main() -> int:
         print(f"scan exceptions: {problem}", file=sys.stderr)
     if not found:
         print(
-            f"scan exceptions: {len(document['vulnerabilities'] or [])} approved, narrow and expiring; 1 for configuration (D-25)"
+            f"scan exceptions: {len(document['vulnerabilities'] or [])} approved, narrow and expiring; "
+            f"{len(MISCONFIGURATIONS)} for configuration (D-25, D-26)"
         )
     return 1 if found else 0
 

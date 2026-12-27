@@ -145,7 +145,21 @@ Pre-requisites still open: B-03 launch geography (needed for 1.7), ADR-0014 IaC 
 - Deleting the L3 branch after #18 closed #19 instead of retargeting it, because the repository does not delete merged branches automatically. The branch was restored, #19 reopened and retargeted to `main`, and its CI re-run passed before the merge.
 - For the later PRs, each next PR was retargeted to `main` before its base branch was deleted. All 1.7 branches are deleted.
 
-### Increment 1.7 I1, part 12 — Anchors go to S3: **Committed locally, not merged (2026-12-26)**
+### Increment 1.7 I1, part 13 — The organisation's trail and its alarms: **Committed locally, not merged (2026-12-27)**
+
+| Item | Result |
+|---|---|
+| Scope | `infrastructure/policies/detection` (18 alarms with 55 filters, the policies of the trail) and `modules/org-trail` (the trail, its log group, the alarms, a heartbeat, one topic). First part of the planned `detection` module. Nothing is created on AWS |
+| Decision | ADR-0013 amendment 2 and D-26 (two permanent scan exceptions), approved 2026-12-27 with the plan. Creating anything needs a separate approval |
+| Requirement | NFR-OBS-05 in part, NFR-SEC-06 and NFR-SEC-07 in part; threats TM-24, TM-25, TM-53, TM-56 and TM-65: the alarms their entries rely on |
+| Difference from the plan | Long filters are split in the reviewed file, not by the module, so what is reviewed is what AWS gets. Alarms on the alarms themselves were added (C-01). An alarm looks back half an hour, because CloudTrail delivers late |
+| **To decide** | Who receives the alarms: an address or a paging service |
+| Not built | GuardDuty and Security Hub, Config, flow logs, DNS logs; alarms on Core's own logs and metrics; a check that the trail names every cell's buckets |
+| Tests | 17 linter tests: sample events for every alarm, allowed, refused and refused without details; every call that an organisation rule guards, in three accounts; every filter once. 21 mocked runs of the module, 17 of them refusals. Fourteen deliberate faults in a copy of the module: each noticed by a test or a check |
+| Security review | `security-reviewer` (read only): two high, ten medium, six low points. Fixed: an exception for a role also held for a user of that name; a rule made through CloudFormation went unseen; refused calls without details; the trail's own bucket; missing calls; a coverage check that was too generous; wiring that no test checked; what the log group holds was not written down. Recorded as limits: refused `AssumeRole`, the security group of a running interface, an alarm that stays on |
+| Checks | Pass: `make infra-check`, `iac-check`, `sca`, `secrets`, `sast`, `docs-check`; `ruff check` and `ruff format --check` on `ci-cd/scripts`. Not run here: the application's tests, because its code did not change (CI runs them). Not tried: anything on AWS |
+
+### Increment 1.7 I1, part 12 — Anchors go to S3: **Merged (2026-12-26; PR #78, merge `c757bec`)**
 
 | Item | Result |
 |---|---|
