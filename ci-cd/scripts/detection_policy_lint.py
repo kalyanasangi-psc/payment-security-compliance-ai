@@ -6,7 +6,9 @@ Checks the reviewed files under infrastructure/policies/detection:
 - alarms.json: the form of every rule, AWS's limits on filters, and that nothing falls between two chairs. Every
   call that an organisation rule guards (scp_policy_lint.py and the tenant-key guard), and every call that a row
   of ALARMS.md names for one of these alarms, must be seen by a rule or stand in notCovered of the manifest with a reason;
-- the three policies must consist of exactly the statements written here.
+- the policies must consist of exactly the statements written here;
+- guardduty.json must name every protection that AWS lists, because AWS switches on what nobody names, and the
+  message of an alarm may hold only the approved fields.
 
 filter_pattern() builds the text of a filter from its rule, apart from the module's own code;
 detection_render_check.py compares the two. Only a test account shows what AWS makes of them, and whether a call
@@ -81,6 +83,63 @@ STATEMENTS: dict[str, dict[str, Any]] = {
             "ArnLike": {"aws:SourceArn": "arn:aws:cloudwatch:${trail_region}:${management_account_id}:alarm:psc-trail-*"},
         },
     },
+}
+# GuardDuty (ADR-0013 amendment 3).
+STATEMENTS |= {
+    "findings-topic": {
+        "Sid": "OurFindings",
+        "Effect": "Allow",
+        "Principal": {"Service": "events.amazonaws.com"},
+        "Action": "sns:Publish",
+        "Resource": "${topic_arn}",
+        "Condition": {"StringEquals": {"aws:SourceAccount": "${security_account_id}"}},
+    },
+    "forwarder-role-trust": {
+        "Sid": "OurRule",
+        "Effect": "Allow",
+        "Principal": {"Service": "events.amazonaws.com"},
+        "Action": "sts:AssumeRole",
+        "Condition": {
+            "StringEquals": {"aws:SourceAccount": "${security_account_id}"},
+            "ArnLike": {"aws:SourceArn": "arn:aws:events:*:${security_account_id}:rule/psc-findings-forward"},
+        },
+    },
+    "forwarder-role-permissions": {
+        "Sid": "ToTheHomeRegion",
+        "Effect": "Allow",
+        "Action": "events:PutEvents",
+        "Resource": "arn:aws:events:${home_region}:${security_account_id}:event-bus/default",
+    },
+}
+CLOSED_TO_CHILDREN = {"@@operators_allowed_for_child_policies": ["@@none"]}
+AI_OPT_OUT = {
+    "services": CLOSED_TO_CHILDREN
+    | {"default": CLOSED_TO_CHILDREN | {"opt_out_policy": CLOSED_TO_CHILDREN | {"@@assign": "optOut"}}}
+}
+# Every optional protection that AWS lists (API_DetectorFeatureConfiguration, read on 2026-12-27), and whether the
+# approved decision switches it on. AWS switches on what nobody names. EKS_RUNTIME_MONITORING is the older form of
+# RUNTIME_MONITORING; AWS refuses a request that names both.
+PROTECTIONS: dict[str, dict[str, Any]] = {
+    "S3_DATA_EVENTS": {"on": True},
+    "EKS_AUDIT_LOGS": {"on": True},
+    "RDS_LOGIN_EVENTS": {"on": True, "parts": {"RDS_DATA_RISK": False}},
+    "LAMBDA_NETWORK_LOGS": {"on": True},
+    "EBS_MALWARE_PROTECTION": {"on": False},
+    "RUNTIME_MONITORING": {
+        "on": False,
+        "parts": {"EC2_AGENT_MANAGEMENT": False, "ECS_FARGATE_AGENT_MANAGEMENT": False, "EKS_ADDON_MANAGEMENT": False},
+    },
+    "AI_PROTECTION": {"on": False},
+    "AI_ANALYST": {"on": False, "detectorOnly": True},
+}
+MINIMUM_SEVERITY = 7
+MESSAGE_PATHS = {
+    "account": "$.detail.accountId",
+    "finding": "$.detail.id",
+    "region": "$.detail.region",
+    "severity": "$.detail.severity",
+    "time": "$.detail.updatedAt",
+    "type": "$.detail.type",
 }
 
 
@@ -265,15 +324,41 @@ def check_alarms(document: dict[str, Any], uncovered: dict[str, str], text: str)
     return errors + coverage(alarms, uncovered, text)
 
 
+def check_guardduty(document: Any) -> list[str]:
+    if not isinstance(document, dict) or set(document) != {"about", "regions", "protections", "minimumSeverity", "message"}:
+        return ["must hold about, regions, protections, minimumSeverity and message"]
+    errors = []
+    if document["regions"] != sorted(DEFAULT_REGIONS):
+        errors.append("regions must be all that AWS enables by default, sorted")
+    decided = {name: {k: v for k, v in body.items() if k != "why"} for name, body in document["protections"].items()}
+    # Compared as text: in Python true equals 1.
+    if json.dumps(decided, sort_keys=True) != json.dumps(PROTECTIONS, sort_keys=True):
+        errors.append("protections must be exactly AWS's list, switched as decided")
+    errors += [f"{name}: no reason" for name, body in document["protections"].items() if len(body.get("why", "")) < 20]
+    if document["minimumSeverity"] != MINIMUM_SEVERITY:
+        errors.append(f"minimumSeverity must be {MINIMUM_SEVERITY}")
+    message = document["message"]
+    if set(message) != {"paths", "text"} or message["paths"] != MESSAGE_PATHS:
+        errors.append("message: only the approved six fields may leave the account")
+    elif set(re.findall(r"<(\w+)>", message["text"])) != set(MESSAGE_PATHS) or not re.fullmatch(
+        r"[\w<>,.:/ -]+", message["text"]
+    ):
+        errors.append("message: the text must use each field, in plain characters")
+    return errors
+
+
 def lint(policy_dir: Path) -> list[str]:
     files = {p.name for p in policy_dir.glob("*.json")}
-    wanted = {"manifest.json", "alarms.json", *(f"{name}.json" for name in STATEMENTS)}
+    wanted = {"manifest.json", "alarms.json", "guardduty.json", "ai-opt-out.json", *(f"{name}.json" for name in STATEMENTS)}
     if files != wanted:
         return [f"the files must be {sorted(wanted)}, found {sorted(files)}"]
     try:
         manifest = kms.load((policy_dir / "manifest.json").read_text(encoding="utf-8"))
-        texts = {name: (policy_dir / f"{name}.json").read_text(encoding="utf-8") for name in ("alarms", *STATEMENTS)}
+        texts = {
+            name: (policy_dir / f"{name}.json").read_text(encoding="utf-8") for name in ("alarms", "ai-opt-out", *STATEMENTS)
+        }
         documents = {name: kms.load(text) for name, text in texts.items()}
+        guardduty = kms.load((policy_dir / "guardduty.json").read_text(encoding="utf-8"))
     except kms.LintError as error:
         return [str(error)]
     problems = []
@@ -285,6 +370,9 @@ def lint(policy_dir: Path) -> list[str]:
     for name, statement in STATEMENTS.items():
         if documents[name] != {"Version": "2012-10-17", "Statement": [statement]}:
             problems.append(f"{name}: not exactly the statement this policy must have")
+    if documents["ai-opt-out"] != AI_OPT_OUT:
+        problems.append("ai-opt-out: not exactly the refusal for every service")
+    problems += [f"guardduty: {problem}" for problem in check_guardduty(guardduty)]
     alarms = check_alarms(documents["alarms"], manifest["notCovered"], ALARMS.read_text(encoding="utf-8"))
     return problems + [f"alarms: {problem}" for problem in alarms]
 
@@ -297,7 +385,8 @@ def main(argv: list[str]) -> int:
     if problems:
         return 1
     alarms = json.loads((directory / "alarms.json").read_text(encoding="utf-8"))["alarms"]
-    print(f"detection-policy: {len(alarms)} alarms with {len(filters(alarms))} filters, and {len(STATEMENTS)} policies pass")
+    count = f"{len(alarms)} alarms with {len(filters(alarms))} filters"
+    print(f"detection-policy: {count}, {len(STATEMENTS) + 1} policies and GuardDuty pass")
     return 0
 
 

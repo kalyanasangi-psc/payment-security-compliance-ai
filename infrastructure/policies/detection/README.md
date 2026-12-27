@@ -1,4 +1,4 @@
-# Alarms on the organisation's CloudTrail record
+# Detection: alarms on CloudTrail, and GuardDuty
 
 What raises an alarm, and the policies of the trail (ADR-0013 amendment 2). `modules/org-trail` turns each rule of `alarms.json` into a filter on the trail's log group
 in the management account. `make infra-check` checks the files; `make iac-check` checks what the module makes of them. What to do on an alarm is in `documentation/operations/ALARMS.md`.
@@ -8,7 +8,11 @@ in the management account. `make infra-check` checks the files; `make iac-check`
 | `alarms.json` | The alarms by their IDs in ALARMS.md, with their rules. Its first lines explain the members of a rule |
 | `trail-role-trust.json`, `trail-role-permissions.json` | `psc-trail-delivery`: CloudTrail takes it, for our trail only, and writes to that log group only |
 | `topic.json` | Only this account's `psc-trail-` alarms may send to the topic |
-| `manifest.json` | Placeholders; the regions where the trail may live; calls that no alarm sees, with the reason |
+| `guardduty.json` | GuardDuty (ADR-0013 amendment 3): regions, every optional protection with the reason why it is on or off, the severity that raises C-10, and the message. `modules/guardduty` applies it |
+| `findings-topic.json` | Only event rules of the security account may send to the findings topic |
+| `forwarder-role-trust.json`, `forwarder-role-permissions.json` | `psc-findings-forwarder`: the rules `psc-findings-forward` take it, and it may only send events to the home region's bus |
+| `ai-opt-out.json` | AWS may not use our data to improve its AI services. `modules/org-detection` attaches it to the whole organisation |
+| `manifest.json` | Placeholders; the regions where the trail and C-10's topic may live; calls that no alarm sees, with the reason |
 
 - **Refused attempts count too.** AWS often leaves out the details of a refused call, such as the name of the role. So C-06 also fires on every
   refused IAM change without a role's name. For `AssumeRole` (C-07) and files under `restores/` (D-09) that would be constant noise: there a refused attempt may go unseen, unless S-03 reports it.
@@ -21,7 +25,8 @@ in the management account. `make infra-check` checks the files; `make iac-check`
 
 - Every call that an organisation rule guards, the tenant-key guard included, and every call that an alarm's row in ALARMS.md names, is seen by a rule or stands in `notCovered` with a reason.
 - A filter has at most 1,024 characters. There are at most 100 filters, five of them with a regular expression, two in one filter. These are AWS's limits.
-- The three policies are exactly the ones the linter holds.
+- The policies are exactly the ones the linter holds.
+- `guardduty.json` names every protection on AWS's list of 2026-12-27, switched as decided, and the message has the six approved fields. **Read AWS's list again** (`API_DetectorFeatureConfiguration`) at every provider update: a new protection may be on by default.
 - No alarm may disappear, and a rule with a condition does not count as cover for a guarded call.
 - The tests send sample events through the text of every filter. The events follow AWS's documentation and the evaluator is ours, so neither shows what AWS really does.
 
@@ -34,6 +39,8 @@ in the management account. `make infra-check` checks the files; `make iac-check`
 - **Delivery into the bucket.** T-01 watches the log group only.
 - **The security group of a running network interface** (`ModifyNetworkInterfaceAttribute`). The cluster's network changes it all the time.
 - **Object calls on a bucket that nobody named to the module.** Its output `watched_buckets` lists the ones it watches.
+- **A finding whose message fails.** EventBridge tries for a day, and nobody notices. Send a sample finding every quarter.
+- **Findings older than 90 days.** GuardDuty deletes them, and they are not exported.
 - **Reading.** Who read evidence or used a key is recorded in part, and raises no alarm.
 
 ## To confirm in a test organisation
@@ -48,3 +55,9 @@ in the management account. `make infra-check` checks the files; `make iac-check`
 7. **Before the first real file:** whether the record of `RunTask` shows the parser's signed links. If it does, they are in this log group and in the bucket, valid for 15 minutes.
 8. Whether IAM accepts a role's name in other letters, and what the record then shows. C-06 looks for both.
 9. T-01 stays quiet in a small organisation at night, and fires when the trail is stopped.
+10. GuardDuty: whether naming the administrator already creates its detector. If so, import it. Whether the protections can be set before the accounts join, as the module does.
+11. Whether the management account is covered as a member, and how long it takes until every account is (AWS says up to 24 hours).
+12. Every protection that should be off is off: in a new account, in one that had GuardDuty before, and in the management account, `AI_ANALYST` included.
+13. A sample finding of high severity from the home region and from another one arrives at the on-call; one of medium severity does not. The severity compares as a number, and the forwarded event keeps its source `aws.guardduty`. **If nothing arrives at all,** suspect the condition in `findings-topic.json`: AWS lists EventBridge among the services that send
+    `aws:SourceAccount` to a topic, but its own EventBridge examples show no condition. Do not just remove it; let the rule send through a role instead.
+14. The parsers' tasks run with one container, also after runtime monitoring was switched on for a trial.

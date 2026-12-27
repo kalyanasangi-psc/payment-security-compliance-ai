@@ -1,0 +1,77 @@
+{
+  "about": "GuardDuty for the whole organisation (ADR-0013 amendment 3), checked by ci-cd/scripts/detection_policy_lint.py. regions: all that AWS enables in every account by default. protections: every optional one that AWS lists, because AWS switches on what nobody names; parts are switched on or off with it. detectorOnly: AWS has no setting for member accounts. minimumSeverity: 7 is high, 9 critical. message: what an alarm says; nothing about people, addresses or resources.",
+  "regions": [
+    "ap-northeast-1",
+    "ap-northeast-2",
+    "ap-northeast-3",
+    "ap-south-1",
+    "ap-southeast-1",
+    "ap-southeast-2",
+    "ca-central-1",
+    "eu-central-1",
+    "eu-north-1",
+    "eu-west-1",
+    "eu-west-2",
+    "eu-west-3",
+    "sa-east-1",
+    "us-east-1",
+    "us-east-2",
+    "us-west-1",
+    "us-west-2"
+  ],
+  "protections": {
+    "S3_DATA_EVENTS": {
+      "on": true,
+      "why": "Unusual access to evidence."
+    },
+    "EKS_AUDIT_LOGS": {
+      "on": true,
+      "why": "The cluster runs Core."
+    },
+    "RDS_LOGIN_EVENTS": {
+      "on": true,
+      "parts": {
+        "RDS_DATA_RISK": false
+      },
+      "why": "Unusual logins to PostgreSQL. The part looks into the use of the data and needs a privacy decision of its own."
+    },
+    "LAMBDA_NETWORK_LOGS": {
+      "on": true,
+      "why": "We use no Lambda. If a function appears, it is watched."
+    },
+    "EBS_MALWARE_PROTECTION": {
+      "on": false,
+      "why": "AWS would copy disks into an account of its own."
+    },
+    "RUNTIME_MONITORING": {
+      "on": false,
+      "parts": {
+        "EC2_AGENT_MANAGEMENT": false,
+        "ECS_FARGATE_AGENT_MANAGEMENT": false,
+        "EKS_ADDON_MANAGEMENT": false
+      },
+      "why": "It puts AWS's program beside ours, also into the isolated parser tasks. To decide with the cluster module."
+    },
+    "AI_PROTECTION": {
+      "on": false,
+      "why": "It watches calls to Bedrock. Cost and benefit are not assessed yet."
+    },
+    "AI_ANALYST": {
+      "on": false,
+      "detectorOnly": true,
+      "why": "A preview that may process findings in other regions. An organisation rule also forbids starting it."
+    }
+  },
+  "minimumSeverity": 7,
+  "message": {
+    "paths": {
+      "account": "$.detail.accountId",
+      "finding": "$.detail.id",
+      "region": "$.detail.region",
+      "severity": "$.detail.severity",
+      "time": "$.detail.updatedAt",
+      "type": "$.detail.type"
+    },
+    "text": "GuardDuty finding of severity <severity>: <type>. Account <account>, region <region>, last seen <time>, finding <finding>. See C-10 in documentation/operations/ALARMS.md."
+  }
+}

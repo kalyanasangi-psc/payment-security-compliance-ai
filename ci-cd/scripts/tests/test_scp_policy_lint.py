@@ -200,7 +200,8 @@ DEPLOYER_TOO = {
     DeleteRetentionConfiguration PutConfigRule PutConfigurationRecorder PutConformancePack
     PutDeliveryChannel
     PutOrganizationConfigRule PutOrganizationConformancePack PutRetentionConfiguration""",
-    "guardduty": """CreateFilter CreateIPSet CreateTrustedEntitySet DeleteCustomDetectionRuleAssociation
+    "guardduty": """CreateFilter CreateIPSet CreatePublishingDestination CreateTrustedEntitySet
+    DeleteCustomDetectionRuleAssociation
     DeleteCustomDetectionRuleOrgConfiguration DeleteFilter DeleteIPSet DeleteThreatEntitySet DeleteThreatIntelSet
     DeleteTrustedEntitySet UpdateCustomDetectionRuleAssociation UpdateCustomDetectionRuleOrgConfiguration UpdateDetector
     UpdateFilter UpdateIPSet UpdateMalwareProtectionPlan UpdateMalwareScanSettings UpdateMemberDetectors
@@ -249,6 +250,7 @@ PutInventoryConfiguration PutMetricsConfiguration PutStorageLensConfiguration
 UpdateBucketMetadataAnnotationTableConfiguration UpdateBucketMetadataInventoryTableConfiguration
 UpdateBucketMetadataJournalTableConfiguration""".split()
 ARCHIVE_KEYS = ["DeleteImportedKeyMaterial", "DisableKey", "PutKeyPolicy", "ScheduleKeyDeletion"]
+GUARDDUTY_NEVER = {"CreateInvestigation", "CreateMalwareProtectionPlan", "SendObjectMalwareScan", "StartMalwareScan"}
 BEDROCK_KEEPING = """PutAccountDataRetentionStorage PutModelInvocationLoggingConfiguration
 PutOrganizationDataRetentionStorage PutProjectDataRetentionStorage""".split()
 RETENTION_MODE = ["CreateProject", "PutAccountDataRetention", "UpdateProject"]
@@ -269,6 +271,8 @@ class PlatformAccountsTest(unittest.TestCase):
             self.assertEqual((managed | deployed) - set(ACTIONS[service]), set())
             for action in ACTIONS[service]:
                 allowed = ["management"] if action in managed else CORE_ROLES
+                if service == "guardduty" and action in GUARDDUTY_NEVER:
+                    allowed = []
                 self.check(KIND, f"{service}:{action}", ["management", "deployer"] if action in deployed else allowed)
 
     def test_bedrock_keeps_nothing(self) -> None:
@@ -376,6 +380,7 @@ class PlatformAccountsTest(unittest.TestCase):
             "account": {"CloseAccount", "DisableRegion", "EnableRegion"},
             "organizations": {"LeaveOrganization"},
             "sts": {"AssumeRole"},
+            "guardduty": decided["guardduty"] | GUARDDUTY_NEVER,
             "iam": {*ROLE_CHANGES, *PROVIDER_CHANGES},
             "s3": {*ARCHIVE_DELETION, *ARCHIVE_SETTINGS},
             "kms": set(ARCHIVE_KEYS),
@@ -443,7 +448,7 @@ class ScpPolicyLintTest(unittest.TestCase):
         self.assertEqual(scp.lint(scp.DEFAULT_DIR), [])
 
     def test_every_statement_is_required_and_exact(self) -> None:
-        for name, count in (("ci-account", 9), ("core-account", 7), ("log-archive", 5), ("platform", 12)):
+        for name, count in (("ci-account", 9), ("core-account", 7), ("log-archive", 5), ("platform", 13)):
             with self.subTest(name=name):
                 self.check_exact(name, count)
 

@@ -21,7 +21,7 @@ import kms_policy_lint as kms  # noqa: E402
 import scp_policy_lint as scp  # noqa: E402
 from filter_evaluator import matches  # noqa: E402
 
-CORE, ARCHIVE, MANAGEMENT = "1" * 12, render.ARCHIVE, render.MANAGEMENT
+CORE, ARCHIVE, MANAGEMENT, SECURITY = "1" * 12, render.ARCHIVE, render.MANAGEMENT, render.SECURITY
 ALARMS: dict[str, Any] = json.loads(render.filled("alarms"))["alarms"]
 PATTERNS = lint.filters(ALARMS)
 ANCHORS = "psc-cell-1-prod-audit-anchors-eu-north-1-a1b2c3d4"
@@ -97,6 +97,14 @@ class AlarmsTest(unittest.TestCase):
             ("C-03", event("logs:DeleteLogGroup")),
             ("C-03", event("logs:DeleteMetricFilter", account=MANAGEMENT)),
             ("C-03", event("logs:PutRetentionPolicy", "psc-iac-deployer")),
+            ("C-01b", event("sns:Unsubscribe", account=SECURITY)),
+            ("C-01b", event("events:RemoveTargets", account=SECURITY)),
+            ("C-01b", event("events:DisableRule", account=SECURITY)),
+            ("C-01b", event("guardduty:UpdateOrganizationConfiguration", account=SECURITY)),
+            ("C-01b", event("guardduty:CreateInvestigation", account=SECURITY)),
+            ("C-01b", event("guardduty:StartMalwareScan")),
+            ("C-01b", event("guardduty:CreatePublishingDestination")),
+            ("C-06", event("iam:DeleteRolePolicy", account=SECURITY, **role("psc-findings-forwarder"))),
             ("C-03", event("oam:CreateLink")),
             ("C-04", event("s3:PutBucketObjectLockConfiguration", account=ARCHIVE)),
             ("C-04", event("s3:PutBucketLifecycle", "psc-iac-deployer", ARCHIVE)),
@@ -169,6 +177,13 @@ class AlarmsTest(unittest.TestCase):
                 bare = {k: v for k, v in refused.items() if k not in ("requestParameters", "readOnly", "eventCategory")}
                 if (alarm, what["eventName"]) not in DETAILS_NEEDED:
                     self.assertIn(alarm, fired(bare), "without details")
+
+    def test_the_way_of_the_findings_is_watched(self) -> None:
+        """The linter alone would not notice a missing name here (OWN_ADDITIONS)."""
+        for call in """DeleteRule DisableRule PutPermission PutRule PutTargets RemovePermission RemoveTargets
+        UpdateEventBus""".split():
+            self.assertIn("C-01b", fired(event(f"events:{call}", account=SECURITY)), call)
+            self.assertNotIn("C-01b", fired(event(f"events:{call}")), call)
 
     def test_a_user_with_the_name_of_an_excepted_role(self) -> None:
         """GetFederationToken gives a user a session whose issuer is that user."""
@@ -263,7 +278,105 @@ class AlarmsTest(unittest.TestCase):
         self.assertEqual(excepted - protected, {"psc-parser-launcher"})
 
 
+def finding(severity: float, **changes: Any) -> dict[str, Any]:
+    """A finding as EventBridge delivers it, in the form that AWS documents, with what must not be passed on."""
+    return {
+        "version": "0",
+        "source": "aws.guardduty",
+        "detail-type": "GuardDuty Finding",
+        "account": SECURITY,
+        "region": "us-west-2",
+        "detail": {
+            "accountId": CORE,
+            "region": "us-west-2",
+            "id": "finding-number-1",
+            "type": "UnauthorizedAccess:IAMUser/InstanceCredentialExfiltration.OutsideAWS",
+            "severity": severity,
+            "updatedAt": "2026-12-27T08:00:00.000Z",
+            "title": "Credentials of alice were used from 203.0.113.7",
+            "resource": {"accessKeyDetails": {"userName": "alice"}},
+        },
+    } | changes
+
+
+def rule_matches(pattern: dict[str, Any], what: dict[str, Any]) -> bool:
+    """The part of EventBridge's matching that our rule uses."""
+    for key, wanted in pattern.items():
+        value = what.get(key)
+        if isinstance(wanted, dict):
+            if not isinstance(value, dict) or not rule_matches(wanted, value):
+                return False
+        elif not any(value == w or (isinstance(w, dict) and at_least(w, value)) for w in wanted):
+            return False
+    return True
+
+
+def at_least(condition: dict[str, Any], value: Any) -> bool:
+    ((kind, (sign, limit)),) = condition.items()
+    if (kind, sign) != ("numeric", ">="):
+        raise ValueError(condition)
+    return isinstance(value, int | float) and value >= limit
+
+
+class GuardDutyTest(unittest.TestCase):
+    config = json.loads((lint.DEFAULT_DIR / "guardduty.json").read_text())
+
+    def test_which_findings_raise_the_alarm(self) -> None:
+        pattern = render.finding_pattern(self.config["minimumSeverity"])
+        for severity, wanted in ((1.0, False), (6.9, False), (7, True), (7.0, True), (8.9, True), (9.5, True), (10, True)):
+            self.assertEqual(rule_matches(pattern, finding(severity)), wanted, severity)
+        self.assertFalse(rule_matches(pattern, finding(9, source="our.own")))
+        self.assertFalse(rule_matches(pattern, finding(9, **{"detail-type": "GuardDuty Malware Protection Object Scan Result"})))
+
+    def test_the_message_holds_nothing_personal(self) -> None:
+        what, text = finding(8), self.config["message"]["text"]
+        for name, path in self.config["message"]["paths"].items():
+            value: Any = what
+            for part in path.removeprefix("$.").split("."):
+                value = value[part]
+            text = text.replace(f"<{name}>", str(value))
+        self.assertNotIn("<", text)
+        for shown in (CORE, "us-west-2", "InstanceCredentialExfiltration", "finding-number-1", "severity 8"):
+            self.assertIn(shown, text)
+        for hidden in ("alice", "203.0.113.7", "Credentials of"):
+            self.assertNotIn(hidden, text)
+
+    def test_the_provider_knows_the_home_regions(self) -> None:
+        manifest = json.loads((lint.DEFAULT_DIR / "manifest.json").read_text())
+        self.assertLessEqual(set(manifest["homeRegions"]), set(self.config["regions"]))
+
+
 class LintTest(unittest.TestCase):
+    def test_guardduty_is_exact(self) -> None:
+        def off(document: Any) -> None:
+            document["protections"]["S3_DATA_EVENTS"]["on"] = False
+
+        changes: list[Callable[[Any], Any]] = [
+            off,
+            lambda d: d["regions"].remove("sa-east-1"),
+            lambda d: d["regions"].append("me-central-1"),
+            lambda d: d["protections"].pop("AI_PROTECTION"),
+            lambda d: d["protections"].pop("AI_ANALYST"),
+            lambda d: d["protections"]["AI_ANALYST"].pop("detectorOnly"),
+            lambda d: d["protections"]["EBS_MALWARE_PROTECTION"].update({"on": True}),
+            lambda d: d["protections"]["EBS_MALWARE_PROTECTION"].update({"on": 0}),
+            lambda d: d["protections"]["RDS_LOGIN_EVENTS"]["parts"].update({"RDS_DATA_RISK": True}),
+            lambda d: d["protections"]["RUNTIME_MONITORING"].pop("parts"),
+            lambda d: d["protections"]["RUNTIME_MONITORING"].update({"why": "no"}),
+            lambda d: d["protections"].update({"NEW": {"on": False, "why": "Something that AWS does not list."}}),
+            lambda d: d.update({"minimumSeverity": 8}),
+            lambda d: d["message"]["paths"].update({"title": "$.detail.title"}),
+            lambda d: d["message"]["paths"].update({"type": "$.detail.title"}),
+            lambda d: d["message"].update({"text": "A finding."}),
+            lambda d: d["message"].update({"text": d["message"]["text"] + '"'}),
+        ]
+        for number, change in enumerate(changes):
+            self.assertTrue(self.changed("guardduty", change), number)
+        self.assertTrue(
+            self.changed("ai-opt-out", lambda d: d["services"]["default"]["opt_out_policy"].update({"@@assign": "optIn"}))
+        )
+        self.assertTrue(self.changed("ai-opt-out", lambda d: d["services"].pop("@@operators_allowed_for_child_policies")))
+
     def test_the_repository_passes(self) -> None:
         self.assertEqual(lint.lint(lint.DEFAULT_DIR), [])
 
@@ -347,22 +460,54 @@ class LintTest(unittest.TestCase):
 
 
 class RenderTest(unittest.TestCase):
-    def good(self) -> dict[str, Any]:
-        return {"filters": dict(PATTERNS)} | {name: render.filled(name) for name in lint.STATEMENTS}
+    config = json.loads((lint.DEFAULT_DIR / "guardduty.json").read_text())
+
+    def good(self, which: str) -> dict[str, Any]:
+        document: dict[str, Any] = {name: render.filled(name) for name in render.POLICIES[which]}
+        if which == "trail":
+            return document | {"filters": dict(PATTERNS)}
+        document["regions"] = list(self.config["regions"])
+        if which == "guardduty":
+            document["pattern"] = json.dumps(render.finding_pattern(7))
+            document["message"] = json.dumps(self.config["message"]["text"])
+            document["protections"] = {
+                f"{region}/{name}": {
+                    "region": region,
+                    "name": name,
+                    "on": name in ("S3_DATA_EVENTS", "EKS_AUDIT_LOGS", "RDS_LOGIN_EVENTS", "LAMBDA_NETWORK_LOGS"),
+                    "parts": body.get("parts", {}),
+                    "members": name != "AI_ANALYST",
+                }
+                for region in self.config["regions"]
+                for name, body in self.config["protections"].items()
+            }
+        return document
 
     def test_equal_passes(self) -> None:
-        self.assertEqual(render.problems(self.good()), [])
+        self.assertEqual({name for policies in render.POLICIES.values() for name in policies}, {*lint.STATEMENTS, "ai-opt-out"})
+        for which in render.POLICIES:
+            self.assertEqual(render.problems(which, self.good(which)), [], which)
 
     def test_differences(self) -> None:
-        for change in (
-            lambda d: d["filters"].pop("C-01-01"),
-            lambda d: d["filters"].update({"C-01-01": '{ ($.eventSource = "cloudtrail.amazonaws.com") }'}),
-            lambda d: d["filters"].update({"X-01-01": "{ }"}),
-            lambda d: d.update({"topic": d["topic"].replace(MANAGEMENT, CORE)}),
-        ):
-            document = self.good()
+        malware = "eu-west-1/EBS_MALWARE_PROTECTION"
+        changes: list[tuple[str, Callable[[Any], Any]]] = [
+            ("trail", lambda d: d["filters"].pop("C-01-01")),
+            ("trail", lambda d: d["filters"].update({"C-01-01": '{ ($.eventSource = "cloudtrail.amazonaws.com") }'})),
+            ("trail", lambda d: d["filters"].update({"X-01-01": "{ }"})),
+            ("trail", lambda d: d.update({"topic": d["topic"].replace(MANAGEMENT, CORE)})),
+            ("guardduty", lambda d: d["regions"].pop()),
+            ("guardduty", lambda d: d.update({"pattern": json.dumps(render.finding_pattern(9))})),
+            ("guardduty", lambda d: d.update({"message": '"nothing"'})),
+            ("guardduty", lambda d: d["protections"].pop(malware)),
+            ("guardduty", lambda d: d["protections"][malware].update({"on": True})),
+            ("guardduty", lambda d: d.update({"findings-topic": d["findings-topic"].replace(SECURITY, CORE)})),
+            ("organisation", lambda d: d["regions"].pop()),
+            ("organisation", lambda d: d.update({"ai-opt-out": d["ai-opt-out"].replace("optOut", "optIn")})),
+        ]
+        for number, (which, change) in enumerate(changes):
+            document = self.good(which)
             change(document)
-            self.assertTrue(render.problems(document))
+            self.assertTrue(render.problems(which, document), number)
 
 
 class EvaluatorTest(unittest.TestCase):
@@ -403,16 +548,23 @@ OWN_ADDITIONS = {
     "C-01 StopMonitoringMembers",
     "C-01 UpdateDetector",
     "C-01b DeleteAlarms",
+    "C-01b DeleteRule",
     "C-01b DeleteTopic",
     "C-01b Disable*",
     "C-01b DisableAlarmActions",
+    "C-01b DisableRule",
     "C-01b PutAlarmMuteRule",
     "C-01b PutDataProtectionPolicy",
     "C-01b PutMetricAlarm",
+    "C-01b PutPermission",
+    "C-01b PutRule",
+    "C-01b PutTargets",
+    "C-01b RemovePermission",
     "C-01b Stop*",
     "C-01b StopMonitoringMembers",
     "C-01b Subscribe",
     "C-01b Unsubscribe",
+    "C-01b UpdateEventBus",
     "C-03 CreateLink",
     "C-03 CreateSink",
     "C-03 DeleteLink",

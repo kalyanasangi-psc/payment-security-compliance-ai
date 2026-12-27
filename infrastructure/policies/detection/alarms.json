@@ -37,8 +37,9 @@
         {
           "source": "guardduty.amazonaws.com",
           "names": [
-            "CreateFilter", "CreateIPSet", "CreateTrustedEntitySet", "Delete*", "Disable*", "Disassociate*",
-            "StopMonitoringMembers", "Update*"
+            "CreateFilter", "CreateIPSet", "CreateInvestigation", "CreateMalwareProtectionPlan",
+            "CreatePublishingDestination", "CreateTrustedEntitySet", "Delete*", "Disable*", "Disassociate*",
+            "SendObjectMalwareScan", "StartMalwareScan", "StopMonitoringMembers", "Update*"
           ],
           "not": {"eventName": ["UpdateFindingsFeedback"]}
         },
@@ -66,7 +67,15 @@
             "AddPermission", "DeleteTopic", "PutDataProtectionPolicy", "RemovePermission", "SetSubscriptionAttributes",
             "SetTopicAttributes", "Subscribe", "Unsubscribe"
           ],
-          "is": {"recipientAccountId": ["${management_account_id}"]}
+          "is": {"recipientAccountId": ["${management_account_id}", "${security_account_id}"]}
+        },
+        {
+          "source": "events.amazonaws.com",
+          "names": [
+            "DeleteRule", "DisableRule", "PutPermission", "PutRule", "PutTargets", "RemovePermission", "RemoveTargets",
+            "UpdateEventBus"
+          ],
+          "is": {"recipientAccountId": ["${security_account_id}"]}
         }
       ]
     },

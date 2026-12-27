@@ -20,6 +20,8 @@ placeholders and attaches them. `make infra-check` checks the templates; `make i
 | Remove or stop CloudTrail, Config, GuardDuty, Security Hub, Access Analyzer, network flow logs or DNS query logs | The management account |
 | Change their settings, or hide findings by a filter or rule | `psc-iac-deployer`, the management account. **Settings can also make detection useless,** for example record nothing. Archiving named findings stays open to all |
 | Switch on Bedrock's request logging, or set up storage for retained requests | Nobody |
+| Start GuardDuty's AI analyst, which may process findings in other regions; start a malware scan of a disk or file, or set one up for stored files | Nobody |
+| Export GuardDuty's findings to a bucket | `psc-iac-deployer`, the management account |
 | Set Bedrock's data retention, or create or change a Bedrock project | Everybody whose permissions allow it, but only with the mode `none` |
 | Create, change, delete or pass on `psc-iac-deployer`, `psc-key-admin`, `psc-pack-signing-service`, `OrganizationAccountAccessRole` | The management account |
 | Take one of these four from inside the account | Nobody. Callers from another account need the role's trust policy |

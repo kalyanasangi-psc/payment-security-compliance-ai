@@ -144,6 +144,7 @@
         "config:PutRetentionConfiguration",
         "guardduty:CreateFilter",
         "guardduty:CreateIPSet",
+        "guardduty:CreatePublishingDestination",
         "guardduty:CreateTrustedEntitySet",
         "guardduty:DeleteCustomDetectionRule*",
         "guardduty:DeleteFilter",
@@ -200,6 +201,17 @@
         "bedrock:PutModelInvocationLoggingConfiguration",
         "bedrock:PutOrganizationDataRetentionStorage",
         "bedrock:PutProjectDataRetentionStorage"
+      ],
+      "Resource": "*"
+    },
+    {
+      "Sid": "NoAiAnalysisOrMalwareScan",
+      "Effect": "Deny",
+      "Action": [
+        "guardduty:CreateInvestigation",
+        "guardduty:CreateMalwareProtectionPlan",
+        "guardduty:SendObjectMalwareScan",
+        "guardduty:StartMalwareScan"
       ],
       "Resource": "*"
     },

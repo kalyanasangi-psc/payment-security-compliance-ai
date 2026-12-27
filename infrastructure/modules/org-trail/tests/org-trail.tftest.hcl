@@ -33,6 +33,7 @@ variables {
   region                 = "eu-central-1"
   management_account_id  = "555555555555"
   log_archive_account_id = "444444444444"
+  security_account_id    = "777777777777"
   organization_id        = "o-a1b2c3d4e5"
   trail_name             = "psc-organisation"
   bucket_name            = "psc-prod-trail-eu-north-1-a1b2c3d4"
