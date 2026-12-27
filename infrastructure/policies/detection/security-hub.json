@@ -1,0 +1,28 @@
+{
+  "about": "The checks of Security Hub for the whole organisation (ADR-0013 amendment 4), checked by ci-cd/scripts/detection_policy_lint.py. standards: the sets of checks that run; all their checks are on, also those that AWS adds later. switchedOff: checks that would fail by our own decision, with the reason. globalRegion: N. Virginia, where AWS keeps services such as CloudFront; always checked. severity: a failed check of this severity raises C-10b. message: what the alarm says; nothing about resources.",
+  "standards": [
+    "aws-foundational-security-best-practices/v/1.0.0",
+    "pci-dss/v/4.0.1"
+  ],
+  "switchedOff": {
+    "CloudTrail.2": "The trail has no key of ours on purpose: losing that key would make the locked record unreadable (D-26).",
+    "GuardDuty.11": "Its protection is switched off in guardduty.json.",
+    "GuardDuty.12": "Its protection is switched off in guardduty.json.",
+    "GuardDuty.13": "Its protection is switched off in guardduty.json.",
+    "GuardDuty.7": "Its protection is switched off in guardduty.json.",
+    "GuardDuty.8": "Its protection is switched off in guardduty.json.",
+    "KMS.5": "AWS Config cannot read the policies of our keys, and the check fails for every key it cannot read. The linter of the key policies and alarm C-11 cover it, except for a key that the tenant-key provisioner creates (S-12, not built)."
+  },
+  "globalRegion": "us-east-1",
+  "severity": "CRITICAL",
+  "message": {
+    "paths": {
+      "account": "$.detail.findings[0].AwsAccountId",
+      "check": "$.detail.findings[0].Compliance.SecurityControlId",
+      "region": "$.detail.findings[0].Region",
+      "severity": "$.detail.findings[0].Severity.Label",
+      "time": "$.detail.findings[0].UpdatedAt"
+    },
+    "text": "Security Hub: check <check> failed, severity <severity>. Account <account>, region <region>, last seen <time>. See C-10b in documentation/operations/ALARMS.md."
+  }
+}

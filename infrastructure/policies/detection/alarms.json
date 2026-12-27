@@ -47,8 +47,9 @@
           "source": "securityhub.amazonaws.com",
           "names": [
             "BatchDeleteAutomationRules", "BatchDisableStandards", "BatchUpdateAutomationRules",
-            "BatchUpdateStandardsControlAssociations", "CreateAutomationRule*", "CreateConfigurationPolicy", "Delete*",
-            "Disable*", "Disassociate*", "Put*", "StartConfigurationPolicy*", "Update*"
+            "BatchUpdateStandardsControlAssociations", "CreateAggregatorV2", "CreateAutomationRule*",
+            "CreateConfigurationPolicy", "CreateFindingAggregator", "Delete*", "Disable*", "Disassociate*",
+            "EnableOrganizationAdminAccount", "EnableSecurityHub*", "Put*", "StartConfigurationPolicy*", "Update*"
           ]
         },
         {

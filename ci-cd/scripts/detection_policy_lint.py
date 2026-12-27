@@ -7,6 +7,8 @@ Checks the reviewed files under infrastructure/policies/detection:
   call that an organisation rule guards (scp_policy_lint.py and the tenant-key guard), and every call that a row
   of ALARMS.md names for one of these alarms, must be seen by a rule or stand in notCovered of the manifest with a reason;
 - the policies must consist of exactly the statements written here;
+- security-hub.json must hold the decided checks, those switched off with a reason, and security-hub-plan.json the plan
+  without charge, because AWS takes the paid one where none is named;
 - guardduty.json must name every protection that AWS lists, because AWS switches on what nobody names, and the
   message of an alarm may hold only the approved fields.
 
@@ -140,6 +142,34 @@ MESSAGE_PATHS = {
     "severity": "$.detail.severity",
     "time": "$.detail.updatedAt",
     "type": "$.detail.type",
+}
+
+HUB_PLAN = {
+    "securityhub": CLOSED_TO_CHILDREN
+    | {
+        "enable_in_regions": CLOSED_TO_CHILDREN | {"@@assign": ["${regions}"]},
+        "disable_in_regions": CLOSED_TO_CHILDREN | {"@@assign": []},
+        # "securityhub" is the plan without charge, "securityhub_essentials" the paid one.
+        "hub_configurations": CLOSED_TO_CHILDREN
+        | {"default": CLOSED_TO_CHILDREN | {"pricing_plan": CLOSED_TO_CHILDREN | {"@@assign": "securityhub"}}},
+    }
+}
+# The checks of Security Hub, as decided (ADR-0013 amendment 4).
+HUB: dict[str, Any] = {
+    "standards": ["aws-foundational-security-best-practices/v/1.0.0", "pci-dss/v/4.0.1"],
+    "globalRegion": "us-east-1",
+    "severity": "CRITICAL",
+}
+SWITCHED_OFF = {
+    *("CloudTrail.2", "KMS.5"),
+    *("GuardDuty.7", "GuardDuty.8", "GuardDuty.11", "GuardDuty.12", "GuardDuty.13"),
+}
+HUB_PATHS = {
+    "account": "$.detail.findings[0].AwsAccountId",
+    "check": "$.detail.findings[0].Compliance.SecurityControlId",
+    "region": "$.detail.findings[0].Region",
+    "severity": "$.detail.findings[0].Severity.Label",
+    "time": "$.detail.findings[0].UpdatedAt",
 }
 
 
@@ -337,28 +367,42 @@ def check_guardduty(document: Any) -> list[str]:
     errors += [f"{name}: no reason" for name, body in document["protections"].items() if len(body.get("why", "")) < 20]
     if document["minimumSeverity"] != MINIMUM_SEVERITY:
         errors.append(f"minimumSeverity must be {MINIMUM_SEVERITY}")
-    message = document["message"]
-    if set(message) != {"paths", "text"} or message["paths"] != MESSAGE_PATHS:
-        errors.append("message: only the approved six fields may leave the account")
-    elif set(re.findall(r"<(\w+)>", message["text"])) != set(MESSAGE_PATHS) or not re.fullmatch(
-        r"[\w<>,.:/ -]+", message["text"]
-    ):
-        errors.append("message: the text must use each field, in plain characters")
-    return errors
+    return errors + check_message(document["message"], MESSAGE_PATHS)
+
+
+def check_message(message: Any, paths: dict[str, str]) -> list[str]:
+    if set(message) != {"paths", "text"} or message["paths"] != paths:
+        return ["message: only the approved fields may leave the account"]
+    if set(re.findall(r"<(\w+)>", message["text"])) != set(paths) or not re.fullmatch(r"[\w<>,.:/ -]+", message["text"]):
+        return ["message: the text must use each field, in plain characters"]
+    return []
+
+
+def check_security_hub(document: Any) -> list[str]:
+    if not isinstance(document, dict) or set(document) != {"about", "switchedOff", "message", *HUB}:
+        return [f"must hold about, switchedOff, message and {sorted(HUB)}"]
+    errors = [f"{key} must be {value}" for key, value in HUB.items() if document[key] != value]
+    if set(document["switchedOff"]) != SWITCHED_OFF:
+        errors.append(f"switchedOff must be {sorted(SWITCHED_OFF)}")
+    errors += [f"{name}: no reason" for name, why in document["switchedOff"].items() if len(why) < 20]
+    return errors + check_message(document["message"], HUB_PATHS)
 
 
 def lint(policy_dir: Path) -> list[str]:
     files = {p.name for p in policy_dir.glob("*.json")}
-    wanted = {"manifest.json", "alarms.json", "guardduty.json", "ai-opt-out.json", *(f"{name}.json" for name in STATEMENTS)}
+    wanted = {"manifest.json", "alarms.json", "guardduty.json", "ai-opt-out.json", "security-hub.json"}
+    wanted |= {"security-hub-plan.json", *(f"{name}.json" for name in STATEMENTS)}
     if files != wanted:
         return [f"the files must be {sorted(wanted)}, found {sorted(files)}"]
     try:
         manifest = kms.load((policy_dir / "manifest.json").read_text(encoding="utf-8"))
         texts = {
-            name: (policy_dir / f"{name}.json").read_text(encoding="utf-8") for name in ("alarms", "ai-opt-out", *STATEMENTS)
+            name: (policy_dir / f"{name}.json").read_text(encoding="utf-8")
+            for name in ("alarms", "ai-opt-out", "security-hub-plan", *STATEMENTS)
         }
         documents = {name: kms.load(text) for name, text in texts.items()}
         guardduty = kms.load((policy_dir / "guardduty.json").read_text(encoding="utf-8"))
+        security_hub = kms.load((policy_dir / "security-hub.json").read_text(encoding="utf-8"))
     except kms.LintError as error:
         return [str(error)]
     problems = []
@@ -372,7 +416,10 @@ def lint(policy_dir: Path) -> list[str]:
             problems.append(f"{name}: not exactly the statement this policy must have")
     if documents["ai-opt-out"] != AI_OPT_OUT:
         problems.append("ai-opt-out: not exactly the refusal for every service")
+    if documents["security-hub-plan"] != HUB_PLAN:
+        problems.append("security-hub-plan: not exactly the plan without charge, closed to other policies")
     problems += [f"guardduty: {problem}" for problem in check_guardduty(guardduty)]
+    problems += [f"security-hub: {problem}" for problem in check_security_hub(security_hub)]
     alarms = check_alarms(documents["alarms"], manifest["notCovered"], ALARMS.read_text(encoding="utf-8"))
     return problems + [f"alarms: {problem}" for problem in alarms]
 
@@ -386,7 +433,7 @@ def main(argv: list[str]) -> int:
         return 1
     alarms = json.loads((directory / "alarms.json").read_text(encoding="utf-8"))["alarms"]
     count = f"{len(alarms)} alarms with {len(filters(alarms))} filters"
-    print(f"detection-policy: {count}, {len(STATEMENTS) + 1} policies and GuardDuty pass")
+    print(f"detection-policy: {count}, {len(STATEMENTS) + 2} policies, GuardDuty and Security Hub pass")
     return 0
 
 

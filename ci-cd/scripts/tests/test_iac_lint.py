@@ -202,10 +202,19 @@ class IacLintTest(unittest.TestCase):
             ('x = "${var.environment}-a"', True),
             ('"psc:env" = var.environment, x = 1', True),
         ):
-            for module in ("registry", "org-guardrails", "org-trail", "org-detection", "guardduty"):
+            for module in ("registry", "org-guardrails", "org-trail", "org-detection", "guardduty", "security-hub"):
                 file = self.dir / "modules" / module / "x.tf"
                 found = [message for _, message in lint.check_text(text, file, self.dir / "modules")]
                 self.assertEqual(found == ["var.environment outside the psc:env tag"], wrong, (module, text, found))
+
+    def test_the_security_modules_stay_protected(self) -> None:
+        self.assertLessEqual({"guardduty", "org-detection", "org-guardrails", "org-trail", "security-hub"}, lint.CLOSED)
+        hub = {kind for module, kind, _ in lint.GUARDED if module == "security-hub"} - {
+            "aws_cloudwatch_event_rule",
+            "aws_cloudwatch_event_target",
+        }
+        self.assertEqual(len(hub), 4)
+        self.assertLessEqual(hub | {"aws_securityhub_organization_admin_account", "aws_organizations_policy"}, lint.KEPT)
 
     def test_what_must_not_be_destroyed(self) -> None:
         for kind in lint.KEPT - {"aws_ecr_repository", "aws_organizations_policy", "aws_organizations_policy_attachment"}:

@@ -69,6 +69,7 @@ check_module() { # && throughout: set -e does not apply to a function called in 
       registry) render_check registry ecr_render_check.py ;;
       org-trail) render_check org-trail detection_render_check.py trail ;;
       guardduty) render_check guardduty detection_render_check.py guardduty ;;
+      security-hub) render_check security-hub detection_render_check.py checks ;;
       org-detection) render_check org-detection detection_render_check.py organisation ;;
       org-guardrails) render_check org-guardrails scp_render_check.py ;;
       parser) render_check parser parser_render_check.py ;;

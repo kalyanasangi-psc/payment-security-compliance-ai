@@ -31,8 +31,9 @@
 | `modules/trail-archive/` | 1.7 I1 | The locked bucket for the organisation's CloudTrail record |
 | `policies/detection/` | 1.7 I1 | The alarms on CloudTrail and the policies of the trail, and their linter (`make infra-check`) |
 | `modules/org-trail/` | 1.7 I1 | The organisation's trail, its log group and the alarms on it |
-| `modules/org-detection/` | 1.7 I1 | Names the security account as GuardDuty's administrator, and refuses the use of our data for AWS's AI services |
+| `modules/org-detection/` | 1.7 I1 | Names the security account as administrator of GuardDuty and Security Hub, sets Security Hub's plan without charge, and refuses the use of our data for AWS's AI services |
 | `modules/guardduty/` | 1.7 I1 | GuardDuty for every account and region, and the alarm on its findings |
+| `modules/security-hub/` | 1.7 I1 | Security Hub's checks for every account in the regions we use, and the alarm on critical failures |
 
 `make iac-check` runs the code rules (`ci-cd/scripts/iac_lint.py`), `fmt`, `validate` and the tests with an
 empty environment and a mocked provider, so it has no AWS credentials to use.
@@ -57,9 +58,10 @@ infrastructure/
     identity/                Cognito pool and IdP registration from configuration (ADR-0024 §5)
     observability/           ADOT collector, log groups, alarms from documentation/operations/ALARMS.md
     org-trail/               organisation CloudTrail, its log group and the alarms on it (ADR-0013 amendment 2)
-    org-detection/           GuardDuty's administrator and the AI opt-out, in the management account (ADR-0013 amendment 3)
+    org-detection/           administrator of GuardDuty and Security Hub, Security Hub's plan and the AI opt-out, in the management account (ADR-0013 amendments 3 and 4)
     guardduty/               GuardDuty for all accounts and regions, and its alarm, in the security account
-    detection/               Security Hub, Config recorder and rules, VPC Flow Logs, Route 53 Resolver query logging / DNS Firewall (TM-60)
+    security-hub/            Security Hub's checks for all accounts, and its alarm, in the security account (ADR-0013 amendment 4)
+    detection/               checks of our own (S-07, S-12), VPC Flow Logs, Route 53 Resolver query logging / DNS Firewall (TM-60)
     audit-anchors/           locked bucket for one cell's audit anchors (ADR-0017 amendment 4)
     trail-archive/           locked bucket for the organisation's CloudTrail record (ADR-0017 amendment 4); platform logs follow with observability
     egress/                  Network Firewall policy, SSRF-safe egress proxy (ADR-0021 §3, ADR-0023)
@@ -68,13 +70,14 @@ infrastructure/
     portal/                  CloudFront and S3 for the static portal (ADR-0021 §4)
     internal-ca/             AWS Private CA (general-purpose mode, complete CRL; ADR-0018 amendment 2), cert-manager issuer, CRL copy to the pods
     testing-account/         job, control and results-quarantine resources; worker manager; no route to core (ADR-0012)
-    org-guardrails/          SCPs now (ADR-0014 amendment 1): log deletion, detection, Bedrock, tenant-key guard, backups, log archive, CI account; Config rules later
+    org-guardrails/          SCPs now (ADR-0014 amendment 1): log deletion, detection, Bedrock, tenant-key guard, backups, log archive, CI account
   onboarding/                customer onboarding role templates as CloudFormation (ADR-0014; no IaC licence question)
   live/                      one root per account and region, plus the `kms` roots; the only place with providers and state
     management/              organisation, SCP attachment (`org-guardrails` accepts no delegated account), delegated administrators
     management/trail/        the organisation's trail and its alarms, in the trail's home region
     management/detection/    `org-detection`
     security/guardduty/      `guardduty`, in the security account
+    security/security-hub/   `security-hub`, in the security account
     state/                   the state account: state buckets (primary and DR region) and lock tables
     shared/                  CI, pack signing, global tenant directory
     shared/registry/<region>/   the container registry: one root per region, copies first
@@ -218,16 +221,10 @@ IAM narrow that per workload (`k8s/README.md`).
    `shared` root exists, in this region or another. Once the regions are decided, record the one home region under
    `policies/` and check against it.
 
-**Decide before the first apply: what detects a changed key?** D-23 names AWS Config. AWS documents that IAM permissions
-have no effect on a key unless its key policy allows them. These policies name neither the account root nor Config's
-role, so Config can probably not read them. Two ways:
-- **CloudTrail alarm only** (`documentation/operations/ALARMS.md` C-11). CloudTrail logs KMS calls whatever the key
-  policy says, as long as the trail does not exclude KMS. No policy change. It shows the change, not the resulting state.
-- **Also let Config read** (`DescribeKey`, `GetKeyPolicy`, `GetKeyRotationStatus`, `ListResourceTags`) in every key
-  policy. This adds a comparison with the reviewed policy. It changes reviewed policy data and the linter's rule on
-  role names, so it needs approval. The check of tenant-key replicas (S-12) has the same problem.
-
-C-11 is needed in both cases.
+**What detects a changed key: C-11 only** (decided 2026-12-27, ADR-0013 amendment 4). D-23 named AWS Config, but these
+policies name neither the account root nor Config's role, so Config can probably not read the keys, and it gets no access.
+CloudTrail logs KMS calls whatever the key policy says, as long as the trail does not exclude KMS. It shows the change,
+not the resulting state. The check of tenant-key replicas (S-12) still needs a way of its own.
 
 **Also open before the first apply** (security review, 2026-12-24)
 - **Restore approvers' keys.** ADR-0017 amendment 2 gives each approver a KMS key, and Core accepts Ed25519 from them.
@@ -478,8 +475,28 @@ Why they look like this is in ADR-0013 amendment 3. What is on is in `policies/d
   management account, and switch off what should be off (`UpdateMemberDetectors`).
 - **Apply `guardduty` right after `org-detection`.** Naming the administrator may switch GuardDuty on in the security account, with AWS's defaults. Then import those detectors in the root, one per region, before the apply.
 - **After it.** Subscribe the on-call to `psc-alarms-p1-findings` with `AuthenticateOnUnsubscribe=true`; this is a second topic beside the one of `org-trail`. Send a sample finding from two regions. **Only when both have arrived does C-10 count as working.** Repeat this every quarter.
-- **`security_account_id`** is also an input of `org-trail`, whose C-01b watches the rules and the topic there. Applying `guardduty` raises C-01, C-01b, C-06 and C-14, applying `org-detection` C-02.
+- **`security_account_id`** is also an input of `org-trail`, whose C-01b watches the rules and the topic there. Applying `guardduty` raises C-01, C-01b, C-06 and C-14, applying `org-detection` C-01b and C-02.
 - **A new opt-in region** goes into `optin_regions` of both roots before anybody works in it.
+- **To confirm in a test organisation:** the list in `policies/detection/README.md`.
+
+### The Security Hub modules (`org-detection`, `security-hub`)
+
+Why they look like this is in ADR-0013 amendment 4. The checks are in `policies/detection/security-hub.json`.
+
+- **Order:** `org-detection`, `guardduty`, `security-hub`. The last one looks up the topic of `guardduty` and stops without it.
+- **Before the first apply.** Give Security Hub trusted access and enable the policy type `SECURITYHUB_POLICY` in the organisation. Create the service-linked roles of Security Hub in the management account if they are missing.
+- **`security_hub_regions`** is the same list in both roots, and `home_region` the same as for `guardduty`; the outputs `security_hub_regions` must be equal. Nothing compares the roots yet.
+  It names the primary, DR and third region of every cell. **A new cell in a new region is not checked** until its regions are added. An opt-in region must also stand in `optin_regions`.
+- **`organization_root_id`** is an output of `org-detection`.
+- **Look for earlier settings first.** An account that set up Security Hub or AWS Config itself may keep parts of it.
+- **After it: does the recorder run?** In one account and region, look for the recorder `AWSConfigurationRecorderForSecurityHubCSPM` and for results of checks that need it, such as S3.2. A few checks run without it, and Config.1 always passes, so neither proves anything. **Without the recorder C-10b misses most failures.** Then stop and decide again (ADR-0013 amendment 4). Read the plan of every account too: it must be the one without charge.
+- **The first run reports many failures.** Work through the critical ones before the on-call is subscribed. If they already are, because of C-10, announce it.
+- **C-10b counts as working** only after a failed critical check in a test account, in two regions, has reached the on-call.
+  Repeat this every quarter.
+- **Is every account covered?** After the apply and every quarter, list the policy associations: every account and unit must inherit `psc-checks`, with status success. A setting made directly on an account or unit may win over the one on the root, and the plan does not show it.
+- **Is Security Hub on in the security account?** Naming the administrator should switch it on. If it does not, `security-hub` fails at its first resource; if it brings AWS's default sets of checks, `psc-checks` replaces them.
+- **Home region:** in the geography of the first cell, because findings hold tenant IDs (ADR-0013 amendment 4).
+- **Applying `security-hub` raises C-01b and C-14,** applying `org-detection` C-01b and C-02. Security Hub's own work may keep C-01b on for a while; look at the log group meanwhile, because an alarm that is on reports nothing new.
 - **To confirm in a test organisation:** the list in `policies/detection/README.md`.
 
 ## 6. Order of work once the inputs arrive

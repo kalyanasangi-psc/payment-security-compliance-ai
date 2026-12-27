@@ -14,8 +14,8 @@ override_data {
   values = {
     id                            = "o-a1b2c3d4e5"
     master_account_id             = "555555555555"
-    aws_service_access_principals = ["cloudtrail.amazonaws.com", "guardduty.amazonaws.com"]
-    enabled_policy_types          = ["SERVICE_CONTROL_POLICY", "AISERVICES_OPT_OUT_POLICY"]
+    aws_service_access_principals = ["cloudtrail.amazonaws.com", "guardduty.amazonaws.com", "securityhub.amazonaws.com"]
+    enabled_policy_types          = ["SERVICE_CONTROL_POLICY", "AISERVICES_OPT_OUT_POLICY", "SECURITYHUB_POLICY"]
     roots                         = [{ id = "r-ab12", arn = "", name = "Root", policy_types = [] }]
     accounts                      = [{ id = "555555555555", arn = "", email = "", joined_method = "", joined_timestamp = "", name = "", state = "ACTIVE", status = "ACTIVE" }, { id = "777777777777", arn = "", email = "", joined_method = "", joined_timestamp = "", name = "", state = "ACTIVE", status = "ACTIVE" }]
   }
@@ -26,6 +26,8 @@ variables {
   management_account_id = "555555555555"
   security_account_id   = "777777777777"
   organization_id       = "o-a1b2c3d4e5"
+  home_region           = "eu-central-1"
+  security_hub_regions  = ["eu-central-1", "eu-north-1", "eu-west-1", "us-east-1"]
 }
 
 run "administrator" {
@@ -45,6 +47,42 @@ run "administrator" {
   assert {
     condition     = aws_organizations_policy_attachment.ai_opt_out.target_id == "r-ab12"
     error_message = "The refusal holds for the whole organisation."
+  }
+}
+
+run "security_hub" {
+  command = plan
+  assert {
+    condition     = aws_securityhub_organization_admin_account.this.region == "eu-central-1" && aws_securityhub_organization_admin_account.this.admin_account_id == "777777777777"
+    error_message = "The security account manages Security Hub."
+  }
+  assert {
+    condition     = aws_organizations_policy.security_hub.type == "SECURITYHUB_POLICY" && aws_organizations_policy.security_hub.content == output.rendered.security_hub_plan
+    error_message = "The policy is the rendered one."
+  }
+  assert {
+    condition     = jsondecode(aws_organizations_policy.security_hub.content).securityhub.hub_configurations.default.pricing_plan["@@assign"] == "securityhub" && keys(jsondecode(aws_organizations_policy.security_hub.content).securityhub.hub_configurations) == ["@@operators_allowed_for_child_policies", "default"]
+    error_message = "Every region has the plan without charge."
+  }
+  assert {
+    condition     = jsondecode(aws_organizations_policy.security_hub.content).securityhub.enable_in_regions["@@assign"] == ["eu-central-1", "eu-north-1", "eu-west-1", "us-east-1"] && length(jsondecode(aws_organizations_policy.security_hub.content).securityhub.disable_in_regions["@@assign"]) == 0
+    error_message = "Security Hub is on in the regions we use."
+  }
+  assert {
+    condition     = aws_organizations_policy_attachment.security_hub.target_id == "r-ab12" && output.organization_root_id == "r-ab12"
+    error_message = "The policy holds for the whole organisation."
+  }
+}
+
+run "opt_in_region_in_use" {
+  command = plan
+  variables {
+    optin_regions        = ["eu-south-1"]
+    security_hub_regions = ["us-east-1", "eu-south-1", "eu-central-1"]
+  }
+  assert {
+    condition     = output.security_hub_regions == tolist(["eu-central-1", "eu-south-1", "us-east-1"])
+    error_message = "A region that was switched on can be used, in any order."
   }
 }
 

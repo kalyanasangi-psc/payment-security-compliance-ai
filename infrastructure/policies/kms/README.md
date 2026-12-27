@@ -101,9 +101,9 @@ validate `tenant_id` (UUID only): a `*` or `/` would widen the `SecretARN` condi
   actions (which authorise both alias and key); that the provisioner's `ReplicateKey` with `Tags`
   is not blocked by the tag-immutability Deny; and that S3 and Secrets Manager call KMS with the
   caller's identity, so the crypto allowlist keeps the S3 and Secrets Manager paths working.
-- **Replica policy and tag in place after provisioning:** needs a detective control, such as an
-  AWS Config rule comparing each tenant key and replica with the reviewed template. Config probably
-  cannot read these keys without a grant in the key policy (`infrastructure/README.md` §5).
+- **Replica policy and tag in place after provisioning:** needs a detective control that
+  compares each tenant key and replica with the reviewed template. AWS Config gets no read access to these keys
+  (ADR-0013 amendment 4), so this must be a small check of our own (S-12). It is not built.
 
 ## Not covered here
 

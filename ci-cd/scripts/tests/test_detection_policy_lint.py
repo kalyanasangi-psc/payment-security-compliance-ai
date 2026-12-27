@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import copy
 import json
+import re
 import shutil
 import sys
 import tempfile
@@ -303,15 +304,22 @@ def rule_matches(pattern: dict[str, Any], what: dict[str, Any]) -> bool:
     """The part of EventBridge's matching that our rule uses."""
     for key, wanted in pattern.items():
         value = what.get(key)
+        if isinstance(value, list) and len(value) == 1:  # EventBridge looks into lists; ours holds one finding
+            (value,) = value
         if isinstance(wanted, dict):
             if not isinstance(value, dict) or not rule_matches(wanted, value):
                 return False
-        elif not any(value == w or (isinstance(w, dict) and at_least(w, value)) for w in wanted):
+        elif not any(value == w or (isinstance(w, dict) and fits(w, value)) for w in wanted):
             return False
     return True
 
 
-def at_least(condition: dict[str, Any], value: Any) -> bool:
+def fits(condition: dict[str, Any], value: Any) -> bool:
+    if set(condition) == {"wildcard"}:
+        return (
+            isinstance(value, str)
+            and re.fullmatch(".*".join(map(re.escape, condition["wildcard"].split("*"))), value) is not None
+        )
     ((kind, (sign, limit)),) = condition.items()
     if (kind, sign) != ("numeric", ">="):
         raise ValueError(condition)
@@ -346,7 +354,103 @@ class GuardDutyTest(unittest.TestCase):
         self.assertLessEqual(set(manifest["homeRegions"]), set(self.config["regions"]))
 
 
+def failed_check(product: str = "securityhub", **changes: Any) -> dict[str, Any]:
+    """A finding as Security Hub sends it, in the form that AWS documents, with what must not be passed on."""
+    one = {
+        "ProductArn": f"arn:aws:securityhub:us-east-1::product/aws/{product}",
+        "AwsAccountId": CORE,
+        "Region": "us-east-1",
+        "Compliance": {"Status": "FAILED", "SecurityControlId": "RDS.1"},
+        "Severity": {"Label": "CRITICAL", "Original": "CRITICAL"},
+        "RecordState": "ACTIVE",
+        "Workflow": {"Status": "NEW"},
+        "UpdatedAt": "2026-12-27T08:00:00.000Z",
+        "Title": "RDS snapshot should be private",
+        "Resources": [{"Type": "AwsRdsDbSnapshot", "Id": "arn:aws:rds:us-east-1:111111111111:snapshot:tenant-acme"}],
+    }
+    return {
+        "source": "aws.securityhub",
+        "detail-type": "Security Hub Findings - Imported",
+        "account": SECURITY,
+        "region": "eu-central-1",
+        "detail": {"findings": [one | changes]},
+    }
+
+
+class SecurityHubTest(unittest.TestCase):
+    config = json.loads((lint.DEFAULT_DIR / "security-hub.json").read_text())
+
+    def test_which_checks_raise_the_alarm(self) -> None:
+        pattern = render.check_pattern(self.config["severity"])
+        self.assertTrue(rule_matches(pattern, failed_check()))
+        for quiet in (
+            failed_check(Severity={"Label": "HIGH"}),
+            failed_check(Compliance={"Status": "PASSED", "SecurityControlId": "RDS.1"}),
+            failed_check(Compliance={"Status": "WARNING", "SecurityControlId": "RDS.1"}),
+            failed_check(RecordState="ARCHIVED"),
+            failed_check(Workflow={"Status": "NOTIFIED"}),
+            failed_check(Workflow={"Status": "SUPPRESSED"}),
+            failed_check("guardduty"),
+            failed_check() | {"source": "our.own"},
+            failed_check() | {"detail-type": "Security Hub Findings - Custom Action"},
+        ):
+            self.assertFalse(rule_matches(pattern, quiet), quiet)
+
+    def test_the_message_holds_nothing_about_resources(self) -> None:
+        (one,), text = failed_check()["detail"]["findings"], self.config["message"]["text"]
+        for name, path in self.config["message"]["paths"].items():
+            value: Any = one
+            for part in path.removeprefix("$.detail.findings[0].").split("."):
+                value = value[part]
+            text = text.replace(f"<{name}>", str(value))
+        self.assertNotIn("<", text)
+        for shown in ("RDS.1", "CRITICAL", CORE, "us-east-1", "2026-12-27"):
+            self.assertIn(shown, text)
+        for hidden in ("tenant-acme", "snapshot"):
+            self.assertNotIn(hidden, text)
+
+    def test_the_calls_of_the_modules_and_their_undoing_are_watched(self) -> None:
+        for call in """CreateFindingAggregator UpdateFindingAggregator DeleteFindingAggregator UpdateOrganizationConfiguration
+        CreateConfigurationPolicy UpdateConfigurationPolicy DeleteConfigurationPolicy StartConfigurationPolicyAssociation
+        StartConfigurationPolicyDisassociation EnableOrganizationAdminAccount DisableOrganizationAdminAccount
+        BatchDisableStandards BatchUpdateStandardsControlAssociations UpdateSecurityControl UpdateSecurityHubV2
+        DisableSecurityHub DisableSecurityHubV2 DisassociateMembers DeleteMembers CreateAutomationRule CreateAggregatorV2
+        EnableSecurityHub EnableSecurityHubV2
+        EnableSecurityHubFeatureV2""".split():
+            seen = fired(event(f"securityhub:{call}", account=SECURITY))
+            self.assertTrue({"C-01", "C-01b"} & set(seen), call)
+        for call in ("CreatePolicy", "AttachPolicy", "DetachPolicy", "UpdatePolicy", "DisablePolicyType"):
+            self.assertIn("C-02", fired(event(f"organizations:{call}", account=MANAGEMENT)), call)
+
+
 class LintTest(unittest.TestCase):
+    def test_security_hub_is_exact(self) -> None:
+        changes: list[Callable[[Any], Any]] = [
+            lambda d: d["standards"].pop(),
+            lambda d: d["standards"].append("cis-aws-foundations-benchmark/v/5.0.0"),
+            lambda d: d["switchedOff"].update({"S3.2": "Somebody found this check a nuisance."}),
+            lambda d: d["switchedOff"].pop("KMS.5"),
+            lambda d: d["switchedOff"].update({"KMS.5": "no"}),
+            lambda d: d.update({"severity": "HIGH"}),
+            lambda d: d.update({"globalRegion": "us-west-2"}),
+            lambda d: d.pop("globalRegion"),
+            lambda d: d["message"]["paths"].update({"resource": "$.detail.findings[0].Resources[0].Id"}),
+            lambda d: d["message"]["paths"].update({"check": "$.detail.findings[0].Title"}),
+            lambda d: d["message"].update({"text": "A check failed."}),
+        ]
+        for number, change in enumerate(changes):
+            self.assertTrue(self.changed("security-hub", change), number)
+        plans: list[Callable[[Any], Any]] = [
+            lambda d: d["securityhub"]["hub_configurations"]["default"]["pricing_plan"].update(
+                {"@@assign": "securityhub_essentials"}
+            ),
+            lambda d: d["securityhub"].pop("hub_configurations"),
+            lambda d: d["securityhub"]["enable_in_regions"].update({"@@assign": ["ALL_SUPPORTED"]}),
+            lambda d: d["securityhub"]["enable_in_regions"].pop("@@operators_allowed_for_child_policies"),
+        ]
+        for number, change in enumerate(plans):
+            self.assertTrue(self.changed("security-hub-plan", change), number)
+
     def test_guardduty_is_exact(self) -> None:
         def off(document: Any) -> None:
             document["protections"]["S3_DATA_EVENTS"]["on"] = False
@@ -466,6 +570,15 @@ class RenderTest(unittest.TestCase):
         document: dict[str, Any] = {name: render.filled(name) for name in render.POLICIES[which]}
         if which == "trail":
             return document | {"filters": dict(PATTERNS)}
+        if which == "checks":
+            hub = SecurityHubTest.config
+            return {
+                "pattern": json.dumps(render.check_pattern("CRITICAL")),
+                "message": json.dumps(hub["message"]["text"]),
+                "standards": [f"arn:aws:securityhub:eu-central-1::standards/{name}" for name in hub["standards"]],
+                "off": sorted(hub["switchedOff"]),
+                "linked": ["eu-north-1", "us-east-1"],
+            }
         document["regions"] = list(self.config["regions"])
         if which == "guardduty":
             document["pattern"] = json.dumps(render.finding_pattern(7))
@@ -484,7 +597,10 @@ class RenderTest(unittest.TestCase):
         return document
 
     def test_equal_passes(self) -> None:
-        self.assertEqual({name for policies in render.POLICIES.values() for name in policies}, {*lint.STATEMENTS, "ai-opt-out"})
+        self.assertEqual(
+            {name for policies in render.POLICIES.values() for name in policies},
+            {*lint.STATEMENTS, "ai-opt-out", "security-hub-plan"},
+        )
         for which in render.POLICIES:
             self.assertEqual(render.problems(which, self.good(which)), [], which)
 
@@ -501,6 +617,12 @@ class RenderTest(unittest.TestCase):
             ("guardduty", lambda d: d["protections"].pop(malware)),
             ("guardduty", lambda d: d["protections"][malware].update({"on": True})),
             ("guardduty", lambda d: d.update({"findings-topic": d["findings-topic"].replace(SECURITY, CORE)})),
+            ("checks", lambda d: d.update({"pattern": json.dumps(render.check_pattern("HIGH"))})),
+            ("checks", lambda d: d.update({"message": '"nothing"'})),
+            ("checks", lambda d: d["standards"].pop()),
+            ("checks", lambda d: d["off"].append("S3.2")),
+            ("checks", lambda d: d["linked"].pop()),
+            ("organisation", lambda d: d.update({"security-hub-plan": d["security-hub-plan"].replace('"securityhub"', '"x"')})),
             ("organisation", lambda d: d["regions"].pop()),
             ("organisation", lambda d: d.update({"ai-opt-out": d["ai-opt-out"].replace("optOut", "optIn")})),
         ]
@@ -534,8 +656,6 @@ class EvaluatorTest(unittest.TestCase):
 
 # Names whose removal the linter does not notice: additions of ours, and those that another rule sees as well or that
 # a similar name of another service hides, because ALARMS.md does not say the service. Shorten this list, never extend it unread.
-# Names whose removal the linter does not notice: additions of ours, and those that another rule sees as well or that
-# a similar name of another service hides, because ALARMS.md does not say the service.
 OWN_ADDITIONS = {
     "C-01 DeleteConfigurationRecorder",
     "C-01 DeleteDeliveryChannel",
@@ -547,12 +667,16 @@ OWN_ADDITIONS = {
     "C-01 StopConfigurationRecorder",
     "C-01 StopMonitoringMembers",
     "C-01 UpdateDetector",
+    "C-01b CreateAggregatorV2",
+    "C-01b CreateFindingAggregator",
     "C-01b DeleteAlarms",
     "C-01b DeleteRule",
     "C-01b DeleteTopic",
     "C-01b Disable*",
     "C-01b DisableAlarmActions",
     "C-01b DisableRule",
+    "C-01b EnableOrganizationAdminAccount",
+    "C-01b EnableSecurityHub*",
     "C-01b PutAlarmMuteRule",
     "C-01b PutDataProtectionPolicy",
     "C-01b PutMetricAlarm",
