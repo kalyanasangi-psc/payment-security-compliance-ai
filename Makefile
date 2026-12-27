@@ -27,7 +27,7 @@ SBOM_DIR := build/sbom
 CLAMAV_IMAGE = $(shell sed -n 's/^ *image: *\([^ ]*clamav[^ ]*@sha256:[0-9a-f]*\) *$$/\1/p' compose.yaml)
 DEMO_CLAMD_PORT ?= 13310
 
-.PHONY: help bootstrap ocr-check lint test packs infra-check iac-check secrets sast sca licences sbom docs-check ci parser-image parser-image-hashes clean audit-verify provenance-verify pipeline-demo
+.PHONY: help bootstrap ocr-check lint test packs infra-check iac-check db-settings-check secrets sast sca licences sbom docs-check ci parser-image parser-image-hashes clean audit-verify provenance-verify pipeline-demo
 
 help:
 	@echo "bootstrap  install hooks and dependencies"
@@ -35,8 +35,9 @@ help:
 	@echo "ocr-check  Tesseract 5 with eng is installed (required by the evidence tests)"
 	@echo "infra-check  infrastructure policy linters and their self-tests (no cloud access)"
 	@echo "iac-check  infrastructure code: rules, format, validation, mocked tests (no cloud access)"
-	@echo "ci         ocr-check lint test packs infra-check iac-check secrets sast sca licences sbom docs-check"
+	@echo "ci         ocr-check lint test packs infra-check iac-check db-settings-check secrets sast sca licences sbom docs-check"
 	@echo "parser-image  build, check, test and scan the image of the parser tasks (Docker; own CI job)"
+	@echo "db-settings-check  database settings on a real PostgreSQL (docker)"
 	@echo "pipeline-demo  synthetic uploads through scan, parse and DLP (ClamAV in docker, in-memory Core)"
 
 bootstrap:
@@ -114,6 +115,11 @@ iac-check:
 	python3 -I ci-cd/scripts/iac_lint.py
 	ci-cd/scripts/iac-check.sh $(TOFU)
 
+# The database settings of infrastructure/policies/database on a real PostgreSQL (ADR-0024 rev 5). Needs docker.
+db-settings-check:
+	python3 -I ci-cd/scripts/tests/test_database_parameters_check.py
+	python3 -I ci-cd/scripts/database_parameters_check.py $(DOCKER)
+
 secrets:
 	cd ai-orchestrator && GITLEAKS="$(GITLEAKS)" $(UV) run --frozen --quiet python -I ../ci-cd/scripts/tests/test_gitleaks_rules.py
 	$(GITLEAKS) detect --config ci-cd/gitleaks.toml --redact --no-banner --exit-code 1
@@ -143,7 +149,7 @@ sbom:
 docs-check:
 	cd tools/docs && $(NODE) check-mermaid.mjs
 
-ci: ocr-check lint test packs infra-check iac-check secrets sast sca licences sbom docs-check
+ci: ocr-check lint test packs infra-check iac-check db-settings-check secrets sast sca licences sbom docs-check
 	@echo "make ci: all gates passed"
 
 # The image of the parser tasks (ADR-0010 amendment 14): built, checked, tested in itself, scanned. Not

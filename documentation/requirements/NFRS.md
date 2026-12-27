@@ -37,12 +37,12 @@ These are planning assumptions, not forecasts. They drive sizing and cost estima
 | NFR-AVL-01 | Availability of portal and core APIs | Pilot 99.5%; GA **99.9%** monthly, excluding announced maintenance | Synthetic probes every minute from two locations | P12-S61 |
 | NFR-AVL-02 | Availability of AI workflows | GA 99.5% (bounded by LLM provider availability); degraded mode keeps non-AI functions available | Workflow success-rate SLI | P12-S61 |
 | NFR-AVL-03 | Recovery Time Objective | AZ or component failure: GA **1 h**. Region loss: GA **12 h** (rebuild cell in DR region from IaC with replica tenant keys) | DR drills; region-loss drill is a Phase 1 exit criterion | P12-S61, ADR-0024 |
-| NFR-AVL-04 | Recovery Point Objective (business state) | AZ failure: **≤ 15 min** (PITR; near zero with Multi-AZ). Region loss: **1 h** (hourly snapshot copy), or ≤ 1 min if Aurora Global Database is chosen (HLD-O7) | Restore tests | P12-S61, ADR-0024 |
+| NFR-AVL-04 | Recovery Point Objective (business state) | AZ failure: **≤ 15 min** (PITR; near zero with Multi-AZ). Region loss: **1 h** (replicated RDS backups, ADR-0024 rev 5; measured in the drill) | Restore tests | P12-S61, ADR-0024 |
 | NFR-AVL-05 | RPO for evidence objects | 0 within region for acknowledged writes; cross-region replication of the evidence bucket only (never quarantine) under replica tenant keys | Restore test | P09-S47, ADR-0010, ADR-0024 |
 | NFR-AVL-06 | Workflow durability: no loss of accepted human decisions or completed tool results on any single-component failure | 0 lost decisions in fault-injection suite | Chaos tests (worker, pod, DB failover) | P05-S27 |
 | NFR-AVL-07 | Idempotency: duplicate events or retries produce no duplicate side effects | 0 duplicates in replay tests | Event replay suite | P05-S27 |
 | NFR-AVL-08 | Testing job reliability | ≥ 98% of authorized jobs reach a terminal state (completed, failed with reason, blocked, cancelled) without manual intervention | Job state metrics | P12-S61 |
-| NFR-AVL-09 | Backups: encrypted, immutable copy, tested restore; quarantine and intermediate buckets excluded | Daily snapshot + PITR; hourly cross-region copy; restore test monthly | Restore log | P09-S47, P09-S53 |
+| NFR-AVL-09 | Backups: encrypted, immutable copy, tested restore; quarantine and intermediate buckets excluded | Daily snapshot + PITR, replicated to the DR region (ADR-0024 rev 5; the immutable copy is still to be built); restore test monthly | Restore log | P09-S47, P09-S53 |
 
 ## 3. Performance
 

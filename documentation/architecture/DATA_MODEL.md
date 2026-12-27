@@ -397,4 +397,4 @@ Backups and snapshots expire within 35 days, which bounds every "deleted" claim 
 | DM-O1 | Physical partitioning of `evidence_chunk` beyond ~1,000 tenants (ADR-0005) |
 | DM-O2 | Retention values need legal confirmation (NFR-OP-02) |
 | DM-O3 | Common Control Library structure depends on B-06 |
-| DM-O4 | Aurora vs RDS (HLD-O7) affects storage and backup mechanics, not the logical model |
+| DM-O4 | **Closed** (D-28): RDS. The choice affects storage and backup mechanics, not the logical model |

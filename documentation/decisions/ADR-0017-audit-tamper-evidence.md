@@ -740,6 +740,10 @@ Approved by the product owner with the plan. It builds the code part of gap G-09
    It prints one line per run with counts only. The job inside Core stays for local and test environments, for good.
    **It anchors only for the cluster it was told** (`PSC_AUDIT_CLUSTER_ID`). It compares this with the server's `psc.cluster_id` and checks that the session is `psc_audit`, on every connection: an anchor of the
    wrong database, such as a copy made for an investigation, could never be taken back.
+   **`psc.cluster_id` cannot be relied on with RDS (2026-12-27).** RDS parameter groups take only the settings AWS lists, and ours is very probably refused; only an account can prove it. Decided the same day (D-28): the audit programs will recognise the
+   database by its address, which the server's certificate must carry (`sslmode=verify-full`).
+   **An address stands for a name, not for a database:** a restored copy that takes over the old name has the old address and a valid certificate. So `modules/data` puts a generation in every name (`…-business-g1`), which goes up at every restore and must never be used twice; only the review ensures that.
+   The amendment decides whether that is enough, or whether the programs also compare the instance's resource ID, which AWS never uses twice; it also settles that AWS changes the master password by itself, which would count as `RESTORE_REBUILD_CHANGE`. The code follows. Until then the audit programs refuse to run against RDS.
    The setting must belong to the server and not to the database, whose settings travel with a copy. **Condition:** every cluster has a parameter group of its own; a copy that shares one passes this check.
    The database address may carry TLS parameters only. With local anchors the database must be a local or test one.
    It is packaged on its own (`auditBatchJar`) and left out of Core's artefact.

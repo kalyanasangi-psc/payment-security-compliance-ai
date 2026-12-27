@@ -17,6 +17,7 @@ pipeline {
     stage('Packs')         { steps { sh 'make packs' } }
     stage('Infra policies'){ steps { sh 'make infra-check' } }
     stage('Infra code')    { steps { sh 'make iac-check' } }
+    stage('DB settings')   { steps { sh 'make db-settings-check' } }
     stage('Secret scan')   { steps { sh 'make secrets' } }
     stage('SAST')          { steps { sh 'make sast' } }
     stage('SCA & config')  { steps { sh 'make sca' } }

@@ -51,7 +51,7 @@ Order-of-magnitude only; re-price with the AWS Pricing Calculator once the launc
 | Component | Pilot (CAP Phase 2–4) | GA (CAP Phase 8) | Notes |
 |---|---|---|---|
 | EKS (control plane + node groups per unit) | $2,000–4,500 | $6,000–14,000 | Node group per unit (ADR-0021) |
-| RDS / Aurora PostgreSQL Multi-AZ (business + checkpoint) | $1,200–3,000 | $4,000–10,000 | Aurora Global adds DR cost (HLD-O7) |
+| RDS PostgreSQL Multi-AZ (business + checkpoint) | $1,200–3,000 | $4,000–10,000 | Replicated backups in the DR region cost extra (storage and transfer; ADR-0024 rev 5) |
 | Network Firewall (core + testing accounts) | $1,800–2,500 | $2,000–4,000 | Fixed per-AZ endpoint cost dominates (NFR-COST-02) |
 | NAT, static IPs, VPC endpoints | $500–1,200 | $1,000–3,000 | |
 | Fargate parser and testing tasks | $300–1,500 | $2,000–6,000 | Scales with documents and jobs |
@@ -111,7 +111,7 @@ Per-assessment token budgets and per-tenant cost limits (ADR-0004, ADR-0026); pr
 | Item | Needed from |
 |---|---|
 | Launch geography and Bedrock regional pricing | B-03 |
-| Aurora Global vs RDS | HLD-O7 |
+| ~~Aurora Global vs RDS~~ RDS (D-28) | HLD-O7, closed |
 | Commercial tool licences (if platform-operated) | LICENSING_REGISTER, legal |
 | PCI SSC licence cost | B-01 |
 | Qualified reviewer rates | B-02 |

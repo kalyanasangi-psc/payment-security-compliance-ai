@@ -150,6 +150,10 @@ class KmsPolicyLintTest(unittest.TestCase):
         self.mutate("cell-database-key.json", lambda p: statement(p, "DeployerGrantsForRds")["Condition"].pop("Bool"))
         self.assertFlags("kms:GrantIsForAWSResource")
 
+    def test_an_action_that_the_grant_condition_would_disable(self) -> None:
+        self.mutate("cell-database-key.json", lambda p: statement(p, "DeployerGrantsForRds")["Action"].append("kms:DescribeKey"))
+        self.assertFlags("in a statement of kms:CreateGrant alone")
+
     def test_replicate_key_to_any_region(self) -> None:
         self.mutate("tenant-key.json", lambda p: statement(p, "ProvisionerReplicatesOnlyToTheDrRegion").pop("Condition"))
         self.assertFlags("kms:ReplicateKey needs")

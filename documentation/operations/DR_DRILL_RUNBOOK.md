@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| Status | **Draft runbook, not executed.** The drill needs: the dev cell and its DR region (B-03), the database choice (HLD-O7), the IaC tool (ADR-0014), a named SRE and an independent observer (PO question 9), and the blocking decisions in §3 |
+| Status | **Draft runbook, not executed.** The drill needs: the dev cell and its DR region (B-03), a named SRE and an independent observer (PO question 9), and the blocking decisions in §3 |
 | Gate | RELEASE_GATES 22: "DR drill meets RTO/RPO for AZ and region loss (NFR-AVL-03/04) using replica tenant keys". Evidence: a DR drill report (`DR_DRILL_REPORT_TEMPLATE.md`) signed by the SRE and an independent observer |
 | Targets | NFR-AVL-03/04/05, ADR-0024 §4 and rev 2 |
 | Data | **Synthetic tenants only.** No real customer data or evidence is used or created (CLAUDE.md §6) |
@@ -12,15 +12,16 @@
 | Scenario | RTO | RPO (business state) | RPO (evidence objects) |
 |---|---|---|---|
 | AZ or component loss | 1 h | ≤ 15 min (PITR); near zero with Multi-AZ | 0 for acknowledged writes (S3 in-region) |
-| Region loss | 12 h (rebuild the cell in the DR region from IaC, with replica tenant keys) | 1 h with hourly snapshot copies; ≤ 1 min if Aurora Global Database is chosen (HLD-O7) | Cross-region replication of the evidence bucket only, never quarantine |
+| Region loss | 12 h (rebuild the cell in the DR region from IaC, with replica tenant keys) | 1 h with replicated RDS backups (ADR-0024 rev 5). AWS states no delay, so this drill has to show it | Cross-region replication of the evidence bucket only, never quarantine |
 
 ADR-0024 rev 2 sets how data is encrypted in the DR region:
-- Database snapshot copies, business and checkpoint, use the DR database key.
+- Replicated database backups, business and checkpoint, use the DR database key.
 - Objects, secrets, encrypted columns, checkpoints and traces use the per-tenant replica keys.
 
 For each RPO the report states two values:
 - the **measured** value, from markers (§3.6);
-- the **analytic worst case**, which is the copy interval plus the copy duration.
+- the **analytic worst case**, which is the largest age of the latest restorable time seen in the DR region during the 24 h
+  before the drill.
 
 ## 2. Roles
 
@@ -36,7 +37,7 @@ For each RPO the report states two values:
 1. **Infrastructure.**
    - The cell and DR region exist from IaC in the same geography (B-03, ADR-0024 §1).
    - What the DR region holds before the drill is written down, and matches what would exist on a
-     real region loss: replica keys, replicated evidence bucket, snapshot copies, ECR replica,
+     real region loss: replica keys, replicated evidence bucket, database backups, ECR replica,
      state backend. Only that may be pre-provisioned.
 2. **Keys.**
    - Tenant keys are multi-region, with replicas carrying the reviewed `tenant-replica` policy and
@@ -64,16 +65,21 @@ For each RPO the report states two values:
      container images (ECR
      replication), the IaC state backend (`infrastructure/README.md` §4), CI access, and the
      tenant-directory and DNS switch.
-4. **Backups.** Hourly cross-region snapshot copies of both databases (business and checkpoint)
-   have run for 24 h: D-07 green. Evidence replication is healthy: D-06 green.
+   - f. **What a restore needs in the DR region:** settings, subnet groups, security groups and log groups. The restore call
+     must name the settings and log exports itself (ADR-0017 amendment 2, point 6). Today only `modules/data` makes them,
+     together with two new, empty databases, so they need a module of their own first.
+     The steps that bring a restored database under the code (`infrastructure/README.md`, "The database modules") must have been tried.
+   - g. **The master password after a restore.** AWS changes it by itself, which the audit restore would report as
+     `RESTORE_REBUILD_CHANGE` (ADR-0017).
+4. **Backups.** The replication of both databases' backups (business and checkpoint)
+   has run for 24 h: D-07 green. Evidence replication is healthy: D-06 green.
 5. **Synthetic tenants.** At least three, with assessments, evidence versions, encrypted columns,
    synthetic connector secrets, AI checkpoints and audit batches:
    - one tenant is **offboarded after the last snapshot copy** (its keys scheduled for deletion);
    - one has a membership **revoked** after the last snapshot copy, together with a cancelled agent
      run and a revoked pack.
 6. **RPO markers.**
-   - A marker job writes one business record per tenant every 60 s, or every 10 s if Aurora Global
-     is chosen. The time comes from the **database server** (`now()` in the insert), not from the
+   - A marker job writes one business record per tenant every 60 s. The time comes from the **database server** (`now()` in the insert), not from the
      client.
    - The job appends each acknowledged marker id and server time to a log held **outside both
      regions** (the observer's copy, or the log-archive account).
@@ -93,7 +99,7 @@ For each RPO the report states two values:
 1. **T0 (failure injected).**
    - The observer picks T0 at random within the window. The drill lead does not choose it.
    - Inject ungraceful failures:
-     - a forced Multi-AZ failover (reboot with failover, or an Aurora failover);
+     - a forced Multi-AZ failover (reboot with failover);
      - an AZ fault: stop that AZ's nodes without draining them, through an approved fault-injection
        action;
      - kill the Core pods in that AZ.
@@ -124,15 +130,16 @@ For each RPO the report states two values:
    restore role (§3.3b, §3.3e). Record each stage time from logs: network, EKS, S3, SQS, Cognito
    pool and IdPs, CA/CRL. **Do not** run migrations or deploy Core yet (step 4a).
 4. **Databases.**
-   - Restore the newest cross-region snapshot copies of the business **and** the checkpoint
-     databases (or promote the Aurora Global secondary).
-   - Record each snapshot time: these bound the database RPO.
+   - Restore the business **and** the checkpoint database from the backups replicated to this region
+     (`modules/data-copy`), with the parameter group, subnets, security group, log exports and settings of `modules/data`.
+     A restore does not take them over by itself. Give each the next generation in its name, never an old name.
+   - Record the latest restorable time of each: it bounds the database RPO.
    - For a point-in-time restore, the tool issues an explicit `RestoreToTime`. It derives the
      available recovery points itself from AWS; operators supply none (ADR-0017 amendment 2,
      points 3–5).
 4a. **Audit restore procedure** (ADR-0017 amendment 2, point 8). It is a resumable state machine and
     runs before any migration job and before Core is deployed:
-    - anchor the pending batches: run the batcher program once with `anchor-pending` (exit 0 = all anchored) and `PSC_AUDIT_CLUSTER_ID` set to the **restored** cluster's `psc.cluster_id`, compared by a second person because a wrong anchor stays, as `psc-audit-batcher` in a workload of its own, because the restore role may not write anchors.
+    - anchor the pending batches: run the batcher program once with `anchor-pending` (exit 0 = all anchored) and `PSC_AUDIT_CLUSTER_ID` set to the identity of the **restored** database (`psc.cluster_id` today; on RDS its address, once the change of D-28 is made), compared by a second person because a wrong anchor stays, as `psc-audit-batcher` in a workload of its own, because the restore role may not write anchors.
       It must have finished without failures or conflicts before the restore tool starts, so that its audit events lie below X0;
     - record X0 and H;
     - check the restored cluster's configuration (pgaudit, `track_commit_timestamp`, log exports,
@@ -165,7 +172,7 @@ For each RPO the report states two values:
 8. **T1 (service restored)** is the first probe time at which the smoke path of §4.2 passes in the
    DR region.
 9. **RTO = T1 − T0** (target ≤ 12 h). **RPO** from the newest surviving marker per tenant (target
-   ≤ 1 h, or ≤ 1 min with Aurora Global). Report the worst tenant and the analytic worst case.
+   ≤ 1 h). Report the worst tenant and the analytic worst case.
 10. Run the checks in §6.
 11. **Fail back or tear down** using the approved teardown procedure.
     - Failing back to the primary cluster runs the audit restore procedure again on that cluster

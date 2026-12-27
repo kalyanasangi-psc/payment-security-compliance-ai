@@ -11,7 +11,7 @@
 | Drill id | |
 | Date and window (UTC) | |
 | Cell, primary region, DR region | |
-| Database option (HLD-O7) | RDS Multi-AZ / Aurora Global Database |
+| Database option (HLD-O7) | RDS Multi-AZ, replicated backups (D-28) |
 | Pinned versions | IaC commit, application image digests, pack versions |
 | Synthetic tenants used | (ids only) |
 | Drill lead (SRE) | |
@@ -26,7 +26,7 @@ Take T0 from CloudTrail `eventTime` and T1 from the probe logs.
 | Scenario | T0 (failure) | T1 (restored) | RTO measured | RTO target | RPO measured, worst tenant | RPO analytic worst case | RPO target | Pass? |
 |---|---|---|---|---|---|---|---|---|
 | A — AZ or component loss | | | | 1 h | | | ≤ 15 min | |
-| B — region loss | | | | 12 h | | | 1 h (≤ 1 min with Aurora Global) | |
+| B — region loss | | | | 12 h | | | 1 h | |
 
 **Scenario B, primary-region calls during isolation** (CloudTrail; must be zero):
 

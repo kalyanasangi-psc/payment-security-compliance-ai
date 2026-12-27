@@ -108,7 +108,8 @@ class IacLintTest(unittest.TestCase):
     def test_network_paths_must_be_listed(self) -> None:
         for kind in ("aws_route", "aws_nat_gateway", "aws_vpc_security_group_egress_rule", "aws_eip",
                      "aws_route53_resolver_firewall_rule", "aws_route53_resolver_endpoint", "aws_vpc_dhcp_options",
-                     "aws_route53_zone", "aws_networkmanager_vpc_attachment", "aws_ec2_client_vpn_endpoint"):  # fmt: skip
+                     "aws_route53_zone", "aws_networkmanager_vpc_attachment", "aws_ec2_client_vpn_endpoint",
+                     "aws_db_instance", "aws_db_proxy", "aws_rds_cluster"):  # fmt: skip
             self.refused(f'resource "{kind}" "x" {{}}', "GUARDED does not list")
 
     def test_a_closed_module_takes_listed_resources_only(self) -> None:
@@ -201,14 +202,39 @@ class IacLintTest(unittest.TestCase):
             ('x = lookup({ prod = "MUTABLE" }, var.environment, "IMMUTABLE")', True),
             ('x = "${var.environment}-a"', True),
             ('"psc:env" = var.environment, x = 1', True),
+            # A name may carry the environment, a setting may not.
+            ('  name_prefix = "psc-${var.cell}-${var.environment}"', False),
+            ('  name_prefix = "psc-${var.cell}-${var.environment}" == "a"', True),
+            ('  multi_az = "psc-${var.cell}-${var.environment}" == "psc-cell-1-prod"', True),
         ):
-            for module in ("registry", "org-guardrails", "org-trail", "org-detection", "guardduty", "security-hub"):
+            for module in (
+                "data",
+                "data-copy",
+                "registry",
+                "org-guardrails",
+                "org-trail",
+                "org-detection",
+                "guardduty",
+                "security-hub",
+            ):
                 file = self.dir / "modules" / module / "x.tf"
                 found = [message for _, message in lint.check_text(text, file, self.dir / "modules")]
                 self.assertEqual(found == ["var.environment outside the psc:env tag"], wrong, (module, text, found))
 
+    def test_a_name_cannot_decide_a_setting(self) -> None:
+        file = self.dir / "modules" / "data" / "x.tf"
+        for text, wrong in (
+            ('names = { for db in local.databases : db => "${local.name_prefix}-${db}" }', 0),
+            ("tags = merge(local.tags, { Name = 1 })", 0),
+            ('days = lookup({ "psc-cell-2-dev" = 1 }, local.name_prefix, 35)', 1),
+            ('days = lookup({ dev = 1 }, local.tags["psc:env"], 35)', 1),
+        ):
+            self.assertEqual(len(lint.check_text(text, file, self.dir / "modules")), wrong, text)
+
     def test_the_security_modules_stay_protected(self) -> None:
         self.assertLessEqual({"guardduty", "org-detection", "org-guardrails", "org-trail", "security-hub"}, lint.CLOSED)
+        self.assertLessEqual({"data", "data-copy"}, lint.CLOSED & lint.ENVIRONMENT_FREE)
+        self.assertLessEqual({"aws_db_instance", "aws_db_instance_automated_backups_replication"}, lint.KEPT)
         hub = {kind for module, kind, _ in lint.GUARDED if module == "security-hub"} - {
             "aws_cloudwatch_event_rule",
             "aws_cloudwatch_event_target",
@@ -217,7 +243,9 @@ class IacLintTest(unittest.TestCase):
         self.assertLessEqual(hub | {"aws_securityhub_organization_admin_account", "aws_organizations_policy"}, lint.KEPT)
 
     def test_what_must_not_be_destroyed(self) -> None:
-        for kind in lint.KEPT - {"aws_ecr_repository", "aws_organizations_policy", "aws_organizations_policy_attachment"}:
+        for kind in lint.KEPT:
+            if lint.GUARDED_TYPES.fullmatch(kind):
+                continue  # refused outside its own module anyway
             block = f'resource "{kind}" "x" {{\n  lifecycle {{\n    prevent_destroy = VALUE\n  }}\n}}'
             self.accepted(block.replace("VALUE", "true"))
             self.refused(block.replace("VALUE", "false"), "needs prevent_destroy")
@@ -225,6 +253,10 @@ class IacLintTest(unittest.TestCase):
         file = self.dir / "modules" / "registry" / "x.tf"
         found = lint.check_text('resource "aws_ecr_repository" "this" {}', file, self.dir / "modules")
         self.assertEqual([m for _, m in found], ["aws_ecr_repository.this needs prevent_destroy = true"])
+        for module, kind in (("data", "aws_db_instance"), ("data-copy", "aws_db_instance_automated_backups_replication")):
+            file = self.dir / "modules" / module / "x.tf"
+            found = lint.check_text(f'resource "{kind}" "this" {{}}', file, self.dir / "modules")
+            self.assertEqual([m for _, m in found], [f"{kind}.this needs prevent_destroy = true"])
 
     def test_policies_on_a_role_itself(self) -> None:
         self.refused('resource "aws_iam_role" "x" { managed_policy_arns = var.p }', "managed_policy_arns on a role")

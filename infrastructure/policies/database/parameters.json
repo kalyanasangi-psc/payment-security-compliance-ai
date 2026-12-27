@@ -1,0 +1,27 @@
+{
+  "about": "Settings of the business and the checkpoint database (ADR-0024 rev 5). Reviewed data: modules/data sends them to AWS, and ci-cd/scripts/database_parameters_check.py tries them on a real PostgreSQL. README.md gives the reasons.",
+  "engine_version": "18.7",
+  "family": "postgres18",
+  "parameters": {
+    "idle_in_transaction_session_timeout": "60000",
+    "log_connections": "1",
+    "log_disconnections": "1",
+    "log_error_verbosity": "terse",
+    "log_min_duration_sample": "-1",
+    "log_min_duration_statement": "-1",
+    "log_min_error_statement": "panic",
+    "log_min_messages": "log",
+    "log_parameter_max_length": "0",
+    "log_parameter_max_length_on_error": "0",
+    "log_statement": "none",
+    "max_prepared_transactions": "0",
+    "password_encryption": "scram-sha-256",
+    "pgaudit.log": "ddl,role",
+    "pgaudit.log_parameter": "0",
+    "rds.accepted_password_auth_method": "scram",
+    "rds.force_ssl": "1",
+    "shared_preload_libraries": "pgaudit",
+    "ssl_min_protocol_version": "TLSv1.2",
+    "track_commit_timestamp": "1"
+  }
+}

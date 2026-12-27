@@ -145,7 +145,21 @@ Pre-requisites still open: B-03 launch geography (needed for 1.7), ADR-0014 IaC 
 - Deleting the L3 branch after #18 closed #19 instead of retargeting it, because the repository does not delete merged branches automatically. The branch was restored, #19 reopened and retargeted to `main`, and its CI re-run passed before the merge.
 - For the later PRs, each next PR was retargeted to `main` before its base branch was deleted. All 1.7 branches are deleted.
 
-### Increment 1.7 I1, part 16 — Findings are changed only in the security account: **Committed locally, not merged (2026-12-27)**
+### Increment 1.7 I1, part 17 — The databases of a cell: **Committed locally, not merged (2026-12-27)**
+
+| Item | Result |
+|---|---|
+| Scope | `modules/data`: the business and the checkpoint database on RDS for PostgreSQL 18.7, Multi-AZ, encrypted, reachable only for their own clients. `modules/data-copy`: their backups in the second region. `policies/database`: their settings. Nothing is created on AWS |
+| Decision | HLD-O7 closed; D-28, ADR-0024 rev 5, approved 2026-12-27; the three additions made while building were confirmed the same day |
+| Requirement | NFR-AVL-03, NFR-AVL-04, NFR-AVL-09 and NFR-SEC-12 in part |
+| **Changed from the plan** | The plan said errors are logged short. PostgreSQL writes values into the error message itself, so errors of statements are not logged at all |
+| Found | RDS very probably refuses `psc.cluster_id`, on which the audit programs rely. Decided: they will check the database's address instead. That is the next increment; until then they refuse to run against RDS |
+| Not covered | The unchangeable copy (AWS Backup vault), database roles and their limits, how services log in, the restore procedure on AWS, alarms A-04 and D-07 |
+| Tests | 23 and 17 mocked runs. 15 of 20 settings tried on a real PostgreSQL 18.7, where no value reached the log; the other five exist only on RDS. 25 deliberate faults in the modules, linter and key policy, and 8 in the settings; the check of the settings missed one, a second line of defence, and now tests that line with errors switched on |
+| Security review | 0 critical, 2 high, 7 medium, 9 low. Fixed: the database key would very probably have refused the deployer (`kms:DescribeKey` stood under a condition AWS sends only with grants); a restored database under its old name would have passed as the original, so names now carry a generation; the test of bound parameters did not bind any; Jenkins lacked the new check; database resources only in reviewed modules; and the linter refuses the direct ways in which a name or tag could decide a setting. Recorded, still to be done: conditions in ADR-0024 rev 5, TM-66, and what a restore needs in the second region (drill runbook §3, 3f and 3g). A second look at the fixes: 2 medium, 4 low. The steps for a restored database were wrong and are rewritten, but not tried. The linter does not refuse every indirect way to let a setting depend on the environment; the runs for dev, staging and prod and the review cover the rest |
+| Checks | `make infra-check`, `iac-check`, `db-settings-check`, `sca`, `secrets`, `sast`, `docs-check` and `ruff` pass. Not run locally: the application tests, because no application code changed. Nothing was tried on AWS |
+
+### Increment 1.7 I1, part 16 — Findings are changed only in the security account: **Merged (2026-12-27; PR #83, merge `e7087d4`)**
 
 | Item | Result |
 |---|---|
@@ -764,7 +778,7 @@ Gate 22 also needs B-03, HLD-O7 and question 9.
 5. Production internal certificate issuer. **Answered 2026-12-16:** CRL-capable mode, AWS Private CA in general-purpose mode (ADR-0018 amendment 2, D-18).
 6. Timeouts in Core rather than IaC (answered: yes, L1).
 7. `kubeconform` as a dev tool.
-8. HLD-O7: RDS Multi-AZ or Aurora Global.
+8. HLD-O7: RDS Multi-AZ or Aurora Global (answered 2026-12-27: RDS, D-28).
 9. SRE and independent observer for the drill.
 10. Correct the Docker prerequisite (met by Colima).
 

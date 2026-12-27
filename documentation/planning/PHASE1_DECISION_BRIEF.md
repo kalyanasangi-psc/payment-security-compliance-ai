@@ -14,7 +14,7 @@ Phase 1 cannot exit until these are answered. Decisions 1 to 3 come first: the c
 | 1 | Launch region (B-03) | **Decided: Europe first** (D-21), then the USA, India and the Middle East | Confirmation of the exact regions (ADR-0024 rev 3 proposes Frankfurt, Ireland and Stockholm) |
 | 2 | Terraform or OpenTofu (ADR-0014) | **Decided: OpenTofu** (D-22) | Nothing more |
 | 3 | AWS dev account | Approve non-production accounts with a monthly cap | Account owner and the cap |
-| 4 | Database engine (HLD-O7) | RDS for PostgreSQL 18, Multi-AZ DB instance; Aurora Global only if a customer needs a region-loss data loss under 1 hour | Yes or no |
+| 4 | Database engine (HLD-O7) | **Decided: RDS for PostgreSQL 18, Multi-AZ DB instance** (D-28) | Nothing more |
 | 5 | Independent verifiers | Engage them now, to start once the cell runs | Names or a budget |
 | 6 | Unbuilt Phase 1 scope | Keep retrieval, the metering record model and the metrics exporter in Phase 1 | Yes or no |
 
@@ -84,13 +84,13 @@ Phase 1 needs non-production and shared accounts only: **about $4,500–15,000 a
 |---|---|---|
 | PostgreSQL 18, our baseline | Yes, since November 2025 [9] | Yes, from 18.3 [10] |
 | pgvector for PostgreSQL 18 | 0.8.0 to 0.8.6, by minor version [11] | 0.8.1 or 0.8.2, by minor version [12] |
-| Region-loss data loss, our target | 1 hour, by hourly snapshot copy (NFR-AVL-04) | Up to 1 minute (NFR-AVL-04) |
+| Region-loss data loss, our target | 1 hour, by replicated backups (NFR-AVL-04) | Up to 1 minute (NFR-AVL-04) |
 | What AWS states | Copies snapshots and transaction logs to the other region as they become ready; no figure given [13] | Replication "typically under a second", not a guarantee [14] |
 | Cost | Lower | Adds DR cost (`ESTIMATES.md` §3) |
 
 **Recommendation: RDS, as a Multi-AZ DB instance.** It meets the approved target at lower cost. Use the *instance* form: AWS does not support cross-region backup replication for Multi-AZ DB *clusters* [13]. That replication may do better than hourly copies; the drill should measure it. AWS lists Mumbai and Hyderabad as a supported pair in both directions [13].
 
-**To confirm in the cell:** encrypted cross-region backup replication with our keys, and the custom `psc.cluster_id` parameter the audit batcher needs.
+**To confirm in the cell:** encrypted cross-region backup replication with our keys, and the custom `psc.cluster_id` parameter the audit batcher needs. *Later (2026-12-27):* RDS very probably refuses that parameter; the audit programs will check the database's address instead (D-28).
 
 ## 5. Independent verifiers
 

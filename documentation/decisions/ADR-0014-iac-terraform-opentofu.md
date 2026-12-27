@@ -69,7 +69,7 @@ them from the management account. Who may still do what is listed in `infrastruc
 - The roles by which logs are delivered, for example those of flow logs and Config. Breaking one stops the logs. The later `detection` module must use service-linked roles or
   delivery to S3, or these roles must be protected too.
 - AWS's newer IAM workload identity providers: whether they can give out a protected role is not known. To be tried.
-- Failover of a global database, which can lose data, stays open to administrators, because it is an emergency step. Who does it is decided with the `data` module.
+- Failover of a global database, which can lose data, stays open to administrators. We do not use one (ADR-0024 rev 5). The failover of an RDS instance to its standby loses no committed data; it raises D-09.
 - They set nothing. Detection and Bedrock's retention must be set up in every account and region.
 - Whether the denial of closing an account also stops its root user is to be tried.
 - The evaluator behind the tests is ours, not AWS's. Every rule is tried in a test account first.

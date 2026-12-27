@@ -52,3 +52,26 @@ decided before the gate 22 drill:
 |---|---|---|
 | A replication role | S3 does the copying and reports its delay | One role could decrypt every tenant's evidence. Key policies, SCP and both linters change. Context behaviour must be proven first |
 | **The DLP stage writes a second copy** (recommended) | The replica-key policy already allows it, and no role gains access to evidence | We build the retries, the backlog alarm (instead of D-06) and the deletion of both copies |
+
+**Rev 5 · 2026-12-27 (HLD-O7 decided, D-28).** Points 1 to 5 were approved by the product owner with the plan. Three additions came with the implementation and its security review and were confirmed by the product owner the same day:
+point 5 leaves errors out altogether, where the plan said short errors; point 6; and the conditions below. Point 7 applies decision 6(c), which was already approved. The databases of a cell:
+1. **RDS for PostgreSQL, Multi-AZ instances,** one for business data and one for checkpoints (ADR-0021 rev 2). Not Aurora Global: RDS is expected to meet the approved limit of 1 hour at lower cost.
+2. **The copy in the DR region comes from RDS's own backup replication,** not from an hourly snapshot copy. RDS copies snapshots and transaction logs there as they become ready, encrypted with the DR region's database key, so a restore
+   can go to a point in time. AWS states no delay. The gate 22 drill measures whether 1 hour holds; if it does not, this decision is opened again.
+3. **Backups are kept for 35 days in both regions,** which is AWS's maximum and the limit of decision 6(c).
+4. **Every environment gets the same protection.** Only the size differs. Non-production costs more, but the drill then tests the real thing.
+5. **The database log holds no statement that reads or changes rows, and no error text.** Changes of tables and roles are logged with their text. PostgreSQL writes values into its error messages, so errors of statements are left out of the log altogether, warnings too. Connections and refused logins stay in.
+   AWS's analysis of queries stays off, because it stores their text. The price: faults are harder to find, and **a refused access inside the database is recorded nowhere** if somebody uses a service's login with a program of their own (TM-66).
+6. **A database's name carries a generation,** which goes up at every restore, because the audit programs will tell databases apart by their address (ADR-0017, note at amendment 5).
+7. **The last snapshot of a deleted database never expires by itself.** `psc-backup-lifecycle` must delete it, and any other manual snapshot, within the 35 days of decision 6(c). No alarm checks this yet.
+
+*Not met yet:* the copy is not unchangeable (NFR-AVL-09). The organisation rules let only `psc-backup-lifecycle` delete backups or stop the replication. A locked AWS Backup vault follows.
+
+*Conditions before the first customer data:*
+- The job that creates the database roles first creates the extension `pgaudit` and sets `pgaudit.log` to `ddl,role,write,misc` for `psc_owner` and `psc_master`. Until then their sessions leave only connections and changes of tables and roles, **not changed rows**. It also decides whether their
+  statements may be logged with text, which can hold values.
+- An alarm on connections by an unexpected user or address, and on every connection of `psc_master` (C-08).
+- Core logs a database error with its code only. Today it logs the whole exception for most of them, and PostgreSQL puts values into it.
+- Only an emergency role may read the master password, and each reading raises an alarm.
+
+*Confirm in the dev account:* that RDS takes every setting in `policies/database/parameters.json`; that the deployer can use the database key through RDS in both regions; that the replication works with our key policies; its delay; and what happens to the copies when the source database is deleted.
