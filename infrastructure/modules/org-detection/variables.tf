@@ -17,7 +17,7 @@ variable "management_account_id" {
 }
 
 variable "security_account_id" {
-  description = "The security account, which manages GuardDuty and holds no customer data. AWS advises against the management account."
+  description = "The security account, which manages GuardDuty and Security Hub and holds no customer data. AWS advises against the management account."
   type        = string
   validation {
     condition     = can(regex("^[0-9]{12}$", var.security_account_id)) && var.security_account_id != var.management_account_id
@@ -49,5 +49,39 @@ variable "optin_regions" {
   validation {
     condition     = length(setintersection(var.optin_regions, jsondecode(file("${path.module}/../../policies/detection/guardduty.json")).regions)) == 0
     error_message = "Only regions that are not in policies/detection/guardduty.json already."
+  }
+}
+
+variable "home_region" {
+  description = "Region where the findings of all regions arrive. One that AWS enables by default. The same in modules/org-detection, modules/guardduty and modules/security-hub."
+  type        = string
+  validation {
+    condition     = contains(jsondecode(file("${path.module}/../../policies/detection/manifest.json")).homeRegions, var.home_region)
+    error_message = "home_region must be in homeRegions of policies/detection/manifest.json."
+  }
+}
+
+variable "security_hub_regions" {
+  description = "Regions whose settings Security Hub checks: home_region, the primary, DR and third regions of all cells, and N. Virginia, where AWS keeps global services. The same list in modules/org-detection and modules/security-hub."
+  type        = list(string)
+  validation {
+    condition     = alltrue([for r in var.security_hub_regions : contains(flatten(values(jsondecode(file("${path.module}/../../policies/geographies.json")).geographies)), r)])
+    error_message = "Every region must be in policies/geographies.json."
+  }
+  validation {
+    condition     = length(distinct(var.security_hub_regions)) == length(var.security_hub_regions)
+    error_message = "A region is named twice."
+  }
+  validation {
+    condition     = contains(var.security_hub_regions, var.home_region)
+    error_message = "The home region is missing."
+  }
+  validation {
+    condition     = contains(var.security_hub_regions, jsondecode(file("${path.module}/../../policies/detection/security-hub.json")).globalRegion)
+    error_message = "The region of AWS's global services is missing."
+  }
+  validation {
+    condition     = length(setsubtract(var.security_hub_regions, concat(jsondecode(file("${path.module}/../../policies/detection/guardduty.json")).regions, var.optin_regions))) == 0
+    error_message = "A region that AWS does not enable by default must be in optin_regions too."
   }
 }

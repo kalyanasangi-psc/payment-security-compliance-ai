@@ -1,5 +1,5 @@
 {
-  "about": "Policies of the organisation trail and of GuardDuty (ADR-0013 amendments 2 and 3), checked by ci-cd/scripts/detection_policy_lint.py: each is a file <name>.json with the placeholders it uses. homeRegions: where the trail and GuardDuty's alarm may live, regions that AWS enables in every account by default; from any other, accounts that have not enabled it would send nothing. notCovered: calls that ALARMS.md or an organisation rule names and no alarm here sees, with the reason.",
+  "about": "Policies of the organisation trail, GuardDuty and Security Hub (ADR-0013 amendments 2 to 4), checked by ci-cd/scripts/detection_policy_lint.py: each is a file <name>.json with the placeholders it uses. homeRegions: where the trail, the alarms on findings and Security Hub's home may live, regions that AWS enables in every account by default; from any other, accounts that have not enabled it would send nothing. notCovered: calls that ALARMS.md or an organisation rule names and no alarm here sees, with the reason.",
   "policies": {
     "ai-opt-out": [],
     "alarms": [
@@ -17,6 +17,9 @@
     ],
     "forwarder-role-trust": [
       "security_account_id"
+    ],
+    "security-hub-plan": [
+      "regions"
     ],
     "topic": [
       "management_account_id",

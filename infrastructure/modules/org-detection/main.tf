@@ -1,8 +1,9 @@
-# GuardDuty's administrator and the refusal of AI training for the whole organisation, applied once in the
-# management account, before modules/guardduty (ADR-0013 amendment 3).
+# The administrator of GuardDuty and Security Hub, Security Hub's plan and the refusal of AI training for the whole
+# organisation, applied once in the management account, before modules/guardduty and modules/security-hub
+# (ADR-0013 amendments 3 and 4).
 #
 # Regions and policy come from the reviewed files in policies/detection. Done by hand first: trusted access for
-# GuardDuty, and the policy type for AI services.
+# GuardDuty and Security Hub, and the policy types for AI services and Security Hub.
 
 data "aws_caller_identity" "current" {}
 data "aws_organizations_organization" "current" {}
@@ -18,6 +19,10 @@ locals {
   regions       = toset(concat(jsondecode(file("${local.policies_dir}/guardduty.json")).regions, var.optin_regions))
   opt_out       = jsonencode(jsondecode(file("${local.policies_dir}/ai-opt-out.json")))
   opt_out_title = "psc-ai-opt-out"
+  hub_title     = "psc-security-hub-plan"
+  hub_plan = jsonencode(jsondecode(templatefile("${local.policies_dir}/security-hub-plan.json", {
+    regions = join("\",\"", sort(var.security_hub_regions))
+  })))
 }
 
 # AWS may use what its AI services see to improve them, unless the organisation objects. GuardDuty is one of them.
@@ -68,6 +73,49 @@ resource "aws_guardduty_organization_admin_account" "this" {
   region           = each.key
   admin_account_id = var.security_account_id
   depends_on       = [aws_organizations_policy_attachment.ai_opt_out]
+
+  lifecycle {
+    prevent_destroy = true
+  }
+}
+
+# Security Hub's own administrator follows from this one. Named in the home region; central configuration, made by
+# modules/security-hub, names it in the others.
+resource "aws_securityhub_organization_admin_account" "this" {
+  region           = var.home_region
+  admin_account_id = var.security_account_id
+  depends_on       = [aws_organizations_policy_attachment.ai_opt_out]
+
+  lifecycle {
+    prevent_destroy = true
+    precondition {
+      condition     = contains(data.aws_organizations_organization.current.aws_service_access_principals, "securityhub.amazonaws.com")
+      error_message = "The organisation has not given Security Hub trusted access."
+    }
+  }
+}
+
+# The plan without charge, named for every region: AWS takes the paid one where a policy names none.
+resource "aws_organizations_policy" "security_hub" {
+  name        = local.hub_title
+  description = "Security Hub in the regions we use, without the paid plan (ADR-0013 amendment 4)."
+  type        = "SECURITYHUB_POLICY"
+  content     = local.hub_plan
+  tags        = merge(local.tags, { Name = local.hub_title })
+  depends_on  = [aws_securityhub_organization_admin_account.this]
+
+  lifecycle {
+    prevent_destroy = true
+    precondition {
+      condition     = contains(data.aws_organizations_organization.current.enabled_policy_types, "SECURITYHUB_POLICY")
+      error_message = "The policy type for Security Hub is not enabled in the organisation."
+    }
+  }
+}
+
+resource "aws_organizations_policy_attachment" "security_hub" {
+  policy_id = aws_organizations_policy.security_hub.id
+  target_id = data.aws_organizations_organization.current.roots[0].id
 
   lifecycle {
     prevent_destroy = true

@@ -1,0 +1,37 @@
+{
+  "securityhub": {
+    "@@operators_allowed_for_child_policies": [
+      "@@none"
+    ],
+    "enable_in_regions": {
+      "@@operators_allowed_for_child_policies": [
+        "@@none"
+      ],
+      "@@assign": [
+        "${regions}"
+      ]
+    },
+    "disable_in_regions": {
+      "@@operators_allowed_for_child_policies": [
+        "@@none"
+      ],
+      "@@assign": []
+    },
+    "hub_configurations": {
+      "@@operators_allowed_for_child_policies": [
+        "@@none"
+      ],
+      "default": {
+        "@@operators_allowed_for_child_policies": [
+          "@@none"
+        ],
+        "pricing_plan": {
+          "@@operators_allowed_for_child_policies": [
+            "@@none"
+          ],
+          "@@assign": "securityhub"
+        }
+      }
+    }
+  }
+}

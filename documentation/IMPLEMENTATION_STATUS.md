@@ -4,7 +4,7 @@
 |---|---|
 | Current phase | **Phase 0 complete → Phase 1 (Core Platform Foundation) authorised.** Phase 2 needs B-01/B-02; synthetic data only (CLAUDE.md §6). |
 | Architecture approval | **Granted 2026-11-30** by the product owner (Checkpoint B; `planning/APPROVAL_DECISIONS.md`) |
-| Last updated | 2026-12-26 |
+| Last updated | 2026-12-27 |
 
 ## Phase 0 progress
 
@@ -145,13 +145,28 @@ Pre-requisites still open: B-03 launch geography (needed for 1.7), ADR-0014 IaC 
 - Deleting the L3 branch after #18 closed #19 instead of retargeting it, because the repository does not delete merged branches automatically. The branch was restored, #19 reopened and retargeted to `main`, and its CI re-run passed before the merge.
 - For the later PRs, each next PR was retargeted to `main` before its base branch was deleted. All 1.7 branches are deleted.
 
-### Increment 1.7 I1, part 14 — GuardDuty and its alarm: **Committed locally, not merged (2026-12-27)**
+### Increment 1.7 I1, part 15 — Security Hub checks the settings: **Committed locally, not merged (2026-12-27)**
+
+| Item | Result |
+|---|---|
+| Scope | `modules/security-hub` (checks for all accounts in the regions we use, alarm C-10b), `modules/org-detection` (administrator and plan of Security Hub), `policies/detection/security-hub.json` and `security-hub-plan.json`. Third part of the planned `detection` module. Nothing is created on AWS |
+| Decision | ADR-0013 amendment 4, approved 2026-12-27 with the plan. It also settles the open point of D-23: AWS Config gets no read access to our keys, and C-11 stays the way to notice a changed one |
+| Requirement | NFR-OBS-05 in part; one of the checks behind NFR-SEC-03 (encryption at rest) |
+| Changed as well | C-01b also sees the calls that switch Security Hub on by hand, name another administrator or gather findings elsewhere |
+| **To decide** | Who receives the alarms (two topics). Inspector and Macie: their checks fail until decided. Whether findings may be changed, and Security Hub switched on by hand, only from the security account (organisation rule). Whether findings, which hold tenant IDs, may be copied to another geography |
+| **To try first** | Whether Security Hub's recorder comes with the plan without charge. If not, most checks give no result |
+| Not built | Own checks for Bedrock's settings (S-07) and the copies of tenant keys (S-12), flow logs, DNS logs; a check that the roots name the same regions |
+| Tests | 26 linter tests, among them findings through the rule's text (critical and failed fires; high, passed, archived, handled and GuardDuty's own do not) and the message with its five fields. A list written by hand in a test proves that the module's calls and their undoing are watched. 42 mocked runs of the two modules, 35 of them refusals. 29 deliberate faults in a copy, each noticed by a test or a check |
+| Security review | `security-reviewer` (read only): nothing critical or high, five medium, eight low points. Fixed: switching on by hand was not watched; three resources could be destroyed; what a missing recorder looks like; what findings hold; how a finding can be silenced; steps and lists after an apply. Left for a decision: the two organisation rules and the geography above. To confirm on AWS: whether Security Hub's own calls keep C-01b on. The reviewer has not looked at the fixes again |
+| Checks | Pass: `make infra-check`, `iac-check`, `sca`, `secrets`, `sast`, `docs-check`; `ruff check` and `ruff format --check` on `ci-cd/scripts`. Not run here: the application's tests, because its code did not change (CI runs them). Not tried: anything on AWS |
+
+### Increment 1.7 I1, part 14 — GuardDuty and its alarm: **Merged (2026-12-27; PR #80, merge `a7bade0`)**
 
 | Item | Result |
 |---|---|
 | Scope | `modules/org-detection` (administrator, AI opt-out), `modules/guardduty` (all accounts, 17 regions, alarm C-10), `policies/detection/guardduty.json`. Second part of the planned `detection` module. Nothing is created on AWS |
 | Decision | ADR-0013 amendment 3 and D-27 (one permanent scan exception), approved 2026-12-27 with the plan. During the work also decided, for the organisation rule `platform.json`: nobody in the platform's accounts may start GuardDuty's AI analyst or a malware scan, and only the deployer and the management account may export findings |
-| Requirement | NFR-OBS-05 and NFR-SEC-07 in part |
+| Requirement | NFR-OBS-05 in part |
 | Changed as well | C-01b watches rules and topic in the security account (`org-trail` has the new input `security_account_id`); the parsers' cluster is tagged so that GuardDuty adds nothing to it |
 | **To decide** | Who receives the alarms (now two topics). Data activity of databases, runtime monitoring and AI protection are off until decided |
 | Not built | Security Hub and Config (part 3), flow logs, DNS logs; export of findings; a check that both roots name the same regions |

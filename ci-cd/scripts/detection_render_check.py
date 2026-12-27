@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
-"""Checks what modules/org-trail, guardduty and org-detection make of the reviewed files (ADR-0013 amendments 2 and 3).
+"""Checks what modules/org-trail, guardduty, security-hub and org-detection make of the reviewed files (ADR-0013).
 
 Renders them with the module's own code, through `tofu console` with synthetic values and no AWS access, and fails
 unless each filter equals the one detection_policy_lint.py builds from the reviewed rules, each policy the
-reviewed file with its placeholders filled here, and GuardDuty's settings the reviewed ones. The deploy
+reviewed file with its placeholders filled here, and the settings of GuardDuty and Security Hub the reviewed ones. The deploy
 pipeline must still check the real values (infrastructure/README.md §4). Standard library only.
-Usage, from the module: detection_render_check.py trail|guardduty|organisation tofu console
+Usage, from the module: detection_render_check.py trail|guardduty|checks|organisation tofu console
 """
 
 from __future__ import annotations
@@ -24,6 +24,7 @@ import kms_policy_lint as kms  # noqa: E402
 
 ARCHIVE, MANAGEMENT, SECURITY = "4" * 12, "5" * 12, "7" * 12
 REGION, ORGANIZATION, TRAIL = "eu-central-1", "o-a1b2c3d4e5", "psc-organisation"
+HUB_REGIONS = [REGION, "eu-north-1", "us-east-1"]
 SHARED = {"environment": "prod", "organization_id": ORGANIZATION, "security_account_id": SECURITY}
 INPUTS = {
     "trail": SHARED
@@ -37,7 +38,9 @@ INPUTS = {
         "evidence_buckets": "[]",
     },
     "guardduty": SHARED | {"home_region": REGION},
-    "organisation": SHARED | {"management_account_id": MANAGEMENT},
+    "checks": SHARED | {"home_region": REGION, "organization_root_id": "r-ab12", "security_hub_regions": json.dumps(HUB_REGIONS)},
+    "organisation": SHARED
+    | {"management_account_id": MANAGEMENT, "home_region": REGION, "security_hub_regions": json.dumps(HUB_REGIONS)},
 }
 VALUES = {
     "home_region": REGION,
@@ -45,6 +48,7 @@ VALUES = {
     "log_group": "psc-organisation-trail",
     "management_account_id": MANAGEMENT,
     "organization_id": ORGANIZATION,
+    "regions": '","'.join(HUB_REGIONS),
     "security_account_id": SECURITY,
     "trail_arn": f"arn:aws:cloudtrail:{REGION}:{MANAGEMENT}:trail/{TRAIL}",
     "trail_region": REGION,
@@ -61,11 +65,13 @@ POLICIES = {
         "forwarder-role-trust": "forwarder_trust",
         "forwarder-role-permissions": "forwarder_permissions",
     },
-    "organisation": {"ai-opt-out": "opt_out"},
+    "checks": {},
+    "organisation": {"ai-opt-out": "opt_out", "security-hub-plan": "hub_plan"},
 }
 OTHERS = {
     "trail": "filters = { for n, f in local.filters : n => f.pattern }",
     "guardduty": "pattern = local.pattern, message = local.message, regions = local.regions, protections = local.protections",
+    "checks": ", ".join(f"{name} = local.{name}" for name in ("pattern", "message", "standards", "off", "linked")),
     "organisation": "regions = local.regions",
 }
 
@@ -82,6 +88,31 @@ def finding_pattern(severity: int) -> dict[str, Any]:
         "detail-type": ["GuardDuty Finding"],
         "detail": {"severity": [{"numeric": [">=", severity]}]},
     }
+
+
+def check_pattern(severity: str) -> dict[str, Any]:
+    """A failed check of Security Hub itself, not yet handled."""
+    wanted = {
+        "ProductArn": [{"wildcard": "arn:aws:securityhub:*::product/aws/securityhub"}],
+        "Compliance": {"Status": ["FAILED"]},
+        "RecordState": ["ACTIVE"],
+        "Severity": {"Label": [severity]},
+        "Workflow": {"Status": ["NEW"]},
+    }
+    return {"source": ["aws.securityhub"], "detail-type": ["Security Hub Findings - Imported"], "detail": {"findings": wanted}}
+
+
+def hub_problems(rendered: dict[str, Any]) -> list[str]:
+    config = json.loads((detection.DEFAULT_DIR / "security-hub.json").read_text(encoding="utf-8"))
+    wanted = {
+        "pattern": check_pattern(config["severity"]),
+        "message": config["message"]["text"],
+        "standards": [f"arn:aws:securityhub:{REGION}::standards/{name}" for name in config["standards"]],
+        "off": sorted(config["switchedOff"]),
+        "linked": HUB_REGIONS[1:],
+    }
+    actual = rendered | {name: json.loads(rendered[name]) for name in ("pattern", "message")}
+    return [f"{name}: differs from the reviewed file" for name in wanted if actual[name] != wanted[name]]
 
 
 def filter_problems(actual: dict[str, str]) -> list[str]:
@@ -117,6 +148,8 @@ def problems(which: str, rendered: dict[str, Any]) -> list[str]:
     errors = []
     if which == "trail":
         errors += filter_problems(rendered["filters"])
+    elif which == "checks":
+        errors += hub_problems(rendered)
     elif rendered["regions"] != config["regions"]:
         errors.append("regions: differ from the reviewed file")
     if which == "guardduty":
@@ -132,7 +165,7 @@ def render(which: str, command: list[str]) -> dict[str, Any]:
     with tempfile.TemporaryDirectory() as empty:
         result = subprocess.run(  # noqa: S603 - fixed arguments, no shell
             [*command, f"-state={empty}/none.tfstate", *(f"-var={name}={value}" for name, value in INPUTS[which].items())],
-            input=f"jsonencode({{ {OTHERS[which]}, {policies} }})\n",
+            input=f"jsonencode({{ {', '.join(filter(None, [OTHERS[which], policies]))} }})\n",
             capture_output=True,
             text=True,
             timeout=120,
