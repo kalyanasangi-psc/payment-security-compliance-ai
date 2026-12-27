@@ -150,7 +150,7 @@ Pre-requisites still open: B-03 launch geography (needed for 1.7), ADR-0014 IaC 
 | Item | Result |
 |---|---|
 | Scope | `modules/data`: the business and the checkpoint database on RDS for PostgreSQL 18.7, Multi-AZ, encrypted, reachable only for their own clients. `modules/data-copy`: their backups in the second region. `policies/database`: their settings. Nothing is created on AWS |
-| Decision | HLD-O7 closed; D-28, ADR-0024 rev 5, approved 2026-12-27 |
+| Decision | HLD-O7 closed; D-28, ADR-0024 rev 5, approved 2026-12-27; the three additions made while building were confirmed the same day |
 | Requirement | NFR-AVL-03, NFR-AVL-04, NFR-AVL-09 and NFR-SEC-12 in part |
 | **Changed from the plan** | The plan said errors are logged short. PostgreSQL writes values into the error message itself, so errors of statements are not logged at all |
 | Found | RDS very probably refuses `psc.cluster_id`, on which the audit programs rely. Decided: they will check the database's address instead. That is the next increment; until then they refuse to run against RDS |

@@ -53,8 +53,8 @@ decided before the gate 22 drill:
 | A replication role | S3 does the copying and reports its delay | One role could decrypt every tenant's evidence. Key policies, SCP and both linters change. Context behaviour must be proven first |
 | **The DLP stage writes a second copy** (recommended) | The replica-key policy already allows it, and no role gains access to evidence | We build the retries, the backlog alarm (instead of D-06) and the deletion of both copies |
 
-**Rev 5 · 2026-12-27 (HLD-O7 decided, D-28).** Points 1 to 5 are approved by the product owner, except that point 5 now leaves errors out altogether, where the plan said short errors.
-That change, points 6 and 7 and the conditions below came with the implementation and its security review and **await confirmation**. The databases of a cell:
+**Rev 5 · 2026-12-27 (HLD-O7 decided, D-28).** Points 1 to 5 were approved by the product owner with the plan. Three additions came with the implementation and its security review and were confirmed by the product owner the same day:
+point 5 leaves errors out altogether, where the plan said short errors; point 6; and the conditions below. Point 7 applies decision 6(c), which was already approved. The databases of a cell:
 1. **RDS for PostgreSQL, Multi-AZ instances,** one for business data and one for checkpoints (ADR-0021 rev 2). Not Aurora Global: RDS is expected to meet the approved limit of 1 hour at lower cost.
 2. **The copy in the DR region comes from RDS's own backup replication,** not from an hourly snapshot copy. RDS copies snapshots and transaction logs there as they become ready, encrypted with the DR region's database key, so a restore
    can go to a point in time. AWS states no delay. The gate 22 drill measures whether 1 hour holds; if it does not, this decision is opened again.
