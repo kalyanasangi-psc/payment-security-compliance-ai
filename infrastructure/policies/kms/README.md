@@ -39,7 +39,8 @@ relax them; the manifest's `grants` list is the reviewed allowlist of who may do
   gets the default key policy (account root), which hands the key to IAM. The SCP's crypto
   allowlist (below) is the preventive backstop; a detective check is listed under "Not verified".
 - Service keys: every cryptographic grant goes through `kms:ViaService` for the declared service;
-  `kms:CreateGrant` only with `kms:GrantIsForAWSResource`.
+  `kms:CreateGrant` only with `kms:GrantIsForAWSResource`, and in a statement of its own: AWS sends that key with grant
+  requests only, so it would switch off any other action beside it.
 - Signing keys: `kms:Sign` only with `kms:SigningAlgorithm=ECDSA_SHA_256` (D-23) and `kms:MessageType=DIGEST`;
   no encrypt or decrypt. Key admins can switch aliases for rotation (ADR-0030 §3).
 - Every key keeps one `PutKeyPolicy` holder, so no key becomes unmanageable.

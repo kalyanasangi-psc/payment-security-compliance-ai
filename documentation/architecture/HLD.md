@@ -140,14 +140,14 @@ See **D05**. The deployable unit is a **regional cell** (ADR-0024); one cell at 
 
 | Account (per cell) | Contents |
 |---|---|
-| Production core | VPC (3 AZ); EKS with a node group per unit, default-deny NetworkPolicy, security groups for pods; RDS/Aurora PostgreSQL Multi-AZ (business + checkpoint DBs); S3 quarantine/intermediate (unversioned, 24 h by the pipeline and a sweep, ADR-0010 amendments 5 and 10) and evidence (tenant keys); KMS multi-region tenant keys; Secrets Manager (connector secrets); SQS; Cognito (customers); VPC endpoints incl. Bedrock; Network Firewall; SSRF-safe egress proxy. Fargate parser tasks in a separate small VPC without internet (ADR-0010 amendment 13) |
+| Production core | VPC (3 AZ); EKS with a node group per unit, default-deny NetworkPolicy, security groups for pods; RDS for PostgreSQL, Multi-AZ (business + checkpoint instances); S3 quarantine/intermediate (unversioned, 24 h by the pipeline and a sweep, ADR-0010 amendments 5 and 10) and evidence (tenant keys); KMS multi-region tenant keys; Secrets Manager (connector secrets); SQS; Cognito (customers); VPC endpoints incl. Bedrock; Network Firewall; SSRF-safe egress proxy. Fargate parser tasks in a separate small VPC without internet (ADR-0010 amendment 13) |
 | Production testing | Job, control and results-quarantine resources; worker manager; Fargate tasks and ephemeral EC2 per job; Network Firewall + DNS Firewall; static egress IPs; per-tenant testing VPCs (4b) |
 | Non-production core / testing | Same shape, synthetic data, single-AZ testing network |
 | Shared | Global tenant directory; CI (Jenkins, ECR); pack-signing service; log archive (audit anchors, Object Lock); workforce IdP |
 
 **Edge:** CloudFront for the static portal; WAF + ALB with separate customer and admin listeners (ADR-0011, deviation needing approval).
 
-**Availability and DR** (ADR-0024, NFRS §2): AZ/component failure — RTO 1 h, RPO ≤ 15 min. Region loss — RTO 12 h, RPO 1 h (≤ 1 min with Aurora Global Database, HLD-O7), restore with replica tenant keys in a DR region inside the same geography. A DR restore drill is a Phase 1 exit criterion.
+**Availability and DR** (ADR-0024, NFRS §2): AZ/component failure — RTO 1 h, RPO ≤ 15 min. Region loss — RTO 12 h, RPO 1 h (replicated RDS backups, to be measured in the drill), restore with replica tenant keys in a DR region inside the same geography. A DR restore drill is a Phase 1 exit criterion.
 
 ## 8. Trust boundaries and data flow
 
@@ -238,7 +238,7 @@ The platform's own PCI DSS / TPSP scope is assessed formally **before the first 
 | HLD-O4 | **Closed** (D-22, OpenTofu): ADR-0014 Terraform licence | IaC tooling |
 | HLD-O5 | CEL sufficiency for real pack rules (needs B-01) | Possible switch to Drools |
 | HLD-O6 | AWS penetration-testing policy for testing from AWS | Phase 4a |
-| HLD-O7 | Aurora (Global Database) vs RDS | Region-loss RPO, cost |
+| HLD-O7 | **Closed** (D-28, RDS Multi-AZ; ADR-0024 rev 5): Aurora (Global Database) vs RDS | Region-loss RPO, cost |
 | HLD-O8 | Citation basis under the licence fallback (IDs + own paraphrase): validator resolves against the structured catalogue; paraphrased guidance needs expert approval (B-01, B-02) | Citation validator, evaluation design |
 | HLD-O9 | Allowed PAN truncation formats (first 6/last 4 vs first 8/last 4) — from licensed sources only (B-01) | DLP configuration |
 | HLD-O10 | Evaluation datasets: proposed default — synthetic and expert-authored only; never derived from tenant data in the initial product | Expert index, AI evaluation |

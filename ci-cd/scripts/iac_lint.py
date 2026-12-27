@@ -78,6 +78,8 @@ GUARDED_TYPES = re.compile(
     r"network_interface(_attachment)?|ec2_instance_connect_endpoint|"
     # Not a network path, but the way by which code gets in (ADR-0015 amendment 3).
     r"ecr_\w+|ecrpublic_\w+|"
+    # Databases hold every customer's records, so only the reviewed modules make one (ADR-0024 rev 5).
+    r"db_\w+|rds_\w+|"
     # The organisation and its rules, which limit every account (ADR-0014 amendment 1).
     r"organizations_\w+)"
 )
@@ -90,6 +92,16 @@ GUARDED = {
     ("audit-anchors", "aws_s3_bucket_server_side_encryption_configuration", "this"),
     ("audit-anchors", "aws_s3_bucket_policy", "this"),
     ("audit-anchors", "aws_s3_bucket_lifecycle_configuration", "this"),
+    ("data", "aws_cloudwatch_log_group", "this"),
+    ("data", "aws_db_instance", "this"),
+    ("data", "aws_db_parameter_group", "this"),
+    ("data", "aws_db_subnet_group", "this"),
+    ("data", "aws_security_group", "client"),
+    ("data", "aws_security_group", "database"),
+    ("data", "aws_vpc_security_group_egress_rule", "client_to_database"),
+    ("data", "aws_vpc_security_group_ingress_rule", "database_from_client"),
+    ("data", "aws_vpc_security_group_rules_exclusive", "database"),
+    ("data-copy", "aws_db_instance_automated_backups_replication", "this"),
     ("network", "aws_route", "alb_internet"),
     ("network", "aws_internet_gateway", "core"),
     ("network", "aws_route_table_association", "this"),
@@ -177,10 +189,12 @@ GUARDED = {
 # another module. parser isolates hostile files, where a second task definition or role would matter as well;
 # registry decides what runs, where a public repository or a pull-through cache would be a way in;
 # org-detection, org-guardrails and org-trail act in the management account; guardduty and security-hub watch every account;
-# audit-anchors and trail-archive hold what must never change.
+# audit-anchors and trail-archive hold what must never change; data and data-copy hold every customer's records.
 CLOSED = {
     *(
         "audit-anchors",
+        "data",
+        "data-copy",
         "guardduty",
         "org-detection",
         "org-guardrails",
@@ -194,7 +208,9 @@ CLOSED = {
 # Locked for good: the lock is written out in main.tf, and objects expire by age only.
 LOCKED = {"audit-anchors", "trail-archive"}
 # Serves every environment alike, so none may get settings of its own.
-ENVIRONMENT_FREE = {"guardduty", "org-detection", "org-guardrails", "org-trail", "registry", "security-hub"}
+ENVIRONMENT_FREE = {
+    *("data", "data-copy", "guardduty", "org-detection", "org-guardrails", "org-trail", "registry", "security-hub"),
+}
 # What cannot be brought back once it is gone (infrastructure/README.md §4.7).
 # A module with another such type, for example a file system, must extend this.
 KEPT = {
@@ -202,6 +218,7 @@ KEPT = {
     "aws_cloudwatch_log_group",
     "aws_cognito_user_pool",
     "aws_db_instance",
+    "aws_db_instance_automated_backups_replication",
     "aws_ecr_repository",
     "aws_guardduty_detector",
     "aws_guardduty_organization_admin_account",
@@ -352,7 +369,13 @@ def check_text(text: str, file: Path, modules: Path) -> list[tuple[int, str]]:
                         found.append((code.count("\n", 0, match.end()) + 1, f"{name} is not local.policy"))
             scan(r"^\s*(days)\s*=(?!\s*(?:each\.value|local\.retention\.lock_days)\s*$)", "{0} is not from local.retention")
         if module in ENVIRONMENT_FREE and file.name != "variables.tf":
-            scan(r'^(?!\s*"psc:env"\s*=\s*var\.environment\s*$).*\b(var\.environment)\b', "{0} outside the psc:env tag")
+            # A name may carry the environment, on a line of its own that is written exactly so.
+            name = r'name_prefix\s*=\s*"psc-\$\{var\.cell\}-\$\{var\.environment\}"'
+            tag = r'"psc:env"\s*=\s*var\.environment'
+            scan(rf"^(?!\s*(?:{tag}|{name})\s*$).*\b(var\.environment)\b", "{0} outside the psc:env tag")
+            # Otherwise a setting could look the environment up through them.
+            scan(r"^(?!\s*names\s*=).*\b(local\.name_prefix)\b", "{0} outside local.names")
+            scan(r"(local\.tags\s*[\[.])", "a value read from local.tags")
         scan(start + r"(ingress|egress|route)\s*=(?!\s*\[\s*\])", "inline {0}; only an empty list is allowed")
     if is_test:
         scan(start + r'provider\s+"', "real provider in a test; use mock_provider")

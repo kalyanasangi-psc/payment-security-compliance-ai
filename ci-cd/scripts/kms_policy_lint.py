@@ -244,6 +244,9 @@ def check_statement(
         errors.append("kms:Sign only on a key of class signing")
     if "kms:CreateGrant" in actions and cond(stmt, "Bool", "kms:GrantIsForAWSResource") != "true":
         errors.append("kms:CreateGrant needs kms:GrantIsForAWSResource = true")
+    # AWS sends this key with grant requests only, so any other action in the statement would never be allowed.
+    if "kms:GrantIsForAWSResource" in json.dumps(stmt.get("Condition", {})) and set(actions) != {"kms:CreateGrant"}:
+        errors.append("kms:GrantIsForAWSResource only in a statement of kms:CreateGrant alone")
     if "kms:ReplicateKey" in actions and (
         cond(stmt, "StringEquals", "kms:ReplicaRegion") != "${dr_region}"
         or cond(stmt, "StringEquals", f"aws:RequestTag/{TENANT_TAG_KEY}") != TENANT_TAG_VALUE

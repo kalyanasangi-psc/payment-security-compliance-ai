@@ -23,7 +23,7 @@ flowchart TB
                 NTC["Testing control"]
                 NCOL["Collectors - egress tier"]
             end
-            RDS[("RDS / Aurora PostgreSQL Multi-AZ<br/>business DB instance")]
+            RDS[("RDS for PostgreSQL, Multi-AZ<br/>business DB instance")]
             CKDB[("Checkpoint DB instance<br/>own SG, AI pods only")]
             VPCE["VPC endpoints: S3, SQS, ECS, KMS, Secrets, Bedrock, Logs"]
             NFW["Network Firewall, per-workload allowlist"]
@@ -75,5 +75,6 @@ flowchart TB
     CI --> EKS
     EKS --> LOG
     S3E -.->|"replication to DR region"| DR["DR region, same geography"]
-    RDS -.->|"hourly snapshot copy"| DR
+    RDS -.->|"replicated backups"| DR
+    CKDB -.->|"replicated backups"| DR
 ```

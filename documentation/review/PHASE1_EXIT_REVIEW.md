@@ -118,7 +118,7 @@ Options, trade-offs and recommendations are in `../planning/PHASE1_DECISION_BRIE
 | B-03: Europe first (D-21, 2026-12-22); **still open:** the exact primary, DR and third regions | The cell, Bedrock (real-model runs of gates 15 and 17), KMS, gate 22, the 1.5c-2 AWS pipeline |
 | ~~ADR-0014 Terraform or OpenTofu; local CLI (1.7 Q3)~~ Decided 2026-12-22: OpenTofu, CLI allowed for checks without AWS access (D-22) | IaC code, the cell, gate 24 admission |
 | AWS dev account, budget and ownership (1.7 Q4) | Every AWS increment: cell, S3, SQS, KMS, Object Lock anchors, image signing |
-| HLD-O7: RDS Multi-AZ or Aurora Global (1.7 Q8) | The region-loss RPO in the drill |
+| ~~HLD-O7: RDS Multi-AZ or Aurora Global (1.7 Q8)~~ Decided 2026-12-27: RDS (D-28) | The region-loss RPO in the drill |
 | SRE and independent observer for the drill (1.7 Q9); independent security tester and pen tester (gates 1, 3, 16) | Signing gates 1, 3, 16 and 22 |
 | Retrieval, metering and the metrics exporter: build them in Phase 1, or move them (roadmap change) | O-07; the exporter is a new telemetry egress path (CLAUDE.md §10) |
 | ADR-0006 embedding model | Retrieval |

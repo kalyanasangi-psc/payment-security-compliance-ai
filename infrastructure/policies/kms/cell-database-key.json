@@ -43,14 +43,29 @@
       }
     },
     {
+      "Sid": "DeployerReadsKeyForRds",
+      "Effect": "Allow",
+      "Principal": {
+        "AWS": "arn:aws:iam::${core_account_id}:role/psc-iac-deployer"
+      },
+      "Action": [
+        "kms:DescribeKey"
+      ],
+      "Resource": "*",
+      "Condition": {
+        "StringEquals": {
+          "kms:ViaService": "rds.${region}.amazonaws.com"
+        }
+      }
+    },
+    {
       "Sid": "DeployerGrantsForRds",
       "Effect": "Allow",
       "Principal": {
         "AWS": "arn:aws:iam::${core_account_id}:role/psc-iac-deployer"
       },
       "Action": [
-        "kms:CreateGrant",
-        "kms:DescribeKey"
+        "kms:CreateGrant"
       ],
       "Resource": "*",
       "Condition": {
