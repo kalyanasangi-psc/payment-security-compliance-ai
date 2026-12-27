@@ -21,7 +21,7 @@ vulnerabilities:
     expired_at: 2027-01-23
     statement: "D-24: no fixed release; orjson.loads is blocked in the AI service"
 # D-25 (approved 2026-12-26, no expiry): the two locked buckets of the log archive use S3's own encryption key. The linter
-# accepts exactly this entry and the two after it.
+# accepts exactly this entry and the three after it.
 misconfigurations:
   - id: AWS-0132
     paths: [infrastructure/modules/audit-anchors/main.tf, infrastructure/modules/trail-archive/main.tf]
@@ -33,3 +33,7 @@ misconfigurations:
   - id: AWS-0095
     paths: [infrastructure/modules/org-trail/main.tf]
     statement: "D-26: no key of ours on the alarm topic, because a lost key would silence every alarm"
+# D-27 (approved 2026-12-27, no expiry): the topic for GuardDuty's findings.
+  - id: AWS-0095
+    paths: [infrastructure/modules/guardduty/main.tf]
+    statement: "D-27: no key of ours on the findings topic, because a lost key would silence its alarm"

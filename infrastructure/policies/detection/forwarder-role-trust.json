@@ -1,0 +1,21 @@
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "OurRule",
+      "Effect": "Allow",
+      "Principal": {
+        "Service": "events.amazonaws.com"
+      },
+      "Action": "sts:AssumeRole",
+      "Condition": {
+        "StringEquals": {
+          "aws:SourceAccount": "${security_account_id}"
+        },
+        "ArnLike": {
+          "aws:SourceArn": "arn:aws:events:*:${security_account_id}:rule/psc-findings-forward"
+        }
+      }
+    }
+  ]
+}

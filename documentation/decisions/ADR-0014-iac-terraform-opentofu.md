@@ -39,6 +39,7 @@ them from the management account. Who may still do what is listed in `infrastruc
    - `psc-iac-deployer`, `psc-key-admin`, `psc-pack-signing-service` and `OrganizationAccountAccessRole` change only from the management account.
    - Sign-in providers (OIDC, SAML) change only from the management account, because a protected role may trust one.
    - Bedrock's request logging stays off, and its data retention can only be `none` (ADR-0013 amendment 1).
+   - Nobody can start GuardDuty's AI analyst or a malware scan; only `psc-iac-deployer` and the management account can export its findings (added 2026-12-27, ADR-0013 amendment 3).
    - No account can leave the organisation or be closed from inside. Regions are switched on and off only from the management account: with a region go its keys, backups and detection.
 2. **Each core account** also gets `core-account.json` and the tenant-key guard with its own DR region. The roles that guard and the backup rule except cannot be changed by the
    account's administrators, otherwise the exceptions would be worth nothing.

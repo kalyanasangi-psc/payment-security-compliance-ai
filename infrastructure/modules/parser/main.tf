@@ -116,7 +116,8 @@ resource "aws_iam_role_policy_attachments_exclusive" "this" {
 
 resource "aws_ecs_cluster" "this" {
   name = local.name
-  tags = merge(local.tags, { Name = local.name })
+  # GuardDuty must not add a container of its own to the parser tasks, should its runtime monitoring be switched on.
+  tags = merge(local.tags, { Name = local.name, GuardDutyManaged = "false" })
 
   setting {
     name  = "containerInsights"

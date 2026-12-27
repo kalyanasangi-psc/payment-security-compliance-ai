@@ -16,6 +16,7 @@ import scan_exceptions_lint as lint  # noqa: E402
 DECISIONS = "| D-90 | Exception for CVE-2026-12345 | file | Approved 2026-01-01 by the product owner |\n"
 DECISIONS += "| D-25 | Exception for AWS-0132 | file | Approved 2026-01-01 by the product owner |\n"
 DECISIONS += "| D-26 | Exceptions for AWS-0015 and AWS-0095 | file | Approved 2026-01-01 by the product owner |\n"
+DECISIONS += "| D-27 | Exception for AWS-0095 | file | Approved 2026-01-01 by the product owner |\n"
 
 
 class ScanExceptionsLintTest(unittest.TestCase):

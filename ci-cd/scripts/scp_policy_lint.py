@@ -174,6 +174,7 @@ DETECTION_SETTINGS = [
     "config:PutRetentionConfiguration",
     "guardduty:CreateFilter",
     "guardduty:CreateIPSet",
+    "guardduty:CreatePublishingDestination",
     "guardduty:CreateTrustedEntitySet",
     "guardduty:DeleteCustomDetectionRule*",
     "guardduty:DeleteFilter",
@@ -262,6 +263,14 @@ BEDROCK_KEEPING = [
     "bedrock:PutProjectDataRetentionStorage",
 ]
 RETENTION_MODE = ["PutAccountDataRetention", "CreateProject", "UpdateProject"]
+# An AI analysis of findings may leave the region, and for a malware scan AWS copies disks into an account of its own
+# or reads stored files (ADR-0013 amendment 3).
+GUARDDUTY_NEVER = [
+    "guardduty:CreateInvestigation",
+    "guardduty:CreateMalwareProtectionPlan",
+    "guardduty:SendObjectMalwareScan",
+    "guardduty:StartMalwareScan",
+]
 BACKUP_DELETION = [
     "backup:DeleteBackupVault",
     "backup:DeleteBackupVaultLockConfiguration",
@@ -384,6 +393,7 @@ def platform() -> list[dict[str, Any]]:
         deny("DetectionOffOnlyByManagement", DETECTION_OFF, but(PLATFORM_MANAGEMENT)),
         deny("DetectionSettingsByOthers", DETECTION_SETTINGS, but(PLATFORM_DEPLOYER, PLATFORM_MANAGEMENT)),
         deny("BedrockKeepsNoRequests", BEDROCK_KEEPING),
+        deny("NoAiAnalysisOrMalwareScan", GUARDDUTY_NEVER),
         # Two endpoints with separate settings. A call that names no mode is denied as well.
         deny("BedrockRetentionOnlyNone", [f"bedrock:{a}" for a in RETENTION_MODE], only_none("bedrock")),
         deny("MantleRetentionOnlyNone", [f"bedrock-mantle:{a}" for a in RETENTION_MODE], only_none("bedrock-mantle")),

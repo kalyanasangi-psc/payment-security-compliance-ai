@@ -39,6 +39,7 @@ locals {
   alarms = jsondecode(templatefile("${local.policies_dir}/alarms.json", {
     log_archive_account_id = var.log_archive_account_id
     management_account_id  = var.management_account_id
+    security_account_id    = var.security_account_id
   })).alarms
 
   issuer = "userIdentity.sessionContext.sessionIssuer"

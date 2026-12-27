@@ -38,6 +38,15 @@ variable "log_archive_account_id" {
   }
 }
 
+variable "security_account_id" {
+  description = "The security account (modules/guardduty), where a changed rule or topic of the findings raises an alarm."
+  type        = string
+  validation {
+    condition     = can(regex("^[0-9]{12}$", var.security_account_id)) && !contains([var.management_account_id, var.log_archive_account_id], var.security_account_id)
+    error_message = "security_account_id must have 12 digits and be another account than the management and log-archive accounts."
+  }
+}
+
 variable "organization_id" {
   description = "The organisation's ID, which begins the names of the log streams of its accounts."
   type        = string

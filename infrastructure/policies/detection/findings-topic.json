@@ -1,0 +1,19 @@
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "OurFindings",
+      "Effect": "Allow",
+      "Principal": {
+        "Service": "events.amazonaws.com"
+      },
+      "Action": "sns:Publish",
+      "Resource": "${topic_arn}",
+      "Condition": {
+        "StringEquals": {
+          "aws:SourceAccount": "${security_account_id}"
+        }
+      }
+    }
+  ]
+}

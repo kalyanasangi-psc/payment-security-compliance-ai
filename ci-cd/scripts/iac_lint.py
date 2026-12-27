@@ -95,6 +95,23 @@ GUARDED = {
     ("network", "aws_route_table_association", "this"),
     ("network", "aws_vpc_endpoint", "interface"),
     ("network", "aws_vpc_security_group_ingress_rule", "endpoint_from_app"),
+    ("guardduty", "aws_cloudwatch_event_rule", "alarm"),
+    ("guardduty", "aws_cloudwatch_event_rule", "forward"),
+    ("guardduty", "aws_cloudwatch_event_target", "alarm"),
+    ("guardduty", "aws_cloudwatch_event_target", "forward"),
+    ("guardduty", "aws_guardduty_detector", "this"),
+    ("guardduty", "aws_guardduty_detector_feature", "this"),
+    ("guardduty", "aws_guardduty_organization_configuration", "this"),
+    ("guardduty", "aws_guardduty_organization_configuration_feature", "this"),
+    ("guardduty", "aws_iam_role", "forwarder"),
+    ("guardduty", "aws_iam_role_policies_exclusive", "forwarder"),
+    ("guardduty", "aws_iam_role_policy", "forwarder"),
+    ("guardduty", "aws_iam_role_policy_attachments_exclusive", "forwarder"),
+    ("guardduty", "aws_sns_topic", "this"),
+    ("guardduty", "aws_sns_topic_policy", "this"),
+    ("org-detection", "aws_guardduty_organization_admin_account", "this"),
+    ("org-detection", "aws_organizations_policy", "ai_opt_out"),
+    ("org-detection", "aws_organizations_policy_attachment", "ai_opt_out"),
     ("org-guardrails", "aws_organizations_policy", "this"),
     ("org-guardrails", "aws_organizations_policy_attachment", "this"),
     ("org-trail", "aws_cloudtrail", "this"),
@@ -150,12 +167,13 @@ GUARDED = {
 # In these modules every resource must be listed in GUARDED, whatever its type, and none may come from
 # another module. parser isolates hostile files, where a second task definition or role would matter as well;
 # registry decides what runs, where a public repository or a pull-through cache would be a way in;
-# org-guardrails and org-trail act in the management account; audit-anchors and trail-archive hold what must never change.
-CLOSED = {"audit-anchors", "org-guardrails", "org-trail", "parser", "registry", "trail-archive"}
+# org-detection, org-guardrails and org-trail act in the management account; guardduty watches every account;
+# audit-anchors and trail-archive hold what must never change.
+CLOSED = {*("audit-anchors", "guardduty", "org-detection", "org-guardrails", "org-trail", "parser", "registry", "trail-archive")}
 # Locked for good: the lock is written out in main.tf, and objects expire by age only.
 LOCKED = {"audit-anchors", "trail-archive"}
 # Serves every environment alike, so none may get settings of its own.
-ENVIRONMENT_FREE = {"org-guardrails", "org-trail", "registry"}
+ENVIRONMENT_FREE = {"guardduty", "org-detection", "org-guardrails", "org-trail", "registry"}
 # What cannot be brought back once it is gone (infrastructure/README.md §4.7).
 # A module with another such type, for example a file system, must extend this.
 KEPT = {
@@ -164,6 +182,8 @@ KEPT = {
     "aws_cognito_user_pool",
     "aws_db_instance",
     "aws_ecr_repository",
+    "aws_guardduty_detector",
+    "aws_guardduty_organization_admin_account",
     "aws_kms_key",
     "aws_organizations_policy",
     "aws_organizations_policy_attachment",

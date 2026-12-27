@@ -479,7 +479,7 @@ buckets, whose endpoints refuse them. If the identity cannot be named, this desi
   role, which can pull this one image. It cannot give it any other right. Deregister old revisions with known weaknesses.
 - **ECS does not check the image's signature,** as the cluster's admission does. The digest fixes the image; the deploy
   pipeline must check the signature before it sets the digest.
-- **GuardDuty** can add a container of its own to Fargate tasks. Exclude this cluster when `detection` is built.
+- **GuardDuty** can add a container of its own to Fargate tasks. The cluster carries the tag `GuardDutyManaged = false` (since 2026-12-27), and runtime monitoring is off (ADR-0013 amendment 3).
 - **No flow logs or resolver logs yet.** They come with `detection`.
 - **The image** is built since amendment 14. It must hold `python` with the evidence service and Tesseract, and a directory `/work` that belongs
   to user 10001 and is declared as a volume, because AWS otherwise gives it to root. A task without a

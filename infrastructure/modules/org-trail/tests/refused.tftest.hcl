@@ -33,6 +33,7 @@ variables {
   region                 = "eu-central-1"
   management_account_id  = "555555555555"
   log_archive_account_id = "444444444444"
+  security_account_id    = "777777777777"
   organization_id        = "o-a1b2c3d4e5"
   trail_name             = "psc-organisation"
   bucket_name            = "psc-prod-trail-eu-north-1-a1b2c3d4"
@@ -78,6 +79,14 @@ run "archive_is_the_management_account" {
     log_archive_account_id = "555555555555"
   }
   expect_failures = [var.log_archive_account_id]
+}
+
+run "security_is_the_archive_account" {
+  command = plan
+  variables {
+    security_account_id = "444444444444"
+  }
+  expect_failures = [var.security_account_id]
 }
 
 run "organisation_malformed" {

@@ -262,7 +262,7 @@ run "worker_settings" {
     error_message = "The worker would refuse these settings."
   }
   assert {
-    condition     = aws_ecs_cluster.this.name == "psc-cell-1-dev-parser" && aws_ecs_task_definition.this.family == "psc-cell-1-dev-parser"
+    condition     = aws_ecs_cluster.this.tags["GuardDutyManaged"] == "false" && aws_ecs_cluster.this.name == "psc-cell-1-dev-parser" && aws_ecs_task_definition.this.family == "psc-cell-1-dev-parser"
     error_message = "worker.py accepts these names only."
   }
   assert {

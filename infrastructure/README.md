@@ -31,6 +31,8 @@
 | `modules/trail-archive/` | 1.7 I1 | The locked bucket for the organisation's CloudTrail record |
 | `policies/detection/` | 1.7 I1 | The alarms on CloudTrail and the policies of the trail, and their linter (`make infra-check`) |
 | `modules/org-trail/` | 1.7 I1 | The organisation's trail, its log group and the alarms on it |
+| `modules/org-detection/` | 1.7 I1 | Names the security account as GuardDuty's administrator, and refuses the use of our data for AWS's AI services |
+| `modules/guardduty/` | 1.7 I1 | GuardDuty for every account and region, and the alarm on its findings |
 
 `make iac-check` runs the code rules (`ci-cd/scripts/iac_lint.py`), `fmt`, `validate` and the tests with an
 empty environment and a mocked provider, so it has no AWS credentials to use.
@@ -55,7 +57,9 @@ infrastructure/
     identity/                Cognito pool and IdP registration from configuration (ADR-0024 §5)
     observability/           ADOT collector, log groups, alarms from documentation/operations/ALARMS.md
     org-trail/               organisation CloudTrail, its log group and the alarms on it (ADR-0013 amendment 2)
-    detection/               GuardDuty, Security Hub, Config recorder and rules, VPC Flow Logs, Route 53 Resolver query logging / DNS Firewall (TM-60)
+    org-detection/           GuardDuty's administrator and the AI opt-out, in the management account (ADR-0013 amendment 3)
+    guardduty/               GuardDuty for all accounts and regions, and its alarm, in the security account
+    detection/               Security Hub, Config recorder and rules, VPC Flow Logs, Route 53 Resolver query logging / DNS Firewall (TM-60)
     audit-anchors/           locked bucket for one cell's audit anchors (ADR-0017 amendment 4)
     trail-archive/           locked bucket for the organisation's CloudTrail record (ADR-0017 amendment 4); platform logs follow with observability
     egress/                  Network Firewall policy, SSRF-safe egress proxy (ADR-0021 §3, ADR-0023)
@@ -69,6 +73,8 @@ infrastructure/
   live/                      one root per account and region, plus the `kms` roots; the only place with providers and state
     management/              organisation, SCP attachment (`org-guardrails` accepts no delegated account), delegated administrators
     management/trail/        the organisation's trail and its alarms, in the trail's home region
+    management/detection/    `org-detection`
+    security/guardduty/      `guardduty`, in the security account
     state/                   the state account: state buckets (primary and DR region) and lock tables
     shared/                  CI, pack signing, global tenant directory
     shared/registry/<region>/   the container registry: one root per region, copies first
@@ -460,6 +466,20 @@ Why it looks like this is in ADR-0013 amendment 2. What raises an alarm is in `p
   raise one alarm on purpose. Until somebody is subscribed, every alarm goes nowhere.
 - **`bucket_name`** is the output of `trail-archive`. **`anchor_buckets` and `evidence_buckets`** must grow with every new cell, otherwise C-04, C-12 and D-09 do not see its objects. The output `watched_buckets` shows them; nothing compares them with the cells' roots yet.
 - **Applying it raises C-01, C-03 and C-06** through its own changes.
+- **To confirm in a test organisation:** the list in `policies/detection/README.md`.
+
+### The GuardDuty modules (`org-detection`, `guardduty`)
+
+Why they look like this is in ADR-0013 amendment 3. What is on is in `policies/detection/guardduty.json`.
+
+- **Two roots.** `org-detection` in the management account, then `guardduty` in the security account with the home region as the provider's region. Both get the same `optin_regions`; their outputs `regions` must be equal.
+- **Before the first apply.** Create the security account, put it into the platform unit and name it under `other_accounts` of `org-guardrails`. In the organisation, give GuardDuty trusted access and enable the policy type for AI services.
+- **Look for earlier detectors first,** in every account and region. What is off here is not switched off where GuardDuty already runs. After the apply, read the protections of each such account, and of the
+  management account, and switch off what should be off (`UpdateMemberDetectors`).
+- **Apply `guardduty` right after `org-detection`.** Naming the administrator may switch GuardDuty on in the security account, with AWS's defaults. Then import those detectors in the root, one per region, before the apply.
+- **After it.** Subscribe the on-call to `psc-alarms-p1-findings` with `AuthenticateOnUnsubscribe=true`; this is a second topic beside the one of `org-trail`. Send a sample finding from two regions. **Only when both have arrived does C-10 count as working.** Repeat this every quarter.
+- **`security_account_id`** is also an input of `org-trail`, whose C-01b watches the rules and the topic there. Applying `guardduty` raises C-01, C-01b, C-06 and C-14, applying `org-detection` C-02.
+- **A new opt-in region** goes into `optin_regions` of both roots before anybody works in it.
 - **To confirm in a test organisation:** the list in `policies/detection/README.md`.
 
 ## 6. Order of work once the inputs arrive

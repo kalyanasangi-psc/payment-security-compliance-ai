@@ -145,7 +145,21 @@ Pre-requisites still open: B-03 launch geography (needed for 1.7), ADR-0014 IaC 
 - Deleting the L3 branch after #18 closed #19 instead of retargeting it, because the repository does not delete merged branches automatically. The branch was restored, #19 reopened and retargeted to `main`, and its CI re-run passed before the merge.
 - For the later PRs, each next PR was retargeted to `main` before its base branch was deleted. All 1.7 branches are deleted.
 
-### Increment 1.7 I1, part 13 — The organisation's trail and its alarms: **Committed locally, not merged (2026-12-27)**
+### Increment 1.7 I1, part 14 — GuardDuty and its alarm: **Committed locally, not merged (2026-12-27)**
+
+| Item | Result |
+|---|---|
+| Scope | `modules/org-detection` (administrator, AI opt-out), `modules/guardduty` (all accounts, 17 regions, alarm C-10), `policies/detection/guardduty.json`. Second part of the planned `detection` module. Nothing is created on AWS |
+| Decision | ADR-0013 amendment 3 and D-27 (one permanent scan exception), approved 2026-12-27 with the plan. During the work also decided, for the organisation rule `platform.json`: nobody in the platform's accounts may start GuardDuty's AI analyst or a malware scan, and only the deployer and the management account may export findings |
+| Requirement | NFR-OBS-05 and NFR-SEC-07 in part |
+| Changed as well | C-01b watches rules and topic in the security account (`org-trail` has the new input `security_account_id`); the parsers' cluster is tagged so that GuardDuty adds nothing to it |
+| **To decide** | Who receives the alarms (now two topics). Data activity of databases, runtime monitoring and AI protection are off until decided |
+| Not built | Security Hub and Config (part 3), flow logs, DNS logs; export of findings; a check that both roots name the same regions |
+| Tests | 22 linter tests, among them findings of different severity through the rule and the message with its six fields; 25 for the organisation rules. 32 mocked runs of the two modules, 26 of them refusals. 19 deliberate faults in a copy, each noticed by a test or a check |
+| Security review | `security-reviewer` (read only): nothing critical or high, four medium, three low points. Fixed: scans that could be started one by one; four wrong versions of the module that no test noticed; the list of alarms an apply raises; steps for accounts that already have GuardDuty; wording. To confirm on AWS: the condition of the topic. The reviewer has not looked at the fixes again |
+| Checks | Pass: `make infra-check`, `iac-check`, `sca`, `secrets`, `sast`, `docs-check`; `ruff check` and `ruff format --check` on `ci-cd/scripts`. Not run here: the application's tests, because its code did not change (CI runs them). Not tried: anything on AWS |
+
+### Increment 1.7 I1, part 13 — The organisation's trail and its alarms: **Merged (2026-12-27; PR #79, merge `f8f54ec`)**
 
 | Item | Result |
 |---|---|
