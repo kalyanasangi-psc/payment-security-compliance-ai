@@ -1552,8 +1552,6 @@
    "CreateFlowLogs"
   ],
   "guardduty": [
-   "AcceptAdministratorInvitation",
-   "AcceptInvitation",
    "ArchiveFindings",
    "CreateCustomDetectionRuleAssociation",
    "CreateCustomDetectionRuleOrgConfiguration",
@@ -2024,12 +2022,9 @@
    "UpdateStorageLensGroup"
   ],
   "securityhub": [
-   "AcceptAdministratorInvitation",
-   "AcceptInvitation",
    "AllowVendedLogDeliveryForResource",
    "BatchEnableStandards",
    "BatchImportFindings",
-   "BatchUpdateFindings",
    "CancelExportJobV2",
    "ConnectorRegistrationsV2",
    "CreateActionTarget",
@@ -2052,9 +2047,6 @@
    "DeleteProviderTenant",
    "EnableImportFindingsForProduct",
    "EnableOrganizationAdminAccount",
-   "EnableSecurityHub",
-   "EnableSecurityHubFeatureV2",
-   "EnableSecurityHubV2",
    "GenerateRecommendedPolicyV2",
    "InviteMembers",
    "PutProviderParameters",

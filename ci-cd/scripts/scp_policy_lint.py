@@ -145,7 +145,7 @@ DETECTION_OFF = [
     "securityhub:Disable*",
     "securityhub:Disassociate*",
 ]
-# Settings that weaken detection or hide findings. Archiving a single finding is daily work and stays open.
+# Settings that weaken detection or hide findings. Archiving a single finding of GuardDuty is daily work and stays open.
 DETECTION_SETTINGS = [
     "access-analyzer:ApplyArchiveRule",
     "access-analyzer:CreateArchiveRule",
@@ -201,19 +201,40 @@ DETECTION_SETTINGS = [
     "securityhub:DeleteAutomationRuleV2",
     "securityhub:DeleteConfigurationPolicy",
     "securityhub:DeleteFindingAggregator",
+    # The second one takes the paid plan when the call names none (ADR-0014 amendment 2).
+    "securityhub:EnableSecurityHub",
+    "securityhub:EnableSecurityHubV2",
     "securityhub:PutCSPMOrganizationsImportStatus",
     "securityhub:StartConfigurationPolicy*",
     "securityhub:UpdateAggregatorV2",
     "securityhub:UpdateAutomationRuleV2",
     "securityhub:UpdateConfigurationPolicy",
     "securityhub:UpdateFindingAggregator",
-    # By a filter, so it can hide everything at once; BatchUpdateFindings names each finding and stays open.
+    # By a filter, so it can hide everything at once. FINDINGS limits it further.
     "securityhub:UpdateFindings",
     "securityhub:UpdateOrganizationConfiguration",
     "securityhub:UpdateSecurityControl",
     "securityhub:UpdateSecurityHub*",
     "securityhub:UpdateStandardsControl",
 ]
+# Whoever can change a finding can silence the alarm on it. AWS lets an account do so with its own findings. The second
+# action stands for the calls BatchUpdateFindings and BatchUpdateFindingsV2. An automation rule changes findings too
+# (ADR-0014 amendment 2).
+FINDINGS = [
+    "securityhub:BatchUpdateAutomationRules",
+    "securityhub:BatchUpdateFindings",
+    "securityhub:CreateAutomationRule*",
+    "securityhub:UpdateAutomationRuleV2",
+    "securityhub:UpdateFindings",
+]
+# An administrator of another organisation could read and change an account's findings. We never use invitations.
+INVITATIONS = [
+    "guardduty:AcceptAdministratorInvitation",
+    "guardduty:AcceptInvitation",
+    "securityhub:AcceptAdministratorInvitation",
+    "securityhub:AcceptInvitation",
+]
+ONLY_IN_SECURITY = {"StringNotEquals": {"aws:PrincipalAccount": "${security_account_id}"}}
 # How long logs are kept, and what masks, forwards, copies, transforms or encrypts them.
 LOG_SETTINGS = [
     "logs:AssociateKmsKey",
@@ -264,12 +285,14 @@ BEDROCK_KEEPING = [
 ]
 RETENTION_MODE = ["PutAccountDataRetention", "CreateProject", "UpdateProject"]
 # An AI analysis of findings may leave the region, and for a malware scan AWS copies disks into an account of its own
-# or reads stored files (ADR-0013 amendment 3).
-GUARDDUTY_NEVER = [
+# or reads stored files (ADR-0013 amendment 3). The one feature of Security Hub that is switched on by hand scans our
+# networks, without the authorisation that our own tests need (ADR-0014 amendment 2).
+ANALYSIS_AND_SCANS = [
     "guardduty:CreateInvestigation",
     "guardduty:CreateMalwareProtectionPlan",
     "guardduty:SendObjectMalwareScan",
     "guardduty:StartMalwareScan",
+    "securityhub:EnableSecurityHubFeatureV2",
 ]
 BACKUP_DELETION = [
     "backup:DeleteBackupVault",
@@ -393,7 +416,9 @@ def platform() -> list[dict[str, Any]]:
         deny("DetectionOffOnlyByManagement", DETECTION_OFF, but(PLATFORM_MANAGEMENT)),
         deny("DetectionSettingsByOthers", DETECTION_SETTINGS, but(PLATFORM_DEPLOYER, PLATFORM_MANAGEMENT)),
         deny("BedrockKeepsNoRequests", BEDROCK_KEEPING),
-        deny("NoAiAnalysisOrMalwareScan", GUARDDUTY_NEVER),
+        deny("FindingsChangedOnlyInSecurity", FINDINGS, ONLY_IN_SECURITY),
+        deny("NoForeignAdministrator", INVITATIONS),
+        deny("NoAiAnalysisOrScan", ANALYSIS_AND_SCANS),
         # Two endpoints with separate settings. A call that names no mode is denied as well.
         deny("BedrockRetentionOnlyNone", [f"bedrock:{a}" for a in RETENTION_MODE], only_none("bedrock")),
         deny("MantleRetentionOnlyNone", [f"bedrock-mantle:{a}" for a in RETENTION_MODE], only_none("bedrock-mantle")),
@@ -467,7 +492,7 @@ POLICIES: dict[str, tuple[Callable[[], list[dict[str, Any]]], set[str]]] = {
     "ci-account": (ci_account, {"ci_account_id", "registry_regions"}),
     "core-account": (core_account, set()),
     "log-archive": (log_archive, set()),
-    "platform": (platform, set()),
+    "platform": (platform, {"security_account_id"}),
 }
 
 

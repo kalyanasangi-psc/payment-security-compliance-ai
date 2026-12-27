@@ -123,7 +123,7 @@ run "alarms" {
     error_message = "No alarm is without a filter."
   }
   assert {
-    condition     = strcontains(output.rendered.filters["C-04-01"], "444444444444") && strcontains(output.rendered.filters["C-01b-06"], "555555555555")
+    condition     = strcontains(output.rendered.filters["C-04-01"], "444444444444") && strcontains(output.rendered.filters["C-01b-06"], "555555555555") && strcontains(output.rendered.filters["C-01b-09"], "($.recipientAccountId != \"777777777777\")")
     error_message = "The account rules name the right accounts."
   }
   assert {

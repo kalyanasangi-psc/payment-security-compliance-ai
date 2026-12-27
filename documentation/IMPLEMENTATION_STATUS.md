@@ -145,6 +145,18 @@ Pre-requisites still open: B-03 launch geography (needed for 1.7), ADR-0014 IaC 
 - Deleting the L3 branch after #18 closed #19 instead of retargeting it, because the repository does not delete merged branches automatically. The branch was restored, #19 reopened and retargeted to `main`, and its CI re-run passed before the merge.
 - For the later PRs, each next PR was retargeted to `main` before its base branch was deleted. All 1.7 branches are deleted.
 
+### Increment 1.7 I1, part 16 — Findings are changed only in the security account: **Committed locally, not merged (2026-12-27)**
+
+| Item | Result |
+|---|---|
+| Scope | `policies/scp/platform.json`: findings of Security Hub changed only from the security account, Security Hub switched on only by the deployer and the management account, its network scan by nobody, and nobody accepts an outside administrator for Security Hub or GuardDuty. `modules/org-guardrails` has the new input `security_account_id`. C-01b reports a finding changed outside the security account. Nothing is attached on AWS |
+| Decision | ADR-0014 amendment 2, approved 2026-12-27 with the plan. The ban on invitations was decided after the security review the same day |
+| Requirement | NFR-OBS-05 in part |
+| Not covered | In the security account everybody with the permission can still silence a finding. Limiting it waits for the decision who works there. An account can keep a check from seeing a resource by denying AWS Config access. The export of findings from Security Hub is undecided |
+| Tests | Who may do what is checked for every role in core, log-archive, other and security accounts. Mocked runs refuse a wrong security account. 16 deliberate faults in copies, each noticed by a check |
+| Security review | 0 critical, 0 high, 3 medium, 7 low. All resolved: automation rules, which also change findings, follow the same rule; invitations are forbidden; the rest is exact checks and documented limits. A second look at the fixes found 3 low points: two were wording and are corrected, the third was the size of `platform.json`, which is 8,508 of 10,240 characters |
+| Checks | `make infra-check`, `iac-check`, `sca`, `secrets`, `sast`, `docs-check` and `ruff` pass. Not run locally: the application tests, because no application code changed. Nothing was tried on AWS |
+
 ### Increment 1.7 I1, part 15 — Security Hub checks the settings: **Merged (2026-12-27; PR #81, merge `169a270`)**
 
 | Item | Result |
@@ -153,14 +165,14 @@ Pre-requisites still open: B-03 launch geography (needed for 1.7), ADR-0014 IaC 
 | Decision | ADR-0013 amendment 4, approved 2026-12-27 with the plan. It also settles the open point of D-23: AWS Config gets no read access to our keys, and C-11 stays the way to notice a changed one |
 | Requirement | NFR-OBS-05 in part; one of the checks behind NFR-SEC-03 (encryption at rest) |
 | Changed as well | C-01b also sees the calls that switch Security Hub on by hand, name another administrator or gather findings elsewhere |
-| **To decide** | Who receives the alarms (two topics). Inspector and Macie: their checks fail until decided. Whether findings may be changed, and Security Hub switched on by hand, only from the security account (organisation rule). Whether findings, which hold tenant IDs, may be copied to another geography |
+| **To decide** | Who receives the alarms (two topics). Inspector and Macie: their checks fail until decided. Whether findings, which hold tenant IDs, may be copied to another geography |
 | **To try first** | Whether Security Hub's recorder comes with the plan without charge. If not, most checks give no result |
 | Not built | Own checks for Bedrock's settings (S-07) and the copies of tenant keys (S-12), flow logs, DNS logs; a check that the roots name the same regions |
 | Tests | 26 linter tests, among them findings through the rule's text (critical and failed fires; high, passed, archived, handled and GuardDuty's own do not) and the message with its five fields. A list written by hand in a test proves that the module's calls and their undoing are watched. 42 mocked runs of the two modules, 35 of them refusals. 29 deliberate faults in a copy, each noticed by a test or a check |
-| Security review | `security-reviewer` (read only): nothing critical or high, five medium, eight low points. Fixed: switching on by hand was not watched; three resources could be destroyed; what a missing recorder looks like; what findings hold; how a finding can be silenced; steps and lists after an apply. Left for a decision: the two organisation rules and the geography above. To confirm on AWS: whether Security Hub's own calls keep C-01b on. The reviewer has not looked at the fixes again |
+| Security review | `security-reviewer` (read only): nothing critical or high, five medium, eight low points. Fixed: switching on by hand was not watched; three resources could be destroyed; what a missing recorder looks like; what findings hold; how a finding can be silenced; steps and lists after an apply. Left for a decision: the organisation rule on findings, now part 16, and the geography above. To confirm on AWS: whether Security Hub's own calls keep C-01b on. The reviewer has not looked at the fixes again |
 | Checks | Pass: `make infra-check`, `iac-check`, `sca`, `secrets`, `sast`, `docs-check`; `ruff check` and `ruff format --check` on `ci-cd/scripts`. Not run here: the application's tests, because its code did not change (CI runs them). Not tried: anything on AWS |
 
-**Open: a recovery test failed once in CI (2026-12-27, PR #81, run 52086476793, first attempt).** `WorkflowRecoveryAiGateTest`, case A2: the run was started, but no call of it was ever blocked in Core within a minute. The same commit passed when CI ran again, and five local runs passed. The cause is not known; a rare real fault in starting or
+**Open: a recovery test failed once in CI (2026-12-27, PR #81, run 52086476793, first attempt; better report merged with PR #82, `78833d1`).** `WorkflowRecoveryAiGateTest`, case A2: the run was started, but no call of it was ever blocked in Core within a minute. The same commit passed when CI ran again, and five local runs passed. The cause is not known; a rare real fault in starting or
 resuming a run is not excluded. The test now reports the run, its tool calls, Core's database sessions and the AI service's output when it fails. **If it fails again, read that report before running CI again.**
 
 ### Increment 1.7 I1, part 14 — GuardDuty and its alarm: **Merged (2026-12-27; PR #80, merge `a7bade0`)**

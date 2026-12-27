@@ -30,7 +30,7 @@ in the management account. `make infra-check` checks the files; `make iac-check`
 - The policies are exactly the ones the linter holds.
 - `guardduty.json` names every protection on AWS's list of 2026-12-27, switched as decided, and the message has the six approved fields. **Read AWS's list again** (`API_DetectorFeatureConfiguration`) at every provider update: a new protection may be on by default.
 - `security-hub.json` holds the decided sets of checks and switches off exactly the seven decided checks, each with a reason. The message has the five approved fields. `security-hub-plan.json` names the plan without charge.
-- No alarm may disappear, and a rule with a condition does not count as cover for a guarded call.
+- No alarm may disappear, and a rule with a condition does not count as cover for a guarded call. One exception: C-01b leaves out changes to Security Hub's findings in the security account, where they are daily work. That rule must be exactly the one the linter holds.
 - The tests send sample events through the text of every filter. The events follow AWS's documentation and the evaluator is ours, so neither shows what AWS really does.
 
 ## Not covered
@@ -44,7 +44,8 @@ in the management account. `make infra-check` checks the files; `make iac-check`
 - **Object calls on a bucket that nobody named to the module.** Its output `watched_buckets` lists the ones it watches.
 - **A finding whose message fails.** EventBridge tries for a day, and nobody notices. Send a sample finding, and let a critical check fail in a test account, every quarter.
 - **Findings older than 90 days.** GuardDuty and Security Hub delete them, and they are not exported.
-- **A silenced finding.** Whoever may work on findings in Security Hub can mark one as handled or lower its severity (`BatchUpdateFindings`), also from the account that has the wrong setting. C-10b then stays quiet, and no alarm reports it.
+- **A silenced finding.** Whoever may work on findings in the security account can mark one as handled or lower its severity (`BatchUpdateFindings`). C-10b then stays quiet, and no alarm reports it. In other accounts an organisation rule forbids it (ADR-0014 amendment 2), and C-01b reports it, also in the management account and in accounts outside the platform's unit, which the rule does not bind.
+- **A check that cannot see its resource.** Whoever controls a resource can deny AWS Config access to it. The check may then give no result or keep its last one, and C-10b stays quiet. For buckets C-05 reports the change.
 - **Settings in regions we do not use.** Security Hub does not look there. GuardDuty and the trail do.
 - **Bedrock's logging and data retention, and the copies of tenant keys.** AWS has no check that sees them (S-07, S-12).
 - **Reading.** Who read evidence or used a key is recorded in part, and raises no alarm.
@@ -75,3 +76,5 @@ in the management account. `make infra-check` checks the files; `make iac-check`
 20. Which calls to AWS Config Security Hub makes itself, for its rules and its recorder, and what stands in `userIdentity.invokedBy`. If CloudTrail records them as `PutConfigRule`, C-01b fires on the first run, for every new account and for every check that AWS adds, and hides a real change meanwhile. Then except exactly this caller, as C-14 does for GuardDuty.
 21. That Security Hub gets the plan without charge also where somebody switches it on by hand in a region we do not use.
 22. Which of the critical checks fail by our own design, above all IAM.6 (hardware second factor for the root user) in accounts whose root user has no credentials.
+23. Security Hub's findings: a change from a core account is refused and raises S-03, one from the management account raises C-01b, one from the security account neither. In which account CloudTrail records a change that the security account makes to a finding of another account.
+24. What a check shows for a resource that denies AWS Config access: deny it on a public test bucket and read S3.2.
