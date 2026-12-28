@@ -31,8 +31,6 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
-import org.springframework.test.context.DynamicPropertyRegistry;
-import org.springframework.test.context.DynamicPropertySource;
 import tools.jackson.databind.JsonNode;
 
 /**
@@ -49,13 +47,6 @@ class EvidenceReadingTest extends IntegrationTest {
   private static final String CLEANED =
       "{\"format\":\"csv\",\"units\":[{\"name\":\"key-review.csv\",\"format\":\"csv\","
           + "\"content\":[[\"key\",\"reviewed\"],[\"demo-1\",\"yes\"]]}]}";
-
-  @TempDir static Path cleanedFiles;
-
-  @DynamicPropertySource
-  static void folder(DynamicPropertyRegistry registry) {
-    registry.add("psc.evidence.local-content.directory", cleanedFiles::toString);
-  }
 
   @Value("${local.server.port}")
   private int port;
@@ -81,7 +72,7 @@ class EvidenceReadingTest extends IntegrationTest {
     UUID upload = EvidenceFlow.upload(contributor, assessmentId, requirementIds);
     EvidenceFlow.toParsed(intake, upload);
     Cleaned c = EvidenceFlow.cleaned(world.tenant.id(), upload);
-    Path file = cleanedFiles.resolve(c.objectKey());
+    Path file = CLEANED_FILES.resolve(c.objectKey());
     Files.createDirectories(file.getParent());
     Files.writeString(file, CLEANED);
     return intake
@@ -102,7 +93,7 @@ class EvidenceReadingTest extends IntegrationTest {
   }
 
   private static Path fileOf(UUID evidenceId) {
-    return cleanedFiles.resolve(
+    return CLEANED_FILES.resolve(
         Fixtures.text(
             "SELECT object_key FROM psc.evidence_version WHERE evidence_id = ?", evidenceId));
   }

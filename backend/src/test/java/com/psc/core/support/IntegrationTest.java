@@ -22,6 +22,20 @@ public abstract class IntegrationTest {
   /** Artifact directory and trusted-keys file for the admin listener's pack operations. */
   public static final java.nio.file.Path ADMIN_PACKS = adminPacks();
 
+  /**
+   * Folder of the cleaned evidence files. It is here and not in the test that uses it: a setting of
+   * its own would start one more Core, and all of them share the connections of one database.
+   */
+  public static final java.nio.file.Path CLEANED_FILES = cleanedFiles();
+
+  private static java.nio.file.Path cleanedFiles() {
+    try {
+      return java.nio.file.Files.createTempDirectory("psc-cleaned-files");
+    } catch (java.io.IOException e) {
+      throw new java.io.UncheckedIOException(e);
+    }
+  }
+
   private static java.nio.file.Path adminPacks() {
     try {
       java.nio.file.Path dir = java.nio.file.Files.createTempDirectory("psc-admin-packs");
@@ -53,6 +67,7 @@ public abstract class IntegrationTest {
     registry.add("PSC_DB_ADMIN_PASSWORD", () -> ADMIN_PASSWORD);
     registry.add("PSC_DB_EVENTS_PASSWORD", () -> EVENTS_PASSWORD);
     registry.add("psc.admin.port", () -> "0");
+    registry.add("psc.evidence.local-content.directory", CLEANED_FILES::toString);
     registry.add("psc.packs.artifact-dir", () -> ADMIN_PACKS.toString());
     registry.add(
         "psc.packs.trusted-keys", () -> ADMIN_PACKS.resolve("trusted-keys.json").toString());
