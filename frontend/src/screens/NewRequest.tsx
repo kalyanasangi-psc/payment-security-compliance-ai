@@ -1,11 +1,11 @@
 import { useState } from "react";
 import { useNavigate, useParams } from "react-router";
 import type { Schemas } from "../api/client";
-import { useAll, useLoad, useSubmit } from "../api/hooks";
+import { useLoad, useSubmit } from "../api/hooks";
 import { label } from "../ui/labels";
 import { DateField, Failure, Load, ScreenTitle, SelectField } from "../ui/parts";
 import { encodeId } from "./ids";
-import { ownersOf, today, tooNarrow } from "./Requests";
+import { ownerOptions, today, useOwners } from "./Requests";
 
 type Definition = Schemas["EvidenceDefinition"];
 
@@ -13,21 +13,13 @@ type Definition = Schemas["EvidenceDefinition"];
 export function NewRequest() {
   const id = encodeId(useParams().assessmentId);
   const definitions = useLoad<Schemas["EvidenceDefinitionList"]>(`/assessments/${id}/evidence-definitions`);
-  const members = useAll<Schemas["TenantMember"]>("/memberships");
-  if (tooNarrow(members)) {
-    return (
-      <>
-        <ScreenTitle>Ask for evidence</ScreenTitle>
-        <p role="alert">Only those who are responsible for the whole company can choose whom to ask.</p>
-      </>
-    );
-  }
+  const owners = useOwners(id);
   return (
     <>
       <ScreenTitle>Ask for evidence</ScreenTitle>
       <Load of={definitions}>
         {(defined) => (
-          <Load of={members}>{(all) => <Form definitions={defined.items} owners={ownersOf(all)} />}</Load>
+          <Load of={owners}>{(all) => <Form definitions={defined.items} owners={ownerOptions(all.items)} />}</Load>
         )}
       </Load>
     </>
@@ -50,6 +42,7 @@ function Form({ definitions, owners }: { definitions: Definition[]; owners: { va
   const definition = free.find((d) => d.definitionId === chosen);
   const existing = definition?.acceptedEvidence ?? 0;
   if (definitions.length === 0) return <p>The compliance pack asks for no evidence in this assessment.</p>;
+  if (owners.length === 0) return <p>Nobody can upload evidence for this product yet.</p>;
   if (free.length === 0) return <p>Everything the compliance pack asks for has been requested already.</p>;
   return (
     <form

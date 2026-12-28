@@ -1,14 +1,14 @@
 import { useEffect, useRef, useState } from "react";
 import { Link, useParams } from "react-router";
 import { patch, type ApiError, type Schemas } from "../api/client";
-import { asApiError, useAll, usePages, type Loaded } from "../api/hooks";
-import { canOwnRequests, may, useMembership } from "../session";
+import { asApiError, useLoad, usePages } from "../api/hooks";
+import { may, useMembership } from "../session";
 import { label } from "../ui/labels";
 import { DateField, Failure, Load, PagedList, ScreenTitle, SelectField } from "../ui/parts";
 import { encodeId } from "./ids";
 
 type Request = Schemas["EvidenceRequest"];
-type Member = Schemas["TenantMember"];
+type Owner = Schemas["EvidenceRequestOwnerList"]["items"][number];
 
 /** Today where the person is, as the API writes dates. */
 export function today(): string {
@@ -21,19 +21,13 @@ function shown(date: string): string {
   return new Date(`${date}T00:00:00Z`).toLocaleDateString(undefined, { timeZone: "UTC" });
 }
 
-function active(m: Member): boolean {
-  return !m.validTo || Date.parse(m.validTo) > Date.now();
+/** Whom Core accepts as owner of a request, for managers of single products too. */
+export function useOwners(assessmentId: string) {
+  return useLoad<Schemas["EvidenceRequestOwnerList"]>(`/assessments/${assessmentId}/evidence-request-owners`);
 }
 
-/** Core lists the members only to those who are responsible for the whole company. */
-export function tooNarrow(members: Loaded<unknown>): boolean {
-  return members.status === "failed" && members.error.status === 403;
-}
-
-export function ownersOf(members: Member[]): { value: string; text: string }[] {
-  return members
-    .filter((m) => active(m) && canOwnRequests(m.roles))
-    .map((m) => ({ value: m.userId, text: `${m.email} (${m.roles.map(label).join(", ")})` }));
+export function ownerOptions(owners: Owner[]): { value: string; text: string }[] {
+  return owners.map((o) => ({ value: o.userId, text: o.email }));
 }
 
 export function Requests() {
@@ -69,34 +63,23 @@ export function Requests() {
 }
 
 function WithNames({ items, changed }: { items: Request[]; changed: (() => void) | undefined }) {
-  const members = useAll<Member>("/memberships");
+  const owners = useOwners(encodeId(useParams().assessmentId));
   const [open, setOpen] = useState<string>();
   const request = items.find((r) => r.evidenceRequestId === open);
-  if (tooNarrow(members)) {
-    return (
-      <>
-        <p>Names are shown, and requests changed, only by those who are responsible for the whole company.</p>
-        <Table items={items} owner={(r) => (r.ownedByMe ? "You" : "A colleague")} />
-      </>
-    );
-  }
   return (
-    <Load of={members}>
-      {(all) => (
+    <Load of={owners}>
+      {({ items: all }) => (
         <>
           <Table
             items={items}
-            owner={(r) => {
-              const owner = all.find((m) => m.userId === r.ownerUserId);
-              return owner && active(owner) ? owner.email : "No longer a member";
-            }}
+            owner={(r) => all.find((o) => o.userId === r.ownerUserId)?.email ?? "Somebody who can no longer upload"}
             onChange={setOpen}
           />
           {request && (
             <Change
               key={request.etag}
               request={request}
-              members={all}
+              owners={all}
               done={() => {
                 setOpen(undefined);
                 changed?.();
@@ -187,7 +170,7 @@ const STATES = [
   { value: "collected", text: "Collected" },
 ];
 
-function Change({ request, members, done }: { request: Request; members: Member[]; done: () => void }) {
+function Change({ request, owners, done }: { request: Request; owners: Owner[]; done: () => void }) {
   const before = request.status === "partially_collected" ? "requested" : request.status;
   const [owner, setOwner] = useState(request.ownerUserId);
   const [due, setDue] = useState(request.dueDate);
@@ -220,10 +203,10 @@ function Change({ request, members, done }: { request: Request; members: Member[
       setError(asApiError(failure));
     }
   };
-  const owners = ownersOf(members);
+  const options = ownerOptions(owners);
   // Someone who left or lost the role stays visible as the present owner until another is chosen.
-  if (!owners.some((o) => o.value === request.ownerUserId)) {
-    owners.unshift({ value: request.ownerUserId, text: "Present owner (can no longer upload)" });
+  if (!options.some((o) => o.value === request.ownerUserId)) {
+    options.unshift({ value: request.ownerUserId, text: "Present owner (can no longer upload)" });
   }
   return (
     <form
@@ -237,7 +220,7 @@ function Change({ request, members, done }: { request: Request; members: Member[
       <h2 id="change-request" tabIndex={-1} ref={heading}>
         Change: {request.title ?? request.definitionId}
       </h2>
-      <SelectField label="Owner" value={owner} options={owners} onChange={setOwner} />
+      <SelectField label="Owner" value={owner} options={options} onChange={setOwner} />
       <DateField label="Due date" value={due} onChange={setDue} />
       <SelectField label="State" value={status} options={STATES} onChange={setStatus} />
       {status === "blocked" && (

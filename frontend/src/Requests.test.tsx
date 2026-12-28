@@ -29,16 +29,14 @@ function request(changes: object = {}) {
   };
 }
 
+const OWNERS = "GET /assessments/a-1/evidence-request-owners";
 const MEMBERS = {
-  "GET /memberships?limit=200": {
+  [OWNERS]: {
     json: {
       items: [
-        { membershipId: "m-1", userId: "p-1", email: "contributor@one.example.test", kind: "member", roles: ["evidence_contributor"] },
-        { membershipId: "m-2", userId: "p-2", email: "owner@one.example.test", kind: "member", roles: ["product_owner"] },
-        { membershipId: "m-3", userId: "p-3", email: "auditor@one.example.test", kind: "member", roles: ["readonly_auditor"] },
-        { membershipId: "m-4", userId: "p-4", email: "left@one.example.test", kind: "member", roles: ["product_owner"], validTo: "2026-01-01T00:00:00Z" },
+        { userId: "p-1", email: "contributor@one.example.test" },
+        { userId: "p-2", email: "owner@one.example.test" },
       ],
-      nextCursor: null,
     },
   },
 };
@@ -97,7 +95,7 @@ describe("the list of requests", () => {
     expect(first?.textContent).toContain("contributor@one.example.test");
     expect(screen.getAllByText("Overdue")).toHaveLength(1);
     expect(screen.getByText("Being replaced")).toBeTruthy();
-    expect(screen.getByText("No longer a member")).toBeTruthy();
+    expect(screen.getByText("Somebody who can no longer upload")).toBeTruthy();
     expect(screen.getByText("1 file passed the checks")).toBeTruthy();
     expect(screen.queryByRole("link", { name: "Upload for Old one" })).toBeNull();
     expect(screen.getByText(/decided in a review/)).toBeTruthy();
@@ -110,34 +108,19 @@ describe("the list of requests", () => {
     expect(await screen.findByRole("cell", { name: "You" })).toBeTruthy();
     expect(screen.queryByRole("button", { name: /Change/ })).toBeNull();
     expect(screen.queryByRole("link", { name: "Ask for evidence" })).toBeNull();
-    expect(calls.calls.some((c) => c.path.startsWith("/memberships"))).toBe(false);
+    expect(calls.calls.some((c) => c.path.includes("owners"))).toBe(false);
     await accessible();
   });
 
-  it("stays usable for a manager who may not see the names", async () => {
+  it("offers nothing to do for a request of a closed version", async () => {
     core("compliance_manager", {
-      [`GET ${REQUESTS}`]: list(request(), request({ evidenceRequestId: "r-2", title: "Of last year", versionClosed: true, dueDate: inDays(-40) })),
-      "GET /memberships?limit=200": { status: 403, json: { code: "SCOPE_TOO_NARROW" } },
-      "GET /assessments/a-1/evidence-definitions": list(definition()),
+      [`GET ${REQUESTS}`]: list(request({ title: "Of last year", versionClosed: true, dueDate: inDays(-40) })),
     });
     open("/requests");
-    expect(await screen.findAllByRole("cell", { name: "A colleague" })).toHaveLength(2);
+    await screen.findByRole("rowheader", { name: "Of last year" });
     expect(screen.queryByRole("button", { name: /Change/ })).toBeNull();
     expect(screen.queryByRole("link", { name: "Upload for Of last year" })).toBeNull();
     expect(screen.queryByText("Overdue")).toBeNull();
-    fireEvent.click(screen.getByRole("link", { name: "Ask for evidence" }));
-    expect((await screen.findByRole("alert")).textContent).toContain("whole company");
-    await accessible();
-  });
-
-  it("finds the owner on a later page of members", async () => {
-    core("org_admin", {
-      [`GET ${REQUESTS}`]: list(request({ ownerUserId: "p-9" })),
-      "GET /memberships?limit=200": { json: { items: [], nextCursor: "n 2" } },
-      "GET /memberships?limit=200&cursor=n%202": list({ membershipId: "m-9", userId: "p-9", email: "late@one.example.test", kind: "member", roles: ["org_admin"] }),
-    });
-    open("/requests");
-    expect(await screen.findByRole("cell", { name: "late@one.example.test" })).toBeTruthy();
   });
 
   it("says when there is nothing, and offers to try again after a failure", async () => {
@@ -160,8 +143,7 @@ describe("changing a request", () => {
     open("/requests");
     fireEvent.click(await screen.findByRole("button", { name: "Change Encryption settings" }));
     expect(document.activeElement?.textContent).toBe("Change: Encryption settings");
-    const owners = within(screen.getByLabelText("Owner")).getAllByRole("option");
-    expect(owners.map((o) => o.textContent).join()).not.toMatch(/auditor@|left@/);
+    expect(within(screen.getByLabelText("Owner")).getByRole("option", { name: "owner@one.example.test" })).toBeTruthy();
     fill("State", "blocked");
     fill("Why the evidence cannot be collected", "Being replaced");
     await accessible();
@@ -228,6 +210,10 @@ describe("asking for evidence", () => {
     core("compliance_manager", { ...REQUIREMENTS, "GET /assessments/a-1/evidence-definitions": list() });
     open("/requests/new");
     expect(await screen.findByText(/asks for no evidence/)).toBeTruthy();
+    cleanup();
+    core("compliance_manager", { ...REQUIREMENTS, "GET /assessments/a-1/evidence-definitions": list(definition()), [OWNERS]: { json: { items: [] } } });
+    open("/requests/new");
+    expect(await screen.findByText(/Nobody can upload/)).toBeTruthy();
   });
 });
 

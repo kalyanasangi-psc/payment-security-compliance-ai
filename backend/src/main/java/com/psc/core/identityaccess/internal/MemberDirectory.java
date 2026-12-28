@@ -2,8 +2,11 @@ package com.psc.core.identityaccess.internal;
 
 import com.psc.core.identityaccess.Members;
 import com.psc.core.identityaccess.internal.persistence.IdentityRepository;
+import com.psc.core.identityaccess.internal.persistence.IdentityRepository.MembershipRef;
 import com.psc.core.shared.security.Role;
+import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import java.util.stream.Collectors;
 import org.springframework.stereotype.Service;
@@ -23,16 +26,27 @@ class MemberDirectory implements Members {
   @Override
   @Transactional(propagation = Propagation.MANDATORY)
   public Optional<Member> activeMember(UUID userId) {
+    return repository.activeMembershipOfUser(userId).map(m -> member(userId, m));
+  }
+
+  @Override
+  @Transactional(propagation = Propagation.MANDATORY)
+  public List<Contact> activeContacts(UUID productId, Set<Role> roles) {
     return repository
-        .activeMembershipOfUser(userId)
-        .map(m ->
-            new Member(
-                userId,
-                m.roles().stream()
-                    .map(Role::fromCode)
-                    .flatMap(Optional::stream)
-                    .collect(Collectors.toUnmodifiableSet()),
-                m.tenantWide(),
-                m.productIds()));
+        .activeContacts(productId, roles.stream().map(Role::code).toArray(String[]::new))
+        .stream()
+        .map(c -> new Contact(member(c.userId(), c.membership()), c.email()))
+        .toList();
+  }
+
+  private static Member member(UUID userId, MembershipRef m) {
+    return new Member(
+        userId,
+        m.roles().stream()
+            .map(Role::fromCode)
+            .flatMap(Optional::stream)
+            .collect(Collectors.toUnmodifiableSet()),
+        m.tenantWide(),
+        m.productIds());
   }
 }

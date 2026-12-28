@@ -2,6 +2,7 @@ package com.psc.core.evidence.internal;
 
 import com.psc.core.evidence.internal.EvidenceRequestService.Changes;
 import com.psc.core.evidence.internal.EvidenceRequestService.DefinitionView;
+import com.psc.core.evidence.internal.EvidenceRequestService.OwnerView;
 import com.psc.core.evidence.internal.EvidenceRequestService.RequestView;
 import com.psc.core.shared.persistence.Idempotency;
 import com.psc.core.shared.security.Authz;
@@ -53,6 +54,13 @@ class EvidenceRequestController {
     }
   }
 
+  record Owners(List<OwnerView> items) {
+
+    Owners {
+      items = List.copyOf(items);
+    }
+  }
+
   private final EvidenceRequestService requests;
   private final Idempotency idempotency;
   private final Bodies bodies;
@@ -69,6 +77,13 @@ class EvidenceRequestController {
   @Transactional(readOnly = true)
   public Definitions listEvidenceDefinitions(@PathVariable UUID assessmentId) {
     return new Definitions(requests.definitions(assessmentId));
+  }
+
+  @GetMapping("/assessments/{assessmentId}/evidence-request-owners")
+  @Authz("listEvidenceRequestOwners")
+  @Transactional(readOnly = true)
+  public Owners listEvidenceRequestOwners(@PathVariable UUID assessmentId) {
+    return new Owners(requests.owners(assessmentId));
   }
 
   @GetMapping("/assessments/{assessmentId}/evidence-requests")

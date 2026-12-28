@@ -84,6 +84,9 @@ class EvidenceRequestService {
     }
   }
 
+  /** Somebody who can be asked; no roles, scope or other details of a member. */
+  record OwnerView(UUID userId, String email) {}
+
   /** The changes of a PATCH; null = unchanged. */
   record Changes(UUID ownerUserId, LocalDate dueDate, String status, String blockedReason) {}
 
@@ -129,6 +132,15 @@ class EvidenceRequestService {
                     ? null
                     : store.acceptedEvidence(version.versionId(), d.requirementIds()),
                 contributor ? null : open.contains(d.definitionId())))
+        .toList();
+  }
+
+  /** Whom {@link #requireOwner} accepts for this assessment. */
+  List<OwnerView> owners(UUID assessmentId) {
+    VersionContext version = EvidenceService.visible(versions.current(assessmentId).orElse(null));
+    return members.activeContacts(version.productId(), MAY_OWN).stream()
+        .filter(c -> mayOwn(c.member(), version))
+        .map(c -> new OwnerView(c.member().userId(), c.email()))
         .toList();
   }
 
@@ -351,11 +363,15 @@ class EvidenceRequestService {
         .toList();
   }
 
+  private static boolean mayOwn(Members.Member m, VersionContext version) {
+    return m.canAccessProduct(version.productId())
+        && m.roles().stream().anyMatch(MAY_OWN::contains);
+  }
+
   private void requireOwner(UUID ownerUserId, VersionContext version) {
     members
         .activeMember(ownerUserId)
-        .filter(m -> m.canAccessProduct(version.productId()))
-        .filter(m -> m.roles().stream().anyMatch(MAY_OWN::contains))
+        .filter(m -> mayOwn(m, version))
         .orElseThrow(() ->
             refused("OWNER_NOT_ELIGIBLE", "This person may not upload evidence for this product"));
   }

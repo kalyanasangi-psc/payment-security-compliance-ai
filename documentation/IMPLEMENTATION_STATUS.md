@@ -155,8 +155,8 @@ Pre-requisites still open: B-03 launch geography (needed for 1.7), ADR-0014 IaC 
 - **Review:** independent, one round: nothing critical or high, 3 medium and 10 low; fixed or recorded as residuals in amendment 16. Two deliberate faults
   (owner's product access not checked, request of another assessment accepted) turned tests red.
 - **Requirements:** FR-EVP-04; FR-EVP-03 for requests made by hand. FR-EVP-01 (planning for all requirements) follows after M2.
-- **Open:** a manager responsible for single products only cannot choose an owner in the portal: Core shows colleagues' names only to those with the
-  whole company. Showing eligible colleagues to them needs a decision of the product owner.
+- **Added after the first review:** managers of single products see the email addresses of the colleagues they can ask
+  (`listEvidenceRequestOwners`, ADR-0010 amendment 17, approved 2026-12-28).
 
 ### Milestone M1 — Evidence, part 1 (upload): **Merged 2026-12-28 (PR #88, `c3adb5d`)**
 

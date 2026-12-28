@@ -116,6 +116,27 @@ public class IdentityRepository {
         .optional();
   }
 
+  public record ActiveContact(UUID userId, String email, MembershipRef membership) {}
+
+  /** Active memberships with one of the roles and the product in scope, with email addresses. */
+  public List<ActiveContact> activeContacts(UUID productId, String... roles) {
+    return jdbc.sql(
+            "SELECT m.id, m.tenant_id, m.roles, m.scope::text AS scope, m.user_id, u.email"
+                + " FROM membership m"
+                + " JOIN tenant t ON t.id = m.tenant_id AND t.status = 'active'"
+                + " JOIN app_user u ON u.id = m.user_id"
+                + " WHERE m.roles && CAST(:r AS text[]) AND (m.scope ->> 'type' = 'tenant'"
+                + " OR m.scope -> 'productIds' @> to_jsonb(CAST(:p AS text)))"
+                + ACTIVE
+                + " ORDER BY u.email, m.user_id")
+        .param("r", roles)
+        .param("p", productId.toString())
+        .query((rs, n) ->
+            new ActiveContact(
+                rs.getObject("user_id", UUID.class), rs.getString("email"), membership(rs)))
+        .list();
+  }
+
   /** The membership if it is still active and belongs to the user (checked on every request). */
   public Optional<MembershipRef> activeMembership(UUID membershipId, UUID userId) {
     return jdbc.sql(

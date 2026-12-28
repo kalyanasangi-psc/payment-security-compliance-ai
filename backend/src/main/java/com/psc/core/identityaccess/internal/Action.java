@@ -151,6 +151,8 @@ public enum Action {
       false),
   LIST_EVIDENCE_DEFINITIONS("listEvidenceDefinitions", Access.ROLES, Roles.TENANT, false),
   LIST_EVIDENCE_REQUESTS("listEvidenceRequests", Access.ROLES, Roles.TENANT, false),
+  LIST_EVIDENCE_REQUEST_OWNERS(
+      "listEvidenceRequestOwners", Access.ROLES, Set.of(ORG_ADMIN, COMPLIANCE_MANAGER), false),
   CREATE_EVIDENCE_REQUEST(
       "createEvidenceRequest", Access.ROLES, Set.of(ORG_ADMIN, COMPLIANCE_MANAGER), false),
   UPDATE_EVIDENCE_REQUEST(

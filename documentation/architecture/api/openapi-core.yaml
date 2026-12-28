@@ -1106,6 +1106,23 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/EvidenceDefinitionList' }
         '404': { $ref: '#/components/responses/NotFound' }
+  /assessments/{assessmentId}/evidence-request-owners:
+    parameters: [ { $ref: '#/components/parameters/AssessmentId' } ]
+    get:
+      tags: [evidence]
+      operationId: listEvidenceRequestOwners
+      x-authz: { action: listEvidenceRequestOwners, resource: assessments, listener: customer, scope: active-tenant + membership scope, stepUp: false, sod: 'none' }
+      description: >-
+        Whom createEvidenceRequest and updateEvidenceRequest accept as owner for this assessment: active members who may
+        upload and have access to its product. Partners invited with such a role are among them. Also for a caller limited to
+        single products, so it holds nothing but the id and the email address. Not paged.
+      responses:
+        '200':
+          description: Members who can be asked, by email address
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/EvidenceRequestOwnerList' }
+        '404': { $ref: '#/components/responses/NotFound' }
   /assessments/{assessmentId}/evidence-requests:
     parameters: [ { $ref: '#/components/parameters/AssessmentId' } ]
     get:
@@ -2500,6 +2517,20 @@ components:
         uploadedBy: { type: string, format: uuid }
         uploadedByMe: { type: boolean }
         createdAt: { type: string, format: date-time }
+      additionalProperties: false
+    EvidenceRequestOwnerList:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            type: object
+            required: [userId, email]
+            properties:
+              userId: { type: string, format: uuid }
+              email: { type: string }
+            additionalProperties: false
       additionalProperties: false
     EvidenceDefinitionList:
       type: object
