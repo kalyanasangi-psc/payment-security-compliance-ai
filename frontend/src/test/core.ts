@@ -14,13 +14,15 @@ export function fakeCore(routes: Record<string, Handler>) {
   const calls: Call[] = [];
   const all: Record<string, Handler> = { "GET /auth/csrf": { json: { token: "csrf-1" } }, ...routes };
   vi.stubGlobal("fetch", (url: string, init: RequestInit = {}): Promise<Response> => {
+    // The session cookie goes to Core only, never to where files are stored.
+    if (init.credentials !== (url.startsWith("/api/v1/") ? "same-origin" : "omit")) throw new Error("wrong credentials");
     const path = url.replace("/api/v1", "");
     const method = init.method ?? "GET";
     const call: Call = {
       method,
       path,
       headers: new Headers(init.headers),
-      body: typeof init.body === "string" ? JSON.parse(init.body) : undefined,
+      body: init.body instanceof FormData ? init.body : typeof init.body === "string" ? JSON.parse(init.body) : undefined,
     };
     calls.push(call);
     const handler = all[`${method} ${path}`];
@@ -74,6 +76,43 @@ export const COVERAGE = {
   unassessed: 5,
   outstandingGaps: 2,
   label: "internal_readiness_not_official_score",
+};
+export function uploaded(changes: object = {}) {
+  return {
+    uploadId: "u-1",
+    fileName: "review.csv",
+    contentType: "text/csv",
+    sizeBytes: 12,
+    requirementIds: ["SDS-1.1"],
+    stage: "accepted",
+    reason: null,
+    evidenceId: "ev-1",
+    uploadedBy: "p-1",
+    uploadedByMe: true,
+    createdAt: new Date().toISOString(),
+    ...changes,
+  };
+}
+const HASH = "ab".repeat(32);
+export const RECORD = {
+  schemaVersion: "1.0",
+  evidenceId: "ev-1",
+  evidenceVersion: 1,
+  tenantId: "t-1",
+  sourceSystem: "portal",
+  collectionMethod: "manual_upload",
+  collector: { identity: "portal", version: "1" },
+  collectedAt: "2026-12-28T10:00:00Z",
+  integrityHash: HASH,
+  classification: "confidential",
+  trustLevel: "T2_manual_upload",
+  pipeline: {
+    malwareScan: "clean",
+    originalSha256: "cd".repeat(32),
+    dlp: { recogniserVersion: "1.0.0", outcome: "redacted", redactionCount: 2, categories: ["pan"] },
+  },
+  transformations: [{ step: "redact", tool: "psc-dlp", version: "1.0.0", at: "2026-12-28T10:00:01Z" }],
+  mappings: { requirements: [{ packId: "sds-1", requirementId: "SDS-1.1" }], findings: [] },
 };
 export const LISTS = {
   "GET /organizations": { json: { items: [{ organizationId: ORG, name: "Europe" }], nextCursor: null } },

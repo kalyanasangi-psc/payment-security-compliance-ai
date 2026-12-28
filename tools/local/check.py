@@ -6,12 +6,16 @@ cookie jar does not, so cookies are kept by hand here.
 
 import http.client
 import json
+import pathlib
+import subprocess
 import sys
 import time
 import urllib.parse
 import uuid
 
 PORTAL = "localhost:5173"
+STATE = pathlib.Path.home() / ".local/state/psc-local-check"
+EVIDENCE = STATE / "evidence"
 
 
 def call(method, url, body=None, headers=None, cookies=None):
@@ -77,6 +81,85 @@ class Person:
         return response.status, json.loads(data) if data else None
 
 
+def samples():
+    """Synthetic files. Forbidden content is put together here, so that none is in the repository."""
+    digits = "411111" + "000000123"
+    total = sum(sum(divmod(int(d) * (2 - i % 2), 10)) for i, d in enumerate(reversed(digits)))
+    card = digits + str(-total % 10)
+    eicar = "X5O!P%@AP[4\\PZX54(P^)7CC)7}" + "-".join(["$EICAR", "STANDARD", "ANTIVIRUS", "TEST", "FILE!$H+H*"])
+    return [
+        ("review.csv", "text/csv", "control,owner\nCHG-1,ops\n", "accepted", None, "clean"),
+        ("cards.csv", "text/csv", f"store,card\nsample,{card}\n", "accepted", None, "redacted"),
+        ("swipe.log", "text/plain", f"log\n;{card}=2812101123456789?\n", "rejected", "dlp_prohibited_content", None),
+        ("test.txt", "text/plain", eicar, "rejected", "malware_detected", None),
+    ]
+
+
+def send_file(target, content):
+    """What the browser does: the signed fields, then the file; no cookie."""
+    parts = [*target["fields"].items(), ("file", content)]
+    body = ""
+    for name, value in parts:
+        extra = '; filename="f"' if name == "file" else ""
+        body += f'--sample\r\nContent-Disposition: form-data; name="{name}"{extra}\r\n\r\n{value}\r\n'
+    kind = {"Content-Type": "multipart/form-data; boundary=sample", "Origin": f"http://{PORTAL}"}
+    return call("POST", target["url"], (body + "--sample--\r\n").encode(), kind)[0].status
+
+
+def check_evidence(person, other, assessment):
+    requirement = person.get(f"/assessments/{assessment}/requirements")[1]["items"][0]["requirementId"]
+    expected = {}
+    for name, kind, content, stage, reason, dlp in samples():
+        new = {
+            "assessmentId": assessment,
+            "requirementIds": [requirement],
+            "fileName": name,
+            "contentType": kind,
+            "sizeBytes": len(content),
+        }
+        status, target = person.post("/evidence/uploads", new)
+        expect(status == 201, f"{name}: announced")
+        forged = {**target, "fields": {**target["fields"], "Content-Type": "text/html"}}
+        expect(send_file(forged, content) == 403, f"{name}: refused with a changed form")
+        expect(send_file(target, content) == 204, f"{name}: sent")
+        expect(send_file(target, content) == 409, f"{name}: not taken twice")
+        expected[target["uploadId"]] = (name, stage, reason, dlp)
+    path = f"/assessments/{assessment}/evidence-uploads"
+    end = time.monotonic() + 60
+    while True:
+        uploads = {u["uploadId"]: u for u in person.get(path)[1]["items"]}
+        if all(u["stage"] in ("accepted", "rejected", "failed") for u in uploads.values()):
+            break
+        expect(time.monotonic() < end, "all files are checked within a minute")
+        time.sleep(1)
+    expect(set(uploads) == set(expected), "the list shows every file")
+    for upload_id, (name, stage, reason, dlp) in expected.items():
+        upload = uploads[upload_id]
+        expect((upload["stage"], upload["reason"]) == (stage, reason), f"{name}: {stage} {reason or ''}")
+        expect((upload["fileName"] == name) == (stage == "accepted"), f"{name}: its name is kept only if accepted")
+        if stage == "accepted":
+            record = f"/evidence/records/{upload['evidenceId']}"
+            found = person.get(record)[1]["pipeline"]["dlp"]
+            expect(found["outcome"] == dlp, f"{name}: {dlp}, {found.get('categories')}")
+            expect(other.get(record)[0] == 404, f"{name}: company 2 cannot see its record")
+        expect(other.get(f"/evidence/uploads/{upload_id}")[0] == 404, f"{name}: company 2 cannot see its state")
+    expect(other.get(path)[0] == 404, "company 2 cannot list the files")
+    # A stage deletes its input just after Core shows the outcome.
+    end = time.monotonic() + 10
+    while True:
+        kinds = {f.relative_to(EVIDENCE).parts[0] for f in EVIDENCE.rglob("*") if f.is_file()}
+        if kinds == {"evidence", "received"} or time.monotonic() > end:
+            break
+        time.sleep(0.5)
+    expect(kinds == {"evidence", "received"}, "no original and no intermediate copy is left on the disk")
+    secret = samples()[1][2].split(",")[-1].strip().encode()
+    files = [f for f in STATE.rglob("*") if f.is_file()]
+    expect(not any(secret in f.read_bytes() for f in files), "the card number is in no stored file and no log")
+    dump = ["docker", "exec", "psc-local-check-db", "pg_dump", "-U", "postgres", "-d", "psc", "--data-only"]
+    rows = subprocess.run(dump, check=True, capture_output=True, timeout=60).stdout  # noqa: S603
+    expect(b"evidence_upload" in rows and secret not in rows, "nor in the database")
+
+
 def main():
     page, html = call("GET", f"http://{PORTAL}/")
     expect(page.status == 200 and b'id="root"' in html, "the portal is served")
@@ -109,6 +192,7 @@ def main():
     expect(other.get("/assessments")[1]["items"] == [], "company 2 sees no assessment of company 1")
     expect(other.get(f"/assessments/{created['assessmentId']}")[0] == 404, "not even by its address")
     expect(other.get(f"/assessments?organizationId={europe}")[0] == 404, "nor by its organisation")
+    check_evidence(manager, other, created["assessmentId"])
     print("\nThe local product works.")
 
 

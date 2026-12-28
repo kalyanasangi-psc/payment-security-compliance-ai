@@ -6,14 +6,18 @@ import com.psc.core.evidence.UploadTarget;
 import com.psc.core.evidence.UploadTarget.PresignedUpload;
 import com.psc.core.evidence.internal.persistence.EvidenceStore;
 import com.psc.core.evidence.internal.persistence.EvidenceStore.CurrentVersion;
+import com.psc.core.evidence.internal.persistence.EvidenceStore.ListedUpload;
 import com.psc.core.evidence.internal.persistence.EvidenceStore.Mapping;
 import com.psc.core.evidence.internal.persistence.EvidenceStore.NewUpload;
 import com.psc.core.evidence.internal.persistence.EvidenceStore.Upload;
 import com.psc.core.packregistry.PackCatalogue;
 import com.psc.core.shared.dlp.DlpRuleset;
+import com.psc.core.shared.security.Role;
 import com.psc.core.shared.security.TenantContext;
 import com.psc.core.shared.security.TenantContextHolder;
 import com.psc.core.shared.web.ApiException;
+import com.psc.core.shared.web.Cursors;
+import com.psc.core.shared.web.Page;
 import com.psc.core.transition.CoreTransitions;
 import com.psc.core.transition.VersionLookup;
 import com.psc.core.transition.VersionLookup.VersionContext;
@@ -23,6 +27,7 @@ import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
@@ -152,6 +157,74 @@ class EvidenceService {
     body.put("fields", presigned.fields());
     body.put("expiresAt", presigned.expiresAt().toString());
     return body;
+  }
+
+  /** One upload in the list of an assessment. */
+  record UploadView(
+      UUID uploadId,
+      String fileName,
+      String contentType,
+      long sizeBytes,
+      List<String> requirementIds,
+      String stage,
+      String reason,
+      UUID evidenceId,
+      UUID uploadedBy,
+      boolean uploadedByMe,
+      String createdAt) {
+
+    UploadView {
+      requirementIds = List.copyOf(requirementIds);
+    }
+  }
+
+  /**
+   * Uploads of an assessment, newest first. Who is only an evidence contributor sees their own in
+   * this list; reading one upload or record by its id keeps the rules of those calls.
+   */
+  @Transactional(propagation = Propagation.MANDATORY)
+  Page<UploadView> uploads(UUID assessmentId, Integer limit, String cursor) {
+    TenantContext context = TenantContextHolder.require();
+    UUID me = context.userId().orElseThrow(ApiException::unauthorized);
+    visible(versions.current(assessmentId).orElse(null));
+    int size = Cursors.limit(limit);
+    Cursors.TimeKey before = Cursors.decodeTimeKey(cursor).orElse(null);
+    UUID onlyBy = onlyContributes(context) ? me : null;
+    List<ListedUpload> rows =
+        store.uploads(
+            assessmentId,
+            onlyBy,
+            before == null ? null : before.time(),
+            before == null ? null : before.id(),
+            size + 1);
+    String next = null;
+    if (rows.size() > size) {
+      rows = rows.subList(0, size);
+      ListedUpload last = rows.get(size - 1);
+      next = Cursors.encode(last.createdAt(), last.id());
+    }
+    return new Page<>(
+        rows.stream()
+            .map(u ->
+                new UploadView(
+                    u.id(),
+                    u.fileName(),
+                    u.contentType(),
+                    u.sizeBytes(),
+                    u.requirementIds(),
+                    apiStage(u.stage()),
+                    u.reason(),
+                    u.evidenceId(),
+                    u.uploadedBy(),
+                    u.uploadedBy().equals(me),
+                    u.createdAt().toInstant().toString()))
+            .toList(),
+        next);
+  }
+
+  /** Whether the member has no other role than evidence contributor. */
+  static boolean onlyContributes(TenantContext context) {
+    return context.roles().equals(Set.of(Role.EVIDENCE_CONTRIBUTOR));
   }
 
   /** Pipeline status with the internal stages mapped to the API's names. */

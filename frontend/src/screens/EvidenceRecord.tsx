@@ -1,0 +1,59 @@
+import { useParams } from "react-router";
+import type { Schemas } from "../api/client";
+import { useLoad } from "../api/hooks";
+import { label } from "../ui/labels";
+import { Load, ScreenTitle } from "../ui/parts";
+import { encodeId } from "./ids";
+
+type Dlp = NonNullable<Schemas["evidence-record.schema"]["pipeline"]["dlp"]>;
+
+function removed(dlp: Dlp): string {
+  if (dlp.outcome !== "redacted") return "Nothing";
+  return `${(dlp.categories ?? []).map(label).join(", ")} (${String(dlp.redactionCount ?? 0)} places)`;
+}
+
+/** Where a piece of evidence comes from and what was done to it. */
+export function EvidenceRecord() {
+  const id = encodeId(useParams().evidenceId);
+  const record = useLoad<Schemas["evidence-record.schema"]>(`/evidence/records/${id}`);
+  return (
+    <>
+      <ScreenTitle>Evidence record</ScreenTitle>
+      <Load of={record}>
+        {(r) => (
+          <>
+            <p>This file passed the automatic checks. That does not make it sufficient evidence.</p>
+            <dl>
+              <dt>Requirements</dt>
+              <dd>{r.mappings.requirements.map((m) => m.requirementId).join(", ")}</dd>
+              <dt>Collected</dt>
+              <dd>
+                {new Date(r.collectedAt).toLocaleString()}, {label(r.collectionMethod)}
+              </dd>
+              <dt>Version</dt>
+              <dd>{r.evidenceVersion}</dd>
+              <dt>Classification</dt>
+              <dd>{label(r.classification)}</dd>
+              <dt>Trust level</dt>
+              <dd>{label(r.trustLevel)}</dd>
+              <dt>Removed from the text</dt>
+              <dd>{removed(r.pipeline.dlp)}</dd>
+              <dt>Checksum of the kept text (SHA-256)</dt>
+              <dd className="code">{r.integrityHash}</dd>
+              <dt>Checksum of the original (SHA-256)</dt>
+              <dd className="code">{r.pipeline.originalSha256 ?? "Unknown"}</dd>
+            </dl>
+            <h2>What was done to the file</h2>
+            <ol>
+              {r.transformations.map((t) => (
+                <li key={`${t.step} ${t.at}`}>
+                  {label(t.step)} with {t.tool} {t.version}, {new Date(t.at).toLocaleString()}
+                </li>
+              ))}
+            </ol>
+          </>
+        )}
+      </Load>
+    </>
+  );
+}

@@ -9,6 +9,8 @@ from __future__ import annotations
 
 import io
 import json
+import os
+import signal
 import struct
 import subprocess  # noqa: S404 - runs the sandbox bootstrap with a fixed argv
 import sys
@@ -394,3 +396,29 @@ def test_clamd_limits_are_above_the_cap() -> None:
 
     for name in ("StreamMaxLength", "MaxFileSize", "MaxScanSize"):
         assert size(name) > SCAN_MAX_BYTES, name
+
+
+def test_the_child_does_not_outlive_a_stopped_stage(tmp_path: Path) -> None:
+    pid = tmp_path / "pid"
+    code = f"import os, time; open({str(pid)!r}, 'w').write(str(os.getpid())); time.sleep(60)"
+
+    def stop(*_: object) -> None:
+        raise SystemExit
+
+    before = signal.signal(signal.SIGALRM, stop)
+    signal.setitimer(signal.ITIMER_REAL, 2.0)
+    try:
+        with pytest.raises(SystemExit):
+            run_sandboxed(
+                TEXT,
+                "text/plain",
+                DEFAULTS,
+                command=[sys.executable, "-c", code],
+                work_root=tmp_path / "work",
+            )
+    finally:
+        signal.setitimer(signal.ITIMER_REAL, 0)
+        signal.signal(signal.SIGALRM, before)
+    with pytest.raises(ProcessLookupError):
+        os.kill(int(pid.read_text()), 0)
+    assert list((tmp_path / "work").iterdir()) == []

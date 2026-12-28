@@ -30,15 +30,17 @@ make ci
 make local
 ```
 
-Then open <http://localhost:5173> in Chrome, Edge or Firefox and choose a sample person. The command starts the database, the sign-in, Core and the portal, all on `127.0.0.1` only, with two invented companies and the two synthetic sample packs. Ctrl+C stops Core and the portal.
+Then open <http://localhost:5173> in Chrome, Edge or Firefox and choose a sample person. The command starts the database, the sign-in, the virus scanner (about 1 GB of memory), Core, the evidence service and the portal, all on `127.0.0.1` only, with two invented companies and the two synthetic sample packs. Ctrl+C stops Core, the evidence service and the portal.
 
 | Command | Does |
 |---|---|
 | `make local-stop` | Stops the containers as well; the data stays |
-| `make local-reset` | Deletes the local database and the local signing key, after asking. Needed when a sample pack or an already applied migration changed |
+| `make local-reset` | Deletes the local database, uploaded files and the local keys, after asking. Needed when a sample pack or an already applied migration changed |
 | `make local-check` | The same start with throw-away data, then a test through the portal's address |
 
-- Enter synthetic data only. The signing key, packs and logs are in `~/.local/state/psc-local`, outside the source; all checkouts on a machine share them and the database.
+- Enter synthetic data only. Keys, packs, uploaded evidence and logs are in `~/.local/state/psc-local`, outside the source; all checkouts on a machine share them and the database.
 - Safari does not keep the session over plain `http://localhost`.
-- Not there yet: evidence, scope, findings, reports, AI, passkeys, invitations. The evidence and AI services do not start with this command yet.
+- Files you upload are scanned, read and cleaned as in production, but in a child process of the evidence service, which is not a security boundary. Another reason to use synthetic files only. The virus signatures are those of the pinned image and are not updated.
+- Images and scanned PDFs need Tesseract (`brew install tesseract`); without it they are rejected.
+- Not there yet: evidence requests, scope, findings, reports, AI, passkeys, invitations. The AI service does not start with this command yet.
 - The sample companies are written straight to the database, so their creation is not in the audit trail. What you do in the portal is.

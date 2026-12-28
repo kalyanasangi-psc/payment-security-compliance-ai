@@ -12,6 +12,14 @@ const ALLOWED = {
   createProduct: ["org_admin", "compliance_manager"],
   createEnvironment: ["org_admin", "compliance_manager", "product_owner", "security_manager"],
   createAssessment: ["org_admin", "compliance_manager", "product_owner", "security_manager"],
+  createUpload: [
+    "org_admin",
+    "compliance_manager",
+    "security_manager",
+    "product_owner",
+    "evidence_contributor",
+    "internal_assessor",
+  ],
 } as const;
 
 export function may(membership: Membership, action: keyof typeof ALLOWED): boolean {

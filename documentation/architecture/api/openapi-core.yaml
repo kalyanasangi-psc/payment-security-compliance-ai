@@ -1071,6 +1071,23 @@ paths:
             application/json:
               schema: { $ref: '../schemas/evidence-record.schema.json' }
         '404': { $ref: '#/components/responses/NotFound' }
+  /assessments/{assessmentId}/evidence-uploads:
+    parameters: [ { $ref: '#/components/parameters/AssessmentId' } ]
+    get:
+      tags: [evidence]
+      operationId: listUploads
+      x-authz: { action: listUploads, resource: assessments, listener: customer, scope: active-tenant + membership scope, stepUp: false, sod: 'none' }
+      description: >-
+        Uploads of the assessment, newest first. A member whose only role is evidence contributor gets their
+        own uploads; this limits the list only, not reading one by its id. 404 when the assessment is outside the caller's scope.
+      parameters: [ { $ref: '#/components/parameters/Limit' }, { $ref: '#/components/parameters/Cursor' } ]
+      responses:
+        '200':
+          description: Uploads
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/EvidenceUploadPage' }
+        '404': { $ref: '#/components/responses/NotFound' }
   /assessments/{assessmentId}/evidence-requests:
     parameters: [ { $ref: '#/components/parameters/AssessmentId' } ]
     get:
@@ -2399,6 +2416,28 @@ components:
         url: { type: string, format: uri }
         fields: { type: object, additionalProperties: { type: string } }
         expiresAt: { type: string, format: date-time }
+    EvidenceUploadPage:
+      type: object
+      required: [items]
+      properties:
+        items: { type: array, items: { $ref: '#/components/schemas/EvidenceUpload' } }
+        nextCursor: { type: [string, 'null'] }
+    EvidenceUpload:
+      type: object
+      required: [uploadId, contentType, sizeBytes, requirementIds, stage, uploadedBy, uploadedByMe, createdAt]
+      properties:
+        uploadId: { type: string, format: uuid }
+        fileName: { type: [string, 'null'], description: 'Null once the content was rejected.' }
+        contentType: { type: string }
+        sizeBytes: { type: integer }
+        requirementIds: { type: array, items: { type: string } }
+        stage: { enum: [awaiting_upload, scanning, parsing, dlp, accepted, rejected, failed], description: 'accepted means that the file passed the automatic checks, not that the evidence is sufficient.' }
+        reason: { type: [string, 'null'], description: 'Machine code of a rejection or a processing failure.' }
+        evidenceId: { type: [string, 'null'], format: uuid }
+        uploadedBy: { type: string, format: uuid }
+        uploadedByMe: { type: boolean }
+        createdAt: { type: string, format: date-time }
+      additionalProperties: false
     EvidenceRequest:
       type: object
       required: [evidenceRequestId, definitionId, requirementIds, status]

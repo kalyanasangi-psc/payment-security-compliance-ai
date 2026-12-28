@@ -7,7 +7,11 @@ const server = {
   host: "127.0.0.1",
   port: 5173,
   strictPort: true,
-  proxy: { "/api": { target: "http://127.0.0.1:8080", changeOrigin: false } },
+  proxy: {
+    "/api": { target: "http://127.0.0.1:8080", changeOrigin: false },
+    // Where `make local` takes files (evidence-collection, local_service); on AWS they go to S3.
+    "/local-upload": { target: "http://127.0.0.1:8085", changeOrigin: false },
+  },
 };
 
 export default defineConfig({

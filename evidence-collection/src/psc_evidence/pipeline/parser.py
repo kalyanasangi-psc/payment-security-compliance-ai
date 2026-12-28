@@ -920,6 +920,9 @@ def run_sandboxed(
         except subprocess.TimeoutExpired:
             _kill(process)
             return SandboxResult(None, codes.PARSE_TIMEOUT)
+        except BaseException:  # this program is being stopped: the child must not outlive it
+            _kill(process)
+            raise
         outcome = _result(process.returncode, workdir_fd, limits)
         if isinstance(outcome, _OcrPending):
             return _with_ocr(outcome, workdir_fd, limits, ocr)

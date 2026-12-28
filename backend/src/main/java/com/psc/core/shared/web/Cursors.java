@@ -1,6 +1,8 @@
 package com.psc.core.shared.web;
 
 import java.nio.charset.StandardCharsets;
+import java.time.OffsetDateTime;
+import java.time.format.DateTimeParseException;
 import java.util.Base64;
 import java.util.Optional;
 import java.util.UUID;
@@ -47,6 +49,33 @@ public final class Cursors {
     try {
       return Optional.of(new String(Base64.getUrlDecoder().decode(cursor), StandardCharsets.UTF_8));
     } catch (IllegalArgumentException e) {
+      throw invalid();
+    }
+  }
+
+  /** The last row of a page ordered by time and id. */
+  public record TimeKey(OffsetDateTime time, UUID id) {}
+
+  public static String encode(OffsetDateTime time, UUID id) {
+    return encode(time + "|" + id);
+  }
+
+  public static Optional<TimeKey> decodeTimeKey(String cursor) {
+    return decode(cursor).map(Cursors::parseTimeKey);
+  }
+
+  private static TimeKey parseTimeKey(String value) {
+    String[] parts = value.split("\\|", -1);
+    if (parts.length != 2) {
+      throw invalid();
+    }
+    try {
+      OffsetDateTime time = OffsetDateTime.parse(parts[0]);
+      if (time.getYear() < 1970 || time.getYear() > 9999) {
+        throw invalid(); // Java reads years that PostgreSQL refuses.
+      }
+      return new TimeKey(time, UUID.fromString(parts[1]));
+    } catch (DateTimeParseException | IllegalArgumentException e) {
       throw invalid();
     }
   }

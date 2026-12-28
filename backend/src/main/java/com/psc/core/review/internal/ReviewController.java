@@ -2,14 +2,11 @@ package com.psc.core.review.internal;
 
 import com.psc.core.shared.persistence.Idempotency;
 import com.psc.core.shared.security.Authz;
-import com.psc.core.shared.web.ApiException;
 import com.psc.core.shared.web.Bodies;
 import com.psc.core.shared.web.Cursors;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Size;
-import java.time.OffsetDateTime;
-import java.time.format.DateTimeParseException;
 import java.util.List;
 import java.util.UUID;
 import org.springframework.http.HttpStatus;
@@ -58,27 +55,16 @@ class ReviewController {
       @RequestParam(required = false) Integer limit,
       @RequestParam(required = false) String cursor) {
     int size = Cursors.limit(limit);
-    OffsetDateTime afterDue = null;
-    UUID afterId = null;
-    String decoded = Cursors.decode(cursor).orElse(null);
-    if (decoded != null) {
-      String[] parts = decoded.split("\\|", 2);
-      if (parts.length != 2) {
-        throw ApiException.badRequest("INVALID_CURSOR", "The cursor is not valid");
-      }
-      try {
-        afterDue = OffsetDateTime.parse(parts[0]);
-        afterId = UUID.fromString(parts[1]);
-      } catch (DateTimeParseException | IllegalArgumentException e) {
-        throw ApiException.badRequest("INVALID_CURSOR", "The cursor is not valid");
-      }
-    }
+    Cursors.TimeKey after = Cursors.decodeTimeKey(cursor).orElse(null);
     List<ReviewDecisions.TaskView> rows =
-        decisions.queue(afterDue, afterId, size + 1).stream().map(decisions::view).toList();
+        decisions
+            .queue(after == null ? null : after.time(), after == null ? null : after.id(), size + 1)
+            .stream()
+            .map(decisions::view)
+            .toList();
     if (rows.size() > size) {
       ReviewDecisions.TaskView last = rows.get(size - 1);
-      return new TaskPage(
-          rows.subList(0, size), Cursors.encode(last.dueAt() + "|" + last.reviewId()));
+      return new TaskPage(rows.subList(0, size), Cursors.encode(last.dueAt(), last.reviewId()));
     }
     return new TaskPage(rows, null);
   }

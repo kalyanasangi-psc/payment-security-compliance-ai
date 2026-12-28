@@ -145,7 +145,17 @@ Pre-requisites still open: B-03 launch geography (needed for 1.7), ADR-0014 IaC 
 - Deleting the L3 branch after #18 closed #19 instead of retargeting it, because the repository does not delete merged branches automatically. The branch was restored, #19 reopened and retargeted to `main`, and its CI re-run passed before the merge.
 - For the later PRs, each next PR was retargeted to `main` before its base branch was deleted. All 1.7 branches are deleted.
 
-### Milestone M0 — Local start and first portal screens: **In review (2026-12-28)**
+### Milestone M1 — Evidence, part 1 (upload): **In review (2026-12-28)**
+
+- **Works:** in the portal, choose requirements and a file, watch its checks, and open the record of what was accepted. New call `listUploads`.
+- **Local evidence service** (`pipeline/local_service.py`, started by `make local`): takes the form Core signed and runs the real stages against Core
+  over mutual TLS (ADR-0010 amendment 15). Not used on AWS.
+- **"Checks passed" is not "sufficient":** a person decides that in M2. The content of a record cannot be opened yet.
+- **Review:** independent, one round: nothing critical or high, 1 medium and 8 low, all fixed. Two deliberate faults (signature ignored, contributor filter left out) turned tests red.
+- **Requirements:** FR-ING-06 (warning before an upload); FR-ING-01 and FR-PROV-01 now have a screen. FR-EVP-04 stays open until part 2.
+- **Open:** evidence requests (part 2); an automated browser test (part 2); on AWS the portal's content rules must also allow the upload bucket (M8).
+
+### Milestone M0 — Local start and first portal screens: **Merged 2026-12-28 (PR #87, `72e510a`)**
 
 | Item | Result |
 |---|---|

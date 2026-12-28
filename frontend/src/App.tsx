@@ -3,12 +3,16 @@ import { BrowserRouter, Link, Navigate, Outlet, Route, Routes } from "react-rout
 import { ApiError, checkSession, onSessionChanged, onSessionEnded, showsMembership, signOut } from "./api/client";
 import { useLoad } from "./api/hooks";
 import { Assessment } from "./screens/Assessment";
+import { AssessmentLayout } from "./screens/AssessmentLayout";
 import { Assessments } from "./screens/Assessments";
+import { Evidence } from "./screens/Evidence";
+import { EvidenceRecord } from "./screens/EvidenceRecord";
 import { NewAssessment } from "./screens/NewAssessment";
 import { OrganizationLayout } from "./screens/OrganizationLayout";
 import { Organizations } from "./screens/Organizations";
 import { Products } from "./screens/Products";
 import { SignIn } from "./screens/SignIn";
+import { UploadEvidence } from "./screens/UploadEvidence";
 import { SessionContext, type Membership, useMembership } from "./session";
 import { label } from "./ui/labels";
 import { Failure, Load, ScreenTitle } from "./ui/parts";
@@ -89,7 +93,12 @@ function SignedIn({ onSignedOut }: { onSignedOut: () => void }) {
             <Route index element={<Assessments />} />
             <Route path="products" element={<Products />} />
             <Route path="assessments/new" element={<NewAssessment />} />
-            <Route path="assessments/:assessmentId" element={<Assessment />} />
+            <Route path="assessments/:assessmentId" element={<AssessmentLayout />}>
+              <Route index element={<Assessment />} />
+              <Route path="evidence" element={<Evidence />} />
+              <Route path="evidence/new" element={<UploadEvidence />} />
+              <Route path="evidence/:evidenceId" element={<EvidenceRecord />} />
+            </Route>
           </Route>
           <Route path="*" element={<NotFound />} />
         </Route>
