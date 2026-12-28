@@ -22,6 +22,7 @@ const NAMES: Record<string, string> = {
   evidenceCollection: "Evidence collection",
   evidenceValidation: "Evidence check",
   evidence_validation: "Evidence check",
+  humanAcceptance: "Acceptance by a second person",
   approve: "Approved",
   reject: "Rejected",
   human: "A person",

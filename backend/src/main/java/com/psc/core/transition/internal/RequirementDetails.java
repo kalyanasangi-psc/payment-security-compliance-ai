@@ -143,6 +143,10 @@ class RequirementDetails {
   }
 
   private static String apiName(String column) {
+    // An acceptance is in the history too, but it is no dimension that can be proposed.
+    if ("human_acceptance".equals(column)) {
+      return "humanAcceptance";
+    }
     return Arrays.stream(Dimension.values())
         .filter(d -> d.column().equals(column))
         .map(Dimension::apiName)

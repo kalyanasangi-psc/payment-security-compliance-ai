@@ -145,7 +145,20 @@ Pre-requisites still open: B-03 launch geography (needed for 1.7), ADR-0014 IaC 
 - Deleting the L3 branch after #18 closed #19 instead of retargeting it, because the repository does not delete merged branches automatically. The branch was restored, #19 reopened and retargeted to `main`, and its CI re-run passed before the merge.
 - For the later PRs, each next PR was retargeted to `main` before its base branch was deleted. All 1.7 branches are deleted.
 
-### Milestone M2 — Assessment work, part 1 (scope, requirements, reviews): **In review (2026-12-28)**
+### Milestone M2 — Assessment work, part 2 (evidence, findings, completion): **In review (2026-12-28)**
+
+| Item | Result |
+|---|---|
+| Core | Cleaned evidence text in pages, checksum first; recorded answers to the pack's questions (V27, ADR-0025 amendment 2, ADR-0010 amendment 18); guards check age, contradiction, trust, citation and way of checking; new answers reopen a requirement; every comment of a review is kept; completion bound to the results shown |
+| Packs | Optional `questions` in evidence definitions, checked by `psc-pack validate`; SDS-1 0.2.0 has them. Assessments on 0.1.0 have none; a new version of the assessment can move to 0.2.0 |
+| Portal | Evidence text beside the questions, evidence check and finding with cited evidence, acceptance by a second person with a passkey, completion with the results, new version of a closed assessment. A list is also refreshed when something was created while it was loading (found by CI on PR #91). Found by the browser test: the page of an accepted requirement failed with a server error, and offered the acceptance again |
+| Tests | `EvidenceReadingTest`, `LocalEvidenceContentTest`, `AssessmentWorkViewsTest`, `Findings.test.tsx`; `make local-check` walks from the new assessment to its completion. Deliberate faults (age not compared, checksum not compared, recorder not counted as contributor): one test red for each |
+| Security review | `security-reviewer`: 0 critical or high, 4 medium, 5 low. Fixed: numbers of at most nine digits (M1), the stricter of the rule's age and the definition's validity (M3), evidence looked at again at completion (M4), new answers reopen every judgement (L2), no answers about a file that cannot be opened (L3), author bound to the session in the database (L5) |
+| Open from the review | M2: files are limited to 5 MB and 4 million characters and two are opened at a time, but each page still reads the whole file inside the database transaction; to be solved with the S3 adapter (M8). L1: new evidence that nobody has read does not stop the completion. L4: the rule preview of the AI tools does not check age or contradiction, the guards do (M4) |
+| Limits | Critical requirements cannot become Satisfied (B-02, M4). SDS-1.1 needs evidence directly from a system (M6). Interviews and observations cannot be recorded. Reading evidence on AWS follows in M8 |
+| **Next** | M3: remediation and reports |
+
+### Milestone M2 — Assessment work, part 1 (scope, requirements, reviews): **Merged 2026-12-28 (PR #91, `1d6e5a1`)**
 
 | Item | Result |
 |---|---|
@@ -153,8 +166,7 @@ Pre-requisites still open: B-03 launch geography (needed for 1.7), ADR-0014 IaC 
 | Portal | My passkeys; one shared confirmation that signs exactly the request sent; next steps, scope, requirements, applicability, reviews; a plain text for every guard reason |
 | Tests | `AssessmentWorkViewsTest`, `Work.test.tsx`; the digests of `api/step-up-digest-examples.json` checked by both sides; `make local-check` walks to applicability with Chrome's virtual passkey, three approvals by second persons and axe. Deliberate fault (passkey signs another request): the review test turns red |
 | Security review | `security-reviewer`: 0 critical or high, 3 medium, 7 low. Fixed: AI proposals shown as a person's (M1), AI questions without content (M2), passkey names without DLP (M3), L1, L2 for component names, L5 |
-| Open from the review | L3: a refused comment leaves its digest for about an hour in `step_up_challenge`. L4: completion is not bound to the results shown (part 2, with the completion screen). L6: an approval replaces the comment of an earlier request for changes (part 2, V27). L7: some refused texts leave no audit event. Reasons of proposals are visible to all roles of the company within their products |
-| **Next** | Part 2: evidence text, recorded answers, findings, completion |
+| Open from the review | L3: a refused comment leaves its digest for about an hour in `step_up_challenge`. L4 and L6 are fixed in part 2. L7: some refused texts leave no audit event. Reasons of proposals are visible to all roles of the company within their products |
 
 ### Milestone M1 — Evidence, part 2 (requests): **Merged 2026-12-28 (PR #89, `6c969a7`; PR #90, `1e3d7a3`)**
 

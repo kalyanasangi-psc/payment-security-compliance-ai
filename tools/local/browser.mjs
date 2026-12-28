@@ -53,10 +53,19 @@ async function press(page, locator, key = "Enter") {
   await page.keyboard.press(key);
 }
 
+/** Chooses an option by typing its name. */
+async function choose(page, select, name) {
+  await reach(page, select);
+  await page.keyboard.type(name);
+  const chosen = await select.evaluate((e) => e.selectedOptions[0]?.text);
+  if (chosen !== name) throw new Error(`the keyboard chose ${chosen} instead of ${name}`);
+}
+
 const link = (page, name) => page.getByRole("link", { name, exact: true });
 const button = (page, name) => page.getByRole("button", { name, exact: true });
 
 async function openAssessment(page) {
+  await link(page, "Compliance AI Platform").click();
   await link(page, "Blue River Europe").click();
   await link(page, "Check sds-1").click();
   await page.getByRole("heading", { level: 1, name: "Check sds-1" }).waitFor();
@@ -105,7 +114,6 @@ async function decideComponent(page, component, kind, decision, reason) {
 
 /** From the new assessment to applicability; every approval is given by a second person. */
 async function assessmentWork(browser, manager) {
-  await link(manager, "Compliance AI Platform").click();
   await openAssessment(manager);
   await accessible(manager, "overview");
   await moveTo(manager, "Discovery");
@@ -144,7 +152,83 @@ async function assessmentWork(browser, manager) {
   await manager.reload();
   await manager.getByText("“Not applicable” is approved.").waitFor();
   expect(true, "and that a requirement does not apply");
-  return [owner, assessor];
+  const second = await concluded(browser, manager, assessor);
+  return [owner, assessor, second];
+}
+
+/** From the evidence to the completion: read, answered, judged, accepted by a second person. */
+async function concluded(browser, manager, assessor) {
+  const requirement = async (page, id) => {
+    await link(page, "Requirements").click();
+    await page.getByRole("link", { name: id }).click();
+  };
+  const judge = async (page, form, field, value, cites) => {
+    const panel = page.getByRole("form", { name: form });
+    await choose(page, panel.getByLabel(field), value);
+    if (cites) await press(page, panel.getByLabel(cites), "Space");
+    await reach(page, panel.getByLabel("Reason"));
+    await page.keyboard.type("Checked against the file");
+    await press(page, panel.getByRole("button", { name: "Save" }));
+    await page.getByText(`Saved: ${value}.`).waitFor();
+  };
+  await requirement(manager, /SDS-1\.2/);
+  await manager.getByLabel("Applicability").selectOption({ label: "Applicable" });
+  await manager.getByLabel("Reason").first().fill("The sample has keys");
+  await button(manager, "Save").first().click();
+  await manager.getByText("Saved: Applicable.").waitFor();
+  await openAssessment(manager);
+  for (const state of ["Planning", "Collection", "Validation"]) await moveTo(manager, state);
+
+  await openAssessment(assessor);
+  await requirement(assessor, /SDS-1\.2/);
+  // From here to the saved finding without a mouse.
+  await press(assessor, link(assessor, "key-review.csv"));
+  const text = assessor.getByRole("region", { name: "Text of the file" });
+  await text.waitFor();
+  expect((await text.innerText()).includes("sample | yes"), "an assessor reads the cleaned text of the evidence");
+  await reach(assessor, text);
+  await choose(assessor, assessor.getByLabel("Were all encryption keys reviewed?"), "Yes");
+  await reach(assessor, assessor.getByLabel("Date the evidence is from"));
+  const today = new Date().toISOString().slice(0, 10).split("-");
+  await assessor.keyboard.type(`${today[2]}${today[1]}${today[0]}`);
+  await press(assessor, assessor.getByLabel("I read the document"), "Space");
+  await accessible(assessor, "evidence text");
+  await press(assessor, button(assessor, "Save the answers"));
+  await assessor.getByText("Your answers are saved.").waitFor();
+  await press(assessor, link(assessor, "Back to the requirement"));
+  await judge(assessor, "Is the evidence sufficient?", "Evidence check", "Sufficient", "key-review.csv");
+  await judge(assessor, "Is the requirement satisfied?", "Finding", "Satisfied", "key-review.csv");
+  await assessor.getByText("You proposed this yourself. Somebody else has to accept it.").waitFor();
+  await accessible(assessor, "findings");
+  expect(true, "and the requirement is satisfied, but not accepted by the same person");
+  await requirement(assessor, /SDS-1\.1/);
+  await judge(assessor, "Is the requirement satisfied?", "Finding", "Not applicable");
+
+  await openAssessment(manager);
+  for (const state of ["Verification", "Gap analysis", "Reporting", "Final review"]) await moveTo(manager, state);
+  const second = await signIn(browser, "blue-river", "assessor2");
+  await addPasskey(second);
+  await openAssessment(second);
+  for (const id of [/SDS-1\.2/, /SDS-1\.1/]) {
+    await requirement(second, id);
+    await second.getByLabel("Decision").selectOption({ label: "Accept" });
+    await button(second, "Confirm with your passkey").click();
+    await second.getByText("Your decision is saved.").waitFor();
+    await second.reload();
+    await second.getByText("A second person has accepted this result.").waitFor();
+  }
+  expect(true, "a second assessor accepts both results with a passkey");
+
+  await addPasskey(manager);
+  await openAssessment(manager);
+  await manager.getByText("Satisfied: 1").waitFor();
+  await accessible(manager, "completion");
+  await button(manager, "Confirm with your passkey").click();
+  await manager.getByText("Internal review completed").first().waitFor();
+  await button(manager, "Ask for a new version…").waitFor();
+  await accessible(manager, "completed assessment");
+  expect(true, "the manager completes the assessment");
+  return second;
 }
 
 const browser = await chromium.launch({ channel: "chrome", headless: true });
@@ -209,7 +293,7 @@ try {
   const approvers = await assessmentWork(browser, manager);
 
   const other = await signIn(browser, "cedar", "admin");
-  await other.goto(manager.url());
+  await other.goto(approvers.at(-1).url()); // the page of a requirement
   await other.getByRole("alert").waitFor();
   expect((await other.getByText("Encrypt demo data").count()) === 0, "company 2 sees no requirement at the same address");
   await other.goto(requests);

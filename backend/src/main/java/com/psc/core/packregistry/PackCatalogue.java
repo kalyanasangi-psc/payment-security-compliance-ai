@@ -61,16 +61,25 @@ public interface PackCatalogue {
     }
   }
 
-  /** Evidence a pack asks for; {@code requirementIds} are requirements of its catalogue. */
+  /** A question about evidence; {@code type} is {@code boolean} or {@code integer}. */
+  record Question(String fact, String type, String text) {}
+
+  /**
+   * Evidence a pack asks for; {@code requirementIds} are requirements of its catalogue. {@code
+   * factKey} names it in rules and is null without {@code questions}.
+   */
   record EvidenceDefinition(
       String definitionId,
+      String factKey,
       String title,
       List<String> requirementIds,
       String evidenceType,
       String frequency,
-      int validityDays) {
+      int validityDays,
+      List<Question> questions) {
 
     public EvidenceDefinition {
+      questions = List.copyOf(questions);
       requirementIds = List.copyOf(requirementIds);
     }
   }

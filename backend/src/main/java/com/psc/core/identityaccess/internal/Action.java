@@ -174,6 +174,11 @@ public enum Action {
   LIST_UPLOADS("listUploads", Access.ROLES, Roles.TENANT, false),
   GET_UPLOAD_STATUS("getUploadStatus", Access.ROLES, Roles.TENANT, false),
   GET_EVIDENCE_RECORD("getEvidenceRecord", Access.ROLES, Roles.TENANT, false),
+  // M2: reading cleaned evidence, and answering what it shows (ADR-0025 amendment 2).
+  GET_EVIDENCE_CONTENT("getEvidenceContent", Access.ROLES, Roles.EVIDENCE_READERS, false),
+  LIST_REQUIREMENT_EVIDENCE("listRequirementEvidence", Access.ROLES, Roles.EVIDENCE_READERS, false),
+  RECORD_EVIDENCE_FACTS(
+      "recordEvidenceFacts", Access.ROLES, Set.of(INTERNAL_ASSESSOR, EXTERNAL_ASSESSOR), false),
   // Increment 1.6a: agent runs. Running AI work proposes statuses and scope, so the roles that
   // may propose start and resume runs; stopping needs no step-up (ADR-0028 §5).
   START_AGENT_RUN(
@@ -258,6 +263,15 @@ public enum Action {
     /** Customer-tenant roles; platform administrators and support staff use the admin listener. */
     static final Set<Role> TENANT =
         EnumSet.complementOf(EnumSet.of(Role.PLATFORM_ADMIN, Role.SUPPORT_ENGINEER));
+
+    /** Who may open evidence; administrators and contributors may not. */
+    static final Set<Role> EVIDENCE_READERS =
+        EnumSet.of(
+            Role.COMPLIANCE_MANAGER,
+            Role.SECURITY_MANAGER,
+            Role.PRODUCT_OWNER,
+            Role.INTERNAL_ASSESSOR,
+            Role.EXTERNAL_ASSESSOR);
   }
 
   private final String operation;

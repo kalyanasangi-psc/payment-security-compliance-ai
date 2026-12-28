@@ -62,3 +62,17 @@
   On success the version gets `immutable_at`. A trigger then refuses every change to that version's rows (gate 20); later changes need a new assessment version.
 - **Migration (gate 19).** `requestNewAssessmentVersion` with `migrateTo` creates a `migration_approval` task (tenant-wide compliance manager or org admin; not the requester). Approving it creates version n+1 pinned to the target pack version, which must be published and newer, and re-enumerates the requirements from the target catalogue. The prior version and its history stay unchanged and readable.
 - **Advisories (FR-PACK-10).** Assessments pinned to a version under advisory are flagged (`advisory: true`), cannot complete, and get one `pack_advisory_review` task per open assessment version. When the operator raises the advisory, a narrow definer function creates the tasks in the same transaction; the operator role gets no other access to tenant data.
+
+**Amendment 2 · 2026-12-28 (milestone M2, approved with the M2 plan). A person records what evidence shows.** The sufficiency rules need facts, and until now nothing could supply them, so no requirement could become Satisfied.
+
+- **Who and what.** An assessor opens the cleaned text of a piece of evidence and answers the questions that the pack asks about it (`questions` of the evidence definition: a fact name, yes/no or whole number of at most nine digits, and a text). They also give the date the evidence is from and how they checked it (`document_review`, `configuration_evidence`; interviews and observations follow later). Answers are never text, so nothing from the evidence is copied.
+- **The rule decides, not the person.** Answers become the facts `evidence.<factKey>.<fact>` of the pack's rule. G2, G3 and G4 stay as they are. A claim of sufficiency is lowered as well when:
+  - no answer is young enough for the stricter of the rule's `maxEvidenceAgeDays` and the definition's `validityDays` (`GUARDRAIL_G2_EVIDENCE_TOO_OLD`);
+  - answers from young enough evidence contradict each other, whether cited or not (`GUARDRAIL_G2_ANSWERS_CONTRADICT`);
+  - the answers a rule relies on come from evidence that is below its trust level, not cited, or not checked in every way the rule asks for.
+- **Second person.** Whoever contributed the evidence may not record what it shows. Whoever recorded an answer, also one that was replaced since, counts as a contributor and may not accept the conclusion (G15). They may propose it.
+- **History.** An answer never changes. A later one for the same evidence and definition takes its place, and a requirement whose evidence was judged already is judged again; a Satisfied finding is reopened. Recording and claiming sufficiency lock the same row, so neither misses the other.
+- **What stays impossible.** A critical requirement still needs an independent verification (G5) and cannot become Satisfied yet.
+- **Completion** is bound to a fingerprint of the results that the person saw; Core refuses it if any result changed since (`RESULTS_CHANGED`). It also checks the evidence of every Satisfied requirement again, because evidence grows too old without any change (`GUARDRAIL_G12_EVIDENCE_OUTDATED`). The field is optional, so earlier clients keep working.
+
+**Residual.** Core cannot know whether an answer is true; it rests on the assessor, the second person and the audit trail. The date of the evidence is what the assessor states. Two people of the same company can agree on a wrong answer.

@@ -3,7 +3,7 @@ import type { Schemas } from "../api/client";
 import { useLoad, useSubmit } from "../api/hooks";
 import { may, useMembership } from "../session";
 import { label } from "../ui/labels";
-import { Failure, Load, Reasons, TextArea } from "../ui/parts";
+import { Failure, Load, Reasons, SelectField, TextArea } from "../ui/parts";
 import { PasskeyForm } from "../ui/PasskeyForm";
 import { encodeId } from "./ids";
 
@@ -20,7 +20,7 @@ const TASKS: Partial<Record<string, string>> = {
   applicability: "Decide under Requirements which requirements apply.",
   planning: "Ask your colleagues for evidence under Evidence requests.",
   collection: "Collect the evidence.",
-  validation: "Check the evidence of every requirement.",
+  validation: "Check under Requirements what the evidence of each one shows.",
   final_review: "Check the findings. After completion nothing can be changed any more.",
 };
 
@@ -44,7 +44,7 @@ export function NextSteps({ assessment, changed }: { assessment: Summary; change
             {p.nextSteps.length === 0 && <p>This version of the assessment is closed.</p>}
             {p.nextSteps.map((step) =>
               step.completion ? (
-                <Completion key={step.to} assessment={assessment} blocking={step.blocking} changed={changed} />
+                <Completion key={step.to} assessment={assessment} blocking={step.blocking} results={p.results} changed={changed} />
               ) : (
                 <div key={step.to}>
                   {step.blocking.length > 0 ? (
@@ -65,6 +65,7 @@ export function NextSteps({ assessment, changed }: { assessment: Summary; change
               ),
             )}
             {error && <Failure error={error} />}
+            {assessment.immutable && may(membership, "requestNewAssessmentVersion") && <NewVersion assessment={assessment} />}
             {p.cancellable && may(membership, "requestCompletion") && (
               <Cancel busy={busy} send={(rationale) => void submit({ to: "cancelled", rationale })} />
             )}
@@ -78,9 +79,10 @@ export function NextSteps({ assessment, changed }: { assessment: Summary; change
 function Completion(props: {
   assessment: Summary;
   blocking: Schemas["Violation"][];
+  results: Progress["results"];
   changed: (() => void) | undefined;
 }) {
-  const { assessment, blocking, changed } = props;
+  const { assessment, blocking, results, changed } = props;
   const membership = useMembership();
   if (blocking.length > 0) {
     return (
@@ -96,13 +98,86 @@ function Completion(props: {
       title="Complete the assessment"
       statement={`I complete the internal review “${assessment.name}”, version ${String(assessment.currentVersionNo)}. It can no longer be changed. This is not a certification.`}
       path={`/assessments/${encodeId(assessment.assessmentId)}/completion`}
-      body={{}}
+      body={{ resultsFingerprint: results.fingerprint }}
       terms={{
         etag: assessment.etag,
         approval: { action: "requestCompletion", resourceType: "assessment", resourceId: assessment.assessmentId },
       }}
       onDone={() => changed?.()}
-    />
+    >
+      <p>These are the results you confirm:</p>
+      <ul>
+        {Object.entries(results.findings).map(([finding, count]) => (
+          <li key={finding}>
+            {label(finding)}: {count}
+          </li>
+        ))}
+      </ul>
+    </PasskeyForm>
+  );
+}
+
+/** A closed version never changes; work goes on in the next one, once somebody has approved it. */
+function NewVersion({ assessment }: { assessment: Summary }) {
+  const [open, setOpen] = useState(false);
+  const [why, setWhy] = useState("");
+  const [asked, setAsked] = useState(false);
+  const [target, setTarget] = useState("");
+  const packs = useLoad<Schemas["PackSummary"][]>("/packs");
+  const { submit, busy, error } = useSubmit(`/assessments/${encodeId(assessment.assessmentId)}/versions`, () => {
+    setAsked(true);
+  });
+  const pinned = assessment.packs[0];
+  if (asked) return <p role="status">Asked for. Somebody else has to approve it under Reviews.</p>;
+  if (!open) {
+    return (
+      <p>
+        <button
+          type="button"
+          onClick={() => {
+            setOpen(true);
+          }}
+        >
+          Ask for a new version…
+        </button>
+      </p>
+    );
+  }
+  const newer =
+    packs.status === "ready" && pinned
+      ? (packs.data.find((p) => p.packId === pinned.packId)?.versions ?? []).filter(
+          (v) => v.state === "published" && v.version !== pinned.packVersion,
+        )
+      : [];
+  return (
+    <form
+      aria-label="Ask for a new version"
+      onSubmit={(e) => {
+        e.preventDefault();
+        if (busy || !pinned) return;
+        void submit({
+          reason: why.trim(),
+          ...(target !== "" && { migrateTo: [{ packId: pinned.packId, packVersion: target }] }),
+        });
+      }}
+    >
+      <h3>New version</h3>
+      <p>It starts from the beginning. This version stays as it is.</p>
+      {newer.length > 0 && (
+        <SelectField
+          label="Compliance pack"
+          value={target}
+          empty={`As before (${pinned?.packVersion ?? ""})`}
+          options={newer.map((v) => ({ value: v.version, text: v.version }))}
+          onChange={setTarget}
+        />
+      )}
+      <TextArea label="Why a new version is needed" value={why} onChange={setWhy} />
+      {error && <Failure error={error} />}
+      <button type="submit" aria-disabled={busy}>
+        Ask for it
+      </button>
+    </form>
   );
 }
 

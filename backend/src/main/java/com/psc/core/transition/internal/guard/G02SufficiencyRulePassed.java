@@ -7,10 +7,11 @@ import java.util.Optional;
 /**
  * G2: Satisfied (and validation Sufficient) needs every pack sufficiency rule for the requirement
  * to evaluate to {@code sufficient} with the pinned runtime, on existing evidence. No rule, no
- * evidence or a rule that is not evaluable all downgrade (fail closed). Evidence without extracted
- * facts (an empty fact namespace, until extraction exists in 1.6) is not evaluable either, so a
- * rule that happens to hold on {@code {}} cannot yield Sufficient. The proposal must cite evidence,
- * and only evidence of the requirement's basis (review 1.5b M2, M3).
+ * evidence or a rule that is not evaluable all downgrade (fail closed). Evidence without recorded
+ * facts (an empty fact namespace) is not evaluable either, so a rule that happens to hold on {@code
+ * {}} cannot yield Sufficient. Answers that are too old, contradict each other or come from
+ * evidence that is not cited downgrade as well (ADR-0025 amendment 2). The proposal must cite
+ * evidence, and only evidence of the requirement's basis (review 1.5b M2, M3).
  */
 public final class G02SufficiencyRulePassed implements Guard {
 
@@ -47,6 +48,12 @@ public final class G02SufficiencyRulePassed implements Guard {
               to,
               "GUARDRAIL_G2_NO_SUFFICIENCY_RULE",
               "The pinned pack has no sufficiency rule for the requirement"));
+    }
+    for (RuleOutcome rule : c.sufficiencyRules()) {
+      if (rule.shortfall() != null) {
+        return Optional.of(
+            GuardResult.downgrade(to, rule.shortfall().code(), rule.shortfall().message()));
+      }
     }
     boolean allSufficient =
         c.sufficiencyRules().stream().allMatch(r -> "sufficient".equals(r.outcome()));

@@ -137,6 +137,8 @@ load_settings() {
   PSC_PIPELINE_TRUST_STORE_PASSWORD=$STORE_PASSWORD
   PSC_PIPELINE_KEY_STORE_PASSWORD=$STORE_PASSWORD
   PSC_EVIDENCE_LOCALUPLOAD_KEYFILE=$STATE/upload.key
+  # The cleaned files only; originals are in another folder beside it.
+  PSC_EVIDENCE_LOCALCONTENT_DIRECTORY=$STATE/evidence/evidence
   PSC_PACKS_SOURCE_REGISTER=$ROOT/compliance-packs/source-register.json
   set +a
 }

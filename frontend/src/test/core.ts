@@ -136,8 +136,9 @@ export const PASSKEY = {
   createdAt: "2026-12-28T10:00:00Z",
   lastUsedAt: null,
 };
+export const RESULTS = { fingerprint: "f".repeat(64), findings: { satisfied: 1, insufficient_evidence: 2 } };
 export function progress(state: string, ...nextSteps: object[]) {
-  return { json: { state, cancellable: true, nextSteps } };
+  return { json: { state, cancellable: true, nextSteps, results: RESULTS } };
 }
 export const step = (to: string, ...blocking: object[]) => ({ to, completion: to === "approved_readiness", blocking });
 export const LISTS = {
@@ -157,6 +158,7 @@ export const LISTS = {
   "GET /assessments/a-1/progress": progress("gap_analysis", step("reporting"), step("remediation")),
   "GET /assessments/a-1/scope-decisions": { json: [] },
   "GET /assessments/a-1/requirements?limit=200": { json: { items: [REQUIREMENT], nextCursor: null } },
+  "GET /assessments/a-1/requirements/SDS-1.2/evidence": { json: { definitions: [], items: [] } },
   "GET /reviews": { json: { items: [], nextCursor: null } },
   "GET /me/webauthn/credentials": { json: [PASSKEY] },
 };

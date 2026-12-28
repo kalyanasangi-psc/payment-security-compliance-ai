@@ -13,7 +13,8 @@ export function asApiError(error: unknown): ApiError {
 
 /**
  * Loads `path`; `reload` loads it again, and what is shown stays until the new answer is there, so
- * that nobody loses their place. It also works while the first answer is still on its way. An answer for an earlier path is ignored.
+ * that nobody loses their place. It also works while the first answer is still on its way. An
+ * answer for an earlier path is ignored.
  */
 export function useLoad<T>(path: string, load: (path: string, signal: AbortSignal) => Promise<T> = get): Loaded<T> {
   const [round, setRound] = useState(0);

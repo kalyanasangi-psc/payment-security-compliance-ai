@@ -39,4 +39,11 @@ public interface CoreTransitions {
    */
   boolean recordEvidenceCollected(
       VersionContext version, String requirementId, List<UUID> evidenceIds);
+
+  /**
+   * Records that a person answered what evidence of the requirement shows. Evidence that was judged
+   * already is to be judged again ({@code not_validated}), which also reopens a Satisfied finding.
+   * True when the value changed.
+   */
+  boolean recordEvidenceAnswered(VersionContext version, String requirementId, UUID recordedBy);
 }

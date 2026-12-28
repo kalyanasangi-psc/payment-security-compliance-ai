@@ -1,6 +1,7 @@
-import { useParams } from "react-router";
+import { Link, useParams } from "react-router";
 import type { Schemas } from "../api/client";
 import { useLoad } from "../api/hooks";
+import { may, useMembership } from "../session";
 import { label } from "../ui/labels";
 import { Load, ScreenTitle } from "../ui/parts";
 import { encodeId } from "./ids";
@@ -16,6 +17,7 @@ function removed(dlp: Dlp): string {
 export function EvidenceRecord() {
   const id = encodeId(useParams().evidenceId);
   const record = useLoad<Schemas["evidence-record.schema"]>(`/evidence/records/${id}`);
+  const reads = may(useMembership(), "getEvidenceContent");
   return (
     <>
       <ScreenTitle>Evidence record</ScreenTitle>
@@ -25,7 +27,19 @@ export function EvidenceRecord() {
             <p>This file passed the automatic checks. That does not make it sufficient evidence.</p>
             <dl>
               <dt>Requirements</dt>
-              <dd>{r.mappings.requirements.map((m) => m.requirementId).join(", ")}</dd>
+              <dd>
+                {r.mappings.requirements.map((m) =>
+                  reads ? (
+                    <p key={m.requirementId}>
+                      <Link to={`../requirements/${encodeId(m.requirementId)}/evidence/${id}`}>
+                        {m.requirementId}: read the text
+                      </Link>
+                    </p>
+                  ) : (
+                    <p key={m.requirementId}>{m.requirementId}</p>
+                  ),
+                )}
+              </dd>
               <dt>Collected</dt>
               <dd>
                 {new Date(r.collectedAt).toLocaleString()}, {label(r.collectionMethod)}

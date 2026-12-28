@@ -83,16 +83,30 @@ function State({ detail: r }: { detail: Detail }) {
         <p className="hint">
           {r.decidedBy ?? UNKNOWN}, {r.decidedAt !== null && new Date(r.decidedAt).toLocaleString()}
         </p>
+        <Changes detail={r} />
       </div>
     );
   }
-  if (r.comment === null) return null;
+  return <Changes detail={r} />;
+}
+
+/** Every request for changes; before Core kept them all there was only the last comment. */
+function Changes({ detail: r }: { detail: Detail }) {
+  if (r.requestedChanges.length === 0 && (r.comment === null || r.decision !== null)) return null;
   return (
     <div className="warning">
       <p>
         <strong>A reviewer asked for changes:</strong>
       </p>
-      <p className="written">{r.comment}</p>
+      {r.requestedChanges.length === 0 && <p className="written">{r.comment}</p>}
+      {r.requestedChanges.map((c) => (
+        <div key={c.writtenAt}>
+          <p className="written">{c.text}</p>
+          <p className="hint">
+            {c.writtenBy ?? UNKNOWN}, {new Date(c.writtenAt).toLocaleString()}
+          </p>
+        </div>
+      ))}
     </div>
   );
 }
