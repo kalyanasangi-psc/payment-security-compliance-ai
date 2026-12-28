@@ -630,6 +630,35 @@ paths:
                     type: array
                     items: { $ref: '../schemas/assessment.schema.json#/$defs/requirementStatus' }
                   nextCursor: { type: [string, 'null'] }
+  /assessments/{assessmentId}/progress:
+    parameters: [ { $ref: '#/components/parameters/AssessmentId' } ]
+    get:
+      tags: [assessments]
+      operationId: getAssessmentProgress
+      x-authz: { action: getAssessmentProgress, resource: assessments, listener: customer, scope: active-tenant + membership scope, stepUp: false, sod: 'none' }
+      description: Where the assessment stands, which steps may follow and what still blocks each. A preview; the transition and completion check again. A completion step is taken with requestCompletion.
+      responses:
+        '200':
+          description: State and next steps
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AssessmentProgress' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /assessments/{assessmentId}/requirements/{requirementId}:
+    parameters: [ { $ref: '#/components/parameters/AssessmentId' }, { $ref: '#/components/parameters/RequirementId' } ]
+    get:
+      tags: [assessments]
+      operationId: getRequirement
+      x-authz: { action: getRequirement, resource: assessments, listener: customer, scope: active-tenant + membership scope, stepUp: false, sod: 'none' }
+      description: One requirement of the current version with its statuses, the latest 50 proposals and changes. The normative text is included only where the pack's licence permits it; the authors' addresses only for roles that decide reviews.
+      responses:
+        '200':
+          description: The requirement
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RequirementDetail' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
   /assessments/{assessmentId}/requirements/{requirementId}/proposals:
     parameters: [ { $ref: '#/components/parameters/AssessmentId' }, { $ref: '#/components/parameters/RequirementId' } ]
     post:
@@ -1548,6 +1577,20 @@ paths:
                 properties:
                   items: { type: array, items: { $ref: '#/components/schemas/ReviewTask' } }
                   nextCursor: { type: [string, 'null'] }
+  /reviews/{reviewId}:
+    parameters: [ { $ref: '#/components/parameters/ReviewId' } ]
+    get:
+      tags: [reviews]
+      operationId: getReview
+      x-authz: { action: getReview, resource: reviews, listener: customer, scope: active-tenant + membership scope, stepUp: false, sod: 'none' }
+      description: One task with what is decided, why and by whom it was asked, and whether the caller may decide it. Decided and cancelled tasks stay readable.
+      responses:
+        '200':
+          description: The task
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ReviewDetail' }
+        '404': { $ref: '#/components/responses/NotFound' }
   /reviews/{reviewId}/assignment:
     parameters: [ { $ref: '#/components/parameters/ReviewId' } ]
     post:
@@ -2678,6 +2721,104 @@ components:
         expiresAt: { type: string, format: date-time }
         overdue: { type: boolean }
         etag: { type: string, description: 'Value for If-Match on assignReviewTask and decideReview' }
+        assessmentName: { type: string }
+        subject: { type: [string, 'null'], description: 'The requirement or component the task is about, if it is about one.' }
+    ReviewDetail:
+      type: object
+      required: [task, title, details, requestedBy, requestedByMe, assignedToMe, refusal, decision, comment, decidedBy, decidedAt]
+      properties:
+        task: { $ref: '#/components/schemas/ReviewTask' }
+        title: { type: [string, 'null'] }
+        details:
+          type: array
+          description: What is decided, as named values in reading order. A value is a name, a code of this contract or text a person or the AI wrote; show it as plain text.
+          items:
+            type: object
+            required: [name, value]
+            properties:
+              name: { type: string }
+              value: { type: string }
+            additionalProperties: false
+        requestedBy: { type: [string, 'null'], description: 'Email address of the person who asked, or null (system, or no longer known).' }
+        requestedByMe: { type: boolean }
+        assignedToMe: { type: boolean }
+        refusal: { enum: [NOT_ELIGIBLE, SOD_VIOLATION, null], description: 'Why the caller may not decide the task, or null.' }
+        decision: { enum: [approve, reject, null] }
+        comment: { type: [string, 'null'], description: 'Comment of the decision, or of the last request for changes.' }
+        decidedBy: { type: [string, 'null'] }
+        decidedAt: { type: [string, 'null'], format: date-time }
+      additionalProperties: false
+    Violation:
+      type: object
+      required: [code, message]
+      properties:
+        code: { type: string }
+        message: { type: string }
+    AssessmentProgress:
+      type: object
+      required: [state, cancellable, nextSteps]
+      properties:
+        state: { $ref: '../schemas/assessment.schema.json#/$defs/lifecycleState' }
+        cancellable: { type: boolean }
+        nextSteps:
+          type: array
+          items:
+            type: object
+            required: [to, completion, blocking]
+            properties:
+              to: { $ref: '../schemas/assessment.schema.json#/$defs/lifecycleState' }
+              completion: { type: boolean, description: 'True for the step taken with requestCompletion.' }
+              blocking: { type: array, items: { $ref: '#/components/schemas/Violation' } }
+            additionalProperties: false
+      additionalProperties: false
+    RequirementDetail:
+      type: object
+      required: [status, title, text, procedures, proposals, changes]
+      properties:
+        status: { $ref: '../schemas/assessment.schema.json#/$defs/requirementStatus' }
+        title: { type: string }
+        text: { type: [string, 'null'], description: 'Normative text, or null where the licence does not permit showing it.' }
+        procedures:
+          type: array
+          items:
+            type: object
+            required: [procedureId, procedureTypes]
+            properties:
+              procedureId: { type: string }
+              procedureTypes: { type: array, items: { type: string } }
+            additionalProperties: false
+        proposals:
+          type: array
+          items:
+            type: object
+            required: [proposalId, dimension, proposedValue, resultingValue, verdict, rationale, source, author, byMe, reviewId, createdAt]
+            properties:
+              proposalId: { type: string, format: uuid }
+              dimension: { type: string }
+              proposedValue: { type: string }
+              resultingValue: { type: string }
+              verdict: { enum: [allowed, downgraded, escalated] }
+              rationale: { type: string }
+              source: { enum: [human, rule, ai, core, review] }
+              author: { type: [string, 'null'] }
+              byMe: { type: boolean }
+              reviewId: { type: [string, 'null'], format: uuid }
+              createdAt: { type: string, format: date-time }
+            additionalProperties: false
+        changes:
+          type: array
+          items:
+            type: object
+            required: [dimension, from, to, source, reasons, createdAt]
+            properties:
+              dimension: { type: string }
+              from: { type: string }
+              to: { type: string }
+              source: { enum: [human, rule, ai, core, review] }
+              reasons: { type: array, items: { $ref: '#/components/schemas/Violation' } }
+              createdAt: { type: string, format: date-time }
+            additionalProperties: false
+      additionalProperties: false
     Report:
       type: object
       required: [reportId, reportType, label, status]

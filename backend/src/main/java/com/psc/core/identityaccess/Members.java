@@ -2,6 +2,7 @@ package com.psc.core.identityaccess;
 
 import com.psc.core.shared.security.Role;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
@@ -27,6 +28,12 @@ public interface Members {
 
   /** The active members with one of the roles and access to the product, by email. */
   List<Contact> activeContacts(UUID productId, Set<Role> roles);
+
+  /**
+   * The addresses of these users, for showing who did something. A user the active tenant does not
+   * know (RLS), or one without an address, is left out.
+   */
+  Map<UUID, String> emails(Set<UUID> userIds);
 
   /** The user's active membership in the active tenant, if any. */
   Optional<Member> activeMember(UUID userId);

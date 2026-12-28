@@ -34,7 +34,12 @@ public class ReviewStore {
       OffsetDateTime createdAt,
       OffsetDateTime dueAt,
       OffsetDateTime expiresAt,
-      long rowVersion) {
+      long rowVersion,
+      String assessmentName,
+      String decision,
+      String rationale,
+      UUID decidedBy,
+      OffsetDateTime decidedAt) {
 
     public boolean live() {
       return "open".equals(status) || "assigned".equals(status);
@@ -48,7 +53,9 @@ public class ReviewStore {
   private static final String COLUMNS =
       "SELECT id, assessment_id, version_id, product_id, kind, subject_type, subject_ref,"
           + " requested_by, payload::text AS payload, status, assignee_id, created_at, due_at,"
-          + " expires_at, row_version FROM review_task";
+          + " expires_at, row_version, decision, rationale, decided_by, decided_at,"
+          + " (SELECT a.name FROM assessment a WHERE a.tenant_id = review_task.tenant_id"
+          + "   AND a.id = review_task.assessment_id) AS assessment_name FROM review_task";
 
   private final TenantJdbc jdbc;
   private final JsonMapper json;
@@ -188,12 +195,15 @@ public class ReviewStore {
         == 1;
   }
 
-  /** Records a request for changes: the task stays live, returns to the queue. */
-  public boolean returnToQueue(UUID id, long rowVersion) {
+  /**
+   * Records a request for changes: the task stays live, with the comment, and returns to the queue.
+   */
+  public boolean returnToQueue(UUID id, long rowVersion, String rationale) {
     return jdbc.sql(
-                "UPDATE review_task SET status = 'open', assignee_id = NULL,"
+                "UPDATE review_task SET status = 'open', assignee_id = NULL, rationale = :r,"
                     + " row_version = row_version + 1"
                     + " WHERE id = :id AND row_version = :rv AND status IN ('open', 'assigned')")
+            .param("r", rationale)
             .param("id", id)
             .param("rv", rowVersion)
             .update()
@@ -243,6 +253,11 @@ public class ReviewStore {
         rs.getObject("created_at", OffsetDateTime.class),
         rs.getObject("due_at", OffsetDateTime.class),
         rs.getObject("expires_at", OffsetDateTime.class),
-        rs.getLong("row_version"));
+        rs.getLong("row_version"),
+        rs.getString("assessment_name"),
+        rs.getString("decision"),
+        rs.getString("rationale"),
+        rs.getObject("decided_by", UUID.class),
+        rs.getObject("decided_at", OffsetDateTime.class));
   }
 }

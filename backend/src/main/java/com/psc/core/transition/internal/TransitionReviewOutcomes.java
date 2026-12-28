@@ -5,6 +5,7 @@ import static com.psc.core.shared.security.Role.EXTERNAL_ASSESSOR;
 import static com.psc.core.shared.security.Role.INTERNAL_ASSESSOR;
 import static com.psc.core.shared.security.Role.SECURITY_MANAGER;
 
+import com.psc.core.packregistry.PackCatalogue;
 import com.psc.core.review.ReviewKind;
 import com.psc.core.review.ReviewOutcomes;
 import com.psc.core.review.ReviewTasks;
@@ -45,12 +46,17 @@ class TransitionReviewOutcomes implements ReviewOutcomes {
   private final TransitionService transitions;
   private final VersionLookup versions;
   private final StatusStore store;
+  private final PackCatalogue catalogue;
 
   TransitionReviewOutcomes(
-      TransitionService transitions, VersionLookup versions, StatusStore store) {
+      TransitionService transitions,
+      VersionLookup versions,
+      StatusStore store,
+      PackCatalogue catalogue) {
     this.transitions = transitions;
     this.versions = versions;
     this.store = store;
+    this.catalogue = catalogue;
   }
 
   @Override
@@ -67,6 +73,21 @@ class TransitionReviewOutcomes implements ReviewOutcomes {
   public Set<UUID> conflicted(ReviewTasks.Task task) {
     String dimension = task.payload().path("dimension").asString();
     return transitions.conflicted(task.versionId(), task.subjectRef(), dimension);
+  }
+
+  @Override
+  public Subject describe(ReviewTasks.Task task) {
+    VersionContext version = versions.byId(task.versionId()).orElseThrow(ApiException::notFound);
+    List<Detail> details = new java.util.ArrayList<>();
+    details.add(new Detail("requirement", task.subjectRef()));
+    details.add(new Detail("dimension", task.payload().path("dimension").asString()));
+    details.add(new Detail("previous_value", task.payload().path("previousValue").asString()));
+    details.add(new Detail("proposed_value", task.payload().path("proposedValue").asString()));
+    String reason = proposalRationale(task, "");
+    if (!reason.isEmpty()) {
+      details.add(new Detail("reason", reason));
+    }
+    return new Subject(catalogue.titles(version.packVersionId()).get(task.subjectRef()), details);
   }
 
   @Override

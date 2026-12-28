@@ -83,6 +83,8 @@ public enum Action {
       Set.of(ORG_ADMIN, COMPLIANCE_MANAGER, PRODUCT_OWNER, SECURITY_MANAGER),
       false),
   GET_COVERAGE("getCoverage", Access.ROLES, Roles.TENANT, false),
+  GET_ASSESSMENT_PROGRESS("getAssessmentProgress", Access.ROLES, Roles.TENANT, false),
+  GET_REQUIREMENT("getRequirement", Access.ROLES, Roles.TENANT, false),
   LIST_REQUIREMENT_STATUSES("listRequirementStatuses", Access.ROLES, Roles.TENANT, false),
   PROPOSE_REQUIREMENT_STATUS(
       "proposeRequirementStatus",
@@ -114,6 +116,18 @@ public enum Action {
       Set.of(COMPLIANCE_MANAGER, SECURITY_MANAGER, PRODUCT_OWNER, INTERNAL_ASSESSOR),
       false),
   LIST_MY_REVIEW_TASKS("listMyReviewTasks", Access.ROLES, Roles.TENANT, false),
+  // Shows who asked, so only the roles that decide reviews (M2 decision 3).
+  GET_REVIEW(
+      "getReview",
+      Access.ROLES,
+      Set.of(
+          ORG_ADMIN,
+          COMPLIANCE_MANAGER,
+          SECURITY_MANAGER,
+          PRODUCT_OWNER,
+          INTERNAL_ASSESSOR,
+          EXTERNAL_ASSESSOR),
+      false),
   // Eligibility per review kind and SoD are checked by the review module.
   ASSIGN_REVIEW_TASK(
       "assignReviewTask",

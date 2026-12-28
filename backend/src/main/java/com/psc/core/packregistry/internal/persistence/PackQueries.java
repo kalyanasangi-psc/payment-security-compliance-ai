@@ -4,7 +4,9 @@ import com.psc.core.packregistry.PackCatalogue;
 import com.psc.core.shared.persistence.TenantJdbc;
 import com.psc.pack.json.Json;
 import java.time.OffsetDateTime;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 import org.springframework.stereotype.Component;
@@ -152,6 +154,33 @@ public class PackQueries {
                 rs.getBoolean(5),
                 rs.getBoolean(6),
                 procedures))
+        .optional();
+  }
+
+  public Map<String, String> titles(UUID packVersionId) {
+    Map<String, String> titles = new HashMap<>();
+    jdbc.sql("SELECT requirement_id, short_title FROM requirement WHERE pack_version_id = :v")
+        .param("v", packVersionId)
+        .query((rs, n) -> titles.put(rs.getString(1), rs.getString(2)))
+        .list();
+    return titles;
+  }
+
+  /** Both the manifest's licence and the catalogue must permit the full text. */
+  public Optional<String> permittedText(UUID packVersionId, String requirementId) {
+    return jdbc.sql(
+            "SELECT r.value ->> 'normativeText' FROM pack_artefact c"
+                + " JOIN pack_artefact m ON m.pack_version_id = c.pack_version_id"
+                + "   AND m.kind = 'pack-manifest'"
+                + "   AND (m.content -> 'licensing' -> 'fullTextPermitted') = 'true'::jsonb"
+                + " CROSS JOIN LATERAL jsonb_array_elements(c.content -> 'requirements') r"
+                + " WHERE c.pack_version_id = :v AND c.kind = 'requirement-catalogue'"
+                + "   AND (c.content -> 'fullTextPermitted') = 'true'::jsonb"
+                + "   AND r.value ->> 'requirementId' = :r"
+                + "   AND r.value ->> 'normativeText' IS NOT NULL")
+        .param("v", packVersionId)
+        .param("r", requirementId)
+        .query(String.class)
         .optional();
   }
 

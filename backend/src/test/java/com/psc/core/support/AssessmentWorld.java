@@ -10,6 +10,7 @@ import java.nio.file.Path;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.UUID;
+import java.util.function.UnaryOperator;
 import tools.jackson.databind.JsonNode;
 
 /**
@@ -37,6 +38,13 @@ public final class AssessmentWorld {
   public final Actor owner;
 
   public AssessmentWorld(int port, Path artifacts, String basePack) throws Exception {
+    this(port, artifacts, basePack, UnaryOperator.identity());
+  }
+
+  /** A world on a changed copy of the pack. */
+  public AssessmentWorld(
+      int port, Path artifacts, String basePack, UnaryOperator<PackContent> change)
+      throws Exception {
     this.port = port;
     String suffix = UUID.randomUUID().toString().substring(0, 8);
     tenant = Fixtures.tenant("asm" + suffix);
@@ -45,7 +53,7 @@ public final class AssessmentWorld {
     operator.syncSources(
         PackFixtures.REPO.resolve("compliance-packs/source-register.json"),
         "email:ops.alice@ops.example.test");
-    pack = PackFixtures.unique(basePack, suffix);
+    pack = change.apply(PackFixtures.unique(basePack, suffix));
     packId = pack.packId();
     operator.install(
         packId, pack.packVersion(), packs.stage(pack), "email:ops.alice@ops.example.test");

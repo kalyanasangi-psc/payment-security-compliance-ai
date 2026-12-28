@@ -5,6 +5,7 @@ import com.psc.core.identityaccess.internal.persistence.IdentityRepository;
 import com.psc.core.identityaccess.internal.persistence.IdentityRepository.MembershipRef;
 import com.psc.core.shared.security.Role;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
@@ -27,6 +28,12 @@ class MemberDirectory implements Members {
   @Transactional(propagation = Propagation.MANDATORY)
   public Optional<Member> activeMember(UUID userId) {
     return repository.activeMembershipOfUser(userId).map(m -> member(userId, m));
+  }
+
+  @Override
+  @Transactional(propagation = Propagation.MANDATORY)
+  public Map<UUID, String> emails(Set<UUID> userIds) {
+    return userIds.isEmpty() ? Map.of() : repository.emails(userIds);
   }
 
   @Override

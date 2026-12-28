@@ -45,6 +45,7 @@
       "properties": {
         "requirementId": { "$ref": "common.schema.json#/$defs/identifier" },
         "packId": { "$ref": "common.schema.json#/$defs/identifier" },
+        "title": { "type": "string", "description": "API view only: short title; left out when the pack version fails verification." },
         "critical": { "type": "boolean" },
         "applicability": { "$ref": "#/$defs/applicabilityStatus" },
         "evidenceCollection": { "$ref": "#/$defs/collectionStatus" },

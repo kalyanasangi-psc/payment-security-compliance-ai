@@ -37,6 +37,17 @@ public class TenancyRepository implements com.psc.core.tenancy.ProductDirectory 
   }
 
   @Override
+  public Optional<EnvironmentNames> names(UUID environmentId) {
+    return jdbc.sql(
+            "SELECT p.name, e.name, e.kind FROM environment e"
+                + " JOIN product p ON p.tenant_id = e.tenant_id AND p.id = e.product_id"
+                + " WHERE e.id = :id")
+        .param("id", environmentId)
+        .query((rs, n) -> new EnvironmentNames(rs.getString(1), rs.getString(2), rs.getString(3)))
+        .optional();
+  }
+
+  @Override
   public Optional<java.util.Set<UUID>> productsOfOrganization(UUID organizationId) {
     if (!organizationExists(organizationId)) {
       return Optional.empty();

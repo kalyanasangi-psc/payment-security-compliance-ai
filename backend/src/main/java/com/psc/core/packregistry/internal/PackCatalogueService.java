@@ -6,6 +6,7 @@ import com.psc.pack.rules.RulesRuntime;
 import com.psc.pack.semver.Semver;
 import java.util.Comparator;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 import org.springframework.stereotype.Service;
@@ -91,6 +92,19 @@ class PackCatalogueService implements PackCatalogue {
   public Optional<Requirement> requirement(UUID packVersionId, String requirementId) {
     integrity.require(packVersionId);
     return queries.requirement(packVersionId, requirementId);
+  }
+
+  @Override
+  @Transactional(propagation = Propagation.MANDATORY)
+  public Map<String, String> titles(UUID packVersionId) {
+    return integrity.verifies(packVersionId) ? queries.titles(packVersionId) : Map.of();
+  }
+
+  @Override
+  @Transactional(propagation = Propagation.MANDATORY)
+  public Optional<String> permittedText(UUID packVersionId, String requirementId) {
+    integrity.require(packVersionId);
+    return queries.permittedText(packVersionId, requirementId);
   }
 
   @Override

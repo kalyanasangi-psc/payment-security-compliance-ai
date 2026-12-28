@@ -236,6 +236,16 @@ public class AssessmentStore {
         .list();
   }
 
+  /** A decision by id, also a superseded one. */
+  public Optional<ScopeRow> scopeDecision(UUID id) {
+    return jdbc.sql(
+            "SELECT id, component_ref, category, decision, justification, approval_state,"
+                + " review_id, proposed_by FROM scope_decision WHERE id = :id")
+        .param("id", id)
+        .query((rs, n) -> scope(rs))
+        .optional();
+  }
+
   public Optional<ScopeRow> lockScopeDecision(UUID id) {
     return jdbc.sql(
             "SELECT id, component_ref, category, decision, justification, approval_state,"

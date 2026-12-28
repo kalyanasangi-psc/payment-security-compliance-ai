@@ -6,7 +6,9 @@ import java.sql.Array;
 import java.sql.SQLException;
 import java.time.OffsetDateTime;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
@@ -135,6 +137,16 @@ public class IdentityRepository {
             new ActiveContact(
                 rs.getObject("user_id", UUID.class), rs.getString("email"), membership(rs)))
         .list();
+  }
+
+  public Map<UUID, String> emails(Set<UUID> userIds) {
+    Map<UUID, String> emails = new HashMap<>();
+    jdbc.sql(
+            "SELECT id, email FROM app_user WHERE id = ANY(CAST(:u AS uuid[])) AND email IS NOT NULL")
+        .param("u", userIds.toArray(UUID[]::new))
+        .query((rs, n) -> emails.put(rs.getObject("id", UUID.class), rs.getString("email")))
+        .list();
+    return emails;
   }
 
   /** The membership if it is still active and belongs to the user (checked on every request). */

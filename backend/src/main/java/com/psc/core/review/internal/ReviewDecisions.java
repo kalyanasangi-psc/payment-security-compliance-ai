@@ -22,8 +22,10 @@ import java.time.OffsetDateTime;
 import java.util.ArrayList;
 import java.util.EnumMap;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import org.springframework.beans.factory.annotation.Value;
@@ -54,7 +56,28 @@ class ReviewDecisions {
       OffsetDateTime dueAt,
       OffsetDateTime expiresAt,
       boolean overdue,
-      String etag) {}
+      String etag,
+      String assessmentName,
+      String subject) {}
+
+  /** What a reviewer needs to decide ({@code ReviewDetail}). */
+  record DetailView(
+      TaskView task,
+      String title,
+      List<ReviewOutcomes.Detail> details,
+      String requestedBy,
+      boolean requestedByMe,
+      boolean assignedToMe,
+      String refusal,
+      String decision,
+      String comment,
+      String decidedBy,
+      OffsetDateTime decidedAt) {
+
+    DetailView {
+      details = List.copyOf(details);
+    }
+  }
 
   static final Set<Role> ASSIGNERS = Set.of(Role.ORG_ADMIN, Role.COMPLIANCE_MANAGER);
 
@@ -115,7 +138,39 @@ class ReviewDecisions {
         row.dueAt(),
         row.expiresAt(),
         row.overdue(),
-        etag(row));
+        etag(row),
+        row.assessmentName(),
+        // Ids of the subject itself (a decision or version id) mean nothing to a reader.
+        "requirement".equals(row.subjectType())
+            ? row.subjectRef()
+            : json.readTree(row.payload()).path("componentRef").asString(null));
+  }
+
+  /** One task with what is decided, visible to everybody who may decide something (404 outside). */
+  @Transactional(propagation = Propagation.MANDATORY)
+  DetailView detail(UUID reviewId) {
+    Member me = me();
+    Row row = visible(reviewId, me);
+    ReviewOutcomes handler = outcomes.get(row.kind());
+    ReviewOutcomes.Subject subject =
+        handler == null ? new ReviewOutcomes.Subject(null, List.of()) : handler.describe(task(row));
+    Set<UUID> people = new HashSet<>();
+    people.add(row.requestedBy());
+    people.add(row.decidedBy());
+    people.remove(null);
+    Map<UUID, String> emails = members.emails(people);
+    return new DetailView(
+        view(row),
+        subject.title(),
+        subject.details(),
+        emails.get(row.requestedBy()),
+        me.userId().equals(row.requestedBy()),
+        me.userId().equals(row.assigneeId()),
+        refusal(me, row).map(Refusal::name).orElse(null),
+        row.decision(),
+        row.rationale(),
+        emails.get(row.decidedBy()),
+        row.decidedAt());
   }
 
   @Transactional(propagation = Propagation.MANDATORY)
@@ -178,7 +233,7 @@ class ReviewDecisions {
 
   /**
    * Decides a task: {@code approve}, {@code reject} or {@code request_changes} (which returns the
-   * task to the queue with the comment recorded in the audit trail).
+   * task to the queue with the comment).
    */
   @Transactional(propagation = Propagation.MANDATORY)
   Map<String, Object> decide(
@@ -221,7 +276,7 @@ class ReviewDecisions {
     details.put("decision", decision);
     details.put("subjectRef", row.subjectRef());
     if ("request_changes".equals(decision)) {
-      if (!store.returnToQueue(row.id(), row.rowVersion())) {
+      if (!store.returnToQueue(row.id(), row.rowVersion(), rationale)) {
         throw preconditionFailed();
       }
     } else {
@@ -254,26 +309,48 @@ class ReviewDecisions {
   }
 
   private void requireEligible(Member member, Row row, String action) {
-    ReviewOutcomes handler = outcomes.get(row.kind());
-    if (handler == null) {
-      throw ApiException.forbidden("NOT_ELIGIBLE", "No reviewer can decide this task yet");
+    Optional<Refusal> refusal = refusal(member, row);
+    if (refusal.isEmpty()) {
+      return;
     }
-    if (member.userId().equals(row.requestedBy())
-        || handler.conflicted(task(row)).contains(member.userId())) {
+    if (refusal.get() == Refusal.SOD_VIOLATION) {
       audit.recordIndependently(
           action,
           AuditOutcome.DENIED,
           "review_task",
           row.id().toString(),
           Map.of("reason", "sod_violation", "user", member.userId().toString()));
-      throw ApiException.forbidden(
-          "SOD_VIOLATION", "The reviewer requested or contributed to the reviewed subject");
+    }
+    throw ApiException.forbidden(refusal.get().name(), refusal.get().message);
+  }
+
+  /** Why somebody may not decide a task. */
+  private enum Refusal {
+    NOT_ELIGIBLE("The reviewer may not decide this task"),
+    SOD_VIOLATION("The reviewer requested or contributed to the reviewed subject");
+
+    private final String message;
+
+    Refusal(String message) {
+      this.message = message;
+    }
+  }
+
+  private Optional<Refusal> refusal(Member member, Row row) {
+    ReviewOutcomes handler = outcomes.get(row.kind());
+    if (handler == null) {
+      return Optional.of(Refusal.NOT_ELIGIBLE);
+    }
+    if (member.userId().equals(row.requestedBy())
+        || handler.conflicted(task(row)).contains(member.userId())) {
+      return Optional.of(Refusal.SOD_VIOLATION);
     }
     if (!hasAny(member, handler.deciders(row.kind()))
         || (handler.tenantWideOnly(row.kind()) && !member.tenantWide())
         || !member.canAccessProduct(row.productId())) {
-      throw ApiException.forbidden("NOT_ELIGIBLE", "The reviewer may not decide this task");
+      return Optional.of(Refusal.NOT_ELIGIBLE);
     }
+    return Optional.empty();
   }
 
   private Member me() {

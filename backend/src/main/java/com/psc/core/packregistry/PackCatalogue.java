@@ -1,6 +1,7 @@
 package com.psc.core.packregistry;
 
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 import tools.jackson.databind.JsonNode;
@@ -104,6 +105,15 @@ public interface PackCatalogue {
 
   /** A requirement of a verified pack version, if it is in the catalogue. */
   Optional<Requirement> requirement(UUID packVersionId, String requirementId);
+
+  /**
+   * The short titles of a version's requirements by id, for display. Empty when the version fails
+   * verification, so that an assessment pinned to it can still be read (ADR-0033 amendment 3).
+   */
+  Map<String, String> titles(UUID packVersionId);
+
+  /** A requirement's normative text, only where the pack's licence permits showing it. */
+  Optional<String> permittedText(UUID packVersionId, String requirementId);
 
   /** True when the requirement is in the pack version's catalogue (citation check, G6). */
   boolean requirementExists(UUID packVersionId, String requirementId);

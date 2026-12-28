@@ -280,6 +280,72 @@ public class StatusStore {
         .orElse(List.of());
   }
 
+  /** A proposal as shown on the requirement's page. */
+  public record ProposalRow(
+      UUID id,
+      String dimension,
+      String proposedValue,
+      String resultingValue,
+      String verdict,
+      String rationale,
+      String source,
+      UUID author,
+      UUID reviewId,
+      OffsetDateTime createdAt) {}
+
+  /** The latest proposals, newest first. */
+  public List<ProposalRow> proposals(UUID versionId, String requirementId, int limit) {
+    return jdbc.sql(
+            "SELECT id, dimension, proposed_value, resulting_value, verdict, rationale, source,"
+                + " author_id, review_id, created_at FROM status_proposal WHERE version_id = :v"
+                + " AND requirement_id = :r ORDER BY created_at DESC, id LIMIT :l")
+        .param("v", versionId)
+        .param("r", requirementId)
+        .param("l", limit)
+        .query((rs, n) ->
+            new ProposalRow(
+                rs.getObject("id", UUID.class),
+                rs.getString("dimension"),
+                rs.getString("proposed_value"),
+                rs.getString("resulting_value"),
+                rs.getString("verdict"),
+                rs.getString("rationale"),
+                rs.getString("source"),
+                rs.getObject("author_id", UUID.class),
+                rs.getObject("review_id", UUID.class),
+                rs.getObject("created_at", OffsetDateTime.class)))
+        .list();
+  }
+
+  /** A change of a value; {@code reasonsJson} holds the guards' codes and messages. */
+  public record ChangeRow(
+      String dimension,
+      String from,
+      String to,
+      String source,
+      String reasonsJson,
+      OffsetDateTime createdAt) {}
+
+  /** The latest changes, newest first. */
+  public List<ChangeRow> changes(UUID versionId, String requirementId, int limit) {
+    return jdbc.sql(
+            "SELECT dimension, from_value, to_value, source, reasons::text AS reasons, created_at"
+                + " FROM requirement_status_history WHERE version_id = :v AND requirement_id = :r"
+                + " ORDER BY row_version DESC, created_at DESC LIMIT :l")
+        .param("v", versionId)
+        .param("r", requirementId)
+        .param("l", limit)
+        .query((rs, n) ->
+            new ChangeRow(
+                rs.getString("dimension"),
+                rs.getString("from_value"),
+                rs.getString("to_value"),
+                rs.getString("source"),
+                rs.getString("reasons"),
+                rs.getObject("created_at", OffsetDateTime.class)))
+        .list();
+  }
+
   public Optional<String> proposalRationale(UUID proposalId) {
     return jdbc.sql("SELECT rationale FROM status_proposal WHERE id = :id")
         .param("id", proposalId)

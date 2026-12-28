@@ -158,6 +158,13 @@ class AssessmentController {
     return assessments.coverage(assessmentId);
   }
 
+  @GetMapping("/{assessmentId}/progress")
+  @Authz("getAssessmentProgress")
+  @Transactional(readOnly = true)
+  public AssessmentService.Progress getAssessmentProgress(@PathVariable UUID assessmentId) {
+    return assessments.progress(assessmentId);
+  }
+
   @PostMapping("/{assessmentId}/lifecycle-transitions")
   @Authz("transitionAssessmentLifecycle")
   @Transactional

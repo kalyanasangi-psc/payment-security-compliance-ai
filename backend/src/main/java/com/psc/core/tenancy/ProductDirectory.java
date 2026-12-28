@@ -9,6 +9,11 @@ public interface ProductDirectory {
   /** True when every id names a product of the active tenant (RLS-scoped). */
   boolean allExist(Set<UUID> productIds);
 
+  /** An environment with its product, for display. */
+  record EnvironmentNames(String product, String environment, String kind) {}
+
+  java.util.Optional<EnvironmentNames> names(UUID environmentId);
+
   /** The product of an environment of the active tenant (RLS-scoped), if it exists. */
   java.util.Optional<UUID> productOfEnvironment(UUID environmentId);
 
