@@ -4,21 +4,26 @@ import com.psc.core.shared.web.ApiException;
 import com.psc.core.transition.CoreTransitions;
 import com.psc.core.transition.Dimension;
 import com.psc.core.transition.EvidenceFacts;
+import com.psc.core.transition.MeasureTransitions;
 import com.psc.core.transition.VersionLookup.VersionContext;
 import com.psc.core.transition.internal.guard.CurrentStatus;
 import com.psc.core.transition.internal.guard.Proposal;
 import com.psc.core.transition.internal.guard.Source;
 import com.psc.core.transition.internal.persistence.StatusStore;
 import java.util.List;
+import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
-/** {@link CoreTransitions}: Core-sourced proposals through {@link TransitionService}. */
+/**
+ * {@link CoreTransitions} and {@link MeasureTransitions}: proposals of other modules through {@link
+ * TransitionService}.
+ */
 @Service
-class CoreTransitionService implements CoreTransitions {
+class CoreTransitionService implements CoreTransitions, MeasureTransitions {
 
   /** Collection values that accepted evidence moves forward. */
   private static final Set<String> BEFORE_COLLECTION = Set.of("not_requested", "requested");
@@ -151,5 +156,40 @@ class CoreTransitionService implements CoreTransitions {
         current.rowVersion(),
         null);
     return true;
+  }
+
+  @Override
+  @Transactional(propagation = Propagation.MANDATORY)
+  public Optional<UUID> recordRemediation(
+      VersionContext version,
+      String requirementId,
+      String value,
+      String reason,
+      List<UUID> evidenceIds,
+      UUID author) {
+    lock(version, requirementId);
+    CurrentStatus current =
+        store.read(version.versionId(), requirementId).orElseThrow(ApiException::notFound);
+    if (value.equals(current.remediation())) {
+      return Optional.empty();
+    }
+    return Optional.ofNullable(
+        transitions
+            .apply(
+                "recordRemediation",
+                version,
+                requirementId,
+                new Proposal(
+                    Dimension.REMEDIATION,
+                    value,
+                    reason,
+                    evidenceIds,
+                    Source.HUMAN,
+                    author,
+                    List.of(),
+                    false),
+                current.rowVersion(),
+                null)
+            .reviewId());
   }
 }

@@ -23,6 +23,7 @@ const ITEM = {
   trustLevel: "T2_manual_upload",
   contributedByMe: false,
   acceptedAt: "2026-12-28T10:00:00Z",
+  counts: true,
   readings: [] as object[],
 };
 const QUESTION = { fact: "performed", type: "boolean", text: "Were all encryption keys reviewed?" };

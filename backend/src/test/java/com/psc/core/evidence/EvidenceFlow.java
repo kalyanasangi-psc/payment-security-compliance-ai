@@ -9,10 +9,13 @@ import com.psc.core.evidence.EvidenceIntake.Verdict;
 import com.psc.core.shared.dlp.DlpRuleset;
 import com.psc.core.support.AssessmentWorld.Actor;
 import com.psc.core.support.Fixtures;
+import com.psc.core.support.IntegrationTest;
 import com.psc.core.support.Json;
 import com.psc.core.support.Passkey;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.time.Instant;
@@ -117,5 +120,40 @@ final class EvidenceFlow {
     HttpResponse<String> response = by.browser().get("/api/v1/evidence/uploads/" + uploadId);
     assertThat(response.statusCode()).as(response.body()).isEqualTo(200);
     return Json.read(response.body());
+  }
+
+  /** Accepted evidence whose cleaned text can be opened, as reading it needs. */
+  static UUID readable(
+      EvidenceIntake intake,
+      Actor by,
+      UUID tenantId,
+      String assessmentId,
+      String text,
+      String... requirementIds) {
+    UUID upload = upload(by, assessmentId, requirementIds);
+    toParsed(intake, upload);
+    Cleaned c = cleaned(tenantId, upload);
+    try {
+      Path file = IntegrationTest.CLEANED_FILES.resolve(c.objectKey());
+      Files.createDirectories(file.getParent());
+      Files.writeString(file, text);
+    } catch (java.io.IOException e) {
+      throw new java.io.UncheckedIOException(e);
+    }
+    return intake
+        .accepted(
+            upload,
+            new Cleaned(
+                c.objectKey(),
+                sha256(text),
+                c.classification(),
+                c.dlpOutcome(),
+                c.rulesetVersion(),
+                c.redactionCount(),
+                c.categories(),
+                c.transformations(),
+                c.originalSha256(),
+                c.inputSha256()))
+        .evidenceId();
   }
 }

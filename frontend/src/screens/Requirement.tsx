@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { Link, useParams } from "react-router";
 import type { Schemas } from "../api/client";
-import { useLoad, useSubmit } from "../api/hooks";
+import { useAll, useLoad, useSubmit } from "../api/hooks";
 import { may, useMembership } from "../session";
 import { label } from "../ui/labels";
 import { Failure, Load, Reasons, ScreenTitle, SelectField, TextArea } from "../ui/parts";
@@ -81,6 +81,7 @@ export function Requirement() {
               </div>
             ))}
           </dl>
+          {r.status.remediation !== "none" && <MeasuresOf assessmentId={id} requirementId={requirementId} />}
           <div role="status">
             {verdict && <Outcome verdict={verdict} />}
             {accepted && <p>Your decision is saved.</p>}
@@ -125,6 +126,27 @@ export function Requirement() {
           <Changes detail={r} />
         </>
       )}
+    </Load>
+  );
+}
+
+/** The measures of this requirement, as far as the person may see them. */
+function MeasuresOf({ assessmentId, requirementId }: { assessmentId: string; requirementId: string }) {
+  const measures = useAll<Schemas["Remediation"]>(`/assessments/${assessmentId}/remediations`);
+  return (
+    <Load of={measures}>
+      {(all) => {
+        const own = all.filter((m) => m.requirementId === requirementId);
+        return own.length === 0 ? null : (
+          <ul>
+            {own.map((m) => (
+              <li key={m.remediationId}>
+                <Link to={`../measures/${m.remediationId}`}>See the measure</Link> ({label(m.status).toLowerCase()})
+              </li>
+            ))}
+          </ul>
+        );
+      }}
     </Load>
   );
 }

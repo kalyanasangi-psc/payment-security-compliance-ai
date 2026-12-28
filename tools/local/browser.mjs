@@ -61,6 +61,13 @@ async function choose(page, select, name) {
   if (chosen !== name) throw new Error(`the keyboard chose ${chosen} instead of ${name}`);
 }
 
+/** Types a date, in days from today, as the date field of an English browser takes it. */
+async function type(page, field, days) {
+  const [year, month, day] = new Date(Date.now() + days * 86_400_000).toISOString().slice(0, 10).split("-");
+  await reach(page, field);
+  await page.keyboard.type(`${day}${month}${year}`);
+}
+
 const link = (page, name) => page.getByRole("link", { name, exact: true });
 const button = (page, name) => page.getByRole("button", { name, exact: true });
 
@@ -113,7 +120,7 @@ async function decideComponent(page, component, kind, decision, reason) {
 }
 
 /** From the new assessment to applicability; every approval is given by a second person. */
-async function assessmentWork(browser, manager) {
+async function assessmentWork(browser, manager, contributor) {
   await openAssessment(manager);
   await accessible(manager, "overview");
   await moveTo(manager, "Discovery");
@@ -152,12 +159,62 @@ async function assessmentWork(browser, manager) {
   await manager.reload();
   await manager.getByText("“Not applicable” is approved.").waitFor();
   expect(true, "and that a requirement does not apply");
-  const second = await concluded(browser, manager, assessor);
+  const second = await concluded(browser, manager, assessor, contributor);
   return [owner, assessor, second];
 }
 
+async function uploadFile(page, name, text) {
+  await page.getByLabel("File").setInputFiles({ name, mimeType: "text/csv", buffer: Buffer.from(text) });
+}
+
+/** From the gap to the accepted repair; planned, reported and accepted with the keyboard only. */
+async function repaired(manager, contributor, second, readProof) {
+  await openAssessment(manager);
+  await press(manager, link(manager, "Gaps"));
+  await manager.getByRole("heading", { name: "Potential weakness (1)" }).waitFor();
+  await accessible(manager, "gaps");
+  await press(manager, link(manager, "Plan a measure for SDS-1.2"));
+  const write = async (name, text) => {
+    await reach(manager, manager.getByLabel(name));
+    await manager.keyboard.type(text);
+  };
+  await write("What is to be done", "Review every key and record it");
+  await write("What can happen if it is not done", "Old keys stay in use");
+  await write("Affected components, one per line", "payment-api");
+  await choose(manager, manager.getByLabel("Priority"), "High");
+  await choose(manager, manager.getByLabel("Responsible person"), "contributor@blue-river.example.test");
+  await type(manager, manager.getByLabel("Due date"), 10);
+  await accessible(manager, "plan a measure");
+  await press(manager, button(manager, "Save the measure"));
+  await manager.getByRole("heading", { level: 1, name: "Measure for SDS-1.2" }).waitFor();
+  await accessible(manager, "measure");
+  expect(true, "the manager plans a measure for the gap with the keyboard only");
+
+  await openAssessment(contributor);
+  await link(contributor, "Gaps").click();
+  await link(contributor, "SDS-1.2").click();
+  const measure = contributor.url();
+  await link(contributor, "Upload proof").click();
+  await uploadFile(contributor, "key-review-2.csv", "key,reviewed\nsample,yes\n");
+  await button(contributor, "Upload").click();
+  await link(contributor, "key-review-2.csv").waitFor({ timeout: 60_000 });
+  await contributor.goto(measure);
+  await press(contributor, contributor.getByLabel("key-review-2.csv"), "Space");
+  await accessible(contributor, "report a repair");
+  await press(contributor, button(contributor, "Report as done"));
+  await contributor.getByText(/Reported\. Somebody who had no part/).waitFor();
+  expect(true, "the responsible person proves and reports the repair");
+
+  await readProof();
+  await approve(second, /SDS-1\.2/);
+  await contributor.reload();
+  await contributor.getByText("Repair accepted").waitFor();
+  await accessible(contributor, "closed measure");
+  expect(true, "somebody who had no part in it accepts the repair");
+}
+
 /** From the evidence to the completion: read, answered, judged, accepted by a second person. */
-async function concluded(browser, manager, assessor) {
+async function concluded(browser, manager, assessor, contributor) {
   const requirement = async (page, id) => {
     await link(page, "Requirements").click();
     await page.getByRole("link", { name: id }).click();
@@ -181,33 +238,42 @@ async function concluded(browser, manager, assessor) {
 
   await openAssessment(assessor);
   await requirement(assessor, /SDS-1\.2/);
-  // From here to the saved finding without a mouse.
-  await press(assessor, link(assessor, "key-review.csv"));
-  const text = assessor.getByRole("region", { name: "Text of the file" });
-  await text.waitFor();
-  expect((await text.innerText()).includes("sample | yes"), "an assessor reads the cleaned text of the evidence");
-  await reach(assessor, text);
-  await choose(assessor, assessor.getByLabel("Were all encryption keys reviewed?"), "Yes");
-  await reach(assessor, assessor.getByLabel("Date the evidence is from"));
-  const today = new Date().toISOString().slice(0, 10).split("-");
-  await assessor.keyboard.type(`${today[2]}${today[1]}${today[0]}`);
-  await press(assessor, assessor.getByLabel("I read the document"), "Space");
-  await accessible(assessor, "evidence text");
-  await press(assessor, button(assessor, "Save the answers"));
-  await assessor.getByText("Your answers are saved.").waitFor();
-  await press(assessor, link(assessor, "Back to the requirement"));
-  await judge(assessor, "Is the evidence sufficient?", "Evidence check", "Sufficient", "key-review.csv");
-  await judge(assessor, "Is the requirement satisfied?", "Finding", "Satisfied", "key-review.csv");
+  // From here to the measure without a mouse.
+  const answer = async (file, value) => {
+    await press(assessor, link(assessor, file));
+    const text = assessor.getByRole("region", { name: "Text of the file" });
+    await text.waitFor();
+    const shown = await text.innerText();
+    await reach(assessor, text);
+    await choose(assessor, assessor.getByLabel("Were all encryption keys reviewed?"), value);
+    await type(assessor, assessor.getByLabel("Date the evidence is from"), 0);
+    await press(assessor, assessor.getByLabel("I read the document"), "Space");
+    await accessible(assessor, `evidence text, ${file}`);
+    await press(assessor, button(assessor, "Save the answers"));
+    await assessor.getByText("Your answers are saved.").waitFor();
+    await press(assessor, link(assessor, "Back to the requirement"));
+    return shown;
+  };
+  const read = await answer("key-review.csv", "No");
+  expect(read.includes("sample | yes"), "an assessor reads the cleaned text of the evidence");
+  await judge(assessor, "Is the requirement satisfied?", "Finding", "Not satisfied", "key-review.csv");
+  const second = await signIn(browser, "blue-river", "assessor2");
+  await addPasskey(second);
+  await repaired(manager, contributor, second, async () => {
+    await assessor.reload();
+    await answer("key-review-2.csv", "Yes");
+  });
+  await assessor.reload();
+  await judge(assessor, "Is the evidence sufficient?", "Evidence check", "Sufficient", "key-review-2.csv");
+  await judge(assessor, "Is the requirement satisfied?", "Finding", "Satisfied", "key-review-2.csv");
   await assessor.getByText("You proposed this yourself. Somebody else has to accept it.").waitFor();
   await accessible(assessor, "findings");
-  expect(true, "and the requirement is satisfied, but not accepted by the same person");
+  expect(true, "and the requirement is satisfied after the repair, but not accepted by the same person");
   await requirement(assessor, /SDS-1\.1/);
   await judge(assessor, "Is the requirement satisfied?", "Finding", "Not applicable");
 
   await openAssessment(manager);
   for (const state of ["Verification", "Gap analysis", "Reporting", "Final review"]) await moveTo(manager, state);
-  const second = await signIn(browser, "blue-river", "assessor2");
-  await addPasskey(second);
   await openAssessment(second);
   for (const id of [/SDS-1\.2/, /SDS-1\.1/]) {
     await requirement(second, id);
@@ -245,9 +311,7 @@ try {
   await manager.keyboard.type("Annual key");
   await reach(manager, manager.getByLabel("Owner"));
   await manager.keyboard.type("contributor");
-  await reach(manager, manager.getByLabel("Due date"));
-  const due = new Date(Date.now() + 20 * 86_400_000).toISOString().slice(0, 10).split("-");
-  await manager.keyboard.type(`${due[2]}${due[1]}${due[0]}`);
+  await type(manager, manager.getByLabel("Due date"), 20);
   await accessible(manager, "ask for evidence");
   await press(manager, button(manager, "Ask"));
   const row = (page) => page.getByRole("row", { name: /Annual key review record/ });
@@ -260,11 +324,7 @@ try {
   await row(contributor).waitFor();
   expect((await contributor.getByRole("row").count()) === 2, "the contributor sees the one request made to them");
   await link(contributor, "Upload for Annual key review record").click();
-  await contributor.getByLabel("File").setInputFiles({
-    name: "key-review.csv",
-    mimeType: "text/csv",
-    buffer: Buffer.from("key,reviewed\nsample,yes\n"),
-  });
+  await uploadFile(contributor, "key-review.csv", "key,reviewed\nsample,yes\n");
   await accessible(contributor, "upload");
   await button(contributor, "Upload").click();
   const record = link(contributor, "key-review.csv");
@@ -290,7 +350,7 @@ try {
 
   await manager.setViewportSize({ width: 1100, height: 800 });
   const requests = manager.url();
-  const approvers = await assessmentWork(browser, manager);
+  const approvers = await assessmentWork(browser, manager, contributor);
 
   const other = await signIn(browser, "cedar", "admin");
   await other.goto(approvers.at(-1).url()); // the page of a requirement
@@ -299,6 +359,9 @@ try {
   await other.goto(requests);
   await other.getByRole("alert").waitFor();
   expect((await other.getByText("Annual key").count()) === 0, "company 2 sees nothing at the same address");
+  await other.goto(requests.replace("/requests", "/gaps"));
+  await other.getByRole("alert").first().waitFor();
+  expect((await other.getByText("SDS-1.2").count()) === 0, "nor any gap or measure");
   const problems = [contributor, manager, ...approvers].flatMap((page) => page.problems);
   expect(problems.length === 0, `no error in the browser's console ${problems.join("; ")}`);
 } finally {

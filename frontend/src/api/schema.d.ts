@@ -645,7 +645,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** @description Returns the blocking-conditions list until coverage, applicability and approvals are complete (FR-ASM-07, guard G12). If-Match carries the assessment ETag. With resultsFingerprint (from getAssessmentProgress) Core refuses the completion if any result changed since it was shown (409 RESULTS_CHANGED). */
+        /** @description Returns the blocking-conditions list until coverage, applicability and approvals are complete (FR-ASM-07, guard G12). If-Match carries the assessment ETag. With resultsFingerprint (from getAssessmentProgress) Core refuses the completion if any result changed since it was shown (409 RESULTS_CHANGED). Accepted evidence that nobody has read (unreadEvidence of getAssessmentProgress) needs an explicit confirmation (409 UNREAD_EVIDENCE). */
         post: operations["requestCompletion"];
         delete?: never;
         options?: never;
@@ -1391,7 +1391,46 @@ export interface paths {
             };
             cookie?: never;
         };
+        /** @description Gaps of the current version in catalogue order, computed from the requirement status (FR-GAP-01). A failure is `confirmed_control_failure` only after a second person accepted the conclusion; missing evidence is never one. */
         get: operations["listFindings"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/assessments/{assessmentId}/remediations": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                assessmentId: components["parameters"]["AssessmentId"];
+            };
+            cookie?: never;
+        };
+        /** @description Measures of the current version by due date. Managers, assessors and auditors see all of their products; everybody else the measures assigned to them. */
+        get: operations["listRemediations"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/assessments/{assessmentId}/remediation-owners": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                assessmentId: components["parameters"]["AssessmentId"];
+            };
+            cookie?: never;
+        };
+        /** @description Members who can be responsible for a measure of this assessment. */
+        get: operations["listRemediationOwners"];
         put?: never;
         post?: never;
         delete?: never;
@@ -1405,17 +1444,39 @@ export interface paths {
             query?: never;
             header?: never;
             path: {
+                /** @description Assessment version and requirement, separated by a colon. */
                 findingId: components["parameters"]["FindingId"];
             };
             cookie?: never;
         };
         get?: never;
         put?: never;
+        /** @description Creates a measure for a gap that can be fixed (409 NOTHING_TO_FIX). One measure per requirement is open at a time (409 REMEDIATION_ALREADY_OPEN). The responsible person may upload evidence for the product (422 OWNER_NOT_ELIGIBLE). Text is refused when it contains prohibited data or certification claims. */
         post: operations["createRemediation"];
         delete?: never;
         options?: never;
         head?: never;
         patch?: never;
+        trace?: never;
+    };
+    "/remediations/{remediationId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                remediationId: components["parameters"]["RemediationId"];
+            };
+            cookie?: never;
+        };
+        /** @description A measure with what the pack expects as proof, what was handed in since it opened, and its history. */
+        get: operations["getRemediation"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** @description If-Match carries the measure's `etag`. A reported fix is under review; setting `status` takes the report back (otherwise 409 CLOSURE_PENDING). */
+        patch: operations["updateRemediation"];
         trace?: never;
     };
     "/remediations/{remediationId}/closure": {
@@ -1429,7 +1490,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** @description Closure needs validated closure evidence and reviewer approval (guard G11). */
+        /** @description Reports the fix as done, by the responsible person or a manager. The proof was handed in after the measure opened (422 PROOF_TOO_OLD). A person who was not involved decides; an approval needs recorded answers about this proof that meet the pack's sufficiency rules (guard G11, ADR-0025 amendment 3). The requirement is then judged again. */
         post: operations["submitRemediationClosure"];
         delete?: never;
         options?: never;
@@ -2370,25 +2431,125 @@ export interface components {
             /** Format: date-time */
             endedAt?: string | null;
         };
+        /** @enum {unknown} */
+        GapClass: "confirmed_control_failure" | "potential_weakness" | "conflicting_evidence" | "missing_evidence" | "insufficient_testing" | "unresolved_applicability" | "unassessed_requirement";
+        FindingPage: {
+            items: components["schemas"]["Finding"][];
+            nextCursor?: string | null;
+            /** @description Gaps per class over all pages. */
+            counts: {
+                [key: string]: number;
+            };
+            mayCreateRemediation: boolean;
+        };
         Finding: {
-            /** Format: uuid */
             findingId: string;
             requirementId: string;
+            /** @description From the pack; null when the pack fails its integrity check */
+            title: string | null;
+            gapClass: components["schemas"]["GapClass"];
+            /** @description False for gaps that need a decision, not a fix. */
+            fixable: boolean;
+            critical: boolean;
+            applicability: components["schemas"]["applicabilityStatus"];
             status: components["schemas"]["findingStatus"];
-            rationale?: string;
-            evidenceIds?: string[];
-            humanReviewStatus?: components["schemas"]["approvalStatus"];
+            /** @description A second person accepted the conclusion. */
+            humanAccepted: boolean;
+            /** @description Of the latest conclusion; plain text. */
+            rationale: string | null;
+            evidenceIds: string[];
             /** @enum {unknown} */
-            label: "ai_generated_draft" | "customer_reviewed" | "internal_readiness" | "qualified_assessor_reviewed" | "formally_approved";
+            label: "internal_readiness";
+            /** @description The measure that is not closed, if any. */
+            remediation: null | {
+                /** Format: uuid */
+                remediationId: string;
+                status: components["schemas"]["remediationStatus"];
+                /** @enum {unknown} */
+                priority: "critical" | "high" | "medium" | "low";
+                /** @description Email address. */
+                owner: string | null;
+                /** Format: date */
+                dueDate: string;
+                overdue: boolean;
+            };
+        };
+        RemediationPage: {
+            items: components["schemas"]["Remediation"][];
+            nextCursor?: string | null;
         };
         Remediation: {
             /** Format: uuid */
             remediationId: string;
-            /** Format: uuid */
             findingId: string;
-            status: components["schemas"]["remediationStatus"];
+            /** Format: uuid */
+            assessmentId: string;
+            requirementId: string;
+            title: string | null;
+            gapClass: components["schemas"]["GapClass"];
+            recommendation: string;
+            securityImpact: string;
+            /** @enum {unknown} */
+            priority: "critical" | "high" | "medium" | "low";
+            affectedComponents: string[];
+            /** Format: uuid */
+            ownerUserId: string;
+            /** @description Email address. */
+            owner: string | null;
+            ownedByMe: boolean;
             /** Format: date */
-            dueDate?: string;
+            dueDate: string;
+            overdue: boolean;
+            retestRequired: boolean;
+            status: components["schemas"]["remediationStatus"];
+            /** @description Taken over from an earlier version of the assessment. */
+            carriedOver: boolean;
+            versionClosed: boolean;
+            mayChange: boolean;
+            mayReport: boolean;
+            /**
+             * Format: date-time
+             * @description Only evidence handed in later proves the fix.
+             */
+            openedAt: string;
+            /** Format: date-time */
+            closedAt: string | null;
+            etag: string;
+        };
+        RemediationDetail: {
+            remediation: components["schemas"]["Remediation"];
+            expectedEvidence: {
+                definitionId: string;
+                title: string;
+            }[];
+            retestProcedures: string[];
+            /** @description A rule asks for evidence straight from a system. The fix can be reported but not accepted with uploaded files. */
+            needsSystemEvidence: boolean;
+            /** @description Accepted evidence of the requirement handed in since the measure opened; a person who sees only their own measures sees only their own files. */
+            proof: {
+                /** Format: uuid */
+                evidenceId: string;
+                fileName: string;
+                /** Format: date-time */
+                receivedAt: string;
+                /** @description Somebody recorded what it shows. */
+                read: boolean;
+                /** @description The last report named it as proof. */
+                named: boolean;
+            }[];
+            /** @description Oldest first. */
+            history: {
+                /** @enum {unknown} */
+                kind: "created" | "carried_over" | "changed" | "submitted" | "accepted" | "rejected";
+                changes: {
+                    [key: string]: string;
+                };
+                comment: string | null;
+                /** @description Email address. */
+                by: string | null;
+                /** Format: date-time */
+                at: string;
+            }[];
         };
         ReviewTask: {
             /** Format: uuid */
@@ -2446,6 +2607,8 @@ export interface components {
                 contributedByMe: boolean;
                 /** Format: date-time */
                 acceptedAt: string;
+                /** @description False for evidence that shows the state before an accepted repair, or a rejected attempt. */
+                counts: boolean;
                 /** @description The latest answers per definition. */
                 readings: {
                     definitionId: components["schemas"]["identifier"];
@@ -2507,6 +2670,11 @@ export interface components {
             message: string;
         };
         AssessmentProgress: {
+            /** @description Applicable requirements with accepted files that nobody has recorded an answer about. */
+            unreadEvidence: {
+                requirementId: string;
+                files: number;
+            }[];
             /** @description The results as a whole. The fingerprint changes with every change of a requirement status. */
             results: {
                 fingerprint: components["schemas"]["sha256"];
@@ -3098,6 +3266,7 @@ export interface components {
         ConnectionId: string;
         TestPlanId: string;
         OwnershipProofId: string;
+        /** @description Assessment version and requirement, separated by a colon. */
         FindingId: string;
         RemediationId: string;
         ReviewId: string;
@@ -4240,6 +4409,8 @@ export interface operations {
             content: {
                 "application/json": {
                     resultsFingerprint?: components["schemas"]["sha256"];
+                    /** @default false */
+                    despiteUnreadEvidence?: boolean;
                 };
             };
         };
@@ -5483,18 +5654,73 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Compliance findings */
+            /** @description Gaps */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FindingPage"];
+                };
+            };
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    listRemediations: {
+        parameters: {
+            query?: {
+                limit?: components["parameters"]["Limit"];
+                cursor?: components["parameters"]["Cursor"];
+            };
+            header?: never;
+            path: {
+                assessmentId: components["parameters"]["AssessmentId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Measures */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RemediationPage"];
+                };
+            };
+            404: components["responses"]["NotFound"];
+        };
+    };
+    listRemediationOwners: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                assessmentId: components["parameters"]["AssessmentId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Members by email address */
             200: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
                     "application/json": {
-                        items: components["schemas"]["Finding"][];
-                        nextCursor?: string | null;
+                        items: {
+                            /** Format: uuid */
+                            userId: string;
+                            email: string;
+                        }[];
                     };
                 };
             };
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
         };
     };
     createRemediation: {
@@ -5505,6 +5731,7 @@ export interface operations {
                 "X-CSRF-Token": components["parameters"]["CsrfToken"];
             };
             path: {
+                /** @description Assessment version and requirement, separated by a colon. */
                 findingId: components["parameters"]["FindingId"];
             };
             cookie?: never;
@@ -5512,10 +5739,16 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": {
+                    recommendation: string;
+                    securityImpact: string;
+                    /** @enum {unknown} */
+                    priority: "critical" | "high" | "medium" | "low";
+                    affectedComponents: string[];
                     /** Format: uuid */
                     ownerUserId: string;
                     /** Format: date */
                     dueDate: string;
+                    retestRequired: boolean;
                 };
             };
         };
@@ -5526,11 +5759,86 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
+                    "application/json": {
+                        /** Format: uuid */
+                        remediationId: string;
+                    };
+                };
+            };
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["Unprocessable"];
+        };
+    };
+    getRemediation: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                remediationId: components["parameters"]["RemediationId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The measure */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RemediationDetail"];
+                };
+            };
+            404: components["responses"]["NotFound"];
+        };
+    };
+    updateRemediation: {
+        parameters: {
+            query?: never;
+            header: {
+                "If-Match": components["parameters"]["IfMatch"];
+                "X-CSRF-Token": components["parameters"]["CsrfToken"];
+            };
+            path: {
+                remediationId: components["parameters"]["RemediationId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    recommendation?: string;
+                    securityImpact?: string;
+                    /** @enum {unknown} */
+                    priority?: "critical" | "high" | "medium" | "low";
+                    affectedComponents?: string[];
+                    /** Format: uuid */
+                    ownerUserId?: string;
+                    /** Format: date */
+                    dueDate?: string;
+                    retestRequired?: boolean;
+                    /** @enum {unknown} */
+                    status?: "open" | "in_progress";
+                };
+            };
+        };
+        responses: {
+            /** @description Changed */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
                     "application/json": components["schemas"]["Remediation"];
                 };
             };
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            412: components["responses"]["PreconditionFailed"];
+            422: components["responses"]["Unprocessable"];
         };
     };
     submitRemediationClosure: {
@@ -5538,6 +5846,7 @@ export interface operations {
             query?: never;
             header: {
                 "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+                "If-Match": components["parameters"]["IfMatch"];
                 "X-CSRF-Token": components["parameters"]["CsrfToken"];
             };
             path: {
@@ -5549,12 +5858,17 @@ export interface operations {
             content: {
                 "application/json": {
                     closureEvidenceIds: string[];
+                    comment?: string;
                 };
             };
         };
         responses: {
             202: components["responses"]["AcceptedForReview"];
-            422: components["responses"]["GuardrailRejected"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            412: components["responses"]["PreconditionFailed"];
+            422: components["responses"]["Unprocessable"];
         };
     };
     listMyReviewTasks: {

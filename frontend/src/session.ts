@@ -33,6 +33,14 @@ const ALLOWED = {
     "internal_assessor",
     "external_assessor",
   ],
+  listFindings: [
+    "compliance_manager",
+    "security_manager",
+    "product_owner",
+    "internal_assessor",
+    "external_assessor",
+    "readonly_auditor",
+  ],
   recordEvidenceFacts: ["internal_assessor", "external_assessor"],
   decideReview: [
     "org_admin",

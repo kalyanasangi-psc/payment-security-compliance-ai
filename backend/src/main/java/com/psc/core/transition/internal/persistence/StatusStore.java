@@ -4,13 +4,16 @@ import com.psc.core.shared.persistence.DatabaseRefusals;
 import com.psc.core.shared.persistence.TenantJdbc;
 import com.psc.core.shared.security.TenantContextHolder;
 import com.psc.core.shared.web.ApiException;
+import com.psc.core.transition.RequirementStatuses.Conclusion;
 import com.psc.core.transition.RequirementStatuses.Counts;
 import com.psc.core.transition.internal.guard.CurrentStatus;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.time.OffsetDateTime;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
@@ -253,13 +256,17 @@ public class StatusStore {
     return new Ownership(source, accepted);
   }
 
-  /** Authors of every proposal on the requirement's dimensions in this version (SoD, G15). */
+  /**
+   * Authors of every proposal on the requirement's dimensions in this version (SoD, G15). Whoever
+   * decided about an earlier repair had no part in it and may decide about the next one.
+   */
   public Set<UUID> proposalAuthors(UUID versionId, String requirementId, List<String> dimensions) {
     return new HashSet<>(
         jdbc.sql(
                 "SELECT DISTINCT author_id FROM status_proposal WHERE version_id = :v"
                     + " AND requirement_id = :r AND dimension = ANY(CAST(:d AS text[]))"
-                    + " AND author_id IS NOT NULL")
+                    + " AND author_id IS NOT NULL"
+                    + " AND NOT (dimension = 'remediation' AND source = 'review')")
             .param("v", versionId)
             .param("r", requirementId)
             .param("d", dimensions.toArray(String[]::new))
@@ -315,6 +322,27 @@ public class StatusStore {
                 rs.getObject("review_id", UUID.class),
                 rs.getObject("created_at", OffsetDateTime.class)))
         .list();
+  }
+
+  /** The latest proposal of a finding per requirement. */
+  public Map<String, Conclusion> conclusions(UUID versionId) {
+    Map<String, Conclusion> latest = new HashMap<>();
+    jdbc.sql(
+            "SELECT DISTINCT ON (requirement_id) requirement_id, rationale, evidence_ids, source,"
+                + " author_id, created_at FROM status_proposal WHERE version_id = :v"
+                + " AND dimension = 'finding' ORDER BY requirement_id, created_at DESC, id")
+        .param("v", versionId)
+        .query((rs, n) ->
+            latest.put(
+                rs.getString("requirement_id"),
+                new Conclusion(
+                    rs.getString("rationale"),
+                    List.of((UUID[]) rs.getArray("evidence_ids").getArray()),
+                    rs.getString("source"),
+                    rs.getObject("author_id", UUID.class),
+                    rs.getObject("created_at", OffsetDateTime.class))))
+        .list();
+    return latest;
   }
 
   /** A change of a value; {@code reasonsJson} holds the guards' codes and messages. */

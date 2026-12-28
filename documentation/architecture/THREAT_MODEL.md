@@ -119,6 +119,7 @@
 | TM-43 | Missing evidence treated as failure or as N/A | M | H | Guard G8 | L |
 | TM-44 | Self-approval or conflicted assessor sign-off | M | H | SoD; independence declarations; assessor verification (FR-IAM-05, FR-ASR-03) | L |
 | TM-45 | Licensed standard text leaked beyond licence | M | M | Licensing mode in manifest; catalogue schema forbids text when not licensed; licensed files git-ignored | L |
+| TM-69 | A gap reported as fixed without a real fix: old or unrelated proof, or accepted by whoever fixed it (M3) | M | H | Proof received after the measure opened, answers meet the pack's rules, date checked; everybody involved excluded in Core and in the database; history insert only; judged again afterwards (ADR-0025 amendment 3) | L |
 
 ## 6. Abuse cases
 

@@ -179,6 +179,37 @@ public enum Action {
   LIST_REQUIREMENT_EVIDENCE("listRequirementEvidence", Access.ROLES, Roles.EVIDENCE_READERS, false),
   RECORD_EVIDENCE_FACTS(
       "recordEvidenceFacts", Access.ROLES, Set.of(INTERNAL_ASSESSOR, EXTERNAL_ASSESSOR), false),
+  // M3: gaps and the measures that fix them (ADR-0025 amendment 3). Whoever is responsible for a
+  // measure sees and reports it; the findings module checks that.
+  LIST_FINDINGS("listFindings", Access.ROLES, Roles.RESULT_READERS, false),
+  LIST_REMEDIATIONS("listRemediations", Access.ROLES, Roles.TENANT, false),
+  GET_REMEDIATION("getRemediation", Access.ROLES, Roles.TENANT, false),
+  LIST_REMEDIATION_OWNERS(
+      "listRemediationOwners",
+      Access.ROLES,
+      Set.of(COMPLIANCE_MANAGER, SECURITY_MANAGER, PRODUCT_OWNER),
+      false),
+  CREATE_REMEDIATION(
+      "createRemediation",
+      Access.ROLES,
+      Set.of(COMPLIANCE_MANAGER, SECURITY_MANAGER, PRODUCT_OWNER),
+      false),
+  UPDATE_REMEDIATION(
+      "updateRemediation",
+      Access.ROLES,
+      Set.of(COMPLIANCE_MANAGER, SECURITY_MANAGER, PRODUCT_OWNER),
+      false),
+  SUBMIT_REMEDIATION_CLOSURE(
+      "submitRemediationClosure",
+      Access.ROLES,
+      Set.of(
+          ORG_ADMIN,
+          COMPLIANCE_MANAGER,
+          SECURITY_MANAGER,
+          PRODUCT_OWNER,
+          EVIDENCE_CONTRIBUTOR,
+          INTERNAL_ASSESSOR),
+      false),
   // Increment 1.6a: agent runs. Running AI work proposes statuses and scope, so the roles that
   // may propose start and resume runs; stopping needs no step-up (ADR-0028 §5).
   START_AGENT_RUN(
@@ -272,6 +303,16 @@ public enum Action {
             Role.PRODUCT_OWNER,
             Role.INTERNAL_ASSESSOR,
             Role.EXTERNAL_ASSESSOR);
+
+    /** Who reads results as a whole: gaps, measures and reports. */
+    static final Set<Role> RESULT_READERS =
+        EnumSet.of(
+            Role.COMPLIANCE_MANAGER,
+            Role.SECURITY_MANAGER,
+            Role.PRODUCT_OWNER,
+            Role.INTERNAL_ASSESSOR,
+            Role.EXTERNAL_ASSESSOR,
+            Role.READONLY_AUDITOR);
   }
 
   private final String operation;

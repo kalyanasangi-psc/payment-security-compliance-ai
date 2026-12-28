@@ -26,17 +26,17 @@ export function UploadEvidence() {
           removed.
         </p>
       </div>
-      {request === null ? <ForAnyRequirement /> : <ForRequest id={request} />}
+      {request === null ? <ForAnyRequirement chosen={search.get("requirement")} /> : <ForRequest id={request} />}
     </>
   );
 }
 
-function ForAnyRequirement() {
+function ForAnyRequirement({ chosen }: { chosen: string | null }) {
   const requirements = usePages<Schemas["requirementStatus"]>(
     `/assessments/${encodeId(useParams().assessmentId)}/requirements?limit=200`,
   );
   return (
-    <UploadForm initial={[]}>
+    <UploadForm initial={chosen === null ? [] : [chosen]}>
       {(choices) => (
         <PagedList pages={requirements} empty="This assessment has no requirements.">
           {(items) => choices(items.map((r) => r.requirementId))}

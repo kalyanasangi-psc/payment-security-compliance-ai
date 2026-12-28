@@ -1,5 +1,6 @@
 package com.psc.core.evidence.internal.persistence;
 
+import com.psc.core.evidence.EvidenceDirectory;
 import com.psc.core.shared.persistence.DatabaseRefusals;
 import com.psc.core.shared.persistence.TenantJdbc;
 import com.psc.core.shared.security.TenantContextHolder;
@@ -70,7 +71,8 @@ public class ReadingStore {
       List<String> procedureTypes,
       LocalDate evidenceDate,
       UUID recordedBy,
-      OffsetDateTime createdAt) {
+      OffsetDateTime createdAt,
+      OffsetDateTime receivedAt) {
 
     public Reading {
       procedureTypes = List.copyOf(procedureTypes);
@@ -153,15 +155,52 @@ public class ReadingStore {
                 + "   AND l.version_id = g.version_id AND l.definition_id = g.definition_id"
                 + "   AND l.seq > g.seq) AS latest,"
                 + " v.trust_level, g.definition_id, g.fact_key, g.answers::text AS answers,"
-                + " g.procedure_types, g.evidence_date, g.recorded_by, g.created_at"
+                + " g.procedure_types, g.evidence_date, g.recorded_by, g.created_at,"
+                + " u.created_at AS received_at"
                 + " FROM evidence_reading g"
                 + " JOIN evidence_version v ON v.tenant_id = g.tenant_id"
                 + "   AND v.id = g.evidence_version_id"
                 + " JOIN evidence_record r ON r.tenant_id = v.tenant_id AND r.id = v.evidence_id"
+                + " JOIN evidence_upload u ON u.tenant_id = v.tenant_id AND u.id = v.upload_id"
                 + " WHERE g.version_id = :v AND :r = ANY (g.requirement_ids) ORDER BY g.seq")
         .param("v", versionId)
         .param("r", requirementId)
         .query((rs, n) -> reading(rs))
+        .list();
+  }
+
+  /** The current accepted evidence of a version per requirement it is mapped to. */
+  public List<EvidenceDirectory.Item> accepted(UUID versionId) {
+    return jdbc.sql(
+            "SELECT m.requirement_id, v.evidence_id, v.version_no, u.file_name, v.trust_level,"
+                + " v.integrity_sha256, v.collected_by, u.created_at,"
+                + " EXISTS (SELECT 1 FROM evidence_reading g WHERE g.tenant_id = m.tenant_id"
+                + "   AND g.evidence_version_id = v.id AND g.version_id = m.version_id"
+                + "   AND m.requirement_id = ANY (g.requirement_ids)) AS read,"
+                + " EXISTS (SELECT 1 FROM evidence_reading g WHERE g.tenant_id = m.tenant_id"
+                + "   AND g.evidence_version_id = v.id AND g.version_id = m.version_id"
+                + "   AND m.requirement_id = ANY (g.requirement_ids)"
+                + "   GROUP BY g.definition_id HAVING count(*) > 1) AS answered_again"
+                + " FROM evidence_mapping m"
+                + " JOIN evidence_version v ON v.tenant_id = m.tenant_id"
+                + "   AND v.id = m.evidence_version_id"
+                + " JOIN evidence_record r ON r.tenant_id = v.tenant_id AND r.id = v.evidence_id"
+                + "   AND r.current_version_no = v.version_no"
+                + " JOIN evidence_upload u ON u.tenant_id = v.tenant_id AND u.id = v.upload_id"
+                + " WHERE m.version_id = :v ORDER BY m.requirement_id, u.created_at DESC, v.id")
+        .param("v", versionId)
+        .query((rs, n) ->
+            new EvidenceDirectory.Item(
+                rs.getString("requirement_id"),
+                rs.getObject("evidence_id", UUID.class),
+                rs.getInt("version_no"),
+                rs.getString("file_name"),
+                rs.getString("trust_level"),
+                rs.getString("integrity_sha256"),
+                rs.getObject("collected_by", UUID.class),
+                rs.getObject("created_at", OffsetDateTime.class),
+                rs.getBoolean("read"),
+                rs.getBoolean("answered_again")))
         .list();
   }
 
@@ -178,7 +217,8 @@ public class ReadingStore {
         List.of((String[]) rs.getArray("procedure_types").getArray()),
         rs.getObject("evidence_date", LocalDate.class),
         rs.getObject("recorded_by", UUID.class),
-        rs.getObject("created_at", OffsetDateTime.class));
+        rs.getObject("created_at", OffsetDateTime.class),
+        rs.getObject("received_at", OffsetDateTime.class));
   }
 
   public void insert(NewReading r) {

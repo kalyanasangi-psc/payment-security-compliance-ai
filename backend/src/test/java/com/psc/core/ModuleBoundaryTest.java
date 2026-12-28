@@ -191,6 +191,17 @@ class ModuleBoundaryTest {
           .haveFullyQualifiedName("com.psc.core.transition.CoreTransitions")
           .because("Core-only dimensions are written for recorded evidence only (G14)");
 
+  /** The remediation status moves with a measure, so only the findings module uses its writes. */
+  @ArchTest
+  static final ArchRule onlyFindingsAndTransitionUseMeasureTransitions =
+      noClasses()
+          .that()
+          .resideOutsideOfPackages("com.psc.core.findings..", "com.psc.core.transition..")
+          .should()
+          .dependOnClassesThat()
+          .haveFullyQualifiedName("com.psc.core.transition.MeasureTransitions")
+          .because("a fix is tracked by exactly one measure (ADR-0025 amendment 3)");
+
   /**
    * Every request mapping declares its authorization: an x-authz action, or (the internal pipeline
    * carve-out, 1.5c) the pipeline identities allowed to call it.
