@@ -29,12 +29,6 @@ export function may(membership: Membership, action: keyof typeof ALLOWED): boole
   return membership.roles.some((role) => roles.includes(role));
 }
 
-/** Whether a person with these roles can be asked for evidence; Core checks it, with their products. */
-export function canOwnRequests(roles: readonly string[]): boolean {
-  const owners: readonly string[] = ALLOWED.createUpload;
-  return roles.some((role) => owners.includes(role));
-}
-
 export const SessionContext = createContext<Membership | undefined>(undefined);
 
 export function useMembership(): Membership {

@@ -951,6 +951,25 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/assessments/{assessmentId}/evidence-request-owners": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                assessmentId: components["parameters"]["AssessmentId"];
+            };
+            cookie?: never;
+        };
+        /** @description Whom createEvidenceRequest and updateEvidenceRequest accept as owner for this assessment: active members who may upload and have access to its product. Partners invited with such a role are among them. Also for a caller limited to single products, so it holds nothing but the id and the email address. Not paged. */
+        get: operations["listEvidenceRequestOwners"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/assessments/{assessmentId}/evidence-requests": {
         parameters: {
             query?: never;
@@ -2120,6 +2139,13 @@ export interface components {
             uploadedByMe: boolean;
             /** Format: date-time */
             createdAt: string;
+        };
+        EvidenceRequestOwnerList: {
+            items: {
+                /** Format: uuid */
+                userId: string;
+                email: string;
+            }[];
         };
         EvidenceDefinitionList: {
             items: components["schemas"]["EvidenceDefinition"][];
@@ -4472,6 +4498,29 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["EvidenceDefinitionList"];
+                };
+            };
+            404: components["responses"]["NotFound"];
+        };
+    };
+    listEvidenceRequestOwners: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                assessmentId: components["parameters"]["AssessmentId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Members who can be asked, by email address */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EvidenceRequestOwnerList"];
                 };
             };
             404: components["responses"]["NotFound"];

@@ -1,6 +1,6 @@
 # ADR-0010 — Untrusted content pipeline: quarantine, scanner, microVM parser, independent DLP stage
 
-| Status | **Approved** 2026-11-30 at Checkpoint B (D-03, `planning/APPROVAL_DECISIONS.md`) · rev 3 · amendments 1–3 approved 2026-12-07, amendment 4 on 2026-12-10, amendment 5 on 2026-12-24, amendments 6–14 on 2026-12-25, amendments 15–16 on 2026-12-28 |
+| Status | **Approved** 2026-11-30 at Checkpoint B (D-03, `planning/APPROVAL_DECISIONS.md`) · rev 3 · amendments 1–3 approved 2026-12-07, amendment 4 on 2026-12-10, amendment 5 on 2026-12-24, amendments 6–14 on 2026-12-25, amendments 15–17 on 2026-12-28 |
 |---|---|
 | Sources | P07-S35, P09-S49, C-06, C-07, R-06 |
 
@@ -560,5 +560,17 @@ of the same user can read the keys. There is no certificate revocation. While th
 7. **A reason with forbidden data is refused,** not cleaned.
 
 **Residuals.** No reminders and no history of a request except the audit trail, which has the changes but not the reason's text. The reason is
-checked with the rules Core has for logs and names (`logScrub`); key files in JSON, EMV data and long random strings are not among them. Who is
-responsible for single products only cannot choose an owner in the portal, because Core lists the members to those with the whole company.
+checked with the rules Core has for logs and names (`logScrub`); key files in JSON, EMV data and long random strings are not among them.
+
+## Amendment 17 — Whom a manager can ask (approved 2026-12-28)
+
+| Status | **Approved** 2026-12-28 by the product owner |
+|---|---|
+| Applies to | `listEvidenceRequestOwners` |
+
+Administrators and compliance managers, also those limited to single products, see the active members who may upload for the assessment's product: id
+and email address, no roles or scope. It is the same check that accepts an owner. Partners who were invited with such a role are among them. The full member list stays with those who have
+the whole company.
+
+**Residual.** The address is the one that the person's identity provider sent at the last sign-in, verified or not, and the list does not mark
+unverified addresses or partners. A wrong address could misdirect a request; it gives nobody access.

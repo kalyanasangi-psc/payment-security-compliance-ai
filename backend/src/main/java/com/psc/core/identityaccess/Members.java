@@ -1,6 +1,7 @@
 package com.psc.core.identityaccess;
 
 import com.psc.core.shared.security.Role;
+import java.util.List;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
@@ -20,6 +21,12 @@ public interface Members {
       return tenantWide || productIds.contains(productId);
     }
   }
+
+  /** A member with the address to tell them apart by. */
+  record Contact(Member member, String email) {}
+
+  /** The active members with one of the roles and access to the product, by email. */
+  List<Contact> activeContacts(UUID productId, Set<Role> roles);
 
   /** The user's active membership in the active tenant, if any. */
   Optional<Member> activeMember(UUID userId);

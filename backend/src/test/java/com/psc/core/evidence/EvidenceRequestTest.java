@@ -24,6 +24,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import org.junit.jupiter.api.BeforeEach;
@@ -217,11 +218,52 @@ class EvidenceRequestTest extends IntegrationTest {
             other.manager.userId(),
             UUID.randomUUID())) {
       refused(ask(world.manager, ENC, owner, DUE, false), 422, "OWNER_NOT_ELIGIBLE");
+      assertThat(owners(world.manager)).doesNotContain(owner.toString());
     }
     String id = asked(ENC, contributor);
     refused(
         change(id, Map.of("ownerUserId", auditor.userId().toString())), 422, "OWNER_NOT_ELIGIBLE");
     assertThat(list(world.manager).size()).isEqualTo(1);
+  }
+
+  private List<String> owners(Actor by) {
+    JsonNode body = ok(by.browser().get(ownersPath()));
+    OpenApiSchemas.assertValidResponse("listEvidenceRequestOwners", "200", body);
+    List<String> ids = new ArrayList<>();
+    body.path("items").forEach(i -> ids.add(i.path("userId").asString()));
+    return ids;
+  }
+
+  private String ownersPath() {
+    return "/api/v1/assessments/" + assessmentId + "/evidence-request-owners";
+  }
+
+  /** The colleagues a manager of one product may see: whom they can ask, by email, no more. */
+  @Test
+  void managersOfTheProductSeeWhomTheyCanAsk() throws Exception {
+    Actor limited = world.actor("compliance_manager");
+    Fixtures.scopeToProducts(limited.userId(), world.productId);
+    Actor colleague = world.actor("evidence_contributor");
+    Fixtures.scopeToProducts(colleague.userId(), world.productId);
+    assertThat(limited.browser().get("/api/v1/memberships").statusCode()).isEqualTo(403);
+    assertThat(owners(limited))
+        .isEqualTo(owners(world.manager))
+        .contains(
+            limited.userId().toString(),
+            colleague.userId().toString(),
+            contributor.userId().toString());
+    for (JsonNode item : ok(limited.browser().get(ownersPath())).path("items")) {
+      assertThat(item.propertyNames()).containsExactlyInAnyOrder("userId", "email");
+      assertThat(item.path("email").asString()).contains("@");
+    }
+
+    for (Actor by : List.of(contributor, world.assessor, world.owner)) {
+      assertThat(by.browser().get(ownersPath()).statusCode()).isEqualTo(403);
+    }
+    Fixtures.scopeToProducts(limited.userId(), UUID.randomUUID().toString());
+    assertThat(limited.browser().get(ownersPath()).statusCode()).isEqualTo(404);
+    AssessmentWorld other = new AssessmentWorld(port, artifacts, "sds-1");
+    assertThat(other.manager.browser().get(ownersPath()).statusCode()).isEqualTo(404);
   }
 
   @Test
@@ -261,6 +303,12 @@ class EvidenceRequestTest extends IntegrationTest {
       int upload = EvidenceFlow.create(actor, assessmentId, "SDS-1.1").statusCode();
       int owner = change(id, Map.of("ownerUserId", actor.userId().toString())).statusCode();
       assertThat(owner).as(role).isEqualTo(upload == 201 ? 200 : 422);
+      assertThat(actor.browser().get(ownersPath()).statusCode())
+          .as(role)
+          .isEqualTo(Set.of("org_admin", "compliance_manager").contains(role) ? 200 : 403);
+      assertThat(owners(world.manager).contains(actor.userId().toString()))
+          .as(role)
+          .isEqualTo(upload == 201);
     }
   }
 
