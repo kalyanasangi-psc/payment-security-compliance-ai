@@ -41,11 +41,48 @@ class CoreTransitionService implements CoreTransitions {
 
   @Override
   @Transactional(propagation = Propagation.MANDATORY)
+  public boolean expectsEvidence(UUID versionId, String requirementId) {
+    return store
+        .read(versionId, requirementId)
+        .filter(s -> !"not_applicable".equals(s.applicability()))
+        .isPresent();
+  }
+
+  @Override
+  @Transactional(propagation = Propagation.MANDATORY)
   public void lock(VersionContext version, String requirementId) {
     if (store.lockVersionShared(version.versionId())) {
       throw ApiException.conflict("VERSION_IMMUTABLE", "The assessment version is closed");
     }
     store.lockRow(version.versionId(), requirementId);
+  }
+
+  @Override
+  @Transactional(propagation = Propagation.MANDATORY)
+  public boolean recordEvidenceRequested(
+      VersionContext version, String requirementId, UUID requestedBy) {
+    lock(version, requirementId);
+    CurrentStatus current =
+        store.read(version.versionId(), requirementId).orElseThrow(ApiException::notFound);
+    if (!"not_requested".equals(current.evidenceCollection())) {
+      return false;
+    }
+    transitions.propose(
+        "recordEvidenceRequested",
+        version,
+        requirementId,
+        new Proposal(
+            Dimension.EVIDENCE_COLLECTION,
+            "requested",
+            "Evidence requested from a member",
+            List.of(),
+            Source.CORE,
+            requestedBy,
+            List.of(),
+            false),
+        current.rowVersion(),
+        null);
+    return true;
   }
 
   @Override

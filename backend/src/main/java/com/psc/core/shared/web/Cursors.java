@@ -1,6 +1,7 @@
 package com.psc.core.shared.web;
 
 import java.nio.charset.StandardCharsets;
+import java.time.LocalDate;
 import java.time.OffsetDateTime;
 import java.time.format.DateTimeParseException;
 import java.util.Base64;
@@ -75,6 +76,29 @@ public final class Cursors {
         throw invalid(); // Java reads years that PostgreSQL refuses.
       }
       return new TimeKey(time, UUID.fromString(parts[1]));
+    } catch (DateTimeParseException | IllegalArgumentException e) {
+      throw invalid();
+    }
+  }
+
+  /** The last row of a page ordered by date and id. */
+  public record DateKey(LocalDate date, UUID id) {}
+
+  public static Optional<DateKey> decodeDateKey(String cursor) {
+    return decode(cursor).map(Cursors::parseDateKey);
+  }
+
+  private static DateKey parseDateKey(String value) {
+    String[] parts = value.split("\\|", -1);
+    if (parts.length != 2) {
+      throw invalid();
+    }
+    try {
+      LocalDate date = LocalDate.parse(parts[0]);
+      if (date.getYear() < 1970 || date.getYear() > 9999) {
+        throw invalid();
+      }
+      return new DateKey(date, UUID.fromString(parts[1]));
     } catch (DateTimeParseException | IllegalArgumentException e) {
       throw invalid();
     }

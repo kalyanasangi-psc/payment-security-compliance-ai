@@ -145,15 +145,28 @@ Pre-requisites still open: B-03 launch geography (needed for 1.7), ADR-0014 IaC 
 - Deleting the L3 branch after #18 closed #19 instead of retargeting it, because the repository does not delete merged branches automatically. The branch was restored, #19 reopened and retargeted to `main`, and its CI re-run passed before the merge.
 - For the later PRs, each next PR was retargeted to `main` before its base branch was deleted. All 1.7 branches are deleted.
 
-### Milestone M1 — Evidence, part 1 (upload): **In review (2026-12-28)**
+### Milestone M1 — Evidence, part 2 (requests): **In review (2026-12-28)**
+
+- **Works:** a manager asks a colleague for evidence the pack defines, with a due date; the colleague sees their requests and uploads for one; the manager
+  sees what arrived and closes, blocks or hands over the request. Calls `listEvidenceDefinitions`, `createEvidenceRequest`, `listEvidenceRequests`,
+  `updateEvidenceRequest`; `createUpload` takes `evidenceRequestId`. Migration V26 only adds (ADR-0010 amendment 16).
+- **"Collected" is not "sufficient":** it says that nothing more is expected. The requirement itself stays "partially collected" until M2.
+- **First automated browser test:** `make local-check` uses the product in Google Chrome, partly with the keyboard only. Not in CI.
+- **Review:** independent, one round: nothing critical or high, 3 medium and 10 low; fixed or recorded as residuals in amendment 16. Two deliberate faults
+  (owner's product access not checked, request of another assessment accepted) turned tests red.
+- **Requirements:** FR-EVP-04; FR-EVP-03 for requests made by hand. FR-EVP-01 (planning for all requirements) follows after M2.
+- **Open:** a manager responsible for single products only cannot choose an owner in the portal: Core shows colleagues' names only to those with the
+  whole company. Showing eligible colleagues to them needs a decision of the product owner.
+
+### Milestone M1 — Evidence, part 1 (upload): **Merged 2026-12-28 (PR #88, `c3adb5d`)**
 
 - **Works:** in the portal, choose requirements and a file, watch its checks, and open the record of what was accepted. New call `listUploads`.
 - **Local evidence service** (`pipeline/local_service.py`, started by `make local`): takes the form Core signed and runs the real stages against Core
   over mutual TLS (ADR-0010 amendment 15). Not used on AWS.
 - **"Checks passed" is not "sufficient":** a person decides that in M2. The content of a record cannot be opened yet.
 - **Review:** independent, one round: nothing critical or high, 1 medium and 8 low, all fixed. Two deliberate faults (signature ignored, contributor filter left out) turned tests red.
-- **Requirements:** FR-ING-06 (warning before an upload); FR-ING-01 and FR-PROV-01 now have a screen. FR-EVP-04 stays open until part 2.
-- **Open:** evidence requests (part 2); an automated browser test (part 2); on AWS the portal's content rules must also allow the upload bucket (M8).
+- **Requirements:** FR-ING-06 (warning before an upload); FR-ING-01 and FR-PROV-01 now have a screen. FR-EVP-04 follows in part 2.
+- **Open:** on AWS the portal's content rules must also allow the upload bucket (M8).
 
 ### Milestone M0 — Local start and first portal screens: **Merged 2026-12-28 (PR #87, `72e510a`)**
 

@@ -6,7 +6,7 @@ export type Loaded<T> =
   | { status: "failed"; error: ApiError; reload: () => void }
   | { status: "ready"; data: T; reload: () => void };
 
-function asApiError(error: unknown): ApiError {
+export function asApiError(error: unknown): ApiError {
   return error instanceof ApiError ? error : new ApiError(0, "UNEXPECTED", "Something went wrong.");
 }
 
@@ -14,13 +14,13 @@ function asApiError(error: unknown): ApiError {
  * Loads `path`; `reload` loads it again, and what is shown stays until the new answer is there, so
  * that nobody loses their place. An answer for an earlier path is ignored.
  */
-export function useLoad<T>(path: string): Loaded<T> {
+export function useLoad<T>(path: string, load: (path: string, signal: AbortSignal) => Promise<T> = get): Loaded<T> {
   const [round, setRound] = useState(0);
   const key = `${String(round)} ${path}`;
   const [result, setResult] = useState<{ key: string; path?: string; data?: T; error?: ApiError }>({ key: "" });
   useEffect(() => {
     const abort = new AbortController();
-    get<T>(path, abort.signal).then(
+    load(path, abort.signal).then(
       (data) => {
         if (!abort.signal.aborted) setResult({ key, path, data });
       },
@@ -31,7 +31,7 @@ export function useLoad<T>(path: string): Loaded<T> {
     return () => {
       abort.abort();
     };
-  }, [key, path]);
+  }, [key, path, load]);
   const reload = useCallback(() => {
     setRound((n) => n + 1);
   }, []);
@@ -43,6 +43,23 @@ export function useLoad<T>(path: string): Loaded<T> {
 interface Page<T> {
   items: T[];
   nextCursor?: string | null;
+}
+
+async function everyPage(path: string, signal: AbortSignal): Promise<unknown[]> {
+  const items: unknown[] = [];
+  let cursor: string | null | undefined;
+  do {
+    const next = cursor ? `&cursor=${encodeURIComponent(cursor)}` : "";
+    const page = await get<Page<unknown>>(`${path}?limit=200${next}`, signal);
+    items.push(...page.items);
+    cursor = page.nextCursor;
+  } while (cursor);
+  return items;
+}
+
+/** All items of a list, for looking something up in it. */
+export function useAll<T>(path: string): Loaded<T[]> {
+  return useLoad(path, everyPage) as Loaded<T[]>;
 }
 
 export interface Pages<T> {

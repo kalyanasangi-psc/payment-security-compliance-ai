@@ -66,9 +66,6 @@ class EvidenceController {
   public ResponseEntity<Object> createUpload(
       @RequestHeader("Idempotency-Key") UUID key, @RequestBody JsonNode raw) {
     NewUpload body = bodies.bind(raw, NewUpload.class);
-    if (body.evidenceRequestId() != null) {
-      throw EvidenceService.evidenceRequestsNotAvailable();
-    }
     // The idempotency record keeps only the upload id; the presigned POST is never stored.
     ResponseEntity<Object> stored =
         idempotency.execute(
@@ -82,7 +79,8 @@ class EvidenceController {
                     body.requirementIds(),
                     body.fileName(),
                     body.contentType(),
-                    body.sizeBytes()));
+                    body.sizeBytes(),
+                    body.evidenceRequestId()));
     return ResponseEntity.status(HttpStatus.CREATED)
         .body(evidence.presigned(evidence.uploadIdOf(stored.getBody())));
   }

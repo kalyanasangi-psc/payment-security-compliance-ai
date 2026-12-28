@@ -932,6 +932,25 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/assessments/{assessmentId}/evidence-definitions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                assessmentId: components["parameters"]["AssessmentId"];
+            };
+            cookie?: never;
+        };
+        /** @description What the assessment's pinned pack version asks for (FR-EVP-01/03). Requirements approved as not applicable are left out, and definitions without any other requirement. A member whose only role is evidence contributor gets no counts. */
+        get: operations["listEvidenceDefinitions"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/assessments/{assessmentId}/evidence-requests": {
         parameters: {
             query?: never;
@@ -941,9 +960,11 @@ export interface paths {
             };
             cookie?: never;
         };
+        /** @description Requests of the assessment by due date. A member whose only role is evidence contributor gets the requests assigned to them (FR-EVP-04). */
         get: operations["listEvidenceRequests"];
         put?: never;
-        post?: never;
+        /** @description Asks a member for evidence the pack defines. The owner is an active member who may upload and has access to the product (422 OWNER_NOT_ELIGIBLE). One open request per definition (409 REQUEST_ALREADY_OPEN). With accepted evidence for these requirements the caller must confirm (409 EVIDENCE_EXISTS, FR-EVP-03). */
+        post: operations["createEvidenceRequest"];
         delete?: never;
         options?: never;
         head?: never;
@@ -965,6 +986,7 @@ export interface paths {
         delete?: never;
         options?: never;
         head?: never;
+        /** @description Changes owner, due date or status. If-Match carries the request's `etag`. `collected` needs an accepted file and says only that nothing more is expected, not that the evidence is sufficient. `blocked` needs a reason. `requested` opens the request again; with accepted files its status is then `partially_collected`. */
         patch: operations["updateEvidenceRequest"];
         trace?: never;
     };
@@ -2099,16 +2121,62 @@ export interface components {
             /** Format: date-time */
             createdAt: string;
         };
+        EvidenceDefinitionList: {
+            items: components["schemas"]["EvidenceDefinition"][];
+        };
+        EvidenceDefinition: {
+            definitionId: string;
+            title: string;
+            requirementIds: string[];
+            evidenceType: string;
+            frequency: string;
+            validityDays: number;
+            /** @description Accepted evidence mapped to any of these requirements */
+            acceptedEvidence: number | null;
+            /** @description True while a request for it is open */
+            requested: boolean | null;
+        };
+        EvidenceRequestPage: {
+            items: components["schemas"]["EvidenceRequest"][];
+            nextCursor: string | null;
+        };
         EvidenceRequest: {
             /** Format: uuid */
             evidenceRequestId: string;
             definitionId: string;
+            /** @description From the pack; null when the pack fails its integrity check */
+            title: string | null;
             requirementIds: string[];
             /** Format: uuid */
-            ownerUserId?: string | null;
+            ownerUserId: string;
+            ownedByMe: boolean;
             /** Format: date */
-            dueDate?: string | null;
-            status: components["schemas"]["collectionStatus"];
+            dueDate: string;
+            /** @enum {unknown} */
+            status: "requested" | "partially_collected" | "collected" | "blocked";
+            blockedReason: string | null;
+            acceptedUploads: number;
+            /** @description True when it belongs to an earlier or closed version; it can no longer be answered or changed */
+            versionClosed: boolean;
+            /** Format: date-time */
+            createdAt: string;
+            etag: string;
+        };
+        TenantMemberPage: {
+            items: components["schemas"]["TenantMember"][];
+            nextCursor?: string | null;
+        };
+        TenantMember: {
+            /** Format: uuid */
+            membershipId: string;
+            /** Format: uuid */
+            userId: string;
+            email: string;
+            kind: string;
+            roles: string[];
+            /** Format: date-time */
+            validTo?: string | null;
+            activeCredentials?: number;
         };
         Connection: {
             /** Format: uuid */
@@ -2599,6 +2667,15 @@ export interface components {
         };
         /** @description Not found in caller scope */
         NotFound: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/problem+json": components["schemas"]["Problem"];
+            };
+        };
+        /** @description Well-formed but refused; `code` says why */
+        Unprocessable: {
             headers: {
                 [name: string]: unknown;
             };
@@ -3211,7 +3288,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": Record<string, never>;
+                    "application/json": components["schemas"]["TenantMemberPage"];
                 };
             };
         };
@@ -4274,7 +4351,7 @@ export interface operations {
                     sizeBytes: number;
                     /**
                      * Format: uuid
-                     * @description Not accepted until evidence planning exists; a request with it is refused with 422 EVIDENCE_REQUESTS_NOT_AVAILABLE.
+                     * @description The request this file answers. It belongs to the same assessment version and covers the requirement ids (422 REQUEST_MISMATCH), and it is not collected (409 REQUEST_CLOSED).
                      */
                     evidenceRequestId?: string;
                 };
@@ -4377,6 +4454,29 @@ export interface operations {
             404: components["responses"]["NotFound"];
         };
     };
+    listEvidenceDefinitions: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                assessmentId: components["parameters"]["AssessmentId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Evidence definitions, in the pack's order */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EvidenceDefinitionList"];
+                };
+            };
+            404: components["responses"]["NotFound"];
+        };
+    };
     listEvidenceRequests: {
         parameters: {
             query?: {
@@ -4397,12 +4497,53 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
+                    "application/json": components["schemas"]["EvidenceRequestPage"];
+                };
+            };
+            404: components["responses"]["NotFound"];
+        };
+    };
+    createEvidenceRequest: {
+        parameters: {
+            query?: never;
+            header: {
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+                "X-CSRF-Token": components["parameters"]["CsrfToken"];
+            };
+            path: {
+                assessmentId: components["parameters"]["AssessmentId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    definitionId: components["schemas"]["identifier"];
+                    /** Format: uuid */
+                    ownerUserId: string;
+                    /** Format: date */
+                    dueDate: string;
+                    /** @default false */
+                    despiteExistingEvidence?: boolean;
+                };
+            };
+        };
+        responses: {
+            /** @description Requested */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
                     "application/json": {
-                        items: components["schemas"]["EvidenceRequest"][];
-                        nextCursor?: string | null;
+                        /** Format: uuid */
+                        evidenceRequestId: string;
                     };
                 };
             };
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["Unprocessable"];
         };
     };
     updateEvidenceRequest: {
@@ -4424,6 +4565,9 @@ export interface operations {
                     ownerUserId?: string;
                     /** Format: date */
                     dueDate?: string;
+                    /** @enum {unknown} */
+                    status?: "requested" | "collected" | "blocked";
+                    blockedReason?: string;
                 };
             };
         };
@@ -4437,7 +4581,10 @@ export interface operations {
                     "application/json": components["schemas"]["EvidenceRequest"];
                 };
             };
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
             412: components["responses"]["PreconditionFailed"];
+            422: components["responses"]["Unprocessable"];
         };
     };
     createSignedExport: {

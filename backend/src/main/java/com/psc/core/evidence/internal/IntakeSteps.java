@@ -9,6 +9,7 @@ import com.psc.core.evidence.EvidenceIntake.RejectionStage;
 import com.psc.core.evidence.EvidenceIntake.Result;
 import com.psc.core.evidence.EvidenceIntake.Transformation;
 import com.psc.core.evidence.EvidenceIntake.Verdict;
+import com.psc.core.evidence.internal.persistence.EvidenceRequestStore;
 import com.psc.core.evidence.internal.persistence.EvidenceStore;
 import com.psc.core.evidence.internal.persistence.EvidenceStore.NewVersion;
 import com.psc.core.evidence.internal.persistence.EvidenceStore.Upload;
@@ -68,6 +69,7 @@ class IntakeSteps {
       Set.of("parse", "ocr", "redact", "normalize", "chunk", "embed");
 
   private final EvidenceStore store;
+  private final EvidenceRequestStore requests;
   private final VersionLookup versions;
   private final CoreTransitions transitions;
   private final Outbox outbox;
@@ -76,12 +78,14 @@ class IntakeSteps {
 
   IntakeSteps(
       EvidenceStore store,
+      EvidenceRequestStore requests,
       VersionLookup versions,
       CoreTransitions transitions,
       Outbox outbox,
       AuditLog audit,
       JsonMapper json) {
     this.store = store;
+    this.requests = requests;
     this.versions = versions;
     this.transitions = transitions;
     this.outbox = outbox;
@@ -217,6 +221,19 @@ class IntakeSteps {
             u.uploadedBy(),
             json.writeValueAsString(provenance(u, cleaned))));
     store.markAccepted(uploadId, cleaned.rulesetVersion(), evidenceId);
+    if (u.evidenceRequestId() != null) {
+      if (requests.uploadAccepted(u.evidenceRequestId())) {
+        audit.record(
+            "evidenceRequestAnswered",
+            AuditOutcome.SUCCESS,
+            "evidence_request",
+            u.evidenceRequestId().toString(),
+            Map.of(
+                "previousStatus", "requested",
+                "status", "partially_collected",
+                "uploadId", uploadId.toString()));
+      }
+    }
     for (String requirementId : u.requirementIds()) {
       store.insertMapping(versionRowId, version.versionId(), requirementId);
       transitions.recordEvidenceCollected(version, requirementId, List.of(evidenceId));
@@ -228,6 +245,9 @@ class IntakeSteps {
         List.of(u.assessmentId().toString(), version.versionId().toString()));
     Map<String, String> details = new LinkedHashMap<>();
     details.put("evidenceId", evidenceId.toString());
+    if (u.evidenceRequestId() != null) {
+      details.put("evidenceRequestId", u.evidenceRequestId().toString());
+    }
     details.put("trustLevel", TrustLevels.MANUAL_UPLOAD);
     details.put("dlpOutcome", cleaned.dlpOutcome().name().toLowerCase(Locale.ROOT));
     details.put("dlpRulesetVersion", cleaned.rulesetVersion());

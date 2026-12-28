@@ -144,15 +144,15 @@ class EvidenceUploadTest extends IntegrationTest {
                 "/api/v1/evidence/uploads",
                 EvidenceFlow.body(assessmentId, List.of("SDS-1.1"), 209_715_201L));
     problem(big, 400);
-    // Evidence requests do not exist yet: 422.
+    // An evidence request nobody made: 404.
     String withRequest =
         EvidenceFlow.body(assessmentId, List.of("SDS-1.1"), SIZE)
             .replaceFirst("\\}$", ",\"evidenceRequestId\":\"" + UUID.randomUUID() + "\"}");
     assertThat(
-            problem(m.browser().post("/api/v1/evidence/uploads", withRequest), 422)
+            problem(m.browser().post("/api/v1/evidence/uploads", withRequest), 404)
                 .path("code")
                 .asString())
-        .isEqualTo("EVIDENCE_REQUESTS_NOT_AVAILABLE");
+        .isEqualTo("NOT_FOUND");
     // A tenant value in the body is not accepted (additionalProperties: false).
     String withTenant =
         EvidenceFlow.body(assessmentId, List.of("SDS-1.1"), SIZE)

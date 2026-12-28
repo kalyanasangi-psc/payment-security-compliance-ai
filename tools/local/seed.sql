@@ -24,6 +24,7 @@ FROM (VALUES
   ('10000000-0000-4000-8000-000000000012', 'blue-river', 'manager@blue-river.example.test', 'compliance_manager'),
   ('10000000-0000-4000-8000-000000000013', 'blue-river', 'assessor@blue-river.example.test', 'internal_assessor'),
   ('10000000-0000-4000-8000-000000000014', 'blue-river', 'auditor@blue-river.example.test', 'readonly_auditor'),
+  ('10000000-0000-4000-8000-000000000015', 'blue-river', 'contributor@blue-river.example.test', 'evidence_contributor'),
   ('20000000-0000-4000-8000-000000000011', 'cedar', 'admin@cedar.example.test', 'org_admin')
 ) AS i (id, idp_key, email, role)
 JOIN identity_provider p ON p.idp_key = i.idp_key AND p.issuer = 'http://localhost:8090/local'

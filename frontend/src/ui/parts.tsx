@@ -83,6 +83,25 @@ export function TextField(props: { label: string; value: string; onChange: (valu
   );
 }
 
+export function DateField(props: { label: string; value: string; min?: string; onChange: (value: string) => void }) {
+  const id = useId();
+  return (
+    <div className="field">
+      <label htmlFor={id}>{props.label}</label>
+      <input
+        id={id}
+        type="date"
+        required
+        min={props.min}
+        value={props.value}
+        onChange={(e) => {
+          props.onChange(e.target.value);
+        }}
+      />
+    </div>
+  );
+}
+
 export function SelectField(props: {
   label: string;
   value: string;

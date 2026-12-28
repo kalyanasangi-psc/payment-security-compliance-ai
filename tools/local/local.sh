@@ -83,7 +83,7 @@ check_machine() {
   done
   [[ -x $JAVA_HOME/bin/java ]] || die "Java 25 is missing"
   need_docker
-  [[ -d frontend/node_modules ]] || (cd frontend && npm ci --no-fund --no-audit)
+  [[ -d frontend/node_modules/playwright-core ]] || (cd frontend && npm ci --no-fund --no-audit)
   if [[ $CMD == check ]] && { running psc-local-db || running psc-local-signin || running psc-local-clamav; }; then
     die "stop the local product first (make local-stop)"
   fi
@@ -277,6 +277,11 @@ case $CMD in
     start
     say "Checking"
     python3 -I tools/local/check.py
+    if [[ -d "/Applications/Google Chrome.app" ]] || command -v google-chrome >/dev/null; then
+      node tools/local/browser.mjs
+    else
+      die "Google Chrome is needed for the browser check"
+    fi
     ;;
   stop)
     need_docker

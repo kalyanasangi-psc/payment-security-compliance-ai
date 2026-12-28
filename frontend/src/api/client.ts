@@ -117,15 +117,20 @@ async function csrf(): Promise<string> {
  * A state-changing request. The caller keeps `idempotencyKey` for as long as it repeats the same
  * request, so that a lost answer never creates something twice.
  */
-export async function post<T>(path: string, body: unknown, idempotencyKey: string): Promise<T> {
+export function post<T>(path: string, body: unknown, idempotencyKey: string): Promise<T> {
+  return change<T>("POST", path, body, { "Idempotency-Key": idempotencyKey });
+}
+
+/** Changes what was read with `etag`; Core refuses it (412) if someone else changed it since. */
+export function patch<T>(path: string, body: unknown, etag: string): Promise<T> {
+  return change<T>("PATCH", path, body, { "If-Match": etag });
+}
+
+async function change<T>(method: string, path: string, body: unknown, headers: Record<string, string>): Promise<T> {
   const attempt = async (): Promise<Response> =>
     send(path, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        "Idempotency-Key": idempotencyKey,
-        "X-CSRF-Token": await csrf(),
-      },
+      method,
+      headers: { ...headers, "Content-Type": "application/json", "X-CSRF-Token": await csrf() },
       body: JSON.stringify(body),
     });
   let response: Response;

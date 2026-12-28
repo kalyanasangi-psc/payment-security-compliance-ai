@@ -149,6 +149,12 @@ public enum Action {
           EVIDENCE_CONTRIBUTOR,
           INTERNAL_ASSESSOR),
       false),
+  LIST_EVIDENCE_DEFINITIONS("listEvidenceDefinitions", Access.ROLES, Roles.TENANT, false),
+  LIST_EVIDENCE_REQUESTS("listEvidenceRequests", Access.ROLES, Roles.TENANT, false),
+  CREATE_EVIDENCE_REQUEST(
+      "createEvidenceRequest", Access.ROLES, Set.of(ORG_ADMIN, COMPLIANCE_MANAGER), false),
+  UPDATE_EVIDENCE_REQUEST(
+      "updateEvidenceRequest", Access.ROLES, Set.of(ORG_ADMIN, COMPLIANCE_MANAGER), false),
   LIST_UPLOADS("listUploads", Access.ROLES, Roles.TENANT, false),
   GET_UPLOAD_STATUS("getUploadStatus", Access.ROLES, Roles.TENANT, false),
   GET_EVIDENCE_RECORD("getEvidenceRecord", Access.ROLES, Roles.TENANT, false),

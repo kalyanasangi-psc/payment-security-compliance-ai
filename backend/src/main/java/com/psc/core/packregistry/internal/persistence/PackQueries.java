@@ -103,6 +103,30 @@ public class PackQueries {
         .list();
   }
 
+  public List<PackCatalogue.EvidenceDefinition> evidenceDefinitions(UUID packVersionId) {
+    return jdbc
+        .sql(
+            "SELECT content::text FROM pack_artefact WHERE pack_version_id = :v"
+                + " AND kind = 'evidence-definition' ORDER BY path")
+        .param("v", packVersionId)
+        .query(String.class)
+        .list()
+        .stream()
+        .flatMap(content -> Json.parse(content).path("definitions").valueStream())
+        .map(d ->
+            new PackCatalogue.EvidenceDefinition(
+                d.path("definitionId").asString(),
+                d.path("title").asString(d.path("definitionId").asString()),
+                d.path("requirementIds")
+                    .valueStream()
+                    .map(tools.jackson.databind.JsonNode::asString)
+                    .toList(),
+                d.path("evidenceType").asString(),
+                d.path("frequency").asString(),
+                d.path("validityDays").asInt()))
+        .toList();
+  }
+
   public Optional<PackCatalogue.Requirement> requirement(UUID packVersionId, String requirementId) {
     List<PackCatalogue.Procedure> procedures =
         jdbc.sql(

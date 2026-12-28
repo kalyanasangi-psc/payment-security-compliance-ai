@@ -60,6 +60,23 @@ public interface PackCatalogue {
     }
   }
 
+  /** Evidence a pack asks for; {@code requirementIds} are requirements of its catalogue. */
+  record EvidenceDefinition(
+      String definitionId,
+      String title,
+      List<String> requirementIds,
+      String evidenceType,
+      String frequency,
+      int validityDays) {
+
+    public EvidenceDefinition {
+      requirementIds = List.copyOf(requirementIds);
+    }
+  }
+
+  /** What a verified pack version asks for, in the pack's order. */
+  List<EvidenceDefinition> evidenceDefinitions(UUID packVersionId);
+
   /** True when the active tenant is entitled to the pack. */
   boolean entitled(String packId);
 

@@ -12,6 +12,7 @@ export function AssessmentLayout() {
           Overview
         </NavLink>
         <NavLink to={`${base}/evidence`}>Evidence</NavLink>
+        <NavLink to={`${base}/requests`}>Evidence requests</NavLink>
       </nav>
       <Outlet />
     </>

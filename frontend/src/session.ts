@@ -12,6 +12,8 @@ const ALLOWED = {
   createProduct: ["org_admin", "compliance_manager"],
   createEnvironment: ["org_admin", "compliance_manager", "product_owner", "security_manager"],
   createAssessment: ["org_admin", "compliance_manager", "product_owner", "security_manager"],
+  createEvidenceRequest: ["org_admin", "compliance_manager"],
+  updateEvidenceRequest: ["org_admin", "compliance_manager"],
   createUpload: [
     "org_admin",
     "compliance_manager",
@@ -25,6 +27,12 @@ const ALLOWED = {
 export function may(membership: Membership, action: keyof typeof ALLOWED): boolean {
   const roles: readonly string[] = ALLOWED[action];
   return membership.roles.some((role) => roles.includes(role));
+}
+
+/** Whether a person with these roles can be asked for evidence; Core checks it, with their products. */
+export function canOwnRequests(roles: readonly string[]): boolean {
+  const owners: readonly string[] = ALLOWED.createUpload;
+  return roles.some((role) => owners.includes(role));
 }
 
 export const SessionContext = createContext<Membership | undefined>(undefined);
