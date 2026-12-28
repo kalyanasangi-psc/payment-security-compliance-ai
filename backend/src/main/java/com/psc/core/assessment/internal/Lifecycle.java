@@ -45,12 +45,17 @@ final class Lifecycle {
 
   private Lifecycle() {}
 
+  /** The states that may follow, in the order they are offered. */
+  static List<String> next(String from) {
+    return EDGES.getOrDefault(from, List.of());
+  }
+
   static boolean known(String state) {
     return EDGES.containsKey(state);
   }
 
   /** True for an edge of the state machine (cancellation is checked separately). */
   static boolean edge(String from, String to) {
-    return EDGES.getOrDefault(from, List.of()).contains(to);
+    return next(from).contains(to);
   }
 }

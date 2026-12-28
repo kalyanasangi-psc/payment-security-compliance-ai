@@ -1,0 +1,58 @@
+{
+  "description": "Step-up digests (ADR-0032 section 4) that Core and the portal must both compute.",
+  "cases": [
+    {
+      "action": "decideReview",
+      "resourceType": "review_task",
+      "resourceId": "7b0e7d3e-0000-4000-8000-000000000001",
+      "body": {
+        "ifMatch": "\"rt-3\"",
+        "request": {
+          "rationale": "Line one\nQuote \" and \\ and tab\t, ünïcode 漢字 😀 </script>",
+          "decision": "approve"
+        }
+      },
+      "digest": "91d7bfa145c36733271f52a2817e3961a7562675796adb33a1cb9737c33c5c80"
+    },
+    {
+      "action": "requestCompletion",
+      "resourceType": "assessment",
+      "resourceId": "7b0e7d3e-0000-4000-8000-000000000002",
+      "body": {
+        "request": {},
+        "ifMatch": "\"av-1-9\""
+      },
+      "digest": "98cf2c3eb416b5b25cba6a5f7798029fd6d8a418b361458b313924a9b6509eec"
+    },
+    {
+      "action": "revokeWebAuthnCredential",
+      "resourceType": "webauthn_credential",
+      "resourceId": "7b0e7d3e-0000-4000-8000-000000000003",
+      "body": {},
+      "digest": "519d38cccb3275d2f689fccd9d80232f1b24106f63acfad228858ccb4f34080c"
+    },
+    {
+      "action": "registerWebAuthnCredential",
+      "resourceType": "webauthn_credential",
+      "resourceId": "7b0e7d3e-0000-4000-8000-000000000004",
+      "body": {
+        "registrationId": "r",
+        "label": null,
+        "credential": {
+          "type": "public-key",
+          "response": {
+            "transports": [
+              "internal",
+              "hybrid"
+            ],
+            "publicKeyAlgorithm": -7
+          },
+          "clientExtensionResults": {},
+          "Zeta": true,
+          "alpha": false
+        }
+      },
+      "digest": "64367b1083319756bd9a7e5645061f690df1326dd0bc622e2a55cbb3226ce37b"
+    }
+  ]
+}

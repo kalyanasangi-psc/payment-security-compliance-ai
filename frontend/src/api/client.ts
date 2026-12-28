@@ -10,6 +10,8 @@ export class ApiError extends Error {
     readonly code: string,
     message: string,
     readonly reference: string | undefined = undefined,
+    /** The single reasons of a refusal, by stable code. */
+    readonly reasons: Schemas["Violation"][] = [],
   ) {
     super(message);
     this.name = "ApiError";
@@ -81,10 +83,10 @@ async function problem(response: Response): Promise<ApiError> {
   if (response.headers.get("Content-Type")?.includes("json")) {
     body = ((await response.json().catch(() => null)) ?? {}) as Partial<Schemas["Problem"]>;
   }
-  const violations = (body.violations ?? []).map((v) => v.message).join(" ");
-  const message = [body.detail ?? body.title ?? "The request failed.", violations].filter(Boolean).join(" ");
+  const reasons = (body.violations ?? []).map((v) => ({ code: v.code ?? "", message: v.message ?? "" }));
+  const message = body.detail ?? body.title ?? "The request failed.";
   const code = body.code ?? `HTTP_${String(response.status)}`;
-  return new ApiError(response.status, code, message, body.correlationId);
+  return new ApiError(response.status, code, message, body.correlationId, reasons);
 }
 
 export async function get<T>(path: string, signal?: AbortSignal): Promise<T> {
@@ -117,8 +119,17 @@ async function csrf(): Promise<string> {
  * A state-changing request. The caller keeps `idempotencyKey` for as long as it repeats the same
  * request, so that a lost answer never creates something twice.
  */
-export function post<T>(path: string, body: unknown, idempotencyKey: string): Promise<T> {
-  return change<T>("POST", path, body, { "Idempotency-Key": idempotencyKey });
+export function post<T>(
+  path: string,
+  body: unknown,
+  idempotencyKey: string,
+  headers: Record<string, string> = {},
+): Promise<T> {
+  return change<T>("POST", path, body, { ...headers, "Idempotency-Key": idempotencyKey });
+}
+
+export function remove(path: string, headers: Record<string, string>): Promise<void> {
+  return change<undefined>("DELETE", path, undefined, headers);
 }
 
 /** Changes what was read with `etag`; Core refuses it (412) if someone else changed it since. */

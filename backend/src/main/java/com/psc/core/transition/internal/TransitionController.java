@@ -1,6 +1,7 @@
 package com.psc.core.transition.internal;
 
 import com.psc.core.identityaccess.StepUp;
+import com.psc.core.packregistry.PackCatalogue;
 import com.psc.core.shared.persistence.Idempotency;
 import com.psc.core.shared.security.Authz;
 import com.psc.core.shared.security.TenantContextHolder;
@@ -67,6 +68,8 @@ class TransitionController {
   private final Idempotency idempotency;
   private final Bodies bodies;
   private final StepUp stepUp;
+  private final PackCatalogue catalogue;
+  private final RequirementDetails details;
 
   TransitionController(
       TransitionService transitions,
@@ -74,13 +77,17 @@ class TransitionController {
       VersionLookup versions,
       Idempotency idempotency,
       Bodies bodies,
-      StepUp stepUp) {
+      StepUp stepUp,
+      PackCatalogue catalogue,
+      RequirementDetails details) {
     this.transitions = transitions;
     this.store = store;
     this.versions = versions;
     this.idempotency = idempotency;
     this.bodies = bodies;
     this.stepUp = stepUp;
+    this.catalogue = catalogue;
+    this.details = details;
   }
 
   @GetMapping
@@ -110,7 +117,28 @@ class TransitionController {
       next = Cursors.encode(last.ordinal() + "|" + last.status().requirementId());
       rows = rows.subList(0, size);
     }
-    return new StatusPage(rows.stream().map(r -> view(r, version.versionNo())).toList(), next);
+    Map<String, String> titles = catalogue.titles(version.packVersionId());
+    return new StatusPage(
+        rows.stream()
+            .map(r -> {
+              Map<String, Object> item = view(r, version.versionNo());
+              String title = titles.get(r.status().requirementId());
+              if (title != null) {
+                item.put("title", title);
+              }
+              return item;
+            })
+            .toList(),
+        next);
+  }
+
+  @GetMapping("/{requirementId}")
+  @Authz("getRequirement")
+  @Transactional(readOnly = true)
+  public RequirementDetails.View getRequirement(
+      @PathVariable UUID assessmentId, @PathVariable String requirementId) {
+    requireRequirementId(requirementId);
+    return details.view(visible(assessmentId), requirementId);
   }
 
   @PostMapping("/{requirementId}/proposals")

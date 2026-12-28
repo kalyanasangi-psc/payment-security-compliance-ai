@@ -79,7 +79,8 @@ class TransitionReviewOutcomesTest {
             UUID.randomUUID(),
             payload);
 
-    new TransitionReviewOutcomes(transitions, versions, store)
+    new TransitionReviewOutcomes(
+            transitions, versions, store, mock(com.psc.core.packregistry.PackCatalogue.class))
         .apply(task, true, "Approved", UUID.randomUUID());
 
     ArgumentCaptor<Proposal> proposal = ArgumentCaptor.forClass(Proposal.class);

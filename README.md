@@ -43,5 +43,6 @@ Then open <http://localhost:5173> in Chrome, Edge or Firefox and choose a sample
 - Files you upload are scanned, read and cleaned as in production, but in a child process of the evidence service, which is not a security boundary. Another reason to use synthetic files only. The virus signatures are those of the pinned image and are not updated.
 - Images and scanned PDFs need Tesseract (`brew install tesseract`); without it they are rejected.
 - `make local-check` also uses the product in Google Chrome, which must be installed. Nothing is downloaded for it.
-- Not there yet: scope, findings, reports, AI, passkeys, invitations. The AI service does not start with this command yet.
+- Approvals need a passkey: open “My passkeys” within 5 minutes after signing in. Each needs a second person, for example the product owner for the profile and an assessor for the scope. Use a browser profile for each person.
+- Not there yet: findings, reports, AI, invitations. The AI service does not start with this command yet.
 - The sample companies are written straight to the database, so their creation is not in the audit trail. What you do in the portal is.

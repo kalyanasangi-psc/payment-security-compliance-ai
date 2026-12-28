@@ -13,7 +13,8 @@ public interface ReviewTasks {
    * A task to raise.
    *
    * @param requestedBy user who asked for the decision; may not decide it (null: system-raised)
-   * @param payload subject-specific data the deciding module needs (ids and codes only)
+   * @param payload subject-specific data the deciding module needs (ids, codes and text that passed
+   *     the free-text guard)
    */
   record NewTask(
       UUID assessmentId,

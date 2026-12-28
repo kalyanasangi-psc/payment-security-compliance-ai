@@ -56,6 +56,11 @@ class AssessmentReviewOutcomes implements ReviewOutcomes {
   }
 
   @Override
+  public Subject describe(ReviewTasks.Task task) {
+    return assessments.describe(task);
+  }
+
+  @Override
   public void apply(ReviewTasks.Task task, boolean approve, String rationale, UUID decidedBy) {
     switch (task.kind()) {
       case SCOPE_APPROVAL -> assessments.decideScope(task, approve);

@@ -29,9 +29,7 @@ export function Organizations() {
           nameLabel="Name of the organisation"
           button="Create organisation"
           path="/organizations"
-          onCreated={() => {
-            if (pages.first.status !== "loading") pages.first.reload();
-          }}
+          onCreated={pages.first.reload}
         />
       )}
     </>

@@ -187,6 +187,22 @@ class EnrolmentTest extends IntegrationTest {
     assertThat(response.statusCode()).isEqualTo(400);
   }
 
+  @Test
+  void aLabelWithProhibitedDataIsRefusedAndTheRegistrationStaysUsable() {
+    Users.SignedIn user = Users.signIn(port, Fixtures.tenant("en10"), "evidence_contributor");
+    String body = new Passkey().prepareRegistration(user.browser());
+    HttpResponse<String> refused =
+        user.browser()
+            .post(
+                "/api/v1/me/webauthn/credentials",
+                body.replace("\"test key\"", "\"4111 1111 " + "1111 1111\""),
+                Map.of());
+    assertThat(refused.statusCode()).isEqualTo(422);
+    assertThat(refused.body()).contains("TEXT_PROHIBITED_DATA").doesNotContain("4111");
+    assertThat(user.browser().post("/api/v1/me/webauthn/credentials", body, Map.of()).statusCode())
+        .isEqualTo(201);
+  }
+
   private static HttpResponse<String> remove(Browser browser, Passkey key, String credentialId) {
     String header =
         key.approve(browser, "revokeWebAuthnCredential", "webauthn_credential", credentialId, "{}");

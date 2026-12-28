@@ -72,6 +72,21 @@ describe("signing in and out", () => {
     expect((await screen.findByRole("alert")).textContent).toContain("cannot be read");
   });
 
+  it("shows what was created while the list was still loading", async () => {
+    const core = fakeCore({
+      ...LISTS,
+      ...member("org_admin"),
+      "GET /organizations": "never",
+      "POST /organizations": { status: 201, json: { organizationId: "o", name: "Asia" } },
+    });
+    open("/organizations");
+    const send = await screen.findByRole("button", { name: "Create organisation" });
+    type("Name of the organisation", "Asia");
+    core.routes["GET /organizations"] = { json: { items: [{ organizationId: "o", name: "Asia" }], nextCursor: null } };
+    fireEvent.click(send);
+    expect(await screen.findByRole("link", { name: "Asia" })).toBeTruthy();
+  });
+
   it.each([false, true])(
     "sends nothing when another tab signed in to another company (already sent something: %s)",
     async (sentBefore) => {
@@ -136,6 +151,15 @@ describe("screens", () => {
     [`/organizations/${ORG}/products`, "Products and environments", `GET /organizations/${ORG}/products`],
     [`/organizations/${ORG}/assessments/new`, "New assessment", "GET /packs"],
     [`/organizations/${ORG}/assessments/a-1`, ASSESSMENT.name, "GET /assessments/a-1/coverage"],
+    [`/organizations/${ORG}/assessments/a-1`, ASSESSMENT.name, "GET /assessments/a-1/progress"],
+    [`/organizations/${ORG}/assessments/a-1/scope`, "Scope", "GET /assessments/a-1/scope-decisions"],
+    [
+      `/organizations/${ORG}/assessments/a-1/requirements`,
+      "Requirements",
+      "GET /assessments/a-1/requirements?limit=200",
+    ],
+    ["/reviews", "Reviews", "GET /reviews"],
+    ["/passkeys", "My passkeys", "GET /me/webauthn/credentials"],
   ];
 
   it.each(screens)(

@@ -1,0 +1,185 @@
+import { useState } from "react";
+import { Link, useParams } from "react-router";
+import type { Schemas } from "../api/client";
+import { useLoad, useSubmit } from "../api/hooks";
+import { may, useMembership } from "../session";
+import { label } from "../ui/labels";
+import { Failure, Load, Reasons, ScreenTitle, SelectField, TextArea } from "../ui/parts";
+import { encodeId } from "./ids";
+
+type Detail = Schemas["RequirementDetail"];
+type Verdict = Schemas["TransitionVerdict"];
+const DIMENSIONS = ["applicability", "evidenceCollection", "evidenceValidation", "testing", "finding", "remediation"] as const;
+
+export function Requirement() {
+  const params = useParams();
+  const id = encodeId(params.assessmentId);
+  const requirementId = params.requirementId ?? "";
+  const path = `/assessments/${id}/requirements/${encodeId(requirementId)}`;
+  const detail = useLoad<Detail>(path);
+  const assessment = useLoad<Schemas["AssessmentSummary"]>(`/assessments/${id}`);
+  const membership = useMembership();
+  const [verdict, setVerdict] = useState<Verdict>();
+  const open = assessment.status === "ready" && !assessment.data.immutable;
+  if (detail.status === "failed") {
+    return (
+      <>
+        <ScreenTitle>Requirement</ScreenTitle>
+        <Failure error={detail.error} retry={detail.reload} />
+      </>
+    );
+  }
+  return (
+    <Load of={detail}>
+      {(r) => (
+        <>
+          <ScreenTitle>{`${requirementId} ${r.title}`}</ScreenTitle>
+          {r.status.critical && (
+            <p className="warning">
+              This requirement is critical. It can only become “Satisfied” after an independent verification, which the
+              platform does not offer yet.
+            </p>
+          )}
+          {r.text === null ? (
+            <p className="hint">The text of the standard may not be shown here. Please use your own copy.</p>
+          ) : (
+            <p className="written">{r.text}</p>
+          )}
+          {r.procedures.length > 0 && (
+            <>
+              <h2>How it is tested</h2>
+              <ul>
+                {r.procedures.map((p) => (
+                  <li key={p.procedureId}>
+                    {p.procedureId}: {p.procedureTypes.map((t) => label(t).toLowerCase()).join(", ")}
+                  </li>
+                ))}
+              </ul>
+            </>
+          )}
+          <h2>Where it stands</h2>
+          <dl>
+            {DIMENSIONS.map((d) => (
+              <div key={d} className="pair">
+                <dt>{label(d)}</dt>
+                <dd>{label(r.status[d])}</dd>
+              </div>
+            ))}
+          </dl>
+          <div role="status">{verdict && <Outcome verdict={verdict} />}</div>
+          {open && may(membership, "proposeRequirementStatus") && (
+            <Applicability
+              key={r.status.etag}
+              detail={r}
+              path={path}
+              done={(result) => {
+                setVerdict(result);
+                if (detail.status === "ready") detail.reload();
+              }}
+            />
+          )}
+          <Proposals detail={r} />
+          <Changes detail={r} />
+        </>
+      )}
+    </Load>
+  );
+}
+
+/** What Core made of a proposal: it may lower a value or ask for a review. */
+function Outcome({ verdict }: { verdict: Verdict }) {
+  return (
+    <div className={verdict.verdict === "allowed" ? undefined : "warning"}>
+      <p>Saved: {label(verdict.resultingValue)}.</p>
+      <Reasons of={verdict.violations ?? []} />
+    </div>
+  );
+}
+
+const APPLICABILITY = ["applicable", "conditionally_applicable", "not_applicable", "undetermined"];
+
+function Applicability({ detail, path, done }: { detail: Detail; path: string; done: (verdict: Verdict) => void }) {
+  const now = detail.status.applicability;
+  const [value, setValue] = useState("");
+  const [why, setWhy] = useState("");
+  const terms = detail.status.etag === undefined ? {} : { etag: detail.status.etag };
+  const { submit, busy, error } = useSubmit<Verdict>(`${path}/proposals`, done, terms);
+  if (now === "not_applicable" || now === "not_applicable_pending_approval") {
+    return (
+      <p className="hint">
+        “Not applicable” is {now === "not_applicable" ? "approved" : "waiting for approval"}. Only its review changes it.
+      </p>
+    );
+  }
+  return (
+    <form
+      className="panel"
+      aria-labelledby="applicability"
+      onSubmit={(e) => {
+        e.preventDefault();
+        if (!busy) void submit({ dimension: "applicability", proposedValue: value, rationale: why.trim() });
+      }}
+    >
+      <h2 id="applicability">Does the requirement apply?</h2>
+      <SelectField
+        label="Applicability"
+        value={value}
+        options={APPLICABILITY.filter((v) => v !== now).map((v) => ({ value: v, text: label(v) }))}
+        onChange={setValue}
+      />
+      {value === "not_applicable" && <p>A second person has to approve this.</p>}
+      <TextArea label="Reason" value={why} onChange={setWhy} />
+      {error && <Failure error={error} />}
+      <button type="submit" className="primary" aria-disabled={busy}>
+        Save
+      </button>
+    </form>
+  );
+}
+
+function Proposals({ detail }: { detail: Detail }) {
+  const reviews = may(useMembership(), "decideReview");
+  if (detail.proposals.length === 0) return null;
+  return (
+    <>
+      <h2>Proposals and reasons</h2>
+      <ul className="entries">
+        {detail.proposals.map((p) => (
+          <li key={p.proposalId}>
+            <p>
+              <strong>
+                {label(p.dimension)}: {label(p.proposedValue)}
+              </strong>
+              {p.resultingValue !== p.proposedValue && <> → {label(p.resultingValue)}</>}
+            </p>
+            <p className="written">{p.rationale}</p>
+            <p className="hint">
+              {p.byMe ? "You" : (p.author ?? label(p.source))}
+              {p.source !== "human" && p.author !== null && ` (${label(p.source).toLowerCase()})`},{" "}
+              {new Date(p.createdAt).toLocaleString()}{" "}
+              {p.reviewId !== null && reviews && <Link to={`/reviews/${p.reviewId}`}>See the review</Link>}
+            </p>
+          </li>
+        ))}
+      </ul>
+    </>
+  );
+}
+
+function Changes({ detail }: { detail: Detail }) {
+  if (detail.changes.length === 0) return null;
+  return (
+    <details>
+      <summary>All changes</summary>
+      <ul>
+        {detail.changes.map((c, i) => (
+          <li key={i}>
+            {new Date(c.createdAt).toLocaleString()}: {label(c.dimension)}, {label(c.from)} → {label(c.to)} (
+            {label(c.source).toLowerCase()})
+            <Reasons of={c.reasons} />
+          </li>
+        ))}
+      </ul>
+    </details>
+  );
+}

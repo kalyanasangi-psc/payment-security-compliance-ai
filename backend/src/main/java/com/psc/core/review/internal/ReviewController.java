@@ -69,6 +69,13 @@ class ReviewController {
     return new TaskPage(rows, null);
   }
 
+  @GetMapping("/{reviewId}")
+  @Authz("getReview")
+  @Transactional(readOnly = true)
+  public ReviewDecisions.DetailView getReview(@PathVariable UUID reviewId) {
+    return decisions.detail(reviewId);
+  }
+
   @PostMapping("/{reviewId}/assignment")
   @Authz("assignReviewTask")
   @Transactional

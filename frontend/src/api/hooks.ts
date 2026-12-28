@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ApiError, get, post } from "./client";
+import { confirmWithPasskey, type Subject } from "./passkey";
 
 export type Loaded<T> =
-  | { status: "loading" }
+  | { status: "loading"; reload: () => void }
   | { status: "failed"; error: ApiError; reload: () => void }
   | { status: "ready"; data: T; reload: () => void };
 
@@ -12,7 +13,7 @@ export function asApiError(error: unknown): ApiError {
 
 /**
  * Loads `path`; `reload` loads it again, and what is shown stays until the new answer is there, so
- * that nobody loses their place. An answer for an earlier path is ignored.
+ * that nobody loses their place. It also works while the first answer is still on its way. An answer for an earlier path is ignored.
  */
 export function useLoad<T>(path: string, load: (path: string, signal: AbortSignal) => Promise<T> = get): Loaded<T> {
   const [round, setRound] = useState(0);
@@ -35,7 +36,7 @@ export function useLoad<T>(path: string, load: (path: string, signal: AbortSigna
   const reload = useCallback(() => {
     setRound((n) => n + 1);
   }, []);
-  if (result.key !== key && (result.path !== path || result.error)) return { status: "loading" };
+  if (result.key !== key && (result.path !== path || result.error)) return { status: "loading", reload };
   if (result.error) return { status: "failed", error: result.error, reload };
   return { status: "ready", data: result.data as T, reload };
 }
@@ -107,20 +108,35 @@ export function usePages<T>(path: string): Pages<T> {
   };
 }
 
+/** What a change needs besides its content. */
+export interface Terms {
+  /** The state the change applies to; Core refuses it (412) if someone else changed it since. */
+  etag?: string;
+  /** For a step that only a passkey can confirm. */
+  approval?: Subject;
+}
+
 /** Sends a form. The same content sent again after a failure keeps its idempotency key. */
-export function useSubmit<T>(path: string, done: (created: T) => void) {
+export function useSubmit<T>(path: string, done: (created: T) => void, terms: Terms = {}) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<ApiError>();
   const last = useRef<{ content: string; key: string } | undefined>(undefined);
   const submit = async (body: unknown) => {
-    const content = `${path} ${JSON.stringify(body)}`;
+    const { etag, approval } = terms;
+    const content = `${path} ${etag ?? ""} ${JSON.stringify(body)}`;
     if (last.current?.content !== content) {
       last.current = { content, key: crypto.randomUUID() };
     }
     setBusy(true);
     setError(undefined);
     try {
-      const created = await post<T>(path, body, last.current.key);
+      const headers: Record<string, string> = etag === undefined ? {} : { "If-Match": etag };
+      if (approval) {
+        // What is confirmed is this request in this state, and nothing else (ADR-0025 amendment 1).
+        const confirmed = etag === undefined ? body : { ifMatch: etag, request: body };
+        headers["X-Step-Up-Assertion"] = await confirmWithPasskey(approval, confirmed);
+      }
+      const created = await post<T>(path, body, last.current.key, headers);
       last.current = undefined;
       setBusy(false);
       done(created);

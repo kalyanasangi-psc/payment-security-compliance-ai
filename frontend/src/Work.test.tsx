@@ -1,0 +1,581 @@
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import axe from "axe-core";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import examples from "../../documentation/architecture/api/step-up-digest-examples.json";
+import { App } from "./App";
+import { forgetSession } from "./api/client";
+import { digest } from "./api/passkey";
+import { encodeId } from "./screens/ids";
+import { ASSESSMENT, fakeCore, LISTS, member, ORG, PASSKEY, progress, REQUIREMENT, step } from "./test/core";
+import { known } from "./ui/reasons";
+
+const BASE = `/organizations/${ORG}/assessments/a-1`;
+const ONE = "/assessments/a-1/requirements/SDS-1.2";
+const NO_REASON = { requestedBy: "manager@one.example.test", requestedByMe: false, systemRaised: false, assignedToMe: false, myUserId: "u-9" };
+
+function core(role: string, routes: Parameters<typeof fakeCore>[0] = {}) {
+  return fakeCore({ ...LISTS, ...member(role), ...routes });
+}
+function open(path: string) {
+  window.history.pushState(null, "", path);
+  render(<App />);
+}
+async function accessible() {
+  const result = await axe.run(document.body, { rules: { "color-contrast": { enabled: false } } });
+  expect(result.violations.map((v) => `${v.id}: ${v.nodes.map((n) => n.html).join()}`)).toEqual([]);
+}
+function fill(name: string, value: string) {
+  fireEvent.change(screen.getByLabelText(name), { target: { value } });
+}
+const click = (name: string | RegExp) => fireEvent.click(screen.getByRole("button", { name }));
+const inState = (lifecycleState: string) => ({ "GET /assessments/a-1": { json: { ...ASSESSMENT, lifecycleState } } });
+
+const CHALLENGE = "POST /step-up/challenges";
+const ASSERTION = { id: "k-1", type: "public-key" };
+
+/** Stands in for the browser's passkey dialog; null = the person closed it. */
+function passkeys(answer: object | null = ASSERTION) {
+  const asked = vi.fn(() =>
+    answer ? Promise.resolve(answer) : Promise.reject(new DOMException("closed", "NotAllowedError")),
+  );
+  const same = (options: unknown) => options;
+  vi.stubGlobal("PublicKeyCredential", { parseRequestOptionsFromJSON: same, parseCreationOptionsFromJSON: same });
+  Object.defineProperty(navigator, "credentials", { configurable: true, value: { get: asked, create: asked } });
+  return asked;
+}
+const challenge = { [CHALLENGE]: { status: 201, json: { publicKeyOptions: { challenge: "c" } } } };
+const assertion = btoa(JSON.stringify(ASSERTION)).replaceAll("=", "");
+
+/** The confirmation was asked for exactly the request that was sent. */
+async function signedWhatWasSent(calls: ReturnType<typeof fakeCore>, path: string, subject: Parameters<typeof digest>[0]) {
+  const sent = calls.posts(path)[0];
+  expect(sent?.headers.get("X-Step-Up-Assertion")).toBe(assertion);
+  const ifMatch = sent?.headers.get("If-Match");
+  expect(calls.posts("/step-up/challenges")[0]?.body).toEqual({
+    ...subject,
+    resourceDigest: await digest(subject, { ifMatch, request: sent?.body }),
+  });
+  return sent;
+}
+
+beforeEach(() => {
+  forgetSession();
+});
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+});
+
+describe("what a passkey confirms", () => {
+  it.each(examples.cases)("$action has the digest that Core computes", async ({ digest: expected, body, ...subject }) => {
+    expect(await digest(subject, body)).toBe(expected);
+  });
+});
+
+describe("an id in an address", () => {
+  it.each([
+    ["SDS-1.1", "SDS-1.1"],
+    ["a/../b?c#d", "a%2F..%2Fb%3Fc%23d"],
+    ["..", "-"],
+    [".", "-"],
+    ["", "-"],
+  ])("%s", (id, encoded) => {
+    expect(encodeId(id)).toBe(encoded);
+    expect(new URL(`/api/v1/x/${encodeId(id)}/y`, "http://localhost").pathname).toBe(`/api/v1/x/${encoded}/y`);
+  });
+});
+
+describe("reasons", () => {
+  it("every guard of Core has a plain text", () => {
+    const guards: Record<string, string> = import.meta.glob(
+      "../../backend/src/main/java/com/psc/core/transition/internal/guard/*.java",
+      { query: "?raw", import: "default", eager: true },
+    );
+    const codes = new Set(Object.values(guards).flatMap((text) => text.match(/"(GUARDRAIL|TEXT)_[A-Z0-9_]+"/g) ?? []));
+    expect(codes.size).toBeGreaterThan(30);
+    // These carry a number and are shown as Core words them.
+    const counted = ["APPLICABILITY_UNDETERMINED", "NOT_APPLICABLE_PENDING", "CONDITIONAL_APPLICABILITY", "COVERAGE_INCOMPLETE", "REVIEWS_PENDING"];
+    const missing = [...codes]
+      .map((c) => c.replaceAll('"', ""))
+      .filter((c) => known(c) === undefined && !counted.some((n) => c === `GUARDRAIL_G12_${n}`));
+    expect(missing).toEqual([]);
+  });
+});
+
+describe("the next steps", () => {
+  const BLOCKED = { code: "LIFECYCLE_NO_SCOPE_DECISIONS", message: "Propose at least one scope decision first" };
+
+  it("say what is missing, and move on in the state that was read", async () => {
+    const calls = core("compliance_manager", {
+      ...inState("scoping"),
+      "GET /assessments/a-1/progress": progress("scoping", step("scope_review", BLOCKED), step("discovery")),
+      "POST /assessments/a-1/lifecycle-transitions": { json: ASSESSMENT },
+    });
+    open(BASE);
+    expect(await screen.findByText(BLOCKED.message)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /Scope review/ })).toBeNull();
+    await accessible();
+    click("Continue with: Discovery");
+    await waitFor(() => {
+      expect(calls.posts("/assessments/a-1/lifecycle-transitions")).toHaveLength(1);
+    });
+    const [sent] = calls.posts("/assessments/a-1/lifecycle-transitions");
+    expect(sent?.body).toEqual({ to: "discovery" });
+    expect(sent?.headers.get("If-Match")).toBe(ASSESSMENT.etag);
+  });
+
+  it("offer auditors nothing to press", async () => {
+    core("readonly_auditor");
+    open(BASE);
+    expect(await screen.findByText("Ready for: Reporting")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /Continue|Cancel/ })).toBeNull();
+    expect(screen.queryByRole("link", { name: "Reviews" })).toBeNull();
+  });
+
+  it("cancel only after a second look and with a reason", async () => {
+    const calls = core("org_admin", { "POST /assessments/a-1/lifecycle-transitions": { json: ASSESSMENT } });
+    open(BASE);
+    fireEvent.click(await screen.findByRole("button", { name: "Cancel this assessment…" }));
+    expect(calls.posts("/assessments/a-1/lifecycle-transitions")).toHaveLength(0);
+    fill("Why it is cancelled", "Product was sold");
+    await accessible();
+    click("Cancel the assessment for good");
+    await waitFor(() => {
+      expect(calls.posts("/assessments/a-1/lifecycle-transitions")[0]?.body).toEqual({
+        to: "cancelled",
+        rationale: "Product was sold",
+      });
+    });
+  });
+
+  it("complete with a passkey for exactly this state", async () => {
+    passkeys();
+    const calls = core("org_admin", {
+      ...challenge,
+      ...inState("final_review"),
+      "GET /assessments/a-1/progress": progress("final_review", step("approved_readiness"), step("collection")),
+      "POST /assessments/a-1/completion": { json: ASSESSMENT },
+    });
+    open(BASE);
+    expect(await screen.findByText(/This is not a certification\./)).toBeTruthy();
+    await accessible();
+    click("Confirm with your passkey");
+    await waitFor(() => {
+      expect(calls.posts("/assessments/a-1/completion")).toHaveLength(1);
+    });
+    await signedWhatWasSent(calls, "/assessments/a-1/completion", {
+      action: "requestCompletion",
+      resourceType: "assessment",
+      resourceId: "a-1",
+    });
+  });
+});
+
+describe("the scope", () => {
+  const PROPOSE = "/assessments/a-1/scope-decisions";
+  const OUT = {
+    scopeDecisionId: "s-1",
+    componentRef: "marketing-site",
+    category: "out_of_scope_candidate",
+    decision: "out",
+    justification: "Only <b>marketing</b>",
+    approvalState: "rejected",
+    reviewId: "v-1",
+    evidenceIds: [],
+  };
+
+  it("shows a rejected exclusion and lets it be decided again", async () => {
+    const calls = core("compliance_manager", {
+      ...inState("scoping"),
+      [`GET ${PROPOSE}`]: { json: [OUT] },
+      [`POST ${PROPOSE}`]: { status: 201, json: { ...OUT, approvalState: "pending" } },
+    });
+    open(`${BASE}/scope`);
+    const row = (await screen.findByRole("rowheader", { name: /marketing-site/ })).closest("tr") as HTMLElement;
+    expect(within(row).getByText("Rejected")).toBeTruthy();
+    // Text of colleagues is text, never markup.
+    expect(within(row).getByText("Only <b>marketing</b>")).toBeTruthy();
+    expect(within(row).getByRole("link", { name: "See the review of marketing-site" }).getAttribute("href")).toBe("/reviews/v-1");
+    fireEvent.click(await screen.findByRole("button", { name: "Decide again on marketing-site" }));
+    fill("Reason", "No card data and no way to it");
+    await accessible();
+    click("Save");
+    expect(await screen.findByText(/waiting for the approval of a second person/)).toBeTruthy();
+    expect(screen.getByLabelText<HTMLInputElement>("Component").value).toBe("");
+    expect(calls.posts(PROPOSE)[0]?.body).toEqual({
+      componentRef: "marketing-site",
+      category: "out_of_scope_candidate",
+      decision: "out",
+      justification: "No card data and no way to it",
+    });
+  });
+
+  it("explains a refusal and keeps what was typed", async () => {
+    core("product_owner", {
+      ...inState("scope_review"),
+      [`POST ${PROPOSE}`]: {
+        status: 422,
+        json: {
+          title: "Rejected",
+          code: "TEXT_PROHIBITED_DATA",
+          violations: [{ code: "TEXT_PROHIBITED_DATA", message: "technical" }],
+        },
+      },
+    });
+    open(`${BASE}/scope`);
+    await screen.findByRole("button", { name: "Save" });
+    fill("Component", "payment-api");
+    fill("Kind", "cde");
+    fill("Decision", "in");
+    fill("Reason", "It stores data");
+    click("Save");
+    expect((await screen.findByRole("alert")).textContent).toContain("data that must not be stored");
+    expect(screen.getByLabelText<HTMLTextAreaElement>("Reason").value).toBe("It stores data");
+  });
+
+  it("is closed outside the scoping stages and for people without the role", async () => {
+    core("compliance_manager", { [`GET ${PROPOSE}`]: { json: [OUT] } });
+    open(`${BASE}/scope`);
+    expect(await screen.findByText(/while the assessment is in/)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Save" })).toBeNull();
+    cleanup();
+    core("evidence_contributor", { ...inState("scoping"), [`GET ${PROPOSE}`]: { json: [OUT] } });
+    open(`${BASE}/scope`);
+    await screen.findByRole("rowheader", { name: /marketing-site/ });
+    expect(screen.queryByRole("button", { name: /Save|Decide/ })).toBeNull();
+    expect(screen.queryByRole("link", { name: "See the review of marketing-site" })).toBeNull();
+  });
+});
+
+describe("requirements", () => {
+  const detail = (changes: object = {}) => ({
+    status: REQUIREMENT,
+    title: REQUIREMENT.title,
+    text: "Encryption keys are reviewed at least annually.",
+    procedures: [{ procedureId: "SDS-1.2.a", procedureTypes: ["interview", "document_review"] }],
+    proposals: [],
+    changes: [],
+    ...changes,
+  });
+  const NOT_APPLICABLE = {
+    proposalId: "p-1",
+    dimension: "applicability",
+    proposedValue: "not_applicable",
+    resultingValue: "not_applicable_pending_approval",
+    verdict: "escalated",
+    rationale: "No keys are used",
+    source: "human",
+    author: "manager@one.example.test",
+    byMe: false,
+    reviewId: "v-1",
+    createdAt: "2026-12-28T10:00:00Z",
+  };
+
+  it("can be filtered", async () => {
+    const other = { ...REQUIREMENT, requirementId: "SDS-1.1", title: "Encrypt demo data", critical: true, applicability: "applicable" };
+    core("internal_assessor", {
+      "GET /assessments/a-1/requirements?limit=200": { json: { items: [other, REQUIREMENT], nextCursor: null } },
+    });
+    open(`${BASE}/requirements`);
+    expect(await screen.findByText("2 of 2 requirements")).toBeTruthy();
+    expect(screen.getByText("Critical")).toBeTruthy();
+    fill("Applicability", "applicable");
+    expect(screen.getByText("1 of 2 requirements")).toBeTruthy();
+    expect(screen.queryByRole("link", { name: /SDS-1\.2/ })).toBeNull();
+    fill("Applicability", "");
+    expect(screen.getByRole("link", { name: /SDS-1\.2/ }).getAttribute("href")).toBe(`${BASE}/requirements/SDS-1.2`);
+  });
+
+  it("send “not applicable” to a second person and say so", async () => {
+    const calls = core("compliance_manager", {
+      [`GET ${ONE}`]: { json: detail() },
+      [`POST ${ONE}/proposals`]: {
+        json: {
+          verdict: "escalated",
+          resultingValue: "not_applicable_pending_approval",
+          reviewId: "v-1",
+          violations: [{ code: "GUARDRAIL_G7_APPROVAL_REQUIRED", message: "technical" }],
+        },
+      },
+    });
+    open(`${BASE}/requirements/SDS-1.2`);
+    expect(await screen.findByText("Encryption keys are reviewed at least annually.")).toBeTruthy();
+    expect(screen.getByText("SDS-1.2.a: interview, document review")).toBeTruthy();
+    await screen.findByRole("button", { name: "Save" });
+    fill("Applicability", "not_applicable");
+    expect(screen.getByText("A second person has to approve this.")).toBeTruthy();
+    fill("Reason", "No keys are used");
+    await accessible();
+    calls.routes[`GET ${ONE}`] = {
+      json: detail({
+        status: { ...REQUIREMENT, applicability: "not_applicable_pending_approval" },
+        proposals: [NOT_APPLICABLE],
+      }),
+    };
+    click("Save");
+    expect(await screen.findByText(/Saved: Not applicable, waiting for approval/)).toBeTruthy();
+    expect(screen.getByText(/A second person has to approve that the requirement does not apply/)).toBeTruthy();
+    const [sent] = calls.posts(`${ONE}/proposals`);
+    expect(sent?.headers.get("If-Match")).toBe(REQUIREMENT.etag);
+    expect(await screen.findByRole("heading", { name: "Proposals and reasons" })).toBeTruthy();
+    expect(screen.getByText("No keys are used")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Save" })).toBeNull();
+    expect(screen.getByRole("link", { name: "See the review" }).getAttribute("href")).toBe("/reviews/v-1");
+    await accessible();
+  });
+
+  it("without permission to show the text, or in a closed version", async () => {
+    core("compliance_manager", {
+      [`GET ${ONE}`]: { json: detail({ text: null, status: { ...REQUIREMENT, critical: true } }) },
+      "GET /assessments/a-1": { json: { ...ASSESSMENT, immutable: true } },
+    });
+    open(`${BASE}/requirements/SDS-1.2`);
+    expect(await screen.findByText(/may not be shown here/)).toBeTruthy();
+    expect(screen.getByText(/after an independent verification/)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Save" })).toBeNull();
+  });
+
+  it("that does not exist has a heading and an explanation", async () => {
+    core("compliance_manager");
+    open(`${BASE}/requirements/SDS-1.2`);
+    expect((await screen.findByRole("alert")).textContent).toContain("does not exist");
+    expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("Requirement");
+  });
+});
+
+describe("reviews", () => {
+  const TASK = {
+    reviewId: "v-1",
+    kind: "scope_approval",
+    subjectRef: "s-1",
+    subject: "marketing-site",
+    status: "open",
+    assessmentId: "a-1",
+    assessmentName: "Yearly check",
+    organizationId: ORG,
+    assigneeUserId: null,
+    createdAt: "2026-12-20T10:00:00Z",
+    dueAt: "2026-12-21T10:00:00Z",
+    expiresAt: "2026-12-21T10:00:00Z",
+    overdue: true,
+    etag: '"rt-3"',
+  };
+  const review = (changes: object = {}, task: object = {}) => ({
+    json: {
+      ...NO_REASON,
+      task: { ...TASK, ...task },
+      title: "marketing-site",
+      details: [
+        { name: "category", value: "out_of_scope_candidate" },
+        { name: "decision", value: "out" },
+        { name: "reason", value: "out" },
+      ],
+      refusal: null,
+      decision: null,
+      comment: null,
+      decidedBy: null,
+      decidedAt: null,
+      ...changes,
+    },
+  });
+  const DECIDE = "/reviews/v-1/decision";
+
+  it("are listed with what is overdue", async () => {
+    core("internal_assessor", { "GET /reviews": { json: { items: [TASK], nextCursor: null } } });
+    open("/reviews");
+    const link = await screen.findByRole("link", { name: "Component out of scope: marketing-site" });
+    expect(link.getAttribute("href")).toBe("/reviews/v-1");
+    expect(screen.getByText("Overdue")).toBeTruthy();
+    await accessible();
+  });
+
+  it("show what is asked and are decided with a passkey for exactly this decision", async () => {
+    passkeys();
+    const calls = core("internal_assessor", {
+      ...challenge,
+      "GET /reviews/v-1": review(),
+      [`POST ${DECIDE}`]: { json: { recordedAt: "2026-12-28T10:00:00Z" } },
+    });
+    open("/reviews/v-1");
+    expect(await screen.findByText("Probably out of scope")).toBeTruthy();
+    // A code becomes text; what a colleague wrote stays as it is.
+    expect(screen.getByText("Out of scope")).toBeTruthy();
+    expect(screen.getByText("out")).toBeTruthy();
+    expect(screen.getByText("manager@one.example.test")).toBeTruthy();
+    fireEvent.click(await screen.findByRole("radio", { name: "Reject" }));
+    expect(screen.getByLabelText<HTMLTextAreaElement>("Comment").required).toBe(true);
+    fill("Comment", "It can reach the payment API");
+    await accessible();
+    calls.routes["GET /reviews/v-1"] = review(
+      { decision: "reject", comment: "It can reach the payment API", decidedBy: "me@one.example.test", decidedAt: "2026-12-28T10:00:00Z" },
+      { status: "decided" },
+    );
+    click("Confirm with your passkey");
+    expect(await screen.findByText("Your decision was saved.")).toBeTruthy();
+    expect(await screen.findByRole("heading", { name: "Rejected" })).toBeTruthy();
+    const sent = await signedWhatWasSent(calls, DECIDE, {
+      action: "decideReview",
+      resourceType: "review_task",
+      resourceId: "v-1",
+    });
+    expect(sent?.body).toEqual({ decision: "reject", rationale: "It can reach the payment API" });
+    expect(sent?.headers.get("If-Match")).toBe(TASK.etag);
+    expect(screen.queryByRole("button", { name: "Confirm with your passkey" })).toBeNull();
+  });
+
+  it("send nothing when the passkey dialog is closed", async () => {
+    passkeys(null);
+    const calls = core("internal_assessor", { ...challenge, "GET /reviews/v-1": review() });
+    open("/reviews/v-1");
+    fireEvent.click(await screen.findByRole("radio", { name: "Approve" }));
+    click("Confirm with your passkey");
+    expect((await screen.findByRole("alert")).textContent).toContain("Nothing was sent");
+    expect(calls.posts(DECIDE)).toHaveLength(0);
+  });
+
+  it("say what the AI wrote, and offer no decision on what cannot be shown", async () => {
+    core("internal_assessor", {
+      "GET /reviews/v-1": review(
+        {
+          title: "Encrypt demo data",
+          details: [
+            { name: "requirement", value: "SDS-1.1" },
+            { name: "cause", value: "request_human_review" },
+            { name: "source", value: "ai" },
+            { name: "reason", value: "Two documents disagree" },
+          ],
+        },
+        { kind: "ai_review_request" },
+      ),
+    });
+    open("/reviews/v-1");
+    expect(await screen.findByText("The AI")).toBeTruthy();
+    expect(screen.getByText("AI run started by")).toBeTruthy();
+    expect(screen.queryByText("Asked by")).toBeNull();
+    cleanup();
+    core("internal_assessor", { "GET /reviews/v-1": review({ title: null, details: [] }) });
+    open("/reviews/v-1");
+    expect(await screen.findByText(/cannot be decided here/)).toBeTruthy();
+    expect(screen.queryByRole("radio")).toBeNull();
+  });
+
+  it("always name the component, even one called like the assessment", async () => {
+    core("internal_assessor", { "GET /reviews/v-1": review({ title: "Yearly check" }) });
+    open("/reviews/v-1");
+    expect(await screen.findByText("About")).toBeTruthy();
+    expect(screen.getAllByText("Yearly check")).toHaveLength(2);
+  });
+
+  it("can be taken, so that colleagues see it", async () => {
+    const calls = core("internal_assessor", {
+      "GET /reviews/v-1": review(),
+      "POST /reviews/v-1/assignment": { json: TASK },
+    });
+    open("/reviews/v-1");
+    fireEvent.click(await screen.findByRole("button", { name: "Take this review" }));
+    expect(await screen.findByText(/yours now/)).toBeTruthy();
+    expect(calls.posts("/reviews/v-1/assignment")[0]?.body).toEqual({ assigneeUserId: "u-9" });
+  });
+
+  it.each([
+    ["who asked", { refusal: "SOD_VIOLATION", requestedByMe: true }, {}, /Somebody else has to decide/],
+    ["another role", { refusal: "NOT_ELIGIBLE" }, {}, /does not decide this kind/],
+    ["a taken review", {}, { status: "assigned" }, /colleague has taken/],
+    ["a closed review", {}, { status: "cancelled" }, /closed without a decision/],
+    ["changes", { comment: "Name the owner", refusal: "SOD_VIOLATION" }, {}, /Name the owner/],
+  ])("offer no decision or explain: %s", async (_, changes, task, text) => {
+    core("compliance_manager", { "GET /reviews/v-1": review(changes, task) });
+    open("/reviews/v-1");
+    expect(await screen.findByText(text)).toBeTruthy();
+    expect(screen.queryByRole("radio")).toBeNull();
+    await accessible();
+  });
+
+  it("lead to the passkeys when there is none", async () => {
+    core("internal_assessor", { "GET /reviews/v-1": review(), "GET /me/webauthn/credentials": { json: [] } });
+    open("/reviews/v-1");
+    expect((await screen.findByRole("link", { name: "Add a passkey" })).getAttribute("href")).toBe("/passkeys");
+    expect(screen.queryByRole("button", { name: "Confirm with your passkey" })).toBeNull();
+  });
+
+  it("that do not exist have a heading and an explanation", async () => {
+    core("internal_assessor");
+    open("/reviews/v-9");
+    expect((await screen.findByRole("alert")).textContent).toContain("does not exist");
+    expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("Review");
+  });
+});
+
+describe("my passkeys", () => {
+  const MINE = "/me/webauthn/credentials";
+  const OPTIONS = {
+    "POST /me/webauthn/registration-options": { status: 201, json: { registrationId: "g-1", publicKey: { challenge: "c" } } },
+  };
+  const NAME = "Name, for example “Work laptop”";
+
+  it("the first is added without a confirmation", async () => {
+    passkeys();
+    const calls = core("compliance_manager", { ...OPTIONS, [`GET ${MINE}`]: { json: [] }, [`POST ${MINE}`]: { status: 201, json: PASSKEY } });
+    open("/passkeys");
+    expect(await screen.findByText(/no passkey yet/)).toBeTruthy();
+    fill(NAME, "Work laptop");
+    await accessible();
+    click("Add a passkey");
+    expect(await screen.findByText("The passkey was added.")).toBeTruthy();
+    const [sent] = calls.posts(MINE);
+    expect(sent?.body).toEqual({ registrationId: "g-1", label: "Work laptop", credential: ASSERTION });
+    expect(sent?.headers.get("X-Step-Up-Assertion")).toBeNull();
+  });
+
+  it("a further one is confirmed with one that exists", async () => {
+    passkeys();
+    const calls = core("compliance_manager", { ...OPTIONS, ...challenge, [`POST ${MINE}`]: { status: 201, json: PASSKEY } });
+    open("/passkeys");
+    await screen.findByRole("rowheader", { name: "Work laptop" });
+    expect(screen.queryByRole("button", { name: /Remove/ })).toBeNull(); // never the last one
+    fill(NAME, "Key");
+    click("Add a passkey");
+    expect(await screen.findByText("The passkey was added.")).toBeTruthy();
+    const [sent] = calls.posts(MINE);
+    const subject = { action: "registerWebAuthnCredential", resourceType: "webauthn_credential", resourceId: "g-1" };
+    expect(calls.posts("/step-up/challenges")[0]?.body).toEqual({ ...subject, resourceDigest: await digest(subject, sent?.body) });
+    expect(sent?.headers.get("X-Step-Up-Assertion")).toBe(assertion);
+  });
+
+  it("after five minutes a new sign-in is offered", async () => {
+    passkeys();
+    core("compliance_manager", {
+      [`GET ${MINE}`]: { json: [] },
+      "POST /me/webauthn/registration-options": { status: 403, json: { title: "Forbidden", code: "ENROLMENT_NOT_ALLOWED" } },
+    });
+    open("/passkeys");
+    await screen.findByText(/no passkey yet/);
+    fill(NAME, "Key");
+    click("Add a passkey");
+    expect((await screen.findByRole("link", { name: "Sign in again" })).getAttribute("href")).toBe("/api/v1/auth/login?reauth=true");
+    expect(screen.getByRole("alert").textContent).toContain("shortly after signing in");
+  });
+
+  it("one of two is removed with a confirmation", async () => {
+    passkeys();
+    const calls = core("compliance_manager", {
+      ...challenge,
+      [`GET ${MINE}`]: { json: [PASSKEY, { ...PASSKEY, credentialId: "k-2", label: "Old key" }] },
+      [`DELETE ${MINE}/k-2`]: { status: 204 },
+    });
+    open("/passkeys");
+    fireEvent.click(await screen.findByRole("button", { name: "Remove Old key" }));
+    expect(await screen.findByText("The passkey was removed.")).toBeTruthy();
+    const sent = calls.calls.find((c) => c.method === "DELETE");
+    expect(sent?.headers.get("X-Step-Up-Assertion")).toBe(assertion);
+  });
+
+  it("an old browser is told so", async () => {
+    core("compliance_manager");
+    open("/passkeys");
+    await screen.findByRole("rowheader", { name: "Work laptop" });
+    fill(NAME, "Key");
+    click("Add a passkey");
+    expect((await screen.findByRole("alert")).textContent).toContain("cannot use passkeys");
+  });
+});

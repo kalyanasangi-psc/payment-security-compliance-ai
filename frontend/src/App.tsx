@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { BrowserRouter, Link, Navigate, Outlet, Route, Routes } from "react-router";
+import { BrowserRouter, Link, Navigate, NavLink, Outlet, Route, Routes } from "react-router";
 import { ApiError, checkSession, onSessionChanged, onSessionEnded, showsMembership, signOut } from "./api/client";
 import { useLoad } from "./api/hooks";
 import { Assessment } from "./screens/Assessment";
@@ -12,10 +12,16 @@ import { OrganizationLayout } from "./screens/OrganizationLayout";
 import { Organizations } from "./screens/Organizations";
 import { Products } from "./screens/Products";
 import { NewRequest } from "./screens/NewRequest";
+import { Passkeys } from "./screens/Passkeys";
 import { Requests } from "./screens/Requests";
+import { Requirement } from "./screens/Requirement";
+import { Requirements } from "./screens/Requirements";
+import { Review } from "./screens/Review";
+import { Reviews } from "./screens/Reviews";
+import { Scope } from "./screens/Scope";
 import { SignIn } from "./screens/SignIn";
 import { UploadEvidence } from "./screens/UploadEvidence";
-import { SessionContext, type Membership, useMembership } from "./session";
+import { may, SessionContext, type Membership, useMembership } from "./session";
 import { label } from "./ui/labels";
 import { Failure, Load, ScreenTitle } from "./ui/parts";
 
@@ -97,6 +103,9 @@ function SignedIn({ onSignedOut }: { onSignedOut: () => void }) {
             <Route path="assessments/new" element={<NewAssessment />} />
             <Route path="assessments/:assessmentId" element={<AssessmentLayout />}>
               <Route index element={<Assessment />} />
+              <Route path="scope" element={<Scope />} />
+              <Route path="requirements" element={<Requirements />} />
+              <Route path="requirements/:requirementId" element={<Requirement />} />
               <Route path="evidence" element={<Evidence />} />
               <Route path="evidence/new" element={<UploadEvidence />} />
               <Route path="requests" element={<Requests />} />
@@ -104,6 +113,9 @@ function SignedIn({ onSignedOut }: { onSignedOut: () => void }) {
               <Route path="evidence/:evidenceId" element={<EvidenceRecord />} />
             </Route>
           </Route>
+          <Route path="reviews" element={<Reviews />} />
+          <Route path="reviews/:reviewId" element={<Review />} />
+          <Route path="passkeys" element={<Passkeys />} />
           <Route path="*" element={<NotFound />} />
         </Route>
       </Routes>
@@ -143,6 +155,10 @@ function Frame({ onSignedOut }: { onSignedOut: () => void }) {
       </a>
       <header>
         <Link to="/organizations">Compliance AI Platform</Link>
+        <nav aria-label="Yours">
+          {may(membership, "decideReview") && <NavLink to="/reviews">Reviews</NavLink>}
+          <NavLink to="/passkeys">My passkeys</NavLink>
+        </nav>
         <p>
           {membership.tenantName}, {membership.roles.map(label).join(", ")}
         </p>

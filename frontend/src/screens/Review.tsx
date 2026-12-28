@@ -1,0 +1,175 @@
+import { useState } from "react";
+import { Link, useParams } from "react-router";
+import type { Schemas } from "../api/client";
+import { useLoad, useSubmit } from "../api/hooks";
+import { label } from "../ui/labels";
+import { Failure, Load, ScreenTitle, TextArea } from "../ui/parts";
+import { PasskeyForm } from "../ui/PasskeyForm";
+import { known } from "../ui/reasons";
+import { encodeId } from "./ids";
+
+type Detail = Schemas["ReviewDetail"];
+
+// Values of these are codes of the API; all others are names or text and stay as they are written.
+const CODES = ["category", "cause", "source", "decision", "dimension", "environment_kind", "previous_value", "proposed_value"];
+
+const NAMED_AFTER_ASSESSMENT = ["profile_confirmation", "migration_approval"];
+
+export function Review() {
+  const id = encodeId(useParams().reviewId);
+  const review = useLoad<Detail>(`/reviews/${id}`);
+  const [done, setDone] = useState("");
+  const reload = (text: string) => {
+    setDone(text);
+    if (review.status === "ready") review.reload();
+  };
+  return (
+    <>
+      {review.status === "failed" && <ScreenTitle>Review</ScreenTitle>}
+      <Load of={review}>
+        {(r) => {
+          const { task } = r;
+          const base = `/organizations/${encodeId(task.organizationId)}/assessments/${encodeId(task.assessmentId)}`;
+          return (
+            <>
+              <ScreenTitle>{label(task.kind)}</ScreenTitle>
+              <p role="status">{done}</p>
+              <dl>
+                <dt>Assessment</dt>
+                <dd>
+                  <Link to={base}>{task.assessmentName}</Link>
+                </dd>
+                {r.title !== null && !NAMED_AFTER_ASSESSMENT.includes(task.kind) && (
+                  <>
+                    <dt>About</dt>
+                    <dd>{r.title}</dd>
+                  </>
+                )}
+                {r.details.filter((d) => d.name !== "source" || d.value !== "human").map((d) => (
+                  <div key={d.name} className="pair">
+                    <dt>{label(d.name)}</dt>
+                    <dd className="written">{CODES.includes(d.name) ? label(d.value) : d.value}</dd>
+                  </div>
+                ))}
+                <dt>{byAi(r) ? "AI run started by" : "Asked by"}</dt>
+                <dd>{r.requestedByMe ? "You" : (r.requestedBy ?? (r.systemRaised ? "The platform" : UNKNOWN))}</dd>
+                <dt>Due</dt>
+                <dd>{new Date(task.dueAt).toLocaleDateString()}</dd>
+              </dl>
+              {task.kind === "not_applicable_approval" && r.details[0] && (
+                <p>
+                  <Link to={`${base}/requirements/${encodeId(r.details[0].value)}`}>See the requirement</Link>
+                </p>
+              )}
+              <State detail={r} />
+              <Decide key={task.etag} detail={r} done={reload} />
+            </>
+          );
+        }}
+      </Load>
+    </>
+  );
+}
+
+const UNKNOWN = "Somebody who is no longer known";
+const byAi = (r: Detail) => r.details.some((d) => d.name === "source" && d.value === "ai");
+
+function State({ detail: r }: { detail: Detail }) {
+  if (r.decision !== null) {
+    return (
+      <div className="panel">
+        <h2>{label(r.decision)}</h2>
+        {r.comment !== null && <p className="written">{r.comment}</p>}
+        <p className="hint">
+          {r.decidedBy ?? UNKNOWN}, {r.decidedAt !== null && new Date(r.decidedAt).toLocaleString()}
+        </p>
+      </div>
+    );
+  }
+  if (r.comment === null) return null;
+  return (
+    <div className="warning">
+      <p>
+        <strong>A reviewer asked for changes:</strong>
+      </p>
+      <p className="written">{r.comment}</p>
+    </div>
+  );
+}
+
+const CHOICES = [
+  { value: "approve", text: "Approve", statement: "I approve this." },
+  { value: "reject", text: "Reject", statement: "I reject this." },
+  { value: "request_changes", text: "Ask for changes", statement: "I ask for changes before a decision." },
+];
+
+function Decide({ detail: r, done }: { detail: Detail; done: (text: string) => void }) {
+  const { task } = r;
+  const [decision, setDecision] = useState("");
+  const [comment, setComment] = useState("");
+  const path = `/reviews/${encodeId(task.reviewId)}`;
+  const take = useSubmit(
+    `${path}/assignment`,
+    () => {
+      done("The review is yours now. Nobody else can decide it.");
+    },
+    { etag: task.etag },
+  );
+  if (task.status !== "open" && task.status !== "assigned") {
+    return r.decision === null ? <p>This review was closed without a decision, for example after a new proposal.</p> : null;
+  }
+  if (r.refusal !== null) return <p>{known(r.refusal)}</p>;
+  if (task.status === "assigned" && !r.assignedToMe) return <p>A colleague has taken this review.</p>;
+  // Nobody approves what the page cannot show.
+  if (r.title === null && r.details.length === 0) return <p>This review cannot be shown, so it cannot be decided here.</p>;
+  const choice = CHOICES.find((c) => c.value === decision);
+  return (
+    <>
+      {task.status === "open" && (
+        <p>
+          <button
+            type="button"
+            aria-disabled={take.busy}
+            onClick={() => void (take.busy || take.submit({ assigneeUserId: r.myUserId }))}
+          >
+            Take this review
+          </button>{" "}
+          <span className="hint">Optional: colleagues then see that you are on it.</span>
+        </p>
+      )}
+      {take.error && <Failure error={take.error} />}
+      <PasskeyForm
+        title="Your decision"
+        statement={choice?.statement ?? "Choose a decision first."}
+        path={`${path}/decision`}
+        body={{ decision, ...(comment.trim() !== "" && { rationale: comment.trim() }) }}
+        terms={{
+          etag: task.etag,
+          approval: { action: "decideReview", resourceType: "review_task", resourceId: task.reviewId },
+        }}
+        onDone={() => {
+          done("Your decision was saved.");
+        }}
+      >
+        <fieldset>
+          <legend>Decision</legend>
+          {CHOICES.map((c) => (
+            <label key={c.value} className="choice">
+              <input
+                type="radio"
+                name="decision"
+                required
+                checked={decision === c.value}
+                onChange={() => {
+                  setDecision(c.value);
+                }}
+              />
+              {c.text}
+            </label>
+          ))}
+        </fieldset>
+        <TextArea label="Comment" required={decision !== "approve"} value={comment} onChange={setComment} />
+      </PasskeyForm>
+    </>
+  );
+}

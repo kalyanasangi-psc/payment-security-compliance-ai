@@ -10,6 +10,7 @@ import com.psc.core.identityaccess.StepUp;
 import com.psc.core.packregistry.PackCatalogue;
 import com.psc.core.packregistry.PackCatalogue.PackVersion;
 import com.psc.core.review.ReviewKind;
+import com.psc.core.review.ReviewOutcomes;
 import com.psc.core.review.ReviewTasks;
 import com.psc.core.shared.dlp.DlpRuleset;
 import com.psc.core.shared.persistence.Outbox;
@@ -200,6 +201,72 @@ class AssessmentService {
     return view;
   }
 
+  /** A state that may follow, with what still blocks it; {@code completion} needs step-up. */
+  record NextStep(String to, boolean completion, List<Map<String, String>> blocking) {
+
+    NextStep {
+      blocking = List.copyOf(blocking);
+    }
+  }
+
+  /** Where the version stands and what may follow ({@code AssessmentProgress}). */
+  record Progress(String state, boolean cancellable, List<NextStep> nextSteps) {
+
+    Progress {
+      nextSteps = List.copyOf(nextSteps);
+    }
+  }
+
+  /**
+   * The possible next steps with the same predicates and guard G12 that the transition itself
+   * evaluates. A preview: the transition evaluates them again under its lock.
+   */
+  @Transactional(propagation = Propagation.MANDATORY)
+  Progress progress(UUID assessmentId) {
+    VersionRow row = visible(assessmentId);
+    String state = row.lifecycleState();
+    boolean cancellable = !row.immutable() && !Lifecycle.FINAL.contains(state);
+    if (row.immutable() && !Lifecycle.APPROVED.equals(state)) {
+      return new Progress(state, false, List.of());
+    }
+    PackCatalogue.Pinned pack = packs.pinned(row.packVersionId()).orElseThrow();
+    List<Map<String, String>> unusable =
+        pack.integrityFailed()
+            ? List.of(
+                Map.of(
+                    "code",
+                    "PACK_INTEGRITY_FAILED",
+                    "message",
+                    "The pack version failed its integrity check and is not used"))
+            : List.of();
+    List<NextStep> steps = new ArrayList<>();
+    if ("final_review".equals(state)) {
+      steps.add(
+          new NextStep(
+              Lifecycle.APPROVED,
+              true,
+              unusable.isEmpty() ? completionBlockers(row, pack.version()) : unusable));
+    }
+    for (String to : Lifecycle.next(state)) {
+      steps.add(
+          new NextStep(
+              to, false, unusable.isEmpty() ? blocking(predicates.evaluate(row, to)) : unusable));
+    }
+    return new Progress(state, cancellable, steps);
+  }
+
+  private List<Map<String, String>> completionBlockers(VersionRow row, PackVersion pack) {
+    return guardrails.completionBlockers(
+        row.versionId(), reviews.live(row.versionId()).size(), pack.defective());
+  }
+
+  private static List<Map<String, String>> blocking(List<Evaluation> evaluations) {
+    return evaluations.stream()
+        .filter(Evaluation::blocks)
+        .map(e -> Map.of("code", e.code(), "message", e.message()))
+        .toList();
+  }
+
   @Transactional(propagation = Propagation.MANDATORY)
   List<Map<String, Object>> scopeDecisions(UUID assessmentId) {
     VersionRow row = visible(assessmentId);
@@ -298,11 +365,7 @@ class AssessmentService {
       }
       evaluations = predicates.evaluate(row, to);
     }
-    List<Map<String, String>> blocking =
-        evaluations.stream()
-            .filter(Evaluation::blocks)
-            .map(e -> Map.of("code", e.code(), "message", e.message()))
-            .toList();
+    List<Map<String, String>> blocking = blocking(evaluations);
     if (!blocking.isEmpty()) {
       audit.recordIndependently(
           "transitionAssessmentLifecycle",
@@ -380,9 +443,7 @@ class AssessmentService {
           "LIFECYCLE_NOT_FINAL_REVIEW", "Completion is requested from final_review");
     }
     PackVersion pack = packs.version(row.packVersionId()).orElseThrow();
-    List<Map<String, String>> blockers =
-        guardrails.completionBlockers(
-            row.versionId(), reviews.live(row.versionId()).size(), pack.defective());
+    List<Map<String, String>> blockers = completionBlockers(row, pack);
     if (!blockers.isEmpty()) {
       audit.recordIndependently(
           "requestCompletion",
@@ -460,6 +521,8 @@ class AssessmentService {
       throw ApiException.conflict(
           "LIFECYCLE_STATE", "Scope decisions are proposed during scoping or scope review");
     }
+    // The name goes into the audit trail, so it is checked before anything is recorded.
+    requireText(componentRef);
     List<Map<String, String>> violations = guardrails.scopeDecision(decision, justification);
     if (!violations.isEmpty()) {
       audit.recordIndependently(
@@ -555,6 +618,46 @@ class AssessmentService {
             .orElseThrow());
   }
 
+  /** What a reviewer of one of this module's tasks decides. */
+  @Transactional(propagation = Propagation.MANDATORY)
+  ReviewOutcomes.Subject describe(ReviewTasks.Task task) {
+    VersionRow row = store.byVersionId(task.versionId()).orElseThrow(ApiException::notFound);
+    PackVersion pack = packs.pinned(row.packVersionId()).orElseThrow().version();
+    List<ReviewOutcomes.Detail> details = new ArrayList<>();
+    if (task.kind() == ReviewKind.SCOPE_APPROVAL) {
+      ScopeRow scope =
+          store
+              .scopeDecision(UUID.fromString(task.subjectRef()))
+              .orElseThrow(ApiException::notFound);
+      details.add(new ReviewOutcomes.Detail("category", scope.category()));
+      details.add(new ReviewOutcomes.Detail("decision", scope.decision()));
+      details.add(new ReviewOutcomes.Detail("source", scope.source()));
+      details.add(new ReviewOutcomes.Detail("reason", scope.justification()));
+      return new ReviewOutcomes.Subject(scope.componentRef(), details);
+    }
+    products
+        .names(row.environmentId())
+        .ifPresent(n -> {
+          details.add(new ReviewOutcomes.Detail("product", n.product()));
+          details.add(new ReviewOutcomes.Detail("environment", n.environment()));
+          details.add(new ReviewOutcomes.Detail("environment_kind", n.kind()));
+        });
+    details.add(new ReviewOutcomes.Detail("pack", pack.packId() + " " + pack.packVersion()));
+    if (task.kind() == ReviewKind.MIGRATION_APPROVAL) {
+      packs
+          .pinned(UUID.fromString(task.payload().path("targetPackVersionId").asString()))
+          .map(PackCatalogue.Pinned::version)
+          .ifPresent(t ->
+              details.add(
+                  new ReviewOutcomes.Detail("new_pack", t.packId() + " " + t.packVersion())));
+      String reason = task.payload().path("reason").asString("");
+      if (!reason.isEmpty()) {
+        details.add(new ReviewOutcomes.Detail("reason", reason));
+      }
+    }
+    return new ReviewOutcomes.Subject(row.name(), details);
+  }
+
   /** Applies a scope_approval decision. */
   @Transactional(propagation = Propagation.MANDATORY)
   void decideScope(ReviewTasks.Task task, boolean approve) {
@@ -611,6 +714,7 @@ class AssessmentService {
     Map<String, Object> payload = new LinkedHashMap<>();
     payload.put("targetPackVersionId", target.versionId().toString());
     payload.put("fromVersionNo", row.versionNo());
+    payload.put("reason", reason);
     UUID review =
         reviews.raise(
             new ReviewTasks.NewTask(
