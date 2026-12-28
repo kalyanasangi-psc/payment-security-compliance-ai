@@ -10,7 +10,7 @@
     "templateId": { "$ref": "common.schema.json#/$defs/identifier" },
     "reportType": { "enum": ["customer_environment_profile", "architecture_assessment", "payment_data_flow", "scope_assessment", "requirement_applicability_matrix", "requirement_coverage", "evidence_requirement", "evidence_collection_status", "evidence_coverage", "security_test_requirement", "security_test_execution", "security_testing_findings", "security_testing_coverage", "evidence_validation", "compliance_gap_assessment", "remediation_plan", "executive_management", "multi_standard_compliance", "continuous_compliance", "assessor_review"] },
     "formats": { "type": "array", "minItems": 1, "uniqueItems": true, "items": { "enum": ["pdf", "docx", "xlsx", "json"] } },
-    "sections": { "type": "array", "minItems": 1, "items": { "type": "object", "required": ["sectionId", "title", "dataSource"], "properties": { "sectionId": { "$ref": "common.schema.json#/$defs/identifier" }, "title": { "$ref": "common.schema.json#/$defs/localizedLabel" }, "dataSource": { "type": "string", "maxLength": 100 } }, "additionalProperties": false } },
+    "sections": { "type": "array", "minItems": 1, "items": { "type": "object", "required": ["sectionId", "title", "dataSource"], "properties": { "sectionId": { "$ref": "common.schema.json#/$defs/identifier" }, "title": { "$ref": "common.schema.json#/$defs/localizedLabel" }, "dataSource": { "enum": ["gap_summary", "management_summary", "results", "findings", "measures", "applicability", "scope", "evidence"] } }, "additionalProperties": false } },
     "label": { "enum": ["ai_generated_draft", "customer_reviewed", "internal_readiness", "qualified_assessor_reviewed", "formally_approved"] },
     "officialTemplate": {
       "type": "object",

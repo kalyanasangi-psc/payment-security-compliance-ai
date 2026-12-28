@@ -23,6 +23,7 @@ const TASKS: Partial<Record<string, string>> = {
   validation: "Check under Requirements what the evidence of each one shows.",
   gap_analysis: "Look at the open gaps under Gaps and plan measures.",
   remediation: "Work on the measures under Gaps.",
+  reporting: "Create a gap assessment under Reports. The final review starts from one that shows the present results.",
   final_review: "Check the findings. After completion nothing can be changed any more.",
 };
 

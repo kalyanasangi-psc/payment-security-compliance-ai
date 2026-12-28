@@ -1,7 +1,7 @@
 {
   "schemaVersion": "1.0",
   "packId": "sds-1",
-  "packVersion": "0.2.0",
+  "packVersion": "0.3.0",
   "definitions": [
     {
       "definitionId": "SDS-EV-ENC",

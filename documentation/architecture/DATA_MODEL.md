@@ -117,7 +117,7 @@ Columns: owner module · T = tenant-scoped · versioning · retention class (§5
 |---|---|---|---|---|---|---|
 | Compliance Finding | findings-remediation | ✓ | Mutable with history | R-ASM | Confidential | 15 P11-S57 fields |
 | Remediation | findings-remediation | ✓ | Mutable with history | R-ASM | Confidential | 9 P05-S25 fields, closure evidence, retest |
-| Report | reporting | ✓ | Immutable-versioned | R-RPT | Confidential | type, label, format, object_key, pins snapshot |
+| Report | reporting | ✓ | Immutable except label and approval (V29) | R-RPT | Confidential | type, label, content (JSON, at most 4 MiB) with SHA-256, fingerprint of the results, created and approved by. No files: they are made on each download (ADR-0023 amendment 1) |
 
 ### 2.8 Platform, audit, operations
 

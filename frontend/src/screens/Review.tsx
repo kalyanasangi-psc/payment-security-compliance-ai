@@ -11,10 +11,12 @@ import { encodeId } from "./ids";
 type Detail = Schemas["ReviewDetail"];
 
 // Values of these are codes of the API; all others are names or text and stay as they are written.
-const CODES = ["category", "cause", "source", "decision", "dimension", "environment_kind", "previous_value", "proposed_value", "proof_state", "retest_required"];
+const CODES = ["category", "cause", "source", "decision", "dimension", "environment_kind", "previous_value", "proposed_value", "proof_state", "retest_required", "report_type", "results_since"];
 
 /** Shown in another way, or not worth showing. */
 const HIDDEN = ["measure"];
+
+const TIMES = ["measure_opened", "created_at"];
 
 const NAMED_AFTER_ASSESSMENT = ["profile_confirmation", "migration_approval"];
 
@@ -52,7 +54,7 @@ export function Review() {
                 {r.details.filter((d) => (d.name !== "source" || d.value !== "human") && !HIDDEN.includes(d.name)).map((d) => (
                   <div key={`${d.name} ${d.value}`} className="pair">
                     <dt>{label(d.name)}</dt>
-                    <dd className="written">{CODES.includes(d.name) ? label(d.value) : d.name === "measure_opened" ? new Date(d.value).toLocaleString() : d.value}</dd>
+                    <dd className="written">{CODES.includes(d.name) ? label(d.value) : TIMES.includes(d.name) ? new Date(d.value).toLocaleString() : d.value}</dd>
                   </div>
                 ))}
                 <dt>{byAi(r) ? "AI run started by" : "Asked by"}</dt>
@@ -68,6 +70,11 @@ export function Review() {
               {measure && (
                 <p>
                   <Link to={`${base}/measures/${encodeId(measure.value)}`}>See the measure and its history</Link>
+                </p>
+              )}
+              {task.kind === "report_approval" && (
+                <p>
+                  <Link to={`${base}/reports/${encodeId(task.subjectRef)}`}>Read the report</Link>
                 </p>
               )}
               <State detail={r} />

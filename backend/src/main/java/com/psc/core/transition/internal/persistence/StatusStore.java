@@ -328,9 +328,16 @@ public class StatusStore {
   public Map<String, Conclusion> conclusions(UUID versionId) {
     Map<String, Conclusion> latest = new HashMap<>();
     jdbc.sql(
-            "SELECT DISTINCT ON (requirement_id) requirement_id, rationale, evidence_ids, source,"
-                + " author_id, created_at FROM status_proposal WHERE version_id = :v"
-                + " AND dimension = 'finding' ORDER BY requirement_id, created_at DESC, id")
+            "SELECT p.*, o.rationale AS o_rationale, o.source AS o_source FROM (SELECT DISTINCT ON"
+                + " (requirement_id) requirement_id, rationale, evidence_ids, source, author_id,"
+                + " created_at, proposed_value, resulting_value FROM status_proposal"
+                + " WHERE version_id = :v AND dimension = 'finding'"
+                + " ORDER BY requirement_id, created_at DESC, id) p"
+                + " LEFT JOIN LATERAL (SELECT rationale, source FROM status_proposal q"
+                + " WHERE p.source = 'review' AND q.version_id = :v AND q.dimension = 'finding'"
+                + " AND q.requirement_id = p.requirement_id AND q.source <> 'review'"
+                + " AND q.proposed_value = p.proposed_value AND q.created_at <= p.created_at"
+                + " ORDER BY q.created_at DESC, q.id LIMIT 1) o ON true")
         .param("v", versionId)
         .query((rs, n) ->
             latest.put(
@@ -340,9 +347,31 @@ public class StatusStore {
                     List.of((UUID[]) rs.getArray("evidence_ids").getArray()),
                     rs.getString("source"),
                     rs.getObject("author_id", UUID.class),
-                    rs.getObject("created_at", OffsetDateTime.class))))
+                    rs.getObject("created_at", OffsetDateTime.class),
+                    rs.getString("proposed_value"),
+                    rs.getString("resulting_value"),
+                    rs.getString("o_source") == null
+                        ? null
+                        : new Conclusion.Original(
+                            rs.getString("o_rationale"), rs.getString("o_source")))))
         .list();
     return latest;
+  }
+
+  public Map<String, String> applicabilityReasons(UUID versionId) {
+    Map<String, String> reasons = new HashMap<>();
+    jdbc.sql(
+            "SELECT p.requirement_id, p.rationale FROM (SELECT DISTINCT ON (requirement_id)"
+                + " requirement_id, rationale, resulting_value FROM status_proposal"
+                + " WHERE version_id = :v AND dimension = 'applicability'"
+                + " ORDER BY requirement_id, created_at DESC, id) p JOIN requirement_status s"
+                + " ON s.version_id = :v AND s.requirement_id = p.requirement_id"
+                + " AND s.applicability = p.resulting_value")
+        .param("v", versionId)
+        .query(rs -> {
+          reasons.put(rs.getString(1), rs.getString(2));
+        });
+    return reasons;
   }
 
   /** A change of a value; {@code reasonsJson} holds the guards' codes and messages. */

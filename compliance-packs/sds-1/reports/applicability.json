@@ -1,0 +1,23 @@
+{
+  "schemaVersion": "1.0",
+  "templateId": "sds-applicability",
+  "reportType": "requirement_applicability_matrix",
+  "formats": [
+    "pdf",
+    "xlsx",
+    "json"
+  ],
+  "sections": [
+    {
+      "sectionId": "applicability",
+      "title": {
+        "en": "Applicability of all requirements"
+      },
+      "dataSource": "applicability"
+    }
+  ],
+  "label": "internal_readiness",
+  "officialTemplate": {
+    "isOfficial": false
+  }
+}

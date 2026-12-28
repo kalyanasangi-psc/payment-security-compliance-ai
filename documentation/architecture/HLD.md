@@ -55,7 +55,7 @@ See **D02** (logical) and **D03** (components). The master reference diagram (P0
 | Evidence Validation | Core + AI | `validation` + Graph 4 nodes |
 | Evidence Trust, Provenance and Chain of Custody | Core + Evidence | `evidence-metadata` (provenance), `audit` |
 | Independent Assessment Verification | Core + AI | `verification` records + **separate Verification graph** (AR-38) |
-| Compliance Reporting | Core | `reporting` (render sandbox) |
+| Compliance Reporting | Core | `reporting` (writes the files itself, ADR-0023 amendment 1) |
 | Continuous Compliance | Core + AI | `continuous` + Core-started graph runs |
 | Commercial SaaS Management | Core | `commercial` (+ quotas, ADR-0026) |
 | Common Control Library (pack framework) | Core | `common-controls` (source open, B-06) |

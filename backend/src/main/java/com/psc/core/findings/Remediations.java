@@ -1,7 +1,10 @@
 package com.psc.core.findings;
 
 import com.psc.core.transition.VersionLookup.VersionContext;
+import java.time.LocalDate;
+import java.time.OffsetDateTime;
 import java.util.List;
+import java.util.UUID;
 
 /** Measures, for other modules. */
 public interface Remediations {
@@ -23,4 +26,31 @@ public interface Remediations {
    * measure stays readable in the earlier version.
    */
   Carried carryOver(VersionContext from, VersionContext to);
+
+  /** A measure as a report shows it. */
+  record Reported(
+      UUID remediationId,
+      String requirementId,
+      String gapClass,
+      String recommendation,
+      String securityImpact,
+      String priority,
+      List<String> affectedComponents,
+      UUID ownerUserId,
+      LocalDate dueDate,
+      boolean retestRequired,
+      String status,
+      List<UUID> proof,
+      OffsetDateTime openedAt,
+      OffsetDateTime closedAt,
+      long rowVersion) {
+
+    public Reported {
+      affectedComponents = List.copyOf(affectedComponents);
+      proof = List.copyOf(proof);
+    }
+  }
+
+  /** Every measure of a version, by due date. The caller checks who may see them. */
+  List<Reported> all(UUID versionId);
 }

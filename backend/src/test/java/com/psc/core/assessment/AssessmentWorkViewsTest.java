@@ -156,7 +156,10 @@ class AssessmentWorkViewsTest extends IntegrationTest {
       ok(propose(world.manager, id, requirement, "applicability", "applicable", "Data is stored"));
     }
     move(world.manager, id, "planning", "collection", "validation", "verification");
-    move(world.manager, id, "gap_analysis", "reporting", "final_review");
+    move(world.manager, id, "gap_analysis", "reporting");
+    assertThat(steps()).containsEntry("final_review", List.of("LIFECYCLE_NO_DRAFT_REPORT"));
+    created(AssessmentWorld.report(world.manager, id, "compliance_gap_assessment"));
+    move(world.manager, id, "final_review");
     JsonNode first = progress(world.manager).path("nextSteps").get(0);
     assertThat(first.path("to").asString()).isEqualTo("approved_readiness");
     assertThat(first.path("completion").asBoolean()).isTrue();

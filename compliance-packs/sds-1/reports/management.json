@@ -1,0 +1,30 @@
+{
+  "schemaVersion": "1.0",
+  "templateId": "sds-management",
+  "reportType": "executive_management",
+  "formats": [
+    "pdf",
+    "xlsx",
+    "json"
+  ],
+  "sections": [
+    {
+      "sectionId": "summary",
+      "title": {
+        "en": "Summary"
+      },
+      "dataSource": "management_summary"
+    },
+    {
+      "sectionId": "scope",
+      "title": {
+        "en": "Scope decisions"
+      },
+      "dataSource": "scope"
+    }
+  ],
+  "label": "internal_readiness",
+  "officialTemplate": {
+    "isOfficial": false
+  }
+}

@@ -50,6 +50,8 @@ The 16 SDK providers of P02-S07 are satisfied **declaratively** in the initial p
 | Cross-Standard Mapping | `cross-standard-mappings.json` (Phase 7) | common-controls |
 | Migration | `manifest.migrationFrom` + migration notes | pack-registry |
 
+**Report templates** choose the sections, their order, titles and formats; the content comes from Core. `dataSource` is one of `gap_summary`, `management_summary`, `results`, `findings`, `measures`, `applicability`, `scope`, `evidence`. Offered now: the types `compliance_gap_assessment`, `remediation_plan`, `requirement_applicability_matrix`, `scope_assessment` and `executive_management`, as `pdf`, `xlsx` and `json`; `docx` is ignored before M9. Without a template the platform uses its standard one. A template marked official is not used yet (FR-REP-05). The label in a template never raises the label of a report.
+
 **Executable extensions** (code in packs) are designed but disabled: `executableExtensions` must be empty. Enabling them requires an ADR, a signed package, a sandbox without network or evidence access, and typed inputs only (FR-PACK-07).
 
 ## 3. Authoring workflow
