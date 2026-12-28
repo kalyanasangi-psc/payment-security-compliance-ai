@@ -1,6 +1,5 @@
 # Local development only (TEST_STRATEGY section 2). Synthetic credentials; never reused elsewhere.
-# Start: docker compose up -d   (with Colima running). Then run Core with the "local" settings
-# printed in README (increment 1.2 section). Images pinned by digest.
+# To run the product use make local (README), which takes its images from here. Images pinned by digest.
 name: psc-local
 services:
   postgres:

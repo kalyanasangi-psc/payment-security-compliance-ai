@@ -136,6 +136,23 @@ class AssessmentService {
     return store.list(context.tenantWide(), List.copyOf(context.productScope()), after, limit);
   }
 
+  /**
+   * The visible assessments of one organization. An organization of another tenant, or one without
+   * a product in the caller's scope, is reported as 404, as in {@code listProducts}.
+   */
+  @Transactional(propagation = Propagation.MANDATORY)
+  List<VersionRow> listOfOrganization(UUID organizationId, UUID after, int limit) {
+    TenantContext context = TenantContextHolder.require();
+    List<UUID> visible =
+        products.productsOfOrganization(organizationId).orElseThrow(ApiException::notFound).stream()
+            .filter(context::canAccessProduct)
+            .toList();
+    if (visible.isEmpty() && !context.tenantWide()) {
+      throw ApiException.notFound();
+    }
+    return store.list(false, visible, after, limit);
+  }
+
   /** The export view of one version ({@code assessment.schema.json}). */
   @Transactional(propagation = Propagation.MANDATORY)
   Map<String, Object> exportVersion(UUID assessmentId, int versionNo) {

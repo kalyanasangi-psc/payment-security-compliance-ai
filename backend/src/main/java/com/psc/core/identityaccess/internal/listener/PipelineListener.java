@@ -129,6 +129,7 @@ public class PipelineListener implements WebServerFactoryCustomizer<TomcatServle
   @Override
   public void customize(TomcatServletWebServerFactory factory) {
     if (connector != null) {
+      AdminListener.bindLike(factory, connector);
       factory.addAdditionalConnectors(connector);
     }
   }

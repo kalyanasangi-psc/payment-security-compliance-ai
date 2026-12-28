@@ -145,7 +145,18 @@ Pre-requisites still open: B-03 launch geography (needed for 1.7), ADR-0014 IaC 
 - Deleting the L3 branch after #18 closed #19 instead of retargeting it, because the repository does not delete merged branches automatically. The branch was restored, #19 reopened and retargeted to `main`, and its CI re-run passed before the merge.
 - For the later PRs, each next PR was retargeted to `main` before its base branch was deleted. All 1.7 branches are deleted.
 
-### Increment 1.7 I1, part 19 — The job that sets up the business database: **Committed locally, not merged (2026-12-28)**
+### Milestone M0 — Local start and first portal screens: **In review (2026-12-28)**
+
+| Item | Result |
+|---|---|
+| Scope | `make local` runs the product on one machine with sample data (`tools/local`, README). Portal: sign in, organisations, products and environments, assessments. API: `listAssessments?organizationId=`, `Membership.active`. The extra ports of Core follow `server.address` |
+| Requirement | NFR-UX-01, FR-ADM-01 and FR-IAM-01 in part; no change in the matrix |
+| Not covered | Evidence, scope, findings, reports, AI, passkeys, invitations; Safari; an automated browser test |
+| Tests | 31 portal tests with an axe check per screen; Core: the filter, the active membership, the listeners, module boundaries and permissions; `make local-check` (20 checks, not in CI); the flow by hand in the built-in browser with four of the five sample people (not the compliance manager, whom the local check uses), partly by keyboard only. 5 deliberate faults, all caught. `lint`, `licences`, `sbom`, `sca`, `secrets`, `sast` and `docs-check` pass. The full backend suite runs in CI before the merge |
+| Security review | One round: 2 medium, 5 low, all fixed, no leak between companies. The mediums: a tab could write into another company after a sign-in in a second tab; the local signing key lay where the secret scan rightly found it, and is now outside the source. The fixes had no second review. Open before a real sign-in provider is connected: signing out ends our session, not the provider's |
+| **Next** | M1, evidence |
+
+### Increment 1.7 I1, part 19 — The job that sets up the business database: **Merged (2026-12-28; PR #86, merge `f9df4dc`)**
 
 | Item | Result |
 |---|---|

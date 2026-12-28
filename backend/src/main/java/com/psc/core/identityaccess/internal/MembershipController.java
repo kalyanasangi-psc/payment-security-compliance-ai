@@ -5,6 +5,7 @@ import com.psc.core.identityaccess.internal.persistence.IdentityRepository.Tenan
 import com.psc.core.shared.persistence.Idempotency;
 import com.psc.core.shared.security.Authz;
 import com.psc.core.shared.security.Scopes;
+import com.psc.core.shared.security.TenantContext;
 import com.psc.core.shared.security.TenantContextHolder;
 import com.psc.core.shared.web.ApiException;
 import com.psc.core.shared.web.Bodies;
@@ -32,13 +33,14 @@ import tools.jackson.databind.JsonNode;
 @RequestMapping("/api/v1")
 class MembershipController {
 
-  /** OpenAPI {@code Membership}. */
+  /** OpenAPI {@code Membership}; {@code active} marks the one this session is using. */
   record MembershipView(
       UUID membershipId,
       String tenantName,
       String kind,
       List<String> roles,
-      OffsetDateTime validTo) {}
+      OffsetDateTime validTo,
+      boolean active) {}
 
   private final IdentityRepository identities;
   private final MembershipGrants grants;
@@ -60,10 +62,18 @@ class MembershipController {
   @Authz("listMyMemberships")
   @Transactional(readOnly = true)
   public List<MembershipView> myMemberships() {
-    TenantContextHolder.require().userId().orElseThrow(ApiException::unauthorized);
+    TenantContext context = TenantContextHolder.require();
+    context.userId().orElseThrow(ApiException::unauthorized);
+    UUID active = context.membershipId().orElse(null);
     return identities.userMemberships().stream()
         .map(m ->
-            new MembershipView(m.membershipId(), m.tenantName(), m.kind(), m.roles(), m.validTo()))
+            new MembershipView(
+                m.membershipId(),
+                m.tenantName(),
+                m.kind(),
+                m.roles(),
+                m.validTo(),
+                m.membershipId().equals(active)))
         .toList();
   }
 
@@ -155,7 +165,8 @@ class MembershipController {
                 accepted.tenantName(),
                 accepted.kind(),
                 accepted.roles(),
-                accepted.validTo()));
+                accepted.validTo(),
+                false));
   }
 
   /** Cancels a pending invitation of the active tenant (stopping access needs no step-up). */
