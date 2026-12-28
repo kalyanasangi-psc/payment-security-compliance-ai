@@ -1,0 +1,160 @@
+import { useRef, useState } from "react";
+import { Link, useParams } from "react-router";
+import type { Schemas } from "../api/client";
+import { useLoad, useSubmit } from "../api/hooks";
+import { may, useMembership } from "../session";
+import { label } from "../ui/labels";
+import { Failure, Load, ScreenTitle, SelectField, TextArea, TextField } from "../ui/parts";
+import { encodeId } from "./ids";
+
+type Decision = Schemas["ScopeDecision"];
+type Summary = Schemas["AssessmentSummary"];
+const CATEGORIES = ["cde", "connected_to", "security_impacting", "out_of_scope_candidate", "other"];
+const options = (codes: string[]) => codes.map((value) => ({ value, text: label(value) }));
+
+function approval(d: Decision): string {
+  if (d.decision === "in") return "No approval needed";
+  if (d.approvalState === "pending") return "Waiting for approval";
+  return label(d.approvalState);
+}
+
+export function Scope() {
+  const id = encodeId(useParams().assessmentId);
+  const membership = useMembership();
+  const decisions = useLoad<Decision[]>(`/assessments/${id}/scope-decisions`);
+  const assessment = useLoad<Summary>(`/assessments/${id}`);
+  const [again, setAgain] = useState<Decision>();
+  // Kept here: the list and the form start afresh after every decision.
+  const [saved, setSaved] = useState("");
+  const form = useRef<HTMLDivElement>(null);
+  const open = assessment.status === "ready" && ["scoping", "scope_review"].includes(assessment.data.lifecycleState);
+  const proposes = open && may(membership, "proposeScopeDecision");
+  return (
+    <>
+      <ScreenTitle>Scope</ScreenTitle>
+      <p>
+        Every component is in scope or out of scope, with a reason. A second person approves what is out of scope.
+      </p>
+      {assessment.status === "ready" && !open && (
+        <p className="hint">Components are decided while the assessment is in “Scoping” or “Scope review”.</p>
+      )}
+      {assessment.status === "failed" && <Failure error={assessment.error} retry={assessment.reload} />}
+      <p role="status">{saved}</p>
+      <Load of={decisions}>
+        {(all) => (
+          <>
+            {all.length === 0 ? (
+              <p>No component has been decided yet.</p>
+            ) : (
+              <div className="scroll">
+                <table>
+                  <caption className="visually-hidden">Components and whether they are in scope</caption>
+                  <thead>
+                    <tr>
+                      <th scope="col">Component</th>
+                      <th scope="col">Decision</th>
+                      <th scope="col">Reason</th>
+                      <th scope="col">Approval</th>
+                      <th scope="col">Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {all.map((d) => (
+                      <tr key={d.scopeDecisionId}>
+                        <th scope="row">
+                          {d.componentRef}
+                          <p className="hint">{label(d.category)}</p>
+                        </th>
+                        <td>{label(d.decision)}</td>
+                        <td className="written">{d.justification}</td>
+                        <td>
+                          {approval(d)}
+                          {d.reviewId && may(membership, "decideReview") && (
+                            <p>
+                              <Link to={`/reviews/${d.reviewId}`} aria-label={`See the review of ${d.componentRef}`}>
+                                See the review
+                              </Link>
+                            </p>
+                          )}
+                        </td>
+                        <td>
+                          {proposes && (
+                            <button
+                              type="button"
+                              aria-label={`Decide again on ${d.componentRef}`}
+                              onClick={() => {
+                                setAgain(d);
+                                form.current?.querySelector("input")?.focus();
+                              }}
+                            >
+                              Decide again
+                            </button>
+                          )}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+            <div ref={form}>
+              {proposes && (
+                <Propose
+                  key={again?.scopeDecisionId ?? "new"}
+                  id={id}
+                  before={again}
+                  done={(text) => {
+                    setSaved(text);
+                    setAgain(undefined);
+                    if (decisions.status === "ready") decisions.reload();
+                  }}
+                />
+              )}
+            </div>
+          </>
+        )}
+      </Load>
+    </>
+  );
+}
+
+function Propose({ id, before, done }: { id: string; before: Decision | undefined; done: (text: string) => void }) {
+  const [component, setComponent] = useState(before?.componentRef ?? "");
+  const [category, setCategory] = useState(before?.category ?? "");
+  const [decision, setDecision] = useState<string>(before?.decision ?? "");
+  const [why, setWhy] = useState(before?.justification ?? "");
+  const { submit, busy, error } = useSubmit<Decision>(`/assessments/${id}/scope-decisions`, (made) => {
+    setComponent("");
+    setCategory("");
+    setDecision("");
+    setWhy("");
+    done(
+      made.decision === "out"
+        ? `“${made.componentRef}” is waiting for the approval of a second person.`
+        : `“${made.componentRef}” is in scope.`,
+    );
+  });
+  return (
+    <>
+      <form
+        className="panel"
+        aria-labelledby="propose-scope"
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (busy) return;
+          void submit({ componentRef: component.trim(), category, decision, justification: why.trim() });
+        }}
+      >
+        <h2 id="propose-scope">Decide on a component</h2>
+        <TextField label="Component" value={component} onChange={setComponent} />
+        <SelectField label="Kind" value={category} options={options(CATEGORIES)} onChange={setCategory} />
+        <SelectField label="Decision" value={decision} options={options(["in", "out"])} onChange={setDecision} />
+        <TextArea label="Reason" value={why} onChange={setWhy} />
+        {error && <Failure error={error} />}
+        <button type="submit" className="primary" aria-disabled={busy}>
+          Save
+        </button>
+      </form>
+    </>
+  );
+}

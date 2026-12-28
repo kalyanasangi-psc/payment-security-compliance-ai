@@ -145,7 +145,18 @@ Pre-requisites still open: B-03 launch geography (needed for 1.7), ADR-0014 IaC 
 - Deleting the L3 branch after #18 closed #19 instead of retargeting it, because the repository does not delete merged branches automatically. The branch was restored, #19 reopened and retargeted to `main`, and its CI re-run passed before the merge.
 - For the later PRs, each next PR was retargeted to `main` before its base branch was deleted. All 1.7 branches are deleted.
 
-### Milestone M1 — Evidence, part 2 (requests): **In review (2026-12-28)**
+### Milestone M2 — Assessment work, part 1 (scope, requirements, reviews): **In review (2026-12-28)**
+
+| Item | Result |
+|---|---|
+| Core | `getAssessmentProgress` (next steps and what blocks each), `getRequirement`, `getReview`; titles in lists; free text with prohibited data refused before storage (G13). No migration |
+| Portal | My passkeys; one shared confirmation that signs exactly the request sent; next steps, scope, requirements, applicability, reviews; a plain text for every guard reason |
+| Tests | `AssessmentWorkViewsTest`, `Work.test.tsx`; the digests of `api/step-up-digest-examples.json` checked by both sides; `make local-check` walks to applicability with Chrome's virtual passkey, three approvals by second persons and axe. Deliberate fault (passkey signs another request): the review test turns red |
+| Security review | `security-reviewer`: 0 critical or high, 3 medium, 7 low. Fixed: AI proposals shown as a person's (M1), AI questions without content (M2), passkey names without DLP (M3), L1, L2 for component names, L5 |
+| Open from the review | L3: a refused comment leaves its digest for about an hour in `step_up_challenge`. L4: completion is not bound to the results shown (part 2, with the completion screen). L6: an approval replaces the comment of an earlier request for changes (part 2, V27). L7: some refused texts leave no audit event. Reasons of proposals are visible to all roles of the company within their products |
+| **Next** | Part 2: evidence text, recorded answers, findings, completion |
+
+### Milestone M1 — Evidence, part 2 (requests): **Merged 2026-12-28 (PR #89, `6c969a7`; PR #90, `1e3d7a3`)**
 
 - **Works:** a manager asks a colleague for evidence the pack defines, with a due date; the colleague sees their requests and uploads for one; the manager
   sees what arrived and closes, blocks or hands over the request. Calls `listEvidenceDefinitions`, `createEvidenceRequest`, `listEvidenceRequests`,

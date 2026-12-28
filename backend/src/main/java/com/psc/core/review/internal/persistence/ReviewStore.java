@@ -36,6 +36,7 @@ public class ReviewStore {
       OffsetDateTime expiresAt,
       long rowVersion,
       String assessmentName,
+      UUID organizationId,
       String decision,
       String rationale,
       UUID decidedBy,
@@ -55,7 +56,9 @@ public class ReviewStore {
           + " requested_by, payload::text AS payload, status, assignee_id, created_at, due_at,"
           + " expires_at, row_version, decision, rationale, decided_by, decided_at,"
           + " (SELECT a.name FROM assessment a WHERE a.tenant_id = review_task.tenant_id"
-          + "   AND a.id = review_task.assessment_id) AS assessment_name FROM review_task";
+          + "   AND a.id = review_task.assessment_id) AS assessment_name,"
+          + " (SELECT p.organization_id FROM product p WHERE p.tenant_id = review_task.tenant_id"
+          + "   AND p.id = review_task.product_id) AS organization_id FROM review_task";
 
   private final TenantJdbc jdbc;
   private final JsonMapper json;
@@ -255,6 +258,7 @@ public class ReviewStore {
         rs.getObject("expires_at", OffsetDateTime.class),
         rs.getLong("row_version"),
         rs.getString("assessment_name"),
+        rs.getObject("organization_id", UUID.class),
         rs.getString("decision"),
         rs.getString("rationale"),
         rs.getObject("decided_by", UUID.class),

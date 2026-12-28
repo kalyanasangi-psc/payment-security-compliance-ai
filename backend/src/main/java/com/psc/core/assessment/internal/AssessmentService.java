@@ -631,6 +631,7 @@ class AssessmentService {
               .orElseThrow(ApiException::notFound);
       details.add(new ReviewOutcomes.Detail("category", scope.category()));
       details.add(new ReviewOutcomes.Detail("decision", scope.decision()));
+      details.add(new ReviewOutcomes.Detail("source", scope.source()));
       details.add(new ReviewOutcomes.Detail("reason", scope.justification()));
       return new ReviewOutcomes.Subject(scope.componentRef(), details);
     }

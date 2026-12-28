@@ -85,6 +85,9 @@ class TransitionReviewOutcomes implements ReviewOutcomes {
     details.add(new Detail("proposed_value", task.payload().path("proposedValue").asString()));
     String reason = proposalRationale(task, "");
     if (!reason.isEmpty()) {
+      store
+          .proposalSource(UUID.fromString(task.payload().path("proposalId").asString()))
+          .ifPresent(source -> details.add(new Detail("source", source)));
       details.add(new Detail("reason", reason));
     }
     return new Subject(catalogue.titles(version.packVersionId()).get(task.subjectRef()), details);

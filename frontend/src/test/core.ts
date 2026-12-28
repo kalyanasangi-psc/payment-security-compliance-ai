@@ -114,6 +114,32 @@ export const RECORD = {
   transformations: [{ step: "redact", tool: "psc-dlp", version: "1.0.0", at: "2026-12-28T10:00:01Z" }],
   mappings: { requirements: [{ packId: "sds-1", requirementId: "SDS-1.1" }], findings: [] },
 };
+export const REQUIREMENT = {
+  requirementId: "SDS-1.2",
+  packId: "sds-1",
+  title: "Review keys annually",
+  critical: false,
+  applicability: "undetermined",
+  evidenceCollection: "not_requested",
+  evidenceValidation: "not_validated",
+  testing: "not_required",
+  finding: "not_assessed",
+  remediation: "none",
+  approval: "not_required",
+  etag: '"rs-1-1"',
+};
+export const PASSKEY = {
+  credentialId: "k-1",
+  label: "Work laptop",
+  status: "active",
+  aaguid: null,
+  createdAt: "2026-12-28T10:00:00Z",
+  lastUsedAt: null,
+};
+export function progress(state: string, ...nextSteps: object[]) {
+  return { json: { state, cancellable: true, nextSteps } };
+}
+export const step = (to: string, ...blocking: object[]) => ({ to, completion: to === "approved_readiness", blocking });
 export const LISTS = {
   "GET /organizations": { json: { items: [{ organizationId: ORG, name: "Europe" }], nextCursor: null } },
   "GET /organizations?limit=200": { json: { items: [{ organizationId: ORG, name: "Europe" }], nextCursor: null } },
@@ -128,4 +154,9 @@ export const LISTS = {
   },
   "GET /assessments/a-1": { json: ASSESSMENT },
   "GET /assessments/a-1/coverage": { json: COVERAGE },
+  "GET /assessments/a-1/progress": progress("gap_analysis", step("reporting"), step("remediation")),
+  "GET /assessments/a-1/scope-decisions": { json: [] },
+  "GET /assessments/a-1/requirements?limit=200": { json: { items: [REQUIREMENT], nextCursor: null } },
+  "GET /reviews": { json: { items: [], nextCursor: null } },
+  "GET /me/webauthn/credentials": { json: [PASSKEY] },
 };

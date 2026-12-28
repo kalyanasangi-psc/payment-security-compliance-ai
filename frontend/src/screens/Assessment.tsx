@@ -4,6 +4,7 @@ import { useLoad } from "../api/hooks";
 import { label } from "../ui/labels";
 import { Failure, Load, ScreenTitle } from "../ui/parts";
 import { encodeId } from "./ids";
+import { NextSteps } from "./NextSteps";
 
 type Coverage = Schemas["Coverage"];
 const COUNTERS: [keyof Coverage, string][] = [
@@ -19,7 +20,6 @@ const COUNTERS: [keyof Coverage, string][] = [
 export function Assessment() {
   const id = encodeId(useParams().assessmentId);
   const assessment = useLoad<Schemas["AssessmentSummary"]>(`/assessments/${id}`);
-  const coverage = useLoad<Coverage>(`/assessments/${id}/coverage`);
   if (assessment.status === "failed") {
     return (
       <>
@@ -51,24 +51,34 @@ export function Assessment() {
               A defect was reported in this version of the compliance pack. The assessment cannot be completed on it.
             </p>
           )}
-          <h2>Coverage</h2>
-          <p>
-            <strong>Internal readiness, not an official score.</strong> These numbers are not a certification.
-          </p>
-          <Load of={coverage}>
-            {(c) => (
-              <dl>
-                {COUNTERS.map(([key, text]) => (
-                  <div key={key} className="pair">
-                    <dt>{text}</dt>
-                    <dd>{c[key]}</dd>
-                  </div>
-                ))}
-              </dl>
-            )}
-          </Load>
+          <NextSteps key={a.etag} assessment={a} changed={assessment.status === "ready" ? assessment.reload : undefined} />
+          <Counters key={`coverage ${a.etag}`} id={id} />
         </>
       )}
     </Load>
+  );
+}
+
+function Counters({ id }: { id: string }) {
+  const coverage = useLoad<Coverage>(`/assessments/${id}/coverage`);
+  return (
+    <>
+      <h2>Coverage</h2>
+      <p>
+        <strong>Internal readiness, not an official score.</strong> These numbers are not a certification.
+      </p>
+      <Load of={coverage}>
+        {(c) => (
+          <dl>
+            {COUNTERS.map(([key, text]) => (
+              <div key={key} className="pair">
+                <dt>{text}</dt>
+                <dd>{c[key]}</dd>
+              </div>
+            ))}
+          </dl>
+        )}
+      </Load>
+    </>
   );
 }

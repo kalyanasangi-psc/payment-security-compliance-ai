@@ -180,6 +180,13 @@ class AssessmentWorkViewsTest extends IntegrationTest {
     JsonNode asker = review(world.manager, liveReview("profile_confirmation"));
     assertThat(asker.path("refusal").asString()).isEqualTo("SOD_VIOLATION");
     assertThat(asker.path("requestedByMe").asBoolean()).isTrue();
+    // Enough to take a task and to open its assessment.
+    assertThat(asker.path("myUserId").asString()).isEqualTo(world.manager.userId().toString());
+    assertThat(asker.path("task").path("organizationId").asString())
+        .isEqualTo(
+            Fixtures.text(
+                "SELECT organization_id::text FROM psc.product WHERE tenant_id = ?",
+                world.tenant.id()));
     assertThat(
             review(world.assessor, liveReview("profile_confirmation")).path("refusal").asString())
         .isEqualTo("NOT_ELIGIBLE");
@@ -195,7 +202,15 @@ class AssessmentWorkViewsTest extends IntegrationTest {
     assertThat(scope.path("title").asString()).isEqualTo("marketing-site");
     assertThat(details(scope))
         .isEqualTo(
-            Map.of("category", "out_of_scope_candidate", "decision", "out", "reason", REASON));
+            Map.of(
+                "category",
+                "out_of_scope_candidate",
+                "decision",
+                "out",
+                "source",
+                "human",
+                "reason",
+                REASON));
     JsonNode queued = task(world.assessor, exclusion);
     assertThat(queued.path("subject").asString()).isEqualTo("marketing-site");
     assertThat(queued.path("assessmentName").asString()).isEqualTo("Readiness");
@@ -217,6 +232,7 @@ class AssessmentWorkViewsTest extends IntegrationTest {
         .containsEntry("requirement", "SDS-1.2")
         .containsEntry("previous_value", "undetermined")
         .containsEntry("proposed_value", "not_applicable")
+        .containsEntry("source", "human")
         .containsEntry("reason", REASON);
   }
 
@@ -336,6 +352,11 @@ class AssessmentWorkViewsTest extends IntegrationTest {
                 Map.of("If-Match", AssessmentWorld.etag(world.manager, id))));
     confirmProfile();
     move(world.manager, id, "scoping");
+    // Invisible and direction-changing characters would make one component look like another.
+    for (String hidden : List.of("\u200b", "\u202e")) {
+      assertThat(scope(world.manager, id, "payment" + hidden + "api", "in", REASON).statusCode())
+          .isEqualTo(400);
+    }
     refused(scope(world.manager, id, "payment-api", "in", card));
     refused(scope(world.manager, id, card, "in", "It stores the demo data"));
     String exclusion =

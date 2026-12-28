@@ -301,6 +301,12 @@ class AgentToolApiTest extends ToolListenerIntegrationTest {
                 "SELECT kind || ':' || requested_by FROM psc.review_task WHERE id = ?::uuid",
                 reviewId))
         .isEqualTo("ai_review_request:" + manager.userId());
+    // The reviewer sees what the AI asks, marked as written by the AI.
+    JsonNode shown = Json.read(world.assessor.browser().get("/api/v1/reviews/" + reviewId).body());
+    assertThat(shown.path("title").asString()).isNotEmpty();
+    assertThat(shown.path("details").toString())
+        .contains("SDS-1.1", "request_human_review", "Statements in two documents disagree")
+        .contains("{\"name\":\"source\",\"value\":\"ai\"}");
     // One live escalation per subject: a further request returns it and never cancels it.
     assertThat(
             data(

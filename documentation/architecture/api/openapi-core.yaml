@@ -2722,10 +2722,11 @@ components:
         overdue: { type: boolean }
         etag: { type: string, description: 'Value for If-Match on assignReviewTask and decideReview' }
         assessmentName: { type: string }
+        organizationId: { type: string, format: uuid }
         subject: { type: [string, 'null'], description: 'The requirement or component the task is about, if it is about one.' }
     ReviewDetail:
       type: object
-      required: [task, title, details, requestedBy, requestedByMe, assignedToMe, refusal, decision, comment, decidedBy, decidedAt]
+      required: [task, title, details, requestedBy, requestedByMe, systemRaised, assignedToMe, myUserId, refusal, decision, comment, decidedBy, decidedAt]
       properties:
         task: { $ref: '#/components/schemas/ReviewTask' }
         title: { type: [string, 'null'] }
@@ -2739,9 +2740,11 @@ components:
               name: { type: string }
               value: { type: string }
             additionalProperties: false
-        requestedBy: { type: [string, 'null'], description: 'Email address of the person who asked, or null (system, or no longer known).' }
+        requestedBy: { type: [string, 'null'], description: 'Email address of the person who asked, or who started the AI run that asked (detail source = ai); null if the platform asked or the person is no longer known.' }
         requestedByMe: { type: boolean }
+        systemRaised: { type: boolean, description: 'The platform asked, not a person.' }
         assignedToMe: { type: boolean }
+        myUserId: { type: string, format: uuid, description: 'The caller, for taking the task with assignReviewTask.' }
         refusal: { enum: [NOT_ELIGIBLE, SOD_VIOLATION, null], description: 'Why the caller may not decide the task, or null.' }
         decision: { enum: [approve, reject, null] }
         comment: { type: [string, 'null'], description: 'Comment of the decision, or of the last request for changes.' }

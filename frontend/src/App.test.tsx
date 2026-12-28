@@ -136,6 +136,15 @@ describe("screens", () => {
     [`/organizations/${ORG}/products`, "Products and environments", `GET /organizations/${ORG}/products`],
     [`/organizations/${ORG}/assessments/new`, "New assessment", "GET /packs"],
     [`/organizations/${ORG}/assessments/a-1`, ASSESSMENT.name, "GET /assessments/a-1/coverage"],
+    [`/organizations/${ORG}/assessments/a-1`, ASSESSMENT.name, "GET /assessments/a-1/progress"],
+    [`/organizations/${ORG}/assessments/a-1/scope`, "Scope", "GET /assessments/a-1/scope-decisions"],
+    [
+      `/organizations/${ORG}/assessments/a-1/requirements`,
+      "Requirements",
+      "GET /assessments/a-1/requirements?limit=200",
+    ],
+    ["/reviews", "Reviews", "GET /reviews"],
+    ["/passkeys", "My passkeys", "GET /me/webauthn/credentials"],
   ];
 
   it.each(screens)(

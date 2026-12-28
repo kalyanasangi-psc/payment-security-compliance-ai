@@ -58,6 +58,7 @@ class ReviewDecisions {
       boolean overdue,
       String etag,
       String assessmentName,
+      UUID organizationId,
       String subject) {}
 
   /** What a reviewer needs to decide ({@code ReviewDetail}). */
@@ -67,7 +68,9 @@ class ReviewDecisions {
       List<ReviewOutcomes.Detail> details,
       String requestedBy,
       boolean requestedByMe,
+      boolean systemRaised,
       boolean assignedToMe,
+      UUID myUserId,
       String refusal,
       String decision,
       String comment,
@@ -140,6 +143,7 @@ class ReviewDecisions {
         row.overdue(),
         etag(row),
         row.assessmentName(),
+        row.organizationId(),
         // Ids of the subject itself (a decision or version id) mean nothing to a reader.
         "requirement".equals(row.subjectType())
             ? row.subjectRef()
@@ -165,7 +169,9 @@ class ReviewDecisions {
         subject.details(),
         emails.get(row.requestedBy()),
         me.userId().equals(row.requestedBy()),
+        row.requestedBy() == null,
         me.userId().equals(row.assigneeId()),
+        me.userId(),
         refusal(me, row).map(Refusal::name).orElse(null),
         row.decision(),
         row.rationale(),

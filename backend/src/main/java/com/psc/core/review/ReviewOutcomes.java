@@ -42,10 +42,11 @@ public interface ReviewOutcomes {
   /** One value; {@code value} is text a person wrote, a name, or a code of the API contract. */
   record Detail(String name, String value) {}
 
-  /** Describes the subject of a task whose product the caller may access. */
-  default Subject describe(ReviewTasks.Task task) {
-    return new Subject(null, List.of());
-  }
+  /**
+   * Describes the subject of a task whose product the caller may access. Text the AI wrote comes
+   * with a detail {@code source} = {@code ai}, so that nobody takes it for a person's.
+   */
+  Subject describe(ReviewTasks.Task task);
 
   /** Applies an approve or reject decision; refuses with an {@code ApiException} if not allowed. */
   void apply(ReviewTasks.Task task, boolean approve, String rationale, UUID decidedBy);

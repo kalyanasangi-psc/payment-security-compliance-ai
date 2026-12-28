@@ -346,6 +346,14 @@ public class StatusStore {
         .list();
   }
 
+  /** Who wrote a proposal: a code of {@code Source}. */
+  public Optional<String> proposalSource(UUID proposalId) {
+    return jdbc.sql("SELECT source FROM status_proposal WHERE id = :id")
+        .param("id", proposalId)
+        .query(String.class)
+        .optional();
+  }
+
   public Optional<String> proposalRationale(UUID proposalId) {
     return jdbc.sql("SELECT rationale FROM status_proposal WHERE id = :id")
         .param("id", proposalId)

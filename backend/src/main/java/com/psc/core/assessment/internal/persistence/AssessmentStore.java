@@ -49,7 +49,8 @@ public class AssessmentStore {
       String justification,
       String approvalState,
       UUID reviewId,
-      UUID proposedBy) {}
+      UUID proposedBy,
+      String source) {}
 
   private static final String VERSION_COLUMNS =
       "SELECT a.id AS assessment_id, a.name, a.product_id, a.environment_id, a.current_version_no,"
@@ -229,7 +230,7 @@ public class AssessmentStore {
   public List<ScopeRow> liveScopeDecisions(UUID versionId) {
     return jdbc.sql(
             "SELECT id, component_ref, category, decision, justification, approval_state,"
-                + " review_id, proposed_by FROM scope_decision WHERE version_id = :v"
+                + " review_id, proposed_by, source FROM scope_decision WHERE version_id = :v"
                 + " AND approval_state <> 'superseded' ORDER BY component_ref, id")
         .param("v", versionId)
         .query((rs, n) -> scope(rs))
@@ -240,7 +241,7 @@ public class AssessmentStore {
   public Optional<ScopeRow> scopeDecision(UUID id) {
     return jdbc.sql(
             "SELECT id, component_ref, category, decision, justification, approval_state,"
-                + " review_id, proposed_by FROM scope_decision WHERE id = :id")
+                + " review_id, proposed_by, source FROM scope_decision WHERE id = :id")
         .param("id", id)
         .query((rs, n) -> scope(rs))
         .optional();
@@ -249,7 +250,7 @@ public class AssessmentStore {
   public Optional<ScopeRow> lockScopeDecision(UUID id) {
     return jdbc.sql(
             "SELECT id, component_ref, category, decision, justification, approval_state,"
-                + " review_id, proposed_by FROM scope_decision WHERE id = :id FOR UPDATE")
+                + " review_id, proposed_by, source FROM scope_decision WHERE id = :id FOR UPDATE")
         .param("id", id)
         .query((rs, n) -> scope(rs))
         .optional();
@@ -383,6 +384,7 @@ public class AssessmentStore {
         rs.getString("justification"),
         rs.getString("approval_state"),
         rs.getObject("review_id", UUID.class),
-        rs.getObject("proposed_by", UUID.class));
+        rs.getObject("proposed_by", UUID.class),
+        rs.getString("source"));
   }
 }

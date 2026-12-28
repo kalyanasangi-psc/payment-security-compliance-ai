@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef, type ReactNode } from "react";
-import type { ApiError } from "../api/client";
+import type { ApiError, Schemas } from "../api/client";
 import type { Loaded, Pages } from "../api/hooks";
+import { known, reason } from "./reasons";
 
 /** The heading of a screen: names the browser tab and takes the focus after a change of screen. */
 export function ScreenTitle({ children }: { children: string }) {
@@ -18,14 +19,20 @@ export function ScreenTitle({ children }: { children: string }) {
 
 export function Failure({ error, retry }: { error: ApiError; retry?: () => void }) {
   const text =
-    error.status === 403
-      ? "You are not allowed to do this."
-      : error.status === 404
-        ? "This does not exist, or you have no access to it."
-        : error.message;
+    error.reasons.length > 0
+      ? undefined
+      : (known(error.code) ??
+        (error.status === 403
+          ? "You are not allowed to do this."
+          : error.status === 404
+            ? "This does not exist, or you have no access to it."
+            : error.status === 412
+              ? `${error.message.replace(/\.$/, "")}. Load the page again and check it.`
+              : error.message));
   return (
     <div role="alert" className="failure">
-      <p>{text}</p>
+      {text !== undefined && <p>{text}</p>}
+      <Reasons of={error.reasons} />
       {error.reference !== undefined && <p className="hint">Reference: {error.reference}</p>}
       {retry && (
         <button type="button" onClick={retry}>
@@ -33,6 +40,18 @@ export function Failure({ error, retry }: { error: ApiError; retry?: () => void 
         </button>
       )}
     </div>
+  );
+}
+
+/** Why something was refused, lowered or cannot be done yet. */
+export function Reasons({ of }: { of: Schemas["Violation"][] }) {
+  if (of.length === 0) return null;
+  return (
+    <ul>
+      {of.map((v) => (
+        <li key={v.code}>{reason(v)}</li>
+      ))}
+    </ul>
   );
 }
 
@@ -63,7 +82,12 @@ export function PagedList<T>(props: { pages: Pages<T>; empty: string; children: 
   );
 }
 
-export function TextField(props: { label: string; value: string; onChange: (value: string) => void }) {
+export function TextField(props: {
+  label: string;
+  value: string;
+  maxLength?: number;
+  onChange: (value: string) => void;
+}) {
   const id = useId();
   return (
     <div className="field">
@@ -72,13 +96,42 @@ export function TextField(props: { label: string; value: string; onChange: (valu
         id={id}
         type="text"
         required
-        maxLength={200}
+        maxLength={props.maxLength ?? 200}
         autoComplete="off"
         value={props.value}
         onChange={(e) => {
           props.onChange(e.target.value);
         }}
       />
+    </div>
+  );
+}
+
+/** Text of several lines that goes to colleagues; Core refuses card numbers and the like in it. */
+export function TextArea(props: {
+  label: string;
+  value: string;
+  required?: boolean;
+  onChange: (value: string) => void;
+}) {
+  const id = useId();
+  return (
+    <div className="field wide">
+      <label htmlFor={id}>{props.label}</label>
+      <textarea
+        id={id}
+        rows={3}
+        required={props.required ?? true}
+        maxLength={2000}
+        aria-describedby={`${id}-hint`}
+        value={props.value}
+        onChange={(e) => {
+          props.onChange(e.target.value);
+        }}
+      />
+      <p id={`${id}-hint`} className="hint">
+        No card numbers, PINs, passwords or keys.
+      </p>
     </div>
   );
 }
@@ -106,6 +159,8 @@ export function SelectField(props: {
   label: string;
   value: string;
   options: { value: string; text: string }[];
+  /** For a filter: the text for no choice, which is then allowed. */
+  empty?: string;
   onChange: (value: string) => void;
 }) {
   const id = useId();
@@ -114,13 +169,13 @@ export function SelectField(props: {
       <label htmlFor={id}>{props.label}</label>
       <select
         id={id}
-        required
+        required={props.empty === undefined}
         value={props.value}
         onChange={(e) => {
           props.onChange(e.target.value);
         }}
       >
-        <option value="">Choose…</option>
+        <option value="">{props.empty ?? "Choose…"}</option>
         {props.options.map((o) => (
           <option key={o.value} value={o.value}>
             {o.text}

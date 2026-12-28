@@ -55,7 +55,8 @@ class AssessmentController {
 
   /** Body of proposeScopeDecision. */
   record ScopeProposal(
-      @NotBlank @Size(max = 200) String componentRef,
+      // No invisible or direction-changing characters: they make one name look like another.
+      @NotBlank @Size(max = 200) @Pattern(regexp = "[^\\p{Cc}\\p{Cf}]*") String componentRef,
       @NotNull @Pattern(regexp = "cde|connected_to|security_impacting|out_of_scope_candidate|other")
           String category,
       @NotNull @Pattern(regexp = "in|out") String decision,

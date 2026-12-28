@@ -555,6 +555,45 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/assessments/{assessmentId}/progress": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                assessmentId: components["parameters"]["AssessmentId"];
+            };
+            cookie?: never;
+        };
+        /** @description Where the assessment stands, which steps may follow and what still blocks each. A preview; the transition and completion check again. A completion step is taken with requestCompletion. */
+        get: operations["getAssessmentProgress"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/assessments/{assessmentId}/requirements/{requirementId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                assessmentId: components["parameters"]["AssessmentId"];
+                requirementId: components["parameters"]["RequirementId"];
+            };
+            cookie?: never;
+        };
+        /** @description One requirement of the current version with its statuses, the latest 50 proposals and changes. The normative text is included only where the pack's licence permits it; the authors' addresses only for roles that decide reviews. */
+        get: operations["getRequirement"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/assessments/{assessmentId}/requirements/{requirementId}/proposals": {
         parameters: {
             query?: never;
@@ -1348,6 +1387,25 @@ export interface paths {
             cookie?: never;
         };
         get: operations["listMyReviewTasks"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/reviews/{reviewId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                reviewId: components["parameters"]["ReviewId"];
+            };
+            cookie?: never;
+        };
+        /** @description One task with what is decided, why and by whom it was asked, and whether the caller may decide it. Decided and cancelled tasks stay readable. */
+        get: operations["getReview"];
         put?: never;
         post?: never;
         delete?: never;
@@ -2295,6 +2353,95 @@ export interface components {
             overdue: boolean;
             /** @description Value for If-Match on assignReviewTask and decideReview */
             etag: string;
+            assessmentName?: string;
+            /** Format: uuid */
+            organizationId?: string;
+            /** @description The requirement or component the task is about, if it is about one. */
+            subject?: string | null;
+        };
+        ReviewDetail: {
+            task: components["schemas"]["ReviewTask"];
+            title: string | null;
+            /** @description What is decided, as named values in reading order. A value is a name, a code of this contract or text a person or the AI wrote; show it as plain text. */
+            details: {
+                name: string;
+                value: string;
+            }[];
+            /** @description Email address of the person who asked, or who started the AI run that asked (detail source = ai); null if the platform asked or the person is no longer known. */
+            requestedBy: string | null;
+            requestedByMe: boolean;
+            /** @description The platform asked, not a person. */
+            systemRaised: boolean;
+            assignedToMe: boolean;
+            /**
+             * Format: uuid
+             * @description The caller, for taking the task with assignReviewTask.
+             */
+            myUserId: string;
+            /**
+             * @description Why the caller may not decide the task, or null.
+             * @enum {unknown}
+             */
+            refusal: "NOT_ELIGIBLE" | "SOD_VIOLATION" | null;
+            /** @enum {unknown} */
+            decision: "approve" | "reject" | null;
+            /** @description Comment of the decision, or of the last request for changes. */
+            comment: string | null;
+            decidedBy: string | null;
+            /** Format: date-time */
+            decidedAt: string | null;
+        };
+        Violation: {
+            code: string;
+            message: string;
+        };
+        AssessmentProgress: {
+            state: components["schemas"]["lifecycleState"];
+            cancellable: boolean;
+            nextSteps: {
+                to: components["schemas"]["lifecycleState"];
+                /** @description True for the step taken with requestCompletion. */
+                completion: boolean;
+                blocking: components["schemas"]["Violation"][];
+            }[];
+        };
+        RequirementDetail: {
+            status: components["schemas"]["requirementStatus"];
+            title: string;
+            /** @description Normative text, or null where the licence does not permit showing it. */
+            text: string | null;
+            procedures: {
+                procedureId: string;
+                procedureTypes: string[];
+            }[];
+            proposals: {
+                /** Format: uuid */
+                proposalId: string;
+                dimension: string;
+                proposedValue: string;
+                resultingValue: string;
+                /** @enum {unknown} */
+                verdict: "allowed" | "downgraded" | "escalated";
+                rationale: string;
+                /** @enum {unknown} */
+                source: "human" | "rule" | "ai" | "core" | "review";
+                author: string | null;
+                byMe: boolean;
+                /** Format: uuid */
+                reviewId: string | null;
+                /** Format: date-time */
+                createdAt: string;
+            }[];
+            changes: {
+                dimension: string;
+                from: string;
+                to: string;
+                /** @enum {unknown} */
+                source: "human" | "rule" | "ai" | "core" | "review";
+                reasons: components["schemas"]["Violation"][];
+                /** Format: date-time */
+                createdAt: string;
+            }[];
         };
         Report: {
             /** Format: uuid */
@@ -2378,6 +2525,8 @@ export interface components {
         requirementStatus: {
             requirementId: components["schemas"]["identifier"];
             packId: components["schemas"]["identifier"];
+            /** @description API view only: short title; left out when the pack version fails verification. */
+            title?: string;
             critical?: boolean;
             applicability: components["schemas"]["applicabilityStatus"];
             evidenceCollection: components["schemas"]["collectionStatus"];
@@ -2443,6 +2592,8 @@ export interface components {
                 requirementStatus: {
                     requirementId: components["schemas"]["identifier"];
                     packId: components["schemas"]["identifier"];
+                    /** @description API view only: short title; left out when the pack version fails verification. */
+                    title?: string;
                     critical?: boolean;
                     applicability: components["schemas"]["applicabilityStatus"];
                     evidenceCollection: components["schemas"]["collectionStatus"];
@@ -3826,6 +3977,54 @@ export interface operations {
             };
         };
     };
+    getAssessmentProgress: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                assessmentId: components["parameters"]["AssessmentId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description State and next steps */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AssessmentProgress"];
+                };
+            };
+            404: components["responses"]["NotFound"];
+        };
+    };
+    getRequirement: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                assessmentId: components["parameters"]["AssessmentId"];
+                requirementId: components["parameters"]["RequirementId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The requirement */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RequirementDetail"];
+                };
+            };
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+        };
+    };
     proposeRequirementStatus: {
         parameters: {
             query?: never;
@@ -5146,6 +5345,29 @@ export interface operations {
                     };
                 };
             };
+        };
+    };
+    getReview: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                reviewId: components["parameters"]["ReviewId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The task */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReviewDetail"];
+                };
+            };
+            404: components["responses"]["NotFound"];
         };
     };
     assignReviewTask: {
