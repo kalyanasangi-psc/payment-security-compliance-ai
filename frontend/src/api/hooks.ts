@@ -3,7 +3,7 @@ import { ApiError, get, post } from "./client";
 import { confirmWithPasskey, type Subject } from "./passkey";
 
 export type Loaded<T> =
-  | { status: "loading" }
+  | { status: "loading"; reload: () => void }
   | { status: "failed"; error: ApiError; reload: () => void }
   | { status: "ready"; data: T; reload: () => void };
 
@@ -13,7 +13,7 @@ export function asApiError(error: unknown): ApiError {
 
 /**
  * Loads `path`; `reload` loads it again, and what is shown stays until the new answer is there, so
- * that nobody loses their place. An answer for an earlier path is ignored.
+ * that nobody loses their place. It also works while the first answer is still on its way. An answer for an earlier path is ignored.
  */
 export function useLoad<T>(path: string, load: (path: string, signal: AbortSignal) => Promise<T> = get): Loaded<T> {
   const [round, setRound] = useState(0);
@@ -36,7 +36,7 @@ export function useLoad<T>(path: string, load: (path: string, signal: AbortSigna
   const reload = useCallback(() => {
     setRound((n) => n + 1);
   }, []);
-  if (result.key !== key && (result.path !== path || result.error)) return { status: "loading" };
+  if (result.key !== key && (result.path !== path || result.error)) return { status: "loading", reload };
   if (result.error) return { status: "failed", error: result.error, reload };
   return { status: "ready", data: result.data as T, reload };
 }

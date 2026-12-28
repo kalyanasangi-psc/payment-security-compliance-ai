@@ -97,7 +97,7 @@ function ProductPanel({ product }: { product: Product }) {
             added.current = true;
             setAdding(false);
             setKind("");
-            if (environments.status !== "loading") environments.reload();
+            environments.reload();
           }}
         >
           <SelectField
