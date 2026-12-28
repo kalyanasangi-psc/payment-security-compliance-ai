@@ -78,3 +78,4 @@ in the management account. `make infra-check` checks the files; `make iac-check`
 22. Which of the critical checks fail by our own design, above all IAM.6 (hardware second factor for the root user) in accounts whose root user has no credentials.
 23. Security Hub's findings: a change from a core account is refused and raises S-03, one from the management account raises C-01b, one from the security account neither. In which account CloudTrail records a change that the security account makes to a finding of another account.
 24. What a check shows for a resource that denies AWS Config access: deny it on a public test bucket and read S3.2.
+25. What `requestParameters.secretId` holds when a database's emergency password is read, by name, by ARN, and many at once (`BatchGetSecretValue`). AWS says that each secret gets an entry of its own. C-16 looks for `rds!`.

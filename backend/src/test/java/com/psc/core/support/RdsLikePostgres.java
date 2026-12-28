@@ -1,7 +1,5 @@
-package com.psc.core.audit.internal.merkle;
+package com.psc.core.support;
 
-import com.psc.core.support.Containers;
-import com.psc.core.support.TestCa;
 import java.io.IOException;
 import java.net.InetAddress;
 import java.net.Socket;
@@ -20,18 +18,22 @@ import org.testcontainers.utility.MountableFile;
  * PostgreSQL with a certificate for the address of a cell's business database on AWS. The driver
  * checks it as it would there; only the socket leads to the container.
  */
-final class RdsLikePostgres {
+public final class RdsLikePostgres {
 
-  static final String HOST =
+  public static final String HOST =
       "psc-cell-1-dev-business-g1.abc123def456.eu-central-1.rds.amazonaws.com";
 
   /** The same server under the name that a restore gives. */
-  static final String RESTORED = HOST.replace("-g1.", "-g2.");
+  public static final String RESTORED = HOST.replace("-g1.", "-g2.");
 
-  static final TestCa CA = TestCa.create("psc-test-rds");
+  public static final TestCa CA = TestCa.create("psc-test-rds");
   private static final int PORT = PostgreSQLContainer.POSTGRESQL_PORT;
 
-  static final PostgreSQLContainer POSTGRES = container();
+  public static final PostgreSQLContainer POSTGRES =
+      server()
+          .withCopyFileToContainer(
+              MountableFile.forClasspathResource("db/init/00-roles.sql"),
+              "/docker-entrypoint-initdb.d/00-roles.sql");
 
   static {
     POSTGRES.start();
@@ -39,7 +41,39 @@ final class RdsLikePostgres {
 
   private RdsLikePostgres() {}
 
-  private static PostgreSQLContainer container() {
+  /** Password of {@code psc_master} in {@link #untouched()}: synthetic, for tests only. */
+  public static final String MASTER_PASSWORD = "master_local_only";
+
+  /**
+   * A server as AWS hands it over: {@code psc_master} is no superuser, and nothing of ours is
+   * there. {@code rds_iam} and {@code pgaudit} are stand-ins that only carry the names; that AWS
+   * allows the same is to be tried in the dev account.
+   */
+  public static PostgreSQLContainer untouched() {
+    String extensions = "/usr/share/postgresql/18/extension/";
+    return server()
+        .withUsername("rdsadmin")
+        .withDatabaseName("postgres")
+        .withCopyToContainer(
+            Transferable.of("default_version = '1.0'\nrelocatable = true\ntrusted = true\n"),
+            extensions + "pgaudit.control")
+        .withCopyToContainer(Transferable.of("SELECT 1;\n"), extensions + "pgaudit--1.0.sql")
+        .withCopyToContainer(
+            Transferable.of(
+                """
+                CREATE ROLE rds_superuser NOLOGIN;
+                CREATE ROLE rds_iam NOLOGIN;
+                GRANT rds_iam TO rds_superuser WITH ADMIN OPTION;
+                GRANT SET ON PARAMETER pgaudit.log, pgaudit.log_relation, pgaudit.log_rows,
+                  pgaudit.log_statement TO rds_superuser;
+                CREATE ROLE psc_master LOGIN NOSUPERUSER CREATEDB CREATEROLE PASSWORD '%s';
+                GRANT rds_superuser TO psc_master;
+                """
+                    .formatted(MASTER_PASSWORD)),
+            "/docker-entrypoint-initdb.d/00-aws.sql");
+  }
+
+  private static PostgreSQLContainer server() {
     try {
       Path dir = Files.createTempDirectory("psc-test-rds");
       TestCa.Pem pem =
@@ -47,9 +81,6 @@ final class RdsLikePostgres {
       return new PostgreSQLContainer(
               DockerImageName.parse(Containers.POSTGRES.getDockerImageName())
                   .asCompatibleSubstituteFor("postgres"))
-          .withCopyFileToContainer(
-              MountableFile.forClasspathResource("db/init/00-roles.sql"),
-              "/docker-entrypoint-initdb.d/00-roles.sql")
           .withCopyToContainer(
               Transferable.of(Files.readAllBytes(pem.certificate())), "/tls/server.crt")
           .withCopyToContainer(Transferable.of(Files.readAllBytes(pem.key())), "/tls/server.key")
@@ -67,7 +98,7 @@ final class RdsLikePostgres {
   }
 
   /** The address for the tests themselves, without a check of the certificate. */
-  static String adminUrl(String db) {
+  public static String adminUrl(String db) {
     return "jdbc:postgresql://"
         + POSTGRES.getHost()
         + ":"
@@ -77,12 +108,12 @@ final class RdsLikePostgres {
   }
 
   /** {@code PSC_DB_URL} as on AWS. */
-  static String url(String host, String db, Path ca) {
+  public static String url(String host, String db, Path ca) {
     return "jdbc:postgresql://" + host + ":5432/" + db + "?sslmode=verify-full&sslrootcert=" + ca;
   }
 
   /** Leads every connection to {@code container}, whatever address it asks for. */
-  static Map<String, String> transport(PostgreSQLContainer container) {
+  public static Map<String, String> transport(PostgreSQLContainer container) {
     return Map.of(
         "socketFactory",
         ToContainer.class.getName(),

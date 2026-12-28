@@ -14,6 +14,7 @@ from typing import Any
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import audit_batcher_render_check as batcher  # noqa: E402
+import database_setup_render_check as setup  # noqa: E402
 import kms_policy_lint as kms  # noqa: E402
 import parser_policy_lint as parser  # noqa: E402
 import parser_render_check as render  # noqa: E402
@@ -141,6 +142,20 @@ class ParserPolicyLintTest(unittest.TestCase):
         wider = good | {"permissions": good["permissions"].replace("db-ABCDEFGHIJKL01234", "*")}
         self.assertEqual(batcher.problems(wider, filled), ["permissions: differs from the reviewed template"])
         self.assertEqual(len(batcher.problems({"trust": good["trust"]}, filled)), 1)
+
+    def test_the_database_setup(self) -> None:
+        [only] = reviewed("iam/database-setup.json")
+        self.assertEqual((only["Action"], only["Resource"]), ("secretsmanager:GetSecretValue", "${master_secret_arn}"))
+        [trust] = reviewed("iam/database-setup-trust.json")
+        self.assertEqual(trust["Condition"]["StringEquals"]["aws:RequestTag/kubernetes-service-account"], "database-setup")
+        self.refused(
+            "iam/database-setup.json", lambda p: p["Statement"][0].update(Resource="*"), "ReadTheEmergencyPassword: not one"
+        )
+        filled = setup.variables("dev", "eu-central-1")
+        good = {k: kms.fill((parser.DEFAULT_DIR / "iam" / n).read_text(), filled) for k, n in setup.FILES.items()}
+        self.assertEqual(batcher.problems(good, filled, setup.FILES), [])
+        wider = good | {"permissions": good["permissions"].replace(setup.SECRET, "*")}
+        self.assertEqual(batcher.problems(wider, filled, setup.FILES), ["permissions: differs from the reviewed template"])
 
     def test_every_statement_is_required_and_exact(self) -> None:
         for kind, files in parser.POLICIES.items():

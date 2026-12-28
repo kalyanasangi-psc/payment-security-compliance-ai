@@ -46,7 +46,8 @@
         "arn:aws:iam::*:role/psc-core",
         "arn:aws:iam::*:role/psc-dlp-stage",
         "arn:aws:iam::*:role/psc-audit-batcher",
-        "arn:aws:iam::*:role/psc-audit-restore"
+        "arn:aws:iam::*:role/psc-audit-restore",
+        "arn:aws:iam::*:role/psc-database-setup"
       ],
       "Condition": {
         "ArnNotLike": {
@@ -68,7 +69,8 @@
         "arn:aws:iam::*:role/psc-core",
         "arn:aws:iam::*:role/psc-dlp-stage",
         "arn:aws:iam::*:role/psc-audit-batcher",
-        "arn:aws:iam::*:role/psc-audit-restore"
+        "arn:aws:iam::*:role/psc-audit-restore",
+        "arn:aws:iam::*:role/psc-database-setup"
       ],
       "Condition": {
         "StringEqualsIfExists": {
@@ -178,6 +180,25 @@
         "ArnNotLike": {
           "aws:PrincipalArn": [
             "arn:aws:iam::*:role/psc-audit-batcher"
+          ]
+        }
+      }
+    },
+    {
+      "Sid": "MasterPasswordOnlyBySetup",
+      "Effect": "Deny",
+      "Action": [
+        "secretsmanager:AcceptCrossAccountReplication",
+        "secretsmanager:AssociateCrossAccountReplica",
+        "secretsmanager:GetSecretValue",
+        "secretsmanager:PutResourcePolicy",
+        "secretsmanager:ReplicateSecretToRegions"
+      ],
+      "Resource": "arn:aws:secretsmanager:*:*:secret:rds!*",
+      "Condition": {
+        "ArnNotLike": {
+          "aws:PrincipalArn": [
+            "arn:aws:iam::*:role/psc-database-setup"
           ]
         }
       }

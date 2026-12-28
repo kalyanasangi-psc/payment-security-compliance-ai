@@ -1,24 +1,23 @@
-package com.psc.core.audit.internal.merkle;
+package com.psc.core.shared.dlp;
 
 import ch.qos.logback.classic.Level;
 import ch.qos.logback.classic.LoggerContext;
 import ch.qos.logback.classic.spi.ILoggingEvent;
 import ch.qos.logback.core.ConsoleAppender;
-import com.psc.core.shared.dlp.ScrubbingEncoder;
 import java.nio.charset.StandardCharsets;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 /**
- * Logging of the audit commands. They run without Spring, whose configuration would otherwise set
- * it up: the default writes everything, debug lines of the AWS library included, to standard
- * output, where the report belongs. Lines are scrubbed as Core's are.
+ * Logging of the commands. They run without Spring, whose configuration would otherwise set it up:
+ * the default writes everything, debug lines of the AWS library included, to standard output, where
+ * the report belongs. Lines are scrubbed as Core's are.
  */
-final class CommandLogging {
+public final class CommandLogging {
 
   private CommandLogging() {}
 
-  static void configure() {
+  public static void configure() {
     LoggerContext context = (LoggerContext) LoggerFactory.getILoggerFactory();
     context.reset();
     ScrubbingEncoder encoder = new ScrubbingEncoder();

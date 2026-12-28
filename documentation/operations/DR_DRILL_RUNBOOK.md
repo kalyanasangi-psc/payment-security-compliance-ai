@@ -69,7 +69,7 @@ For each RPO the report states two values:
      must name the settings and log exports itself (ADR-0017 amendment 2, point 6). Today only `modules/data` makes them,
      together with two new, empty databases, so they need a module of their own first.
      The steps that bring a restored database under the code (`infrastructure/README.md`, "The database modules") must have been tried.
-   - g. **The master password after a restore.** AWS changes it by itself, which the audit restore would report as
+   - g. **The master password after a restore.** (Only `psc-database-setup` may read it; ADR-0014 amendment 4. A restored database has a new secret, so `modules/database-setup` needs its ARN first. Of that job only `check` may run before the epoch row, and like 3h its login counts as a foreign session.) AWS changes this password by itself, which the audit restore would report as
      `RESTORE_REBUILD_CHANGE` today. Decided: a change on AWS's own schedule is no mismatch (ADR-0017 amendment 6, point 7). The code follows with increment B.
    - h. **The batcher's login before the epoch row.** Step 4a needs it, but the verifier would report it as `RESTORE_REBUILD_SESSION`. To decide with increment B (ADR-0017 amendment 6, residuals).
 4. **Backups.** The replication of both databases' backups (business and checkpoint)

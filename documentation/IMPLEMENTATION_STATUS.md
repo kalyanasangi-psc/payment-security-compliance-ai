@@ -145,7 +145,22 @@ Pre-requisites still open: B-03 launch geography (needed for 1.7), ADR-0014 IaC 
 - Deleting the L3 branch after #18 closed #19 instead of retargeting it, because the repository does not delete merged branches automatically. The branch was restored, #19 reopened and retargeted to `main`, and its CI re-run passed before the merge.
 - For the later PRs, each next PR was retargeted to `main` before its base branch was deleted. All 1.7 branches are deleted.
 
-### Increment 1.7 I1, part 18 — The audit batcher recognises its database: **Committed locally, not merged (2026-12-28)**
+### Increment 1.7 I1, part 19 — The job that sets up the business database: **Committed locally, not merged (2026-12-28)**
+
+| Item | Result |
+|---|---|
+| Scope | `DatabaseSetupMain` (`databaseSetupJar`) creates the database `psc`, its 10 users with their limits, and the logging of what `psc_owner` and `psc_master` change. `check` compares, `apply` makes what is missing. `modules/database-setup` gives it a role that may read one password. An organisation rule keeps everybody else from that password, and alarm C-16 reports every reading. Nothing is created on AWS |
+| Decision | D-30, ADR-0024 rev 6, ADR-0021 rev 4, ADR-0014 amendment 4, approved 2026-12-28 |
+| Requirement | NFR-SEC-01, NFR-SEC-06 and FR-IAM-04 in part; threat TM-66 |
+| **Changed as well** | V24 refused `psc_master`, whom PostgreSQL lets hand out every user it creates, so the migrations could not have run on AWS. It now accepts exactly this. The migration never ran outside local use and tests; a local database that has it must be made anew. `00-roles.sql` has the same limits as AWS, and a test compares the two |
+| Not covered | The login of Core, the migrations, the verifiers and the restore tool with their AWS roles; until then they cannot run on AWS. The job of the checkpoint database, the job's image and manifest, the alarm on connections (C-08) |
+| **To try first** | In the dev account: whether AWS lets `psc_master` set these log settings for single users, and what the log then holds. The full list is in ADR-0024 rev 6 |
+| Tests | On a PostgreSQL that behaves like RDS, with stand-ins for `rds_iam` and `pgaudit`: the job sets it up, all 25 migrations run, and the result equals the test server's. 15 mocked runs of the module. 9 deliberate faults in the program and 9 in policies and linters, all caught |
+| Security review | Two rounds. First: 1 high, 4 medium, 5 low. The high one: `psc_owner` could have made the job run its code as `psc_master`; the job now looks up names only among PostgreSQL's own, and a test springs the trap. Second, on the fixes: 4 low, of which one was already covered. Fixed, or recorded in ADR-0024 rev 6 |
+| Checks | The full backend suite (806 tests), `make infra-check`, `iac-check`, `db-settings-check`, `sca`, `secrets`, `sast`, `licences`, `sbom`, `lint` and `docs-check` pass. After the full run only the end of `DatabaseSetup.apply` was rewritten for the style check; its tests ran again. Not run: tests of the other services, whose code did not change. Nothing was tried on AWS |
+| **Next** | The product owner decided on 2026-12-28 that the product runs locally first. AWS work pauses after this part |
+
+### Increment 1.7 I1, part 18 — The audit batcher recognises its database: **Merged (2026-12-28; PR #85, merge `e0c85fa`)**
 
 | Item | Result |
 |---|---|

@@ -97,6 +97,11 @@ GUARDED = {
     ("audit-batcher", "aws_iam_role_policies_exclusive", "this"),
     ("audit-batcher", "aws_iam_role_policy", "this"),
     ("audit-batcher", "aws_iam_role_policy_attachments_exclusive", "this"),
+    ("database-setup", "aws_eks_pod_identity_association", "this"),
+    ("database-setup", "aws_iam_role", "this"),
+    ("database-setup", "aws_iam_role_policies_exclusive", "this"),
+    ("database-setup", "aws_iam_role_policy", "this"),
+    ("database-setup", "aws_iam_role_policy_attachments_exclusive", "this"),
     ("data", "aws_cloudwatch_log_group", "this"),
     ("data", "aws_db_instance", "this"),
     ("data", "aws_db_parameter_group", "this"),
@@ -195,13 +200,14 @@ GUARDED = {
 # registry decides what runs, where a public repository or a pull-through cache would be a way in;
 # org-detection, org-guardrails and org-trail act in the management account; guardduty and security-hub watch every account;
 # audit-anchors and trail-archive hold what must never change; data and data-copy hold every customer's records;
-# audit-batcher writes what must never change.
+# audit-batcher writes what must never change; database-setup reads the password to all of them.
 CLOSED = {
     *(
         "audit-anchors",
         "audit-batcher",
         "data",
         "data-copy",
+        "database-setup",
         "guardduty",
         "org-detection",
         "org-guardrails",
@@ -220,6 +226,7 @@ ENVIRONMENT_FREE = {
         "audit-batcher",
         "data",
         "data-copy",
+        "database-setup",
         "guardduty",
         "org-detection",
         "org-guardrails",

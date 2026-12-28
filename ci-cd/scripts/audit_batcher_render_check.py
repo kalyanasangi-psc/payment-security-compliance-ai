@@ -37,9 +37,9 @@ def values(environment: str, region: str, database: str) -> dict[str, str]:
     }
 
 
-def problems(rendered: dict[str, Any], filled: dict[str, str]) -> list[str]:
+def problems(rendered: dict[str, Any], filled: dict[str, str], files: dict[str, str] = FILES) -> list[str]:
     found = []
-    for kind, name in FILES.items():
+    for kind, name in files.items():
         try:
             expected = kms.load(kms.fill((reviewed.DEFAULT_DIR / "iam" / name).read_text(encoding="utf-8"), filled))
             if kms.load(rendered[kind]) != expected:
@@ -61,6 +61,11 @@ def render(command: list[str], environment: str, region: str, database: str) -> 
         "database_resource_id": database,
         "anchor_bucket": filled["anchor_bucket"],
     }
+    return console(command, variables)
+
+
+def console(command: list[str], variables: dict[str, str]) -> dict[str, Any]:
+    """The two policies of a module that names them local.trust and local.permissions."""
     with tempfile.TemporaryDirectory() as empty:
         result = subprocess.run(  # noqa: S603 - fixed arguments, no shell
             [*command, f"-state={empty}/none.tfstate", *(f"-var={name}={value}" for name, value in variables.items())],

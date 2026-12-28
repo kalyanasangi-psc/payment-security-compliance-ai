@@ -99,7 +99,7 @@ run "trail" {
 run "alarms" {
   command = plan
   assert {
-    condition     = toset(keys(aws_cloudwatch_metric_alarm.event)) == toset(keys(jsondecode(file("../../policies/detection/alarms.json")).alarms)) && length(aws_cloudwatch_metric_alarm.event) == 18
+    condition     = toset(keys(aws_cloudwatch_metric_alarm.event)) == toset(keys(jsondecode(file("../../policies/detection/alarms.json")).alarms)) && length(aws_cloudwatch_metric_alarm.event) == 19
     error_message = "Every alarm of the reviewed file exists."
   }
   assert {
@@ -156,7 +156,7 @@ run "test_organisation" {
     bucket_name = "psc-dev-trail-eu-north-1-a1b2c3d4"
   }
   assert {
-    condition     = aws_cloudtrail.this.tags["psc:env"] == "dev" && length(aws_cloudwatch_metric_alarm.event) == 18
+    condition     = aws_cloudtrail.this.tags["psc:env"] == "dev" && length(aws_cloudwatch_metric_alarm.event) == 19
     error_message = "A test organisation gets the same alarms."
   }
 }

@@ -113,3 +113,19 @@ When it is decided how Core and the AI service log in, their roles may have to b
 **What this does not stop:** logging in with a password, for example the one of `psc_master`, and changing the batcher's role through `psc-iac-deployer`.
 
 **To confirm in a test organisation:** that AWS applies organisation rules to this permission. Its documentation does not say so.
+
+## Amendment 4 — Who may read the emergency password of a database (approved 2026-12-28)
+
+Approved by the product owner with the plan of ADR-0024 rev 6 (D-30). It changes `core-account.json`.
+
+1. **In a core account only `psc-database-setup` may read a secret that AWS keeps for a database** (its name starts with `rds!`), or open it to another account: by a policy on the secret or by a copy elsewhere. Reading many at once needs the same right for each secret.
+2. **`psc-database-setup` is protected like the batcher's role:** only `psc-iac-deployer` and the management account change it, and nobody inside the account takes it. EKS gives it to the job's pods.
+3. **Alarm C-16** reports every reading, successful or refused, in every account, and every attempt to open any secret to another account.
+
+**What this does not stop**
+- In an emergency nobody can read the password by hand. Either the job runs, or the management account, which this rule does bind inside a core account, first detaches the rule. That raises C-02.
+- **Setting a new password.** Whoever may change the database (`psc-iac-deployer`, the management account) can give `psc_master` a password they know. D-10 reports the change.
+- Whoever may start a pod with the job's service account gets its role. The admission rule that binds names to signed images is still open (`infrastructure/k8s/README.md`).
+- Whoever controls `psc-iac-deployer` can change the role. C-06 reports it.
+
+**To confirm in a test organisation:** what CloudTrail records as the secret's name, also when many are read with one call; that AWS itself can still change the password, which it does through its own service.

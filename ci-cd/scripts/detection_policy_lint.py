@@ -48,13 +48,13 @@ AWS_ACTIONS = json.loads((Path(__file__).parent / "tests" / "data" / "aws_action
 READING = re.compile(r"BatchCheck|BatchGet|Describe|Get|List|Validate")
 # None may go. One with a letter shares the row of ALARMS.md and has a message of its own.
 ALARM_IDS = {
-    *("C-01", "C-01b", "C-02", "C-03", "C-04", "C-05", "C-06", "C-07", "C-11", "C-12", "C-13", "C-14", "C-15"),
+    *("C-01", "C-01b", "C-02", "C-03", "C-04", "C-05", "C-06", "C-07", "C-11", "C-12", "C-13", "C-14", "C-15", "C-16"),
     *("S-03", "S-03b", "S-07", "D-09", "D-10"),
 }
 MEMBERS = {"source", "names", "changes", "is", "not", "others_than", "absent"}
 FIELD = re.compile(r"[a-zA-Z]+(\.[a-zA-Z]+)*")
 NAME = re.compile(r"[A-Z][A-Za-z0-9]+\*?")
-VALUE = re.compile(r"\*?[\w.:/${}-]+\*?|%[][\\^\w-]+%")
+VALUE = re.compile(r"\*?[\w.:/${}!-]+\*?|%[][\\^\w-]+%")
 ISSUER = "userIdentity.sessionContext.sessionIssuer"
 
 OUR_TRAIL = {"StringEquals": {"aws:SourceArn": "${trail_arn}", "aws:SourceAccount": "${management_account_id}"}}
@@ -270,6 +270,8 @@ def sees_guarded(rule: dict[str, Any], action: str, archive_only: bool) -> bool:
     conditions = set(rule.get("is", {})) - {"recipientAccountId", "requestParameters.roleName"}
     if action == "sts:AssumeRole":
         conditions -= {"requestParameters.roleArn"}
+    if action == "secretsmanager:GetSecretValue" and rule.get("is", {}).get("requestParameters.secretId") == ["*rds!*"]:
+        conditions -= {"requestParameters.secretId"}  # the rule guards only the secrets of databases
     if action == "securityhub:BatchUpdateFindings" and "recipientAccountId" in rule.get("not", {}):
         return rule == FINDINGS_CHANGED
     if conditions or rule.get("absent") or set(rule.get("not", {})) - {"eventName", "eventCategory", "userIdentity.invokedBy"}:

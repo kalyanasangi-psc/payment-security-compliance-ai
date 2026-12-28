@@ -18,6 +18,7 @@
 | `policies/database/` | 1.7 I1 | Settings of the databases, tried on a real PostgreSQL (`make db-settings-check`) |
 | `modules/data/` | 1.7 I1 | The business and the checkpoint database, with their security groups and logs |
 | `modules/audit-batcher/` | 1.7 I1 | The audit batcher's role, which is also its login to the business database (ADR-0017 amendment 6) |
+| `modules/database-setup/` | 1.7 I1 | The role of the job that sets up the business database; it may read one password (ADR-0024 rev 6) |
 | `modules/data-copy/` | 1.7 I1 | Their backups in the cell's second region |
 | `modules/kms/` | 1.7 I1 | The cell's service and signing keys, from `policies/kms`; no tenant keys |
 | `policies/s3/` | 1.7 I1 | Bucket policies of the evidence pipeline, and their linter (`make infra-check`) |
@@ -55,6 +56,7 @@ infrastructure/
     network/                 VPC (3 AZ), subnets per group (alb, app, endpoint, db-business, db-checkpoint), VPC endpoints
     eks/                     cluster, node group per unit with taints, VPC CNI (network policy, POD_SECURITY_GROUP_ENFORCING_MODE=standard), Pod Identity associations
     audit-batcher/           role of the audit batcher (ADR-0017 amendment 6); needs `data`, `audit-anchors` and `eks`
+    database-setup/          role of the job that sets up the business database (ADR-0024 rev 6); needs `data` and `eks`
     data/                    business and checkpoint databases (separate instances and security groups, ADR-0021 rev 2)
     data-copy/               their backups in the second region (ADR-0024 rev 5); state in that region
     kms/                     tenant-key provisioning role, cell, quarantine and signing keys from policies/kms
@@ -109,7 +111,7 @@ the inputs of the modules, reviewed like code.
 | `core_account_id`, `testing_account_id`, `ci_account_id`, `pack_signing_account_id` | Account ids per HLD §7 | `policies/kms` principals |
 | `vpc_cidr`, `service_cidr` (Kubernetes services), app subnets (nodes and pods share them), and per-zone subnet CIDRs `alb_subnet_cidr_{a,b,c}`, `endpoint_subnet_cidr_*`, `business_db_subnet_cidr_*`, `checkpoint_db_subnet_cidr_*` | Network plan; groups must be disjoint and must not overlap pod or node ranges | `k8s/network-policies` |
 | Database identity | **Not `psc.cluster_id`:** RDS very probably refuses it. The address in the server's certificate and AWS's resource ID take its place (ADR-0017 amendment 6) | `data` (`addresses`, `resource_ids`), `audit-batcher` (`database_resource_id`) |
-| `db_session_limits` | **Not in `data`:** needs a connection, so it comes with the job that creates the roles. Role defaults matching Core's `psc.db.*` / `psc.admin.db.*` (1.7 L1): `statement_timeout`, `lock_timeout`, `idle_in_transaction_session_timeout` and a transaction-age limit for every role, including `psc_owner` (migrations: `lock_timeout`), `psc_pack_admin`, `psc_audit`, `psc_audit_verifier` and `psc_events` (V22: the outbox relay's role; Core's `psc.events.db.*` defaults 30 s / 5 s / 30 s; LOGIN, no table privileges, EXECUTE on the relay and queue definers only, granted by migration V22, which needs the role to exist first), and `psc_provenance_verifier` (V24, gate 7: LOGIN, no table privileges, EXECUTE on `evidence_provenance_facts` only; 60 s statements, and the command bounds its transaction to 10 min). V24 also needs `psc_provenance_reader`: NOLOGIN, no elevated attribute, USAGE on schema `psc`, and its only member `psc_owner` granted exactly `GRANT psc_provenance_reader TO psc_owner WITH INHERIT FALSE, SET TRUE` (an inheriting grant would let every `psc_owner` definer read all tenants' evidence metadata; V24 refuses to run if it finds one). Also `max_prepared_transactions = 0`, and PUBLIC execute revoked on the advisory-lock functions (ADR-0017 amendment 1) | `data` |
+| `db_session_limits` | **Not in `data`:** needs a connection. The users and their limits are in the code of the setup job (`DatabaseRoles`, ADR-0024 rev 6). `max_prepared_transactions = 0` is in `policies/database`. Closing the lock functions (ADR-0017 amendment 1) is very probably not possible on RDS | setup job |
 | Signing-key variables (`admin_role_arn`, `signer_role_arn`, `signing_algorithm`) | Per key, from `policies/kms/manifest.json` | `kms` |
 | `tenant_id` | **Runtime only**: filled by the tenant-key provisioner, never by IaC, and validated as a UUID | provisioning |
 | `internal_ca` | Issuer of mTLS certificates and the CRL publication path read by `PSC_PIPELINE_CRL` / `PSC_TOOLS_CRL` (1.7 L4; general-purpose Private CA, ADR-0018 amendment 2) | `eks`, deployments |
@@ -520,12 +522,13 @@ Why they look like this is in ADR-0013 amendment 4. The checks are in `policies/
   - `checkpoint`: the AI service and the job that sets up its database.
   - The audit verifier runs in the log-archive account. Its way to the data is still open: LLD names a read-only replica, which this module does not have. Any other rule on a database's group is removed by the next apply.
 - **Clients check the certificate** with `sslmode=verify-full` and AWS's current list of certificate authorities. TLS alone would not notice a wrong database.
-- **The master user is for emergencies.** AWS keeps its password in Secrets Manager and changes it by itself. Creating the roles is the first use.
-- **Its password can be read** by anybody in the account with the permission for that secret; no rule or alarm of ours limits it yet. The security group still limits where it can be used.
+- **The master user is for the setup job and emergencies.** AWS keeps its password in Secrets Manager and changes it by itself.
+- **Its password can be read** only by `psc-database-setup`, once the organisation rules are attached, and every reading raises C-16 (ADR-0014 amendment 4). The security group limits where it can be used.
 - **After a restore, the database gets a new name** with the next number in `generations`, because the audit programs tell databases apart by their address. Raising the number alone does not work: the plan would replace the log groups and the replication, which `prevent_destroy` refuses.
   The steps, **not tried yet**, for the restored database. **Between the restore call and the epoch row nothing is applied to the restored database itself,** because the audit restore reports every such change (ADR-0017 amendment 2, point 6). So the restore call must name every setting of `modules/data`, also IAM database authentication and the managed master password.
   1. Create the log groups of the new name with 365 days, then restore under the new name.
   2. Give `audit-batcher` the new resource ID and the batcher the new address, both compared by a second person. Until then it cannot log in. An anchor cannot be taken back.
+     If the setup job's `check` is to run before the epoch row, give `database-setup` the restored database's secret (`master_secret_arn`) now; without it, it is refused.
      Keep the batcher at zero replicas until the epoch row exists; only `anchor-pending` runs, as a step of the audit restore procedure (drill runbook, 4a). The steps below come after the epoch row.
   3. Take the old database and its log groups out of the state, without deleting them.
   4. Raise the number, then import the restored database and the new log groups.
@@ -537,15 +540,17 @@ Why they look like this is in ADR-0013 amendment 4. The checks are in `policies/
 - **A new PostgreSQL version** is a change of `engine_version`, tried by `make db-settings-check` first. Nothing updates by itself, so somebody must follow the security releases (NFR-SEC-05).
   A change waits for the weekly window. For an urgent one, apply the waiting maintenance by hand, which restarts the database.
 - **Storage only grows,** up to `max_storage_gb`. When that is reached, the database stops writing. A-04 is to warn before.
-- **Login with an AWS role** is on for `business` only, for the audit batcher. AWS asks for 300 to 1000 MiB of spare memory for it, so do not choose the smallest class there. The job that creates the roles must run `GRANT rds_iam TO psc_audit` and create the database under the name `psc`, the only one the audit programs accept.
+- **Login with an AWS role** is on for `business` only, for the audit batcher. AWS asks for 300 to 1000 MiB of spare memory for it, so do not choose the smallest class there. The setup job gives every user this login and creates the database under the name `psc`, the only one the audit programs accept.
+- **The setup job** (`databaseSetupJar`, `modules/database-setup`) runs after `data` and before the first migration, and again after a change of `DatabaseRoles`. Announce it: it raises C-16. First `check`, then `apply`.
+  Exit 1 after `apply` means that something is there which should not be; the job does not compare which user may use which table or function. Find out who put it there before anybody removes it. After that, `check` can run at any time.
 - **Before the first real anchor:** restore a copy in the dev account, give it the old name, and see the batcher's login refused (ADR-0017 amendment 6).
-- **Order:** `kms` in both regions, `network`, `data`, then `data-copy` with the outputs of `data`; `audit-batcher` after `data`, `eks` and `audit-anchors`.
+- **Order:** `kms` in both regions, `network`, `data`, then `data-copy` with the outputs of `data`; `database-setup` after `data` and `eks`; then the setup job, then the migrations; `audit-batcher` after `data`, `eks` and `audit-anchors`.
 - **Deleting a database** takes a step in the console first (deletion protection), raises D-10, and leaves the backups and a last snapshot.
   That snapshot never expires: `psc-backup-lifecycle` must delete it within 35 days (ADR-0024 decision 6(c)).
 - **Check by hand** that the subnets given as `business` are the business ones: the module cannot tell a swap from the IDs.
 - **Before a real database:** `make db-settings-check` shows only that PostgreSQL takes the settings. RDS may refuse one, at the apply. Security Hub will probably report that enhanced monitoring and another port are missing, and for `checkpoint` also login through AWS identities;
-  the last waits for the decision how services log in, the others are accepted.
-- **To confirm in the dev account:** the points of ADR-0024 rev 5; that the log groups made here are the ones RDS writes to; and that a pod without the client group cannot connect.
+  the last waits for the decision how the AI service logs in, the others are accepted.
+- **To confirm in the dev account:** the points of ADR-0024 rev 5 and 6; that the log groups made here are the ones RDS writes to; and that a pod without the client group cannot connect.
 
 ## 6. Order of work once the inputs arrive
 

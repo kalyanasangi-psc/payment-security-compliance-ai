@@ -5,7 +5,7 @@
 # service, so nothing here can act on an AWS account. The only network access is `init`, which
 # downloads the pinned provider and checks it against the module's committed lock file. Working files
 # go under build/tofu; no state is kept, because every backend is disabled and the tests mock the provider.
-# The key, evidence storage, log archive, queue, registry, organisation-rule, detection, audit batcher and parser modules are also evaluated in `tofu console`, with the real provider
+# The key, evidence storage, log archive, queue, registry, organisation-rule, detection, audit batcher, database setup and parser modules are also evaluated in `tofu console`, with the real provider
 # plugin but no credentials, and with an empty temporary state.
 set -euo pipefail
 
@@ -73,6 +73,7 @@ check_module() { # && throughout: set -e does not apply to a function called in 
       org-detection) render_check org-detection detection_render_check.py organisation ;;
       org-guardrails) render_check org-guardrails scp_render_check.py ;;
       audit-batcher) render_check audit-batcher audit_batcher_render_check.py ;;
+      database-setup) render_check database-setup database_setup_render_check.py ;;
       parser) render_check parser parser_render_check.py ;;
     esac
 }

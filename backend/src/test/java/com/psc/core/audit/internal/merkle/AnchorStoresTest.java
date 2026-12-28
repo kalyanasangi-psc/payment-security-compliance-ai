@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatIllegalArgumentException;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import com.psc.core.shared.persistence.AwsWorkload;
 import java.io.IOException;
 import java.nio.file.Path;
 import java.util.HashMap;
@@ -17,6 +18,10 @@ import org.junit.jupiter.params.provider.ValueSource;
 
 /** Settings of the anchor store: complete and without contradiction, or no store at all. */
 class AnchorStoresTest {
+
+  private static final String CELL_12 =
+      "jdbc:postgresql://psc-cell-12-prod-business-g3.abc123def456.eu-west-1.rds.amazonaws.com"
+          + ":5432/psc?sslmode=verify-full&sslrootcert=/etc/psc/rds-ca.pem";
 
   @TempDir Path dir;
 
@@ -99,18 +104,18 @@ class AnchorStoresTest {
     for (String name :
         List.of("aws.endpointUrlS3", "aws.accessKeyId", "https.proxyHost", "socksProxyHost")) {
       assertThatIllegalArgumentException()
-          .isThrownBy(() -> AnchorStores.refuseOtherSources(Map.of(), List.of(name)));
+          .isThrownBy(() -> AwsWorkload.refuseOtherSources(Map.of(), List.of(name)));
     }
   }
 
   @Test
   void credentialsComeFromTheWorkloadOnly() {
-    assertThat(AnchorStores.credentials())
+    assertThat(AwsWorkload.credentials())
         .isInstanceOf(software.amazon.awssdk.auth.credentials.ContainerCredentialsProvider.class);
-    AnchorStores.refuseOtherSources(
+    AwsWorkload.refuseOtherSources(
         Map.of("AWS_CONTAINER_CREDENTIALS_FULL_URI", "http://169.254.170.23/v1/credentials"),
         List.of("java.home", "http.nonProxyHosts"));
-    AnchorStores.refuseOtherSources(
+    AwsWorkload.refuseOtherSources(
         Map.of("AWS_CONTAINER_CREDENTIALS_RELATIVE_URI", "/v2/credentials/0f0e-0d0c"), List.of());
   }
 
@@ -133,6 +138,20 @@ class AnchorStoresTest {
   }
 
   /** ADR-0017 amendment 5: no Netty, no Apache HTTP client and no native code. */
+  @ParameterizedTest
+  @ValueSource(
+      strings = {
+        "psc-cell-1-prod-audit-anchors-eu-north-1-a1b2c3d4",
+        "psc-cell-12-dev-audit-anchors-eu-north-1-a1b2c3d4",
+        "psc-cell-12-prod-evidence-eu-north-1-a1b2c3d4"
+      })
+  void theArchiveMustBeOfTheSameCell(String bucket) {
+    assertThatIllegalArgumentException()
+        .isThrownBy(() ->
+            AnchorStores.database(Map.of("PSC_DB_URL", CELL_12, "PSC_AUDIT_ANCHOR_BUCKET", bucket)))
+        .withMessageContaining("same cell");
+  }
+
   @ParameterizedTest
   @ValueSource(
       strings = {

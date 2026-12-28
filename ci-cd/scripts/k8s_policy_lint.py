@@ -64,7 +64,7 @@ def _dns(src: str) -> set[Flow]:
 CORE, AI = "psc-core/core", "psc-ai/ai-orchestrator"
 SCANNER, DLP, CLAMD = "psc-evidence/scanner", "psc-evidence/dlp-stage", "psc-evidence/clamd"
 LAUNCHER = "psc-evidence/parser-launcher"
-MIGRATE, BATCHER = "psc-core/core-migrate", "psc-core/audit-batcher"
+MIGRATE, BATCHER, SETUP = "psc-core/core-migrate", "psc-core/audit-batcher", "psc-core/database-setup"
 
 # Reviewed flow table (source, destination, protocol, port).
 EXPECTED_INGRESS: set[Flow] = {
@@ -100,7 +100,10 @@ EXPECTED_EGRESS: set[Flow] = {
     (LAUNCHER, POD_IDENTITY, "TCP", 80),
     (DLP, POD_IDENTITY, "TCP", 80),
     (BATCHER, POD_IDENTITY, "TCP", 80),
-} | set().union(*(_dns(p) for p in (CORE, MIGRATE, BATCHER, AI, SCANNER, LAUNCHER, DLP)))
+    (SETUP, "business_db_subnet", "TCP", 5432),
+    (SETUP, "endpoint_subnet", "TCP", 443),
+    (SETUP, POD_IDENTITY, "TCP", 80),
+} | set().union(*(_dns(p) for p in (CORE, MIGRATE, BATCHER, SETUP, AI, SCANNER, LAUNCHER, DLP)))
 
 
 def one_label(selector: Any, key: str) -> str | None:

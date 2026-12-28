@@ -75,3 +75,34 @@ point 5 leaves errors out altogether, where the plan said short errors; point 6;
 - Only an emergency role may read the master password, and each reading raises an alarm.
 
 *Confirm in the dev account:* that RDS takes every setting in `policies/database/parameters.json`; that the deployer can use the database key through RDS in both regions; that the replication works with our key policies; its delay; and what happens to the copies when the source database is deleted.
+
+**Rev 6 · 2026-12-28 (the users of the business database, D-30).** Approved by the product owner: points 1 and 2 as separate answers, the others with the plan. `DatabaseSetupMain` sets up the business database, before the first
+migration and after a change of its list of users (`DatabaseRoles`). `check` compares and changes nothing; `apply` makes what is missing. What should not be there is reported and never removed: users who can log in, their rights over the server, memberships (also through a group of a group), settings, owners, extensions, other schemas and databases, rights given in advance, rights of everybody on tables, columns and functions with the owner's rights, and who may call the function that reads every tenant's evidence metadata.
+1. **Every program of Core logs in with its AWS role.** No program has a database password (ADR-0021 rev 4).
+2. **What `psc_owner` and `psc_master` change is logged without the statement:** who, when, which table and kind of change, how many rows. This holds for their changes of tables too, because `pgaudit` knows only one switch. For migrations the text is in Git; for
+   `psc_master` it is missing. For everybody else, changes of tables and roles keep their text (rev 5, point 5).
+3. **Only `psc-database-setup` may read the emergency password,** in core accounts by organisation rule (ADR-0014 amendment 4). Every reading raises alarm C-16, also this job's own.
+4. **`psc_pack_admin` cannot log in.** It exists only because functions name it.
+5. **Every user has a limit on the length of a transaction:** 5 minutes for Core, its admin port and the event relay, 10 minutes for the batcher and the verifiers, 1 hour for migrations and the restore tool. The other limits are Core's.
+6. **No superuser is needed.** `psc_master` becomes a member of `psc_owner` inside one transaction and leaves before it ends, so the membership is never visible to others. A run that breaks off leaves at most the empty database behind. If somebody else gave `psc_master` this membership, the job changes nothing and reports it.
+7. **The job looks up names only among PostgreSQL's own,** because the owner of the database could otherwise make it run their code with the rights of `psc_master`. A person who logs in as `psc_master` by hand must do the same: `SET search_path = pg_catalog, pg_temp`, given with the connection (`PGOPTIONS`) and not afterwards.
+
+*Met of the conditions of rev 5, in code and not on AWS yet:* the extension and the log settings; the one role for the emergency password, and its alarm. *Still open:* the alarm on connections (C-08), and Core logging database errors with their code only.
+
+*What this does not do*
+- **The other programs cannot log in on AWS yet.** Core, the migrations, the verifiers and the restore tool need code for it, and the organisation rule lets only the batcher in. Each role is added there together with its code.
+- **The checkpoint database** needs its own job, and how the AI service logs in is open.
+- **It does not compare which user may use which table, column or function,** nor the policies of row-level security. Those come from the migrations. A later `GRANT` to one user goes unnoticed, except on the function named above.
+- **The log of `psc_master` very probably does not say whose rights it changed,** because the statement is missing and a user is no table; what it reads is not logged at all. It may hand out every user we created, so it could make itself `psc_provenance_reader` and read the evidence metadata of all tenants.
+  V24 checks this only when it runs, `check` whenever it runs.
+- **`psc_master` can change its own log settings.** C-08 must report its connections.
+- **The limits are defaults.** A session can change its own. They stop a program that hangs, not a hostile one.
+- **The lock functions stay open to every user.** They belong to AWS's superuser, so we very probably cannot close them. A user that holds the batcher's lock shows as a backlog.
+- **The history will outgrow the audit verifier's 10 minutes,** because it reads everything in one transaction. It then ends with an error, not with a wrong result. It needs parallel reads before that.
+- **After a restore** only `check` may run before the epoch row, and its login counts as a foreign session (drill runbook, 3h).
+
+*Confirm in the dev account, before customer data:*
+- That `psc_master` may set `pgaudit.log_statement`, `log_rows` and `log_relation` for single users. AWS describes this only for `pgaudit.log`. If it is refused, the job stops with an error, and the settings would have to hold for the whole server.
+- That the log then really holds no statement text, and what it says about a `GRANT` of a role. The PostgreSQL of our tests has no `pgaudit`, only a stand-in for its settings.
+- Which rights and memberships `rds_superuser` brings (Core's guard of the pack tables checks them), and which users of AWS's own may log in. The job accepts only `rdsadmin`.
+- That AWS itself gives no rights in advance, no rights on settings to everybody and no membership to `rds_iam`. `check` would report them for ever.

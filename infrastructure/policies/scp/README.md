@@ -34,11 +34,12 @@ placeholders and attaches them. `make infra-check` checks the templates; `make i
 | In a core account, besides | Who may |
 |---|---|
 | Create, change, delete or pass on `psc-tenant-offboarding`, `psc-tenant-key-provisioner`, `psc-backup-lifecycle` | The management account |
-| The same for `psc-core`, `psc-dlp-stage`, `psc-audit-batcher`, `psc-audit-restore` | `psc-iac-deployer`, the management account |
-| Take one of these seven from inside the account | Nobody. Callers from another account need the role's trust policy |
+| The same for `psc-core`, `psc-dlp-stage`, `psc-audit-batcher`, `psc-audit-restore`, `psc-database-setup` | `psc-iac-deployer`, the management account |
+| Take one of these eight from inside the account | Nobody. Callers from another account need the role's trust policy |
 | Delete database snapshots, automated backups, recovery points or vaults, or shorten their life | `psc-backup-lifecycle` |
 | Share a snapshot or vault with another account, export a snapshot, or copy a database to a data warehouse by an integration | Nobody. Copies by AWS Backup need cross-account backup, which only the management account can switch on |
 | Log in to a database through AWS instead of with a password (`rds-db:connect`) | `psc-audit-batcher` (ADR-0014 amendment 3) |
+| Read a secret that AWS keeps for a database, or open it to another account or region | `psc-database-setup` (ADR-0014 amendment 4) |
 | Change backup plans, a vault's lock or who may use it; stop a backup job; change or delete a database or its parameter groups, or detach its DR copy | `psc-iac-deployer`, the management account |
 
 | In the log-archive account, besides | Who may |

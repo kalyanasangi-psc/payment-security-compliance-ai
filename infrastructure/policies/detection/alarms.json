@@ -266,6 +266,28 @@
         {"source": "ecr-public.amazonaws.com", "changes": true}
       ]
     },
+    "C-16": {
+      "title": "The emergency password of a database is read, or a secret opened to another account",
+      "rules": [
+        {
+          "source": "secretsmanager.amazonaws.com",
+          "names": ["GetSecretValue"],
+          "is": {"requestParameters.secretId": ["*rds!*"]}
+        },
+        {
+          "source": "secretsmanager.amazonaws.com",
+          "names": ["GetSecretValue"],
+          "is": {"errorCode": ["AccessDenied*"]},
+          "absent": ["requestParameters.secretId"]
+        },
+        {
+          "source": "secretsmanager.amazonaws.com",
+          "names": [
+            "AcceptCrossAccountReplication", "AssociateCrossAccountReplica", "PutResourcePolicy", "ReplicateSecretToRegions"
+          ]
+        }
+      ]
+    },
     "S-03": {
       "title": "An organisation rule refused a call",
       "rules": [{"is": {"errorMessage": ["%service\\scontrol\\spolicy%"]}, "not": {"eventSource": ["kms.amazonaws.com"]}}]

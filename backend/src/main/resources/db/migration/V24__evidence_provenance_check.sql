@@ -33,7 +33,11 @@ BEGIN
                 WHERE g.rolname = 'psc_provenance_reader' AND m.inherit_option)
      OR EXISTS (SELECT 1 FROM pg_auth_members m JOIN pg_roles g ON g.oid = m.roleid
                 JOIN pg_roles r ON r.oid = m.member
-                WHERE g.rolname = 'psc_provenance_reader' AND r.rolname <> 'psc_owner') THEN
+                WHERE g.rolname = 'psc_provenance_reader' AND r.rolname <> 'psc_owner'
+                -- On AWS psc_master creates the roles and so may hand them out (PostgreSQL 16+); it
+                -- is not the reader now, but could make itself so (ADR-0024 rev 6). Changed 2026-12-28,
+                -- before any run on AWS.
+                AND NOT (r.rolname = 'psc_master' AND NOT m.set_option)) THEN
     RAISE EXCEPTION 'psc:provenance_roles_not_as_required';
   END IF;
 END $$;

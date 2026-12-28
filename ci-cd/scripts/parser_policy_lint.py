@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Policy linter for role and endpoint policies: the isolated parser tasks (ADR-0010 amendment 13) and the audit
-batcher (ADR-0017 amendment 6).
+"""Policy linter for role and endpoint policies: the isolated parser tasks (ADR-0010 amendment 13), the audit
+batcher (ADR-0017 amendment 6) and the job that sets up the database (ADR-0024 rev 6).
 
-Checks the reviewed templates in infrastructure/policies/iam (the launcher's, the execution and the batcher's role) and
+Checks the reviewed templates in infrastructure/policies/iam (the launcher's, the execution, the batcher's and the setup role) and
 infrastructure/policies/endpoints (the ways out of the parsers' network). ROLES and ENDPOINTS below are the
 reviewed statements. Every file must consist of exactly these, and the manifests must agree, so a wider
 right needs a change of this reviewed code.
@@ -113,6 +113,22 @@ ROLES: dict[str, list[dict[str, Any]]] = {
         allow("ReadAnchors", "s3:GetObject", "arn:aws:s3:::${anchor_bucket}/*"),
         allow("ListAnchors", "s3:ListBucket", "arn:aws:s3:::${anchor_bucket}"),
     ],
+    "database-setup-trust.json": [
+        allow(
+            "SetupPods",
+            ["sts:AssumeRole", "sts:TagSession"],
+            principal={"Service": "pods.eks.amazonaws.com"},
+            condition={
+                "StringEquals": {
+                    "aws:RequestTag/eks-cluster-arn": "${eks_cluster_arn}",
+                    "aws:RequestTag/kubernetes-namespace": "psc-core",
+                    "aws:RequestTag/kubernetes-service-account": "database-setup",
+                }
+            },
+        )
+    ],
+    # AWS keeps the password with a key of its own, which needs no right of ours.
+    "database-setup.json": [allow("ReadTheEmergencyPassword", "secretsmanager:GetSecretValue", "${master_secret_arn}")],
 }
 ENDPOINTS: dict[str, list[dict[str, Any]]] = {
     "parser-s3.json": [
@@ -130,12 +146,13 @@ MANIFESTS: dict[str, Any] = {
     "iam": {
         "deploymentVariables": [
             *("anchor_bucket", "core_account_id", "database_resource_id", "eks_cluster_arn"),
-            *("name", "parser_vpc_id", "region", "registry_account_id"),
+            *("master_secret_arn", "name", "parser_vpc_id", "region", "registry_account_id"),
         ],
         "roles": [
             {"name": "psc-parser-launcher", "trust": "parser-launcher-trust.json", "permissions": "parser-launcher.json"},
             {"name": "psc-parser-execution", "trust": "parser-execution-trust.json", "permissions": "parser-execution.json"},
             {"name": "psc-audit-batcher", "trust": "audit-batcher-trust.json", "permissions": "audit-batcher.json"},
+            {"name": "psc-database-setup", "trust": "database-setup-trust.json", "permissions": "database-setup.json"},
         ],
     },
     "endpoints": {

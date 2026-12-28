@@ -74,6 +74,9 @@ SAMPLES = {
 }
 
 
+MASTER_SECRET = {"requestParameters": {"secretId": "rds!db-01234567-89ab-cdef-0123-456789abcdef"}}
+
+
 def role(name: str) -> dict[str, Any]:
     return {"requestParameters": {"roleName": name}}
 
@@ -160,6 +163,17 @@ class AlarmsTest(unittest.TestCase):
             ("C-15", event("ecr:BatchDeleteImage", "psc-iac-deployer")),
             ("C-15", event("ecr:PutImage")),
             ("C-15", event("ecr-public:CreateRepository")),
+            ("C-16", event("secretsmanager:GetSecretValue", "psc-database-setup", readOnly=True, **MASTER_SECRET)),
+            (
+                "C-16",
+                event(
+                    "secretsmanager:GetSecretValue",
+                    readOnly=True,
+                    requestParameters={"secretId": f"arn:aws:secretsmanager:eu-central-1:{CORE}:secret:rds!db-0123-AbC123"},
+                ),
+            ),
+            ("C-16", event("secretsmanager:ReplicateSecretToRegions")),
+            ("C-16", event("secretsmanager:PutResourcePolicy")),
             ("S-03b", event("kms:DisableKey", errorCode="AccessDenied", errorMessage=SCP_DENIAL)),
             ("S-03", event("ecr:DescribeImages", readOnly=True, errorCode="AccessDenied", errorMessage=SCP_DENIAL)),
             ("S-07", event("bedrock:PutModelInvocationLoggingConfiguration")),
@@ -212,6 +226,7 @@ class AlarmsTest(unittest.TestCase):
             event("kms:Decrypt", "psc-core", readOnly=True),
             event("iam:CreateRole", errorCode="EntityAlreadyExists", **role("somebody-else")),
             event("kms:DescribeKey", readOnly=True),
+            event("secretsmanager:GetSecretValue", "psc-core", readOnly=True, requestParameters={"secretId": "psc/tenants/x"}),
             data("s3:DeleteObject", "psc-dlp-stage"),
             data("s3:PutObject", "psc-audit-batcher", requestParameters={"key": "chains/platform/000000000001.json"}),
             data("s3:PutObject", "psc-audit-batcher", ARCHIVE, requestParameters={"key": "chains/platform/1.json"}),
@@ -249,6 +264,7 @@ class AlarmsTest(unittest.TestCase):
             if action in uncovered or action == "sts:AssumeRole":  # C-07, for the management role
                 continue
             named = role("psc-core") if action.startswith("iam:") and "Role" in action else {}
+            named = MASTER_SECRET if action == "secretsmanager:GetSecretValue" else named
             for account in (ARCHIVE,) if archive_only else (CORE, "3" * 12, ARCHIVE):
                 self.assertTrue(fired(event(action, account=account, **named)), (action, account))
 
@@ -269,7 +285,9 @@ class AlarmsTest(unittest.TestCase):
 
     def test_guarded_roles_are_all_watched(self) -> None:
         names = {arn.rsplit("/", 1)[1] for arn in [*scp.GUARDED_ROLES, *scp.PLATFORM_ROLES, *scp.CORE_MANAGED_ROLES]}
-        names |= {arn.rsplit("/", 1)[1] for arn in [*scp.CORE_DATA_ROLES, *scp.CORE_AUDIT_ROLES, scp.AUDIT_VERIFIER]}
+        names |= {
+            arn.rsplit("/", 1)[1] for arn in [*scp.CORE_DATA_ROLES, *scp.CORE_AUDIT_ROLES, scp.AUDIT_VERIFIER, scp.DATABASE_SETUP]
+        }
         self.assertGreater(len(names), 12)
         for name in names | {"psc-trail-delivery"}:
             self.assertIn("C-06", fired(event("iam:PutRolePolicy", **role(name))), name)

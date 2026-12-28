@@ -2,6 +2,9 @@ package com.psc.core.audit.internal.merkle;
 
 import com.psc.core.audit.internal.persistence.AuditBatchStore;
 import com.psc.core.audit.internal.restore.AuditRestoreMain;
+import com.psc.core.shared.dlp.CommandLogging;
+import com.psc.core.shared.persistence.AwsDatabase;
+import com.psc.core.shared.persistence.AwsWorkload;
 import java.io.IOException;
 import java.io.PrintStream;
 import java.io.UncheckedIOException;
@@ -44,6 +47,20 @@ public final class AuditBatchMain {
 
   private static final Logger LOG = LoggerFactory.getLogger(AuditBatchMain.class);
   static final String ANCHOR_PENDING = "anchor-pending";
+
+  /** On AWS a database is known by its address, whose name holds its generation. */
+  private record OnAws(AwsDatabase database) implements AuditBatcher.Identity {
+    @Override
+    public String of(Connection c) {
+      return database.host();
+    }
+
+    @Override
+    public boolean restored() {
+      return database.restored();
+    }
+  }
+
   private static final String PASSWORD = "PSC_DB_AUDIT_PASSWORD";
   private static final String BATCH_ROLE = "psc_audit";
   // Kubernetes kills the program 30 seconds after asking it to stop. An unfinished run is safe:
@@ -127,15 +144,18 @@ public final class AuditBatchMain {
             throw new IllegalArgumentException(name + " must not be set with anchors in S3");
           }
         }
-        AwsDatabase database = AwsDatabase.of(env);
+        AwsDatabase database = AnchorStores.database(env);
         login =
             () ->
                 database.connect(
-                    BATCH_ROLE, access.tokens().create(database, BATCH_ROLE), access.transport());
-        identity = database;
+                    BATCH_ROLE,
+                    access.tokens().create(database, BATCH_ROLE),
+                    "psc-audit-batcher",
+                    access.transport());
+        identity = new OnAws(database);
       } else {
         String url = AnchorStores.databaseUrl(env);
-        String password = AnchorStores.required(env, PASSWORD);
+        String password = AwsWorkload.required(env, PASSWORD);
         login =
             () -> DriverManager.getConnection(url, AuditBatchJob.properties(BATCH_ROLE, password));
         identity = AuditBatchStore::serverClusterId;
