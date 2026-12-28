@@ -18,6 +18,8 @@ import json
 import logging
 import os
 import re
+import shutil
+import signal
 import sys
 import threading
 import time
@@ -37,8 +39,10 @@ from psc_evidence.pipeline.ports import (
     InvalidKeyError,
     Message,
     ObjectExistsError,
+    ObjectNotFoundError,
     Stage,
     StageIntakes,
+    StoreUnavailableError,
 )
 from psc_evidence.pipeline.stages import (
     STAGES,
@@ -59,6 +63,8 @@ SIGNATURE = "x-psc-signature"
 FORM_OVERHEAD = 16 * 1024  # everything of the form but the file
 SWEEP_SECONDS = 600.0
 RETRY_SECONDS = 5.0
+BODY_SECONDS = 60.0  # to send a whole form
+BUSY_SECONDS = 10.0  # to wait for the form before it
 RECEIPT_SECONDS = 24 * 3600.0  # far longer than Core's forms are valid
 _BOUNDARY = re.compile(r'^multipart/form-data; *boundary="?([A-Za-z0-9\'()+_,./:=?-]{1,70})"?$')
 _FIELD = re.compile(
@@ -161,10 +167,21 @@ class DirectoryQueue:
         for stage in Stage:
             files = sorted((self._root / stage.value).glob("*.json"), key=lambda p: p.stat().st_mtime)
             for path in files:
-                values = json.loads(path.read_text(encoding="utf-8"))
-                values["upload_id"] = UUID(values["upload_id"])
-                found.append((stage, Message(**values)))
+                found.append((stage, self._read(path)))
         return found
+
+    def current(self, stage: Stage, upload_id: UUID) -> Message | None:
+        """The message as it is now: an earlier stage that ran again may have replaced it."""
+        try:
+            return self._read(self._path(stage, upload_id))
+        except FileNotFoundError:
+            return None
+
+    @staticmethod
+    def _read(path: Path) -> Message:
+        values = json.loads(path.read_text(encoding="utf-8"))
+        values["upload_id"] = UUID(values["upload_id"])
+        return Message(**values)
 
     def done(self, stage: Stage, message: Message) -> None:
         self._path(stage, message.upload_id).unlink(missing_ok=True)
@@ -199,12 +216,19 @@ class LocalService:
             if receipt.exists():
                 raise ObjectExistsError(key)
             self.quarantine.put_new(key, data, fields["Content-Type"])
+            receipt.touch()
+            submit(self.pipeline, message.upload_id, key)
         except (InvalidKeyError, ValueError):
             raise RefusedError(403, "AccessDenied") from None
         except ObjectExistsError:
             raise RefusedError(409, "AlreadyUploaded") from None
-        receipt.touch()
-        submit(self.pipeline, message.upload_id, key)
+        except (StoreUnavailableError, OSError):
+            # Nothing stays behind, so that the same form can be sent again.
+            _LOG.exception("upload %s could not be stored", message.upload_id)
+            with contextlib.suppress(StoreUnavailableError, OSError):
+                self.quarantine.delete(key)
+                receipt.unlink(missing_ok=True)
+            raise RefusedError(503, "ServiceUnavailable") from None
         _LOG.info("upload %s received (%d bytes)", message.upload_id, len(data))
         return message.upload_id
 
@@ -216,7 +240,13 @@ class LocalService:
             try:
                 message = message_for(key)
             except (InvalidKeyError, ValueError):
-                continue  # an unfinished write
+                continue
+            try:
+                self.quarantine.head(key)
+            except ObjectNotFoundError:
+                self.quarantine.delete(key)  # without its type: the form can be sent again
+                continue
+            (self.received / str(message.upload_id)).touch()
             if message.upload_id not in queued:
                 submit(self.pipeline, message.upload_id, key)
                 started += 1
@@ -225,18 +255,38 @@ class LocalService:
     def work(self) -> bool:
         """Every waiting message once; False if one has to be tried again later."""
         kept = False
-        for stage, message in self.queue.waiting():
+        for stage, listed in self.queue.waiting():
+            message = self.queue.current(stage, listed.upload_id)
+            if message is None:
+                continue
             try:
                 outcome = STAGES[stage](self.pipeline, message)
             except KeepMessageError as e:
                 _LOG.warning("%s: upload %s waits: %s", stage.value, message.upload_id, e)
                 kept = True
                 continue
+            if outcome.status != "forwarded":
+                self._forget_intermediates(message.upload_id)
             self.queue.done(stage, message)
             _LOG.info(
                 "%s: upload %s %s %s", stage.value, outcome.upload_id, outcome.status, outcome.reason or ""
             )
         return not kept
+
+    def _forget_intermediates(self, upload_id: UUID) -> None:
+        """A parse that ran twice around a restart left two outputs; the DLP stage knows one."""
+        for key in self.intermediate.keys():
+            if key.split("/")[1:2] == [str(upload_id)]:
+                self.intermediate.delete(key)
+
+    def clean_start(self) -> None:
+        """Removes what a stopped run left half done: parser folders and unfinished writes. Before
+        the receiver starts."""
+        if (root := self.pipeline.config.work_root) is not None:
+            shutil.rmtree(root, ignore_errors=True)
+        for store in (self.quarantine, self.intermediate, self.pipeline.evidence):
+            if isinstance(store, LocalObjectStore):
+                store.discard_unfinished()
 
     def forget_receipts(self) -> None:
         for receipt in self.received.iterdir():
@@ -256,12 +306,18 @@ class LocalService:
                 self.queue.wait(SWEEP_SECONDS)
 
 
-def server(service: LocalService, port: int, origin: str) -> ThreadingHTTPServer:
+def server(
+    service: LocalService,
+    port: int,
+    origin: str,
+    body_seconds: float = BODY_SECONDS,
+    busy_seconds: float = BUSY_SECONDS,
+) -> ThreadingHTTPServer:
     """The receiver, always on the loopback address."""
     one_at_a_time = threading.Lock()  # a form is held in memory
 
     class Handler(BaseHTTPRequestHandler):
-        timeout = 60
+        timeout = body_seconds
         server_version = "psc-local-upload"
         sys_version = ""
 
@@ -281,17 +337,32 @@ def server(service: LocalService, port: int, origin: str) -> ThreadingHTTPServer
                     raise RefusedError(411, "MissingContentLength")
                 if int(length) > SCAN_MAX_BYTES + FORM_OVERHEAD:
                     raise RefusedError(400, "EntityTooLarge")
-                with one_at_a_time:
-                    body = self.rfile.read(int(length))
-                    if len(body) != int(length):
-                        raise RefusedError(400, "IncompleteBody")
-                    service.receive(self.headers.get("Content-Type", ""), body)
+                if not one_at_a_time.acquire(timeout=busy_seconds):
+                    raise RefusedError(503, "SlowDown")
+                try:
+                    service.receive(self.headers.get("Content-Type", ""), self._body(int(length)))
+                finally:
+                    one_at_a_time.release()
                 self._answer(204, "")
             except RefusedError as e:
                 _LOG.warning("upload refused: %s", e.code)
                 self._answer(e.status, e.code)
             except TimeoutError:
                 self._answer(408, "RequestTimeout")
+
+        def _body(self, length: int) -> bytes:
+            """The whole form within the time limit, however slowly it is sent."""
+            end = time.monotonic() + body_seconds
+            body = bytearray()
+            while len(body) < length:
+                self.connection.settimeout(max(end - time.monotonic(), 0.001))
+                part = self.rfile.read1(min(length - len(body), 1 << 20))
+                if not part:
+                    raise RefusedError(400, "IncompleteBody")
+                body += part
+                if time.monotonic() > end:
+                    raise TimeoutError
+            return bytes(body)
 
         def _answer(self, status: int, code: str) -> None:
             body = code.encode("ascii")
@@ -348,7 +419,7 @@ def build(args: argparse.Namespace) -> LocalService:
         queue,
         ClamdScanner(host, int(port)),
         StageIntakes(*intakes),
-        config=PipelineConfig(redelivers=True),
+        config=PipelineConfig(redelivers=True, work_root=args.state / "work"),
     )
     received = args.state / "received"
     received.mkdir(exist_ok=True, mode=0o700)
@@ -365,6 +436,9 @@ def main(argv: list[str] | None = None) -> int:
     except (OSError, ValueError) as e:
         print(f"cannot start: {e}", file=sys.stderr)
         return 1
+    # Ends through the `finally` blocks, which delete the parser's folder.
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
+    service.clean_start()
     service.pipeline.startup(time.time())
     _LOG.info("%d stored file(s) continue", service.resume())
     receiver = server(service, args.port, args.origin)

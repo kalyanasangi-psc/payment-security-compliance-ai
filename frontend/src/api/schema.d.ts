@@ -922,7 +922,7 @@ export interface paths {
             };
             cookie?: never;
         };
-        /** @description Uploads of the assessment, newest first. A member whose only role is evidence contributor gets their own uploads (FR-EVP-04). 404 when the assessment is outside the caller's scope. */
+        /** @description Uploads of the assessment, newest first. A member whose only role is evidence contributor gets their own uploads; this limits the list only, not reading one by its id. 404 when the assessment is outside the caller's scope. */
         get: operations["listUploads"];
         put?: never;
         post?: never;

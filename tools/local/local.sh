@@ -175,8 +175,12 @@ certificates() {
   export STORE_PASSWORD
   rm -rf "$STATE/tls"
   mkdir -p "$STATE/tls"
+  local made=0
+  set +e # a failure inside must end the subshell, which bash ignores before `||`
   (
+    set -e
     cd "$STATE/tls"
+    trap 'rm -f ca.key core.key ./*.csr ./*.ext' EXIT
     openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -keyout ca.key -out ca.pem -days 90 \
       -sha256 -subj "/O=PSC Local/CN=psc-local-pipeline-ca" -addext "keyUsage=critical,keyCertSign,cRLSign"
     certificate core serverAuth
@@ -185,8 +189,10 @@ certificates() {
       -passout env:STORE_PASSWORD
     "$JAVA_HOME/bin/keytool" -importcert -noprompt -alias pipeline-ca -file ca.pem -keystore trust.p12 \
       -storetype PKCS12 -storepass:env STORE_PASSWORD
-    rm -f ca.key core.key ./*.csr ./*.ext
-  ) >"$STATE/tls.log" 2>&1 || die "the certificates could not be made; log: $STATE/tls.log"
+  ) >"$STATE/tls.log" 2>&1
+  made=$?
+  set -e
+  ((made == 0)) || die "the certificates could not be made; log: $STATE/tls.log"
   [[ -s $STATE/upload.key ]] || openssl rand -hex 32 >"$STATE/upload.key"
 }
 

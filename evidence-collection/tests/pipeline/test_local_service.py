@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import http.client
+import socket
 import threading
 import time
 from collections.abc import Iterator
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -184,6 +186,57 @@ def test_a_restart_in_any_stage_continues(tmp_path: Path, clamd: Clamd, stage: S
     assert world.core.uploads[upload_id].stage == "accepted"
     assert len(fresh.evidence.keys()) == 1
     assert fresh.quarantine.all_files() == []
+    assert fresh.intermediate.all_files() == []
+
+
+def test_a_start_removes_what_a_stopped_run_left_half_done(tmp_path: Path) -> None:
+    service, world = make_service(tmp_path, NoScanner())
+    work = tmp_path / "work"
+    service.pipeline.config = replace(service.pipeline.config, work_root=work)
+    (work / "psc-parse-1").mkdir(parents=True)
+    (work / "psc-parse-1" / "out.json").write_text("not cleaned")
+    fields = signed(world)
+    service.receive(TYPE, form(fields))
+    kept = world.quarantine.all_files()
+    for store in (world.quarantine, world.intermediate, world.evidence):
+        store._temporary(store._path(fields["key"]), b"half")  # noqa: SLF001 - as killed in between
+    service.clean_start()
+    assert not work.exists()
+    assert world.quarantine.all_files() == kept
+    assert world.intermediate.all_files() == world.evidence.all_files() == []
+
+
+@pytest.mark.parametrize("fails", ["type", "receipt", "queue"])
+def test_after_a_disk_error_the_same_form_can_be_sent_again(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fails: str
+) -> None:
+    service, world = make_service(tmp_path, NoScanner())
+    body = form(signed(world))
+
+    def full(*_: object, **__: object) -> None:
+        raise OSError(28, "No space left on device")
+
+    with monkeypatch.context() as m:
+        if fails == "type":
+            m.setattr(world.quarantine, "_put_content_type", full)
+        elif fails == "receipt":
+            m.setattr(Path, "touch", full)
+        else:
+            m.setattr(service.queue, "send", full)
+        assert refused(service, body) == "ServiceUnavailable"
+    service.receive(TYPE, body)
+    assert len(service.queue.waiting()) == 1
+
+
+def test_a_file_without_its_type_can_be_sent_again(tmp_path: Path) -> None:
+    service, world = make_service(tmp_path, NoScanner())
+    fields = signed(world)
+    upload_id = service.receive(TYPE, form(fields))
+    service.queue.done(Stage.SCAN, Message(upload_id, fields["key"]))
+    service.received.joinpath(str(upload_id)).unlink()
+    world.quarantine._path(fields["key"], meta=True).unlink()  # noqa: SLF001 - as killed in between
+    assert service.resume() == 0
+    assert service.receive(TYPE, form(fields)) == upload_id
 
 
 def test_a_file_stored_but_never_queued_is_started(tmp_path: Path) -> None:
@@ -192,7 +245,10 @@ def test_a_file_stored_but_never_queued_is_started(tmp_path: Path) -> None:
     upload_id = service.receive(TYPE, form(fields))
     assert service.resume() == 0
     service.queue.done(Stage.SCAN, Message(upload_id, fields["key"]))
+    receipt = service.received / str(upload_id)
+    receipt.unlink()
     assert service.resume() == 1
+    assert receipt.exists()
     assert service.queue.waiting() == [(Stage.SCAN, Message(upload_id, fields["key"]))]
 
 
@@ -237,3 +293,30 @@ def test_over_http(port: tuple[int, World]) -> None:
     assert world.quarantine.all_files() == []
     assert post(number, body, Origin=ORIGIN) == (204, b"")
     assert post(number, body, Origin=ORIGIN) == (409, b"AlreadyUploaded")
+
+
+def test_a_slow_sender_does_not_hold_up_the_others(tmp_path: Path) -> None:
+    service, world = make_service(tmp_path, NoScanner())
+    receiver = local_service.server(service, 0, ORIGIN, body_seconds=1.0, busy_seconds=0.2)
+    threading.Thread(target=receiver.serve_forever, daemon=True).start()
+    number = receiver.server_address[1]
+    try:
+        with socket.create_connection((HOST, number), timeout=10) as slow:
+            slow.sendall(f"POST {PATH} HTTP/1.1\r\nHost: x\r\nContent-Length: 1000\r\n\r\n".encode())
+            time.sleep(0.3)
+            body = form(signed(world))
+            assert post(number, body) == (503, b"SlowDown")
+            answer = b""
+            started = time.monotonic()
+            while not answer and time.monotonic() - started < 5:
+                slow.settimeout(0.2)
+                try:
+                    slow.sendall(b"x")  # keeps sending, so no single read ever times out
+                    answer = slow.recv(100)
+                except TimeoutError:
+                    continue
+            assert b" 408 " in answer
+        assert post(number, body) == (204, b"")
+    finally:
+        receiver.shutdown()
+        receiver.server_close()

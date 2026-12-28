@@ -1,6 +1,6 @@
 # ADR-0010 — Untrusted content pipeline: quarantine, scanner, microVM parser, independent DLP stage
 
-| Status | **Approved** 2026-11-30 at Checkpoint B (D-03, `planning/APPROVAL_DECISIONS.md`) · rev 3 · amendments 1–3 approved 2026-12-07, amendment 4 on 2026-12-10, amendment 5 on 2026-12-24, amendments 6–14 on 2026-12-25 |
+| Status | **Approved** 2026-11-30 at Checkpoint B (D-03, `planning/APPROVAL_DECISIONS.md`) · rev 3 · amendments 1–3 approved 2026-12-07, amendment 4 on 2026-12-10, amendment 5 on 2026-12-24, amendments 6–14 on 2026-12-25, amendment 15 on 2026-12-28 |
 |---|---|
 | Sources | P07-S35, P09-S49, C-06, C-07, R-06 |
 
@@ -538,4 +538,5 @@ for ECS in the core VPC, three zones each), and about 0.09 USD per hour of a run
 4. **Messages are files,** removed when their stage is done, so a restart continues.
 
 **Residuals.** The parser runs in a child process with limits, not in an isolated task, and all stages share one user: synthetic files only. Any program
-of the same user can read the keys. There is no certificate revocation. The virus signatures are as old as the pinned image.
+of the same user can read the keys. There is no certificate revocation. While the product is stopped nothing is swept: a file whose checks were interrupted stays on the disk beyond
+24 hours (FR-ING-09) until the next start or `make local-reset`. The virus signatures are as old as the pinned image.

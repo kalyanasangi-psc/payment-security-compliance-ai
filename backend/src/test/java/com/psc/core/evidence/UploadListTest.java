@@ -5,6 +5,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import com.psc.core.evidence.EvidenceIntake.RejectionStage;
 import com.psc.core.evidence.EvidenceIntake.Verdict;
+import com.psc.core.shared.web.Cursors;
 import com.psc.core.support.AssessmentWorld;
 import com.psc.core.support.AssessmentWorld.Actor;
 import com.psc.core.support.Fixtures;
@@ -110,7 +111,10 @@ class UploadListTest extends IntegrationTest {
       query = "?limit=2&cursor=" + body.path("nextCursor").asString();
     }
     assertThat(seen).containsExactlyElementsOf(all.reversed());
-    for (String bad : List.of("?cursor=eA", "?cursor=!", "?limit=0", "?cursor=MjAyNnx4")) {
+    // A time that Java reads and PostgreSQL does not.
+    String farAway = Cursors.encode("+300000-01-01T00:00:00Z|" + UUID.randomUUID());
+    for (String bad :
+        List.of("?cursor=eA", "?cursor=!", "?limit=0", "?cursor=MjAyNnx4", "?cursor=" + farAway)) {
       assertThat(get(world.manager, bad).statusCode()).as(bad).isEqualTo(400);
     }
   }

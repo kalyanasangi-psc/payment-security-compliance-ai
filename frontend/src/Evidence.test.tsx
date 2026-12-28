@@ -175,7 +175,7 @@ describe("uploading", () => {
     expect((await screen.findByRole("alert")).textContent).toContain("at least one requirement");
   });
 
-  it("continues the same upload when the file could not be sent", async () => {
+  it.each(["storage", "Core"])("continues the same upload when the file could not be sent (%s knows it)", async (seenBy) => {
     const calls = core({ [`POST ${TARGET}`]: "unreachable" });
     open(`${BASE}/new`);
     fireEvent.click(await screen.findByLabelText("SDS-1.1"));
@@ -184,14 +184,16 @@ describe("uploading", () => {
     fireEvent.click(button);
     expect((await screen.findByRole("alert")).textContent).toContain("could not be sent");
     await accessible();
-    // The answer to the second try is lost as well, but the file did arrive.
-    calls.routes[`POST ${TARGET}`] = { status: 409 };
+    calls.routes[`POST ${TARGET}`] = { status: 503 };
     fireEvent.click(button);
     await waitFor(() => {
       expect(calls.posts(TARGET)).toHaveLength(2);
+      expect(button.getAttribute("aria-disabled")).toBe("false"); // clicks are ignored while it sends
     });
-    calls.routes["POST /evidence/uploads"] = { status: 409, json: { title: "Conflict", code: "UPLOAD_NOT_AWAITING" } };
     await screen.findByRole("alert");
+    // An earlier try did arrive: the storage says so, or Core when the checks have begun.
+    if (seenBy === "storage") calls.routes[`POST ${TARGET}`] = { status: 409 };
+    else calls.routes["POST /evidence/uploads"] = { status: 409, json: { title: "Conflict", code: "UPLOAD_NOT_AWAITING" } };
     fireEvent.click(button);
     await screen.findByRole("link", { name: "review.csv" });
     const keys = calls.posts("/evidence/uploads").map((c) => c.headers.get("Idempotency-Key"));

@@ -151,7 +151,8 @@ Pre-requisites still open: B-03 launch geography (needed for 1.7), ADR-0014 IaC 
 - **Local evidence service** (`pipeline/local_service.py`, started by `make local`): takes the form Core signed and runs the real stages against Core
   over mutual TLS (ADR-0010 amendment 15). Not used on AWS.
 - **"Checks passed" is not "sufficient":** a person decides that in M2. The content of a record cannot be opened yet.
-- **Requirements:** FR-ING-06 (warning before an upload); FR-ING-01 and FR-PROV-01 now have a screen; FR-EVP-04 in part (a contributor's list shows their own uploads).
+- **Review:** independent, one round: nothing critical or high, 1 medium and 8 low, all fixed. Two deliberate faults (signature ignored, contributor filter left out) turned tests red.
+- **Requirements:** FR-ING-06 (warning before an upload); FR-ING-01 and FR-PROV-01 now have a screen. FR-EVP-04 stays open until part 2.
 - **Open:** evidence requests (part 2); an automated browser test (part 2); on AWS the portal's content rules must also allow the upload bucket (M8).
 
 ### Milestone M0 — Local start and first portal screens: **Merged 2026-12-28 (PR #87, `72e510a`)**

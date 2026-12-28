@@ -1079,7 +1079,7 @@ paths:
       x-authz: { action: listUploads, resource: assessments, listener: customer, scope: active-tenant + membership scope, stepUp: false, sod: 'none' }
       description: >-
         Uploads of the assessment, newest first. A member whose only role is evidence contributor gets their
-        own uploads (FR-EVP-04). 404 when the assessment is outside the caller's scope.
+        own uploads; this limits the list only, not reading one by its id. 404 when the assessment is outside the caller's scope.
       parameters: [ { $ref: '#/components/parameters/Limit' }, { $ref: '#/components/parameters/Cursor' } ]
       responses:
         '200':

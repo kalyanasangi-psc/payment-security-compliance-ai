@@ -21,9 +21,7 @@ import com.psc.core.shared.web.Page;
 import com.psc.core.transition.CoreTransitions;
 import com.psc.core.transition.VersionLookup;
 import com.psc.core.transition.VersionLookup.VersionContext;
-import java.time.DateTimeException;
 import java.time.Duration;
-import java.time.OffsetDateTime;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
@@ -181,8 +179,8 @@ class EvidenceService {
   }
 
   /**
-   * Uploads of an assessment, newest first. Who is only an evidence contributor sees their own
-   * (FR-EVP-04).
+   * Uploads of an assessment, newest first. Who is only an evidence contributor sees their own in
+   * this list; reading one upload or record by its id keeps the rules of those calls.
    */
   @Transactional(propagation = Propagation.MANDATORY)
   Page<UploadView> uploads(UUID assessmentId, Integer limit, String cursor) {
@@ -190,25 +188,20 @@ class EvidenceService {
     UUID me = context.userId().orElseThrow(ApiException::unauthorized);
     visible(versions.current(assessmentId).orElse(null));
     int size = Cursors.limit(limit);
-    OffsetDateTime beforeTime = null;
-    UUID beforeId = null;
-    String decoded = Cursors.decode(cursor).orElse(null);
-    if (decoded != null) {
-      try {
-        String[] parts = decoded.split("\\|", -1);
-        beforeTime = OffsetDateTime.parse(parts[0]);
-        beforeId = UUID.fromString(parts[1]);
-      } catch (DateTimeException | IllegalArgumentException | IndexOutOfBoundsException e) {
-        throw ApiException.badRequest("INVALID_CURSOR", "cursor is not valid");
-      }
-    }
+    Cursors.TimeKey before = Cursors.decodeTimeKey(cursor).orElse(null);
     UUID onlyBy = onlyContributes(context) ? me : null;
-    List<ListedUpload> rows = store.uploads(assessmentId, onlyBy, beforeTime, beforeId, size + 1);
+    List<ListedUpload> rows =
+        store.uploads(
+            assessmentId,
+            onlyBy,
+            before == null ? null : before.time(),
+            before == null ? null : before.id(),
+            size + 1);
     String next = null;
     if (rows.size() > size) {
       rows = rows.subList(0, size);
       ListedUpload last = rows.get(size - 1);
-      next = Cursors.encode(last.createdAt() + "|" + last.id());
+      next = Cursors.encode(last.createdAt(), last.id());
     }
     return new Page<>(
         rows.stream()

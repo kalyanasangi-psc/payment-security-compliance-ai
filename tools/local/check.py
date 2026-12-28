@@ -7,13 +7,15 @@ cookie jar does not, so cookies are kept by hand here.
 import http.client
 import json
 import pathlib
+import subprocess
 import sys
 import time
 import urllib.parse
 import uuid
 
 PORTAL = "localhost:5173"
-EVIDENCE = pathlib.Path.home() / ".local/state/psc-local-check/evidence"
+STATE = pathlib.Path.home() / ".local/state/psc-local-check"
+EVIDENCE = STATE / "evidence"
 
 
 def call(method, url, body=None, headers=None, cookies=None):
@@ -142,11 +144,20 @@ def check_evidence(person, other, assessment):
             expect(other.get(record)[0] == 404, f"{name}: company 2 cannot see its record")
         expect(other.get(f"/evidence/uploads/{upload_id}")[0] == 404, f"{name}: company 2 cannot see its state")
     expect(other.get(path)[0] == 404, "company 2 cannot list the files")
-    stored = [f for f in EVIDENCE.rglob("*") if f.is_file()]
-    kinds = {f.relative_to(EVIDENCE).parts[0] for f in stored}
+    # A stage deletes its input just after Core shows the outcome.
+    end = time.monotonic() + 10
+    while True:
+        kinds = {f.relative_to(EVIDENCE).parts[0] for f in EVIDENCE.rglob("*") if f.is_file()}
+        if kinds == {"evidence", "received"} or time.monotonic() > end:
+            break
+        time.sleep(0.5)
     expect(kinds == {"evidence", "received"}, "no original and no intermediate copy is left on the disk")
     secret = samples()[1][2].split(",")[-1].strip().encode()
-    expect(not any(secret in f.read_bytes() for f in stored), "the card number is nowhere on the disk")
+    files = [f for f in STATE.rglob("*") if f.is_file()]
+    expect(not any(secret in f.read_bytes() for f in files), "the card number is in no stored file and no log")
+    dump = ["docker", "exec", "psc-local-check-db", "pg_dump", "-U", "postgres", "-d", "psc", "--data-only"]
+    rows = subprocess.run(dump, check=True, capture_output=True, timeout=60).stdout  # noqa: S603
+    expect(b"evidence_upload" in rows and secret not in rows, "nor in the database")
 
 
 def main():

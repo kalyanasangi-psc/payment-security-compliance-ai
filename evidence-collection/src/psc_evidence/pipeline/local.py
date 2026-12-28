@@ -141,6 +141,14 @@ class LocalObjectStore:
             except OSError as e:
                 raise StoreUnavailableError("local store") from e
 
+    def discard_unfinished(self) -> int:
+        """Removes the temporary files of writes that a stopped program did not finish. Only at
+        start-up, before anything is written."""
+        unfinished = [name for name in self.all_files() if Path(name).name.startswith(".")]
+        for name in unfinished:
+            (self._root / name).unlink(missing_ok=True)
+        return len(unfinished)
+
     def keys(self) -> list[str]:
         """Every stored key (tests and the leftover check)."""
         found: list[str] = []

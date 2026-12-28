@@ -70,7 +70,8 @@ export async function upload(
   } catch {
     // Reported below.
   }
-  if (!answer?.ok) {
+  // 409: this form was used already, so an earlier try arrived although its answer was lost.
+  if (!answer?.ok && answer?.status !== 409) {
     throw new ApiError(answer?.status ?? 0, "FILE_NOT_SENT", "The file could not be sent. Please try again.");
   }
 }
