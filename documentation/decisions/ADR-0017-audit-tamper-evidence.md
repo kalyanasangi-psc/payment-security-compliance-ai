@@ -785,7 +785,7 @@ Approved by the product owner with the plan (D-29). It replaces the check of `ps
 7. **The master password after a restore.** AWS changes it by itself on a schedule. Such a change is no mismatch: it changes no data, and every session of `psc_master` in the rebuild window still is `RESTORE_REBUILD_SESSION`. A change that a person starts stays `RESTORE_REBUILD_CHANGE`. The code follows with the restore on AWS (increment B).
 8. **The verifier** needs the same kind of verified address with S3 and names it in its report. It still logs in with a password, because its network path and its database are not decided.
 
-**Added while building, after the security review, and to be confirmed by the product owner:** (a) only the database name `psc` is accepted (point 1); (b) bucket and database must be of the same cell and environment (point 2); (c) a restored database seals nothing before its epoch is declared (point 3); (d) RDS's log of refused logins, `iam-db-auth-error`, is switched on for the business database.
+**Added while building, after the security review, and confirmed by the product owner on 2026-12-28:** (a) only the database name `psc` is accepted (point 1); (b) bucket and database must be of the same cell and environment (point 2); (c) a restored database seals nothing before its epoch is declared (point 3); (d) RDS's log of refused logins, `iam-db-auth-error`, is switched on for the business database.
 
 **Condition before the first real anchor,** in the dev account: restore a copy, give it the old name, and see the batcher's login refused. If the copy keeps the resource ID, this amendment is opened again.
 
