@@ -14,6 +14,7 @@ import com.psc.core.packregistry.PackCatalogue.EvidenceDefinition;
 import com.psc.core.packregistry.PackCatalogue.Question;
 import com.psc.core.shared.security.TenantContextHolder;
 import com.psc.core.shared.web.ApiException;
+import com.psc.core.transition.ClosureEvidence;
 import com.psc.core.transition.CoreTransitions;
 import com.psc.core.transition.VersionLookup;
 import com.psc.core.transition.VersionLookup.VersionContext;
@@ -28,6 +29,7 @@ import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.UUID;
@@ -73,6 +75,7 @@ class EvidenceReadingService {
     }
   }
 
+  /** {@code counts}: false for what describes the state before an accepted repair. */
   record ItemView(
       UUID evidenceId,
       int evidenceVersion,
@@ -80,6 +83,7 @@ class EvidenceReadingService {
       String trustLevel,
       boolean contributedByMe,
       String acceptedAt,
+      boolean counts,
       List<ReadingView> readings) {
 
     ItemView {
@@ -118,6 +122,7 @@ class EvidenceReadingService {
   private final VersionLookup versions;
   private final PackCatalogue catalogue;
   private final CoreTransitions transitions;
+  private final ClosureEvidence closures;
   private final EvidenceContent content;
   private final Members members;
   private final AuditLog audit;
@@ -129,6 +134,7 @@ class EvidenceReadingService {
       VersionLookup versions,
       PackCatalogue catalogue,
       CoreTransitions transitions,
+      ClosureEvidence closures,
       EvidenceContent content,
       Members members,
       AuditLog audit,
@@ -138,6 +144,7 @@ class EvidenceReadingService {
     this.versions = versions;
     this.catalogue = catalogue;
     this.transitions = transitions;
+    this.closures = closures;
     this.content = content;
     this.members = members;
     this.audit = audit;
@@ -224,6 +231,7 @@ class EvidenceReadingService {
     Set<UUID> people = new HashSet<>();
     readings.forEach(r -> people.add(r.recordedBy()));
     Map<UUID, String> emails = members.emails(people);
+    Optional<ClosureEvidence.Repair> repair = closures.repair(version.versionId(), requirementId);
     List<ItemView> items = new ArrayList<>();
     for (Item item : store.evidence(version.versionId(), requirementId)) {
       items.add(
@@ -234,6 +242,7 @@ class EvidenceReadingService {
               item.trustLevel(),
               me.equals(item.collectedBy()),
               item.createdAt().toInstant().toString(),
+              repair.isEmpty() || repair.get().counts(item.evidenceId(), item.createdAt()),
               readings.stream()
                   .filter(r -> r.evidenceVersionId().equals(item.evidenceVersionId()))
                   .map(r ->

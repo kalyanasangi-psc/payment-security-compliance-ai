@@ -79,6 +79,7 @@ class EvidenceFactsService implements EvidenceFacts {
               r.trustLevel(),
               Set.copyOf(r.procedureTypes()),
               r.evidenceDate(),
+              r.receivedAt(),
               r.factKey(),
               answers));
     }

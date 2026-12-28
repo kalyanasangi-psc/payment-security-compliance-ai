@@ -46,6 +46,9 @@ export function EvidenceOf({ evidence }: { evidence: Loaded<Evidence> }) {
                       {label(item.trustLevel)}, {new Date(item.acceptedAt).toLocaleDateString()}
                     </span>
                   </p>
+                  {!item.counts && (
+                    <p className="hint">From before the repair that was accepted. It no longer counts.</p>
+                  )}
                   {item.readings.length === 0 && <p className="hint">Nobody has recorded yet what it shows.</p>}
                   {item.readings.map((r) => (
                     <div key={r.definitionId}>

@@ -44,7 +44,8 @@ class RecordingEventConsumer implements EventConsumer {
           "review.decided",
           "tenant.provisioned",
           "identity_provider.domains_changed",
-          "evidence.updated");
+          "evidence.updated",
+          "remediation.completed");
 
   /** Failures still to inject, per event id. */
   static final Map<UUID, Integer> FAIL_TIMES = new ConcurrentHashMap<>();

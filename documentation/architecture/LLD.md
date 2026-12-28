@@ -52,7 +52,7 @@ Spring Boot 3 / Java 21, Spring Modulith-style modules. Modules communicate thro
 | connections | Connector records, secrets, verification | `ConnectionService` | — | connection |
 | validation | Sufficiency and freshness evaluation, contradiction records | `ValidationService` | — | (validation results) |
 | verification | Verification records, escalation | `VerificationService` | — | verification_result |
-| findings-remediation | Compliance findings, security findings, remediation | `FindingService` | `remediation.completed` | compliance_finding, security_finding, remediation |
+| findings-remediation (package `findings`) | Gaps (computed from the statuses), remediation; security findings from M7 | `Remediations`; implements the port `ClosureEvidence` | `remediation.completed` | compliance_finding, security_finding, remediation |
 | test-catalogue / tool-registry | Reference data for tests and tools | `TestCatalogue` | — | security_test_definition, security_tool |
 | test-planning | Plans, ownership proofs | `TestPlanningService` | — | security_test_plan, target_ownership_proof |
 | review-approval | Review queue, approvals (three kinds), SoD | `ReviewService` | `approval.granted` | human_review, approval |

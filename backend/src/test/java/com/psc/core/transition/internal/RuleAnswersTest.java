@@ -55,6 +55,7 @@ class RuleAnswersTest {
                     "T2_manual_upload",
                     Set.of("document_review"),
                     TODAY.minusDays(age),
+                    TODAY.atStartOfDay().atOffset(java.time.ZoneOffset.UTC),
                     "k",
                     answers)));
     assertThat(

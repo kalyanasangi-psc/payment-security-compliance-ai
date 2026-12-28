@@ -47,6 +47,22 @@ public interface RequirementStatuses {
 
   Results results(UUID versionId);
 
+  /** The latest proposal of a finding: why, on which evidence, by whom. */
+  record Conclusion(
+      String rationale,
+      List<UUID> evidenceIds,
+      String source,
+      UUID author,
+      java.time.OffsetDateTime createdAt) {
+
+    public Conclusion {
+      evidenceIds = List.copyOf(evidenceIds);
+    }
+  }
+
+  /** The latest conclusion per requirement id; requirements without one are left out. */
+  java.util.Map<String, Conclusion> conclusions(UUID versionId);
+
   /** Every requirement status of a version in catalogue order ({@code requirementStatus}). */
   List<java.util.Map<String, Object>> export(UUID versionId, int versionNo);
 }

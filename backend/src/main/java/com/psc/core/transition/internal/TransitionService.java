@@ -31,6 +31,7 @@ import com.psc.core.transition.internal.persistence.StatusStore.ProposalRecord;
 import com.psc.core.transition.internal.persistence.StatusStore.Write;
 import java.time.Clock;
 import java.time.LocalDate;
+import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -139,11 +140,32 @@ public class TransitionService {
   }
 
   /**
+   * Proposes a value like {@link #apply}. While a measure tracks the fix, its status changes only
+   * through the measure, so that both always say the same.
+   */
+  @Transactional(propagation = Propagation.MANDATORY)
+  public Outcome propose(
+      String action,
+      VersionContext version,
+      String requirementId,
+      Proposal proposal,
+      Long expectedRowVersion,
+      UUID reviewId) {
+    if (proposal.dimension() == Dimension.REMEDIATION
+        && proposal.source() != Source.REVIEW
+        && closures.tracked(version.versionId(), requirementId)) {
+      throw ApiException.conflict(
+          "REMEDIATION_TRACKED", "A measure tracks this fix; change the measure instead");
+    }
+    return apply(action, version, requirementId, proposal, expectedRowVersion, reviewId);
+  }
+
+  /**
    * Proposes a value. {@code expectedRowVersion} is the client's If-Match (null for decisions
    * applied by Core, which read the row under lock); {@code reviewId} links a review decision.
    */
   @Transactional(propagation = Propagation.MANDATORY)
-  public Outcome propose(
+  Outcome apply(
       String action,
       VersionContext version,
       String requirementId,
@@ -157,9 +179,16 @@ public class TransitionService {
     // version
     // that fails, for example after its key was removed from the trust store, stops all changes.
     catalogue.version(version.packVersionId());
-    if (claimsSufficiency(proposal)) {
+    if (claimsSufficiency(proposal) || closes(proposal) || proposal.approvedByReview()) {
       // Answers are recorded under the same lock: none can arrive between the check and the write.
       store.lockRow(version.versionId(), requirementId);
+    }
+    if (proposal.approvedByReview()
+        && conflicted(version.versionId(), requirementId, proposal.dimension().column())
+            .contains(proposal.author())) {
+      // Checked before, but the reviewer may have recorded an answer since (security review M3).
+      throw ApiException.forbidden(
+          "SOD_VIOLATION", "The reviewer requested or contributed to the reviewed subject");
     }
     CurrentStatus current =
         store.read(version.versionId(), requirementId).orElseThrow(ApiException::notFound);
@@ -369,6 +398,8 @@ public class TransitionService {
     // version
     // that fails, for example after its key was removed from the trust store, stops all changes.
     catalogue.version(version.packVersionId());
+    // An answer that this person records at the same moment is seen by the check below.
+    store.lockRow(version.versionId(), requirementId);
     CurrentStatus current =
         store.read(version.versionId(), requirementId).orElseThrow(ApiException::notFound);
     if (expectedRowVersion != current.rowVersion()) {
@@ -461,6 +492,9 @@ public class TransitionService {
                     : List.of(dimension)));
     users.addAll(verifications.runInitiators(versionId, requirementId));
     evidence.basis(versionId, requirementId).ifPresent(b -> users.addAll(b.contributors()));
+    if (Dimension.REMEDIATION.column().equals(dimension)) {
+      users.addAll(closures.involved(versionId, requirementId));
+    }
     return users;
   }
 
@@ -549,6 +583,61 @@ public class TransitionService {
         || proposal.is(Dimension.EVIDENCE_VALIDATION, "sufficient");
   }
 
+  private static boolean closes(Proposal proposal) {
+    return proposal.is(Dimension.REMEDIATION, "closed");
+  }
+
+  /**
+   * Whether the reported proof shows the fix (G11): only answers about evidence that was handed in
+   * after the measure opened, and is not from an earlier day, count; and with them every
+   * sufficiency rule of the requirement holds. What is not named as proof, but is just as new and
+   * says the opposite, still contradicts.
+   */
+  @Transactional(propagation = Propagation.MANDATORY)
+  boolean proofSuffices(VersionContext version, String requirementId) {
+    Optional<ClosureEvidence.Report> report = closures.reported(version.versionId(), requirementId);
+    Optional<EvidenceBasis> basis = evidence.basis(version.versionId(), requirementId);
+    if (report.isEmpty() || basis.isEmpty()) {
+      return false;
+    }
+    List<EvidenceFacts.Reading> later =
+        since(report.get().openedAt(), report.get().failedProof(), basis.get().readings());
+    List<PackCatalogue.Rule> rules =
+        catalogue.rules(version.packVersionId(), requirementId, "evidence_sufficiency");
+    // All proof that was named must have been read, not only the file that helps.
+    return later.stream()
+            .map(EvidenceFacts.Reading::evidenceId)
+            .collect(java.util.stream.Collectors.toSet())
+            .containsAll(report.get().evidenceIds())
+        && !later.isEmpty()
+        && !rules.isEmpty()
+        && sufficient(version, rules, basis.get().withReadings(later), report.get().evidenceIds());
+  }
+
+  /** What was recorded about evidence handed in after the moment and not older than it. */
+  private static List<EvidenceFacts.Reading> since(
+      OffsetDateTime moment, Set<UUID> without, List<EvidenceFacts.Reading> readings) {
+    // The day before in UTC can still be the same day where the person is.
+    LocalDate firstDay = moment.withOffsetSameInstant(ZoneOffset.UTC).toLocalDate().minusDays(1);
+    return readings.stream()
+        .filter(r -> r.receivedAt().isAfter(moment) && !r.evidenceDate().isBefore(firstDay))
+        .filter(r -> !without.contains(r.evidenceId()))
+        .toList();
+  }
+
+  /**
+   * The evidence that counts for a conclusion. After an accepted repair the answers about earlier
+   * evidence describe the state before it; otherwise they would contradict the proof forever.
+   */
+  private Optional<EvidenceBasis> counting(UUID versionId, String requirementId) {
+    Optional<EvidenceBasis> basis = evidence.basis(versionId, requirementId);
+    Optional<ClosureEvidence.Repair> repair = closures.repair(versionId, requirementId);
+    return repair.isEmpty()
+        ? basis
+        : basis.map(b ->
+            b.withReadings(since(repair.get().since(), repair.get().failedProof(), b.readings())));
+  }
+
   private Map<String, Integer> validityDays(VersionContext version) {
     Map<String, Integer> days = new HashMap<>();
     for (PackCatalogue.EvidenceDefinition d :
@@ -566,21 +655,26 @@ public class TransitionService {
    */
   @Transactional(propagation = Propagation.MANDATORY)
   boolean stillSufficient(VersionContext version, String requirementId) {
-    Optional<EvidenceBasis> basis = evidence.basis(version.versionId(), requirementId);
+    Optional<EvidenceBasis> basis = counting(version.versionId(), requirementId);
     if (basis.isEmpty()) {
       return false;
     }
+    return sufficient(
+        version,
+        catalogue.rules(version.packVersionId(), requirementId, "evidence_sufficiency"),
+        basis.get(),
+        basis.get().evidenceIds());
+  }
+
+  private boolean sufficient(
+      VersionContext version,
+      List<PackCatalogue.Rule> rules,
+      EvidenceBasis basis,
+      Set<UUID> cited) {
     LocalDate today = LocalDate.now(clock.withZone(ZoneOffset.UTC));
-    for (PackCatalogue.Rule rule :
-        catalogue.rules(version.packVersionId(), requirementId, "evidence_sufficiency")) {
+    for (PackCatalogue.Rule rule : rules) {
       RuleAnswers answers =
-          RuleAnswers.select(
-              json,
-              basis.get(),
-              rule.definition(),
-              validityDays(version),
-              basis.get().evidenceIds(),
-              today);
+          RuleAnswers.select(json, basis, rule.definition(), validityDays(version), cited, today);
       ObjectNode facts = json.createObjectNode();
       facts.set("evidence", answers.facts());
       if (answers.shortfall().isPresent()
@@ -597,7 +691,7 @@ public class TransitionService {
 
   private GuardContext context(
       VersionContext version, CurrentStatus current, Proposal proposal, List<UUID> evaluationIds) {
-    Optional<EvidenceBasis> basis = evidence.basis(version.versionId(), current.requirementId());
+    Optional<EvidenceBasis> basis = counting(version.versionId(), current.requirementId());
     List<RuleOutcome> rules = new ArrayList<>();
     if (claimsSufficiency(proposal)) {
       for (PackCatalogue.Rule rule :
@@ -649,7 +743,7 @@ public class TransitionService {
         verifications.verificationFor(version.versionId(), current.requirementId()),
         tests.requiredTestBlocked(version.versionId(), current.requirementId()),
         tests.blockedTest(version.versionId(), current.requirementId()),
-        closures.validatedClosure(version.versionId(), current.requirementId()),
+        closes(proposal) && proofSuffices(version, current.requirementId()),
         unresolved,
         vocabulary);
   }

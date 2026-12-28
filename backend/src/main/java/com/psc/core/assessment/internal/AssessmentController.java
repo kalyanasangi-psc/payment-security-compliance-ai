@@ -49,7 +49,8 @@ class AssessmentController {
       @NotBlank @Size(max = 64) String packId, @NotBlank @Size(max = 32) String packVersion) {}
 
   /** Body of requestCompletion. */
-  record CompletionRequest(@Pattern(regexp = "[0-9a-f]{64}") String resultsFingerprint) {}
+  record CompletionRequest(
+      @Pattern(regexp = "[0-9a-f]{64}") String resultsFingerprint, Boolean despiteUnreadEvidence) {}
 
   /** Body of requestNewAssessmentVersion. */
   record NewVersion(
@@ -196,14 +197,14 @@ class AssessmentController {
       @RequestHeader(value = "X-Step-Up-Assertion", required = false) String stepUp,
       @RequestBody(required = false) JsonNode raw) {
     // The body came later and is optional: without one, or with an empty one, nothing is compared.
-    String seen =
-        raw == null ? null : bodies.bind(raw, CompletionRequest.class).resultsFingerprint();
+    CompletionRequest body =
+        raw == null ? new CompletionRequest(null, null) : bodies.bind(raw, CompletionRequest.class);
     return idempotency.execute(
         "requestCompletion:" + assessmentId,
         key,
-        seen == null ? Map.of() : raw,
+        raw == null || raw.isEmpty() ? Map.of() : raw,
         HttpStatus.OK,
-        () -> assessments.complete(assessmentId, seen, ifMatch, stepUp));
+        () -> assessments.complete(assessmentId, body, ifMatch, stepUp));
   }
 
   @GetMapping("/{assessmentId}/scope-decisions")

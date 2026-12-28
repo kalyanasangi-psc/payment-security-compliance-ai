@@ -45,5 +45,6 @@ Then open <http://localhost:5173> in Chrome, Edge or Firefox and choose a sample
 - `make local-check` also uses the product in Google Chrome, which must be installed. Nothing is downloaded for it.
 - Approvals need a passkey: open “My passkeys” within 5 minutes after signing in. Each needs a second person, for example the product owner for the profile and an assessor for the scope. Use a browser profile for each person.
 - What evidence shows is recorded by an assessor who did not upload it, and accepted by a third person (sample people “assessor” and “assessor2”). The critical requirement of the sample cannot become “Satisfied” yet.
-- Not there yet: remediation, reports, AI, invitations. The AI service does not start with this command yet.
+- A requirement that is not satisfied is fixed under “Gaps”: plan a measure, upload the proof after that, report it. Somebody who had no part in it accepts it, then the requirement is judged again.
+- Not there yet: reports, AI, invitations. The AI service does not start with this command yet.
 - The sample companies are written straight to the database, so their creation is not in the audit trail. What you do in the portal is.

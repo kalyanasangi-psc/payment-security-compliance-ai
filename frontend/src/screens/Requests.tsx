@@ -17,7 +17,7 @@ export function today(): string {
 }
 
 /** A date without a time belongs to no time zone. */
-function shown(date: string): string {
+export function shown(date: string): string {
   return new Date(`${date}T00:00:00Z`).toLocaleDateString(undefined, { timeZone: "UTC" });
 }
 

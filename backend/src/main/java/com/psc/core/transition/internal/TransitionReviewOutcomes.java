@@ -11,6 +11,7 @@ import com.psc.core.review.ReviewOutcomes;
 import com.psc.core.review.ReviewTasks;
 import com.psc.core.shared.security.Role;
 import com.psc.core.shared.web.ApiException;
+import com.psc.core.transition.ClosureEvidence;
 import com.psc.core.transition.Dimension;
 import com.psc.core.transition.VersionLookup;
 import com.psc.core.transition.VersionLookup.VersionContext;
@@ -43,20 +44,26 @@ class TransitionReviewOutcomes implements ReviewOutcomes {
           ReviewKind.REMEDIATION_CLOSURE,
           Set.of(INTERNAL_ASSESSOR, EXTERNAL_ASSESSOR, SECURITY_MANAGER, COMPLIANCE_MANAGER));
 
+  private static final Set<String> BEFORE_CONCLUSION =
+      Set.of("not_assessed", "assessment_in_progress");
+
   private final TransitionService transitions;
   private final VersionLookup versions;
   private final StatusStore store;
   private final PackCatalogue catalogue;
+  private final ClosureEvidence closures;
 
   TransitionReviewOutcomes(
       TransitionService transitions,
       VersionLookup versions,
       StatusStore store,
-      PackCatalogue catalogue) {
+      PackCatalogue catalogue,
+      ClosureEvidence closures) {
     this.transitions = transitions;
     this.versions = versions;
     this.store = store;
     this.catalogue = catalogue;
+    this.closures = closures;
   }
 
   @Override
@@ -89,6 +96,20 @@ class TransitionReviewOutcomes implements ReviewOutcomes {
           .proposalSource(UUID.fromString(task.payload().path("proposalId").asString()))
           .ifPresent(source -> details.add(new Detail("source", source)));
       details.add(new Detail("reason", reason));
+    }
+    if (task.kind() == ReviewKind.REMEDIATION_CLOSURE) {
+      details.addAll(closures.describe(task.versionId(), task.subjectRef(), task.reviewId()));
+      boolean waits =
+          closures
+              .reported(task.versionId(), task.subjectRef())
+              .filter(r -> r.reviewId().equals(task.reviewId()))
+              .isPresent();
+      if (waits && !version.immutable()) {
+        details.add(
+            new Detail(
+                "proof_state",
+                transitions.proofSuffices(version, task.subjectRef()) ? "enough" : "not_enough"));
+      }
     }
     return new Subject(catalogue.titles(version.packVersionId()).get(task.subjectRef()), details);
   }
@@ -148,17 +169,44 @@ class TransitionReviewOutcomes implements ReviewOutcomes {
               task.reviewId());
         }
       }
-      case REMEDIATION_CLOSURE ->
-          transitions.propose(
-              "decideReview",
-              version,
-              requirementId,
-              proposal(
-                  Dimension.REMEDIATION, approve ? "closed" : "open", text, decidedBy, approve),
-              null,
-              task.reviewId());
+      case REMEDIATION_CLOSURE -> {
+        transitions.propose(
+            "decideReview",
+            version,
+            requirementId,
+            proposal(Dimension.REMEDIATION, approve ? "closed" : "open", text, decidedBy, approve),
+            null,
+            task.reviewId());
+        closures.decided(task.versionId(), requirementId, approve, rationale, decidedBy);
+        if (approve) {
+          judgeAgain(version, requirementId, task.reviewId());
+        }
+      }
       default -> throw new IllegalStateException("not a requirement review kind: " + task.kind());
     }
+  }
+
+  /** An accepted fix is no conclusion: what was concluded before it is open again. */
+  private void judgeAgain(VersionContext version, String requirementId, UUID reviewId) {
+    var current = store.read(version.versionId(), requirementId).orElseThrow();
+    if (BEFORE_CONCLUSION.contains(current.finding())) {
+      return;
+    }
+    transitions.propose(
+        "decideReview",
+        version,
+        requirementId,
+        new Proposal(
+            Dimension.FINDING,
+            "assessment_in_progress",
+            "The fix was accepted; the requirement is judged again",
+            List.of(),
+            Source.CORE,
+            null, // Core reopens it: the reviewer concluded nothing and may accept what follows
+            List.of(),
+            false),
+        null,
+        reviewId);
   }
 
   /**

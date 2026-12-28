@@ -1,11 +1,14 @@
 package com.psc.core.assessment.internal;
 
+import com.psc.core.assessment.internal.AssessmentController.CompletionRequest;
 import com.psc.core.assessment.internal.LifecyclePredicates.Evaluation;
 import com.psc.core.assessment.internal.persistence.AssessmentStore;
 import com.psc.core.assessment.internal.persistence.AssessmentStore.ScopeRow;
 import com.psc.core.assessment.internal.persistence.AssessmentStore.VersionRow;
 import com.psc.core.audit.AuditLog;
 import com.psc.core.audit.AuditOutcome;
+import com.psc.core.evidence.EvidenceDirectory;
+import com.psc.core.findings.Remediations;
 import com.psc.core.identityaccess.StepUp;
 import com.psc.core.packregistry.PackCatalogue;
 import com.psc.core.packregistry.PackCatalogue.PackVersion;
@@ -22,6 +25,7 @@ import com.psc.core.tenancy.ProductDirectory;
 import com.psc.core.transition.Guardrails;
 import com.psc.core.transition.RequirementStatuses;
 import com.psc.core.transition.RequirementStatuses.Counts;
+import com.psc.core.transition.VersionLookup;
 import com.psc.pack.semver.Semver;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -33,6 +37,7 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import java.util.stream.Collectors;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
@@ -73,6 +78,9 @@ class AssessmentService {
   private final Outbox outbox;
   private final AuditLog audit;
   private final JsonMapper json;
+  private final VersionLookup versions;
+  private final EvidenceDirectory evidence;
+  private final Remediations remediations;
 
   AssessmentService(
       AssessmentStore store,
@@ -85,7 +93,10 @@ class AssessmentService {
       StepUp stepUp,
       Outbox outbox,
       AuditLog audit,
-      JsonMapper json) {
+      JsonMapper json,
+      VersionLookup versions,
+      EvidenceDirectory evidence,
+      Remediations remediations) {
     this.store = store;
     this.packs = packs;
     this.products = products;
@@ -97,6 +108,9 @@ class AssessmentService {
     this.outbox = outbox;
     this.audit = audit;
     this.json = json;
+    this.versions = versions;
+    this.evidence = evidence;
+    this.remediations = remediations;
   }
 
   // ---------- Reads ----------
@@ -214,12 +228,17 @@ class AssessmentService {
       String state,
       boolean cancellable,
       List<NextStep> nextSteps,
-      RequirementStatuses.Results results) {
+      RequirementStatuses.Results results,
+      List<Unread> unreadEvidence) {
 
     Progress {
       nextSteps = List.copyOf(nextSteps);
+      unreadEvidence = List.copyOf(unreadEvidence);
     }
   }
+
+  /** Files of a requirement that nobody has recorded an answer about. */
+  record Unread(String requirementId, int files) {}
 
   /**
    * The possible next steps with the same predicates and guard G12 that the transition itself
@@ -231,7 +250,7 @@ class AssessmentService {
     String state = row.lifecycleState();
     boolean cancellable = !row.immutable() && !Lifecycle.FINAL.contains(state);
     if (row.immutable() && !Lifecycle.APPROVED.equals(state)) {
-      return new Progress(state, false, List.of(), statuses.results(row.versionId()));
+      return new Progress(state, false, List.of(), statuses.results(row.versionId()), List.of());
     }
     PackCatalogue.Pinned pack = packs.pinned(row.packVersionId()).orElseThrow();
     List<Map<String, String>> unusable =
@@ -256,7 +275,36 @@ class AssessmentService {
           new NextStep(
               to, false, unusable.isEmpty() ? blocking(predicates.evaluate(row, to)) : unusable));
     }
-    return new Progress(state, cancellable, steps, statuses.results(row.versionId()));
+    return new Progress(
+        state,
+        cancellable,
+        steps,
+        statuses.results(row.versionId()),
+        row.immutable() || pack.integrityFailed() ? List.of() : unread(row));
+  }
+
+  /**
+   * Accepted evidence that nobody has read, for requirements that apply and whose evidence the pack
+   * asks something about. It may change a result, so completing without it is a decision.
+   */
+  private List<Unread> unread(VersionRow row) {
+    Set<String> asked =
+        packs.evidenceDefinitions(row.packVersionId()).stream()
+            .filter(d -> !d.questions().isEmpty())
+            .flatMap(d -> d.requirementIds().stream())
+            .collect(Collectors.toSet());
+    Map<String, Integer> files = new LinkedHashMap<>();
+    for (EvidenceDirectory.Item item : evidence.accepted(row.versionId())) {
+      if (!item.read() && asked.contains(item.requirementId())) {
+        files.merge(item.requirementId(), 1, Integer::sum);
+      }
+    }
+    return statuses.export(row.versionId(), row.versionNo()).stream()
+        .filter(s -> !"not_applicable".equals(s.get("applicability")))
+        .map(s -> String.valueOf(s.get("requirementId")))
+        .filter(files::containsKey)
+        .map(id -> new Unread(id, files.get(id)))
+        .toList();
   }
 
   private List<Map<String, String>> completionBlockers(VersionRow row, PackVersion pack) {
@@ -426,10 +474,13 @@ class AssessmentService {
 
   /**
    * Completion (FR-ASM-07): G12, then the version becomes immutable (gate 20). {@code seen} is the
-   * fingerprint of the results the person looked at, or null for a client that does not say.
+   * fingerprint of the results the person looked at, or null for a client that does not say. {@code
+   * despiteUnread}: the person confirmed that evidence nobody has read does not matter.
    */
   @Transactional(propagation = Propagation.MANDATORY)
-  Summary complete(UUID assessmentId, String seen, String ifMatch, String assertion) {
+  Summary complete(UUID assessmentId, CompletionRequest request, String ifMatch, String assertion) {
+    String seen = request.resultsFingerprint();
+    boolean despiteUnread = Boolean.TRUE.equals(request.despiteUnreadEvidence());
     UUID me = TenantContextHolder.require().userId().orElseThrow(ApiException::unauthorized);
     visible(assessmentId);
     VersionRow row = store.lockCurrent(assessmentId).orElseThrow(ApiException::notFound);
@@ -443,7 +494,7 @@ class AssessmentService {
                 "requestCompletion",
                 "assessment",
                 assessmentId.toString(),
-                bound(ifMatch, seen),
+                bound(ifMatch, request),
                 assertion));
     if (!"final_review".equals(row.lifecycleState())) {
       throw ApiException.conflict(
@@ -467,6 +518,12 @@ class AssessmentService {
           Map.of("reasons", String.join(",", blockers.stream().map(b -> b.get("code")).toList())));
       throw ApiException.rejected("Completion is blocked", blockers);
     }
+    int unread = unread(row).stream().mapToInt(Unread::files).sum();
+    if (unread > 0 && !despiteUnread) {
+      throw ApiException.conflict(
+          "UNREAD_EVIDENCE", "Nobody has read " + unread + " accepted file(s) yet");
+    }
+    details.put("unreadEvidence", Integer.toString(unread));
     if (!store.updateLifecycle(
         row.versionId(), row.rowVersion(), Lifecycle.APPROVED, "completed")) {
       throw preconditionFailed();
@@ -789,6 +846,9 @@ class AssessmentService {
         target.versionId());
     store.setCurrentVersion(row.assessmentId(), next);
     statuses.enumerate(versionId);
+    Remediations.Carried carried =
+        remediations.carryOver(
+            versions.byId(row.versionId()).orElseThrow(), versions.byId(versionId).orElseThrow());
     outbox.append(
         "assessment.version_created",
         "assessment_version",
@@ -803,16 +863,25 @@ class AssessmentService {
             "versionNo", Integer.toString(next),
             "supersedes", Integer.toString(row.versionNo()),
             "packVersion", target.packVersion(),
+            "remediations", Integer.toString(carried.measures()),
+            "remediationsLeft", String.join(",", carried.left()),
             "reviewId", task.reviewId().toString()));
   }
 
   // ---------- Helpers ----------
 
   /** Step-up covers the state completion applies to (If-Match), review L2. */
-  private static Map<String, Object> bound(String ifMatch, String seen) {
+  private static Map<String, Object> bound(String ifMatch, CompletionRequest request) {
+    Map<String, Object> sent = new LinkedHashMap<>();
+    if (request.resultsFingerprint() != null) {
+      sent.put("resultsFingerprint", request.resultsFingerprint());
+    }
+    if (request.despiteUnreadEvidence() != null) {
+      sent.put("despiteUnreadEvidence", request.despiteUnreadEvidence());
+    }
     Map<String, Object> body = new LinkedHashMap<>();
     body.put("ifMatch", ifMatch);
-    body.put("request", seen == null ? Map.of() : Map.of("resultsFingerprint", seen));
+    body.put("request", sent);
     return body;
   }
 

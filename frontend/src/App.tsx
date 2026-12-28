@@ -7,10 +7,13 @@ import { AssessmentLayout } from "./screens/AssessmentLayout";
 import { Assessments } from "./screens/Assessments";
 import { Evidence } from "./screens/Evidence";
 import { EvidenceRecord } from "./screens/EvidenceRecord";
+import { Gaps } from "./screens/Gaps";
+import { Measure } from "./screens/Measure";
 import { NewAssessment } from "./screens/NewAssessment";
 import { OrganizationLayout } from "./screens/OrganizationLayout";
 import { Organizations } from "./screens/Organizations";
 import { Products } from "./screens/Products";
+import { NewMeasure } from "./screens/NewMeasure";
 import { NewRequest } from "./screens/NewRequest";
 import { Passkeys } from "./screens/Passkeys";
 import { Requests } from "./screens/Requests";
@@ -113,6 +116,9 @@ function SignedIn({ onSignedOut }: { onSignedOut: () => void }) {
               <Route path="requests" element={<Requests />} />
               <Route path="requests/new" element={<NewRequest />} />
               <Route path="evidence/:evidenceId" element={<EvidenceRecord />} />
+              <Route path="gaps" element={<Gaps />} />
+              <Route path="gaps/:findingId/measure" element={<NewMeasure />} />
+              <Route path="measures/:remediationId" element={<Measure />} />
             </Route>
           </Route>
           <Route path="reviews" element={<Reviews />} />

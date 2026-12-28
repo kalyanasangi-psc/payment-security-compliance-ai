@@ -37,6 +37,21 @@ const NAMES: Record<string, string> = {
   request_human_review: "The AI asks for a review",
   verification_disagree: "The AI's check disagrees with the finding",
   pack: "Compliance pack",
+  remediation_closure: "Gap repaired",
+  none: "None",
+  closure_submitted: "Reported as done",
+  recommendation: "What was to be done",
+  measure_opened: "Measure opened",
+  security_impact: "What can happen without it",
+  retest_required: "Test again",
+  proof: "Proof",
+  proof_unread: "Proof that nobody has read yet",
+  not_named: "Also handed in, not named as proof",
+  not_named_unread: "Also handed in, not named and not read",
+  answers_changed: "Answers were replaced for",
+  proof_state: "What the proof shows",
+  enough: "Enough for the compliance pack",
+  not_enough: "Not enough yet for the compliance pack; the repair cannot be accepted",
 };
 
 export function label(code: string): string {

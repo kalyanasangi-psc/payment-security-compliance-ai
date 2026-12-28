@@ -274,26 +274,34 @@ public final class AssessmentWorld {
     ok(propose(manager, id, "SDS-1.2", "finding", "not_applicable", justification));
     String reqEtag = requirement(manager, id, "SDS-1.2").path("etag").asString();
     String acceptBody = "{\"decision\":\"accept\"}";
-    HttpResponse<String> accepted =
-        assessor2
-            .browser()
-            .post(
-                "/api/v1/assessments/" + id + "/requirements/SDS-1.2/acceptance",
-                acceptBody,
-                Map.of(
-                    "If-Match",
-                    reqEtag,
-                    "X-Step-Up-Assertion",
-                    assessor2
-                        .key()
-                        .approve(
-                            assessor2.browser(),
-                            "acceptRequirementConclusion",
-                            "requirement_status",
-                            id + ":SDS-1.2",
-                            bound(reqEtag, acceptBody))));
+    HttpResponse<String> accepted = accept(assessor2, id, "SDS-1.2");
     assertThat(accepted.statusCode()).as(accepted.body()).isEqualTo(200);
     return id;
+  }
+
+  /** Accepts the conclusion of a requirement with the passkey. */
+  public static HttpResponse<String> accept(Actor by, String assessmentId, String requirementId) {
+    String etag = requirement(by, assessmentId, requirementId).path("etag").asString();
+    String body = "{\"decision\":\"accept\"}";
+    return by.browser()
+        .post(
+            "/api/v1/assessments/"
+                + assessmentId
+                + "/requirements/"
+                + requirementId
+                + "/acceptance",
+            body,
+            Map.of(
+                "If-Match",
+                etag,
+                "X-Step-Up-Assertion",
+                by.key()
+                    .approve(
+                        by.browser(),
+                        "acceptRequirementConclusion",
+                        "requirement_status",
+                        assessmentId + ":" + requirementId,
+                        bound(etag, body))));
   }
 
   public static HttpResponse<String> scope(

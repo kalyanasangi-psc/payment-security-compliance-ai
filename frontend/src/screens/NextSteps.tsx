@@ -21,6 +21,8 @@ const TASKS: Partial<Record<string, string>> = {
   planning: "Ask your colleagues for evidence under Evidence requests.",
   collection: "Collect the evidence.",
   validation: "Check under Requirements what the evidence of each one shows.",
+  gap_analysis: "Look at the open gaps under Gaps and plan measures.",
+  remediation: "Work on the measures under Gaps.",
   final_review: "Check the findings. After completion nothing can be changed any more.",
 };
 
@@ -44,7 +46,7 @@ export function NextSteps({ assessment, changed }: { assessment: Summary; change
             {p.nextSteps.length === 0 && <p>This version of the assessment is closed.</p>}
             {p.nextSteps.map((step) =>
               step.completion ? (
-                <Completion key={step.to} assessment={assessment} blocking={step.blocking} results={p.results} changed={changed} />
+                <Completion key={step.to} assessment={assessment} blocking={step.blocking} results={p.results} unread={p.unreadEvidence} changed={changed} />
               ) : (
                 <div key={step.to}>
                   {step.blocking.length > 0 ? (
@@ -80,10 +82,12 @@ function Completion(props: {
   assessment: Summary;
   blocking: Schemas["Violation"][];
   results: Progress["results"];
+  unread: Progress["unreadEvidence"];
   changed: (() => void) | undefined;
 }) {
-  const { assessment, blocking, results, changed } = props;
+  const { assessment, blocking, results, unread, changed } = props;
   const membership = useMembership();
+  const [despite, setDespite] = useState(false);
   if (blocking.length > 0) {
     return (
       <>
@@ -98,7 +102,7 @@ function Completion(props: {
       title="Complete the assessment"
       statement={`I complete the internal review “${assessment.name}”, version ${String(assessment.currentVersionNo)}. It can no longer be changed. This is not a certification.`}
       path={`/assessments/${encodeId(assessment.assessmentId)}/completion`}
-      body={{ resultsFingerprint: results.fingerprint }}
+      body={{ resultsFingerprint: results.fingerprint, ...(despite && { despiteUnreadEvidence: true }) }}
       terms={{
         etag: assessment.etag,
         approval: { action: "requestCompletion", resourceType: "assessment", resourceId: assessment.assessmentId },
@@ -113,6 +117,31 @@ function Completion(props: {
           </li>
         ))}
       </ul>
+      {unread.length > 0 && (
+        <div className="warning">
+          <p>
+            <strong>Nobody has recorded what these files show:</strong>
+          </p>
+          <ul>
+            {unread.map((u) => (
+              <li key={u.requirementId}>
+                {u.requirementId}: {u.files === 1 ? "1 file" : `${String(u.files)} files`}
+              </li>
+            ))}
+          </ul>
+          <label className="choice">
+            <input
+              type="checkbox"
+              required
+              checked={despite}
+              onChange={(e) => {
+                setDespite(e.target.checked);
+              }}
+            />
+            Complete the assessment without them.
+          </label>
+        </div>
+      )}
     </PasskeyForm>
   );
 }

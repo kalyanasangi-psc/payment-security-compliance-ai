@@ -6,7 +6,6 @@ import static com.psc.core.support.AssessmentWorld.requirement;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
-import com.psc.core.evidence.EvidenceIntake.Cleaned;
 import com.psc.core.support.AssessmentWorld;
 import com.psc.core.support.AssessmentWorld.Actor;
 import com.psc.core.support.Fixtures;
@@ -15,7 +14,6 @@ import com.psc.core.support.Json;
 import com.psc.core.support.OpenApiSchemas;
 import com.psc.core.support.Passkey;
 import com.psc.core.support.ReleaseGate;
-import java.io.IOException;
 import java.net.http.HttpResponse;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -68,28 +66,9 @@ class EvidenceReadingTest extends IntegrationTest {
 
   // ---------- Steps ----------
 
-  private UUID evidence(String... requirementIds) throws IOException {
-    UUID upload = EvidenceFlow.upload(contributor, assessmentId, requirementIds);
-    EvidenceFlow.toParsed(intake, upload);
-    Cleaned c = EvidenceFlow.cleaned(world.tenant.id(), upload);
-    Path file = CLEANED_FILES.resolve(c.objectKey());
-    Files.createDirectories(file.getParent());
-    Files.writeString(file, CLEANED);
-    return intake
-        .accepted(
-            upload,
-            new Cleaned(
-                c.objectKey(),
-                EvidenceFlow.sha256(CLEANED),
-                c.classification(),
-                c.dlpOutcome(),
-                c.rulesetVersion(),
-                c.redactionCount(),
-                c.categories(),
-                c.transformations(),
-                c.originalSha256(),
-                c.inputSha256()))
-        .evidenceId();
+  private UUID evidence(String... requirementIds) {
+    return EvidenceFlow.readable(
+        intake, contributor, world.tenant.id(), assessmentId, CLEANED, requirementIds);
   }
 
   private static Path fileOf(UUID evidenceId) {

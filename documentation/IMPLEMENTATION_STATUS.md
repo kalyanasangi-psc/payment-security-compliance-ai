@@ -145,7 +145,18 @@ Pre-requisites still open: B-03 launch geography (needed for 1.7), ADR-0014 IaC 
 - Deleting the L3 branch after #18 closed #19 instead of retargeting it, because the repository does not delete merged branches automatically. The branch was restored, #19 reopened and retargeted to `main`, and its CI re-run passed before the merge.
 - For the later PRs, each next PR was retargeted to `main` before its base branch was deleted. All 1.7 branches are deleted.
 
-### Milestone M2 — Assessment work, part 2 (evidence, findings, completion): **In review (2026-12-28)**
+### Milestone M3 — Results, part 1 (gaps and measures): **In review (2026-12-28)**
+
+| Item | Result |
+|---|---|
+| Core | Module `findings` (V28 only adds): gaps in seven classes, measures with responsible person and due date, reports with proof, acceptance by somebody without a part in it, taken over into a new version (ADR-0025 amendment 3). Completion names unread evidence and asks for a confirmation (open point L1 of M2) |
+| Portal | "Gaps", planning and changing a measure, its page with proof and history, the review of a repair, the confirmation at completion |
+| Tests | `RemediationTest`, `GapClassTest`, `Gaps.test.tsx`; `make local-check` goes from a failed requirement over the repair to the completion |
+| Security review | `security-reviewer`: 0 critical or high, 3 medium, 7 low. Fixed: an answer recorded while approving (M1, also for the older approvals), whoever changed a measure could accept it (M2), a rejected attempt blocked the next one (M3), L1–L3, L5 (audit trail), L6, L7. Open: an administrator who may see a review also sees the measure's text and file names there (L4), as with the other reviews |
+| Limits | The fix of a critical requirement cannot be accepted before M6. "Test again" is shown, not enforced, before M7. No reminders before M5 |
+| **Next** | Part 2: reports as PDF, Excel and JSON |
+
+### Milestone M2 — Assessment work, part 2 (evidence, findings, completion): **Merged 2026-12-28 (PR #92, `180eed7`)**
 
 | Item | Result |
 |---|---|

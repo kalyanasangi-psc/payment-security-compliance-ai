@@ -75,6 +75,12 @@ class RequirementStatusService implements RequirementStatuses, Guardrails {
 
   @Override
   @Transactional(propagation = Propagation.MANDATORY)
+  public Map<String, Conclusion> conclusions(UUID versionId) {
+    return store.conclusions(versionId);
+  }
+
+  @Override
+  @Transactional(propagation = Propagation.MANDATORY)
   public Results results(UUID versionId) {
     Map<String, Integer> findings = new LinkedHashMap<>();
     StringBuilder states = new StringBuilder();

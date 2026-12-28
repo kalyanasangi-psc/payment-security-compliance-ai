@@ -138,7 +138,7 @@ export const PASSKEY = {
 };
 export const RESULTS = { fingerprint: "f".repeat(64), findings: { satisfied: 1, insufficient_evidence: 2 } };
 export function progress(state: string, ...nextSteps: object[]) {
-  return { json: { state, cancellable: true, nextSteps, results: RESULTS } };
+  return { json: { state, cancellable: true, nextSteps, results: RESULTS, unreadEvidence: [] } };
 }
 export const step = (to: string, ...blocking: object[]) => ({ to, completion: to === "approved_readiness", blocking });
 export const LISTS = {

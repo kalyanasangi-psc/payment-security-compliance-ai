@@ -1,11 +1,13 @@
 package com.psc.core.transition;
 
 import java.time.LocalDate;
+import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.node.JsonNodeFactory;
 
 /**
  * Port: evidence for a requirement, implemented by the evidence module (increment 1.5b). Facts come
@@ -19,12 +21,14 @@ public interface EvidenceFacts {
    *
    * @param answers values by fact name under {@code evidence.<factKey>}
    * @param evidenceDate the day the evidence is from
+   * @param receivedAt when the evidence was handed in
    */
   record Reading(
       UUID evidenceId,
       String trustLevel,
       Set<String> procedureTypes,
       LocalDate evidenceDate,
+      OffsetDateTime receivedAt,
       String factKey,
       JsonNode answers) {
 
@@ -62,6 +66,19 @@ public interface EvidenceFacts {
       evidenceIds = Set.copyOf(evidenceIds);
       contributors = Set.copyOf(contributors);
       readings = List.copyOf(readings);
+    }
+
+    /** The same basis with only these answers; without any, nothing is known. */
+    public EvidenceBasis withReadings(List<Reading> only) {
+      return new EvidenceBasis(
+          only.isEmpty() ? JsonNodeFactory.instance.objectNode() : facts,
+          maxTrustLevel,
+          procedureTypes,
+          declarationOnly,
+          aiOnly,
+          evidenceIds,
+          contributors,
+          only);
     }
 
     /** A basis without recorded answers. */

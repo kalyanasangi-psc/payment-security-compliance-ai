@@ -11,7 +11,10 @@ import { encodeId } from "./ids";
 type Detail = Schemas["ReviewDetail"];
 
 // Values of these are codes of the API; all others are names or text and stay as they are written.
-const CODES = ["category", "cause", "source", "decision", "dimension", "environment_kind", "previous_value", "proposed_value"];
+const CODES = ["category", "cause", "source", "decision", "dimension", "environment_kind", "previous_value", "proposed_value", "proof_state", "retest_required"];
+
+/** Shown in another way, or not worth showing. */
+const HIDDEN = ["measure"];
 
 const NAMED_AFTER_ASSESSMENT = ["profile_confirmation", "migration_approval"];
 
@@ -30,6 +33,7 @@ export function Review() {
         {(r) => {
           const { task } = r;
           const base = `/organizations/${encodeId(task.organizationId)}/assessments/${encodeId(task.assessmentId)}`;
+          const measure = r.details.find((d) => d.name === "measure");
           return (
             <>
               <ScreenTitle>{label(task.kind)}</ScreenTitle>
@@ -45,10 +49,10 @@ export function Review() {
                     <dd>{r.title}</dd>
                   </>
                 )}
-                {r.details.filter((d) => d.name !== "source" || d.value !== "human").map((d) => (
-                  <div key={d.name} className="pair">
+                {r.details.filter((d) => (d.name !== "source" || d.value !== "human") && !HIDDEN.includes(d.name)).map((d) => (
+                  <div key={`${d.name} ${d.value}`} className="pair">
                     <dt>{label(d.name)}</dt>
-                    <dd className="written">{CODES.includes(d.name) ? label(d.value) : d.value}</dd>
+                    <dd className="written">{CODES.includes(d.name) ? label(d.value) : d.name === "measure_opened" ? new Date(d.value).toLocaleString() : d.value}</dd>
                   </div>
                 ))}
                 <dt>{byAi(r) ? "AI run started by" : "Asked by"}</dt>
@@ -56,9 +60,14 @@ export function Review() {
                 <dt>Due</dt>
                 <dd>{new Date(task.dueAt).toLocaleDateString()}</dd>
               </dl>
-              {task.kind === "not_applicable_approval" && r.details[0] && (
+              {["not_applicable_approval", "remediation_closure"].includes(task.kind) && r.details[0] && (
                 <p>
                   <Link to={`${base}/requirements/${encodeId(r.details[0].value)}`}>See the requirement</Link>
+                </p>
+              )}
+              {measure && (
+                <p>
+                  <Link to={`${base}/measures/${encodeId(measure.value)}`}>See the measure and its history</Link>
                 </p>
               )}
               <State detail={r} />
