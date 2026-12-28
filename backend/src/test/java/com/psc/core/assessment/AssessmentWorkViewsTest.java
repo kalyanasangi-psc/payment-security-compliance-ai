@@ -1,6 +1,7 @@
 package com.psc.core.assessment;
 
 import static com.psc.core.support.AssessmentWorld.bound;
+import static com.psc.core.support.AssessmentWorld.complete;
 import static com.psc.core.support.AssessmentWorld.created;
 import static com.psc.core.support.AssessmentWorld.decide;
 import static com.psc.core.support.AssessmentWorld.move;
@@ -249,6 +250,40 @@ class AssessmentWorkViewsTest extends IntegrationTest {
     assertThat(review.path("task").path("status").asString()).isEqualTo("open");
     assertThat(review.path("comment").asString()).isEqualTo("Reviewed");
     assertThat(review.path("decision").isNull()).isTrue();
+    // A second request for changes and the decision replace no earlier comment.
+    assertThat(decide(world.assessor2, exclusion, "request_changes").statusCode()).isEqualTo(200);
+    assertThat(decide(world.assessor, exclusion, "approve").statusCode()).isEqualTo(200);
+    assertThat(
+            review(world.manager, exclusion)
+                .path("requestedChanges")
+                .valueStream()
+                .map(c -> c.path("writtenBy").asString() + ": " + c.path("text").asString()))
+        .containsExactly(
+            email(world.assessor) + ": Reviewed", email(world.assessor2) + ": Reviewed");
+  }
+
+  /** Whoever completes confirms the results they saw (security review of M2 part 1, L4). */
+  @Test
+  void completionIsRefusedWhenTheResultsChangedSinceTheyWereShown() {
+    id = world.readySds1();
+    JsonNode seen = progress(world.manager).path("results");
+    assertThat(seen.path("findings").path("not_applicable").asInt()).isEqualTo(1);
+    assertThat(seen.path("findings").path("insufficient_evidence").asInt()).isEqualTo(1);
+    ok(
+        propose(
+            world.assessor, id, "SDS-1.1", "finding", "missing_evidence", "Nothing was uploaded"));
+    String before = "{\"resultsFingerprint\":\"" + seen.path("fingerprint").asString() + "\"}";
+    HttpResponse<String> refused = complete(world.manager, id, before);
+    assertThat(refused.statusCode()).isEqualTo(409);
+    assertThat(Json.read(refused.body()).path("code").asString()).isEqualTo("RESULTS_CHANGED");
+    String now =
+        "{\"resultsFingerprint\":\""
+            + progress(world.manager).path("results").path("fingerprint").asString()
+            + "\"}";
+    assertThat(complete(world.manager, id, "{\"resultsFingerprint\":\"x\"}").statusCode())
+        .isEqualTo(400);
+    HttpResponse<String> done = complete(world.manager, id, now);
+    assertThat(done.statusCode()).as(done.body()).isEqualTo(200);
   }
 
   @Test

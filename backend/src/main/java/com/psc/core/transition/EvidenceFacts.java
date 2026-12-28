@@ -1,16 +1,37 @@
 package com.psc.core.transition;
 
+import java.time.LocalDate;
+import java.util.List;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import tools.jackson.databind.JsonNode;
 
 /**
- * Port: evidence for a requirement, implemented by the evidence module (increment 1.5b). Until
- * extraction exists (1.6) the basis carries no procedure types and no facts, so sufficiency guards
- * G2/G3 keep failing closed.
+ * Port: evidence for a requirement, implemented by the evidence module (increment 1.5b). Facts come
+ * from the answers people record (ADR-0025 amendment 2); without them the sufficiency guards G2/G3
+ * fail closed.
  */
 public interface EvidenceFacts {
+
+  /**
+   * What a person recorded of one piece of evidence.
+   *
+   * @param answers values by fact name under {@code evidence.<factKey>}
+   * @param evidenceDate the day the evidence is from
+   */
+  record Reading(
+      UUID evidenceId,
+      String trustLevel,
+      Set<String> procedureTypes,
+      LocalDate evidenceDate,
+      String factKey,
+      JsonNode answers) {
+
+    public Reading {
+      procedureTypes = Set.copyOf(procedureTypes);
+    }
+  }
 
   /**
    * The evidence basis of a requirement.
@@ -22,7 +43,9 @@ public interface EvidenceFacts {
    * @param declarationOnly true when only customer declarations support the requirement
    * @param aiOnly true when only AI interpretation supports the requirement (T0)
    * @param evidenceIds validated evidence items
-   * @param contributors users who uploaded or collected any of the items (SoD, G15)
+   * @param contributors users who uploaded or collected any of the items, or recorded what one
+   *     shows (SoD, G15)
+   * @param readings the recorded answers that count, per piece of evidence
    */
   record EvidenceBasis(
       JsonNode facts,
@@ -31,12 +54,34 @@ public interface EvidenceFacts {
       boolean declarationOnly,
       boolean aiOnly,
       Set<UUID> evidenceIds,
-      Set<UUID> contributors) {
+      Set<UUID> contributors,
+      List<Reading> readings) {
 
     public EvidenceBasis {
       procedureTypes = Set.copyOf(procedureTypes);
       evidenceIds = Set.copyOf(evidenceIds);
       contributors = Set.copyOf(contributors);
+      readings = List.copyOf(readings);
+    }
+
+    /** A basis without recorded answers. */
+    public EvidenceBasis(
+        JsonNode facts,
+        String maxTrustLevel,
+        Set<String> procedureTypes,
+        boolean declarationOnly,
+        boolean aiOnly,
+        Set<UUID> evidenceIds,
+        Set<UUID> contributors) {
+      this(
+          facts,
+          maxTrustLevel,
+          procedureTypes,
+          declarationOnly,
+          aiOnly,
+          evidenceIds,
+          contributors,
+          List.of());
     }
   }
 

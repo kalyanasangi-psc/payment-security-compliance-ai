@@ -61,6 +61,9 @@ class ReviewDecisions {
       UUID organizationId,
       String subject) {}
 
+  /** What a reviewer wrote when asking for changes. */
+  record CommentView(String text, String writtenBy, OffsetDateTime writtenAt) {}
+
   /** What a reviewer needs to decide ({@code ReviewDetail}). */
   record DetailView(
       TaskView task,
@@ -75,9 +78,11 @@ class ReviewDecisions {
       String decision,
       String comment,
       String decidedBy,
-      OffsetDateTime decidedAt) {
+      OffsetDateTime decidedAt,
+      List<CommentView> requestedChanges) {
 
     DetailView {
+      requestedChanges = List.copyOf(requestedChanges);
       details = List.copyOf(details);
     }
   }
@@ -158,7 +163,9 @@ class ReviewDecisions {
     ReviewOutcomes handler = outcomes.get(row.kind());
     ReviewOutcomes.Subject subject =
         handler == null ? new ReviewOutcomes.Subject(null, List.of()) : handler.describe(task(row));
+    List<ReviewStore.Comment> comments = store.comments(row.id());
     Set<UUID> people = new HashSet<>();
+    comments.forEach(c -> people.add(c.writtenBy()));
     people.add(row.requestedBy());
     people.add(row.decidedBy());
     people.remove(null);
@@ -176,7 +183,10 @@ class ReviewDecisions {
         row.decision(),
         row.rationale(),
         emails.get(row.decidedBy()),
-        row.decidedAt());
+        row.decidedAt(),
+        comments.stream()
+            .map(c -> new CommentView(c.text(), emails.get(c.writtenBy()), c.writtenAt()))
+            .toList());
   }
 
   @Transactional(propagation = Propagation.MANDATORY)
@@ -284,6 +294,9 @@ class ReviewDecisions {
     if ("request_changes".equals(decision)) {
       if (!store.returnToQueue(row.id(), row.rowVersion(), rationale)) {
         throw preconditionFailed();
+      }
+      if (rationale != null && !rationale.isBlank()) {
+        store.addComment(row.id(), rationale, me.userId());
       }
     } else {
       boolean approve = "approve".equals(decision);

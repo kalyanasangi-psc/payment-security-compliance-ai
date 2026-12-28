@@ -574,3 +574,18 @@ the whole company.
 
 **Residual.** The address is the one that the person's identity provider sent at the last sign-in, verified or not, and the list does not mark
 unverified addresses or partners. A wrong address could misdirect a request; it gives nobody access.
+
+## Amendment 18 — Reading cleaned evidence (approved 2026-12-28)
+
+| Status | **Approved** 2026-12-28 by the product owner (M2 plan) |
+|---|---|
+| Applies to | `getEvidenceContent`, the port `EvidenceContent` |
+
+Compliance managers, security managers, product owners and assessors may open the cleaned text of accepted evidence of their products.
+
+- Core reads the output of the DLP stage only. It has no access to originals: locally their folders cannot be named, on AWS (M8) Core's role gets read access to the bucket of cleaned files only.
+- Core compares the file's SHA-256 with the one recorded at acceptance before it shows anything. A file that differs is not shown (`EVIDENCE_CHANGED`).
+- Text only, in pages, not cached, no download. The portal shows it as plain text: no links, pictures or formatting.
+- Every opening is in the audit trail, refused ones too, with the evidence, its version and the page, never with content.
+
+**Residual.** DLP finds what its rules know. What it missed becomes visible to these roles. A person can copy what they read.

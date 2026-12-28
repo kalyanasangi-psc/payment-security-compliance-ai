@@ -645,7 +645,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** @description Returns the blocking-conditions list until coverage, applicability and approvals are complete (FR-ASM-07, guard G12). If-Match carries the assessment ETag. */
+        /** @description Returns the blocking-conditions list until coverage, applicability and approvals are complete (FR-ASM-07, guard G12). If-Match carries the assessment ETag. With resultsFingerprint (from getAssessmentProgress) Core refuses the completion if any result changed since it was shown (409 RESULTS_CHANGED). */
         post: operations["requestCompletion"];
         delete?: never;
         options?: never;
@@ -944,6 +944,64 @@ export interface paths {
             cookie?: never;
         };
         get: operations["getEvidenceRecord"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/evidence/records/{evidenceId}/content": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                evidenceId: components["parameters"]["EvidenceId"];
+            };
+            cookie?: never;
+        };
+        /** @description The cleaned text of the current evidence version, in pages (ADR-0010 amendment 18). Core compares the checksum of the stored file first (409 EVIDENCE_CHANGED); 409 EVIDENCE_UNAVAILABLE if it cannot be read or has too much text. The text comes from an uploaded file: show it as plain text only. Every opening is audited. */
+        get: operations["getEvidenceContent"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/evidence/records/{evidenceId}/readings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                evidenceId: components["parameters"]["EvidenceId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Records what a person read in a piece of evidence: the answers to the questions of one evidence definition of the pinned pack (ADR-0025 amendment 2). Never changed; a later one for the same evidence and definition replaces it. Whoever contributed the evidence may not record (403 EVIDENCE_READING_OWN). A requirement whose evidence was found sufficient has to be judged again (`reopened`). */
+        post: operations["recordEvidenceFacts"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/assessments/{assessmentId}/requirements/{requirementId}/evidence": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                assessmentId: components["parameters"]["AssessmentId"];
+                requirementId: components["parameters"]["RequirementId"];
+            };
+            cookie?: never;
+        };
+        /** @description What the pinned pack asks for a requirement, the evidence there is, and what people recorded of it. */
+        get: operations["listRequirementEvidence"];
         put?: never;
         post?: never;
         delete?: never;
@@ -2359,6 +2417,52 @@ export interface components {
             /** @description The requirement or component the task is about, if it is about one. */
             subject?: string | null;
         };
+        EvidenceContent: {
+            /** Format: uuid */
+            evidenceId: string;
+            evidenceVersion: number;
+            page: number;
+            pages: number;
+            text: string;
+        };
+        RequirementEvidence: {
+            definitions: {
+                definitionId: components["schemas"]["identifier"];
+                title: string;
+                validityDays: number;
+                questions: {
+                    fact: string;
+                    /** @enum {unknown} */
+                    type: "boolean" | "integer";
+                    text: string;
+                }[];
+            }[];
+            items: {
+                /** Format: uuid */
+                evidenceId: string;
+                evidenceVersion: number;
+                fileName: string;
+                trustLevel: components["schemas"]["trustLevel"];
+                contributedByMe: boolean;
+                /** Format: date-time */
+                acceptedAt: string;
+                /** @description The latest answers per definition. */
+                readings: {
+                    definitionId: components["schemas"]["identifier"];
+                    answers: {
+                        [key: string]: boolean | number;
+                    };
+                    procedureTypes: components["schemas"]["procedureType"][];
+                    /** Format: date */
+                    evidenceDate: string;
+                    /** @description Email address. */
+                    recordedBy: string | null;
+                    recordedByMe: boolean;
+                    /** Format: date-time */
+                    recordedAt: string;
+                }[];
+            }[];
+        };
         ReviewDetail: {
             task: components["schemas"]["ReviewTask"];
             title: string | null;
@@ -2390,12 +2494,27 @@ export interface components {
             decidedBy: string | null;
             /** Format: date-time */
             decidedAt: string | null;
+            /** @description Comments of all requests for changes, oldest first. */
+            requestedChanges: {
+                text: string;
+                writtenBy: string | null;
+                /** Format: date-time */
+                writtenAt: string;
+            }[];
         };
         Violation: {
             code: string;
             message: string;
         };
         AssessmentProgress: {
+            /** @description The results as a whole. The fingerprint changes with every change of a requirement status. */
+            results: {
+                fingerprint: components["schemas"]["sha256"];
+                /** @description Number of requirements per finding. */
+                findings: {
+                    [key: string]: number;
+                };
+            };
             state: components["schemas"]["lifecycleState"];
             cancellable: boolean;
             nextSteps: {
@@ -2612,6 +2731,7 @@ export interface components {
                 } & (unknown & unknown & unknown);
             };
         };
+        sha256: string;
         /** @enum {unknown} */
         factLabel: "verified_fact" | "customer_declaration" | "ai_inference" | "unknown" | "contradiction";
         shortText: string;
@@ -2724,7 +2844,6 @@ export interface components {
         };
         /** @enum {unknown} */
         collectionMethod: "automatic" | "manual_upload" | "prepared_from_verified_information" | "interview" | "observation" | "specialist_testing" | "laboratory_evaluation";
-        sha256: string;
         /** @enum {unknown} */
         dataClassification: "public" | "internal" | "confidential" | "restricted";
         /**
@@ -2813,6 +2932,8 @@ export interface components {
             /** @description AI-prepared drafts are T0 and never satisfy sufficiency rules. */
             isDraftDocument?: boolean;
         } & (unknown & unknown);
+        /** @enum {unknown} */
+        procedureType: "document_review" | "configuration_evidence" | "interview" | "observation" | "test";
     };
     responses: {
         /** @description Invalid request */
@@ -4115,7 +4236,13 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody?: {
+            content: {
+                "application/json": {
+                    resultsFingerprint?: components["schemas"]["sha256"];
+                };
+            };
+        };
         responses: {
             /** @description Completed (version now immutable) */
             200: {
@@ -4648,6 +4775,115 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["evidence-record.schema"];
+                };
+            };
+            404: components["responses"]["NotFound"];
+        };
+    };
+    getEvidenceContent: {
+        parameters: {
+            query?: {
+                page?: number;
+            };
+            header?: never;
+            path: {
+                evidenceId: components["parameters"]["EvidenceId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description One page of plain text */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EvidenceContent"];
+                };
+            };
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            /** @description Too many files are being opened; try again */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    recordEvidenceFacts: {
+        parameters: {
+            query?: never;
+            header: {
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+                "X-CSRF-Token": components["parameters"]["CsrfToken"];
+            };
+            path: {
+                evidenceId: components["parameters"]["EvidenceId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    evidenceVersion: number;
+                    definitionId: components["schemas"]["identifier"];
+                    /**
+                     * Format: date
+                     * @description The day the evidence is from.
+                     */
+                    evidenceDate: string;
+                    procedureTypes: ("document_review" | "configuration_evidence")[];
+                    /** @description Value per fact name of the definition's questions. */
+                    answers: {
+                        [key: string]: boolean | number;
+                    };
+                };
+            };
+        };
+        responses: {
+            /** @description Recorded */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** Format: uuid */
+                        readingId: string;
+                        reopened: components["schemas"]["identifier"][];
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+        };
+    };
+    listRequirementEvidence: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                assessmentId: components["parameters"]["AssessmentId"];
+                requirementId: components["parameters"]["RequirementId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Definitions and evidence */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RequirementEvidence"];
                 };
             };
             404: components["responses"]["NotFound"];

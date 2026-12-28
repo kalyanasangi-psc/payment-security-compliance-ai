@@ -351,6 +351,7 @@ class EvidenceRequestService {
         .map(d ->
             new EvidenceDefinition(
                 d.definitionId(),
+                d.factKey(),
                 d.title(),
                 d.requirementIds().stream()
                     .distinct()
@@ -358,7 +359,8 @@ class EvidenceRequestService {
                     .toList(),
                 d.evidenceType(),
                 d.frequency(),
-                d.validityDays()))
+                d.validityDays(),
+                d.questions()))
         .filter(d -> !d.requirementIds().isEmpty())
         .toList();
   }

@@ -48,6 +48,9 @@ class AssessmentController {
   record MigrationTarget(
       @NotBlank @Size(max = 64) String packId, @NotBlank @Size(max = 32) String packVersion) {}
 
+  /** Body of requestCompletion. */
+  record CompletionRequest(@Pattern(regexp = "[0-9a-f]{64}") String resultsFingerprint) {}
+
   /** Body of requestNewAssessmentVersion. */
   record NewVersion(
       @NotBlank @Size(max = 2000) String reason,
@@ -190,13 +193,17 @@ class AssessmentController {
       @PathVariable UUID assessmentId,
       @RequestHeader("Idempotency-Key") UUID key,
       @RequestHeader("If-Match") String ifMatch,
-      @RequestHeader(value = "X-Step-Up-Assertion", required = false) String stepUp) {
+      @RequestHeader(value = "X-Step-Up-Assertion", required = false) String stepUp,
+      @RequestBody(required = false) JsonNode raw) {
+    // The body came later and is optional: without one, or with an empty one, nothing is compared.
+    String seen =
+        raw == null ? null : bodies.bind(raw, CompletionRequest.class).resultsFingerprint();
     return idempotency.execute(
         "requestCompletion:" + assessmentId,
         key,
-        Map.of(),
+        seen == null ? Map.of() : raw,
         HttpStatus.OK,
-        () -> assessments.complete(assessmentId, ifMatch, stepUp));
+        () -> assessments.complete(assessmentId, seen, ifMatch, stepUp));
   }
 
   @GetMapping("/{assessmentId}/scope-decisions")

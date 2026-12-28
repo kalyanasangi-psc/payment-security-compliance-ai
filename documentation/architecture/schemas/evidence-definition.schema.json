@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://schemas.example.invalid/psc/v1/evidence-definition.schema.json",
   "title": "Evidence requirement definitions (pack content)",
-  "description": "DRAFT v0.2 (factKey added, increment 1.4). Source: P04-S17 (12 attributes, 7 collection methods), P07-S34, ADR-0025.",
+  "description": "DRAFT v0.3 (factKey added, increment 1.4; questions added, M2). Source: P04-S17 (12 attributes, 7 collection methods), P07-S34, ADR-0025.",
   "type": "object",
   "required": [
     "schemaVersion",
@@ -54,6 +54,36 @@
           "type": "string",
           "pattern": "^[a-z][a-z0-9_]{0,63}$",
           "description": "Name of this evidence under `facts.evidence` in rules (ADR-0007 amendment 1). Unique within the pack."
+        },
+        "questions": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 50,
+          "description": "What a person answers after reading this evidence (ADR-0025 amendment 2). Each answer is the fact `evidence.<factKey>.<fact>` and must be an input of an evidence_sufficiency rule. Needs factKey.",
+          "items": {
+            "type": "object",
+            "required": [
+              "fact",
+              "type",
+              "text"
+            ],
+            "properties": {
+              "fact": {
+                "type": "string",
+                "pattern": "^[a-z][a-z0-9_]{0,63}$"
+              },
+              "type": {
+                "enum": [
+                  "boolean",
+                  "integer"
+                ]
+              },
+              "text": {
+                "$ref": "common.schema.json#/$defs/shortText"
+              }
+            },
+            "additionalProperties": false
+          }
         },
         "title": {
           "$ref": "common.schema.json#/$defs/shortText"

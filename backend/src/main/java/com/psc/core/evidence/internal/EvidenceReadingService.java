@@ -1,0 +1,393 @@
+package com.psc.core.evidence.internal;
+
+import com.psc.core.audit.AuditLog;
+import com.psc.core.audit.AuditOutcome;
+import com.psc.core.evidence.EvidenceContent;
+import com.psc.core.evidence.internal.persistence.ReadingStore;
+import com.psc.core.evidence.internal.persistence.ReadingStore.Item;
+import com.psc.core.evidence.internal.persistence.ReadingStore.NewReading;
+import com.psc.core.evidence.internal.persistence.ReadingStore.Reading;
+import com.psc.core.evidence.internal.persistence.ReadingStore.Source;
+import com.psc.core.identityaccess.Members;
+import com.psc.core.packregistry.PackCatalogue;
+import com.psc.core.packregistry.PackCatalogue.EvidenceDefinition;
+import com.psc.core.packregistry.PackCatalogue.Question;
+import com.psc.core.shared.security.TenantContextHolder;
+import com.psc.core.shared.web.ApiException;
+import com.psc.core.transition.CoreTransitions;
+import com.psc.core.transition.VersionLookup;
+import com.psc.core.transition.VersionLookup.VersionContext;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.time.Clock;
+import java.time.LocalDate;
+import java.time.ZoneOffset;
+import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.HexFormat;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.TreeMap;
+import java.util.UUID;
+import java.util.concurrent.Semaphore;
+import org.springframework.http.HttpStatus;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Propagation;
+import org.springframework.transaction.annotation.Transactional;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.json.JsonMapper;
+
+/**
+ * Opening evidence and recording what it shows (ADR-0025 amendment 2, ADR-0010 amendment 18). A
+ * person answers the questions the pack asks; the pack's rule decides whether that is enough.
+ */
+@Service
+@Transactional(propagation = Propagation.MANDATORY)
+class EvidenceReadingService {
+
+  record ContentView(UUID evidenceId, int evidenceVersion, int page, int pages, String text) {}
+
+  record QuestionView(String fact, String type, String text) {}
+
+  record DefinitionView(
+      String definitionId, String title, int validityDays, List<QuestionView> questions) {
+
+    DefinitionView {
+      questions = List.copyOf(questions);
+    }
+  }
+
+  record ReadingView(
+      String definitionId,
+      JsonNode answers,
+      List<String> procedureTypes,
+      LocalDate evidenceDate,
+      String recordedBy,
+      boolean recordedByMe,
+      String recordedAt) {
+
+    ReadingView {
+      procedureTypes = List.copyOf(procedureTypes);
+    }
+  }
+
+  record ItemView(
+      UUID evidenceId,
+      int evidenceVersion,
+      String fileName,
+      String trustLevel,
+      boolean contributedByMe,
+      String acceptedAt,
+      List<ReadingView> readings) {
+
+    ItemView {
+      readings = List.copyOf(readings);
+    }
+  }
+
+  record RequirementEvidence(List<DefinitionView> definitions, List<ItemView> items) {
+
+    RequirementEvidence {
+      definitions = List.copyOf(definitions);
+      items = List.copyOf(items);
+    }
+  }
+
+  /** What a person recorded. */
+  record Answers(
+      int evidenceVersion,
+      String definitionId,
+      LocalDate evidenceDate,
+      List<String> procedureTypes,
+      Map<String, JsonNode> values) {
+
+    Answers {
+      procedureTypes = List.copyOf(procedureTypes);
+      values = Map.copyOf(values);
+    }
+  }
+
+  /** Nine digits: too few for a card number, which must not be stored (V27 checks it too). */
+  private static final long MAX_NUMBER = 999_999_999;
+
+  private final Semaphore reading = new Semaphore(2);
+
+  private final ReadingStore store;
+  private final VersionLookup versions;
+  private final PackCatalogue catalogue;
+  private final CoreTransitions transitions;
+  private final EvidenceContent content;
+  private final Members members;
+  private final AuditLog audit;
+  private final JsonMapper json;
+  private final Clock clock;
+
+  EvidenceReadingService(
+      ReadingStore store,
+      VersionLookup versions,
+      PackCatalogue catalogue,
+      CoreTransitions transitions,
+      EvidenceContent content,
+      Members members,
+      AuditLog audit,
+      JsonMapper json,
+      Clock clock) {
+    this.store = store;
+    this.versions = versions;
+    this.catalogue = catalogue;
+    this.transitions = transitions;
+    this.content = content;
+    this.members = members;
+    this.audit = audit;
+    this.json = json;
+    this.clock = clock;
+  }
+
+  /** A page of the cleaned text. Every opening is in the audit trail, refused ones too. */
+  ContentView content(UUID evidenceId, int page) {
+    Source source = store.source(evidenceId).orElseThrow(ApiException::notFound);
+    EvidenceService.visible(versions.current(source.assessmentId()).orElse(null));
+    List<String> pages = pages(source);
+    if (page > pages.size()) {
+      throw ApiException.notFound();
+    }
+    audit.record(
+        "getEvidenceContent",
+        AuditOutcome.SUCCESS,
+        "evidence",
+        evidenceId.toString(),
+        Map.of(
+            "evidenceVersion", String.valueOf(source.versionNo()), "page", String.valueOf(page)));
+    return new ContentView(evidenceId, source.versionNo(), page, pages.size(), pages.get(page - 1));
+  }
+
+  private List<String> pages(Source source) {
+    // The whole file is read for each page; few at a time, so that nobody uses up the memory.
+    if (!reading.tryAcquire()) {
+      throw new ApiException(
+          HttpStatus.SERVICE_UNAVAILABLE,
+          "TRY_AGAIN",
+          "Too many files are being opened. Try again");
+    }
+    try {
+      return CleanedText.pages(json, checkedFile(source, "getEvidenceContent"));
+    } catch (IllegalArgumentException e) {
+      throw refused(
+          source,
+          "getEvidenceContent",
+          "EVIDENCE_UNAVAILABLE",
+          "The text of this evidence cannot be shown");
+    } finally {
+      reading.release();
+    }
+  }
+
+  /** The stored file, if it is the one whose checksum was recorded. */
+  private byte[] checkedFile(Source source, String action) {
+    byte[] bytes;
+    try {
+      bytes = content.read(source.objectKey());
+    } catch (EvidenceContent.Unavailable e) {
+      throw refused(
+          source, action, "EVIDENCE_UNAVAILABLE", "The text of this evidence cannot be shown");
+    }
+    if (!sha256(bytes).equals(source.sha256())) {
+      throw refused(
+          source, action, "EVIDENCE_CHANGED", "The stored file is not the one that was checked");
+    }
+    return bytes;
+  }
+
+  private ApiException refused(Source source, String action, String code, String message) {
+    audit.recordIndependently(
+        action,
+        AuditOutcome.DENIED,
+        "evidence",
+        source.evidenceId().toString(),
+        Map.of("evidenceVersion", String.valueOf(source.versionNo()), "reason", code));
+    return ApiException.conflict(code, message);
+  }
+
+  /** What the pack asks for a requirement, the evidence there is, and what was recorded of it. */
+  RequirementEvidence ofRequirement(UUID assessmentId, String requirementId) {
+    VersionContext version = EvidenceService.visible(versions.current(assessmentId).orElse(null));
+    if (!transitions.tracks(version.versionId(), requirementId)) {
+      throw ApiException.notFound();
+    }
+    UUID me = me();
+    List<Reading> readings =
+        store.readings(version.versionId(), requirementId).stream()
+            .filter(Reading::counts)
+            .toList();
+    Set<UUID> people = new HashSet<>();
+    readings.forEach(r -> people.add(r.recordedBy()));
+    Map<UUID, String> emails = members.emails(people);
+    List<ItemView> items = new ArrayList<>();
+    for (Item item : store.evidence(version.versionId(), requirementId)) {
+      items.add(
+          new ItemView(
+              item.evidenceId(),
+              item.versionNo(),
+              item.fileName(),
+              item.trustLevel(),
+              me.equals(item.collectedBy()),
+              item.createdAt().toInstant().toString(),
+              readings.stream()
+                  .filter(r -> r.evidenceVersionId().equals(item.evidenceVersionId()))
+                  .map(r ->
+                      new ReadingView(
+                          r.definitionId(),
+                          json.readTree(r.answersJson()),
+                          r.procedureTypes(),
+                          r.evidenceDate(),
+                          emails.get(r.recordedBy()),
+                          me.equals(r.recordedBy()),
+                          r.createdAt().toInstant().toString()))
+                  .toList()));
+    }
+    List<DefinitionView> definitions =
+        catalogue.evidenceDefinitions(version.packVersionId()).stream()
+            .filter(d -> d.requirementIds().contains(requirementId))
+            .map(d ->
+                new DefinitionView(
+                    d.definitionId(),
+                    d.title(),
+                    d.validityDays(),
+                    d.questions().stream()
+                        .map(q -> new QuestionView(q.fact(), q.type(), q.text()))
+                        .toList()))
+            .toList();
+    return new RequirementEvidence(definitions, items);
+  }
+
+  /** Stores the answers; a requirement whose evidence was found sufficient is judged again. */
+  Map<String, Object> record(UUID evidenceId, Answers answers) {
+    UUID me = me();
+    Source source = store.source(evidenceId).orElseThrow(ApiException::notFound);
+    VersionContext version =
+        EvidenceService.visible(versions.current(source.assessmentId()).orElse(null));
+    if (versions.lockShared(version.versionId())) {
+      throw ApiException.conflict("VERSION_IMMUTABLE", "The assessment version is closed");
+    }
+    if (me.equals(source.collectedBy())) {
+      audit.recordIndependently(
+          "recordEvidenceFacts",
+          AuditOutcome.DENIED,
+          "evidence",
+          evidenceId.toString(),
+          Map.of("reason", "EVIDENCE_READING_OWN"));
+      throw ReadingStore.own();
+    }
+    if (answers.evidenceVersion() != source.versionNo()) {
+      throw ApiException.conflict(
+          "EVIDENCE_SUPERSEDED", "There is a newer version of this evidence");
+    }
+    EvidenceDefinition definition =
+        catalogue.evidenceDefinitions(version.packVersionId()).stream()
+            .filter(d -> d.definitionId().equals(answers.definitionId()))
+            .findFirst()
+            .orElseThrow(() -> invalid("The compliance pack does not ask for this evidence"));
+    // Nobody records what a file shows that cannot be opened.
+    checkedFile(source, "recordEvidenceFacts");
+    // Sorted, like every writer of several requirement rows.
+    List<String> requirements =
+        new ArrayList<>(store.mapped(source.evidenceVersionId(), version.versionId()));
+    requirements.retainAll(definition.requirementIds());
+    if (requirements.isEmpty()) {
+      throw invalid("The evidence does not belong to a requirement of this definition");
+    }
+    String values = json.writeValueAsString(checked(definition, answers.values()));
+    if (answers.evidenceDate().isAfter(LocalDate.now(clock.withZone(ZoneOffset.UTC)).plusDays(1))) {
+      throw invalid("The evidence cannot be from the future");
+    }
+    for (String requirementId : requirements) {
+      transitions.lock(version, requirementId);
+    }
+    UUID id = UUID.randomUUID();
+    store.insert(
+        new NewReading(
+            id,
+            source.evidenceVersionId(),
+            version.versionId(),
+            definition.definitionId(),
+            definition.factKey(),
+            requirements,
+            values,
+            answers.procedureTypes().stream().distinct().sorted().toList(),
+            answers.evidenceDate(),
+            me));
+    List<String> reopened = new ArrayList<>();
+    for (String requirementId : requirements) {
+      if (transitions.recordEvidenceAnswered(version, requirementId, me)) {
+        reopened.add(requirementId);
+      }
+    }
+    audit.record(
+        "recordEvidenceFacts",
+        AuditOutcome.SUCCESS,
+        "evidence",
+        evidenceId.toString(),
+        Map.of(
+            "readingId",
+            id.toString(),
+            "definitionId",
+            definition.definitionId(),
+            "requirements",
+            String.join(",", requirements),
+            "answers",
+            values,
+            "evidenceDate",
+            answers.evidenceDate().toString()));
+    Map<String, Object> body = new LinkedHashMap<>();
+    body.put("readingId", id.toString());
+    body.put("reopened", reopened);
+    return body;
+  }
+
+  /** Only questions of the definition, each with a value of its type. */
+  private static Map<String, JsonNode> checked(
+      EvidenceDefinition definition, Map<String, JsonNode> values) {
+    if (values.isEmpty()) {
+      throw invalid("Answer at least one question");
+    }
+    Map<String, Question> questions = new LinkedHashMap<>();
+    definition.questions().forEach(q -> questions.put(q.fact(), q));
+    Map<String, JsonNode> result = new TreeMap<>();
+    values.forEach((fact, value) -> {
+      Question question = questions.get(fact);
+      boolean fits =
+          question != null
+              && switch (question.type()) {
+                case "boolean" -> value.isBoolean();
+                case "integer" ->
+                    value.isIntegralNumber()
+                        && value.canConvertToLong()
+                        && Math.abs(value.asLong()) <= MAX_NUMBER;
+                default -> false;
+              };
+      if (!fits) {
+        throw invalid("An answer does not fit the questions of the compliance pack");
+      }
+      result.put(fact, value);
+    });
+    return result;
+  }
+
+  private static ApiException invalid(String message) {
+    return ApiException.badRequest("INVALID_READING", message);
+  }
+
+  private static UUID me() {
+    return TenantContextHolder.require().userId().orElseThrow(ApiException::unauthorized);
+  }
+
+  private static String sha256(byte[] bytes) {
+    try {
+      return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes));
+    } catch (NoSuchAlgorithmException e) {
+      throw new IllegalStateException(e);
+    }
+  }
+}

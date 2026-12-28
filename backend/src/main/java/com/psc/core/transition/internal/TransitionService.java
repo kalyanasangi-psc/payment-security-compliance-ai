@@ -29,6 +29,9 @@ import com.psc.core.transition.internal.guard.Vocabulary;
 import com.psc.core.transition.internal.persistence.StatusStore;
 import com.psc.core.transition.internal.persistence.StatusStore.ProposalRecord;
 import com.psc.core.transition.internal.persistence.StatusStore.Write;
+import java.time.Clock;
+import java.time.LocalDate;
+import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
@@ -99,6 +102,7 @@ public class TransitionService {
   private final Outbox outbox;
   private final AuditLog audit;
   private final JsonMapper json;
+  private final Clock clock;
   private final GuardrailEngine engine = GuardrailEngine.standard();
   private final Vocabulary vocabulary;
 
@@ -113,7 +117,8 @@ public class TransitionService {
       ReviewTasks reviews,
       Outbox outbox,
       AuditLog audit,
-      JsonMapper json) {
+      JsonMapper json,
+      Clock clock) {
     this.store = store;
     this.catalogue = catalogue;
     this.evaluations = evaluations;
@@ -125,6 +130,7 @@ public class TransitionService {
     this.outbox = outbox;
     this.audit = audit;
     this.json = json;
+    this.clock = clock;
     this.vocabulary = Vocabulary.load(json);
   }
 
@@ -151,6 +157,10 @@ public class TransitionService {
     // version
     // that fails, for example after its key was removed from the trust store, stops all changes.
     catalogue.version(version.packVersionId());
+    if (claimsSufficiency(proposal)) {
+      // Answers are recorded under the same lock: none can arrive between the check and the write.
+      store.lockRow(version.versionId(), requirementId);
+    }
     CurrentStatus current =
         store.read(version.versionId(), requirementId).orElseThrow(ApiException::notFound);
     if (expectedRowVersion != null && expectedRowVersion != current.rowVersion()) {
@@ -534,14 +544,62 @@ public class TransitionService {
     }
   }
 
+  private static boolean claimsSufficiency(Proposal proposal) {
+    return proposal.is(Dimension.FINDING, "satisfied")
+        || proposal.is(Dimension.EVIDENCE_VALIDATION, "sufficient");
+  }
+
+  private Map<String, Integer> validityDays(VersionContext version) {
+    Map<String, Integer> days = new HashMap<>();
+    for (PackCatalogue.EvidenceDefinition d :
+        catalogue.evidenceDefinitions(version.packVersionId())) {
+      if (d.factKey() != null) {
+        days.put(d.factKey(), d.validityDays());
+      }
+    }
+    return days;
+  }
+
+  /**
+   * Whether the recorded answers still meet the pack's sufficiency rules today. Time passes between
+   * a finding and the completion, and evidence grows too old without any change.
+   */
+  @Transactional(propagation = Propagation.MANDATORY)
+  boolean stillSufficient(VersionContext version, String requirementId) {
+    Optional<EvidenceBasis> basis = evidence.basis(version.versionId(), requirementId);
+    if (basis.isEmpty()) {
+      return false;
+    }
+    LocalDate today = LocalDate.now(clock.withZone(ZoneOffset.UTC));
+    for (PackCatalogue.Rule rule :
+        catalogue.rules(version.packVersionId(), requirementId, "evidence_sufficiency")) {
+      RuleAnswers answers =
+          RuleAnswers.select(
+              json,
+              basis.get(),
+              rule.definition(),
+              validityDays(version),
+              basis.get().evidenceIds(),
+              today);
+      ObjectNode facts = json.createObjectNode();
+      facts.set("evidence", answers.facts());
+      if (answers.shortfall().isPresent()
+          || !"sufficient"
+              .equals(
+                  evaluations
+                      .preview(rule.ruleVersionId(), version.rulesRuntime(), facts)
+                      .outcome())) {
+        return false;
+      }
+    }
+    return true;
+  }
+
   private GuardContext context(
       VersionContext version, CurrentStatus current, Proposal proposal, List<UUID> evaluationIds) {
     Optional<EvidenceBasis> basis = evidence.basis(version.versionId(), current.requirementId());
     List<RuleOutcome> rules = new ArrayList<>();
-    boolean claimsSufficiency =
-        proposal.is(Dimension.FINDING, "satisfied")
-            || proposal.is(Dimension.EVIDENCE_VALIDATION, "sufficient");
-    if (claimsSufficiency) {
+    if (claimsSufficiency(proposal)) {
       for (PackCatalogue.Rule rule :
           catalogue.rules(
               version.packVersionId(), current.requirementId(), "evidence_sufficiency")) {
@@ -554,8 +612,16 @@ public class TransitionService {
           rules.add(new RuleOutcome(rule.ruleId(), null, null, minTrust, procedures));
           continue;
         }
+        RuleAnswers answers =
+            RuleAnswers.select(
+                json,
+                basis.get(),
+                rule.definition(),
+                validityDays(version),
+                proposal.evidenceIds(),
+                LocalDate.now(clock.withZone(ZoneOffset.UTC)));
         ObjectNode facts = json.createObjectNode();
-        facts.set("evidence", basis.get().facts());
+        facts.set("evidence", answers.facts());
         RuleEvaluations.Evaluation evaluation =
             evaluations.evaluate(rule.ruleVersionId(), version.rulesRuntime(), facts);
         evaluationIds.add(evaluation.evaluationId());
@@ -565,7 +631,8 @@ public class TransitionService {
                 evaluation.evaluationId(),
                 evaluation.result().outcome(),
                 minTrust,
-                procedures));
+                procedures,
+                answers.shortfall().orElse(null)));
       }
     }
     List<String> unresolved = new ArrayList<>();

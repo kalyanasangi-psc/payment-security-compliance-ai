@@ -5,11 +5,18 @@ import { useLoad, useSubmit } from "../api/hooks";
 import { may, useMembership } from "../session";
 import { label } from "../ui/labels";
 import { Failure, Load, Reasons, ScreenTitle, SelectField, TextArea } from "../ui/parts";
+import { Acceptance, EvidenceOf, Judgement } from "./Conclusion";
 import { encodeId } from "./ids";
 
 type Detail = Schemas["RequirementDetail"];
 type Verdict = Schemas["TransitionVerdict"];
 const DIMENSIONS = ["applicability", "evidenceCollection", "evidenceValidation", "testing", "finding", "remediation"] as const;
+
+/** Evidence is loaded only for people who may open it. */
+function useEvidence(path: string, allowed: boolean) {
+  return useLoad<Schemas["RequirementEvidence"]>(path, allowed ? undefined : nothing);
+}
+const nothing = <T,>() => Promise.resolve({ definitions: [], items: [] } as T);
 
 export function Requirement() {
   const params = useParams();
@@ -19,8 +26,16 @@ export function Requirement() {
   const detail = useLoad<Detail>(path);
   const assessment = useLoad<Schemas["AssessmentSummary"]>(`/assessments/${id}`);
   const membership = useMembership();
+  const reads = may(membership, "getEvidenceContent");
+  const evidence = useEvidence(`${path}/evidence`, reads);
   const [verdict, setVerdict] = useState<Verdict>();
+  const [accepted, setAccepted] = useState(false);
   const open = assessment.status === "ready" && !assessment.data.immutable;
+  const saved = (result: Verdict) => {
+    setAccepted(false);
+    setVerdict(result);
+    if (detail.status === "ready") detail.reload();
+  };
   if (detail.status === "failed") {
     return (
       <>
@@ -66,14 +81,42 @@ export function Requirement() {
               </div>
             ))}
           </dl>
-          <div role="status">{verdict && <Outcome verdict={verdict} />}</div>
+          <div role="status">
+            {verdict && <Outcome verdict={verdict} />}
+            {accepted && <p>Your decision is saved.</p>}
+          </div>
           {open && may(membership, "proposeRequirementStatus") && (
             <Applicability
               key={r.status.etag}
               detail={r}
               path={path}
-              done={(result) => {
-                setVerdict(result);
+              done={saved}
+            />
+          )}
+          {reads && <EvidenceOf evidence={evidence} />}
+          {open && may(membership, "proposeRequirementStatus") && (
+            <>
+              {(["evidenceValidation", "finding"] as const).map((dimension) => (
+                <Judgement
+                  key={`${dimension} ${r.status.etag ?? ""}`}
+                  dimension={dimension}
+                  detail={r}
+                  evidence={evidence}
+                  path={path}
+                  done={saved}
+                />
+              ))}
+            </>
+          )}
+          {open && (
+            <Acceptance
+              key={`acceptance ${r.status.etag ?? ""}`}
+              detail={r}
+              path={path}
+              assessmentId={params.assessmentId ?? ""}
+              done={() => {
+                setVerdict(undefined);
+                setAccepted(true);
                 if (detail.status === "ready") detail.reload();
               }}
             />

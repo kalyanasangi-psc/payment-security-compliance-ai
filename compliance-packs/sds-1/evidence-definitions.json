@@ -1,11 +1,18 @@
 {
   "schemaVersion": "1.0",
   "packId": "sds-1",
-  "packVersion": "0.1.0",
+  "packVersion": "0.2.0",
   "definitions": [
     {
       "definitionId": "SDS-EV-ENC",
       "factKey": "encryption_config",
+      "questions": [
+        {
+          "fact": "encrypted",
+          "type": "boolean",
+          "text": "Is every data store with demo data encrypted at rest?"
+        }
+      ],
       "title": "Encryption-at-rest configuration",
       "requirementIds": [
         "SDS-1.1"
@@ -45,6 +52,13 @@
     {
       "definitionId": "SDS-EV-KEYREV",
       "factKey": "key_review",
+      "questions": [
+        {
+          "fact": "performed",
+          "type": "boolean",
+          "text": "Were all encryption keys reviewed?"
+        }
+      ],
       "title": "Annual key review record",
       "requirementIds": [
         "SDS-1.2"

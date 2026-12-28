@@ -2,12 +2,19 @@ package com.psc.core.transition.internal;
 
 import com.psc.core.transition.Guardrails;
 import com.psc.core.transition.RequirementStatuses;
+import com.psc.core.transition.VersionLookup;
+import com.psc.core.transition.VersionLookup.VersionContext;
 import com.psc.core.transition.internal.guard.G09ScopeExclusionBasis;
 import com.psc.core.transition.internal.guard.G12CompletionBlockers;
 import com.psc.core.transition.internal.guard.G13RestrictedVocabulary;
 import com.psc.core.transition.internal.guard.Violation;
 import com.psc.core.transition.internal.persistence.StatusStore;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
+import java.util.HexFormat;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -21,10 +28,13 @@ class RequirementStatusService implements RequirementStatuses, Guardrails {
 
   private final StatusStore store;
   private final TransitionService transitions;
+  private final VersionLookup versions;
 
-  RequirementStatusService(StatusStore store, TransitionService transitions) {
+  RequirementStatusService(
+      StatusStore store, TransitionService transitions, VersionLookup versions) {
     this.store = store;
     this.transitions = transitions;
+    this.versions = versions;
   }
 
   @Override
@@ -64,6 +74,29 @@ class RequirementStatusService implements RequirementStatuses, Guardrails {
   }
 
   @Override
+  @Transactional(propagation = Propagation.MANDATORY)
+  public Results results(UUID versionId) {
+    Map<String, Integer> findings = new LinkedHashMap<>();
+    StringBuilder states = new StringBuilder();
+    for (Map<String, Object> status : export(versionId, 1)) {
+      findings.merge(String.valueOf(status.get("finding")), 1, Integer::sum);
+      states
+          .append(status.get("requirementId"))
+          .append(' ')
+          .append(status.get("etag"))
+          .append('\n');
+    }
+    try {
+      byte[] digest =
+          MessageDigest.getInstance("SHA-256")
+              .digest(states.toString().getBytes(StandardCharsets.UTF_8));
+      return new Results(HexFormat.of().formatHex(digest), findings);
+    } catch (NoSuchAlgorithmException e) {
+      throw new IllegalStateException(e);
+    }
+  }
+
+  @Override
   public List<Map<String, String>> scopeDecision(String decision, String justification) {
     List<Violation> violations = new ArrayList<>();
     G09ScopeExclusionBasis.check(decision, justification, transitions.vocabulary())
@@ -84,9 +117,22 @@ class RequirementStatusService implements RequirementStatuses, Guardrails {
   @Transactional(propagation = Propagation.MANDATORY)
   public List<Map<String, String>> completionBlockers(
       UUID versionId, int liveReviewTasks, boolean packDefective) {
-    return G12CompletionBlockers.check(store.counts(versionId), liveReviewTasks, packDefective)
-        .stream()
-        .map(Violation::asMap)
-        .toList();
+    List<Violation> blockers =
+        new ArrayList<>(
+            G12CompletionBlockers.check(store.counts(versionId), liveReviewTasks, packDefective));
+    VersionContext version = versions.byId(versionId).orElseThrow();
+    List<String> outdated =
+        export(versionId, version.versionNo()).stream()
+            .filter(s -> "satisfied".equals(s.get("finding")))
+            .map(s -> String.valueOf(s.get("requirementId")))
+            .filter(id -> !transitions.stillSufficient(version, id))
+            .toList();
+    if (!outdated.isEmpty()) {
+      blockers.add(
+          new Violation(
+              "GUARDRAIL_G12_EVIDENCE_OUTDATED",
+              "The evidence is no longer sufficient for: " + String.join(", ", outdated)));
+    }
+    return blockers.stream().map(Violation::asMap).toList();
   }
 }

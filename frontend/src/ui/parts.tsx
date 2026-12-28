@@ -136,7 +136,54 @@ export function TextArea(props: {
   );
 }
 
-export function DateField(props: { label: string; value: string; min?: string; onChange: (value: string) => void }) {
+/** Several of a list, as checkboxes. */
+export function Choices(props: {
+  legend: string;
+  options: { value: string; text: string }[];
+  chosen: string[];
+  onChange: (chosen: string[]) => void;
+}) {
+  return (
+    <fieldset>
+      <legend>{props.legend}</legend>
+      {props.options.map((o) => (
+        <label key={o.value} className="choice">
+          <input
+            type="checkbox"
+            checked={props.chosen.includes(o.value)}
+            onChange={(e) => {
+              props.onChange(e.target.checked ? [...props.chosen, o.value] : props.chosen.filter((v) => v !== o.value));
+            }}
+          />
+          {o.text}
+        </label>
+      ))}
+    </fieldset>
+  );
+}
+
+export function NumberField(props: { label: string; value: string; onChange: (value: string) => void }) {
+  const id = useId();
+  return (
+    <div className="field">
+      <label htmlFor={id}>{props.label}</label>
+      <input
+        id={id}
+        type="number"
+        step={1}
+        min={-999_999_999}
+        max={999_999_999}
+        required
+        value={props.value}
+        onChange={(e) => {
+          props.onChange(e.target.value);
+        }}
+      />
+    </div>
+  );
+}
+
+export function DateField(props: { label: string; value: string; min?: string; max?: string; onChange: (value: string) => void }) {
   const id = useId();
   return (
     <div className="field">
@@ -146,6 +193,7 @@ export function DateField(props: { label: string; value: string; min?: string; o
         type="date"
         required
         min={props.min}
+        max={props.max}
         value={props.value}
         onChange={(e) => {
           props.onChange(e.target.value);

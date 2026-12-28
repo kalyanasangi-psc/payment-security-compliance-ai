@@ -198,6 +198,34 @@ public class ReviewStore {
         == 1;
   }
 
+  /** A comment of a request for changes. */
+  public record Comment(String text, UUID writtenBy, OffsetDateTime writtenAt) {}
+
+  public List<Comment> comments(UUID reviewId) {
+    return jdbc.sql(
+            "SELECT comment, written_by, created_at FROM review_comment WHERE review_id = :id"
+                + " ORDER BY seq")
+        .param("id", reviewId)
+        .query((rs, n) ->
+            new Comment(
+                rs.getString("comment"),
+                rs.getObject("written_by", UUID.class),
+                rs.getObject("created_at", OffsetDateTime.class)))
+        .list();
+  }
+
+  public void addComment(UUID reviewId, String text, UUID writtenBy) {
+    jdbc.sql(
+            "INSERT INTO review_comment (id, tenant_id, review_id, comment, written_by)"
+                + " VALUES (:id, :t, :r, :c, :u)")
+        .param("id", UUID.randomUUID())
+        .param("t", TenantContextHolder.require().tenantId())
+        .param("r", reviewId)
+        .param("c", text)
+        .param("u", writtenBy)
+        .update();
+  }
+
   /**
    * Records a request for changes: the task stays live, with the comment, and returns to the queue.
    */

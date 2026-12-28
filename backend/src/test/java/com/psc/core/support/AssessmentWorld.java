@@ -208,11 +208,15 @@ public final class AssessmentWorld {
   }
 
   public static HttpResponse<String> complete(Actor by, String assessmentId) {
+    return complete(by, assessmentId, "{}");
+  }
+
+  public static HttpResponse<String> complete(Actor by, String assessmentId, String body) {
     String etag = etag(by, assessmentId);
     return by.browser()
         .post(
             "/api/v1/assessments/" + assessmentId + "/completion",
-            "{}",
+            body,
             Map.of(
                 "If-Match",
                 etag,
@@ -223,7 +227,7 @@ public final class AssessmentWorld {
                         "requestCompletion",
                         "assessment",
                         assessmentId,
-                        bound(etag, "{}"))));
+                        bound(etag, body))));
   }
 
   /**
@@ -233,6 +237,16 @@ public final class AssessmentWorld {
    * second assessor. Returns the assessment id. Used by the gate 20 suite.
    */
   public String completeSds1() {
+    String id = readySds1();
+    HttpResponse<String> done = complete(manager, id);
+    assertThat(done.statusCode()).as(done.body()).isEqualTo(200);
+    assertThat(Json.read(done.body()).path("lifecycleState").asString())
+        .isEqualTo("approved_readiness");
+    return id;
+  }
+
+  /** The path of {@link #completeSds1} up to the completion itself. */
+  public String readySds1() {
     String justification =
         "The component handles marketing content only and is outside the documented boundary.";
     String id = createAssessment(manager);
@@ -279,10 +293,6 @@ public final class AssessmentWorld {
                             id + ":SDS-1.2",
                             bound(reqEtag, acceptBody))));
     assertThat(accepted.statusCode()).as(accepted.body()).isEqualTo(200);
-    HttpResponse<String> done = complete(manager, id);
-    assertThat(done.statusCode()).as(done.body()).isEqualTo(200);
-    assertThat(Json.read(done.body()).path("lifecycleState").asString())
-        .isEqualTo("approved_readiness");
     return id;
   }
 

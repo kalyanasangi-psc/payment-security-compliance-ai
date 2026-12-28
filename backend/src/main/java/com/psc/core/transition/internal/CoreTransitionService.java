@@ -124,4 +124,32 @@ class CoreTransitionService implements CoreTransitions {
         null);
     return true;
   }
+
+  @Override
+  @Transactional(propagation = Propagation.MANDATORY)
+  public boolean recordEvidenceAnswered(
+      VersionContext version, String requirementId, UUID recordedBy) {
+    lock(version, requirementId);
+    CurrentStatus current =
+        store.read(version.versionId(), requirementId).orElseThrow(ApiException::notFound);
+    if ("not_validated".equals(current.evidenceValidation())) {
+      return false;
+    }
+    transitions.propose(
+        "recordEvidenceAnswered",
+        version,
+        requirementId,
+        new Proposal(
+            Dimension.EVIDENCE_VALIDATION,
+            "not_validated",
+            "New answers were recorded for the evidence",
+            List.of(),
+            Source.CORE,
+            recordedBy,
+            List.of(),
+            false),
+        current.rowVersion(),
+        null);
+    return true;
+  }
 }

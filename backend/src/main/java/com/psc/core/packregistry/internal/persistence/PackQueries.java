@@ -118,6 +118,7 @@ public class PackQueries {
         .map(d ->
             new PackCatalogue.EvidenceDefinition(
                 d.path("definitionId").asString(),
+                d.path("factKey").asString(null),
                 d.path("title").asString(d.path("definitionId").asString()),
                 d.path("requirementIds")
                     .valueStream()
@@ -125,7 +126,15 @@ public class PackQueries {
                     .toList(),
                 d.path("evidenceType").asString(),
                 d.path("frequency").asString(),
-                d.path("validityDays").asInt()))
+                d.path("validityDays").asInt(),
+                d.path("questions")
+                    .valueStream()
+                    .map(q ->
+                        new PackCatalogue.Question(
+                            q.path("fact").asString(),
+                            q.path("type").asString(),
+                            q.path("text").asString()))
+                    .toList()))
         .toList();
   }
 

@@ -38,6 +38,11 @@ class RunInputTest {
     RequirementStatuses statuses =
         new RequirementStatuses() {
           @Override
+          public Results results(UUID versionId) {
+            throw new UnsupportedOperationException();
+          }
+
+          @Override
           public int enumerate(UUID versionId) {
             throw new UnsupportedOperationException();
           }

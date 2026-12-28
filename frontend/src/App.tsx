@@ -14,6 +14,7 @@ import { Products } from "./screens/Products";
 import { NewRequest } from "./screens/NewRequest";
 import { Passkeys } from "./screens/Passkeys";
 import { Requests } from "./screens/Requests";
+import { ReadEvidence } from "./screens/ReadEvidence";
 import { Requirement } from "./screens/Requirement";
 import { Requirements } from "./screens/Requirements";
 import { Review } from "./screens/Review";
@@ -106,6 +107,7 @@ function SignedIn({ onSignedOut }: { onSignedOut: () => void }) {
               <Route path="scope" element={<Scope />} />
               <Route path="requirements" element={<Requirements />} />
               <Route path="requirements/:requirementId" element={<Requirement />} />
+              <Route path="requirements/:requirementId/evidence/:evidenceId" element={<ReadEvidence />} />
               <Route path="evidence" element={<Evidence />} />
               <Route path="evidence/new" element={<UploadEvidence />} />
               <Route path="requests" element={<Requests />} />

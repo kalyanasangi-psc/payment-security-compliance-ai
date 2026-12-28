@@ -238,6 +238,7 @@ public final class PackValidator {
     Set<String> procedures = new HashSet<>();
     Set<String> evidenceIds = new HashSet<>();
     Set<String> factKeys = new HashSet<>();
+    Map<String, String> questions = new LinkedHashMap<>();
     List<String> rulePaths = new ArrayList<>();
     for (Map.Entry<String, String> e : kinds.entrySet()) {
       JsonNode doc = pack.files().get(e.getKey());
@@ -284,6 +285,19 @@ public final class PackValidator {
                       e.getKey(),
                       "duplicate factKey " + d.path("factKey").asString("")));
             }
+            for (JsonNode q : d.path("questions")) {
+              String fact =
+                  "evidence." + d.path("factKey").asString("") + "." + q.path("fact").asString("");
+              if (!d.has("factKey")) {
+                issues.add(
+                    Issue.of(
+                        "UNKNOWN_FACT",
+                        e.getKey(),
+                        "questions of " + definitionId + " need a factKey"));
+              } else if (questions.put(fact, e.getKey()) != null) {
+                issues.add(Issue.of("DUPLICATE_ID", e.getKey(), "duplicate question " + fact));
+              }
+            }
           }
         }
         case "status-mapping" -> {
@@ -307,6 +321,7 @@ public final class PackValidator {
     Map<String, Set<String>> applicability = new HashMap<>();
     Map<String, Set<String>> sufficiency = new HashMap<>();
     Set<String> ruleIds = new HashSet<>();
+    Set<String> judged = new HashSet<>();
     for (String path : rulePaths) {
       JsonNode rule = pack.files().get(path);
       String ruleId = rule.path("ruleId").asString("");
@@ -344,6 +359,9 @@ public final class PackValidator {
         }
       }
       for (JsonNode f : rule.path("inputFacts")) {
+        if ("evidence_sufficiency".equals(rule.path("ruleType").asString(""))) {
+          judged.add(f.asString(""));
+        }
         String[] parts = f.asString("").split("\\.");
         if (!FACT_NAMESPACES.contains(parts[0])) {
           issues.add(Issue.of("UNKNOWN_FACT", path, "unknown fact namespace " + parts[0]));
@@ -363,6 +381,13 @@ public final class PackValidator {
         }
       }
     }
+    questions.forEach((fact, path) -> {
+      if (!judged.contains(fact)) {
+        issues.add(
+            Issue.of(
+                "UNKNOWN_FACT", path, "no evidence_sufficiency rule uses the question " + fact));
+      }
+    });
     for (Map.Entry<String, JsonNode> e : requirements.entrySet()) {
       if (e.getValue().path("assessable").asBoolean(true)) {
         if (!applicability.containsKey(e.getKey())) {

@@ -1,62 +1,18 @@
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import axe from "axe-core";
+import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import examples from "../../documentation/architecture/api/step-up-digest-examples.json";
-import { App } from "./App";
 import { forgetSession } from "./api/client";
 import { digest } from "./api/passkey";
 import { encodeId } from "./screens/ids";
-import { ASSESSMENT, fakeCore, LISTS, member, ORG, PASSKEY, progress, REQUIREMENT, step } from "./test/core";
+import { ASSESSMENT, ORG, PASSKEY, progress, REQUIREMENT, RESULTS, step } from "./test/core";
+import { accessible, assertion, ASSERTION, challenge, click, core, fill, open, passkeys, signedWhatWasSent } from "./test/page";
 import { known } from "./ui/reasons";
 
 const BASE = `/organizations/${ORG}/assessments/a-1`;
 const ONE = "/assessments/a-1/requirements/SDS-1.2";
-const NO_REASON = { requestedBy: "manager@one.example.test", requestedByMe: false, systemRaised: false, assignedToMe: false, myUserId: "u-9" };
+const NO_REASON = { requestedBy: "manager@one.example.test", requestedByMe: false, systemRaised: false, assignedToMe: false, myUserId: "u-9", requestedChanges: [] };
 
-function core(role: string, routes: Parameters<typeof fakeCore>[0] = {}) {
-  return fakeCore({ ...LISTS, ...member(role), ...routes });
-}
-function open(path: string) {
-  window.history.pushState(null, "", path);
-  render(<App />);
-}
-async function accessible() {
-  const result = await axe.run(document.body, { rules: { "color-contrast": { enabled: false } } });
-  expect(result.violations.map((v) => `${v.id}: ${v.nodes.map((n) => n.html).join()}`)).toEqual([]);
-}
-function fill(name: string, value: string) {
-  fireEvent.change(screen.getByLabelText(name), { target: { value } });
-}
-const click = (name: string | RegExp) => fireEvent.click(screen.getByRole("button", { name }));
 const inState = (lifecycleState: string) => ({ "GET /assessments/a-1": { json: { ...ASSESSMENT, lifecycleState } } });
-
-const CHALLENGE = "POST /step-up/challenges";
-const ASSERTION = { id: "k-1", type: "public-key" };
-
-/** Stands in for the browser's passkey dialog; null = the person closed it. */
-function passkeys(answer: object | null = ASSERTION) {
-  const asked = vi.fn(() =>
-    answer ? Promise.resolve(answer) : Promise.reject(new DOMException("closed", "NotAllowedError")),
-  );
-  const same = (options: unknown) => options;
-  vi.stubGlobal("PublicKeyCredential", { parseRequestOptionsFromJSON: same, parseCreationOptionsFromJSON: same });
-  Object.defineProperty(navigator, "credentials", { configurable: true, value: { get: asked, create: asked } });
-  return asked;
-}
-const challenge = { [CHALLENGE]: { status: 201, json: { publicKeyOptions: { challenge: "c" } } } };
-const assertion = btoa(JSON.stringify(ASSERTION)).replaceAll("=", "");
-
-/** The confirmation was asked for exactly the request that was sent. */
-async function signedWhatWasSent(calls: ReturnType<typeof fakeCore>, path: string, subject: Parameters<typeof digest>[0]) {
-  const sent = calls.posts(path)[0];
-  expect(sent?.headers.get("X-Step-Up-Assertion")).toBe(assertion);
-  const ifMatch = sent?.headers.get("If-Match");
-  expect(calls.posts("/step-up/challenges")[0]?.body).toEqual({
-    ...subject,
-    resourceDigest: await digest(subject, { ifMatch, request: sent?.body }),
-  });
-  return sent;
-}
 
 beforeEach(() => {
   forgetSession();
@@ -158,16 +114,19 @@ describe("the next steps", () => {
     });
     open(BASE);
     expect(await screen.findByText(/This is not a certification\./)).toBeTruthy();
+    expect(screen.getByText("Insufficient evidence: 2")).toBeTruthy();
     await accessible();
     click("Confirm with your passkey");
     await waitFor(() => {
       expect(calls.posts("/assessments/a-1/completion")).toHaveLength(1);
     });
-    await signedWhatWasSent(calls, "/assessments/a-1/completion", {
+    const sent = await signedWhatWasSent(calls, "/assessments/a-1/completion", {
       action: "requestCompletion",
       resourceType: "assessment",
       resourceId: "a-1",
     });
+    // Exactly the results that were shown.
+    expect(sent?.body).toEqual({ resultsFingerprint: RESULTS.fingerprint });
   });
 });
 
@@ -483,12 +442,26 @@ describe("reviews", () => {
     ["a taken review", {}, { status: "assigned" }, /colleague has taken/],
     ["a closed review", {}, { status: "cancelled" }, /closed without a decision/],
     ["changes", { comment: "Name the owner", refusal: "SOD_VIOLATION" }, {}, /Name the owner/],
+    [
+      "earlier changes",
+      {
+        comment: "And the network",
+        refusal: "SOD_VIOLATION",
+        requestedChanges: [
+          { text: "Name the owner", writtenBy: "a@one.example.test", writtenAt: "2026-12-28T10:00:00Z" },
+          { text: "And the network", writtenBy: null, writtenAt: "2026-12-28T11:00:00Z" },
+        ],
+      },
+      {},
+      /Name the owner/,
+    ],
   ])("offer no decision or explain: %s", async (_, changes, task, text) => {
     core("compliance_manager", { "GET /reviews/v-1": review(changes, task) });
     open("/reviews/v-1");
     expect(await screen.findByText(text)).toBeTruthy();
-    expect(screen.queryByRole("radio")).toBeNull();
     await accessible();
+    // Last, because a form would only appear once the passkeys are loaded.
+    expect(screen.queryByRole("radio")).toBeNull();
   });
 
   it("lead to the passkeys when there is none", async () => {

@@ -210,7 +210,11 @@ class AssessmentService {
   }
 
   /** Where the version stands and what may follow ({@code AssessmentProgress}). */
-  record Progress(String state, boolean cancellable, List<NextStep> nextSteps) {
+  record Progress(
+      String state,
+      boolean cancellable,
+      List<NextStep> nextSteps,
+      RequirementStatuses.Results results) {
 
     Progress {
       nextSteps = List.copyOf(nextSteps);
@@ -227,7 +231,7 @@ class AssessmentService {
     String state = row.lifecycleState();
     boolean cancellable = !row.immutable() && !Lifecycle.FINAL.contains(state);
     if (row.immutable() && !Lifecycle.APPROVED.equals(state)) {
-      return new Progress(state, false, List.of());
+      return new Progress(state, false, List.of(), statuses.results(row.versionId()));
     }
     PackCatalogue.Pinned pack = packs.pinned(row.packVersionId()).orElseThrow();
     List<Map<String, String>> unusable =
@@ -252,7 +256,7 @@ class AssessmentService {
           new NextStep(
               to, false, unusable.isEmpty() ? blocking(predicates.evaluate(row, to)) : unusable));
     }
-    return new Progress(state, cancellable, steps);
+    return new Progress(state, cancellable, steps, statuses.results(row.versionId()));
   }
 
   private List<Map<String, String>> completionBlockers(VersionRow row, PackVersion pack) {
@@ -420,9 +424,12 @@ class AssessmentService {
     return summary(store.current(assessmentId).orElseThrow());
   }
 
-  /** Completion (FR-ASM-07): G12, then the version becomes immutable (gate 20). */
+  /**
+   * Completion (FR-ASM-07): G12, then the version becomes immutable (gate 20). {@code seen} is the
+   * fingerprint of the results the person looked at, or null for a client that does not say.
+   */
   @Transactional(propagation = Propagation.MANDATORY)
-  Summary complete(UUID assessmentId, String ifMatch, String assertion) {
+  Summary complete(UUID assessmentId, String seen, String ifMatch, String assertion) {
     UUID me = TenantContextHolder.require().userId().orElseThrow(ApiException::unauthorized);
     visible(assessmentId);
     VersionRow row = store.lockCurrent(assessmentId).orElseThrow(ApiException::notFound);
@@ -436,12 +443,19 @@ class AssessmentService {
                 "requestCompletion",
                 "assessment",
                 assessmentId.toString(),
-                bound(ifMatch),
+                bound(ifMatch, seen),
                 assertion));
     if (!"final_review".equals(row.lifecycleState())) {
       throw ApiException.conflict(
           "LIFECYCLE_NOT_FINAL_REVIEW", "Completion is requested from final_review");
     }
+    // The version row is locked, so no requirement changes from here on.
+    String fingerprint = statuses.results(row.versionId()).fingerprint();
+    if (seen != null && !seen.equals(fingerprint)) {
+      throw ApiException.conflict(
+          "RESULTS_CHANGED", "The results have changed since they were shown");
+    }
+    details.put("resultsFingerprint", fingerprint);
     PackVersion pack = packs.version(row.packVersionId()).orElseThrow();
     List<Map<String, String>> blockers = completionBlockers(row, pack);
     if (!blockers.isEmpty()) {
@@ -795,10 +809,10 @@ class AssessmentService {
   // ---------- Helpers ----------
 
   /** Step-up covers the state completion applies to (If-Match), review L2. */
-  private static Map<String, Object> bound(String ifMatch) {
+  private static Map<String, Object> bound(String ifMatch, String seen) {
     Map<String, Object> body = new LinkedHashMap<>();
     body.put("ifMatch", ifMatch);
-    body.put("request", Map.of());
+    body.put("request", seen == null ? Map.of() : Map.of("resultsFingerprint", seen));
     return body;
   }
 

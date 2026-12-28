@@ -1,0 +1,221 @@
+package com.psc.core.evidence.internal.persistence;
+
+import com.psc.core.shared.persistence.DatabaseRefusals;
+import com.psc.core.shared.persistence.TenantJdbc;
+import com.psc.core.shared.security.TenantContextHolder;
+import com.psc.core.shared.web.ApiException;
+import java.sql.ResultSet;
+import java.sql.SQLException;
+import java.time.LocalDate;
+import java.time.OffsetDateTime;
+import java.util.List;
+import java.util.Optional;
+import java.util.UUID;
+import org.springframework.dao.DataAccessException;
+import org.springframework.stereotype.Component;
+
+/** What people read in evidence (V27). The database keeps its rules independently of this class. */
+@Component
+public class ReadingStore {
+
+  /** The current version of a record, with where its cleaned file is. */
+  public record Source(
+      UUID evidenceId,
+      UUID assessmentId,
+      UUID evidenceVersionId,
+      int versionNo,
+      String objectKey,
+      String sha256,
+      UUID collectedBy) {}
+
+  /** Evidence of a requirement, current versions only. */
+  public record Item(
+      UUID evidenceId,
+      UUID evidenceVersionId,
+      int versionNo,
+      String fileName,
+      String trustLevel,
+      UUID collectedBy,
+      OffsetDateTime createdAt) {}
+
+  /** A reading to store. */
+  public record NewReading(
+      UUID id,
+      UUID evidenceVersionId,
+      UUID versionId,
+      String definitionId,
+      String factKey,
+      List<String> requirementIds,
+      String answersJson,
+      List<String> procedureTypes,
+      LocalDate evidenceDate,
+      UUID recordedBy) {
+
+    public NewReading {
+      requirementIds = List.copyOf(requirementIds);
+      procedureTypes = List.copyOf(procedureTypes);
+    }
+  }
+
+  /** A stored reading; {@code latest} = no later one for the same evidence and definition. */
+  public record Reading(
+      UUID evidenceId,
+      UUID evidenceVersionId,
+      boolean currentVersion,
+      boolean latest,
+      String trustLevel,
+      String definitionId,
+      String factKey,
+      String answersJson,
+      List<String> procedureTypes,
+      LocalDate evidenceDate,
+      UUID recordedBy,
+      OffsetDateTime createdAt) {
+
+    public Reading {
+      procedureTypes = List.copyOf(procedureTypes);
+    }
+
+    /** Whether it counts: superseded versions of a file and superseded readings do not. */
+    public boolean counts() {
+      return currentVersion && latest;
+    }
+  }
+
+  private final TenantJdbc jdbc;
+
+  ReadingStore(TenantJdbc jdbc) {
+    this.jdbc = jdbc;
+  }
+
+  public Optional<Source> source(UUID evidenceId) {
+    return jdbc.sql(
+            "SELECT r.id, r.assessment_id, v.id AS version_id, v.version_no, v.object_key,"
+                + " v.integrity_sha256, v.collected_by FROM evidence_record r"
+                + " JOIN evidence_version v ON v.tenant_id = r.tenant_id"
+                + " AND v.evidence_id = r.id AND v.version_no = r.current_version_no"
+                + " WHERE r.id = :id")
+        .param("id", evidenceId)
+        .query((rs, n) ->
+            new Source(
+                rs.getObject("id", UUID.class),
+                rs.getObject("assessment_id", UUID.class),
+                rs.getObject("version_id", UUID.class),
+                rs.getInt("version_no"),
+                rs.getString("object_key"),
+                rs.getString("integrity_sha256"),
+                rs.getObject("collected_by", UUID.class)))
+        .optional();
+  }
+
+  /** Requirements the evidence is mapped to on the assessment version. */
+  public List<String> mapped(UUID evidenceVersionId, UUID versionId) {
+    return jdbc.sql(
+            "SELECT requirement_id FROM evidence_mapping WHERE evidence_version_id = :e"
+                + " AND version_id = :v ORDER BY requirement_id")
+        .param("e", evidenceVersionId)
+        .param("v", versionId)
+        .query(String.class)
+        .list();
+  }
+
+  public List<Item> evidence(UUID versionId, String requirementId) {
+    return jdbc.sql(
+            "SELECT v.evidence_id, v.id, v.version_no, u.file_name, v.trust_level, v.collected_by,"
+                + " v.created_at FROM evidence_mapping m"
+                + " JOIN evidence_version v ON v.tenant_id = m.tenant_id"
+                + "   AND v.id = m.evidence_version_id"
+                + " JOIN evidence_record r ON r.tenant_id = v.tenant_id AND r.id = v.evidence_id"
+                + "   AND r.current_version_no = v.version_no"
+                + " JOIN evidence_upload u ON u.tenant_id = v.tenant_id AND u.id = v.upload_id"
+                + " WHERE m.version_id = :v AND m.requirement_id = :r"
+                + " ORDER BY v.created_at DESC, v.id")
+        .param("v", versionId)
+        .param("r", requirementId)
+        .query((rs, n) ->
+            new Item(
+                rs.getObject("evidence_id", UUID.class),
+                rs.getObject("id", UUID.class),
+                rs.getInt("version_no"),
+                rs.getString("file_name"),
+                rs.getString("trust_level"),
+                rs.getObject("collected_by", UUID.class),
+                rs.getObject("created_at", OffsetDateTime.class)))
+        .list();
+  }
+
+  public List<Reading> readings(UUID versionId, String requirementId) {
+    return jdbc.sql(
+            "SELECT v.evidence_id, g.evidence_version_id,"
+                + " v.version_no = r.current_version_no AS current_version,"
+                + " NOT EXISTS (SELECT 1 FROM evidence_reading l WHERE l.tenant_id = g.tenant_id"
+                + "   AND l.evidence_version_id = g.evidence_version_id"
+                + "   AND l.version_id = g.version_id AND l.definition_id = g.definition_id"
+                + "   AND l.seq > g.seq) AS latest,"
+                + " v.trust_level, g.definition_id, g.fact_key, g.answers::text AS answers,"
+                + " g.procedure_types, g.evidence_date, g.recorded_by, g.created_at"
+                + " FROM evidence_reading g"
+                + " JOIN evidence_version v ON v.tenant_id = g.tenant_id"
+                + "   AND v.id = g.evidence_version_id"
+                + " JOIN evidence_record r ON r.tenant_id = v.tenant_id AND r.id = v.evidence_id"
+                + " WHERE g.version_id = :v AND :r = ANY (g.requirement_ids) ORDER BY g.seq")
+        .param("v", versionId)
+        .param("r", requirementId)
+        .query((rs, n) -> reading(rs))
+        .list();
+  }
+
+  private static Reading reading(ResultSet rs) throws SQLException {
+    return new Reading(
+        rs.getObject("evidence_id", UUID.class),
+        rs.getObject("evidence_version_id", UUID.class),
+        rs.getBoolean("current_version"),
+        rs.getBoolean("latest"),
+        rs.getString("trust_level"),
+        rs.getString("definition_id"),
+        rs.getString("fact_key"),
+        rs.getString("answers"),
+        List.of((String[]) rs.getArray("procedure_types").getArray()),
+        rs.getObject("evidence_date", LocalDate.class),
+        rs.getObject("recorded_by", UUID.class),
+        rs.getObject("created_at", OffsetDateTime.class));
+  }
+
+  public void insert(NewReading r) {
+    try {
+      jdbc.sql(
+              "INSERT INTO evidence_reading (id, tenant_id, evidence_version_id, version_id,"
+                  + " definition_id, fact_key, requirement_ids, answers, procedure_types,"
+                  + " evidence_date, recorded_by) VALUES (:id, :t, :e, :v, :d, :k,"
+                  + " CAST(:r AS text[]), CAST(:a AS jsonb), CAST(:p AS text[]), :date, :by)")
+          .param("id", r.id())
+          .param("t", TenantContextHolder.require().tenantId())
+          .param("e", r.evidenceVersionId())
+          .param("v", r.versionId())
+          .param("d", r.definitionId())
+          .param("k", r.factKey())
+          .param("r", r.requirementIds().toArray(String[]::new))
+          .param("a", r.answersJson())
+          .param("p", r.procedureTypes().toArray(String[]::new))
+          .param("date", r.evidenceDate())
+          .param("by", r.recordedBy())
+          .update();
+    } catch (DataAccessException e) {
+      String reason = DatabaseRefusals.reason(e).orElseThrow(() -> e);
+      throw switch (reason) {
+        case "version_immutable" ->
+            ApiException.conflict("VERSION_IMMUTABLE", "The assessment version is closed");
+        case "evidence_reading_own" -> own();
+        case "evidence_reading_invalid" ->
+            ApiException.badRequest("INVALID_REQUEST", "The request is not valid");
+        default -> e;
+      };
+    }
+  }
+
+  /** Whoever contributed the evidence may not record what it shows. */
+  public static ApiException own() {
+    return ApiException.forbidden(
+        "EVIDENCE_READING_OWN", "Somebody else has to record what your evidence shows");
+  }
+}

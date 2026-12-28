@@ -24,6 +24,16 @@ const ALLOWED = {
     "internal_assessor",
     "external_assessor",
   ],
+  acceptRequirementConclusion: ["compliance_manager", "internal_assessor", "external_assessor"],
+  requestNewAssessmentVersion: ["org_admin", "compliance_manager", "product_owner", "security_manager"],
+  getEvidenceContent: [
+    "compliance_manager",
+    "security_manager",
+    "product_owner",
+    "internal_assessor",
+    "external_assessor",
+  ],
+  recordEvidenceFacts: ["internal_assessor", "external_assessor"],
   decideReview: [
     "org_admin",
     "compliance_manager",

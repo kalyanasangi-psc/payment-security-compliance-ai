@@ -32,6 +32,21 @@ public interface RequirementStatuses {
   /** Requirement ids whose applicability is still undetermined (lifecycle predicates). */
   List<String> undetermined(UUID versionId, int limit);
 
+  /**
+   * The results of a version as a whole.
+   *
+   * @param fingerprint changes with every change of any requirement status
+   * @param findings number of requirements per finding, in the order of the catalogue
+   */
+  record Results(String fingerprint, java.util.Map<String, Integer> findings) {
+
+    public Results {
+      findings = java.util.Collections.unmodifiableMap(new java.util.LinkedHashMap<>(findings));
+    }
+  }
+
+  Results results(UUID versionId);
+
   /** Every requirement status of a version in catalogue order ({@code requirementStatus}). */
   List<java.util.Map<String, Object>> export(UUID versionId, int versionNo);
 }

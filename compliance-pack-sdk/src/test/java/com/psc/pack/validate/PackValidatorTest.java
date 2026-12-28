@@ -63,6 +63,40 @@ class PackValidatorTest {
         .anySatisfy(i -> assertThat(i.message()).contains("duplicate evidence definition"));
   }
 
+  /** Changes the first definition, which asks {@code evidence.encryption_config.encrypted}. */
+  private static List<Issue> withQuestions(java.util.function.Consumer<ObjectNode> change)
+      throws Exception {
+    return validator.validate(
+        TestPacks.edit(
+            sds1,
+            "evidence-definitions.json",
+            r -> {
+              change.accept((ObjectNode) r.path("definitions").get(0));
+              return r;
+            }),
+        TestPacks.register());
+  }
+
+  @Test
+  void aQuestionIsUsedByASufficiencyRuleAndAskedOnce() throws Exception {
+    ObjectNode question = tools.jackson.databind.json.JsonMapper.shared().createObjectNode();
+    question.put("fact", "encrypted").put("type", "boolean").put("text", "Is it encrypted?");
+    assertThat(withQuestions(d -> d.withArray("questions").add(question.deepCopy())))
+        .anySatisfy(i -> assertThat(i.message()).contains("duplicate question"));
+    assertThat(
+            withQuestions(
+                d -> d.withArray("questions").add(question.deepCopy().put("fact", "other"))))
+        .anySatisfy(i -> assertThat(i.message()).contains("no evidence_sufficiency rule uses"));
+    assertThat(withQuestions(d -> d.remove("factKey")))
+        .anySatisfy(i -> assertThat(i.message()).contains("need a factKey"));
+    assertThat(
+            withQuestions(
+                d -> d.withArray("questions").add(question.deepCopy().put("type", "text"))))
+        .anySatisfy(i -> assertThat(i.code()).isEqualTo("SCHEMA"));
+    // Packs without questions stay valid.
+    assertThat(withQuestions(d -> d.remove("questions"))).isEmpty();
+  }
+
   @Test
   void blockedOrUnknownSourcesAreRejected() throws Exception {
     PackContent pci =
