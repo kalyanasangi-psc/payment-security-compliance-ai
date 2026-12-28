@@ -506,13 +506,15 @@ paths:
       tags: [assessments]
       operationId: listAssessments
       x-authz: { action: listAssessments, resource: assessments, listener: customer, scope: active-tenant + membership scope, stepUp: false, sod: 'none' }
-      parameters: [ { $ref: '#/components/parameters/Limit' }, { $ref: '#/components/parameters/Cursor' } ]
+      description: With organizationId, only that organization's assessments; an organization outside the caller's scope is 404.
+      parameters: [ { name: organizationId, in: query, schema: { type: string, format: uuid } }, { $ref: '#/components/parameters/Limit' }, { $ref: '#/components/parameters/Cursor' } ]
       responses:
         '200':
           description: Assessments visible in the caller's scope
           content:
             application/json:
               schema: { $ref: '#/components/schemas/AssessmentPage' }
+        '404': { $ref: '#/components/responses/NotFound' }
     post:
       tags: [assessments]
       operationId: createAssessment
@@ -2180,13 +2182,14 @@ components:
               message: { type: string }
     Membership:
       type: object
-      required: [membershipId, tenantName, kind, roles, validTo]
+      required: [membershipId, tenantName, kind, roles, validTo, active]
       properties:
         membershipId: { type: string, format: uuid }
         tenantName: { type: string }
         kind: { enum: [member, external_assessor, lab, partner, support] }
         roles: { type: array, items: { type: string } }
         validTo: { type: [string, 'null'], format: date-time }
+        active: { type: boolean, description: True for the membership this session is using }
     WebAuthnCredential:
       type: object
       required: [credentialId, status, createdAt]

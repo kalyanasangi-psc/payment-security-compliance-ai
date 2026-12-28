@@ -122,6 +122,7 @@ public class ToolListener implements WebServerFactoryCustomizer<TomcatServletWeb
   @Override
   public void customize(TomcatServletWebServerFactory factory) {
     if (connector != null) {
+      AdminListener.bindLike(factory, connector);
       factory.addAdditionalConnectors(connector);
     }
   }

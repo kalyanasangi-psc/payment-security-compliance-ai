@@ -31,7 +31,17 @@ public class AdminListener implements WebServerFactoryCustomizer<TomcatServletWe
 
   @Override
   public void customize(TomcatServletWebServerFactory factory) {
+    AdminListener.bindLike(factory, connector);
     factory.addAdditionalConnectors(connector);
+  }
+
+  /**
+   * Every listener uses {@code server.address}, so a loopback-only Core has no open second port.
+   */
+  static void bindLike(TomcatServletWebServerFactory factory, Connector connector) {
+    if (factory.getAddress() != null) {
+      connector.setProperty("address", factory.getAddress().getHostAddress());
+    }
   }
 
   /** The bound port (resolved after start-up; tests use port 0). */

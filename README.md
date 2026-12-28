@@ -24,16 +24,21 @@ make ci
 
 `make ci` runs lint, tests, secret scan, SAST, SCA/config scan, licence gate, SBOM generation and the Mermaid render check. The `Jenkinsfile` runs the same targets. Synthetic data only (CLAUDE.md §6).
 
-## Running Core locally (increment 1.2)
-
-Synthetic data and local-only credentials only.
+## Running it locally
 
 ```bash
-colima start && docker compose up -d
+make local
 ```
 
-```bash
-cd backend && PSC_DB_URL=jdbc:postgresql://127.0.0.1:5432/psc PSC_DB_APP_PASSWORD=psc_app_local_only PSC_DB_OWNER_PASSWORD=psc_owner_local_only PSC_DB_EVENTS_PASSWORD=psc_events_local_only PSC_OIDC_CLIENT_ID=psc-core-local PSC_OIDC_CLIENT_SECRET=local-only PSC_OIDC_ISSUER_URI=http://localhost:8090/local PSC_CRYPTO_MODE=local-dev PSC_IDENTITY_IDP_RESOLUTION=issuer-claim ./gradlew bootRun
-```
+Then open <http://localhost:5173> in Chrome, Edge or Firefox and choose a sample person. The command starts the database, the sign-in, Core and the portal, all on `127.0.0.1` only, with two invented companies and the two synthetic sample packs. Ctrl+C stops Core and the portal.
 
-Tenants, identity providers and invitations are inserted as fixtures until the admin APIs exist (see `backend/src/test/java/com/psc/core/support/Fixtures.java`). The mock IdP login page accepts any subject; put `{"idp":"<idp_key>","email":"…","email_verified":true}` in the claims box. The session cookie is `Secure`, so browsers send it only over HTTPS or to `localhost`.
+| Command | Does |
+|---|---|
+| `make local-stop` | Stops the containers as well; the data stays |
+| `make local-reset` | Deletes the local database and the local signing key, after asking. Needed when a sample pack or an already applied migration changed |
+| `make local-check` | The same start with throw-away data, then a test through the portal's address |
+
+- Enter synthetic data only. The signing key, packs and logs are in `~/.local/state/psc-local`, outside the source; all checkouts on a machine share them and the database.
+- Safari does not keep the session over plain `http://localhost`.
+- Not there yet: evidence, scope, findings, reports, AI, passkeys, invitations. The evidence and AI services do not start with this command yet.
+- The sample companies are written straight to the database, so their creation is not in the audit trail. What you do in the portal is.

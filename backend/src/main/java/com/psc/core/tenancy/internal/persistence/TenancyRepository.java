@@ -36,6 +36,19 @@ public class TenancyRepository implements com.psc.core.tenancy.ProductDirectory 
         .optional();
   }
 
+  @Override
+  public Optional<java.util.Set<UUID>> productsOfOrganization(UUID organizationId) {
+    if (!organizationExists(organizationId)) {
+      return Optional.empty();
+    }
+    return Optional.of(
+        java.util.Set.copyOf(
+            jdbc.sql("SELECT id FROM product WHERE organization_id = :o")
+                .param("o", organizationId)
+                .query(UUID.class)
+                .list()));
+  }
+
   /** Organization row. */
   public record Organization(UUID organizationId, String name) {}
 

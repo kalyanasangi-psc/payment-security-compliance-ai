@@ -6,6 +6,25 @@
 | Version | 0.1 · 2026-11-30 |
 | Sources | P14-S68 (phases), PRD §8, RELEASE_GATES §3, Checkpoint A (C-04, U-04), SD-01 |
 
+## 0. Order of work since 2026-12-28
+
+The product owner decided that the product runs locally first; AWS work is paused, and what is merged stays. Milestones, each with one plan approval (the phases below keep their scope and exit gates):
+
+| Milestone | Content |
+|---|---|
+| M0 | Local start with one command, first portal screens |
+| M1 | Evidence: upload, scan, accept or reject, requests |
+| M2 | Assessment work: requirements, scope, reviews, passkey approvals |
+| M3 | Findings and reports |
+| M4 | AI assistance |
+| M5 | Knowledge search, metering, notifications, administration screens |
+| M6 | Automated evidence |
+| M7 | Security testing against a local practice target |
+| M8 | AWS go-live |
+| M9 | Multi-standard, assessor portal, billing |
+
+These local milestones are not the milestones M1–M9 of §2, which stay the commercial ones.
+
 ## 1. Phases
 
 | Phase | Scope (summary) | Duration (range) | Depends on | Exit |

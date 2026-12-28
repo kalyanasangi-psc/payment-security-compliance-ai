@@ -27,10 +27,12 @@ SBOM_DIR := build/sbom
 CLAMAV_IMAGE = $(shell sed -n 's/^ *image: *\([^ ]*clamav[^ ]*@sha256:[0-9a-f]*\) *$$/\1/p' compose.yaml)
 DEMO_CLAMD_PORT ?= 13310
 
-.PHONY: help bootstrap ocr-check lint test packs infra-check iac-check db-settings-check secrets sast sca licences sbom docs-check ci parser-image parser-image-hashes clean audit-verify provenance-verify pipeline-demo
+.PHONY: help bootstrap ocr-check lint test packs infra-check iac-check db-settings-check secrets sast sca licences sbom docs-check ci parser-image parser-image-hashes clean audit-verify provenance-verify pipeline-demo local local-stop local-reset local-check
 
 help:
 	@echo "bootstrap  install hooks and dependencies"
+	@echo "local      run the product on this machine with sample data: http://localhost:5173"
+	@echo "local-stop | local-reset | local-check  stop it | delete its data (asks) | test it with throw-away data"
 	@echo "packs      psc-pack test/compat and bundle every synthetic pack"
 	@echo "ocr-check  Tesseract 5 with eng is installed (required by the evidence tests)"
 	@echo "infra-check  infrastructure policy linters and their self-tests (no cloud access)"
@@ -48,6 +50,7 @@ bootstrap:
 	cd frontend && $(NPM) ci --no-fund --no-audit
 	cd tools/docs && $(NPM) ci --no-fund --no-audit
 	cd tools/licence-gate && $(NPM) ci --no-fund --no-audit
+	cd tools/api-types && $(NPM) ci --no-fund --no-audit
 
 # Tesseract 5 with the eng traineddata runs OCR in the evidence parse stage (ADR-0010 amd. 4).
 # Local: brew install tesseract. CI: pinned tesseract-ocr packages (.github/workflows/ci.yml).
@@ -60,7 +63,8 @@ lint:
 	cd backend && ./gradlew --quiet spotlessCheck checkstyleMain checkstyleTest
 	$(SDK_GRADLE) spotlessCheck checkstyleMain checkstyleTest
 	for s in $(PY_SERVICES); do (cd $$s && $(UV) run ruff check . && $(UV) run ruff format --check . && $(UV) run mypy src) || exit 1; done
-	cd frontend && $(NPM) run --silent typecheck && $(NPM) run --silent lint
+	cd tools/api-types && $(NPM) run --silent check
+	cd frontend && $(NPM) run --silent typecheck && $(NPM) run --silent lint && $(NPM) run --silent build -- --logLevel warn
 	$(UV) tool run ruff check ci-cd/scripts && $(UV) tool run ruff format --check ci-cd/scripts
 
 test:
@@ -135,7 +139,7 @@ sca:
 licences:
 	cd backend && ./gradlew --quiet cyclonedxBom
 	$(SDK_GRADLE) cyclonedxBom
-	python3 -I ci-cd/scripts/licence_gate.py frontend tools/docs tools/licence-gate --python $(PY_SERVICES) --cyclonedx backend/build/reports/cyclonedx/application.cdx.json compliance-pack-sdk/build/reports/cyclonedx/bom.json
+	python3 -I ci-cd/scripts/licence_gate.py frontend tools/docs tools/licence-gate tools/api-types --python $(PY_SERVICES) --cyclonedx backend/build/reports/cyclonedx/application.cdx.json compliance-pack-sdk/build/reports/cyclonedx/bom.json
 
 sbom:
 	mkdir -p $(SBOM_DIR)
@@ -209,6 +213,19 @@ pipeline-demo:
 	  -v $(CURDIR)/evidence-collection/clamav/clamd.conf:/etc/clamav/clamd.conf:ro $(CLAMAV_IMAGE)); \
 	trap '$(DOCKER) kill '"$$cid"' >/dev/null' EXIT; \
 	cd evidence-collection && $(UV) run python -I -m psc_evidence.pipeline.demo --clamd 127.0.0.1:$(DEMO_CLAMD_PORT) --wait 300
+
+# The product on this machine, with synthetic data (tools/local; README, "Running it locally").
+local:
+	@tools/local/local.sh start
+
+local-stop:
+	@tools/local/local.sh stop
+
+local-reset:
+	@tools/local/local.sh reset
+
+local-check:
+	@tools/local/local.sh check
 
 clean:
 	rm -rf build backend/build compliance-pack-sdk/build frontend/dist

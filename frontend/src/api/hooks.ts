@@ -1,0 +1,116 @@
+import { useCallback, useEffect, useRef, useState } from "react";
+import { ApiError, get, post } from "./client";
+
+export type Loaded<T> =
+  | { status: "loading" }
+  | { status: "failed"; error: ApiError; reload: () => void }
+  | { status: "ready"; data: T; reload: () => void };
+
+function asApiError(error: unknown): ApiError {
+  return error instanceof ApiError ? error : new ApiError(0, "UNEXPECTED", "Something went wrong.");
+}
+
+/**
+ * Loads `path`; `reload` loads it again, and what is shown stays until the new answer is there, so
+ * that nobody loses their place. An answer for an earlier path is ignored.
+ */
+export function useLoad<T>(path: string): Loaded<T> {
+  const [round, setRound] = useState(0);
+  const key = `${String(round)} ${path}`;
+  const [result, setResult] = useState<{ key: string; path?: string; data?: T; error?: ApiError }>({ key: "" });
+  useEffect(() => {
+    const abort = new AbortController();
+    get<T>(path, abort.signal).then(
+      (data) => {
+        if (!abort.signal.aborted) setResult({ key, path, data });
+      },
+      (error: unknown) => {
+        if (!abort.signal.aborted) setResult({ key, path, error: asApiError(error) });
+      },
+    );
+    return () => {
+      abort.abort();
+    };
+  }, [key, path]);
+  const reload = useCallback(() => {
+    setRound((n) => n + 1);
+  }, []);
+  if (result.key !== key && (result.path !== path || result.error)) return { status: "loading" };
+  if (result.error) return { status: "failed", error: result.error, reload };
+  return { status: "ready", data: result.data as T, reload };
+}
+
+interface Page<T> {
+  items: T[];
+  nextCursor?: string | null;
+}
+
+export interface Pages<T> {
+  first: Loaded<Page<T>>;
+  items: T[];
+  more: (() => void) | undefined;
+  loadingMore: boolean;
+  moreError: ApiError | undefined;
+}
+
+/** A list Core serves in pages; `more` is undefined on the last one. */
+export function usePages<T>(path: string): Pages<T> {
+  const first = useLoad<Page<T>>(path);
+  const start = first.status === "ready" ? first.data : undefined;
+  const [rest, setRest] = useState<{ of: Page<T> | undefined; items: T[]; next: string | null }>({
+    of: undefined,
+    items: [],
+    next: null,
+  });
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [moreError, setMoreError] = useState<ApiError>();
+  // Pages loaded for an earlier list do not belong to this one.
+  const mine = rest.of === start && start !== undefined;
+  const loaded = mine ? rest.items : [];
+  const next = mine ? rest.next : (start?.nextCursor ?? null);
+  const more = async (cursor: string) => {
+    setLoadingMore(true);
+    setMoreError(undefined);
+    try {
+      const joiner = path.includes("?") ? "&" : "?";
+      const page = await get<Page<T>>(`${path}${joiner}cursor=${encodeURIComponent(cursor)}`);
+      setRest({ of: start, items: [...loaded, ...page.items], next: page.nextCursor ?? null });
+    } catch (error) {
+      setMoreError(asApiError(error));
+    } finally {
+      setLoadingMore(false);
+    }
+  };
+  return {
+    first,
+    items: [...(start?.items ?? []), ...loaded],
+    more: next === null ? undefined : () => void more(next),
+    loadingMore,
+    moreError,
+  };
+}
+
+/** Sends a form. The same content sent again after a failure keeps its idempotency key. */
+export function useSubmit<T>(path: string, done: (created: T) => void) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<ApiError>();
+  const last = useRef<{ content: string; key: string } | undefined>(undefined);
+  const submit = async (body: unknown) => {
+    const content = `${path} ${JSON.stringify(body)}`;
+    if (last.current?.content !== content) {
+      last.current = { content, key: crypto.randomUUID() };
+    }
+    setBusy(true);
+    setError(undefined);
+    try {
+      const created = await post<T>(path, body, last.current.key);
+      last.current = undefined;
+      setBusy(false);
+      done(created);
+    } catch (failure) {
+      setBusy(false);
+      setError(asApiError(failure));
+    }
+  };
+  return { submit, busy, error };
+}

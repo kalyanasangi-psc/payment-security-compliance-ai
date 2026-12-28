@@ -177,3 +177,13 @@ the image ourselves, not handing it to customers.**
 | libbz2, libpng, libjpeg-turbo, tiff, leptonica | bzip2, PNG Reference Library 2, IJG with BSD-3-Clause and Zlib, libtiff, BSD-2-Clause | Permissive; exceptions because the gate does not know the names. Texts read in the packages' headers or upstream |
 | ca-certificates-bundle | MPL-2.0 AND MIT | Allowed with notice |
 | The other 19 (Python, OpenSSL, musl, Tesseract and others) | MIT, BSD, Apache-2.0, PSF-2.0, Zlib | Allowed |
+
+## 12. Libraries of the portal (2026-12-28)
+
+Approved by the product owner with the plan for the local start.
+
+| Package | Version | Licence | Use | Status |
+|---|---|---|---|---|
+| react-router | 8.5.5 | MIT | Portal, delivered to browsers | Allowed |
+| axe-core | 4.14.1 | MPL-2.0 | Accessibility tests only | Allowed with notice |
+| openapi-typescript | 7.13.0 | MIT | Development only (`tools/api-types`) | Allowed |

@@ -1,0 +1,92 @@
+import { vi } from "vitest";
+
+export interface Call {
+  method: string;
+  path: string;
+  headers: Headers;
+  body: unknown;
+}
+type Answer = { status?: number; json?: unknown } | "unreachable" | "never" | "page";
+type Handler = Answer | ((call: Call) => Answer);
+
+/** Stands in for Core: answers by "METHOD /path" (without /api/v1) and records every call. */
+export function fakeCore(routes: Record<string, Handler>) {
+  const calls: Call[] = [];
+  const all: Record<string, Handler> = { "GET /auth/csrf": { json: { token: "csrf-1" } }, ...routes };
+  vi.stubGlobal("fetch", (url: string, init: RequestInit = {}): Promise<Response> => {
+    const path = url.replace("/api/v1", "");
+    const method = init.method ?? "GET";
+    const call: Call = {
+      method,
+      path,
+      headers: new Headers(init.headers),
+      body: typeof init.body === "string" ? JSON.parse(init.body) : undefined,
+    };
+    calls.push(call);
+    const handler = all[`${method} ${path}`];
+    const answer = typeof handler === "function" ? handler(call) : (handler ?? { status: 404 });
+    if (answer === "unreachable") return Promise.reject(new TypeError("network"));
+    if (answer === "never") return new Promise(() => undefined);
+    if (answer === "page") return Promise.resolve(new Response("<html>", { status: 200 }));
+    const status = answer.status ?? 200;
+    if (status === 204) return Promise.resolve(new Response(null, { status }));
+    const type = status >= 400 ? "application/problem+json" : "application/json";
+    return Promise.resolve(
+      new Response(JSON.stringify(answer.json ?? {}), { status, headers: { "Content-Type": type } }),
+    );
+  });
+  return { calls, routes: all, posts: (path: string) => calls.filter((c) => c.method === "POST" && c.path === path) };
+}
+
+/** The session now belongs to the other company, as after a sign-in in another tab. */
+export const SWITCHED = {
+  json: [{ membershipId: "m-0", tenantName: "Other company", kind: "member", roles: ["org_admin"], validTo: null, active: true }],
+};
+
+export function member(...roles: string[]) {
+  return {
+    "GET /me/memberships": {
+      json: [
+        { membershipId: "m-0", tenantName: "Other company", kind: "partner", roles: ["org_admin"], validTo: null, active: false },
+        { membershipId: "m-1", tenantName: "Sample company", kind: "member", roles, validTo: null, active: true },
+      ],
+    },
+  };
+}
+
+export const ORG = "0f000000-0000-4000-8000-000000000001";
+export const ASSESSMENT = {
+  assessmentId: "a-1",
+  environmentId: "e-1",
+  name: "Yearly check",
+  currentVersionNo: 1,
+  lifecycleState: "gap_analysis",
+  packs: [{ packId: "sds-1", packVersion: "0.1.0", advisory: false, integrityFailed: false }],
+  immutable: false,
+  etag: '"av-1-1"',
+};
+export const COVERAGE = {
+  totalRequirements: 7,
+  applicable: 3,
+  notApplicable: 1,
+  conditionallyApplicable: 0,
+  undetermined: 3,
+  unassessed: 5,
+  outstandingGaps: 2,
+  label: "internal_readiness_not_official_score",
+};
+export const LISTS = {
+  "GET /organizations": { json: { items: [{ organizationId: ORG, name: "Europe" }], nextCursor: null } },
+  "GET /organizations?limit=200": { json: { items: [{ organizationId: ORG, name: "Europe" }], nextCursor: null } },
+  [`GET /assessments?organizationId=${ORG}`]: { json: { items: [ASSESSMENT], nextCursor: null } },
+  [`GET /organizations/${ORG}/products`]: { json: { items: [{ productId: "p-1", name: "Checkout" }] } },
+  "GET /products/p-1/environments": { json: [{ environmentId: "e-1", name: "Live", kind: "production" }] },
+  "GET /packs": {
+    json: [
+      { packId: "sds-1", name: "Sample standard", versions: [{ version: "0.1.0", state: "published", advisories: [] }] },
+      { packId: "old", name: "Withdrawn standard", versions: [{ version: "1", state: "withdrawn", advisories: [] }] },
+    ],
+  },
+  "GET /assessments/a-1": { json: ASSESSMENT },
+  "GET /assessments/a-1/coverage": { json: COVERAGE },
+};

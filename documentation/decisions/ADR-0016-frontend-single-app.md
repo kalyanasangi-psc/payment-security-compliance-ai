@@ -10,4 +10,5 @@
 **Compliance.** Report labels and readiness disclaimers rendered consistently.
 **Cost.** One codebase.
 **Requirement impact.** NFR-UX-01, FR-ADM-01.
+**Note 2026-12-28 (approved with the plan for the local start).** The first screens use native HTML elements and one style sheet, without a component library; the choice is made when tables and review screens need more. Page addresses: `react-router` (MIT). Types come from `openapi-core.yaml` through `openapi-typescript` (MIT, development only, in `tools/api-types` because it needs an older TypeScript); `make lint` fails when they are out of date. Accessibility checks: `axe-core` (MPL-2.0, tests only).
 **Consequences.** Code-splitting so assessor/admin code is not loaded for customer users.

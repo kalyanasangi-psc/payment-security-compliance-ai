@@ -7,6 +7,7 @@ import com.psc.core.support.Fixtures;
 import com.psc.core.support.Fixtures.Tenant;
 import com.psc.core.support.IntegrationTest;
 import com.psc.core.support.Json;
+import com.psc.core.support.OpenApiSchemas;
 import com.psc.core.support.Passkey;
 import com.psc.core.support.ReleaseGate;
 import com.psc.core.support.Users;
@@ -106,6 +107,8 @@ class MembershipGuestTest extends IntegrationTest {
     assertThat(accepted.statusCode()).as(accepted.body()).isEqualTo(201);
     String membershipId = Json.read(accepted.body()).path("membershipId").asString();
 
+    // The new membership is listed but not in use before the switch.
+    assertThat(activeMemberships(guest.browser())).hasSize(1).doesNotContain(membershipId);
     String switchBody = "{\"membershipId\":\"" + membershipId + "\"}";
     HttpResponse<String> switchNoStepUp =
         guest.browser().post("/api/v1/auth/active-membership", switchBody, Map.of());
@@ -122,6 +125,7 @@ class MembershipGuestTest extends IntegrationTest {
     assertThat(switched.statusCode()).as(switched.body()).isEqualTo(204);
     guest.browser().forgetCsrf();
     assertThat(guest.browser().get("/api/v1/organizations").body()).contains(hostOrg);
+    assertThat(activeMemberships(guest.browser())).containsExactly(membershipId);
     assertThat(
             Fixtures.count(
                 "SELECT count(*) FROM psc.audit_event WHERE tenant_id = ? AND action IN"
@@ -269,6 +273,17 @@ class MembershipGuestTest extends IntegrationTest {
                         ownMembership,
                         "{}")));
     assertThat(Json.read(selfRevoke.body()).path("code").asString()).isEqualTo("SELF_REVOKE");
+  }
+
+  private static java.util.List<String> activeMemberships(Browser browser) {
+    java.util.List<String> active = new java.util.ArrayList<>();
+    for (var m : Json.read(browser.get("/api/v1/me/memberships").body())) {
+      OpenApiSchemas.assertValid("Membership", m);
+      if (m.path("active").asBoolean()) {
+        active.add(m.path("membershipId").asString());
+      }
+    }
+    return active;
   }
 
   @Test

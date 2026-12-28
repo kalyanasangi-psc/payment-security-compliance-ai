@@ -78,11 +78,15 @@ class AssessmentController {
   @Authz("listAssessments")
   @Transactional(readOnly = true)
   public AssessmentPage listAssessments(
+      @RequestParam(required = false) UUID organizationId,
       @RequestParam(required = false) Integer limit,
       @RequestParam(required = false) String cursor) {
     int size = Cursors.limit(limit);
     UUID after = Cursors.decodeUuid(cursor).orElse(null);
-    List<VersionRow> rows = assessments.list(after, size + 1);
+    List<VersionRow> rows =
+        organizationId == null
+            ? assessments.list(after, size + 1)
+            : assessments.listOfOrganization(organizationId, after, size + 1);
     String next = null;
     if (rows.size() > size) {
       next = Cursors.encode(rows.get(size - 1).assessmentId().toString());
