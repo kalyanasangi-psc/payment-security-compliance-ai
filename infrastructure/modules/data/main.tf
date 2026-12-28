@@ -161,10 +161,10 @@ resource "aws_db_instance" "this" {
   port                   = local.port
   ca_cert_identifier     = "rds-ca-rsa2048-g1" # the one AWS offers in every region
 
-  # For emergencies only. AWS creates and changes the password, and it never enters our state.
+  # For the setup job and emergencies only. AWS creates and changes the password, and it never enters our state.
   username                    = "psc_master"
   manage_master_user_password = true
-  # The audit batcher logs in with its AWS role (ADR-0017 amendment 6). How the other programs log in is not decided.
+  # Every program of Core logs in with its AWS role (ADR-0024 rev 6). How the AI service does is not decided.
   iam_database_authentication_enabled = each.key == "business"
 
   backup_retention_period   = 35 # the most AWS allows, and our limit for deletion (ADR-0024)

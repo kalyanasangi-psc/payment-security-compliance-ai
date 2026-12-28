@@ -1,4 +1,4 @@
-package com.psc.core.audit.internal.merkle;
+package com.psc.core.shared.persistence;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatIllegalArgumentException;
@@ -18,11 +18,7 @@ class AwsDatabaseTest {
   private static final String TLS = "?sslmode=verify-full&sslrootcert=/etc/psc/rds-ca.pem";
 
   private static AwsDatabase parse(String url) {
-    return parse(url, "psc-cell-12-prod-audit-anchors-eu-north-1-a1b2c3d4");
-  }
-
-  private static AwsDatabase parse(String url, String bucket) {
-    return AwsDatabase.of(Map.of("PSC_DB_URL", url, "PSC_AUDIT_ANCHOR_BUCKET", bucket));
+    return AwsDatabase.of(Map.of("PSC_DB_URL", url));
   }
 
   @Test
@@ -38,23 +34,10 @@ class AwsDatabaseTest {
         .isFalse();
   }
 
-  @ParameterizedTest
-  @ValueSource(
-      strings = {
-        "psc-cell-1-prod-audit-anchors-eu-north-1-a1b2c3d4",
-        "psc-cell-12-dev-audit-anchors-eu-north-1-a1b2c3d4",
-        "psc-cell-12-prod-evidence-eu-north-1-a1b2c3d4"
-      })
-  void theArchiveMustBeOfTheSameCell(String bucket) {
-    assertThatIllegalArgumentException()
-        .isThrownBy(() -> parse("jdbc:postgresql://" + HOST + ":5432/psc" + TLS, bucket))
-        .withMessageContaining("same cell");
-  }
-
   @Test
   void nothingReplacesTheCheckOfTheServer() {
     AwsDatabase database = parse("jdbc:postgresql://" + HOST + ":5432/psc" + TLS);
-    assertThat(database.properties("psc_audit", "t", Map.of("socketFactory", "x")))
+    assertThat(database.properties("psc_audit", "t", "test", Map.of("socketFactory", "x")))
         .containsEntry("sslmode", "verify-full")
         .containsEntry("sslrootcert", "/etc/psc/rds-ca.pem")
         .containsEntry("gssEncMode", "disable")
@@ -64,7 +47,7 @@ class AwsDatabaseTest {
             "sslmode", "sslrootcert", "gssEncMode", "user", "sslfactory", "sslhostnameverifier")) {
       assertThatIllegalArgumentException()
           .as(key)
-          .isThrownBy(() -> database.properties("psc_audit", "t", Map.of(key, "x")));
+          .isThrownBy(() -> database.properties("psc_audit", "t", "test", Map.of(key, "x")));
     }
     assertThat(AwsDatabase.Access.workload().transport()).isEmpty();
   }

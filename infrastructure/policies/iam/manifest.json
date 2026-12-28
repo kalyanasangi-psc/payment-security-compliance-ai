@@ -4,6 +4,7 @@
     "core_account_id",
     "database_resource_id",
     "eks_cluster_arn",
+    "master_secret_arn",
     "name",
     "parser_vpc_id",
     "region",
@@ -24,6 +25,11 @@
       "name": "psc-audit-batcher",
       "trust": "audit-batcher-trust.json",
       "permissions": "audit-batcher.json"
+    },
+    {
+      "name": "psc-database-setup",
+      "trust": "database-setup-trust.json",
+      "permissions": "database-setup.json"
     }
   ]
 }

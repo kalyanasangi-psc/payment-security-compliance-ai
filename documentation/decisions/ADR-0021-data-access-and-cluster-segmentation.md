@@ -29,3 +29,6 @@
 **Note · 2026-12-25.** The parser tasks have a VPC of their own with an allowlist for DNS (ADR-0010 amendment 13). The DNS allowlist for the core VPC stays open (THREAT_MODEL TM-60).
 
 **Rev 3 · 2026-11-30 (verified behaviour).** NetworkPolicy and security groups for pods are supported together only when the VPC CNI runs with `POD_SECURITY_GROUP_ENFORCING_MODE=standard`; the default strict mode routes pod traffic so it is not subject to network-policy enforcement. The clusters therefore use **standard** mode and a VPC CNI version at or above the minimum the EKS user guide lists for network policy; the reachability gate verifies that NetworkPolicy is enforced for SG-for-pods pods.
+
+**Rev 4 · 2026-12-28 (how programs log in, D-30; approved by the product owner).** On AWS every program that may use the business database logs in with its own AWS role, as its own database user, and has no password. A login token is
+valid for 15 minutes; the connection it opened stays. The users, their limits and the job that creates them are in ADR-0024 rev 6. The audit batcher does this already; the others follow with their code. How the AI service logs in to the checkpoint database is open.

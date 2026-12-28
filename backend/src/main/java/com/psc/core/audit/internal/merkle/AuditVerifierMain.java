@@ -1,5 +1,8 @@
 package com.psc.core.audit.internal.merkle;
 
+import com.psc.core.shared.dlp.CommandLogging;
+import com.psc.core.shared.persistence.AwsDatabase;
+import com.psc.core.shared.persistence.AwsWorkload;
 import java.io.IOException;
 import java.io.PrintStream;
 import java.nio.file.Path;
@@ -73,12 +76,12 @@ public final class AuditVerifierMain {
     report.put("tool", "audit-verifier");
     try {
       String user = env.getOrDefault("PSC_DB_AUDIT_VERIFIER_USER", "psc_audit_verifier");
-      String password = AnchorStores.required(env, "PSC_DB_AUDIT_VERIFIER_PASSWORD");
+      String password = AwsWorkload.required(env, "PSC_DB_AUDIT_VERIFIER_PASSWORD");
       AuditBatcher.Connections connections;
       if (AnchorStores.isS3(env)) {
         // Its password would open a copy too, so a report names the address it verified.
-        AwsDatabase database = AwsDatabase.of(env);
-        connections = () -> database.connect(user, password, transport);
+        AwsDatabase database = AnchorStores.database(env);
+        connections = () -> database.connect(user, password, "psc-audit-verifier", transport);
         report.put("database", database.host());
       } else {
         String url = AnchorStores.databaseUrl(env);
@@ -97,7 +100,7 @@ public final class AuditVerifierMain {
               .toAbsolutePath()
               .normalize()
               .startsWith(
-                  Path.of(AnchorStores.required(env, AnchorStores.DIR))
+                  Path.of(AwsWorkload.required(env, AnchorStores.DIR))
                       .toAbsolutePath()
                       .normalize())) {
         throw new IllegalArgumentException("the approver registry lies inside the anchor store");

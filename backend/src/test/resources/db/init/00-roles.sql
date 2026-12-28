@@ -26,20 +26,10 @@ CREATE ROLE psc_audit_restore LOGIN PASSWORD 'psc_audit_restore_local_only' NOSU
 GRANT USAGE ON SCHEMA psc TO psc_audit_restore;
 ALTER ROLE psc_audit_restore SET search_path = psc;
 ALTER ROLE psc_audit_restore SET timezone = 'UTC';
-ALTER ROLE psc_audit_restore SET statement_timeout = '4min';
-ALTER ROLE psc_audit_restore SET lock_timeout = '10s';
--- Bounded batcher statements and locks (review 1.3b L1).
-ALTER ROLE psc_audit SET statement_timeout = '4min';
-ALTER ROLE psc_audit SET lock_timeout = '10s';
--- An idle transaction must not hold back the audit snapshot horizon (review 1.3b H1). Production
--- sets the same in IaC; max_prepared_transactions stays 0 (the PostgreSQL default).
-ALTER ROLE psc_app SET idle_in_transaction_session_timeout = '60s';
-
 -- Admin listener (ADR-0034): the only role with access to operator and admin tables.
 CREATE ROLE psc_admin LOGIN PASSWORD 'psc_admin_local_only' NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS;
 GRANT USAGE ON SCHEMA psc TO psc_admin;
 ALTER ROLE psc_admin SET search_path = psc;
-ALTER ROLE psc_admin SET idle_in_transaction_session_timeout = '60s';
 
 -- Outbox relay and local event queue (ADR-0002 local implementation, V22): executes the relay and
 -- queue definers only; no table privileges. psc_app keeps only the consumers' ledger definer.
@@ -47,7 +37,6 @@ CREATE ROLE psc_events LOGIN PASSWORD 'psc_events_local_only' NOSUPERUSER NOCREA
 GRANT USAGE ON SCHEMA psc TO psc_events;
 ALTER ROLE psc_events SET search_path = psc;
 ALTER ROLE psc_events SET timezone = 'UTC';
-ALTER ROLE psc_events SET idle_in_transaction_session_timeout = '30s';
 
 -- Evidence provenance check (release gate 7, V24). psc_provenance_reader (NOLOGIN) owns the facts
 -- definer and holds column-level SELECT on the evidence metadata it reads, under its own RLS
@@ -61,5 +50,42 @@ CREATE ROLE psc_provenance_verifier LOGIN PASSWORD 'psc_provenance_verifier_loca
 GRANT USAGE ON SCHEMA psc TO psc_provenance_verifier;
 ALTER ROLE psc_provenance_verifier SET search_path = psc;
 ALTER ROLE psc_provenance_verifier SET timezone = 'UTC';
+
+-- Limits (ADR-0024 rev 6), as DatabaseRoles gives them on AWS; DatabaseSetupTest compares the two.
+-- An idle or long transaction would hold back the audit batches (review 1.3b H1). The migration tool
+-- holds its lock in a transaction that waits for all migrations, so psc_owner gets an hour.
+ALTER ROLE psc_owner SET lock_timeout = '10s';
+ALTER ROLE psc_owner SET idle_in_transaction_session_timeout = '1h';
+ALTER ROLE psc_owner SET transaction_timeout = '1h';
+ALTER ROLE psc_app SET statement_timeout = '30s';
+ALTER ROLE psc_app SET lock_timeout = '5s';
+ALTER ROLE psc_app SET idle_in_transaction_session_timeout = '60s';
+ALTER ROLE psc_app SET transaction_timeout = '5min';
+ALTER ROLE psc_admin SET statement_timeout = '60s';
+ALTER ROLE psc_admin SET lock_timeout = '10s';
+ALTER ROLE psc_admin SET idle_in_transaction_session_timeout = '60s';
+ALTER ROLE psc_admin SET transaction_timeout = '5min';
+ALTER ROLE psc_events SET statement_timeout = '30s';
+ALTER ROLE psc_events SET lock_timeout = '5s';
+ALTER ROLE psc_events SET idle_in_transaction_session_timeout = '30s';
+ALTER ROLE psc_events SET transaction_timeout = '5min';
+ALTER ROLE psc_audit SET statement_timeout = '4min';
+ALTER ROLE psc_audit SET lock_timeout = '10s';
+ALTER ROLE psc_audit SET idle_in_transaction_session_timeout = '60s';
+ALTER ROLE psc_audit SET transaction_timeout = '10min';
+ALTER ROLE psc_audit_verifier SET statement_timeout = '4min';
+ALTER ROLE psc_audit_verifier SET lock_timeout = '10s';
+ALTER ROLE psc_audit_verifier SET idle_in_transaction_session_timeout = '60s';
+ALTER ROLE psc_audit_verifier SET transaction_timeout = '10min';
+ALTER ROLE psc_audit_restore SET statement_timeout = '4min';
+ALTER ROLE psc_audit_restore SET lock_timeout = '10s';
+ALTER ROLE psc_audit_restore SET idle_in_transaction_session_timeout = '60s';
+ALTER ROLE psc_audit_restore SET transaction_timeout = '1h';
 ALTER ROLE psc_provenance_verifier SET statement_timeout = '60s';
+ALTER ROLE psc_provenance_verifier SET lock_timeout = '5s';
 ALTER ROLE psc_provenance_verifier SET idle_in_transaction_session_timeout = '60s';
+ALTER ROLE psc_provenance_verifier SET transaction_timeout = '10min';
+ALTER ROLE psc_pack_admin SET statement_timeout = '60s';
+ALTER ROLE psc_pack_admin SET lock_timeout = '10s';
+ALTER ROLE psc_pack_admin SET idle_in_transaction_session_timeout = '60s';
+ALTER ROLE psc_pack_admin SET transaction_timeout = '5min';

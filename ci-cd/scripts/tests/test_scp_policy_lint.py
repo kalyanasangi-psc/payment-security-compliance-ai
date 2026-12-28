@@ -155,6 +155,7 @@ CORE_ROLES = {
         "backup": "psc-backup-lifecycle",
         "batcher": "psc-audit-batcher",
         "restore": "psc-audit-restore",
+        "setup": "psc-database-setup",
         "verifier": "psc-audit-verifier",
         "ai": "psc-ai-orchestrator",
         "admin": "Admin",
@@ -326,14 +327,14 @@ class PlatformAccountsTest(unittest.TestCase):
                 self.check(KIND, f"iam:{change}", ["management"], CORE_ROLES[role])
             for role in ("offboarding", "provisioner", "backup"):
                 self.check(["core"], f"iam:{change}", ["management"], CORE_ROLES[role])
-            for role in ("core", "dlp", "batcher", "restore"):
+            for role in ("core", "dlp", "batcher", "restore", "setup"):
                 self.check(["core"], f"iam:{change}", ["management", "deployer"], CORE_ROLES[role])
             self.check(["archive"], f"iam:{change}", ["management", "deployer"], CORE_ROLES["verifier"])
             self.check(KIND, f"iam:{change}", CORE_ROLES, CORE_ROLES["admin"])
         for role in by_management:
             self.check(KIND, "sts:AssumeRole", [], CORE_ROLES[role])
         self.check(["archive"], "sts:AssumeRole", [], CORE_ROLES["verifier"])
-        for role in ("offboarding", "provisioner", "backup", "core", "dlp", "batcher", "restore"):
+        for role in ("offboarding", "provisioner", "backup", "core", "dlp", "batcher", "restore", "setup"):
             self.check(["core"], "sts:AssumeRole", [], CORE_ROLES[role])
         self.check(KIND, "sts:AssumeRole", CORE_ROLES, CORE_ROLES["admin"])
         for service in ("account", "organizations"):
@@ -373,6 +374,17 @@ class PlatformAccountsTest(unittest.TestCase):
         for user in ("psc_audit", "psc_master"):
             database = f"arn:aws:rds-db:eu-central-1:{'1' * 12}:dbuser:db-ABCDEFGHIJKL01234/{user}"
             self.check(["core"], "rds-db:connect", ["batcher"], database)
+
+    def test_the_emergency_password(self) -> None:
+        """Read by the setup job only, and handed to no other account. Other secrets stay as they are."""
+        # Written out here and not taken from the linter.
+        handing_over = """AcceptCrossAccountReplication AssociateCrossAccountReplica PutResourcePolicy
+        ReplicateSecretToRegions""".split()
+        secret = f"arn:aws:secretsmanager:eu-central-1:{'1' * 12}:secret:"
+        for action in ACTIONS["secretsmanager"]:
+            allowed = ["setup"] if action in handing_over or action == "GetSecretValue" else CORE_ROLES
+            self.check(["core"], f"secretsmanager:{action}", allowed, secret + "rds!db-01234567-89ab-cdef-0123-456789abcdef-A1")
+            self.check(["core"], f"secretsmanager:{action}", CORE_ROLES, secret + "psc/tenants/x-AbC123")
 
     def test_log_archive(self) -> None:
         self.assertEqual({*ARCHIVE_DELETION, *ARCHIVE_SETTINGS} - set(ACTIONS["s3"]), set())
@@ -422,6 +434,7 @@ class PlatformAccountsTest(unittest.TestCase):
             "bedrock": {*BEDROCK_KEEPING, *RETENTION_MODE},
             "bedrock-mantle": set(RETENTION_MODE),
             "rds-db": {"connect"},
+            "secretsmanager": {a.split(":")[1] for a in scp.SECRET_READING},
         }
         for service in ("backup", "rds"):
             actions = [*BACKUP_DELETION, *BACKUP_SHARING, *BACKUP_SETTINGS]
@@ -484,7 +497,7 @@ class ScpPolicyLintTest(unittest.TestCase):
         self.assertEqual(scp.lint(scp.DEFAULT_DIR), [])
 
     def test_every_statement_is_required_and_exact(self) -> None:
-        for name, count in (("ci-account", 9), ("core-account", 8), ("log-archive", 5), ("platform", 15)):
+        for name, count in (("ci-account", 9), ("core-account", 9), ("log-archive", 5), ("platform", 15)):
             with self.subTest(name=name):
                 self.check_exact(name, count)
 

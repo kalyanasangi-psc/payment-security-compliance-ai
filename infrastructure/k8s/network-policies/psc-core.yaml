@@ -184,3 +184,43 @@ spec:
       ports:
         - {protocol: UDP, port: 53}
         - {protocol: TCP, port: 53}
+---
+# Job that sets up the database (ADR-0024 rev 6): the database, AWS credentials and the emergency password.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: database-setup-egress
+  namespace: psc-core
+spec:
+  podSelector:
+    matchLabels: {app.kubernetes.io/name: database-setup}
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - ipBlock: {cidr: "${business_db_subnet_cidr_a}"}
+        - ipBlock: {cidr: "${business_db_subnet_cidr_b}"}
+        - ipBlock: {cidr: "${business_db_subnet_cidr_c}"}
+      ports:
+        - {protocol: TCP, port: 5432}
+    # AWS's interface endpoints: Secrets Manager.
+    - to:
+        - ipBlock: {cidr: "${endpoint_subnet_cidr_a}"}
+        - ipBlock: {cidr: "${endpoint_subnet_cidr_b}"}
+        - ipBlock: {cidr: "${endpoint_subnet_cidr_c}"}
+      ports:
+        - {protocol: TCP, port: 443}
+    # EKS Pod Identity agent on the node.
+    - to:
+        - ipBlock: {cidr: 169.254.170.23/32}
+      ports:
+        - {protocol: TCP, port: 80}
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - {protocol: UDP, port: 53}
+        - {protocol: TCP, port: 53}

@@ -112,6 +112,16 @@ CORE_MANAGED_ROLES = [ROLE + "psc-tenant-offboarding", ROLE + "psc-tenant-key-pr
 CORE_DATA_ROLES = [ROLE + arn.rsplit("/", 1)[1] for arn in kms.TENANT_CRYPTO_USERS]
 # They write the audit anchors and the records of a restore, and check both (ADR-0017 amendment 4).
 CORE_AUDIT_ROLES = [ROLE + "psc-audit-batcher", ROLE + "psc-audit-restore"]
+# The job that sets up the business database with its emergency password (ADR-0024 rev 6).
+DATABASE_SETUP = ROLE + "psc-database-setup"
+# Reading a secret, and the ways to let another account read it. AWS names the secrets of its databases rds!...
+SECRET_READING = [
+    "secretsmanager:AcceptCrossAccountReplication",
+    "secretsmanager:AssociateCrossAccountReplica",
+    "secretsmanager:GetSecretValue",
+    "secretsmanager:PutResourcePolicy",
+    "secretsmanager:ReplicateSecretToRegions",
+]
 AUDIT_VERIFIER = ROLE + "psc-audit-verifier"
 
 DETECTION_OFF = [
@@ -439,13 +449,13 @@ def core_account() -> list[dict[str, Any]]:
             "DataAndAuditRolesByOthers",
             ROLE_CHANGES,
             but(PLATFORM_DEPLOYER, PLATFORM_MANAGEMENT),
-            [*CORE_DATA_ROLES, *CORE_AUDIT_ROLES],
+            [*CORE_DATA_ROLES, *CORE_AUDIT_ROLES, DATABASE_SETUP],
         ),
         deny(
             "CoreRolesNotTakenFromInside",
             "sts:AssumeRole",
             FROM_INSIDE,
-            [*CORE_MANAGED_ROLES, *CORE_DATA_ROLES, *CORE_AUDIT_ROLES],
+            [*CORE_MANAGED_ROLES, *CORE_DATA_ROLES, *CORE_AUDIT_ROLES, DATABASE_SETUP],
         ),
         deny("BackupsDeletedOnlyByLifecycle", BACKUP_DELETION, but(BACKUP_LIFECYCLE)),
         deny("BackupsNotShared", BACKUP_SHARING),
@@ -453,6 +463,8 @@ def core_account() -> list[dict[str, Any]]:
         deny("DatabaseChangesByOthers", DATABASE_CHANGES, but(PLATFORM_DEPLOYER, PLATFORM_MANAGEMENT)),
         # AWS asks no password for this, so whoever may do it could be any database user it is set up for.
         deny("DatabaseLoginOnlyByBatcher", "rds-db:connect", but(ROLE + "psc-audit-batcher")),
+        # Reading many at once needs the same right for each, so it is refused as well.
+        deny("MasterPasswordOnlyBySetup", SECRET_READING, but(DATABASE_SETUP), "arn:aws:secretsmanager:*:*:secret:rds!*"),
     ]
 
 

@@ -1,15 +1,17 @@
 package com.psc.core.audit.internal.merkle;
 
-import static com.psc.core.audit.internal.merkle.RdsLikePostgres.HOST;
-import static com.psc.core.audit.internal.merkle.RdsLikePostgres.POSTGRES;
+import static com.psc.core.support.RdsLikePostgres.HOST;
+import static com.psc.core.support.RdsLikePostgres.POSTGRES;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import ch.qos.logback.classic.Logger;
 import ch.qos.logback.classic.spi.ILoggingEvent;
 import ch.qos.logback.classic.spi.ThrowableProxyUtil;
 import ch.qos.logback.core.read.ListAppender;
+import com.psc.core.shared.persistence.AwsDatabase;
 import com.psc.core.support.Containers;
 import com.psc.core.support.Moto;
+import com.psc.core.support.RdsLikePostgres;
 import com.psc.core.support.TestCa;
 import com.sun.net.httpserver.HttpServer;
 import java.io.ByteArrayOutputStream;

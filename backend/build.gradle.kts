@@ -71,6 +71,13 @@ dependencies {
         exclude(group = "software.amazon.awssdk", module = "apache5-client")
         exclude(group = "software.amazon.awssdk.crt", module = "aws-crt")
     }
+    // The emergency password of the database, for the job that sets it up (ADR-0024 rev 6).
+    implementation("software.amazon.awssdk:secretsmanager") {
+        exclude(group = "software.amazon.awssdk", module = "netty-nio-client")
+        exclude(group = "software.amazon.awssdk", module = "apache-client")
+        exclude(group = "software.amazon.awssdk", module = "apache5-client")
+        exclude(group = "software.amazon.awssdk.crt", module = "aws-crt")
+    }
     // Increment 1.2b: WebAuthn step-up (ADR-0032).
     implementation("com.webauthn4j:webauthn4j-core:0.32.0.RELEASE")
     // webauthn4j signatures carry JetBrains nullability annotations (compile-time only, Apache-2.0).
@@ -212,10 +219,11 @@ spotless {
     }
 }
 
-// Review 1.3c M6: the interim pack operator command, the migration job and the audit batcher are not
-// part of the production Core artefact.
+// Review 1.3c M6: the interim pack operator command, the migration job, the audit batcher
+// and the database setup are not part of the production Core artefact.
 tasks.named<org.springframework.boot.gradle.tasks.bundling.BootJar>("bootJar") {
     exclude("com/psc/core/packregistry/internal/PackOperatorMain*.class")
+    exclude("com/psc/core/shared/persistence/DatabaseSetup*.class", "com/psc/core/shared/persistence/MasterPassword*.class")
     exclude("com/psc/core/shared/persistence/MigrateMain*.class")
     exclude("com/psc/core/audit/internal/merkle/AuditBatchMain*.class")
 }
@@ -229,6 +237,7 @@ val migrateJar by tasks.registering(org.springframework.boot.gradle.tasks.bundli
     targetJavaVersion.set(java.targetCompatibility)
     classpath(sourceSets.main.map { it.runtimeClasspath })
     exclude("com/psc/core/packregistry/internal/PackOperatorMain*.class")
+    exclude("com/psc/core/shared/persistence/DatabaseSetup*.class", "com/psc/core/shared/persistence/MasterPassword*.class")
     exclude("com/psc/core/audit/internal/merkle/AuditBatchMain*.class")
 }
 
@@ -241,9 +250,23 @@ val auditBatchJar by tasks.registering(org.springframework.boot.gradle.tasks.bun
     targetJavaVersion.set(java.targetCompatibility)
     classpath(sourceSets.main.map { it.runtimeClasspath })
     exclude("com/psc/core/packregistry/internal/PackOperatorMain*.class")
+    exclude("com/psc/core/shared/persistence/DatabaseSetup*.class", "com/psc/core/shared/persistence/MasterPassword*.class")
     exclude("com/psc/core/shared/persistence/MigrateMain*.class")
 }
-tasks.named("assemble") { dependsOn(migrateJar, auditBatchJar) }
+
+// Sets up the business database of a cell (ADR-0024 rev 6). Only its role may read the emergency password.
+val databaseSetupJar by tasks.registering(org.springframework.boot.gradle.tasks.bundling.BootJar::class) {
+    group = "build"
+    description = "Packages the job that sets up the database."
+    archiveClassifier.set("database-setup")
+    mainClass.set("com.psc.core.shared.persistence.DatabaseSetupMain")
+    targetJavaVersion.set(java.targetCompatibility)
+    classpath(sourceSets.main.map { it.runtimeClasspath })
+    exclude("com/psc/core/packregistry/internal/PackOperatorMain*.class")
+    exclude("com/psc/core/shared/persistence/MigrateMain*.class")
+    exclude("com/psc/core/audit/internal/merkle/AuditBatchMain*.class")
+}
+tasks.named("assemble") { dependsOn(migrateJar, auditBatchJar, databaseSetupJar) }
 
 // One DLP rule set for every unit (ADR-0010 amendment 1): Core packages the file of the shared
 // psc-dlp package (libs/psc-dlp), for log scrubbing and the assessment version pin.

@@ -1,4 +1,4 @@
-package com.psc.core.audit.internal.merkle;
+package com.psc.core.shared.persistence;
 
 import java.sql.Connection;
 import java.sql.DriverManager;
@@ -16,7 +16,7 @@ import software.amazon.awssdk.services.rds.RdsUtilities;
 /**
  * The business database of a cell on AWS, and how a program knows that it talks to this one
  * (ADR-0017 amendment 6). The server's certificate must carry the address, whose name holds the
- * database's generation. The batcher also logs in with its AWS role, which may connect to one
+ * database's generation. A program also logs in with its AWS role, which may connect to one
  * instance only, named by AWS's own id. Neither tells databases inside one instance apart, so the
  * name of ours is fixed here.
  *
@@ -24,24 +24,23 @@ import software.amazon.awssdk.services.rds.RdsUtilities;
  * jdbc:postgresql://<address>:<port>/psc?sslmode=verify-full&sslrootcert=<file>}, with nothing left
  * out and nothing added. {@code cell} is the cell and environment, such as {@code psc-cell-1-dev}.
  */
-record AwsDatabase(
-    String host, String cell, int generation, int port, String region, String rootCertificate)
-    implements AuditBatcher.Identity {
+public record AwsDatabase(
+    String host, String cell, int generation, int port, String region, String rootCertificate) {
 
   private static final String NAME = "psc";
 
   /** Creates the password of one connection. */
   @FunctionalInterface
-  interface Tokens {
+  public interface Tokens {
     String create(AwsDatabase database, String user) throws SQLException;
   }
 
   /** How connections are made. {@code transport} is empty except in tests. */
-  record Access(Tokens tokens, Map<String, String> transport) {
+  public record Access(Tokens tokens, Map<String, String> transport) {
 
     /** Tokens are signed here, without a call to AWS, with the workload's own role. */
-    static Access workload() {
-      return new Access(signed(AnchorStores.credentials()), Map.of());
+    public static Access workload() {
+      return new Access(signed(AwsWorkload.credentials()), Map.of());
     }
   }
 
@@ -55,18 +54,12 @@ record AwsDatabase(
               + NAME
               + "\\?sslmode=verify-full&sslrootcert=(?<ca>/[A-Za-z0-9._/-]+)");
 
-  static AwsDatabase of(Map<String, String> env) {
-    Matcher m = URL.matcher(AnchorStores.required(env, "PSC_DB_URL"));
+  public static AwsDatabase of(Map<String, String> env) {
+    Matcher m = URL.matcher(AwsWorkload.required(env, "PSC_DB_URL"));
     if (!m.matches()) {
       throw new IllegalArgumentException(
           "PSC_DB_URL must name a cell's business database on AWS, with sslmode=verify-full and"
               + " sslrootcert");
-    }
-    // One role or setting given wrongly must not lead one cell's records into another's archive.
-    if (!AnchorStores.required(env, AnchorStores.BUCKET)
-        .startsWith(m.group("cell") + "-audit-anchors-")) {
-      throw new IllegalArgumentException(
-          AnchorStores.BUCKET + " must be of the same cell and environment as PSC_DB_URL");
     }
     return new AwsDatabase(
         m.group("host"),
@@ -77,7 +70,7 @@ record AwsDatabase(
         m.group("ca"));
   }
 
-  static Tokens signed(AwsCredentialsProvider credentials) {
+  public static Tokens signed(AwsCredentialsProvider credentials) {
     return (database, user) -> {
       try {
         return RdsUtilities.builder()
@@ -92,31 +85,56 @@ record AwsDatabase(
     };
   }
 
-  @Override
-  public String of(Connection c) {
-    return host;
-  }
-
   /** The generation goes up at every restore and is never used twice. */
-  @Override
   public boolean restored() {
     return generation > 1;
   }
 
-  /** The driver checks the certificate and the address before it sends the password. */
-  Connection connect(String user, String password, Map<String, String> transport)
+  /**
+   * The driver checks the certificate and the address before it sends the password. {@code
+   * application} is the name under which the server's log lists the connection.
+   */
+  public Connection connect(
+      String user, String password, String application, Map<String, String> transport)
       throws SQLException {
-    return DriverManager.getConnection(
-        "jdbc:postgresql://" + host + ":" + port + "/" + NAME,
-        properties(user, password, transport));
+    return connect(NAME, properties(user, password, application, transport));
   }
 
-  Properties properties(String user, String password, Map<String, String> transport) {
+  /**
+   * For the administrator, who must run nobody else's code. The owner of a database can set where
+   * names are looked up and could put a view or function of theirs before PostgreSQL's own; what
+   * the client asks for wins over that. {@code first}: the database that every server of AWS starts
+   * with, the only place from which ours can be created.
+   */
+  Connection administer(
+      boolean first,
+      String user,
+      String password,
+      String application,
+      Map<String, String> transport)
+      throws SQLException {
+    Properties props = properties(user, password, application, transport);
+    props.setProperty("options", "-c search_path=pg_catalog,pg_temp");
+    return connect(first ? "postgres" : NAME, props);
+  }
+
+  private Connection connect(String database, Properties props) throws SQLException {
+    return DriverManager.getConnection(
+        "jdbc:postgresql://" + host + ":" + port + "/" + database, props);
+  }
+
+  Properties properties(
+      String user, String password, String application, Map<String, String> transport) {
     if (!Set.of("socketFactory", "socketFactoryArg").containsAll(transport.keySet())) {
       throw new IllegalArgumentException("a transport may only lead to another socket");
     }
-    Properties props = AuditBatchJob.properties(user, password);
+    Properties props = new Properties();
     transport.forEach(props::setProperty);
+    props.setProperty("user", user);
+    props.setProperty("password", password);
+    props.setProperty("ApplicationName", application);
+    props.setProperty("connectTimeout", "10");
+    props.setProperty("socketTimeout", "300");
     props.setProperty("sslmode", "verify-full");
     props.setProperty("sslrootcert", rootCertificate);
     // Otherwise the driver could use Kerberos encryption, which checks no certificate.
