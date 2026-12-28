@@ -1580,8 +1580,9 @@ export interface paths {
             };
             cookie?: never;
         };
-        get?: never;
+        get: operations["listReports"];
         put?: never;
+        /** @description Makes a fixed copy of the current version's results. It never changes; later results need a new report. The sections come from the compliance pack's template, or from the platform's standard one. At most 20 an hour per assessment (429 REPORT_LIMIT), one at a time (409 REPORT_IN_PROGRESS). After 100 of one type and version only for results that no report shows yet (409 REPORT_UNCHANGED). Also possible for a closed version. */
         post: operations["generateReport"];
         delete?: never;
         options?: never;
@@ -1601,6 +1602,44 @@ export interface paths {
         get: operations["getReport"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/reports/{reportId}/content": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                reportId: components["parameters"]["ReportId"];
+            };
+            cookie?: never;
+        };
+        /** @description The report as a file, made from the fixed content on each download, with the label it has now. Every download is audited. `contentSha256` in the JSON file is the checksum of the bytes of its `content`. */
+        get: operations["getReportContent"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/reports/{reportId}/approval-requests": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                reportId: components["parameters"]["ReportId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Asks a second person of the customer to review the report. After the approval its label is `customer_reviewed`; nothing else about it changes. */
+        post: operations["requestReportApproval"];
         delete?: never;
         options?: never;
         head?: never;
@@ -2730,16 +2769,95 @@ export interface components {
                 createdAt: string;
             }[];
         };
+        /** @description A fixed copy of an assessment version's results. Never a certificate or an official score. */
         Report: {
             /** Format: uuid */
             reportId: string;
-            reportType: string;
+            /** Format: uuid */
+            assessmentId: string;
+            assessmentVersionNo: number;
             /** @enum {unknown} */
+            reportType: "compliance_gap_assessment" | "remediation_plan" | "requirement_applicability_matrix" | "scope_assessment" | "executive_management";
+            title: string;
+            /**
+             * @description Today only internal_readiness and customer_reviewed can occur.
+             * @enum {unknown}
+             */
             label: "ai_generated_draft" | "customer_reviewed" | "internal_readiness" | "qualified_assessor_reviewed" | "formally_approved";
+            formats: ("pdf" | "xlsx" | "json")[];
+            contentSha256: string;
+            /** Format: date-time */
+            createdAt: string;
+            createdBy: string | null;
+            /** @description The results, measures, scope or evidence of the version have changed since. */
+            resultsChanged: boolean;
+            /** @description The assessment has a newer version. */
+            earlierVersion: boolean;
+            approval: {
+                /** @enum {unknown} */
+                state: "none" | "pending" | "approved" | "rejected";
+                by: string | null;
+                /** Format: date-time */
+                at: string | null;
+            };
+            mayRequestApproval: boolean;
+        };
+        ReportPage: {
+            items: components["schemas"]["Report"][];
+            nextCursor: string | null;
+            mayCreate: boolean;
+        };
+        ReportDetail: {
+            report: components["schemas"]["Report"];
+            /** @description Shown wherever the report is: it is no certification. */
+            statement: string;
+            content: components["schemas"]["ReportContent"];
+        };
+        ReportFile: {
             /** @enum {unknown} */
-            status: "generating" | "ready" | "failed";
-            /** Format: uri */
-            downloadUrl?: string | null;
+            label: "internal_readiness" | "customer_reviewed";
+            statement: string;
+            /** Format: uuid */
+            reportId: string;
+            /** Format: date-time */
+            approvedAt: string | null;
+            contentSha256: string;
+            content: components["schemas"]["ReportContent"];
+        };
+        ReportField: {
+            /** @description Stays the same when the label changes. */
+            name: string;
+            label: string;
+            value: string;
+        };
+        /** @description The same for every format. Plain text only. */
+        ReportContent: {
+            /** @constant */
+            schemaVersion: "1.0";
+            reportType: string;
+            title: string;
+            templateId: string;
+            /** Format: date-time */
+            createdAt: string;
+            about: components["schemas"]["ReportField"][];
+            sections: {
+                sectionId: string;
+                title: string;
+                notes: string[];
+                fields: components["schemas"]["ReportField"][];
+                table: {
+                    columns: {
+                        name: string;
+                        label: string;
+                    }[];
+                    rows: string[][];
+                } | null;
+                items: {
+                    title: string;
+                    fields: components["schemas"]["ReportField"][];
+                }[];
+            }[];
+            limitations: string[];
         };
         Operator: {
             /** Format: uuid */
@@ -5981,6 +6099,33 @@ export interface operations {
             422: components["responses"]["GuardrailRejected"];
         };
     };
+    listReports: {
+        parameters: {
+            query?: {
+                limit?: components["parameters"]["Limit"];
+                cursor?: components["parameters"]["Cursor"];
+            };
+            header?: never;
+            path: {
+                assessmentId: components["parameters"]["AssessmentId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Reports of every version of the assessment, newest first */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReportPage"];
+                };
+            };
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
     generateReport: {
         parameters: {
             query?: never;
@@ -5996,16 +6141,29 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": {
-                    templateId: string;
                     /** @enum {unknown} */
-                    format: "pdf" | "docx" | "xlsx" | "json";
+                    reportType: "compliance_gap_assessment" | "remediation_plan" | "requirement_applicability_matrix" | "scope_assessment" | "executive_management";
                 };
             };
         };
         responses: {
-            202: components["responses"]["AcceptedJob"];
+            /** @description Created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** Format: uuid */
+                        reportId: string;
+                    };
+                };
+            };
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["Unprocessable"];
+            429: components["responses"]["TooManyRequests"];
         };
     };
     getReport: {
@@ -6019,15 +6177,75 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Report metadata with a short-lived download URL */
+            /** @description The report with its content, for display */
             200: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Report"];
+                    "application/json": components["schemas"]["ReportDetail"];
                 };
             };
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    getReportContent: {
+        parameters: {
+            query: {
+                format: "pdf" | "xlsx" | "json";
+            };
+            header?: never;
+            path: {
+                reportId: components["parameters"]["ReportId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The file */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/pdf": string;
+                    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": string;
+                    "application/json": components["schemas"]["ReportFile"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            /** @description Too many reports are being made; try again */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    requestReportApproval: {
+        parameters: {
+            query?: never;
+            header: {
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+                "X-CSRF-Token": components["parameters"]["CsrfToken"];
+            };
+            path: {
+                reportId: components["parameters"]["ReportId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            202: components["responses"]["AcceptedForReview"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
         };
     };
     listEntitledPacks: {

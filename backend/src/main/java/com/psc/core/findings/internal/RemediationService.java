@@ -660,6 +660,29 @@ class RemediationService implements Remediations {
     return new Carried(carried, left);
   }
 
+  @Override
+  public List<Reported> all(UUID versionId) {
+    return store.all(versionId).stream()
+        .map(m ->
+            new Reported(
+                m.id(),
+                m.requirementId(),
+                m.gapClass(),
+                m.plan().recommendation(),
+                m.plan().securityImpact(),
+                m.plan().priority(),
+                m.plan().affectedComponents(),
+                m.plan().ownerUserId(),
+                m.plan().dueDate(),
+                m.plan().retestRequired(),
+                m.status(),
+                m.proof(),
+                m.openedAt(),
+                m.closedAt(),
+                m.rowVersion()))
+        .toList();
+  }
+
   // ---------- Helpers ----------
 
   /** Locks version, requirement and measure in this order, and checks the etag. */

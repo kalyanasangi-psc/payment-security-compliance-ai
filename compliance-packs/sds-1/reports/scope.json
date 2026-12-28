@@ -1,0 +1,23 @@
+{
+  "schemaVersion": "1.0",
+  "templateId": "sds-scope",
+  "reportType": "scope_assessment",
+  "formats": [
+    "pdf",
+    "xlsx",
+    "json"
+  ],
+  "sections": [
+    {
+      "sectionId": "scope",
+      "title": {
+        "en": "Scope decisions"
+      },
+      "dataSource": "scope"
+    }
+  ],
+  "label": "internal_readiness",
+  "officialTemplate": {
+    "isOfficial": false
+  }
+}

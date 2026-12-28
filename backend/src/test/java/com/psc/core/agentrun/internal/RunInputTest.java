@@ -63,6 +63,11 @@ class RunInputTest {
           }
 
           @Override
+          public Map<String, String> applicabilityReasons(UUID versionId) {
+            throw new UnsupportedOperationException();
+          }
+
+          @Override
           public List<Map<String, Object>> export(UUID versionId, int versionNo) {
             assertThat(versionId).isEqualTo(VERSION.versionId());
             return rows;

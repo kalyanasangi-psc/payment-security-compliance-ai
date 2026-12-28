@@ -145,7 +145,19 @@ Pre-requisites still open: B-03 launch geography (needed for 1.7), ADR-0014 IaC 
 - Deleting the L3 branch after #18 closed #19 instead of retargeting it, because the repository does not delete merged branches automatically. The branch was restored, #19 reopened and retargeted to `main`, and its CI re-run passed before the merge.
 - For the later PRs, each next PR was retargeted to `main` before its base branch was deleted. All 1.7 branches are deleted.
 
-### Milestone M3 — Results, part 1 (gaps and measures): **In review (2026-12-28)**
+### Milestone M3 — Results, part 2 (reports): **In review (2026-12-28)**
+
+| Item | Result |
+|---|---|
+| Core | Module `reporting` (V29 only adds): five kinds of report as a fixed copy of the results with a checksum; PDF, Excel and JSON written from it on each download without a browser (ADR-0023 amendment 1); approval by a second person with a passkey; SDS-1 0.3.0 with templates. The final review needs a gap assessment of the present results |
+| Portal | "Reports": list, creating, reading on the page, downloads, asking for a review; the review links to the report |
+| Contract | `generateReport` takes `reportType` instead of `templateId` and `format`; new `listReports`, `getReportContent`, `requestReportApproval`; a report has no `status` or `downloadUrl` (nothing used them) |
+| Tests | `ReportsTest`, `ReportFilesTest`, `Reports.test.tsx`; deliberate faults (label left out, formulas kept, product check and company boundary removed) each turned a test red; `make local-check` creates, approves and downloads a report |
+| Security review | `security-reviewer`: 0 critical or high, 6 medium, 7 low. Fixed: M1 (invisible characters hid wording, now also refused in every other text), M2 (page limit, one file per company), M3 and M4 (open exclusions and undecided applicability shown as decided), M5 (withdrawn conclusions, origin of AI text), M6 (race and lock-out at the limits), L1 to L6. Open: L7, a download is audited before its file is finished. The fixes had no second review |
+| Limits | PDF: Latin, Greek and Cyrillic only, no tags for screen readers. Word, signed files and the other labels: M9; the other 15 kinds with their features |
+| **Next** | M4: AI. Needs the model, the provider and a spending limit from the product owner |
+
+### Milestone M3 — Results, part 1 (gaps and measures): **Merged 2026-12-28 (PR #93, `ed5394a`)**
 
 | Item | Result |
 |---|---|

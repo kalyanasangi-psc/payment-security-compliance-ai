@@ -93,6 +93,14 @@ public final class Browser {
     return send(HttpRequest.newBuilder(URI.create(base + path)).GET().build(), true);
   }
 
+  /** A file, byte for byte. */
+  public HttpResponse<byte[]> download(String path) {
+    return send(
+        HttpRequest.newBuilder(URI.create(base + path)).GET().build(),
+        true,
+        HttpResponse.BodyHandlers.ofByteArray());
+  }
+
   /** POST with the CSRF header and a fresh Idempotency-Key. */
   public HttpResponse<String> post(String path, String json) {
     return post(path, json, UUID.randomUUID(), true);
@@ -183,6 +191,11 @@ public final class Browser {
   }
 
   private HttpResponse<String> send(HttpRequest request, boolean ours) {
+    return send(request, ours, HttpResponse.BodyHandlers.ofString());
+  }
+
+  private <T> HttpResponse<T> send(
+      HttpRequest request, boolean ours, HttpResponse.BodyHandler<T> body) {
     HttpRequest withCookies = request;
     String cookieHeader;
     // Concurrency tests share one browser across threads.
@@ -201,7 +214,7 @@ public final class Browser {
               .build();
     }
     try {
-      HttpResponse<String> response = http.send(withCookies, HttpResponse.BodyHandlers.ofString());
+      HttpResponse<T> response = http.send(withCookies, body);
       if (ours) {
         remember(response.headers().allValues("Set-Cookie"));
       }

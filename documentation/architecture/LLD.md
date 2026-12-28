@@ -56,7 +56,7 @@ Spring Boot 3 / Java 21, Spring Modulith-style modules. Modules communicate thro
 | test-catalogue / tool-registry | Reference data for tests and tools | `TestCatalogue` | — | security_test_definition, security_tool |
 | test-planning | Plans, ownership proofs | `TestPlanningService` | — | security_test_plan, target_ownership_proof |
 | review-approval | Review queue, approvals (three kinds), SoD | `ReviewService` | `approval.granted` | human_review, approval |
-| reporting | Report generation via render sandbox | `ReportService` | `report.generated` | report |
+| reporting | Reports as fixed copies of the results; writes PDF, Excel and JSON from them (ADR-0023 amendment 1) | implements the port `DraftReports` | — | report |
 | continuous | Event intake, impact analysis, migration proposals | `ContinuousService` | — | (impact records) |
 | commercial | Subscriptions, entitlements, metering, quota counters | `EntitlementService`, `QuotaService` | — | subscription, entitlement, usage_record, quota_counter |
 | notification | In-app and email notifications (no evidence content) | `Notifier` | — | notification |
@@ -288,7 +288,7 @@ Core accepts results only under the job's `resultsPrefix`, runs them through the
 | Component | Design |
 |---|---|
 | Verification graph | Inputs: proposal id, evidence ids, rule evaluations. Separate prompt set and model tier; cannot read the originating node's reasoning. Output: agree / disagree / insufficient, with reasons. Disagreement or insufficiency → review task. |
-| Reporting | Core assembles report data (only accepted statuses shown as final); renders HTML in a network-less sandbox → PDF/DOCX/XLSX/JSON; mandatory label; CSV/XLSX formula neutralisation; report pins snapshot. |
+| Reporting | Core copies the results into one JSON document (only accepted results shown as final) with its checksum; PDF, XLSX and JSON are written from it on each download, without a browser or anything that loads (ADR-0023 amendment 1). Sections come from the pack's template, else from the platform's standard one. Mandatory label; formulas neutralised; restricted words checked over the whole report. The final review needs a gap assessment of the same version (`LIFECYCLE_NO_DRAFT_REPORT`). |
 | Notifications | Event → template (no evidence content) → in-app + SES email; per-user preferences; webhooks in Phase 7 through the egress proxy with HMAC signature. |
 
 ## 11. Commercial, quotas and fairness

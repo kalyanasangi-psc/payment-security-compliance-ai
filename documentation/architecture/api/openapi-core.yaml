@@ -1850,10 +1850,28 @@ paths:
         '422': { $ref: '#/components/responses/GuardrailRejected' }
   /assessments/{assessmentId}/reports:
     parameters: [ { $ref: '#/components/parameters/AssessmentId' } ]
+    get:
+      tags: [reports]
+      operationId: listReports
+      x-authz: { action: listReports, resource: assessments, listener: customer, scope: active-tenant + membership scope, stepUp: false, sod: 'none' }
+      parameters: [ { $ref: '#/components/parameters/Limit' }, { $ref: '#/components/parameters/Cursor' } ]
+      responses:
+        '200':
+          description: Reports of every version of the assessment, newest first
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ReportPage' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
     post:
       tags: [reports]
       operationId: generateReport
       x-authz: { action: generateReport, resource: assessments, listener: customer, scope: active-tenant + membership scope, stepUp: false, sod: 'none' }
+      description: >-
+        Makes a fixed copy of the current version's results. It never changes; later results need a new report. The
+        sections come from the compliance pack's template, or from the platform's standard one. At most 20 an hour per
+        assessment (429 REPORT_LIMIT), one at a time (409 REPORT_IN_PROGRESS). After 100 of one type and version only for
+        results that no report shows yet (409 REPORT_UNCHANGED). Also possible for a closed version.
       parameters: [ { $ref: '#/components/parameters/IdempotencyKey' } , { $ref: '#/components/parameters/CsrfToken' } ]
       requestBody:
         required: true
@@ -1861,15 +1879,26 @@ paths:
           application/json:
             schema:
               type: object
-              required: [templateId, format]
+              required: [reportType]
               properties:
-                templateId: { type: string }
-                format: { enum: [pdf, docx, xlsx, json] }
+                reportType: { enum: [compliance_gap_assessment, remediation_plan, requirement_applicability_matrix, scope_assessment, executive_management] }
               additionalProperties: false
       responses:
+        '201':
+          description: Created
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [reportId]
+                properties:
+                  reportId: { type: string, format: uuid }
+                additionalProperties: false
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
-        '202': { $ref: '#/components/responses/AcceptedJob' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/Unprocessable' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
   /reports/{reportId}:
     parameters: [ { $ref: '#/components/parameters/ReportId' } ]
     get:
@@ -1878,10 +1907,49 @@ paths:
       x-authz: { action: getReport, resource: reports, listener: customer, scope: active-tenant + membership scope, stepUp: false, sod: 'none' }
       responses:
         '200':
-          description: Report metadata with a short-lived download URL
+          description: The report with its content, for display
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/Report' }
+              schema: { $ref: '#/components/schemas/ReportDetail' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /reports/{reportId}/content:
+    parameters: [ { $ref: '#/components/parameters/ReportId' } ]
+    get:
+      tags: [reports]
+      operationId: getReportContent
+      x-authz: { action: getReportContent, resource: reports, listener: customer, scope: active-tenant + membership scope, stepUp: false, sod: 'none' }
+      description: >-
+        The report as a file, made from the fixed content on each download, with the label it has now. Every download is
+        audited. `contentSha256` in the JSON file is the checksum of the bytes of its `content`.
+      parameters:
+        - { name: format, in: query, required: true, schema: { enum: [pdf, xlsx, json] } }
+      responses:
+        '200':
+          description: The file
+          content:
+            application/pdf: { schema: { type: string, format: binary } }
+            application/vnd.openxmlformats-officedocument.spreadsheetml.sheet: { schema: { type: string, format: binary } }
+            application/json: { schema: { $ref: '#/components/schemas/ReportFile' } }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '503': { description: Too many reports are being made; try again, content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+  /reports/{reportId}/approval-requests:
+    parameters: [ { $ref: '#/components/parameters/ReportId' } ]
+    post:
+      tags: [reports]
+      operationId: requestReportApproval
+      x-authz: { action: requestReportApproval, resource: reports, listener: customer, scope: active-tenant + membership scope, stepUp: false, sod: 'who created the report or asked may not decide the review' }
+      description: >-
+        Asks a second person of the customer to review the report. After the approval its label is `customer_reviewed`;
+        nothing else about it changes.
+      parameters: [ { $ref: '#/components/parameters/IdempotencyKey' } , { $ref: '#/components/parameters/CsrfToken' } ]
+      responses:
+        '202': { $ref: '#/components/responses/AcceptedForReview' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
   /packs:
     get:
       tags: [packs]
@@ -3234,13 +3302,115 @@ components:
       additionalProperties: false
     Report:
       type: object
-      required: [reportId, reportType, label, status]
+      description: A fixed copy of an assessment version's results. Never a certificate or an official score.
+      required: [reportId, assessmentId, assessmentVersionNo, reportType, title, label, formats, contentSha256, createdAt, createdBy, resultsChanged, earlierVersion, approval, mayRequestApproval]
       properties:
         reportId: { type: string, format: uuid }
+        assessmentId: { type: string, format: uuid }
+        assessmentVersionNo: { type: integer }
+        reportType: { enum: [compliance_gap_assessment, remediation_plan, requirement_applicability_matrix, scope_assessment, executive_management] }
+        title: { type: string }
+        label: { enum: [ai_generated_draft, customer_reviewed, internal_readiness, qualified_assessor_reviewed, formally_approved], description: Today only internal_readiness and customer_reviewed can occur. }
+        formats: { type: array, minItems: 1, items: { enum: [pdf, xlsx, json] } }
+        contentSha256: { type: string, pattern: '^[a-f0-9]{64}$' }
+        createdAt: { type: string, format: date-time }
+        createdBy: { type: [string, 'null'] }
+        resultsChanged: { type: boolean, description: 'The results, measures, scope or evidence of the version have changed since.' }
+        earlierVersion: { type: boolean, description: The assessment has a newer version. }
+        approval:
+          type: object
+          required: [state, by, at]
+          properties:
+            state: { enum: [none, pending, approved, rejected] }
+            by: { type: [string, 'null'] }
+            at: { type: [string, 'null'], format: date-time }
+          additionalProperties: false
+        mayRequestApproval: { type: boolean }
+      additionalProperties: false
+    ReportPage:
+      type: object
+      required: [items, nextCursor, mayCreate]
+      properties:
+        items: { type: array, items: { $ref: '#/components/schemas/Report' } }
+        nextCursor: { type: [string, 'null'] }
+        mayCreate: { type: boolean }
+      additionalProperties: false
+    ReportDetail:
+      type: object
+      required: [report, statement, content]
+      properties:
+        report: { $ref: '#/components/schemas/Report' }
+        statement: { type: string, description: 'Shown wherever the report is: it is no certification.' }
+        content: { $ref: '#/components/schemas/ReportContent' }
+      additionalProperties: false
+    ReportFile:
+      type: object
+      required: [label, statement, reportId, approvedAt, contentSha256, content]
+      properties:
+        label: { enum: [internal_readiness, customer_reviewed] }
+        statement: { type: string }
+        reportId: { type: string, format: uuid }
+        approvedAt: { type: [string, 'null'], format: date-time }
+        contentSha256: { type: string, pattern: '^[a-f0-9]{64}$' }
+        content: { $ref: '#/components/schemas/ReportContent' }
+      additionalProperties: false
+    ReportField:
+      type: object
+      required: [name, label, value]
+      properties:
+        name: { type: string, description: Stays the same when the label changes. }
+        label: { type: string }
+        value: { type: string }
+      additionalProperties: false
+    ReportContent:
+      type: object
+      description: The same for every format. Plain text only.
+      required: [schemaVersion, reportType, title, templateId, createdAt, about, sections, limitations]
+      properties:
+        schemaVersion: { const: '1.0' }
         reportType: { type: string }
-        label: { enum: [ai_generated_draft, customer_reviewed, internal_readiness, qualified_assessor_reviewed, formally_approved] }
-        status: { enum: [generating, ready, failed] }
-        downloadUrl: { type: [string, 'null'], format: uri }
+        title: { type: string }
+        templateId: { type: string }
+        createdAt: { type: string, format: date-time }
+        about: { type: array, minItems: 1, items: { $ref: '#/components/schemas/ReportField' } }
+        sections:
+          type: array
+          minItems: 1
+          items:
+            type: object
+            required: [sectionId, title, notes, fields, table, items]
+            properties:
+              sectionId: { type: string }
+              title: { type: string }
+              notes: { type: array, items: { type: string } }
+              fields: { type: array, items: { $ref: '#/components/schemas/ReportField' } }
+              table:
+                type: [object, 'null']
+                required: [columns, rows]
+                properties:
+                  columns:
+                    type: array
+                    items:
+                      type: object
+                      required: [name, label]
+                      properties:
+                        name: { type: string }
+                        label: { type: string }
+                      additionalProperties: false
+                  rows: { type: array, items: { type: array, items: { type: string } } }
+                additionalProperties: false
+              items:
+                type: array
+                items:
+                  type: object
+                  required: [title, fields]
+                  properties:
+                    title: { type: string }
+                    fields: { type: array, items: { $ref: '#/components/schemas/ReportField' } }
+                  additionalProperties: false
+            additionalProperties: false
+        limitations: { type: array, minItems: 1, items: { type: string } }
+      additionalProperties: false
     Operator:
       type: object
       required: [operatorId, email, roles, status, activeCredentials]

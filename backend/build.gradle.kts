@@ -78,6 +78,8 @@ dependencies {
         exclude(group = "software.amazon.awssdk", module = "apache5-client")
         exclude(group = "software.amazon.awssdk.crt", module = "aws-crt")
     }
+    // PDF reports, written directly from the data (ADR-0023 amendment 1). Only the reporting module uses it.
+    implementation("org.apache.pdfbox:pdfbox:3.0.8")
     // Increment 1.2b: WebAuthn step-up (ADR-0032).
     implementation("com.webauthn4j:webauthn4j-core:0.32.0.RELEASE")
     // webauthn4j signatures carry JetBrains nullability annotations (compile-time only, Apache-2.0).

@@ -1,5 +1,6 @@
 package com.psc.core.assessment.internal;
 
+import com.psc.core.assessment.DraftReports;
 import com.psc.core.assessment.internal.persistence.AssessmentStore;
 import com.psc.core.assessment.internal.persistence.AssessmentStore.ScopeRow;
 import com.psc.core.assessment.internal.persistence.AssessmentStore.VersionRow;
@@ -51,11 +52,17 @@ class LifecyclePredicates {
   private final AssessmentStore store;
   private final RequirementStatuses statuses;
   private final ReviewTasks reviews;
+  private final DraftReports draftReports;
 
-  LifecyclePredicates(AssessmentStore store, RequirementStatuses statuses, ReviewTasks reviews) {
+  LifecyclePredicates(
+      AssessmentStore store,
+      RequirementStatuses statuses,
+      ReviewTasks reviews,
+      DraftReports draftReports) {
     this.store = store;
     this.statuses = statuses;
     this.reviews = reviews;
+    this.draftReports = draftReports;
   }
 
   List<Evaluation> evaluate(VersionRow version, String to) {
@@ -115,7 +122,14 @@ class LifecyclePredicates {
       }
       case "verification->gap_analysis" ->
           results.add(Evaluation.notYetAvailable("verifications_recorded"));
-      case "reporting->final_review" -> results.add(Evaluation.notYetAvailable("draft_report"));
+      case "reporting->final_review" ->
+          results.add(
+              draftReports.exists(version.versionId())
+                  ? Evaluation.met("draft_report")
+                  : Evaluation.notMet(
+                      "draft_report",
+                      "LIFECYCLE_NO_DRAFT_REPORT",
+                      "Create a gap assessment report of the present results first"));
       default -> results.add(Evaluation.met("edge_allowed"));
     }
     return results;

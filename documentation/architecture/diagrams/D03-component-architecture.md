@@ -22,7 +22,7 @@ flowchart LR
         M10["validation"]
         M11["verification records"]
         M12["findings-remediation"]
-        M13["reporting + render sandbox"]
+        M13["reporting"]
         M14["review-approval"]
         M15["continuous"]
         M16["commercial + quotas"]

@@ -269,14 +269,22 @@ public final class AssessmentWorld {
     assertThat(decide(assessor, na.path("reviewId").asString(), "approve").statusCode())
         .isEqualTo(200);
     move(manager, id, "planning", "collection", "validation", "verification", "gap_analysis");
-    move(manager, id, "reporting", "final_review");
+    move(manager, id, "reporting");
+    created(report(manager, id, "compliance_gap_assessment"));
+    move(manager, id, "final_review");
     ok(propose(assessor, id, "SDS-1.1", "finding", "satisfied", "Looks fine"));
     ok(propose(manager, id, "SDS-1.2", "finding", "not_applicable", justification));
-    String reqEtag = requirement(manager, id, "SDS-1.2").path("etag").asString();
-    String acceptBody = "{\"decision\":\"accept\"}";
     HttpResponse<String> accepted = accept(assessor2, id, "SDS-1.2");
     assertThat(accepted.statusCode()).as(accepted.body()).isEqualTo(200);
     return id;
+  }
+
+  /** Makes a report of the current version. */
+  public static HttpResponse<String> report(Actor by, String assessmentId, String type) {
+    return by.browser()
+        .post(
+            "/api/v1/assessments/" + assessmentId + "/reports",
+            "{\"reportType\":\"" + type + "\"}");
   }
 
   /** Accepts the conclusion of a requirement with the passkey. */

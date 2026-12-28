@@ -84,6 +84,34 @@ public interface PackCatalogue {
     }
   }
 
+  /** How a report names a requirement: where the standard says it, and how it is tested. */
+  record ReportedRequirement(String title, String reference, List<String> procedureIds) {
+
+    public ReportedRequirement {
+      procedureIds = List.copyOf(procedureIds);
+    }
+  }
+
+  /**
+   * What a report needs from a pack version: names, references and the pack's report templates
+   * ({@code report-template.schema.json}). Never the text of the standard.
+   */
+  record ReportBasis(
+      String standardName,
+      String standardVersion,
+      Map<String, ReportedRequirement> requirements,
+      List<JsonNode> templates) {
+
+    public ReportBasis {
+      requirements =
+          java.util.Collections.unmodifiableMap(new java.util.LinkedHashMap<>(requirements));
+      templates = List.copyOf(templates);
+    }
+  }
+
+  /** Of a verified pack version; requirements in the order of the catalogue. */
+  ReportBasis reportBasis(UUID packVersionId);
+
   /** What a verified pack version asks for, in the pack's order. */
   List<EvidenceDefinition> evidenceDefinitions(UUID packVersionId);
 

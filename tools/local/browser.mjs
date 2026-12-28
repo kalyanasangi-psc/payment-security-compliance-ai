@@ -2,7 +2,9 @@
 // keyboard only, uploads it as the evidence contributor, and reads the result. Then takes the
 // assessment through scope and applicability, with approvals by passkey. Also checks the
 // screens with axe, colour contrast included. Uses the Chrome installed here; downloads nothing.
+import { readFile } from "node:fs/promises";
 import { createRequire } from "node:module";
+import { join } from "node:path";
 
 const require = createRequire(new URL("../../frontend/package.json", import.meta.url));
 const { chromium } = require("playwright-core");
@@ -159,8 +161,8 @@ async function assessmentWork(browser, manager, contributor) {
   await manager.reload();
   await manager.getByText("“Not applicable” is approved.").waitFor();
   expect(true, "and that a requirement does not apply");
-  const second = await concluded(browser, manager, assessor, contributor);
-  return [owner, assessor, second];
+  const { second, report } = await concluded(browser, manager, assessor, contributor);
+  return { approvers: [owner, assessor, second], report };
 }
 
 async function uploadFile(page, name, text) {
@@ -211,6 +213,32 @@ async function repaired(manager, contributor, second, readProof) {
   await contributor.getByText("Repair accepted").waitFor();
   await accessible(contributor, "closed measure");
   expect(true, "somebody who had no part in it accepts the repair");
+}
+
+/** A gap assessment is created, reviewed by a second person and downloaded, with the keyboard only. */
+async function reported(manager, second) {
+  await openAssessment(manager);
+  await press(manager, link(manager, "Reports"));
+  await choose(manager, manager.getByLabel("Kind of report"), "Gap assessment: results of all requirements, gaps and evidence");
+  await accessible(manager, "reports");
+  await press(manager, button(manager, "Create report"));
+  await manager.getByRole("heading", { level: 1, name: "Gap assessment" }).waitFor();
+  expect((await manager.getByText("Waiting for acceptance").count()) > 0, "the report shows results nobody accepted as waiting");
+  await press(manager, button(manager, "Ask for a review"));
+  await manager.getByText("The review was asked for.").waitFor();
+  await approve(second, /Review of a report/);
+  await manager.reload();
+  await manager.getByText("Customer-reviewed report.").waitFor();
+  await accessible(manager, "report");
+  for (const [name, start] of [["PDF", "%PDF-"], ["Excel", "PK"], ["JSON", "{"]]) {
+    const arrives = manager.waitForEvent("download");
+    await press(manager, link(manager, `Download ${name}`));
+    const file = await arrives;
+    const bytes = await readFile(await file.path());
+    expect(bytes.subarray(0, start.length).toString() === start, `and is downloaded as ${name}`);
+    if (process.env.PSC_KEEP_REPORTS) await file.saveAs(join(process.env.PSC_KEEP_REPORTS, file.suggestedFilename()));
+  }
+  return manager.url();
 }
 
 /** From the evidence to the completion: read, answered, judged, accepted by a second person. */
@@ -273,7 +301,10 @@ async function concluded(browser, manager, assessor, contributor) {
   await judge(assessor, "Is the requirement satisfied?", "Finding", "Not applicable");
 
   await openAssessment(manager);
-  for (const state of ["Verification", "Gap analysis", "Reporting", "Final review"]) await moveTo(manager, state);
+  for (const state of ["Verification", "Gap analysis", "Reporting"]) await moveTo(manager, state);
+  const report = await reported(manager, second);
+  await openAssessment(manager);
+  await moveTo(manager, "Final review");
   await openAssessment(second);
   for (const id of [/SDS-1\.2/, /SDS-1\.1/]) {
     await requirement(second, id);
@@ -294,7 +325,10 @@ async function concluded(browser, manager, assessor, contributor) {
   await button(manager, "Ask for a new version…").waitFor();
   await accessible(manager, "completed assessment");
   expect(true, "the manager completes the assessment");
-  return second;
+  await manager.goto(report);
+  await manager.getByText(/The results have changed since this report was created/).waitFor();
+  expect(true, "and the report says that the results have changed since");
+  return { second, report };
 }
 
 const browser = await chromium.launch({ channel: "chrome", headless: true });
@@ -350,7 +384,7 @@ try {
 
   await manager.setViewportSize({ width: 1100, height: 800 });
   const requests = manager.url();
-  const approvers = await assessmentWork(browser, manager, contributor);
+  const { approvers, report } = await assessmentWork(browser, manager, contributor);
 
   const other = await signIn(browser, "cedar", "admin");
   await other.goto(approvers.at(-1).url()); // the page of a requirement
@@ -362,6 +396,14 @@ try {
   await other.goto(requests.replace("/requests", "/gaps"));
   await other.getByRole("alert").first().waitFor();
   expect((await other.getByText("SDS-1.2").count()) === 0, "nor any gap or measure");
+  await other.goto(report);
+  await other.getByRole("alert").first().waitFor();
+  // From within the page, because only the browser sends the session's cookie over plain http.
+  const download = `/api/v1/reports/${report.split("/").at(-1)}/content?format=pdf`;
+  const status = (page) => page.evaluate(async (path) => (await fetch(path)).status, download);
+  const answers = [await status(manager), await status(other)];
+  // 403: the sample company 2 has an administrator only. ReportsTest checks its other roles (404).
+  expect(answers.join() === "200,403", `nor any report or its file (company 1, company 2: ${answers.join()})`);
   const problems = [contributor, manager, ...approvers].flatMap((page) => page.problems);
   expect(problems.length === 0, `no error in the browser's console ${problems.join("; ")}`);
 } finally {

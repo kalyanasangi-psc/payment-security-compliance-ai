@@ -1,7 +1,7 @@
 {
   "schemaVersion": "1.0",
   "packId": "sds-1",
-  "packVersion": "0.2.0",
+  "packVersion": "0.3.0",
   "displayName": {
     "en": "Synthetic Demo Standard 1 (test only)"
   },
@@ -76,7 +76,11 @@
     ],
     "uiConfiguration": "ui.json",
     "reportTemplates": [
-      "reports/gap.json"
+      "reports/applicability.json",
+      "reports/gap.json",
+      "reports/management.json",
+      "reports/remediation.json",
+      "reports/scope.json"
     ]
   },
   "compatibility": {

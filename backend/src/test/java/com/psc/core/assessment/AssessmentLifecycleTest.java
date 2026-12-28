@@ -1,6 +1,7 @@
 package com.psc.core.assessment;
 
 import static com.psc.core.support.AssessmentWorld.complete;
+import static com.psc.core.support.AssessmentWorld.created;
 import static com.psc.core.support.AssessmentWorld.decide;
 import static com.psc.core.support.AssessmentWorld.move;
 import static com.psc.core.support.AssessmentWorld.ok;
@@ -138,7 +139,14 @@ class AssessmentLifecycleTest extends IntegrationTest {
     move(m, id, "planning", "collection");
     assertThat(violationCodes(problem(transition(m, id, "testing_authorization"), 422)))
         .contains("LIFECYCLE_NO_TESTS_PLANNED");
-    move(m, id, "validation", "verification", "gap_analysis", "reporting", "final_review");
+    move(m, id, "validation", "verification", "gap_analysis", "reporting");
+    // The final review starts from a draft report (LLD section 4).
+    assertThat(violationCodes(problem(transition(m, id, "final_review"), 422)))
+        .containsExactly("LIFECYCLE_NO_DRAFT_REPORT");
+    created(AssessmentWorld.report(m, id, "scope_assessment"));
+    assertThat(transition(m, id, "final_review").statusCode()).isEqualTo(422);
+    created(AssessmentWorld.report(m, id, "compliance_gap_assessment"));
+    move(m, id, "final_review");
 
     // Phase 1: Satisfied is impossible (no evidence): G2 downgrades.
     JsonNode downgraded =

@@ -16,6 +16,8 @@ import { Products } from "./screens/Products";
 import { NewMeasure } from "./screens/NewMeasure";
 import { NewRequest } from "./screens/NewRequest";
 import { Passkeys } from "./screens/Passkeys";
+import { Report } from "./screens/Report";
+import { Reports } from "./screens/Reports";
 import { Requests } from "./screens/Requests";
 import { ReadEvidence } from "./screens/ReadEvidence";
 import { Requirement } from "./screens/Requirement";
@@ -119,6 +121,8 @@ function SignedIn({ onSignedOut }: { onSignedOut: () => void }) {
               <Route path="gaps" element={<Gaps />} />
               <Route path="gaps/:findingId/measure" element={<NewMeasure />} />
               <Route path="measures/:remediationId" element={<Measure />} />
+              <Route path="reports" element={<Reports />} />
+              <Route path="reports/:reportId" element={<Report />} />
             </Route>
           </Route>
           <Route path="reviews" element={<Reviews />} />

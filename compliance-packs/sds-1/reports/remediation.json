@@ -1,0 +1,23 @@
+{
+  "schemaVersion": "1.0",
+  "templateId": "sds-remediation",
+  "reportType": "remediation_plan",
+  "formats": [
+    "pdf",
+    "xlsx",
+    "json"
+  ],
+  "sections": [
+    {
+      "sectionId": "measures",
+      "title": {
+        "en": "Measures"
+      },
+      "dataSource": "measures"
+    }
+  ],
+  "label": "internal_readiness",
+  "officialTemplate": {
+    "isOfficial": false
+  }
+}

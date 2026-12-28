@@ -1,0 +1,424 @@
+package com.psc.core.reporting.internal;
+
+import com.psc.core.assessment.DraftReports;
+import com.psc.core.audit.AuditLog;
+import com.psc.core.audit.AuditOutcome;
+import com.psc.core.identityaccess.Members;
+import com.psc.core.reporting.internal.persistence.ReportStore;
+import com.psc.core.reporting.internal.persistence.ReportStore.NewReport;
+import com.psc.core.reporting.internal.persistence.ReportStore.Row;
+import com.psc.core.review.ReviewKind;
+import com.psc.core.review.ReviewOutcomes;
+import com.psc.core.review.ReviewTasks;
+import com.psc.core.shared.security.Role;
+import com.psc.core.shared.security.TenantContext;
+import com.psc.core.shared.security.TenantContextHolder;
+import com.psc.core.shared.web.ApiException;
+import com.psc.core.shared.web.Cursors;
+import com.psc.core.transition.VersionLookup;
+import com.psc.core.transition.VersionLookup.VersionContext;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.time.OffsetDateTime;
+import java.time.ZoneOffset;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.HexFormat;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.UUID;
+import org.springframework.http.HttpStatus;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+import tools.jackson.databind.json.JsonMapper;
+
+/** Reports of the assessments in the caller's scope (FR-REP-01/03/04). */
+@Service
+@Transactional
+class ReportService implements DraftReports {
+
+  static final int PER_HOUR = 20;
+
+  /** Of one type and version. More are made only of changed results, so none is ever locked out. */
+  static final int OF_ONE_TYPE = 100;
+
+  /** Bytes of content; the database refuses more. */
+  static final int MAX_CONTENT = 4 * 1024 * 1024;
+
+  static final Set<Role> MAY_CREATE =
+      Set.of(
+          Role.COMPLIANCE_MANAGER,
+          Role.SECURITY_MANAGER,
+          Role.PRODUCT_OWNER,
+          Role.INTERNAL_ASSESSOR,
+          Role.EXTERNAL_ASSESSOR);
+
+  /**
+   * @param state none, pending, approved or rejected
+   */
+  record Approval(String state, String by, String at) {}
+
+  /**
+   * @param resultsChanged the version's results are no longer those of the report
+   * @param earlierVersion the assessment has a newer version
+   */
+  record ReportView(
+      UUID reportId,
+      UUID assessmentId,
+      int assessmentVersionNo,
+      String reportType,
+      String title,
+      String label,
+      List<String> formats,
+      String contentSha256,
+      String createdAt,
+      String createdBy,
+      boolean resultsChanged,
+      boolean earlierVersion,
+      Approval approval,
+      boolean mayRequestApproval) {
+
+    ReportView {
+      formats = List.copyOf(formats);
+    }
+  }
+
+  record ReportList(List<ReportView> items, String nextCursor, boolean mayCreate) {
+
+    ReportList {
+      items = List.copyOf(items);
+    }
+  }
+
+  record ReportDetail(ReportView report, String statement, ReportContent content) {}
+
+  /** What a file is made from: the fixed content and the label it has now. */
+  record Printable(
+      UUID reportId,
+      ReportContent content,
+      String contentJson,
+      String sha256,
+      ReportLabel label,
+      String approvedBy,
+      OffsetDateTime approvedAt) {}
+
+  private final ReportStore store;
+  private final ReportBuilder builder;
+  private final VersionLookup versions;
+  private final ReviewTasks reviews;
+  private final Members members;
+  private final AuditLog audit;
+  private final JsonMapper json;
+
+  ReportService(
+      ReportStore store,
+      ReportBuilder builder,
+      VersionLookup versions,
+      ReviewTasks reviews,
+      Members members,
+      AuditLog audit,
+      JsonMapper json) {
+    this.store = store;
+    this.builder = builder;
+    this.versions = versions;
+    this.reviews = reviews;
+    this.members = members;
+    this.audit = audit;
+    this.json = json;
+  }
+
+  @Override
+  public boolean exists(UUID versionId) {
+    String type = ReportTemplate.Type.COMPLIANCE_GAP_ASSESSMENT.code();
+    return versions
+        .byId(versionId)
+        .filter(v -> store.exists(versionId, type, builder.fingerprint(v)))
+        .isPresent();
+  }
+
+  /** Makes a report of the current version. Returns its id. */
+  Map<String, Object> create(UUID assessmentId, String reportType) {
+    UUID me = TenantContextHolder.require().userId().orElseThrow(ApiException::unauthorized);
+    VersionContext version = visible(versions.current(assessmentId).orElse(null));
+    ReportTemplate.Type type =
+        ReportTemplate.Type.of(reportType)
+            .orElseThrow(
+                () -> ApiException.badRequest("INVALID_REQUEST", "The report type is not known"));
+    // One at a time: the counts below stay true, and nobody waits with a database connection.
+    if (!store.lock(assessmentId)) {
+      throw ApiException.conflict(
+          "REPORT_IN_PROGRESS", "Another report of this assessment is being made; try again");
+    }
+    if (store.lastHour(assessmentId) >= PER_HOUR) {
+      throw new ApiException(
+          HttpStatus.TOO_MANY_REQUESTS,
+          "REPORT_LIMIT",
+          "At most " + PER_HOUR + " reports an hour are made of an assessment");
+    }
+    ReportTemplate template = builder.template(type, version.packVersionId());
+    // Several reads make a report; one that others changed in between would not agree with itself.
+    String before = builder.fingerprint(version);
+    if (store.count(version.versionId(), type.code()) >= OF_ONE_TYPE
+        && store.exists(version.versionId(), type.code(), before)) {
+      throw ApiException.conflict(
+          "REPORT_UNCHANGED", "There is a report of these results already; use that one");
+    }
+    ReportContent content = builder.build(version, template, OffsetDateTime.now(ZoneOffset.UTC));
+    if (!before.equals(builder.fingerprint(version))) {
+      throw ApiException.conflict(
+          "RESULTS_CHANGED", "The results changed while the report was made; try again");
+    }
+    String text = json.writeValueAsString(content);
+    byte[] bytes = text.getBytes(StandardCharsets.UTF_8);
+    if (bytes.length > MAX_CONTENT) {
+      throw new ApiException(
+          HttpStatus.UNPROCESSABLE_CONTENT, "REPORT_TOO_LARGE", "The report is too large");
+    }
+    String sha256 = sha256(bytes);
+    UUID id = UUID.randomUUID();
+    store.insert(
+        new NewReport(
+            id,
+            assessmentId,
+            version.versionId(),
+            type.code(),
+            template.templateId(),
+            type.title(),
+            template.formats(),
+            ReportLabel.INTERNAL_READINESS.code(),
+            text,
+            sha256,
+            before,
+            me));
+    audit.record(
+        "generateReport",
+        AuditOutcome.SUCCESS,
+        "report",
+        id.toString(),
+        Map.of(
+            "assessmentId", assessmentId.toString(),
+            "versionNo", Integer.toString(version.versionNo()),
+            "reportType", type.code(),
+            "contentSha256", sha256));
+    return Map.of("reportId", id.toString());
+  }
+
+  @Transactional(readOnly = true)
+  public ReportList list(UUID assessmentId, Integer limit, String cursor) {
+    visible(versions.current(assessmentId).orElse(null));
+    int size = Cursors.limit(limit);
+    List<Row> rows = store.page(assessmentId, Cursors.decodeLong(cursor).orElse(null), size + 1);
+    String next = null;
+    if (rows.size() > size) {
+      rows = rows.subList(0, size);
+      next = Cursors.encode(Long.toString(rows.get(size - 1).seq()));
+    }
+    return new ReportList(views(rows), next, TenantContextHolder.require().hasAnyRole(MAY_CREATE));
+  }
+
+  /** The whole content, so reading it is audited like a download. */
+  public ReportDetail get(UUID reportId) {
+    Row row = usable(reportId);
+    String text = content(row);
+    audit.record(
+        "getReport",
+        AuditOutcome.SUCCESS,
+        "report",
+        reportId.toString(),
+        Map.of("label", row.label(), "contentSha256", row.sha256()));
+    return new ReportDetail(
+        views(List.of(row)).getFirst(),
+        ReportLabel.STATEMENT,
+        json.readValue(text, ReportContent.class));
+  }
+
+  /** What a download needs; the download is audited. */
+  Printable printable(UUID reportId, String format) {
+    Row row = usable(reportId);
+    if (!row.formats().contains(format)) {
+      throw ApiException.badRequest(
+          "FORMAT_NOT_AVAILABLE", "The report is not available in this format");
+    }
+    String text = content(row);
+    audit.record(
+        "getReportContent",
+        AuditOutcome.SUCCESS,
+        "report",
+        reportId.toString(),
+        Map.of("format", format, "label", row.label(), "contentSha256", row.sha256()));
+    return new Printable(
+        reportId,
+        json.readValue(text, ReportContent.class),
+        text,
+        row.sha256(),
+        ReportLabel.of(row.label()),
+        row.approvedBy() == null
+            ? null
+            : members
+                .emails(Set.of(row.approvedBy()))
+                .getOrDefault(row.approvedBy(), "a former member"),
+        row.approvedAt());
+  }
+
+  /** Asks a second person to review a report. */
+  Map<String, Object> requestApproval(UUID reportId) {
+    UUID me = TenantContextHolder.require().userId().orElseThrow(ApiException::unauthorized);
+    Row row = usable(reportId);
+    VersionContext version = versions.byId(row.versionId()).orElseThrow();
+    versions.lockShared(row.versionId());
+    if (row.approvedBy() != null) {
+      throw ApiException.conflict("REPORT_APPROVED", "The report has been reviewed already");
+    }
+    if (pending(row)) {
+      throw ApiException.conflict("REVIEW_PENDING", "The report waits for a review already");
+    }
+    UUID review =
+        reviews.raise(
+            new ReviewTasks.NewTask(
+                row.assessmentId(),
+                row.versionId(),
+                version.productId(),
+                ReviewKind.REPORT_APPROVAL,
+                "report",
+                reportId.toString(),
+                me,
+                Map.of()));
+    audit.record(
+        "requestReportApproval",
+        AuditOutcome.SUCCESS,
+        "report",
+        reportId.toString(),
+        Map.of("reviewId", review.toString(), "contentSha256", row.sha256()));
+    return Map.of("reviewId", review.toString());
+  }
+
+  // ---------- For the review ----------
+
+  UUID createdBy(UUID reportId) {
+    return store.find(reportId).orElseThrow(ApiException::notFound).createdBy();
+  }
+
+  ReviewOutcomes.Subject describe(UUID reportId) {
+    Row row = store.find(reportId).orElseThrow(ApiException::notFound);
+    ReportView view = views(List.of(row)).getFirst();
+    return new ReviewOutcomes.Subject(
+        row.title(),
+        List.of(
+            new ReviewOutcomes.Detail("report_type", row.reportType()),
+            new ReviewOutcomes.Detail("created_at", view.createdAt()),
+            new ReviewOutcomes.Detail("created_by", view.createdBy()),
+            new ReviewOutcomes.Detail(
+                "results_since",
+                view.earlierVersion() || view.resultsChanged() ? "changed" : "unchanged"),
+            new ReviewOutcomes.Detail("sha256", row.sha256())));
+  }
+
+  void approve(UUID reportId, UUID by) {
+    if (!store.approve(reportId, ReportLabel.CUSTOMER_REVIEWED.code(), by)) {
+      throw ApiException.conflict("REPORT_APPROVED", "The report has been reviewed already");
+    }
+    audit.record(
+        "approveReport",
+        AuditOutcome.SUCCESS,
+        "report",
+        reportId.toString(),
+        Map.of(
+            "label", ReportLabel.CUSTOMER_REVIEWED.code(),
+            "contentSha256", store.find(reportId).orElseThrow().sha256()));
+  }
+
+  // ---------- Helpers ----------
+
+  private String content(Row row) {
+    String text = store.content(row.id());
+    if (!sha256(text.getBytes(StandardCharsets.UTF_8)).equals(row.sha256())) {
+      throw new IllegalStateException("The content of report " + row.id() + " was changed");
+    }
+    return text;
+  }
+
+  private boolean pending(Row row) {
+    return reviews.live(row.versionId()).stream()
+        .anyMatch(t ->
+            t.kind() == ReviewKind.REPORT_APPROVAL && t.subjectRef().equals(row.id().toString()));
+  }
+
+  private List<ReportView> views(List<Row> rows) {
+    boolean mayAsk = TenantContextHolder.require().hasAnyRole(MAY_CREATE);
+    Set<UUID> people = new HashSet<>();
+    Map<UUID, VersionContext> of = new HashMap<>();
+    Map<UUID, String> now = new HashMap<>();
+    Map<UUID, Integer> latest = new HashMap<>();
+    for (Row r : rows) {
+      people.add(r.createdBy());
+      if (r.approvedBy() != null) {
+        people.add(r.approvedBy());
+      }
+      of.computeIfAbsent(r.versionId(), v -> versions.byId(v).orElseThrow());
+      now.computeIfAbsent(r.versionId(), v -> builder.fingerprint(of.get(v)));
+      latest.computeIfAbsent(r.assessmentId(), a -> versions.current(a).orElseThrow().versionNo());
+    }
+    Map<UUID, String> emails = members.emails(people);
+    return rows.stream()
+        .map(r -> {
+          VersionContext version = of.get(r.versionId());
+          Approval approval = approval(r, emails);
+          return new ReportView(
+              r.id(),
+              r.assessmentId(),
+              version.versionNo(),
+              r.reportType(),
+              r.title(),
+              r.label(),
+              r.formats(),
+              r.sha256(),
+              r.createdAt().toInstant().toString(),
+              emails.get(r.createdBy()),
+              !now.get(r.versionId()).equals(r.fingerprint()),
+              version.versionNo() < latest.get(r.assessmentId()),
+              approval,
+              mayAsk && Set.of("none", "rejected").contains(approval.state()));
+        })
+        .toList();
+  }
+
+  private Approval approval(Row r, Map<UUID, String> emails) {
+    if (r.approvedBy() != null) {
+      return new Approval(
+          "approved", emails.get(r.approvedBy()), r.approvedAt().toInstant().toString());
+    }
+    if (pending(r)) {
+      return new Approval("pending", null, null);
+    }
+    boolean rejected =
+        reviews
+            .latestDecision(r.versionId(), ReviewKind.REPORT_APPROVAL, r.id().toString())
+            .filter("reject"::equals)
+            .isPresent();
+    return new Approval(rejected ? "rejected" : "none", null, null);
+  }
+
+  private Row usable(UUID reportId) {
+    Row row = store.find(reportId).orElseThrow(ApiException::notFound);
+    visible(versions.byId(row.versionId()).orElse(null));
+    return row;
+  }
+
+  private static VersionContext visible(VersionContext version) {
+    TenantContext me = TenantContextHolder.require();
+    if (version == null || !me.canAccessProduct(version.productId())) {
+      throw ApiException.notFound();
+    }
+    return version;
+  }
+
+  private static String sha256(byte[] bytes) {
+    try {
+      return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes));
+    } catch (NoSuchAlgorithmException e) {
+      throw new IllegalStateException(e);
+    }
+  }
+}

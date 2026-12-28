@@ -210,6 +210,30 @@ public enum Action {
           EVIDENCE_CONTRIBUTOR,
           INTERNAL_ASSESSOR),
       false),
+  // M3: reports, a fixed copy of the results (ADR-0023 amendment 1).
+  GENERATE_REPORT(
+      "generateReport",
+      Access.ROLES,
+      Set.of(
+          COMPLIANCE_MANAGER,
+          SECURITY_MANAGER,
+          PRODUCT_OWNER,
+          INTERNAL_ASSESSOR,
+          EXTERNAL_ASSESSOR),
+      false),
+  LIST_REPORTS("listReports", Access.ROLES, Roles.RESULT_READERS, false),
+  GET_REPORT("getReport", Access.ROLES, Roles.RESULT_READERS, false),
+  GET_REPORT_CONTENT("getReportContent", Access.ROLES, Roles.RESULT_READERS, false),
+  REQUEST_REPORT_APPROVAL(
+      "requestReportApproval",
+      Access.ROLES,
+      Set.of(
+          COMPLIANCE_MANAGER,
+          SECURITY_MANAGER,
+          PRODUCT_OWNER,
+          INTERNAL_ASSESSOR,
+          EXTERNAL_ASSESSOR),
+      false),
   // Increment 1.6a: agent runs. Running AI work proposes statuses and scope, so the roles that
   // may propose start and resume runs; stopping needs no step-up (ADR-0028 §5).
   START_AGENT_RUN(

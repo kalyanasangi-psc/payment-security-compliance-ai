@@ -53,7 +53,13 @@ public interface RequirementStatuses {
       List<UUID> evidenceIds,
       String source,
       UUID author,
-      java.time.OffsetDateTime createdAt) {
+      java.time.OffsetDateTime createdAt,
+      String proposedValue,
+      String resultingValue,
+      Original original) {
+
+    /** What a reviewer approved; null when nobody had to approve the conclusion. */
+    public record Original(String rationale, String source) {}
 
     public Conclusion {
       evidenceIds = List.copyOf(evidenceIds);
@@ -62,6 +68,9 @@ public interface RequirementStatuses {
 
   /** The latest conclusion per requirement id; requirements without one are left out. */
   java.util.Map<String, Conclusion> conclusions(UUID versionId);
+
+  /** The reasons given for the present applicability per requirement id, where there are any. */
+  java.util.Map<String, String> applicabilityReasons(UUID versionId);
 
   /** Every requirement status of a version in catalogue order ({@code requirementStatus}). */
   List<java.util.Map<String, Object>> export(UUID versionId, int versionNo);

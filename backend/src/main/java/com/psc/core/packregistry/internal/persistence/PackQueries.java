@@ -166,6 +166,66 @@ public class PackQueries {
         .optional();
   }
 
+  private List<tools.jackson.databind.JsonNode> artefacts(UUID packVersionId, String kind) {
+    return jdbc
+        .sql(
+            "SELECT content::text FROM pack_artefact WHERE pack_version_id = :v AND kind = :k"
+                + " ORDER BY path")
+        .param("v", packVersionId)
+        .param("k", kind)
+        .query(String.class)
+        .list()
+        .stream()
+        .map(Json::parse)
+        .toList();
+  }
+
+  public PackCatalogue.ReportBasis reportBasis(UUID packVersionId) {
+    var standard = artefacts(packVersionId, "pack-manifest").getFirst().path("standard");
+    Map<String, String> references = new HashMap<>();
+    artefacts(packVersionId, "requirement-catalogue").stream()
+        .flatMap(c -> c.path("requirements").valueStream())
+        .forEach(r -> {
+          var source = r.path("sourceRef");
+          references.put(
+              r.path("requirementId").asString(),
+              (source.path("documentId").asString("")
+                      + " "
+                      + source.path("documentVersion").asString("")
+                      + " "
+                      + source.path("location").asString(""))
+                  .strip());
+        });
+    Map<String, List<String>> procedures = new HashMap<>();
+    jdbc.sql(
+            "SELECT requirement_id, procedure_id FROM testing_procedure"
+                + " WHERE pack_version_id = :v ORDER BY procedure_id")
+        .param("v", packVersionId)
+        .query((rs, n) ->
+            procedures
+                .computeIfAbsent(rs.getString(1), k -> new java.util.ArrayList<>())
+                .add(rs.getString(2)))
+        .list();
+    Map<String, PackCatalogue.ReportedRequirement> requirements = new java.util.LinkedHashMap<>();
+    jdbc.sql(
+            "SELECT requirement_id, short_title FROM requirement WHERE pack_version_id = :v"
+                + " ORDER BY ordinal, requirement_id")
+        .param("v", packVersionId)
+        .query((rs, n) ->
+            requirements.put(
+                rs.getString(1),
+                new PackCatalogue.ReportedRequirement(
+                    rs.getString(2),
+                    references.getOrDefault(rs.getString(1), ""),
+                    procedures.getOrDefault(rs.getString(1), List.of()))))
+        .list();
+    return new PackCatalogue.ReportBasis(
+        standard.path("name").asString(""),
+        standard.path("version").asString(""),
+        requirements,
+        artefacts(packVersionId, "report-template"));
+  }
+
   public Map<String, String> titles(UUID packVersionId) {
     Map<String, String> titles = new HashMap<>();
     jdbc.sql("SELECT requirement_id, short_title FROM requirement WHERE pack_version_id = :v")

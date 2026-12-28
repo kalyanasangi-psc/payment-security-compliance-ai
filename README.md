@@ -46,5 +46,6 @@ Then open <http://localhost:5173> in Chrome, Edge or Firefox and choose a sample
 - Approvals need a passkey: open “My passkeys” within 5 minutes after signing in. Each needs a second person, for example the product owner for the profile and an assessor for the scope. Use a browser profile for each person.
 - What evidence shows is recorded by an assessor who did not upload it, and accepted by a third person (sample people “assessor” and “assessor2”). The critical requirement of the sample cannot become “Satisfied” yet.
 - A requirement that is not satisfied is fixed under “Gaps”: plan a measure, upload the proof after that, report it. Somebody who had no part in it accepts it, then the requirement is judged again.
-- Not there yet: reports, AI, invitations. The AI service does not start with this command yet.
+- “Reports” makes a copy of the results as PDF, Excel and JSON. The final review needs a gap assessment. A second person can approve a report. In the PDF only Latin, Greek and Cyrillic letters are shown.
+- Not there yet: AI, invitations. The AI service does not start with this command yet.
 - The sample companies are written straight to the database, so their creation is not in the audit trail. What you do in the portal is.

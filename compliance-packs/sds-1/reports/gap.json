@@ -4,6 +4,7 @@
   "reportType": "compliance_gap_assessment",
   "formats": [
     "pdf",
+    "xlsx",
     "json"
   ],
   "sections": [
@@ -15,11 +16,25 @@
       "dataSource": "gap_summary"
     },
     {
+      "sectionId": "results",
+      "title": {
+        "en": "Results of all requirements"
+      },
+      "dataSource": "results"
+    },
+    {
       "sectionId": "findings",
       "title": {
-        "en": "Findings"
+        "en": "Gaps"
       },
       "dataSource": "findings"
+    },
+    {
+      "sectionId": "evidence",
+      "title": {
+        "en": "Evidence"
+      },
+      "dataSource": "evidence"
     }
   ],
   "label": "internal_readiness",
