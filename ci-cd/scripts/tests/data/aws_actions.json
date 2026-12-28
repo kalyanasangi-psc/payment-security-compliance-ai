@@ -1,5 +1,5 @@
 {
- "about": "From AWS's service reference (servicereference.us-east-1.amazonaws.com), read on 2026-12-26, for test_scp_policy_lint.py. actions: what changes something; kms and ecr: every action; ec2: flow logs only. open: those that no rule for the platform, core and log-archive accounts denies, judged by their names on that day; what some newer ones do is not known: iam workload identity, rds branches and data groups, securityhub providers, bedrock trusted access programs. For kms this means keys other than tenant keys, which have their own guard. An action that is neither denied nor open fails the test: decide it, never copy it into open unread. condition_keys: the service's own keys that AWS lists for the actions on which a rule uses one.",
+ "about": "From AWS's service reference (servicereference.us-east-1.amazonaws.com), read on 2026-12-26 (rds-db: 2026-12-28), for test_scp_policy_lint.py. actions: what changes something; kms and ecr: every action; ec2: flow logs only. open: those that no rule for the platform, core and log-archive accounts denies, judged by their names on that day; what some newer ones do is not known: iam workload identity, rds branches and data groups, securityhub providers, bedrock trusted access programs. For kms this means keys other than tenant keys, which have their own guard. An action that is neither denied nor open fails the test: decide it, never copy it into open unread. condition_keys: the service's own keys that AWS lists for the actions on which a rule uses one.",
  "actions": {
   "access-analyzer": [
    "ApplyArchiveRule",
@@ -1234,6 +1234,9 @@
    "SetWebIdentityTokenScope",
    "TagGetWebIdentityToken",
    "TagSession"
+  ],
+  "rds-db": [
+   "connect"
   ]
  },
  "open": {
@@ -2077,7 +2080,8 @@
    "SetWebIdentityTokenScope",
    "TagGetWebIdentityToken",
    "TagSession"
-  ]
+  ],
+  "rds-db": []
  },
  "condition_keys": {
   "bedrock:PutAccountDataRetention": [

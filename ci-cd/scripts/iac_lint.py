@@ -92,6 +92,11 @@ GUARDED = {
     ("audit-anchors", "aws_s3_bucket_server_side_encryption_configuration", "this"),
     ("audit-anchors", "aws_s3_bucket_policy", "this"),
     ("audit-anchors", "aws_s3_bucket_lifecycle_configuration", "this"),
+    ("audit-batcher", "aws_eks_pod_identity_association", "this"),
+    ("audit-batcher", "aws_iam_role", "this"),
+    ("audit-batcher", "aws_iam_role_policies_exclusive", "this"),
+    ("audit-batcher", "aws_iam_role_policy", "this"),
+    ("audit-batcher", "aws_iam_role_policy_attachments_exclusive", "this"),
     ("data", "aws_cloudwatch_log_group", "this"),
     ("data", "aws_db_instance", "this"),
     ("data", "aws_db_parameter_group", "this"),
@@ -189,10 +194,12 @@ GUARDED = {
 # another module. parser isolates hostile files, where a second task definition or role would matter as well;
 # registry decides what runs, where a public repository or a pull-through cache would be a way in;
 # org-detection, org-guardrails and org-trail act in the management account; guardduty and security-hub watch every account;
-# audit-anchors and trail-archive hold what must never change; data and data-copy hold every customer's records.
+# audit-anchors and trail-archive hold what must never change; data and data-copy hold every customer's records;
+# audit-batcher writes what must never change.
 CLOSED = {
     *(
         "audit-anchors",
+        "audit-batcher",
         "data",
         "data-copy",
         "guardduty",
@@ -209,7 +216,17 @@ CLOSED = {
 LOCKED = {"audit-anchors", "trail-archive"}
 # Serves every environment alike, so none may get settings of its own.
 ENVIRONMENT_FREE = {
-    *("data", "data-copy", "guardduty", "org-detection", "org-guardrails", "org-trail", "registry", "security-hub"),
+    *(
+        "audit-batcher",
+        "data",
+        "data-copy",
+        "guardduty",
+        "org-detection",
+        "org-guardrails",
+        "org-trail",
+        "registry",
+        "security-hub",
+    ),
 }
 # What cannot be brought back once it is gone (infrastructure/README.md §4.7).
 # A module with another such type, for example a file system, must extend this.

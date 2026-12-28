@@ -15,15 +15,15 @@ import tools.jackson.databind.json.JsonMapper;
  * Audit verifier command (ADR-0017 amendment 1): {@code ./gradlew auditVerify}. Connects as the
  * read-only {@code psc_audit_verifier} role. Environment: {@code PSC_DB_URL}, {@code
  * PSC_DB_AUDIT_VERIFIER_USER} (default {@code psc_audit_verifier}), {@code
- * PSC_DB_AUDIT_VERIFIER_PASSWORD}, the anchor store ({@link AnchorStores}; without {@code
- * PSC_AUDIT_ANCHOR_STORE} the local directory {@code PSC_AUDIT_ANCHOR_DIR}), {@code
- * PSC_AUDIT_APPROVER_REGISTRY} (needed once an epoch is declared), optional {@code
- * PSC_AUDIT_BACKLOG_LIMIT} (ISO-8601 duration, default PT15M), {@code PSC_AUDIT_CONFIRM_DELAY}
- * (default PT30S, before liveness findings are re-checked). Prints a JSON report; exit 0 =
- * verified, 1 = mismatch, 2 = environment error, 3 = unverified (no mismatch, but warnings such as
- * an epoch boundary not yet checkable; never a pass). If it breaks off, the report says {@code
- * incomplete} and keeps what was found: exit 1 with findings, else 2. Run the class directly (not
- * through Gradle) to keep the exit codes.
+ * PSC_DB_AUDIT_VERIFIER_PASSWORD}, for anchors in S3 the address of {@link AwsDatabase}, the anchor
+ * store ({@link AnchorStores}; without {@code PSC_AUDIT_ANCHOR_STORE} the local directory {@code
+ * PSC_AUDIT_ANCHOR_DIR}), {@code PSC_AUDIT_APPROVER_REGISTRY} (needed once an epoch is declared),
+ * optional {@code PSC_AUDIT_BACKLOG_LIMIT} (ISO-8601 duration, default PT15M), {@code
+ * PSC_AUDIT_CONFIRM_DELAY} (default PT30S, before liveness findings are re-checked). Prints a JSON
+ * report; exit 0 = verified, 1 = mismatch, 2 = environment error, 3 = unverified (no mismatch, but
+ * warnings such as an epoch boundary not yet checkable; never a pass). If it breaks off, the report
+ * says {@code incomplete} and keeps what was found: exit 1 with findings, else 2. Run the class
+ * directly (not through Gradle) to keep the exit codes.
  */
 public final class AuditVerifierMain {
 
@@ -56,10 +56,15 @@ public final class AuditVerifierMain {
   }
 
   public static int run(Map<String, String> env, PrintStream out) {
-    return run(env, out, AnchorStores::forVerifier);
+    return run(env, out, AnchorStores::forVerifier, Map.of());
   }
 
-  static int run(Map<String, String> given, PrintStream out, AnchorStores.Opener opener) {
+  /** {@code transport} is empty except in tests. */
+  static int run(
+      Map<String, String> given,
+      PrintStream out,
+      AnchorStores.Opener opener,
+      Map<String, String> transport) {
     Map<String, String> env = new HashMap<>(given);
     if (!env.getOrDefault(AnchorStores.DIR, "").isBlank()) {
       env.putIfAbsent(AnchorStores.STORE, "local");
@@ -67,9 +72,19 @@ public final class AuditVerifierMain {
     Map<String, Object> report = new LinkedHashMap<>();
     report.put("tool", "audit-verifier");
     try {
-      String url = AnchorStores.databaseUrl(env);
       String user = env.getOrDefault("PSC_DB_AUDIT_VERIFIER_USER", "psc_audit_verifier");
       String password = AnchorStores.required(env, "PSC_DB_AUDIT_VERIFIER_PASSWORD");
+      AuditBatcher.Connections connections;
+      if (AnchorStores.isS3(env)) {
+        // Its password would open a copy too, so a report names the address it verified.
+        AwsDatabase database = AwsDatabase.of(env);
+        connections = () -> database.connect(user, password, transport);
+        report.put("database", database.host());
+      } else {
+        String url = AnchorStores.databaseUrl(env);
+        connections =
+            () -> DriverManager.getConnection(url, AuditBatchJob.properties(user, password));
+      }
       Duration backlog = Duration.parse(env.getOrDefault("PSC_AUDIT_BACKLOG_LIMIT", "PT15M"));
       Duration confirm = Duration.parse(env.getOrDefault("PSC_AUDIT_CONFIRM_DELAY", "PT30S"));
       // Restore records are checked against the approver registry (amendment 2 point 10); with a
@@ -93,12 +108,7 @@ public final class AuditVerifierMain {
               : java.util.Optional.of(
                   com.psc.core.audit.internal.restore.ApproverRegistry.load(Path.of(registryFile)));
       AuditVerifier verifier =
-          new AuditVerifier(
-              () -> DriverManager.getConnection(url, AuditBatchJob.properties(user, password)),
-              opener.open(env),
-              backlog,
-              confirm,
-              registry);
+          new AuditVerifier(connections, opener.open(env), backlog, confirm, registry);
       report.put("anchorStore", AnchorStores.description(env));
       AuditVerifier.Report result = verifier.verify();
       // Warnings (restore evidence not checkable locally) are never a pass: status "unverified",

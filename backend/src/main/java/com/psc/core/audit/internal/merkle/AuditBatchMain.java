@@ -1,5 +1,6 @@
 package com.psc.core.audit.internal.merkle;
 
+import com.psc.core.audit.internal.persistence.AuditBatchStore;
 import com.psc.core.audit.internal.restore.AuditRestoreMain;
 import java.io.IOException;
 import java.io.PrintStream;
@@ -12,6 +13,7 @@ import java.sql.Statement;
 import java.time.Duration;
 import java.time.format.DateTimeParseException;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
@@ -29,20 +31,20 @@ import tools.jackson.databind.json.JsonMapper;
  *       ends. The restore procedure needs this before the fence.
  * </ul>
  *
- * <p>Environment: {@code PSC_DB_URL}, {@code PSC_DB_AUDIT_PASSWORD}, optional {@code
- * PSC_DB_AUDIT_USER} (only {@code psc_audit} is accepted), {@code PSC_AUDIT_CLUSTER_ID} (needed for
- * S3: the {@code psc.cluster_id} the database must report), {@code PSC_AUDIT_BATCH_INTERVAL}
- * (default PT5M), {@code PSC_AUDIT_BATCH_CAP} (default 100000), and the store ({@link
- * AnchorStores}). Local anchors need a database whose {@code psc.cluster_id} is a local or test
- * one. Prints one JSON line per run, counts only. Exit 0 = done, 1 = {@code anchor-pending} could
- * not anchor everything, 2 = settings or environment. Stopped by a signal, the JVM exits with 128
- * plus its number.
+ * <p>Environment: {@code PSC_DB_URL}, optional {@code PSC_DB_AUDIT_USER} (only {@code psc_audit} is
+ * accepted), {@code PSC_AUDIT_BATCH_INTERVAL} (default PT5M), {@code PSC_AUDIT_BATCH_CAP} (default
+ * 100000), and the store ({@link AnchorStores}). With anchors in S3 the address must be the one of
+ * {@link AwsDatabase}, and the program logs in with its AWS role; a password is refused. Local
+ * anchors need {@code PSC_DB_AUDIT_PASSWORD} and a database whose {@code psc.cluster_id} is a local
+ * or test one. Prints one JSON line per run, counts only. Exit 0 = done, 1 = {@code anchor-pending}
+ * could not anchor everything, 2 = settings or environment. Stopped by a signal, the JVM exits with
+ * 128 plus its number.
  */
 public final class AuditBatchMain {
 
   private static final Logger LOG = LoggerFactory.getLogger(AuditBatchMain.class);
   static final String ANCHOR_PENDING = "anchor-pending";
-  private static final String CLUSTER = "PSC_AUDIT_CLUSTER_ID";
+  private static final String PASSWORD = "PSC_DB_AUDIT_PASSWORD";
   private static final String BATCH_ROLE = "psc_audit";
   // Kubernetes kills the program 30 seconds after asking it to stop. An unfinished run is safe:
   // its batches are anchored by the next one.
@@ -59,7 +61,14 @@ public final class AuditBatchMain {
     int code = 2;
     boolean reported = false;
     try {
-      code = run(System.getenv(), args, System.out, AnchorStores::forBatcher, stop);
+      code =
+          run(
+              System.getenv(),
+              args,
+              System.out,
+              AnchorStores::forBatcher,
+              AwsDatabase.Access.workload(),
+              stop);
       reported = true;
     } finally {
       if (!reported) {
@@ -89,6 +98,7 @@ public final class AuditBatchMain {
       String[] args,
       PrintStream out,
       AnchorStores.Opener opener,
+      AwsDatabase.Access access,
       CountDownLatch stop) {
     AuditBatcher batcher;
     Duration interval;
@@ -104,25 +114,40 @@ public final class AuditBatchMain {
         throw new IllegalArgumentException("PSC_AUDIT_BATCH_INTERVAL must be PT1S to PT1H");
       }
       int cap = Integer.parseInt(env.getOrDefault("PSC_AUDIT_BATCH_CAP", "100000"));
-      String url = AnchorStores.databaseUrl(env);
-      String password = AnchorStores.required(env, "PSC_DB_AUDIT_PASSWORD");
       if (!BATCH_ROLE.equals(env.getOrDefault("PSC_DB_AUDIT_USER", BATCH_ROLE))) {
         throw new IllegalArgumentException("PSC_DB_AUDIT_USER must be " + BATCH_ROLE);
       }
-      boolean s3 = AnchorStores.isS3(env);
-      String cluster = s3 ? AnchorStores.required(env, CLUSTER) : null;
-      if (s3 && AuditRestoreMain.localCluster(cluster)) {
-        throw new IllegalArgumentException(CLUSTER + " must not be a local or test cluster");
+      AuditBatcher.Connections login;
+      AuditBatcher.Identity identity;
+      boolean aws = AnchorStores.isS3(env);
+      if (aws) {
+        // A password would open a copy of the database as well.
+        for (String name : List.of(PASSWORD, "PSC_AUDIT_CLUSTER_ID")) {
+          if (!env.getOrDefault(name, "").isBlank()) {
+            throw new IllegalArgumentException(name + " must not be set with anchors in S3");
+          }
+        }
+        AwsDatabase database = AwsDatabase.of(env);
+        login =
+            () ->
+                database.connect(
+                    BATCH_ROLE, access.tokens().create(database, BATCH_ROLE), access.transport());
+        identity = database;
+      } else {
+        String url = AnchorStores.databaseUrl(env);
+        String password = AnchorStores.required(env, PASSWORD);
+        login =
+            () -> DriverManager.getConnection(url, AuditBatchJob.properties(BATCH_ROLE, password));
+        identity = AuditBatchStore::serverClusterId;
       }
       // Checked on every connection: the address can lead to another database between two runs,
       // and an anchor of the wrong database cannot be taken back.
       AuditBatcher.Connections connections =
           () -> {
-            Connection c =
-                DriverManager.getConnection(url, AuditBatchJob.properties(BATCH_ROLE, password));
+            Connection c = login.open();
             boolean accepted = false;
             try {
-              requireIdentity(c, cluster);
+              requireIdentity(c, aws);
               accepted = true;
               return c;
             } finally {
@@ -133,7 +158,7 @@ public final class AuditBatchMain {
           };
       AnchorStore anchors = opener.open(env);
       connections.open().close();
-      batcher = new AuditBatcher(connections, anchors, cap);
+      batcher = new AuditBatcher(connections, identity, anchors, cap);
     } catch (SQLException
         | IOException
         | IllegalArgumentException
@@ -218,34 +243,20 @@ public final class AuditBatchMain {
   }
 
   /**
-   * The session must be the batcher's, and the server the expected cluster. Local anchors ({@code
-   * cluster} is null) are not write-once storage and need a local or test cluster.
+   * The session must be the batcher's. On AWS the certificate and the login have shown which
+   * instance this is, and {@link AwsDatabase} fixes the name of the database in it. Local anchors
+   * are not write-once storage and need a local or test database.
    */
-  private static void requireIdentity(Connection c, String cluster) throws SQLException {
+  private static void requireIdentity(Connection c, boolean aws) throws SQLException {
     try (Statement s = c.createStatement();
-        ResultSet rs =
-            s.executeQuery(
-                "SELECT session_user, coalesce(current_setting('psc.cluster_id', true), ''),"
-                    + " EXISTS (SELECT 1 FROM pg_db_role_setting, unnest(setconfig) AS setting"
-                    + " WHERE setting LIKE 'psc.cluster\\_id=%'"
-                    + " AND setdatabase IN (0, (SELECT oid FROM pg_database"
-                    + " WHERE datname = current_database()))"
-                    + " AND setrole IN (0, session_user::regrole))")) {
+        ResultSet rs = s.executeQuery("SELECT session_user")) {
       rs.next();
       if (!BATCH_ROLE.equals(rs.getString(1))) {
         throw new IllegalArgumentException("the database session is not " + BATCH_ROLE + "'s");
       }
-      String actual = rs.getString(2);
-      if (cluster == null && !AuditRestoreMain.localCluster(actual)) {
-        throw new IllegalArgumentException("local anchors need a local or test database");
-      }
-      if (cluster != null && !cluster.equals(actual)) {
-        throw new IllegalArgumentException("the database is not the cluster of " + CLUSTER);
-      }
-      // A setting stored in the database would come along with a copy of it.
-      if (cluster != null && rs.getBoolean(3)) {
-        throw new IllegalArgumentException("psc.cluster_id must be set for the server only");
-      }
+    }
+    if (!aws && !AuditRestoreMain.localCluster(AuditBatchStore.serverClusterId(c))) {
+      throw new IllegalArgumentException("local anchors need a local or test database");
     }
   }
 }

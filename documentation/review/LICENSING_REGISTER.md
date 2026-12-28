@@ -105,7 +105,7 @@ Key question for every tool: **may we run it as part of a multi-tenant commercia
 |---|---|---|---|---|
 | com.webauthn4j:webauthn4j-core (+ -core-async, -metadata, -appattest) | 0.32.0.RELEASE | Apache-2.0 | Runtime | WebAuthn verification (ADR-0032) |
 | org.jetbrains:annotations | 26.1.0 | Apache-2.0 | Compile-only | Nullability annotations in webauthn4j signatures |
-| software.amazon.awssdk: s3, url-connection-client and their modules | 2.61.7 | Apache-2.0 | Runtime | AWS library, added 2026-12-26 for the audit anchors (ADR-0017 amendment 5). Brings org.reactivestreams:reactive-streams 1.0.4 (MIT-0). Netty, Apache HTTP and aws-crt are excluded |
+| software.amazon.awssdk: s3, rds, url-connection-client and their modules | 2.61.7 | Apache-2.0 | Runtime | AWS library, added 2026-12-26 for the audit anchors (ADR-0017 amendment 5); `rds` added 2026-12-28 for the batcher's login token (amendment 6). Brings org.reactivestreams:reactive-streams 1.0.4 (MIT-0). Netty, Apache HTTP and aws-crt are excluded |
 | com.webauthn4j:webauthn4j-test | 0.32.0.RELEASE | Apache-2.0 | Test | Emulated authenticator |
 | org.bouncycastle:bcprov / bcpkix / bcutil (jdk18on) | 1.86 | MIT text (POM names it "Bouncy Castle Licence") | Test | Transitive of webauthn4j-test; recorded as approved per-package exceptions in `ci-cd/licence-exceptions.json` (product owner, 2026-12-01); production use needs a new review |
 

@@ -13,6 +13,7 @@ from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+import audit_batcher_render_check as batcher  # noqa: E402
 import kms_policy_lint as kms  # noqa: E402
 import parser_policy_lint as parser  # noqa: E402
 import parser_render_check as render  # noqa: E402
@@ -102,6 +103,44 @@ class ParserPolicyLintTest(unittest.TestCase):
             },
         )
         self.assertEqual(execution["Principal"], {"Service": "ecs-tasks.amazonaws.com"})
+
+    def test_the_audit_batcher(self) -> None:
+        self.assertEqual(
+            {s["Action"]: (s["Resource"], s.get("Condition")) for s in reviewed("iam/audit-batcher.json")},
+            {
+                "rds-db:connect": (
+                    "arn:aws:rds-db:${region}:${core_account_id}:dbuser:${database_resource_id}/psc_audit",
+                    None,
+                ),
+                "s3:PutObject": ("arn:aws:s3:::${anchor_bucket}/chains/*", None),
+                "s3:GetObject": ("arn:aws:s3:::${anchor_bucket}/*", None),
+                "s3:ListBucket": ("arn:aws:s3:::${anchor_bucket}", None),
+            },
+        )
+        [trust] = reviewed("iam/audit-batcher-trust.json")
+        self.assertEqual(trust["Principal"], {"Service": "pods.eks.amazonaws.com"})
+        self.assertEqual(
+            trust["Condition"]["StringEquals"],
+            {
+                "aws:RequestTag/eks-cluster-arn": "${eks_cluster_arn}",
+                "aws:RequestTag/kubernetes-namespace": "psc-core",
+                "aws:RequestTag/kubernetes-service-account": "audit-batcher",
+            },
+        )
+        for resource in ("*", "arn:aws:rds-db:${region}:${core_account_id}:dbuser:*/psc_audit"):
+            self.refused(
+                "iam/audit-batcher.json",
+                lambda p, r=resource: p["Statement"][0].update(Resource=r),
+                "LogInToTheBusinessDatabase: not one",
+            )
+
+    def test_the_audit_batchers_rendering(self) -> None:
+        filled = batcher.values("dev", "eu-central-1", "db-ABCDEFGHIJKL01234")
+        good = {k: kms.fill((parser.DEFAULT_DIR / "iam" / n).read_text(), filled) for k, n in batcher.FILES.items()}
+        self.assertEqual(batcher.problems(good, filled), [])
+        wider = good | {"permissions": good["permissions"].replace("db-ABCDEFGHIJKL01234", "*")}
+        self.assertEqual(batcher.problems(wider, filled), ["permissions: differs from the reviewed template"])
+        self.assertEqual(len(batcher.problems({"trust": good["trust"]}, filled)), 1)
 
     def test_every_statement_is_required_and_exact(self) -> None:
         for kind, files in parser.POLICIES.items():

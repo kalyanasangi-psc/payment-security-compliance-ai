@@ -147,7 +147,7 @@ final class AnchorStores {
     return value;
   }
 
-  /** The database address, with TLS parameters at most. */
+  /** The address of a local or test database, with TLS parameters at most. */
   static String databaseUrl(Map<String, String> env) {
     String url = required(env, "PSC_DB_URL");
     if (!DATABASE.matcher(url).matches()) {

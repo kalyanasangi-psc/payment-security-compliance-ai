@@ -1,6 +1,6 @@
 # ADR-0014 — IaC tool: OpenTofu
 
-| Status | **Approved** 2026-12-22 by the product owner (D-22): OpenTofu; amendment 1 (organisation rules) approved 2026-12-26; amendment 2 (Security Hub's findings) approved 2026-12-27 |
+| Status | **Approved** 2026-12-22 by the product owner (D-22): OpenTofu; amendment 1 (organisation rules) approved 2026-12-26; amendment 2 (Security Hub's findings) approved 2026-12-27; amendment 3 (login to databases) approved 2026-12-28 |
 |---|---|
 | Sources | P03-S11 (Terraform), CLAUDE.md §3, LICENSING_REGISTER §2 |
 
@@ -102,3 +102,14 @@ AWS lets every account change the status and severity of its own findings. So wh
 - The security account's number is an input of `org-guardrails`. With a wrong one, nobody in the right account could work on findings, and the other account could. The module refuses a number that is not in the unit or has another task.
 
 **To confirm in a test organisation:** AWS switches accounts on through its own service role, which these rules do not touch; a refused change raises S-03; in which account CloudTrail records a change that the security account makes to a finding of another one.
+
+## Amendment 3 — Who may log in to a database through AWS (approved 2026-12-28)
+
+Approved by the product owner with the plan of ADR-0017 amendment 6 (D-29). It changes `core-account.json`.
+
+In a core account only `psc-audit-batcher` may use `rds-db:connect`. AWS asks no password for this login, so an administrator with the permission could otherwise be any database user that is set up for it.
+When it is decided how Core and the AI service log in, their roles may have to be added.
+
+**What this does not stop:** logging in with a password, for example the one of `psc_master`, and changing the batcher's role through `psc-iac-deployer`.
+
+**To confirm in a test organisation:** that AWS applies organisation rules to this permission. Its documentation does not say so.

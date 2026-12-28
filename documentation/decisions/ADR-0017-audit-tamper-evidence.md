@@ -1,6 +1,6 @@
 # ADR-0017 — Tamper-evident audit: Merkle batches anchored to Object Lock
 
-| Status | Proposed · rev 3 · 2026-11-30 (AR-28 applied); approved through Checkpoint B (D-03); amendment 1 approved 2026-12-01; amendment 2 approved 2026-12-16 (D-19), not yet implemented; amendments 3 and 4 approved 2026-12-26 |
+| Status | Proposed · rev 3 · 2026-11-30 (AR-28 applied); approved through Checkpoint B (D-03); amendment 1 approved 2026-12-01; amendment 2 approved 2026-12-16 (D-19), not yet implemented; amendments 3, 4 and 5 approved 2026-12-26; amendment 6 approved 2026-12-28 |
 |---|---|
 | Sources | P04-S21, P12-S62, M-15, M-05 |
 
@@ -740,10 +740,7 @@ Approved by the product owner with the plan. It builds the code part of gap G-09
    It prints one line per run with counts only. The job inside Core stays for local and test environments, for good.
    **It anchors only for the cluster it was told** (`PSC_AUDIT_CLUSTER_ID`). It compares this with the server's `psc.cluster_id` and checks that the session is `psc_audit`, on every connection: an anchor of the
    wrong database, such as a copy made for an investigation, could never be taken back.
-   **`psc.cluster_id` cannot be relied on with RDS (2026-12-27).** RDS parameter groups take only the settings AWS lists, and ours is very probably refused; only an account can prove it. Decided the same day (D-28): the audit programs will recognise the
-   database by its address, which the server's certificate must carry (`sslmode=verify-full`).
-   **An address stands for a name, not for a database:** a restored copy that takes over the old name has the old address and a valid certificate. So `modules/data` puts a generation in every name (`…-business-g1`), which goes up at every restore and must never be used twice; only the review ensures that.
-   The amendment decides whether that is enough, or whether the programs also compare the instance's resource ID, which AWS never uses twice; it also settles that AWS changes the master password by itself, which would count as `RESTORE_REBUILD_CHANGE`. The code follows. Until then the audit programs refuse to run against RDS.
+   **On RDS this is replaced by amendment 6.** The setting stays for local and test databases.
    The setting must belong to the server and not to the database, whose settings travel with a copy. **Condition:** every cluster has a parameter group of its own; a copy that shares one passes this check.
    The database address may carry TLS parameters only. With local anchors the database must be a local or test one.
    It is packaged on its own (`auditBatchJar`) and left out of Core's artefact.
@@ -770,3 +767,42 @@ Approved by the product owner with the plan. It builds the code part of gap G-09
 **Not in this amendment:** the restore procedure on AWS (`auditRestore` refuses S3), who reads its CloudTrail evidence, container images, roles and Kubernetes manifests, metrics (G-03) and the verifier's schedule (G-04).
 
 **Cost.** None now. Later one small container per cell.
+
+## Amendment 6 — The batcher recognises its database on AWS (approved 2026-12-28)
+
+Approved by the product owner with the plan (D-29). It replaces the check of `psc.cluster_id` wherever anchors go to S3. RDS takes only the settings AWS lists, so it very probably refuses ours. Nothing is created on AWS.
+
+1. **Two proofs, both needed on every connection:**
+   - **The address.** The server's certificate must carry the expected name (`sslmode=verify-full`). The program accepts only the address of a business database of ours, `psc-<cell>-<env>-business-g<n>.….rds.amazonaws.com`, with a named file of certificate authorities and no other setting in the URL. Both proofs name the instance and not a database inside it, so the program accepts only the name `psc`.
+   - **The AWS login.** The batcher has no password. It logs in with its AWS role, which may connect to one database instance only, named by AWS's resource ID, and only as `psc_audit`. Each connection gets a new token, valid for 15 minutes.
+   The address stands for a name, which a restored copy could take over. The resource ID is AWS's own and does not follow the name. AWS says that it is unique in a region and never changes, but **not outright that a restored copy gets a new one**; see the condition below.
+2. **The programs refuse the old way** together with S3: `PSC_DB_AUDIT_PASSWORD` and `PSC_AUDIT_CLUSTER_ID` stop the batcher. The check that the session is `psc_audit` stays. Local and test databases keep the password and `psc.cluster_id`. The anchor bucket must be of the same cell and environment as the database.
+3. **`target_cluster` of a restore record is the database's address** on AWS. The name carries the generation. The batcher stops when the current epoch names another address.
+   **A restored database seals nothing before its epoch is declared:** with a generation above 1 and no epoch the batcher stops; only `anchor-pending` works. Without this, the first restore of a cell could have been sealed before the fence.
+4. **Only `psc-audit-batcher` may log in to a database through AWS** in a core account (ADR-0014 amendment 3). Without this rule, anybody with the permission could act as the batcher without a password.
+5. **`modules/audit-batcher`** makes the role. AWS login is switched on for the business database only.
+6. **New library part:** `software.amazon.awssdk:rds`, in the version and under the licence of the S3 part. It makes the token, so we write no signing code.
+7. **The master password after a restore.** AWS changes it by itself on a schedule. Such a change is no mismatch: it changes no data, and every session of `psc_master` in the rebuild window still is `RESTORE_REBUILD_SESSION`. A change that a person starts stays `RESTORE_REBUILD_CHANGE`. The code follows with the restore on AWS (increment B).
+8. **The verifier** needs the same kind of verified address with S3 and names it in its report. It still logs in with a password, because its network path and its database are not decided.
+
+**Added while building, after the security review, and confirmed by the product owner on 2026-12-28:** (a) only the database name `psc` is accepted (point 1); (b) bucket and database must be of the same cell and environment (point 2); (c) a restored database seals nothing before its epoch is declared (point 3); (d) RDS's log of refused logins, `iam-db-auth-error`, is switched on for the business database.
+
+**Condition before the first real anchor,** in the dev account: restore a copy, give it the old name, and see the batcher's login refused. If the copy keeps the resource ID, this amendment is opened again.
+
+**Alternatives.** The address alone: a renamed copy passes. Asking the RDS API for the resource ID: it answers for a name, not for the server at the other end of the connection. A mark inside the database: a copy carries it along.
+
+**Residuals**
+- **CloudTrail does not record these logins.** The database's connection log does (TM-66). For refused ones RDS has CloudWatch metrics (`IamDbAuthConnectionFailure` and others) and the log `iam-db-auth-error`, which `modules/data` switches on for the business database. The alarm on them is still to be built (C-08).
+- **A copy inside the same instance** that takes over the name `psc` passes both proofs. That takes `psc_master` or the owner of the database. Logical copies stay forbidden (amendment 2).
+- **Open conflict with amendment 2, point 6:** every session before the epoch row, other than the restore tool's, is a mismatch (`RESTORE_REBUILD_SESSION`). The runbook lets the batcher anchor pending batches in that window. To decide with increment B: allow this one recorded run, and how the verifier recognises it, or move the step. Do not loosen the verifier before.
+- **After a restore the role must get the new resource ID,** through `psc-iac-deployer` and a review. Until then the batcher cannot connect, which is the safe side; D-01 reports the standstill.
+- **The verifier does not judge the address,** it only reports it, and its password opens a copy too. D-02 compares the address. With increment B the verifier itself should report a restored database without an epoch, or one that the epoch does not name.
+- **Whoever can change the role** can point it at a copy. C-06 reports the change; the bucket's `current_epoch` and the review remain.
+- **Whoever can start a pod with the service account `audit-batcher`** has its rights.
+- `GRANT rds_iam TO psc_audit` belongs to the job that creates the database roles. After it, PostgreSQL on RDS takes no password for this user.
+
+**To confirm in the dev account, besides:** that PostgreSQL 18 on RDS supports the login; that the organisation rule covers it; whether switching it on restarts the database; that it works with our setting for password methods; and that `iam-db-auth-error` works with PostgreSQL 18 and holds no customer data.
+
+**Not in this amendment:** how Core and the AI service log in, the batcher's image and manifest, and its way to the third region.
+
+**Cost.** None by itself. AWS asks for 300 to 1000 MiB of spare memory on the database.

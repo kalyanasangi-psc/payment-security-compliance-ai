@@ -4,7 +4,7 @@
 |---|---|
 | Current phase | **Phase 0 complete → Phase 1 (Core Platform Foundation) authorised.** Phase 2 needs B-01/B-02; synthetic data only (CLAUDE.md §6). |
 | Architecture approval | **Granted 2026-11-30** by the product owner (Checkpoint B; `planning/APPROVAL_DECISIONS.md`) |
-| Last updated | 2026-12-27 |
+| Last updated | 2026-12-28 |
 
 ## Phase 0 progress
 
@@ -145,7 +145,22 @@ Pre-requisites still open: B-03 launch geography (needed for 1.7), ADR-0014 IaC 
 - Deleting the L3 branch after #18 closed #19 instead of retargeting it, because the repository does not delete merged branches automatically. The branch was restored, #19 reopened and retargeted to `main`, and its CI re-run passed before the merge.
 - For the later PRs, each next PR was retargeted to `main` before its base branch was deleted. All 1.7 branches are deleted.
 
-### Increment 1.7 I1, part 17 — The databases of a cell: **Committed locally, not merged (2026-12-27)**
+### Increment 1.7 I1, part 18 — The audit batcher recognises its database: **Committed locally, not merged (2026-12-28)**
+
+| Item | Result |
+|---|---|
+| Scope | With anchors in S3, the batcher proves which database it talks to: by the address in the server's certificate, and by logging in with its AWS role, which may connect to one instance only. `modules/audit-batcher` makes the role; `modules/data` switches this login on for the business database; an organisation rule keeps everybody else from using it. Nothing is created on AWS |
+| Decision | D-29, ADR-0017 amendment 6, ADR-0014 amendment 3, approved 2026-12-28 |
+| Requirement | FR-PROV-04 and NFR-SEC-06 in part; threats TM-24, TM-62 and TM-66 |
+| **Added while building** | After the security review: a restored database seals nothing before its epoch is declared; only the database name `psc` is accepted; bucket and database must be of the same cell; RDS's log of refused logins is switched on. The product owner confirmed these four on 2026-12-28 |
+| Not covered | Image and manifest of the batcher, its way to the third region, the job that grants `rds_iam`, the alarm on refused logins (C-08), the verifier's own login and its judgement of the address, how Core and the AI service log in |
+| **Open conflict** | The runbook lets the batcher log in to a restored database before the epoch row, which the verifier's rule reports as a mismatch. To decide with increment B (drill runbook, 3h) |
+| Required before the first real anchor | In the dev account: restore a copy, give it the old name, and see the batcher's login refused. AWS does not state outright that a copy gets a new resource ID |
+| Tests | Against a real PostgreSQL with TLS and a certificate for an RDS name. Deliberate faults: 8 in the batcher, 9 in policies and linters, 6 in the modules, all caught |
+| Security review | Two rounds. First: 0 critical, 0 high, 3 medium, 5 low. Second, on the fixes: 1 medium, 6 low. Fixed, or recorded in ADR-0017 amendment 6 |
+| Checks | The full backend suite, `make infra-check`, `iac-check`, `db-settings-check`, `sca`, `secrets`, `sast`, `licences`, `sbom`, `lint` and `docs-check` pass. In one earlier run beside other heavy checks, `SchedulerSeparationTest` failed: it waits at most 5 seconds for a running job. It passed in the runs after that. Not run: tests of the other services, whose code did not change. Nothing was tried on AWS |
+
+### Increment 1.7 I1, part 17 — The databases of a cell: **Merged (2026-12-27; PR #84, merge `3f0dbc6`)**
 
 | Item | Result |
 |---|---|
@@ -153,7 +168,7 @@ Pre-requisites still open: B-03 launch geography (needed for 1.7), ADR-0014 IaC 
 | Decision | HLD-O7 closed; D-28, ADR-0024 rev 5, approved 2026-12-27; the three additions made while building were confirmed the same day |
 | Requirement | NFR-AVL-03, NFR-AVL-04, NFR-AVL-09 and NFR-SEC-12 in part |
 | **Changed from the plan** | The plan said errors are logged short. PostgreSQL writes values into the error message itself, so errors of statements are not logged at all |
-| Found | RDS very probably refuses `psc.cluster_id`, on which the audit programs rely. Decided: they will check the database's address instead. That is the next increment; until then they refuse to run against RDS |
+| Found | RDS very probably refuses `psc.cluster_id`, on which the audit programs rely. Decided: they will check the database's address instead. Built in part 18 |
 | Not covered | The unchangeable copy (AWS Backup vault), database roles and their limits, how services log in, the restore procedure on AWS, alarms A-04 and D-07 |
 | Tests | 23 and 17 mocked runs. 15 of 20 settings tried on a real PostgreSQL 18.7, where no value reached the log; the other five exist only on RDS. 25 deliberate faults in the modules, linter and key policy, and 8 in the settings; the check of the settings missed one, a second line of defence, and now tests that line with errors switched on |
 | Security review | 0 critical, 2 high, 7 medium, 9 low. Fixed: the database key would very probably have refused the deployer (`kms:DescribeKey` stood under a condition AWS sends only with grants); a restored database under its old name would have passed as the original, so names now carry a generation; the test of bound parameters did not bind any; Jenkins lacked the new check; database resources only in reviewed modules; and the linter refuses the direct ways in which a name or tag could decide a setting. Recorded, still to be done: conditions in ADR-0024 rev 5, TM-66, and what a restore needs in the second region (drill runbook §3, 3f and 3g). A second look at the fixes: 2 medium, 4 low. The steps for a restored database were wrong and are rewritten, but not tried. The linter does not refuse every indirect way to let a setting depend on the environment; the runs for dev, staging and prod and the review cover the rest |

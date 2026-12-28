@@ -68,7 +68,15 @@ run "dev" {
     error_message = "Not reachable from the internet."
   }
   assert {
-    condition     = alltrue([for i in values(aws_db_instance.this) : i.username == "psc_master" && i.manage_master_user_password && !i.iam_database_authentication_enabled])
+    condition     = { for db, i in aws_db_instance.this : db => i.iam_database_authentication_enabled } == { business = true, checkpoint = false }
+    error_message = "Login with an AWS role is for the business database only."
+  }
+  assert {
+    condition     = { for db, i in aws_db_instance.this : db => toset(i.enabled_cloudwatch_logs_exports) } == { business = toset(["postgresql", "upgrade", "iam-db-auth-error"]), checkpoint = toset(["postgresql", "upgrade"]) }
+    error_message = "These logs and no other leave the databases."
+  }
+  assert {
+    condition     = alltrue([for i in values(aws_db_instance.this) : i.username == "psc_master" && i.manage_master_user_password])
     error_message = "AWS keeps the emergency password."
   }
   assert {
@@ -76,7 +84,7 @@ run "dev" {
     error_message = "Backups for 35 days that outlive the instance, and protection against deletion."
   }
   assert {
-    condition     = alltrue([for i in values(aws_db_instance.this) : toset(i.enabled_cloudwatch_logs_exports) == toset(["postgresql", "upgrade"]) && !i.performance_insights_enabled && i.database_insights_mode == "standard" && coalesce(i.monitoring_interval, 0) == 0])
+    condition     = alltrue([for i in values(aws_db_instance.this) : !i.performance_insights_enabled && i.database_insights_mode == "standard" && coalesce(i.monitoring_interval, 0) == 0])
     error_message = "The logs are exported, and no service stores the text of queries."
   }
   assert {
@@ -122,7 +130,7 @@ run "dev" {
     error_message = "Both databases have the reviewed settings."
   }
   assert {
-    condition     = { for k, g in aws_cloudwatch_log_group.this : k => g.name } == merge([for db in ["business", "checkpoint"] : { for log in ["postgresql", "upgrade"] : "${db}-${log}" => "/aws/rds/instance/psc-cell-1-dev-${db}-g${var.generations[db]}/${log}" }]...) && alltrue([for g in values(aws_cloudwatch_log_group.this) : g.retention_in_days == 365 && g.skip_destroy])
+    condition     = { for k, g in aws_cloudwatch_log_group.this : k => g.name } == merge(concat([for db in ["business", "checkpoint"] : { for log in ["postgresql", "upgrade"] : "${db}-${log}" => "/aws/rds/instance/psc-cell-1-dev-${db}-g${var.generations[db]}/${log}" }], [{ "business-iam-db-auth-error" = "/aws/rds/instance/psc-cell-1-dev-business-g${var.generations.business}/iam-db-auth-error" }])...) && alltrue([for g in values(aws_cloudwatch_log_group.this) : g.retention_in_days == 365 && g.skip_destroy])
     error_message = "The logs stay a year, in the groups RDS writes to."
   }
   assert {
@@ -153,7 +161,15 @@ run "staging" {
     error_message = "Not reachable from the internet."
   }
   assert {
-    condition     = alltrue([for i in values(aws_db_instance.this) : i.username == "psc_master" && i.manage_master_user_password && !i.iam_database_authentication_enabled])
+    condition     = { for db, i in aws_db_instance.this : db => i.iam_database_authentication_enabled } == { business = true, checkpoint = false }
+    error_message = "Login with an AWS role is for the business database only."
+  }
+  assert {
+    condition     = { for db, i in aws_db_instance.this : db => toset(i.enabled_cloudwatch_logs_exports) } == { business = toset(["postgresql", "upgrade", "iam-db-auth-error"]), checkpoint = toset(["postgresql", "upgrade"]) }
+    error_message = "These logs and no other leave the databases."
+  }
+  assert {
+    condition     = alltrue([for i in values(aws_db_instance.this) : i.username == "psc_master" && i.manage_master_user_password])
     error_message = "AWS keeps the emergency password."
   }
   assert {
@@ -161,7 +177,7 @@ run "staging" {
     error_message = "Backups for 35 days that outlive the instance, and protection against deletion."
   }
   assert {
-    condition     = alltrue([for i in values(aws_db_instance.this) : toset(i.enabled_cloudwatch_logs_exports) == toset(["postgresql", "upgrade"]) && !i.performance_insights_enabled && i.database_insights_mode == "standard" && coalesce(i.monitoring_interval, 0) == 0])
+    condition     = alltrue([for i in values(aws_db_instance.this) : !i.performance_insights_enabled && i.database_insights_mode == "standard" && coalesce(i.monitoring_interval, 0) == 0])
     error_message = "The logs are exported, and no service stores the text of queries."
   }
   assert {
@@ -207,7 +223,7 @@ run "staging" {
     error_message = "Both databases have the reviewed settings."
   }
   assert {
-    condition     = { for k, g in aws_cloudwatch_log_group.this : k => g.name } == merge([for db in ["business", "checkpoint"] : { for log in ["postgresql", "upgrade"] : "${db}-${log}" => "/aws/rds/instance/psc-cell-1-staging-${db}-g${var.generations[db]}/${log}" }]...) && alltrue([for g in values(aws_cloudwatch_log_group.this) : g.retention_in_days == 365 && g.skip_destroy])
+    condition     = { for k, g in aws_cloudwatch_log_group.this : k => g.name } == merge(concat([for db in ["business", "checkpoint"] : { for log in ["postgresql", "upgrade"] : "${db}-${log}" => "/aws/rds/instance/psc-cell-1-staging-${db}-g${var.generations[db]}/${log}" }], [{ "business-iam-db-auth-error" = "/aws/rds/instance/psc-cell-1-staging-business-g${var.generations.business}/iam-db-auth-error" }])...) && alltrue([for g in values(aws_cloudwatch_log_group.this) : g.retention_in_days == 365 && g.skip_destroy])
     error_message = "The logs stay a year, in the groups RDS writes to."
   }
   assert {
@@ -238,7 +254,15 @@ run "prod" {
     error_message = "Not reachable from the internet."
   }
   assert {
-    condition     = alltrue([for i in values(aws_db_instance.this) : i.username == "psc_master" && i.manage_master_user_password && !i.iam_database_authentication_enabled])
+    condition     = { for db, i in aws_db_instance.this : db => i.iam_database_authentication_enabled } == { business = true, checkpoint = false }
+    error_message = "Login with an AWS role is for the business database only."
+  }
+  assert {
+    condition     = { for db, i in aws_db_instance.this : db => toset(i.enabled_cloudwatch_logs_exports) } == { business = toset(["postgresql", "upgrade", "iam-db-auth-error"]), checkpoint = toset(["postgresql", "upgrade"]) }
+    error_message = "These logs and no other leave the databases."
+  }
+  assert {
+    condition     = alltrue([for i in values(aws_db_instance.this) : i.username == "psc_master" && i.manage_master_user_password])
     error_message = "AWS keeps the emergency password."
   }
   assert {
@@ -246,7 +270,7 @@ run "prod" {
     error_message = "Backups for 35 days that outlive the instance, and protection against deletion."
   }
   assert {
-    condition     = alltrue([for i in values(aws_db_instance.this) : toset(i.enabled_cloudwatch_logs_exports) == toset(["postgresql", "upgrade"]) && !i.performance_insights_enabled && i.database_insights_mode == "standard" && coalesce(i.monitoring_interval, 0) == 0])
+    condition     = alltrue([for i in values(aws_db_instance.this) : !i.performance_insights_enabled && i.database_insights_mode == "standard" && coalesce(i.monitoring_interval, 0) == 0])
     error_message = "The logs are exported, and no service stores the text of queries."
   }
   assert {
@@ -292,7 +316,7 @@ run "prod" {
     error_message = "Both databases have the reviewed settings."
   }
   assert {
-    condition     = { for k, g in aws_cloudwatch_log_group.this : k => g.name } == merge([for db in ["business", "checkpoint"] : { for log in ["postgresql", "upgrade"] : "${db}-${log}" => "/aws/rds/instance/psc-cell-1-prod-${db}-g${var.generations[db]}/${log}" }]...) && alltrue([for g in values(aws_cloudwatch_log_group.this) : g.retention_in_days == 365 && g.skip_destroy])
+    condition     = { for k, g in aws_cloudwatch_log_group.this : k => g.name } == merge(concat([for db in ["business", "checkpoint"] : { for log in ["postgresql", "upgrade"] : "${db}-${log}" => "/aws/rds/instance/psc-cell-1-prod-${db}-g${var.generations[db]}/${log}" }], [{ "business-iam-db-auth-error" = "/aws/rds/instance/psc-cell-1-prod-business-g${var.generations.business}/iam-db-auth-error" }])...) && alltrue([for g in values(aws_cloudwatch_log_group.this) : g.retention_in_days == 365 && g.skip_destroy])
     error_message = "The logs stay a year, in the groups RDS writes to."
   }
   assert {

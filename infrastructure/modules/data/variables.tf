@@ -78,7 +78,7 @@ variable "database_key_arn" {
 }
 
 variable "generations" {
-  description = "Part of each database's name. Starts at 1 and goes up by one at every restore, as part of the restore procedure (infrastructure/README.md). A change without it is refused by the log groups, or renames the running database."
+  description = "Part of each database's name. Starts at 1 in every new cell and goes up by one at every restore and only then (the audit batcher takes a higher number for a restored database), as part of the restore procedure (infrastructure/README.md). A change without it is refused by the log groups, or renames the running database."
   type        = object({ business = number, checkpoint = number })
   validation {
     condition     = alltrue([for g in values(var.generations) : g >= 1 && g <= 99 && floor(g) == g])

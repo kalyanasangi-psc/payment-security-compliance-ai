@@ -90,7 +90,7 @@ Phase 1 needs non-production and shared accounts only: **about $4,500–15,000 a
 
 **Recommendation: RDS, as a Multi-AZ DB instance.** It meets the approved target at lower cost. Use the *instance* form: AWS does not support cross-region backup replication for Multi-AZ DB *clusters* [13]. That replication may do better than hourly copies; the drill should measure it. AWS lists Mumbai and Hyderabad as a supported pair in both directions [13].
 
-**To confirm in the cell:** encrypted cross-region backup replication with our keys, and the custom `psc.cluster_id` parameter the audit batcher needs. *Later (2026-12-27):* RDS very probably refuses that parameter; the audit programs will check the database's address instead (D-28).
+**To confirm in the cell:** encrypted cross-region backup replication with our keys, and the custom `psc.cluster_id` parameter the audit batcher needs. *Later (2026-12-27):* RDS very probably refuses that parameter; the audit programs check the database's address, and the batcher logs in with its AWS role (D-28, D-29).
 
 ## 5. Independent verifiers
 

@@ -48,6 +48,7 @@
     "us-west-2"
   ],
   "notCovered": {
+    "rds-db:connect": "AWS records no login to a database in CloudTrail. The database's own logs do (C-08, THREAT_MODEL TM-66).",
     "ecr:ReplicateImage": "ECR copies every image to the other regions. A copy from a wrong region is not told apart yet.",
     "ecr:ReplicateImageDelete": "ECR deletes a copy with its image. The deletion itself is watched.",
     "C-15 ReplicateImage": "ECR copies every image to the other regions. A copy from a wrong region is not told apart yet.",

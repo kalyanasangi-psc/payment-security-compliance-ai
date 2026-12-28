@@ -64,6 +64,13 @@ dependencies {
         exclude(group = "software.amazon.awssdk", module = "apache5-client")
         exclude(group = "software.amazon.awssdk.crt", module = "aws-crt")
     }
+    // Login tokens for the database (ADR-0017 amendment 6).
+    implementation("software.amazon.awssdk:rds") {
+        exclude(group = "software.amazon.awssdk", module = "netty-nio-client")
+        exclude(group = "software.amazon.awssdk", module = "apache-client")
+        exclude(group = "software.amazon.awssdk", module = "apache5-client")
+        exclude(group = "software.amazon.awssdk.crt", module = "aws-crt")
+    }
     // Increment 1.2b: WebAuthn step-up (ADR-0032).
     implementation("com.webauthn4j:webauthn4j-core:0.32.0.RELEASE")
     // webauthn4j signatures carry JetBrains nullability annotations (compile-time only, Apache-2.0).

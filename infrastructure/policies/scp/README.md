@@ -1,6 +1,6 @@
 # Organisation rules
 
-Service control policies (SCPs) for the platform's accounts (ADR-0014 amendments 1 and 2; ADR-0015 amendment 4 for the CI account). `modules/org-guardrails` fills the
+Service control policies (SCPs) for the platform's accounts (ADR-0014 amendments 1 to 3; ADR-0015 amendment 4 for the CI account). `modules/org-guardrails` fills the
 placeholders and attaches them. `make infra-check` checks the templates; `make iac-check` checks what the module makes of them.
 
 | File | Attached to |
@@ -38,6 +38,7 @@ placeholders and attaches them. `make infra-check` checks the templates; `make i
 | Take one of these seven from inside the account | Nobody. Callers from another account need the role's trust policy |
 | Delete database snapshots, automated backups, recovery points or vaults, or shorten their life | `psc-backup-lifecycle` |
 | Share a snapshot or vault with another account, export a snapshot, or copy a database to a data warehouse by an integration | Nobody. Copies by AWS Backup need cross-account backup, which only the management account can switch on |
+| Log in to a database through AWS instead of with a password (`rds-db:connect`) | `psc-audit-batcher` (ADR-0014 amendment 3) |
 | Change backup plans, a vault's lock or who may use it; stop a backup job; change or delete a database or its parameter groups, or detach its DR copy | `psc-iac-deployer`, the management account |
 
 | In the log-archive account, besides | Who may |

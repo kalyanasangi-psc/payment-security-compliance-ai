@@ -368,6 +368,12 @@ class PlatformAccountsTest(unittest.TestCase):
                 self.check(["core"], action, allowed)
                 self.check(["other"], action, CORE_ROLES)
 
+    def test_database_login(self) -> None:
+        """Without a password, so nobody but the batcher, whatever the database and its user."""
+        for user in ("psc_audit", "psc_master"):
+            database = f"arn:aws:rds-db:eu-central-1:{'1' * 12}:dbuser:db-ABCDEFGHIJKL01234/{user}"
+            self.check(["core"], "rds-db:connect", ["batcher"], database)
+
     def test_log_archive(self) -> None:
         self.assertEqual({*ARCHIVE_DELETION, *ARCHIVE_SETTINGS} - set(ACTIONS["s3"]), set())
         for action in ACTIONS["s3"]:
@@ -415,6 +421,7 @@ class PlatformAccountsTest(unittest.TestCase):
             "kms": set(ARCHIVE_KEYS),
             "bedrock": {*BEDROCK_KEEPING, *RETENTION_MODE},
             "bedrock-mantle": set(RETENTION_MODE),
+            "rds-db": {"connect"},
         }
         for service in ("backup", "rds"):
             actions = [*BACKUP_DELETION, *BACKUP_SHARING, *BACKUP_SETTINGS]
@@ -477,7 +484,7 @@ class ScpPolicyLintTest(unittest.TestCase):
         self.assertEqual(scp.lint(scp.DEFAULT_DIR), [])
 
     def test_every_statement_is_required_and_exact(self) -> None:
-        for name, count in (("ci-account", 9), ("core-account", 7), ("log-archive", 5), ("platform", 15)):
+        for name, count in (("ci-account", 9), ("core-account", 8), ("log-archive", 5), ("platform", 15)):
             with self.subTest(name=name):
                 self.check_exact(name, count)
 
