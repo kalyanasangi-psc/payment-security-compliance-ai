@@ -1,9 +1,16 @@
 package com.psc.core.audit.internal.merkle;
 
+import static com.psc.core.audit.internal.merkle.RdsLikePostgres.HOST;
+import static com.psc.core.audit.internal.merkle.RdsLikePostgres.POSTGRES;
 import static org.assertj.core.api.Assertions.assertThat;
 
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.classic.spi.ThrowableProxyUtil;
+import ch.qos.logback.core.read.ListAppender;
 import com.psc.core.support.Containers;
 import com.psc.core.support.Moto;
+import com.psc.core.support.TestCa;
 import com.sun.net.httpserver.HttpServer;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
@@ -33,6 +40,9 @@ import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.slf4j.LoggerFactory;
+import org.testcontainers.postgresql.PostgreSQLContainer;
+import software.amazon.awssdk.core.exception.SdkClientException;
 import software.amazon.awssdk.core.sync.RequestBody;
 import software.amazon.awssdk.services.s3.S3Client;
 
@@ -42,15 +52,22 @@ import software.amazon.awssdk.services.s3.S3Client;
  */
 class AuditBatchS3IntegrationTest {
 
-  private static final String DB = "psc_batch_s3";
-  private static final String CLUSTER = "dev-eu-1";
+  private static final String DB = "psc";
+  private static final String ADMIN_DB = "postgres";
   private static final String FIRST = AnchorStore.key("platform", 1);
 
   private static S3Client s3;
   private String bucket;
   private final ByteArrayOutputStream out = new ByteArrayOutputStream();
 
+  /** Stands for AWS's login: the test server knows one password, handed out per connection. */
+  private String token = "psc_audit_local_only";
+
+  private final List<String> logins = new ArrayList<>();
+  private PostgreSQLContainer server = POSTGRES;
+
   @TempDir Path dir;
+  private Path ca;
 
   @BeforeAll
   static void client() {
@@ -58,16 +75,14 @@ class AuditBatchS3IntegrationTest {
   }
 
   @AfterAll
-  static void close() throws SQLException {
+  static void close() {
     s3.close();
-    serverCluster(null);
-    sql("psc", "DROP DATABASE IF EXISTS " + DB);
   }
 
   @BeforeEach
   void freshDatabaseAndBucket() throws SQLException {
-    sql("psc", "DROP DATABASE IF EXISTS " + DB);
-    sql("psc", "CREATE DATABASE " + DB + " OWNER psc_owner");
+    sql(ADMIN_DB, "DROP DATABASE IF EXISTS " + DB + " WITH (FORCE)");
+    sql(ADMIN_DB, "CREATE DATABASE " + DB + " OWNER psc_owner");
     sql(DB, "REVOKE ALL ON SCHEMA public FROM PUBLIC");
     sql(DB, "CREATE SCHEMA psc AUTHORIZATION psc_owner");
     sql(
@@ -82,52 +97,20 @@ class AuditBatchS3IntegrationTest {
         .locations("classpath:db/migration")
         .load()
         .migrate();
-    serverCluster(CLUSTER);
     bucket = AnchorBuckets.create(s3, AnchorBuckets.DAYS);
+    ca = RdsLikePostgres.CA.writeCertificatePem(dir, "ca");
   }
 
   private static String url(String db) {
-    return Containers.jdbcUrl().replaceAll("/psc$", "/" + db);
+    return RdsLikePostgres.adminUrl(db);
   }
 
   private static void sql(String db, String statement) throws SQLException {
     try (Connection c =
-            DriverManager.getConnection(
-                url(db), Containers.POSTGRES.getUsername(), Containers.POSTGRES.getPassword());
+            DriverManager.getConnection(url(db), POSTGRES.getUsername(), POSTGRES.getPassword());
         Statement s = c.createStatement()) {
       s.execute(statement);
     }
-  }
-
-  /** The setting of the whole server, as a parameter group makes it; null removes it. */
-  private static void serverCluster(String id) throws SQLException {
-    sql(
-        "psc",
-        id == null
-            ? "ALTER SYSTEM RESET psc.cluster_id"
-            : "ALTER SYSTEM SET psc.cluster_id = '" + id + "'");
-    sql("psc", "SELECT pg_reload_conf()");
-    String expected = id == null ? "" : id;
-    for (int i = 0; i < 100; i++) {
-      try (Connection c =
-              DriverManager.getConnection(
-                  url("psc"),
-                  Containers.POSTGRES.getUsername(),
-                  Containers.POSTGRES.getPassword());
-          Statement s = c.createStatement();
-          ResultSet rs =
-              s.executeQuery("SELECT coalesce(current_setting('psc.cluster_id', true), '')")) {
-        rs.next();
-        if (expected.equals(rs.getString(1))) {
-          return;
-        }
-        Thread.sleep(50);
-      } catch (InterruptedException e) {
-        Thread.currentThread().interrupt();
-        throw new SQLException(e);
-      }
-    }
-    throw new SQLException("the server did not take the setting");
   }
 
   private static void event(String action) throws SQLException {
@@ -140,8 +123,7 @@ class AuditBatchS3IntegrationTest {
 
   private static long unanchored() throws SQLException {
     try (Connection c =
-            DriverManager.getConnection(
-                url(DB), Containers.POSTGRES.getUsername(), Containers.POSTGRES.getPassword());
+            DriverManager.getConnection(url(DB), POSTGRES.getUsername(), POSTGRES.getPassword());
         Statement s = c.createStatement();
         ResultSet rs =
             s.executeQuery("SELECT count(*) FROM psc.audit_batch WHERE anchored_at IS NULL")) {
@@ -152,11 +134,18 @@ class AuditBatchS3IntegrationTest {
 
   private Map<String, String> batcherSettings() {
     Map<String, String> env = AnchorBuckets.settings(bucket);
-    env.put("PSC_DB_URL", url(DB));
-    env.put("PSC_DB_AUDIT_PASSWORD", "psc_audit_local_only");
+    env.put("PSC_DB_URL", RdsLikePostgres.url(HOST, DB, ca));
     env.put("PSC_AUDIT_BATCH_INTERVAL", "PT1S");
-    env.put("PSC_AUDIT_CLUSTER_ID", CLUSTER);
     return env;
+  }
+
+  private AwsDatabase.Access access() {
+    return new AwsDatabase.Access(
+        (database, user) -> {
+          logins.add(user + "@" + database.host());
+          return token;
+        },
+        RdsLikePostgres.transport(server));
   }
 
   /** One run: the program is told to stop before it starts, and finishes its first run. */
@@ -167,6 +156,7 @@ class AuditBatchS3IntegrationTest {
         args,
         new PrintStream(out, true, StandardCharsets.UTF_8),
         AnchorBuckets.opener(false, endpoint),
+        access(),
         new CountDownLatch(0));
   }
 
@@ -181,10 +171,14 @@ class AuditBatchS3IntegrationTest {
   private int verify(AnchorStores.Opener opener) {
     out.reset();
     Map<String, String> env = AnchorBuckets.settings(bucket);
-    env.put("PSC_DB_URL", url(DB));
+    env.put("PSC_DB_URL", RdsLikePostgres.url(HOST, DB, ca));
     env.put("PSC_DB_AUDIT_VERIFIER_PASSWORD", "psc_audit_verifier_local_only");
     env.put("PSC_AUDIT_CONFIRM_DELAY", "PT0S");
-    return AuditVerifierMain.run(env, new PrintStream(out, true, StandardCharsets.UTF_8), opener);
+    return AuditVerifierMain.run(
+        env,
+        new PrintStream(out, true, StandardCharsets.UTF_8),
+        opener,
+        RdsLikePostgres.transport(server));
   }
 
   private String printed() {
@@ -206,29 +200,175 @@ class AuditBatchS3IntegrationTest {
     assertThat(verify()).as(printed()).isZero();
     assertThat(printed())
         .contains(
-            "\"status\":\"verified\"", "\"bucket\":\"" + bucket + "\"", "\"lockDays\":\"30\"");
+            "\"status\":\"verified\"",
+            "\"database\":\"" + HOST + "\"",
+            "\"bucket\":\"" + bucket + "\"",
+            "\"lockDays\":\"30\"");
+  }
+
+  private void refused(Map<String, String> env, String why) throws Exception {
+    assertThat(batch(Moto.endpoint(), env)).as(why).isEqualTo(2);
+    assertThat(printed()).as(why).contains("\"status\":\"error\"").doesNotContain("local_only");
+    assertThat(batch(Moto.endpoint(), env, "anchor-pending")).as(why).isEqualTo(2);
+    assertThat(AnchorBuckets.batcher(s3, bucket).keys()).as(why).isEmpty();
   }
 
   /** The wrong database, for example a copy made for an investigation, must never be anchored. */
   @Test
-  void onlyTheExpectedClusterIsAnchored() throws Exception {
+  void onlyTheServerWithTheRightCertificateIsAnchored() throws Exception {
     event("one");
-    for (String cluster : List.of("dev-eu-2", "local-x", "")) {
-      serverCluster(cluster);
-      assertThat(batch()).as(cluster).isEqualTo(2);
-      assertThat(batch("anchor-pending")).as(cluster).isEqualTo(2);
+    Map<String, String> generation = batcherSettings();
+    generation.put("PSC_DB_URL", RdsLikePostgres.url(HOST.replace("-g1.", "-g3."), DB, ca));
+    refused(generation, "the certificate is for another generation");
+    Map<String, String> issuer = batcherSettings();
+    Path other = TestCa.create("psc-test-other").writeCertificatePem(dir, "other");
+    issuer.put("PSC_DB_URL", RdsLikePostgres.url(HOST, DB, other));
+    refused(issuer, "an unknown issuer");
+    Map<String, String> noIssuer = batcherSettings();
+    noIssuer.put("PSC_DB_URL", RdsLikePostgres.url(HOST, DB, dir.resolve("missing.pem")));
+    refused(noIssuer, "no issuers");
+    server = Containers.POSTGRES;
+    refused(batcherSettings(), "a server without TLS");
+  }
+
+  @Test
+  void theBatcherLogsInAnewForEveryConnectionAndTakesNoPassword() throws Exception {
+    event("one");
+    assertThat(batch()).isZero();
+    assertThat(logins).hasSizeGreaterThan(1).containsOnly("psc_audit@" + HOST);
+    bucket = AnchorBuckets.create(s3, AnchorBuckets.DAYS);
+    for (String name : List.of("PSC_DB_AUDIT_PASSWORD", "PSC_AUDIT_CLUSTER_ID")) {
+      Map<String, String> env = batcherSettings();
+      env.put(name, "psc_audit_local_only");
+      refused(env, name);
     }
-    // A copy brings its database settings along, so they prove nothing.
-    sql(DB, "ALTER DATABASE " + DB + " SET psc.cluster_id = '" + CLUSTER + "'");
-    assertThat(batch()).as("set in the database").isEqualTo(2);
-    sql(DB, "ALTER DATABASE " + DB + " RESET psc.cluster_id");
-    serverCluster("local-x");
-    Map<String, String> env = batcherSettings();
-    env.put("PSC_AUDIT_CLUSTER_ID", "local-x");
-    assertThat(batch(Moto.endpoint(), env)).as("a local database and S3").isEqualTo(2);
-    env.remove("PSC_AUDIT_CLUSTER_ID");
-    assertThat(batch(Moto.endpoint(), env)).isEqualTo(2);
+    token = "refused_local_only";
+    refused(batcherSettings(), "the login is refused");
+  }
+
+  /** After the start a refused login fails the run, and its token appears nowhere. */
+  @Test
+  void aLoginRefusedLaterFailsTheRunWithoutShowingTheToken() throws Exception {
+    var log = new ListAppender<ILoggingEvent>();
+    var logger = (Logger) LoggerFactory.getLogger("com.psc.core.audit");
+    log.start();
+    logger.addAppender(log);
+    out.reset();
+    try {
+      int code =
+          AuditBatchMain.run(
+              batcherSettings(),
+              new String[0],
+              new PrintStream(out, true, StandardCharsets.UTF_8),
+              AnchorBuckets.opener(false, Moto.endpoint()),
+              new AwsDatabase.Access(
+                  (database, user) -> {
+                    logins.add(user);
+                    return logins.size() == 1 ? token : "refused_local_only";
+                  },
+                  RdsLikePostgres.transport(server)),
+              new CountDownLatch(0));
+      assertThat(code).as("the program goes on").isZero();
+    } finally {
+      logger.detachAppender(log);
+    }
+    assertThat(printed()).contains("\"status\":\"error\"").doesNotContain("local_only");
+    assertThat(log.list).isNotEmpty();
+    for (ILoggingEvent e : log.list) {
+      assertThat(e.getFormattedMessage() + ThrowableProxyUtil.asString(e.getThrowableProxy()))
+          .doesNotContain("local_only");
+    }
+  }
+
+  /** The address is the identity a restore record names; nothing the database says about itself. */
+  @Test
+  void batchingStopsUnlessTheEpochNamesThisAddress() throws Exception {
+    event("one");
+    String other = HOST.replace("-g1.", "-g2.");
+    sql(DB, "ALTER DATABASE " + DB + " SET psc.cluster_id = '" + other + "'");
+    declareEpoch(other);
+    assertThat(batch()).isZero();
+    assertThat(printed()).contains("\"status\":\"stopped\"", "\"created\":0");
     assertThat(AnchorBuckets.batcher(s3, bucket).keys()).isEmpty();
+    sql(DB, "ALTER TABLE psc.audit_epoch DISABLE TRIGGER USER");
+    sql(DB, "UPDATE psc.audit_epoch SET target_cluster = '" + HOST + "'");
+    sql(DB, "ALTER TABLE psc.audit_epoch ENABLE TRIGGER USER");
+    assertThat(batch()).isZero();
+    assertThat(printed()).contains("\"created\":1", "\"anchored\":1").doesNotContain("stopped");
+  }
+
+  /**
+   * The first restore of a cell: no epoch names the old address yet, but the generation shows it.
+   */
+  @Test
+  void aRestoredDatabaseSealsNothingBeforeItsEpochIsDeclared() throws Exception {
+    event("one");
+    assertThat(batch()).isZero();
+    event("two");
+    sql(DB, "ALTER TABLE psc.audit_batch DISABLE TRIGGER USER");
+    sql(DB, "UPDATE psc.audit_batch SET anchored_at = NULL");
+    sql(DB, "ALTER TABLE psc.audit_batch ENABLE TRIGGER USER");
+    Map<String, String> restored = batcherSettings();
+    restored.put("PSC_DB_URL", RdsLikePostgres.url(RdsLikePostgres.RESTORED, DB, ca));
+    assertThat(batch(Moto.endpoint(), restored)).isZero();
+    assertThat(printed()).contains("\"status\":\"stopped\"", "\"created\":0");
+    assertThat(unanchored()).isEqualTo(1);
+    assertThat(batch(Moto.endpoint(), restored, "anchor-pending")).as(printed()).isZero();
+    assertThat(printed()).contains("\"created\":0", "\"anchored\":1");
+    assertThat(AnchorBuckets.batcher(s3, bucket).keys()).containsExactly(FIRST);
+  }
+
+  @Test
+  void aRestoredDatabaseSealsAgainOnceItsEpochNamesIt() throws Exception {
+    event("one");
+    Map<String, String> restored = batcherSettings();
+    restored.put("PSC_DB_URL", RdsLikePostgres.url(RdsLikePostgres.RESTORED, DB, ca));
+    declareEpoch(RdsLikePostgres.RESTORED);
+    assertThat(batch(Moto.endpoint(), restored)).isZero();
+    assertThat(printed()).contains("\"created\":1", "\"anchored\":1").doesNotContain("stopped");
+    event("two");
+    assertThat(batch()).as("the old database").isZero();
+    assertThat(printed()).contains("\"status\":\"stopped\"", "\"created\":0");
+  }
+
+  @Test
+  void withoutALoginTokenNothingRuns() throws Exception {
+    AwsDatabase.Tokens none =
+        AwsDatabase.signed(() -> {
+          throw SdkClientException.create("local_only");
+        });
+    assertThat(runWith(none)).isEqualTo(2);
+    assertThat(printed()).contains("\"error\":\"SQLException\"").doesNotContain("local_only");
+    out.reset();
+    AwsDatabase.Tokens onlyFirst =
+        (database, user) -> {
+          logins.add(user);
+          return logins.size() == 1 ? token : none.create(database, user);
+        };
+    assertThat(runWith(onlyFirst)).as("the program goes on").isZero();
+    assertThat(printed()).contains("\"error\":\"SQLException\"").doesNotContain("local_only");
+  }
+
+  private int runWith(AwsDatabase.Tokens tokens) {
+    return AuditBatchMain.run(
+        batcherSettings(),
+        new String[0],
+        new PrintStream(out, true, StandardCharsets.UTF_8),
+        AnchorBuckets.opener(false, Moto.endpoint()),
+        new AwsDatabase.Access(tokens, RdsLikePostgres.transport(server)),
+        new CountDownLatch(0));
+  }
+
+  private static void declareEpoch(String target) throws SQLException {
+    sql(
+        DB,
+        "INSERT INTO psc.audit_epoch (epoch, restore_id, record_body_key, record_body_sha256,"
+            + " restore_point, restore_event_time, next_xid_at_restore, tail_horizon,"
+            + " target_cluster) VALUES (1, '1b2c3d4e-5f60-4718-9a2b-3c4d5e6f7081',"
+            + " 'restores/1b2c3d4e-5f60-4718-9a2b-3c4d5e6f7081/body.json', repeat('c', 64),"
+            + " now() - interval '1 hour', now() - interval '10 minutes', '1000', '1000', '"
+            + target
+            + "')");
   }
 
   @Test
@@ -256,13 +396,7 @@ class AuditBatchS3IntegrationTest {
     sql(DB, "UPDATE psc.audit_batch SET merkle_root = repeat('a', 64)");
     sql(DB, "ALTER TABLE psc.audit_batch ENABLE TRIGGER USER");
     // A declared epoch without an approver registry ends the verification with an unchecked error.
-    sql(
-        DB,
-        "INSERT INTO psc.audit_epoch (epoch, restore_id, record_body_key, record_body_sha256,"
-            + " restore_point, restore_event_time, next_xid_at_restore, tail_horizon,"
-            + " target_cluster) VALUES (1, '1b2c3d4e-5f60-4718-9a2b-3c4d5e6f7081',"
-            + " 'restores/1b2c3d4e-5f60-4718-9a2b-3c4d5e6f7081/body.json', repeat('c', 64),"
-            + " now() - interval '1 hour', now() - interval '10 minutes', '1000', '1000', 'x')");
+    declareEpoch("x");
     byte[] same = AnchorBuckets.batcher(s3, bucket).get(FIRST).orElseThrow();
     s3.putObject(b -> b.bucket(bucket).key(FIRST), RequestBody.fromBytes(same));
     assertThat(verify()).isEqualTo(1);
@@ -389,8 +523,7 @@ class AuditBatchS3IntegrationTest {
     event("two");
     Process busy;
     try (Connection c =
-            DriverManager.getConnection(
-                url(DB), Containers.POSTGRES.getUsername(), Containers.POSTGRES.getPassword());
+            DriverManager.getConnection(url(DB), POSTGRES.getUsername(), POSTGRES.getPassword());
         Statement s = c.createStatement()) {
       c.setAutoCommit(false);
       s.execute("LOCK TABLE psc.audit_batch IN ACCESS EXCLUSIVE MODE");
@@ -485,7 +618,7 @@ class AuditBatchS3IntegrationTest {
   @Test
   void aStoreThatCannotBeReadSealsNothing() throws Exception {
     event("one");
-    bucket = "psc-test-no-such-bucket";
+    bucket = "psc-cell-1-dev-audit-anchors-none";
     assertThat(batch()).isZero();
     assertThat(printed()).contains("\"status\":\"attention\"", "\"created\":0");
   }
@@ -500,7 +633,9 @@ class AuditBatchS3IntegrationTest {
     interval.put("PSC_AUDIT_BATCH_INTERVAL", "PT0S");
     Map<String, String> userInUrl = batcherSettings();
     userInUrl.put("PSC_DB_URL", url(DB) + "?user=psc_owner&password=psc_owner_local_only");
-    for (Map<String, String> env : List.of(otherUser, noStore, interval, userInUrl)) {
+    Map<String, String> plain = batcherSettings();
+    plain.put("PSC_DB_URL", url(DB));
+    for (Map<String, String> env : List.of(otherUser, noStore, interval, userInUrl, plain)) {
       assertThat(batch(Moto.endpoint(), env)).isEqualTo(2);
       assertThat(printed()).contains("\"status\":\"error\"").doesNotContain("local_only");
     }
@@ -513,6 +648,8 @@ class AuditBatchS3IntegrationTest {
     env.keySet().removeIf(k -> k.startsWith("PSC_AUDIT_ANCHOR_"));
     env.put("PSC_AUDIT_ANCHOR_STORE", "local");
     env.put("PSC_AUDIT_ANCHOR_DIR", dir.toString());
+    env.put("PSC_DB_URL", url(DB));
+    env.put("PSC_DB_AUDIT_PASSWORD", "psc_audit_local_only");
     event("one");
     for (String cluster : List.of("prod-eu-1", "")) {
       sql(DB, "ALTER DATABASE " + DB + " SET psc.cluster_id = '" + cluster + "'");
@@ -520,6 +657,7 @@ class AuditBatchS3IntegrationTest {
     }
     sql(DB, "ALTER DATABASE " + DB + " SET psc.cluster_id = 'test-batch'");
     assertThat(localRun(env)).isZero();
+    assertThat(logins).as("no AWS login").isEmpty();
     assertThat(new LocalAnchorStore(dir).keys()).containsExactly(FIRST);
   }
 
@@ -529,6 +667,7 @@ class AuditBatchS3IntegrationTest {
         new String[0],
         new PrintStream(out, true, StandardCharsets.UTF_8),
         AnchorStores::forBatcher,
+        access(),
         new CountDownLatch(0));
   }
 }

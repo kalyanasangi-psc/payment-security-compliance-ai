@@ -25,8 +25,13 @@ locals {
   port        = 5432
 
   # RDS writes to these names and would create the groups itself, without an end to the retention.
+  # iam-db-auth-error says why a login with an AWS role was refused.
+  logs = {
+    business   = ["postgresql", "upgrade", "iam-db-auth-error"]
+    checkpoint = ["postgresql", "upgrade"]
+  }
   log_groups = merge([
-    for db in local.databases : { for log in ["postgresql", "upgrade"] : "${db}-${log}" => "/aws/rds/instance/${local.identifiers[db]}/${log}" }
+    for db in local.databases : { for log in local.logs[db] : "${db}-${log}" => "/aws/rds/instance/${local.identifiers[db]}/${log}" }
   ]...)
 }
 
@@ -159,8 +164,8 @@ resource "aws_db_instance" "this" {
   # For emergencies only. AWS creates and changes the password, and it never enters our state.
   username                    = "psc_master"
   manage_master_user_password = true
-  # Off until it is decided how the services log in.
-  iam_database_authentication_enabled = false
+  # The audit batcher logs in with its AWS role (ADR-0017 amendment 6). How the other programs log in is not decided.
+  iam_database_authentication_enabled = each.key == "business"
 
   backup_retention_period   = 35 # the most AWS allows, and our limit for deletion (ADR-0024)
   backup_window             = "01:00-02:00"
@@ -171,7 +176,7 @@ resource "aws_db_instance" "this" {
   skip_final_snapshot       = false
   final_snapshot_identifier = "${local.identifiers[each.key]}-final"
 
-  enabled_cloudwatch_logs_exports = ["postgresql", "upgrade"]
+  enabled_cloudwatch_logs_exports = local.logs[each.key]
   # It stores the text of queries.
   performance_insights_enabled = false
   database_insights_mode       = "standard"

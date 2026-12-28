@@ -24,7 +24,7 @@ egress. Workloads are selected by `app.kubernetes.io/name`.
 | ai-orchestrator | checkpoint database subnets | 5432 | Its own checkpoint database (ADR-0021 rev 2) |
 | core, ai-orchestrator, scanner, parser-launcher, dlp-stage | VPC endpoint subnets | 443 | AWS APIs through interface endpoints (Bedrock, S3, SQS, KMS, Secrets Manager; ECS for the launcher) |
 | core | internet except 10/8, 172.16/12, 192.168/16, 100.64/10, 169.254/16 | 443 | Identity provider metadata and keys; Network Firewall enforces the domain allowlist (ADR-0021 §3) |
-| core, ai-orchestrator, scanner, parser-launcher, dlp-stage | EKS Pod Identity agent 169.254.170.23 | 80 | AWS credentials (SECURITY_ARCHITECTURE §2) |
+| core, ai-orchestrator, scanner, parser-launcher, dlp-stage, audit-batcher | EKS Pod Identity agent 169.254.170.23 | 80 | AWS credentials (SECURITY_ARCHITECTURE §2) |
 | every workload above except clamd | kube-dns | 53 UDP/TCP | Name resolution |
 
 The flow table lives in `k8s_policy_lint.py`, so adding a flow means changing reviewed code. The
@@ -56,8 +56,8 @@ earlier one), any namespace-wide policy other than `default-deny`, any file outs
   security groups, endpoint policies and IAM, and needs reachability-gate tests.
 - **Flows not designed yet.** OpenTelemetry export (ADR-0013: collector placement open), metrics
   scraping, a separate ALB health-check port, the audit batcher's Object Lock path, and how
-  `core-migrate` and `audit-batcher` get database credentials (Secrets Manager or IAM tokens would
-  add endpoint and Pod Identity flows). Each needs a reviewed table entry.
+  `core-migrate` gets database credentials (Secrets Manager would add an endpoint flow).
+  Each needs a reviewed table entry.
 - **Network Firewall and SNI.** Domain rules match the TLS SNI, which is not tied to the
   destination IP: a compromised Core could reach any public IP on 443 with an allowed SNI, and
   reach public AWS endpoints past the VPC endpoint policies. IP-pinned rules or a fixed metadata
@@ -89,7 +89,7 @@ earlier one), any namespace-wide policy other than `default-deny`, any file outs
 - **ClamAV signatures differ from ADR-0010.** ADR-0010 stage 2 wants signatures from an internal
   mirror refreshed by a separate job. Here clamd has no egress at all, so signatures are only as
   fresh as the pinned image until the mirror job and its flow exist.
-- **The audit batcher** is a program of its own since ADR-0017 amendment 5 (`AuditBatchMain`), but has no manifest: its image, role and way to the third region are open.
+- **The audit batcher** is a program of its own since ADR-0017 amendment 5 (`AuditBatchMain`), but has no manifest: its image and way to the third region are open. Its role is in `modules/audit-batcher`; the login token is made in the pod and needs only the Pod Identity agent (amendment 6).
 - **Not added yet.** Pack operator, audit verifier and other jobs get no policies until they are
   deployed; under default deny they have no network.
 - **Not validated against the Kubernetes schema.** `kubeconform` is not approved yet (PO

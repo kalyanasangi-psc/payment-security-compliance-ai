@@ -30,9 +30,9 @@ import tools.jackson.databind.JsonNode;
  *
  * <ol>
  *   <li>take the cluster-wide lock;
- *   <li>stop everything if an epoch has been declared for another database cluster (the identity is
- *       the server's {@code psc.cluster_id} setting), or if the anchor store holds a restore record
- *       this database does not know (a fail-back cluster, or a restore in progress);
+ *   <li>stop everything if an epoch has been declared for another database cluster (known by its
+ *       {@link Identity}), or if the anchor store holds a restore record this database does not
+ *       know (a fail-back cluster, or a restore in progress);
  *   <li>pre-check every chain against the anchor store: a chain with an anchor beyond its head (or
  *       in a later epoch) is behind its anchors, as after a lossy restore, and is skipped until the
  *       restore procedure has run (amendment 2 point 7);
@@ -55,7 +55,7 @@ public final class AuditBatcher {
    * behind} lists chains skipped because they are behind their anchors; {@code unchecked} lists
    * chains skipped because the anchor store could not be read (an outage, not a restore); {@code
    * stopped} is true when nothing ran because this database is not the current epoch's target
-   * cluster or does not know a restore record in the store.
+   * cluster, was restored and has no epoch yet, or does not know a restore record in the store.
    */
   public record Result(
       boolean locked,
@@ -97,18 +97,38 @@ public final class AuditBatcher {
   private static final String TOO_OLD = "psc:audit_batch_transaction_too_old";
   private static final int MIN_CAP = 100;
 
+  /** Which database a connection leads to, as {@code audit_epoch.target_cluster} names it. */
+  @FunctionalInterface
+  public interface Identity {
+    String of(Connection c) throws SQLException;
+
+    /**
+     * True if it is known to come from a restore, after which nothing is sealed without an epoch.
+     */
+    default boolean restored() {
+      return false;
+    }
+  }
+
   private final Connections connections;
+  private final Identity identity;
   private final AnchorStore anchors;
   private final int cap;
 
   private final AtomicInteger lockMisses = new AtomicInteger();
   private volatile long lastFullListing = Long.MIN_VALUE;
 
+  /** For local and test databases, which name themselves with {@code psc.cluster_id}. */
   public AuditBatcher(Connections connections, AnchorStore anchors, int cap) {
+    this(connections, AuditBatchStore::serverClusterId, anchors, cap);
+  }
+
+  public AuditBatcher(Connections connections, Identity identity, AnchorStore anchors, int cap) {
     if (cap < 1) {
       throw new IllegalArgumentException("psc.audit.batch.cap must be at least 1");
     }
     this.connections = connections;
+    this.identity = identity;
     this.anchors = anchors;
     this.cap = cap;
   }
@@ -128,13 +148,17 @@ public final class AuditBatcher {
         AuditSources.requireUtf8(c);
         long epoch = AuditBatchStore.currentEpoch(c);
         Map<Long, AuditBatchStore.Epoch> epochs = AuditBatchStore.epochs(c);
-        String clusterId = AuditBatchStore.serverClusterId(c);
+        String clusterId = identity.of(c);
         List<Chain> chains = new ArrayList<>();
         chains.add(Chain.platform());
         for (var tenant : AuditSources.tenantIds(c)) {
           chains.add(Chain.tenant(tenant));
         }
         c.commit();
+        if (epoch == 0 && identity.restored()) {
+          LOG.error("Audit batching stopped: a restored database without a declared epoch");
+          return Result.stoppedRun();
+        }
         if (epoch > 0
             && (clusterId.isEmpty() || !clusterId.equals(epochs.get(epoch).targetCluster()))) {
           LOG.error(

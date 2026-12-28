@@ -62,7 +62,7 @@ point 5 leaves errors out altogether, where the plan said short errors; point 6;
 4. **Every environment gets the same protection.** Only the size differs. Non-production costs more, but the drill then tests the real thing.
 5. **The database log holds no statement that reads or changes rows, and no error text.** Changes of tables and roles are logged with their text. PostgreSQL writes values into its error messages, so errors of statements are left out of the log altogether, warnings too. Connections and refused logins stay in.
    AWS's analysis of queries stays off, because it stores their text. The price: faults are harder to find, and **a refused access inside the database is recorded nowhere** if somebody uses a service's login with a program of their own (TM-66).
-6. **A database's name carries a generation,** which goes up at every restore, because the audit programs will tell databases apart by their address (ADR-0017, note at amendment 5).
+6. **A database's name carries a generation,** which goes up at every restore, because the audit programs tell databases apart by their address, and the batcher also by AWS's resource ID (ADR-0017 amendment 6).
 7. **The last snapshot of a deleted database never expires by itself.** `psc-backup-lifecycle` must delete it, and any other manual snapshot, within the 35 days of decision 6(c). No alarm checks this yet.
 
 *Not met yet:* the copy is not unchangeable (NFR-AVL-09). The organisation rules let only `psc-backup-lifecycle` delete backups or stop the replication. A locked AWS Backup vault follows.

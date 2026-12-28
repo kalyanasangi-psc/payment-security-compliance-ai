@@ -19,7 +19,7 @@ output "database_arns" {
 }
 
 output "resource_ids" {
-  description = "AWS's own id of each database. It stays when the instance is renamed, and a copy has another one."
+  description = "AWS's own id of each database. It stays when the instance is renamed, and a copy should get another one (to confirm in the dev account)."
   value       = { for db, instance in aws_db_instance.this : db => instance.resource_id }
 }
 

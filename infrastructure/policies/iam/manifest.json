@@ -1,6 +1,8 @@
 {
   "deploymentVariables": [
+    "anchor_bucket",
     "core_account_id",
+    "database_resource_id",
     "eks_cluster_arn",
     "name",
     "parser_vpc_id",
@@ -17,6 +19,11 @@
       "name": "psc-parser-execution",
       "trust": "parser-execution-trust.json",
       "permissions": "parser-execution.json"
+    },
+    {
+      "name": "psc-audit-batcher",
+      "trust": "audit-batcher-trust.json",
+      "permissions": "audit-batcher.json"
     }
   ]
 }

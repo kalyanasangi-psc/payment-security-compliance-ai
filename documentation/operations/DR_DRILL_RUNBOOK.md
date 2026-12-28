@@ -70,7 +70,8 @@ For each RPO the report states two values:
      together with two new, empty databases, so they need a module of their own first.
      The steps that bring a restored database under the code (`infrastructure/README.md`, "The database modules") must have been tried.
    - g. **The master password after a restore.** AWS changes it by itself, which the audit restore would report as
-     `RESTORE_REBUILD_CHANGE` (ADR-0017).
+     `RESTORE_REBUILD_CHANGE` today. Decided: a change on AWS's own schedule is no mismatch (ADR-0017 amendment 6, point 7). The code follows with increment B.
+   - h. **The batcher's login before the epoch row.** Step 4a needs it, but the verifier would report it as `RESTORE_REBUILD_SESSION`. To decide with increment B (ADR-0017 amendment 6, residuals).
 4. **Backups.** The replication of both databases' backups (business and checkpoint)
    has run for 24 h: D-07 green. Evidence replication is healthy: D-06 green.
 5. **Synthetic tenants.** At least three, with assessments, evidence versions, encrypted columns,
@@ -132,17 +133,19 @@ For each RPO the report states two values:
 4. **Databases.**
    - Restore the business **and** the checkpoint database from the backups replicated to this region
      (`modules/data-copy`), with the parameter group, subnets, security group, log exports and settings of `modules/data`.
-     A restore does not take them over by itself. Give each the next generation in its name, never an old name.
+     A restore does not take them over by itself. **Name IAM database authentication as switched on for the business database in the restore call:** AWS leaves it off by default, and switching it on later is a change in the rebuild window, which means starting again. The same holds for the managed master password and every other setting: nothing is applied to a restored database before its epoch row. Give each the next generation in its name, never an old name.
    - Record the latest restorable time of each: it bounds the database RPO.
    - For a point-in-time restore, the tool issues an explicit `RestoreToTime`. It derives the
      available recovery points itself from AWS; operators supply none (ADR-0017 amendment 2,
      points 3–5).
 4a. **Audit restore procedure** (ADR-0017 amendment 2, point 8). It is a resumable state machine and
     runs before any migration job and before Core is deployed:
-    - anchor the pending batches: run the batcher program once with `anchor-pending` (exit 0 = all anchored) and `PSC_AUDIT_CLUSTER_ID` set to the identity of the **restored** database (`psc.cluster_id` today; on RDS its address, once the change of D-28 is made), compared by a second person because a wrong anchor stays, as `psc-audit-batcher` in a workload of its own, because the restore role may not write anchors.
+    - anchor the pending batches: run the batcher program once with `anchor-pending` (exit 0 = all anchored) and set to the **restored** database, compared by a second person because a wrong anchor stays: on RDS `PSC_DB_URL` with its new address and, before that, its resource ID in the role (`database_resource_id` of `modules/audit-batcher`, ADR-0017 amendment 6); locally a database whose `psc.cluster_id` is a local or test one. It runs as `psc-audit-batcher` in a workload of its own, because the restore role may not write anchors.
+      The regular batcher stays at zero replicas until the epoch row exists; its program also refuses to seal a restored database before that (ADR-0017 amendment 6).
+      Until decision 3h is made, the verifier reports this login as a mismatch;
       It must have finished without failures or conflicts before the restore tool starts, so that its audit events lie below X0;
     - record X0 and H;
-    - check the restored cluster's configuration (pgaudit, `track_commit_timestamp`, log exports,
+    - check the restored cluster's configuration (pgaudit, `track_commit_timestamp`, IAM database authentication on, log exports,
       no prepared transactions);
     - collect the evidence;
     - prepare the check of the fence: as the batcher, repeat the create-only write of an **existing** anchor **of the
@@ -187,7 +190,7 @@ For each RPO the report states two values:
 | C1 | Row counts per tenant, both databases, against the inventory | Equal, minus only rows written after the RPO point |
 | C2 | Evidence ↔ database consistency, both directions | Every object up to the RPO point is present with the same hash. Rows pointing to objects that are not there, and objects with no row, are listed and explained by the RPO gap. No quarantine objects are replicated. After a restore in the same region, uploads made after the restore point are unknown to the sweep: confirm that S3's one-day rule removed their originals and parser output (ADR-0010 amendment 10) |
 | C3 | Tenant isolation | A synthetic user of tenant A sees nothing of tenants B or C over the API; RLS and the cross-tenant suite pass in the restored cell |
-| C4 | Audit chain (ADR-0017 amendment 2, §3.3a) | 0 mismatches up to the restore point. Every anchor beyond it is recovered, lost or superseded as recorded. The new epoch and the fail-back epoch verify, including the tail commitment. Expected alarms only: D-02 while evidence is pending, D-09 for the restore and failover events (Scenario A's exempt failover included), and C-04 for the fence |
+| C4 | Audit chain (ADR-0017 amendment 2, §3.3a) | 0 mismatches up to the restore point. Every anchor beyond it is recovered, lost or superseded as recorded. The new epoch and the fail-back epoch verify, including the tail commitment. Expected alarms only: D-02 while evidence is pending, D-09 for the restore and failover events (Scenario A's exempt failover included), C-04 for the fence, and C-06 for the batcher's new resource ID |
 | C5 | Keys | Replica keys decrypt. No key policy differs from the reviewed template. No guarded KMS call outside the drill plan (S-02 history). No call to the primary region in Scenario B |
 | C6 | Session limits and listeners | `SHOW statement_timeout` / `lock_timeout` on Core's pools as configured (L1). The pipeline and tool listeners accept current certificates and refuse a revoked one (L4) |
 | C7 | Network policy | Reachability gate: AI cannot reach the business database or the internet; only the reviewed flows work (L2) |

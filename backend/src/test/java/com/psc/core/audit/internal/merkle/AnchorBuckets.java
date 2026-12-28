@@ -35,7 +35,7 @@ public final class AnchorBuckets {
 
   /** A new bucket; {@code days} is its default lock, 0 for none. */
   static String create(S3Client s3, int days) {
-    String bucket = "psc-test-anchors-" + UUID.randomUUID();
+    String bucket = "psc-cell-1-dev-audit-anchors-" + UUID.randomUUID().toString().substring(0, 18);
     s3.createBucket(b ->
         b.bucket(bucket)
             .objectLockEnabledForBucket(true)

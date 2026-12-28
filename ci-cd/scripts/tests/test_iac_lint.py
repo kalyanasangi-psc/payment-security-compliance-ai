@@ -233,7 +233,7 @@ class IacLintTest(unittest.TestCase):
 
     def test_the_security_modules_stay_protected(self) -> None:
         self.assertLessEqual({"guardduty", "org-detection", "org-guardrails", "org-trail", "security-hub"}, lint.CLOSED)
-        self.assertLessEqual({"data", "data-copy"}, lint.CLOSED & lint.ENVIRONMENT_FREE)
+        self.assertLessEqual({"audit-batcher", "data", "data-copy"}, lint.CLOSED & lint.ENVIRONMENT_FREE)
         self.assertLessEqual({"aws_db_instance", "aws_db_instance_automated_backups_replication"}, lint.KEPT)
         hub = {kind for module, kind, _ in lint.GUARDED if module == "security-hub"} - {
             "aws_cloudwatch_event_rule",

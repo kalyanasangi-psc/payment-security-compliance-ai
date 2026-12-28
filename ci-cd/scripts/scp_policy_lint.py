@@ -451,6 +451,8 @@ def core_account() -> list[dict[str, Any]]:
         deny("BackupsNotShared", BACKUP_SHARING),
         deny("BackupSettingsByOthers", BACKUP_SETTINGS, but(PLATFORM_DEPLOYER, PLATFORM_MANAGEMENT)),
         deny("DatabaseChangesByOthers", DATABASE_CHANGES, but(PLATFORM_DEPLOYER, PLATFORM_MANAGEMENT)),
+        # AWS asks no password for this, so whoever may do it could be any database user it is set up for.
+        deny("DatabaseLoginOnlyByBatcher", "rds-db:connect", but(ROLE + "psc-audit-batcher")),
     ]
 
 

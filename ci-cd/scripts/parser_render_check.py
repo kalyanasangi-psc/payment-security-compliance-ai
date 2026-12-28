@@ -77,7 +77,7 @@ def container(filled: dict[str, str]) -> dict[str, Any]:
 
 def templates() -> dict[str, dict[str, Path]]:
     """Which file each rendered policy must come from."""
-    roles = {spec["name"]: spec for spec in parser.MANIFESTS["iam"]["roles"]}
+    roles = {spec["name"]: spec for spec in parser.MANIFESTS["iam"]["roles"] if spec["name"].startswith("psc-parser-")}
     iam, endpoints = (parser.DEFAULT_DIR / kind for kind in ("iam", "endpoints"))
     return {
         "trust": {name: iam / spec["trust"] for name, spec in roles.items()},

@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
-"""Policy linter for the isolated parser tasks (ADR-0010 amendment 13).
+"""Policy linter for role and endpoint policies: the isolated parser tasks (ADR-0010 amendment 13) and the audit
+batcher (ADR-0017 amendment 6).
 
-Checks the reviewed templates in infrastructure/policies/iam (the launcher's and the execution role) and
+Checks the reviewed templates in infrastructure/policies/iam (the launcher's, the execution and the batcher's role) and
 infrastructure/policies/endpoints (the ways out of the parsers' network). ROLES and ENDPOINTS below are the
 reviewed statements. Every file must consist of exactly these, and the manifests must agree, so a wider
 right needs a change of this reviewed code.
@@ -87,6 +88,31 @@ ROLES: dict[str, list[dict[str, Any]]] = {
         # A task started in any other network gets no image.
         allow("PullTheParserImage", PULL, IMAGE, condition={"StringEquals": {"aws:SourceVpc": "${parser_vpc_id}"}}),
     ],
+    "audit-batcher-trust.json": [
+        allow(
+            "BatcherPods",
+            ["sts:AssumeRole", "sts:TagSession"],
+            principal={"Service": "pods.eks.amazonaws.com"},
+            condition={
+                "StringEquals": {
+                    "aws:RequestTag/eks-cluster-arn": "${eks_cluster_arn}",
+                    "aws:RequestTag/kubernetes-namespace": "psc-core",
+                    "aws:RequestTag/kubernetes-service-account": "audit-batcher",
+                }
+            },
+        )
+    ],
+    "audit-batcher.json": [
+        # One database, by AWS's own id, which does not follow its name.
+        allow(
+            "LogInToTheBusinessDatabase",
+            "rds-db:connect",
+            "arn:aws:rds-db:${region}:${core_account_id}:dbuser:${database_resource_id}/psc_audit",
+        ),
+        allow("WriteAnchors", "s3:PutObject", "arn:aws:s3:::${anchor_bucket}/chains/*"),
+        allow("ReadAnchors", "s3:GetObject", "arn:aws:s3:::${anchor_bucket}/*"),
+        allow("ListAnchors", "s3:ListBucket", "arn:aws:s3:::${anchor_bucket}"),
+    ],
 }
 ENDPOINTS: dict[str, list[dict[str, Any]]] = {
     "parser-s3.json": [
@@ -102,10 +128,14 @@ ENDPOINTS: dict[str, list[dict[str, Any]]] = {
 }
 MANIFESTS: dict[str, Any] = {
     "iam": {
-        "deploymentVariables": ["core_account_id", "eks_cluster_arn", "name", "parser_vpc_id", "region", "registry_account_id"],
+        "deploymentVariables": [
+            *("anchor_bucket", "core_account_id", "database_resource_id", "eks_cluster_arn"),
+            *("name", "parser_vpc_id", "region", "registry_account_id"),
+        ],
         "roles": [
             {"name": "psc-parser-launcher", "trust": "parser-launcher-trust.json", "permissions": "parser-launcher.json"},
             {"name": "psc-parser-execution", "trust": "parser-execution-trust.json", "permissions": "parser-execution.json"},
+            {"name": "psc-audit-batcher", "trust": "audit-batcher-trust.json", "permissions": "audit-batcher.json"},
         ],
     },
     "endpoints": {

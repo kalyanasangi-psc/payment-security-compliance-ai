@@ -46,13 +46,14 @@ class ModuleBoundaryTest {
           .orShould()
           .callConstructor(ProcessBuilder.class, List.class);
 
-  /** AWS is called only by the adapters listed here (ADR-0017 amendment 5). */
+  /** AWS is called only by the adapters listed here (ADR-0017 amendments 5 and 6). */
   @ArchTest
   static final ArchRule onlyAdaptersUseTheAwsLibrary =
       noClasses()
           .that()
           .haveNameNotMatching(
-              "com\\.psc\\.core\\.audit\\.internal\\.merkle\\.(S3AnchorStore|AnchorStores)(\\$.*)?")
+              "com\\.psc\\.core\\.audit\\.internal\\.merkle\\."
+                  + "(S3AnchorStore|AnchorStores|AwsDatabase)(\\$.*)?")
           .should()
           .dependOnClassesThat()
           .resideInAPackage("software.amazon.awssdk..")

@@ -99,6 +99,7 @@ EXPECTED_EGRESS: set[Flow] = {
     (SCANNER, POD_IDENTITY, "TCP", 80),
     (LAUNCHER, POD_IDENTITY, "TCP", 80),
     (DLP, POD_IDENTITY, "TCP", 80),
+    (BATCHER, POD_IDENTITY, "TCP", 80),
 } | set().union(*(_dns(p) for p in (CORE, MIGRATE, BATCHER, AI, SCANNER, LAUNCHER, DLP)))
 
 

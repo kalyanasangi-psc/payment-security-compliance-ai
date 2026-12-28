@@ -152,7 +152,7 @@ spec:
         - {protocol: UDP, port: 53}
         - {protocol: TCP, port: 53}
 ---
-# Audit batcher (ADR-0017): business database only; anchors via VPC endpoints arrive with Object Lock.
+# Audit batcher (ADR-0017): business database and AWS credentials; its way to the anchors in the third region is open.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -169,6 +169,11 @@ spec:
         - ipBlock: {cidr: "${business_db_subnet_cidr_c}"}
       ports:
         - {protocol: TCP, port: 5432}
+    # EKS Pod Identity agent on the node: its AWS role is also its database login (ADR-0017 amendment 6).
+    - to:
+        - ipBlock: {cidr: 169.254.170.23/32}
+      ports:
+        - {protocol: TCP, port: 80}
     - to:
         - namespaceSelector:
             matchLabels:

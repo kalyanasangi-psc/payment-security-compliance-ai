@@ -181,20 +181,21 @@ public final class TestCa {
 
   /** A TLS server certificate for {@code localhost} and 127.0.0.1. */
   public Issued server() {
+    return server(
+        "localhost",
+        new GeneralName(GeneralName.iPAddress, InetAddress.getLoopbackAddress().getHostAddress()));
+  }
+
+  /** A TLS server certificate for the host name. */
+  public Issued server(String host, GeneralName... others) {
     try {
       KeyPair leaf = keyPair();
       X509v3CertificateBuilder builder =
-          builder(certificate.getSubjectX500Principal(), new X500Principal("CN=localhost"), leaf);
+          builder(certificate.getSubjectX500Principal(), new X500Principal("CN=test server"), leaf);
       leafExtensions(builder, KeyPurposeId.id_kp_serverAuth);
-      builder.addExtension(
-          Extension.subjectAlternativeName,
-          false,
-          new GeneralNames(
-              new GeneralName[] {
-                new GeneralName(GeneralName.dNSName, "localhost"),
-                new GeneralName(
-                    GeneralName.iPAddress, InetAddress.getLoopbackAddress().getHostAddress())
-              }));
+      GeneralName[] names = java.util.Arrays.copyOf(others, others.length + 1);
+      names[others.length] = new GeneralName(GeneralName.dNSName, host);
+      builder.addExtension(Extension.subjectAlternativeName, false, new GeneralNames(names));
       return new Issued(leaf, withLeaf(sign(builder, keys), caChain()));
     } catch (IOException e) {
       throw new IllegalStateException(e);
