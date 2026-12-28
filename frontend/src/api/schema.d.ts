@@ -913,6 +913,25 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/assessments/{assessmentId}/evidence-uploads": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                assessmentId: components["parameters"]["AssessmentId"];
+            };
+            cookie?: never;
+        };
+        /** @description Uploads of the assessment, newest first. A member whose only role is evidence contributor gets their own uploads (FR-EVP-04). 404 when the assessment is outside the caller's scope. */
+        get: operations["listUploads"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/assessments/{assessmentId}/evidence-requests": {
         parameters: {
             query?: never;
@@ -2052,6 +2071,33 @@ export interface components {
             };
             /** Format: date-time */
             expiresAt: string;
+        };
+        EvidenceUploadPage: {
+            items: components["schemas"]["EvidenceUpload"][];
+            nextCursor?: string | null;
+        };
+        EvidenceUpload: {
+            /** Format: uuid */
+            uploadId: string;
+            /** @description Null once the content was rejected. */
+            fileName?: string | null;
+            contentType: string;
+            sizeBytes: number;
+            requirementIds: string[];
+            /**
+             * @description accepted means that the file passed the automatic checks, not that the evidence is sufficient.
+             * @enum {unknown}
+             */
+            stage: "awaiting_upload" | "scanning" | "parsing" | "dlp" | "accepted" | "rejected" | "failed";
+            /** @description Machine code of a rejection or a processing failure. */
+            reason?: string | null;
+            /** Format: uuid */
+            evidenceId?: string | null;
+            /** Format: uuid */
+            uploadedBy: string;
+            uploadedByMe: boolean;
+            /** Format: date-time */
+            createdAt: string;
         };
         EvidenceRequest: {
             /** Format: uuid */
@@ -4300,6 +4346,32 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["evidence-record.schema"];
+                };
+            };
+            404: components["responses"]["NotFound"];
+        };
+    };
+    listUploads: {
+        parameters: {
+            query?: {
+                limit?: components["parameters"]["Limit"];
+                cursor?: components["parameters"]["Cursor"];
+            };
+            header?: never;
+            path: {
+                assessmentId: components["parameters"]["AssessmentId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Uploads */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EvidenceUploadPage"];
                 };
             };
             404: components["responses"]["NotFound"];

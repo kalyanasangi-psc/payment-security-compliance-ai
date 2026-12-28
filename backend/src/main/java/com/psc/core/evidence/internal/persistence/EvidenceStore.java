@@ -7,6 +7,7 @@ import com.psc.core.shared.web.ApiException;
 import java.sql.Array;
 import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.sql.Types;
 import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.Optional;
@@ -142,6 +143,58 @@ public class EvidenceStore {
             .param("sz", u.sizeBytes())
             .param("k", u.objectKey())
             .update());
+  }
+
+  /** An upload as the list of an assessment shows it. */
+  public record ListedUpload(
+      UUID id,
+      List<String> requirementIds,
+      UUID uploadedBy,
+      String fileName,
+      String contentType,
+      long sizeBytes,
+      String stage,
+      UUID evidenceId,
+      String reason,
+      OffsetDateTime createdAt) {
+
+    public ListedUpload {
+      requirementIds = List.copyOf(requirementIds);
+    }
+  }
+
+  /**
+   * Uploads of an assessment, newest first, after the given row (null = the first page). With
+   * {@code onlyBy}, only what this user uploaded.
+   */
+  public List<ListedUpload> uploads(
+      UUID assessmentId, UUID onlyBy, OffsetDateTime beforeTime, UUID beforeId, int limit) {
+    return jdbc.sql(
+            "SELECT id, requirement_ids, uploaded_by, file_name, content_type, size_bytes, stage,"
+                + " evidence_id, coalesce(rejection_reason, failure_reason) AS reason, created_at"
+                + " FROM evidence_upload WHERE assessment_id = :a"
+                + " AND (CAST(:by AS uuid) IS NULL OR uploaded_by = CAST(:by AS uuid))"
+                + " AND (CAST(:bt AS timestamptz) IS NULL"
+                + "   OR (created_at, id) < (CAST(:bt AS timestamptz), CAST(:bi AS uuid)))"
+                + " ORDER BY created_at DESC, id DESC LIMIT :n")
+        .param("a", assessmentId)
+        .param("by", onlyBy, Types.OTHER)
+        .param("bt", beforeTime, Types.TIMESTAMP_WITH_TIMEZONE)
+        .param("bi", beforeId, Types.OTHER)
+        .param("n", limit)
+        .query((rs, n) ->
+            new ListedUpload(
+                rs.getObject("id", UUID.class),
+                List.of((String[]) rs.getArray("requirement_ids").getArray()),
+                rs.getObject("uploaded_by", UUID.class),
+                rs.getString("file_name"),
+                rs.getString("content_type"),
+                rs.getLong("size_bytes"),
+                rs.getString("stage"),
+                rs.getObject("evidence_id", UUID.class),
+                rs.getString("reason"),
+                rs.getObject("created_at", OffsetDateTime.class)))
+        .list();
   }
 
   public Optional<Upload> findUpload(UUID uploadId) {

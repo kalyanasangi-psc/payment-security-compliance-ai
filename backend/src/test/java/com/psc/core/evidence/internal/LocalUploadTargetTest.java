@@ -7,9 +7,15 @@ import com.psc.core.evidence.UploadTarget;
 import com.tngtech.archunit.core.domain.JavaClass;
 import com.tngtech.archunit.core.importer.ClassFileImporter;
 import com.tngtech.archunit.core.importer.ImportOption;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.time.Duration;
+import java.util.HexFormat;
 import java.util.List;
+import javax.crypto.Mac;
+import javax.crypto.spec.SecretKeySpec;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 import org.springframework.context.annotation.Profile;
 import org.springframework.mock.env.MockEnvironment;
 
@@ -28,22 +34,61 @@ class LocalUploadTargetTest {
 
   @Test
   void refusesProfilesOtherThanLocalAndTest() {
-    assertThatThrownBy(() -> new LocalUploadTarget(profiles("prod")))
+    assertThatThrownBy(() -> new LocalUploadTarget(profiles("prod"), "", ""))
         .isInstanceOf(IllegalStateException.class);
-    assertThatThrownBy(() -> new LocalUploadTarget(profiles()))
+    assertThatThrownBy(() -> new LocalUploadTarget(profiles(), "", ""))
         .isInstanceOf(IllegalStateException.class);
   }
 
   @Test
   void returnsAPresignedFormForAReservedHostOnly() {
     UploadTarget.PresignedUpload presigned =
-        new LocalUploadTarget(profiles("test"))
+        new LocalUploadTarget(profiles("test"), "", "")
             .presign("t/u/k", "application/pdf", 2048, Duration.ofMinutes(15));
     assertThat(presigned.url()).endsWith(".invalid/upload").startsWith("https://");
     assertThat(presigned.fields())
         .containsEntry("key", "t/u/k")
         .containsEntry("Content-Type", "application/pdf")
         .containsEntry("x-psc-content-length-range", "1,2048");
+  }
+
+  @Test
+  void signsEveryFieldForTheLocalReceiver(@TempDir Path dir) throws Exception {
+    Path key = Files.writeString(dir.resolve("key"), "0b".repeat(32) + "\n");
+    UploadTarget.PresignedUpload presigned =
+        new LocalUploadTarget(
+                profiles("local"), "http://localhost:5173/local-upload", key.toString())
+            .presign("t/u/k", "text/csv", 2048, Duration.ofMinutes(15));
+    assertThat(presigned.url()).isEqualTo("http://localhost:5173/local-upload");
+    assertThat(presigned.fields())
+        .containsEntry("x-psc-expires", Long.toString(presigned.expiresAt().getEpochSecond()));
+    // Computed independently; the receiver's test checks the same form (test_local_service.py).
+    Mac mac = Mac.getInstance("HmacSHA256");
+    mac.init(new SecretKeySpec(HexFormat.of().parseHex("0b".repeat(32)), "HmacSHA256"));
+    String text =
+        "psc-local-upload-v1\nt/u/k\ntext/csv\n1,2048\n" + presigned.expiresAt().getEpochSecond();
+    assertThat(presigned.fields())
+        .containsEntry("x-psc-signature", HexFormat.of().formatHex(mac.doFinal(text.getBytes())));
+  }
+
+  @Test
+  void refusesAnotherMachineAHalfConfigurationAndABadKey(@TempDir Path dir) throws Exception {
+    String good = Files.writeString(dir.resolve("key"), "0b".repeat(32)).toString();
+    String shorter = Files.writeString(dir.resolve("short"), "0b0b").toString();
+    String local = "http://localhost:5173/local-upload";
+    for (String[] bad :
+        new String[][] {
+          {"http://files.example.test/up", good},
+          {"/local-upload", good},
+          {local, ""},
+          {"", good},
+          {local, shorter},
+          {local, dir.resolve("missing").toString()}
+        }) {
+      assertThatThrownBy(() -> new LocalUploadTarget(profiles("local"), bad[0], bad[1]))
+          .as(String.join(" ", bad))
+          .isInstanceOf(IllegalStateException.class);
+    }
   }
 
   /** Every upload target in the code base is limited to the local and test profiles. */

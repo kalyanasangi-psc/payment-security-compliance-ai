@@ -149,6 +149,7 @@ public enum Action {
           EVIDENCE_CONTRIBUTOR,
           INTERNAL_ASSESSOR),
       false),
+  LIST_UPLOADS("listUploads", Access.ROLES, Roles.TENANT, false),
   GET_UPLOAD_STATUS("getUploadStatus", Access.ROLES, Roles.TENANT, false),
   GET_EVIDENCE_RECORD("getEvidenceRecord", Access.ROLES, Roles.TENANT, false),
   // Increment 1.6a: agent runs. Running AI work proposes statuses and scope, so the roles that

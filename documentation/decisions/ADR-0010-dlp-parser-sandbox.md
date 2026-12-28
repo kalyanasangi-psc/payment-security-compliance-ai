@@ -521,3 +521,21 @@ for ECS in the core VPC, three zones each), and about 0.09 USD per hour of a run
   own hash in it, so an image with changed Alpine files fails. These hashes are SHA-1, as Alpine publishes them. Not covered: the compiled Python files of `pypdf`
   and our modules, which are compared inside the image only. The build's own Python is not locked to a version, only signed by Alpine.
 - The open way out of amendment 13 is unchanged.
+
+## Amendment 15 — Uploads on a developer's machine (approved 2026-12-28)
+
+| Status | **Approved** 2026-12-28 by the product owner, with the plan for M1 |
+|---|---|
+| Applies to | `make local` only. AWS keeps S3, one program per stage and one isolated task per file |
+
+1. **One program** (`psc_evidence.pipeline.local_service`) takes the place of S3, SQS and the three workers. The stages, the scanner, the rules
+   and the mutual-TLS contract with Core are the same, with one certificate per stage, made new at every start.
+2. **It takes only what Core signed.** Core's `LocalUploadTarget` signs key, content type, size range and end time with HMAC-SHA-256 and a key of this
+   machine; the receiver compares every field and takes a form once. Outside the profiles `local` and `test` the class does not exist, and it refuses
+   an address on another machine.
+3. **The browser sends the file to the portal's own address,** which passes it on, so the content rules (ADR-0029) stay unchanged. The request
+   carries no cookie. On AWS `connect-src` needs the bucket's address: decide with the edge (M8).
+4. **Messages are files,** removed when their stage is done, so a restart continues.
+
+**Residuals.** The parser runs in a child process with limits, not in an isolated task, and all stages share one user: synthetic files only. Any program
+of the same user can read the keys. There is no certificate revocation. The virus signatures are as old as the pinned image.
