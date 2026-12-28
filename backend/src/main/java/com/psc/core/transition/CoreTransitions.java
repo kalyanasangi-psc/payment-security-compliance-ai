@@ -14,12 +14,21 @@ public interface CoreTransitions {
   /** True when the requirement is enumerated (has a status row) on the version. */
   boolean tracks(UUID versionId, String requirementId);
 
+  /** True when the requirement is enumerated and not approved as not applicable. */
+  boolean expectsEvidence(UUID versionId, String requirementId);
+
   /**
    * Row-locks the requirement's status for the rest of the transaction, after the version's shared
    * lock. Callers that insert rows referencing the status (foreign keys take a key-share lock) lock
    * it first, in requirement-id order, so concurrent writers serialise instead of deadlocking.
    */
   void lock(VersionContext version, String requirementId);
+
+  /**
+   * Records that evidence for the requirement was requested: {@code evidence_collection} moves from
+   * {@code not_requested} to {@code requested}; other values stay. True when the value changed.
+   */
+  boolean recordEvidenceRequested(VersionContext version, String requirementId, UUID requestedBy);
 
   /**
    * Records that accepted evidence is mapped to the requirement: {@code evidence_collection} moves

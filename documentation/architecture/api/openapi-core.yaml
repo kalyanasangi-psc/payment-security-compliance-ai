@@ -323,7 +323,7 @@ paths:
       x-authz: { action: listTenantMemberships, resource: memberships, listener: customer, scope: active-tenant + membership scope, stepUp: false, sod: 'none' }
       parameters: [ { $ref: '#/components/parameters/Limit' }, { $ref: '#/components/parameters/Cursor' } ]
       responses:
-        '200': { description: Memberships in the active tenant, content: { application/json: { schema: { type: object } } } }
+        '200': { description: Memberships in the active tenant, content: { application/json: { schema: { $ref: '#/components/schemas/TenantMemberPage' } } } }
     post:
       tags: [tenancy]
       operationId: grantMembership
@@ -1021,7 +1021,9 @@ paths:
                 evidenceRequestId:
                   type: string
                   format: uuid
-                  description: Not accepted until evidence planning exists; a request with it is refused with 422 EVIDENCE_REQUESTS_NOT_AVAILABLE.
+                  description: >-
+                    The request this file answers. It belongs to the same assessment version and covers the requirement ids
+                    (422 REQUEST_MISMATCH), and it is not collected (409 REQUEST_CLOSED).
               additionalProperties: false
       responses:
         '201':
@@ -1088,30 +1090,85 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/EvidenceUploadPage' }
         '404': { $ref: '#/components/responses/NotFound' }
+  /assessments/{assessmentId}/evidence-definitions:
+    parameters: [ { $ref: '#/components/parameters/AssessmentId' } ]
+    get:
+      tags: [evidence]
+      operationId: listEvidenceDefinitions
+      x-authz: { action: listEvidenceDefinitions, resource: assessments, listener: customer, scope: active-tenant + membership scope, stepUp: false, sod: 'none' }
+      description: >-
+        What the assessment's pinned pack version asks for (FR-EVP-01/03). Requirements approved as not applicable are
+        left out, and definitions without any other requirement. A member whose only role is evidence contributor gets no counts.
+      responses:
+        '200':
+          description: Evidence definitions, in the pack's order
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/EvidenceDefinitionList' }
+        '404': { $ref: '#/components/responses/NotFound' }
   /assessments/{assessmentId}/evidence-requests:
     parameters: [ { $ref: '#/components/parameters/AssessmentId' } ]
     get:
       tags: [evidence]
       operationId: listEvidenceRequests
       x-authz: { action: listEvidenceRequests, resource: assessments, listener: customer, scope: active-tenant + membership scope, stepUp: false, sod: 'none' }
+      description: >-
+        Requests of the assessment by due date. A member whose only role is evidence contributor gets the requests
+        assigned to them (FR-EVP-04).
       parameters: [ { $ref: '#/components/parameters/Limit' }, { $ref: '#/components/parameters/Cursor' } ]
       responses:
         '200':
           description: Evidence requests
           content:
             application/json:
+              schema: { $ref: '#/components/schemas/EvidenceRequestPage' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    post:
+      tags: [evidence]
+      operationId: createEvidenceRequest
+      x-authz: { action: createEvidenceRequest, resource: assessments, listener: customer, scope: active-tenant + membership scope, stepUp: false, sod: 'none' }
+      description: >-
+        Asks a member for evidence the pack defines. The owner is an active member who may upload and has access to the
+        product (422 OWNER_NOT_ELIGIBLE). One open request per definition (409 REQUEST_ALREADY_OPEN). With accepted
+        evidence for these requirements the caller must confirm (409 EVIDENCE_EXISTS, FR-EVP-03).
+      parameters: [ { $ref: '#/components/parameters/IdempotencyKey' }, { $ref: '#/components/parameters/CsrfToken' } ]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [definitionId, ownerUserId, dueDate]
+              properties:
+                definitionId: { $ref: '../schemas/common.schema.json#/$defs/identifier' }
+                ownerUserId: { type: string, format: uuid }
+                dueDate: { type: string, format: date }
+                despiteExistingEvidence: { type: boolean, default: false }
+              additionalProperties: false
+      responses:
+        '201':
+          description: Requested
+          content:
+            application/json:
               schema:
                 type: object
-                required: [items]
+                required: [evidenceRequestId]
                 properties:
-                  items: { type: array, items: { $ref: '#/components/schemas/EvidenceRequest' } }
-                  nextCursor: { type: [string, 'null'] }
+                  evidenceRequestId: { type: string, format: uuid }
+                additionalProperties: false
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/Unprocessable' }
   /evidence-requests/{evidenceRequestId}:
     parameters: [ { $ref: '#/components/parameters/EvidenceRequestId' } ]
     patch:
       tags: [evidence]
       operationId: updateEvidenceRequest
       x-authz: { action: updateEvidenceRequest, resource: evidence-requests, listener: customer, scope: active-tenant + membership scope, stepUp: false, sod: 'none' }
+      description: >-
+        Changes owner, due date or status. If-Match carries the request's `etag`. `collected` needs an accepted file and
+        says only that nothing more is expected, not that the evidence is sufficient. `blocked` needs a reason.
+        `requested` opens the request again; with accepted files its status is then `partially_collected`.
       parameters: [ { $ref: '#/components/parameters/IfMatch' } , { $ref: '#/components/parameters/CsrfToken' } ]
       requestBody:
         required: true
@@ -1122,6 +1179,8 @@ paths:
               properties:
                 ownerUserId: { type: string, format: uuid }
                 dueDate: { type: string, format: date }
+                status: { enum: [requested, collected, blocked] }
+                blockedReason: { type: string, minLength: 1, maxLength: 500 }
               additionalProperties: false
       responses:
         '200':
@@ -1129,7 +1188,10 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/EvidenceRequest' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
         '412': { $ref: '#/components/responses/PreconditionFailed' }
+        '422': { $ref: '#/components/responses/Unprocessable' }
   /assessments/{assessmentId}/exports:
     parameters: [ { $ref: '#/components/parameters/AssessmentId' } ]
     post:
@@ -2131,6 +2193,7 @@ components:
     Unauthorized: { description: Not authenticated, content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
     Forbidden: { description: Not authorized or SoD violation, content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
     NotFound: { description: Not found in caller scope, content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+    Unprocessable: { description: 'Well-formed but refused; `code` says why', content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
     Conflict: { description: Conflict (e.g. immutable version), content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
     PreconditionFailed: { description: ETag mismatch, content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
     GuardrailRejected: { description: Rejected by compliance guardrails; violations listed, content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
@@ -2438,16 +2501,67 @@ components:
         uploadedByMe: { type: boolean }
         createdAt: { type: string, format: date-time }
       additionalProperties: false
+    EvidenceDefinitionList:
+      type: object
+      required: [items]
+      properties:
+        items: { type: array, items: { $ref: '#/components/schemas/EvidenceDefinition' } }
+      additionalProperties: false
+    EvidenceDefinition:
+      type: object
+      required: [definitionId, title, requirementIds, evidenceType, frequency, validityDays, acceptedEvidence, requested]
+      properties:
+        definitionId: { type: string }
+        title: { type: string }
+        requirementIds: { type: array, minItems: 1, items: { type: string } }
+        evidenceType: { type: string }
+        frequency: { type: string }
+        validityDays: { type: integer, minimum: 0 }
+        acceptedEvidence: { type: [integer, 'null'], minimum: 0, description: Accepted evidence mapped to any of these requirements }
+        requested: { type: [boolean, 'null'], description: True while a request for it is open }
+      additionalProperties: false
+    EvidenceRequestPage:
+      type: object
+      required: [items, nextCursor]
+      properties:
+        items: { type: array, items: { $ref: '#/components/schemas/EvidenceRequest' } }
+        nextCursor: { type: [string, 'null'] }
+      additionalProperties: false
     EvidenceRequest:
       type: object
-      required: [evidenceRequestId, definitionId, requirementIds, status]
+      required: [evidenceRequestId, definitionId, title, requirementIds, ownerUserId, ownedByMe, dueDate, status, blockedReason, acceptedUploads, versionClosed, createdAt, etag]
       properties:
         evidenceRequestId: { type: string, format: uuid }
         definitionId: { type: string }
+        title: { type: [string, 'null'], description: From the pack; null when the pack fails its integrity check }
         requirementIds: { type: array, items: { type: string } }
-        ownerUserId: { type: [string, 'null'], format: uuid }
-        dueDate: { type: [string, 'null'], format: date }
-        status: { $ref: '../schemas/assessment.schema.json#/$defs/collectionStatus' }
+        ownerUserId: { type: string, format: uuid }
+        ownedByMe: { type: boolean }
+        dueDate: { type: string, format: date }
+        status: { enum: [requested, partially_collected, collected, blocked] }
+        blockedReason: { type: [string, 'null'] }
+        acceptedUploads: { type: integer, minimum: 0 }
+        versionClosed: { type: boolean, description: True when it belongs to an earlier or closed version; it can no longer be answered or changed }
+        createdAt: { type: string, format: date-time }
+        etag: { type: string }
+      additionalProperties: false
+    TenantMemberPage:
+      type: object
+      required: [items]
+      properties:
+        items: { type: array, items: { $ref: '#/components/schemas/TenantMember' } }
+        nextCursor: { type: [string, 'null'] }
+    TenantMember:
+      type: object
+      required: [membershipId, userId, email, kind, roles]
+      properties:
+        membershipId: { type: string, format: uuid }
+        userId: { type: string, format: uuid }
+        email: { type: string }
+        kind: { type: string }
+        roles: { type: array, items: { type: string } }
+        validTo: { type: [string, 'null'], format: date-time }
+        activeCredentials: { type: integer }
     Connection:
       type: object
       required: [connectionId, provider, status]

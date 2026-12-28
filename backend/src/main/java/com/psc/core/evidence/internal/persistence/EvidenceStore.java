@@ -46,7 +46,8 @@ public class EvidenceStore {
       String rejectionReason,
       String originalSha256,
       String failureReason,
-      String intermediateSha256) {
+      String intermediateSha256,
+      UUID evidenceRequestId) {
 
     public Upload {
       requirementIds = List.copyOf(requirementIds);
@@ -63,7 +64,8 @@ public class EvidenceStore {
       String fileName,
       String contentType,
       long sizeBytes,
-      String objectKey) {
+      String objectKey,
+      UUID evidenceRequestId) {
 
     public NewUpload {
       requirementIds = List.copyOf(requirementIds);
@@ -107,8 +109,8 @@ public class EvidenceStore {
       "SELECT id, assessment_id, version_id, requirement_ids, uploaded_by, file_name, content_type,"
           + " size_bytes, object_key, stage, received_at, received_sha256, received_size_bytes,"
           + " scanner_version, parser_version, dlp_ruleset_version, evidence_id, rejection_stage,"
-          + " rejection_reason, original_sha256, failure_reason, intermediate_sha256"
-          + " FROM evidence_upload";
+          + " rejection_reason, original_sha256, failure_reason, intermediate_sha256,"
+          + " evidence_request_id FROM evidence_upload";
 
   private final TenantJdbc jdbc;
 
@@ -130,8 +132,8 @@ public class EvidenceStore {
         jdbc.sql(
                 "INSERT INTO evidence_upload (id, tenant_id, assessment_id, version_id,"
                     + " requirement_ids, uploaded_by, file_name, content_type, size_bytes,"
-                    + " object_key, stage) VALUES (:id, :t, :a, :v, CAST(:r AS text[]), :by, :fn,"
-                    + " :ct, :sz, :k, 'created')")
+                    + " object_key, stage, evidence_request_id) VALUES (:id, :t, :a, :v,"
+                    + " CAST(:r AS text[]), :by, :fn, :ct, :sz, :k, 'created', :q)")
             .param("id", u.id())
             .param("t", TenantContextHolder.require().tenantId())
             .param("a", u.assessmentId())
@@ -142,6 +144,7 @@ public class EvidenceStore {
             .param("ct", u.contentType())
             .param("sz", u.sizeBytes())
             .param("k", u.objectKey())
+            .param("q", u.evidenceRequestId(), java.sql.Types.OTHER)
             .update());
   }
 
@@ -417,6 +420,8 @@ public class EvidenceStore {
       throw switch (reason) {
         case "version_immutable" ->
             ApiException.conflict("VERSION_IMMUTABLE", "The assessment version is closed");
+        case "evidence_request_mismatch" ->
+            ApiException.conflict("REQUEST_CHANGED", "The evidence request changed; load it again");
         case "upload_stage_order",
             "upload_terminal",
             "upload_identity_immutable",
@@ -454,6 +459,7 @@ public class EvidenceStore {
         rs.getString("rejection_reason"),
         rs.getString("original_sha256"),
         rs.getString("failure_reason"),
-        rs.getString("intermediate_sha256"));
+        rs.getString("intermediate_sha256"),
+        rs.getObject("evidence_request_id", UUID.class));
   }
 }

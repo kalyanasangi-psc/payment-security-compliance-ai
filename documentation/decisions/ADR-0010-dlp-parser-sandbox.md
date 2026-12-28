@@ -1,6 +1,6 @@
 # ADR-0010 — Untrusted content pipeline: quarantine, scanner, microVM parser, independent DLP stage
 
-| Status | **Approved** 2026-11-30 at Checkpoint B (D-03, `planning/APPROVAL_DECISIONS.md`) · rev 3 · amendments 1–3 approved 2026-12-07, amendment 4 on 2026-12-10, amendment 5 on 2026-12-24, amendments 6–14 on 2026-12-25, amendment 15 on 2026-12-28 |
+| Status | **Approved** 2026-11-30 at Checkpoint B (D-03, `planning/APPROVAL_DECISIONS.md`) · rev 3 · amendments 1–3 approved 2026-12-07, amendment 4 on 2026-12-10, amendment 5 on 2026-12-24, amendments 6–14 on 2026-12-25, amendments 15–16 on 2026-12-28 |
 |---|---|
 | Sources | P07-S35, P09-S49, C-06, C-07, R-06 |
 
@@ -540,3 +540,25 @@ for ECS in the core VPC, three zones each), and about 0.09 USD per hour of a run
 **Residuals.** The parser runs in a child process with limits, not in an isolated task, and all stages share one user: synthetic files only. Any program
 of the same user can read the keys. There is no certificate revocation. While the product is stopped nothing is swept: a file whose checks were interrupted stays on the disk beyond
 24 hours (FR-ING-09) until the next start or `make local-reset`. The virus signatures are as old as the pinned image.
+
+## Amendment 16 — Evidence requests (approved 2026-12-28)
+
+| Status | **Approved** 2026-12-28 by the product owner, with the plan for M1 |
+|---|---|
+| Applies to | V26 `evidence_request`, `createUpload`, FR-EVP-03/04 |
+
+1. **A request asks one member for one evidence definition of the pinned pack.** Administrators and compliance managers make and change them, one at
+   a time, also while applicability is undecided. Requirements approved as not applicable are left out. Planning for all requirements (FR-EVP-01) follows after M2.
+2. **The owner** is an active member who may upload and has access to the product. This is checked when the request is made or handed over; losing the
+   role later leaves the request as it is.
+3. **One open request per definition and version.** If accepted evidence exists, the person must confirm.
+4. **Status.** `requested`, then `partially_collected` with the first accepted file, by Core. `collected` and `blocked` (with a reason) are set by a person.
+   None of them says that the evidence is sufficient, and none changes the requirement: asking moves it to `requested`, an accepted file to
+   `partially_collected`, both through the transition service.
+5. **An upload may name a request** of the same version that covers its requirements. Core and the database both check it, and the link never changes.
+6. **Who is only an evidence contributor** sees the requests made to them; reading an upload or record by its id keeps its rules.
+7. **A reason with forbidden data is refused,** not cleaned.
+
+**Residuals.** No reminders and no history of a request except the audit trail, which has the changes but not the reason's text. The reason is
+checked with the rules Core has for logs and names (`logScrub`); key files in JSON, EMV data and long random strings are not among them. Who is
+responsible for single products only cannot choose an owner in the portal, because Core lists the members to those with the whole company.

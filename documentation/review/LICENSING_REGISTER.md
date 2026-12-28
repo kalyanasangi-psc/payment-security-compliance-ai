@@ -186,4 +186,5 @@ Approved by the product owner with the plan for the local start.
 |---|---|---|---|---|
 | react-router | 8.5.5 | MIT | Portal, delivered to browsers | Allowed |
 | axe-core | 4.14.1 | MPL-2.0 | Accessibility tests only | Allowed with notice |
+| playwright-core | 1.66.1 | Apache-2.0 | Browser test on a developer machine only; uses the installed Google Chrome, downloads no browser | Allowed |
 | openapi-typescript | 7.13.0 | MIT | Development only (`tools/api-types`) | Allowed |

@@ -271,7 +271,12 @@ public final class PackValidator {
         case "evidence-definition" -> {
           samePack(e.getKey(), doc, packId, packVersion, issues);
           for (JsonNode d : doc.path("definitions")) {
-            evidenceIds.add(d.path("definitionId").asString(""));
+            String definitionId = d.path("definitionId").asString("");
+            if (!evidenceIds.add(definitionId)) {
+              issues.add(
+                  Issue.of(
+                      "DUPLICATE_ID", e.getKey(), "duplicate evidence definition " + definitionId));
+            }
             if (d.has("factKey") && !factKeys.add(d.path("factKey").asString(""))) {
               issues.add(
                   Issue.of(

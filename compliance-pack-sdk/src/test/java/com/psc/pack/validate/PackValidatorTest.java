@@ -49,6 +49,21 @@ class PackValidatorTest {
   }
 
   @Test
+  void anEvidenceDefinitionIsDefinedOnce() throws Exception {
+    PackContent twice =
+        TestPacks.edit(
+            sds1,
+            "evidence-definitions.json",
+            r -> {
+              ((tools.jackson.databind.node.ObjectNode) r.path("definitions").get(1))
+                  .put("definitionId", "SDS-EV-ENC");
+              return r;
+            });
+    assertThat(validator.validate(twice, TestPacks.register()))
+        .anySatisfy(i -> assertThat(i.message()).contains("duplicate evidence definition"));
+  }
+
+  @Test
   void blockedOrUnknownSourcesAreRejected() throws Exception {
     PackContent pci =
         TestPacks.edit(

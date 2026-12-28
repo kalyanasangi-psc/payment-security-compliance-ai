@@ -11,6 +11,8 @@ import { NewAssessment } from "./screens/NewAssessment";
 import { OrganizationLayout } from "./screens/OrganizationLayout";
 import { Organizations } from "./screens/Organizations";
 import { Products } from "./screens/Products";
+import { NewRequest } from "./screens/NewRequest";
+import { Requests } from "./screens/Requests";
 import { SignIn } from "./screens/SignIn";
 import { UploadEvidence } from "./screens/UploadEvidence";
 import { SessionContext, type Membership, useMembership } from "./session";
@@ -97,6 +99,8 @@ function SignedIn({ onSignedOut }: { onSignedOut: () => void }) {
               <Route index element={<Assessment />} />
               <Route path="evidence" element={<Evidence />} />
               <Route path="evidence/new" element={<UploadEvidence />} />
+              <Route path="requests" element={<Requests />} />
+              <Route path="requests/new" element={<NewRequest />} />
               <Route path="evidence/:evidenceId" element={<EvidenceRecord />} />
             </Route>
           </Route>

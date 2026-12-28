@@ -135,6 +135,18 @@ public final class Browser {
     return send(builder.build(), true);
   }
 
+  /** PATCH with CSRF and If-Match. */
+  public HttpResponse<String> patch(String path, String json, String ifMatch) {
+    return send(
+        HttpRequest.newBuilder(URI.create(base + path))
+            .header("Content-Type", "application/json")
+            .header("X-CSRF-Token", csrfToken())
+            .header("If-Match", ifMatch)
+            .method("PATCH", HttpRequest.BodyPublishers.ofString(json))
+            .build(),
+        true);
+  }
+
   /** DELETE with CSRF and extra headers. */
   public HttpResponse<String> delete(String path, Map<String, String> headers) {
     HttpRequest.Builder builder =

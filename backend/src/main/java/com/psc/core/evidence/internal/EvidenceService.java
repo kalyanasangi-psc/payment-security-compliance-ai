@@ -29,7 +29,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
-import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
@@ -50,6 +49,7 @@ class EvidenceService {
   private final PackCatalogue catalogue;
   private final CoreTransitions transitions;
   private final UploadTarget target;
+  private final EvidenceRequestService requests;
   private final AuditLog audit;
   private final JsonMapper json;
 
@@ -59,6 +59,7 @@ class EvidenceService {
       PackCatalogue catalogue,
       CoreTransitions transitions,
       UploadTarget target,
+      EvidenceRequestService requests,
       AuditLog audit,
       JsonMapper json) {
     this.store = store;
@@ -66,6 +67,7 @@ class EvidenceService {
     this.catalogue = catalogue;
     this.transitions = transitions;
     this.target = target;
+    this.requests = requests;
     this.audit = audit;
     this.json = json;
   }
@@ -81,7 +83,8 @@ class EvidenceService {
       List<String> requirementIds,
       String fileName,
       String contentType,
-      long sizeBytes) {
+      long sizeBytes,
+      UUID evidenceRequestId) {
     TenantContext context = TenantContextHolder.require();
     UUID me = context.userId().orElseThrow(ApiException::unauthorized);
     VersionContext version = visible(versions.current(assessmentId).orElse(null));
@@ -105,6 +108,9 @@ class EvidenceService {
     if (!unknown.isEmpty()) {
       throw ApiException.rejected("Unknown requirements", unknown);
     }
+    if (evidenceRequestId != null) {
+      requests.requireUsableFor(evidenceRequestId, version, requirements);
+    }
     UUID uploadId = UUID.randomUUID();
     String objectKey = context.tenantId() + "/" + uploadId + "/" + UUID.randomUUID();
     store.insertUpload(
@@ -117,16 +123,17 @@ class EvidenceService {
             displayName(fileName),
             contentType,
             sizeBytes,
-            objectKey));
+            objectKey,
+            evidenceRequestId));
+    Map<String, String> details = new LinkedHashMap<>();
+    details.put("assessmentId", assessmentId.toString());
+    details.put("versionId", version.versionId().toString());
+    details.put("requirements", String.valueOf(requirements.size()));
+    if (evidenceRequestId != null) {
+      details.put("evidenceRequestId", evidenceRequestId.toString());
+    }
     audit.record(
-        "createUpload",
-        AuditOutcome.SUCCESS,
-        "evidence_upload",
-        uploadId.toString(),
-        Map.of(
-            "assessmentId", assessmentId.toString(),
-            "versionId", version.versionId().toString(),
-            "requirements", String.valueOf(requirements.size())));
+        "createUpload", AuditOutcome.SUCCESS, "evidence_upload", uploadId.toString(), details);
     return Map.of("uploadId", uploadId.toString());
   }
 
@@ -297,17 +304,10 @@ class EvidenceService {
   }
 
   /** Outside the caller's product scope or absent: 404. */
-  private static VersionContext visible(VersionContext version) {
+  static VersionContext visible(VersionContext version) {
     if (version == null || !TenantContextHolder.require().canAccessProduct(version.productId())) {
       throw ApiException.notFound();
     }
     return version;
-  }
-
-  static ApiException evidenceRequestsNotAvailable() {
-    return new ApiException(
-        HttpStatus.UNPROCESSABLE_CONTENT,
-        "EVIDENCE_REQUESTS_NOT_AVAILABLE",
-        "Evidence requests are not available until evidence planning exists");
   }
 }

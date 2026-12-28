@@ -1,22 +1,90 @@
-import { useId, useRef, useState } from "react";
-import { useNavigate, useParams } from "react-router";
+import { useId, useRef, useState, type ReactNode } from "react";
+import { Link, useNavigate, useParams, useSearchParams } from "react-router";
 import { ApiError, type Schemas } from "../api/client";
-import { usePages } from "../api/hooks";
+import { useAll, usePages } from "../api/hooks";
 import { EXTENSIONS, unusable, upload } from "../api/upload";
-import { Failure, PagedList, ScreenTitle } from "../ui/parts";
+import { Failure, Load, PagedList, ScreenTitle } from "../ui/parts";
 import { encodeId } from "./ids";
 
 const MAX_REQUIREMENTS = 50;
 
+type Request = Schemas["EvidenceRequest"];
+
 export function UploadEvidence() {
-  const { organizationId, assessmentId = "" } = useParams();
-  const requirements = usePages<Schemas["requirementStatus"]>(
-    `/assessments/${encodeId(assessmentId)}/requirements?limit=200`,
+  const [search] = useSearchParams();
+  const request = search.get("request");
+  return (
+    <>
+      <ScreenTitle>Upload evidence</ScreenTitle>
+      <div className="warning">
+        <p>
+          <strong>No card numbers, PINs, passwords or keys.</strong> Remove them before you upload. Files are checked
+          for them, but such a check can miss something.
+        </p>
+        <p>
+          After the checks the original file is deleted. Only its text is kept, with card numbers and similar data
+          removed.
+        </p>
+      </div>
+      {request === null ? <ForAnyRequirement /> : <ForRequest id={request} />}
+    </>
   );
+}
+
+function ForAnyRequirement() {
+  const requirements = usePages<Schemas["requirementStatus"]>(
+    `/assessments/${encodeId(useParams().assessmentId)}/requirements?limit=200`,
+  );
+  return (
+    <UploadForm initial={[]}>
+      {(choices) => (
+        <PagedList pages={requirements} empty="This assessment has no requirements.">
+          {(items) => choices(items.map((r) => r.requirementId))}
+        </PagedList>
+      )}
+    </UploadForm>
+  );
+}
+
+function ForRequest({ id }: { id: string }) {
+  const requests = useAll<Request>(`/assessments/${encodeId(useParams().assessmentId)}/evidence-requests`);
+  return (
+    <Load of={requests}>
+      {(items) => {
+        const request = items.find((r) => r.evidenceRequestId === id);
+        if (!request || request.status === "collected" || request.versionClosed) {
+          return (
+            <p role="alert">
+              This request is closed, or you have no access to it. <Link to="../requests">Go to the requests</Link>
+            </p>
+          );
+        }
+        return (
+          <>
+            <p>
+              For the request <strong>{request.title ?? request.definitionId}</strong>
+            </p>
+            <UploadForm initial={request.requirementIds.slice(0, MAX_REQUIREMENTS)} request={request}>
+              {(choices) => choices(request.requirementIds)}
+            </UploadForm>
+          </>
+        );
+      }}
+    </Load>
+  );
+}
+
+function UploadForm(props: {
+  initial: string[];
+  request?: Request;
+  children: (choices: (requirementIds: string[]) => ReactNode) => ReactNode;
+}) {
+  const { organizationId, assessmentId = "" } = useParams();
+  const { request } = props;
   const navigate = useNavigate();
   const fileId = useId();
   const [file, setFile] = useState<File>();
-  const [chosen, setChosen] = useState<string[]>([]);
+  const [chosen, setChosen] = useState<string[]>(props.initial);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<ApiError>();
   const last = useRef<{ file: File; chosen: string[]; key: string } | undefined>(undefined);
@@ -43,7 +111,7 @@ export function UploadEvidence() {
     setBusy(true);
     setError(undefined);
     try {
-      await upload(file, assessmentId, chosen, last.current.key);
+      await upload(file, assessmentId, chosen, last.current.key, request?.evidenceRequestId);
       await navigate(`/organizations/${encodeId(organizationId)}/assessments/${encodeId(assessmentId)}/evidence`);
     } catch (failure) {
       setBusy(false);
@@ -51,19 +119,21 @@ export function UploadEvidence() {
     }
   };
 
+  const choices = (requirementIds: string[]) =>
+    requirementIds.map((id) => (
+      <label key={id} className="choice">
+        <input
+          type="checkbox"
+          checked={chosen.includes(id)}
+          onChange={(e) => {
+            setChosen(e.target.checked ? [...chosen, id] : chosen.filter((other) => other !== id));
+          }}
+        />
+        {id}
+      </label>
+    ));
+
   return (
-    <>
-      <ScreenTitle>Upload evidence</ScreenTitle>
-      <div className="warning">
-        <p>
-          <strong>No card numbers, PINs, passwords or keys.</strong> Remove them before you upload. Files are checked
-          for them, but such a check can miss something.
-        </p>
-        <p>
-          After the checks the original file is deleted. Only its text is kept, with card numbers and similar data
-          removed.
-        </p>
-      </div>
       <form
         className="panel"
         aria-label="Upload evidence"
@@ -92,26 +162,7 @@ export function UploadEvidence() {
         </div>
         <fieldset>
           <legend>Requirements this file is evidence for</legend>
-          <PagedList pages={requirements} empty="This assessment has no requirements.">
-            {(items) =>
-              items.map((r) => (
-                <label key={r.requirementId} className="choice">
-                  <input
-                    type="checkbox"
-                    checked={chosen.includes(r.requirementId)}
-                    onChange={(e) => {
-                      setChosen(
-                        e.target.checked
-                          ? [...chosen, r.requirementId]
-                          : chosen.filter((other) => other !== r.requirementId),
-                      );
-                    }}
-                  />
-                  {r.requirementId}
-                </label>
-              ))
-            }
-          </PagedList>
+          {props.children(choices)}
         </fieldset>
         {error && <Failure error={error} />}
         <button type="submit" className="primary" aria-disabled={busy}>
@@ -119,6 +170,5 @@ export function UploadEvidence() {
         </button>
         <p role="status">{busy ? "Sending the file…" : ""}</p>
       </form>
-    </>
   );
 }
