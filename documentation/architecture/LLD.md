@@ -48,8 +48,8 @@ Spring Boot 3 / Java 21, Spring Modulith-style modules. Modules communicate thro
 | rules-runtime | CEL + decision tables, fact resolver, evaluation log | `RulesRuntime.evaluate(ruleSet, facts)` | — | rule, rule_version, rules_runtime_version, rule_evaluation |
 | retrieval | Hybrid search with tenant + ABAC predicates | `RetrievalService.search(query, scope)` | — | evidence_chunk (partitioned), knowledge chunks |
 | evidence-metadata | Evidence records/versions, provenance, mappings, export manifests | `EvidenceService` | `evidence.updated`, `evidence.expired` | evidence_* |
-| evidence-planning | Evidence requirements, requests, assignments | `EvidencePlanningService` | — | evidence_requirement, evidence_collection_job |
-| connections | Connector records, secrets, verification | `ConnectionService` | — | connection |
+| evidence-planning | Evidence requirements, requests, assignments | `EvidencePlanningService` | — | evidence_requirement |
+| connections | Connections with their credentials, collection plans and jobs (ADR-0023 amendment 2) | `ConnectionService`, `CollectionSteps`; implements the port `CollectionOrigins` | `connection.paused` | connection, evidence_collection_plan, evidence_collection_job |
 | validation | Sufficiency and freshness evaluation, contradiction records | `ValidationService` | — | (validation results) |
 | verification | Verification records, escalation | `VerificationService` | — | verification_result |
 | findings-remediation (package `findings`) | Gaps (computed from the statuses), remediation; security findings from M7 | `Remediations`; implements the port `ClosureEvidence` | `remediation.completed` | compliance_finding, security_finding, remediation |
@@ -239,10 +239,15 @@ The evidence API derives tenant and assessment from the server-side upload/job r
 
 ```text
 interface Collector:
-  capabilities() -> [Capability]
-  verify(connection) -> VerificationResult
-  collect(job: {connectionId, capability, scope, idempotencyKey}) -> CollectionResult  # output objects written to quarantine
+  provider
+  readers: { capability -> read(client, resource, findings) }
+  client(assignment, practice) -> SafeClient      # only the host of the connection
+  verify(client, resource)
 ```
+
+Built in M6 (`psc_evidence.collectors`, ADR-0023 amendment 2): GitHub and Jenkins, one program with its own certificate. It takes one job from Core, reads, reports checksum, size and what was not read, and posts the JSON file with the form Core signed. `tests/collectors` holds one suite for the 18 requirements of FR-COL-02 for every collector.
+
+The rest of this section describes the deployment on AWS (M8).
 
 Each collection job runs as its own short-lived task with a per-job identity and **receives** short-lived credentials from Core (assumed with the connection's external ID and `sts:SourceIdentity`, or a short-lived OAuth access token); collectors cannot read Secrets Manager or tenant keys. They reach customers only through the SSRF-safe proxy with the canonical dual-stack deny list, and write output into quarantine like any upload (ADR-0023 rev 2).
 

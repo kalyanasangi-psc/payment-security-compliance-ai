@@ -145,7 +145,20 @@ Pre-requisites still open: B-03 launch geography (needed for 1.7), ADR-0014 IaC 
 - Deleting the L3 branch after #18 closed #19 instead of retargeting it, because the repository does not delete merged branches automatically. The branch was restored, #19 reopened and retargeted to `main`, and its CI re-run passed before the merge.
 - For the later PRs, each next PR was retargeted to `main` before its base branch was deleted. All 1.7 branches are deleted.
 
-### Milestone M5 — Search, notifications, limits, administration, part 2 (search, usage, limits): **Implemented 2026-12-29**
+### Milestone M6 — Automated evidence, part 1 (connections, collection, versions): **Implemented 2026-12-29**
+
+| Item | Result |
+|---|---|
+| Connections | Module `connections` and V35: a product is connected to GitHub or Jenkins with a passkey; the credential is encrypted, never shown again, and gone when the connection is deleted (ADR-0023 amendment 2) |
+| Collection | One program with its own certificate reads five things from GitHub and two from Jenkins, by hand, daily or weekly. Not read is never shown as not there. Three failures pause a connection and tell the administrators |
+| Evidence | Trust level comes from the origin, set by Core and checked by the database. A new collection or file is the next version; only the current one counts (ADR-0010 amendment 19) |
+| Portal | "Connections" per product; source, age and versions of evidence; replacing a file |
+| Tests | `CollectionTest`, `CatalogueTest`, additions to the evidence and pipeline tests, `Connections.test.tsx`, one suite for both collectors with every forbidden network; `make local-check` connects, collects, changes a setting and deletes in the browser. 12 deliberate faults (among them: wrong trust level, forbidden address allowed, old version counts, a planner may judge, "not read" as "not there", replaced evidence does not block) each turned a test red |
+| Security review | 0 critical, 0 high, 4 medium, 6 low; all fixed: planners do not judge, one company cannot hold up the others and our own trouble pauses nobody's connection, evidence of an earlier assessment version is never replaced, a conclusion on replaced evidence has to be made again |
+| Limits | Tested against our own imitation of GitHub and Jenkins only. No proxy and long-lived tokens until M8. What comes from a real system is not given to a real AI model |
+| **Next** | Part 2: suggested answers, a second person for critical requirements, scanner reports |
+
+### Milestone M5 — Search, notifications, limits, administration, part 2 (search, usage, limits): **Merged 2026-12-29 (PR #98, `1a8b192`)**
 
 | Item | Result |
 |---|---|

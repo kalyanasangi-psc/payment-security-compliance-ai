@@ -196,7 +196,7 @@ class EvidenceDatabaseTest extends IntegrationTest {
                 + "', '"
                 + hash
                 + "', 'internal',"
-                + " 'T7_laboratory_report', 'manual_upload',"
+                + " 'T2_manual_upload', 'manual_upload',"
                 // The upload's own intermediate hash (V12), so each case below reaches the check
                 // it is about.
                 + " '{\"pipeline\": {\"intermediateSha256\": \""
@@ -212,6 +212,14 @@ class EvidenceDatabaseTest extends IntegrationTest {
         Fixtures.text("SELECT object_key FROM psc.evidence_upload WHERE id = ?", parsed);
     assertThat(refusal(newRecord + newVersion.apply(parsed, quarantine)))
         .contains("psc:evidence_upload_mismatch");
+    // More trust than a manual upload needs a collection job (V35).
+    assertThat(
+            refusal(
+                newRecord
+                    + newVersion
+                        .apply(parsed, tenant + "/" + parsed + "/cleaned")
+                        .replace("T2_manual_upload", "T4_direct_system_api")))
+        .contains("psc:evidence_origin");
     // (d) An upload becomes accepted only with its own evidence version.
     assertThat(
             refusal(

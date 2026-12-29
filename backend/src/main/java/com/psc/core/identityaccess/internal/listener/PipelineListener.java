@@ -74,6 +74,7 @@ public class PipelineListener implements WebServerFactoryCustomizer<TomcatServle
       @Value("${psc.pipeline.subjects.parser:}") String parser,
       @Value("${psc.pipeline.subjects.dlp:}") String dlp,
       @Value("${psc.pipeline.subjects.sweeper:}") String sweeper,
+      @Value("${psc.pipeline.subjects.collector:}") String collector,
       @Value("${psc.pipeline.crl:}") String crl,
       @Value("${psc.internal-tls.crl-grace:PT1H}") Duration crlGrace,
       @Value("${psc.internal-tls.crl-max-age:P1D}") Duration crlMaxAge) {
@@ -91,7 +92,7 @@ public class PipelineListener implements WebServerFactoryCustomizer<TomcatServle
       this.revocation = null;
       return;
     }
-    this.subjects = subjects(scanner, parser, dlp, sweeper);
+    this.subjects = subjects(scanner, parser, dlp, sweeper, collector);
     if (keyStore.isBlank()) {
       throw new IllegalStateException("psc.pipeline.key-store is required with a trust store");
     }
@@ -198,12 +199,13 @@ public class PipelineListener implements WebServerFactoryCustomizer<TomcatServle
   // ---------- Configuration ----------
 
   private static Map<PipelineIdentity, X500Principal> subjects(
-      String scanner, String parser, String dlp, String sweeper) {
+      String scanner, String parser, String dlp, String sweeper, String collector) {
     Map<PipelineIdentity, X500Principal> result = new EnumMap<>(PipelineIdentity.class);
     result.put(PipelineIdentity.SCANNER, principal("scanner", scanner));
     result.put(PipelineIdentity.PARSER, principal("parser", parser));
     result.put(PipelineIdentity.DLP, principal("dlp", dlp));
     result.put(PipelineIdentity.SWEEPER, principal("sweeper", sweeper));
+    result.put(PipelineIdentity.COLLECTOR, principal("collector", collector));
     if (new HashSet<>(result.values()).size() != result.size()) {
       throw new IllegalStateException("psc.pipeline.subjects must be distinct per identity");
     }

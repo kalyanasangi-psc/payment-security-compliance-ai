@@ -69,7 +69,11 @@ class PipelineSecurityConfig {
                 .requestMatchers(
                     HttpMethod.POST,
                     PipelineListener.INTERNAL + "evidence/uploads/*/*",
-                    PipelineListener.INTERNAL + "evidence/cleanups/claim")
+                    PipelineListener.INTERNAL + "evidence/cleanups/claim",
+                    PipelineListener.INTERNAL + "collections/claim",
+                    PipelineListener.INTERNAL + "collections/*/result",
+                    PipelineListener.INTERNAL + "collections/*/checked",
+                    PipelineListener.INTERNAL + "collections/*/failed")
                 .authenticated()
                 .anyRequest()
                 .denyAll())

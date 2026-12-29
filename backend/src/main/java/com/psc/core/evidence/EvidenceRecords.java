@@ -18,6 +18,12 @@ public interface EvidenceRecords {
   /** The current version of a record of {@code assessmentId}, without the tenant id. */
   Optional<ObjectNode> currentOf(UUID evidenceId, UUID assessmentId);
 
+  /**
+   * Whether a run may not get the content: it was read from a customer's real system and the AI
+   * service uses a real model, for which only invented data is approved.
+   */
+  boolean staysHere(UUID evidenceId);
+
   /** A page of the cleaned text, without the names of the parts, which may be file names. */
   record TextPage(int evidenceVersion, int page, int pages, String text) {}
 

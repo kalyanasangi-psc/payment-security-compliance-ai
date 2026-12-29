@@ -51,6 +51,7 @@ class EvidenceFactsService implements EvidenceFacts {
       if (s.collectedBy() != null) {
         contributors.add(s.collectedBy());
       }
+      contributors.addAll(s.connectedBy());
       if (!s.current()) {
         continue;
       }

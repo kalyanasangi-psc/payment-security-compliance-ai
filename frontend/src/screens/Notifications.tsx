@@ -19,6 +19,8 @@ function target(n: Notice, reviews: boolean): string | undefined {
       return "/passkeys";
     case "recovery_request":
       return "/administration/key-recovery";
+    case "connection":
+      return `/connections/${subject}`;
     case "quota":
       return "/administration/usage";
   }

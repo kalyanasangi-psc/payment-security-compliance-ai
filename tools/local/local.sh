@@ -107,7 +107,7 @@ check_machine() {
   if [[ $CMD == check ]] && { running psc-local-db || running psc-local-signin || running psc-local-clamav; }; then
     die "stop the local product first (make local-stop)"
   fi
-  for port in 5432 8090 3310 8080 8081 8082 8083 8085 8086 5173; do
+  for port in 5432 8090 3310 8080 8081 8082 8083 8085 8086 8091 8092 5173; do
     if [[ $port == 5432 ]] && running "$NAME-db"; then continue; fi
     if [[ $port == 8090 ]] && running "$NAME-signin"; then continue; fi
     if [[ $port == 3310 ]] && running "$NAME-clamav"; then continue; fi
@@ -225,7 +225,7 @@ certificates() {
     openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -keyout ca.key -out ca.pem -days 90 \
       -sha256 -subj "/O=PSC Local/CN=psc-local-pipeline-ca" -addext "keyUsage=critical,keyCertSign,cRLSign"
     certificate core serverAuth
-    for name in scanner parser dlp sweeper runtime ai-orchestrator; do certificate "$name" clientAuth; done
+    for name in scanner parser dlp sweeper collector runtime ai-orchestrator; do certificate "$name" clientAuth; done
     certificate ai-server serverAuth
     openssl pkcs12 -export -inkey runtime.key -in runtime.pem -certfile ca.pem -name runtime \
       -out runtime.p12 -passout env:STORE_PASSWORD
@@ -274,6 +274,21 @@ ai_service() {
     >"$STATE/ai.log" 2>&1 &
   PIDS+=($!)
   wait_for "the AI service" 60 "$STATE/ai.log" test -s "$ai/ready.json"
+}
+
+# The practice GitHub and Jenkins, and the program that reads connected systems.
+collection() {
+  local python=$ROOT/evidence-collection/.venv/bin/python address
+  env -i PATH="$PATH" HOME="$HOME" "$python" -I tools/local/practice/server.py >"$STATE/practice.log" 2>&1 &
+  PIDS+=($!)
+  for address in "$PSC_COLLECTION_PRACTICE_GITHUB" "$PSC_COLLECTION_PRACTICE_JENKINS"; do
+    wait_for "the practice systems" 30 "$STATE/practice.log" curl -fsS "$address/health"
+  done
+  env -i PATH="$PATH" HOME="$HOME" "$python" -I -m psc_evidence.collectors.service --profile local \
+    --tls "$STATE/tls" --practice "$PSC_COLLECTION_PRACTICE_GITHUB" \
+    --practice "$PSC_COLLECTION_PRACTICE_JENKINS" >"$STATE/collector.log" 2>&1 &
+  PIDS+=($!)
+  wait_for "the collector" 30 "$STATE/collector.log" grep -q "collector ready" "$STATE/collector.log"
 }
 
 install_packs() {
@@ -335,6 +350,7 @@ start() {
     --tls "$STATE/tls" --upload-key "$STATE/upload.key" >"$STATE/evidence.log" 2>&1 &
   PIDS+=($!)
   wait_for "the evidence service" 60 "$STATE/evidence.log" curl -fsS http://127.0.0.1:8085/health
+  collection
   if [[ $AI == claude ]]; then
     say "Starting the AI service with Claude (Anthropic): use invented data only"
   else

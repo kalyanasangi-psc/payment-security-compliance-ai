@@ -1,6 +1,8 @@
 package com.psc.core.evidence;
 
 import com.psc.core.support.AssessmentWorld.Actor;
+import com.psc.core.support.Json;
+import java.net.http.HttpResponse;
 import java.util.UUID;
 
 /** Public entry to the synthetic evidence flow for tests outside the evidence package. */
@@ -47,6 +49,15 @@ public final class AgentEvidence {
   public static UUID parsedUpload(
       EvidenceIntake intake, Actor by, String assessmentId, String... requirements) {
     UUID upload = EvidenceFlow.upload(by, assessmentId, requirements);
+    EvidenceFlow.toParsed(intake, upload);
+    return upload;
+  }
+
+  /** The same for a file that replaces the evidence. */
+  public static UUID parsedReplacement(
+      EvidenceIntake intake, Actor by, String assessmentId, UUID evidence, String requirement) {
+    HttpResponse<String> response = EvidenceFlow.replace(by, assessmentId, evidence, requirement);
+    UUID upload = UUID.fromString(Json.read(response.body()).path("uploadId").asString());
     EvidenceFlow.toParsed(intake, upload);
     return upload;
   }

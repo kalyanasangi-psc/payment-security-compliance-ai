@@ -3,6 +3,7 @@ import { Link } from "react-router";
 import type { Schemas } from "../api/client";
 import { useSubmit, type Loaded } from "../api/hooks";
 import { may, useMembership } from "../session";
+import { age } from "../ui/age";
 import { label } from "../ui/labels";
 import { Choices, Failure, Load, SelectField, TextArea } from "../ui/parts";
 import { PasskeyForm } from "../ui/PasskeyForm";
@@ -43,7 +44,7 @@ export function EvidenceOf({ evidence }: { evidence: Loaded<Evidence> }) {
                   <p>
                     <Link to={`evidence/${encodeId(item.evidenceId)}`}>{item.fileName}</Link>{" "}
                     <span className="hint">
-                      {label(item.trustLevel)}, {new Date(item.acceptedAt).toLocaleDateString()}
+                      {label(item.trustLevel)}, {new Date(item.acceptedAt).toLocaleDateString()} ({age(item.acceptedAt)})
                     </span>
                   </p>
                   {!item.counts && (

@@ -1047,6 +1047,25 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/evidence/records/{evidenceId}/versions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                evidenceId: components["parameters"]["EvidenceId"];
+            };
+            cookie?: never;
+        };
+        /** @description Where every version came from, newest first. Only the current one counts. */
+        get: operations["listEvidenceVersions"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/evidence/records/{evidenceId}/content": {
         parameters: {
             query?: never;
@@ -1239,6 +1258,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/connection-providers": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description What can be connected and what the platform can read there. */
+        get: operations["listConnectionProviders"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/connections": {
         parameters: {
             query?: never;
@@ -1248,26 +1284,8 @@ export interface paths {
         };
         get: operations["listConnections"];
         put?: never;
-        /** @description For AWS returns a unique external ID and role templates. Credentials for other providers are stored as a secret under the tenant key (ADR-0023). */
+        /** @description The credential is stored encrypted and never returned; the passkey confirms the request without it (ADR-0023 amendment 2). AWS follows with its deployment. */
         post: operations["createConnection"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/connections/{connectionId}/verification": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                connectionId: components["parameters"]["ConnectionId"];
-            };
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        post: operations["verifyConnection"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1286,8 +1304,122 @@ export interface paths {
         get?: never;
         put?: never;
         post?: never;
-        /** @description Deletes the stored secret; evidence already collected is retained per policy. */
+        /** @description Deletes the stored credential at once and stops everything planned; evidence already collected is kept. */
         delete: operations["deleteConnection"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/connections/{connectionId}/verification": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                connectionId: components["parameters"]["ConnectionId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Asks the collector to try the connection. 409 COLLECTION_RUNNING, COLLECTION_OFF; 429 after ten uses in an hour. */
+        post: operations["verifyConnection"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/connections/{connectionId}/pause": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                connectionId: components["parameters"]["ConnectionId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        /** @description A connection pauses by itself after three failures in a row. Going on forgets them. */
+        put: operations["setConnectionPaused"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/connections/{connectionId}/plans": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                connectionId: components["parameters"]["ConnectionId"];
+            };
+            cookie?: never;
+        };
+        get: operations["listCollectionPlans"];
+        /** @description One plan per assessment and capability; saving again changes it. Whoever saved it last answers for scheduled runs and cannot judge their evidence. */
+        put: operations["saveCollectionPlan"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/connections/{connectionId}/plans/{planId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                connectionId: components["parameters"]["ConnectionId"];
+                planId: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete: operations["deleteCollectionPlan"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/connections/{connectionId}/plans/{planId}/jobs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                connectionId: components["parameters"]["ConnectionId"];
+                planId: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Collects now. A person's run always makes a new version of the evidence; a scheduled one only if something changed. */
+        post: operations["startCollection"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/connections/{connectionId}/jobs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                connectionId: components["parameters"]["ConnectionId"];
+            };
+            cookie?: never;
+        };
+        get: operations["listCollectionJobs"];
+        put?: never;
+        post?: never;
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -2731,6 +2863,24 @@ export interface components {
             uploadedByMe: boolean;
             /** Format: date-time */
             createdAt: string;
+            /** @description Read by the platform from a connected system; uploadedBy is who asked for it. */
+            collected: boolean;
+            evidenceVersion?: number | null;
+            /** @description There is a newer version; this one no longer counts. */
+            replaced: boolean;
+        };
+        EvidenceVersionList: {
+            items: {
+                evidenceVersion: number;
+                current: boolean;
+                fileName: string | null;
+                sourceSystem: string;
+                collectionMethod: string;
+                trustLevel: string;
+                contributedByMe: boolean;
+                /** Format: date-time */
+                acceptedAt: string;
+            }[];
         };
         EvidenceRequestOwnerList: {
             items: {
@@ -2852,7 +3002,7 @@ export interface components {
                 /** @description A fixed sentence with at most a requirement number */
                 text: string;
                 /** @enum {unknown} */
-                subjectKind: "review_task" | "evidence_request" | "evidence_upload" | "remediation" | "agent_run" | "webauthn_credential" | "recovery_request" | "quota";
+                subjectKind: "review_task" | "evidence_request" | "evidence_upload" | "remediation" | "agent_run" | "webauthn_credential" | "recovery_request" | "quota" | "connection";
                 /** Format: uuid */
                 subjectId: string;
                 /** Format: uuid */
@@ -2953,17 +3103,116 @@ export interface components {
         Connection: {
             /** Format: uuid */
             connectionId: string;
+            /** Format: uuid */
+            productId: string;
+            /** Format: uuid */
+            environmentId: string;
+            name: string;
             provider: string;
+            baseUrl: string;
+            /** @description Repository or job folder */
+            resource: string;
+            /** @description A practice server with invented data */
+            practice: boolean;
             /** @enum {unknown} */
-            status: "pending_verification" | "verified" | "failed" | "revoked";
-            /** @description AWS only */
-            externalId?: string | null;
-            roleTemplates?: {
-                /** @enum {unknown} */
-                format?: "terraform" | "cloudformation";
-                /** Format: uri */
-                url?: string;
+            status: "pending_verification" | "verified" | "failed";
+            paused: boolean;
+            lastError: string | null;
+            /** Format: date-time */
+            verifiedAt: string | null;
+            createdByMe: boolean;
+            /** Format: date-time */
+            createdAt: string;
+        };
+        NewConnection: {
+            /** Format: uuid */
+            environmentId: string;
+            name: string;
+            /** @enum {unknown} */
+            provider: "github" | "jenkins";
+            /** @description Only where the provider has no fixed address */
+            baseUrl?: string;
+            resource: string;
+            credential: string;
+        };
+        ConnectionPause: {
+            paused: boolean;
+        };
+        ConnectionProviders: {
+            items: {
+                provider: string;
+                title: string;
+                /** @description The one address of this provider */
+                address: string | null;
+                practiceAddress: string | null;
+                capabilities: {
+                    capability: string;
+                    title: string;
+                    description: string;
+                    scanResult: boolean;
+                }[];
             }[];
+        };
+        NewCollectionPlan: {
+            /** Format: uuid */
+            assessmentId: string;
+            capability: string;
+            requirementIds: string[];
+            /** @enum {unknown} */
+            schedule: "manual" | "daily" | "weekly";
+        };
+        CollectionPlan: {
+            /** Format: uuid */
+            planId: string;
+            /** Format: uuid */
+            assessmentId: string;
+            capability: string;
+            requirementIds: string[];
+            /** @enum {unknown} */
+            schedule: "manual" | "daily" | "weekly";
+            /** Format: date-time */
+            nextDueAt: string | null;
+            /** Format: uuid */
+            evidenceId: string | null;
+            /**
+             * Format: date-time
+             * @description Last run that worked
+             */
+            lastSuccessAt: string | null;
+        };
+        CollectionPlans: {
+            items: components["schemas"]["CollectionPlan"][];
+        };
+        CollectionJobStarted: {
+            /** Format: uuid */
+            jobId: string;
+            /** @constant */
+            status: "queued";
+        };
+        CollectionJob: {
+            /** Format: uuid */
+            jobId: string;
+            /**
+             * Format: uuid
+             * @description Null for a check of the connection
+             */
+            planId: string | null;
+            capability: string | null;
+            scheduled: boolean;
+            /** @enum {unknown} */
+            status: "queued" | "claimed" | "checking" | "succeeded" | "failed";
+            error: string | null;
+            /** @description Parts that could not be read; never a statement that something is missing at the source */
+            notRead: number | null;
+            unchanged: boolean;
+            /** Format: date-time */
+            createdAt: string;
+            /** Format: date-time */
+            finishedAt: string | null;
+        };
+        CollectionJobPage: {
+            items: components["schemas"]["CollectionJob"][];
+            nextCursor?: string | null;
         };
         TestPlan: {
             /** Format: uuid */
@@ -5764,6 +6013,11 @@ export interface operations {
                      * @description The request this file answers. It belongs to the same assessment version and covers the requirement ids (422 REQUEST_MISMATCH), and it is not collected (409 REQUEST_CLOSED).
                      */
                     evidenceRequestId?: string;
+                    /**
+                     * Format: uuid
+                     * @description The file becomes the next version of this evidence. What was recorded about the earlier one stays readable and no longer counts. 409 EVIDENCE_IS_COLLECTED for evidence the platform collects itself.
+                     */
+                    replacesEvidenceId?: string;
                 };
             };
         };
@@ -5833,6 +6087,29 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["evidence-record.schema"];
+                };
+            };
+            404: components["responses"]["NotFound"];
+        };
+    };
+    listEvidenceVersions: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                evidenceId: components["parameters"]["EvidenceId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The versions, without their content */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EvidenceVersionList"];
                 };
             };
             404: components["responses"]["NotFound"];
@@ -6189,7 +6466,7 @@ export interface operations {
             404: components["responses"]["NotFound"];
         };
     };
-    listConnections: {
+    listConnectionProviders: {
         parameters: {
             query?: never;
             header?: never;
@@ -6198,7 +6475,29 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Connections (secrets never returned) */
+            /** @description Providers */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConnectionProviders"];
+                };
+            };
+        };
+    };
+    listConnections: {
+        parameters: {
+            query?: {
+                productId?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Connections by name, without deleted ones (credentials are never returned) */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -6223,16 +6522,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": {
-                    /** @enum {unknown} */
-                    provider: "aws" | "github" | "gitlab" | "bitbucket" | "jenkins" | "sonarqube" | "tenable" | "burp" | "checkmarx" | "veracode" | "sharepoint" | "confluence" | "jira" | "google_drive" | "servicenow";
-                    /** Format: uuid */
-                    environmentId: string;
-                    /** Format: uri */
-                    baseUrl?: string;
-                    awsAccountId?: string;
-                    credential?: string;
-                };
+                "application/json": components["schemas"]["NewConnection"];
             };
         };
         responses: {
@@ -6246,24 +6536,6 @@ export interface operations {
                 };
             };
             400: components["responses"]["BadRequest"];
-        };
-    };
-    verifyConnection: {
-        parameters: {
-            query?: never;
-            header: {
-                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
-                "X-CSRF-Token": components["parameters"]["CsrfToken"];
-            };
-            path: {
-                connectionId: components["parameters"]["ConnectionId"];
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            202: components["responses"]["AcceptedJob"];
-            403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
         };
     };
@@ -6288,6 +6560,196 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            404: components["responses"]["NotFound"];
+        };
+    };
+    verifyConnection: {
+        parameters: {
+            query?: never;
+            header: {
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+                "X-CSRF-Token": components["parameters"]["CsrfToken"];
+            };
+            path: {
+                connectionId: components["parameters"]["ConnectionId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Queued */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CollectionJobStarted"];
+                };
+            };
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+        };
+    };
+    setConnectionPaused: {
+        parameters: {
+            query?: never;
+            header: {
+                "X-CSRF-Token": components["parameters"]["CsrfToken"];
+            };
+            path: {
+                connectionId: components["parameters"]["ConnectionId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ConnectionPause"];
+            };
+        };
+        responses: {
+            /** @description The connection */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Connection"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    listCollectionPlans: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                connectionId: components["parameters"]["ConnectionId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description What is collected for the assessments the caller may see */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CollectionPlans"];
+                };
+            };
+            404: components["responses"]["NotFound"];
+        };
+    };
+    saveCollectionPlan: {
+        parameters: {
+            query?: never;
+            header: {
+                "X-CSRF-Token": components["parameters"]["CsrfToken"];
+            };
+            path: {
+                connectionId: components["parameters"]["ConnectionId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewCollectionPlan"];
+            };
+        };
+        responses: {
+            /** @description The plan */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CollectionPlan"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+        };
+    };
+    deleteCollectionPlan: {
+        parameters: {
+            query?: never;
+            header: {
+                "X-CSRF-Token": components["parameters"]["CsrfToken"];
+            };
+            path: {
+                connectionId: components["parameters"]["ConnectionId"];
+                planId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description No longer collected; the evidence is kept */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: components["responses"]["NotFound"];
+        };
+    };
+    startCollection: {
+        parameters: {
+            query?: never;
+            header: {
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+                "X-CSRF-Token": components["parameters"]["CsrfToken"];
+            };
+            path: {
+                connectionId: components["parameters"]["ConnectionId"];
+                planId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Queued */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CollectionJobStarted"];
+                };
+            };
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+        };
+    };
+    listCollectionJobs: {
+        parameters: {
+            query?: {
+                limit?: components["parameters"]["Limit"];
+                cursor?: components["parameters"]["Cursor"];
+            };
+            header?: never;
+            path: {
+                connectionId: components["parameters"]["ConnectionId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Runs, newest first */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CollectionJobPage"];
+                };
             };
             404: components["responses"]["NotFound"];
         };

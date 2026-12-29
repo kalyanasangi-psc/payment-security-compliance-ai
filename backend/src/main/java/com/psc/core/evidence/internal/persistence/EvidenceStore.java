@@ -12,6 +12,7 @@ import java.time.OffsetDateTime;
 import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import java.util.function.Supplier;
 import org.springframework.dao.DataAccessException;
@@ -48,7 +49,9 @@ public class EvidenceStore {
       String originalSha256,
       String failureReason,
       String intermediateSha256,
-      UUID evidenceRequestId) {
+      UUID evidenceRequestId,
+      UUID collectionJobId,
+      UUID replacesEvidenceId) {
 
     public Upload {
       requirementIds = List.copyOf(requirementIds);
@@ -66,7 +69,9 @@ public class EvidenceStore {
       String contentType,
       long sizeBytes,
       String objectKey,
-      UUID evidenceRequestId) {
+      UUID evidenceRequestId,
+      UUID collectionJobId,
+      UUID replacesEvidenceId) {
 
     public NewUpload {
       requirementIds = List.copyOf(requirementIds);
@@ -104,14 +109,24 @@ public class EvidenceStore {
   public record Mapping(UUID versionId, String requirementId) {}
 
   /** One accepted evidence version mapped to a requirement (for evidence facts). */
-  public record Support(UUID evidenceId, boolean current, String trustLevel, UUID collectedBy) {}
+  public record Support(
+      UUID evidenceId,
+      boolean current,
+      String trustLevel,
+      UUID collectedBy,
+      Set<UUID> connectedBy) {
+
+    public Support {
+      connectedBy = Set.copyOf(connectedBy);
+    }
+  }
 
   private static final String UPLOAD_COLUMNS =
       "SELECT id, assessment_id, version_id, requirement_ids, uploaded_by, file_name, content_type,"
           + " size_bytes, object_key, stage, received_at, received_sha256, received_size_bytes,"
           + " scanner_version, parser_version, dlp_ruleset_version, evidence_id, rejection_stage,"
           + " rejection_reason, original_sha256, failure_reason, intermediate_sha256,"
-          + " evidence_request_id FROM evidence_upload";
+          + " evidence_request_id, collection_job_id, replaces_evidence_id FROM evidence_upload";
 
   private final TenantJdbc jdbc;
 
@@ -156,8 +171,9 @@ public class EvidenceStore {
         jdbc.sql(
                 "INSERT INTO evidence_upload (id, tenant_id, assessment_id, version_id,"
                     + " requirement_ids, uploaded_by, file_name, content_type, size_bytes,"
-                    + " object_key, stage, evidence_request_id) VALUES (:id, :t, :a, :v,"
-                    + " CAST(:r AS text[]), :by, :fn, :ct, :sz, :k, 'created', :q)")
+                    + " object_key, stage, evidence_request_id, collection_job_id,"
+                    + " replaces_evidence_id) VALUES (:id, :t, :a, :v,"
+                    + " CAST(:r AS text[]), :by, :fn, :ct, :sz, :k, 'created', :q, :j, :re)")
             .param("id", u.id())
             .param("t", TenantContextHolder.require().tenantId())
             .param("a", u.assessmentId())
@@ -169,6 +185,8 @@ public class EvidenceStore {
             .param("sz", u.sizeBytes())
             .param("k", u.objectKey())
             .param("q", u.evidenceRequestId(), java.sql.Types.OTHER)
+            .param("j", u.collectionJobId(), java.sql.Types.OTHER)
+            .param("re", u.replacesEvidenceId(), java.sql.Types.OTHER)
             .update());
   }
 
@@ -183,7 +201,10 @@ public class EvidenceStore {
       String stage,
       UUID evidenceId,
       String reason,
-      OffsetDateTime createdAt) {
+      OffsetDateTime createdAt,
+      boolean collected,
+      Integer evidenceVersion,
+      boolean replaced) {
 
     public ListedUpload {
       requirementIds = List.copyOf(requirementIds);
@@ -197,13 +218,20 @@ public class EvidenceStore {
   public List<ListedUpload> uploads(
       UUID assessmentId, UUID onlyBy, OffsetDateTime beforeTime, UUID beforeId, int limit) {
     return jdbc.sql(
-            "SELECT id, requirement_ids, uploaded_by, file_name, content_type, size_bytes, stage,"
-                + " evidence_id, coalesce(rejection_reason, failure_reason) AS reason, created_at"
-                + " FROM evidence_upload WHERE assessment_id = :a"
-                + " AND (CAST(:by AS uuid) IS NULL OR uploaded_by = CAST(:by AS uuid))"
+            "SELECT u.id, u.requirement_ids, u.uploaded_by, u.file_name, u.content_type,"
+                + " u.size_bytes, u.stage, u.evidence_id, u.created_at,"
+                + " coalesce(u.rejection_reason, u.failure_reason) AS reason,"
+                + " u.collection_job_id IS NOT NULL AS collected, v.version_no,"
+                + " coalesce(v.version_no < r.current_version_no, false) AS replaced"
+                + " FROM evidence_upload u"
+                + " LEFT JOIN evidence_version v ON v.tenant_id = u.tenant_id AND v.upload_id = u.id"
+                + " LEFT JOIN evidence_record r ON r.tenant_id = v.tenant_id"
+                + "   AND r.id = v.evidence_id"
+                + " WHERE u.assessment_id = :a"
+                + " AND (CAST(:by AS uuid) IS NULL OR u.uploaded_by = CAST(:by AS uuid))"
                 + " AND (CAST(:bt AS timestamptz) IS NULL"
-                + "   OR (created_at, id) < (CAST(:bt AS timestamptz), CAST(:bi AS uuid)))"
-                + " ORDER BY created_at DESC, id DESC LIMIT :n")
+                + "   OR (u.created_at, u.id) < (CAST(:bt AS timestamptz), CAST(:bi AS uuid)))"
+                + " ORDER BY u.created_at DESC, u.id DESC LIMIT :n")
         .param("a", assessmentId)
         .param("by", onlyBy, Types.OTHER)
         .param("bt", beforeTime, Types.TIMESTAMP_WITH_TIMEZONE)
@@ -220,6 +248,43 @@ public class EvidenceStore {
                 rs.getString("stage"),
                 rs.getObject("evidence_id", UUID.class),
                 rs.getString("reason"),
+                rs.getObject("created_at", OffsetDateTime.class),
+                rs.getBoolean("collected"),
+                rs.getObject("version_no", Integer.class),
+                rs.getBoolean("replaced")))
+        .list();
+  }
+
+  /** One version of a piece of evidence in its history. */
+  public record ListedVersion(
+      int versionNo,
+      boolean current,
+      String fileName,
+      String sourceSystem,
+      String collectionMethod,
+      String trustLevel,
+      UUID uploadedBy,
+      OffsetDateTime createdAt) {}
+
+  /** All versions, newest first. */
+  public List<ListedVersion> history(UUID evidenceId) {
+    return jdbc.sql(
+            "SELECT v.version_no, v.version_no = r.current_version_no AS current, u.file_name,"
+                + " v.provenance->>'sourceSystem' AS source_system, v.collection_method,"
+                + " v.trust_level, u.uploaded_by, v.created_at FROM evidence_record r"
+                + " JOIN evidence_version v ON v.tenant_id = r.tenant_id AND v.evidence_id = r.id"
+                + " JOIN evidence_upload u ON u.tenant_id = v.tenant_id AND u.id = v.upload_id"
+                + " WHERE r.id = :e ORDER BY v.version_no DESC")
+        .param("e", evidenceId)
+        .query((rs, n) ->
+            new ListedVersion(
+                rs.getInt("version_no"),
+                rs.getBoolean("current"),
+                rs.getString("file_name"),
+                rs.getString("source_system"),
+                rs.getString("collection_method"),
+                rs.getString("trust_level"),
+                rs.getObject("uploaded_by", UUID.class),
                 rs.getObject("created_at", OffsetDateTime.class)))
         .list();
   }
@@ -340,6 +405,89 @@ public class EvidenceStore {
             .update());
   }
 
+  /** Locks the record until the transaction ends and returns the number its next version gets. */
+  public int nextVersionNo(UUID evidenceId) {
+    return jdbc.sql("SELECT current_version_no + 1 FROM evidence_record WHERE id = :e FOR UPDATE")
+        .param("e", evidenceId)
+        .query(Integer.class)
+        .single();
+  }
+
+  public void advanceRecord(UUID evidenceId, int versionNo) {
+    guarded(() ->
+        jdbc.sql("UPDATE evidence_record SET current_version_no = :n WHERE id = :e")
+            .param("e", evidenceId)
+            .param("n", versionNo)
+            .update());
+  }
+
+  /** The upload announced for a collection job, if there is one. */
+  public Optional<UUID> uploadOfJob(UUID jobId) {
+    return jdbc.sql("SELECT id FROM evidence_upload WHERE collection_job_id = :j")
+        .param("j", jobId)
+        .query(UUID.class)
+        .optional();
+  }
+
+  /** What replacing a record depends on, of its current version. */
+  public record Replaceable(
+      UUID assessmentId,
+      UUID assessmentVersionId,
+      String collectionMethod,
+      String receivedSha256,
+      List<String> requirementIds) {
+
+    public Replaceable {
+      requirementIds = List.copyOf(requirementIds);
+    }
+  }
+
+  public Optional<Replaceable> replaceable(UUID evidenceId) {
+    return jdbc.sql(
+            "SELECT r.assessment_id, u.version_id, v.collection_method, u.received_sha256,"
+                + " u.requirement_ids FROM evidence_record r"
+                + " JOIN evidence_version v ON v.tenant_id = r.tenant_id"
+                + "   AND v.evidence_id = r.id AND v.version_no = r.current_version_no"
+                + " JOIN evidence_upload u ON u.tenant_id = v.tenant_id AND u.id = v.upload_id"
+                + " WHERE r.id = :e")
+        .param("e", evidenceId)
+        .query((rs, n) ->
+            new Replaceable(
+                rs.getObject("assessment_id", UUID.class),
+                rs.getObject("version_id", UUID.class),
+                rs.getString("collection_method"),
+                rs.getString("received_sha256"),
+                List.of((String[]) rs.getArray("requirement_ids").getArray())))
+        .optional();
+  }
+
+  /** Whether this person contributed any version of the record. */
+  public boolean contributed(UUID evidenceId, UUID userId) {
+    return jdbc.sql(
+            "SELECT EXISTS (SELECT 1 FROM evidence_version WHERE evidence_id = :e"
+                + " AND collected_by = :u)")
+        .param("e", evidenceId)
+        .param("u", userId)
+        .query(Boolean.class)
+        .single();
+  }
+
+  /** Whether the current version was read from a system that is not a practice server. */
+  public boolean fromRealSystem(UUID evidenceId) {
+    return jdbc.sql(
+            "SELECT EXISTS (SELECT 1 FROM evidence_record r"
+                + " JOIN evidence_version v ON v.tenant_id = r.tenant_id"
+                + "   AND v.evidence_id = r.id AND v.version_no = r.current_version_no"
+                + " JOIN evidence_upload u ON u.tenant_id = v.tenant_id AND u.id = v.upload_id"
+                + " JOIN evidence_collection_job j ON j.tenant_id = u.tenant_id"
+                + "   AND j.id = u.collection_job_id"
+                + " JOIN connection c ON c.tenant_id = j.tenant_id AND c.id = j.connection_id"
+                + " WHERE r.id = :e AND NOT c.practice)")
+        .param("e", evidenceId)
+        .query(Boolean.class)
+        .single();
+  }
+
   public void insertVersion(NewVersion v) {
     guarded(() ->
         jdbc.sql(
@@ -422,10 +570,13 @@ public class EvidenceStore {
   public List<Support> support(UUID versionId, String requirementId) {
     return jdbc.sql(
             "SELECT v.evidence_id, v.version_no = r.current_version_no AS current, v.trust_level,"
-                + " v.collected_by FROM evidence_mapping m"
+                + " v.collected_by,"
+                + ReadingStore.CONNECTED_BY
+                + " FROM evidence_mapping m"
                 + " JOIN evidence_version v ON v.tenant_id = m.tenant_id"
                 + "   AND v.id = m.evidence_version_id"
                 + " JOIN evidence_record r ON r.tenant_id = v.tenant_id AND r.id = v.evidence_id"
+                + ReadingStore.CONNECTION
                 + " WHERE m.version_id = :v AND m.requirement_id = :r"
                 + " ORDER BY v.evidence_id, v.version_no")
         .param("v", versionId)
@@ -435,7 +586,8 @@ public class EvidenceStore {
                 rs.getObject("evidence_id", UUID.class),
                 rs.getBoolean("current"),
                 rs.getString("trust_level"),
-                rs.getObject("collected_by", UUID.class)))
+                rs.getObject("collected_by", UUID.class),
+                ReadingStore.connectedBy(rs)))
         .list();
   }
 
@@ -456,7 +608,8 @@ public class EvidenceStore {
         case "upload_stage_order",
             "upload_terminal",
             "upload_identity_immutable",
-            "evidence_upload_mismatch" ->
+            "evidence_upload_mismatch",
+            "evidence_origin" ->
             ApiException.conflict("UPLOAD_STAGE_REFUSED", "The upload stage cannot change so");
         default -> e;
       };
@@ -491,6 +644,8 @@ public class EvidenceStore {
         rs.getString("original_sha256"),
         rs.getString("failure_reason"),
         rs.getString("intermediate_sha256"),
-        rs.getObject("evidence_request_id", UUID.class));
+        rs.getObject("evidence_request_id", UUID.class),
+        rs.getObject("collection_job_id", UUID.class),
+        rs.getObject("replaces_evidence_id", UUID.class));
   }
 }

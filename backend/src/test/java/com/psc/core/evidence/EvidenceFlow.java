@@ -25,6 +25,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.node.ObjectNode;
 
 /** Synthetic upload and pipeline steps for evidence tests (no real content anywhere). */
 final class EvidenceFlow {
@@ -69,6 +70,15 @@ final class EvidenceFlow {
     HttpResponse<String> response = create(by, assessmentId, requirementIds);
     assertThat(response.statusCode()).as(response.body()).isEqualTo(201);
     return UUID.fromString(Json.read(response.body()).path("uploadId").asString());
+  }
+
+  /** Announces a file that replaces the evidence. */
+  static HttpResponse<String> replace(
+      Actor by, String assessmentId, UUID evidence, String... requirementIds) {
+    ObjectNode body =
+        (ObjectNode) Passkey.json().readTree(body(assessmentId, List.of(requirementIds), SIZE));
+    body.put("replacesEvidenceId", evidence.toString());
+    return by.browser().post("/api/v1/evidence/uploads", body.toString());
   }
 
   /** Receives, scans clean and parses the upload. */
@@ -130,7 +140,10 @@ final class EvidenceFlow {
       String assessmentId,
       String text,
       String... requirementIds) {
-    UUID upload = upload(by, assessmentId, requirementIds);
+    return readable(intake, tenantId, upload(by, assessmentId, requirementIds), text);
+  }
+
+  static UUID readable(EvidenceIntake intake, UUID tenantId, UUID upload, String text) {
     toParsed(intake, upload);
     Cleaned c = cleaned(tenantId, upload);
     try {

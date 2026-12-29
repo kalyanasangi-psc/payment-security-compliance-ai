@@ -1,0 +1,180 @@
+{
+ "demo-shop/payments": {
+  "": {
+   "full_name": "demo-shop/payments",
+   "default_branch": "main",
+   "private": true
+  },
+  "branches/main/protection": {
+   "required_pull_request_reviews": {
+    "required_approving_review_count": 1,
+    "dismiss_stale_reviews": true
+   },
+   "required_status_checks": {
+    "strict": true,
+    "contexts": [
+     "unit-tests",
+     "code-scan"
+    ]
+   },
+   "enforce_admins": {
+    "enabled": true
+   },
+   "allow_force_pushes": {
+    "enabled": false
+   },
+   "allow_deletions": {
+    "enabled": false
+   },
+   "required_signatures": {
+    "enabled": false
+   }
+  },
+  "rules/branches/main": [],
+  "pulls": [
+   {
+    "number": 12,
+    "merged_at": "2026-12-13T10:00:00Z",
+    "user": {
+     "id": 101,
+     "login": "invented-a"
+    },
+    "title": "An invented change",
+    "head": {
+     "sha": "c12"
+    }
+   },
+   {
+    "number": 11,
+    "merged_at": "2026-12-12T10:00:00Z",
+    "user": {
+     "id": 101,
+     "login": "invented-a"
+    },
+    "title": "An invented change",
+    "head": {
+     "sha": "c11"
+    }
+   },
+   {
+    "number": 10,
+    "merged_at": "2026-12-11T10:00:00Z",
+    "user": {
+     "id": 101,
+     "login": "invented-a"
+    },
+    "title": "An invented change",
+    "head": {
+     "sha": "c10"
+    }
+   }
+  ],
+  "pulls/12/reviews": [
+   {
+    "user": {
+     "id": 102,
+     "login": "invented-102"
+    },
+    "state": "APPROVED",
+    "commit_id": "c12",
+    "body": "Looks good"
+   }
+  ],
+  "pulls/11/reviews": [
+   {
+    "user": {
+     "id": 103,
+     "login": "invented-103"
+    },
+    "state": "APPROVED",
+    "commit_id": "c11",
+    "body": "Looks good"
+   }
+  ],
+  "pulls/10/reviews": [
+   {
+    "user": {
+     "id": 102,
+     "login": "invented-102"
+    },
+    "state": "APPROVED",
+    "commit_id": "c10",
+    "body": "Looks good"
+   }
+  ],
+  "collaborators": [
+   {
+    "id": 101,
+    "login": "invented-a",
+    "role_name": "write"
+   },
+   {
+    "id": 102,
+    "login": "invented-b",
+    "role_name": "write"
+   },
+   {
+    "id": 103,
+    "login": "invented-c",
+    "role_name": "maintain"
+   },
+   {
+    "id": 104,
+    "login": "invented-d",
+    "role_name": "admin"
+   }
+  ],
+  "commits/main/check-runs": {
+   "total_count": 2,
+   "check_runs": [
+    {
+     "name": "unit-tests",
+     "status": "completed",
+     "conclusion": "success"
+    },
+    {
+     "name": "code-scan",
+     "status": "completed",
+     "conclusion": "success"
+    }
+   ]
+  },
+  "commits/main/status": {
+   "state": "success",
+   "statuses": [
+    {
+     "context": "jenkins/build",
+     "state": "success"
+    }
+   ]
+  },
+  "code-scanning/alerts": [
+   {
+    "number": 1,
+    "rule": {
+     "id": "invented/rule",
+     "severity": "warning",
+     "security_severity_level": "medium"
+    }
+   }
+  ],
+  "dependabot/alerts": [
+   {
+    "number": 1,
+    "security_advisory": {
+     "severity": "high"
+    }
+   },
+   {
+    "number": 2,
+    "security_advisory": {
+     "severity": "low"
+    }
+   }
+  ],
+  "secret-scanning/alerts": {
+   "status": 404,
+   "message": "Secret scanning is disabled on this repository."
+  }
+ }
+}

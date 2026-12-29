@@ -1,7 +1,7 @@
 import { useId, useRef, useState, type ReactNode } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router";
 import { ApiError, type Schemas } from "../api/client";
-import { useAll, usePages } from "../api/hooks";
+import { useAll, useLoad, usePages } from "../api/hooks";
 import { EXTENSIONS, unusable, upload } from "../api/upload";
 import { Failure, Load, PagedList, ScreenTitle } from "../ui/parts";
 import { encodeId } from "./ids";
@@ -13,6 +13,7 @@ type Request = Schemas["EvidenceRequest"];
 export function UploadEvidence() {
   const [search] = useSearchParams();
   const request = search.get("request");
+  const replaces = search.get("replaces");
   return (
     <>
       <ScreenTitle>Upload evidence</ScreenTitle>
@@ -26,7 +27,13 @@ export function UploadEvidence() {
           removed.
         </p>
       </div>
-      {request === null ? <ForAnyRequirement chosen={search.get("requirement")} /> : <ForRequest id={request} />}
+      {replaces !== null ? (
+        <ForReplacement id={replaces} />
+      ) : request === null ? (
+        <ForAnyRequirement chosen={search.get("requirement")} />
+      ) : (
+        <ForRequest id={request} />
+      )}
     </>
   );
 }
@@ -74,8 +81,31 @@ function ForRequest({ id }: { id: string }) {
   );
 }
 
+function ForReplacement({ id }: { id: string }) {
+  const record = useLoad<Schemas["evidence-record.schema"]>(`/evidence/records/${encodeId(id)}`);
+  return (
+    <Load of={record}>
+      {(r) => {
+        const requirements = r.mappings.requirements.map((m) => m.requirementId);
+        return (
+          <>
+            <p>
+              The file becomes version {r.evidenceVersion + 1} of this evidence. What was recorded about the earlier
+              version stays readable but no longer counts, and a conclusion that relies on it has to be made again.
+            </p>
+            <UploadForm initial={requirements} replaces={id}>
+              {() => <p>{requirements.join(", ")}</p>}
+            </UploadForm>
+          </>
+        );
+      }}
+    </Load>
+  );
+}
+
 function UploadForm(props: {
   initial: string[];
+  replaces?: string;
   request?: Request;
   children: (choices: (requirementIds: string[]) => ReactNode) => ReactNode;
 }) {
@@ -111,7 +141,10 @@ function UploadForm(props: {
     setBusy(true);
     setError(undefined);
     try {
-      await upload(file, assessmentId, chosen, last.current.key, request?.evidenceRequestId);
+      await upload(file, assessmentId, chosen, last.current.key, {
+        ...(request && { evidenceRequestId: request.evidenceRequestId }),
+        ...(props.replaces !== undefined && { replacesEvidenceId: props.replaces }),
+      });
       await navigate(`/organizations/${encodeId(organizationId)}/assessments/${encodeId(assessmentId)}/evidence`);
     } catch (failure) {
       setBusy(false);

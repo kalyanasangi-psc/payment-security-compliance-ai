@@ -2,6 +2,7 @@
 // keyboard only, uploads it as the evidence contributor, and reads the result. Then takes the
 // assessment through scope and applicability, with approvals by passkey. Also checks the
 // screens with axe, colour contrast included. Uses the Chrome installed here; downloads nothing.
+import { execFileSync } from "node:child_process";
 import { readdir, readFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { homedir } from "node:os";
@@ -532,6 +533,89 @@ async function searched(page) {
   await accessible(page, "usage");
 }
 
+async function connect(page, name, system, resourceLabel, resource, tokenLabel, token) {
+  await press(page, button(page, "Connect a system"));
+  const form = page.getByRole("form", { name: "Connect a system" });
+  await form.getByLabel("Environment").selectOption({ index: 1 });
+  await choose(page, form.getByLabel("System", { exact: true }), system);
+  await press(page, form.getByLabel(/Use the practice system/), "Space");
+  await form.getByLabel("Name for this connection").fill(name);
+  await form.getByLabel(resourceLabel).fill(resource);
+  await form.getByLabel(tokenLabel).fill(token);
+  await accessible(page, `connect ${system}`);
+  await press(page, button(page, "Confirm with your passkey"));
+  const panel = page.getByRole("region", { name });
+  await panel.waitFor();
+  await press(page, panel.getByRole("button", { name: /^Check the connection/ }));
+  return panel;
+}
+
+/** Settings are read from the practice GitHub; after a change there, the evidence has a new version. */
+async function collected(browser) {
+  const admin = await signIn(browser, "blue-river", "admin");
+  await addPasskey(admin);
+  await link(admin, "Compliance AI Platform").click();
+  await link(admin, "Blue River Europe").click();
+  await link(admin, "Products and environments").click();
+  await admin.getByRole("link", { name: /^Connections of/ }).first().click();
+  const token = "practice-github-token"; // opens only the practice server
+  const code = await connect(admin, "Payments code", "GitHub", "Repository", "demo-shop/payments", "Access token", token);
+  await code.getByText(/^Works/).waitFor({ timeout: 60_000 });
+  expect(true, "an administrator connects the practice GitHub with a passkey, and it works");
+  const builds = await connect(admin, "Builds", "Jenkins", "Folder or job", "demo-shop", "User name and API token", "practice:wrong-token");
+  await builds.getByText(/^Does not work/).waitFor({ timeout: 60_000 });
+  expect((await builds.getByText(/refused the credential/).count()) > 0, "a wrong credential is refused and explained");
+
+  await press(admin, code.getByRole("button", { name: /^Choose what to collect/ }));
+  const form = admin.getByRole("form", { name: "Choose what to collect" });
+  await form.getByLabel("What to read").selectOption("github.branch_protection");
+  await form.getByLabel("Assessment").selectOption({ label: "Check sds-2" });
+  await press(admin, form.getByRole("checkbox").first(), "Space");
+  await accessible(admin, "choose what to collect");
+  await press(admin, form.getByRole("button", { name: "Save" }));
+  await press(admin, code.getByRole("button", { name: /^Collect now/ }));
+  const done = code.getByText("Branch protection: Done", { exact: true });
+  await done.waitFor({ timeout: 60_000 });
+  const connections = admin.url();
+  await code.getByRole("link", { name: /^Show the evidence/ }).click();
+  await admin.getByText("GitHub, demo-shop/payments").waitFor();
+  await admin.getByText("Read by the platform directly from the system").waitFor();
+  await accessible(admin, "collected evidence");
+  expect(true, "a setting is read from GitHub and shown with its source");
+
+  const changed = await fetch("http://127.0.0.1:8091/practice/settings", {
+    method: "PUT",
+    body: JSON.stringify({ approvalsRequired: 2 }),
+  });
+  expect(changed.ok, "the practice repository now asks for two approvals");
+  await admin.goto(connections);
+  await press(admin, code.getByRole("button", { name: /^Collect now/ }));
+  await done.nth(1).waitFor({ timeout: 60_000 });
+  await code.getByRole("link", { name: /^Show the evidence/ }).click();
+  await admin.getByText(/^Version 2: .*\(current\)/).waitFor();
+  expect((await admin.getByText(/^Version 1: /).count()) === 1, "the new reading is version 2 of the same evidence");
+  await accessible(admin, "versions of evidence");
+
+  // The token is in no table, log, file or email.
+  const dump = ["exec", "psc-local-check-db", "pg_dump", "-U", "postgres", "-d", "psc", "--data-only"];
+  const rows = execFileSync("docker", dump, { maxBuffer: 1 << 30, timeout: 60_000 });
+  expect(rows.includes("Payments code") && !rows.includes(token), "the token is not readable in the database");
+  const state = join(homedir(), ".local/state/psc-local-check");
+  const files = (await readdir(state, { recursive: true, withFileTypes: true })).filter((f) => f.isFile());
+  const holding = [];
+  for (const file of files) {
+    if ((await readFile(join(file.parentPath, file.name))).includes(token)) holding.push(file.name);
+  }
+  expect(files.length > 10 && holding.length === 0, `nor in a log or stored file ${holding.join()}`);
+
+  await admin.goto(connections);
+  await press(admin, builds.getByRole("button", { name: "Delete Builds" }));
+  await press(admin, builds.getByRole("button", { name: "Confirm with your passkey" }));
+  await builds.waitFor({ state: "detached" });
+  expect(true, "a connection is deleted with a passkey");
+  return admin;
+}
+
 const browser = await chromium.launch({ channel: "chrome", headless: true });
 try {
   // The first sign-in turns the invitation into a membership, so that the person can be asked.
@@ -589,6 +673,7 @@ try {
   await searched(manager);
   await manager.goto(requests);
   const { approvers, report } = await assessmentWork(browser, manager, contributor);
+  const collector = await collected(browser);
 
   const other = await signIn(browser, "cedar", "admin");
   await other.goto(approvers.at(-1).url()); // the page of a requirement
@@ -609,7 +694,7 @@ try {
   // 403: the sample company 2 has an administrator only. ReportsTest checks its other roles (404).
   expect(answers.join() === "200,403", `nor any report or its file (company 1, company 2: ${answers.join()})`);
   const guest = await administered(browser, other);
-  const problems = [guest, contributor, manager, ...approvers].flatMap((page) => page.problems);
+  const problems = [guest, collector, contributor, manager, ...approvers].flatMap((page) => page.problems);
   expect(problems.length === 0, `no error in the browser's console ${problems.join("; ")}`);
 } catch (failure) {
   // The data is invented, so the pages may be shown.

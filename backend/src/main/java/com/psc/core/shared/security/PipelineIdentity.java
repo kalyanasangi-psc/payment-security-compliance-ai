@@ -11,7 +11,9 @@ public enum PipelineIdentity {
   PARSER,
   DLP,
   /** Deletes what stuck uploads leave behind; reports no stage (ADR-0010 amendment 10). */
-  SWEEPER;
+  SWEEPER,
+  /** Reads connected systems for collection jobs; reports no stage (ADR-0023 amendment 2). */
+  COLLECTOR;
 
   /** Lower-case name used in configuration, audit details and the contract document. */
   public String id() {

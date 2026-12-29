@@ -85,8 +85,9 @@ export function PagedList<T>(props: { pages: Pages<T>; empty: string; children: 
 export function TextField(props: {
   label: string;
   value: string;
-  type?: "text" | "email";
+  type?: "text" | "email" | "url" | "password";
   maxLength?: number;
+  hint?: string;
   onChange: (value: string) => void;
 }) {
   const id = useId();
@@ -98,12 +99,18 @@ export function TextField(props: {
         type={props.type ?? "text"}
         required
         maxLength={props.maxLength ?? 200}
-        autoComplete="off"
+        autoComplete={props.type === "password" ? "new-password" : "off"}
+        aria-describedby={props.hint === undefined ? undefined : `${id}-hint`}
         value={props.value}
         onChange={(e) => {
           props.onChange(e.target.value);
         }}
       />
+      {props.hint !== undefined && (
+        <p id={`${id}-hint`} className="hint">
+          {props.hint}
+        </p>
+      )}
     </div>
   );
 }

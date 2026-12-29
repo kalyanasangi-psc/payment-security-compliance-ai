@@ -324,6 +324,28 @@ public class StatusStore {
         .list();
   }
 
+  /** Concluded requirements whose conclusion was made on evidence that was replaced since. */
+  public List<String> concludedOnReplacedEvidence(UUID versionId) {
+    return jdbc.sql(
+            "SELECT s.requirement_id FROM requirement_status s JOIN LATERAL (SELECT"
+                + " q.evidence_versions FROM status_proposal q WHERE q.tenant_id = s.tenant_id"
+                + " AND q.version_id = s.version_id AND q.requirement_id = s.requirement_id"
+                + " AND q.dimension = 'finding' ORDER BY q.created_at DESC, q.id LIMIT 1) p ON true"
+                + " WHERE s.version_id = :v AND s.finding IN ('satisfied', 'not_satisfied')"
+                + " AND EXISTS (SELECT 1 FROM evidence_mapping m"
+                + "   JOIN evidence_version e ON e.tenant_id = m.tenant_id"
+                + "     AND e.id = m.evidence_version_id"
+                + "   JOIN evidence_record r ON r.tenant_id = e.tenant_id AND r.id = e.evidence_id"
+                + "     AND r.current_version_no > e.version_no"
+                + "   WHERE m.tenant_id = s.tenant_id AND m.version_id = s.version_id"
+                + "     AND m.requirement_id = s.requirement_id"
+                + "     AND (p.evidence_versions IS NULL OR e.id = ANY (p.evidence_versions)))"
+                + " ORDER BY s.ordinal, s.requirement_id")
+        .param("v", versionId)
+        .query(String.class)
+        .list();
+  }
+
   /** The latest proposal of a finding per requirement. */
   public Map<String, Conclusion> conclusions(UUID versionId) {
     Map<String, Conclusion> latest = new HashMap<>();

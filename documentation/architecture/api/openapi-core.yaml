@@ -1233,6 +1233,12 @@ paths:
                   description: >-
                     The request this file answers. It belongs to the same assessment version and covers the requirement ids
                     (422 REQUEST_MISMATCH), and it is not collected (409 REQUEST_CLOSED).
+                replacesEvidenceId:
+                  type: string
+                  format: uuid
+                  description: >-
+                    The file becomes the next version of this evidence. What was recorded about the earlier one stays
+                    readable and no longer counts. 409 EVIDENCE_IS_COLLECTED for evidence the platform collects itself.
               additionalProperties: false
       responses:
         '201':
@@ -1281,6 +1287,20 @@ paths:
           content:
             application/json:
               schema: { $ref: '../schemas/evidence-record.schema.json' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /evidence/records/{evidenceId}/versions:
+    parameters: [ { $ref: '#/components/parameters/EvidenceId' } ]
+    get:
+      tags: [evidence]
+      operationId: listEvidenceVersions
+      x-authz: { action: listEvidenceVersions, resource: evidence, listener: customer, scope: active-tenant + membership scope, stepUp: false, sod: 'none' }
+      description: Where every version came from, newest first. Only the current one counts.
+      responses:
+        '200':
+          description: The versions, without their content
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/EvidenceVersionList' }
         '404': { $ref: '#/components/responses/NotFound' }
   /evidence/records/{evidenceId}/content:
     parameters: [ { $ref: '#/components/parameters/EvidenceId' } ]
@@ -1540,14 +1560,28 @@ paths:
       responses:
         '200': { description: Export status, content: { application/json: { schema: { type: object } } } }
         '404': { $ref: '#/components/responses/NotFound' }
+  /connection-providers:
+    get:
+      tags: [connections]
+      operationId: listConnectionProviders
+      x-authz: { action: listConnectionProviders, resource: connections, listener: customer, scope: active-tenant + membership scope, stepUp: false, sod: 'none' }
+      description: What can be connected and what the platform can read there.
+      responses:
+        '200':
+          description: Providers
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ConnectionProviders' }
   /connections:
     get:
       tags: [connections]
       operationId: listConnections
       x-authz: { action: listConnections, resource: connections, listener: customer, scope: active-tenant + membership scope, stepUp: false, sod: 'none' }
+      parameters:
+        - { name: productId, in: query, required: false, schema: { type: string, format: uuid } }
       responses:
         '200':
-          description: Connections (secrets never returned)
+          description: Connections by name, without deleted ones (credentials are never returned)
           content:
             application/json:
               schema:
@@ -1557,22 +1591,13 @@ paths:
       tags: [connections]
       operationId: createConnection
       x-authz: { action: createConnection, resource: connections, listener: customer, scope: active-tenant + membership scope, stepUp: true, sod: 'none' }
-      description: For AWS returns a unique external ID and role templates. Credentials for other providers are stored as a secret under the tenant key (ADR-0023).
+      description: The credential is stored encrypted and never returned; the passkey confirms the request without it (ADR-0023 amendment 2). AWS follows with its deployment.
       parameters: [ { $ref: '#/components/parameters/IdempotencyKey' } , { $ref: '#/components/parameters/StepUpAssertion' } , { $ref: '#/components/parameters/CsrfToken' } ]
       requestBody:
         required: true
         content:
           application/json:
-            schema:
-              type: object
-              required: [provider, environmentId]
-              properties:
-                provider: { enum: [aws, github, gitlab, bitbucket, jenkins, sonarqube, tenable, burp, checkmarx, veracode, sharepoint, confluence, jira, google_drive, servicenow] }
-                environmentId: { type: string, format: uuid }
-                baseUrl: { type: string, format: uri }
-                awsAccountId: { type: string, pattern: '^[0-9]{12}$' }
-                credential: { type: string, writeOnly: true, maxLength: 8192 }
-              additionalProperties: false
+            schema: { $ref: '#/components/schemas/NewConnection' }
       responses:
         '201':
           description: Created
@@ -1580,27 +1605,132 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/Connection' }
         '400': { $ref: '#/components/responses/BadRequest' }
-  /connections/{connectionId}/verification:
-    parameters: [ { $ref: '#/components/parameters/ConnectionId' } ]
-    post:
-      tags: [connections]
-      operationId: verifyConnection
-      x-authz: { action: verifyConnection, resource: connections, listener: customer, scope: active-tenant + membership scope, stepUp: false, sod: 'none' }
-      parameters: [ { $ref: '#/components/parameters/IdempotencyKey' } , { $ref: '#/components/parameters/CsrfToken' } ]
-      responses:
-        '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
-        '202': { $ref: '#/components/responses/AcceptedJob' }
   /connections/{connectionId}:
     parameters: [ { $ref: '#/components/parameters/ConnectionId' } ]
     delete:
       tags: [connections]
       operationId: deleteConnection
       x-authz: { action: deleteConnection, resource: connections, listener: customer, scope: active-tenant + membership scope, stepUp: true, sod: 'none' }
-      description: Deletes the stored secret; evidence already collected is retained per policy.
+      description: Deletes the stored credential at once and stops everything planned; evidence already collected is kept.
       parameters: [ { $ref: '#/components/parameters/StepUpAssertion' } , { $ref: '#/components/parameters/CsrfToken' } ]
       responses:
         '204': { description: Deleted }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /connections/{connectionId}/verification:
+    parameters: [ { $ref: '#/components/parameters/ConnectionId' } ]
+    post:
+      tags: [connections]
+      operationId: verifyConnection
+      x-authz: { action: verifyConnection, resource: connections, listener: customer, scope: active-tenant + membership scope, stepUp: false, sod: 'none' }
+      description: Asks the collector to try the connection. 409 COLLECTION_RUNNING, COLLECTION_OFF; 429 after ten uses in an hour.
+      parameters: [ { $ref: '#/components/parameters/IdempotencyKey' } , { $ref: '#/components/parameters/CsrfToken' } ]
+      responses:
+        '202':
+          description: Queued
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CollectionJobStarted' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+  /connections/{connectionId}/pause:
+    parameters: [ { $ref: '#/components/parameters/ConnectionId' } ]
+    put:
+      tags: [connections]
+      operationId: setConnectionPaused
+      x-authz: { action: setConnectionPaused, resource: connections, listener: customer, scope: active-tenant + membership scope, stepUp: false, sod: 'none' }
+      description: A connection pauses by itself after three failures in a row. Going on forgets them.
+      parameters: [ { $ref: '#/components/parameters/CsrfToken' } ]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ConnectionPause' }
+      responses:
+        '200':
+          description: The connection
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Connection' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /connections/{connectionId}/plans:
+    parameters: [ { $ref: '#/components/parameters/ConnectionId' } ]
+    get:
+      tags: [connections]
+      operationId: listCollectionPlans
+      x-authz: { action: listCollectionPlans, resource: connections, listener: customer, scope: active-tenant + membership scope, stepUp: false, sod: 'none' }
+      responses:
+        '200':
+          description: What is collected for the assessments the caller may see
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CollectionPlans' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    put:
+      tags: [connections]
+      operationId: saveCollectionPlan
+      x-authz: { action: saveCollectionPlan, resource: connections, listener: customer, scope: active-tenant + membership scope, stepUp: false, sod: 'none' }
+      description: One plan per assessment and capability; saving again changes it. Whoever saved it last answers for scheduled runs and cannot judge their evidence.
+      parameters: [ { $ref: '#/components/parameters/CsrfToken' } ]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/NewCollectionPlan' }
+      responses:
+        '200':
+          description: The plan
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CollectionPlan' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+  /connections/{connectionId}/plans/{planId}:
+    parameters:
+      - { $ref: '#/components/parameters/ConnectionId' }
+      - { name: planId, in: path, required: true, schema: { type: string, format: uuid } }
+    delete:
+      tags: [connections]
+      operationId: deleteCollectionPlan
+      x-authz: { action: deleteCollectionPlan, resource: connections, listener: customer, scope: active-tenant + membership scope, stepUp: false, sod: 'none' }
+      parameters: [ { $ref: '#/components/parameters/CsrfToken' } ]
+      responses:
+        '204': { description: No longer collected; the evidence is kept }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /connections/{connectionId}/plans/{planId}/jobs:
+    parameters:
+      - { $ref: '#/components/parameters/ConnectionId' }
+      - { name: planId, in: path, required: true, schema: { type: string, format: uuid } }
+    post:
+      tags: [connections]
+      operationId: startCollection
+      x-authz: { action: startCollection, resource: connections, listener: customer, scope: active-tenant + membership scope, stepUp: false, sod: 'none' }
+      description: Collects now. A person's run always makes a new version of the evidence; a scheduled one only if something changed.
+      parameters: [ { $ref: '#/components/parameters/IdempotencyKey' } , { $ref: '#/components/parameters/CsrfToken' } ]
+      responses:
+        '202':
+          description: Queued
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CollectionJobStarted' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+  /connections/{connectionId}/jobs:
+    parameters: [ { $ref: '#/components/parameters/ConnectionId' } ]
+    get:
+      tags: [connections]
+      operationId: listCollectionJobs
+      x-authz: { action: listCollectionJobs, resource: connections, listener: customer, scope: active-tenant + membership scope, stepUp: false, sod: 'none' }
+      parameters: [ { $ref: '#/components/parameters/Limit' } , { $ref: '#/components/parameters/Cursor' } ]
+      responses:
+        '200':
+          description: Runs, newest first
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CollectionJobPage' }
         '404': { $ref: '#/components/responses/NotFound' }
   /assessments/{assessmentId}/test-plans:
     parameters: [ { $ref: '#/components/parameters/AssessmentId' } ]
@@ -3300,7 +3430,7 @@ components:
         nextCursor: { type: [string, 'null'] }
     EvidenceUpload:
       type: object
-      required: [uploadId, contentType, sizeBytes, requirementIds, stage, uploadedBy, uploadedByMe, createdAt]
+      required: [uploadId, contentType, sizeBytes, requirementIds, stage, uploadedBy, uploadedByMe, createdAt, collected, replaced]
       properties:
         uploadId: { type: string, format: uuid }
         fileName: { type: [string, 'null'], description: 'Null once the content was rejected.' }
@@ -3313,6 +3443,29 @@ components:
         uploadedBy: { type: string, format: uuid }
         uploadedByMe: { type: boolean }
         createdAt: { type: string, format: date-time }
+        collected: { type: boolean, description: Read by the platform from a connected system; uploadedBy is who asked for it. }
+        evidenceVersion: { type: [integer, 'null'] }
+        replaced: { type: boolean, description: There is a newer version; this one no longer counts. }
+      additionalProperties: false
+    EvidenceVersionList:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            type: object
+            required: [evidenceVersion, current, fileName, sourceSystem, collectionMethod, trustLevel, contributedByMe, acceptedAt]
+            properties:
+              evidenceVersion: { type: integer }
+              current: { type: boolean }
+              fileName: { type: [string, 'null'] }
+              sourceSystem: { type: string }
+              collectionMethod: { type: string }
+              trustLevel: { type: string }
+              contributedByMe: { type: boolean }
+              acceptedAt: { type: string, format: date-time }
+            additionalProperties: false
       additionalProperties: false
     EvidenceRequestOwnerList:
       type: object
@@ -3449,7 +3602,7 @@ components:
               notificationId: { type: string, format: uuid }
               kind: { type: string, maxLength: 64 }
               text: { type: string, description: A fixed sentence with at most a requirement number }
-              subjectKind: { enum: [review_task, evidence_request, evidence_upload, remediation, agent_run, webauthn_credential, recovery_request, quota] }
+              subjectKind: { enum: [review_task, evidence_request, evidence_upload, remediation, agent_run, webauthn_credential, recovery_request, quota, connection] }
               subjectId: { type: string, format: uuid }
               assessmentId: { type: [string, 'null'], format: uuid }
               organizationId: { type: [string, 'null'], format: uuid }
@@ -3553,19 +3706,124 @@ components:
       additionalProperties: false
     Connection:
       type: object
-      required: [connectionId, provider, status]
+      required: [connectionId, productId, environmentId, name, provider, baseUrl, resource, practice, status, paused, lastError, verifiedAt, createdByMe, createdAt]
       properties:
         connectionId: { type: string, format: uuid }
+        productId: { type: string, format: uuid }
+        environmentId: { type: string, format: uuid }
+        name: { type: string }
         provider: { type: string }
-        status: { enum: [pending_verification, verified, failed, revoked] }
-        externalId: { type: [string, 'null'], description: AWS only }
-        roleTemplates:
+        baseUrl: { type: string }
+        resource: { type: string, description: Repository or job folder }
+        practice: { type: boolean, description: A practice server with invented data }
+        status: { enum: [pending_verification, verified, failed] }
+        paused: { type: boolean }
+        lastError: { type: [string, 'null'] }
+        verifiedAt: { type: [string, 'null'], format: date-time }
+        createdByMe: { type: boolean }
+        createdAt: { type: string, format: date-time }
+      additionalProperties: false
+    NewConnection:
+      type: object
+      required: [environmentId, name, provider, resource, credential]
+      properties:
+        environmentId: { type: string, format: uuid }
+        name: { type: string, minLength: 1, maxLength: 100 }
+        provider: { enum: [github, jenkins] }
+        baseUrl: { type: string, maxLength: 300, description: Only where the provider has no fixed address }
+        resource: { type: string, minLength: 1, maxLength: 200 }
+        credential: { type: string, writeOnly: true, minLength: 8, maxLength: 8192 }
+      additionalProperties: false
+    ConnectionPause:
+      type: object
+      required: [paused]
+      properties:
+        paused: { type: boolean }
+      additionalProperties: false
+    ConnectionProviders:
+      type: object
+      required: [items]
+      properties:
+        items:
           type: array
           items:
             type: object
+            required: [provider, title, address, practiceAddress, capabilities]
             properties:
-              format: { enum: [terraform, cloudformation] }
-              url: { type: string, format: uri }
+              provider: { type: string }
+              title: { type: string }
+              address: { type: [string, 'null'], description: The one address of this provider, or null if the customer names its own }
+              practiceAddress: { type: [string, 'null'] }
+              capabilities:
+                type: array
+                items:
+                  type: object
+                  required: [capability, title, description, scanResult]
+                  properties:
+                    capability: { type: string }
+                    title: { type: string }
+                    description: { type: string }
+                    scanResult: { type: boolean }
+                  additionalProperties: false
+            additionalProperties: false
+      additionalProperties: false
+    NewCollectionPlan:
+      type: object
+      required: [assessmentId, capability, requirementIds, schedule]
+      properties:
+        assessmentId: { type: string, format: uuid }
+        capability: { type: string }
+        requirementIds: { type: array, minItems: 1, maxItems: 50, items: { type: string } }
+        schedule: { enum: [manual, daily, weekly] }
+      additionalProperties: false
+    CollectionPlan:
+      type: object
+      required: [planId, assessmentId, capability, requirementIds, schedule, nextDueAt, evidenceId, lastSuccessAt]
+      properties:
+        planId: { type: string, format: uuid }
+        assessmentId: { type: string, format: uuid }
+        capability: { type: string }
+        requirementIds: { type: array, items: { type: string } }
+        schedule: { enum: [manual, daily, weekly] }
+        nextDueAt: { type: [string, 'null'], format: date-time }
+        evidenceId: { type: [string, 'null'], format: uuid }
+        lastSuccessAt: { type: [string, 'null'], format: date-time, description: Last run that worked, also one that found nothing new }
+      additionalProperties: false
+    CollectionPlans:
+      type: object
+      required: [items]
+      properties:
+        items: { type: array, items: { $ref: '#/components/schemas/CollectionPlan' } }
+      additionalProperties: false
+    CollectionJobStarted:
+      type: object
+      required: [jobId, status]
+      properties:
+        jobId: { type: string, format: uuid }
+        status: { const: queued }
+      additionalProperties: false
+    CollectionJob:
+      type: object
+      required: [jobId, planId, capability, scheduled, status, error, notRead, unchanged, createdAt, finishedAt]
+      properties:
+        jobId: { type: string, format: uuid }
+        planId: { type: [string, 'null'], format: uuid, description: Null for a check of the connection }
+        capability: { type: [string, 'null'] }
+        scheduled: { type: boolean }
+        status: { enum: [queued, claimed, checking, succeeded, failed] }
+        error: { type: [string, 'null'] }
+        notRead: { type: [integer, 'null'], description: Parts that could not be read; never a statement that something is missing at the source }
+        unchanged: { type: boolean }
+        createdAt: { type: string, format: date-time }
+        finishedAt: { type: [string, 'null'], format: date-time }
+      additionalProperties: false
+    CollectionJobPage:
+      type: object
+      required: [items]
+      properties:
+        items: { type: array, items: { $ref: '#/components/schemas/CollectionJob' } }
+        nextCursor: { type: [string, 'null'] }
+      additionalProperties: false
     TestPlan:
       type: object
       required: [testPlanId, tests, targets, status]

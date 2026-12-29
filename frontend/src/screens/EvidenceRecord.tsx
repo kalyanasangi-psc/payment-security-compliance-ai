@@ -3,6 +3,7 @@ import { Link, useParams, useSearchParams } from "react-router";
 import type { Schemas } from "../api/client";
 import { useLoad } from "../api/hooks";
 import { may, useMembership } from "../session";
+import { age } from "../ui/age";
 import { label } from "../ui/labels";
 import { Load, ScreenTitle } from "../ui/parts";
 import { encodeId } from "./ids";
@@ -23,7 +24,8 @@ export function EvidenceRecord() {
   // From a search: the page where the words were found.
   const found = Number(useSearchParams()[0].get("page"));
   const [page, setPage] = useState(found);
-  const reads = may(useMembership(), "getEvidenceContent");
+  const membership = useMembership();
+  const reads = may(membership, "getEvidenceContent");
   return (
     <>
       <ScreenTitle>Evidence record</ScreenTitle>
@@ -51,8 +53,17 @@ export function EvidenceRecord() {
               </dd>
               <dt>Collected</dt>
               <dd>
-                {new Date(r.collectedAt).toLocaleString()}, {label(r.collectionMethod)}
+                {new Date(r.collectedAt).toLocaleString()} ({age(r.collectedAt)}), {label(r.collectionMethod)}
               </dd>
+              {r.collectionMethod === "automatic" && (
+                <>
+                  <dt>Source</dt>
+                  <dd>
+                    {label(r.sourceSystem)}
+                    {r.sourceResource !== undefined && `, ${r.sourceResource}`}
+                  </dd>
+                </>
+              )}
               <dt>Version</dt>
               <dd>{r.evidenceVersion}</dd>
               <dt>Classification</dt>
@@ -66,6 +77,14 @@ export function EvidenceRecord() {
               <dt>Checksum of the original (SHA-256)</dt>
               <dd className="code">{r.pipeline.originalSha256 ?? "Unknown"}</dd>
             </dl>
+            {r.collectionMethod !== "automatic" && may(membership, "createUpload") && (
+              <p>
+                <Link className="button" to={`../evidence/new?replaces=${id}`}>
+                  Replace with a newer file
+                </Link>
+              </p>
+            )}
+            {r.evidenceVersion > 1 && <Versions evidenceId={id} />}
             <h2>What was done to the file</h2>
             <ol>
               {r.transformations.map((t) => (
@@ -75,6 +94,34 @@ export function EvidenceRecord() {
               ))}
             </ol>
           </>
+        )}
+      </Load>
+    </>
+  );
+}
+
+/** Earlier versions stay in the record, but only the current one counts. */
+function Versions({ evidenceId }: { evidenceId: string }) {
+  const versions = useLoad<Schemas["EvidenceVersionList"]>(`/evidence/records/${evidenceId}/versions`);
+  return (
+    <>
+      <h2>Versions</h2>
+      <Load of={versions}>
+        {({ items }) => (
+          <ul className="entries">
+            {items.map((v) => (
+              <li key={v.evidenceVersion}>
+                <p>
+                  Version {v.evidenceVersion}: {v.fileName ?? "File"}
+                  {v.current ? " (current)" : ""}
+                </p>
+                <p className="hint">
+                  {label(v.trustLevel)}, {new Date(v.acceptedAt).toLocaleString()}
+                  {!v.current && ". What was recorded about it no longer counts."}
+                </p>
+              </li>
+            ))}
+          </ul>
         )}
       </Load>
     </>

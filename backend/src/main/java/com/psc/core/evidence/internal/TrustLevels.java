@@ -6,14 +6,16 @@ import java.util.List;
 final class TrustLevels {
 
   static final String MANUAL_UPLOAD = "T2_manual_upload";
+  static final String AUTOMATED_SCANNER = "T3_automated_scanner";
+  static final String DIRECT_SYSTEM = "T4_direct_system_api";
 
   private static final List<String> ORDER =
       List.of(
           "T0_ai_generated_draft",
           "T1_customer_declaration",
           MANUAL_UPLOAD,
-          "T3_automated_scanner",
-          "T4_direct_system_api",
+          AUTOMATED_SCANNER,
+          DIRECT_SYSTEM,
           "T5_signed_report",
           "T6_assessor_observation",
           "T7_laboratory_report");

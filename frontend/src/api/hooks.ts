@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { ApiError, get, post, remove } from "./client";
+import { ApiError, get, post, put, remove } from "./client";
 import { confirmWithPasskey, type Subject } from "./passkey";
 
 export type Loaded<T> =
@@ -52,7 +52,7 @@ async function everyPage(path: string, signal: AbortSignal): Promise<unknown[]> 
   let cursor: string | null | undefined;
   do {
     const next = cursor ? `&cursor=${encodeURIComponent(cursor)}` : "";
-    const page = await get<Page<unknown>>(`${path}?limit=200${next}`, signal);
+    const page = await get<Page<unknown>>(`${path}${path.includes("?") ? "&" : "?"}limit=200${next}`, signal);
     items.push(...page.items);
     cursor = page.nextCursor;
   } while (cursor);
@@ -115,8 +115,12 @@ export interface Terms {
   etag?: string;
   /** For a step that only a passkey can confirm. */
   approval?: Subject;
+  /** A secret field that the passkey does not cover: a short one could be guessed from the digest. */
+  unsigned?: string;
   /** Takes something away instead of sending a form. */
   remove?: boolean;
+  /** Sets something that can be repeated without harm. */
+  put?: boolean;
 }
 
 /** Sends a form. The same content sent again after a failure keeps its idempotency key. */
@@ -125,7 +129,7 @@ export function useSubmit<T>(path: string, done: (created: T) => void, terms: Te
   const [error, setError] = useState<ApiError>();
   const last = useRef<{ content: string; key: string } | undefined>(undefined);
   const submit = async (body: unknown) => {
-    const { etag, approval } = terms;
+    const { etag, approval, unsigned } = terms;
     const content = `${path} ${etag ?? ""} ${JSON.stringify(body)}`;
     if (last.current?.content !== content) {
       last.current = { content, key: crypto.randomUUID() };
@@ -136,12 +140,18 @@ export function useSubmit<T>(path: string, done: (created: T) => void, terms: Te
       const headers: Record<string, string> = etag === undefined ? {} : { "If-Match": etag };
       if (approval) {
         // What is confirmed is this request in this state, and nothing else (ADR-0025 amendment 1).
-        const confirmed = etag === undefined ? body : { ifMatch: etag, request: body };
+        const covered =
+          unsigned === undefined
+            ? body
+            : Object.fromEntries(Object.entries(body as object).filter(([name]) => name !== unsigned));
+        const confirmed = etag === undefined ? covered : { ifMatch: etag, request: covered };
         headers["X-Step-Up-Assertion"] = await confirmWithPasskey(approval, confirmed);
       }
       const created = terms.remove
         ? ((await remove(path, headers)) as T)
-        : await post<T>(path, body, last.current.key, headers);
+        : terms.put
+          ? await put<T>(path, body)
+          : await post<T>(path, body, last.current.key, headers);
       last.current = undefined;
       setBusy(false);
       done(created);

@@ -109,17 +109,36 @@ class AuthzContractTest {
   @Test
   void pipelineOperationsAreInternalAndMatchTheIdentityMatrix() {
     Map<String, Set<PipelineIdentity>> expected =
-        Map.of(
-            "POST /internal/evidence/uploads/{uploadId}/received", Set.of(PipelineIdentity.SCANNER),
-            "POST /internal/evidence/uploads/{uploadId}/scanned", Set.of(PipelineIdentity.SCANNER),
-            "POST /internal/evidence/uploads/{uploadId}/parsed", Set.of(PipelineIdentity.PARSER),
-            "POST /internal/evidence/uploads/{uploadId}/accepted", Set.of(PipelineIdentity.DLP),
-            "POST /internal/evidence/uploads/{uploadId}/rejected",
-                Set.of(PipelineIdentity.PARSER, PipelineIdentity.DLP),
-            "POST /internal/evidence/uploads/{uploadId}/failed",
-                Set.of(PipelineIdentity.SCANNER, PipelineIdentity.PARSER, PipelineIdentity.DLP),
-            "POST /internal/evidence/uploads/{uploadId}/cleaned", Set.of(PipelineIdentity.SWEEPER),
-            "POST /internal/evidence/cleanups/claim", Set.of(PipelineIdentity.SWEEPER));
+        Map.ofEntries(
+            Map.entry(
+                "POST /internal/evidence/uploads/{uploadId}/received",
+                Set.of(PipelineIdentity.SCANNER)),
+            Map.entry(
+                "POST /internal/evidence/uploads/{uploadId}/scanned",
+                Set.of(PipelineIdentity.SCANNER)),
+            Map.entry(
+                "POST /internal/evidence/uploads/{uploadId}/parsed",
+                Set.of(PipelineIdentity.PARSER)),
+            Map.entry(
+                "POST /internal/evidence/uploads/{uploadId}/accepted",
+                Set.of(PipelineIdentity.DLP)),
+            Map.entry(
+                "POST /internal/evidence/uploads/{uploadId}/rejected",
+                Set.of(PipelineIdentity.PARSER, PipelineIdentity.DLP)),
+            Map.entry(
+                "POST /internal/evidence/uploads/{uploadId}/failed",
+                Set.of(PipelineIdentity.SCANNER, PipelineIdentity.PARSER, PipelineIdentity.DLP)),
+            Map.entry(
+                "POST /internal/evidence/uploads/{uploadId}/cleaned",
+                Set.of(PipelineIdentity.SWEEPER)),
+            Map.entry("POST /internal/evidence/cleanups/claim", Set.of(PipelineIdentity.SWEEPER)),
+            Map.entry("POST /internal/collections/claim", Set.of(PipelineIdentity.COLLECTOR)),
+            Map.entry(
+                "POST /internal/collections/{jobId}/result", Set.of(PipelineIdentity.COLLECTOR)),
+            Map.entry(
+                "POST /internal/collections/{jobId}/checked", Set.of(PipelineIdentity.COLLECTOR)),
+            Map.entry(
+                "POST /internal/collections/{jobId}/failed", Set.of(PipelineIdentity.COLLECTOR)));
     JavaClasses classes =
         new ClassFileImporter()
             .withImportOption(ImportOption.Predefined.DO_NOT_INCLUDE_TESTS)

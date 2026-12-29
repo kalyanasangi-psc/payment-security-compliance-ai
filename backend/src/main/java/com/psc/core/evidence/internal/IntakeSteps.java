@@ -2,6 +2,7 @@ package com.psc.core.evidence.internal;
 
 import com.psc.core.audit.AuditLog;
 import com.psc.core.audit.AuditOutcome;
+import com.psc.core.evidence.CollectionOrigins;
 import com.psc.core.evidence.EvidenceIntake.Cleaned;
 import com.psc.core.evidence.EvidenceIntake.DlpOutcome;
 import com.psc.core.evidence.EvidenceIntake.Refused;
@@ -74,6 +75,7 @@ class IntakeSteps {
   private final CoreTransitions transitions;
   private final Outbox outbox;
   private final AuditLog audit;
+  private final CollectionOrigins origins;
   private final JsonMapper json;
 
   IntakeSteps(
@@ -83,6 +85,7 @@ class IntakeSteps {
       CoreTransitions transitions,
       Outbox outbox,
       AuditLog audit,
+      CollectionOrigins origins,
       JsonMapper json) {
     this.store = store;
     this.requests = requests;
@@ -90,6 +93,7 @@ class IntakeSteps {
     this.transitions = transitions;
     this.outbox = outbox;
     this.audit = audit;
+    this.origins = origins;
     this.json = json;
   }
 
@@ -204,22 +208,36 @@ class IntakeSteps {
     for (String requirementId : new java.util.TreeSet<>(u.requirementIds())) {
       transitions.lock(version, requirementId);
     }
-    UUID evidenceId = UUID.randomUUID();
+    Origin origin = origin(u);
+    // The database checks the same independently (V35).
+    require(
+        origin.resultSha256() == null || origin.resultSha256().equals(u.receivedSha256()),
+        "ORIGIN_MISMATCH");
+    boolean replaces = u.replacesEvidenceId() != null;
+    UUID evidenceId = replaces ? u.replacesEvidenceId() : UUID.randomUUID();
     UUID versionRowId = UUID.randomUUID();
-    store.insertRecord(evidenceId, u.assessmentId());
+    int versionNo = 1;
+    if (replaces) {
+      versionNo = store.nextVersionNo(evidenceId);
+    } else {
+      store.insertRecord(evidenceId, u.assessmentId());
+    }
     store.insertVersion(
         new NewVersion(
             versionRowId,
             evidenceId,
-            1,
+            versionNo,
             uploadId,
             cleaned.objectKey(),
             cleaned.integritySha256(),
             cleaned.classification(),
-            TrustLevels.MANUAL_UPLOAD,
-            "manual_upload",
+            origin.trustLevel(),
+            origin.method(),
             u.uploadedBy(),
             json.writeValueAsString(provenance(u, cleaned))));
+    if (replaces) {
+      store.advanceRecord(evidenceId, versionNo);
+    }
     store.markAccepted(uploadId, cleaned.rulesetVersion(), evidenceId);
     if (u.evidenceRequestId() != null) {
       if (requests.uploadAccepted(u.evidenceRequestId())) {
@@ -248,7 +266,11 @@ class IntakeSteps {
     if (u.evidenceRequestId() != null) {
       details.put("evidenceRequestId", u.evidenceRequestId().toString());
     }
-    details.put("trustLevel", TrustLevels.MANUAL_UPLOAD);
+    details.put("evidenceVersion", String.valueOf(versionNo));
+    if (u.collectionJobId() != null) {
+      details.put("collectionJobId", u.collectionJobId().toString());
+    }
+    details.put("trustLevel", origin.trustLevel());
     details.put("dlpOutcome", cleaned.dlpOutcome().name().toLowerCase(Locale.ROOT));
     details.put("dlpRulesetVersion", cleaned.rulesetVersion());
     details.put("requirements", String.valueOf(u.requirementIds().size()));
@@ -439,26 +461,61 @@ class IntakeSteps {
     return new Result(u.stage(), false, u.evidenceId());
   }
 
+  /** Where the file came from, as Core recorded it; nothing here is reported by a stage. */
+  private record Origin(
+      String sourceSystem,
+      String sourceResource,
+      String method,
+      String identity,
+      String collectorVersion,
+      String trustLevel,
+      String rationale,
+      String resultSha256) {}
+
+  private Origin origin(Upload u) {
+    if (u.collectionJobId() == null) {
+      return new Origin(
+          SOURCE_SYSTEM,
+          u.fileName(),
+          "manual_upload",
+          COLLECTOR_IDENTITY,
+          COLLECTOR_VERSION,
+          TrustLevels.MANUAL_UPLOAD,
+          "Uploaded by a tenant user; the integrity hash does not establish authenticity",
+          null);
+    }
+    CollectionOrigins.Origin o =
+        origins.of(u.collectionJobId()).orElseThrow(() -> new Refused("ORIGIN_MISMATCH"));
+    return new Origin(
+        o.sourceSystem(),
+        o.sourceResource(),
+        "automatic",
+        "psc-collector",
+        o.collectorVersion(),
+        o.scanResult() ? TrustLevels.AUTOMATED_SCANNER : TrustLevels.DIRECT_SYSTEM,
+        "Read by the platform directly from the connected system",
+        o.resultSha256());
+  }
+
   /** The evidence-record.schema.json fields Core derives (no content, no object key). */
   private ObjectNode provenance(Upload u, Cleaned c) {
+    Origin origin = origin(u);
     ObjectNode p = json.createObjectNode();
-    p.put("sourceSystem", SOURCE_SYSTEM);
-    if (u.fileName() != null) {
-      p.put("sourceResource", u.fileName());
+    p.put("sourceSystem", origin.sourceSystem());
+    if (origin.sourceResource() != null) {
+      p.put("sourceResource", origin.sourceResource());
     }
-    p.put("collectionMethod", "manual_upload");
+    p.put("collectionMethod", origin.method());
     ObjectNode collector = p.putObject("collector");
-    collector.put("identity", COLLECTOR_IDENTITY);
-    collector.put("version", COLLECTOR_VERSION);
+    collector.put("identity", origin.identity());
+    collector.put("version", origin.collectorVersion());
     collector.put("principalId", u.uploadedBy().toString());
     p.put("collectedAt", u.receivedAt().toInstant().toString());
     p.put("integrityHash", c.integritySha256());
     p.put("classification", c.classification());
     p.putArray("assessmentScope").add(u.assessmentId().toString());
-    p.put("trustLevel", TrustLevels.MANUAL_UPLOAD);
-    p.put(
-        "trustRationale",
-        "Uploaded by a tenant user; the integrity hash does not establish authenticity");
+    p.put("trustLevel", origin.trustLevel());
+    p.put("trustRationale", origin.rationale());
     ObjectNode pipeline = p.putObject("pipeline");
     pipeline.put("malwareScan", "clean");
     pipeline.put("scannerVersion", u.scannerVersion());

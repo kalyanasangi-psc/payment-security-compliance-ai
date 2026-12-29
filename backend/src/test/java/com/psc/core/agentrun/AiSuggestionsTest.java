@@ -369,8 +369,8 @@ class AiSuggestionsTest extends ToolListenerIntegrationTest {
   void aJudgementAboutReplacedEvidenceIsRefusedOrMarked() throws Exception {
     data("save_draft_finding", notSatisfied());
     assertThat(results(world.assessor).get(0).path("current").asBoolean()).isTrue();
-    // A second version of the same evidence arrives (no screen does this yet).
-    UUID upload = AgentEvidence.parsedUpload(intake, world.owner, assessment, REQ);
+    // A second version of the same evidence arrives.
+    UUID upload = AgentEvidence.parsedReplacement(intake, world.owner, assessment, evidence, REQ);
     Fixtures.exec(
         "INSERT INTO psc.evidence_version SELECT (jsonb_populate_record(v, jsonb_build_object("
             + "'id', gen_random_uuid(), 'version_no', 2, 'object_key', replace(v.object_key, v.upload_id::text, u.id::text),"

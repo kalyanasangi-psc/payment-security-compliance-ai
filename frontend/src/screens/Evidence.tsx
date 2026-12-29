@@ -72,11 +72,18 @@ export function Evidence() {
                     <td>
                       {STAGES[u.stage]}
                       {u.reason && <p className="hint">{reasonText(u.reason)}</p>}
+                      {u.replaced && <p className="hint">Replaced by a newer version. It no longer counts.</p>}
+                      {!u.replaced && (u.evidenceVersion ?? 1) > 1 && (
+                        <p className="hint">Version {u.evidenceVersion}</p>
+                      )}
                     </td>
                     <td>{u.requirementIds.join(", ")}</td>
                     <td>
                       {new Date(u.createdAt).toLocaleString()}
-                      <p className="hint">{u.uploadedByMe ? "by you" : "by a colleague"}</p>
+                      <p className="hint">
+                        {u.collected ? "read from a connected system, asked for " : ""}
+                        {u.uploadedByMe ? "by you" : "by a colleague"}
+                      </p>
                     </td>
                   </tr>
                 ))}

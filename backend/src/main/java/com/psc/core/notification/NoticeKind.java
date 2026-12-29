@@ -16,6 +16,8 @@ public enum NoticeKind {
   OVERDUE("Something you are responsible for is overdue", false),
   LIMIT_NEAR("Your company has used most of one of its limits", false),
   LIMIT_REACHED("Your company has reached one of its limits", false),
+  CONNECTION_PAUSED(
+      "A connection to one of your systems was paused after failing three times", false),
   KEY_SUSPENDED("One of your security keys was suspended", true),
   RECOVERY_REQUESTED("Somebody asks to replace their security keys", true),
   /** By email only: the invited person has no place in the company yet. */

@@ -221,7 +221,12 @@ public class TransitionService implements RulePreviews {
           List.of(
               new Violation("INVALID_STATUS_VALUE", "The value is not valid for the dimension")));
     }
-    if (proposal.value().equals(current.value(dimension))) {
+    // The same finding again is a new conclusion once the evidence of the last one was replaced.
+    boolean onNewEvidence =
+        dimension == Dimension.FINDING
+            && proposal.source() != Source.AI
+            && store.concludedOnReplacedEvidence(version.versionId()).contains(requirementId);
+    if (proposal.value().equals(current.value(dimension)) && !onNewEvidence) {
       throw ApiException.conflict("NO_CHANGE", "The requirement already has this value");
     }
     if (proposal.source() == Source.AI) {

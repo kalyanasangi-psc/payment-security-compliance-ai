@@ -4,6 +4,7 @@ import type { Schemas } from "../api/client";
 import { useLoad, useSubmit } from "../api/hooks";
 import { may, useMembership } from "../session";
 import { Quote, RejectSuggestion, useAiResults, type AiResult } from "../ui/ai";
+import { age } from "../ui/age";
 import { label } from "../ui/labels";
 import { Choices, DateField, Failure, Load, NumberField, ScreenTitle, SelectField } from "../ui/parts";
 import { answers, recordedBy } from "./Conclusion";
@@ -45,7 +46,7 @@ export function ReadEvidence() {
               <p>
                 <strong>{item.fileName}</strong>{" "}
                 <span className="hint">
-                  {label(item.trustLevel)}, {new Date(item.acceptedAt).toLocaleDateString()}
+                  {label(item.trustLevel)}, {new Date(item.acceptedAt).toLocaleDateString()} ({age(item.acceptedAt)})
                 </span>
               </p>
               <Text evidenceId={item.evidenceId} page={page} setPage={setPage} />

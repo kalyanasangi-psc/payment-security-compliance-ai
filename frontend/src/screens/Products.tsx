@@ -1,5 +1,5 @@
 import { useRef, useState } from "react";
-import { useParams } from "react-router";
+import { Link, useParams } from "react-router";
 import type { Schemas } from "../api/client";
 import { useLoad } from "../api/hooks";
 import { may, useMembership } from "../session";
@@ -69,6 +69,13 @@ function ProductPanel({ product }: { product: Product }) {
           )
         }
       </Load>
+      {may(membership, "listConnections") && (
+        <p>
+          <Link to={`${encodeId(product.productId)}/connections`} aria-label={`Connections of ${product.name}`}>
+            Connections
+          </Link>
+        </p>
+      )}
       {may(membership, "createEnvironment") && !adding && (
         <button
           type="button"
