@@ -38,6 +38,13 @@ class Quote(_Strict):
     quote: str = Field(min_length=1, max_length=500)
 
 
+class EvidenceRead(_Strict):
+    """A piece of evidence the model was given; Core refuses the result if it was replaced since."""
+
+    evidenceId: Uuid
+    evidenceVersion: int
+
+
 class GetRequirementInput(_Strict):
     packId: Identifier
     requirementId: Identifier
@@ -94,6 +101,7 @@ class SaveDraftFindingInput(_Strict):
     rationale: str = Field(min_length=1, max_length=4000)
     citations: list[Citation] = Field(max_length=20)
     quotes: list[Quote] | None = Field(default=None, max_length=20)
+    evidenceRead: list[EvidenceRead] | None = Field(default=None, max_length=20)
 
 
 Fact = Annotated[str, StringConstraints(pattern=r"^[a-z][a-z0-9_]{0,63}$")]
@@ -146,8 +154,10 @@ class RecordAiCallInput(_Strict):
 
 class ProposeVerificationResultInput(_Strict):
     outcome: Literal["agree", "disagree", "insufficient"]
+    finding: str | None = None  # what the opinion is about
     reasons: str = Field(min_length=1, max_length=4000)
     quotes: list[Quote] | None = Field(default=None, max_length=20)
+    evidenceRead: list[EvidenceRead] | None = Field(default=None, max_length=20)
 
 
 class RequestHumanReviewInput(_Strict):

@@ -429,13 +429,15 @@ public class AgentRunStore {
         == 1;
   }
 
-  /** All calls of an endpoint in a run, refused ones too. */
-  public long calls(UUID runId, String tool) {
-    return jdbc.sql("SELECT count(*) FROM agent_tool_call WHERE run_id = :r AND tool = :t")
-        .param("r", runId)
-        .param("t", tool)
-        .query(Long.class)
-        .single();
+  /** Counts a report of a model call, a repeated one too; false when the run sent too many. */
+  public boolean reserveReport(UUID runId, int cap) {
+    return jdbc.sql(
+                "UPDATE agent_run SET call_reports = call_reports + 1"
+                    + " WHERE id = :id AND call_reports < :cap")
+            .param("id", runId)
+            .param("cap", cap)
+            .update()
+        == 1;
   }
 
   /** Successful calls of a tool in a run (per-tool limits). */

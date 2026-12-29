@@ -2395,7 +2395,7 @@ export interface components {
                 evidenceId: string | null;
                 evidenceVersion: number | null;
                 definitionId: string | null;
-                /** @description Per kind: answers (answers, evidenceDate); measure (recommendation, securityImpact, priority); judgement (proposedStatus, rationale, verdict, resultingValue, quotes); second_opinion (outcome, finding it is about, reasons, quotes). */
+                /** @description Per kind: answers (answers, evidenceDate); measure (recommendation, securityImpact, priority); judgement (proposedStatus, rationale, verdict, resultingValue, quotes, evidence read); second_opinion (outcome, finding it is about, reasons, quotes, evidence read). */
                 content: {
                     answers?: {
                         fact: string;
@@ -2421,11 +2421,18 @@ export interface components {
                     /** @enum {unknown} */
                     outcome?: "agree" | "disagree" | "insufficient";
                     finding?: string;
+                    evidence?: {
+                        /** Format: uuid */
+                        evidenceId: string;
+                        evidenceVersion: number;
+                    }[];
                     reasons?: string;
                     quotes?: components["schemas"]["AiQuote"][];
                 };
                 /** Format: uuid */
                 runId: string;
+                /** @description False when evidence the AI read was replaced since. */
+                current: boolean;
                 /** @description Whoever started the run may not accept its judgement (G15). */
                 startedByMe: boolean;
                 /** Format: date-time */

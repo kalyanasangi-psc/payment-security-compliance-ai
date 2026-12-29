@@ -26,6 +26,23 @@ public final class AgentEvidence {
     return EvidenceFlow.readable(intake, by, tenantId, assessmentId, cleaned, requirements);
   }
 
+  /** What {@link #keyReview} says; a passage the AI may quote. */
+  public static final String KEY_REVIEW = "The yearly key review was performed.";
+
+  /** Accepted evidence that says {@link #KEY_REVIEW}. */
+  public static UUID keyReview(
+      EvidenceIntake intake, UUID tenantId, Actor by, String assessmentId, String... requirements) {
+    return readable(
+        intake,
+        tenantId,
+        by,
+        assessmentId,
+        "{\"format\":\"text\",\"units\":[{\"name\":\"a.txt\",\"format\":\"text\",\"content\":\""
+            + KEY_REVIEW
+            + "\"}]}",
+        requirements);
+  }
+
   /** Creates an upload and runs it to parsed (received, scanned clean, parsed). */
   public static UUID parsedUpload(
       EvidenceIntake intake, Actor by, String assessmentId, String... requirements) {

@@ -167,7 +167,6 @@ load_settings() {
   PSC_AGENT_RUNTIME_CERTIFICATE_THUMBPRINT=$(openssl x509 -in "$STATE/tls/ai-orchestrator.pem" -outform DER |
     openssl dgst -sha256 -binary | base64 | tr '+/' '-_' | tr -d '=\n')
   PSC_AGENTRUNTIME_MODE=$([[ $AI == claude ]] && echo real || echo simulated)
-  PSC_OBO_PRIVATE_KEY=$OBO_PRIVATE_KEY
   PSC_OBO_PUBLIC_KEY=$(sed '/^-/d' "$STATE/tls/obo.pem" | tr -d '\n')
   PSC_EVIDENCE_LOCALUPLOAD_KEYFILE=$STATE/upload.key
   # The cleaned files only; originals are in another folder beside it.
@@ -316,7 +315,8 @@ start() {
   say "Starting the database, the sign-in and the virus scanner"
   start_containers
   say "Starting Core"
-  "$JAVA_HOME/bin/java" -jar backend/build/libs/core-0.1.0-SNAPSHOT.jar >"$STATE/core.log" 2>&1 &
+  # Only Core gets the key that signs the runs' tokens.
+  PSC_OBO_PRIVATE_KEY=$OBO_PRIVATE_KEY "$JAVA_HOME/bin/java" -jar backend/build/libs/core-0.1.0-SNAPSHOT.jar >"$STATE/core.log" 2>&1 &
   PIDS+=($!)
   wait_for "Core" 120 "$STATE/core.log" curl -fsS http://127.0.0.1:8080/actuator/health
   say "Loading the sample data"
@@ -325,7 +325,9 @@ start() {
   say "Starting the evidence service (the virus scanner needs up to two minutes)"
   wait_for "the virus scanner" 300 /dev/null docker exec "$NAME-clamav" clamdscan --ping 1
   mkdir -p "$STATE/evidence"
-  evidence-collection/.venv/bin/python -I -m psc_evidence.pipeline.local_service --state "$STATE/evidence" \
+  # Uploaded files are handled here: no variable of Core, such as a password, reaches it.
+  env -i PATH="$PATH" HOME="$HOME" ${TMPDIR:+TMPDIR="$TMPDIR"} ${PSC_TESSERACT:+PSC_TESSERACT="$PSC_TESSERACT"} \
+    evidence-collection/.venv/bin/python -I -m psc_evidence.pipeline.local_service --state "$STATE/evidence" \
     --tls "$STATE/tls" --upload-key "$STATE/upload.key" >"$STATE/evidence.log" 2>&1 &
   PIDS+=($!)
   wait_for "the evidence service" 60 "$STATE/evidence.log" curl -fsS http://127.0.0.1:8085/health
@@ -336,7 +338,7 @@ start() {
   fi
   ai_service
   say "Starting the portal"
-  (cd frontend && exec node node_modules/vite/bin/vite.js preview) >"$STATE/portal.log" 2>&1 &
+  (cd frontend && exec env -i PATH="$PATH" HOME="$HOME" node node_modules/vite/bin/vite.js preview) >"$STATE/portal.log" 2>&1 &
   PIDS+=($!)
   wait_for "the portal" 30 "$STATE/portal.log" curl -fsS http://127.0.0.1:5173/
 }

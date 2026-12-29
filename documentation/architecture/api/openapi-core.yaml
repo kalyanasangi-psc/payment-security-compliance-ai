@@ -2914,7 +2914,7 @@ components:
           maxItems: 200
           items:
             type: object
-            required: [suggestionId, kind, requirementId, evidenceId, evidenceVersion, definitionId, content, runId, startedByMe, createdAt]
+            required: [suggestionId, kind, requirementId, evidenceId, evidenceVersion, definitionId, content, runId, current, startedByMe, createdAt]
             properties:
               suggestionId: { type: string, format: uuid }
               kind: { enum: [answers, measure, judgement, second_opinion] }
@@ -2924,7 +2924,7 @@ components:
               definitionId: { type: [string, 'null'] }
               content:
                 type: object
-                description: 'Per kind: answers (answers, evidenceDate); measure (recommendation, securityImpact, priority); judgement (proposedStatus, rationale, verdict, resultingValue, quotes); second_opinion (outcome, finding it is about, reasons, quotes).'
+                description: 'Per kind: answers (answers, evidenceDate); measure (recommendation, securityImpact, priority); judgement (proposedStatus, rationale, verdict, resultingValue, quotes, evidence read); second_opinion (outcome, finding it is about, reasons, quotes, evidence read).'
                 properties:
                   answers:
                     type: array
@@ -2954,10 +2954,20 @@ components:
                   resultingValue: { type: string }
                   outcome: { enum: [agree, disagree, insufficient] }
                   finding: { type: string }
+                  evidence:
+                    type: array
+                    items:
+                      type: object
+                      required: [evidenceId, evidenceVersion]
+                      properties:
+                        evidenceId: { type: string, format: uuid }
+                        evidenceVersion: { type: integer }
+                      additionalProperties: false
                   reasons: { type: string, maxLength: 4000 }
                   quotes: { type: array, maxItems: 20, items: { $ref: '#/components/schemas/AiQuote' } }
                 additionalProperties: false
               runId: { type: string, format: uuid }
+              current: { type: boolean, description: False when evidence the AI read was replaced since. }
               startedByMe: { type: boolean, description: Whoever started the run may not accept its judgement (G15). }
               createdAt: { type: string, format: date-time }
             additionalProperties: false

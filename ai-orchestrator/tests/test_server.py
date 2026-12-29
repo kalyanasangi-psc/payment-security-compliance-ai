@@ -129,7 +129,10 @@ def _start_body(
         "graph": graph,
         "graphVersion": "0.2.0",
         "assessmentVersionId": world.a.version.version_id,
-        "input": {"requirementId": subject}
+        "input": {
+            "requirementId": subject,
+            "evidenceIds": ",".join(sorted(world.core._own_evidence(world.a.version, subject))),
+        }
         if subject
         else {
             "evidenceIds": ",".join(

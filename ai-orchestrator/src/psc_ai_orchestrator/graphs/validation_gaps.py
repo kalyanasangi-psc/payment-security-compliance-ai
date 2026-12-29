@@ -66,6 +66,7 @@ from psc_ai_orchestrator.graphs.common import (
 from psc_ai_orchestrator.graphs.reading import (
     IncompleteEvidenceError,
     Reading,
+    evidence_read,
     is_date,
     quotes_hold,
     read_evidence,
@@ -353,9 +354,12 @@ def _fallback(requirement_id: str, code: str) -> SaveDraftFindingInput:
     )
 
 
-def _propose(ctx: RunContext, requirement_id: str, finding: SaveDraftFindingInput) -> tuple[str | None, bool]:
+def _propose(
+    ctx: RunContext, requirement_id: str, finding: SaveDraftFindingInput
+) -> tuple[str | None, bool, bool]:
     """``save_draft_finding``; one fallback proposal after a guardrail refusal (LLD §13: re-propose
-    once). Returns (proposal id, escalated); (None, False) when Core recorded nothing."""
+    once). Returns (proposal id, escalated, whether Core took the finding itself and not the fallback);
+    no id when Core recorded nothing."""
     step = f"validate|{requirement_id}|save"
     for attempt, proposal in enumerate((finding, _fallback(requirement_id, "CORE_REFUSED"))):
         try:
@@ -371,9 +375,9 @@ def _propose(ctx: RunContext, requirement_id: str, finding: SaveDraftFindingInpu
             _stop_on_run_refusal(e)
             if e.code == "GUARDRAIL_REJECTED" and attempt == 0:
                 continue
-            return None, False  # human-owned (409), not found: escalated by the caller
-        return verdict.reviewId or requirement_id, verdict.verdict == "escalated"
-    return None, False
+            return None, False, False  # human-owned (409), not found: escalated by the caller
+        return verdict.reviewId or requirement_id, verdict.verdict == "escalated", attempt == 0
+    return None, False, False
 
 
 def _suggest(
@@ -533,12 +537,15 @@ def validate(state: GraphState, runtime: Runtime[RunContext]) -> dict[str, Any]:
             shown = frozenset({requirement_id, pack, *readings})
             ctx.forward_model_requests(draft.toolRequests, step, requirement_id, shown)
     reasons += more
-    proposal, escalated = _propose(ctx, requirement_id, finding)
+    if draft is not None:
+        finding = finding.model_copy(update={"evidenceRead": evidence_read(read)})
+    proposal, escalated, taken = _propose(ctx, requirement_id, finding)
     if proposal is None:
         reasons.append("proposal_refused")
     else:
         proposals.append(proposal)
-        if draft is not None:
+        # Nothing of a refused draft is used, not even its measure.
+        if draft is not None and taken:
             code_ = _measure(ctx, requirement_id, draft, finding.proposedStatus)
             if code_ is not None:
                 last_error = {"code": code_, "at": requirement_id}

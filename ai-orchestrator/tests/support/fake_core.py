@@ -260,6 +260,15 @@ TEXT = "The yearly key review was performed.\nDate of the review: 2026-11-02\n"
 MAX_PAGE_BYTES = 60 * 1024
 
 
+def readable_id() -> str:
+    """A new id that DLP leaves alone. About 1 in 750 holds digits that look like a card number and is cut
+    out of what the model sees; a person then gets the task (test_an_id_like_a_card_number...)."""
+    while True:
+        new = str(uuid.uuid4())
+        if scan_text(new).outcome == "clean":
+            return new
+
+
 @dataclass
 class EvidenceRecord:
     evidence_id: str
@@ -458,9 +467,10 @@ class FakeCore:
         provenance: dict[str, Any],
         product_id: str | None = None,
         pages: list[str] | None = None,
+        evidence_id: str | None = None,
     ) -> EvidenceRecord:
         e = EvidenceRecord(
-            str(uuid.uuid4()),
+            evidence_id or readable_id(),
             version.tenant_id,
             version.assessment_id,
             product_id or version.product_id,
@@ -855,13 +865,30 @@ class FakeCore:
             raise _rejected("QUOTE_NOT_ALLOWED", "prohibited data")
         pages = [" ".join(p.split()) for p in self.evidence[evidence_id].pages]
         wanted = " ".join(quote.split())
+        lines = [" ".join(x.split()) for p in self.evidence[evidence_id].pages for x in p.splitlines()]
+        start, end = (r"(?<![^\W_])" * wanted[:1].isalnum(), r"(?![^\W_])" * wanted[-1:].isalnum())
+        whole = re.compile(start + re.escape(wanted) + end)
         for i, page in enumerate(pages):
-            if wanted and (wanted in page or wanted in " ".join(pages[i : i + 2])):
+            if not wanted or (len(wanted) < 8 and wanted not in lines):
+                break
+            if whole.search(page) or whole.search(" ".join(pages[i : i + 2])):
                 return i + 1
         raise _rejected("QUOTE_NOT_FOUND", "not in the evidence")
 
-    def _quotes(self, allowed: list[str], quotes: list[dict[str, str]]) -> None:
+    def _read(self, version: Version, requirement_id: str, entries: list[dict[str, Any]]) -> set[str]:
+        for e in entries:
+            record = self.evidence.get(e["evidenceId"])
+            if record is None:
+                raise FakeCoreError(404, "NOT_FOUND", "not_found")
+            own = self._own_evidence(version, requirement_id)
+            if record.version_no != e["evidenceVersion"] or e["evidenceId"] not in own:
+                raise FakeCoreError(409, "CONFLICT", "evidence_superseded")
+        return {e["evidenceId"] for e in entries}
+
+    def _quotes(self, allowed: list[str], read: set[str], quotes: list[dict[str, str]]) -> None:
         for q in quotes:
+            if q["evidenceId"] not in read:
+                raise _rejected("QUOTE_EVIDENCE_NOT_READ", "not read")
             if q["evidenceId"] not in allowed:
                 raise _rejected("QUOTE_EVIDENCE_NOT_CITED", "not cited")
             self._located(q["evidenceId"], q["quote"])
@@ -1066,7 +1093,12 @@ class FakeCore:
             evidence = self._citations(version, rid, a["citations"])
             if a["proposedStatus"] in ("satisfied", "not_satisfied") and not evidence:
                 raise _rejected("AI_CONCLUSION_WITHOUT_OWN_EVIDENCE", "needs own evidence")
-            self._quotes(evidence, a.get("quotes", []))
+            read = self._read(version, rid, a.get("evidenceRead", []))
+            if not set(evidence) <= read:
+                raise _rejected("CITATION_EVIDENCE_NOT_READ", "cited but not read")
+            self._quotes(evidence, read, a.get("quotes", []))
+            if a["proposedStatus"] in ("satisfied", "not_satisfied") and not a.get("quotes"):
+                raise _rejected("AI_CONCLUSION_WITHOUT_QUOTE", "needs a quote")
             out = self._propose(version, rid, "finding", a["proposedStatus"])
             self.stored_texts.append(a["rationale"])
             return PLATFORM, out
@@ -1076,7 +1108,7 @@ class FakeCore:
             if e is None or a["evidenceId"] not in self._own_evidence(version, rid):
                 raise FakeCoreError(404, "NOT_FOUND", "not_found")
             if a["evidenceVersion"] != e.version_no:
-                raise FakeCoreError(409, "EVIDENCE_SUPERSEDED", "evidence_superseded")
+                raise FakeCoreError(409, "CONFLICT", "evidence_superseded")
             definitions = version.catalogue[rid]["evidenceDefinitions"]
             facts = {
                 q["fact"]: q["type"]
@@ -1148,7 +1180,14 @@ class FakeCore:
             if rid is None:
                 raise FakeCoreError(403, "FORBIDDEN", "forbidden")
             self._tracked(version, rid)
-            self._quotes(sorted(self._own_evidence(version, rid)), a.get("quotes", []))
+            own = sorted(self._own_evidence(version, rid))
+            read = self._read(version, rid, a.get("evidenceRead", []))
+            self._quotes(own, read, a.get("quotes", []))
+            state = version.statuses[rid]
+            if "finding" in a and a["finding"] != (state.proposed_finding or state.finding):
+                raise FakeCoreError(409, "CONFLICT", "finding_changed")
+            if a["outcome"] != "insufficient" and ("finding" not in a or (own and not a.get("quotes"))):
+                raise _rejected("AI_OPINION_WITHOUT_BASIS", "needs its finding and a quote")
             review_id = None
             if a["outcome"] != "agree":
                 review_id = self._escalate(version, rid, a["reasons"])

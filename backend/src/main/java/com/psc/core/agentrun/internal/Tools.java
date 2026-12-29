@@ -348,7 +348,18 @@ class Tools {
           "AI_CONCLUSION_WITHOUT_OWN_EVIDENCE",
           "A conclusion must cite evidence mapped to this requirement");
     }
-    List<Map<String, Object>> quotes = quotes(c, cited.evidence(), in.path("quotes"));
+    List<Map<String, Object>> read = read(c, requirementId, in.path("evidenceRead"));
+    for (UUID evidenceId : cited.evidence()) {
+      if (!wasRead(read, evidenceId)) {
+        throw TextChecks.rejected(
+            "CITATION_EVIDENCE_NOT_READ", "Cited evidence must be named in evidenceRead");
+      }
+    }
+    List<Map<String, Object>> quotes = quotes(c, cited.evidence(), read, in.path("quotes"));
+    if (("satisfied".equals(proposed) || "not_satisfied".equals(proposed)) && quotes.isEmpty()) {
+      throw TextChecks.rejected(
+          "AI_CONCLUSION_WITHOUT_QUOTE", "A conclusion must quote the evidence it rests on");
+    }
     AiProposals.Outcome outcome =
         proposals.propose(
             "saveDraftFinding",
@@ -366,6 +377,7 @@ class Tools {
     judgement.put("verdict", outcome.verdict());
     judgement.put("resultingValue", outcome.resultingValue());
     judgement.put("quotes", quotes);
+    judgement.put("evidence", read);
     keep(c, requirementId, "judgement", null, null, judgement);
     return new Result(PLATFORM, verdict(outcome), requirementId);
   }
@@ -497,8 +509,18 @@ class Tools {
     }
     trackedRequirement(c, requirementId);
     String outcome = in.path("outcome").asString();
-    List<Map<String, Object>> quotes =
-        quotes(c, List.copyOf(own(c, requirementId)), in.path("quotes"));
+    Set<UUID> own = own(c, requirementId);
+    List<Map<String, Object>> read = read(c, requirementId, in.path("evidenceRead"));
+    List<Map<String, Object>> quotes = quotes(c, List.copyOf(own), read, in.path("quotes"));
+    String finding = findingInQuestion(c, requirementId);
+    if (in.has("finding") && !finding.equals(in.path("finding").asString())) {
+      throw ApiException.conflict("FINDING_CHANGED", "The finding changed since it was read");
+    }
+    if (!"insufficient".equals(outcome)
+        && (!in.has("finding") || (quotes.isEmpty() && !own.isEmpty()))) {
+      throw TextChecks.rejected(
+          "AI_OPINION_WITHOUT_BASIS", "An opinion must name its finding and quote the evidence");
+    }
     UUID reviewId = null;
     if (!"agree".equals(outcome)) {
       reviewId = escalate(c, requirementId, "verification_" + outcome, reasons);
@@ -523,11 +545,13 @@ class Tools {
             "outcome",
             outcome,
             "finding",
-            findingInQuestion(c, requirementId),
+            finding,
             "reasons",
             reasons,
             "quotes",
-            quotes));
+            quotes,
+            "evidence",
+            read));
     Map<String, Object> data = new LinkedHashMap<>();
     data.put("verificationId", id.toString());
     data.put("outcome", outcome);
@@ -606,14 +630,49 @@ class Tools {
             json.writeValueAsString(content)));
   }
 
-  /** Quotes with the page each stands on; only from {@code allowed} evidence. */
-  private List<Map<String, Object>> quotes(Call c, List<UUID> allowed, JsonNode quotes) {
+  /** What the model was given: the requirement's own evidence in its current versions. */
+  private List<Map<String, Object>> read(Call c, String requirementId, JsonNode entries) {
+    Set<UUID> own = entries.isEmpty() ? Set.of() : own(c, requirementId);
+    Map<UUID, Integer> versions = new LinkedHashMap<>();
+    for (JsonNode entry : entries) {
+      UUID evidenceId = uuidOrReject(entry.path("evidenceId").asString());
+      int version = entry.path("evidenceVersion").asInt();
+      int current =
+          records
+              .currentOf(evidenceId, c.run().assessmentId())
+              .orElseThrow(ApiException::notFound)
+              .path("evidenceVersion")
+              .asInt();
+      if (version != current || !own.contains(evidenceId)) {
+        throw ApiException.conflict(
+            "EVIDENCE_SUPERSEDED", "The evidence changed since the AI read it");
+      }
+      versions.put(evidenceId, version);
+    }
+    return versions.entrySet().stream()
+        .map(e ->
+            Map.<String, Object>of(
+                "evidenceId", e.getKey().toString(), "evidenceVersion", e.getValue()))
+        .toList();
+  }
+
+  private static boolean wasRead(List<Map<String, Object>> read, UUID evidenceId) {
+    return read.stream().anyMatch(r -> evidenceId.toString().equals(r.get("evidenceId")));
+  }
+
+  /** Quotes with the page each stands on; only from {@code allowed} evidence that was read. */
+  private List<Map<String, Object>> quotes(
+      Call c, List<UUID> allowed, List<Map<String, Object>> read, JsonNode quotes) {
     Map<UUID, List<String>> byEvidence = new LinkedHashMap<>();
     for (JsonNode quote : quotes) {
       UUID evidenceId = uuidOrReject(quote.path("evidenceId").asString());
       if (!allowed.contains(evidenceId)) {
         throw TextChecks.rejected(
             "QUOTE_EVIDENCE_NOT_CITED", "A quote must come from cited evidence of the requirement");
+      }
+      if (!wasRead(read, evidenceId)) {
+        throw TextChecks.rejected(
+            "QUOTE_EVIDENCE_NOT_READ", "A quote must come from evidence named in evidenceRead");
       }
       byEvidence
           .computeIfAbsent(evidenceId, e -> new ArrayList<>())

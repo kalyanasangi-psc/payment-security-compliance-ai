@@ -105,8 +105,10 @@ class GatewayError(Exception):
 
 class AdapterUnavailableError(Exception):
     """No answer from the provider. With ``retry`` (throttling, a server error) the gateway tries again
-    with backoff, at most 3 times; without it the call may have been charged or cannot succeed."""
+    with backoff, at most 3 times; without it the call may have been charged or cannot succeed.
+    ``charged`` is false only when the provider certainly did no work (it was too busy)."""
 
-    def __init__(self, reason: str, *, retry: bool = True) -> None:
+    def __init__(self, reason: str, *, retry: bool = True, charged: bool = True) -> None:
         super().__init__(reason)
         self.retry = retry
+        self.charged = charged

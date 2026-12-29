@@ -64,7 +64,7 @@ class ToolDispatcher {
   static final String REFRESH = "refresh_obo";
   static final String RECORD_CALL = "record_ai_call";
   static final int MAX_CALLS = 500;
-  static final int MAX_MODEL_CALLS = 500;
+  static final int MAX_REPORTS = 1000;
   static final int MAX_RESPONSE_BYTES = 64 * 1024;
   static final long MAX_SEGMENT_BYTES = 2L * 1024 * 1024;
 
@@ -198,7 +198,7 @@ class ToolDispatcher {
     }
     // Reports of model calls have a cap of their own, so they take nothing from the run's tools.
     if (RECORD_CALL.equals(tool)
-        ? store.calls(run.id(), RECORD_CALL) >= MAX_MODEL_CALLS
+        ? !store.reserveReport(run.id(), MAX_REPORTS)
         : !store.reserveCall(run.id(), MAX_CALLS)) {
       throw quota("run_call_cap");
     }
@@ -385,6 +385,7 @@ class ToolDispatcher {
         throw ApiException.conflict(
             "IDEMPOTENCY_KEY_REUSED", "Idempotency-Key was used with a different request");
       }
+      auditCall(run, token, RECORD_CALL, "replayed", null);
       return recorded;
     }
     records.insertCall(

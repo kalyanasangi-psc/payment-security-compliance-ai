@@ -21,7 +21,7 @@ from pydantic import BaseModel, ValidationError
 from psc_ai_orchestrator import jsonutil
 from psc_ai_orchestrator.gateway.adapters.base import ModelAdapter
 from psc_ai_orchestrator.gateway.audit import AuditedPayload, PayloadAudit, TraceRecord, TraceSink, no_audit
-from psc_ai_orchestrator.gateway.budget import BudgetLedger
+from psc_ai_orchestrator.gateway.budget import BudgetLedger, Reserved
 from psc_ai_orchestrator.gateway.prompts import PromptRegistry
 from psc_ai_orchestrator.gateway.render import render_parts
 from psc_ai_orchestrator.gateway.schemas import TASK_SCHEMAS
@@ -29,7 +29,6 @@ from psc_ai_orchestrator.gateway.spend import SpendFileError
 from psc_ai_orchestrator.gateway.types import (
     AdapterMessage,
     AdapterRequest,
-    AdapterResponse,
     AdapterUnavailableError,
     GatewayError,
     GatewayRequest,
@@ -114,15 +113,6 @@ class Gateway:
                 estimate_in = _estimate([system_prompt.text, *(m.text for m in messages)])
                 worst = estimate_in + request.max_tokens
                 worst_cost = self._adapter.cost_micros(estimate_in, request.max_tokens)
-                try:
-                    reserved = self._ledger.reserve(
-                        request.thread_id, request.assessment_version_id, worst, worst_cost
-                    )
-                except (OSError, SpendFileError) as e:
-                    _LOG.error("no model call without the spending file: %s", type(e).__name__)
-                    reserved = None
-                if reserved is None:
-                    raise GatewayError("BUDGET_EXCEEDED")
                 attempts = attempt + 1
                 adapter_request = AdapterRequest(
                     model_id=self._adapter.model_id,
@@ -136,14 +126,29 @@ class Gateway:
                         request.thread_id, request.tenant_id, request.task_type, attempt, adapter_request
                     )
                 )
-                try:
-                    response = self._invoke(adapter_request, stop)
-                except GatewayError:
-                    # The provider may have billed a failed call: the reservation stands.
-                    usage_in += estimate_in
-                    usage_out += request.max_tokens
-                    cost += worst_cost
-                    raise
+                for again in range(UNAVAILABLE_ATTEMPTS):
+                    if again:
+                        self._sleep(0.5 * (2 ** (again - 1)))
+                        if stop is not None and stop.is_set():
+                            outcome = "STOPPED"
+                            raise GatewayStoppedError("STOPPED")
+                    # Every request to the provider has a reservation of its own.
+                    reserved = self._reserve(request, worst, worst_cost)
+                    try:
+                        response = self._adapter.invoke(adapter_request)
+                        break
+                    except AdapterUnavailableError as e:
+                        _LOG.warning("model unavailable (attempt %d)", again + 1)
+                        if e.charged:  # perhaps: the reservation stands
+                            usage_in += estimate_in
+                            usage_out += request.max_tokens
+                            cost += worst_cost
+                        else:
+                            self._ledger.settle(reserved, 0, 0)
+                        if not e.retry:
+                            raise GatewayError("MODEL_UNAVAILABLE") from None
+                else:
+                    raise GatewayError("MODEL_UNAVAILABLE")
                 model_version = response.model_version
                 # Missing usage counts as our own estimate, which is high.
                 used_in = response.input_tokens or estimate_in
@@ -204,19 +209,15 @@ class Gateway:
             if observe is not None:
                 observe(record)
 
-    def _invoke(self, request: AdapterRequest, stop: threading.Event | None = None) -> AdapterResponse:
-        for attempt in range(UNAVAILABLE_ATTEMPTS):
-            if attempt:
-                self._sleep(0.5 * (2 ** (attempt - 1)))
-                if stop is not None and stop.is_set():
-                    raise GatewayStoppedError("STOPPED")
-            try:
-                return self._adapter.invoke(request)
-            except AdapterUnavailableError as e:
-                _LOG.warning("model unavailable (attempt %d)", attempt + 1)
-                if not e.retry:
-                    break
-        raise GatewayError("MODEL_UNAVAILABLE")
+    def _reserve(self, request: GatewayRequest, tokens: int, micros: int) -> Reserved:
+        try:
+            reserved = self._ledger.reserve(request.thread_id, request.assessment_version_id, tokens, micros)
+        except (OSError, SpendFileError) as e:
+            _LOG.error("no model call without the spending file: %s", type(e).__name__)
+            reserved = None
+        if reserved is None:
+            raise GatewayError("BUDGET_EXCEEDED")
+        return reserved
 
     @staticmethod
     def _problems(text: str, output: type[T]) -> T | str:

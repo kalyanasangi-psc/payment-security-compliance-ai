@@ -41,6 +41,7 @@ public class AiRecordStore {
       String definitionId,
       String contentJson,
       String status,
+      boolean current,
       OffsetDateTime createdAt) {}
 
   /** One call of a model: counts and versions, never a prompt or an answer. */
@@ -69,7 +70,14 @@ public class AiRecordStore {
   private static final String COLUMNS =
       "SELECT s.id, s.version_id, s.run_id, r.initiated_by, s.requirement_id, s.kind,"
           + " s.evidence_version_id, v.evidence_id, v.version_no, s.definition_id,"
-          + " s.content::text AS content, s.status, s.created_at FROM ai_suggestion s"
+          + " s.content::text AS content, s.status, s.created_at,"
+          // False when evidence the AI read was replaced since.
+          + " NOT EXISTS (SELECT 1 FROM jsonb_array_elements("
+          + "   coalesce(s.content -> 'evidence', '[]'::jsonb)) x WHERE NOT EXISTS ("
+          + "   SELECT 1 FROM evidence_record e WHERE e.tenant_id = s.tenant_id"
+          + "     AND e.id = CAST(x ->> 'evidenceId' AS uuid)"
+          + "     AND e.current_version_no = CAST(x ->> 'evidenceVersion' AS integer)))"
+          + "   AS is_current FROM ai_suggestion s"
           + " JOIN agent_run r ON r.tenant_id = s.tenant_id AND r.id = s.run_id"
           + " LEFT JOIN evidence_version v ON v.tenant_id = s.tenant_id"
           + " AND v.id = s.evidence_version_id";
@@ -239,6 +247,7 @@ public class AiRecordStore {
         rs.getString("definition_id"),
         rs.getString("content"),
         rs.getString("status"),
+        rs.getBoolean("is_current"),
         rs.getObject("created_at", OffsetDateTime.class));
   }
 

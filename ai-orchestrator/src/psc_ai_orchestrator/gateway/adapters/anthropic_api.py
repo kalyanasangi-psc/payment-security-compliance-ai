@@ -79,7 +79,10 @@ class AnthropicApi:
                 timeout=anthropic.Timeout(TIMEOUT_SECONDS, connect=10.0),
                 max_retries=0,
                 open_telemetry=False,
-                http_client=anthropic.DefaultHttpxClient(follow_redirects=False),
+                http_client=anthropic.DefaultHttpxClient(
+                    follow_redirects=False,
+                    trust_env=False,  # no proxy or certificates named by the environment
+                ),
             )
         self._client = client
 
@@ -111,7 +114,9 @@ class AnthropicApi:
         except anthropic.APIStatusError as e:
             _LOG.warning("model call refused: %s (%d)", type(e).__name__, e.status_code)
             retry = e.status_code in (408, 409, 429) or e.status_code >= 500
-            raise AdapterUnavailableError(f"status {e.status_code}", retry=retry) from None
+            raise AdapterUnavailableError(
+                f"status {e.status_code}", retry=retry, charged=e.status_code not in (429, 529)
+            ) from None
         except anthropic.APIConnectionError:
             raise AdapterUnavailableError("connection", retry=False) from None
         except anthropic.AnthropicError as e:
@@ -121,8 +126,8 @@ class AnthropicApi:
         read = (usage.cache_creation_input_tokens or 0) + (usage.cache_read_input_tokens or 0)
         return AdapterResponse(
             text="".join(b.text for b in answer.content if b.type == "text"),
-            input_tokens=usage.input_tokens + read,
-            output_tokens=usage.output_tokens,
+            input_tokens=max(0, usage.input_tokens + read),
+            output_tokens=max(0, usage.output_tokens),
             model_version=answer.model,
             stop=_STOPS.get(answer.stop_reason or "", "invalid"),
         )

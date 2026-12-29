@@ -35,7 +35,10 @@ class AiResultsService implements AiSuggestions {
   private static final Set<Role> PLANNERS =
       Set.of(Role.COMPLIANCE_MANAGER, Role.SECURITY_MANAGER, Role.PRODUCT_OWNER);
 
-  /** {@code startedByMe}: this person started the run and may not accept its judgement (G15). */
+  /**
+   * {@code current}: false when evidence the AI read was replaced since. {@code startedByMe}: this
+   * person started the run and may not accept its judgement (G15).
+   */
   record ResultView(
       UUID suggestionId,
       String kind,
@@ -45,6 +48,7 @@ class AiResultsService implements AiSuggestions {
       String definitionId,
       JsonNode content,
       UUID runId,
+      boolean current,
       boolean startedByMe,
       String createdAt) {}
 
@@ -93,6 +97,7 @@ class AiResultsService implements AiSuggestions {
                     s.definitionId(),
                     json.readTree(s.contentJson()),
                     s.runId(),
+                    s.current(),
                     me.userId().filter(s.startedBy()::equals).isPresent(),
                     s.createdAt().toInstant().toString()))
             .toList());

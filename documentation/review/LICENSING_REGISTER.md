@@ -65,7 +65,8 @@ Key question for every tool: **may we run it as part of a multi-tenant commercia
 | Service | Terms to verify |
 |---|---|
 | AWS Bedrock — Anthropic Claude | Bedrock service terms; model EULA; data not used for training; regional availability; cross-region inference profiles (which can move data across regions); abuse-monitoring retention |
-| Direct Anthropic API / OpenAI | Disabled pending approval (REQUIREMENTS_REVIEW C-01) |
+| Direct Anthropic API | Approved 2026-12-29 for the local product with synthetic data only (ADR-0004 amendment 2); the provider's commercial terms are accepted by the owner of the account. Otherwise disabled |
+| OpenAI | Disabled pending approval (REQUIREMENTS_REVIEW C-01) |
 | AWS penetration testing policy | Testing *from* AWS against customer targets, and testing customers' AWS resources: verify the current AWS policy on permitted services and simulated events (§45 "Compliance with cloud provider testing policies") |
 
 ## 4. Actions

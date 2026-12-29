@@ -35,8 +35,8 @@ PINNED_DIGESTS: dict[str, str] = {
     "instructions/verification_task@2.0.0": (
         "7845d3cd772740e227e85f9b8114760cd8a69216419d71a9a85c97a038979f91"
     ),
-    "system/draft_finding@2.0.0": "8b6a79da910ad286b0060f93dbc2e10dbcadb11cd6a8377cd5136bfc9682b202",
-    "system/verification_review@2.0.0": "7295dd4e4a922f847c19e3e26cd6ac6d8c62d48b8cda312c828551b8437d6869",
+    "system/draft_finding@2.0.0": "1dcb94f4ca5ba1f62f6a6150ee22ffda6ca8574686e68ad76f2f8b502dd9f2e7",
+    "system/verification_review@2.0.0": "d96599ca4dd1744850427912d335d348f9eb431fc59f5112668669523c812b25",
 }
 
 

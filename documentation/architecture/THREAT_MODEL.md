@@ -112,10 +112,10 @@
 
 | ID | Threat | L | I | Mitigations | Residual |
 |---|---|---|---|---|---|
-| TM-60 | Data of a customer leaves through the provider's API | M | H | Refused outside `local`/`test`; synthetic data only, said on every page; a restricted view of evidence without names and ids; DLP before every call; test of the outgoing requests (ADR-0004 amendment 2) | L (M if somebody enters real data locally) |
-| TM-61 | Stolen provider key, or a bug, spends money | M | M | Key file readable by its owner only; $50 counter that reserves the worst case; the limit in the owner's own provider account | L |
-| TM-62 | Invented or altered quote makes a wrong conclusion believable | H | H | Quotes looked up twice, in the AI service and in Core; a person sees the passage beside the suggestion; suggestions have no effect | M (a real passage can still be misread) |
-| TM-63 | People accept suggestions without reading | M | H | Nothing is filled in before "Take over"; the assessor confirms how it was checked; the run's initiator cannot accept; no "accept all" | M |
+| TM-71 | Data of a customer leaves through the provider's API | M | H | Refused outside `local`/`test`; synthetic data only, said on every page; a restricted view of evidence without names and ids; DLP before every call; test of the outgoing requests (ADR-0004 amendment 2) | L (M if somebody enters real data locally) |
+| TM-72 | Stolen provider key, or a bug, spends money | M | M | Key file readable by its owner only; $50 counter that reserves the worst case; the limit in the owner's own provider account | L |
+| TM-73 | Invented or altered quote makes a wrong conclusion believable | H | H | Quotes looked up twice, in the AI service and in Core, as whole words of a minimum length; a conclusion without one is refused, and so is one about evidence that was replaced since; a person sees the passage beside the suggestion; suggestions have no effect | M (a real passage can still be misread) |
+| TM-74 | People accept suggestions without reading | M | H | Nothing is filled in before "Take over"; the assessor confirms how it was checked; the run's initiator cannot accept; no "accept all" | M |
 
 ## 5. Compliance-integrity threats
 

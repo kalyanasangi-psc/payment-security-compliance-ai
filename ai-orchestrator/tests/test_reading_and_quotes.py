@@ -13,6 +13,7 @@ from support.synthetic import dlp_corpus
 from support.world import World, build_world
 
 from psc_ai_orchestrator.gateway.render import data_blocks
+from psc_ai_orchestrator.graphs.reading import Reading
 
 RID = "SDS-1.3"
 WORDS = "The yearly key review was performed."
@@ -36,7 +37,10 @@ def _calls(world: World, thread: str, tool: str, requirement_id: str | None = No
         and c.tool == tool
         and (
             requirement_id is None
-            or requirement_id in (c.arguments.get("requirementId"), c.arguments.get("subjectRef"))
+            or (
+                c.arguments
+                and requirement_id in (c.arguments.get("requirementId"), c.arguments.get("subjectRef"))
+            )
         )
     ]
 
@@ -96,7 +100,15 @@ def test_suggestions_carry_their_passage_and_change_nothing(world: World) -> Non
 
 
 @pytest.mark.parametrize(
-    "quote", ["The yearly key review was not performed.", "the yearly KEY review", "   "]
+    "quote",
+    [
+        "The yearly key review was not performed.",
+        "the yearly KEY review",
+        "   ",
+        "e",
+        "key",
+        "early key review was perform",
+    ],
 )
 def test_an_invented_quote_drops_the_finding(world: World, quote: str) -> None:
     script = {"proposedStatus": "satisfied", "quotes": [{"evidenceId": _own(world), "quote": quote}]}
@@ -165,6 +177,38 @@ def test_a_date_that_cannot_be_is_dropped(world: World) -> None:
         _, thread = _validate(world, script)
         assert "evidenceDate" not in world.core.suggestions[-1]
         assert "dropped" in _reasons(world, thread)
+
+
+def test_core_learns_which_versions_were_read(world: World) -> None:
+    _, thread = _validate(world)
+    assert _finding(world, thread)["evidenceRead"] == [{"evidenceId": _own(world), "evidenceVersion": 1}]
+
+
+@pytest.mark.parametrize("refused_by", ["the service", "Core"])
+def test_nothing_of_a_refused_draft_is_suggested(
+    world: World, refused_by: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    script = {
+        "proposedStatus": "not_satisfied",
+        "quotes": [{"evidenceId": _own(world), "quote": "Nobody wrote these words."}],
+        "measure": {"recommendation": "Buy it.", "securityImpact": "Bad.", "priority": "high"},
+    }
+    if refused_by == "Core":  # its own check still refuses what this one lets through
+        monkeypatch.setattr(Reading, "holds", lambda self, quote: True)
+    _, thread = _validate(world, script)
+    assert _finding(world, thread)["proposedStatus"] == "assessor_review_required"
+    assert not [s for s in world.core.suggestions if s["kind"] == "measure" and s["requirementId"] == RID]
+
+
+def test_an_id_like_a_card_number_leaves_the_task_to_a_person() -> None:
+    world = build_world()
+    record = world.core.add_evidence(
+        world.a.version, [RID], {}, evidence_id="afe3002f-7250-4a9d-8cd4-904882521023"
+    )
+    script = {"proposedStatus": "satisfied"}
+    _, thread = _validate(world, script, evidence=[record.evidence_id])
+    assert _finding(world, thread)["proposedStatus"] == "assessor_review_required"
+    assert _reasons(world, thread)
 
 
 def test_a_gap_gets_a_suggested_measure_and_a_met_requirement_none(world: World) -> None:

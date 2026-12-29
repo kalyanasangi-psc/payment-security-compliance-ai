@@ -70,6 +70,10 @@ function Quotes({ of, names }: { of: { evidenceId: string; quote: string; page: 
   );
 }
 
+const Outdated = () => (
+  <p className="warning">The evidence was replaced after the AI read it. This is about the earlier version.</p>
+);
+
 const OPINIONS: Record<string, string> = {
   agree: "It agrees with the result",
   disagree: "It disagrees with the result",
@@ -96,6 +100,7 @@ export function AiOpinions({ of, names = {} }: { of: Loaded<Schemas["AiResultLis
                 )}
                 <p className="written">{judgement.content.rationale}</p>
                 <Quotes of={judgement.content.quotes ?? []} names={names} />
+                {!judgement.current && <Outdated />}
                 <p className="hint">{when(judgement)}</p>
               </>
             )}
@@ -107,6 +112,7 @@ export function AiOpinions({ of, names = {} }: { of: Loaded<Schemas["AiResultLis
                 </p>
                 <p className="written">{second.content.reasons}</p>
                 <Quotes of={second.content.quotes ?? []} names={names} />
+                {!second.current && <Outdated />}
                 <p className="hint">{when(second)} It does not replace an independent check by a person.</p>
               </>
             )}

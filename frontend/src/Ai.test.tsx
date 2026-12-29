@@ -49,6 +49,7 @@ const result = (kind: string, content: object, changes: object = {}) => ({
   definitionId: null,
   content,
   runId: "r-1",
+  current: true,
   startedByMe: false,
   createdAt: "2026-12-29T10:00:30Z",
   ...changes,
@@ -228,6 +229,13 @@ describe("what the AI says about a requirement", () => {
     await screen.findByText("The AI has started.");
     expect(calls.posts(RUNS)[0]?.body).toEqual({ graph: "verification", requirementId: "SDS-1.2" });
   });
+});
+
+it("says when the AI read an earlier version of the evidence", async () => {
+  core("compliance_manager", { ...on(), ...EVIDENCE, ...DETAIL, ...said({ ...JUDGEMENT, current: false }, SECOND) });
+  open(`${BASE}/requirements/SDS-1.2`);
+  await screen.findByRole("region", { name: "What the AI says" });
+  expect(screen.getAllByText(/evidence was replaced after the AI read it/)).toHaveLength(1);
 });
 
 describe("a suggested answer", () => {

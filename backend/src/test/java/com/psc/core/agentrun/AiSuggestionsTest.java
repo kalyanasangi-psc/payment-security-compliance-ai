@@ -133,6 +133,29 @@ class AiSuggestionsTest extends ToolListenerIntegrationTest {
         .asString();
   }
 
+  /** What the AI says it was given. */
+  private List<Map<String, Object>> read(int version) {
+    return List.of(map("evidenceId", evidence.toString(), "evidenceVersion", version));
+  }
+
+  private Map<String, Object> notSatisfied() {
+    return map(
+        "requirementId",
+        REQ,
+        "proposedStatus",
+        "not_satisfied",
+        "rationale",
+        "The review is not dated",
+        "citations",
+        List.of(
+            map("kind", "catalogue", "ref", REQ),
+            map("kind", "evidence", "ref", evidence.toString())),
+        "quotes",
+        List.of(map("evidenceId", evidence.toString(), "quote", QUOTE)),
+        "evidenceRead",
+        read(1));
+  }
+
   private Map<String, Object> measure() {
     return map(
         "requirementId",
@@ -298,7 +321,9 @@ class AiSuggestionsTest extends ToolListenerIntegrationTest {
                 map("kind", "catalogue", "ref", REQ),
                 map("kind", "evidence", "ref", evidence.toString())),
             "quotes",
-            List.of(map("evidenceId", other.toString(), "quote", QUOTE)));
+            List.of(map("evidenceId", other.toString(), "quote", QUOTE)),
+            "evidenceRead",
+            read(1));
     assertThat(call("save_draft_finding", finding).statusCode()).isEqualTo(422);
     finding.put("quotes", List.of(map("evidenceId", evidence.toString(), "quote", invented)));
     assertThat(call("save_draft_finding", finding).statusCode()).isEqualTo(422);
@@ -325,7 +350,9 @@ class AiSuggestionsTest extends ToolListenerIntegrationTest {
                 map("kind", "catalogue", "ref", REQ),
                 map("kind", "evidence", "ref", evidence.toString())),
             "quotes",
-            List.of(map("evidenceId", evidence.toString(), "quote", QUOTE))));
+            List.of(map("evidenceId", evidence.toString(), "quote", QUOTE)),
+            "evidenceRead",
+            read(1)));
     JsonNode shown = results(world.assessor).get(0);
     assertThat(shown.path("kind").asString()).isEqualTo("judgement");
     assertThat(shown.path("startedByMe").asBoolean()).isFalse();
@@ -334,6 +361,64 @@ class AiSuggestionsTest extends ToolListenerIntegrationTest {
     // Nobody decides it here; that is the review's part.
     assertThat(reject(world.assessor, shown.path("suggestionId").asString()).statusCode())
         .isEqualTo(409);
+  }
+
+  @Test
+  void aJudgementAboutReplacedEvidenceIsRefusedOrMarked() {
+    data("save_draft_finding", notSatisfied());
+    assertThat(results(world.assessor).get(0).path("current").asBoolean()).isTrue();
+    // A second version of the same evidence arrives (no screen does this yet).
+    UUID upload = AgentEvidence.parsedUpload(intake, world.owner, assessment, REQ);
+    Fixtures.exec(
+        "INSERT INTO psc.evidence_version SELECT (jsonb_populate_record(v, jsonb_build_object("
+            + "'id', gen_random_uuid(), 'version_no', 2, 'object_key', replace(v.object_key, v.upload_id::text, u.id::text),"
+            + " 'upload_id', u.id, 'provenance', jsonb_set(v.provenance,"
+            + " '{pipeline,intermediateSha256}', to_jsonb(u.intermediate_sha256))))).*"
+            + " FROM psc.evidence_version v, psc.evidence_upload u"
+            + " WHERE u.id = ? AND v.evidence_id = ?",
+        upload,
+        evidence);
+    Fixtures.exec("UPDATE psc.evidence_record SET current_version_no = 2 WHERE id = ?", evidence);
+    assertThat(results(world.assessor).get(0).path("current").asBoolean()).isFalse();
+    // The new version is not assigned to the requirement: it cannot be cited ...
+    assertThat(call("save_draft_finding", notSatisfied()).statusCode()).isEqualTo(422);
+    // ... and a result that only rests on having read the old one is refused as well.
+    Map<String, Object> late = notSatisfied();
+    late.put("proposedStatus", "insufficient_evidence");
+    late.put("citations", List.of(map("kind", "catalogue", "ref", REQ)));
+    late.remove("quotes");
+    HttpResponse<String> refused = call("save_draft_finding", late);
+    assertThat(refused.statusCode()).as(refused.body()).isEqualTo(409);
+    assertThat(code(refused)).isEqualTo("CONFLICT");
+  }
+
+  @Test
+  void anOpinionNamesItsFindingAndQuotesTheEvidence() {
+    AgentToolSupport.cancelIfActive(world.manager, assessment, run.runId());
+    run = AgentToolSupport.start(runtime, world.manager, assessment, "verification", REQ);
+    String finding = requirement(world.manager, assessment, REQ).path("finding").asString();
+    Map<String, Object> agrees =
+        map("outcome", "agree", "reasons", "The record shows it", "evidenceRead", read(1));
+    agrees.put("finding", finding);
+    HttpResponse<String> noQuote = call("propose_verification_result", agrees);
+    assertThat(noQuote.statusCode()).as(noQuote.body()).isEqualTo(422);
+    agrees.put("quotes", List.of(map("evidenceId", evidence.toString(), "quote", QUOTE)));
+    agrees.remove("finding");
+    assertThat(call("propose_verification_result", agrees).statusCode()).isEqualTo(422);
+    // The finding is another one by now.
+    agrees.put("finding", "satisfied");
+    HttpResponse<String> changed = call("propose_verification_result", agrees);
+    assertThat(changed.statusCode()).as(changed.body()).isEqualTo(409);
+    assertThat(code(changed)).isEqualTo("CONFLICT");
+    agrees.put("finding", finding);
+    agrees.put("evidenceRead", read(2));
+    assertThat(code(call("propose_verification_result", agrees))).isEqualTo("CONFLICT");
+    assertThat(
+            Fixtures.count(
+                "SELECT count(*) FROM psc.verification_result WHERE run_id = ?", run.runId()))
+        .isZero();
+    agrees.put("evidenceRead", read(1));
+    data("propose_verification_result", agrees);
   }
 
   // ---------- Suggested answers ----------
@@ -516,6 +601,12 @@ class AiSuggestionsTest extends ToolListenerIntegrationTest {
     String key = UUID.randomUUID().toString();
     assertThat(call("record_ai_call", key, aCall()).statusCode()).isEqualTo(200);
     assertThat(call("record_ai_call", key, aCall()).statusCode()).isEqualTo(200);
+    assertThat(
+            Fixtures.count(
+                "SELECT count(*) FROM psc.audit_event WHERE subject_id = ?"
+                    + " AND details ->> 'outcome' = 'replayed'",
+                run.runId().toString()))
+        .isEqualTo(1);
     Map<String, Object> changed = aCall();
     changed.put("tokensIn", 1);
     assertThat(call("record_ai_call", key, changed).statusCode()).isEqualTo(409);
@@ -544,13 +635,11 @@ class AiSuggestionsTest extends ToolListenerIntegrationTest {
     assertThat(call("record_ai_call", aCall()).statusCode()).isEqualTo(200);
     assertThat(call("get_applicable_requirements", map()).statusCode()).isEqualTo(429);
     // ... but not without end.
-    Fixtures.exec(
-        "INSERT INTO psc.agent_tool_call (id, tenant_id, run_id, segment_no, tool,"
-            + " idempotency_key, request_sha256, outcome, http_status, token_jti)"
-            + " SELECT gen_random_uuid(), tenant_id, id, 1, 'record_ai_call', gen_random_uuid(),"
-            + " repeat('0', 64), 'success', 200, 'setup' FROM psc.agent_run, generate_series(1, 499)"
-            + " WHERE id = ?",
-        run.runId());
+    Fixtures.exec("UPDATE psc.agent_run SET call_reports = 999 WHERE id = ?", run.runId());
+    String key = UUID.randomUUID().toString();
+    assertThat(call("record_ai_call", key, aCall()).statusCode()).isEqualTo(200);
+    // Repeating the same report counts as well.
+    assertThat(call("record_ai_call", key, aCall()).statusCode()).isEqualTo(429);
     assertThat(call("record_ai_call", aCall()).statusCode()).isEqualTo(429);
   }
 
@@ -571,7 +660,9 @@ class AiSuggestionsTest extends ToolListenerIntegrationTest {
                 map("kind", "catalogue", "ref", REQ),
                 map("kind", "evidence", "ref", evidence.toString())),
             "quotes",
-            List.of(map("evidenceId", evidence.toString(), "quote", QUOTE))));
+            List.of(map("evidenceId", evidence.toString(), "quote", QUOTE)),
+            "evidenceRead",
+            read(1)));
     AgentToolSupport.cancelIfActive(world.manager, assessment, run.runId());
     run = AgentToolSupport.start(runtime, world.manager, assessment, "verification", REQ);
     assertThat(runtime.started(UUID.fromString(run.threadId())).orElseThrow().input())
@@ -591,8 +682,12 @@ class AiSuggestionsTest extends ToolListenerIntegrationTest {
             "disagree",
             "reasons",
             "The review has no date",
+            "finding",
+            "not_satisfied",
             "quotes",
-            List.of(map("evidenceId", evidence.toString(), "quote", QUOTE))));
+            List.of(map("evidenceId", evidence.toString(), "quote", QUOTE)),
+            "evidenceRead",
+            read(1)));
     JsonNode opinion = results(world.assessor).get(0);
     assertThat(opinion.path("kind").asString()).isEqualTo("second_opinion");
     assertThat(opinion.path("content").path("finding").asString()).isEqualTo("not_satisfied");

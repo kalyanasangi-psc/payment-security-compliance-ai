@@ -18,6 +18,8 @@ final class CleanedText {
   static final int PAGE = 20_000;
 
   /** More text than this is not shown at all: a part of a file could mislead. */
+  static final int MIN_QUOTE = 8;
+
   static final int MAX_CHARACTERS = 200 * PAGE;
 
   private CleanedText() {}
@@ -55,24 +57,49 @@ final class CleanedText {
 
   /**
    * The number of the page on which the quote starts, or 0. Spaces and line breaks count as one
-   * space, so that a quote may go over the end of a line or of a page.
+   * space, so that a quote may go over the end of a line or of a page. A quote says something only
+   * if it is made of whole words and is at least {@value #MIN_QUOTE} characters long or a whole
+   * line: single letters and parts of words stand in any text.
    */
   static int locate(List<String> pages, String quote) {
     String wanted = oneLine(quote);
-    if (wanted.isEmpty()) {
+    if (wanted.isEmpty()
+        || (wanted.codePointCount(0, wanted.length()) < MIN_QUOTE
+            && pages.stream()
+                .flatMap(String::lines)
+                .noneMatch(line -> oneLine(line).equals(wanted)))) {
       return 0;
     }
     for (int i = 0; i < pages.size(); i++) {
-      if (oneLine(pages.get(i)).contains(wanted)) {
+      if (stands(oneLine(pages.get(i)), wanted)) {
         return i + 1;
       }
     }
     for (int i = 0; i + 1 < pages.size(); i++) {
-      if (oneLine(pages.get(i) + pages.get(i + 1)).contains(wanted)) {
+      if (stands(oneLine(pages.get(i) + pages.get(i + 1)), wanted)) {
         return i + 1;
       }
     }
     return 0;
+  }
+
+  /** Whether the words stand in the text, not as a part of longer words. */
+  private static boolean stands(String text, String wanted) {
+    for (int at = text.indexOf(wanted); at >= 0; at = text.indexOf(wanted, at + 1)) {
+      int end = at + wanted.length();
+      boolean starts =
+          at == 0
+              || !Character.isLetterOrDigit(text.codePointBefore(at))
+              || !Character.isLetterOrDigit(text.codePointAt(at));
+      boolean ends =
+          end == text.length()
+              || !Character.isLetterOrDigit(text.codePointBefore(end))
+              || !Character.isLetterOrDigit(text.codePointAt(end));
+      if (starts && ends) {
+        return true;
+      }
+    }
+    return false;
   }
 
   private static String oneLine(String text) {

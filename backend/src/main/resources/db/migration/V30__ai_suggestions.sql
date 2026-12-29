@@ -12,6 +12,10 @@
 --   * An AI call keeps counts, versions and its outcome, never a prompt or an answer.
 --   * Nothing changes on a closed assessment version (gate 20).
 
+-- Reports of model calls the AI service sent for a run, repeated ones too; they do not use up its tool calls.
+ALTER TABLE agent_run ADD COLUMN call_reports integer NOT NULL DEFAULT 0 CHECK (call_reports BETWEEN 0 AND 1000);
+GRANT UPDATE (call_reports) ON agent_run TO psc_app;
+
 CREATE TABLE ai_suggestion (
   id                   uuid PRIMARY KEY,
   seq                  bigint GENERATED ALWAYS AS IDENTITY,

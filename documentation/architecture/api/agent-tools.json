@@ -2894,6 +2894,30 @@
               },
               "additionalProperties": false
             }
+          },
+          "evidenceRead": {
+            "type": "array",
+            "maxItems": 20,
+            "description": "Every piece of evidence the model was given, with its version; refused with CONFLICT when one is no longer current",
+            "items": {
+              "type": "object",
+              "required": [
+                "evidenceId",
+                "evidenceVersion"
+              ],
+              "properties": {
+                "evidenceId": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "evidenceVersion": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 100000
+                }
+              },
+              "additionalProperties": false
+            }
           }
         },
         "additionalProperties": false
@@ -3209,6 +3233,35 @@
               },
               "additionalProperties": false
             }
+          },
+          "evidenceRead": {
+            "type": "array",
+            "maxItems": 20,
+            "description": "Every piece of evidence the model was given, with its version; refused with CONFLICT when one is no longer current",
+            "items": {
+              "type": "object",
+              "required": [
+                "evidenceId",
+                "evidenceVersion"
+              ],
+              "properties": {
+                "evidenceId": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "evidenceVersion": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 100000
+                }
+              },
+              "additionalProperties": false
+            }
+          },
+          "finding": {
+            "type": "string",
+            "pattern": "^[a-z][a-z_]{0,63}$",
+            "description": "The finding the opinion is about; required for agree and disagree, refused with CONFLICT when it changed"
           }
         },
         "additionalProperties": false
@@ -3243,6 +3296,7 @@
         "additionalProperties": false
       },
       "errors": [
+        "GUARDRAIL_REJECTED",
         "NOT_FOUND",
         "FORBIDDEN",
         "INVALID_INPUT",

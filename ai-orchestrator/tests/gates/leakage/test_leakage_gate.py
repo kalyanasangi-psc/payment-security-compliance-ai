@@ -118,7 +118,8 @@ def _run_all(world: World, harness: Harness, tenant: Tenant, extra: list[tuple[A
         assert handle.status == "completed", (graph, handle.last_code)
 
     start("validation_gaps", _evidence_input(world, tenant), None, tenant.version)
-    start("verification", {}, "SDS-1.3", tenant.version)
+    own = ",".join(sorted(world.core._own_evidence(tenant.version, "SDS-1.3")))
+    start("verification", {"evidenceIds": own}, "SDS-1.3", tenant.version)
     for args in extra:
         start(*args)
 

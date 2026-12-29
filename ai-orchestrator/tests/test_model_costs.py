@@ -117,6 +117,36 @@ def test_throttling_and_a_broken_schema_are_tried_again() -> None:
     assert gateway(provider)[0].complete(REQUEST, DraftFinding).attempts == 2
 
 
+def test_every_request_that_may_have_been_charged_counts(tmp_path: Path) -> None:
+    once, records = gateway(Provider(status(400)))
+    with pytest.raises(GatewayError):
+        once.complete(REQUEST, DraftFinding, observe=records.append)
+    built, _ = gateway(Provider(status(500), status(500), status(500)))
+    with pytest.raises(GatewayError):
+        built.complete(REQUEST, DraftFinding, observe=records.append)
+    assert records[1].cost_micros == 3 * records[0].cost_micros > 0
+    assert built._ledger.used("thread") == 3 * once._ledger.used("thread")
+    # Too busy to do any work: nothing is charged.
+    busy, _ = gateway(Provider(status(429), status(529), answer(_valid())))
+    busy.complete(REQUEST, DraftFinding, observe=records.append)
+    assert records[2].cost_micros == 1000 * 4 + 500 * 20 and busy._ledger.used("thread") == 1500
+
+
+def test_a_retry_stops_at_the_limit() -> None:
+    provider = Provider(status(500), answer(_valid()))
+    built, records = gateway(provider)
+    built._ledger._budgets = Budgets(per_run_tokens=20_000)
+    with pytest.raises(GatewayError) as e:
+        built.complete(REQUEST, DraftFinding, observe=records.append)
+    assert e.value.code == "BUDGET_EXCEEDED" and len(provider.requests) == 1
+
+
+def test_negative_usage_is_not_a_credit() -> None:
+    built, records = gateway(Provider(answer(_valid(), tokens=(-5000, -5000))))
+    built.complete(REQUEST, DraftFinding, observe=records.append)
+    assert records[0].cost_micros > 0 and built._ledger.used("thread") > 0
+
+
 def test_settings_of_the_environment_do_not_redirect_the_calls(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -125,9 +155,11 @@ def test_settings_of_the_environment_do_not_redirect_the_calls(
     monkeypatch.setenv("ANTHROPIC_BASE_URL", "https://elsewhere.example.test")
     monkeypatch.setenv("ANTHROPIC_CUSTOM_HEADERS", "X-Extra: 1")
     monkeypatch.setenv("ANTHROPIC_LOG", "debug")
+    monkeypatch.setenv("HTTPS_PROXY", "http://proxy.example.test:3128")
     client = AnthropicApi(MODEL, key)._client
     assert str(client.base_url).startswith("https://api.anthropic.com") and client.max_retries == 0
     assert client.api_key == "synthetic" and "X-Extra" not in client.default_headers
+    assert client._client.trust_env is False and not any(client._client._mounts.values())
     assert not [name for name in os.environ if name.startswith("ANTHROPIC_")]
 
 

@@ -114,7 +114,9 @@ Control endpoint `refresh_obo` (`POST /internal/tools/refresh_obo`, body `{}`): 
 
 Every other AI-callable tool returns 404 `TOOL_NOT_AVAILABLE` when the token allows it, and 403 `FORBIDDEN` otherwise; `submit_security_test` and `cancel_security_test` are never in a token. AI free text (rationale, justification, reasons, review reason, run summary) is refused when blank, when the DLP rules would change it, when it contains links or markup, or when it uses restricted vocabulary (G13). Evidence citations must be current evidence of the requirement (scope decisions: of the assessment); catalogue citations must resolve to the pinned catalogue; knowledge and rule-evaluation citations are refused until those stores exist.
 
-Control endpoint `record_ai_call` (M4): what one model call used (counts, versions, outcome, cost; no text). Sent by the AI service itself, at most 500 per run, not counted as tool calls.
+Control endpoint `record_ai_call` (M4): what one model call used (counts, versions, outcome, cost; no text). Sent by the AI service itself, at most 1,000 per run, repeated reports included, not counted as tool calls.
+
+Basis of a conclusion (M4): `save_draft_finding` and `propose_verification_result` name every piece of evidence the model was given with its version (`evidenceRead`), and the second opinion names the finding it is about. If one of them is no longer current, Core answers 409 `CONFLICT` and stores nothing. A quote must be whole words, at least 8 characters or a whole line. Satisfied, Not Satisfied, agree and disagree need one (agree and disagree only if the requirement has evidence).
 
 Graph scope table: §3, version `2`, pinned on every run.
 

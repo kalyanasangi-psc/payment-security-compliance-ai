@@ -8,13 +8,14 @@ read goes to a person, so nothing is judged on a part without anybody knowing.
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
 
 from psc_ai_orchestrator.core.client import ToolRefusedError
 from psc_ai_orchestrator.core.models import (
     Evidence,
+    EvidenceRead,
     GetEvidenceInput,
     GetRequirementInput,
     Quote,
@@ -24,6 +25,7 @@ from psc_ai_orchestrator.gateway.types import Data
 from psc_ai_orchestrator.graphs.common import RunContext
 
 MAX_TEXT = 60_000  # characters of evidence per requirement
+MIN_QUOTE = 8  # characters, unless the quote is a whole line
 
 
 class IncompleteEvidenceError(Exception):
@@ -56,9 +58,31 @@ class Reading:
 
     def holds(self, quote: str) -> bool:
         """Whether the quote stands in the text word for word; spaces and line breaks count as one
-        space, and a quote may go over the end of a page (as Core's own check does)."""
+        space, and a quote may go over the end of a page. Single letters and parts of words stand in
+        any text and say nothing: they are refused (all as in Core's own check)."""
         wanted = _one_line(quote)
-        return bool(wanted) and wanted in _one_line(self.text)
+        if not wanted:
+            return False
+        if len(wanted) < MIN_QUOTE and wanted not in map(_one_line, self.text.splitlines()):
+            return False
+        return _stands(_one_line(self.text), wanted)
+
+
+def _stands(text: str, wanted: str) -> bool:
+    at = text.find(wanted)
+    while at >= 0:
+        end = at + len(wanted)
+        starts = at == 0 or not (text[at - 1].isalnum() and text[at].isalnum())
+        ends = end == len(text) or not (text[end - 1].isalnum() and text[end].isalnum())
+        if starts and ends:
+            return True
+        at = text.find(wanted, at + 1)
+    return False
+
+
+def evidence_read(readings: Iterable[Reading]) -> list[EvidenceRead] | None:
+    """For Core: which versions the result rests on."""
+    return [EvidenceRead(evidenceId=r.evidence_id, evidenceVersion=r.version) for r in readings] or None
 
 
 def _one_line(text: str) -> str:

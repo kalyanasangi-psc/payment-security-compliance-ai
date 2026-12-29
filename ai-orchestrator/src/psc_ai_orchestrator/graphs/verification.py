@@ -45,6 +45,7 @@ from psc_ai_orchestrator.graphs.common import (
 from psc_ai_orchestrator.graphs.reading import (
     IncompleteEvidenceError,
     Reading,
+    evidence_read,
     quotes_hold,
     read_evidence,
     read_requirement,
@@ -113,6 +114,8 @@ def verify(state: GraphState, runtime: Runtime[RunContext]) -> dict[str, Any]:
     step = f"verify|{requirement_id}"
     last_error = None
     quotes: list[Quote] = []
+    finding: str | None = None
+    readings: dict[str, Reading] = {}
     # Any refusal ends the run as failed: a verification run that recorded no result must never
     # report itself completed (Core's review of the conclusion stays open).
     try:
@@ -131,7 +134,6 @@ def verify(state: GraphState, runtime: Runtime[RunContext]) -> dict[str, Any]:
             outcome, reasons = "insufficient", REASONS["missing"]
         else:
             status, status_trust = found
-            readings: dict[str, Reading] = {}
             try:
                 if state.get("truncatedEvidence"):
                     raise IncompleteEvidenceError("EVIDENCE_TRUNCATED")
@@ -156,6 +158,7 @@ def verify(state: GraphState, runtime: Runtime[RunContext]) -> dict[str, Any]:
                 if response.withheld_units:
                     raise IncompleteEvidenceError("DLP_REFUSED")
                 review = response.output
+                finding = status.proposedFinding or status.finding
             except IncompleteEvidenceError as e:
                 last_error = {"code": e.code, "at": requirement_id}
                 outcome, reasons = "insufficient", REASONS["unread"]
@@ -167,9 +170,7 @@ def verify(state: GraphState, runtime: Runtime[RunContext]) -> dict[str, Any]:
             if review is not None:
                 # compare
                 results = [r.result.lower() for r in rules.data.results]
-                outcome, reasons = _compare(
-                    review, status.proposedFinding or status.finding, results, readings
-                )
+                outcome, reasons = _compare(review, finding or status.finding, results, readings)
                 if quotes_hold(review.quotes, readings):
                     quotes = list(dict.fromkeys(review.quotes))
                 shown = frozenset({requirement_id, status.packId, *readings})
@@ -181,7 +182,9 @@ def verify(state: GraphState, runtime: Runtime[RunContext]) -> dict[str, Any]:
             ProposeVerificationResultInput(
                 outcome=outcome,  # type: ignore[arg-type]
                 reasons=reasons,
+                finding=finding,
                 quotes=quotes or None,
+                evidenceRead=evidence_read(readings.values()) if review is not None else None,
             ),
             VerificationRecorded,
             step=f"verify|{requirement_id}|propose",
