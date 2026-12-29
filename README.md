@@ -52,5 +52,6 @@ Then open <http://localhost:5173> in Chrome, Edge or Firefox and choose a sample
 - At most $50 a month are spent, counted in `~/.local/state/psc-ai-spend.json` for the product and `make ai-eval` together; `make local-reset` keeps that file. When the limit is reached the AI stops and people go on without it.
 - “Facts” of an assessment holds what the rules for scope and applicability need to know. Describe the environment in the chat there, then confirm what the AI noted; without AI, answer the questions directly. The simulated AI only understands lines such as `Manages keys: yes` or `payment-api stores demo data: no`. Whoever answers cannot approve what follows from it.
 - Chat texts are encrypted with `~/.local/state/psc-local/keys/data.key`; without that file they cannot be read any more.
-- Not there yet: invitations.
+- Notifications also come as emails. Locally they are files in `~/.local/state/psc-local/emails`; none is sent.
+- “Administration” (sample person “admin”) invites people, withdraws access, decides about lost passkeys and shows the activity log. The sign-in page knows only the sample people; to try an invitation, let the administrator of company 2 invite one of company 1, who accepts it under “My companies”.
 - The sample companies are written straight to the database, so their creation is not in the audit trail. What you do in the portal is.

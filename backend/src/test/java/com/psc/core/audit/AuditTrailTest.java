@@ -7,12 +7,15 @@ import com.psc.core.support.Fixtures;
 import com.psc.core.support.Fixtures.Tenant;
 import com.psc.core.support.IntegrationTest;
 import com.psc.core.support.Json;
+import com.psc.core.support.OpenApiSchemas;
 import com.psc.core.support.Users;
 import java.sql.Connection;
 import java.sql.SQLException;
+import java.util.List;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Value;
+import tools.jackson.databind.JsonNode;
 
 /** Audit events are written for each action and cannot be changed (ADR-0017). */
 class AuditTrailTest extends IntegrationTest {
@@ -40,6 +43,39 @@ class AuditTrailTest extends IntegrationTest {
     String body = auditor.browser().get("/api/v1/audit-events?limit=2").body();
     assertThat(Json.read(body).path("items")).hasSize(2);
     assertThat(Json.read(body).path("nextCursor").isString()).isTrue();
+  }
+
+  @Test
+  void eventsAreFilteredAndNameThePerson() {
+    Tenant tenant = Fixtures.tenant("audf");
+    Users.SignedIn admin = Users.signIn(port, tenant, "org_admin");
+    admin.browser().post("/api/v1/organizations", "{\"name\":\"Filtered\"}");
+    Users.SignedIn auditor = Users.signIn(port, tenant, "readonly_auditor");
+    auditor.browser().post("/api/v1/organizations", "{\"name\":\"Denied\"}");
+    UUID adminId = Fixtures.userId(tenant, admin.subject());
+
+    assertThat(filtered(auditor, "action=createOrganization")).hasSize(2);
+    JsonNode one = filtered(auditor, "action=createOrganization&actorUserId=" + adminId);
+    assertThat(one).hasSize(1);
+    assertThat(one.get(0).path("actor").asString()).isEqualTo(admin.subject() + "@example.test");
+    assertThat(filtered(auditor, "action=createOrganization&outcome=denied")).hasSize(1);
+    assertThat(filtered(auditor, "action=createOrganization&to=2020-01-01T00:00:00Z")).isEmpty();
+    assertThat(filtered(auditor, "action=createOrganization&from=2020-01-01T00:00:00Z")).hasSize(2);
+    assertThat(filtered(auditor, "actorUserId=" + UUID.randomUUID())).isEmpty();
+    for (String wrong :
+        List.of("outcome=x", "action=a%20b", "from=yesterday", "to=-999999-01-01T00:00:00Z")) {
+      assertThat(auditor.browser().get("/api/v1/audit-events?" + wrong).statusCode())
+          .as(wrong)
+          .isEqualTo(400);
+    }
+  }
+
+  private static JsonNode filtered(Users.SignedIn by, String query) {
+    var response = by.browser().get("/api/v1/audit-events?" + query);
+    assertThat(response.statusCode()).as(response.body()).isEqualTo(200);
+    JsonNode body = Json.read(response.body());
+    OpenApiSchemas.assertValidResponse("listAuditEvents", "200", body);
+    return body.path("items");
   }
 
   @Test

@@ -3,6 +3,7 @@ package com.psc.core.identityaccess.internal;
 import com.psc.core.identityaccess.Members;
 import com.psc.core.identityaccess.internal.persistence.IdentityRepository;
 import com.psc.core.identityaccess.internal.persistence.IdentityRepository.MembershipRef;
+import com.psc.core.identityaccess.internal.persistence.RecoveryStore;
 import com.psc.core.shared.security.Role;
 import java.util.List;
 import java.util.Map;
@@ -19,9 +20,11 @@ import org.springframework.transaction.annotation.Transactional;
 class MemberDirectory implements Members {
 
   private final IdentityRepository repository;
+  private final RecoveryStore recoveries;
 
-  MemberDirectory(IdentityRepository repository) {
+  MemberDirectory(IdentityRepository repository, RecoveryStore recoveries) {
     this.repository = repository;
+    this.recoveries = recoveries;
   }
 
   @Override
@@ -44,6 +47,23 @@ class MemberDirectory implements Members {
         .stream()
         .map(c -> new Contact(member(c.userId(), c.membership()), c.email()))
         .toList();
+  }
+
+  @Override
+  @Transactional(propagation = Propagation.MANDATORY)
+  public List<Member> administrators() {
+    return repository.administrators().stream()
+        .map(c -> member(c.userId(), c.membership()))
+        .toList();
+  }
+
+  @Override
+  @Transactional(propagation = Propagation.MANDATORY)
+  public Optional<UUID> openRecoveryRequester(UUID recoveryRequestId) {
+    return recoveries
+        .byId(recoveryRequestId)
+        .filter(r -> "pending".equals(r.status()))
+        .map(RecoveryStore.Request::userId);
   }
 
   private static Member member(UUID userId, MembershipRef m) {

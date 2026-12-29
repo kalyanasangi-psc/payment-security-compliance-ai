@@ -2,6 +2,7 @@ package com.psc.core.identityaccess.stepup;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import com.psc.core.notification.internal.NotificationRuns;
 import com.psc.core.support.Browser;
 import com.psc.core.support.Fixtures;
 import com.psc.core.support.Fixtures.Tenant;
@@ -21,6 +22,7 @@ import java.util.Map;
 import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import tools.jackson.databind.JsonNode;
 
@@ -35,6 +37,8 @@ class StepUpVerificationTest extends IntegrationTest {
   private Tenant tenant;
   private Users.SignedIn admin;
   private Passkey key;
+
+  @Autowired private NotificationRuns runs;
 
   @BeforeEach
   void seed() {
@@ -209,6 +213,10 @@ class StepUpVerificationTest extends IntegrationTest {
                 tenant.id()))
         .as("suspension is reported (review L2)")
         .isEqualTo(1);
+    runs.events();
+    assertThat(Json.read(admin.browser().get("/api/v1/notifications").body()).path("items"))
+        .extracting(n -> n.path("kind").asString())
+        .containsExactly("key_suspended");
   }
 
   @Test

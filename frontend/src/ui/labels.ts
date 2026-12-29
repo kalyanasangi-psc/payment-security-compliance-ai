@@ -23,6 +23,11 @@ const NAMES: Record<string, string> = {
   evidenceValidation: "Evidence check",
   evidence_validation: "Evidence check",
   humanAcceptance: "Acceptance by a second person",
+  member: "Member of the company",
+  lab: "Laboratory",
+  success: "Done",
+  denied: "Refused",
+  failure: "Failed",
   approve: "Approved",
   reject: "Rejected",
   human: "A person",
@@ -71,6 +76,12 @@ const NAMES: Record<string, string> = {
   enough: "Enough for the compliance pack",
   not_enough: "Not enough yet for the compliance pack; the repair cannot be accepted",
 };
+
+/** An action of the activity log ("createOrganization") as text. */
+export function actionLabel(action: string): string {
+  const text = action.replaceAll(/[._]/g, " ").replaceAll(/([a-z0-9])([A-Z])/g, "$1 $2").toLowerCase();
+  return text.charAt(0).toUpperCase() + text.slice(1);
+}
 
 export function label(code: string): string {
   const text = code.replaceAll("_", " ");

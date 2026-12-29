@@ -2,6 +2,7 @@ package com.psc.core.identityaccess.stepup;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import com.psc.core.notification.internal.NotificationRuns;
 import com.psc.core.support.Browser;
 import com.psc.core.support.Fixtures;
 import com.psc.core.support.Fixtures.Tenant;
@@ -12,11 +13,16 @@ import com.psc.core.support.Passkey;
 import com.psc.core.support.ReleaseGate;
 import com.psc.core.support.Users;
 import java.net.http.HttpResponse;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.time.OffsetDateTime;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import tools.jackson.databind.JsonNode;
 
@@ -34,6 +40,11 @@ class MembershipGuestTest extends IntegrationTest {
   private Users.SignedIn hostAdmin;
   private Passkey hostKey;
   private String hostOrg;
+
+  @Autowired private NotificationRuns runs;
+
+  @Value("${psc.notification.email.local-directory}")
+  private Path mails;
 
   @BeforeEach
   void seed() {
@@ -417,6 +428,104 @@ class MembershipGuestTest extends IntegrationTest {
     assertThat(Json.read(guest.browser().get("/api/v1/me/invitations").body()))
         .as("approver no longer an active administrator")
         .isEmpty();
+  }
+
+  /** The way to change somebody's roles: withdraw and invite again (review M1 of M5 part 1). */
+  @Test
+  void aMemberComesBackByANewInvitationWithItsRolesOnly() {
+    String subject = "back-" + UUID.randomUUID();
+    String email = subject + "@example.test";
+    String claims = Fixtures.claims(host, email, true);
+    grant(email, "member", "compliance_manager", 30);
+    Browser member = new Browser(port);
+    member.login(subject, claims);
+    assertThat(member.get("/api/v1/memberships").statusCode()).isEqualTo(200);
+    // An invitation from before the withdrawal does not bring them back.
+    assertThat(grant(email, "member", "org_admin", 30).statusCode()).isEqualTo(201);
+    assertThat(grant(email, "member", "org_admin", 30).statusCode())
+        .as("one open invitation per address")
+        .isEqualTo(409);
+    UUID userId = Fixtures.userId(host, subject);
+    String membership =
+        Fixtures.text("SELECT id::text FROM psc.membership WHERE user_id = ?", userId);
+    String approval =
+        hostKey.approve(hostAdmin.browser(), "revokeMembership", "membership", membership, "{}");
+    assertThat(
+            hostAdmin
+                .browser()
+                .delete(
+                    "/api/v1/memberships/" + membership, Map.of("X-Step-Up-Assertion", approval))
+                .statusCode())
+        .isEqualTo(204);
+    Browser again = new Browser(port);
+    again.login(subject, claims);
+    assertThat(again.get("/api/v1/me/memberships").statusCode()).isEqualTo(401);
+
+    assertThat(grant(email, "member", "product_owner", 30).statusCode()).isEqualTo(201);
+    Browser unverified = new Browser(port);
+    unverified.login(subject, Fixtures.claims(host, email, false));
+    assertThat(unverified.get("/api/v1/me/memberships").statusCode()).isEqualTo(401);
+    again = new Browser(port);
+    again.login(subject, claims);
+    JsonNode mine = Json.read(again.get("/api/v1/me/memberships").body());
+    assertThat(mine).hasSize(1);
+    assertThat(mine.get(0).path("roles").toString()).isEqualTo("[\"product_owner\"]");
+    assertThat(again.get("/api/v1/memberships").statusCode()).isEqualTo(403);
+  }
+
+  /** M5: administrators see whom they invited; the invited person gets an email, no more. */
+  @Test
+  void openInvitationsAreListedAndAnnouncedByEmail() throws Exception {
+    String email = "invited-" + UUID.randomUUID() + "@example.test";
+    grant(email, "external_assessor", "external_assessor", 30);
+    JsonNode page = Json.read(hostAdmin.browser().get("/api/v1/invitations").body());
+    OpenApiSchemas.assertValidResponse("listInvitations", "200", page);
+    JsonNode open =
+        page.path("items")
+            .valueStream()
+            .filter(i -> i.path("email").asString().equals(email))
+            .findFirst()
+            .orElseThrow();
+    assertThat(open.path("invitationId").asString()).isEqualTo(invitationIdFor(email));
+    assertThat(open.path("productIds").isNull()).isTrue();
+    assertThat(open.path("expired").asBoolean()).isFalse();
+    assertThat(open.path("createdBy").asString()).isEqualTo(hostAdmin.subject() + "@example.test");
+    JsonNode members = Json.read(hostAdmin.browser().get("/api/v1/memberships").body());
+    OpenApiSchemas.assertValidResponse("listTenantMemberships", "200", members);
+
+    Tenant stranger = Fixtures.tenant("other");
+    assertThat(
+            Users.signIn(port, stranger, "org_admin").browser().get("/api/v1/invitations").body())
+        .doesNotContain(email);
+
+    runs.events();
+    // Withdrawn before it is sent: no email.
+    String withdrawn = "withdrawn-" + UUID.randomUUID() + "@example.test";
+    grant(withdrawn, "external_assessor", "external_assessor", 30);
+    runs.events();
+    hostAdmin.browser().delete("/api/v1/invitations/" + invitationIdFor(withdrawn), Map.of());
+    runs.emails();
+    assertThat(mailsTo(email)).hasSize(1);
+    assertThat(mailsTo(email).get(0))
+        .contains("Subject: You were invited")
+        .contains("http://localhost:5173/invitations")
+        .doesNotContain("external_assessor");
+    assertThat(mailsTo(withdrawn)).isEmpty();
+    assertThat(Json.read(hostAdmin.browser().get("/api/v1/invitations").body()).toString())
+        .doesNotContain(withdrawn);
+  }
+
+  private List<String> mailsTo(String address) throws Exception {
+    List<String> found = new ArrayList<>();
+    try (var files = Files.newDirectoryStream(mails, "*.txt")) {
+      for (Path file : files) {
+        String text = Files.readString(file);
+        if (text.startsWith("To: " + address + "\n")) {
+          found.add(text);
+        }
+      }
+    }
+    return found;
   }
 
   /** Review L6: re-attestation by a new grant re-activates an expired guest membership. */

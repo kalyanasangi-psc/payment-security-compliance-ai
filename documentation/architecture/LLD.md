@@ -59,7 +59,7 @@ Spring Boot 3 / Java 21, Spring Modulith-style modules. Modules communicate thro
 | reporting | Reports as fixed copies of the results; writes PDF, Excel and JSON from them (ADR-0023 amendment 1) | implements the port `DraftReports` | — | report |
 | continuous | Event intake, impact analysis, migration proposals | `ContinuousService` | — | (impact records) |
 | commercial | Subscriptions, entitlements, metering, quota counters | `EntitlementService`, `QuotaService` | — | subscription, entitlement, usage_record, quota_counter |
-| notification | In-app and email notifications (no evidence content) | `Notifier` | — | notification |
+| notification | In-app and email notifications (no evidence content) | `NoticeSource` (each module says who is told about its subjects, and whether that still holds), `MailSender` | domain events | notification, notification_preference, email_outbox, due_reminder |
 | audit | Audit insert, Merkle batcher, verifier | `AuditLog.record(…)` | — | audit_event, audit_batch |
 
 ## 3. Transition service (ADR-0025)
@@ -289,7 +289,7 @@ Core accepts results only under the job's `resultsPrefix`, runs them through the
 |---|---|
 | Verification graph | Inputs: proposal id, evidence ids, rule evaluations. Separate prompt set and model tier; cannot read the originating node's reasoning. Output: agree / disagree / insufficient, with reasons. Disagreement or insufficiency → review task. |
 | Reporting | Core copies the results into one JSON document (only accepted results shown as final) with its checksum; PDF, XLSX and JSON are written from it on each download, without a browser or anything that loads (ADR-0023 amendment 1). Sections come from the pack's template, else from the platform's standard one. Mandatory label; formulas neutralised; restricted words checked over the whole report. The final review needs a gap assessment of the same version (`LIFECYCLE_NO_DRAFT_REPORT`). |
-| Notifications | Event → template (no evidence content) → in-app + SES email; per-user preferences; webhooks in Phase 7 through the egress proxy with HMAC signature. |
+| Notifications | A consumer of the domain events asks the module of the subject for the recipients, checks that each is still a member who may open it, and stores kind and subject; from the event itself it takes only who acted (they are not told) and whose key was suspended. Reading asks again, so a notice goes when it no longer applies. Runs and refused files are announced by database triggers, because database functions end them too. An hourly job announces what is due within 3 days or overdue, once each. Emails: security kinds always, others by preference and at most one per kind, person and hour. Until M8 they are written to a folder (`local`/`test` only); Core does not start with email switched on and no sender. The portal asks for the count when the screen changes, not by a timer, which would keep an abandoned session alive. Webhooks in Phase 7 through the egress proxy with HMAC signature. |
 
 ## 11. Commercial, quotas and fairness
 

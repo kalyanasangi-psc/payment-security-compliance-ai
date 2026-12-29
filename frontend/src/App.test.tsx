@@ -121,6 +121,10 @@ describe("signing in and out", () => {
     const core = fakeCore({ ...LISTS, ...member("org_admin") });
     open("/organizations");
     await title("Organisations");
+    // The page knows whose session it shows once it asks for something of its own.
+    await waitFor(() => {
+      expect(core.calls.some((c) => c.path === "/notifications/unread")).toBe(true);
+    });
     core.routes["GET /me/memberships"] = SWITCHED;
     document.dispatchEvent(new Event("visibilitychange"));
     await title("You signed in differently in another tab");

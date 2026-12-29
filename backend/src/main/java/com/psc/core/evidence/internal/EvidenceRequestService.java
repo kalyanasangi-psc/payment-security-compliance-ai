@@ -8,6 +8,7 @@ import com.psc.core.identityaccess.Members;
 import com.psc.core.packregistry.PackCatalogue;
 import com.psc.core.packregistry.PackCatalogue.EvidenceDefinition;
 import com.psc.core.shared.dlp.DlpRuleset;
+import com.psc.core.shared.persistence.Outbox;
 import com.psc.core.shared.security.Role;
 import com.psc.core.shared.security.TenantContext;
 import com.psc.core.shared.security.TenantContextHolder;
@@ -96,6 +97,7 @@ class EvidenceRequestService {
   private final CoreTransitions transitions;
   private final Members members;
   private final AuditLog audit;
+  private final Outbox outbox;
 
   EvidenceRequestService(
       EvidenceRequestStore store,
@@ -103,13 +105,15 @@ class EvidenceRequestService {
       PackCatalogue catalogue,
       CoreTransitions transitions,
       Members members,
-      AuditLog audit) {
+      AuditLog audit,
+      Outbox outbox) {
     this.store = store;
     this.versions = versions;
     this.catalogue = catalogue;
     this.transitions = transitions;
     this.members = members;
     this.audit = audit;
+    this.outbox = outbox;
   }
 
   List<DefinitionView> definitions(UUID assessmentId) {
@@ -197,6 +201,7 @@ class EvidenceRequestService {
             "ownerUserId", ownerUserId.toString(),
             "dueDate", dueDate.toString(),
             "existingEvidence", String.valueOf(existing)));
+    announceOwner(id, version);
     return Map.of("evidenceRequestId", id.toString());
   }
 
@@ -294,7 +299,22 @@ class EvidenceRequestService {
             "previousStatus", request.status(),
             "status", status,
             "reasonChanged", String.valueOf(reasonChanged)));
+    if (!owner.equals(request.ownerUserId())) {
+      announceOwner(id, version);
+    }
     return get(id);
+  }
+
+  /** The last id is whoever asks, so that they are not told about it. */
+  private void announceOwner(UUID id, VersionContext version) {
+    outbox.append(
+        "evidence_request.assigned",
+        "evidence_request",
+        id.toString(),
+        List.of(
+            version.assessmentId().toString(),
+            version.versionId().toString(),
+            TenantContextHolder.require().userId().orElseThrow().toString()));
   }
 
   /** "requested" opens a request again; how far it is then follows from its accepted uploads. */

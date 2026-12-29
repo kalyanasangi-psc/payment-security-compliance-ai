@@ -99,7 +99,9 @@ class MembershipController {
                     m.kind(),
                     m.roles(),
                     m.validTo(),
-                    keys.getOrDefault(m.userId(), 0)))
+                    keys.getOrDefault(m.userId(), 0),
+                    m.productIds(),
+                    m.ended()))
             .toList();
     String next =
         rows.size() > size ? Cursors.encode(rows.get(size - 1).membershipId().toString()) : null;
@@ -114,7 +116,9 @@ class MembershipController {
       String kind,
       List<String> roles,
       OffsetDateTime validTo,
-      int activeCredentials) {}
+      int activeCredentials,
+      List<UUID> productIds,
+      boolean ended) {}
 
   /**
    * Grants a membership as an invitation (ADR-0032 §9): members are bound to the tenant's IdP and
@@ -167,6 +171,26 @@ class MembershipController {
                 accepted.roles(),
                 accepted.validTo(),
                 false));
+  }
+
+  /** The company's open invitations: addresses of people outside it, for administrators only. */
+  @GetMapping("/invitations")
+  @Authz("listInvitations")
+  @Transactional(readOnly = true)
+  public Page<IdentityRepository.OpenInvitation> invitations(
+      @RequestParam(required = false) Integer limit,
+      @RequestParam(required = false) String cursor) {
+    Scopes.requireTenantWide();
+    int size = Cursors.limit(limit);
+    Cursors.TimeKey before = Cursors.decodeTimeKey(cursor).orElse(null);
+    List<IdentityRepository.OpenInvitation> rows =
+        identities.openInvitations(
+            before == null ? null : before.time(), before == null ? null : before.id(), size + 1);
+    if (rows.size() <= size) {
+      return new Page<>(rows, null);
+    }
+    IdentityRepository.OpenInvitation last = rows.get(size - 1);
+    return new Page<>(rows.subList(0, size), Cursors.encode(last.createdAt(), last.invitationId()));
   }
 
   /** Cancels a pending invitation of the active tenant (stopping access needs no step-up). */

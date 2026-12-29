@@ -1,15 +1,21 @@
 import { useEffect, useState } from "react";
-import { BrowserRouter, Link, Navigate, NavLink, Outlet, Route, Routes } from "react-router";
-import { ApiError, checkSession, onSessionChanged, onSessionEnded, showsMembership, signOut } from "./api/client";
+import { BrowserRouter, Link, Navigate, NavLink, Outlet, Route, Routes, useLocation } from "react-router";
+import { ApiError, type Schemas, checkSession, onSessionChanged, onSessionEnded, showsMembership, signOut } from "./api/client";
 import { useLoad } from "./api/hooks";
+import { ActivityLog } from "./screens/ActivityLog";
+import { Administration, AdministrationStart } from "./screens/Administration";
 import { AiHelp } from "./screens/AiHelp";
 import { Assessment } from "./screens/Assessment";
 import { AssessmentLayout } from "./screens/AssessmentLayout";
 import { Assessments } from "./screens/Assessments";
+import { Companies } from "./screens/Companies";
 import { Evidence } from "./screens/Evidence";
 import { EvidenceRecord } from "./screens/EvidenceRecord";
 import { Facts } from "./screens/Facts";
 import { Gaps } from "./screens/Gaps";
+import { Invitations } from "./screens/Invitations";
+import { Invite } from "./screens/Invite";
+import { KeyRecovery } from "./screens/KeyRecovery";
 import { Measure } from "./screens/Measure";
 import { NewAssessment } from "./screens/NewAssessment";
 import { OrganizationLayout } from "./screens/OrganizationLayout";
@@ -17,7 +23,10 @@ import { Organizations } from "./screens/Organizations";
 import { Products } from "./screens/Products";
 import { NewMeasure } from "./screens/NewMeasure";
 import { NewRequest } from "./screens/NewRequest";
+import { Notifications } from "./screens/Notifications";
+import { NotificationSettings } from "./screens/NotificationSettings";
 import { Passkeys } from "./screens/Passkeys";
+import { People } from "./screens/People";
 import { Report } from "./screens/Report";
 import { Reports } from "./screens/Reports";
 import { Requests } from "./screens/Requests";
@@ -139,6 +148,17 @@ function SignedIn({ onSignedOut }: { onSignedOut: () => void }) {
           <Route path="reviews" element={<Reviews />} />
           <Route path="reviews/:reviewId" element={<Review />} />
           <Route path="passkeys" element={<Passkeys />} />
+          <Route path="notifications" element={<Notifications />} />
+          <Route path="notifications/settings" element={<NotificationSettings />} />
+          <Route path="invitations" element={<Companies />} />
+          <Route path="administration" element={<Administration />}>
+            <Route index element={<AdministrationStart />} />
+            <Route path="people" element={<People />} />
+            <Route path="people/invite" element={<Invite />} />
+            <Route path="invitations" element={<Invitations />} />
+            <Route path="key-recovery" element={<KeyRecovery />} />
+            <Route path="activity" element={<ActivityLog />} />
+          </Route>
           <Route path="*" element={<NotFound />} />
         </Route>
       </Routes>
@@ -157,9 +177,34 @@ function NotFound() {
   );
 }
 
+/**
+ * How many notices are new. Asked again at every change of screen and on coming back to the tab, but
+ * not by a timer: that would keep the session of somebody alive who left.
+ */
+function useUnread() {
+  const { pathname } = useLocation();
+  const unread = useLoad<Schemas["UnreadNotifications"]>("/notifications/unread");
+  const { reload } = unread;
+  useEffect(() => {
+    reload();
+  }, [pathname, reload]);
+  useEffect(() => {
+    const back = () => {
+      if (document.visibilityState === "visible") reload();
+    };
+    document.addEventListener("visibilitychange", back);
+    return () => {
+      document.removeEventListener("visibilitychange", back);
+    };
+  }, [reload]);
+  const { count, more } = unread.status === "ready" ? unread.data : { count: 0, more: false };
+  return { text: count === 0 ? (more ? "some" : "") : `${String(count)}${more ? "+" : ""}`, reload };
+}
+
 function Frame({ onSignedOut }: { onSignedOut: () => void }) {
   const membership = useMembership();
   const [error, setError] = useState<ApiError>();
+  const unread = useUnread();
   const leave = async () => {
     try {
       await signOut();
@@ -180,6 +225,11 @@ function Frame({ onSignedOut }: { onSignedOut: () => void }) {
         <Link to="/organizations">Compliance AI Platform</Link>
         <nav aria-label="Yours">
           {may(membership, "decideReview") && <NavLink to="/reviews">Reviews</NavLink>}
+          <NavLink to="/notifications" end>
+            Notifications{unread.text && ` (${unread.text} new)`}
+          </NavLink>
+          {may(membership, "listAuditEvents") && <NavLink to="/administration">Administration</NavLink>}
+          <NavLink to="/invitations">My companies</NavLink>
           <NavLink to="/passkeys">My passkeys</NavLink>
         </nav>
         <p>
@@ -192,7 +242,7 @@ function Frame({ onSignedOut }: { onSignedOut: () => void }) {
       </header>
       <main id="content" tabIndex={-1}>
         {error && <Failure error={error} />}
-        <Outlet />
+        <Outlet context={unread.reload} />
       </main>
     </>
   );

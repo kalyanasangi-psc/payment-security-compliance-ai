@@ -88,6 +88,24 @@ class RolePermissionMatrixTest extends IntegrationTest {
             .asString();
   }
 
+  /** M5: everybody has their own notices; invitations name people outside the company. */
+  @Test
+  void noticesAreForEveryRoleAndInvitationsForAdministrators() {
+    for (String role : ROLES) {
+      Browser browser = Users.signIn(port, tenant, role).browser();
+      for (String path :
+          List.of(
+              "/api/v1/notifications",
+              "/api/v1/notifications/unread",
+              "/api/v1/notification-preferences")) {
+        assertThat(browser.get(path).statusCode()).as(role + " " + path).isEqualTo(200);
+      }
+      assertThat(browser.get("/api/v1/invitations").statusCode())
+          .as(role)
+          .isEqualTo("org_admin".equals(role) ? 200 : 403);
+    }
+  }
+
   @Test
   void eachRoleCanCallExactlyItsAllowedOperations() {
     Map<String, Function<Browser, Integer>> calls =

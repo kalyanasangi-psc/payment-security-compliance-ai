@@ -66,6 +66,15 @@ public enum Action {
       "listStepUpRecoveryRequests", Access.ROLES, Set.of(ORG_ADMIN), false),
   DECIDE_STEP_UP_RECOVERY("decideStepUpRecovery", Access.ROLES, Set.of(ORG_ADMIN), true),
   CANCEL_INVITATION("cancelInvitation", Access.ROLES, Set.of(ORG_ADMIN), false),
+  LIST_INVITATIONS("listInvitations", Access.ROLES, Set.of(ORG_ADMIN), false),
+  // Milestone M5: everybody's own notices.
+  LIST_NOTIFICATIONS("listNotifications", Access.ROLES, Roles.TENANT, false),
+  COUNT_UNREAD_NOTIFICATIONS("countUnreadNotifications", Access.ROLES, Roles.TENANT, false),
+  MARK_NOTIFICATION_READ("markNotificationRead", Access.ROLES, Roles.TENANT, false),
+  MARK_ALL_NOTIFICATIONS_READ("markAllNotificationsRead", Access.ROLES, Roles.TENANT, false),
+  GET_NOTIFICATION_PREFERENCES("getNotificationPreferences", Access.ROLES, Roles.TENANT, false),
+  UPDATE_NOTIFICATION_PREFERENCES(
+      "updateNotificationPreferences", Access.ROLES, Roles.TENANT, false),
   // Increment 1.4: packs the tenant is entitled to (FR-PACK-05).
   LIST_ENTITLED_PACKS("listEntitledPacks", Access.ROLES, Roles.TENANT, false),
   // Increment 1.3: assessments, guarded transitions, scope decisions, reviews (ADR-0025 am. 1).

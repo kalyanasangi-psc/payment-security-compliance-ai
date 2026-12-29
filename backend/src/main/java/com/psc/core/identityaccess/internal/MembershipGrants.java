@@ -136,6 +136,10 @@ class MembershipGrants {
     UUID idp = guest ? guestIdp(grant) : memberIdp(grant);
     StepUpVerifier.Verified verified =
         verifier.verify(new StepUpBinding("grantMembership", "memberships", "new", raw), stepUp);
+    identities.lockTenantAdministration(); // two administrators inviting the same person at once
+    if (identities.hasOpenInvitation(email)) {
+      throw ApiException.conflict("INVITATION_OPEN", "This person has an open invitation already");
+    }
     OffsetDateTime now = OffsetDateTime.now(clock);
     UUID invitation =
         identities.insertInvitation(
@@ -180,6 +184,7 @@ class MembershipGrants {
         verifier.verify(
             StepUpBinding.of("revokeMembership", "membership", membershipId.toString()), stepUp);
     identities.endMembership(membershipId);
+    identities.cancelInvitationsOf(target.userId(), currentUser());
     Map<String, String> details = new HashMap<>(verified.auditDetails());
     details.put(
         "sessionsRevoked",

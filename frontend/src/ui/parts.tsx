@@ -85,6 +85,7 @@ export function PagedList<T>(props: { pages: Pages<T>; empty: string; children: 
 export function TextField(props: {
   label: string;
   value: string;
+  type?: "text" | "email";
   maxLength?: number;
   onChange: (value: string) => void;
 }) {
@@ -94,7 +95,7 @@ export function TextField(props: {
       <label htmlFor={id}>{props.label}</label>
       <input
         id={id}
-        type="text"
+        type={props.type ?? "text"}
         required
         maxLength={props.maxLength ?? 200}
         autoComplete="off"
@@ -184,7 +185,15 @@ export function NumberField(props: { label: string; value: string; min?: number;
   );
 }
 
-export function DateField(props: { label: string; value: string; min?: string; max?: string; onChange: (value: string) => void }) {
+export function DateField(props: {
+  label: string;
+  value: string;
+  min?: string;
+  max?: string;
+  /** False for a filter. */
+  required?: boolean;
+  onChange: (value: string) => void;
+}) {
   const id = useId();
   return (
     <div className="field">
@@ -192,7 +201,7 @@ export function DateField(props: { label: string; value: string; min?: string; m
       <input
         id={id}
         type="date"
-        required
+        required={props.required ?? true}
         min={props.min}
         max={props.max}
         value={props.value}

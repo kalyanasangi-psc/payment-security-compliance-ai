@@ -8,6 +8,7 @@ import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.time.Duration;
 import java.time.OffsetDateTime;
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -106,6 +107,13 @@ public class ReviewStore {
         .param("id", id)
         .query((rs, n) -> row(rs))
         .optional();
+  }
+
+  public List<Row> findAll(Collection<UUID> ids) {
+    return jdbc.sql(COLUMNS + " WHERE id = ANY(CAST(:ids AS uuid[]))")
+        .param("ids", ids.toArray(UUID[]::new))
+        .query((rs, n) -> row(rs))
+        .list();
   }
 
   public Optional<Row> lock(UUID id) {

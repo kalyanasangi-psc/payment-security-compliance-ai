@@ -45,6 +45,12 @@ class RecordingEventConsumer implements EventConsumer {
           "tenant.provisioned",
           "identity_provider.domains_changed",
           "evidence.updated",
+          "evidence_request.assigned",
+          "evidence.refused",
+          "remediation.assigned",
+          "agent_run.stopped",
+          "reminder.due_soon",
+          "reminder.overdue",
           "remediation.completed");
 
   /** Failures still to inject, per event id. */

@@ -304,7 +304,7 @@ class SchemaGuardTest extends IntegrationTest {
    */
   private static final String OWNER_POLICY_TABLES =
       "(assessment|review_task|requirement_status|scope_decision|evidence_|agent_run"
-          + "|agent_tool_call|verification_result|agent_run_pending_cancel)";
+          + "|agent_tool_call|verification_result|agent_run_pending_cancel|remediation)";
 
   /**
    * Owner policies on assessment, review, evidence and agent-run tables reach every psc_owner
@@ -338,7 +338,9 @@ class SchemaGuardTest extends IntegrationTest {
             "fail_overdue_uploads",
             "claim_upload_cleanups",
             "complete_upload_cleanup",
-            "evidence_cleanup_backlog");
+            "evidence_cleanup_backlog",
+            // Due dates (V32): writes identifiers of due items into their own tenant's outbox.
+            "raise_due_reminders");
     List<String> inTenant =
         List.of(
             "enumerate_requirement_status",

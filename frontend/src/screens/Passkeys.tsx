@@ -1,9 +1,9 @@
 import { useState } from "react";
 import type { ApiError, Schemas } from "../api/client";
-import { asApiError, useLoad } from "../api/hooks";
+import { asApiError, useLoad, useSubmit } from "../api/hooks";
 import { addPasskey, removePasskey } from "../api/passkey";
 import { label } from "../ui/labels";
-import { Failure, Load, ScreenTitle, TextField } from "../ui/parts";
+import { Failure, Load, ScreenTitle, TextArea, TextField } from "../ui/parts";
 
 type Passkey = Schemas["WebAuthnCredential"];
 
@@ -104,10 +104,45 @@ export function Passkeys() {
                   Add a passkey
                 </button>
               </form>
+              {usable.length > 0 && <Lost />}
             </>
           );
         }}
       </Load>
     </>
+  );
+}
+
+/** For whoever cannot use any of their passkeys: an administrator has to allow a new one. */
+function Lost() {
+  const [reason, setReason] = useState("");
+  const [asked, setAsked] = useState(false);
+  const { submit, busy, error } = useSubmit("/me/step-up-recovery", () => {
+    setAsked(true);
+  });
+  return (
+    <details>
+      <summary>I lost my passkey</summary>
+      {asked ? (
+        <p role="status">
+          Your administrators were told. One of them will contact you to make sure that it is you. 24 hours after the
+          approval you can sign in and add a new passkey.
+        </p>
+      ) : (
+        <form
+          aria-label="I lost my passkey"
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (!busy) void submit({ reason: reason.trim() });
+          }}
+        >
+          <TextArea label="What happened?" maxLength={500} value={reason} onChange={setReason} />
+          {error && <Failure error={error} />}
+          <button type="submit" aria-disabled={busy}>
+            Ask for a new passkey
+          </button>
+        </form>
+      )}
+    </details>
   );
 }

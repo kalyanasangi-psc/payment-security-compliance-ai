@@ -10,6 +10,7 @@ import java.sql.SQLException;
 import java.sql.Types;
 import java.time.LocalDate;
 import java.time.OffsetDateTime;
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
@@ -128,6 +129,13 @@ public class RemediationStore {
         .param("id", id)
         .query((rs, n) -> measure(rs))
         .optional();
+  }
+
+  public List<Measure> findAll(Collection<UUID> ids) {
+    return jdbc.sql("SELECT * FROM remediation WHERE id = ANY(CAST(:ids AS uuid[]))")
+        .param("ids", ids.toArray(UUID[]::new))
+        .query((rs, n) -> measure(rs))
+        .list();
   }
 
   /** Row-locks a measure, after the version's shared lock and the requirement's row. */

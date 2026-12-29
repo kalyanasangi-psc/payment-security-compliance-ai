@@ -145,7 +145,18 @@ Pre-requisites still open: B-03 launch geography (needed for 1.7), ADR-0014 IaC 
 - Deleting the L3 branch after #18 closed #19 instead of retargeting it, because the repository does not delete merged branches automatically. The branch was restored, #19 reopened and retargeted to `main`, and its CI re-run passed before the merge.
 - For the later PRs, each next PR was retargeted to `main` before its base branch was deleted. All 1.7 branches are deleted.
 
-### Milestone M4 — AI assistance, part 2 (chat, scope, applicability): **In review (2026-12-29)**
+### Milestone M5 — Search, notifications, limits, administration, part 1 (notifications, administration): **In review (2026-12-29)**
+
+| Item | Result |
+|---|---|
+| Core | Module `notification` and V32 (only adds): notices for 11 kinds of events, reminders 3 days before and after a due date, email choices, emails written to a folder locally. New events for assigned requests and measures, refused files and ended AI runs. List of open invitations; activity log with filters and names |
+| Portal | "Notifications" with the number of new ones and email settings; "Administration" with people, invitations, lost passkeys and activity log; "My companies" to accept an invitation and enter another company; asking for a new passkey |
+| Tests | `NotificationTest`, `NoticeTextsTest`, additions to the membership, audit, step-up and role tests, `Administration.test.tsx`; `make local-check` covers notices, emails, inviting, accepting, entering and withdrawing in the browser. 7 deliberate faults (recipient not checked, access not checked on reading, file name in a notice, company name not checked, no hourly limit, email to an unverified domain, old invitation after a withdrawal) each turned a test red |
+| Security review | 0 critical, 0 high, 2 medium, 10 low. Both medium points are fixed: a withdrawn member could not come back by a new invitation; one company could flood an address or delay other companies' emails. The low points are fixed too, except: one item that cannot be announced would stop that hour's reminders (no known way to cause it), and reminders have no share per company |
+| Limits | Emails are not delivered before M8. A person's role cannot be edited, only withdrawn and granted again. Core's own operators have no screens yet. The number of new notices is asked for when the screen changes, not by a timer |
+| **Next** | Part 2: search, usage and limits |
+
+### Milestone M4 — AI assistance, part 2 (chat, scope, applicability): **Merged 2026-12-29 (PR #96, `05331ee`)**
 
 | Item | Result |
 |---|---|
@@ -156,7 +167,7 @@ Pre-requisites still open: B-03 launch geography (needed for 1.7), ADR-0014 IaC 
 | Tests | `CustomerChatTest`, `test_discovery.py`, `test_scoping.py`, `test_names.py`, `Facts.test.tsx`; injection (379 cases), leakage and outgoing-data gates now with the chat; 81 abuse cases; `make local-check` uses chat, facts and proposals in the browser. Ten deliberate faults (label from the model, quote not checked in Core or the AI service, rule check removed for scope or applicability, unconfirmed facts used, no DLP before storage, no short names, invented result, own words as a source) each turned a test red; two did so only after a test was made stricter |
 | Security review | `security-reviewer`: 0 critical, 1 high, 5 medium, 6 low. Fixed: H1 (exclusions could be approved after their facts changed), M1 and M2 (who may not approve), M3 (unexpected rule results), M4 (DLP for the chat), M5 and L1 (quotes), L2 (facts read once), L4 (limits), L5 (rejected proposals). Open: L3, a pack with very many component questions could exceed the tool's answer size; L6, stored request hashes of short chat texts could be guessed by somebody who can read the database. A second review of the fixes found nothing critical or high and confirmed H1, M1 to M3, M5 and L5 as closed; of its 7 points (1 medium, 6 lower) 6 are fixed: more wording in DLP, facts read once at completion, room for people's components, a warning when facts speak against a person's exclusion, reviews open although the pack failed its check, invisible characters in evidence quotes. Open: approving a migration while the assessment moves on can end in a deadlock that the database resolves and the client may retry. The last fixes had no third review |
 | Limits | Facts belong to one assessment version and are not carried over. If they change after an exclusion was approved, the assessment stops until they are corrected or a new version starts. DLP finds PINs and passwords in common wording only. "Applicable" and "in scope" take effect without a second person, because they follow from confirmed facts. No architecture model, no word-by-word display. Quality with the real model is still not measured |
-| **Next** | The measurement when the owner's key is there, then the plan for M5 |
+| **Next** | The measurement when the owner's key is there; M5 above |
 
 ### Milestone M4 — AI assistance, part 1 (evidence, judgements, second opinion): **Merged 2026-12-29 (PR #95, `09144af`)**
 

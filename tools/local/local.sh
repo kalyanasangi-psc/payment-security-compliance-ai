@@ -47,7 +47,7 @@ wipe() {
   docker volume rm "$NAME-db" >/dev/null 2>&1 || true
   # The key goes last: a database without its key cannot be used.
   [[ -z $(docker volume ls -q --filter "name=^$NAME-db\$") ]] || die "the volume $NAME-db could not be deleted"
-  rm -rf "$STATE/keys" "$STATE/packs" "$STATE/evidence" "$STATE/tls" "$STATE/upload.key" "$STATE/ai"
+  rm -rf "$STATE/keys" "$STATE/packs" "$STATE/evidence" "$STATE/tls" "$STATE/upload.key" "$STATE/ai" "$STATE/emails"
 }
 
 stop_programs() {
@@ -172,6 +172,7 @@ load_settings() {
   PSC_CRYPTO_LOCAL_KEY_FILE=$STATE/keys/data.key
   # The cleaned files only; originals are in another folder beside it.
   PSC_EVIDENCE_LOCALCONTENT_DIRECTORY=$STATE/evidence/evidence
+  PSC_NOTIFICATION_EMAIL_LOCALDIRECTORY=$STATE/emails
   PSC_PACKS_SOURCE_REGISTER=$ROOT/compliance-packs/source-register.json
   set +a
 }
@@ -349,7 +350,7 @@ start() {
 case $CMD in
   start)
     start
-    printf '\nReady: open http://localhost:5173 in Chrome, Edge or Firefox.\nLogs: %s. Ctrl+C stops.\n' "$STATE"
+    printf '\nReady: open http://localhost:5173 in Chrome, Edge or Firefox.\nLogs: %s. Emails: %s. Ctrl+C stops.\n' "$STATE" "$STATE/emails"
     while all_running; do sleep 2; done
     die "one of the programs stopped; see the logs in $STATE"
     ;;
