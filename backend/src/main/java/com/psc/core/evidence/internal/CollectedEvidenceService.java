@@ -70,13 +70,20 @@ class CollectedEvidenceService implements CollectedEvidence {
       VersionContext version =
           versions.current(r.assessmentId()).orElseThrow(ApiException::notFound);
       quotas.require(Quota.STORAGE, r.sizeBytes());
+      // Evidence of an earlier version of the assessment stays as it was.
+      UUID replaces =
+          Optional.ofNullable(r.replacesEvidenceId())
+              .flatMap(store::replaceable)
+              .filter(e -> e.assessmentVersionId().equals(version.versionId()))
+              .map(e -> r.replacesEvidenceId())
+              .orElse(null);
       UUID id = UUID.randomUUID();
       store.insertUpload(
           new NewUpload(
               id,
               r.assessmentId(),
               version.versionId(),
-              evidence.covering(r.requirementIds(), r.replacesEvidenceId(), version),
+              evidence.covering(r.requirementIds(), replaces, version),
               r.requestedBy(),
               EvidenceService.displayName(r.fileName()),
               JSON,
@@ -84,7 +91,7 @@ class CollectedEvidenceService implements CollectedEvidence {
               TenantContextHolder.require().tenantId() + "/" + id + "/" + UUID.randomUUID(),
               null,
               r.jobId(),
-              r.replacesEvidenceId()));
+              replaces));
       upload = store.findUpload(id).orElseThrow();
     } else if (!"created".equals(upload.stage()) || upload.sizeBytes() != r.sizeBytes()) {
       throw ApiException.conflict(
@@ -93,6 +100,15 @@ class CollectedEvidenceService implements CollectedEvidence {
     return target
         .presign(upload.objectKey(), upload.contentType(), upload.sizeBytes(), FORM_TTL)
         .fields();
+  }
+
+  @Override
+  public boolean awaited(UUID jobId) {
+    return store
+        .uploadOfJob(jobId)
+        .flatMap(store::findUpload)
+        .filter(u -> "created".equals(u.stage()))
+        .isPresent();
   }
 
   @Override

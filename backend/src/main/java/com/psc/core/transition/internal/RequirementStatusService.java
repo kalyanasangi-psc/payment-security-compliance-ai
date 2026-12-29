@@ -145,6 +145,13 @@ class RequirementStatusService implements RequirementStatuses, Guardrails {
               "GUARDRAIL_G12_EVIDENCE_OUTDATED",
               "The evidence is no longer sufficient for: " + String.join(", ", outdated)));
     }
+    List<String> replaced = store.concludedOnReplacedEvidence(versionId);
+    if (!replaced.isEmpty()) {
+      blockers.add(
+          new Violation(
+              "GUARDRAIL_G12_EVIDENCE_REPLACED",
+              "Conclude again, the evidence was replaced: " + String.join(", ", replaced)));
+    }
     return blockers.stream().map(Violation::asMap).toList();
   }
 }

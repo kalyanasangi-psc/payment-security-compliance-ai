@@ -133,6 +133,11 @@ class ConnectionService {
     if (Catalogue.JENKINS.equals(provider) && credential.indexOf(':') < 1) {
       throw Catalogue.invalid("For Jenkins enter user name, colon and API token");
     }
+    // Both become part of the evidence for good, so nothing prohibited may be in them.
+    if (!DlpRuleset.packaged().scrub(address.baseUrl()).equals(address.baseUrl())
+        || !DlpRuleset.packaged().scrub(resource).equals(resource)) {
+      throw Catalogue.invalid("The address or name holds a number or key that must not be stored");
+    }
     UUID id = UUID.randomUUID();
     store.insert(
         new Connection(

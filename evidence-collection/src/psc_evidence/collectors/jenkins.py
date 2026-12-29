@@ -26,6 +26,8 @@ from psc_evidence.net.client import SafeClient, SourceError
 
 JOBS = 100
 STEP_JOBS = 40
+# Jenkins leaves these out without saying so.
+LIMITS = "Jobs that the connected user may not see are not listed"
 _RUN = "lastCompletedBuild[number,result,timestamp]"
 _FIELDS = f"name,_class,disabled,{_RUN}"
 
@@ -79,7 +81,7 @@ def _list_jobs(client: SafeClient, resource: str, findings: Findings) -> None:
                 "lastRunDay": _day(run.get("timestamp")),
             }
         )
-    findings.data = {"jobs": jobs}
+    findings.data = {"jobs": jobs, "limits": LIMITS}
 
 
 def _steps(client: SafeClient, resource: str, findings: Findings) -> None:
@@ -104,7 +106,7 @@ def _steps(client: SafeClient, resource: str, findings: Findings) -> None:
         read.append({"job": name, "lastRun": number(run.get("number")), "steps": steps})
     if jobs and not read:
         return
-    findings.data = {"jobs": read}
+    findings.data = {"jobs": read, "limits": LIMITS}
 
 
 class Jenkins:

@@ -137,9 +137,12 @@ def _merged_changes(client: SafeClient, resource: str, findings: Findings) -> No
     branch = _main_branch(client, resource)
     repository = _repository(resource)
     query = {"state": "closed", "base": branch, "sort": "updated", "direction": "desc", "per_page": "100"}
-    listed = optional(client.get([*repository, "pulls"], query), "merged changes", findings)
+    answer = client.get([*repository, "pulls"], query)
+    listed = optional(answer, "merged changes", findings)
     if listed is None:
         return
+    if _more(answer):
+        findings.missing("closed changes before the latest 100", "too_many")
     merged = [p for p in records(listed) if p.get("merged_at") and number(p.get("number")) is not None]
     merged.sort(key=lambda p: str(p["merged_at"]), reverse=True)
     changes: list[dict[str, Any]] = []
@@ -152,6 +155,9 @@ def _merged_changes(client: SafeClient, resource: str, findings: Findings) -> No
             findings.missing(f"reviews of change {change['number']}", "too_many")
             continue
         author = record(change.get("user") or {}).get("id")
+        if author is None:  # an account that is gone: nobody can say who approved whose change
+            findings.missing(f"author of change {change['number']}", "unknown")
+            continue
         head = record(change.get("head") or {}).get("sha")
         latest: dict[object, dict[str, Any]] = {}
         for review in records(reviews):  # oldest first
@@ -161,7 +167,7 @@ def _merged_changes(client: SafeClient, resource: str, findings: Findings) -> No
         approving = [
             r
             for person, r in latest.items()
-            if r["state"] == "APPROVED" and person is not None and author is not None and person != author
+            if r["state"] == "APPROVED" and person is not None and person != author
         ]
         changes.append(
             {

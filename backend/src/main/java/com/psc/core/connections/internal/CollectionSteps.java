@@ -202,7 +202,9 @@ class CollectionSteps {
   @Transactional
   public void fail(UUID jobId, String error, PipelineCaller caller) {
     Job job = store.lockJob(jobId).orElseThrow(ApiException::notFound);
-    if (!Set.of("claimed", "checking").contains(job.status())) {
+    // Once the file has arrived, its checks decide how the job ends.
+    if (!"claimed".equals(job.status())
+        && !("checking".equals(job.status()) && evidence.awaited(jobId))) {
       throw refused();
     }
     end(jobId, error, caller);

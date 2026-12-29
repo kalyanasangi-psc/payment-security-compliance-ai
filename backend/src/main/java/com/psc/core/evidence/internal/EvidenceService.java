@@ -102,7 +102,7 @@ class EvidenceService {
       throw ApiException.conflict("VERSION_IMMUTABLE", "The assessment version is closed");
     }
     if (replacesEvidenceId != null) {
-      requireReplaceable(replacesEvidenceId, assessmentId, context, me);
+      requireReplaceable(replacesEvidenceId, version, context, me);
     }
     List<String> requirements = covering(requirementIds, replacesEvidenceId, version);
     List<Map<String, String>> unknown = new ArrayList<>();
@@ -180,13 +180,18 @@ class EvidenceService {
   }
 
   private void requireReplaceable(
-      UUID evidenceId, UUID assessmentId, TenantContext context, UUID me) {
+      UUID evidenceId, VersionContext version, TenantContext context, UUID me) {
     EvidenceStore.Replaceable current =
         store
             .replaceable(evidenceId)
-            .filter(r -> r.assessmentId().equals(assessmentId))
+            .filter(r -> r.assessmentId().equals(version.assessmentId()))
             .filter(r -> !onlyContributes(context) || store.contributed(evidenceId, me))
             .orElseThrow(ApiException::notFound);
+    if (!current.assessmentVersionId().equals(version.versionId())) {
+      throw ApiException.conflict(
+          "EVIDENCE_OF_EARLIER_VERSION",
+          "This evidence belongs to an earlier version of the assessment; upload the file as new");
+    }
     // Its next version would be trusted less, and the next collection would replace that one again.
     if ("automatic".equals(current.collectionMethod())) {
       throw ApiException.conflict(

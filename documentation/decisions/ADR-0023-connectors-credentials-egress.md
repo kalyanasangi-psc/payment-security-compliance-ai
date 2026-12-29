@@ -41,7 +41,7 @@
 - **Outgoing requests** go through one module (`psc_evidence.net`) that does what the proxy will do: HTTPS only, only the host of the connection, one look-up whose address is then used, no redirects, limits for size, time and number. The forbidden addresses of point 3 are a versioned file. **Difference to point 3:** no separate proxy yet, so a mistake in this module is not caught by a second barrier.
 - **Practice servers** on this machine are the only exception, by exact address and port, and only in the profiles `local` and `test`; otherwise neither Core nor the collector starts.
 - **What is read.** Settings, results and counts as a small JSON file, never source code, build logs, job configuration, or names and addresses of people. What could not be read is listed as not read, never as missing. The file goes through the same virus scan, parser and DLP as an upload.
-- **Limits.** One job at a time and ten an hour per connection. After three failures in a row a connection pauses and the administrators are told. `psc.collection.enabled` switches everything off.
+- **Limits.** One job at a time and ten an hour per connection. After three failures in a row a connection pauses and the administrators are told; trouble on our side does not count. The company with the fewest recent runs goes first. `psc.collection.enabled` switches everything off.
 - **AI.** What comes from a real system is not given to a real model, neither as text nor in search results; its source name is left out. Only invented data is approved for it (ADR-0004).
 
 **Consequences.** Local use is possible now. Before the first customer: proxy, GitHub App, own tasks for the collector. Alternative considered: start with the proxy (one more service, without use on one machine).

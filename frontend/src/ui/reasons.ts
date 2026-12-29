@@ -38,6 +38,8 @@ const TEXTS: Record<string, string> = {
   GUARDRAIL_G12_BLOCKED_TEST_SATISFIED: "A satisfied requirement has a test that could not be done.",
   GUARDRAIL_G12_EVIDENCE_OUTDATED:
     "The evidence of a satisfied requirement is no longer enough, for example because it is too old by now. Check the requirements again.",
+  GUARDRAIL_G12_EVIDENCE_REPLACED:
+    "There is newer evidence than the one a result rests on. Conclude these requirements again.",
   GUARDRAIL_G13_RESTRICTED_VOCABULARY: "The text must not claim a certification or official compliance.",
   GUARDRAIL_G14_CORE_ONLY_DIMENSION: "This value is set by the platform only.",
   GUARDRAIL_G14_BLOCKED_TEST: "A test for this requirement could not be done.",
@@ -53,6 +55,7 @@ const TEXTS: Record<string, string> = {
   EVIDENCE_SUPERSEDED: "There is a newer version of this file. Load the page again and check it.",
   EVIDENCE_CHANGED: "The stored file is not the one that was checked, so it is not shown. Tell your administrator.",
   EVIDENCE_IS_COLLECTED: "The platform reads this evidence itself. Collect it again under Connections instead.",
+  EVIDENCE_OF_EARLIER_VERSION: "This evidence belongs to an earlier version of the assessment. Upload the file as new evidence.",
   COLLECTION_OFF: "Reading from connected systems is switched off on this platform.",
   COLLECTION_RUNNING: "This connection is being used. Wait until it is done.",
   CONNECTION_NOT_READY: "Check the connection first, or continue it if it is paused.",

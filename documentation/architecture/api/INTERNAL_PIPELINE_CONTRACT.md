@@ -229,7 +229,8 @@ later stage reports get `UPLOAD_TERMINAL`.
 | `POST /internal/collections/{jobId}/checked` | `{"lease", "collectorVersion"}` | the connection works |
 | `POST /internal/collections/{jobId}/failed` | `{"lease", "reason"}` | `reason`: `access_refused`, `not_found`, `rate_limited`, `source_unavailable`, `address_forbidden`, `unexpected_answer`, `too_large`, `upload_failed`, `internal_error` |
 
-A call with another lease, or after the job ended, is refused with 409 `JOB_ENDED`. The file itself is then reported by
+An unknown job, another lease or a lease that ran out (after five minutes) gives 404 `UNKNOWN_JOB`. A job that
+ended, or whose file has arrived, refuses with 409 `JOB_ENDED`; from then on the checks of the file decide. The file itself is then reported by
 scanner, parser and DLP like every upload. The scanner's report must fit the checksum the collector announced.
 
 ## 3. Identity-to-operation matrix

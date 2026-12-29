@@ -53,7 +53,7 @@ function state(c: Connection): string {
 export function Connections() {
   const { organizationId, productId = "" } = useParams();
   const membership = useMembership();
-  const connections = useLoad<{ items: Connection[] }>(`/connections?productId=${encodeId(productId)}`);
+  const connections = useLoad<Connection[]>(`/connections?productId=${encodeId(productId)}`);
   const providers = useLoad<Schemas["ConnectionProviders"]>("/connection-providers");
   const [adding, setAdding] = useState(false);
   return (
@@ -66,7 +66,7 @@ export function Connections() {
       <Load of={providers}>
         {({ items: known }) => (
           <Load of={connections}>
-            {({ items }) => (
+            {(items) => (
               <>
                 {items.length === 0 && <p>Nothing is connected yet.</p>}
                 {items.map((c) => (
@@ -111,7 +111,7 @@ export function Connections() {
 /** Where a notice about a connection leads. */
 export function OneConnection() {
   const { connectionId } = useParams();
-  const connections = useLoad<{ items: Connection[] }>("/connections");
+  const connections = useLoad<Connection[]>("/connections");
   const providers = useLoad<Schemas["ConnectionProviders"]>("/connection-providers");
   return (
     <>
@@ -119,7 +119,7 @@ export function OneConnection() {
       <Load of={providers}>
         {({ items: known }) => (
           <Load of={connections}>
-            {({ items }) => {
+            {(items) => {
               const found = items.find((c) => c.connectionId === connectionId);
               if (!found) return <p>This connection was deleted, or you have no access to it.</p>;
               return <ConnectionPanel connection={found} providers={known} changed={connections.reload} />;

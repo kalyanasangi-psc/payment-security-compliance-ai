@@ -1,5 +1,5 @@
 -- Milestone M6, part 1: connections to a customer's systems, automatic collection of evidence, and new versions
--- of evidence (FR-COL-01/02/08, ADR-0023 amendment 2, ADR-0010 amendment 17). Adds tables, columns and triggers;
+-- of evidence (FR-COL-01/02/08, ADR-0023 amendment 2, ADR-0010 amendment 19). Adds tables, columns and triggers;
 -- nothing existing changes, so the earlier program runs with it. It cannot create collected evidence, but reads it.
 --
 -- Enforced here, independently of the Java code:
@@ -10,8 +10,11 @@
 --   * A connection runs one job at a time. A job moves only forward and ends once; whatever ends its upload ends
 --     the job too.
 --   * Three failures in a row pause a connection, which is announced.
---   * An upload that replaces evidence makes the next version of exactly that evidence, in the same assessment.
---   * Whoever created the connection cannot record what its evidence shows, like the person who had it collected.
+--   * An upload that replaces evidence makes the next version of exactly that evidence, in the same version of the
+--     assessment; a file cannot replace what was collected.
+--   * Whoever created the connection or ever set what it collects cannot record what its evidence shows, like the
+--     person who had it collected.
+--   * A conclusion keeps which versions of the evidence it was made on.
 --   * The collector learns a job's tenant only through collection_job_tenant, and only while it holds the job.
 --
 -- Rollback (forward-only; a later migration would): set every schedule to 'manual', then drop the triggers, functions,
@@ -64,6 +67,8 @@ CREATE TABLE evidence_collection_plan (
   evidence_id      uuid,
   -- Answers for what the plan collects: the person who set it up or last changed it.
   created_by       uuid NOT NULL REFERENCES app_user (id),
+  -- Everybody who ever did (kept by a trigger); none of them judges the evidence.
+  planners         uuid[] NOT NULL DEFAULT '{}',
   created_at       timestamptz NOT NULL DEFAULT now(),
   row_version      bigint NOT NULL DEFAULT 1,
   UNIQUE (tenant_id, id),
@@ -114,6 +119,7 @@ CREATE UNIQUE INDEX evidence_collection_job_one ON evidence_collection_job (tena
   WHERE status IN ('queued', 'claimed', 'checking');
 CREATE INDEX evidence_collection_job_queue ON evidence_collection_job (created_at)
   WHERE status IN ('queued', 'claimed');
+CREATE INDEX evidence_collection_job_recent ON evidence_collection_job (tenant_id, lease_until);
 CREATE INDEX evidence_collection_job_list ON evidence_collection_job (tenant_id, connection_id, created_at DESC, id DESC);
 
 DO $$
@@ -169,6 +175,10 @@ BEGIN
        OR (NOT OLD.active AND NEW.active) THEN
       RAISE EXCEPTION 'psc:collection_plan_invalid';
     END IF;
+    NEW.planners := CASE WHEN NEW.created_by = ANY (OLD.planners) THEN OLD.planners
+                         ELSE array_append(OLD.planners, NEW.created_by) END;
+  ELSE
+    NEW.planners := ARRAY[NEW.created_by];
   END IF;
   -- The assessment is about the environment the connection belongs to.
   IF NEW.active AND NOT EXISTS (SELECT 1 FROM connection c
@@ -214,18 +224,26 @@ CREATE TRIGGER evidence_collection_job_check BEFORE INSERT OR UPDATE ON evidence
 CREATE FUNCTION settle_connection() RETURNS trigger LANGUAGE plpgsql SET search_path = psc, pg_temp AS $$
 DECLARE
   v_paused boolean;
+  -- Our own trouble is no reason to pause a customer's connection.
+  v_counts integer := CASE WHEN NEW.error IN ('collector_not_running', 'collector_lost', 'upload_failed',
+    'not_finished', 'not_received_in_time', 'not_finished_in_time') THEN 0 ELSE 1 END;
 BEGIN
+  -- The file of a run that failed before it arrived is not awaited any more.
+  IF NEW.status = 'failed' AND OLD.status = 'checking' THEN
+    UPDATE evidence_upload u SET stage = 'failed', failed_at = now(), failure_reason = NEW.error
+      WHERE u.tenant_id = NEW.tenant_id AND u.collection_job_id = NEW.id AND u.stage = 'created';
+  END IF;
   IF NEW.status = 'succeeded' THEN
     UPDATE connection c SET failures = 0, last_error = NULL, row_version = c.row_version + 1,
         status = 'verified', verified_at = coalesce(c.verified_at, now())
       WHERE c.tenant_id = NEW.tenant_id AND c.id = NEW.connection_id AND c.status <> 'revoked';
   ELSIF NEW.error NOT IN ('assessment_closed', 'access_ended', 'requirement_not_assessed', 'connection_revoked',
       'quota_reached', 'plan_ended') THEN
-    UPDATE connection c SET failures = c.failures + 1, last_error = NEW.error, row_version = c.row_version + 1,
+    UPDATE connection c SET failures = c.failures + v_counts, last_error = NEW.error, row_version = c.row_version + 1,
         status = CASE WHEN NEW.plan_id IS NULL AND c.status = 'pending_verification' THEN 'failed' ELSE c.status END,
-        paused = c.paused OR c.failures >= 2
+        paused = c.paused OR c.failures + v_counts >= 3
       WHERE c.tenant_id = NEW.tenant_id AND c.id = NEW.connection_id AND c.status <> 'revoked'
-      RETURNING c.failures = 3 INTO v_paused;
+      RETURNING c.failures = 3 AND v_counts = 1 INTO v_paused;
     IF v_paused THEN
       PERFORM announce_event(NEW.tenant_id, 'connection.paused', 'connection', NEW.connection_id, '[]'::jsonb);
     END IF;
@@ -268,9 +286,14 @@ BEGIN
         AND p.assessment_id = NEW.assessment_id AND j.requested_by = NEW.uploaded_by) THEN
     RAISE EXCEPTION 'psc:evidence_upload_mismatch';
   END IF;
+  -- Evidence of an earlier version of the assessment stays as it was.
   IF NEW.replaces_evidence_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM evidence_record r
+      JOIN evidence_version v ON v.tenant_id = r.tenant_id AND v.evidence_id = r.id
+        AND v.version_no = r.current_version_no
+      JOIN evidence_upload u ON u.tenant_id = v.tenant_id AND u.id = v.upload_id
       WHERE r.tenant_id = NEW.tenant_id AND r.id = NEW.replaces_evidence_id
-        AND r.assessment_id = NEW.assessment_id) THEN
+        AND r.assessment_id = NEW.assessment_id AND u.version_id = NEW.version_id
+        AND (NEW.collection_job_id IS NOT NULL OR v.collection_method <> 'automatic')) THEN
     RAISE EXCEPTION 'psc:evidence_upload_mismatch';
   END IF;
   RETURN NEW;
@@ -335,13 +358,31 @@ BEGIN
       JOIN evidence_upload u ON u.tenant_id = v.tenant_id AND u.id = v.upload_id
       JOIN evidence_collection_job j ON j.tenant_id = u.tenant_id AND j.id = u.collection_job_id
       JOIN connection c ON c.tenant_id = j.tenant_id AND c.id = j.connection_id
-      WHERE v.tenant_id = NEW.tenant_id AND v.id = NEW.evidence_version_id AND c.created_by = NEW.recorded_by) THEN
+      JOIN evidence_collection_plan p ON p.tenant_id = j.tenant_id AND p.id = j.plan_id
+      WHERE v.tenant_id = NEW.tenant_id AND v.id = NEW.evidence_version_id
+        AND (c.created_by = NEW.recorded_by OR NEW.recorded_by = ANY (p.planners))) THEN
     RAISE EXCEPTION 'psc:evidence_reading_own';
   END IF;
   RETURN NEW;
 END $$;
 CREATE TRIGGER evidence_reading_connection BEFORE INSERT ON evidence_reading
   FOR EACH ROW EXECUTE FUNCTION check_evidence_reading_connection();
+
+-- ---------- What a conclusion was made on ----------
+-- The evidence versions that counted when it was made. Null: made before this migration, when evidence had one version.
+ALTER TABLE status_proposal ADD COLUMN evidence_versions uuid[];
+CREATE FUNCTION note_evidence_versions() RETURNS trigger LANGUAGE plpgsql SET search_path = psc, pg_temp AS $$
+BEGIN
+  NEW.evidence_versions := ARRAY(SELECT v.id FROM evidence_mapping m
+    JOIN evidence_version v ON v.tenant_id = m.tenant_id AND v.id = m.evidence_version_id
+    JOIN evidence_record r ON r.tenant_id = v.tenant_id AND r.id = v.evidence_id
+      AND r.current_version_no = v.version_no
+    WHERE m.tenant_id = NEW.tenant_id AND m.version_id = NEW.version_id AND m.requirement_id = NEW.requirement_id
+    ORDER BY v.id);
+  RETURN NEW;
+END $$;
+CREATE TRIGGER status_proposal_evidence BEFORE INSERT ON status_proposal
+  FOR EACH ROW WHEN (NEW.dimension = 'finding') EXECUTE FUNCTION note_evidence_versions();
 
 -- ---------- The queue ----------
 -- Queues what is due. A connection that is busy, paused or not checked is left for the next time.
@@ -376,21 +417,24 @@ BEGIN
   RETURN v_count;
 END $$;
 
--- Hands the oldest waiting job to a collector for five minutes. Returns no tenant and nothing about the job.
+-- Hands a waiting job to a collector for five minutes: of the tenant that had the fewest runs in the last hour, so
+-- that nobody's many or slow jobs hold up the others, the oldest. Returns no tenant and nothing about the job.
 CREATE FUNCTION claim_collection_job() RETURNS TABLE (job_id uuid, job_lease uuid)
 LANGUAGE sql SECURITY DEFINER SET search_path = psc, pg_temp AS $$
   UPDATE evidence_collection_job j SET status = 'claimed', lease = gen_random_uuid(),
       lease_until = now() + interval '5 minutes'
     WHERE j.id = (SELECT q.id FROM evidence_collection_job q JOIN tenant t ON t.id = q.tenant_id
       WHERE q.status = 'queued' AND t.status = 'active'
-      ORDER BY q.created_at LIMIT 1 FOR UPDATE OF q SKIP LOCKED)
+      ORDER BY (SELECT count(*) FROM evidence_collection_job x WHERE x.tenant_id = q.tenant_id
+          AND x.lease_until > now() - interval '55 minutes'), q.created_at
+      LIMIT 1 FOR UPDATE OF q SKIP LOCKED)
     RETURNING j.id, j.lease
 $$;
 
 CREATE FUNCTION collection_job_tenant(p_job uuid, p_lease uuid) RETURNS uuid
 LANGUAGE sql STABLE SECURITY DEFINER SET search_path = psc, pg_temp AS $$
   SELECT j.tenant_id FROM evidence_collection_job j JOIN tenant t ON t.id = j.tenant_id
-   WHERE j.id = p_job AND j.lease = p_lease AND t.status = 'active'
+   WHERE j.id = p_job AND j.lease = p_lease AND j.lease_until > now() AND t.status = 'active'
 $$;
 
 -- A collector that disappeared, also before it sent its file, or a job nobody took for an hour. A job whose file

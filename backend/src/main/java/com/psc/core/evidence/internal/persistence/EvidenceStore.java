@@ -12,6 +12,7 @@ import java.time.OffsetDateTime;
 import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import java.util.function.Supplier;
 import org.springframework.dao.DataAccessException;
@@ -109,7 +110,16 @@ public class EvidenceStore {
 
   /** One accepted evidence version mapped to a requirement (for evidence facts). */
   public record Support(
-      UUID evidenceId, boolean current, String trustLevel, UUID collectedBy, UUID connectedBy) {}
+      UUID evidenceId,
+      boolean current,
+      String trustLevel,
+      UUID collectedBy,
+      Set<UUID> connectedBy) {
+
+    public Support {
+      connectedBy = Set.copyOf(connectedBy);
+    }
+  }
 
   private static final String UPLOAD_COLUMNS =
       "SELECT id, assessment_id, version_id, requirement_ids, uploaded_by, file_name, content_type,"
@@ -560,7 +570,9 @@ public class EvidenceStore {
   public List<Support> support(UUID versionId, String requirementId) {
     return jdbc.sql(
             "SELECT v.evidence_id, v.version_no = r.current_version_no AS current, v.trust_level,"
-                + " v.collected_by, c.created_by AS connected_by FROM evidence_mapping m"
+                + " v.collected_by,"
+                + ReadingStore.CONNECTED_BY
+                + " FROM evidence_mapping m"
                 + " JOIN evidence_version v ON v.tenant_id = m.tenant_id"
                 + "   AND v.id = m.evidence_version_id"
                 + " JOIN evidence_record r ON r.tenant_id = v.tenant_id AND r.id = v.evidence_id"
@@ -575,7 +587,7 @@ public class EvidenceStore {
                 rs.getBoolean("current"),
                 rs.getString("trust_level"),
                 rs.getObject("collected_by", UUID.class),
-                rs.getObject("connected_by", UUID.class)))
+                ReadingStore.connectedBy(rs)))
         .list();
   }
 

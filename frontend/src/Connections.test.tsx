@@ -68,12 +68,13 @@ const job = (changes: object = {}) => ({
   ...changes,
 });
 const items = (...all: object[]) => ({ json: { items: all, nextCursor: null } });
+const list = (...all: object[]) => ({ json: all });
 const PAGE = `/organizations/${ORG}/products/p-1/connections`;
 const LIST = "GET /connections?productId=p-1";
 
 function portal(role: string, routes: Parameters<typeof core>[1] = {}) {
   return core(role, {
-    [LIST]: items(connection()),
+    [LIST]: list(connection()),
     "GET /connection-providers": PROVIDERS,
     "GET /connections/c-1/plans": items(plan()),
     "GET /connections/c-1/jobs?limit=5": items(job()),
@@ -98,7 +99,7 @@ describe("connections", () => {
   it("connects a system with a passkey that does not cover the token", async () => {
     let made = false;
     const calls = portal("security_manager", {
-      [LIST]: () => (made ? items(connection({ status: "pending_verification", verifiedAt: null })) : items()),
+      [LIST]: () => (made ? list(connection({ status: "pending_verification", verifiedAt: null })) : list()),
       ...challenge,
       "POST /connections": () => {
         made = true;
@@ -142,7 +143,7 @@ describe("connections", () => {
   });
 
   it("asks for the address of a Jenkins server", async () => {
-    portal("org_admin", { [LIST]: items() });
+    portal("org_admin", { [LIST]: list() });
     passkeys();
     open(PAGE);
     fireEvent.click(await screen.findByRole("button", { name: "Connect a system" }));
@@ -216,7 +217,7 @@ describe("connections", () => {
     let paused = true;
     let deleted = false;
     const calls = portal("org_admin", {
-      "GET /connections": () => (deleted ? items() : items(connection({ paused, lastError: "access_refused" }))),
+      "GET /connections": () => (deleted ? list() : list(connection({ paused, lastError: "access_refused" }))),
       "GET /connections/c-1/jobs?limit=5": items(job({ status: "failed", error: "rate_limited", capability: null })),
       "PUT /connections/c-1/pause": () => {
         paused = false;

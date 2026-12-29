@@ -330,7 +330,7 @@ class EvidenceReadingService {
               item.versionNo(),
               item.fileName(),
               item.trustLevel(),
-              me.equals(item.collectedBy()) || me.equals(item.connectedBy()),
+              me.equals(item.collectedBy()) || item.connectedBy().contains(me),
               item.createdAt().toInstant().toString(),
               repair.isEmpty() || repair.get().counts(item.evidenceId(), item.createdAt()),
               readings.stream()

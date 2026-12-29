@@ -500,6 +500,63 @@ class EvidenceReadingTest extends IntegrationTest {
     assertThat(completionBlockers()).contains("GUARDRAIL_G12_EVIDENCE_OUTDATED");
   }
 
+  /** Newer evidence: also a conclusion it would still support has to be made again (M6 review). */
+  @Test
+  void aConclusionOnReplacedEvidenceBlocksTheCompletionUntilItIsMadeAgain() throws Exception {
+    applies("SDS-1.2");
+    UUID evidence = evidence("SDS-1.2");
+    String code = "GUARDRAIL_G12_EVIDENCE_REPLACED";
+    recorded(world.assessor, evidence, performed(1, true));
+    assertThat(judge("SDS-1.2", evidence)).isEqualTo("sufficient");
+    ok(propose(world.assessor, "SDS-1.2", "finding", "satisfied", evidence));
+    assertThat(concluded()).doesNotContain(code);
+    replaced(evidence);
+    assertThat(concluded()).contains(code);
+    // Recording what the new version shows takes a satisfied conclusion back, also if it fits.
+    recorded(world.assessor2, evidence, performed(2, true));
+    assertThat(requirement(world.assessor, assessmentId, "SDS-1.2").path("finding").asString())
+        .isNotEqualTo("satisfied");
+
+    // A failure stays until somebody concludes again.
+    recorded(world.assessor2, evidence, performed(2, false));
+    ok(propose(world.assessor, "SDS-1.2", "finding", "not_satisfied", evidence));
+    assertThat(concluded()).doesNotContain(code);
+    replaced(evidence);
+    recorded(world.assessor2, evidence, performed(3, false));
+    assertThat(concluded()).contains(code);
+    ok(propose(world.assessor, "SDS-1.2", "finding", "not_satisfied", evidence));
+    assertThat(concluded()).doesNotContain(code);
+  }
+
+  private static Map<String, Object> performed(int version, boolean value) {
+    Map<String, Object> body = performed(TODAY, value);
+    body.put("evidenceVersion", version);
+    return body;
+  }
+
+  private void replaced(UUID evidence) {
+    HttpResponse<String> response =
+        EvidenceFlow.replace(world.manager, assessmentId, evidence, "SDS-1.2");
+    assertThat(response.statusCode()).as(response.body()).isEqualTo(201);
+    UUID upload = UUID.fromString(Json.read(response.body()).path("uploadId").asString());
+    assertThat(EvidenceFlow.readable(intake, world.tenant.id(), upload, CLEANED))
+        .isEqualTo(evidence);
+  }
+
+  /** What would block the completion, asked in the state in which it is asked. */
+  private List<String> concluded() {
+    String before =
+        Fixtures.text(
+            "SELECT lifecycle_state FROM psc.assessment_version WHERE assessment_id = ?::uuid",
+            assessmentId);
+    String set =
+        "UPDATE psc.assessment_version SET lifecycle_state = ? WHERE assessment_id = ?::uuid";
+    Fixtures.exec(set, "final_review", assessmentId);
+    List<String> blockers = completionBlockers();
+    Fixtures.exec(set, before, assessmentId);
+    return blockers;
+  }
+
   private List<String> completionBlockers() {
     return ok(world.manager.browser().get("/api/v1/assessments/" + assessmentId + "/progress"))
         .path("nextSteps")

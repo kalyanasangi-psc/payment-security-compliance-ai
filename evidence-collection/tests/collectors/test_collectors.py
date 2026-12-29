@@ -242,6 +242,22 @@ def test_reviews_that_cannot_be_read_do_not_count_as_missing(github: Source) -> 
     assert found["notRead"] == [{"part": "reviews of change 12", "reason": "no_permission"}]
 
 
+def test_changes_without_a_known_author_are_not_counted_as_unapproved(github: Source) -> None:
+    pulls = copy.deepcopy(github.data.github["demo-shop/payments"]["pulls"])
+    next(p for p in pulls if p["number"] == 12)["user"] = None
+    edit(github, "pulls", pulls)
+    found = github.read("github.merged_changes")
+    assert (found["data"]["changesLookedAt"], found["data"]["withoutApproval"]) == (2, 0)
+    assert found["notRead"] == [{"part": "author of change 12", "reason": "unknown"}]
+
+
+def test_more_closed_changes_than_looked_at_are_named(github: Source) -> None:
+    pull = copy.deepcopy(github.data.github["demo-shop/payments"]["pulls"][0])
+    edit(github, "pulls", [pull] * 101)
+    parts = [n["part"] for n in github.read("github.merged_changes")["notRead"]]
+    assert "closed changes before the latest 100" in parts
+
+
 def test_access_counts_all_pages(github: Source) -> None:
     assert github.read("github.access")["data"] == {
         "peoplePerLevel": {"admin": 1, "maintain": 1, "write": 2},

@@ -537,7 +537,20 @@ class CollectionTest extends PipelineHttpTest {
                     "procedureTypes", List.of("configuration_evidence"),
                     "answers", Map.of("encrypted", true)));
     String path = "/api/v1/evidence/records/" + evidence + "/readings";
-    for (Actor a : List.of(both, collects)) {
+    // Somebody else changed the plan and later the first person again: both had a part.
+    Actor planned = world.actor("compliance_manager", "internal_assessor");
+    ok(plan(planned, id, assessmentId, "manual", "SDS-1.1"));
+    ok(plan(world.manager2, id, assessmentId, "manual", "SDS-1.1"));
+    for (Actor a : List.of(both, collects, planned)) {
+      assertThat(
+              ok(a.browser()
+                      .get(
+                          "/api/v1/assessments/" + assessmentId + "/requirements/SDS-1.1/evidence"))
+                  .path("items")
+                  .get(0)
+                  .path("contributedByMe")
+                  .asBoolean())
+          .isTrue();
       HttpResponse<String> own = a.browser().post(path, reading);
       assertThat(own.statusCode()).as(own.body()).isIn(403, 409, 422);
       assertThat(own.body()).contains("OWN");
@@ -617,8 +630,119 @@ class CollectionTest extends PipelineHttpTest {
         job.path("jobId").asString());
     Fixtures.count("SELECT psc.expire_collection_jobs(100)");
     assertThat(latest(security, id).path("error").asString()).isEqualTo("collector_lost");
-    assertThat(code(result(job, "late"), 409)).isEqualTo("JOB_ENDED");
+    assertThat(code(result(job, "late"), 404)).isEqualTo("UNKNOWN_JOB");
+    // Our own trouble does not count against the connection, however often.
+    for (int i = 0; i < 3; i++) {
+      started(start(world.manager2, id, plan));
+      Fixtures.exec(
+          "UPDATE psc.evidence_collection_job SET lease_until = now() - interval '1 second'"
+              + " WHERE id = ?::uuid",
+          claim().path("jobId").asString());
+      Fixtures.count("SELECT psc.expire_collection_jobs(100)");
+      assertThat(latest(security, id).path("error").asString()).isEqualTo("collector_lost");
+    }
+    assertThat(
+            Fixtures.count(
+                "SELECT failures FROM psc.connection WHERE id = ?::uuid AND NOT paused", id))
+        .isZero();
     started(start(world.manager2, id, plan));
+  }
+
+  @Test
+  void aLeaseEndsAfterItsTime() throws Exception {
+    String id = verified();
+    started(start(world.manager2, id, planned(id, "manual")));
+    JsonNode job = claim();
+    Fixtures.exec(
+        "UPDATE psc.evidence_collection_job SET lease_until = now() - interval '1 second'"
+            + " WHERE id = ?::uuid",
+        job.path("jobId").asString());
+    assertThat(code(result(job, "late"), 404)).isEqualTo("UNKNOWN_JOB");
+  }
+
+  @Test
+  void aFileThatWasNotSentIsNotAwaitedAnyMore() throws Exception {
+    String id = verified();
+    String plan = planned(id, "manual");
+    started(start(world.manager2, id, plan));
+    JsonNode lost = claim();
+    status(result(lost, "one"), 200);
+    status(post(lost, "failed", body("reason", "upload_failed")), 200);
+    String stage = "SELECT stage FROM psc.evidence_upload WHERE id = ?";
+    assertThat(Fixtures.text(stage, uploadOf(lost))).isEqualTo("failed");
+
+    // The file arrived after all: from then on its checks decide.
+    started(start(world.manager2, id, plan));
+    JsonNode job = claim();
+    status(result(job, "two"), 200);
+    intake.received(uploadOf(job), EvidenceFlow.sha256("two"), 3);
+    assertThat(code(post(job, "failed", body("reason", "upload_failed")), 409))
+        .isEqualTo("JOB_ENDED");
+    assertThat(latest(security, id).path("status").asString()).isEqualTo("checking");
+  }
+
+  @Test
+  void aCompanyWithManyRunsDoesNotHoldUpAnother() throws Exception {
+    String busy = verified();
+    String plan = planned(busy, "manual");
+    collect(busy, plan, "one");
+    AssessmentWorld other =
+        new AssessmentWorld(port, java.nio.file.Files.createTempDirectory("other"), "sds-1");
+    Actor theirs = other.actor("security_manager");
+    ObjectNode body = (ObjectNode) Passkey.json().readTree(connectionBody());
+    body.put("environmentId", other.environmentId);
+    String waiting = status(connect(theirs, body.toString()), 201).path("connectionId").asString();
+    started(start(world.manager2, busy, plan)); // asked first
+    started(theirs.browser().post("/api/v1/connections/" + waiting + "/verification", "{}"));
+    String first = claim().path("jobId").asString();
+    assertThat(
+            Fixtures.uuid(
+                "SELECT connection_id FROM psc.evidence_collection_job WHERE id = ?::uuid", first))
+        .isEqualTo(UUID.fromString(waiting));
+  }
+
+  @Test
+  void anAddressOrNameWithProhibitedDataIsRefused() {
+    ObjectNode body = (ObjectNode) Passkey.json().readTree(connectionBody());
+    body.put("provider", "jenkins");
+    body.put("baseUrl", "https://jenkins.example.test");
+    body.put("credential", "synthetic:" + TOKEN);
+    body.put("resource", "folder 4111 1111 1111 1111");
+    assertThat(code(connect(security, body.toString()), 400)).isEqualTo("INVALID_REQUEST");
+    body.put("resource", "folder");
+    body.put("baseUrl", "https://jenkins.example.test/4111111111111111");
+    assertThat(code(connect(security, body.toString()), 400)).isEqualTo("INVALID_REQUEST");
+  }
+
+  /** Results of an earlier version of the assessment keep the evidence they rest on. */
+  @Test
+  void evidenceOfAnEarlierVersionOfTheAssessmentIsNotReplaced() throws Exception {
+    String id = verified();
+    String plan = planned(id, "manual");
+    UUID collected = collect(id, plan, "one");
+    UUID uploaded =
+        EvidenceFlow.accept(
+            intake, world.tenant.id(), EvidenceFlow.upload(world.manager, assessmentId, "SDS-1.2"));
+    HttpResponse<String> asked =
+        world
+            .manager
+            .browser()
+            .post("/api/v1/assessments/" + assessmentId + "/versions", "{\"reason\":\"Again\"}");
+    String review = status(asked, 202).path("reviewId").asString();
+    ok(AssessmentWorld.decide(world.manager2, review, "approve"));
+
+    assertThat(code(EvidenceFlow.replace(world.manager, assessmentId, uploaded, "SDS-1.2"), 409))
+        .isEqualTo("EVIDENCE_OF_EARLIER_VERSION");
+    UUID next = collect(id, plan, "two");
+    assertThat(next).isNotEqualTo(collected);
+    for (UUID kept : List.of(collected, uploaded)) {
+      assertThat(
+              Fixtures.count(
+                  "SELECT current_version_no FROM psc.evidence_record WHERE id = ?", kept))
+          .isEqualTo(1);
+    }
+    // From here on the new evidence gets the versions.
+    assertThat(collect(id, plan, "three")).isEqualTo(next);
   }
 
   @Test
