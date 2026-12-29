@@ -18,7 +18,7 @@ from support.pki import CORE_SUBJECT, TestCa
 from support.world import World, build_world
 
 from psc_ai_orchestrator import testing
-from psc_ai_orchestrator.gateway.budget import BudgetLedger, Budgets
+from psc_ai_orchestrator.gateway.budget import BudgetLedger, Budgets, Reserved
 from psc_ai_orchestrator.gateway.schemas import ToolRequest
 from psc_ai_orchestrator.graphs.common import Limits, LocalRefusalError, model_arguments
 from psc_ai_orchestrator.runtime import config as config_module
@@ -253,7 +253,7 @@ def test_a_refused_verification_result_fails_the_run() -> None:
 
 def test_budget_reservations_are_atomic_and_settle_conservatively() -> None:
     ledger = BudgetLedger(Budgets(per_run_tokens=1000, per_assessment_tokens=10_000))
-    granted: list[bool] = []
+    granted: list[Reserved | None] = []
     barrier = threading.Barrier(20)
 
     def reserve() -> None:
@@ -265,8 +265,9 @@ def test_budget_reservations_are_atomic_and_settle_conservatively() -> None:
         t.start()
     for t in threads:
         t.join()
-    assert granted.count(True) == 10 and ledger.used("t") == 1000
-    ledger.settle("t", "a", 100, 0)  # a call reporting nothing is settled by the caller's estimate,
+    reserved = [g for g in granted if g is not None]
+    assert len(reserved) == 10 and ledger.used("t") == 1000
+    ledger.settle(reserved[0], 0)  # a call reporting nothing is settled by the caller's estimate,
     assert ledger.used("t") == 900  # never below what the caller passes as actual
     with pytest.raises(ValueError):
         ledger.reserve("t", "a", -1)
@@ -281,6 +282,9 @@ def test_missing_usage_is_counted_by_estimate() -> None:
 
     class NoUsage:
         model_id = "no-usage"
+
+        def cost_micros(self, input_tokens: int, output_tokens: int) -> int:
+            return 0
 
         def invoke(self, request: AdapterRequest) -> AdapterResponse:
             answer = FakeLlm().invoke(request)

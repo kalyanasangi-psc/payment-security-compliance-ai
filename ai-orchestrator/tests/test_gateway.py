@@ -183,6 +183,9 @@ class _Down:
     def __init__(self) -> None:
         self.calls = 0
 
+    def cost_micros(self, input_tokens: int, output_tokens: int) -> int:
+        return 0
+
     def invoke(self, request: AdapterRequest) -> AdapterResponse:
         self.calls += 1
         raise AdapterUnavailableError("throttled")
@@ -207,10 +210,10 @@ def test_trace_records_identifiers_only() -> None:
 def test_bedrock_is_disabled_until_b03() -> None:
     with pytest.raises(BedrockDisabledError):
         BedrockConverse("anthropic.claude", "eu-west-1")
-    request = AdapterRequest("m", "SYSTEM", (), 10, 0.0, {})
+    request = AdapterRequest("m", "SYSTEM", (), 10, {})
     from psc_ai_orchestrator.gateway.types import AdapterMessage
 
-    request = AdapterRequest("m", "SYSTEM", (AdapterMessage("user", "DATA"),), 10, 0.0, {})
+    request = AdapterRequest("m", "SYSTEM", (AdapterMessage("user", "DATA"),), 10, {})
     body = BedrockConverse.converse_request("m", request)
     assert body["system"] == [{"text": "SYSTEM"}]
     assert "DATA" not in json.dumps(body["system"])

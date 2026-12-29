@@ -25,6 +25,7 @@ from psc_ai_orchestrator.gateway.budget import BudgetLedger
 from psc_ai_orchestrator.gateway.prompts import PromptRegistry
 from psc_ai_orchestrator.gateway.render import render_parts
 from psc_ai_orchestrator.gateway.schemas import TASK_SCHEMAS
+from psc_ai_orchestrator.gateway.spend import SpendFileError
 from psc_ai_orchestrator.gateway.types import (
     AdapterMessage,
     AdapterRequest,
@@ -44,7 +45,8 @@ UNAVAILABLE_ATTEMPTS = 3
 
 
 def _estimate(texts: list[str]) -> int:
-    return sum(len(t) for t in texts) // 4 + 1
+    """Deliberately high: identifiers, digits and other scripts take more tokens than prose."""
+    return sum(len(t.encode()) for t in texts) // 2 + 1
 
 
 def _clean_message(text: str) -> str:
@@ -82,10 +84,16 @@ class Gateway:
         return self._ledger.used(thread_id)
 
     def complete(
-        self, request: GatewayRequest, output: type[T], *, stop: threading.Event | None = None
+        self,
+        request: GatewayRequest,
+        output: type[T],
+        *,
+        stop: threading.Event | None = None,
+        observe: Callable[[TraceRecord], None] | None = None,
     ) -> GatewayResponse[T]:
-        """``stop`` is the calling execution's stop flag (ADR-0003 amendment 2): checked before every
-        attempt, repair and retry, so a stopped execution spends no further model budget."""
+        """``observe`` receives the record of the call, whatever its outcome. ``stop`` is the calling
+        execution's stop flag (ADR-0003 amendment 2): checked before every attempt, repair and retry, so
+        a stopped execution spends no further model budget."""
         if TASK_SCHEMAS.get(request.task_type) is not output:
             raise GatewayError("OUTPUT_INVALID")
         started = time.monotonic()
@@ -95,7 +103,7 @@ class Gateway:
         rendered = render_parts(request.parts, self._prompts)
         messages = [AdapterMessage("user", _clean_message(rendered.text))]
         schema = output.model_json_schema()
-        usage_in = usage_out = 0
+        usage_in = usage_out = cost = attempts = 0
         model_version = ""
         outcome = "OUTPUT_INVALID"
         try:
@@ -105,15 +113,22 @@ class Gateway:
                     raise GatewayStoppedError("STOPPED")
                 estimate_in = _estimate([system_prompt.text, *(m.text for m in messages)])
                 worst = estimate_in + request.max_tokens
-                if not self._ledger.reserve(request.thread_id, request.assessment_version_id, worst):
-                    outcome = "BUDGET_EXCEEDED"
+                worst_cost = self._adapter.cost_micros(estimate_in, request.max_tokens)
+                try:
+                    reserved = self._ledger.reserve(
+                        request.thread_id, request.assessment_version_id, worst, worst_cost
+                    )
+                except (OSError, SpendFileError) as e:
+                    _LOG.error("no model call without the spending file: %s", type(e).__name__)
+                    reserved = None
+                if reserved is None:
                     raise GatewayError("BUDGET_EXCEEDED")
+                attempts = attempt + 1
                 adapter_request = AdapterRequest(
                     model_id=self._adapter.model_id,
                     system=system_prompt.text,
                     messages=tuple(messages),
                     max_tokens=request.max_tokens,
-                    temperature=request.temperature,
                     output_schema=schema,
                 )
                 self._audit(
@@ -125,18 +140,26 @@ class Gateway:
                     response = self._invoke(adapter_request, stop)
                 except GatewayError:
                     # The provider may have billed a failed call: the reservation stands.
-                    self._ledger.settle(request.thread_id, request.assessment_version_id, worst, worst)
+                    usage_in += estimate_in
+                    usage_out += request.max_tokens
+                    cost += worst_cost
                     raise
                 model_version = response.model_version
-                # Missing or under-reported usage never counts as less than our own estimate.
-                used_in = max(response.input_tokens, estimate_in)
-                used_out = max(response.output_tokens, _estimate([response.text]))
+                # Missing usage counts as our own estimate, which is high.
+                used_in = response.input_tokens or estimate_in
+                used_out = max(response.output_tokens, len(response.text) // 4 + 1)
+                used_cost = self._adapter.cost_micros(used_in, used_out)
                 usage_in += used_in
                 usage_out += used_out
-                self._ledger.settle(
-                    request.thread_id, request.assessment_version_id, worst, used_in + used_out
+                cost += used_cost
+                self._ledger.settle(reserved, used_in + used_out, used_cost)
+                if response.stop == "refused":
+                    raise GatewayError("MODEL_REFUSED")
+                if response.stop == "truncated":
+                    raise GatewayError("OUTPUT_INVALID")  # a second try would be cut off as well
+                problems = (
+                    self._problems(response.text, output) if response.stop == "complete" else "incomplete"
                 )
-                problems = self._problems(response.text, output)
                 if isinstance(problems, BaseModel):
                     outcome = "ok"
                     return GatewayResponse(
@@ -147,7 +170,7 @@ class Gateway:
                         prompt_digest=system_prompt.digest,
                         usage_in=usage_in,
                         usage_out=usage_out,
-                        cost_micros=0,
+                        cost_micros=cost,
                         latency_ms=int((time.monotonic() - started) * 1000),
                         attempts=attempt + 1,
                         withheld_units=rendered.withheld,
@@ -161,23 +184,25 @@ class Gateway:
             outcome = e.code
             raise
         finally:
-            self._trace.record(
-                TraceRecord(
-                    thread_id=request.thread_id,
-                    assessment_version_id=request.assessment_version_id,
-                    task_type=request.task_type,
-                    prompt_version=system_prompt.ref,
-                    prompt_digest=system_prompt.digest,
-                    model=self._adapter.model_id,
-                    model_version=model_version,
-                    usage_in=usage_in,
-                    usage_out=usage_out,
-                    attempts=len(messages),
-                    outcome=outcome,
-                    latency_ms=int((time.monotonic() - started) * 1000),
-                    withheld_units=rendered.withheld,
-                )
+            record = TraceRecord(
+                thread_id=request.thread_id,
+                assessment_version_id=request.assessment_version_id,
+                task_type=request.task_type,
+                prompt_version=system_prompt.ref,
+                prompt_digest=system_prompt.digest,
+                model=self._adapter.model_id,
+                model_version=model_version,
+                usage_in=usage_in,
+                usage_out=usage_out,
+                attempts=attempts,
+                outcome=outcome,
+                latency_ms=int((time.monotonic() - started) * 1000),
+                withheld_units=rendered.withheld,
+                cost_micros=cost,
             )
+            self._trace.record(record)
+            if observe is not None:
+                observe(record)
 
     def _invoke(self, request: AdapterRequest, stop: threading.Event | None = None) -> AdapterResponse:
         for attempt in range(UNAVAILABLE_ATTEMPTS):
@@ -187,8 +212,10 @@ class Gateway:
                     raise GatewayStoppedError("STOPPED")
             try:
                 return self._adapter.invoke(request)
-            except AdapterUnavailableError:
+            except AdapterUnavailableError as e:
                 _LOG.warning("model unavailable (attempt %d)", attempt + 1)
+                if not e.retry:
+                    break
         raise GatewayError("MODEL_UNAVAILABLE")
 
     @staticmethod

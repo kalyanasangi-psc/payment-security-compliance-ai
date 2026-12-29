@@ -83,6 +83,9 @@ class FakeLlm:
     def model_id(self) -> str:
         return self._model_id
 
+    def cost_micros(self, input_tokens: int, output_tokens: int) -> int:
+        return 0
+
     def invoke(self, request: AdapterRequest) -> AdapterResponse:
         hold = self.hold
         if hold is not None:

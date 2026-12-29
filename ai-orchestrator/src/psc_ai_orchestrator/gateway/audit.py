@@ -49,6 +49,7 @@ class TraceRecord:
     outcome: str
     latency_ms: int
     withheld_units: int
+    cost_micros: int = 0
 
 
 class TraceSink:

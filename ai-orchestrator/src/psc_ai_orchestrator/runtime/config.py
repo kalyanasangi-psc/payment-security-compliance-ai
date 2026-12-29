@@ -4,6 +4,8 @@ Refusals at start-up:
 * ``model.adapter = "bedrock"``: the Bedrock adapter is disabled until B-03 (ADR-0004 amendment).
 * ``model.adapter = "fake"`` outside the ``local`` and ``test`` profiles: until B-03 a production
   service has no model and therefore refuses to start.
+* ``model.adapter = "anthropic"`` outside the same profiles, without a private key file or without the
+  file that counts what is spent, or with a monthly limit above the approved one.
 * ``checkpoints.mode = "memory"``, a generated KEK or a missing OBO verification key outside the
   ``local`` and ``test`` profiles; a KEK or password file (and, outside local/test, a TLS private
   key) readable by group or others.
@@ -18,6 +20,8 @@ from typing import Literal
 
 from cryptography import x509
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
+
+from psc_ai_orchestrator.gateway.adapters.anthropic_api import PRICES
 
 
 class ConfigError(ValueError):
@@ -66,9 +70,16 @@ class Checkpoints(_Section):
 
 
 class Model(_Section):
-    adapter: Literal["fake", "bedrock"] = "fake"
+    adapter: Literal["fake", "anthropic", "bedrock"] = "fake"
     fake_mode: Literal["scripted", "adversarial"] = "scripted"
     fake_script: Path | None = None
+    # Claude through Anthropic's API (ADR-0004 amendment 2): local and test profiles only.
+    model_id: str = "claude-opus-5-5"
+    key_file: Path | None = None
+    # The money spent this month and the tokens per assessment; every program of this machine that
+    # calls a model names the same file.
+    spend_file: Path | None = None
+    monthly_limit_usd: int = Field(default=50, ge=1, le=50)
 
 
 class LimitsConfig(_Section):
@@ -98,6 +109,8 @@ _PATH_KEYS = {
     "password_file",
     "kek_file",
     "fake_script",
+    "key_file",
+    "spend_file",
     "ready_file",
 }
 
@@ -139,6 +152,17 @@ def validate(config: Config) -> None:
             "the fake model is allowed only in the local and test profiles; "
             "production has no model until B-03"
         )
+    if config.model.adapter == "anthropic":
+        if not relaxed:
+            raise ConfigError(
+                "Anthropic's API is allowed only in the local and test profiles, with synthetic data "
+                "(ADR-0004 amendment 2)"
+            )
+        if config.model.key_file is None or config.model.spend_file is None:
+            raise ConfigError("model.key_file and model.spend_file are required for Anthropic's API")
+        if config.model.model_id not in PRICES:
+            raise ConfigError("model.model_id is not an approved model")
+        private_file(config.model.key_file)
     if config.checkpoints.mode == "memory" and not relaxed:
         raise ConfigError("in-memory checkpoints are allowed only in the local and test profiles")
     if config.checkpoints.mode == "postgres":

@@ -41,8 +41,8 @@ class GatewayRequest:
     thread_id: str
     tenant_id: str
     assessment_version_id: str
-    max_tokens: int = 1500
-    temperature: float = 0.0
+    # Thinking counts towards it, so an answer of a few hundred words needs far more than its length.
+    max_tokens: int = 16_000
 
 
 @dataclass(frozen=True, slots=True)
@@ -59,8 +59,11 @@ class AdapterRequest:
     system: str
     messages: tuple[AdapterMessage, ...]
     max_tokens: int
-    temperature: float
     output_schema: dict[str, object] = field(hash=False, compare=False)
+
+
+# Why the model stopped: only a complete answer is read.
+Stop = Literal["complete", "refused", "truncated", "invalid"]
 
 
 @dataclass(frozen=True, slots=True)
@@ -69,6 +72,7 @@ class AdapterResponse:
     input_tokens: int
     output_tokens: int
     model_version: str
+    stop: Stop = "complete"
 
 
 @dataclass(frozen=True, slots=True)
@@ -92,7 +96,7 @@ class GatewayStoppedError(Exception):
 
 
 class GatewayError(Exception):
-    """A stable code: OUTPUT_INVALID, BUDGET_EXCEEDED, DLP_REFUSED, MODEL_UNAVAILABLE."""
+    """A stable code: OUTPUT_INVALID, BUDGET_EXCEEDED, DLP_REFUSED, MODEL_REFUSED, MODEL_UNAVAILABLE."""
 
     def __init__(self, code: str) -> None:
         super().__init__(code)
@@ -100,4 +104,9 @@ class GatewayError(Exception):
 
 
 class AdapterUnavailableError(Exception):
-    """Timeout or throttling at the provider (retried with backoff, at most 3 attempts)."""
+    """No answer from the provider. With ``retry`` (throttling, a server error) the gateway tries again
+    with backoff, at most 3 times; without it the call may have been charged or cannot succeed."""
+
+    def __init__(self, reason: str, *, retry: bool = True) -> None:
+        super().__init__(reason)
+        self.retry = retry
