@@ -377,6 +377,7 @@ async function concluded(browser, manager, assessor, contributor) {
       ["Is the requirement satisfied?", "Finding", "Satisfied", "Assessor review required"],
     ]) {
       const panel = page.getByRole("form", { name: form });
+      await panel.waitFor(); // count() does not wait for the page
       // Unchanged since the last time, so it is not offered.
       const offered = await panel.getByLabel(field).locator("option", { hasText: new RegExp(`^${value}$`) }).count();
       if (offered === 0) continue;
@@ -465,6 +466,9 @@ async function concluded(browser, manager, assessor, contributor) {
   await openAssessment(manager);
   await manager.getByText("Satisfied: 3").waitFor();
   await accessible(manager, "completion");
+  // The scanner report decides nothing by itself; leaving it aside is said openly.
+  await manager.getByText("SDS-2.2: 1 file").waitFor();
+  await manager.getByLabel("Complete the assessment without them.").check();
   await button(manager, "Confirm with your passkey").click();
   await manager.getByText("Internal review completed").first().waitFor();
   await button(manager, "Ask for a new version…").waitFor();
