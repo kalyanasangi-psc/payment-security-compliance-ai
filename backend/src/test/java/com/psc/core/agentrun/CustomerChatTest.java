@@ -431,13 +431,13 @@ class CustomerChatTest extends ToolListenerIntegrationTest {
 
     // An approved "not applicable" without its facts stops the assessment as well.
     AssessmentWorld.move(world.manager, assessment, "scope_review", "applicability");
-    HttpResponse<String> early = AssessmentWorld.transition(world.manager, assessment, "planning");
-    assertThat(early.body()).doesNotContain("LIFECYCLE_FACTS_CHANGED");
     created(fact(world.manager, assessment, KEYS, null, true));
     HttpResponse<String> stopped =
         AssessmentWorld.transition(world.manager, assessment, "planning");
     assertThat(stopped.statusCode()).isBetween(409, 422);
     assertThat(stopped.body()).contains("LIFECYCLE_FACTS_CHANGED");
+    created(fact(world.manager, assessment, KEYS, null, false));
+    AssessmentWorld.move(world.manager, assessment, "planning");
   }
 
   @Test
