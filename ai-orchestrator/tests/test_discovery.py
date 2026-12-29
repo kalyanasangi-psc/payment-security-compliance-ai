@@ -44,6 +44,10 @@ def _notes(world: World) -> list[tuple[str, str | None, Any, str]]:
     return [(f.fact, f.component, f.value, f.label) for f in world.a.version.facts]
 
 
+def _tried(world: World) -> bool:
+    return any(c.tool == "save_customer_facts" for c in world.core.calls)
+
+
 def _found(world: World, message: str, **change: Any) -> dict[str, Any]:
     note = {"fact": STORES, "component": None, "value": True, "source": message, "quote": "demo data: yes"}
     return {"discovery": {"facts": [{**note, **change}], "reply": "Noted."}}
@@ -95,6 +99,8 @@ def test_an_unknown_answer_is_kept_and_not_asked_again(world: World) -> None:
     "change",
     [
         {"quote": "We store everything."},
+        {"quote": "yes"},
+        {"quote": "tores demo data: yes"},
         {"fact": "environment.other"},
         {"value": 1},
         {"component": "Vault"},
@@ -109,6 +115,7 @@ def test_a_note_that_does_not_hold_is_dropped(world: World, change: dict[str, An
     message = world.core.say(world.a.version, "Stores demo data: yes")
     _discover(world, script=_found(world, message, **change))
     assert _notes(world) == []
+    assert not _tried(world)  # Core would refuse it too
 
 
 def test_the_assistants_own_words_are_no_source(world: World) -> None:
@@ -119,6 +126,7 @@ def test_the_assistants_own_words_are_no_source(world: World) -> None:
     world.core.say(world.a.version, "Hello")
     _discover(world, script=_found(world, own.message_id))
     assert _notes(world) == []
+    assert not _tried(world)  # Core would refuse it too
 
 
 @pytest.mark.parametrize(

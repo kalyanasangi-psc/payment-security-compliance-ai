@@ -1,6 +1,6 @@
 {
   "schema": "psc-dlp-ruleset/1",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Versioned DLP recogniser set (ADR-0010 amendment 1). One definition for every unit: the Python engine applies all rules; Core log scrubbing applies the rules marked logScrub. Patterns use the subset shared by Python re and java.util.regex, with bounded quantifiers only.",
   "rules": [
     {
@@ -31,7 +31,7 @@
       "id": "cvv.keyword",
       "category": "cvv",
       "action": "redact",
-      "pattern": "(?i)(?<![A-Za-z0-9_.-])[A-Za-z0-9_.-]{0,128}?(?:cvv2|cvc2|cvv|cvc|csc|cid|card[ _-]?verification(?:[ _-]?(?:value|code))?|security[ _-]?code)(?:[_.-][A-Za-z0-9_.-]{0,40}|(?-i:[A-Z])[A-Za-z0-9_.-]{0,40})?[\"']?[ \\t]{0,4}[:=]?[ \\t]{0,4}[\"']?([0-9]{3,4})(?![0-9])",
+      "pattern": "(?i)(?<![A-Za-z0-9_.-])[A-Za-z0-9_.-]{0,128}?(?:cvv2|cvc2|cvv|cvc|csc|cid|card[ _-]?verification(?:[ _-]?(?:value|code))?|security[ _-]?code)(?:[_.-][A-Za-z0-9_.-]{0,40}|(?-i:[A-Z])[A-Za-z0-9_.-]{0,40})?[\"']?[ \\t]{0,4}(?:[:=]|(?:is|was)[ \\t])?[ \\t]{0,4}[\"']?([0-9]{3,4})(?![0-9])",
       "group": 1,
       "logScrub": true
     },
@@ -39,7 +39,7 @@
       "id": "pin.clear",
       "category": "pin",
       "action": "reject",
-      "pattern": "(?i)(?<![A-Za-z0-9_.-])(?![A-Za-z0-9_.-]{0,140}?(?:(?<![A-Za-z0-9])(?:retry|retries|timeout|attempt|attempts|count|length|len|max|min|policy|expiry|ttl|size|spin)|(?-i:(?:Retry|Retries|Timeout|Attempt|Attempts|Count|Length|Len|Max|Min|Policy|Expiry|Ttl|Size|Spin)))(?-i:(?![a-z0-9])))[A-Za-z0-9_.-]{0,128}?(?:pin|pin[ _-]?code|pin[ _-]?number)(?:[_.-][A-Za-z0-9_.-]{0,40}|(?-i:[A-Z])[A-Za-z0-9_.-]{0,40})?[\"']?[ \\t]{0,4}[:=][ \\t]{0,4}[\"']?([0-9]{4,12})(?![0-9])",
+      "pattern": "(?i)(?<![A-Za-z0-9_.-])(?![A-Za-z0-9_.-]{0,140}?(?:(?<![A-Za-z0-9])(?:retry|retries|timeout|attempt|attempts|count|length|len|max|min|policy|expiry|ttl|size|spin)|(?-i:(?:Retry|Retries|Timeout|Attempt|Attempts|Count|Length|Len|Max|Min|Policy|Expiry|Ttl|Size|Spin)))(?-i:(?![a-z0-9])))[A-Za-z0-9_.-]{0,128}?(?:pin|pin[ _-]?code|pin[ _-]?number)(?:[_.-][A-Za-z0-9_.-]{0,40}|(?-i:[A-Z])[A-Za-z0-9_.-]{0,40})?[\"']?[ \\t]{0,4}(?:[:=]|(?:is|was)[ \\t])[ \\t]{0,4}[\"']?([0-9]{4,12})(?![0-9])",
       "group": 1,
       "logScrub": true
     },

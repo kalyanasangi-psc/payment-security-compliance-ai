@@ -4,12 +4,15 @@ import com.psc.core.discovery.internal.FactStates.Known;
 import com.psc.core.discovery.internal.persistence.DiscoveryStore;
 import com.psc.core.discovery.internal.persistence.DiscoveryStore.FactRow;
 import com.psc.core.transition.CustomerFacts;
-import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.TreeMap;
 import java.util.TreeSet;
 import java.util.UUID;
+import java.util.function.Predicate;
+import java.util.stream.Collectors;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
@@ -36,20 +39,34 @@ class ConfirmedFacts implements CustomerFacts {
 
   @Override
   @Transactional(propagation = Propagation.MANDATORY)
-  public ObjectNode component(UUID versionId, String component) {
-    return confirmed(store.facts(versionId), Objects.requireNonNull(component));
+  public Map<String, ObjectNode> components(UUID versionId) {
+    List<FactRow> all = store.facts(versionId);
+    Map<String, ObjectNode> facts = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
+    all.stream()
+        .map(FactRow::component)
+        .filter(Objects::nonNull)
+        .distinct()
+        .forEach(c -> facts.put(c, confirmed(all, c)));
+    return facts;
   }
 
   @Override
   @Transactional(propagation = Propagation.MANDATORY)
   public Set<UUID> environmentDeclarants(UUID versionId) {
-    return declarants(store.facts(versionId), null);
+    return declarants(versionId, Objects::isNull);
   }
 
   @Override
   @Transactional(propagation = Propagation.MANDATORY)
   public Set<UUID> componentDeclarants(UUID versionId, String component) {
-    return declarants(store.facts(versionId), Objects.requireNonNull(component));
+    return declarants(versionId, component::equalsIgnoreCase);
+  }
+
+  private Set<UUID> declarants(UUID versionId, Predicate<String> component) {
+    return store.facts(versionId).stream()
+        .filter(r -> r.recordedBy() != null && component.test(r.component()))
+        .map(FactRow::recordedBy)
+        .collect(Collectors.toSet());
   }
 
   private ObjectNode confirmed(List<FactRow> all, String component) {
@@ -61,15 +78,6 @@ class ConfirmedFacts implements CustomerFacts {
       }
     }
     return facts;
-  }
-
-  private static Set<UUID> declarants(List<FactRow> all, String component) {
-    Set<UUID> people = new HashSet<>();
-    for (String fact : names(all, component)) {
-      FactStates.lastOfPerson(rows(all, fact, component))
-          .ifPresent(r -> people.add(r.recordedBy()));
-    }
-    return people;
   }
 
   private static Set<String> names(List<FactRow> all, String component) {

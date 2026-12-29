@@ -411,6 +411,20 @@ public class StatusStore {
         .optional();
   }
 
+  /** Requirements that are not applicable where the last proposal of that came from the AI. */
+  public List<String> notApplicableByAi(UUID versionId) {
+    return jdbc.sql(
+            "SELECT s.requirement_id FROM requirement_status s WHERE s.version_id = :v"
+                + " AND s.applicability = 'not_applicable' AND 'ai' = (SELECT p.source"
+                + " FROM status_proposal p WHERE p.version_id = s.version_id"
+                + " AND p.requirement_id = s.requirement_id AND p.dimension = 'applicability'"
+                + " AND p.proposed_value = 'not_applicable' AND p.source <> 'review'"
+                + " ORDER BY p.created_at DESC LIMIT 1) ORDER BY s.requirement_id")
+        .param("v", versionId)
+        .query(String.class)
+        .list();
+  }
+
   public Optional<String> proposalRationale(UUID proposalId) {
     return jdbc.sql("SELECT rationale FROM status_proposal WHERE id = :id")
         .param("id", proposalId)

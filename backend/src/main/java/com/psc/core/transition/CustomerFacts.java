@@ -1,5 +1,6 @@
 package com.psc.core.transition;
 
+import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import tools.jackson.databind.node.ObjectNode;
@@ -14,10 +15,16 @@ public interface CustomerFacts {
   /** The {@code environment} facts of a version by name. */
   ObjectNode environment(UUID versionId);
 
-  /** The {@code component} facts of one component by name. */
-  ObjectNode component(UUID versionId, String component);
+  /**
+   * The {@code component} facts by name of the component, whatever its capitals. A name nobody
+   * recorded a fact about is not in it.
+   */
+  Map<String, ObjectNode> components(UUID versionId);
 
-  /** Who declared the facts in force; they do not approve what rests on them (G15). */
+  /**
+   * Everybody who ever recorded one of these facts, also if somebody else recorded it again later;
+   * they do not approve what rests on them (G15).
+   */
   Set<UUID> environmentDeclarants(UUID versionId);
 
   Set<UUID> componentDeclarants(UUID versionId, String component);

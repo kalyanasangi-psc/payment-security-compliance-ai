@@ -8,6 +8,7 @@ import com.psc.core.review.ReviewKind;
 import com.psc.core.review.ReviewTasks;
 import com.psc.core.transition.RequirementStatuses;
 import com.psc.core.transition.RequirementStatuses.Counts;
+import com.psc.core.transition.RulePreviews;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -49,20 +50,25 @@ class LifecyclePredicates {
     }
   }
 
+  private static final String REMEDY = "correct the facts or start a new version";
+
   private final AssessmentStore store;
   private final RequirementStatuses statuses;
   private final ReviewTasks reviews;
   private final DraftReports draftReports;
+  private final RulePreviews rules;
 
   LifecyclePredicates(
       AssessmentStore store,
       RequirementStatuses statuses,
       ReviewTasks reviews,
-      DraftReports draftReports) {
+      DraftReports draftReports,
+      RulePreviews rules) {
     this.store = store;
     this.statuses = statuses;
     this.reviews = reviews;
     this.draftReports = draftReports;
+    this.rules = rules;
   }
 
   List<Evaluation> evaluate(VersionRow version, String to) {
@@ -83,7 +89,10 @@ class LifecyclePredicates {
                     "LIFECYCLE_NO_SCOPE_DECISIONS",
                     "Propose at least one scope decision first"));
       }
-      case "scope_review->applicability" -> results.add(scopeApproved(version));
+      case "scope_review->applicability" -> {
+        results.add(scopeApproved(version));
+        results.add(exclusionsHold(version));
+      }
       case "applicability->planning" -> {
         Counts counts = statuses.counts(version.versionId());
         results.add(
@@ -93,6 +102,7 @@ class LifecyclePredicates {
                     "applicability_resolved",
                     "LIFECYCLE_APPLICABILITY_UNDETERMINED",
                     counts.undetermined() + " requirement(s) have undetermined applicability"));
+        results.add(notApplicableHolds(version));
       }
       case "planning->collection" -> results.add(Evaluation.notYetAvailable("plans_saved"));
       case "collection->testing_authorization" -> {
@@ -171,6 +181,37 @@ class LifecyclePredicates {
           pending + " exclusion(s) pending and " + rejected + " rejected; revise or approve them");
     }
     return Evaluation.met("scope_approved");
+  }
+
+  /** Exclusions the AI proposed rest on facts; if those changed since, they have no basis. */
+  Evaluation exclusionsHold(VersionRow version) {
+    List<String> excluded =
+        store.liveScopeDecisions(version.versionId()).stream()
+            .filter(s -> "ai".equals(s.source()) && "out".equals(s.decision()))
+            .map(ScopeRow::componentRef)
+            .toList();
+    long changed =
+        rules.scopeOf(AssessmentVersions.context(version), excluded).values().stream()
+            .filter(result -> !"investigate".equals(result))
+            .count();
+    return changed == 0
+        ? Evaluation.met("exclusions_supported")
+        : Evaluation.notMet(
+            "exclusions_supported",
+            "LIFECYCLE_FACTS_CHANGED",
+            changed + " exclusion(s) no longer follow from the facts; " + REMEDY);
+  }
+
+  Evaluation notApplicableHolds(VersionRow version) {
+    int changed = rules.withoutBasis(AssessmentVersions.context(version)).size();
+    return changed == 0
+        ? Evaluation.met("not_applicable_supported")
+        : Evaluation.notMet(
+            "not_applicable_supported",
+            "LIFECYCLE_FACTS_CHANGED",
+            changed
+                + " requirement(s) marked not applicable no longer follow from the facts; "
+                + REMEDY);
   }
 
   private Evaluation testsAuthorized(VersionRow version) {

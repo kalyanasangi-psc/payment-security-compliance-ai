@@ -97,6 +97,14 @@ class TransitionReviewOutcomes implements ReviewOutcomes {
           .ifPresent(source -> details.add(new Detail("source", source)));
       details.add(new Detail("reason", reason));
     }
+    if (restsOnFacts(task) && !version.immutable()) {
+      details.add(
+          new Detail(
+              "facts_state",
+              transitions.mayBeNotApplicable(version, task.subjectRef())
+                  ? "support_it"
+                  : "no_longer_support_it"));
+    }
     if (task.kind() == ReviewKind.REMEDIATION_CLOSURE) {
       details.addAll(closures.describe(task.versionId(), task.subjectRef(), task.reviewId()));
       boolean waits =
@@ -125,6 +133,12 @@ class TransitionReviewOutcomes implements ReviewOutcomes {
             "REVIEW_SUBJECT_CHANGED", "The requirement changed after the task was raised");
       }
       return;
+    }
+    if (approve && restsOnFacts(task) && !transitions.mayBeNotApplicable(version, requirementId)) {
+      // The version is locked: the facts cannot change between this check and the decision.
+      throw ApiException.conflict(
+          "REVIEW_SUBJECT_CHANGED",
+          "The facts behind this proposal changed: the pack's rules no longer lead to it");
     }
     String text = rationale == null || rationale.isBlank() ? "Review decision" : rationale;
     switch (task.kind()) {
@@ -184,6 +198,14 @@ class TransitionReviewOutcomes implements ReviewOutcomes {
       }
       default -> throw new IllegalStateException("not a requirement review kind: " + task.kind());
     }
+  }
+
+  /** The AI's "not applicable" is what the rules said of confirmed facts, and nothing else. */
+  private boolean restsOnFacts(ReviewTasks.Task task) {
+    String proposalId = task.payload().path("proposalId").asString();
+    return task.kind() == ReviewKind.NOT_APPLICABLE_APPROVAL
+        && !proposalId.isEmpty()
+        && store.proposalSource(UUID.fromString(proposalId)).filter("ai"::equals).isPresent();
   }
 
   /** An accepted fix is no conclusion: what was concluded before it is open again. */

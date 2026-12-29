@@ -13,6 +13,7 @@ import com.psc.core.identityaccess.Members;
 import com.psc.core.packregistry.PackCatalogue;
 import com.psc.core.shared.dlp.DlpRuleset;
 import com.psc.core.shared.security.TenantContextHolder;
+import com.psc.core.shared.text.Quotes;
 import com.psc.core.shared.text.VisibleText;
 import com.psc.core.shared.web.ApiException;
 import com.psc.core.transition.Guardrails;
@@ -25,6 +26,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
@@ -113,6 +115,9 @@ class DiscoveryService implements Discovery {
   static final long MAX_MESSAGES = 1000;
   static final int MAX_FACTS = 5000;
 
+  /** The AI stops here, so that people can still correct what is wrong. */
+  static final int MAX_INFERRED = 2500;
+
   private static final int SHOWN = 200;
   private static final int FOR_AGENT = 100;
 
@@ -189,7 +194,7 @@ class DiscoveryService implements Discovery {
     if (visible.isEmpty() || visible.length() > MAX_TEXT) {
       throw ApiException.badRequest("INVALID_REQUEST", "Write between 1 and 8000 characters");
     }
-    String kept = DlpRuleset.packaged().scrub(visible);
+    String kept = DlpRuleset.packaged().clean(visible);
     return new Kept(kept, kept.equals(visible) ? "clean" : "redacted");
   }
 
@@ -224,6 +229,7 @@ class DiscoveryService implements Discovery {
     Set<UUID> people = new HashSet<>();
     all.stream().map(FactRow::recordedBy).filter(p -> p != null).forEach(people::add);
     Map<UUID, String> emails = members.emails(people);
+    Map<String, String> scope = rules.scopeOf(version, components(all));
     return new FactsView(
         asked.componentsQuestion(),
         asked.component(),
@@ -232,7 +238,7 @@ class DiscoveryService implements Discovery {
             .map(c ->
                 new ComponentView(
                     c,
-                    rules.scopeOf(version, c),
+                    scope.get(c),
                     asked.component().stream().map(q -> view(q, c, all, emails)).toList()))
             .toList());
   }
@@ -240,12 +246,21 @@ class DiscoveryService implements Discovery {
   /** What a person says counts from now on; without a value they say that they do not know. */
   Recorded record(UUID assessmentId, String fact, String component, JsonNode value) {
     VersionContext version = visible(assessmentId);
-    requireOpen(version);
+    requireOpenForFacts(version);
     Question question = question(version, fact);
     requireValue(question, value);
     List<FactRow> all = store.facts(version.versionId());
     String name = componentOf(fact, component, all, true);
-    requireRoom(all);
+    List<FactRow> before = ConfirmedFacts.rows(all, fact, name);
+    Optional<FactRow> last = FactStates.lastOfPerson(before);
+    Known known = FactStates.of(before);
+    if (last.isPresent()
+        && me().equals(last.get().recordedBy())
+        && Objects.equals(value, last.get().value())
+        && Set.of(FactStates.CONFIRMED, FactStates.UNKNOWN).contains(known.state())) {
+      return new Recorded(last.get().id(), fact, name, known.state()); // said before, still so
+    }
+    requireRoom(all, MAX_FACTS);
     UUID id = UUID.randomUUID();
     store.insert(
         new NewFact(
@@ -300,6 +315,7 @@ class DiscoveryService implements Discovery {
     List<FactRow> all = store.facts(version.versionId());
     List<Question> questions = new ArrayList<>(asked.environment());
     questions.addAll(asked.component());
+    Map<String, String> scope = rules.scopeOf(version, components(all));
     return new Overview(
         questions,
         asked.componentsQuestion(),
@@ -308,7 +324,7 @@ class DiscoveryService implements Discovery {
             .map(c ->
                 new Component(
                     c,
-                    rules.scopeOf(version, c),
+                    scope.get(c),
                     asked.component().stream().map(q -> known(q, c, all)).toList()))
             .toList());
   }
@@ -339,7 +355,7 @@ class DiscoveryService implements Discovery {
 
   @Override
   public boolean infer(VersionContext version, UUID runId, Inference inference) {
-    requireOpen(version);
+    requireOpenForFacts(version);
     Question question = question(version, inference.fact());
     requireValue(question, inference.value());
     List<FactRow> all = store.facts(version.versionId());
@@ -351,14 +367,19 @@ class DiscoveryService implements Discovery {
               .message(version.versionId(), inference.messageId())
               .filter(m -> "person".equals(m.role()))
               .orElseThrow(ApiException::notFound);
-      words = plain(texts.open(source.id(), source.body()).orElseThrow(ApiException::notFound));
-      if (!words.contains(plain(inference.quote()))) {
+      words = texts.open(source.id(), source.body()).orElseThrow(ApiException::notFound);
+      String quote = inference.quote();
+      if (!VisibleText.of(quote).equals(quote)
+          || !DlpRuleset.packaged().clean(quote).equals(quote)) {
+        throw refused("QUOTE_NOT_ALLOWED", "The quote contains data that is not allowed");
+      }
+      if (!Quotes.holds(words, quote)) {
         throw refused("QUOTE_NOT_FOUND", "The quoted words are not in the message");
       }
     }
     // A component is new only if a person named it in the chat.
     String wanted = inference.component();
-    boolean named = wanted != null && words != null && words.contains(plain(wanted));
+    boolean named = wanted != null && words != null && Quotes.inWords(plain(words), plain(wanted));
     String component = componentOf(inference.fact(), wanted, all, named);
     UUID id = UUID.randomUUID();
     FactRow row =
@@ -380,7 +401,7 @@ class DiscoveryService implements Discovery {
     if (!FactStates.isNews(ConfirmedFacts.rows(all, inference.fact(), component), row)) {
       return false;
     }
-    requireRoom(all);
+    requireRoom(all, MAX_INFERRED);
     store.insert(
         new NewFact(
             id,
@@ -518,8 +539,8 @@ class DiscoveryService implements Discovery {
     }
   }
 
-  private static void requireRoom(List<FactRow> all) {
-    if (all.size() >= MAX_FACTS) {
+  private static void requireRoom(List<FactRow> all, int most) {
+    if (all.size() >= most) {
       throw ApiException.conflict("TOO_MANY_FACTS", "This assessment has reached its limit");
     }
   }
@@ -539,17 +560,20 @@ class DiscoveryService implements Discovery {
     }
   }
 
+  /** Also waits for decisions that rest on facts, and makes later ones wait. */
+  private void requireOpenForFacts(VersionContext version) {
+    if (versions.lockForFacts(version.versionId())) {
+      throw ApiException.conflict("VERSION_IMMUTABLE", "The assessment version is closed");
+    }
+  }
+
   private static UUID me() {
     return TenantContextHolder.require().userId().orElseThrow(ApiException::unauthorized);
   }
 
   /** For comparing words: spaces, line breaks and capitals do not matter. */
   private static String plain(String text) {
-    String plain = VisibleText.of(text).replaceAll("\\s+", " ").strip().toLowerCase(Locale.ROOT);
-    if (plain.isEmpty()) {
-      throw invalid("Quoted words are needed");
-    }
-    return plain;
+    return Quotes.oneLine(text).toLowerCase(Locale.ROOT);
   }
 
   private static ApiException invalid(String message) {

@@ -37,7 +37,13 @@ class AssessmentVersions implements VersionLookup {
     return store.lockVersionShared(versionId);
   }
 
-  private static VersionContext context(VersionRow row) {
+  @Override
+  @Transactional(propagation = Propagation.MANDATORY)
+  public boolean lockForFacts(UUID versionId) {
+    return store.lockVersionForFacts(versionId);
+  }
+
+  static VersionContext context(VersionRow row) {
     return new VersionContext(
         row.assessmentId(),
         row.versionId(),

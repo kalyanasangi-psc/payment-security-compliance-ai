@@ -3,6 +3,7 @@ package com.psc.core.shared.dlp;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import java.util.List;
 import org.junit.jupiter.api.Test;
 import tools.jackson.databind.json.JsonMapper;
 
@@ -83,6 +84,33 @@ class DlpRulesetTest {
           .doesNotContain("4821")
           .doesNotContain("0123456789abcdef0123456789abcdef");
     }
+  }
+
+  @Test
+  void textThatIsStoredIsCheckedWithEveryRule() {
+    String random = "q9Xv2LmZ7tRk" + "4WsB8nYc1HdP";
+    String[] lines = {
+      "My PIN is 4821 and that is all",
+      "The CVV was 123",
+      "{\"kty\":\"EC\",\"d\":\"" + random + "\"}",
+      "signing_salt: " + random,
+      "tag 5A08" + "4111111111111111" + "5F2403281231",
+    };
+    for (String line : lines) {
+      assertThat(rules.clean(line)).as(line).contains("[REDACTED:").doesNotContain(random);
+    }
+    assertThat(rules.clean(lines[4])).doesNotContain("41111111");
+    for (String text :
+        List.of(
+            "The PIN is changed every 90 days; keys live in the HSM.",
+            "The PIN pad id is 0b7c4e7a-2a41-4a8e-9a43-0c1b2d3e4f50.",
+            "On 2026-12-07 we moved 3 databases to the new network 10.20.0.0/16.")) {
+      assertThat(rules.clean(text)).isEqualTo(text);
+    }
+    long started = System.nanoTime();
+    rules.clean("ab ".repeat(2600));
+    rules.clean("a".repeat(8000));
+    assertThat(System.nanoTime() - started).isLessThan(5_000_000_000L);
   }
 
   @Test

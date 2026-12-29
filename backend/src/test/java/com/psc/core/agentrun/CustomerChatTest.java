@@ -23,6 +23,7 @@ import com.psc.core.support.OpenApiSchemas;
 import com.psc.core.support.ReleaseGate;
 import java.net.http.HttpResponse;
 import java.nio.file.Files;
+import java.sql.Connection;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -292,7 +293,15 @@ class CustomerChatTest extends ToolListenerIntegrationTest {
     assertThat(
             call(run, "save_customer_facts", read(KEYS, true, own, "We manage keys")).statusCode())
         .isEqualTo(404);
+    // Parts of words, a few letters, and characters nobody sees are no quotes.
+    for (String quote : List.of("no", "store", "e store demo dat", "We store\u200b demo data")) {
+      assertThat(call(run, "save_customer_facts", read(KEYS, false, message, quote)).statusCode())
+          .as(quote)
+          .isBetween(400, 422);
+    }
     Map<String, Object> part = read(PART, true, message, "demo data in the card-db");
+    part.put("component", "ard");
+    assertThat(call(run, "save_customer_facts", part).statusCode()).isBetween(400, 422);
     part.put("component", "invented-db");
     assertThat(call(run, "save_customer_facts", part).statusCode()).isBetween(400, 422);
     part.put("component", "card-db");
@@ -396,7 +405,8 @@ class CustomerChatTest extends ToolListenerIntegrationTest {
     assertThat(out.statusCode()).as(out.body()).isEqualTo(200);
     String review = Json.read(out.body()).path("data").path("reviewId").asString();
     JsonNode decided =
-        Json.read(world.manager.get("/assessments/" + assessment + "/scope-decisions").body());
+        AssessmentWorld.ok(
+            world.manager.browser().get("/api/v1/assessments/" + assessment + "/scope-decisions"));
     assertThat(decided.get(0).path("source").asString()).isEqualTo("ai");
     assertThat(
             data(run, "get_customer_facts", map())
@@ -418,6 +428,140 @@ class CustomerChatTest extends ToolListenerIntegrationTest {
             assessment);
     assertThat(AssessmentWorld.decide(world.assessor, na, "approve").statusCode()).isIn(403, 404);
     assertThat(AssessmentWorld.decide(world.assessor2, na, "approve").statusCode()).isEqualTo(200);
+
+    // An approved "not applicable" without its facts stops the assessment as well.
+    AssessmentWorld.move(world.manager, assessment, "scope_review", "applicability");
+    HttpResponse<String> early = AssessmentWorld.transition(world.manager, assessment, "planning");
+    assertThat(early.body()).doesNotContain("LIFECYCLE_FACTS_CHANGED");
+    created(fact(world.manager, assessment, KEYS, null, true));
+    HttpResponse<String> stopped =
+        AssessmentWorld.transition(world.manager, assessment, "planning");
+    assertThat(stopped.statusCode()).isBetween(409, 422);
+    assertThat(stopped.body()).contains("LIFECYCLE_FACTS_CHANGED");
+  }
+
+  @Test
+  void anApprovalNeedsTheFactsTheProposalWasMadeOf() {
+    AgentToolSupport.toScoping(world, assessment);
+    created(fact(world.owner, assessment, KEYS, null, false));
+    created(fact(world.owner, assessment, PART, "vault", false));
+    created(fact(world.owner, assessment, PART, "site", false));
+    StartedRun run = start("scoping_applicability");
+    assertThat(applicability(run, "SDS-1.2", "not_applicable").statusCode()).isEqualTo(200);
+    String vault = reviewOf(scope(run, "VAULT", "out"));
+    String site = reviewOf(scope(run, "site", "out"));
+    String na = openReview("not_applicable_approval");
+    assertThat(factsState(vault)).isEqualTo("support_it");
+    assertThat(factsState(na)).isEqualTo("support_it");
+
+    created(fact(world.manager, assessment, PART, "vault", true));
+    created(fact(world.manager, assessment, KEYS, null, true));
+    for (String review : List.of(vault, na)) {
+      assertThat(factsState(review)).isEqualTo("no_longer_support_it");
+      HttpResponse<String> refused = AssessmentWorld.decide(world.assessor2, review, "approve");
+      assertThat(refused.statusCode()).as(refused.body()).isEqualTo(409);
+      assertThat(code(refused)).isEqualTo("REVIEW_SUBJECT_CHANGED");
+      assertThat(AssessmentWorld.decide(world.assessor2, review, "reject").statusCode())
+          .isEqualTo(200);
+    }
+    // What a person rejected is not proposed again by the AI, even if the rules allow it again.
+    created(fact(world.manager, assessment, PART, "vault", false));
+    assertThat(scope(run, "vault", "out").statusCode()).isEqualTo(409);
+
+    // An approved exclusion loses its basis: the assessment does not go on with it.
+    assertThat(AssessmentWorld.decide(world.assessor2, site, "approve").statusCode())
+        .isEqualTo(200);
+    created(
+        AssessmentWorld.scope(
+            world.assessor, assessment, "vault", "in", "It stores data after all"));
+    AssessmentWorld.move(world.manager, assessment, "scope_review");
+    created(fact(world.manager, assessment, PART, "site", true));
+    HttpResponse<String> stopped =
+        AssessmentWorld.transition(world.manager, assessment, "applicability");
+    assertThat(stopped.statusCode()).as(stopped.body()).isBetween(409, 422);
+    assertThat(stopped.body()).contains("LIFECYCLE_FACTS_CHANGED");
+    created(fact(world.manager, assessment, PART, "site", false));
+    AssessmentWorld.move(world.manager, assessment, "applicability");
+  }
+
+  @Test
+  void whoeverRecordedAFactNeverApprovesWhatFollows() {
+    AgentToolSupport.toScoping(world, assessment);
+    created(fact(world.assessor2, assessment, KEYS, null, false));
+    created(fact(world.assessor2, assessment, PART, "Card vault", false));
+    created(fact(world.owner, assessment, PART, "site", false));
+    StartedRun run = start("scoping_applicability");
+    assertThat(applicability(run, "SDS-1.2", "not_applicable").statusCode()).isEqualTo(200);
+    String vault = reviewOf(scope(run, "Card vault", "out"));
+    String site = reviewOf(scope(run, "site", "out"));
+    // Somebody else says the same again: the first person still contributed.
+    created(fact(world.owner, assessment, KEYS, null, false));
+    created(fact(world.owner, assessment, PART, "card VAULT", false));
+    for (String review : List.of(vault, site, openReview("not_applicable_approval"))) {
+      assertThat(AssessmentWorld.decide(world.assessor2, review, "approve").statusCode())
+          .isIn(403, 404);
+    }
+  }
+
+  @Test
+  void factsWaitForDecisionsThatRestOnThem() throws Exception {
+    String version =
+        Fixtures.text(
+            "SELECT id::text FROM psc.assessment_version WHERE assessment_id = ?::uuid",
+            assessment);
+    try (Connection decision = Fixtures.superuser()) {
+      decision.setAutoCommit(false);
+      try (var lock =
+          decision.prepareStatement(
+              "SELECT 1 FROM psc.assessment_version WHERE id = ?::uuid FOR SHARE")) {
+        lock.setString(1, version);
+        lock.execute();
+      }
+      var change =
+          java.util.concurrent.CompletableFuture.supplyAsync(
+              () -> fact(world.owner, assessment, STORES, null, true));
+      assertThatThrownBy(() -> change.get(1, java.util.concurrent.TimeUnit.SECONDS))
+          .isInstanceOf(java.util.concurrent.TimeoutException.class);
+      decision.rollback();
+      created(change.get(20, java.util.concurrent.TimeUnit.SECONDS));
+    }
+  }
+
+  @Test
+  void theSameAnswerAgainIsNotStoredTwice() {
+    created(fact(world.owner, assessment, STORES, null, true));
+    created(fact(world.owner, assessment, STORES, null, true));
+    created(fact(world.manager, assessment, STORES, null, true));
+    assertThat(
+            Fixtures.count(
+                "SELECT count(*) FROM psc.customer_fact f JOIN psc.assessment_version v"
+                    + " ON v.id = f.version_id WHERE v.assessment_id = ?::uuid",
+                assessment))
+        .isEqualTo(2);
+  }
+
+  private String reviewOf(HttpResponse<String> proposed) {
+    assertThat(proposed.statusCode()).as(proposed.body()).isEqualTo(200);
+    return Json.read(proposed.body()).path("data").path("reviewId").asString();
+  }
+
+  private String openReview(String kind) {
+    return Fixtures.text(
+        "SELECT id::text FROM psc.review_task WHERE assessment_id = ?::uuid AND kind = ?"
+            + " AND status = 'open'",
+        assessment,
+        kind);
+  }
+
+  private String factsState(String review) {
+    JsonNode shown = ok(world.assessor2.browser().get("/api/v1/reviews/" + review));
+    return shown
+        .path("details")
+        .valueStream()
+        .filter(d -> "facts_state".equals(d.path("name").asString()))
+        .map(d -> d.path("value").asString())
+        .findFirst()
+        .orElse("");
   }
 
   private HttpResponse<String> applicability(StartedRun run, String requirement, String status) {

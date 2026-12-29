@@ -47,7 +47,13 @@ from psc_ai_orchestrator.graphs.common import (
     counters,
     stop_on_run_refusal,
 )
-from psc_ai_orchestrator.graphs.reading import MAX_TEXT, IncompleteEvidenceError, Reading, read_evidence
+from psc_ai_orchestrator.graphs.reading import (
+    MAX_TEXT,
+    IncompleteEvidenceError,
+    Reading,
+    holds,
+    read_evidence,
+)
 from psc_ai_orchestrator.guard import text as text_guard
 
 NAME = "discovery"
@@ -154,8 +160,7 @@ def _input(
             return None
         source = FactSource(kind="evidence", ref=found.source, quote=found.quote)
     elif found.source in people:
-        words = " ".join(found.quote.split())
-        if not words or words not in " ".join(people[found.source].split()):
+        if not holds(people[found.source], found.quote):
             return None
         source = FactSource(kind="chat_message", ref=found.source, quote=found.quote)
     else:

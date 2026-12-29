@@ -60,12 +60,16 @@ class Reading:
         """Whether the quote stands in the text word for word; spaces and line breaks count as one
         space, and a quote may go over the end of a page. Single letters and parts of words stand in
         any text and say nothing: they are refused (all as in Core's own check)."""
-        wanted = _one_line(quote)
-        if not wanted:
-            return False
-        if len(wanted) < MIN_QUOTE and wanted not in map(_one_line, self.text.splitlines()):
-            return False
-        return _stands(_one_line(self.text), wanted)
+        return holds(self.text, quote)
+
+
+def holds(text: str, quote: str) -> bool:
+    wanted = _one_line(quote)
+    if not wanted:
+        return False
+    if len(wanted) < MIN_QUOTE and wanted not in map(_one_line, text.splitlines()):
+        return False
+    return _stands(_one_line(text), wanted)
 
 
 def _stands(text: str, wanted: str) -> bool:

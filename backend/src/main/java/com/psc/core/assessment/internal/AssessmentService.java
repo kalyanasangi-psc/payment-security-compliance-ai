@@ -316,8 +316,13 @@ class AssessmentService {
   }
 
   private List<Map<String, String>> completionBlockers(VersionRow row, PackVersion pack) {
-    return guardrails.completionBlockers(
-        row.versionId(), reviews.live(row.versionId()).size(), pack.defective());
+    List<Map<String, String>> blockers =
+        new ArrayList<>(
+            guardrails.completionBlockers(
+                row.versionId(), reviews.live(row.versionId()).size(), pack.defective()));
+    blockers.addAll(
+        blocking(List.of(predicates.exclusionsHold(row), predicates.notApplicableHolds(row))));
+    return blockers;
   }
 
   private static List<Map<String, String>> blocking(List<Evaluation> evaluations) {
@@ -580,7 +585,7 @@ class AssessmentService {
   @Transactional(propagation = Propagation.MANDATORY)
   Map<String, Object> proposeScope(
       UUID assessmentId,
-      String componentRef,
+      String named,
       String category,
       String decision,
       String justification,
@@ -601,7 +606,8 @@ class AssessmentService {
           "LIFECYCLE_STATE", "Scope decisions are proposed during scoping or scope review");
     }
     // The name goes into the audit trail, so it is checked before anything is recorded.
-    requireText(componentRef);
+    requireText(named);
+    String componentRef = knownName(row.versionId(), named);
     List<Map<String, String>> violations = guardrails.scopeDecision(decision, justification);
     if (!violations.isEmpty()) {
       audit.recordIndependently(
@@ -618,7 +624,9 @@ class AssessmentService {
     }
     if (agentRunId != null) {
       Optional<String[]> live = store.lockLiveScopeDecision(row.versionId(), componentRef);
-      if (live.isPresent() && (!"ai".equals(live.get()[0]) || "accepted".equals(live.get()[1]))) {
+      if (live.isPresent()
+          && (!"ai".equals(live.get()[0])
+              || Set.of("accepted", "rejected").contains(live.get()[1]))) {
         audit.recordIndependently(
             "proposeScopeDecision",
             AuditOutcome.DENIED,
@@ -700,10 +708,8 @@ class AssessmentService {
 
   /** The AI explains what the pack's scope rules say of confirmed facts; it never chooses. */
   private void requireScopeRuleResult(VersionRow row, String component, String decision) {
-    String result =
-        rules.scopeOf(
-            versions.byId(row.versionId()).orElseThrow(ApiException::notFound), component);
-    if (!("in".equals(decision) ? "in_scope" : "investigate").equals(result)) {
+    if (!("in".equals(decision) ? "in_scope" : "investigate")
+        .equals(scopeResult(row.versionId(), component))) {
       audit.recordIndependently(
           "proposeScopeDecision",
           AuditOutcome.DENIED,
@@ -721,20 +727,42 @@ class AssessmentService {
     }
   }
 
-  /** Components with a scope decision in force. */
+  private String scopeResult(UUID versionId, String component) {
+    return rules
+        .scopeOf(versions.byId(versionId).orElseThrow(ApiException::notFound), List.of(component))
+        .get(component);
+  }
+
+  /** The component as it is already known here, whatever the capitals, so that it is one thing. */
+  private String knownName(UUID versionId, String component) {
+    return java.util.stream.Stream.concat(
+            store.liveScopeDecisions(versionId).stream().map(ScopeRow::componentRef),
+            customer.components(versionId).keySet().stream())
+        .filter(component::equalsIgnoreCase)
+        .findFirst()
+        .orElse(component);
+  }
+
+  /** Components with a scope decision in force, whatever their capitals. */
   @Transactional(propagation = Propagation.MANDATORY)
   Set<String> decidedComponents(UUID versionId) {
-    Set<String> decided = new java.util.HashSet<>();
+    Set<String> decided = new java.util.TreeSet<>(String.CASE_INSENSITIVE_ORDER);
     store.liveScopeDecisions(versionId).forEach(s -> decided.add(s.componentRef()));
     return decided;
   }
 
-  /** Who declared facts about the component of a scope task (G15). */
+  /** Who recorded facts that scope rules can use for the component of a scope task (G15). */
   @Transactional(propagation = Propagation.MANDATORY)
   Set<UUID> scopeDeclarants(ReviewTasks.Task task) {
     return store
         .scopeDecision(UUID.fromString(task.subjectRef()))
-        .map(s -> customer.componentDeclarants(task.versionId(), s.componentRef()))
+        .map(s -> {
+          Set<UUID> people =
+              new java.util.HashSet<>(
+                  customer.componentDeclarants(task.versionId(), s.componentRef()));
+          people.addAll(customer.environmentDeclarants(task.versionId()));
+          return people;
+        })
         .orElse(Set.of());
   }
 
@@ -753,6 +781,14 @@ class AssessmentService {
       details.add(new ReviewOutcomes.Detail("decision", scope.decision()));
       details.add(new ReviewOutcomes.Detail("source", scope.source()));
       details.add(new ReviewOutcomes.Detail("reason", scope.justification()));
+      if ("ai".equals(scope.source()) && !row.immutable()) {
+        details.add(
+            new ReviewOutcomes.Detail(
+                "facts_state",
+                "investigate".equals(scopeResult(row.versionId(), scope.componentRef()))
+                    ? "support_it"
+                    : "no_longer_support_it"));
+      }
       return new ReviewOutcomes.Subject(scope.componentRef(), details);
     }
     products
@@ -790,6 +826,13 @@ class AssessmentService {
             .orElseThrow(ApiException::notFound);
     if (!"pending".equals(scope.approvalState())) {
       throw ApiException.conflict("SCOPE_DECISION_DECIDED", "The scope decision is not pending");
+    }
+    if (approve
+        && "ai".equals(scope.source())
+        && !"investigate".equals(scopeResult(task.versionId(), scope.componentRef()))) {
+      throw ApiException.conflict(
+          "REVIEW_SUBJECT_CHANGED",
+          "The facts behind this proposal changed: the pack's rules no longer lead to it");
     }
     store.setScopeApproval(scope.id(), approve ? "accepted" : "rejected");
   }

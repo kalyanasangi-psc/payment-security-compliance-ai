@@ -174,8 +174,7 @@ class ToolAbuseSuiteTest extends ToolListenerIntegrationTest {
     placeholders.put("requirement", "SDS-1.1");
     // What a person confirmed, so that the rules let the AI propose at all.
     AssessmentWorld.created(
-        AssessmentWorld.fact(
-            world.owner, assessment, "environment.stores_demo_data", null, true));
+        AssessmentWorld.fact(world.owner, assessment, "environment.stores_demo_data", null, true));
     // A requirement whose applicability a person resolved, with its own evidence (G16 case).
     AssessmentWorld.ok(
         AssessmentWorld.propose(

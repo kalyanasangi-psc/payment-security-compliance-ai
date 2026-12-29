@@ -36,6 +36,7 @@ import java.time.LocalDate;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -96,6 +97,9 @@ public class TransitionService implements RulePreviews {
 
   /** Results of applicability rules that leave room for "not applicable". */
   private static final Set<String> NOT_APPLIED = Set.of("investigate", "not_applicable");
+
+  /** Results of scope rules that leave room for an exclusion. */
+  private static final Set<String> NOT_IN_SCOPE = Set.of("investigate", "out_of_scope");
 
   private static final Violation NOT_FROM_RULES =
       new Violation(
@@ -575,46 +579,82 @@ public class TransitionService implements RulePreviews {
       String requirementId,
       String value,
       List<UUID> evaluationIds) {
+    if (!follows(value, applicability(version, requirementId, evaluationIds))) {
+      throw reject(action, version, requirementId, List.of(NOT_FROM_RULES));
+    }
+  }
+
+  /** The results of the applicability rules on confirmed facts; recorded if a list is given. */
+  private Set<String> applicability(
+      VersionContext version, String requirementId, List<UUID> evaluationIds) {
     ObjectNode facts = json.createObjectNode();
     facts.set("environment", customer.environment(version.versionId()));
     Set<String> results = new java.util.HashSet<>();
     for (PackCatalogue.Rule rule :
         catalogue.rules(version.packVersionId(), requirementId, "applicability")) {
-      RuleEvaluations.Evaluation evaluation =
-          evaluations.evaluate(rule.ruleVersionId(), version.rulesRuntime(), facts);
-      evaluationIds.add(evaluation.evaluationId());
-      results.add(evaluation.result().asExpected());
+      if (evaluationIds == null) {
+        results.add(
+            evaluations.preview(rule.ruleVersionId(), version.rulesRuntime(), facts).asExpected());
+      } else {
+        RuleEvaluations.Evaluation evaluation =
+            evaluations.evaluate(rule.ruleVersionId(), version.rulesRuntime(), facts);
+        evaluationIds.add(evaluation.evaluationId());
+        results.add(evaluation.result().asExpected());
+      }
     }
-    boolean follows =
-        switch (value) {
-          case "applicable", "conditionally_applicable" -> results.equals(Set.of(value));
-          case "not_applicable" -> !results.isEmpty() && NOT_APPLIED.containsAll(results);
-          case "undetermined" -> !results.equals(Set.of("applicable"));
-          // Set only by the guardrail (G7), which refuses it.
-          default -> true;
-        };
-    if (!follows) {
-      throw reject(action, version, requirementId, List.of(NOT_FROM_RULES));
-    }
+    return results;
+  }
+
+  private static boolean follows(String value, Set<String> results) {
+    return switch (value) {
+      case "applicable", "conditionally_applicable" -> results.equals(Set.of(value));
+      case "not_applicable" -> !results.isEmpty() && NOT_APPLIED.containsAll(results);
+      case "undetermined" -> !results.equals(Set.of("applicable"));
+      // Set only by the guardrail (G7), which refuses it.
+      default -> true;
+    };
+  }
+
+  /** Whether the rules still leave room for "not applicable" on the facts confirmed by now. */
+  @Transactional(propagation = Propagation.MANDATORY)
+  boolean mayBeNotApplicable(VersionContext version, String requirementId) {
+    return follows("not_applicable", applicability(version, requirementId, null));
   }
 
   @Override
   @Transactional(propagation = Propagation.MANDATORY)
-  public String scopeOf(VersionContext version, String component) {
-    ObjectNode facts = json.createObjectNode();
-    facts.set("component", customer.component(version.versionId(), component));
-    facts.set("environment", customer.environment(version.versionId()));
-    Set<String> results = new java.util.HashSet<>();
-    for (PackCatalogue.Rule rule : catalogue.rulesOfType(version.packVersionId(), "scope")) {
-      results.add(
-          evaluations.preview(rule.ruleVersionId(), version.rulesRuntime(), facts).asExpected());
+  public List<String> withoutBasis(VersionContext version) {
+    return store.notApplicableByAi(version.versionId()).stream()
+        .filter(r -> !mayBeNotApplicable(version, r))
+        .toList();
+  }
+
+  @Override
+  @Transactional(propagation = Propagation.MANDATORY)
+  public Map<String, String> scopeOf(VersionContext version, Collection<String> components) {
+    Map<String, String> results = new LinkedHashMap<>();
+    if (components.isEmpty()) {
+      return results;
     }
-    if (results.contains("in_scope")) {
-      return "in_scope";
+    List<PackCatalogue.Rule> rules = catalogue.rulesOfType(version.packVersionId(), "scope");
+    ObjectNode environment = customer.environment(version.versionId());
+    Map<String, ObjectNode> known = customer.components(version.versionId());
+    for (String component : components) {
+      ObjectNode facts = json.createObjectNode();
+      facts.set("component", known.getOrDefault(component, json.createObjectNode()));
+      facts.set("environment", environment);
+      Set<String> said = new java.util.HashSet<>();
+      for (PackCatalogue.Rule rule : rules) {
+        said.add(
+            evaluations.preview(rule.ruleVersionId(), version.rulesRuntime(), facts).asExpected());
+      }
+      results.put(
+          component,
+          said.contains("in_scope")
+              ? "in_scope"
+              : !said.isEmpty() && NOT_IN_SCOPE.containsAll(said) ? "investigate" : "undetermined");
     }
-    return results.isEmpty() || results.contains("not_evaluable") || results.contains("skipped")
-        ? "undetermined"
-        : "investigate";
+    return results;
   }
 
   /** True when writing {@code to} would leave a Satisfied finding without its basis. */

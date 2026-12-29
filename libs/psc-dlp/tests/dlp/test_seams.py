@@ -18,9 +18,9 @@ def _no_pan(*texts: object) -> bool:
     return all(PAN[i : i + 6] not in joined for i in range(len(PAN) - 5))
 
 
-def test_engine_version_is_bumped_and_the_rule_set_is_unchanged() -> None:
+def test_engine_and_rule_set_versions() -> None:
     assert ENGINE_VERSION == "1.1.0"
-    assert load().version == "1.0.0"
+    assert load().version == "1.1.0"
     assert SEAM_CHARS >= 19 + 18 * 4  # the longest PAN the rule set accepts
 
 

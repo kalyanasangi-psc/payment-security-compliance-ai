@@ -117,6 +117,14 @@ def unb64(text: str) -> bytes:
     return base64.urlsafe_b64decode(text + "=" * (-len(text) % 4))
 
 
+def _in_words(text: str, wanted: str) -> bool:
+    """Whether the words stand in the text, not as a part of longer words."""
+    if not wanted:
+        return False
+    start, end = (r"(?<![^\W_])" * wanted[:1].isalnum(), r"(?![^\W_])" * wanted[-1:].isalnum())
+    return re.search(start + re.escape(wanted) + end, " ".join(text.split())) is not None
+
+
 class _DupError(ValueError):
     pass
 
@@ -1041,10 +1049,12 @@ class FakeCore:
             said = next((m for m in version.messages if m.message_id == source["ref"]), None)
             if said is None or said.role != "person":
                 raise FakeCoreError(404, "NOT_FOUND", "not_found")
-            text = " ".join(said.text.split())
-            if " ".join(source["quote"].split()) not in text:
+            text = said.text
+            quote = " ".join(source["quote"].split())
+            lines = [" ".join(x.split()) for x in text.splitlines()]
+            if not _in_words(text, quote) or (len(quote) < 8 and quote not in lines):
                 raise _rejected("QUOTE_NOT_FOUND", "not in the message")
-        if component is not None and component not in components and component not in text:
+        if component is not None and component not in components and not _in_words(text, component):
             raise invalid
         if any((f.ref, f.fact, f.component, f.value) == (source["ref"], a["fact"], component, value)
                for f in version.facts):  # fmt: skip
