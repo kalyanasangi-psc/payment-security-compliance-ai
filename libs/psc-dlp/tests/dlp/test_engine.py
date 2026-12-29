@@ -286,7 +286,11 @@ def test_two_cards_side_by_side_are_both_redacted() -> None:
 def test_pins_and_card_codes_in_sentences_are_found() -> None:
     for text in ("My PIN is 4821.", "the pin code was 482100", "The CVV is 123", "Security code was 1234."):
         assert scan_text(text).outcome != "clean", text
-    for text in ("The PIN is changed every 90 days.", "The PIN pad is 4 years old.", "The PIN is 4 digits long."):
+    for text in (
+        "The PIN is changed every 90 days.",
+        "The PIN pad is 4 years old.",
+        "The PIN is 4 digits long.",
+    ):
         assert scan_text(text).outcome == "clean", text
 
 
