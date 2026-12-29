@@ -294,10 +294,14 @@ class ModuleBoundaryTest {
               "com.psc.core.agentrun..",
               "com.psc.core.transition..",
               "com.psc.core.assessment..",
-              "com.psc.core.evidence..")
+              "com.psc.core.evidence..",
+              "com.psc.core.discovery..")
           .should()
           .dependOnClassesThat()
           .haveFullyQualifiedName("com.psc.core.transition.AiProposals")
+          .orShould()
+          .dependOnClassesThat()
+          .haveFullyQualifiedName("com.psc.core.discovery.Discovery")
           .orShould()
           .dependOnClassesThat()
           .haveFullyQualifiedName("com.psc.core.assessment.ScopeProposals")

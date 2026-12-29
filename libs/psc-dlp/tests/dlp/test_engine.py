@@ -32,6 +32,7 @@ def test_the_packaged_rule_set_is_valid_versioned_and_bounded() -> None:
 # and add a line here, so two different rule sets never carry the same version (review 1.5a).
 RELEASED = {
     "1.0.0": "05755b0d114f8fff58f24c2895c59ef8a034645d303def9ee8c231052d6be1f9",
+    "1.1.0": "e098350400865076f5a4cff5f3b0052d79601a4fdfd1ecec07e03d161a9a18da",
 }
 
 
@@ -280,6 +281,17 @@ def test_two_cards_side_by_side_are_both_redacted() -> None:
     assert isinstance(result.content, str)
     assert "4111" not in result.content
     assert "5555" not in result.content
+
+
+def test_pins_and_card_codes_in_sentences_are_found() -> None:
+    for text in ("My PIN is 4821.", "the pin code was 482100", "The CVV is 123", "Security code was 1234."):
+        assert scan_text(text).outcome != "clean", text
+    for text in (
+        "The PIN is changed every 90 days.",
+        "The PIN pad is 4 years old.",
+        "The PIN is 4 digits long.",
+    ):
+        assert scan_text(text).outcome == "clean", text
 
 
 def test_metadata_about_keys_and_pins_is_not_rejected() -> None:

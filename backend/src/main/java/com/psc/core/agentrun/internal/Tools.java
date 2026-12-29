@@ -5,12 +5,14 @@ import com.psc.core.agentrun.internal.persistence.AgentRunStore.Run;
 import com.psc.core.agentrun.internal.persistence.AiRecordStore;
 import com.psc.core.agentrun.internal.persistence.AiRecordStore.NewSuggestion;
 import com.psc.core.assessment.ScopeProposals;
+import com.psc.core.discovery.Discovery;
 import com.psc.core.evidence.EvidenceRecords;
 import com.psc.core.identityaccess.OboCall;
 import com.psc.core.packregistry.PackCatalogue;
 import com.psc.core.review.ReviewKind;
 import com.psc.core.review.ReviewTasks;
 import com.psc.core.shared.dlp.DlpRuleset;
+import com.psc.core.shared.text.VisibleText;
 import com.psc.core.shared.web.ApiException;
 import com.psc.core.transition.AiProposals;
 import com.psc.core.transition.Dimension;
@@ -92,6 +94,7 @@ class Tools {
   private final RulePreviews rules;
   private final ScopeProposals scopes;
   private final ReviewTasks reviews;
+  private final Discovery discovery;
   private final AgentRunStore store;
   private final AiRecordStore suggestions;
   private final TextChecks text;
@@ -107,6 +110,7 @@ class Tools {
       RulePreviews rules,
       ScopeProposals scopes,
       ReviewTasks reviews,
+      Discovery discovery,
       AgentRunStore store,
       AiRecordStore suggestions,
       TextChecks text,
@@ -120,6 +124,7 @@ class Tools {
     this.rules = rules;
     this.scopes = scopes;
     this.reviews = reviews;
+    this.discovery = discovery;
     this.store = store;
     this.suggestions = suggestions;
     this.text = text;
@@ -139,6 +144,11 @@ class Tools {
       case "propose_scope_decision" -> proposeScope(call);
       case "propose_verification_result" -> proposeVerification(call);
       case "request_human_review" -> requestReview(call);
+      case "get_chat_messages" -> chatMessages(call);
+      case "get_customer_facts" -> customerFacts(call);
+      case "save_customer_facts" -> saveFact(call);
+      case "ask_clarification" -> ask(call);
+      case "post_assistant_message" -> postMessage(call);
       case "complete_run" -> completeRun(call);
       default -> throw new IllegalStateException("not an implemented tool: " + tool);
     };
@@ -559,6 +569,112 @@ class Tools {
     return new Result(PLATFORM, data, requirementId);
   }
 
+  // ---------- Chat and customer facts ----------
+
+  private Result chatMessages(Call c) {
+    requireCurrentVersion(c);
+    Discovery.Messages chat = discovery.messages(c.version());
+    List<Map<String, Object>> messages = new ArrayList<>();
+    for (Discovery.Message m : chat.messages()) {
+      Map<String, Object> item = new LinkedHashMap<>();
+      item.put("messageId", m.messageId().toString());
+      item.put("role", m.role());
+      item.put("text", m.text());
+      item.put("fact", m.fact());
+      item.put("component", m.component());
+      messages.add(item);
+    }
+    return new Result(
+        UNTRUSTED,
+        Map.of("messages", messages, "more", chat.more()),
+        null,
+        Map.of("messages", String.valueOf(messages.size())));
+  }
+
+  private Result customerFacts(Call c) {
+    requireCurrentVersion(c);
+    Discovery.Overview known = discovery.overview(c.version());
+    Set<String> decided = scopes.decided(c.version().versionId());
+    Map<String, Object> data = new LinkedHashMap<>();
+    data.put(
+        "questions",
+        known.questions().stream()
+            .map(q -> Map.of("fact", q.fact(), "type", q.type(), "text", q.text()))
+            .toList());
+    data.put("componentsQuestion", known.componentsQuestion());
+    data.put("environment", known.environment().stream().map(Tools::fact).toList());
+    data.put(
+        "components",
+        known.components().stream()
+            .map(k ->
+                Map.of(
+                    "component", k.name(),
+                    "scopeResult", k.scopeResult(),
+                    "decided", decided.contains(k.name()),
+                    "facts", k.facts().stream().map(Tools::fact).toList()))
+            .toList());
+    // The names of components are the customer's words.
+    return new Result(UNTRUSTED, data, null);
+  }
+
+  private static Map<String, Object> fact(Discovery.Fact f) {
+    Map<String, Object> item = new LinkedHashMap<>();
+    item.put("fact", f.fact());
+    item.put("state", f.state());
+    item.put("value", f.value());
+    return item;
+  }
+
+  /** What the AI read; the label is Core's, and it counts for nothing until a person confirms. */
+  private Result saveFact(Call c) {
+    JsonNode in = c.input();
+    requireCurrentVersion(c);
+    JsonNode source = in.path("source");
+    UUID ref = UUID.fromString(source.path("ref").asString());
+    String quote = source.path("quote").asString();
+    UUID messageId = null;
+    UUID evidenceVersionId = null;
+    Integer page = null;
+    if ("evidence".equals(source.path("kind").asString())) {
+      page = located(c, ref, List.of(quote)).getFirst();
+      evidenceVersionId = records.currentVersion(ref, c.run().assessmentId());
+    } else {
+      messageId = ref;
+    }
+    boolean saved =
+        discovery.infer(
+            c.version(),
+            c.run().id(),
+            new Discovery.Inference(
+                in.path("fact").asString(),
+                in.has("component") ? in.path("component").asString() : null,
+                in.path("value").isNull() ? null : in.path("value"),
+                messageId,
+                evidenceVersionId,
+                page,
+                quote));
+    return new Result(PLATFORM, Map.of("saved", saved), in.path("fact").asString());
+  }
+
+  private Result ask(Call c) {
+    requireCurrentVersion(c);
+    UUID id =
+        discovery.ask(
+            c.version(),
+            c.run().id(),
+            c.input().path("fact").asString(),
+            c.input().has("component") ? c.input().path("component").asString() : null);
+    return new Result(PLATFORM, Map.of("questionId", id.toString()), id.toString());
+  }
+
+  private Result postMessage(Call c) {
+    String message = c.input().path("text").asString();
+    text.require(message);
+    requireCurrentVersion(c);
+    UUID id = discovery.post(c.version(), c.run().id(), message);
+    return new Result(PLATFORM, Map.of("messageId", id.toString()), id.toString());
+  }
+
   // ---------- Control ----------
 
   private Result requestReview(Call c) {
@@ -693,7 +809,9 @@ class Tools {
   /** The page of each quote; refused if one does not stand in the evidence word for word. */
   private List<Integer> located(Call c, UUID evidenceId, List<String> quotes) {
     for (String quote : quotes) {
-      if (CONTROL.matcher(quote).find() || !DlpRuleset.packaged().scrub(quote).equals(quote)) {
+      if (CONTROL.matcher(quote).find()
+          || !VisibleText.of(quote).equals(quote)
+          || !DlpRuleset.packaged().scrub(quote).equals(quote)) {
         throw TextChecks.rejected("QUOTE_NOT_ALLOWED", "A quote contains data that is not allowed");
       }
     }

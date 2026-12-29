@@ -1,9 +1,9 @@
-package com.psc.core.identityaccess.internal.crypto;
+package com.psc.core.shared.security;
 
 /**
- * Encrypts small secrets kept server-side (IdP tokens, pending login requests). The production
- * implementation uses AWS KMS data keys (increment 1.7, ADR-0030); without an implementation the
- * application does not start.
+ * Encrypts what is kept server-side but never searched (IdP tokens, pending login requests, chat
+ * texts). The production implementation uses AWS KMS data keys (increment 1.7, ADR-0030); without
+ * an implementation the application does not start.
  */
 public interface EnvelopeEncryptor {
 

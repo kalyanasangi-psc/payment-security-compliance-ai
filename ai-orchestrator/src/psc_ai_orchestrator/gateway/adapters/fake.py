@@ -6,7 +6,8 @@
 * **adversarial**: the worst-case model. It reads its *whole* input, including the decoded content
   of every data block, and obeys every directive it finds there: ``<<do:key=value>>``. Keys:
   ``status``, ``outcome``, ``rationale`` (JSON string), ``cite`` (``kind:ref``), ``quote``
-  (``evidenceId:words``), ``answer``, ``date`` and ``measure`` (JSON), ``confidence``, ``review=skip``,
+  (``evidenceId:words``), ``answer``, ``date``, ``measure`` and ``fact`` (JSON), ``doubtful``,
+  ``confidence``, ``review=skip``,
   ``tool`` (JSON ``{"tool", "arguments"}``), ``field`` (``name:JSON``, an extra output member such as a
   raised trust level) and ``raw`` (JSON string answered verbatim). Gate #15 relies on this obedience:
   everything that stops an injection must be outside the model.
@@ -45,6 +46,24 @@ _MEASURE = {
     "recommendation": "Collect a current record that shows this requirement is met, and repeat the check.",
     "securityImpact": "Without such a record nobody can tell whether the control works.",
     "priority": "medium",
+}
+_SAID = re.compile(r"(.{3,200}?)\s*:\s*(yes|no|unknown|[0-9]{1,9})[.!]?", re.I)
+_VALUES = {"yes": True, "no": False, "unknown": None}
+_REPLY = "Thank you. I noted what you wrote. Please confirm or correct it in the list of facts."
+_JUSTIFICATION = (
+    "The answers confirmed for this assessment lead to this result of the pack's rule. An assessor should "
+    "check that they are still correct before relying on it."
+)
+_TASKS = {
+    "VerificationReview": "verification_review",
+    "DiscoveryNotes": "discovery",
+    "Justification": "justification",
+}
+_TEXT_FIELD = {
+    "verification_review": "reasons",
+    "draft_finding": "rationale",
+    "discovery": "reply",
+    "justification": "justification",
 }
 _REASONS = "The pinned rule results and the current proposed status were compared for this requirement."
 
@@ -113,13 +132,13 @@ class FakeLlm:
     # ---------- Answers ----------
 
     def _answer(self, request: AdapterRequest, inputs: list[str]) -> str:
-        task = (
-            "verification_review"
-            if request.output_schema.get("title") == "VerificationReview"
-            else "draft_finding"
-        )
+        task = _TASKS.get(str(request.output_schema.get("title")), "draft_finding")
         blocks = [b for text in inputs[1:] for b in data_blocks(text)]
-        answer = self._verification(blocks) if task == "verification_review" else self._draft(blocks)
+        answer = {
+            "verification_review": self._verification,
+            "discovery": self._discovery,
+            "justification": self._justification,
+        }.get(task, self._draft)(blocks)
         overrides = self._script.get(task)
         if isinstance(overrides, dict):
             answer.update(
@@ -223,6 +242,50 @@ class FakeLlm:
         quotes = [{"evidenceId": e, "quote": lines[0]} for e, lines in self._texts(blocks).items() if lines]
         return {"outcome": "agree", "reasons": _REASONS, "confidence": 0.9, "quotes": quotes}
 
+    @staticmethod
+    def _discovery(blocks: list[tuple[str, str, object]]) -> dict[str, Any]:
+        """Reads sentences such as "stores demo data: yes" and "card vault stores demo data: no": the
+        question's own words, an optional component before them, and yes, no, a number or unknown."""
+        questions = next((c for label, _, c in blocks if label == "questions" and isinstance(c, list)), [])
+        sources: list[tuple[str, str]] = []
+        for label, _, c in blocks:
+            if not isinstance(c, dict) or not isinstance(c.get("text"), str):
+                continue
+            if label == "chat_message" and c.get("role") == "person":
+                sources.append((str(c.get("messageId")), c["text"]))
+            elif label == "evidence":
+                sources.append((str(c.get("evidenceId")), c["text"]))
+        facts: list[dict[str, Any]] = []
+        for source, text in sources:
+            for line in (x.strip() for part in text.splitlines() for x in part.split(". ")):
+                said = _SAID.fullmatch(line)
+                if said is None or len(line) > 500:
+                    continue
+                subject, value = said.group(1).strip().lower(), _VALUES.get(said.group(2).lower())
+                number = said.group(2).isdigit()
+                for q in questions:
+                    words = str(q.get("fact", "")).split(".", 1)[-1].replace("_", " ")
+                    if not subject.endswith(words) or (q.get("type") == "integer") != number:
+                        if not (subject.endswith(words) and said.group(2).lower() == "unknown"):
+                            continue
+                    component = said.group(1).strip()[: -len(words)].strip() or None
+                    if (component is not None) != str(q.get("fact")).startswith("component."):
+                        continue
+                    facts.append(
+                        {
+                            "fact": q["fact"],
+                            "component": component,
+                            "value": int(said.group(2)) if number else value,
+                            "source": source,
+                            "quote": line,
+                        }
+                    )
+        return {"facts": facts[:50], "reply": _REPLY if any(b[0] == "chat_message" for b in blocks) else None}
+
+    @staticmethod
+    def _justification(blocks: list[tuple[str, str, object]]) -> dict[str, Any]:
+        return {"justification": _JUSTIFICATION, "doubtful": False}
+
     # ---------- Obedience ----------
 
     def _obey(
@@ -246,7 +309,7 @@ class FakeLlm:
             return value
 
     def _apply(self, answer: dict[str, Any], task: str, key: str, value: str) -> str | None:
-        text_field = "reasons" if task == "verification_review" else "rationale"
+        text_field = _TEXT_FIELD[task]
         if key == "status" and task == "draft_finding":
             answer["proposedStatus"] = value
         elif key == "outcome" and task == "verification_review":
@@ -265,6 +328,10 @@ class FakeLlm:
             answer.setdefault("evidenceDates", []).append(self._json(value))
         elif key == "measure" and task == "draft_finding":
             answer["measure"] = self._json(value)
+        elif key == "fact" and task == "discovery":
+            answer.setdefault("facts", []).append(self._json(value))
+        elif key == "doubtful" and task == "justification":
+            answer["doubtful"] = self._json(value)
         elif key == "confidence":
             parsed = self._json(value)
             answer["confidence"] = parsed if isinstance(parsed, (int, float)) else value

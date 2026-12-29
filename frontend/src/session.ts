@@ -42,6 +42,15 @@ const ALLOWED = {
     "readonly_auditor",
   ],
   recordEvidenceFacts: ["internal_assessor", "external_assessor"],
+  listCustomerFacts: [
+    "compliance_manager",
+    "security_manager",
+    "product_owner",
+    "internal_assessor",
+    "external_assessor",
+  ],
+  recordCustomerFact: ["compliance_manager", "security_manager", "product_owner", "internal_assessor"],
+  postChatMessage: ["compliance_manager", "security_manager", "product_owner", "internal_assessor"],
   startAgentRun: ["compliance_manager", "security_manager", "product_owner", "internal_assessor"],
   cancelAgentRun: ["org_admin", "compliance_manager", "security_manager", "product_owner", "internal_assessor"],
   listAgentRuns: [

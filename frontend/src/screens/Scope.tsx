@@ -66,7 +66,12 @@ export function Scope() {
                           <p className="hint">{label(d.category)}</p>
                         </th>
                         <td>{label(d.decision)}</td>
-                        <td className="written">{d.justification}</td>
+                        <td>
+                          <span className="written">{d.justification}</span>
+                          {d.source === "ai" && (
+                            <p className="hint">Written by the AI. The rules calculated the result from confirmed facts.</p>
+                          )}
+                        </td>
                         <td>
                           {approval(d)}
                           {d.reviewId && may(membership, "decideReview") && (

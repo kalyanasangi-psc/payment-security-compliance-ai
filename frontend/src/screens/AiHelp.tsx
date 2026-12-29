@@ -18,6 +18,8 @@ const STATES: Record<Run["run"]["status"], string> = {
 const KINDS: Record<string, string> = {
   validation_gaps: "Read the evidence and suggest results",
   verification: "Second opinion",
+  discovery: "Read the chat and ask what is missing",
+  scoping_applicability: "Propose scope and applicability",
 };
 const DOLLARS = new Intl.NumberFormat("en", { style: "currency", currency: "USD", minimumFractionDigits: 2, maximumFractionDigits: 4 });
 export const dollars = (micros: number) => DOLLARS.format(micros / 1_000_000);

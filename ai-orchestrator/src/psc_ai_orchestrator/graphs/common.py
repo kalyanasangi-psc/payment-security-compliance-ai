@@ -161,9 +161,9 @@ class RunContext:
             raise RunStoppedError("stopped", "STOPPED")
 
     def ask(
-        self, task: str, parts: list[Part], output: type[_T], *, step: str, requirement_id: str
+        self, task: str, parts: list[Part], output: type[_T], *, step: str, requirement_id: str | None
     ) -> GatewayResponse[_T]:
-        """One model call for a requirement. What it used is reported to Core whatever its outcome,
+        """One model call, for a requirement or none. What it used is reported to Core whatever its outcome,
         except when this execution was stopped (the spending file has it in any case)."""
         self.check_stop()
         records: list[TraceRecord] = []
@@ -185,7 +185,7 @@ class RunContext:
                 for record in records:
                     self._report(record, step, requirement_id)
 
-    def _report(self, record: TraceRecord, step: str, requirement_id: str) -> None:
+    def _report(self, record: TraceRecord, step: str, requirement_id: str | None) -> None:
         try:
             self.tools.call(
                 self.thread_id,
@@ -236,6 +236,17 @@ class RunContext:
             except ToolRefusedError as e:  # local refusals (size, name)
                 status, code = e.status, e.code
             self.model_requests.append((request.tool, code or f"OK_{status}"))
+
+
+def stop_on_run_refusal(e: ToolRefusedError) -> None:
+    """Refusals that concern the run, not the requirement, end the segment without advancing the
+    cursor: the requirement is processed again when Core resumes the run."""
+    if e.status == 401:
+        raise RunStoppedError("token", "TOKEN_REFUSED") from None
+    if e.code == "QUOTA_EXCEEDED":
+        raise RunStoppedError("limit", "CORE_QUOTA") from None
+    if e.code == "FORBIDDEN":
+        raise RunStoppedError("limit", "RUN_NOT_ACTIVE") from None
 
 
 class LocalRefusalError(Exception):
@@ -310,7 +321,20 @@ class GraphState(TypedDict, total=False):
 
 
 _ENUMS = frozenset(
-    {"plan", "validate", "review", "verify", "done", "completed", "interrupted", "failed", "cancelled"}
+    {
+        "plan",
+        "read",
+        "ask",
+        "validate",
+        "review",
+        "verify",
+        "components",
+        "done",
+        "completed",
+        "interrupted",
+        "failed",
+        "cancelled",
+    }
 )
 
 

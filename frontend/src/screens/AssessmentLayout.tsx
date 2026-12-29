@@ -15,6 +15,7 @@ export function AssessmentLayout() {
         <NavLink to={base} end>
           Overview
         </NavLink>
+        {may(membership, "listCustomerFacts") && <NavLink to={`${base}/facts`}>Facts</NavLink>}
         <NavLink to={`${base}/scope`}>Scope</NavLink>
         <NavLink to={`${base}/requirements`}>Requirements</NavLink>
         <NavLink to={`${base}/evidence`}>Evidence</NavLink>

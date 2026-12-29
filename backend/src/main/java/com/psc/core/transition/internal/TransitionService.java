@@ -9,6 +9,7 @@ import com.psc.core.rulesruntime.RuleEvaluations;
 import com.psc.core.shared.persistence.Outbox;
 import com.psc.core.shared.web.ApiException;
 import com.psc.core.transition.ClosureEvidence;
+import com.psc.core.transition.CustomerFacts;
 import com.psc.core.transition.Dimension;
 import com.psc.core.transition.EvidenceFacts;
 import com.psc.core.transition.EvidenceFacts.EvidenceBasis;
@@ -35,6 +36,7 @@ import java.time.LocalDate;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -93,10 +95,22 @@ public class TransitionService implements RulePreviews {
   private static final Set<String> RESOLVED_APPLICABILITY =
       Set.of("applicable", "conditionally_applicable");
 
+  /** Results of applicability rules that leave room for "not applicable". */
+  private static final Set<String> NOT_APPLIED = Set.of("investigate", "not_applicable");
+
+  /** Results of scope rules that leave room for an exclusion. */
+  private static final Set<String> NOT_IN_SCOPE = Set.of("investigate", "out_of_scope");
+
+  private static final Violation NOT_FROM_RULES =
+      new Violation(
+          "AI_RESULT_NOT_FROM_RULES",
+          "The value does not follow from the pack's rules and the confirmed facts");
+
   private final StatusStore store;
   private final PackCatalogue catalogue;
   private final RuleEvaluations evaluations;
   private final EvidenceFacts evidence;
+  private final CustomerFacts customer;
   private final Verifications verifications;
   private final TestRecords tests;
   private final ClosureEvidence closures;
@@ -113,6 +127,7 @@ public class TransitionService implements RulePreviews {
       PackCatalogue catalogue,
       RuleEvaluations evaluations,
       EvidenceFacts evidence,
+      CustomerFacts customer,
       Verifications verifications,
       TestRecords tests,
       ClosureEvidence closures,
@@ -125,6 +140,7 @@ public class TransitionService implements RulePreviews {
     this.catalogue = catalogue;
     this.evaluations = evaluations;
     this.evidence = evidence;
+    this.customer = customer;
     this.verifications = verifications;
     this.tests = tests;
     this.closures = closures;
@@ -212,6 +228,9 @@ public class TransitionService implements RulePreviews {
       requireAiMayPropose(action, version, current, proposal);
     }
     List<UUID> evaluationIds = new ArrayList<>();
+    if (proposal.source() == Source.AI && dimension == Dimension.APPLICABILITY) {
+      requireRuleResult(action, version, requirementId, proposal.value(), evaluationIds);
+    }
     GuardContext context = context(version, current, proposal, evaluationIds);
     Verdict verdict = engine.evaluate(context);
     if (verdict.kind() == Verdict.Kind.REJECTED) {
@@ -493,6 +512,9 @@ public class TransitionService implements RulePreviews {
                     : List.of(dimension)));
     users.addAll(verifications.runInitiators(versionId, requirementId));
     evidence.basis(versionId, requirementId).ifPresent(b -> users.addAll(b.contributors()));
+    if (Dimension.APPLICABILITY.column().equals(dimension)) {
+      users.addAll(customer.environmentDeclarants(versionId));
+    }
     if (Dimension.REMEDIATION.column().equals(dimension)) {
       users.addAll(closures.involved(versionId, requirementId));
     }
@@ -544,6 +566,114 @@ public class TransitionService implements RulePreviews {
       throw ApiException.conflict(
           "STATUS_HUMAN_OWNED", "A person's decision or review on this requirement is in force");
     }
+  }
+
+  /**
+   * The AI explains a result, it does not choose it: its value must follow from the pack's
+   * applicability rules on facts that people confirmed. As long as a rule has no result, the
+   * requirement stays undetermined. Not applicable still needs approval (G7).
+   */
+  private void requireRuleResult(
+      String action,
+      VersionContext version,
+      String requirementId,
+      String value,
+      List<UUID> evaluationIds) {
+    ObjectNode environment = customer.environment(version.versionId());
+    if (!follows(value, applicability(version, requirementId, environment, evaluationIds))) {
+      throw reject(action, version, requirementId, List.of(NOT_FROM_RULES));
+    }
+  }
+
+  /** The results of the applicability rules on confirmed facts; recorded if a list is given. */
+  private Set<String> applicability(
+      VersionContext version,
+      String requirementId,
+      ObjectNode environment,
+      List<UUID> evaluationIds) {
+    ObjectNode facts = json.createObjectNode();
+    facts.set("environment", environment);
+    Set<String> results = new java.util.HashSet<>();
+    for (PackCatalogue.Rule rule :
+        catalogue.rules(version.packVersionId(), requirementId, "applicability")) {
+      if (evaluationIds == null) {
+        results.add(
+            evaluations.preview(rule.ruleVersionId(), version.rulesRuntime(), facts).asExpected());
+      } else {
+        RuleEvaluations.Evaluation evaluation =
+            evaluations.evaluate(rule.ruleVersionId(), version.rulesRuntime(), facts);
+        evaluationIds.add(evaluation.evaluationId());
+        results.add(evaluation.result().asExpected());
+      }
+    }
+    return results;
+  }
+
+  private static boolean follows(String value, Set<String> results) {
+    return switch (value) {
+      case "applicable", "conditionally_applicable" -> results.equals(Set.of(value));
+      case "not_applicable" -> !results.isEmpty() && NOT_APPLIED.containsAll(results);
+      case "undetermined" -> !results.equals(Set.of("applicable"));
+      // Set only by the guardrail (G7), which refuses it.
+      default -> true;
+    };
+  }
+
+  /** Whether the rules still leave room for "not applicable" on the facts confirmed by now. */
+  @Transactional(propagation = Propagation.MANDATORY)
+  boolean mayBeNotApplicable(VersionContext version, String requirementId) {
+    return follows(
+        "not_applicable",
+        applicability(version, requirementId, customer.environment(version.versionId()), null));
+  }
+
+  /** Whether the rules say, on the facts confirmed by now, that the requirement applies. */
+  @Transactional(propagation = Propagation.MANDATORY)
+  boolean applies(VersionContext version, String requirementId) {
+    Set<String> results =
+        applicability(version, requirementId, customer.environment(version.versionId()), null);
+    return !results.isEmpty() && RESOLVED_APPLICABILITY.containsAll(results);
+  }
+
+  @Override
+  @Transactional(propagation = Propagation.MANDATORY)
+  public List<String> withoutBasis(VersionContext version) {
+    List<String> proposed = store.notApplicableByAi(version.versionId());
+    if (proposed.isEmpty()) {
+      return List.of();
+    }
+    ObjectNode environment = customer.environment(version.versionId());
+    return proposed.stream()
+        .filter(r -> !follows("not_applicable", applicability(version, r, environment, null)))
+        .toList();
+  }
+
+  @Override
+  @Transactional(propagation = Propagation.MANDATORY)
+  public Map<String, String> scopeOf(VersionContext version, Collection<String> components) {
+    Map<String, String> results = new LinkedHashMap<>();
+    if (components.isEmpty()) {
+      return results;
+    }
+    List<PackCatalogue.Rule> rules = catalogue.rulesOfType(version.packVersionId(), "scope");
+    ObjectNode environment = customer.environment(version.versionId());
+    Map<String, ObjectNode> known = customer.components(version.versionId());
+    for (String component : components) {
+      ObjectNode facts = json.createObjectNode();
+      facts.set("component", known.getOrDefault(component, json.createObjectNode()));
+      facts.set("environment", environment);
+      Set<String> said = new java.util.HashSet<>();
+      for (PackCatalogue.Rule rule : rules) {
+        said.add(
+            evaluations.preview(rule.ruleVersionId(), version.rulesRuntime(), facts).asExpected());
+      }
+      results.put(
+          component,
+          said.contains("in_scope")
+              ? "in_scope"
+              : !said.isEmpty() && NOT_IN_SCOPE.containsAll(said) ? "investigate" : "undetermined");
+    }
+    return results;
   }
 
   /** True when writing {@code to} would leave a Satisfied finding without its basis. */
@@ -693,6 +823,9 @@ public class TransitionService implements RulePreviews {
       }
       ObjectNode facts = json.createObjectNode();
       facts.set("evidence", answers);
+      if ("applicability".equals(rule.ruleType())) {
+        facts.set("environment", customer.environment(version.versionId()));
+      }
       previews.add(
           new Preview(
               rule.ruleId(),

@@ -121,11 +121,56 @@ async function decideComponent(page, component, kind, decision, reason) {
   await page.getByRole("rowheader", { name: component }).waitFor();
 }
 
+/** The person describes the environment, the simulated AI notes it, and the person confirms each note. */
+async function describes(manager) {
+  await press(manager, link(manager, "Facts"));
+  await reach(manager, manager.getByLabel("Your message"));
+  for (const line of ["Manages keys: yes", "payment-api stores demo data: yes", "marketing-site stores demo data: no"]) {
+    await manager.keyboard.type(line);
+    await manager.keyboard.press("Enter");
+  }
+  await press(manager, button(manager, "Send"));
+  const component = "Does this component store demo data?";
+  const notes = [
+    "Yes: Does your team manage encryption keys in this environment?",
+    `Yes: ${component} (payment-api)`,
+    `No: ${component} (marketing-site)`,
+  ];
+  await button(manager, notes[2]).waitFor({ timeout: 60_000 });
+  const chat = manager.getByRole("list", { name: "Messages" });
+  await chat.getByText("Does this environment store demo data?").waitFor({ timeout: 60_000 });
+  await accessible(manager, "facts and chat");
+  expect((await manager.getByText("The AI read this. Please check it").count()) === 3, "the AI notes three answers from the chat and asks for the missing one");
+  for (const note of notes) {
+    await press(manager, button(manager, note));
+    await button(manager, note).waitFor({ state: "detached" });
+  }
+  expect((await manager.getByText(/^Confirmed: /).count()) === 3, "and the manager confirms them with the keyboard only");
+}
+
+/** The rules decide on the confirmed answers, the AI writes the reasons. */
+async function proposes(manager) {
+  await press(manager, link(manager, "Facts"));
+  await press(manager, button(manager, "Let the AI propose scope and applicability"));
+  await manager.getByText("The AI has started.").waitFor();
+  await press(manager, link(manager, "Scope"));
+  const row = manager.getByRole("row", { name: /marketing-site/ });
+  for (let i = 0; i < 30 && (await row.count()) === 0; i++) {
+    await manager.waitForTimeout(1000);
+    await manager.reload();
+    await manager.getByRole("form", { name: "Decide on a component" }).waitFor();
+  }
+  const [inside, outside] = [await manager.getByRole("row", { name: /payment-api/ }).innerText(), await row.innerText()];
+  expect(inside.includes("In scope") && inside.includes("Written by the AI"), "the AI proposes a component in scope");
+  expect(outside.includes("Waiting for approval"), "and an exclusion, which waits for a person");
+}
+
 /** From the new assessment to applicability; every approval is given by a second person. */
 async function assessmentWork(browser, manager, contributor) {
   await openAssessment(manager);
   await accessible(manager, "overview");
   await moveTo(manager, "Discovery");
+  await describes(manager);
   await moveTo(manager, "Profile confirmation");
   const owner = await signIn(browser, "blue-river", "owner");
   await addPasskey(owner);
@@ -135,10 +180,8 @@ async function assessmentWork(browser, manager, contributor) {
 
   await manager.reload();
   await moveTo(manager, "Scoping");
-  await link(manager, "Scope").click();
-  await decideComponent(manager, "payment-api", "Cardholder data environment", "In scope", "It stores the data");
-  await decideComponent(manager, "marketing-site", "Probably out of scope", "Out of scope", "No data and no way to it");
-  await manager.getByText("Waiting for approval").waitFor();
+  await proposes(manager);
+  await decideComponent(manager, "office-network", "Connected to it", "In scope", "It reaches the data");
   await accessible(manager, "scope");
   await moveTo(manager, "Scope review");
   await manager.getByRole("heading", { name: /^Missing for/ }).first().waitFor();
@@ -277,11 +320,9 @@ async function concluded(browser, manager, assessor, contributor) {
     await press(page, panel.getByRole("button", { name: "Save" }));
     await page.getByText(`Saved: ${value}.`).waitFor();
   };
-  await requirement(manager, /SDS-1\.2/);
-  await manager.getByLabel("Applicability").selectOption({ label: "Applicable" });
-  await manager.getByLabel("Reason").first().fill("The sample has keys");
-  await button(manager, "Save").first().click();
-  await manager.getByText("Saved: Applicable.").waitFor();
+  await link(manager, "Requirements").click();
+  const applies = await manager.getByRole("row", { name: /SDS-1\.2/ }).innerText();
+  expect(applies.includes("Applicable"), "SDS-1.2 applies, from the confirmed answer");
   await openAssessment(manager);
   for (const state of ["Planning", "Collection", "Validation"]) await moveTo(manager, state);
 

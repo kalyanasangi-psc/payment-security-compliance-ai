@@ -32,4 +32,11 @@ public interface VersionLookup {
    * order: version, then its rows.
    */
   boolean lockShared(UUID versionId);
+
+  /**
+   * Locks the version row against every {@link #lockShared} until the transaction ends, and returns
+   * whether it is closed. For changes of facts that decisions rest on: a decision either sees the
+   * change or was made before it.
+   */
+  boolean lockForFacts(UUID versionId);
 }

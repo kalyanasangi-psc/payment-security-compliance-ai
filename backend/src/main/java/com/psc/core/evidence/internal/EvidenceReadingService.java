@@ -195,6 +195,11 @@ class EvidenceReadingService {
     return quotes.stream().map(q -> CleanedText.locate(pages, q)).toList();
   }
 
+  /** {@link EvidenceRecords#currentVersion}. */
+  UUID currentVersion(UUID evidenceId, UUID assessmentId) {
+    return ofAssessment(evidenceId, assessmentId).evidenceVersionId();
+  }
+
   /** {@link EvidenceRecords#checkAnswers}. */
   UUID checkAnswers(
       UUID evidenceId,

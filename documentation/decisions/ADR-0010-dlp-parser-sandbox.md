@@ -589,3 +589,7 @@ Compliance managers, security managers, product owners and assessors may open th
 - Every opening is in the audit trail, refused ones too, with the evidence, its version and the page, never with content.
 
 **Residual.** DLP finds what its rules know. What it missed becomes visible to these roles. A person can copy what they read.
+
+## Note — Rule set 1.1.0 (2026-12-29)
+
+The rules `pin.clear` and `cvv.keyword` also find values in sentences ("my PIN is …"), because people now type into a chat. Core applies every rule, not only those for logs, to text a person typed before it is stored (`DlpRuleset.clean`); there a run of 20 or more hexadecimal digits is removed whole. It also looks there for PINs and passwords in looser sentences; these patterns find too much to decide about whole files.

@@ -112,6 +112,23 @@ public interface PackCatalogue {
   /** Of a verified pack version; requirements in the order of the catalogue. */
   ReportBasis reportBasis(UUID packVersionId);
 
+  /**
+   * What a pack asks about an environment and its components for its scope and applicability rules;
+   * {@code fact} is the full name, for example {@code environment.stores_data}.
+   */
+  record DiscoveryQuestions(String componentsQuestion, List<Question> questions) {
+
+    public DiscoveryQuestions {
+      questions = List.copyOf(questions);
+    }
+  }
+
+  /** Of a verified pack version; without questions for a pack that asks nothing. */
+  DiscoveryQuestions discovery(UUID packVersionId);
+
+  /** Every rule of a verified pack version of this type, in rule id order. */
+  List<Rule> rulesOfType(UUID packVersionId, String ruleType);
+
   /** What a verified pack version asks for, in the pack's order. */
   List<EvidenceDefinition> evidenceDefinitions(UUID packVersionId);
 

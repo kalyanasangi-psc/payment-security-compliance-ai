@@ -139,6 +139,17 @@ public class AssessmentStore {
         .optional();
   }
 
+  /** Conflicts with the shared lock, not with foreign keys to the version; true when closed. */
+  public boolean lockVersionForFacts(UUID versionId) {
+    return jdbc.sql(
+            "SELECT immutable_at IS NOT NULL FROM assessment_version WHERE id = :v"
+                + " FOR NO KEY UPDATE")
+        .param("v", versionId)
+        .query(Boolean.class)
+        .optional()
+        .orElseThrow(ApiException::notFound);
+  }
+
   /** Share-locks a version row (serialised with lifecycle changes); true when it is closed. */
   public boolean lockVersionShared(UUID versionId) {
     return jdbc.sql(

@@ -13,7 +13,7 @@ import { encodeId } from "./ids";
 type Detail = Schemas["ReviewDetail"];
 
 // Values of these are codes of the API; all others are names or text and stay as they are written.
-const CODES = ["category", "cause", "source", "decision", "dimension", "environment_kind", "previous_value", "proposed_value", "proof_state", "retest_required", "report_type", "results_since"];
+const CODES = ["category", "cause", "source", "decision", "dimension", "environment_kind", "facts_state", "previous_value", "proposed_value", "proof_state", "retest_required", "report_type", "results_since"];
 
 /** Shown in another way, or not worth showing. */
 const HIDDEN = ["measure"];

@@ -38,6 +38,11 @@ class ToolCatalog {
           "propose_remediation",
           "propose_verification_result",
           "request_human_review",
+          "get_chat_messages",
+          "get_customer_facts",
+          "save_customer_facts",
+          "ask_clarification",
+          "post_assistant_message",
           "complete_run");
 
   /** One tool of the contract. */

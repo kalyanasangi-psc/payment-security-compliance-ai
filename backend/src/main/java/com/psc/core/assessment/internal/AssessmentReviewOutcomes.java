@@ -56,6 +56,11 @@ class AssessmentReviewOutcomes implements ReviewOutcomes {
   }
 
   @Override
+  public Set<UUID> conflicted(ReviewTasks.Task task) {
+    return task.kind() == ReviewKind.SCOPE_APPROVAL ? assessments.scopeDeclarants(task) : Set.of();
+  }
+
+  @Override
   public Subject describe(ReviewTasks.Task task) {
     return assessments.describe(task);
   }

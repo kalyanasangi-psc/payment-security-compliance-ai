@@ -312,6 +312,21 @@ public final class AssessmentWorld {
                         bound(etag, body))));
   }
 
+  /** A person says what is so; {@code component} is null for the environment. */
+  public static HttpResponse<String> fact(
+      Actor by, String assessmentId, String fact, String component, Object value) {
+    return by.browser()
+        .post(
+            "/api/v1/assessments/" + assessmentId + "/facts",
+            "{\"fact\":\""
+                + fact
+                + "\","
+                + (component == null ? "" : "\"component\":\"" + component + "\",")
+                + "\"value\":"
+                + value
+                + "}");
+  }
+
   public static HttpResponse<String> scope(
       Actor by, String assessmentId, String component, String decision, String justification) {
     Map<String, Object> body = new LinkedHashMap<>();

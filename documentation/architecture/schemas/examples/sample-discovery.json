@@ -1,0 +1,10 @@
+{
+  "schemaVersion": "1.0",
+  "packId": "sample-pack",
+  "packVersion": "0.1.0",
+  "componentsQuestion": "Which systems, databases and applications belong to this environment?",
+  "questions": [
+    { "fact": "environment.stores_demo_data", "type": "boolean", "text": "Does this environment store demo data?" },
+    { "fact": "component.connection_count", "type": "integer", "text": "How many other systems connect to this component?" }
+  ]
+}

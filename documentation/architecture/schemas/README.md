@@ -10,6 +10,7 @@
 | `requirement-catalogue.schema.json` | Requirement hierarchy and testing procedures; normative text forbidden when not licensed | P02-S07, P04-S15 |
 | `rule.schema.json` | 11 rule types, 17 mandatory fields, CEL or decision table; sufficiency bar required for sufficiency rules | P06-S31, ADR-0007, ADR-0025 |
 | `evidence-definition.schema.json` | Evidence requirements (12 attributes, 7 methods, min trust level) | P04-S17 |
+| `discovery.schema.json` | Questions for customer facts about the environment and its components (M4) | FR-DISC-01 |
 | `security-test-definition.schema.json` | Test catalogue (25 fields, 7 modes); intrusive tests require platform approver | P08-S40, ADR-0022 |
 | `workflow-extension.schema.json` | Declarative extensions at fixed hook points; cannot remove gates | P05-S26 |
 | `ui-configuration.schema.json` | Data-only UI configuration | P02-S07 |

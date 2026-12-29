@@ -57,6 +57,7 @@ class RunInput {
 
   static final int MAX_PER_REQUIREMENT = 5;
   static final int MAX_TOTAL = 100;
+  static final int MAX_FOR_DISCOVERY = 10;
 
   private static final Set<String> VALIDATED = Set.of("applicable", "conditionally_applicable");
 
@@ -119,6 +120,36 @@ class RunInput {
       }
       audit.put("inputEvidence", String.valueOf(Math.min(own.size(), MAX_PER_REQUIREMENT)));
       audit.put("inputTruncated", String.valueOf(own.size() > MAX_PER_REQUIREMENT));
+    }
+    if (graph == Graph.DISCOVERY) {
+      // Any accepted evidence may show a fact, whatever its requirement; a few pieces are enough,
+      // and a fact that is not found there is asked for.
+      List<UUID> some = new ArrayList<>();
+      boolean cut = false;
+      for (Map<String, Object> row : statuses.export(version.versionId(), version.versionNo())) {
+        for (UUID id :
+            evidence
+                .basis(version.versionId(), String.valueOf(row.get("requirementId")))
+                .map(EvidenceFacts.EvidenceBasis::evidenceIds)
+                .orElse(Set.of())
+                .stream()
+                .sorted(java.util.Comparator.comparing(UUID::toString))
+                .toList()) {
+          if (some.contains(id)) {
+            continue;
+          }
+          if (some.size() == MAX_FOR_DISCOVERY) {
+            cut = true;
+            break;
+          }
+          some.add(id);
+        }
+      }
+      if (!some.isEmpty()) {
+        input.put(EVIDENCE_IDS, String.join(",", some.stream().map(UUID::toString).toList()));
+      }
+      audit.put("inputEvidence", String.valueOf(some.size()));
+      audit.put("inputTruncated", String.valueOf(cut));
     }
     if (graph == Graph.VALIDATION_GAPS) {
       Selection selection = evidenceFor(version);

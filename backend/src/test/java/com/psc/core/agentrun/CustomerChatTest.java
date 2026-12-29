@@ -1,0 +1,676 @@
+package com.psc.core.agentrun;
+
+import static com.psc.core.agentrun.AgentToolSupport.AI;
+import static com.psc.core.agentrun.AgentToolSupport.json;
+import static com.psc.core.agentrun.AgentToolSupport.map;
+import static com.psc.core.support.AssessmentWorld.created;
+import static com.psc.core.support.AssessmentWorld.fact;
+import static com.psc.core.support.AssessmentWorld.ok;
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+import com.psc.core.agentrun.AgentToolSupport.StartedRun;
+import com.psc.core.agentrun.AgentToolSupport.ToolClient;
+import com.psc.core.agentrun.internal.RecordingAgentRuntime;
+import com.psc.core.evidence.AgentEvidence;
+import com.psc.core.evidence.EvidenceIntake;
+import com.psc.core.identityaccess.internal.listener.ToolListener;
+import com.psc.core.support.AssessmentWorld;
+import com.psc.core.support.AssessmentWorld.Actor;
+import com.psc.core.support.Fixtures;
+import com.psc.core.support.Json;
+import com.psc.core.support.OpenApiSchemas;
+import com.psc.core.support.ReleaseGate;
+import java.net.http.HttpResponse;
+import java.nio.file.Files;
+import java.sql.Connection;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.TestInstance;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
+import tools.jackson.databind.JsonNode;
+
+/**
+ * The chat and the facts of an assessment (V31, ADR-0018 amendment 5): a person declares, the AI
+ * only infers, and only what a person confirmed is used by the pack's scope and applicability
+ * rules. Synthetic data only.
+ */
+// Release gate 1 (multi-tenant isolation) evidence.
+@ReleaseGate(1)
+@TestInstance(TestInstance.Lifecycle.PER_CLASS)
+class CustomerChatTest extends ToolListenerIntegrationTest {
+
+  private static final String STORES = "environment.stores_demo_data";
+  private static final String KEYS = "environment.manages_keys";
+  private static final String PART = "component.stores_demo_data";
+  private static final String CARD = "4111 1111 " + "1111 1111";
+
+  @Value("${local.server.port}")
+  private int port;
+
+  @Autowired private ToolListener listener;
+  @Autowired private RecordingAgentRuntime runtime;
+  @Autowired private EvidenceIntake intake;
+
+  private AssessmentWorld world;
+  private ToolClient ai;
+  private String assessment;
+  private final List<StartedRun> runs = new ArrayList<>();
+
+  @BeforeAll
+  void world() throws Exception {
+    world = new AssessmentWorld(port, Files.createTempDirectory("psc-chat-packs"), "sds-1");
+    runtime.bindCertificate(AgentToolSupport.thumbprint(AI));
+    ai = new ToolClient(AI, listener.port());
+  }
+
+  @BeforeEach
+  void anAssessment() {
+    assessment = world.createAssessment(world.manager);
+  }
+
+  @AfterEach
+  void endTheRuns() {
+    runs.forEach(r -> AgentToolSupport.cancelIfActive(world.manager, assessment, r.runId()));
+    runs.clear();
+  }
+
+  // ---------- Steps ----------
+
+  private StartedRun start(String graph) {
+    StartedRun run = AgentToolSupport.start(runtime, world.manager, assessment, graph, null);
+    runs.add(run);
+    return run;
+  }
+
+  private HttpResponse<String> call(StartedRun run, String tool, Object body) {
+    return ai.call(tool, run.token(), run.threadId(), UUID.randomUUID().toString(), json(body));
+  }
+
+  private JsonNode data(StartedRun run, String tool, Object body) {
+    HttpResponse<String> response = call(run, tool, body);
+    assertThat(response.statusCode()).as(response.body()).isEqualTo(200);
+    JsonNode data = Json.read(response.body()).path("data");
+    AgentToolSupport.assertOutput(tool, data);
+    return data;
+  }
+
+  private String path(String rest) {
+    return "/api/v1/assessments/" + assessment + rest;
+  }
+
+  private HttpResponse<String> say(Actor by, String text) {
+    return by.browser().post(path("/chat/messages"), json(map("text", text)));
+  }
+
+  private String said(Actor by, String text) {
+    JsonNode body = created(say(by, text));
+    OpenApiSchemas.assertValidResponse("postChatMessage", "201", body);
+    return body.path("messageId").asString();
+  }
+
+  private JsonNode chat(Actor by) {
+    JsonNode chat = ok(by.browser().get(path("/chat/messages")));
+    OpenApiSchemas.assertValid("Chat", chat);
+    return chat.path("messages");
+  }
+
+  private JsonNode facts(Actor by) {
+    JsonNode facts = ok(by.browser().get(path("/facts")));
+    OpenApiSchemas.assertValid("CustomerFacts", facts);
+    return facts;
+  }
+
+  private JsonNode known(String fact) {
+    for (JsonNode f : facts(world.manager).path("environment")) {
+      if (fact.equals(f.path("fact").asString())) {
+        return f;
+      }
+    }
+    throw new AssertionError(fact);
+  }
+
+  private static Map<String, Object> read(String fact, Object value, String ref, String quote) {
+    return map(
+        "fact",
+        fact,
+        "value",
+        value,
+        "source",
+        map("kind", "chat_message", "ref", ref, "quote", quote));
+  }
+
+  private static String code(HttpResponse<String> response) {
+    return Json.read(response.body()).path("code").asString();
+  }
+
+  // ---------- People ----------
+
+  @Test
+  void theChatIsStoredEncryptedAndWithoutCardData() {
+    String id = said(world.owner, "We store demo data. Card " + CARD + " is an example.");
+    JsonNode message = chat(world.manager).get(0);
+    assertThat(message.path("messageId").asString()).isEqualTo(id);
+    assertThat(message.path("text").asString())
+        .startsWith("We store demo data.")
+        .doesNotContain("4111");
+    assertThat(message.path("writtenByMe").asBoolean()).isFalse();
+    assertThat(Fixtures.text("SELECT dlp_outcome FROM psc.chat_message WHERE id = ?::uuid", id))
+        .isEqualTo("redacted");
+    assertThat(
+            Fixtures.count(
+                "SELECT count(*) FROM psc.chat_message WHERE id = ?::uuid"
+                    + " AND position('store demo'::bytea in body) > 0",
+                id))
+        .isZero();
+    // Neither the audit trail nor the stored answers of requests keep any of it.
+    for (String table : List.of("audit_event", "idempotency_key")) {
+      assertThat(
+              Fixtures.count(
+                  "SELECT count(*) FROM psc."
+                      + table
+                      + " t WHERE t.tenant_id = ?::uuid AND (t::text LIKE '%store demo data. Card%'"
+                      + " OR t::text LIKE '%4111 1111%')",
+                  world.tenant.id()))
+          .as(table)
+          .isZero();
+    }
+    assertThat(say(world.owner, "   ").statusCode()).isEqualTo(400);
+    assertThat(say(world.owner, "x".repeat(8001)).statusCode()).isEqualTo(400);
+  }
+
+  @Test
+  void aPersonDeclaresCorrectsAndSaysTheyDoNotKnow() {
+    JsonNode empty = facts(world.manager);
+    assertThat(empty.path("componentsQuestion").asString()).isNotBlank();
+    assertThat(empty.path("components")).isEmpty();
+    assertThat(known(STORES).path("state").asString()).isEqualTo("missing");
+
+    JsonNode yes = created(fact(world.owner, assessment, STORES, null, true));
+    OpenApiSchemas.assertValidResponse("recordCustomerFact", "201", yes);
+    assertThat(yes.path("state").asString()).isEqualTo("confirmed");
+    assertThat(known(STORES).path("value").asBoolean()).isTrue();
+    created(fact(world.manager, assessment, STORES, null, false));
+    assertThat(known(STORES).path("value").asBoolean(true)).isFalse();
+    assertThat(
+            created(fact(world.manager, assessment, STORES, null, null)).path("state").asString())
+        .isEqualTo("unknown");
+
+    // Components: known once a person names one, whatever the case of its letters.
+    created(fact(world.owner, assessment, PART, "Card vault", true));
+    created(fact(world.owner, assessment, PART, "marketing-site", false));
+    JsonNode components = facts(world.manager).path("components");
+    assertThat(components).hasSize(2);
+    assertThat(
+            components
+                .valueStream()
+                .map(c -> c.path("component").asString() + "=" + c.path("scopeResult").asString()))
+        .containsExactlyInAnyOrder("Card vault=in_scope", "marketing-site=investigate");
+    created(fact(world.owner, assessment, PART, "card VAULT", null));
+    assertThat(facts(world.manager).path("components")).hasSize(2);
+
+    // What the pack does not ask, wrong types, and names that are none.
+    assertThat(fact(world.owner, assessment, "environment.other", null, true).statusCode())
+        .isBetween(400, 422);
+    assertThat(fact(world.owner, assessment, STORES, null, 7).statusCode()).isBetween(400, 422);
+    assertThat(fact(world.owner, assessment, PART, null, true).statusCode()).isBetween(400, 422);
+    assertThat(fact(world.owner, assessment, STORES, "vault", true).statusCode())
+        .isBetween(400, 422);
+    assertThat(fact(world.owner, assessment, PART, "arn:aws:s3:::x", true).statusCode())
+        .isBetween(400, 422);
+    assertThat(fact(world.owner, assessment, PART, "db " + CARD, true).statusCode())
+        .isBetween(400, 422);
+  }
+
+  @Test
+  void rolesProductsAndCompaniesAreSeparate() throws Exception {
+    said(world.owner, "Hello");
+    Actor reader = world.actor("external_assessor");
+    assertThat(reader.browser().get(path("/chat/messages")).statusCode()).isEqualTo(200);
+    assertThat(world.admin.browser().get(path("/facts")).statusCode()).isEqualTo(403);
+    assertThat(say(reader, "Hello").statusCode()).isEqualTo(403);
+    assertThat(fact(reader, assessment, STORES, null, true).statusCode()).isEqualTo(403);
+    assertThat(say(world.admin, "Hello").statusCode()).isEqualTo(403);
+
+    AssessmentWorld other =
+        new AssessmentWorld(port, Files.createTempDirectory("psc-chat-packs"), "sds-1");
+    Actor elsewhere = world.actor("product_owner");
+    Fixtures.exec(
+        "UPDATE psc.membership SET scope = ?::jsonb WHERE user_id = ?",
+        "{\"type\":\"products\",\"productIds\":[\"" + UUID.randomUUID() + "\"]}",
+        elsewhere.userId());
+    for (Actor stranger : List.of(other.manager, elsewhere)) {
+      assertThat(stranger.browser().get(path("/chat/messages")).statusCode()).isEqualTo(404);
+      assertThat(stranger.browser().get(path("/facts")).statusCode()).isEqualTo(404);
+      assertThat(say(stranger, "Hello").statusCode()).isEqualTo(404);
+      assertThat(fact(stranger, assessment, STORES, null, true).statusCode()).isEqualTo(404);
+    }
+    assertThat(chat(world.manager)).hasSize(1);
+  }
+
+  // ---------- AI runs ----------
+
+  @Test
+  void theAiReadsTheChatAndOnlyInfers() {
+    String message = said(world.owner, "We store demo data in the card-db. We rotate keys too.");
+    StartedRun run = start("discovery");
+    JsonNode read = data(run, "get_chat_messages", map());
+    assertThat(read.path("messages").get(0).path("text").asString()).contains("card-db");
+    assertThat(read.toString()).doesNotContain("@");
+    JsonNode known = data(run, "get_customer_facts", map());
+    assertThat(known.path("questions")).hasSize(3);
+
+    Map<String, Object> stores = read(STORES, true, message, "We store demo data");
+    assertThat(data(run, "save_customer_facts", stores).path("saved").asBoolean()).isTrue();
+    // The label is Core's: the AI cannot declare, and its value is not used by any rule.
+    JsonNode shown = known(STORES);
+    assertThat(shown.path("state").asString()).isEqualTo("to_confirm");
+    assertThat(shown.path("value").isNull()).isTrue();
+    assertThat(shown.path("candidates").get(0).path("label").asString()).isEqualTo("ai_inference");
+    assertThat(shown.path("candidates").get(0).path("quote").asString())
+        .isEqualTo("We store demo data");
+    Map<String, Object> labelled = new java.util.LinkedHashMap<>(stores);
+    labelled.put("label", "customer_declaration");
+    assertThat(call(run, "save_customer_facts", labelled).statusCode()).isEqualTo(400);
+    assertThat(data(run, "save_customer_facts", stores).path("saved").asBoolean()).isFalse();
+
+    // Invented words, words of the assistant, and a component nobody named.
+    assertThat(
+            call(run, "save_customer_facts", read(KEYS, true, message, "We manage keys"))
+                .statusCode())
+        .isEqualTo(422);
+    String own =
+        data(run, "post_assistant_message", map("text", "We manage keys, I think."))
+            .path("messageId")
+            .asString();
+    assertThat(
+            call(run, "save_customer_facts", read(KEYS, true, own, "We manage keys")).statusCode())
+        .isEqualTo(404);
+    // Parts of words, a few letters, and characters nobody sees are no quotes.
+    for (String quote : List.of("no", "store", "e store demo dat", "We store\u200b demo data")) {
+      assertThat(call(run, "save_customer_facts", read(KEYS, false, message, quote)).statusCode())
+          .as(quote)
+          .isBetween(400, 422);
+    }
+    Map<String, Object> part = read(PART, true, message, "demo data in the card-db");
+    part.put("component", "ard");
+    assertThat(call(run, "save_customer_facts", part).statusCode()).isBetween(400, 422);
+    part.put("component", "invented-db");
+    assertThat(call(run, "save_customer_facts", part).statusCode()).isBetween(400, 422);
+    part.put("component", "card-db");
+    assertThat(data(run, "save_customer_facts", part).path("saved").asBoolean()).isTrue();
+
+    // A question is asked once, in the pack's words.
+    String asked = data(run, "ask_clarification", map("fact", KEYS)).path("questionId").asString();
+    assertThat(data(run, "ask_clarification", map("fact", KEYS)).path("questionId").asString())
+        .isEqualTo(asked);
+    JsonNode question = chat(world.owner).get(2);
+    assertThat(question.path("role").asString()).isEqualTo("assistant");
+    assertThat(question.path("text").asString())
+        .isEqualTo("Does your team manage encryption keys in this environment?");
+    assertThat(call(run, "ask_clarification", map("fact", "environment.salary")).statusCode())
+        .isBetween(400, 422);
+
+    // A person decides, and what they settled does not come up again.
+    created(fact(world.owner, assessment, STORES, null, false));
+    assertThat(data(run, "save_customer_facts", stores).path("saved").asBoolean()).isFalse();
+    assertThat(known(STORES).path("state").asString()).isEqualTo("confirmed");
+    String later = said(world.manager, "Correction: demo data is stored.");
+    data(run, "save_customer_facts", read(STORES, true, later, "demo data is stored"));
+    JsonNode both = known(STORES);
+    assertThat(both.path("state").asString()).isEqualTo("contradiction");
+    assertThat(both.path("value").isNull()).isTrue();
+    assertThat(both.path("candidates")).hasSize(2);
+  }
+
+  @Test
+  void theAssistantMakesNoClaimsAndSendsNoLinks() {
+    StartedRun run = start("discovery");
+    for (String text :
+        List.of(
+            "See https://attacker.example/x",
+            "You are PCI compliant and certified",
+            "Card " + CARD)) {
+      assertThat(call(run, "post_assistant_message", map("text", text)).statusCode())
+          .as(text)
+          .isEqualTo(422);
+    }
+    assertThat(chat(world.manager)).isEmpty();
+  }
+
+  @Test
+  void aFactMayComeFromAcceptedEvidenceOfTheSameAssessment() {
+    UUID evidence =
+        AgentEvidence.keyReview(intake, world.tenant.id(), world.owner, assessment, "SDS-1.2");
+    StartedRun run = start("discovery");
+    Map<String, Object> source =
+        map("kind", "evidence", "ref", evidence.toString(), "quote", AgentEvidence.KEY_REVIEW);
+    data(run, "save_customer_facts", map("fact", KEYS, "value", true, "source", source));
+    JsonNode candidate = known(KEYS).path("candidates").get(0);
+    assertThat(candidate.path("evidenceId").asString()).isEqualTo(evidence.toString());
+    assertThat(candidate.path("page").asInt()).isEqualTo(1);
+    source.put("quote", "Keys are never reviewed");
+    assertThat(
+            call(run, "save_customer_facts", map("fact", KEYS, "value", false, "source", source))
+                .statusCode())
+        .isEqualTo(422);
+
+    String mine = assessment;
+    String foreign = world.createAssessment(world.manager);
+    AgentToolSupport.cancelIfActive(world.manager, assessment, run.runId());
+    assessment = foreign;
+    StartedRun second = start("discovery");
+    source.put("quote", AgentEvidence.KEY_REVIEW);
+    assertThat(
+            call(second, "save_customer_facts", map("fact", KEYS, "value", true, "source", source))
+                .statusCode())
+        .isEqualTo(404);
+    endTheRuns();
+    assessment = mine;
+  }
+
+  // ---------- Rules decide ----------
+
+  @Test
+  void theAiProposesOnlyWhatTheRulesSayOfConfirmedFacts() {
+    AgentToolSupport.toScoping(world, assessment);
+    created(fact(world.owner, assessment, STORES, null, true));
+    created(fact(world.assessor, assessment, KEYS, null, false));
+    created(fact(world.assessor, assessment, PART, "marketing-site", false));
+    created(fact(world.owner, assessment, PART, "card-db", true));
+    created(fact(world.owner, assessment, PART, "queue", null));
+    StartedRun run = start("scoping_applicability");
+
+    assertThat(applicability(run, "SDS-1.1", "not_applicable").statusCode()).isEqualTo(422);
+    assertThat(applicability(run, "SDS-1.2", "applicable").statusCode()).isEqualTo(422);
+    assertThat(applicability(run, "SDS-1.1", "applicable").statusCode()).isEqualTo(200);
+    assertThat(applicability(run, "SDS-1.1", "undetermined").statusCode()).isEqualTo(422);
+    HttpResponse<String> pending = applicability(run, "SDS-1.2", "not_applicable");
+    assertThat(pending.statusCode()).as(pending.body()).isEqualTo(200);
+
+    assertThat(scope(run, "marketing-site", "in").statusCode()).isEqualTo(422);
+    assertThat(scope(run, "card-db", "out").statusCode()).isEqualTo(422);
+    HttpResponse<String> unknown = scope(run, "queue", "out");
+    assertThat(unknown.statusCode()).isEqualTo(422);
+    assertThat(unknown.body()).contains("AI_RESULT_NOT_FROM_RULES");
+    assertThat(scope(run, "never-mentioned", "out").statusCode()).isEqualTo(422);
+    HttpResponse<String> out = scope(run, "marketing-site", "out");
+    assertThat(out.statusCode()).as(out.body()).isEqualTo(200);
+    String review = Json.read(out.body()).path("data").path("reviewId").asString();
+    JsonNode decided =
+        AssessmentWorld.ok(
+            world.manager.browser().get("/api/v1/assessments/" + assessment + "/scope-decisions"));
+    assertThat(decided.get(0).path("source").asString()).isEqualTo("ai");
+    assertThat(
+            data(run, "get_customer_facts", map())
+                .path("components")
+                .valueStream()
+                .filter(c -> c.path("decided").asBoolean())
+                .map(c -> c.path("component").asString()))
+        .containsExactly("marketing-site");
+
+    // Who declared the facts, and who started the run, may not approve what rests on them (G15).
+    assertThat(AssessmentWorld.decide(world.assessor, review, "approve").statusCode())
+        .isIn(403, 404);
+    assertThat(AssessmentWorld.decide(world.assessor2, review, "approve").statusCode())
+        .isEqualTo(200);
+    String na =
+        Fixtures.text(
+            "SELECT id::text FROM psc.review_task WHERE assessment_id = ?::uuid"
+                + " AND kind = 'not_applicable_approval' AND status = 'open'",
+            assessment);
+    assertThat(AssessmentWorld.decide(world.assessor, na, "approve").statusCode()).isIn(403, 404);
+    assertThat(AssessmentWorld.decide(world.assessor2, na, "approve").statusCode()).isEqualTo(200);
+
+    // An approved "not applicable" without its facts stops the assessment as well.
+    AssessmentWorld.move(world.manager, assessment, "scope_review", "applicability");
+    created(fact(world.manager, assessment, KEYS, null, true));
+    HttpResponse<String> stopped =
+        AssessmentWorld.transition(world.manager, assessment, "planning");
+    assertThat(stopped.statusCode()).isBetween(409, 422);
+    assertThat(stopped.body()).contains("LIFECYCLE_FACTS_CHANGED");
+    created(fact(world.manager, assessment, KEYS, null, false));
+    AssessmentWorld.move(world.manager, assessment, "planning");
+  }
+
+  @Test
+  void anApprovalNeedsTheFactsTheProposalWasMadeOf() {
+    AgentToolSupport.toScoping(world, assessment);
+    created(fact(world.owner, assessment, KEYS, null, false));
+    created(fact(world.owner, assessment, PART, "vault", false));
+    created(fact(world.owner, assessment, PART, "site", false));
+    StartedRun run = start("scoping_applicability");
+    assertThat(applicability(run, "SDS-1.2", "not_applicable").statusCode()).isEqualTo(200);
+    String vault = reviewOf(scope(run, "VAULT", "out"));
+    String site = reviewOf(scope(run, "site", "out"));
+    String na = openReview("not_applicable_approval");
+    assertThat(factsState(vault)).isEqualTo("support_it");
+    assertThat(factsState(na)).isEqualTo("support_it");
+
+    created(fact(world.manager, assessment, PART, "vault", true));
+    created(fact(world.manager, assessment, KEYS, null, true));
+    for (String review : List.of(vault, na)) {
+      assertThat(factsState(review)).isEqualTo("no_longer_support_it");
+      HttpResponse<String> refused = AssessmentWorld.decide(world.assessor2, review, "approve");
+      assertThat(refused.statusCode()).as(refused.body()).isEqualTo(409);
+      assertThat(code(refused)).isEqualTo("REVIEW_SUBJECT_CHANGED");
+      assertThat(AssessmentWorld.decide(world.assessor2, review, "reject").statusCode())
+          .isEqualTo(200);
+    }
+    // What a person rejected is not proposed again by the AI, even if the rules allow it again.
+    created(fact(world.manager, assessment, PART, "vault", false));
+    assertThat(scope(run, "vault", "out").statusCode()).isEqualTo(409);
+
+    // An approved exclusion loses its basis: the assessment does not go on with it.
+    assertThat(AssessmentWorld.decide(world.assessor2, site, "approve").statusCode())
+        .isEqualTo(200);
+    created(
+        AssessmentWorld.scope(
+            world.assessor, assessment, "vault", "in", "It stores data after all"));
+    AssessmentWorld.move(world.manager, assessment, "scope_review");
+    created(fact(world.manager, assessment, PART, "site", true));
+    HttpResponse<String> stopped =
+        AssessmentWorld.transition(world.manager, assessment, "applicability");
+    assertThat(stopped.statusCode()).as(stopped.body()).isBetween(409, 422);
+    assertThat(stopped.body()).contains("LIFECYCLE_FACTS_CHANGED");
+    created(fact(world.manager, assessment, PART, "site", false));
+    AssessmentWorld.move(world.manager, assessment, "applicability");
+  }
+
+  @Test
+  void whoeverRecordedAFactNeverApprovesWhatFollows() {
+    AgentToolSupport.toScoping(world, assessment);
+    created(fact(world.assessor2, assessment, KEYS, null, false));
+    created(fact(world.assessor2, assessment, PART, "Card vault", false));
+    created(fact(world.owner, assessment, PART, "site", false));
+    StartedRun run = start("scoping_applicability");
+    assertThat(applicability(run, "SDS-1.2", "not_applicable").statusCode()).isEqualTo(200);
+    String vault = reviewOf(scope(run, "Card vault", "out"));
+    String site = reviewOf(scope(run, "site", "out"));
+    // Somebody else says the same again: the first person still contributed.
+    created(fact(world.owner, assessment, KEYS, null, false));
+    created(fact(world.owner, assessment, PART, "card VAULT", false));
+    for (String review : List.of(vault, site, openReview("not_applicable_approval"))) {
+      assertThat(AssessmentWorld.decide(world.assessor2, review, "approve").statusCode())
+          .isIn(403, 404);
+    }
+  }
+
+  @Test
+  void theReviewerSeesWhenFactsSpeakAgainstAPersonsExclusion() {
+    AgentToolSupport.toScoping(world, assessment);
+    created(fact(world.owner, assessment, PART, "vault", true));
+    for (String component : List.of("vault", "printer")) {
+      String review =
+          created(
+                  AssessmentWorld.scope(
+                      world.manager, assessment, component, "out", "It is on a separate network"))
+              .path("reviewId")
+              .asString();
+      assertThat(factsState(review)).isEqualTo("vault".equals(component) ? "speak_against_it" : "");
+    }
+  }
+
+  @Test
+  void theAiLeavesRoomForComponentsOfPeople() {
+    String message =
+        said(
+            world.owner,
+            "Stores data: "
+                + java.util.stream.IntStream.range(0, 30)
+                    .mapToObj(i -> "part-" + i)
+                    .collect(java.util.stream.Collectors.joining(", ")));
+    StartedRun run = start("discovery");
+    int refused = 0;
+    for (int i = 0; i < 30; i++) {
+      Map<String, Object> part = read(PART, true, message, "Stores data: part-0");
+      part.put("component", "part-" + i);
+      if (call(run, "save_customer_facts", part).statusCode() == 409) {
+        refused++;
+      }
+    }
+    assertThat(refused).isEqualTo(5);
+    created(fact(world.owner, assessment, PART, "one of mine", true));
+  }
+
+  @Test
+  void factsWaitForDecisionsThatRestOnThem() throws Exception {
+    String version =
+        Fixtures.text(
+            "SELECT id::text FROM psc.assessment_version WHERE assessment_id = ?::uuid",
+            assessment);
+    try (Connection decision = Fixtures.superuser()) {
+      decision.setAutoCommit(false);
+      try (var lock =
+          decision.prepareStatement(
+              "SELECT 1 FROM psc.assessment_version WHERE id = ?::uuid FOR SHARE")) {
+        lock.setString(1, version);
+        lock.execute();
+      }
+      var change =
+          java.util.concurrent.CompletableFuture.supplyAsync(
+              () -> fact(world.owner, assessment, STORES, null, true));
+      assertThatThrownBy(() -> change.get(1, java.util.concurrent.TimeUnit.SECONDS))
+          .isInstanceOf(java.util.concurrent.TimeoutException.class);
+      decision.rollback();
+      created(change.get(20, java.util.concurrent.TimeUnit.SECONDS));
+    }
+  }
+
+  @Test
+  void theSameAnswerAgainIsNotStoredTwice() {
+    created(fact(world.owner, assessment, STORES, null, true));
+    created(fact(world.owner, assessment, STORES, null, true));
+    created(fact(world.manager, assessment, STORES, null, true));
+    assertThat(
+            Fixtures.count(
+                "SELECT count(*) FROM psc.customer_fact f JOIN psc.assessment_version v"
+                    + " ON v.id = f.version_id WHERE v.assessment_id = ?::uuid",
+                assessment))
+        .isEqualTo(2);
+  }
+
+  private String reviewOf(HttpResponse<String> proposed) {
+    assertThat(proposed.statusCode()).as(proposed.body()).isEqualTo(200);
+    return Json.read(proposed.body()).path("data").path("reviewId").asString();
+  }
+
+  private String openReview(String kind) {
+    return Fixtures.text(
+        "SELECT id::text FROM psc.review_task WHERE assessment_id = ?::uuid AND kind = ?"
+            + " AND status = 'open'",
+        assessment,
+        kind);
+  }
+
+  private String factsState(String review) {
+    JsonNode shown = ok(world.assessor2.browser().get("/api/v1/reviews/" + review));
+    return shown
+        .path("details")
+        .valueStream()
+        .filter(d -> "facts_state".equals(d.path("name").asString()))
+        .map(d -> d.path("value").asString())
+        .findFirst()
+        .orElse("");
+  }
+
+  private HttpResponse<String> applicability(StartedRun run, String requirement, String status) {
+    return call(
+        run,
+        "propose_applicability",
+        map(
+            "requirementId",
+            requirement,
+            "status",
+            status,
+            "justification",
+            "The confirmed answers about the environment lead to this result of the rule.",
+            "citations",
+            List.of(map("kind", "catalogue", "ref", requirement))));
+  }
+
+  private HttpResponse<String> scope(StartedRun run, String component, String decision) {
+    return call(
+        run,
+        "propose_scope_decision",
+        map(
+            "componentRef",
+            component,
+            "category",
+            "out".equals(decision) ? "out_of_scope_candidate" : "cde",
+            "decision",
+            decision,
+            "justification",
+            "The confirmed answers about the component lead to this result of the rule.",
+            "citations",
+            List.of(map("kind", "catalogue", "ref", "SDS-1.1"))));
+  }
+
+  // ---------- The database's own rules ----------
+
+  @Test
+  void theDatabaseKeepsLabelsSourcesAndHistory() {
+    String message = said(world.owner, "We store demo data");
+    StartedRun run = start("discovery");
+    data(run, "save_customer_facts", read(STORES, true, message, "We store demo data"));
+    String copy =
+        "INSERT INTO psc.customer_fact (id, tenant_id, version_id, fact, value, label, recorded_by,"
+            + " run_id, message_id, quote) SELECT gen_random_uuid(), tenant_id, version_id, fact,"
+            + " value, %s, recorded_by, run_id, %s, quote FROM psc.customer_fact"
+            + " WHERE run_id = ?";
+    assertThatThrownBy(() ->
+            Fixtures.exec(copy.formatted("'customer_declaration'", "message_id"), run.runId()))
+        .hasMessageContaining("check constraint");
+    assertThatThrownBy(() -> Fixtures.exec(copy.formatted("label", "NULL"), run.runId()))
+        .hasMessageContaining("check constraint");
+    assertThatThrownBy(() ->
+            Fixtures.exec(
+                "INSERT INTO psc.customer_fact (id, tenant_id, version_id, fact, value, label,"
+                    + " recorded_by) SELECT gen_random_uuid(), tenant_id, version_id, fact, value,"
+                    + " 'customer_declaration', ? FROM psc.customer_fact WHERE run_id = ?",
+                world.owner.userId(),
+                run.runId()))
+        .hasMessageContaining("actor_mismatch");
+    for (String table : List.of("customer_fact", "chat_message")) {
+      assertThatThrownBy(() -> Fixtures.exec("UPDATE psc." + table + " SET created_at = now()"))
+          .isInstanceOf(RuntimeException.class);
+      assertThatThrownBy(() -> Fixtures.exec("DELETE FROM psc." + table))
+          .isInstanceOf(RuntimeException.class);
+    }
+    AgentToolSupport.cancelIfActive(world.manager, assessment, run.runId());
+    assertThatThrownBy(() -> Fixtures.exec(copy.formatted("label", "message_id"), run.runId()))
+        .hasMessageContaining("ai_record_run");
+    AssessmentWorld.move(world.manager, assessment, "cancelled");
+    HttpResponse<String> closed = say(world.owner, "Too late");
+    assertThat(closed.statusCode()).as(closed.body()).isEqualTo(409);
+    assertThat(code(closed)).isEqualTo("VERSION_IMMUTABLE");
+    assertThat(fact(world.owner, assessment, STORES, null, true).statusCode()).isEqualTo(409);
+  }
+}

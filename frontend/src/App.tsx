@@ -8,6 +8,7 @@ import { AssessmentLayout } from "./screens/AssessmentLayout";
 import { Assessments } from "./screens/Assessments";
 import { Evidence } from "./screens/Evidence";
 import { EvidenceRecord } from "./screens/EvidenceRecord";
+import { Facts } from "./screens/Facts";
 import { Gaps } from "./screens/Gaps";
 import { Measure } from "./screens/Measure";
 import { NewAssessment } from "./screens/NewAssessment";
@@ -117,6 +118,7 @@ function SignedIn({ onSignedOut }: { onSignedOut: () => void }) {
             <Route path="assessments/new" element={<NewAssessment />} />
             <Route path="assessments/:assessmentId" element={<AssessmentLayout />}>
               <Route index element={<Assessment />} />
+              <Route path="facts" element={<Facts />} />
               <Route path="scope" element={<Scope />} />
               <Route path="requirements" element={<Requirements />} />
               <Route path="requirements/:requirementId" element={<Requirement />} />

@@ -22,7 +22,47 @@ public final class DlpRuleset {
   /** Classpath location of the packaged rule file (copied at build time, never edited here). */
   public static final String RESOURCE = "dlp/dlp-rules.json";
 
-  private record ScrubRule(String category, Pattern pattern, int[] groups, boolean luhn) {}
+  private record ScrubRule(
+      String category, Pattern pattern, int[] groups, String validator, boolean logs) {
+
+    boolean luhn() {
+      return "pan".equals(validator);
+    }
+  }
+
+  /**
+   * A long run of hexadecimal digits. The Python engine takes such a run apart (EMV data); in text
+   * a person types it has no other use, so {@link #clean} removes it whole.
+   */
+  private static final Pattern HEX_RUN =
+      Pattern.compile("(?<![0-9A-Za-z])[0-9A-Fa-f][0-9A-Fa-f ]{18,8190}[0-9A-Fa-f](?![0-9A-Za-z])");
+
+  /**
+   * PINs and passwords in sentences. They also find harmless words, so they are not part of the set
+   * that decides about whole files: here a word too many is cut out, and the writer sees it.
+   */
+  private static final List<ScrubRule> SENTENCES =
+      List.of(
+          new ScrubRule(
+              "pin",
+              Pattern.compile(
+                  "(?i)\\bpins?\\b[ \\t:=]{0,4}(?:(?!iso\\b)[a-z]{1,16}[ \\t:=]{1,4}){0,6}"
+                      + "([0-9]{4,12})(?![0-9])"),
+              new int[] {1},
+              "",
+              false),
+          new ScrubRule(
+              "password",
+              Pattern.compile(
+                  "(?i)\\b(?:password|passphrase|passcode|passwort|secret)\\b[ \\t]{1,4}"
+                      + "(?:(?:is|was|now|still)[ \\t:=]{1,4}){1,3}[\"']?"
+                      + "(?=[^\\s]{0,255}[0-9!@#$%^&*+=])([^\\s\"',;<>]{4,256})"),
+              new int[] {1},
+              "",
+              false));
+
+  private static final int MIN_HEX = 20;
+  private static final double MIN_ENTROPY = 3.5;
 
   private final String version;
   private final List<ScrubRule> scrubRules;
@@ -73,10 +113,9 @@ public final class DlpRuleset {
     }
     List<ScrubRule> rules = new ArrayList<>();
     for (JsonNode rule : document.path("rules")) {
-      if (!rule.path("logScrub").asBoolean(false)) {
-        continue;
-      }
-      Pattern pattern = Pattern.compile(rule.path("pattern").asString());
+      String validator = rule.path("validator").asString("");
+      Pattern pattern =
+          "emv_tlv".equals(validator) ? HEX_RUN : Pattern.compile(rule.path("pattern").asString());
       JsonNode groupNode = rule.path("group");
       int[] groups;
       if (groupNode.isArray()) {
@@ -98,9 +137,10 @@ public final class DlpRuleset {
               rule.path("category").asString(),
               pattern,
               groups,
-              "pan".equals(rule.path("validator").asString(""))));
+              validator,
+              rule.path("logScrub").asBoolean(false)));
     }
-    if (rules.isEmpty()) {
+    if (rules.stream().noneMatch(ScrubRule::logs)) {
       throw new IllegalStateException("DLP rule set has no log-scrubbing rules");
     }
     return new DlpRuleset(version, List.copyOf(rules));
@@ -113,19 +153,38 @@ public final class DlpRuleset {
    * line is returned instead.
    */
   public String scrub(String text) {
-    String scrubbed = scrubAscii(text);
+    return replaced(text, false);
+  }
+
+  /**
+   * Like {@link #scrub} with every rule of the set, also those too eager for logs: for text a
+   * person typed, before it is stored.
+   */
+  public String clean(String text) {
+    return replaced(text, true);
+  }
+
+  private String replaced(String text, boolean every) {
+    String scrubbed = replacedAscii(text, every);
     if (isAscii(text)) {
       return scrubbed;
     }
     String normalised = normalise(text);
-    String scrubbedNormalised = scrubAscii(normalised);
+    String scrubbedNormalised = replacedAscii(normalised, every);
     return scrubbedNormalised.equals(normalised) ? scrubbed : scrubbedNormalised;
   }
 
-  private String scrubAscii(String text) {
+  private String replacedAscii(String text, boolean every) {
     String current = text;
     for (ScrubRule rule : scrubRules) {
-      current = apply(rule, current);
+      if (every || rule.logs()) {
+        current = apply(rule, current);
+      }
+    }
+    if (every) {
+      for (ScrubRule rule : SENTENCES) {
+        current = apply(rule, current);
+      }
     }
     return current;
   }
@@ -195,6 +254,9 @@ public final class DlpRuleset {
       } else {
         from = Math.max(m.end(), m.start() + 1);
         span = actSpan(rule, m);
+        if (span != null && !confirmed(rule.validator(), text.substring(span[0], span[1]))) {
+          continue;
+        }
       }
       if (span == null || span[0] < position) {
         continue;
@@ -209,6 +271,35 @@ public final class DlpRuleset {
       return text;
     }
     return out.append(text, position, text.length()).toString();
+  }
+
+  private static boolean confirmed(String validator, String value) {
+    return switch (validator) {
+      case "entropy" -> looksRandom(value);
+      case "emv_tlv" -> value.chars().filter(c -> c != ' ').count() >= MIN_HEX;
+      default -> true;
+    };
+  }
+
+  /** The same test as the Python validator: mixed characters, close to random. */
+  private static boolean looksRandom(String value) {
+    boolean digit = value.chars().anyMatch(Character::isDigit);
+    boolean mixed =
+        value.chars().anyMatch(Character::isUpperCase)
+            && value.chars().anyMatch(Character::isLowerCase);
+    double bits = 0;
+    for (long count :
+        value
+            .chars()
+            .boxed()
+            .collect(
+                java.util.stream.Collectors.groupingBy(
+                    c -> c, java.util.stream.Collectors.counting()))
+            .values()) {
+      double share = (double) count / value.length();
+      bits -= share * Math.log(share) / Math.log(2);
+    }
+    return (digit || mixed) && bits >= MIN_ENTROPY;
   }
 
   private static int[] actSpan(ScrubRule rule, Matcher m) {

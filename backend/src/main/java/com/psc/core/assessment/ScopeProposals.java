@@ -2,6 +2,7 @@ package com.psc.core.assessment;
 
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 
 /**
@@ -13,6 +14,9 @@ import java.util.UUID;
  * agent-run module calls this (ArchUnit).
  */
 public interface ScopeProposals {
+
+  /** Components of a version with a decision in force. */
+  Set<String> decided(UUID versionId);
 
   /** Proposes inside the caller's transaction; returns the {@code ScopeDecision} view. */
   Map<String, Object> propose(

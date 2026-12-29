@@ -1,0 +1,43 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.example.invalid/psc/v1/discovery.schema.json",
+  "title": "Discovery questions (pack content)",
+  "description": "DRAFT v0.1. The facts about a customer's environment and its components that scope and applicability rules use, each with the question that asks for it (FR-DISC-01, ADR-0007 amendment 1). The platform has no question of its own.",
+  "type": "object",
+  "required": ["schemaVersion", "packId", "packVersion", "questions"],
+  "allOf": [
+    {
+      "if": { "properties": { "questions": { "contains": { "properties": { "fact": { "pattern": "^component\\." } } } } } },
+      "then": { "required": ["componentsQuestion"] }
+    }
+  ],
+  "properties": {
+    "schemaVersion": { "const": "1.0" },
+    "packId": { "$ref": "common.schema.json#/$defs/identifier" },
+    "packVersion": { "$ref": "common.schema.json#/$defs/semver" },
+    "componentsQuestion": {
+      "$ref": "common.schema.json#/$defs/shortText",
+      "description": "Asks which components there are; needed when questions about components exist."
+    },
+    "questions": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 200,
+      "items": {
+        "type": "object",
+        "required": ["fact", "type", "text"],
+        "properties": {
+          "fact": {
+            "type": "string",
+            "pattern": "^(environment|component)\\.[a-z][a-z0-9_]{0,63}$",
+            "description": "Input of an applicability or scope rule. `component.*` is asked once per component."
+          },
+          "type": { "enum": ["boolean", "integer"] },
+          "text": { "$ref": "common.schema.json#/$defs/shortText" }
+        },
+        "additionalProperties": false
+      }
+    }
+  },
+  "additionalProperties": false
+}

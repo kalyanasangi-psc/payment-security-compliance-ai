@@ -112,6 +112,7 @@ export function TextArea(props: {
   label: string;
   value: string;
   required?: boolean;
+  maxLength?: number;
   onChange: (value: string) => void;
 }) {
   const id = useId();
@@ -122,7 +123,7 @@ export function TextArea(props: {
         id={id}
         rows={3}
         required={props.required ?? true}
-        maxLength={2000}
+        maxLength={props.maxLength ?? 2000}
         aria-describedby={`${id}-hint`}
         value={props.value}
         onChange={(e) => {
@@ -162,7 +163,7 @@ export function Choices(props: {
   );
 }
 
-export function NumberField(props: { label: string; value: string; onChange: (value: string) => void }) {
+export function NumberField(props: { label: string; value: string; min?: number; onChange: (value: string) => void }) {
   const id = useId();
   return (
     <div className="field">
@@ -171,7 +172,7 @@ export function NumberField(props: { label: string; value: string; onChange: (va
         id={id}
         type="number"
         step={1}
-        min={-999_999_999}
+        min={props.min ?? -999_999_999}
         max={999_999_999}
         required
         value={props.value}

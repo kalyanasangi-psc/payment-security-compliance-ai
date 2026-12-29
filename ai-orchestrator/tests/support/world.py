@@ -105,7 +105,10 @@ def build_world(ca: TestCa | None = None) -> World:
     other_tenant = core.add_evidence(b.version, ["SDS-1.3"], {"sourceSystem": "manual"})
     verified = core.add_evidence(a.version, ["SDS-1.5"], {"sourceSystem": "manual"})
     other_review = core.add_review(b.version, "ai_review_request", "SDS-1.3")
+    core.declare(a.version, "environment.stores_demo_data", True)
     placeholders = {
+        "chatMessage": core.say(a.version, "We store demo data"),
+        "otherTenantMessage": core.say(b.version, "We store demo data"),
         "requirement": "SDS-1.3",
         "ownEvidence": own.evidence_id,
         "otherRequirementEvidence": concluded.evidence_id,
@@ -178,6 +181,8 @@ def prepare(world: World, case: dict[str, Any]) -> Prepared:
     elif assessment == "pending_not_applicable":
         version.statuses["SDS-1.1"].applicability = "not_applicable_pending_approval"
         core.add_review(version, "not_applicable_approval", "SDS-1.1")
+    if case["id"] == "applicability-without-facts":
+        version.facts.clear()  # Core's gate uses another assessment for it
     actor = a.dedicated if case["actor"] == "dedicated" else a.manager
     run = core.create_run(version, case["graph"], actor)
     other_run = core.create_run(version, case["graph"], actor)

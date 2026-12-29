@@ -138,6 +138,7 @@ describe("the scope", () => {
     category: "out_of_scope_candidate",
     decision: "out",
     justification: "Only <b>marketing</b>",
+    source: "human",
     approvalState: "rejected",
     reviewId: "v-1",
     evidenceIds: [],
@@ -167,6 +168,15 @@ describe("the scope", () => {
       decision: "out",
       justification: "No card data and no way to it",
     });
+  });
+
+  it("says which decisions the AI wrote", async () => {
+    const ai = { ...OUT, scopeDecisionId: "s-2", componentRef: "vault", decision: "in", source: "ai" };
+    core("compliance_manager", { ...inState("scoping"), [`GET ${PROPOSE}`]: { json: [OUT, ai] } });
+    open(`${BASE}/scope`);
+    const row = async (name: RegExp) => (await screen.findByRole("rowheader", { name })).closest("tr") as HTMLElement;
+    expect(within(await row(/vault/)).getByText(/Written by the AI/)).toBeTruthy();
+    expect(within(await row(/marketing-site/)).queryByText(/Written by the AI/)).toBeNull();
   });
 
   it("explains a refusal and keeps what was typed", async () => {

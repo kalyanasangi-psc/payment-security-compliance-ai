@@ -681,10 +681,31 @@ export interface paths {
             };
             cookie?: never;
         };
-        get?: never;
+        /** @description The latest 200 messages, oldest first. Never cached. */
+        get: operations["listChatMessages"];
         put?: never;
-        /** @description Content passes the DLP service before storage or model use (FR-ING-04). */
+        /** @description Stores what a person writes, encrypted. Payment data and secrets are replaced before anything is stored (FR-ING-04); dlpOutcome says so. The answer of the assistant comes from a discovery run. */
         post: operations["postChatMessage"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/assessments/{assessmentId}/facts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                assessmentId: components["parameters"]["AssessmentId"];
+            };
+            cookie?: never;
+        };
+        /** @description What the compliance pack asks about the environment and its components, and what is known. Never cached. */
+        get: operations["listCustomerFacts"];
+        put?: never;
+        /** @description Records what a person says; it counts from now on and settles a contradiction. A value of null says "I do not know". Nothing is ever changed or deleted: a later answer takes the place of an earlier one. */
+        post: operations["recordCustomerFact"];
         delete?: never;
         options?: never;
         head?: never;
@@ -2147,6 +2168,71 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /**
+         * @description Set by Core. to_confirm: only the AI read it. contradiction: values differ and a person has to say which is right. Only confirmed facts are used by rules.
+         * @enum {unknown}
+         */
+        FactState: "missing" | "to_confirm" | "confirmed" | "unknown" | "contradiction";
+        CustomerFact: {
+            fact: string;
+            /** @enum {unknown} */
+            type: "boolean" | "integer";
+            question: string;
+            state: components["schemas"]["FactState"];
+            /** @description Only of a confirmed fact */
+            value: boolean | number | null;
+            /** @description The values on the table, with their sources. Quotes are untrusted plain text. */
+            candidates: {
+                value: boolean | number;
+                /** @enum {unknown} */
+                label: "customer_declaration" | "ai_inference";
+                recordedBy: string | null;
+                recordedByMe: boolean;
+                /** Format: uuid */
+                messageId: string | null;
+                /** Format: uuid */
+                evidenceId: string | null;
+                page: number | null;
+                quote: string | null;
+                /** Format: date-time */
+                recordedAt: string;
+            }[];
+        };
+        CustomerFacts: {
+            componentsQuestion: string | null;
+            componentQuestions: {
+                fact: string;
+                /** @enum {unknown} */
+                type: "boolean" | "integer";
+                text: string;
+            }[];
+            environment: components["schemas"]["CustomerFact"][];
+            components: {
+                component: string;
+                /** @enum {unknown} */
+                scopeResult: "in_scope" | "investigate" | "undetermined";
+                facts: components["schemas"]["CustomerFact"][];
+            }[];
+        };
+        Chat: {
+            /** @description Earlier messages are not shown */
+            more: boolean;
+            messages: {
+                /** Format: uuid */
+                messageId: string;
+                /** @enum {unknown} */
+                role: "person" | "assistant";
+                /** @description Untrusted plain text; null when it cannot be read any more */
+                text: string | null;
+                /** @description What a question of the assistant asks for */
+                fact: string | null;
+                component: string | null;
+                writtenBy: string | null;
+                writtenByMe: boolean;
+                /** Format: date-time */
+                createdAt: string;
+            }[];
+        };
         Problem: {
             /** Format: uri-reference */
             type: string;
@@ -2449,6 +2535,11 @@ export interface components {
             componentRef: string;
             category: string;
             justification: string;
+            /**
+             * @description Who wrote it. An AI decision follows from the scope rules on confirmed facts
+             * @enum {unknown}
+             */
+            source: "human" | "ai";
             evidenceIds?: string[];
             approvalState: components["schemas"]["approvalStatus"];
         };
@@ -4718,6 +4809,29 @@ export interface operations {
             422: components["responses"]["GuardrailRejected"];
         };
     };
+    listChatMessages: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                assessmentId: components["parameters"]["AssessmentId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The chat */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Chat"];
+                };
+            };
+            404: components["responses"]["NotFound"];
+        };
+    };
     postChatMessage: {
         parameters: {
             query?: never;
@@ -4738,8 +4852,8 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Accepted; response streams on the chat stream */
-            202: {
+            /** @description Stored */
+            201: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -4748,11 +4862,81 @@ export interface operations {
                         /** Format: uuid */
                         messageId: string;
                         /** @enum {unknown} */
-                        dlpOutcome: "clean" | "redacted" | "rejected";
+                        dlpOutcome: "clean" | "redacted";
                     };
                 };
             };
             403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+        };
+    };
+    listCustomerFacts: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                assessmentId: components["parameters"]["AssessmentId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Questions, answers and what the scope rules say of each component */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CustomerFacts"];
+                };
+            };
+            404: components["responses"]["NotFound"];
+        };
+    };
+    recordCustomerFact: {
+        parameters: {
+            query?: never;
+            header: {
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+                "X-CSRF-Token": components["parameters"]["CsrfToken"];
+            };
+            path: {
+                assessmentId: components["parameters"]["AssessmentId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    fact: string;
+                    /** @description Needed for facts about a component */
+                    component?: string;
+                    value: boolean | number | null;
+                };
+            };
+        };
+        responses: {
+            /** @description Recorded */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** Format: uuid */
+                        factId: string;
+                        fact: string;
+                        component: string | null;
+                        state: components["schemas"]["FactState"];
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["GuardrailRejected"];
         };
     };
     createChatStreamTicket: {

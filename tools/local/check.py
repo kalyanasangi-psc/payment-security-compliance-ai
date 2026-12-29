@@ -160,6 +160,24 @@ def check_evidence(person, other, assessment):
     expect(b"evidence_upload" in rows and secret not in rows, "nor in the database")
 
 
+def check_facts(manager, other, assessment):
+    """A chat message is encrypted, and card data in it is replaced before that."""
+    path = f"/assessments/{assessment}"
+    card = samples()[1][2].split(",")[-1].strip()
+    words = "The harbour office keeps the backup tapes"
+    status, stored = manager.post(f"{path}/chat/messages", {"text": f"{words}. Card {card}"})
+    expect((status, stored["dlpOutcome"]) == (201, "redacted"), "a chat message is saved, its card number replaced")
+    shown = manager.get(f"{path}/chat/messages")[1]["messages"][0]["text"]
+    expect(words in shown and card not in shown, "and shown without it")
+    dump = ["docker", "exec", "psc-local-check-db", "pg_dump", "-U", "postgres", "-d", "psc", "--data-only"]
+    rows = subprocess.run(dump, check=True, capture_output=True, timeout=60).stdout  # noqa: S603
+    expect(b"chat_message" in rows and words.encode() not in rows, "its text is not readable in the database")
+    fact = {"fact": "environment.stores_demo_data", "value": True}
+    expect(other.post(f"{path}/facts", fact)[0] in (403, 404), "company 2 cannot answer for company 1")
+    expect(other.get(f"{path}/facts")[0] in (403, 404), "nor read its answers")
+    expect(other.get(f"{path}/chat/messages")[0] in (403, 404), "nor its chat")
+
+
 def check_ai(other, assessment):
     """The simulated model runs through Core and the AI service; the browser check uses its results."""
     expect(other.get("/ai-status") == (200, {"mode": "simulated"}), "the simulated AI runs, at no cost")
@@ -202,6 +220,7 @@ def main():
     expect(other.get(f"/assessments?organizationId={europe}")[0] == 404, "nor by its organisation")
     check_evidence(manager, other, created["assessmentId"])
     check_ai(other, created["assessmentId"])
+    check_facts(manager, other, created["assessmentId"])
     print("\nThe local product works.")
 
 

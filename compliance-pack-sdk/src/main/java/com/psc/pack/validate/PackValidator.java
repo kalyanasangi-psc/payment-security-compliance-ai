@@ -23,6 +23,11 @@ public final class PackValidator {
   public static final Set<String> FACT_NAMESPACES =
       Set.of("environment", "component", "flow", "evidence", "assessment");
 
+  /** Rules whose facts are asked for in discovery, and the namespaces a person can answer. */
+  private static final Set<String> ASKING_RULES = Set.of("applicability", "scope");
+
+  private static final Set<String> ASKED_NAMESPACES = Set.of("environment", "component");
+
   private static final List<String> TRUST_ORDER =
       List.of(
           "T0_ai_generated_draft",
@@ -86,6 +91,7 @@ public final class PackValidator {
     single(c, "requirementCatalogue", "requirement-catalogue", kinds, issues);
     many(c, "rules", "rule", kinds, issues);
     single(c, "evidenceDefinitions", "evidence-definition", kinds, issues);
+    single(c, "discovery", "discovery", kinds, issues);
     single(c, "testDefinitions", "security-test-definition", kinds, issues);
     single(c, "statusMapping", "status-mapping", kinds, issues);
     many(c, "workflowExtensions", "workflow-extension", kinds, issues);
@@ -93,7 +99,6 @@ public final class PackValidator {
     many(c, "reportTemplates", "report-template", kinds, issues);
     for (String unsupported :
         List.of(
-            "discovery",
             "crossStandardMappings",
             "remediationGuidance",
             "assessorApprovalRequirements",
@@ -239,6 +244,7 @@ public final class PackValidator {
     Set<String> evidenceIds = new HashSet<>();
     Set<String> factKeys = new HashSet<>();
     Map<String, String> questions = new LinkedHashMap<>();
+    Map<String, String> asked = new LinkedHashMap<>();
     List<String> rulePaths = new ArrayList<>();
     for (Map.Entry<String, String> e : kinds.entrySet()) {
       JsonNode doc = pack.files().get(e.getKey());
@@ -300,6 +306,15 @@ public final class PackValidator {
             }
           }
         }
+        case "discovery" -> {
+          samePack(e.getKey(), doc, packId, packVersion, issues);
+          for (JsonNode q : doc.path("questions")) {
+            String fact = q.path("fact").asString("");
+            if (asked.put(fact, e.getKey()) != null) {
+              issues.add(Issue.of("DUPLICATE_ID", e.getKey(), "duplicate question " + fact));
+            }
+          }
+        }
         case "status-mapping" -> {
           if (!packId.equals(doc.path("packId").asString(""))) {
             issues.add(Issue.of("PACK_MISMATCH", e.getKey(), "packId differs from the manifest"));
@@ -322,6 +337,8 @@ public final class PackValidator {
     Map<String, Set<String>> sufficiency = new HashMap<>();
     Set<String> ruleIds = new HashSet<>();
     Set<String> judged = new HashSet<>();
+    Set<String> wanted = new HashSet<>();
+    boolean asks = kinds.containsValue("discovery");
     for (String path : rulePaths) {
       JsonNode rule = pack.files().get(path);
       String ruleId = rule.path("ruleId").asString("");
@@ -363,6 +380,15 @@ public final class PackValidator {
           judged.add(f.asString(""));
         }
         String[] parts = f.asString("").split("\\.");
+        if (ASKING_RULES.contains(rule.path("ruleType").asString(""))
+            && ASKED_NAMESPACES.contains(parts[0])) {
+          wanted.add(f.asString(""));
+          if (asks && !asked.containsKey(f.asString(""))) {
+            issues.add(
+                Issue.of(
+                    "MISSING_QUESTION", path, "discovery has no question for " + f.asString("")));
+          }
+        }
         if (!FACT_NAMESPACES.contains(parts[0])) {
           issues.add(Issue.of("UNKNOWN_FACT", path, "unknown fact namespace " + parts[0]));
         } else if (parts.length < 2) {
@@ -381,6 +407,13 @@ public final class PackValidator {
         }
       }
     }
+    asked.forEach((fact, path) -> {
+      if (!wanted.contains(fact)) {
+        issues.add(
+            Issue.of(
+                "UNKNOWN_FACT", path, "no applicability or scope rule uses the question " + fact));
+      }
+    });
     questions.forEach((fact, path) -> {
       if (!judged.contains(fact)) {
         issues.add(

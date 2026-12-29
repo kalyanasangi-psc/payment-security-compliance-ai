@@ -22,6 +22,7 @@ from psc_ai_orchestrator import jsonutil
 from psc_ai_orchestrator.gateway.adapters.base import ModelAdapter
 from psc_ai_orchestrator.gateway.audit import AuditedPayload, PayloadAudit, TraceRecord, TraceSink, no_audit
 from psc_ai_orchestrator.gateway.budget import BudgetLedger, Reserved
+from psc_ai_orchestrator.gateway.names import ShortNames, named_schema
 from psc_ai_orchestrator.gateway.prompts import PromptRegistry
 from psc_ai_orchestrator.gateway.render import render_parts
 from psc_ai_orchestrator.gateway.schemas import TASK_SCHEMAS
@@ -99,9 +100,10 @@ class Gateway:
         system_prompt = self._prompts.system(request.task_type)
         if scan_text(system_prompt.text).outcome != "clean":
             raise GatewayError("DLP_REFUSED")
-        rendered = render_parts(request.parts, self._prompts)
+        names = ShortNames()
+        rendered = render_parts(names.hide(request.parts), self._prompts)
         messages = [AdapterMessage("user", _clean_message(rendered.text))]
-        schema = output.model_json_schema()
+        schema = named_schema(output.model_json_schema())
         usage_in = usage_out = cost = attempts = 0
         model_version = ""
         outcome = "OUTPUT_INVALID"
@@ -163,7 +165,9 @@ class Gateway:
                 if response.stop == "truncated":
                     raise GatewayError("OUTPUT_INVALID")  # a second try would be cut off as well
                 problems = (
-                    self._problems(response.text, output) if response.stop == "complete" else "incomplete"
+                    self._problems(response.text, output, names)
+                    if response.stop == "complete"
+                    else "incomplete"
                 )
                 if isinstance(problems, BaseModel):
                     outcome = "ok"
@@ -220,13 +224,13 @@ class Gateway:
         return reserved
 
     @staticmethod
-    def _problems(text: str, output: type[T]) -> T | str:
+    def _problems(text: str, output: type[T], names: ShortNames) -> T | str:
         try:
             data = jsonutil.loads(text.strip())
         except jsonutil.StrictJsonError:
             return "not_strict_json"
         try:
-            return output.model_validate(data)
+            return output.model_validate(names.restore(data))
         except ValidationError as e:
             kinds = sorted({str(err.get("type", "invalid")) for err in e.errors()})
             return ", ".join(k for k in kinds if k.replace("_", "").isalnum())[:300] or "invalid"

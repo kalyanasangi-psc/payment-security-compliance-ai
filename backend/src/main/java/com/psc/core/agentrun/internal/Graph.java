@@ -18,6 +18,8 @@ enum Graph {
       "evidence:search",
       "evidence:read",
       "catalogue:read",
+      "facts:read",
+      "chat:read",
       "chat:post"),
   SCOPING_APPLICABILITY(
       "assessment:read",
@@ -28,6 +30,7 @@ enum Graph {
       "rules:evaluate",
       "scope:propose",
       "applicability:propose",
+      "facts:read",
       "chat:post"),
   PLANNING_COLLECTION(
       "assessment:read",
@@ -56,7 +59,7 @@ enum Graph {
   REPORTING("assessment:read", "report:generate");
 
   /** Version of this scope table, pinned on every run (INTERNAL_TOOL_CONTRACTS.md §3). */
-  static final String SCOPE_TABLE_VERSION = "2";
+  static final String SCOPE_TABLE_VERSION = "3";
 
   /** Graph version Core pins on runs until the AI service reports its own (1.6b). */
   static final String GRAPH_VERSION = "0.2.0";

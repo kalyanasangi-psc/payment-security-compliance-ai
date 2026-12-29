@@ -33,6 +33,9 @@ public interface EvidenceRecords {
    */
   List<Integer> locate(UUID evidenceId, UUID assessmentId, List<String> quotes);
 
+  /** The id of the current version of a record of the assessment; 404 for anything else. */
+  UUID currentVersion(UUID evidenceId, UUID assessmentId);
+
   /**
    * Checks answers as if a person recorded them, without recording: the current version, mapped to
    * the requirement, answering questions of a definition the pack has for the requirement.
