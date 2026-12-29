@@ -351,7 +351,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** @description Requires two different tenant administrators (second call completes the designation) and step-up (ADR-0022). */
+        /** @description Requires two different tenant administrators (the second call completes the designation) and step-up; neither names themself. For administrators and security managers with access to the whole company (ADR-0022). */
         post: operations["designateTestingSignatory"];
         delete?: never;
         options?: never;
@@ -662,7 +662,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** @description Returns the blocking-conditions list until coverage, applicability and approvals are complete (FR-ASM-07, guard G12). If-Match carries the assessment ETag. With resultsFingerprint (from getAssessmentProgress) Core refuses the completion if any result changed since it was shown (409 RESULTS_CHANGED). Accepted evidence that nobody has read (unreadEvidence of getAssessmentProgress) needs an explicit confirmation (409 UNREAD_EVIDENCE). */
+        /** @description Returns the blocking-conditions list until coverage, applicability and approvals are complete (FR-ASM-07, guard G12). If-Match carries the assessment ETag. With resultsFingerprint (from getAssessmentProgress) Core refuses the completion if any result changed since it was shown (409 RESULTS_CHANGED). Accepted evidence that nobody has read (unreadEvidence of getAssessmentProgress) needs an explicit confirmation (409 UNREAD_EVIDENCE). 409 TESTS_CHANGED when which security tests are needed has changed; going back to collection shows it. */
         post: operations["requestCompletion"];
         delete?: never;
         options?: never;
@@ -1464,6 +1464,45 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/assessments/{assessmentId}/required-tests": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                assessmentId: components["parameters"]["AssessmentId"];
+            };
+            cookie?: never;
+        };
+        /** @description Every test the pinned pack asks for in the current version, whether it can be done and where it stands (FR-TEST-01). */
+        get: operations["listRequiredTests"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/assessments/{assessmentId}/required-tests/{testId}/block": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                assessmentId: components["parameters"]["AssessmentId"];
+                testId: components["parameters"]["TestId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        /** @description Records that a test cannot be done, or that it can again. A blocked test never counts as done and ends the permission of a plan that contains it. */
+        put: operations["setTestBlocked"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/assessments/{assessmentId}/test-plans": {
         parameters: {
             query?: never;
@@ -1475,7 +1514,8 @@ export interface paths {
         };
         get: operations["listTestPlans"];
         put?: never;
-        post?: never;
+        /** @description One plan per assessment version. Targets outside the approved practice target and attacking profiles are refused (ADR-0022 amendment 1). */
+        post: operations["createTestPlan"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1492,7 +1532,8 @@ export interface paths {
             cookie?: never;
         };
         get: operations["getTestPlan"];
-        put?: never;
+        /** @description Writes the next revision. The signature and the approval of the earlier one end. */
+        put: operations["updateTestPlan"];
         post?: never;
         delete?: never;
         options?: never;
@@ -1511,7 +1552,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** @description Starts a proof per target type (DNS TXT, HTTP file, linked AWS account, RDAP + letter) (ADR-0022). */
+        /** @description Starts a proof of control over a target of the plan. Only http_file is offered so far; the other methods are refused (ADR-0022 amendment 1). */
         post: operations["startOwnershipProof"];
         delete?: never;
         options?: never;
@@ -1530,6 +1571,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
+        /** @description Fetches the file from the target. No redirect is followed. */
         post: operations["verifyOwnershipProof"];
         delete?: never;
         options?: never;
@@ -1548,27 +1590,8 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** @description Testing signatory signs over the server-computed planDigest (tests, targets, profiles, windows, limits); Core hashes the uploaded signed document itself. WebAuthn step-up bound to planDigest (ADR-0022, ADR-0028). */
+        /** @description The testing signatory signs over the planDigest Core computed (tests, tools, profiles, targets, window, limits); Core uses the checksum it recorded for the uploaded document. The signature raises a review of kind test_plan_approval, which a third person decides with decideReview (ADR-0022, ADR-0028). */
         post: operations["signTestAuthorization"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/test-plans/{testPlanId}/approvals": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                testPlanId: components["parameters"]["TestPlanId"];
-            };
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** @description Plan approver (different principal from signatory and author). Intrusive profiles also need a platform Testing Operations approval via the admin API. */
-        post: operations["approveTestPlan"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1623,7 +1646,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** @description Revoke an authorization; running jobs are stopped via the revocation list (no step-up). */
+        /** @description Revoke an authorization; a running test stops (no step-up). */
         post: operations["revokeTestAuthorization"];
         delete?: never;
         options?: never;
@@ -2987,6 +3010,12 @@ export interface components {
             /** @description The products the membership is limited to; null for all */
             productIds?: string[] | null;
             ended?: boolean;
+            /**
+             * @description Whether the member may sign permissions for security tests (ADR-0022)
+             * @enum {unknown}
+             */
+            testingSignatory?: "none" | "proposed" | "confirmed";
+            signatoryProposedByMe?: boolean;
         };
         InvitationPage: {
             items: {
@@ -3253,28 +3282,136 @@ export interface components {
             items: components["schemas"]["CollectionJob"][];
             nextCursor?: string | null;
         };
+        TestWindow: {
+            /** Format: date-time */
+            notBefore: string;
+            /**
+             * Format: date-time
+             * @description At most 14 days later
+             */
+            notAfter: string;
+        };
+        TestLimits: {
+            requestsPerSecond: number;
+            maxRequests: number;
+            /** @description Of one test */
+            maxMinutes: number;
+        };
+        TestingSignatory: {
+            /** Format: uuid */
+            membershipId: string;
+            /** @enum {unknown} */
+            state: "none" | "proposed" | "confirmed";
+        };
+        TestingStopped: {
+            ended: number;
+            /** @description Permissions that could not be ended; try again */
+            left: number;
+        };
+        RequiredTests: {
+            items: components["schemas"]["RequiredTest"][];
+            /** @description The only addresses that can be tested so far */
+            targets: string[];
+            /** @description The caller may plan tests and the version is open */
+            mayPlan: boolean;
+        };
+        RequiredTest: {
+            testId: string;
+            objective: string;
+            methodology: string;
+            requirementIds: string[];
+            /** @description The tool that would run it; null if none is switched on */
+            tool: string | null;
+            toolName: string | null;
+            /** @description Harmless profiles only */
+            profiles: {
+                profileId: string;
+                maxRequestsPerSecond: number;
+            }[];
+            frequency: string;
+            limitations: string;
+            /**
+             * @description planned = needed and in no plan yet
+             * @enum {unknown}
+             */
+            state: "not_needed" | "planned" | "awaiting_authorization" | "authorized" | "blocked";
+            /** @enum {unknown} */
+            blockedCode: "tool_not_enabled" | "no_access" | "no_authorization" | "other" | null;
+            blockedReason: string | null;
+            inPlan: boolean;
+        };
         TestPlan: {
             /** Format: uuid */
             testPlanId: string;
-            tests: string[];
+            /** Format: uuid */
+            assessmentId: string;
+            revision: number;
+            planDigest: string;
+            tests: {
+                testId: string;
+                tool: string;
+                profileId: string;
+            }[];
             targets: {
                 target: string;
                 /** @enum {unknown} */
-                proofStatus: "missing" | "pending" | "verified" | "expired";
+                proofStatus: "missing" | "pending" | "failed" | "verified" | "expired";
+                proof: components["schemas"]["OwnershipProof"] | null;
             }[];
-            intrusive?: boolean;
-            status: components["schemas"]["testingStatus"];
+            window: components["schemas"]["TestWindow"];
+            limits: components["schemas"]["TestLimits"];
+            intrusive: boolean;
+            /** @enum {unknown} */
+            status: "awaiting_authorization" | "authorized";
+            /** @description The latest permission, also one that ended; null before the first signature */
+            authorization: components["schemas"]["TestAuthorization"] | null;
+            /** @description The caller wrote a revision and so can neither sign nor approve */
+            authoredByMe: boolean;
+            lastAuthor: string | null;
+            /** Format: date-time */
+            updatedAt: string;
+            maySign: boolean;
+            /** @enum {unknown} */
+            signRefusal: "not_signatory" | "author" | "closed" | "blocked_test" | "proof_missing" | "window_over" | "signed" | null;
+            etag: string;
+        };
+        TestAuthorization: {
+            /** Format: uuid */
+            authorizationId: string;
+            revision: number;
+            /** @enum {unknown} */
+            state: "signed" | "approved" | "rejected" | "revoked" | "superseded" | "expired";
+            signedBy: string | null;
+            /** Format: date-time */
+            signedAt: string;
+            /** Format: date-time */
+            validUntil: string;
+            documentSha256: string;
+            approvedBy: string | null;
+            /** Format: date-time */
+            approvedAt: string | null;
+            /**
+             * Format: uuid
+             * @description The approval that is waiting
+             */
+            reviewId: string | null;
+            mayRevoke: boolean;
         };
         OwnershipProof: {
             /** Format: uuid */
             ownershipProofId: string;
             target: string;
             method: string;
-            challenge?: string | null;
+            /** @description Where the file has to be */
+            location: string;
+            /** @description What the file has to hold */
+            challenge: string;
             /** @enum {unknown} */
             status: "pending" | "verified" | "failed" | "expired";
             /** Format: date-time */
-            expiresAt?: string | null;
+            checkedAt: string | null;
+            /** Format: date-time */
+            expiresAt: string | null;
         };
         TestJob: {
             /** Format: uuid */
@@ -4267,6 +4404,7 @@ export interface components {
         EvidenceRequestId: string;
         ConnectionId: string;
         TestPlanId: string;
+        TestId: string;
         OwnershipProofId: string;
         /** @description Assessment version and requirement, separated by a colon. */
         FindingId: string;
@@ -4281,6 +4419,19 @@ export interface components {
         AuthorizationId: string;
     };
     requestBodies: {
+        TestPlanContent: {
+            content: {
+                "application/json": {
+                    tests: {
+                        testId: string;
+                        profileId: string;
+                    }[];
+                    targets: string[];
+                    window: components["schemas"]["TestWindow"];
+                    limits: components["schemas"]["TestLimits"];
+                };
+            };
+        };
         NamedResource: {
             content: {
                 "application/json": {
@@ -4902,10 +5053,30 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody: components["requestBodies"]["Decision"];
+        requestBody: {
+            content: {
+                "application/json": {
+                    /**
+                     * @description approve names the member or confirms the naming; reject withdraws it
+                     * @enum {unknown}
+                     */
+                    decision: "approve" | "reject";
+                };
+            };
+        };
         responses: {
-            202: components["responses"]["AcceptedForReview"];
+            /** @description The state of the designation */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TestingSignatory"];
+                };
+            };
             403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
         };
     };
     listSupportAccessRequests: {
@@ -6914,6 +7085,71 @@ export interface operations {
             404: components["responses"]["NotFound"];
         };
     };
+    listRequiredTests: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                assessmentId: components["parameters"]["AssessmentId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Tests in the order of the pack */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RequiredTests"];
+                };
+            };
+            404: components["responses"]["NotFound"];
+        };
+    };
+    setTestBlocked: {
+        parameters: {
+            query?: never;
+            header: {
+                "X-CSRF-Token": components["parameters"]["CsrfToken"];
+            };
+            path: {
+                assessmentId: components["parameters"]["AssessmentId"];
+                testId: components["parameters"]["TestId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    blocked: boolean;
+                    /**
+                     * @description With blocked = true
+                     * @enum {unknown}
+                     */
+                    reasonCode?: "no_access" | "no_authorization" | "other";
+                    /** @description With blocked = true */
+                    reason?: string;
+                };
+            };
+        };
+        responses: {
+            /** @description The test */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RequiredTest"];
+                };
+            };
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["GuardrailRejected"];
+        };
+    };
     listTestPlans: {
         parameters: {
             query?: never;
@@ -6925,7 +7161,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Test plans */
+            /** @description The test plan of the current version, or an empty list */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -6934,6 +7170,36 @@ export interface operations {
                     "application/json": components["schemas"]["TestPlan"][];
                 };
             };
+            404: components["responses"]["NotFound"];
+        };
+    };
+    createTestPlan: {
+        parameters: {
+            query?: never;
+            header: {
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+                "X-CSRF-Token": components["parameters"]["CsrfToken"];
+            };
+            path: {
+                assessmentId: components["parameters"]["AssessmentId"];
+            };
+            cookie?: never;
+        };
+        requestBody: components["requestBodies"]["TestPlanContent"];
+        responses: {
+            /** @description The plan */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TestPlan"];
+                };
+            };
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["GuardrailRejected"];
         };
     };
     getTestPlan: {
@@ -6947,7 +7213,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Test plan with targets, profiles, proofs and approvals */
+            /** @description Test plan with targets, profiles, proofs and permission */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -6956,6 +7222,37 @@ export interface operations {
                     "application/json": components["schemas"]["TestPlan"];
                 };
             };
+            404: components["responses"]["NotFound"];
+        };
+    };
+    updateTestPlan: {
+        parameters: {
+            query?: never;
+            header: {
+                "If-Match": components["parameters"]["IfMatch"];
+                "X-CSRF-Token": components["parameters"]["CsrfToken"];
+            };
+            path: {
+                testPlanId: components["parameters"]["TestPlanId"];
+            };
+            cookie?: never;
+        };
+        requestBody: components["requestBodies"]["TestPlanContent"];
+        responses: {
+            /** @description The plan */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TestPlan"];
+                };
+            };
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            412: components["responses"]["PreconditionFailed"];
+            422: components["responses"]["GuardrailRejected"];
         };
     };
     startOwnershipProof: {
@@ -6991,13 +7288,13 @@ export interface operations {
             };
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
         };
     };
     verifyOwnershipProof: {
         parameters: {
             query?: never;
             header: {
-                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
                 "X-CSRF-Token": components["parameters"]["CsrfToken"];
             };
             path: {
@@ -7018,6 +7315,8 @@ export interface operations {
             };
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            429: components["responses"]["TooManyRequests"];
         };
     };
     signTestAuthorization: {
@@ -7038,40 +7337,41 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": {
-                    /** @description Must equal the digest Core computed for the current plan version */
+                    /** @description Must equal the digest Core computed for the current revision */
                     planDigest: string;
-                    /** Format: uuid */
+                    /**
+                     * Format: uuid
+                     * @description An upload of the signatory for this assessment that was checked and accepted
+                     */
                     signedDocumentUploadId: string;
-                    /** Format: date-time */
+                    /**
+                     * Format: date-time
+                     * @description Not before the end of the window and at most 90 days ahead
+                     */
                     validUntil: string;
                 };
             };
         };
         responses: {
-            201: components["responses"]["DecisionRecorded"];
+            /** @description Signed; waiting for the approval */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** Format: uuid */
+                        authorizationId: string;
+                        /** Format: uuid */
+                        reviewId: string;
+                    };
+                };
+            };
             403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            412: components["responses"]["PreconditionFailed"];
             422: components["responses"]["GuardrailRejected"];
-        };
-    };
-    approveTestPlan: {
-        parameters: {
-            query?: never;
-            header: {
-                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
-                /** @description WebAuthn assertion over a single-use challenge from createStepUpChallenge bound to this action and resource digest (ADR-0028). For operations that also take If-Match, the digested body is {"ifMatch":<If-Match value>,"request":<request body or {}>} (ADR-0025 amendment 1). No other values accepted. */
-                "X-Step-Up-Assertion": components["parameters"]["StepUpAssertion"];
-                "If-Match": components["parameters"]["IfMatch"];
-                "X-CSRF-Token": components["parameters"]["CsrfToken"];
-            };
-            path: {
-                testPlanId: components["parameters"]["TestPlanId"];
-            };
-            cookie?: never;
-        };
-        requestBody: components["requestBodies"]["Decision"];
-        responses: {
-            201: components["responses"]["DecisionRecorded"];
-            403: components["responses"]["Forbidden"];
         };
     };
     listTestJobs: {
@@ -7118,7 +7418,6 @@ export interface operations {
         parameters: {
             query?: never;
             header: {
-                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
                 "X-CSRF-Token": components["parameters"]["CsrfToken"];
             };
             path: {
@@ -7128,7 +7427,15 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            202: components["responses"]["AcceptedJob"];
+            /** @description How many permissions ended */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TestingStopped"];
+                };
+            };
             404: components["responses"]["NotFound"];
         };
     };
@@ -7136,21 +7443,29 @@ export interface operations {
         parameters: {
             query?: never;
             header: {
-                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
                 "X-CSRF-Token": components["parameters"]["CsrfToken"];
             };
             path?: never;
             cookie?: never;
         };
-        requestBody: {
+        requestBody?: {
             content: {
                 "application/json": {
-                    reason: string;
+                    /** @description Optional; only its length and checksum are recorded */
+                    reason?: string;
                 };
             };
         };
         responses: {
-            202: components["responses"]["AcceptedJob"];
+            /** @description How many permissions ended */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TestingStopped"];
+                };
+            };
             403: components["responses"]["Forbidden"];
         };
     };

@@ -145,7 +145,20 @@ Pre-requisites still open: B-03 launch geography (needed for 1.7), ADR-0014 IaC 
 - Deleting the L3 branch after #18 closed #19 instead of retargeting it, because the repository does not delete merged branches automatically. The branch was restored, #19 reopened and retargeted to `main`, and its CI re-run passed before the merge.
 - For the later PRs, each next PR was retargeted to `main` before its base branch was deleted. All 1.7 branches are deleted.
 
-### Milestone M6 — Automated evidence, part 2 (answers, critical requirements, scanner reports): **Implemented 2026-12-29**
+### Milestone M7 — Security testing, part 1 (planning and permission): **Implemented 2026-12-29**
+
+| Item | Result |
+|---|---|
+| Needed tests | Modules `testcatalogue` and `testing`, V37. "Tests" of an assessment shows what the pack asks for. What cannot be done is "blocked" with a reason and never counts as done |
+| Permission | Two administrators name a signatory; the signatory signs the exact plan with a passkey and a document; a third person approves it under "Reviews". A change ends both. Stopping needs no passkey (ADR-0022 amendment 1) |
+| Limits by design | Only our own practice website, only harmless tests; also refused by the database where it can tell |
+| Lifecycle | No way past a needed test that is not done: not from collecting, not to Satisfied (G14), not at completion (G12) |
+| Tests | Core RESULTS_CORE; portal 222; pack toolkit, `packs`, `sast`, `secrets`, `docs-check` passed; RESULTS_REST |
+| Security review | `security-reviewer`, two rounds: 0 critical, 2 high, 6 medium, 9 low, then 7 low. High: a permitted test could be skipped; a stop could fail or be undone by another permission. All high and medium fixed. Left: one limit for proof checks for all companies (M8), completion shows changed tests only after the passkey |
+| Limits | No test runs yet, so a requirement with a needed test cannot become Satisfied. In `sds-1` the only test has no tool and is blocked until 0.7.0. Legal validity of documents is not checked (B-05) |
+| **Next** | Part 2: isolated runs against the practice website, stopping them, results |
+
+### Milestone M6 — Automated evidence, part 2 (answers, critical requirements, scanner reports): **Merged 2026-12-29 (PR #100, `3b26ee3`)**
 
 | Item | Result |
 |---|---|

@@ -107,6 +107,8 @@ Columns: owner module · T = tenant-scoped · versioning · retention class (§5
 | Target Ownership Proof *(added, ADR-0022)* | test-planning | ✓ | Append-only | R-AUD | Confidential | target, method, evidence, verified_at, expires_at |
 | Security Test Plan | test-planning | ✓ | Immutable-versioned | R-ASM | Confidential | tests, targets, profiles, windows |
 | Security Test Authorization | authorization | ✓ | Append-only | R-AUD | Confidential | signatory, approvers, signed document hash, validity, intrusive approval |
+| Testing Signatory *(added, V37)* | identity-access | ✓ | Append-only | R-AUD | Confidential | membership, proposed and confirmed by two administrators, ended_at |
+| Security Test Block *(added, V37)* | test-planning | ✓ | Append-only | R-ASM | Confidential | test, requirements, reason; a requirement with one is never satisfied (G14) |
 | Security Test Job | job-manager | ✓ | Mutable with history | R-ASM | Confidential | signed job digest, status, tool version, timestamps |
 | Security Test Result | result intake | ✓ | Immutable | R-ASM | Restricted | evidence_version_id (raw after DLP), normalised summary, coverage, limitations |
 | Security Finding | findings-remediation | ✓ | Mutable with history | R-ASM | Confidential | severity, target, normalised data, mapping |

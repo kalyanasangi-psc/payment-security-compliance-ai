@@ -150,7 +150,7 @@ export function useSubmit<T>(path: string, done: (created: T) => void, terms: Te
       const created = terms.remove
         ? ((await remove(path, headers)) as T)
         : terms.put
-          ? await put<T>(path, body)
+          ? await put<T>(path, body, headers)
           : await post<T>(path, body, last.current.key, headers);
       last.current = undefined;
       setBusy(false);

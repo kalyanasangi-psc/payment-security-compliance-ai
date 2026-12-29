@@ -7,8 +7,8 @@ import java.util.List;
 /**
  * G12: an assessment version completes only when coverage is complete, applicability is resolved
  * (no undetermined, conditional or pending not-applicable), no review is pending, the pinned pack
- * version is not under advisory or withdrawn, and no Satisfied requirement has a blocked test
- * (FR-ASM-07, FR-PACK-10). Returns every blocking condition.
+ * version is not under advisory or withdrawn, and no Satisfied requirement has a blocked or undone
+ * test (FR-ASM-07, FR-PACK-10). Returns every blocking condition.
  */
 public final class G12CompletionBlockers {
 
@@ -60,6 +60,13 @@ public final class G12CompletionBlockers {
           new Violation(
               "GUARDRAIL_G12_BLOCKED_TEST_SATISFIED",
               "A Satisfied requirement has a blocked test"));
+    }
+    if (counts.satisfiedWithoutTest() > 0) {
+      blockers.add(
+          new Violation(
+              "GUARDRAIL_G12_TEST_NOT_DONE",
+              counts.satisfiedWithoutTest()
+                  + " Satisfied requirement(s) need a test not done yet"));
     }
     return blockers;
   }

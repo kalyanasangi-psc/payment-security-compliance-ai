@@ -569,9 +569,11 @@ public class StatusStore {
                 + "    'conflicting_evidence', 'undetermined', 'blocked', 'specialist_review_required',"
                 + "    'assessor_review_required')),"
                 + " count(*) FILTER (WHERE finding = 'satisfied' AND testing = 'blocked'),"
-                + " count(*) FILTER (WHERE testing <> 'not_required'),"
+                + " count(*) FILTER (WHERE testing NOT IN ('not_required', 'blocked')),"
                 + " count(*) FILTER (WHERE testing IN ('planned', 'awaiting_authorization')),"
-                + " count(*) FILTER (WHERE testing IN ('authorized', 'running', 'pending_results'))"
+                + " count(*) FILTER (WHERE testing IN ('authorized', 'running', 'pending_results')),"
+                + " count(*) FILTER (WHERE finding = 'satisfied' AND testing IN ('planned',"
+                + "   'awaiting_authorization', 'authorized', 'running', 'pending_results'))"
                 + " FROM requirement_status WHERE version_id = :v")
         .param("v", versionId)
         .query((rs, n) ->
@@ -587,7 +589,8 @@ public class StatusStore {
                 rs.getInt(9),
                 rs.getInt(10),
                 rs.getInt(11),
-                rs.getInt(12)))
+                rs.getInt(12),
+                rs.getInt(13)))
         .single();
   }
 

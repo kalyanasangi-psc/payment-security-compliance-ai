@@ -14,7 +14,7 @@ Key question for every tool: **may we run it as part of a multi-tenant commercia
 
 | Tool | Category | Licence (verify) | SaaS / service-provider concern | Initial recommendation |
 |---|---|---|---|---|
-| OWASP ZAP | DAST / API | Apache-2.0 | Low | Phase 4a candidate |
+| OWASP ZAP | DAST / API | Apache-2.0 | Low | Off until the other licences in its image are checked (M7 part 2) |
 | Burp Suite DAST (ex-Enterprise) | DAST | Commercial | Licence must permit testing third-party targets from our SaaS. Per-agent cost. | Customer-owned integration first; own licence only after review |
 | Nmap | Network discovery | Nmap Public Source License (NPSL) | NPSL restricts some commercial embedding and redistribution. An OEM licence may be needed for SaaS. **High priority to verify.** | Hold until verified |
 | Nessus (Tenable) | Vuln assessment | Commercial EULA | Use on behalf of third parties and MSSP terms differ by product. | Prefer customer-owned Tenable API integration |
@@ -29,7 +29,7 @@ Key question for every tool: **may we run it as part of a multi-tenant commercia
 | Steampipe | Cloud | AGPL-3.0 (verify) | AGPL network-use clause | Avoid unless legal approves |
 | Checkov | IaC | Apache-2.0 | Low | Candidate |
 | Gitleaks | Secrets | MIT | Low. Must never store found secret values (P09-S49). | Candidate |
-| testssl.sh | TLS | GPL-2.0 | Separate-process use | Candidate |
+| testssl.sh | TLS | GPL-2.0 | Separate-process use | Not used: our own check replaces it (M7) |
 | JADX | Reverse engineering | Apache-2.0 | Customer authorization for reverse engineering their app | Specialist workflow only |
 | Ghidra | Reverse engineering | Apache-2.0 | Same | Specialist workflow only |
 

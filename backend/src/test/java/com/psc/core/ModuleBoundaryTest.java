@@ -205,6 +205,17 @@ class ModuleBoundaryTest {
           .haveFullyQualifiedName("com.psc.core.transition.CoreTransitions")
           .because("Core-only dimensions are written for recorded evidence only (G14)");
 
+  /** The testing status follows the plans and permissions of the testing module. */
+  @ArchTest
+  static final ArchRule onlyTestingAndTransitionUseTestingTransitions =
+      noClasses()
+          .that()
+          .resideOutsideOfPackages("com.psc.core.testing..", "com.psc.core.transition..")
+          .should()
+          .dependOnClassesThat()
+          .haveFullyQualifiedName("com.psc.core.transition.TestingTransitions")
+          .because("whether a test was done is recorded by Core only (G14)");
+
   /** The remediation status moves with a measure, so only the findings module uses its writes. */
   @ArchTest
   static final ArchRule onlyFindingsAndTransitionUseMeasureTransitions =

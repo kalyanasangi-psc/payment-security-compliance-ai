@@ -157,6 +157,37 @@ public class PackQueries {
         .toList();
   }
 
+  public List<PackCatalogue.TestDefinition> testDefinitions(UUID packVersionId) {
+    return jdbc
+        .sql(
+            "SELECT content::text FROM pack_artefact WHERE pack_version_id = :v"
+                + " AND kind = 'security-test-definition' ORDER BY path")
+        .param("v", packVersionId)
+        .query(String.class)
+        .list()
+        .stream()
+        .flatMap(content -> Json.parse(content).path("tests").valueStream())
+        .map(t ->
+            new PackCatalogue.TestDefinition(
+                t.path("testId").asString(),
+                strings(t.path("applicableRequirements")),
+                t.path("objective").asString(),
+                t.path("methodology").asString(""),
+                strings(t.path("supportedTools")),
+                t.path("approvedProfiles")
+                    .valueStream()
+                    .map(p ->
+                        new PackCatalogue.TestProfile(
+                            p.path("profileId").asString(),
+                            p.path("intrusive").asBoolean(true),
+                            p.path("maxRatePerSecond").asInt(0)))
+                    .toList(),
+                t.path("safetyClass").asString(""),
+                t.path("frequency").asString(""),
+                t.path("limitations").asString("")))
+        .toList();
+  }
+
   private static PackCatalogue.CollectorMapping mapping(tools.jackson.databind.JsonNode m) {
     return new PackCatalogue.CollectorMapping(
         m.path("provider").asString(),

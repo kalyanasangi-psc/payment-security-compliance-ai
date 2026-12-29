@@ -19,7 +19,8 @@ public interface RequirementStatuses {
       int satisfiedWithBlockedTest,
       int testsRequired,
       int testsAwaitingAuthorization,
-      int testsInProgress) {}
+      int testsInProgress,
+      int satisfiedWithoutTest) {}
 
   /**
    * Creates one status row per assessable requirement of the version's pinned pack version, with

@@ -35,11 +35,23 @@ public interface Members {
    */
   Map<UUID, String> emails(Set<UUID> userIds);
 
+  /**
+   * These users and every other account of the company with the same email address: one person may
+   * sign in through two identity providers.
+   */
+  Set<UUID> samePeople(Set<UUID> userIds);
+
   /** The active tenant-wide administrators. */
   List<Member> administrators();
 
   /** Who asked for this key recovery, while it waits for a decision. */
   Optional<UUID> openRecoveryRequester(UUID recoveryRequestId);
+
+  /**
+   * Whether two administrators named the user to sign permissions for security tests and the user
+   * still has the role and the access to the whole company that this needs (ADR-0022).
+   */
+  boolean testingSignatory(UUID userId);
 
   /** The user's active membership in the active tenant, if any. */
   Optional<Member> activeMember(UUID userId);

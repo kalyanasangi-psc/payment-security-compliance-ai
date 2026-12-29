@@ -6,6 +6,7 @@ import com.psc.core.identityaccess.internal.persistence.IdentityRepository;
 import com.psc.core.identityaccess.internal.persistence.IdentityRepository.MyMembership;
 import com.psc.core.identityaccess.internal.persistence.IdentityRepository.NewInvitation;
 import com.psc.core.identityaccess.internal.persistence.IdentityRepository.TenantMembership;
+import com.psc.core.identityaccess.internal.persistence.SignatoryStore;
 import com.psc.core.identityaccess.internal.stepup.StepUpBinding;
 import com.psc.core.identityaccess.internal.stepup.StepUpVerifier;
 import com.psc.core.shared.persistence.Outbox;
@@ -86,6 +87,7 @@ class MembershipGrants {
 
   private final IdentityRepository identities;
   private final ProductDirectory products;
+  private final SignatoryStore signatories;
   private final StepUpVerifier verifier;
   private final SessionRevoker sessions;
   private final AuditLog audit;
@@ -96,6 +98,7 @@ class MembershipGrants {
   MembershipGrants(
       IdentityRepository identities,
       ProductDirectory products,
+      SignatoryStore signatories,
       StepUpVerifier verifier,
       SessionRevoker sessions,
       AuditLog audit,
@@ -104,6 +107,7 @@ class MembershipGrants {
       JsonMapper json) {
     this.identities = identities;
     this.products = products;
+    this.signatories = signatories;
     this.verifier = verifier;
     this.sessions = sessions;
     this.audit = audit;
@@ -184,8 +188,10 @@ class MembershipGrants {
         verifier.verify(
             StepUpBinding.of("revokeMembership", "membership", membershipId.toString()), stepUp);
     identities.endMembership(membershipId);
+    boolean signed = signatories.end(membershipId, currentUser());
     identities.cancelInvitationsOf(target.userId(), currentUser());
     Map<String, String> details = new HashMap<>(verified.auditDetails());
+    details.put("testingSignatoryEnded", Boolean.toString(signed));
     details.put(
         "sessionsRevoked",
         Integer.toString(sessions.revokeForMembership(target.userId(), membershipId)));

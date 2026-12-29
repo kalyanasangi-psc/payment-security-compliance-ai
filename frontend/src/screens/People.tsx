@@ -17,11 +17,64 @@ export function limitedTo(productIds: string[] | null | undefined): string {
 
 export const day = (time: string | null | undefined) => (time ? new Date(time).toLocaleDateString() : "No end");
 
+const canSign = (m: Member) =>
+  !m.ended && !m.productIds && m.roles.some((r) => r === "org_admin" || r === "security_manager");
+
+/** Two administrators name who signs for security tests; one is enough to end it. */
+function NameSignatory(props: { member: Member; close: () => void; done: (text: string) => void }) {
+  const { member: m } = props;
+  const me = m.membershipId === useMembership().membershipId;
+  const names = !me && (m.testingSignatory === "none" || (m.testingSignatory === "proposed" && !m.signatoryProposedByMe));
+  const [ending, setEnding] = useState(false);
+  const ends = ending || !names;
+  const first = m.testingSignatory === "none";
+  return (
+    <PasskeyForm
+      title={ends ? `${m.email} no longer signs for security tests` : `${m.email} signs for security tests`}
+      statement={
+        ends
+          ? `${m.email} can no longer sign permissions for security tests. Permissions that were approved already stay.`
+          : `${m.email} may permit security tests in the name of this company.`
+      }
+      path={`/memberships/${encodeId(m.membershipId)}/testing-signatory`}
+      body={{ decision: ends ? "reject" : "approve" }}
+      terms={{
+        approval: { action: "designateTestingSignatory", resourceType: "membership", resourceId: m.membershipId },
+      }}
+      onDone={() => {
+        props.done(
+          ends
+            ? `${m.email} no longer signs for security tests.`
+            : first
+              ? `${m.email} was proposed. A second administrator has to confirm this.`
+              : `${m.email} may now sign for security tests.`,
+        );
+      }}
+    >
+      {!ends && <p>{first ? "A second administrator has to confirm this." : "Another administrator proposed this."}</p>}
+      {names && !first && !ending && (
+        <button
+          type="button"
+          onClick={() => {
+            setEnding(true);
+          }}
+        >
+          Refuse instead
+        </button>
+      )}{" "}
+      <button type="button" onClick={props.close}>
+        Cancel
+      </button>
+    </PasskeyForm>
+  );
+}
+
 /** Everybody with access to the company. */
 export function People() {
   const membership = useMembership();
   const pages = usePages<Member>("/memberships");
   const [leaving, setLeaving] = useState<Member>();
+  const [naming, setNaming] = useState<Member>();
   const [done, setDone] = useState("");
   const admin = may(membership, "grantMembership");
   return (
@@ -39,7 +92,7 @@ export function People() {
         <PasskeyForm
           key={leaving.membershipId}
           title={`Withdraw the access of ${leaving.email}`}
-          statement={`${leaving.email} loses access to this company now and is signed out. What they did stays.`}
+          statement={`${leaving.email} loses access to this company now and is signed out. What they did stays, also permissions for security tests that they signed; withdraw those under “Tests” of the assessment.`}
           path={`/memberships/${encodeId(leaving.membershipId)}`}
           body={{}}
           terms={{
@@ -61,6 +114,20 @@ export function People() {
             Keep the access
           </button>
         </PasskeyForm>
+      )}
+      {naming && (
+        <NameSignatory
+          key={naming.membershipId}
+          member={naming}
+          close={() => {
+            setNaming(undefined);
+          }}
+          done={(text) => {
+            setDone(text);
+            setNaming(undefined);
+            pages.first.reload();
+          }}
+        />
       )}
       <PagedList pages={pages} empty="Nobody has access.">
         {(items) => (
@@ -84,7 +151,13 @@ export function People() {
                       {m.email}
                       <p className="hint">{label(m.kind)}</p>
                     </th>
-                    <td>{m.roles.map(label).join(", ")}</td>
+                    <td>
+                      {m.roles.map(label).join(", ")}
+                      {m.testingSignatory === "confirmed" && <p className="hint">Signs permissions for security tests</p>}
+                      {m.testingSignatory === "proposed" && (
+                        <p className="hint">Proposed to sign for security tests; a second administrator has to confirm</p>
+                      )}
+                    </td>
                     <td>{limitedTo(m.productIds)}</td>
                     <td>{m.ended ? `Ended ${day(m.validTo)}` : day(m.validTo)}</td>
                     <td>{m.activeCredentials ?? 0}</td>
@@ -100,6 +173,18 @@ export function People() {
                             }}
                           >
                             Withdraw
+                          </button>
+                        )}
+                        {canSign(m) && (m.membershipId !== membership.membershipId || m.testingSignatory !== "none") && (
+                          <button
+                            type="button"
+                            aria-label={`${m.email} as signatory for security tests`}
+                            onClick={() => {
+                              setDone("");
+                              setNaming(m);
+                            }}
+                          >
+                            Test signatory
                           </button>
                         )}
                       </td>

@@ -118,17 +118,14 @@ class LifecyclePredicates {
       case "collection->validation" -> {
         results.add(Evaluation.notYetAvailable("collection_attempted"));
         results.add(testsAuthorized(version));
+        // A permitted test runs first: that way leads over pending_test_results.
+        results.add(testsDone(version));
       }
       case "testing_authorization->pending_test_results" -> results.add(testsAuthorized(version));
       case "pending_test_results->validation" -> {
-        Counts counts = statuses.counts(version.versionId());
-        results.add(
-            counts.testsInProgress() == 0
-                ? Evaluation.met("test_jobs_terminal")
-                : Evaluation.notMet(
-                    "test_jobs_terminal",
-                    "LIFECYCLE_TESTS_IN_PROGRESS",
-                    counts.testsInProgress() + " test(s) are still in progress"));
+        results.add(testsDone(version));
+        // A permission that ended meanwhile leaves a test that was not done.
+        results.add(testsAuthorized(version));
       }
       case "verification->gap_analysis" ->
           results.add(Evaluation.notYetAvailable("verifications_recorded"));
@@ -212,6 +209,16 @@ class LifecyclePredicates {
             changed
                 + " requirement(s) marked not applicable no longer follow from the facts; "
                 + REMEDY);
+  }
+
+  private Evaluation testsDone(VersionRow version) {
+    int open = statuses.counts(version.versionId()).testsInProgress();
+    return open == 0
+        ? Evaluation.met("test_jobs_terminal")
+        : Evaluation.notMet(
+            "test_jobs_terminal",
+            "LIFECYCLE_TESTS_IN_PROGRESS",
+            open + " test(s) are permitted or running and not done yet");
   }
 
   private Evaluation testsAuthorized(VersionRow version) {

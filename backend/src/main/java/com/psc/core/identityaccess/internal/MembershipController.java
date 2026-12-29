@@ -2,6 +2,7 @@ package com.psc.core.identityaccess.internal;
 
 import com.psc.core.identityaccess.internal.persistence.IdentityRepository;
 import com.psc.core.identityaccess.internal.persistence.IdentityRepository.TenantMember;
+import com.psc.core.identityaccess.internal.persistence.SignatoryStore;
 import com.psc.core.shared.persistence.Idempotency;
 import com.psc.core.shared.security.Authz;
 import com.psc.core.shared.security.Scopes;
@@ -11,6 +12,8 @@ import com.psc.core.shared.web.ApiException;
 import com.psc.core.shared.web.Bodies;
 import com.psc.core.shared.web.Cursors;
 import com.psc.core.shared.web.Page;
+import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Pattern;
 import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.UUID;
@@ -44,16 +47,22 @@ class MembershipController {
 
   private final IdentityRepository identities;
   private final MembershipGrants grants;
+  private final TestingSignatories signatories;
+  private final SignatoryStore namings;
   private final Bodies bodies;
   private final Idempotency idempotency;
 
   MembershipController(
       IdentityRepository identities,
       MembershipGrants grants,
+      TestingSignatories signatories,
+      SignatoryStore namings,
       Bodies bodies,
       Idempotency idempotency) {
     this.identities = identities;
     this.grants = grants;
+    this.signatories = signatories;
+    this.namings = namings;
     this.bodies = bodies;
     this.idempotency = idempotency;
   }
@@ -88,6 +97,10 @@ class MembershipController {
     List<TenantMember> rows =
         identities.tenantMembers(Cursors.decodeUuid(cursor).orElse(null), size);
     java.util.Map<UUID, Integer> keys = identities.memberCredentialStatus();
+    java.util.Map<UUID, SignatoryStore.Naming> named =
+        namings.live().stream()
+            .collect(java.util.stream.Collectors.toMap(n -> n.membershipId(), n -> n));
+    UUID me = TenantContextHolder.require().userId().orElseThrow(ApiException::unauthorized);
     List<MemberView> views =
         rows.stream()
             .limit(size)
@@ -101,7 +114,10 @@ class MembershipController {
                     m.validTo(),
                     keys.getOrDefault(m.userId(), 0),
                     m.productIds(),
-                    m.ended()))
+                    m.ended(),
+                    state(named.get(m.membershipId())),
+                    named.containsKey(m.membershipId())
+                        && named.get(m.membershipId()).proposedBy().equals(me)))
             .toList();
     String next =
         rows.size() > size ? Cursors.encode(rows.get(size - 1).membershipId().toString()) : null;
@@ -118,7 +134,34 @@ class MembershipController {
       OffsetDateTime validTo,
       int activeCredentials,
       List<UUID> productIds,
-      boolean ended) {}
+      boolean ended,
+      String testingSignatory,
+      boolean signatoryProposedByMe) {}
+
+  private static String state(SignatoryStore.Naming naming) {
+    return naming == null ? "none" : naming.confirmed() ? "confirmed" : "proposed";
+  }
+
+  /** Body of designateTestingSignatory. */
+  record SignatoryDecision(@NotNull @Pattern(regexp = "^(approve|reject)$") String decision) {}
+
+  /** Two administrators name who may sign permissions for security tests (ADR-0022). */
+  @PostMapping("/memberships/{membershipId}/testing-signatory")
+  @Authz("designateTestingSignatory")
+  @Transactional
+  public ResponseEntity<Object> designateTestingSignatory(
+      @PathVariable UUID membershipId,
+      @RequestHeader("Idempotency-Key") UUID key,
+      @RequestBody JsonNode raw,
+      @RequestHeader(value = "X-Step-Up-Assertion", required = false) String stepUp) {
+    boolean approve = "approve".equals(bodies.bind(raw, SignatoryDecision.class).decision());
+    return idempotency.execute(
+        "designateTestingSignatory:" + membershipId,
+        key,
+        raw,
+        HttpStatus.OK,
+        () -> signatories.decide(membershipId, approve, raw, stepUp));
+  }
 
   /**
    * Grants a membership as an invitation (ADR-0032 §9): members are bound to the tenant's IdP and

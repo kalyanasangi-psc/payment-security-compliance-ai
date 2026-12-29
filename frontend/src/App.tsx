@@ -38,6 +38,7 @@ import { Review } from "./screens/Review";
 import { Reviews } from "./screens/Reviews";
 import { Scope } from "./screens/Scope";
 import { AssessmentSearch, CompanySearch } from "./screens/Search";
+import { SecurityTests } from "./screens/SecurityTests";
 import { SignIn } from "./screens/SignIn";
 import { UploadEvidence } from "./screens/UploadEvidence";
 import { Usage } from "./screens/Usage";
@@ -143,6 +144,7 @@ function SignedIn({ onSignedOut }: { onSignedOut: () => void }) {
               <Route path="evidence/:evidenceId" element={<EvidenceRecord />} />
               <Route path="search" element={<AssessmentSearch />} />
               <Route path="ai" element={<AiHelp />} />
+              <Route path="tests" element={<SecurityTests />} />
               <Route path="gaps" element={<Gaps />} />
               <Route path="gaps/:findingId/measure" element={<NewMeasure />} />
               <Route path="measures/:remediationId" element={<Measure />} />

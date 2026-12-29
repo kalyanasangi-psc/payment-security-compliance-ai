@@ -7,6 +7,7 @@ import java.sql.SQLException;
 import java.time.OffsetDateTime;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -207,6 +208,19 @@ public class IdentityRepository {
         .query((rs, n) -> emails.put(rs.getObject("id", UUID.class), rs.getString("email")))
         .list();
     return emails;
+  }
+
+  /** The users themselves and every other user the tenant knows with the same address. */
+  public Set<UUID> samePeople(Set<UUID> userIds) {
+    Set<UUID> people = new HashSet<>(userIds);
+    people.addAll(
+        jdbc.sql(
+                "SELECT DISTINCT b.id FROM app_user a JOIN app_user b ON lower(b.email) = lower(a.email)"
+                    + " WHERE a.id = ANY(CAST(:u AS uuid[]))")
+            .param("u", userIds.toArray(UUID[]::new))
+            .query(UUID.class)
+            .list());
+    return people;
   }
 
   /** The membership if it is still active and belongs to the user (checked on every request). */
