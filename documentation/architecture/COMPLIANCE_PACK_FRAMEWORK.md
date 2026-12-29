@@ -25,7 +25,7 @@ The framework lets the platform support any compliance standard **without standa
 | `workflow/*.json` | `workflow-extension` | Additional approvals, specialist reviews or required facts at fixed hook points | Optional |
 | `ui.json` | `ui-configuration` | Terminology, grouping, dashboard widgets, disclaimers | Optional |
 | `reports/*.json` | `report-template` | Report sections, formats, mandatory label, official-template guard | Optional |
-| `discovery.json` | (Step 6 LLD) | Required customer facts and questions | Recommended |
+| `discovery.json` | `discovery` | Questions for the `environment.*` and `component.*` facts that scope and applicability rules use, and how to ask for the components | Needed if rules use such facts |
 | `cross-standard-mappings.json` | (Phase 7, B-06) | Expert-reviewed mappings to common controls | Optional |
 | `datasets/regression/*`, `datasets/ai-eval/*` | (Step 7 test strategy) | Expert-reviewed regression and evaluation sets | Required before publication |
 
@@ -110,6 +110,6 @@ Which mode applies to each PCI pack depends on B-01.
 
 | ID | Item |
 |---|---|
-| PF-O1 | Discovery (`discovery.json`) and cross-standard mapping schemas — LLD (Step 6) and Phase 7 (B-06) |
+| PF-O1 | Discovery: done with M4 (`discovery.schema.json`). Cross-standard mapping schemas: Phase 7 (B-06) |
 | PF-O2 | Dataset formats for regression and AI evaluation — Step 7 test strategy |
 | PF-O3 | CEL sufficiency on real rules — validated once licensed sources exist (HLD-O5) |

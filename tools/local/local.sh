@@ -169,6 +169,7 @@ load_settings() {
   PSC_AGENTRUNTIME_MODE=$([[ $AI == claude ]] && echo real || echo simulated)
   PSC_OBO_PUBLIC_KEY=$(sed '/^-/d' "$STATE/tls/obo.pem" | tr -d '\n')
   PSC_EVIDENCE_LOCALUPLOAD_KEYFILE=$STATE/upload.key
+  PSC_CRYPTO_LOCAL_KEY_FILE=$STATE/keys/data.key
   # The cleaned files only; originals are in another folder beside it.
   PSC_EVIDENCE_LOCALCONTENT_DIRECTORY=$STATE/evidence/evidence
   PSC_PACKS_SOURCE_REGISTER=$ROOT/compliance-packs/source-register.json
@@ -191,6 +192,8 @@ signing_key() {
   fi
   printf '{"keys":[{"keyId":"%s","publicKey":"%s"}]}\n' "$KEY_ID" "$(cat "$STATE/keys/$KEY_ID.public")" \
     >"$STATE/keys/trusted-keys.json"
+  # What the chat is encrypted with. It stays with the database; `umask` keeps it to its owner.
+  [[ -s $STATE/keys/data.key ]] || openssl rand -base64 32 >"$STATE/keys/data.key"
 }
 
 certificate() { # name, usage; the file is <name>.pem and the common name <name> or psc-<name>

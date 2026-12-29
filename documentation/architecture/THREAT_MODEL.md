@@ -116,6 +116,8 @@
 | TM-72 | Stolen provider key, or a bug, spends money | M | M | Key file readable by its owner only; $50 counter that reserves the worst case; the limit in the owner's own provider account | L |
 | TM-73 | Invented or altered quote makes a wrong conclusion believable | H | H | Quotes looked up twice, in the AI service and in Core, as whole words of a minimum length; a conclusion without one is refused, and so is one about evidence that was replaced since; a person sees the passage beside the suggestion; suggestions have no effect | M (a real passage can still be misread) |
 | TM-74 | People accept suggestions without reading | M | H | Nothing is filled in before "Take over"; the assessor confirms how it was checked; the run's initiator cannot accept; no "accept all" | M |
+| TM-75 | Words in the chat or in evidence make the AI record a false fact, and with it change scope or applicability | H | H | Only the pack's questions can be answered; words looked up in the source by the AI service and Core; label set by Core and enforced by the database; rules use confirmed facts only; Core calculates the result itself and refuses another; exclusions need a second person who recorded none of the facts (ADR-0018 amendment 5) | M (a person can confirm something false) |
+| TM-76 | Card data or secrets typed into the chat are stored or sent to the provider | H | H | DLP before storage and again before the model call; the text is encrypted and never in a log, a checkpoint or a stored response; hint at the field | L |
 
 ## 5. Compliance-integrity threats
 

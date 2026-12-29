@@ -37,7 +37,7 @@ import org.springframework.beans.factory.annotation.Value;
 import tools.jackson.databind.JsonNode;
 
 /**
- * The chat and the facts of an assessment (V31, ADR-0018 amendment 6): a person declares, the AI
+ * The chat and the facts of an assessment (V31, ADR-0018 amendment 5): a person declares, the AI
  * only infers, and only what a person confirmed is used by the pack's scope and applicability
  * rules. Synthetic data only.
  */
@@ -395,6 +395,9 @@ class CustomerChatTest extends ToolListenerIntegrationTest {
     HttpResponse<String> out = scope(run, "marketing-site", "out");
     assertThat(out.statusCode()).as(out.body()).isEqualTo(200);
     String review = Json.read(out.body()).path("data").path("reviewId").asString();
+    JsonNode decided =
+        Json.read(world.manager.get("/assessments/" + assessment + "/scope-decisions").body());
+    assertThat(decided.get(0).path("source").asString()).isEqualTo("ai");
     assertThat(
             data(run, "get_customer_facts", map())
                 .path("components")

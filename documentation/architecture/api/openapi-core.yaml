@@ -3124,7 +3124,7 @@ components:
       additionalProperties: false
     ScopeDecision:
       type: object
-      required: [scopeDecisionId, componentRef, category, decision, justification, approvalState]
+      required: [scopeDecisionId, componentRef, category, decision, justification, source, approvalState]
       properties:
         scopeDecisionId: { type: string, format: uuid }
         decision: { enum: [in, out] }
@@ -3132,6 +3132,7 @@ components:
         componentRef: { type: string }
         category: { type: string }
         justification: { type: string }
+        source: { enum: [human, ai], description: Who wrote it. An AI decision follows from the scope rules on confirmed facts }
         evidenceIds: { type: array, items: { type: string, format: uuid } }
         approvalState: { $ref: '../schemas/assessment.schema.json#/$defs/approvalStatus' }
     PresignedUpload:

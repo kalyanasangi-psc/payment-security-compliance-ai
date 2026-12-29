@@ -145,7 +145,20 @@ Pre-requisites still open: B-03 launch geography (needed for 1.7), ADR-0014 IaC 
 - Deleting the L3 branch after #18 closed #19 instead of retargeting it, because the repository does not delete merged branches automatically. The branch was restored, #19 reopened and retargeted to `main`, and its CI re-run passed before the merge.
 - For the later PRs, each next PR was retargeted to `main` before its base branch was deleted. All 1.7 branches are deleted.
 
-### Milestone M4 — AI assistance, part 1 (evidence, judgements, second opinion): **In review (2026-12-29)**
+### Milestone M4 — AI assistance, part 2 (chat, scope, applicability): **In review (2026-12-29)**
+
+| Item | Result |
+|---|---|
+| Pack | `discovery.json` with the questions for customer facts; the validator asks for a question for every such fact a scope or applicability rule uses; SDS-1 0.4.0 |
+| Core | V31 (only adds): encrypted chat and customer facts with labels set by Core; states derived, contradictions shown; AI scope and applicability must be what the rules say of confirmed facts (ADR-0018 amendment 5) |
+| AI service | Workflows `discovery` and `scoping_applicability`; the model gets short names instead of ids, so no id is taken for a card number any more |
+| Portal | "Facts": questions, sources, confirming, chat, components, start of the proposals; the scope page marks what the AI wrote |
+| Tests | @TESTS@ |
+| Security review | @REVIEW@ |
+| Limits | Facts belong to one assessment version and are not carried over; a later correction does not reopen a decision. "Applicable" and "in scope" take effect without a second person, because they follow from confirmed facts. No architecture model, no word-by-word display. Quality with the real model is still not measured |
+| **Next** | The measurement when the owner's key is there, then the plan for M5 |
+
+### Milestone M4 — AI assistance, part 1 (evidence, judgements, second opinion): **Merged 2026-12-29 (PR #95, `09144af`)**
 
 | Item | Result |
 |---|---|
@@ -154,8 +167,8 @@ Pre-requisites still open: B-03 launch geography (needed for 1.7), ADR-0014 IaC 
 | Portal and start | "AI help" with progress, stop and cost; suggestion beside its passage; both opinions on the requirement and in the review; `make local` starts the AI service with a simulated model |
 | Tests | `test_reading_and_quotes.py`, `test_outgoing_data.py`, `AiSuggestionsTest`, `Ai.test.tsx`; injection and leakage gates now with evidence text; `make local-check` runs the AI in the browser. Deliberate faults (quote not checked, limit ignored, real provider in production, AI conclusion without a person) each turned a test red |
 | Security review | `security-reviewer`: 0 critical, 0 high, 2 medium, 5 low; all fixed. M1: conclusions name the evidence versions and the finding they are about, checked by Core. M2: quotes are whole words of a minimum length and required for every conclusion. L1: every request to the provider is reserved. L2: no measure from a refused draft. L3: only Core gets the token signing key. L4: no proxy from the environment. L5: repeated reports of model calls are limited and audited |
-| Limits | **Quality with the real model is not measured yet**: `make ai-eval` waits for the owner's key. Two dates side by side can look like a card number and are then cut out of the evidence. About 1 in 750 evidence ids looks like one too; the AI then leaves that requirement to a person (part 2 gives the model short names instead of ids). No scans or pictures. Prompts and answers are not kept |
-| **Next** | The measurement, then part 2: chat, scope, applicability |
+| Limits | **Quality with the real model is not measured yet**: `make ai-eval` waits for the owner's key. Two dates side by side can look like a card number and are then cut out of the evidence. No scans or pictures. Prompts and answers are not kept |
+| **Next** | The measurement; part 2 above |
 
 ### Milestone M3 — Results, part 2 (reports): **Merged 2026-12-28 (PR #94, `dc81cd2`)**
 

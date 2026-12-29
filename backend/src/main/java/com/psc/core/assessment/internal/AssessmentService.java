@@ -1011,6 +1011,7 @@ class AssessmentService {
     view.put("category", s.category());
     view.put("decision", s.decision());
     view.put("justification", s.justification());
+    view.put("source", s.source());
     view.put("evidenceIds", new ArrayList<>());
     view.put("approvalState", s.approvalState());
     view.put("reviewId", s.reviewId() == null ? null : s.reviewId().toString());

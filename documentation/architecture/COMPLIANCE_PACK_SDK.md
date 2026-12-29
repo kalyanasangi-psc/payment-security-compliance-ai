@@ -35,7 +35,7 @@ The 16 SDK providers of P02-S07 are satisfied **declaratively** in the initial p
 |---|---|---|
 | Standard Metadata | `manifest.standard` | pack-registry |
 | Requirement Catalogue | `catalogue.json` | coverage, compliance-intelligence |
-| Discovery | `discovery.json` (LLD) | Graph 1 via Core tools |
+| Discovery | `discovery.json` | discovery module; Discovery graph via Core tools |
 | Scope | `rules/` type `scope`, `manifest.contents.scopeCategories` | compliance-intelligence |
 | Applicability | `rules/` type `applicability` | compliance-intelligence |
 | Evidence Requirement | `evidence-definitions.json`, `rules/` type `evidence_requirement` | evidence-planning |

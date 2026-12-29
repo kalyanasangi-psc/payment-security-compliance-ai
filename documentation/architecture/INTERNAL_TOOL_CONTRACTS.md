@@ -48,7 +48,7 @@
 | `get_security_test_results` | read | yes | testing:read | none | no | — | 10000 | Normalised results after the ingestion pipeline |
 | `validate_test_coverage` | read | yes | assessment:read | none | no | — | 10000 | Deterministic test coverage for the assessment |
 | `validate_compliance_rule` | read | yes | rules:evaluate | none | no | — | 10000 | Evaluate pinned rules for a requirement against current facts; no status change |
-| `save_customer_facts` | propose | yes | architecture:propose | appends customer_fact rows | no | 50 | 10000 | Record extracted facts. Label, trust and verification state are assigned by Core (ai_inference or customer_declaration), never by the model; sources must belong to the assessment |
+| `save_customer_facts` | propose | yes | architecture:propose | stores a fact to confirm | no | 50 | 10000 | One fact with its source and the words it rests on; Core sets the label (M4) |
 | `propose_architecture_version` | propose | yes | architecture:propose | creates unconfirmed architecture version | no | — | 10000 | Propose a new architecture version. Structure only; facts are referenced by id and keep the labels Core assigned |
 | `propose_profile` | propose | yes | architecture:propose | creates review task | yes | — | 10000 | Submit the Customer Environment Profile for customer confirmation |
 | `propose_scope_decision` | propose | yes | scope:propose | transition service | yes | — | 10000 | Scope decision with justification; guard G9; approval required |
@@ -67,11 +67,13 @@
 | `generate_compliance_report` | side_effect | yes | report:generate | report job | no | — | 30000 | Assemble report data; only accepted conclusions shown as final; mandatory label |
 | `request_human_review` | side_effect | yes | review:request | creates review task | no | 10 | 10000 | Escalate an ambiguous or high-risk item; deduplicated per subject; reason shown as untrusted text |
 | `complete_run` | side_effect | yes | run:complete | advances lifecycle if conditions are met | no | — | 10000 | Signal graph-segment completion. Advisory only: Core evaluates its own exit predicates for the lifecycle state (LLD §4) and ignores the model outcome for advancement |
-| `post_assistant_message` | propose | yes | chat:post | stores and streams a chat message | no | 100 | 10000 | Assistant chat reply. Core applies DLP, restricted vocabulary and markup sanitisation, then streams in checked segments (ADR-0029) |
-| `ask_clarification` | propose | yes | chat:post | stores a clarification question | no | 50 | 10000 | Clarification question to the customer, linked to a required fact |
+| `get_chat_messages` | read | yes | chat:read | — | no | — | 10000 | The latest 100 messages of the assessment's own chat (M4) |
+| `get_customer_facts` | read | yes | facts:read | — | no | — | 10000 | The pack's questions, what is known, and what the scope rules say of each component (M4) |
+| `post_assistant_message` | propose | yes | chat:post | stores a chat message | no | 100 | 10000 | Assistant chat reply. Core refuses text that DLP would change, links, markup and restricted vocabulary (ADR-0029); no streaming yet |
+| `ask_clarification` | propose | yes | chat:post | stores a question | no | 50 | 10000 | Asks for a fact in the pack's own words, once per fact and component |
 | `submit_report_narrative` | propose | yes | report:generate | stores narrative section | no | 50 | 10000 | Narrative section for a draft report; Core sanitises (no images, no external references) and stores it as AI-generated draft text |
 
-Total 45 tools: 15 propose, 23 read, 7 side_effect; 2 not callable by the AI. All 28 tools named in P12-S60 are covered.
+Total 47 tools: 15 propose, 25 read, 7 side_effect; 2 not callable by the AI. All 28 tools named in P12-S60 are covered.
 
 ## 3. Permission scopes
 
@@ -79,8 +81,8 @@ Scopes are granted per graph in the OBO token (least privilege):
 
 | Graph | Scopes |
 |---|---|
-| Discovery | assessment:read, architecture:read, architecture:propose, evidence:search, evidence:read, catalogue:read, chat:post |
-| Scoping & Applicability | assessment:read, architecture:read, catalogue:read, knowledge:search, evidence:search, rules:evaluate, scope:propose, applicability:propose, chat:post |
+| Discovery | assessment:read, architecture:read, architecture:propose, evidence:search, evidence:read, catalogue:read, facts:read, chat:read, chat:post |
+| Scoping & Applicability | assessment:read, architecture:read, catalogue:read, knowledge:search, evidence:search, rules:evaluate, scope:propose, applicability:propose, facts:read, chat:post |
 | Planning & Collection | assessment:read, catalogue:read, evidence:plan, evidence:collect, evidence:draft, testing:read, testing:plan |
 | Validation & Gaps | assessment:read, catalogue:read, evidence:read, evidence:search, knowledge:search, rules:evaluate, testing:read, finding:propose, review:request |
 | Verification | assessment:read, catalogue:read, evidence:read, rules:evaluate, verification:propose |
@@ -101,9 +103,14 @@ Core serves these tools on the internal tool listener (fourth connector, TLS 1.3
 | `validate_compliance_rule` | platform | Pinned rules of the requirement evaluated with the pinned runtime; nothing recorded, no status change (a read) |
 | `save_answer_suggestion` | platform | `ai_suggestion` (V30): answers to the pack's questions with the words they rest on; no effect until an assessor takes them over |
 | `propose_remediation` | platform | `ai_suggestion`: a draft measure; no effect until a person plans it |
-| `propose_applicability` | platform | Transition service, source `ai`, author = run initiator |
+| `get_chat_messages` | untrusted_tenant_content | `discovery`: decrypted texts of the run's assessment version; unreadable ones are left out |
+| `get_customer_facts` | untrusted_tenant_content | `discovery`: questions of the pinned pack, derived states, value only when confirmed, result of the scope rules, whether a component is decided |
+| `save_customer_facts` | platform | `customer_fact` (V31) with label `ai_inference` or `unknown`; words looked up in the source; returns only whether something new was stored |
+| `ask_clarification` | platform | `chat_message` with the pack's words |
+| `post_assistant_message` | platform | `chat_message` after the text checks below |
+| `propose_applicability` | platform | Transition service, source `ai`, author = run initiator; must be what the applicability rules say of confirmed facts, otherwise 422 with `AI_RESULT_NOT_FROM_RULES` |
 | `save_draft_finding` | platform | Transition service, source `ai`; Satisfied / Not Satisfied must cite the requirement's own current evidence; an AI conclusion the other guards allow is escalated to `assessor_review_required` with a finding-acceptance review (G16) |
-| `propose_scope_decision` | platform | Assessment scope service (G9, G13, approval task for exclusions), source `ai`, run id and citations recorded; never replaces a person's or an accepted decision (409 CONFLICT) |
+| `propose_scope_decision` | platform | Assessment scope service (G9, G13, approval task for exclusions), source `ai`, run id and citations recorded; never replaces a person's or an accepted decision (409 CONFLICT); must be what the scope rules say of confirmed facts (422 `AI_RESULT_NOT_FROM_RULES`) |
 | `propose_verification_result` | platform | Verification graph only; subject bound by Core at run start; disagreement or insufficiency is linked to the live `ai_review_request` of the requirement, raised if none |
 | `request_human_review` | platform | `ai_review_request` review task on a requirement of the version; an existing live one is returned, never cancelled or replaced; the reason is stored as untrusted text |
 | `complete_run` | platform | Ends the run segment (completed / interrupted / failed); advisory, the lifecycle is not advanced |
@@ -118,7 +125,7 @@ Control endpoint `record_ai_call` (M4): what one model call used (counts, versio
 
 Basis of a conclusion (M4): `save_draft_finding` and `propose_verification_result` name every piece of evidence the model was given with its version (`evidenceRead`), and the second opinion names the finding it is about. If one of them is no longer current, Core answers 409 `CONFLICT` and stores nothing. A quote must be whole words, at least 8 characters or a whole line. Satisfied, Not Satisfied, agree and disagree need one (agree and disagree only if the requirement has evidence).
 
-Graph scope table: §3, version `2`, pinned on every run.
+Graph scope table: §3, version `3`, pinned on every run.
 
 ## 5. Runtime API: Core → AI service (increment 1.6b)
 

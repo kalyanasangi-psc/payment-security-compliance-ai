@@ -2535,6 +2535,11 @@ export interface components {
             componentRef: string;
             category: string;
             justification: string;
+            /**
+             * @description Who wrote it. An AI decision follows from the scope rules on confirmed facts
+             * @enum {unknown}
+             */
+            source: "human" | "ai";
             evidenceIds?: string[];
             approvalState: components["schemas"]["approvalStatus"];
         };

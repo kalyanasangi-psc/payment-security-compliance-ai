@@ -162,8 +162,8 @@ No chat text, evidence excerpts, LLM output or tokens are checkpointed (ADR-0003
 
 | Graph | Nodes (agents and helpers) | Parallelism |
 |---|---|---|
-| Discovery | gather_context → extract_facts → ask_clarifications → build_architecture → propose_profile | Document extraction in parallel per evidence item |
-| Scoping & Applicability | evaluate_scope_rules → propose_scope → (resume) → evaluate_applicability → propose_applicability | Applicability fan-out per requirement batch (fair-share limited) |
+| Discovery | read (chat, facts, evidence; one model call; facts to confirm, reply) → ask (what is still missing, in the pack's words) → finish (0.2.0; architecture and profile later) | One after the other |
+| Scoping & Applicability | plan → applicability (one undetermined requirement per step: rules, reason, proposal) → components (all undecided) → finish, naming what stays undetermined (0.2.0) | One after the other |
 | Planning & Collection | plan_evidence → plan_tests → map_existing → request_collection → prepare_documents | Per evidence definition |
 | Validation & Gaps | plan → index_evidence → validate (one requirement per step: read, one model call, quote check, suggestions, finding, measure) → wait_for_review → finish (0.2.0; correlation across requirements and change detection later) | One after the other |
 | Verification | rerun_rules → read requirement and evidence → independent_review_prompt → quote check, compare → propose_verification_result (0.2.0) | Per conclusion |

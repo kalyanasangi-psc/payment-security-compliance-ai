@@ -58,8 +58,8 @@ export function Facts() {
             <>
               <p>
                 The rules calculate the result from the confirmed facts, and the AI writes the reason. You find the
-                proposals under <Link to="../scope">Scope</Link> and <Link to="../requirements">Requirements</Link>. What
-                is left out still needs an approval.
+                proposals on <Link to="../scope">the scope page</Link> and in{" "}
+                <Link to="../requirements">the list of requirements</Link>. What is left out still needs an approval.
               </p>
               <StartRun
                 assessmentId={id}

@@ -78,3 +78,16 @@
 4. **Quotes.** Every suggested answer and every conclusion names the words it rests on. The AI service and Core each look them up in the evidence; words that are not there refuse the call. A quote is made of whole words and is at least 8 characters or a whole line. Conclusions and second opinions also name the versions of the evidence that were read: if one was replaced, Core refuses the call, and a stored result about an earlier version is marked for the reader.
 5. **Second opinion.** It sees the evidence and the conclusion that waits for an assessor (`proposedFinding`), not its reasons. It is shown to people and does **not** satisfy G5.
 6. **`record_ai_call`** reports what a model call used: counts, versions, outcome, cost. No prompt and no answer. It is a control endpoint, not a tool, with its own limit of 1,000 per run.
+
+## Amendment 5 — Chat, customer facts, and scope and applicability from the rules (approved 2026-12-29)
+
+| Status | **Approved** 2026-12-29 by the product owner with the plan of milestone M4 |
+|---|---|
+
+1. **Scope table version 3.** Discovery may also read the chat (`chat:read`) and the facts (`facts:read`); Scoping & Applicability may read the facts, not the chat.
+2. **Questions come from the pack** (`discovery.json`). `ask_clarification` names a fact; Core takes the words from the pack and asks each question once. The platform holds no question of its own.
+3. **Core sets the label, never the model** (V31). What a person records is a declaration, what the AI reads is an inference, no value is unknown. Different values are shown as a contradiction and nobody chooses for the person. **Rules use only what a person confirmed.**
+4. **`save_customer_facts`** needs its source: a message a person wrote in the same chat, or evidence of the same assessment, with words that stand in it. The assistant's own messages are no source.
+5. **`propose_applicability` and `propose_scope_decision`** are refused (`AI_RESULT_NOT_FROM_RULES`) unless they say what the pack's rules say of the confirmed facts. The model writes the reason only. "Applicable" and "in scope" then take effect, marked as written by the AI; "not applicable" and exclusions wait for approval (G7 to G9). A missing fact leaves the result undetermined.
+6. **Segregation (G15).** Whoever recorded a fact, or started the run, cannot approve what follows from it.
+7. **Chat texts and quotes** are checked by DLP before storage, encrypted, never changed, and not repeated in answers to changing calls, because those are kept for repeated requests. Never cached.

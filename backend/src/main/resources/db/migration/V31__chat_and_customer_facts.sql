@@ -1,5 +1,5 @@
 -- Milestone M4, part 2: the chat of an assessment and the facts customers give about their environment
--- (ADR-0018 amendment 6). Only adds, so the earlier program runs with it.
+-- (ADR-0018 amendment 5). Only adds, so the earlier program runs with it.
 --
 -- Enforced here, independently of the Java code:
 --   * Message texts, and the passages facts rest on, are stored encrypted and never change.
