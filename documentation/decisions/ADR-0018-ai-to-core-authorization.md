@@ -66,3 +66,15 @@
    - Verification keys must be on P-256; another curve is refused when the key is loaded.
    - Validators (Core and the AI service) accept `ES256` only. There is no period with two algorithms, because tokens live 15 minutes at most and nothing is deployed.
    - An ECDSA signature is not unique for a message. `jti` stays the token's identity, never the signature or the whole token.
+
+## Amendment 4 — Reading evidence text and suggesting answers (approved 2026-12-29)
+
+| Status | **Approved** 2026-12-29 by the product owner with the plan of milestone M4 |
+|---|---|
+
+1. **Scope table version 2.** Validation & Gaps and Verification may also read the catalogue (`catalogue:read`): the requirement's text, where the pack's licence allows it, and the pack's questions.
+2. **`get_evidence` returns text,** one cleaned page per call, after the checksum check. A page that is too large, a changed file or evidence without text is refused, never cut silently; the requirement then goes to a person.
+3. **`save_answer_suggestion`** is new and `propose_remediation` is switched on. Both store a suggestion without any effect (`ai_suggestion`, V30). An assessor takes over answers, a planner takes over a measure, under the rules that apply to their own work (ADR-0025 amendments 2 and 3), or rejects it.
+4. **Quotes.** Every suggested answer and every conclusion names the words it rests on. The AI service and Core each look them up in the evidence; words that are not there refuse the call.
+5. **Second opinion.** It sees the evidence and the conclusion that waits for an assessor (`proposedFinding`), not its reasons. It is shown to people and does **not** satisfy G5.
+6. **`record_ai_call`** reports what a model call used: counts, versions, outcome, cost. No prompt and no answer. It is a control endpoint, not a tool, with its own limit of 500 per run.

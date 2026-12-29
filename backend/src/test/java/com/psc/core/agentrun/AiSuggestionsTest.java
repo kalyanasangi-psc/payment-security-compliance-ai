@@ -538,6 +538,23 @@ class AiSuggestionsTest extends ToolListenerIntegrationTest {
   }
 
   @Test
+  void reportsOfModelCallsHaveTheirOwnLimit() {
+    // A run that used up its tools can still say what its last model call cost ...
+    Fixtures.exec("UPDATE psc.agent_run SET tool_calls = 500 WHERE id = ?", run.runId());
+    assertThat(call("record_ai_call", aCall()).statusCode()).isEqualTo(200);
+    assertThat(call("get_applicable_requirements", map()).statusCode()).isEqualTo(429);
+    // ... but not without end.
+    Fixtures.exec(
+        "INSERT INTO psc.agent_tool_call (id, tenant_id, run_id, segment_no, tool,"
+            + " idempotency_key, request_sha256, outcome, http_status, token_jti)"
+            + " SELECT gen_random_uuid(), tenant_id, id, 1, 'record_ai_call', gen_random_uuid(),"
+            + " repeat('0', 64), 'success', 200, 'setup' FROM psc.agent_run, generate_series(1, 499)"
+            + " WHERE id = ?",
+        run.runId());
+    assertThat(call("record_ai_call", aCall()).statusCode()).isEqualTo(429);
+  }
+
+  @Test
   void theSecondOpinionGetsTheSameEvidenceAndIsKept() {
     // What waits for an assessor is what the second opinion is about.
     data(

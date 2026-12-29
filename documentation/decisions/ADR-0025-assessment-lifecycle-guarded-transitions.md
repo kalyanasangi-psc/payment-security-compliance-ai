@@ -89,3 +89,5 @@
 - **Completion** names the accepted files that nobody has recorded an answer about, and needs an explicit confirmation if there are any (`UNREAD_EVIDENCE`).
 
 **Residual.** "Test again" is shown to the reviewer but not enforced before security testing exists (M7). The fix of a critical requirement can be reported but not accepted while its rule asks for evidence straight from a system (M6).
+
+**Amendment 4 · 2026-12-29 (milestone M4, approved with the M4 plan). AI suggestions.** A suggested answer is not an answer: guards and rules read only what a person recorded (amendment 2). Taking a suggestion over records the assessor's own answers under the same checks, and the record names the suggestion. AI conclusions still go to an assessor (G16), and whoever started the run cannot accept them (G15). The second opinion of the AI is not an independent check in the sense of G5. The preview of the rules now uses the same facts as the decision, including age and contradiction.

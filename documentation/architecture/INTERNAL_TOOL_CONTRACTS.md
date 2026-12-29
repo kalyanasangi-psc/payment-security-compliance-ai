@@ -61,7 +61,8 @@
 | `submit_security_test` | side_effect | **no** | core-only | signed jobs queued to the testing account | yes | — | 10000 | NOT callable by the AI (SR-11). Core submits an authorized plan for signing when the lifecycle enters pending_test_results; listed for P12-S60 traceability |
 | `cancel_security_test` | side_effect | **no** | human-or-core-only | job cancelled | no | — | 10000 | NOT callable by the AI (SR-11). Humans cancel via the API (cancelTestJob); listed for P12-S60 traceability |
 | `save_draft_finding` | propose | yes | finding:propose | transition service | no | — | 10000 | Propose a finding status with rationale and citations; the transition service decides (ADR-0025) |
-| `propose_remediation` | propose | yes | finding:propose | creates draft remediation | no | — | 10000 | Remediation recommendation for a finding |
+| `save_answer_suggestion` | propose | yes | finding:propose | stores a suggestion | no | — | 10000 | Suggested answers about one piece of evidence, each with its quote (M4) |
+| `propose_remediation` | propose | yes | finding:propose | stores a suggestion | no | — | 10000 | Remediation recommendation for a finding |
 | `propose_verification_result` | propose | yes | verification:propose | verification record; may create review task | no | — | 10000 | Verification graph output for the conclusion the run was started for (subject bound by Core, SR-10); disagreement or insufficiency escalates |
 | `generate_compliance_report` | side_effect | yes | report:generate | report job | no | — | 30000 | Assemble report data; only accepted conclusions shown as final; mandatory label |
 | `request_human_review` | side_effect | yes | review:request | creates review task | no | 10 | 10000 | Escalate an ambiguous or high-risk item; deduplicated per subject; reason shown as untrusted text |
@@ -70,7 +71,7 @@
 | `ask_clarification` | propose | yes | chat:post | stores a clarification question | no | 50 | 10000 | Clarification question to the customer, linked to a required fact |
 | `submit_report_narrative` | propose | yes | report:generate | stores narrative section | no | 50 | 10000 | Narrative section for a draft report; Core sanitises (no images, no external references) and stores it as AI-generated draft text |
 
-Total 44 tools: 14 propose, 23 read, 7 side_effect; 2 not callable by the AI. All 28 tools named in P12-S60 are covered.
+Total 45 tools: 15 propose, 23 read, 7 side_effect; 2 not callable by the AI. All 28 tools named in P12-S60 are covered.
 
 ## 3. Permission scopes
 
@@ -81,8 +82,8 @@ Scopes are granted per graph in the OBO token (least privilege):
 | Discovery | assessment:read, architecture:read, architecture:propose, evidence:search, evidence:read, catalogue:read, chat:post |
 | Scoping & Applicability | assessment:read, architecture:read, catalogue:read, knowledge:search, evidence:search, rules:evaluate, scope:propose, applicability:propose, chat:post |
 | Planning & Collection | assessment:read, catalogue:read, evidence:plan, evidence:collect, evidence:draft, testing:read, testing:plan |
-| Validation & Gaps | assessment:read, evidence:read, evidence:search, knowledge:search, rules:evaluate, testing:read, finding:propose, review:request |
-| Verification | assessment:read, evidence:read, rules:evaluate, verification:propose |
+| Validation & Gaps | assessment:read, catalogue:read, evidence:read, evidence:search, knowledge:search, rules:evaluate, testing:read, finding:propose, review:request |
+| Verification | assessment:read, catalogue:read, evidence:read, rules:evaluate, verification:propose |
 | Reporting | assessment:read, report:generate |
 | All | run:complete |
 
@@ -94,10 +95,12 @@ Core serves these tools on the internal tool listener (fourth connector, TLS 1.3
 
 | Tool | Envelope trust | Core path |
 |---|---|---|
-| `get_requirement` | platform | Pinned, integrity-verified pack catalogue; `packId` must be the assessment's pinned pack; structure only, no normative text |
+| `get_requirement` | platform | Pinned, integrity-verified pack catalogue; `packId` must be the assessment's pinned pack; its text only where the pack's licence allows it, and the questions of its evidence definitions |
 | `get_applicable_requirements` | platform | Deterministic requirement statuses of the run's version, paged (≤ 100) |
-| `get_evidence` | untrusted_tenant_content | Current evidence version of the run's assessment: provenance and mappings; `content.excerpts` stays empty until retrieval exists |
+| `get_evidence` | untrusted_tenant_content | Current evidence version of the run's assessment: provenance, mappings and one page of cleaned text (checksum checked first); refused if there is no text, it changed or the page is too large |
 | `validate_compliance_rule` | platform | Pinned rules of the requirement evaluated with the pinned runtime; nothing recorded, no status change (a read) |
+| `save_answer_suggestion` | platform | `ai_suggestion` (V30): answers to the pack's questions with the words they rest on; no effect until an assessor takes them over |
+| `propose_remediation` | platform | `ai_suggestion`: a draft measure; no effect until a person plans it |
 | `propose_applicability` | platform | Transition service, source `ai`, author = run initiator |
 | `save_draft_finding` | platform | Transition service, source `ai`; Satisfied / Not Satisfied must cite the requirement's own current evidence; an AI conclusion the other guards allow is escalated to `assessor_review_required` with a finding-acceptance review (G16) |
 | `propose_scope_decision` | platform | Assessment scope service (G9, G13, approval task for exclusions), source `ai`, run id and citations recorded; never replaces a person's or an accepted decision (409 CONFLICT) |
@@ -111,7 +114,9 @@ Control endpoint `refresh_obo` (`POST /internal/tools/refresh_obo`, body `{}`): 
 
 Every other AI-callable tool returns 404 `TOOL_NOT_AVAILABLE` when the token allows it, and 403 `FORBIDDEN` otherwise; `submit_security_test` and `cancel_security_test` are never in a token. AI free text (rationale, justification, reasons, review reason, run summary) is refused when blank, when the DLP rules would change it, when it contains links or markup, or when it uses restricted vocabulary (G13). Evidence citations must be current evidence of the requirement (scope decisions: of the assessment); catalogue citations must resolve to the pinned catalogue; knowledge and rule-evaluation citations are refused until those stores exist.
 
-Graph scope table: §3, version `1`, pinned on every run.
+Control endpoint `record_ai_call` (M4): what one model call used (counts, versions, outcome, cost; no text). Sent by the AI service itself, at most 500 per run, not counted as tool calls.
+
+Graph scope table: §3, version `2`, pinned on every run.
 
 ## 5. Runtime API: Core → AI service (increment 1.6b)
 
@@ -200,7 +205,7 @@ Only Core starts, resumes or cancels runs (ADR-0003). Core's client is `HttpAgen
 - *Cancels of expired runs lost after a skipped sweep (resolved after 1.5d; 1.5d security re-review, info):* cancels a sweep did not send, or the AI service did not confirm, were never retried, so under a slow AI service an orphaned graph kept spending gateway and LLM budget until its own limits stopped it. They are now kept in `agent_run_pending_cancel` (V16) and retried with bounded attempts and an age limit (see Errors). The compensating cancel after a failed start or resume, and a customer's cancel the AI service did not confirm, use the same queue since V17.
 - *Connection held during the runtime call (resolved in 1.5c-2):* until 1.5c-2 Core called the runtime from the request's after-commit synchronisation, so its database connection was held for up to the request timeout, plus the compensating cancel. Now the start, resume and cancel endpoints commit the run, its audit and the idempotency record first, then call the runtime outside any transaction. On failure Core marks the run failed and audits it in a fresh short transaction, then sends the best-effort cancel, again without a transaction; the customer still gets 503. Core refuses to dispatch while a transaction is active. `AgentToolApiTest` checks that no transaction or pooled connection is held during the calls.
 - *Certificate rotation:* the token binding takes a single thumbprint, so rotating the AI service's client certificate needs a coordinated redeploy. A current-plus-next pair is a possible extension.
-- *Tool-call budget:* a full batch (100 index reads, up to 5 evidence reads per requirement, plus rule, save and review calls) can exceed the 500 tool calls of a segment. The segment then stops early, and further resumes are needed.
+- *Tool-call budget:* a full batch (100 index reads, up to 5 evidence reads per requirement, plus rule, save and review calls) can exceed the 500 tool calls of a segment. The segment then stops early, and further resumes are needed. Since M4 evidence is read page by page, so this limit is reached sooner. Other limits of a run: 200,000 tokens, 10 review requests, 5 pieces and 60,000 characters of evidence per requirement; what is beyond them goes to a person.
 - *End-to-end test ports:* `AgentRuntimeEndToEndTest` reserves Core's tool-listener port and the AI service's port before either process binds it. Core needs the AI URL at start-up, and the AI service is started inside each test once the test data (and the ids an adversarial script needs) exist. Another process could take a port in between: a test flake, not a security issue.
 - *Unreviewed requirements are AI-reported (security review 1.6b-3, M2):* Core keeps the list only if it names enumerated requirements, but does not check that it is complete. Deriving the set in Core would need the subject of refused `save_draft_finding` and `request_human_review` calls, which Core does not record today. Until then a faulty or compromised AI service could under-report, and the field is labelled AI-reported.
 - *End-of-segment report keys (fixed in gate 21, 2026-12-17):* the AI service reported a segment end it could not report through the graph (a limit, a failure) with the keys `complete|limit|N` and `complete|failed`, where N was a per-process counter that restarts with the service. Core's replay lookup is per run, so after a restart segment 2's report could replay segment 1's stored answer and the run stayed `running` until expiry failed it. The keys now carry Core's segment number from the signed token of the start or resume: `complete|limit|<segment>`, `complete|failed|<segment>`.

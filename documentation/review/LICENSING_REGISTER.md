@@ -136,6 +136,7 @@ Direct runtime dependencies of `ai-orchestrator`, pinned exactly in `ai-orchestr
 | starlette | 1.10.0 | BSD-3-Clause | Runtime | Runtime API |
 | uvicorn (+ h11 MIT, click BSD-3-Clause) | 0.56.0 | BSD-3-Clause | Runtime | ASGI server, TLS 1.3; plain `uvicorn` (no `[standard]` extras) |
 | Transitives of langgraph/langsmith: httpx, httpcore (BSD-3-Clause), anyio, sniffio, idna, urllib3, charset-normalizer, requests-toolbelt, ormsgpack, xxhash, zstandard, uuid-utils, jsonpatch, jsonpointer, pyyaml, tenacity, websockets, requests, distro, truststore, tzdata, python-dateutil | as locked | MIT / BSD / Apache-2.0 | Runtime (transitive) | Passed the licence gate |
+| anthropic (+ docstring-parser 0.18.0 MIT, jiter 0.21.0 MIT, opentelemetry-api 1.46.2 Apache-2.0, httpx2 2.18.1 BSD-3-Clause) | 2.25.0 | Apache-2.0 | Runtime, `local` and `test` profiles only | Added 2026-12-29 (ADR-0004 amendment 2). OpenTelemetry is switched off in our client. Six files of the package are skipped by Trivy's secret scan (`ci-cd/trivy.yaml`): their help text names a "service_account" type; read one by one, no key in them |
 | orjson | 3.13.0 | MPL-2.0 AND (Apache-2.0 OR MIT) | Runtime (transitive) | Ships MPL-2.0-licensed parts; MPL-2.0 is *allowed with notice* in the policy. The gate's expression parser reports it as allowed; recorded here as a notice item for legal review |
 | certifi | 2026.11.20 | MPL-2.0 | Runtime (transitive) | Allowed with notice (unmodified CA bundle); not used for our own TLS (internal CA files only) |
 

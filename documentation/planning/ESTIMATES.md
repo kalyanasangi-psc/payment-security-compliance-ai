@@ -106,6 +106,8 @@ Batch processing is billed at 50% where the Batch API is available on the platfo
 
 Per-assessment token budgets and per-tenant cost limits (ADR-0004, ADR-0026); prompt caching of stable system prompts and catalogue context; deterministic rules before LLM calls; DLP-cleaned, task-scoped context (minimisation also reduces tokens); model choice per task is an evaluated decision, recorded in the model configuration, never a silent downgrade.
 
+**Local product (M4).** At most $50 a month for all model calls of this machine (ADR-0004 amendment 2). The real cost per requirement is measured with the first `make ai-eval`; not known yet.
+
 ## 5. Open estimate inputs
 
 | Item | Needed from |

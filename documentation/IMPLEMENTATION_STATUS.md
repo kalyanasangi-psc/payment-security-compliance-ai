@@ -4,7 +4,7 @@
 |---|---|
 | Current phase | **Phase 0 complete → Phase 1 (Core Platform Foundation) authorised.** Phase 2 needs B-01/B-02; synthetic data only (CLAUDE.md §6). |
 | Architecture approval | **Granted 2026-11-30** by the product owner (Checkpoint B; `planning/APPROVAL_DECISIONS.md`) |
-| Last updated | 2026-12-28 |
+| Last updated | 2026-12-29 |
 
 ## Phase 0 progress
 
@@ -145,7 +145,19 @@ Pre-requisites still open: B-03 launch geography (needed for 1.7), ADR-0014 IaC 
 - Deleting the L3 branch after #18 closed #19 instead of retargeting it, because the repository does not delete merged branches automatically. The branch was restored, #19 reopened and retargeted to `main`, and its CI re-run passed before the merge.
 - For the later PRs, each next PR was retargeted to `main` before its base branch was deleted. All 1.7 branches are deleted.
 
-### Milestone M3 — Results, part 2 (reports): **In review (2026-12-28)**
+### Milestone M4 — AI assistance, part 1 (evidence, judgements, second opinion): **In review (2026-12-29)**
+
+| Item | Result |
+|---|---|
+| AI service | Reads requirement and evidence text, suggests answers, a judgement and a measure, gives a second opinion; every statement needs a quote that code finds in the evidence. Claude through Anthropic's API, local and synthetic only, at most $50 a month (ADR-0004 amendment 2) |
+| Core | V30 (only adds): suggestions that count for nothing until a person takes them over, records of model calls without text; evidence text for the AI page by page; the rule preview uses the same facts as the decision (open point L4 of M2) (ADR-0018 amendment 4, ADR-0025 amendment 4) |
+| Portal and start | "AI help" with progress, stop and cost; suggestion beside its passage; both opinions on the requirement and in the review; `make local` starts the AI service with a simulated model |
+| Tests | `test_reading_and_quotes.py`, `test_outgoing_data.py`, `AiSuggestionsTest`, `Ai.test.tsx`; injection and leakage gates now with evidence text; `make local-check` runs the AI in the browser. Deliberate faults (quote not checked, limit ignored, real provider in production, AI conclusion without a person) each turned a test red |
+| Security review | REVIEW_PLACEHOLDER |
+| Limits | **Quality with the real model is not measured yet**: `make ai-eval` waits for the owner's key. Two dates side by side can look like a card number and are then cut out of the evidence. No scans or pictures. Prompts and answers are not kept |
+| **Next** | The measurement, then part 2: chat, scope, applicability |
+
+### Milestone M3 — Results, part 2 (reports): **Merged 2026-12-28 (PR #94, `dc81cd2`)**
 
 | Item | Result |
 |---|---|

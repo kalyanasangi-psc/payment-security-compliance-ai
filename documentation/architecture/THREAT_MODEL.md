@@ -108,6 +108,15 @@
 | TM-58 | Token confusion between OBO, session and workforce tokens | M | H | Separate keys, `aud`/`typ` per listener, certificate binding for OBO (ADR-0028) | L |
 | TM-59 | A customer IdP (malicious, compromised, or allowing self-edited email) asserts another organisation's verified email to claim that address's guest invitations in other tenants | M | H | Guest invitations usable only when the email domain is platform-verified for the guest's own IdP (`identity_provider.verified_domains`), the granting admin is still an active tenant-wide administrator, and acceptance needs WebAuthn step-up; no automatic email linking (ADR-0032 rev 1) | L |
 
+### 4.2 With a real model (milestone M4)
+
+| ID | Threat | L | I | Mitigations | Residual |
+|---|---|---|---|---|---|
+| TM-60 | Data of a customer leaves through the provider's API | M | H | Refused outside `local`/`test`; synthetic data only, said on every page; a restricted view of evidence without names and ids; DLP before every call; test of the outgoing requests (ADR-0004 amendment 2) | L (M if somebody enters real data locally) |
+| TM-61 | Stolen provider key, or a bug, spends money | M | M | Key file readable by its owner only; $50 counter that reserves the worst case; the limit in the owner's own provider account | L |
+| TM-62 | Invented or altered quote makes a wrong conclusion believable | H | H | Quotes looked up twice, in the AI service and in Core; a person sees the passage beside the suggestion; suggestions have no effect | M (a real passage can still be misread) |
+| TM-63 | People accept suggestions without reading | M | H | Nothing is filled in before "Take over"; the assessor confirms how it was checked; the run's initiator cannot accept; no "accept all" | M |
+
 ## 5. Compliance-integrity threats
 
 | ID | Threat | L | I | Mitigations | Residual |
