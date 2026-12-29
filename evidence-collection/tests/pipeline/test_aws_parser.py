@@ -278,12 +278,12 @@ def test_the_output_of_another_run_is_neither_taken_nor_deleted(setup: Setup) ->
         "put(b'')",
         "put(b'{}')",
         "put(b'[' * 400)",
-        'put(b\'{"parserVersion":"psc-parser-1.2.0","rejected":"accepted"}\')',
-        'put(b\'{"parserVersion":"psc-parser-1.2.0","rejected":["malformed_csv"]}\')',
+        'put(b\'{"parserVersion":"psc-parser-1.3.0","rejected":"accepted"}\')',
+        'put(b\'{"parserVersion":"psc-parser-1.3.0","rejected":["malformed_csv"]}\')',
         'put(b\'{"parserVersion":"psc-parser-0.0.1","rejected":"malformed_csv"}\')',
         'put(b\'{"document":{},"parserVersion":"psc-parser-0.0.1"}\')',
         'put(b\'{"document":\' + b"1" * 5000000 + b"}")',
-        'put(b"x" * 5000000 + b\',"parserVersion":"psc-parser-1.2.0"}\')',
+        'put(b"x" * 5000000 + b\',"parserVersion":"psc-parser-1.3.0"}\')',
         "os.abort()",
         "sys.exit(0)",
     ],
@@ -297,7 +297,7 @@ def test_a_task_that_writes_nothing_usable_decides_nothing(setup: Setup, act: st
 
 def test_a_task_with_too_much_output(setup: Setup) -> None:
     setup.ecs.program = (
-        HOSTILE + 'put(b\'{"document":\' + b"1" * 3000000 + b\',"parserVersion":"psc-parser-1.2.0"}\')'
+        HOSTILE + 'put(b\'{"document":\' + b"1" * 3000000 + b\',"parserVersion":"psc-parser-1.3.0"}\')'
     )
     limits = dataclasses.replace(ParserLimits(), output_bytes=1_000_000)
     with pytest.raises(ParserTaskFailedError, match="too large"):

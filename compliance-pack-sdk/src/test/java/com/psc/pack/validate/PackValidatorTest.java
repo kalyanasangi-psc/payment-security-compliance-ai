@@ -150,6 +150,53 @@ class PackValidatorTest {
     assertThat(withQuestions(d -> d.remove("questions"))).isEmpty();
   }
 
+  /** Changes the definition whose question GitHub or Jenkins can answer. */
+  private static List<Issue> withMapping(java.util.function.Consumer<ObjectNode> change)
+      throws Exception {
+    return validator.validate(
+        TestPacks.edit(
+            sds1,
+            "evidence-definitions.json",
+            r -> {
+              for (var d : r.path("definitions")) {
+                if (d.path("definitionId").asString().equals("SDS-EV-BUILD")) {
+                  change.accept((ObjectNode) d);
+                }
+              }
+              return r;
+            }),
+        TestPacks.register());
+  }
+
+  @Test
+  void aCollectedValueAnswersAQuestionFromASourceThePackAccepts() throws Exception {
+    assertThat(withMapping(d -> d.putArray("acceptableSources").add("jenkins")))
+        .anySatisfy(i -> assertThat(i.code()).isEqualTo("SOURCE_NOT_ACCEPTED"));
+    assertThat(
+            withMapping(d ->
+                ((ObjectNode) d.path("collectorMappings").get(0).path("answers").get(0))
+                    .put("fact", "other")))
+        .anySatisfy(i -> assertThat(i.message()).contains("does not ask other"));
+    assertThat(withMapping(d -> ((ObjectNode) d.path("questions").get(0)).put("type", "integer")))
+        .anySatisfy(i -> assertThat(i.message()).contains("no yes/no question"));
+    assertThat(
+            withMapping(d -> {
+              var answers = d.path("collectorMappings").get(0).withArray("answers");
+              answers.add(answers.get(0).deepCopy());
+            }))
+        .anySatisfy(i -> assertThat(i.message()).contains("two answers"));
+    assertThat(
+            withMapping(d ->
+                ((ObjectNode) d.path("collectorMappings").get(0).path("answers").get(0))
+                    .put("field", "allSucceeded")))
+        .anySatisfy(i -> assertThat(i.code()).isEqualTo("SCHEMA"));
+    // Mappings without answers stay valid, whatever they are called.
+    assertThat(
+            withMapping(
+                d -> d.path("collectorMappings").forEach(m -> ((ObjectNode) m).remove("answers"))))
+        .isEmpty();
+  }
+
   private static List<Issue> withDiscovery(java.util.function.Consumer<ObjectNode> change)
       throws Exception {
     return validator.validate(

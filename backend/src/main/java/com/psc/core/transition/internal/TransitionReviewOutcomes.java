@@ -13,6 +13,8 @@ import com.psc.core.shared.security.Role;
 import com.psc.core.shared.web.ApiException;
 import com.psc.core.transition.ClosureEvidence;
 import com.psc.core.transition.Dimension;
+import com.psc.core.transition.EvidenceFacts;
+import com.psc.core.transition.Verifications;
 import com.psc.core.transition.VersionLookup;
 import com.psc.core.transition.VersionLookup.VersionContext;
 import com.psc.core.transition.internal.guard.Proposal;
@@ -28,8 +30,9 @@ import org.springframework.stereotype.Component;
 /**
  * Applies decisions on requirement-level review tasks through the transition service: approved
  * not-applicable, verification escalations, finding acceptance and remediation closure. An approval
- * still passes every guard; for example a verification escalation cannot be approved while no
- * verification record exists (G5).
+ * still passes every guard: the rules run again on the evidence as it is now. Approving a
+ * verification escalation is the confirmation of a critical result by a second person (G5, ADR-0025
+ * amendment 5); it is refused if the evidence or the answers changed since the conclusion.
  */
 @Component
 class TransitionReviewOutcomes implements ReviewOutcomes {
@@ -53,18 +56,24 @@ class TransitionReviewOutcomes implements ReviewOutcomes {
   private final StatusStore store;
   private final PackCatalogue catalogue;
   private final ClosureEvidence closures;
+  private final EvidenceFacts evidence;
+  private final Verifications verifications;
 
   TransitionReviewOutcomes(
       TransitionService transitions,
       VersionLookup versions,
       StatusStore store,
       PackCatalogue catalogue,
-      ClosureEvidence closures) {
+      ClosureEvidence closures,
+      EvidenceFacts evidence,
+      Verifications verifications) {
     this.transitions = transitions;
     this.versions = versions;
     this.store = store;
     this.catalogue = catalogue;
     this.closures = closures;
+    this.evidence = evidence;
+    this.verifications = verifications;
   }
 
   @Override
@@ -80,7 +89,11 @@ class TransitionReviewOutcomes implements ReviewOutcomes {
   @Override
   public Set<UUID> conflicted(ReviewTasks.Task task) {
     String dimension = task.payload().path("dimension").asString();
-    return transitions.conflicted(task.versionId(), task.subjectRef(), dimension);
+    return transitions.conflicted(
+        task.versionId(),
+        task.subjectRef(),
+        dimension,
+        task.kind() == ReviewKind.VERIFICATION_ESCALATION);
   }
 
   @Override
@@ -100,6 +113,38 @@ class TransitionReviewOutcomes implements ReviewOutcomes {
     }
     if (task.kind() == ReviewKind.NOT_APPLICABLE_APPROVAL && !version.immutable()) {
       factsState(task, version).ifPresent(s -> details.add(new Detail("facts_state", s)));
+    }
+    if (task.kind() == ReviewKind.VERIFICATION_ESCALATION && !version.immutable()) {
+      for (EvidenceFacts.Shown e : evidence.shown(task.versionId(), task.subjectRef())) {
+        details.add(new Detail("evidence", e.file() + " (" + e.version() + ")"));
+        details.add(new Detail("trust_level", e.trustLevel()));
+        details.add(new Detail("accepted_on", e.acceptedOn().toString()));
+        if (!e.answers().isEmpty()) {
+          details.add(new Detail("answers", String.join(", ", e.answers())));
+        }
+        e.from().forEach(d -> details.add(new Detail("evidence_date", d.toString())));
+        if (e.differs()) {
+          details.add(new Detail("answers_differ", e.file()));
+        }
+        if (e.unread()) {
+          details.add(new Detail("answers_unread", e.file()));
+        }
+      }
+      verifications
+          .opinion(task.versionId(), task.subjectRef())
+          .ifPresent(o -> details.add(new Detail("ai_opinion", o)));
+      details.add(
+          new Detail(
+              "evidence_state",
+              store.basisUnchanged(proposalId(task)) ? "as_concluded" : "changed_since"));
+      details.add(
+          new Detail(
+              "rules_state",
+              packDefective(version)
+                  ? "cannot_be_checked"
+                  : transitions.stillSufficient(version, task.subjectRef())
+                      ? "enough"
+                      : "not_enough"));
     }
     if (task.kind() == ReviewKind.REMEDIATION_CLOSURE) {
       details.addAll(closures.describe(task.versionId(), task.subjectRef(), task.reviewId()));
@@ -159,6 +204,10 @@ class TransitionReviewOutcomes implements ReviewOutcomes {
       }
       case VERIFICATION_ESCALATION, FINDING_ACCEPTANCE -> {
         if (approve) {
+          if (task.kind() == ReviewKind.VERIFICATION_ESCALATION) {
+            store.confirm(
+                task.versionId(), requirementId, task.reviewId(), proposalId(task), decidedBy);
+          }
           // The approval rests on the evidence the escalated proposal cited (review 1.5b re-review
           // 1): G02 requires a citation of the requirement's own evidence. It applies the value
           // that was escalated (G5: satisfied; G16: the AI's proposed conclusion).
@@ -200,10 +249,7 @@ class TransitionReviewOutcomes implements ReviewOutcomes {
    * What the confirmed facts say of the proposal; of a person's only when they speak against it.
    */
   private Optional<String> factsState(ReviewTasks.Task task, VersionContext version) {
-    if (catalogue
-        .pinned(version.packVersionId())
-        .map(PackCatalogue.Pinned::integrityFailed)
-        .orElse(true)) {
+    if (packDefective(version)) {
       return Optional.of("cannot_be_checked");
     }
     if (restsOnFacts(task)) {
@@ -215,6 +261,14 @@ class TransitionReviewOutcomes implements ReviewOutcomes {
     return transitions.applies(version, task.subjectRef())
         ? Optional.of("speak_against_it")
         : Optional.empty();
+  }
+
+  /** The page has to open then as well, so that the task can be rejected. */
+  private boolean packDefective(VersionContext version) {
+    return catalogue
+        .pinned(version.packVersionId())
+        .map(PackCatalogue.Pinned::integrityFailed)
+        .orElse(true);
   }
 
   /** The AI's "not applicable" is what the rules said of confirmed facts, and nothing else. */
@@ -271,6 +325,10 @@ class TransitionReviewOutcomes implements ReviewOutcomes {
       return fallback;
     }
     return store.proposalRationale(UUID.fromString(proposalId)).orElse(fallback);
+  }
+
+  private static UUID proposalId(ReviewTasks.Task task) {
+    return UUID.fromString(task.payload().path("proposalId").asString());
   }
 
   /** Evidence ids of the escalated proposal (same tenant by RLS, same version and requirement). */

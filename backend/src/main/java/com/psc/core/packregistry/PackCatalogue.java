@@ -65,8 +65,33 @@ public interface PackCatalogue {
   record Question(String fact, String type, String text) {}
 
   /**
+   * Every entry of the list {@code items} whose {@code name} contains one of the words has a {@code
+   * state} that counts as passed.
+   */
+  record EveryPassed(
+      String items, String name, List<String> contains, String state, List<String> passed) {
+
+    public EveryPassed {
+      contains = List.copyOf(contains);
+      passed = List.copyOf(passed);
+    }
+  }
+
+  /** Which collected value answers a question: a field, or {@code every}; the other is null. */
+  record CollectedAnswer(String fact, String field, EveryPassed every) {}
+
+  /** What a collected file of this provider and capability answers. */
+  record CollectorMapping(String provider, String capability, List<CollectedAnswer> answers) {
+
+    public CollectorMapping {
+      answers = List.copyOf(answers);
+    }
+  }
+
+  /**
    * Evidence a pack asks for; {@code requirementIds} are requirements of its catalogue. {@code
-   * factKey} names it in rules and is null without {@code questions}.
+   * factKey} names it in rules and is null without {@code questions}. Only evidence from one of the
+   * {@code acceptableSources} answers its questions.
    */
   record EvidenceDefinition(
       String definitionId,
@@ -76,11 +101,23 @@ public interface PackCatalogue {
       String evidenceType,
       String frequency,
       int validityDays,
-      List<Question> questions) {
+      List<Question> questions,
+      List<String> acceptableSources,
+      List<CollectorMapping> mappings) {
+
+    /** The source of a file that a person uploads. */
+    public static final String UPLOAD = "manual_export";
 
     public EvidenceDefinition {
       questions = List.copyOf(questions);
       requirementIds = List.copyOf(requirementIds);
+      acceptableSources = List.copyOf(acceptableSources);
+      mappings = List.copyOf(mappings);
+    }
+
+    /** Whether evidence read from the provider, or uploaded if it is null, is accepted. */
+    public boolean accepts(String provider) {
+      return acceptableSources.contains(provider == null ? UPLOAD : provider);
     }
   }
 

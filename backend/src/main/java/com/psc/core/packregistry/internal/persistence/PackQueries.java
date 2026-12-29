@@ -151,8 +151,37 @@ public class PackQueries {
                             q.path("fact").asString(),
                             q.path("type").asString(),
                             q.path("text").asString()))
-                    .toList()))
+                    .toList(),
+                strings(d.path("acceptableSources")),
+                d.path("collectorMappings").valueStream().map(PackQueries::mapping).toList()))
         .toList();
+  }
+
+  private static PackCatalogue.CollectorMapping mapping(tools.jackson.databind.JsonNode m) {
+    return new PackCatalogue.CollectorMapping(
+        m.path("provider").asString(),
+        m.path("capability").asString(),
+        m.path("answers")
+            .valueStream()
+            .map(a -> {
+              tools.jackson.databind.JsonNode e = a.path("every");
+              return new PackCatalogue.CollectedAnswer(
+                  a.path("fact").asString(),
+                  a.path("field").asString(null),
+                  e.isObject()
+                      ? new PackCatalogue.EveryPassed(
+                          e.path("items").asString(),
+                          e.path("name").asString(),
+                          strings(e.path("contains")),
+                          e.path("state").asString(),
+                          strings(e.path("passed")))
+                      : null);
+            })
+            .toList());
+  }
+
+  private static List<String> strings(tools.jackson.databind.JsonNode list) {
+    return list.valueStream().map(tools.jackson.databind.JsonNode::asString).toList();
   }
 
   public Optional<PackCatalogue.Requirement> requirement(UUID packVersionId, String requirementId) {

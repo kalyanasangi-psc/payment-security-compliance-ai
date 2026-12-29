@@ -18,7 +18,7 @@ const TEXTS: Record<string, string> = {
   GUARDRAIL_G3_TRUST_TOO_LOW: "The compliance pack asks for evidence from a more reliable source.",
   GUARDRAIL_G3_PROCEDURES_MISSING: "The evidence was not checked in every way the compliance pack asks for.",
   GUARDRAIL_G4_DECLARATION_ONLY: "A statement or a draft by the AI alone is not enough. An assessor has to look at it.",
-  GUARDRAIL_G5_VERIFICATION_REQUIRED: "This requirement is critical and needs an independent verification.",
+  GUARDRAIL_G5_VERIFICATION_REQUIRED: "This requirement is critical. A second assessor has to confirm the result.",
   GUARDRAIL_G6_CITATION_UNRESOLVED: "A source that was named does not exist in the compliance pack.",
   GUARDRAIL_G7_APPROVAL_IN_FORCE: "“Not applicable” is waiting for approval or approved. Only its review changes it.",
   GUARDRAIL_G7_CORE_ONLY_VALUE: "This value is set by the platform only.",
@@ -40,6 +40,8 @@ const TEXTS: Record<string, string> = {
     "The evidence of a satisfied requirement is no longer enough, for example because it is too old by now. Check the requirements again.",
   GUARDRAIL_G12_EVIDENCE_REPLACED:
     "There is newer evidence than the one a result rests on. Conclude these requirements again.",
+  GUARDRAIL_G12_CONFIRMATION_OUTDATED:
+    "Evidence or answers changed after a second person confirmed a critical result. Conclude these requirements again.",
   GUARDRAIL_G13_RESTRICTED_VOCABULARY: "The text must not claim a certification or official compliance.",
   GUARDRAIL_G14_CORE_ONLY_DIMENSION: "This value is set by the platform only.",
   GUARDRAIL_G14_BLOCKED_TEST: "A test for this requirement could not be done.",
@@ -52,6 +54,7 @@ const TEXTS: Record<string, string> = {
   DEPENDENT_FINDING_REOPENED: "The finding was reopened because something it relies on changed.",
   SOD_VIOLATION: "You asked for this or contributed to it. Somebody else has to decide.",
   EVIDENCE_READING_OWN: "You contributed this evidence. Somebody else has to record what it shows.",
+  SOURCE_NOT_ACCEPTED: "The compliance pack does not accept evidence from this source for this requirement.",
   EVIDENCE_SUPERSEDED: "There is a newer version of this file. Load the page again and check it.",
   EVIDENCE_CHANGED: "The stored file is not the one that was checked, so it is not shown. Tell your administrator.",
   EVIDENCE_IS_COLLECTED: "The platform reads this evidence itself. Collect it again under Connections instead.",
@@ -105,7 +108,7 @@ const TEXTS: Record<string, string> = {
   ENROLMENT_NOT_ALLOWED: "A passkey can only be added shortly after signing in.",
   STEP_UP_REQUIRED: "This needs your passkey.",
   STEP_UP_INVALID: "The passkey was not accepted. Nothing was changed. Try again.",
-  REVIEW_SUBJECT_CHANGED: "The requirement has changed since this was asked. It can only be rejected.",
+  REVIEW_SUBJECT_CHANGED: "The requirement, its evidence or the answers have changed since this was asked. It can only be rejected.",
 };
 
 export function reason(violation: Schemas["Violation"]): string {

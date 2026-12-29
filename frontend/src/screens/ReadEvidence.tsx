@@ -13,6 +13,7 @@ import { encodeId } from "./ids";
 type Evidence = Schemas["RequirementEvidence"];
 type Definition = Evidence["definitions"][number];
 type Item = Evidence["items"][number];
+type Collected = Schemas["CollectedAnswers"]["items"][number];
 
 /** The text of a piece of evidence beside the questions of the compliance pack about it. */
 export function ReadEvidence() {
@@ -21,6 +22,9 @@ export function ReadEvidence() {
   const evidence = useLoad<Evidence>(`/assessments/${id}/requirements/${encodeId(params.requirementId)}/evidence`);
   const assessment = useLoad<Schemas["AssessmentSummary"]>(`/assessments/${id}`);
   const records = may(useMembership(), "recordEvidenceFacts");
+  const collected = useLoad<Schemas["CollectedAnswers"]>(
+    `/assessments/${id}/requirements/${encodeId(params.requirementId)}/collected-answers`,
+  );
   const suggested = useAiResults(id, params.requirementId ?? "");
   const suggestions =
     suggested.status === "ready"
@@ -40,7 +44,8 @@ export function ReadEvidence() {
         {(e) => {
           const item = e.items.find((i) => i.evidenceId === params.evidenceId);
           if (!item) return <p>This file does not belong to the requirement, or there is a newer one.</p>;
-          const asked = e.definitions.filter((d) => d.questions.length > 0);
+          const all = e.definitions.filter((d) => d.questions.length > 0);
+          const asked = all.filter((d) => d.acceptableSources.includes(item.source));
           return (
             <>
               <p>
@@ -50,6 +55,7 @@ export function ReadEvidence() {
                 </span>
               </p>
               <Text evidenceId={item.evidenceId} page={page} setPage={setPage} />
+              <ScanResults evidenceId={item.evidenceId} />
               <h2>What it shows</h2>
               <div role="status">
                 {saved && <p>Your answers are saved.</p>}
@@ -62,6 +68,14 @@ export function ReadEvidence() {
                   {answers(r, e.definitions).map((text) => (
                     <p key={text}>{text}</p>
                   ))}
+                  {r.collectedAnswers !== null &&
+                    Object.entries(r.collectedAnswers).some(([fact, value]) => r.answers[fact] !== value) && (
+                      <p className="warning">The platform itself read something else in this file.</p>
+                    )}
+                  {item.source !== "manual_export" &&
+                    Object.keys(r.answers).some((fact) => r.collectedAnswers?.[fact] === undefined) && (
+                      <p className="hint">The platform could not read this answer in the file itself.</p>
+                    )}
                   <p className="hint">
                     Recorded by {recordedBy(r)} on {new Date(r.recordedAt).toLocaleDateString()}; evidence from{" "}
                     {new Date(r.evidenceDate).toLocaleDateString()};{" "}
@@ -70,7 +84,13 @@ export function ReadEvidence() {
                 </div>
               ))}
               {suggested.status === "failed" && <Failure error={suggested.error} retry={suggested.reload} />}
-              {asked.length === 0 ? (
+              {collected.status === "failed" && <Failure error={collected.error} retry={collected.reload} />}
+              {asked.length === 0 && all.length > 0 ? (
+                <p>
+                  The compliance pack does not accept this source for the requirement. It accepts:{" "}
+                  {[...new Set(all.flatMap((d) => d.acceptableSources))].map(label).join(", ")}.
+                </p>
+              ) : asked.length === 0 ? (
                 <p>This version of the compliance pack has no questions about it, so nothing can be recorded.</p>
               ) : !records ? (
                 item.readings.length === 0 && <p>An assessor records what the evidence shows.</p>
@@ -87,6 +107,16 @@ export function ReadEvidence() {
                     suggestion={suggestions.find(
                       (s) => s.definitionId === d.definitionId && s.evidenceVersion === item.evidenceVersion,
                     )}
+                    collected={
+                      collected.status === "ready"
+                        ? collected.data.items.find(
+                            (c) =>
+                              c.evidenceId === item.evidenceId &&
+                              c.evidenceVersion === item.evidenceVersion &&
+                              c.definitionId === d.definitionId,
+                          )
+                        : undefined
+                    }
                     suggestionGone={suggested.reload}
                     show={setPage}
                     done={(reopened) => {
@@ -157,9 +187,12 @@ const YES_NO = [
   { value: "false", text: "No" },
 ];
 
-function Questions({ definition, item, suggestion, suggestionGone, show, done }: {
+const words = (value: boolean | number) => (value === true ? "Yes" : value === false ? "No" : String(value));
+
+function Questions({ definition, item, collected, suggestion, suggestionGone, show, done }: {
   definition: Definition;
   item: Item;
+  collected: Collected | undefined;
   suggestion: AiResult | undefined;
   suggestionGone: () => void;
   show: (page: number) => void;
@@ -170,6 +203,7 @@ function Questions({ definition, item, suggestion, suggestionGone, show, done }:
   const [ways, setWays] = useState<string[]>([]);
   const [incomplete, setIncomplete] = useState(false);
   const [takenOver, setTakenOver] = useState<string>();
+  const [filledIn, setFilledIn] = useState(false);
   const { submit, busy, error } = useSubmit<{ reopened: string[] }>(
     `/evidence/records/${encodeId(item.evidenceId)}/readings`,
     (result) => {
@@ -203,6 +237,20 @@ function Questions({ definition, item, suggestion, suggestionGone, show, done }:
       }}
     >
       <h3>{definition.title}</h3>
+      {collected && (
+        <Read
+          definition={definition}
+          collected={collected}
+          takeOver={() => {
+            const values = Object.entries(collected.answers).map(([fact, value]) => [fact, String(value)]);
+            setGiven({ ...given, ...(Object.fromEntries(values) as Record<string, string>) });
+            setDate(collected.readAt.slice(0, 10));
+            setWays(["configuration_evidence"]);
+            setTakenOver(undefined);
+            setFilledIn(true);
+          }}
+        />
+      )}
       {suggestion && (
         <Suggestion
           definition={definition}
@@ -217,11 +265,12 @@ function Questions({ definition, item, suggestion, suggestionGone, show, done }:
             setGiven({ ...given, ...(Object.fromEntries(answered) as Record<string, string>) });
             if (suggestion.content.evidenceDate) setDate(suggestion.content.evidenceDate.date);
             setTakenOver(suggestion.suggestionId);
+            setFilledIn(true);
           }}
         />
       )}
       <p role="status">
-        {takenOver !== undefined && "The answers are filled in. Check them against the text; they count once you save them."}
+        {filledIn && "The answers are filled in. Check them against the text; they count once you save them."}
       </p>
       {item.readings.length > 0 && <p>New answers take the place of the earlier ones.</p>}
       {definition.questions.map((q) =>
@@ -251,6 +300,127 @@ function Questions({ definition, item, suggestion, suggestionGone, show, done }:
   );
 }
 
+/** What the platform itself read in a collected file; a person confirms it. */
+function Read({ definition, collected, takeOver }: { definition: Definition; collected: Collected; takeOver: () => void }) {
+  const found = definition.questions.filter((q) => collected.answers[q.fact] !== undefined);
+  return (
+    <section className="ai" aria-label={`Read from the system for ${definition.title}`}>
+      <h4>
+        Read from {label(collected.provider)} on {new Date(collected.readAt).toLocaleString()}
+      </h4>
+      {collected.notRead.length > 0 && (
+        <>
+          <p>Not everything could be read, so nothing is suggested. Not read does not mean not there:</p>
+          <ul>
+            {collected.notRead.map((n) => (
+              <li key={n.part}>
+                {n.part} ({label(n.reason).toLowerCase()})
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
+      {collected.notRead.length === 0 && found.length === 0 && (
+        <p>The file has nothing that answers these questions by the rules of the compliance pack.</p>
+      )}
+      {found.map((q) => (
+        <div key={q.fact}>
+          <p>
+            {q.text} <strong>{words(collected.answers[q.fact] ?? false)}</strong>
+          </p>
+          {collected.contradicts.includes(q.fact) && (
+            <p className="warning">Another connected system says something else. Find out why before you answer.</p>
+          )}
+        </div>
+      ))}
+      {collected.limits !== null && <p className="hint">{collected.limits}.</p>}
+      {found.length > 0 && (
+        <p>
+          <button type="button" onClick={takeOver}>
+            Fill in what was read
+          </button>
+        </p>
+      )}
+    </section>
+  );
+}
+
+/** The findings of a scanner report. They decide nothing. */
+export function ScanResults({ evidenceId }: { evidenceId: string }) {
+  const results = useLoad<Schemas["ScanResults"]>(`/evidence/records/${encodeId(evidenceId)}/scan-results`);
+  if (results.status === "failed") return <Failure error={results.error} retry={results.reload} />;
+  if (results.status !== "ready" || results.data.reports.length === 0) return null;
+  return (
+    <>
+      <h2>Findings of the scanner</h2>
+      <p>
+        Findings do not decide about a requirement. A report without findings does not mean that there are none, or that
+        a requirement is met.
+      </p>
+      {results.data.reports.map((r, i) => (
+        <section key={i} aria-label={`Report ${String(i + 1)}`}>
+          {r.completed === false && (
+            <p className="warning">The tool says that this scan did not finish. Findings can be missing.</p>
+          )}
+          <dl>
+            <dt>Tool</dt>
+            <dd>{r.tool === null ? "Not stated" : [r.tool, r.toolVersion].filter(Boolean).join(" ")}</dd>
+            <dt>What was looked at</dt>
+            <dd className="written">{r.target ?? "Not stated"}</dd>
+            <dt>When</dt>
+            <dd>{r.scannedAt === null ? "Not stated" : new Date(r.scannedAt).toLocaleString()}</dd>
+            {r.components !== null && (
+              <>
+                <dt>Components listed</dt>
+                <dd>{r.components}</dd>
+              </>
+            )}
+            <dt>Findings</dt>
+            <dd>
+              {r.findings}
+              {r.items.length < r.findings && `, the ${String(r.items.length)} most severe are shown`}
+              {r.notUnderstood > 0 && `; ${String(r.notUnderstood)} more entries could not be understood`}
+            </dd>
+          </dl>
+          {r.items.length > 0 && (
+            <div className="scroll" tabIndex={0} role="region" aria-label={`Findings of report ${String(i + 1)}`}>
+              <table>
+                <thead>
+                  <tr>
+                    <th scope="col">Severity</th>
+                    <th scope="col">Finding</th>
+                    <th scope="col">Component</th>
+                    <th scope="col">Place</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {r.items.map((f, n) => (
+                    <tr key={n}>
+                      <td>{label(f.severity)}</td>
+                      <td>
+                        {f.rule}
+                        {f.title !== null && <p className="hint">{f.title}</p>}
+                      </td>
+                      <td>
+                        {[f.component, f.componentVersion].filter(Boolean).join(" ")}
+                        {f.fixedVersion !== null && <p className="hint">Repaired in {f.fixedVersion}</p>}
+                      </td>
+                      <td>
+                        {f.place}
+                        {f.line !== null && `, line ${String(f.line)}`}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </section>
+      ))}
+    </>
+  );
+}
+
 /** What the AI would answer, each with the passage it found; the person still decides. */
 function Suggestion(props: {
   definition: Definition;
@@ -261,7 +431,6 @@ function Suggestion(props: {
 }) {
   const { suggestion, definition } = props;
   const { answers: suggested = [], evidenceDate } = suggestion.content;
-  const words = (value: boolean | number) => (value === true ? "Yes" : value === false ? "No" : String(value));
   const passage = (quote: string, page: number, about: string) => (
     <>
       <Quote text={quote} page={page} />

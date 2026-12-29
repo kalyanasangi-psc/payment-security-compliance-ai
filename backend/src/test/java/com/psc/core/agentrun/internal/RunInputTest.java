@@ -74,8 +74,15 @@ class RunInputTest {
           }
         };
     EvidenceFacts facts =
-        (versionId, requirementId) ->
-            Optional.ofNullable(mapped.get(requirementId))
+        new EvidenceFacts() {
+          @Override
+          public List<Shown> shown(UUID versionId, String requirementId) {
+            throw new UnsupportedOperationException();
+          }
+
+          @Override
+          public Optional<EvidenceBasis> basis(UUID versionId, String requirementId) {
+            return Optional.ofNullable(mapped.get(requirementId))
                 .map(ids ->
                     new EvidenceFacts.EvidenceBasis(
                         JsonMapper.builder().build().createObjectNode(),
@@ -85,6 +92,8 @@ class RunInputTest {
                         false,
                         ids,
                         Set.of()));
+          }
+        };
     return new RunInput(statuses, facts);
   }
 

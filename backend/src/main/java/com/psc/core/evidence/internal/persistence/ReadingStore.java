@@ -20,7 +20,10 @@ import org.springframework.stereotype.Component;
 @Component
 public class ReadingStore {
 
-  /** The current version of a record, with where its cleaned file is. */
+  /**
+   * The current version of a record, with where its cleaned file is. {@code provider} and {@code
+   * capability}: what it was read from, null for an uploaded file.
+   */
   public record Source(
       UUID evidenceId,
       UUID assessmentId,
@@ -29,7 +32,10 @@ public class ReadingStore {
       String objectKey,
       String sha256,
       UUID collectedBy,
-      Set<UUID> connectedBy) {
+      Set<UUID> connectedBy,
+      String provider,
+      String capability,
+      OffsetDateTime createdAt) {
 
     public Source {
       connectedBy = Set.copyOf(connectedBy);
@@ -50,7 +56,8 @@ public class ReadingStore {
       String trustLevel,
       UUID collectedBy,
       Set<UUID> connectedBy,
-      OffsetDateTime createdAt) {
+      OffsetDateTime createdAt,
+      String provider) {
 
     public Item {
       connectedBy = Set.copyOf(connectedBy);
@@ -68,7 +75,8 @@ public class ReadingStore {
       String answersJson,
       List<String> procedureTypes,
       LocalDate evidenceDate,
-      UUID recordedBy) {
+      UUID recordedBy,
+      String collectedAnswersJson) {
 
     public NewReading {
       requirementIds = List.copyOf(requirementIds);
@@ -90,7 +98,8 @@ public class ReadingStore {
       LocalDate evidenceDate,
       UUID recordedBy,
       OffsetDateTime createdAt,
-      OffsetDateTime receivedAt) {
+      OffsetDateTime receivedAt,
+      String collectedAnswersJson) {
 
     public Reading {
       procedureTypes = List.copyOf(procedureTypes);
@@ -129,7 +138,7 @@ public class ReadingStore {
   public Optional<Source> source(UUID evidenceId) {
     return jdbc.sql(
             "SELECT r.id, r.assessment_id, v.id AS version_id, v.version_no, v.object_key,"
-                + " v.integrity_sha256, v.collected_by,"
+                + " v.integrity_sha256, v.collected_by, v.created_at, c.provider, cp.capability,"
                 + CONNECTED_BY
                 + " FROM evidence_record r JOIN evidence_version v ON v.tenant_id = r.tenant_id"
                 + " AND v.evidence_id = r.id AND v.version_no = r.current_version_no"
@@ -145,7 +154,10 @@ public class ReadingStore {
                 rs.getString("object_key"),
                 rs.getString("integrity_sha256"),
                 rs.getObject("collected_by", UUID.class),
-                connectedBy(rs)))
+                connectedBy(rs),
+                rs.getString("provider"),
+                rs.getString("capability"),
+                rs.getObject("created_at", OffsetDateTime.class)))
         .optional();
   }
 
@@ -164,7 +176,7 @@ public class ReadingStore {
     return jdbc.sql(
             "SELECT v.evidence_id, v.id, v.version_no, u.file_name, v.trust_level, v.collected_by,"
                 + CONNECTED_BY
-                + ", v.created_at FROM evidence_mapping m"
+                + ", v.created_at, c.provider FROM evidence_mapping m"
                 + " JOIN evidence_version v ON v.tenant_id = m.tenant_id"
                 + "   AND v.id = m.evidence_version_id"
                 + " JOIN evidence_record r ON r.tenant_id = v.tenant_id AND r.id = v.evidence_id"
@@ -184,7 +196,8 @@ public class ReadingStore {
                 rs.getString("trust_level"),
                 rs.getObject("collected_by", UUID.class),
                 connectedBy(rs),
-                rs.getObject("created_at", OffsetDateTime.class)))
+                rs.getObject("created_at", OffsetDateTime.class),
+                rs.getString("provider")))
         .list();
   }
 
@@ -197,6 +210,7 @@ public class ReadingStore {
                 + "   AND l.version_id = g.version_id AND l.definition_id = g.definition_id"
                 + "   AND l.seq > g.seq) AS latest,"
                 + " v.trust_level, g.definition_id, g.fact_key, g.answers::text AS answers,"
+                + " g.collected_answers::text AS collected_answers,"
                 + " g.procedure_types, g.evidence_date, g.recorded_by, g.created_at,"
                 + " u.created_at AS received_at"
                 + " FROM evidence_reading g"
@@ -260,7 +274,8 @@ public class ReadingStore {
         rs.getObject("evidence_date", LocalDate.class),
         rs.getObject("recorded_by", UUID.class),
         rs.getObject("created_at", OffsetDateTime.class),
-        rs.getObject("received_at", OffsetDateTime.class));
+        rs.getObject("received_at", OffsetDateTime.class),
+        rs.getString("collected_answers"));
   }
 
   public void insert(NewReading r) {
@@ -268,8 +283,10 @@ public class ReadingStore {
       jdbc.sql(
               "INSERT INTO evidence_reading (id, tenant_id, evidence_version_id, version_id,"
                   + " definition_id, fact_key, requirement_ids, answers, procedure_types,"
-                  + " evidence_date, recorded_by) VALUES (:id, :t, :e, :v, :d, :k,"
-                  + " CAST(:r AS text[]), CAST(:a AS jsonb), CAST(:p AS text[]), :date, :by)")
+                  + " evidence_date, recorded_by, collected_answers) VALUES (:id, :t, :e, :v, :d,"
+                  + " :k, CAST(:r AS text[]), CAST(:a AS jsonb), CAST(:p AS text[]), :date, :by,"
+                  + " CAST(:c AS jsonb))")
+          .param("c", r.collectedAnswersJson())
           .param("id", r.id())
           .param("t", TenantContextHolder.require().tenantId())
           .param("e", r.evidenceVersionId())

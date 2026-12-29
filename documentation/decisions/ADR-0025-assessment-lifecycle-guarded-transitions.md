@@ -91,3 +91,14 @@
 **Residual.** "Test again" is shown to the reviewer but not enforced before security testing exists (M7). The fix of a critical requirement can be reported but not accepted while its rule asks for evidence straight from a system (M6).
 
 **Amendment 4 · 2026-12-29 (milestone M4, approved with the M4 plan). AI suggestions.** A suggested answer is not an answer: guards and rules read only what a person recorded (amendment 2). Taking a suggestion over records the assessor's own answers under the same checks, and the record names the suggestion. AI conclusions still go to an assessor (G16), and whoever started the run cannot accept them (G15). The second opinion of the AI is not an independent check in the sense of G5. The preview of the rules now uses the same facts as the decision, including age and contradiction.
+
+**Amendment 5 · 2026-12-29 (milestone M6, approved with the M6 plan). Confirmation of critical results.** G5 asks for an independent check before a critical requirement is Satisfied. This check is made by a person, not by a separate AI graph as FR-VER-01 describes it:
+
+- An assessor who had no part in the evidence, the connection it came through, the answers or the conclusion confirms it with a passkey, as the review `verification_escalation`.
+- At that moment the rules of the pack run again, and Core compares: exactly the same evidence versions, answers and conclusion. Otherwise it is refused.
+- `verification_record` stores what was confirmed. The database refuses a record without the approved review, by another person than its decider, or on changed evidence or answers.
+- If evidence or an answer is added or changed later, the confirmation no longer counts: the finding opens again or the completion is blocked (`GUARDRAIL_G12_CONFIRMATION_OUTDATED`).
+- The second opinion of the AI is shown to the confirmer and counts for nothing.
+- The confirmer took part from then on, so the final acceptance (G15) needs a third person.
+
+Answers that the product read itself are suggestions as well. The pack says which value answers which question. If anything was not read, nothing is suggested. An assessor saves the answers; a differing value stays visible, also to the confirmer. The findings of a scanner report never set a result.

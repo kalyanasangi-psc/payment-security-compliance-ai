@@ -365,9 +365,11 @@ class EvidenceRequestService {
     }
   }
 
-  /** The pack's definitions, reduced to the requirements that expect evidence in this version. */
+  /** What can be uploaded, reduced to the requirements that expect evidence in this version. */
   private List<EvidenceDefinition> requestable(VersionContext version) {
     return catalogue.evidenceDefinitions(version.packVersionId()).stream()
+        // Nobody is asked to upload what only counts if the product reads it itself.
+        .filter(d -> d.accepts(null))
         .map(d ->
             new EvidenceDefinition(
                 d.definitionId(),
@@ -380,7 +382,9 @@ class EvidenceRequestService {
                 d.evidenceType(),
                 d.frequency(),
                 d.validityDays(),
-                d.questions()))
+                d.questions(),
+                d.acceptableSources(),
+                d.mappings()))
         .filter(d -> !d.requirementIds().isEmpty())
         .toList();
   }

@@ -8,6 +8,8 @@ import com.psc.core.evidence.EvidenceIntake.Cleaned;
 import com.psc.core.evidence.EvidenceIntake.DlpOutcome;
 import com.psc.core.evidence.EvidenceIntake.RejectionStage;
 import com.psc.core.evidence.EvidenceIntake.Result;
+import com.psc.core.evidence.EvidenceIntake.ScanFinding;
+import com.psc.core.evidence.EvidenceIntake.ScanReport;
 import com.psc.core.evidence.EvidenceIntake.Transformation;
 import com.psc.core.evidence.EvidenceIntake.Verdict;
 import com.psc.core.shared.security.PipelineAuthz;
@@ -15,7 +17,9 @@ import com.psc.core.shared.security.PipelineCaller;
 import com.psc.core.shared.security.PipelineIdentity;
 import com.psc.core.shared.web.ApiException;
 import jakarta.validation.Valid;
+import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Size;
 import java.time.Instant;
 import java.util.HashMap;
@@ -109,7 +113,30 @@ class PipelineIntakeController {
       @NotNull @Size(max = 64) List<@NotNull String> categories,
       @NotNull @Size(max = 32) List<@NotNull @Valid TransformationBody> transformations,
       @NotNull String originalSha256,
-      @NotNull String inputSha256) {}
+      @NotNull String inputSha256,
+      @Size(max = 20) List<@NotNull @Valid ScanBody> scanReports) {}
+
+  record ScanBody(
+      @NotNull @Pattern(regexp = "sarif|trivy|cyclonedx") String format,
+      @Size(max = 200) String tool,
+      @Size(max = 200) String toolVersion,
+      @Size(max = 500) String target,
+      Instant scannedAt,
+      Boolean completed,
+      @Min(0) Integer components,
+      @NotNull @Min(0) Integer findings,
+      @NotNull @Min(0) Integer notUnderstood,
+      @NotNull @Size(max = 500) List<@NotNull @Valid FindingBody> items) {}
+
+  record FindingBody(
+      @NotNull @Size(min = 1, max = 200) String rule,
+      @Size(max = 300) String title,
+      @NotNull @Pattern(regexp = "critical|high|medium|low|info|unknown") String severity,
+      @Size(max = 300) String component,
+      @Size(max = 100) String componentVersion,
+      @Size(max = 200) String fixedVersion,
+      @Size(max = 500) String place,
+      @Min(1) Integer line) {}
 
   record RejectedBody(
       @NotNull WireStage stage, @NotNull String reason, @NotNull String originalSha256) {}
@@ -172,8 +199,36 @@ class PipelineIntakeController {
                 .map(t -> new Transformation(t.step(), t.tool(), t.version(), t.at()))
                 .toList(),
             body.originalSha256(),
-            body.inputSha256());
+            body.inputSha256(),
+            body.scanReports() == null
+                ? List.of()
+                : body.scanReports().stream().map(PipelineIntakeController::scan).toList());
     return call(caller, () -> intake.accepted(uploadId, cleaned));
+  }
+
+  private static ScanReport scan(ScanBody s) {
+    return new ScanReport(
+        s.format(),
+        s.tool(),
+        s.toolVersion(),
+        s.target(),
+        s.scannedAt(),
+        s.completed(),
+        s.components(),
+        s.findings(),
+        s.notUnderstood(),
+        s.items().stream()
+            .map(f ->
+                new ScanFinding(
+                    f.rule(),
+                    f.title(),
+                    f.severity(),
+                    f.component(),
+                    f.componentVersion(),
+                    f.fixedVersion(),
+                    f.place(),
+                    f.line()))
+            .toList());
   }
 
   @PostMapping("/rejected")

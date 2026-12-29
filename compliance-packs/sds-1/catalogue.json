@@ -1,7 +1,7 @@
 {
   "schemaVersion": "1.0",
   "packId": "sds-1",
-  "packVersion": "0.5.0",
+  "packVersion": "0.6.0",
   "standardVersion": "1.0",
   "fullTextPermitted": true,
   "requirements": [
@@ -68,6 +68,71 @@
           "procedureTypes": [
             "interview",
             "document_review"
+          ]
+        }
+      ]
+    },
+    {
+      "requirementId": "SDS-2",
+      "level": 1,
+      "shortTitle": "Change demo software safely",
+      "sourceRef": {
+        "documentId": "SDS-STD",
+        "documentVersion": "1.0",
+        "location": "2"
+      },
+      "critical": false,
+      "assessable": false,
+      "testingProcedures": []
+    },
+    {
+      "requirementId": "SDS-2.1",
+      "parentId": "SDS-2",
+      "level": 2,
+      "shortTitle": "Approve code changes",
+      "sourceRef": {
+        "documentId": "SDS-STD",
+        "documentVersion": "1.0",
+        "location": "2.1"
+      },
+      "normativeText": "Every change to demo software is approved by somebody other than its author before it is merged.",
+      "critical": true,
+      "testingProcedures": [
+        {
+          "procedureId": "SDS-2.1.a",
+          "sourceRef": {
+            "documentId": "SDS-STD",
+            "documentVersion": "1.0",
+            "location": "2.1.a"
+          },
+          "procedureTypes": [
+            "configuration_evidence"
+          ]
+        }
+      ]
+    },
+    {
+      "requirementId": "SDS-2.2",
+      "parentId": "SDS-2",
+      "level": 2,
+      "shortTitle": "Check the build for weaknesses",
+      "sourceRef": {
+        "documentId": "SDS-STD",
+        "documentVersion": "1.0",
+        "location": "2.2"
+      },
+      "normativeText": "Each build of demo software runs security checks, and they end without an error.",
+      "critical": true,
+      "testingProcedures": [
+        {
+          "procedureId": "SDS-2.2.a",
+          "sourceRef": {
+            "documentId": "SDS-STD",
+            "documentVersion": "1.0",
+            "location": "2.2.a"
+          },
+          "procedureTypes": [
+            "configuration_evidence"
           ]
         }
       ]

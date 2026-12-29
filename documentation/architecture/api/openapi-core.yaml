@@ -1323,6 +1323,20 @@ paths:
         '404': { $ref: '#/components/responses/NotFound' }
         '409': { $ref: '#/components/responses/Conflict' }
         '503': { description: Too many files are being opened; try again, content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+  /evidence/records/{evidenceId}/scan-results:
+    parameters: [ { $ref: '#/components/parameters/EvidenceId' } ]
+    get:
+      tags: [evidence]
+      operationId: getScanResults
+      x-authz: { action: getScanResults, resource: evidence, listener: customer, scope: active-tenant + membership scope, stepUp: false, sod: 'none' }
+      description: Findings of the scanner reports in the current version of the evidence. They decide nothing, and no finding does not mean that a requirement is met.
+      responses:
+        '200':
+          description: Reports, none if the file holds no known report
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ScanResults' }
+        '404': { $ref: '#/components/responses/NotFound' }
   /evidence/records/{evidenceId}/readings:
     parameters: [ { $ref: '#/components/parameters/EvidenceId' } ]
     post:
@@ -1389,6 +1403,22 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/RequirementEvidence' }
         '404': { $ref: '#/components/responses/NotFound' }
+  /assessments/{assessmentId}/requirements/{requirementId}/collected-answers:
+    parameters: [ { $ref: '#/components/parameters/AssessmentId' }, { $ref: '#/components/parameters/RequirementId' } ]
+    get:
+      tags: [evidence]
+      operationId: listCollectedAnswers
+      x-authz: { action: listCollectedAnswers, resource: assessments, listener: customer, scope: active-tenant + membership scope, stepUp: false, sod: 'none' }
+      description: What the product itself reads in collected evidence for the questions of the pack. Suggestions; only what a person records counts. Opening the files is audited.
+      responses:
+        '200':
+          description: Suggested answers
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CollectedAnswers' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '503': { description: Too many files are being opened; try again, content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
   /assessments/{assessmentId}/evidence-uploads:
     parameters: [ { $ref: '#/components/parameters/AssessmentId' } ]
     get:
@@ -4016,11 +4046,15 @@ components:
           type: array
           items:
             type: object
-            required: [definitionId, title, validityDays, questions]
+            required: [definitionId, title, validityDays, questions, acceptableSources]
             properties:
               definitionId: { $ref: '../schemas/common.schema.json#/$defs/identifier' }
               title: { type: string }
               validityDays: { type: integer }
+              acceptableSources:
+                type: array
+                description: From where evidence for these questions may come; manual_export is an uploaded file.
+                items: { type: string }
               questions:
                 type: array
                 items:
@@ -4036,12 +4070,13 @@ components:
           type: array
           items:
             type: object
-            required: [evidenceId, evidenceVersion, fileName, trustLevel, contributedByMe, acceptedAt, counts, readings]
+            required: [evidenceId, evidenceVersion, fileName, source, trustLevel, contributedByMe, acceptedAt, counts, readings]
             properties:
               evidenceId: { type: string, format: uuid }
               evidenceVersion: { type: integer, minimum: 1 }
               fileName: { type: string }
               trustLevel: { $ref: '../schemas/common.schema.json#/$defs/trustLevel' }
+              source: { type: string, description: 'The connected system it was read from, or manual_export for an uploaded file.' }
               contributedByMe: { type: boolean }
               acceptedAt: { type: string, format: date-time }
               counts:
@@ -4052,7 +4087,7 @@ components:
                 description: The latest answers per definition.
                 items:
                   type: object
-                  required: [definitionId, answers, procedureTypes, evidenceDate, recordedBy, recordedByMe, recordedAt]
+                  required: [definitionId, answers, procedureTypes, evidenceDate, recordedBy, recordedByMe, recordedAt, collectedAnswers]
                   properties:
                     definitionId: { $ref: '../schemas/common.schema.json#/$defs/identifier' }
                     answers: { type: object, additionalProperties: { type: [boolean, integer] } }
@@ -4061,6 +4096,82 @@ components:
                     recordedBy: { type: [string, 'null'], description: Email address. }
                     recordedByMe: { type: boolean }
                     recordedAt: { type: string, format: date-time }
+                    collectedAnswers:
+                      type: [object, 'null']
+                      description: What the product itself read in the file at that moment, null if nothing.
+                      additionalProperties: { type: [boolean, integer] }
+                  additionalProperties: false
+            additionalProperties: false
+      additionalProperties: false
+    CollectedAnswers:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          description: Per collected file and definition that it can answer.
+          items:
+            type: object
+            required: [evidenceId, evidenceVersion, definitionId, provider, readAt, notRead, limits, answers, contradicts]
+            properties:
+              evidenceId: { type: string, format: uuid }
+              evidenceVersion: { type: integer, minimum: 1 }
+              definitionId: { $ref: '../schemas/common.schema.json#/$defs/identifier' }
+              provider: { type: string }
+              readAt: { type: string, format: date-time }
+              notRead:
+                type: array
+                description: Parts that could not be read. With any of them nothing is suggested.
+                items:
+                  type: object
+                  required: [part, reason]
+                  properties:
+                    part: { type: string }
+                    reason: { type: string }
+                  additionalProperties: false
+              limits: { type: [string, 'null'], description: What the system leaves out without saying so. }
+              answers: { type: object, additionalProperties: { type: [boolean, integer] } }
+              contradicts:
+                type: array
+                description: Questions to which another collected file of this requirement gives another answer.
+                items: { type: string }
+            additionalProperties: false
+      additionalProperties: false
+    ScanResults:
+      type: object
+      required: [evidenceVersion, reports]
+      properties:
+        evidenceVersion: { type: integer, minimum: 1 }
+        reports:
+          type: array
+          items:
+            type: object
+            required: [format, tool, toolVersion, target, scannedAt, completed, components, findings, notUnderstood, items]
+            properties:
+              format: { enum: [sarif, trivy, cyclonedx] }
+              tool: { type: [string, 'null'] }
+              toolVersion: { type: [string, 'null'] }
+              target: { type: [string, 'null'], description: What the report says was looked at. }
+              scannedAt: { type: [string, 'null'], format: date-time }
+              completed: { type: [boolean, 'null'], description: False if the tool says that it did not finish. }
+              components: { type: [integer, 'null'] }
+              findings: { type: integer, description: All findings of the report. }
+              notUnderstood: { type: integer, description: Entries without a name. }
+              items:
+                type: array
+                description: The most severe findings. Text of the report, show it as plain text.
+                items:
+                  type: object
+                  required: [rule, title, severity, component, componentVersion, fixedVersion, place, line]
+                  properties:
+                    rule: { type: string }
+                    title: { type: [string, 'null'] }
+                    severity: { enum: [critical, high, medium, low, info, unknown] }
+                    component: { type: [string, 'null'] }
+                    componentVersion: { type: [string, 'null'] }
+                    fixedVersion: { type: [string, 'null'] }
+                    place: { type: [string, 'null'] }
+                    line: { type: [integer, 'null'] }
                   additionalProperties: false
             additionalProperties: false
       additionalProperties: false

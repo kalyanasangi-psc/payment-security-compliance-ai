@@ -7,7 +7,7 @@ import { age } from "../ui/age";
 import { label } from "../ui/labels";
 import { Load, ScreenTitle } from "../ui/parts";
 import { encodeId } from "./ids";
-import { Text } from "./ReadEvidence";
+import { ScanResults, Text } from "./ReadEvidence";
 
 type Dlp = NonNullable<Schemas["evidence-record.schema"]["pipeline"]["dlp"]>;
 
@@ -32,6 +32,7 @@ export function EvidenceRecord() {
       {reads && Number.isInteger(page) && page > 0 && (
         <Text evidenceId={evidenceId} page={page} setPage={setPage} />
       )}
+      {reads && <ScanResults evidenceId={evidenceId} />}
       <Load of={record}>
         {(r) => (
           <>

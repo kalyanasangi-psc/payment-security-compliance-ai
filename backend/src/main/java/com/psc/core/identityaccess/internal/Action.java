@@ -190,6 +190,8 @@ public enum Action {
   SEARCH_EVIDENCE("searchEvidence", Access.ROLES, Roles.EVIDENCE_READERS, false),
   SEARCH_KNOWLEDGE("searchKnowledge", Access.ROLES, Roles.TENANT, false),
   LIST_REQUIREMENT_EVIDENCE("listRequirementEvidence", Access.ROLES, Roles.EVIDENCE_READERS, false),
+  LIST_COLLECTED_ANSWERS("listCollectedAnswers", Access.ROLES, Roles.EVIDENCE_READERS, false),
+  GET_SCAN_RESULTS("getScanResults", Access.ROLES, Roles.EVIDENCE_READERS, false),
   RECORD_EVIDENCE_FACTS(
       "recordEvidenceFacts", Access.ROLES, Set.of(INTERNAL_ASSESSOR, EXTERNAL_ASSESSOR), false),
   // M3: gaps and the measures that fix them (ADR-0025 amendment 3). Whoever is responsible for a

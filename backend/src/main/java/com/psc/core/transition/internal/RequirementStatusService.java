@@ -152,6 +152,15 @@ class RequirementStatusService implements RequirementStatuses, Guardrails {
               "GUARDRAIL_G12_EVIDENCE_REPLACED",
               "Conclude again, the evidence was replaced: " + String.join(", ", replaced)));
     }
+    List<String> unconfirmed = new ArrayList<>(store.confirmationOutdated(versionId));
+    unconfirmed.removeAll(replaced);
+    if (!unconfirmed.isEmpty()) {
+      blockers.add(
+          new Violation(
+              "GUARDRAIL_G12_CONFIRMATION_OUTDATED",
+              "Conclude again, evidence or answers changed after the confirmation: "
+                  + String.join(", ", unconfirmed)));
+    }
     return blockers.stream().map(Violation::asMap).toList();
   }
 }

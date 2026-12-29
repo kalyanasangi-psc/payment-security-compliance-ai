@@ -109,6 +109,12 @@ versions are `^[A-Za-z0-9][A-Za-z0-9._+:-]{0,63}$`; transformation `step` is one
 `<tenant>/<upload>/` prefix; `categories` ≤ 64 and `transformations` ≤ 32 entries. A DLP result of
 "rejected" is reported through `rejected` with `stage: "dlp"`, never through `accepted`.
 
+`scanReports` is optional: what a SARIF, Trivy or CycloneDX file says, after the DLP step. At most 20
+reports with `format`, `tool`, `toolVersion`, `target`, `scannedAt`, `completed`, `components`, `findings` (number),
+`notUnderstood` and at most 500 `items` each (`rule`, `title`, `severity`, `component`,
+`componentVersion`, `fixedVersion`, `place`, `line`). Code excerpts are never sent. Because of them the
+body of `accepted` may have 1 MiB, for the DLP identity only; every other body stays at 64 KiB.
+
 `originalSha256` is required on `parsed`, `accepted` and `rejected` and must equal the hash the scanner
 reported in `received` (the hash of the bytes it scanned). Otherwise the report is refused with
 `409 ORIGINAL_HASH_MISMATCH` (audited, with the reporting identity). This detects content that
@@ -292,7 +298,7 @@ does not prove that the identity may call the stage's operations.
 | 409 | other intake codes (for example `VERSION_IMMUTABLE`, `NOT_FOUND`) | refused by the intake's guards | yes |
 | 409 | `CONCURRENT_UPDATE` | lock timeout; retry | no |
 | 411 | `LENGTH_REQUIRED` | no `Content-Length` | no |
-| 413 | `PAYLOAD_TOO_LARGE` | body over 64 KiB | no |
+| 413 | `PAYLOAD_TOO_LARGE` | body over 64 KiB (`accepted`: 1 MiB) | no |
 | 500 | `INTERNAL_ERROR` (or the servlet container's error body) | unexpected failure, including a failure in the listener's own filters; retry with backoff | intake failures yes (`INTERNAL_ERROR`) |
 
 A TLS handshake refused for an untrusted chain, or attempted with TLS 1.2 or lower, produces no HTTP

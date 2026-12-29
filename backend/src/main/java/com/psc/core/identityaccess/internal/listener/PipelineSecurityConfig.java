@@ -43,6 +43,9 @@ class PipelineSecurityConfig {
   /** Request bodies are small JSON reports; anything larger is refused before parsing. */
   static final long MAX_BODY_BYTES = 64 * 1024;
 
+  /** The report of an accepted file can carry the findings of scanner reports. */
+  static final long MAX_ACCEPTED_BYTES = 1024 * 1024;
+
   private static final String CERTIFICATES = "jakarta.servlet.request.X509Certificate";
 
   /**
@@ -150,7 +153,9 @@ class PipelineSecurityConfig {
         return;
       }
       long length = request.getContentLengthLong();
-      if (length > MAX_BODY_BYTES) {
+      boolean accepted =
+          identity.get() == PipelineIdentity.DLP && request.getRequestURI().endsWith("/accepted");
+      if (length > (accepted ? MAX_ACCEPTED_BYTES : MAX_BODY_BYTES)) {
         problems.write(
             response, HttpStatus.CONTENT_TOO_LARGE, "PAYLOAD_TOO_LARGE", "Request body too large");
         return;

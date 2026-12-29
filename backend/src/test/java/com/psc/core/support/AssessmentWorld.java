@@ -38,7 +38,11 @@ public final class AssessmentWorld {
   public final Actor owner;
 
   public AssessmentWorld(int port, Path artifacts, String basePack) throws Exception {
-    this(port, artifacts, basePack, UnaryOperator.identity());
+    this(
+        port,
+        artifacts,
+        basePack,
+        "sds-1".equals(basePack) ? PackFixtures::firstChapter : UnaryOperator.identity());
   }
 
   /** A world on a changed copy of the pack. */

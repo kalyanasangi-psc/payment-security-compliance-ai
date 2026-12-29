@@ -15,11 +15,13 @@ const READING = {
   recordedBy: "assessor@one.example.test",
   recordedByMe: false,
   recordedAt: "2026-12-28T11:00:00Z",
+  collectedAnswers: null as object | null,
 };
 const ITEM = {
   evidenceId: "v-1",
   evidenceVersion: 1,
   fileName: "key-review.csv",
+  source: "manual_export",
   trustLevel: "T2_manual_upload",
   contributedByMe: false,
   acceptedAt: "2026-12-28T10:00:00Z",
@@ -31,10 +33,12 @@ const COUNT = { fact: "keys", type: "integer", text: "How many keys are there?" 
 const evidence = (item: object = {}, ...questions: object[]) => ({
   [`GET ${ONE}/evidence`]: {
     json: {
-      definitions: [{ definitionId: "SDS-EV-KEYREV", title: "Annual key review record", validityDays: 365, questions }],
+      definitions: [{ definitionId: "SDS-EV-KEYREV", title: "Annual key review record", validityDays: 365, questions, acceptableSources: ["github", "manual_export"] }],
       items: [{ ...ITEM, ...item }],
     },
   },
+  [`GET ${ONE}/collected-answers`]: { json: { items: [] } },
+  "GET /evidence/records/v-1/scan-results": { json: { evidenceVersion: 1, reports: [] } },
 });
 const page = (text: string, pages = 1, number = 1) => ({
   json: { evidenceId: "v-1", evidenceVersion: 1, page: number, pages, text },
@@ -71,6 +75,141 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
+});
+
+const read = (values: object) => ({
+  [`GET ${ONE}/collected-answers`]: {
+    json: {
+      items: [
+        {
+          evidenceId: "v-1",
+          evidenceVersion: 1,
+          definitionId: "SDS-EV-KEYREV",
+          provider: "github",
+          readAt: "2026-12-28T10:00:00Z",
+          notRead: [],
+          limits: null,
+          answers: {},
+          contradicts: [],
+          ...values,
+        },
+      ],
+    },
+  },
+});
+
+describe("what the platform read itself", () => {
+  const address = `${BASE}/requirements/SDS-1.2/evidence/v-1`;
+  const collected = { source: "github", trustLevel: "T4_direct_system_api" };
+
+  it("fills in the answers, and counts only once a person saves them", async () => {
+    const calls = core("internal_assessor", {
+      ...evidence(collected, QUESTION, COUNT),
+      ...read({ answers: { performed: false, keys: 3 }, contradicts: ["performed"], limits: "Hidden jobs are not listed" }),
+      [`GET ${TEXT}`]: page("{}"),
+      "POST /evidence/records/v-1/readings": { status: 201, json: { readingId: "g-1", reopened: [] } },
+    });
+    open(address);
+    const region = await screen.findByRole("region", { name: /^Read from the system for/ });
+    expect(region.textContent).toContain("Read from GitHub on");
+    expect(region.textContent).toContain("Another connected system says something else");
+    expect(region.textContent).toContain("Hidden jobs are not listed.");
+    await accessible();
+    expect(calls.posts("/evidence/records/v-1/readings")).toEqual([]);
+    click("Fill in what was read");
+    click("Save the answers");
+    await screen.findByText("Your answers are saved.");
+    expect(calls.posts("/evidence/records/v-1/readings")[0]?.body).toEqual({
+      evidenceVersion: 1,
+      definitionId: "SDS-EV-KEYREV",
+      evidenceDate: "2026-12-28",
+      procedureTypes: ["configuration_evidence"],
+      answers: { performed: false, keys: 3 },
+    });
+  });
+
+  it("says what could not be read instead of guessing", async () => {
+    core("internal_assessor", {
+      ...evidence(collected, QUESTION),
+      ...read({ notRead: [{ part: "rules of the main branch", reason: "not_available" }] }),
+      [`GET ${TEXT}`]: page("{}"),
+    });
+    open(address);
+    expect(await screen.findByText("rules of the main branch (not available)")).toBeTruthy();
+    expect(screen.getByText(/Not read does not mean not there/)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Fill in what was read" })).toBeNull();
+  });
+
+  it("asks nothing about a source that the pack does not accept", async () => {
+    core("internal_assessor", { ...evidence({ source: "jenkins" }, QUESTION), [`GET ${TEXT}`]: page("{}") });
+    open(address);
+    expect(await screen.findByText(/It accepts: GitHub, Uploaded file/)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Save the answers" })).toBeNull();
+  });
+
+  it("shows when a recorded answer differs", async () => {
+    const reading = { ...READING, collectedAnswers: { performed: false } };
+    core("internal_assessor", { ...evidence({ ...collected, readings: [reading] }, QUESTION), [`GET ${TEXT}`]: page("{}") });
+    open(address);
+    expect(await screen.findByText(/itself read something else/)).toBeTruthy();
+    cleanup();
+    const unread = { ...READING, collectedAnswers: null };
+    core("internal_assessor", { ...evidence({ ...collected, readings: [unread] }, QUESTION), [`GET ${TEXT}`]: page("{}") });
+    open(address);
+    expect(await screen.findByText(/could not read this answer/)).toBeTruthy();
+  });
+});
+
+describe("the findings of a scanner report", () => {
+  const address = `${BASE}/requirements/SDS-1.2/evidence/v-1`;
+  const REPORT = {
+    format: "trivy",
+    tool: "Trivy",
+    toolVersion: "0.70",
+    target: "shop:1.4",
+    scannedAt: "2026-11-03T10:00:00Z",
+    completed: false as boolean | null,
+    components: null,
+    findings: 9,
+    notUnderstood: 1,
+    items: [
+      {
+        rule: "CVE-2026-0001",
+        title: "<b>Demo</b>",
+        severity: "critical",
+        component: "left",
+        componentVersion: "1.0",
+        fixedVersion: "1.1",
+        place: "app.lock",
+        line: 3,
+      },
+    ],
+  };
+  const scans = (...reports: object[]) => ({
+    ...evidence({}, QUESTION),
+    [`GET ${TEXT}`]: page("{}"),
+    "GET /evidence/records/v-1/scan-results": { json: { evidenceVersion: 1, reports } },
+  });
+
+  it("say what was scanned, by which tool and when", async () => {
+    core("internal_assessor", scans(REPORT));
+    open(address);
+    const report = await screen.findByRole("region", { name: "Report 1" });
+    expect(report.textContent).toContain("Trivy 0.70");
+    expect(report.textContent).toContain("shop:1.4");
+    expect(report.textContent).toContain("9, the 1 most severe are shown; 1 more entries could not be understood");
+    expect(report.textContent).toContain("app.lock, line 3");
+    expect(report.textContent).toContain("this scan did not finish");
+    expect(screen.getByText("<b>Demo</b>")).toBeTruthy();
+    await accessible();
+  });
+
+  it("do not present an empty report as proof", async () => {
+    core("internal_assessor", scans({ ...REPORT, tool: null, target: null, scannedAt: null, completed: null, findings: 0, notUnderstood: 0, items: [] }));
+    open(address);
+    expect(await screen.findByText(/does not mean that there are none/)).toBeTruthy();
+    expect(screen.getAllByText("Not stated")).toHaveLength(3);
+  });
 });
 
 describe("reading evidence", () => {

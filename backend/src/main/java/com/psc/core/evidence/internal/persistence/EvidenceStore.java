@@ -1,5 +1,6 @@
 package com.psc.core.evidence.internal.persistence;
 
+import com.psc.core.evidence.EvidenceIntake;
 import com.psc.core.shared.persistence.DatabaseRefusals;
 import com.psc.core.shared.persistence.TenantJdbc;
 import com.psc.core.shared.security.TenantContextHolder;
@@ -9,14 +10,18 @@ import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Types;
 import java.time.OffsetDateTime;
+import java.util.ArrayList;
 import java.util.Collection;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.function.Supplier;
 import org.springframework.dao.DataAccessException;
 import org.springframework.stereotype.Component;
+import tools.jackson.databind.json.JsonMapper;
 
 /**
  * Evidence tables (V11). Every statement runs in the bound tenant under RLS; the database enforces
@@ -508,6 +513,118 @@ public class EvidenceStore {
             .param("by", v.collectedBy())
             .param("p", v.provenanceJson())
             .update());
+  }
+
+  /** The findings of scanner reports, in the transaction that creates their evidence (V36). */
+  public void insertScans(
+      UUID evidenceVersionId, List<EvidenceIntake.ScanReport> reports, JsonMapper json) {
+    UUID tenant = TenantContextHolder.require().tenantId();
+    int reportNo = 0;
+    for (EvidenceIntake.ScanReport s : reports) {
+      UUID id = UUID.randomUUID();
+      int no = ++reportNo;
+      guarded(() ->
+          jdbc.sql(
+                  "INSERT INTO scan_report (id, tenant_id, evidence_version_id, report_no, format,"
+                      + " tool, tool_version, target, scanned_at, completed, components, findings,"
+                      + " not_understood) VALUES (:id, :t, :e, :n, :f, :tool, :tv, :target,"
+                      + " CAST(:at AS timestamptz), CAST(:done AS boolean), CAST(:c AS integer), :total, :u)")
+              .param("id", id)
+              .param("t", tenant)
+              .param("e", evidenceVersionId)
+              .param("n", no)
+              .param("f", s.format())
+              .param("tool", s.tool())
+              .param("tv", s.toolVersion())
+              .param("target", s.target())
+              .param("at", s.scannedAt() == null ? null : s.scannedAt().toString())
+              .param("done", s.completed())
+              .param("c", s.components())
+              .param("total", s.findings())
+              .param("u", s.notUnderstood())
+              .update());
+      List<Map<String, Object>> rows = new ArrayList<>();
+      for (EvidenceIntake.ScanFinding f : s.items()) {
+        Map<String, Object> row = new LinkedHashMap<>();
+        row.put("finding_no", rows.size() + 1);
+        row.put("rule", f.rule());
+        row.put("title", f.title());
+        row.put("severity", f.severity());
+        row.put("component", f.component());
+        row.put("component_version", f.componentVersion());
+        row.put("fixed_version", f.fixedVersion());
+        row.put("place", f.place());
+        row.put("line", f.line());
+        rows.add(row);
+      }
+      if (!rows.isEmpty()) {
+        guarded(() ->
+            jdbc.sql(
+                    "INSERT INTO scan_finding (tenant_id, scan_report_id, finding_no, rule, title,"
+                        + " severity, component, component_version, fixed_version, place, line)"
+                        + " SELECT :t, :s, x.finding_no, x.rule, x.title, x.severity, x.component,"
+                        + " x.component_version, x.fixed_version, x.place, x.line"
+                        + " FROM jsonb_to_recordset(CAST(:rows AS jsonb)) AS x (finding_no integer,"
+                        + " rule text, title text, severity text, component text,"
+                        + " component_version text, fixed_version text, place text, line integer)")
+                .param("t", tenant)
+                .param("s", id)
+                .param("rows", json.writeValueAsString(rows))
+                .update());
+      }
+    }
+  }
+
+  /** A stored scanner report of a version. */
+  public record StoredScan(
+      UUID id,
+      String format,
+      String tool,
+      String toolVersion,
+      String target,
+      OffsetDateTime scannedAt,
+      Boolean completed,
+      Integer components,
+      int findings,
+      int notUnderstood) {}
+
+  public List<StoredScan> scans(UUID evidenceVersionId) {
+    return jdbc.sql(
+            "SELECT id, format, tool, tool_version, target, scanned_at, completed, components, findings,"
+                + " not_understood FROM scan_report WHERE evidence_version_id = :e"
+                + " ORDER BY report_no")
+        .param("e", evidenceVersionId)
+        .query((rs, n) ->
+            new StoredScan(
+                rs.getObject("id", UUID.class),
+                rs.getString("format"),
+                rs.getString("tool"),
+                rs.getString("tool_version"),
+                rs.getString("target"),
+                rs.getObject("scanned_at", OffsetDateTime.class),
+                rs.getObject("completed", Boolean.class),
+                rs.getObject("components", Integer.class),
+                rs.getInt("findings"),
+                rs.getInt("not_understood")))
+        .list();
+  }
+
+  public List<EvidenceIntake.ScanFinding> scanFindings(UUID scanReportId) {
+    return jdbc.sql(
+            "SELECT rule, title, severity, component, component_version, fixed_version, place,"
+                + " line FROM scan_finding WHERE scan_report_id = :s ORDER BY finding_no")
+        .param("s", scanReportId)
+        .query((rs, n) ->
+            new EvidenceIntake.ScanFinding(
+                rs.getString("rule"),
+                rs.getString("title"),
+                rs.getString("severity"),
+                rs.getString("component"),
+                rs.getString("component_version"),
+                rs.getString("fixed_version"),
+                rs.getString("place"),
+                rs.getObject("line", Integer.class)))
+        .list();
   }
 
   public void insertMapping(UUID evidenceVersionId, UUID versionId, String requirementId) {

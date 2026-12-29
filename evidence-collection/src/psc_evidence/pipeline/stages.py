@@ -28,6 +28,7 @@ from uuid import UUID, uuid4
 from psc_dlp import DlpResult, Ruleset, load, scan_seams, scan_structured, scan_text
 
 from psc_evidence.pipeline import limits as codes
+from psc_evidence.pipeline import scans
 from psc_evidence.pipeline.clamav import ScanTooLargeError
 from psc_evidence.pipeline.limits import SCAN_MAX_BYTES, ParserLimits
 from psc_evidence.pipeline.local import validate_key
@@ -614,6 +615,9 @@ def _dlp_body(p: Pipeline, u: _Upload, intake: CoreIntake, cleanup: _Cleanup) ->
     transformations = [Transformation("parse", PARSER_TOOL, PARSER_TOOL_VERSION, parsed_at)]
     if ocr_version is not None:
         transformations.append(Transformation("ocr", OCR_TOOL, ocr_version, parsed_at))
+    scan_reports = tuple(scans.reports(verdict.document))
+    if scan_reports:  # only the findings were kept
+        transformations.append(Transformation("normalize", PARSER_TOOL, PARSER_TOOL_VERSION, parsed_at))
     if redacted:
         transformations.append(Transformation("redact", DLP_TOOL, p.dlp.ruleset_version, p.clock()))
     report = Cleaned(
@@ -627,6 +631,7 @@ def _dlp_body(p: Pipeline, u: _Upload, intake: CoreIntake, cleanup: _Cleanup) ->
         transformations=tuple(transformations),
         original_sha256=original_sha256,
         input_sha256=input_sha256,
+        scan_reports=scan_reports,
     )
     stored: Cleaned | None = None
     unanswered = False

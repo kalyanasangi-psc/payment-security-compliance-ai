@@ -510,6 +510,45 @@ public final class PackValidator {
                     "unknown testing procedure " + p.asString("")));
           }
         }
+        checkCollectedAnswers(e.getKey(), d, issues);
+      }
+    }
+  }
+
+  /** What a collected value answers: a question of the definition, from a source it accepts. */
+  private static void checkCollectedAnswers(String file, JsonNode definition, List<Issue> issues) {
+    String id = definition.path("definitionId").asString("");
+    Map<String, String> types = new HashMap<>();
+    definition
+        .path("questions")
+        .forEach(q -> types.put(q.path("fact").asString(""), q.path("type").asString("")));
+    Set<String> sources = new HashSet<>();
+    definition.path("acceptableSources").forEach(s -> sources.add(s.asString("")));
+    for (JsonNode m : definition.path("collectorMappings")) {
+      if (!m.has("answers")) {
+        continue;
+      }
+      if (!sources.contains(m.path("provider").asString(""))) {
+        issues.add(
+            Issue.of(
+                "SOURCE_NOT_ACCEPTED",
+                file,
+                id
+                    + " does not accept the source "
+                    + m.path("provider").asString("")
+                    + " that a mapping names"));
+      }
+      Set<String> answered = new HashSet<>();
+      for (JsonNode a : m.path("answers")) {
+        String fact = a.path("fact").asString("");
+        if (!types.containsKey(fact)) {
+          issues.add(Issue.of("UNKNOWN_FACT", file, id + " does not ask " + fact));
+        } else if (a.has("every") && !"boolean".equals(types.get(fact))) {
+          issues.add(Issue.of("UNKNOWN_FACT", file, id + ": " + fact + " is no yes/no question"));
+        }
+        if (!answered.add(fact)) {
+          issues.add(Issue.of("DUPLICATE_ID", file, id + ": two answers for " + fact));
+        }
       }
     }
   }

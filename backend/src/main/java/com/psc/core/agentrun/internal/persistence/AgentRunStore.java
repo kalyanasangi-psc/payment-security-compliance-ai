@@ -529,6 +529,26 @@ public class AgentRunStore {
     }
   }
 
+  /** The latest second opinion, unless evidence or answers came after it. */
+  public Optional<String> opinion(UUID versionId, String requirementId) {
+    return jdbc.sql(
+            "SELECT o.outcome FROM verification_result o WHERE o.version_id = :v"
+                + " AND o.requirement_id = :q"
+                + " AND NOT EXISTS (SELECT 1 FROM evidence_mapping m JOIN evidence_version e"
+                + "   ON e.tenant_id = m.tenant_id AND e.id = m.evidence_version_id"
+                + "   WHERE m.tenant_id = o.tenant_id AND m.version_id = o.version_id"
+                + "   AND m.requirement_id = o.requirement_id AND e.created_at > o.created_at)"
+                + " AND NOT EXISTS (SELECT 1 FROM evidence_reading g WHERE g.tenant_id ="
+                + "   o.tenant_id AND g.version_id = o.version_id"
+                + "   AND o.requirement_id = ANY (g.requirement_ids)"
+                + "   AND g.created_at > o.created_at)"
+                + " ORDER BY o.created_at DESC, o.id LIMIT 1")
+        .param("v", versionId)
+        .param("q", requirementId)
+        .query(String.class)
+        .optional();
+  }
+
   /**
    * Initiators of runs that made successful proposals about the requirement on the version, and of
    * verification runs bound to it (G15: they may not accept its conclusion).

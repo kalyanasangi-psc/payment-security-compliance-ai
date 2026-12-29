@@ -1,7 +1,7 @@
 {
   "schemaVersion": "1.0",
   "packId": "sds-1",
-  "packVersion": "0.5.0",
+  "packVersion": "0.6.0",
   "displayName": {
     "en": "Synthetic Demo Standard 1 (test only)"
   },
@@ -40,6 +40,8 @@
     "rules": [
       "rules/applicability-1.1.json",
       "rules/applicability-1.2.json",
+      "rules/applicability-2.1.json",
+      "rules/applicability-2.2.json",
       "rules/approval-1.json",
       "rules/configuration-1.1.json",
       "rules/consistency-1.1.json",
@@ -50,6 +52,8 @@
       "rules/scope-core.json",
       "rules/sufficiency-1.1.json",
       "rules/sufficiency-1.2.json",
+      "rules/sufficiency-2.1.json",
+      "rules/sufficiency-2.2.json",
       "rules/test-requirement-1.1.json"
     ],
     "evidenceDefinitions": "evidence-definitions.json",

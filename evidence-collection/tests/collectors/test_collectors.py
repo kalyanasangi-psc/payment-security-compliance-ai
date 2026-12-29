@@ -234,6 +234,30 @@ def test_merged_changes(github: Source) -> None:
         assert by_number[12] == {"change": 12, "approvedByOthers": approved, "lastStateApproved": last}
 
 
+def test_approval_counts_only_for_what_was_merged(github: Source) -> None:
+    older = {**github.data.github["demo-shop/payments"]["pulls/12/reviews"][0], "commit_id": "before"}
+    edit(github, "pulls/12/reviews", [older])
+    assert github.read("github.merged_changes")["data"]["withoutApproval"] == 1
+
+
+def test_without_any_change_nothing_is_said_about_approval(github: Source) -> None:
+    edit(github, "pulls", [])
+    data = github.read("github.merged_changes")["data"]
+    assert (data["changesLookedAt"], data["withoutApproval"]) == (0, None)
+
+
+def test_approval_is_only_required_if_nobody_is_exempt(github: Source) -> None:
+    protection = copy.deepcopy(github.data.github["demo-shop/payments"]["branches/main/protection"])
+    protection["enforce_admins"] = {"enabled": False}
+    edit(github, "branches/main/protection", protection)
+    assert github.read("github.branch_protection")["data"]["approvalByOthersRequired"] is False
+    rule = {"type": "pull_request", "parameters": {"required_approving_review_count": 2}}
+    edit(github, "rules/branches/main", [rule])
+    found = github.read("github.branch_protection")
+    assert found["data"]["approvalByOthersRequired"] is None
+    assert {"part": "who may pass the rules of the repository", "reason": "not_available"} in found["notRead"]
+
+
 def test_reviews_that_cannot_be_read_do_not_count_as_missing(github: Source) -> None:
     edit(github, "pulls/12/reviews", refusal(403, "no"))
     found = github.read("github.merged_changes")
@@ -252,10 +276,18 @@ def test_changes_without_a_known_author_are_not_counted_as_unapproved(github: So
 
 
 def test_more_closed_changes_than_looked_at_are_named(github: Source) -> None:
+    """GitHub sorts by the last update: a change that is not on the page was not merged after it."""
     pull = copy.deepcopy(github.data.github["demo-shop/payments"]["pulls"][0])
-    edit(github, "pulls", [pull] * 101)
-    parts = [n["part"] for n in github.read("github.merged_changes")["notRead"]]
-    assert "closed changes before the latest 100" in parts
+    recent = {**pull, "updated_at": "2026-12-13T11:00:00Z"}
+    commented = {**pull, "merged_at": "2025-01-01T10:00:00Z", "updated_at": "2026-12-20T10:00:00Z"}
+    for pulls, missing in (
+        ([recent] * 99 + [{**recent, "updated_at": "2026-01-01T10:00:00Z"}] * 2, False),
+        ([commented] * 101, True),
+        ([{**recent, "merged_at": None}] * 101, True),
+    ):
+        edit(github, "pulls", pulls)
+        parts = [n["part"] for n in github.read("github.merged_changes")["notRead"]]
+        assert ("closed changes before the latest 100" in parts) is missing
 
 
 def test_access_counts_all_pages(github: Source) -> None:

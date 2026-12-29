@@ -7,4 +7,5 @@ pipeline/ooxml.py
 pipeline/parser.py
 pipeline/parser_task.py
 pipeline/pdf.py
+pipeline/scans.py
 pipeline/workfiles.py

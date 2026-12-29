@@ -182,6 +182,8 @@ def _text(value: object) -> str:
 
 def accepted_body(cleaned: Cleaned) -> dict[str, Any]:
     return {
+        # Left out if there are none, so an older Core takes everything else as before.
+        **({"scanReports": list(cleaned.scan_reports)} if cleaned.scan_reports else {}),
         "objectKey": cleaned.object_key,
         "integritySha256": cleaned.integrity_sha256,
         "classification": cleaned.classification,

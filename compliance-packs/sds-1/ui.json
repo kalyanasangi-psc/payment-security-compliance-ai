@@ -13,6 +13,13 @@
         "en": "Data protection"
       },
       "requirementPrefix": "SDS-1"
+    },
+    {
+      "groupId": "g2",
+      "label": {
+        "en": "Safe changes"
+      },
+      "requirementPrefix": "SDS-2"
     }
   ],
   "dashboardWidgets": [

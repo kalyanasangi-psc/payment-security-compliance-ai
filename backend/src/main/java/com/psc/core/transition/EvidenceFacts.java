@@ -38,6 +38,34 @@ public interface EvidenceFacts {
   }
 
   /**
+   * Current evidence as whoever confirms a result sees it.
+   *
+   * @param acceptedOn when it was read or uploaded (UTC)
+   * @param answers the answers that count, as {@code fact = value}
+   * @param from the dates that the answers give for the evidence
+   * @param differs whether the product itself read something else in the file
+   * @param unread whether the product collected the file but could not read an answer in it
+   */
+  record Shown(
+      String file,
+      int version,
+      String trustLevel,
+      LocalDate acceptedOn,
+      List<String> answers,
+      List<LocalDate> from,
+      boolean differs,
+      boolean unread) {
+
+    public Shown {
+      answers = List.copyOf(answers);
+      from = List.copyOf(from);
+    }
+  }
+
+  /** The current evidence of a requirement with its answers. */
+  List<Shown> shown(UUID versionId, String requirementId);
+
+  /**
    * The evidence basis of a requirement.
    *
    * @param facts the {@code evidence} fact namespace for sufficiency rules

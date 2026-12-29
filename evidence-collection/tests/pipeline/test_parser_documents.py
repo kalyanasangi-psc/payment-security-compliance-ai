@@ -102,7 +102,7 @@ def tesseract() -> Tesseract:
 
 
 def test_parser_version_is_bumped() -> None:
-    assert PARSER_VERSION == "psc-parser-1.2.0"  # 1.5d: OCR of supplementary PDF images
+    assert PARSER_VERSION == "psc-parser-1.3.0"  # M6: reduced scanner reports
 
 
 # ---------- PDF ----------

@@ -55,6 +55,7 @@ public interface EvidenceIntake {
    *     hash recorded on receipt
    * @param inputSha256 SHA-256 of the intermediate object the DLP stage read; must equal the hash
    *     the parser reported with {@link #parsed}
+   * @param scanReports findings of scanner reports in the file, read after DLP
    */
   record Cleaned(
       String objectKey,
@@ -66,13 +67,78 @@ public interface EvidenceIntake {
       List<String> categories,
       List<Transformation> transformations,
       String originalSha256,
-      String inputSha256) {
+      String inputSha256,
+      List<ScanReport> scanReports) {
 
     public Cleaned {
       categories = List.copyOf(categories);
       transformations = List.copyOf(transformations);
+      scanReports = List.copyOf(scanReports);
+    }
+
+    /** A file without a scanner report. */
+    public Cleaned(
+        String objectKey,
+        String integritySha256,
+        String classification,
+        DlpOutcome dlpOutcome,
+        String rulesetVersion,
+        int redactionCount,
+        List<String> categories,
+        List<Transformation> transformations,
+        String originalSha256,
+        String inputSha256) {
+      this(
+          objectKey,
+          integritySha256,
+          classification,
+          dlpOutcome,
+          rulesetVersion,
+          redactionCount,
+          categories,
+          transformations,
+          originalSha256,
+          inputSha256,
+          List.of());
     }
   }
+
+  /**
+   * What a scanner reported. Nothing in it decides about a requirement; null: the report does not
+   * say.
+   *
+   * @param completed whether the tool says that it finished
+   * @param components parts of a parts list
+   * @param findings findings in the report; {@code items} are the most severe of them
+   * @param notUnderstood entries without a name
+   */
+  record ScanReport(
+      String format,
+      String tool,
+      String toolVersion,
+      String target,
+      Instant scannedAt,
+      Boolean completed,
+      Integer components,
+      int findings,
+      int notUnderstood,
+      List<ScanFinding> items) {
+
+    public ScanReport {
+      items = List.copyOf(items);
+    }
+  }
+
+  /** A finding: names and places, never code or the text of a match. */
+  record ScanFinding(
+      String rule,
+      String title,
+      String severity,
+      String component,
+      String componentVersion,
+      String fixedVersion,
+      String place,
+      Integer line) {}
 
   /**
    * Result of a call.

@@ -145,7 +145,19 @@ Pre-requisites still open: B-03 launch geography (needed for 1.7), ADR-0014 IaC 
 - Deleting the L3 branch after #18 closed #19 instead of retargeting it, because the repository does not delete merged branches automatically. The branch was restored, #19 reopened and retargeted to `main`, and its CI re-run passed before the merge.
 - For the later PRs, each next PR was retargeted to `main` before its base branch was deleted. All 1.7 branches are deleted.
 
-### Milestone M6 — Automated evidence, part 1 (connections, collection, versions): **Implemented 2026-12-29**
+### Milestone M6 — Automated evidence, part 2 (answers, critical requirements, scanner reports): **Implemented 2026-12-29**
+
+| Item | Result |
+|---|---|
+| Answers | The pack says which collected value answers which question. The product fills it in, an assessor saves it. Contradictions between systems and differing answers are shown; what was not read suggests nothing. Only sources the pack accepts can answer |
+| Critical requirements | V36: a second assessor without any part in it confirms with a passkey on exactly this evidence and these answers; the rules run again then. A change makes the confirmation void (ADR-0025 amendment 5). `sds-1` 0.6.0 has two such requirements and can be completed for the first time |
+| Scanner reports | SARIF, Trivy and CycloneDX files are shown as a table with tool, target and time. Code excerpts are dropped. Findings decide nothing |
+| Tests | TESTS_HERE |
+| Security review | REVIEW_HERE |
+| Limits | SDS-1.1 needs AWS (M8). A critical requirement needs three assessors: one concludes, one confirms, one accepts. Tested against our own imitation of GitHub and Jenkins only |
+| **Next** | Plan M7, security testing; the AI measurement when the owner's key is there |
+
+### Milestone M6 — Automated evidence, part 1 (connections, collection, versions): **Merged 2026-12-29 (PR #99, `b53c3cd`)**
 
 | Item | Result |
 |---|---|
