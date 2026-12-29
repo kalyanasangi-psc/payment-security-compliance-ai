@@ -1,8 +1,9 @@
-"""Test-profile configuration for end-to-end tests that start the AI service as a subprocess.
+"""Configuration of the AI service for end-to-end tests and for ``make local``.
 
-Writes a ``profile = "test"`` TOML with in-memory (or, with ``--checkpoint-*``, PostgreSQL) checkpoints
-and the fake model; the service refuses the fake model and unencrypted checkpoint connections outside
-the local and test profiles, so this file cannot configure a production service::
+Writes a TOML with ``profile = "test"`` (or ``--profile local``), in-memory (or, with
+``--checkpoint-*``, PostgreSQL) checkpoints and the fake model (or, with ``--model-key-file``, Claude
+through Anthropic's API). The service refuses all of these outside the local and test profiles, so
+this file cannot configure a production service::
 
     python -I -m psc_ai_orchestrator.testing write-config --out <dir>/ai.toml \\
         --ca <ca.pem> --server-cert <server.crt.pem> --server-key <server.key.pem> \\
@@ -10,6 +11,7 @@ the local and test profiles, so this file cannot configure a production service:
         --core-subject "CN=psc-core,O=PSC Test" --core-host localhost --core-port <tool listener port> \\
         [--port 0] [--ready-file <dir>/ai.ready.json]
         [--fake-mode scripted|adversarial] [--fake-script <json>]
+        [--profile test|local] [--model-key-file <f> --spend-file <f>]
 
     python -I -m psc_ai_orchestrator.server --config <dir>/ai.toml
 
@@ -60,9 +62,12 @@ def config_text(
     fake_script: Path | None = None,
     checkpoints: dict[str, Any] | None = None,
     obo_public_key: Path | None = None,
+    profile: str = "test",
+    model_key_file: Path | None = None,
+    spend_file: Path | None = None,
 ) -> str:
     lines = [
-        'profile = "test"',
+        f"profile = {_quote(profile)}",
         "",
         "[listen]",
         'host = "127.0.0.1"',
@@ -89,9 +94,15 @@ def config_text(
         *(_checkpoint_lines(checkpoints) if checkpoints is not None else ['mode = "memory"']),
         "",
         "[model]",
-        'adapter = "fake"',
-        f"fake_mode = {_quote(fake_mode)}",
     ]
+    if model_key_file is not None:
+        lines += [
+            'adapter = "anthropic"',
+            f"key_file = {_quote(str(model_key_file))}",
+            f"spend_file = {_quote(str(spend_file))}",
+        ]
+        return "\n".join(lines) + "\n"
+    lines += ['adapter = "fake"', f"fake_mode = {_quote(fake_mode)}"]
     if fake_script is not None:
         lines.append(f"fake_script = {_quote(str(fake_script))}")
     return "\n".join(lines) + "\n"
@@ -190,6 +201,9 @@ def main(argv: list[str] | None = None) -> int:
     write.add_argument("--ready-file", type=Path)
     write.add_argument("--fake-mode", choices=("scripted", "adversarial"), default="scripted")
     write.add_argument("--fake-script", type=Path)
+    write.add_argument("--profile", choices=("test", "local"), default="test")
+    write.add_argument("--model-key-file", type=Path)
+    write.add_argument("--spend-file", type=Path)
     write.add_argument("--checkpoint-host")
     write.add_argument("--checkpoint-port", type=int)
     write.add_argument("--checkpoint-password-file", type=Path)
@@ -217,6 +231,8 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "write-kek":
         write_kek(args.out)
         return 0
+    if (args.model_key_file is None) != (args.spend_file is None):
+        raise SystemExit("--model-key-file and --spend-file belong together")
     checkpoints = None
     if args.checkpoint_host is not None:
         if (
@@ -250,6 +266,9 @@ def main(argv: list[str] | None = None) -> int:
             fake_mode=args.fake_mode,
             fake_script=args.fake_script.resolve() if args.fake_script else None,
             checkpoints=checkpoints,
+            profile=args.profile,
+            model_key_file=args.model_key_file.resolve() if args.model_key_file else None,
+            spend_file=args.spend_file.resolve() if args.spend_file else None,
         ),
         encoding="utf-8",
     )

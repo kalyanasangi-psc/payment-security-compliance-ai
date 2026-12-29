@@ -3,6 +3,7 @@ import { Link, useParams } from "react-router";
 import type { Schemas } from "../api/client";
 import { useAll, useLoad, useSubmit } from "../api/hooks";
 import { may, useMembership } from "../session";
+import { AiOpinions, StartRun, useAi, useAiResults } from "../ui/ai";
 import { label } from "../ui/labels";
 import { Failure, Load, Reasons, ScreenTitle, SelectField, TextArea } from "../ui/parts";
 import { Acceptance, EvidenceOf, Judgement } from "./Conclusion";
@@ -95,6 +96,9 @@ export function Requirement() {
             />
           )}
           {reads && <EvidenceOf evidence={evidence} />}
+          {reads && (
+            <AiOf assessmentId={id} requirementId={requirementId} evidence={evidence} open={open} />
+          )}
           {open && may(membership, "proposeRequirementStatus") && (
             <>
               {(["evidenceValidation", "finding"] as const).map((dimension) => (
@@ -127,6 +131,56 @@ export function Requirement() {
         </>
       )}
     </Load>
+  );
+}
+
+/** What the AI says about this requirement, and a second opinion on request. */
+function AiOf({ assessmentId, requirementId, evidence, open }: {
+  assessmentId: string;
+  requirementId: string;
+  evidence: ReturnType<typeof useEvidence>;
+  open: boolean;
+}) {
+  const starts = may(useMembership(), "startAgentRun");
+  const { on } = useAi();
+  const said = useAiResults(assessmentId, requirementId);
+  const items = evidence.status === "ready" ? evidence.data.items : [];
+  const names = Object.fromEntries(items.map((i) => [i.evidenceId, i.fileName]));
+  const suggested = said.status === "ready" ? said.data.items : [];
+  const waiting = items.filter((i) => suggested.some((s) => s.kind === "answers" && s.evidenceId === i.evidenceId));
+  const measure = suggested.some((s) => s.kind === "measure");
+  return (
+    <>
+      <AiOpinions of={said} names={names} />
+      {waiting.length > 0 && (
+        <p>
+          The AI suggests answers for{" "}
+          {waiting.map((i, n) => (
+            <span key={i.evidenceId}>
+              {n > 0 && ", "}
+              <Link to={`evidence/${encodeId(i.evidenceId)}`} aria-label={`Suggested answers for ${i.fileName}`}>
+                {i.fileName}
+              </Link>
+            </span>
+          ))}
+          . An assessor checks them.
+        </p>
+      )}
+      {measure && (
+        <p>
+          The AI suggests a measure. It is shown when a measure is planned under <Link to="../gaps">Gaps</Link>.
+        </p>
+      )}
+      {on && open && starts && items.length > 0 && (
+        <StartRun
+          assessmentId={assessmentId}
+          graph="verification"
+          requirementId={requirementId}
+          text="Ask the AI for a second opinion"
+          done={said.reload}
+        />
+      )}
+    </>
   );
 }
 

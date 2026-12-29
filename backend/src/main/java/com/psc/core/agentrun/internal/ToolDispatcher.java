@@ -64,6 +64,7 @@ class ToolDispatcher {
   static final String REFRESH = "refresh_obo";
   static final String RECORD_CALL = "record_ai_call";
   static final int MAX_CALLS = 500;
+  static final int MAX_MODEL_CALLS = 500;
   static final int MAX_RESPONSE_BYTES = 64 * 1024;
   static final long MAX_SEGMENT_BYTES = 2L * 1024 * 1024;
 
@@ -195,7 +196,10 @@ class ToolDispatcher {
     if (!run.segmentEndsAt().toInstant().isAfter(clock.instant())) {
       throw inactive("run_segment_ended");
     }
-    if (!store.reserveCall(run.id(), MAX_CALLS)) {
+    // Reports of model calls have a cap of their own, so they take nothing from the run's tools.
+    if (RECORD_CALL.equals(tool)
+        ? store.calls(run.id(), RECORD_CALL) >= MAX_MODEL_CALLS
+        : !store.reserveCall(run.id(), MAX_CALLS)) {
       throw quota("run_call_cap");
     }
     return run;

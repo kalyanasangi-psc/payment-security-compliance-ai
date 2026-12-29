@@ -7,6 +7,9 @@
 #   local.sh reset   delete the local database, uploaded files and keys, after asking
 #   local.sh check   the same start with a throw-away database, then check.py; only the logs of a
 #                    failure stay
+#
+# The AI service runs with a simulated model, at no cost. `make local AI=claude` uses Claude through
+# Anthropic's API instead: with synthetic data only, and at most $50 a month (README).
 set -euo pipefail
 umask 077
 
@@ -23,6 +26,11 @@ STATE=$HOME/.local/state/$NAME
 KEY_ID=local-1
 OPERATOR=email:local.operator@ops.example.test
 PIDS=()
+AI=${PSC_LOCAL_AI:-simulated}
+if [[ $CMD == check ]]; then AI=simulated; fi # a check never costs money
+AI_KEY=$HOME/.config/psc-local/anthropic.key
+# Beside the state folders, not inside: deleting the local data must not forget what was spent.
+AI_SPEND=$HOME/.local/state/psc-ai-spend.json
 
 say() { printf '\n== %s\n' "$*"; }
 die() { echo "make local: $*" >&2; exit 1; }
@@ -39,7 +47,7 @@ wipe() {
   docker volume rm "$NAME-db" >/dev/null 2>&1 || true
   # The key goes last: a database without its key cannot be used.
   [[ -z $(docker volume ls -q --filter "name=^$NAME-db\$") ]] || die "the volume $NAME-db could not be deleted"
-  rm -rf "$STATE/keys" "$STATE/packs" "$STATE/evidence" "$STATE/tls" "$STATE/upload.key"
+  rm -rf "$STATE/keys" "$STATE/packs" "$STATE/evidence" "$STATE/tls" "$STATE/upload.key" "$STATE/ai"
 }
 
 stop_programs() {
@@ -50,6 +58,11 @@ stop_programs() {
     wait "${PIDS[i]}" 2>/dev/null || true
   done
   PIDS=()
+}
+
+all_running() {
+  local pid
+  for pid in "${PIDS[@]}"; do kill -0 "$pid" 2>/dev/null || return 1; done
 }
 
 finish() {
@@ -82,12 +95,19 @@ check_machine() {
     command -v "$tool" >/dev/null || die "$tool is missing"
   done
   [[ -x $JAVA_HOME/bin/java ]] || die "Java 25 is missing"
+  case $AI in
+    simulated) ;;
+    claude)
+      [[ -f $AI_KEY ]] || die "AI=claude needs your API key in the file $AI_KEY (README, \"Running it locally\")"
+      ;;
+    *) die "AI must be claude or left out" ;;
+  esac
   need_docker
   [[ -d frontend/node_modules/playwright-core ]] || (cd frontend && npm ci --no-fund --no-audit)
   if [[ $CMD == check ]] && { running psc-local-db || running psc-local-signin || running psc-local-clamav; }; then
     die "stop the local product first (make local-stop)"
   fi
-  for port in 5432 8090 3310 8080 8081 8082 8085 5173; do
+  for port in 5432 8090 3310 8080 8081 8082 8083 8085 8086 5173; do
     if [[ $port == 5432 ]] && running "$NAME-db"; then continue; fi
     if [[ $port == 8090 ]] && running "$NAME-signin"; then continue; fi
     if [[ $port == 3310 ]] && running "$NAME-clamav"; then continue; fi
@@ -136,6 +156,19 @@ load_settings() {
   PSC_PIPELINE_KEY_STORE=$STATE/tls/core.p12
   PSC_PIPELINE_TRUST_STORE_PASSWORD=$STORE_PASSWORD
   PSC_PIPELINE_KEY_STORE_PASSWORD=$STORE_PASSWORD
+  PSC_TOOLS_TRUST_STORE=$PSC_PIPELINE_TRUST_STORE
+  PSC_TOOLS_KEY_STORE=$PSC_PIPELINE_KEY_STORE
+  PSC_TOOLS_TRUST_STORE_PASSWORD=$STORE_PASSWORD
+  PSC_TOOLS_KEY_STORE_PASSWORD=$STORE_PASSWORD
+  PSC_AGENT_RUNTIME_TRUST_STORE=$PSC_PIPELINE_TRUST_STORE
+  PSC_AGENT_RUNTIME_KEY_STORE=$STATE/tls/runtime.p12
+  PSC_AGENT_RUNTIME_TRUST_STORE_PASSWORD=$STORE_PASSWORD
+  PSC_AGENT_RUNTIME_KEY_STORE_PASSWORD=$STORE_PASSWORD
+  PSC_AGENT_RUNTIME_CERTIFICATE_THUMBPRINT=$(openssl x509 -in "$STATE/tls/ai-orchestrator.pem" -outform DER |
+    openssl dgst -sha256 -binary | base64 | tr '+/' '-_' | tr -d '=\n')
+  PSC_AGENTRUNTIME_MODE=$([[ $AI == claude ]] && echo real || echo simulated)
+  PSC_OBO_PRIVATE_KEY=$OBO_PRIVATE_KEY
+  PSC_OBO_PUBLIC_KEY=$(sed '/^-/d' "$STATE/tls/obo.pem" | tr -d '\n')
   PSC_EVIDENCE_LOCALUPLOAD_KEYFILE=$STATE/upload.key
   # The cleaned files only; originals are in another folder beside it.
   PSC_EVIDENCE_LOCALCONTENT_DIRECTORY=$STATE/evidence/evidence
@@ -148,6 +181,7 @@ build() {
   (cd backend && ./gradlew --quiet bootJar)
   (cd frontend && npm run --silent build)
   (cd evidence-collection && uv sync --quiet --frozen)
+  (cd ai-orchestrator && uv sync --quiet --frozen)
 }
 
 signing_key() {
@@ -160,9 +194,11 @@ signing_key() {
     >"$STATE/keys/trusted-keys.json"
 }
 
-certificate() { # name, usage; signed by the CA of this start
+certificate() { # name, usage; the file is <name>.pem and the common name <name> or psc-<name>
+  local cn=psc-$1
+  if [[ $1 == ai-* ]]; then cn=$1; fi
   openssl req -new -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -keyout "$1.key" -out "$1.csr" \
-    -subj "/O=PSC Local/OU=pipeline/CN=psc-$1"
+    -subj "/O=PSC Local/OU=pipeline/CN=$cn"
   printf '%s\n' "basicConstraints=critical,CA:false" "keyUsage=critical,digitalSignature" \
     "extendedKeyUsage=$2" "subjectAltName=IP:127.0.0.1" >"$1.ext"
   openssl x509 -req -in "$1.csr" -CA ca.pem -CAkey ca.key -set_serial "0x$(openssl rand -hex 8)" \
@@ -182,11 +218,17 @@ certificates() {
   (
     set -e
     cd "$STATE/tls"
-    trap 'rm -f ca.key core.key ./*.csr ./*.ext' EXIT
+    trap 'rm -f ca.key core.key runtime.key ./*.csr ./*.ext' EXIT
     openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -keyout ca.key -out ca.pem -days 90 \
       -sha256 -subj "/O=PSC Local/CN=psc-local-pipeline-ca" -addext "keyUsage=critical,keyCertSign,cRLSign"
     certificate core serverAuth
-    for name in scanner parser dlp sweeper; do certificate "$name" clientAuth; done
+    for name in scanner parser dlp sweeper runtime ai-orchestrator; do certificate "$name" clientAuth; done
+    certificate ai-server serverAuth
+    openssl pkcs12 -export -inkey runtime.key -in runtime.pem -certfile ca.pem -name runtime \
+      -out runtime.p12 -passout env:STORE_PASSWORD
+    # The key pair of the tokens Core gives the AI service for one run.
+    openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256 -out obo.key
+    openssl pkey -in obo.key -pubout -out obo.pem
     openssl pkcs12 -export -inkey core.key -in core.pem -certfile ca.pem -name core -out core.p12 \
       -passout env:STORE_PASSWORD
     "$JAVA_HOME/bin/keytool" -importcert -noprompt -alias pipeline-ca -file ca.pem -keystore trust.p12 \
@@ -195,12 +237,40 @@ certificates() {
   made=$?
   set -e
   ((made == 0)) || die "the certificates could not be made; log: $STATE/tls.log"
+  OBO_PRIVATE_KEY=$(sed '/^-/d' "$STATE/tls/obo.key" | tr -d '\n')
+  rm -f "$STATE/tls/obo.key"
   [[ -s $STATE/upload.key ]] || openssl rand -hex 32 >"$STATE/upload.key"
 }
 
 operator() {
   (cd backend && ./gradlew --quiet packOperator --args="$*") ||
     die "the pack command '$1' was refused"
+}
+
+# Its own database in the same server, encrypted with a key of its own; no variable of Core reaches it.
+ai_service() {
+  local ai=$STATE/ai python=$ROOT/ai-orchestrator/.venv/bin/python model=()
+  mkdir -p "$ai"
+  rm -f "$ai/ready.json"
+  [[ -s $ai/db-password ]] || openssl rand -hex 24 >"$ai/db-password"
+  [[ -s $ai/kek ]] || "$python" -I -m psc_ai_orchestrator.testing write-kek --out "$ai/kek"
+  printf 'local-superuser-only' >"$ai/admin-password"
+  "$python" -I -m psc_ai_orchestrator.testing init-checkpoints --host 127.0.0.1 --port 5432 \
+    --admin-user postgres --admin-password-file "$ai/admin-password" --admin-database psc \
+    --role-password-file "$ai/db-password" || die "the AI service's database could not be prepared"
+  rm -f "$ai/admin-password"
+  if [[ $AI == claude ]]; then model=(--model-key-file "$AI_KEY" --spend-file "$AI_SPEND"); fi
+  "$python" -I -m psc_ai_orchestrator.testing write-config --out "$ai/ai.toml" --profile local \
+    --ca "$STATE/tls/ca.pem" --server-cert "$STATE/tls/ai-server.pem" --server-key "$STATE/tls/ai-server.key" \
+    --client-cert "$STATE/tls/ai-orchestrator.pem" --client-key "$STATE/tls/ai-orchestrator.key" \
+    --core-subject "CN=psc-runtime,OU=pipeline,O=PSC Local" --core-host 127.0.0.1 --core-port 8083 \
+    --port 8086 --obo-public-key "$STATE/tls/obo.pem" --ready-file "$ai/ready.json" \
+    --checkpoint-host 127.0.0.1 --checkpoint-port 5432 --checkpoint-password-file "$ai/db-password" \
+    --checkpoint-kek-file "$ai/kek" ${model[@]+"${model[@]}"}
+  env -i PATH="$PATH" HOME="$HOME" "$python" -I -m psc_ai_orchestrator.server --config "$ai/ai.toml" \
+    >"$STATE/ai.log" 2>&1 &
+  PIDS+=($!)
+  wait_for "the AI service" 60 "$STATE/ai.log" test -s "$ai/ready.json"
 }
 
 install_packs() {
@@ -259,6 +329,12 @@ start() {
     --tls "$STATE/tls" --upload-key "$STATE/upload.key" >"$STATE/evidence.log" 2>&1 &
   PIDS+=($!)
   wait_for "the evidence service" 60 "$STATE/evidence.log" curl -fsS http://127.0.0.1:8085/health
+  if [[ $AI == claude ]]; then
+    say "Starting the AI service with Claude (Anthropic): use invented data only"
+  else
+    say "Starting the AI service with a simulated model"
+  fi
+  ai_service
   say "Starting the portal"
   (cd frontend && exec node node_modules/vite/bin/vite.js preview) >"$STATE/portal.log" 2>&1 &
   PIDS+=($!)
@@ -269,9 +345,8 @@ case $CMD in
   start)
     start
     printf '\nReady: open http://localhost:5173 in Chrome, Edge or Firefox.\nLogs: %s. Ctrl+C stops.\n' "$STATE"
-    while kill -0 "${PIDS[0]}" 2>/dev/null && kill -0 "${PIDS[1]}" 2>/dev/null &&
-      kill -0 "${PIDS[2]}" 2>/dev/null; do sleep 2; done
-    die "Core, the evidence service or the portal stopped; see the logs in $STATE"
+    while all_running; do sleep 2; done
+    die "one of the programs stopped; see the logs in $STATE"
     ;;
   check)
     need_docker

@@ -429,6 +429,15 @@ public class AgentRunStore {
         == 1;
   }
 
+  /** All calls of an endpoint in a run, refused ones too. */
+  public long calls(UUID runId, String tool) {
+    return jdbc.sql("SELECT count(*) FROM agent_tool_call WHERE run_id = :r AND tool = :t")
+        .param("r", runId)
+        .param("t", tool)
+        .query(Long.class)
+        .single();
+  }
+
   /** Successful calls of a tool in a run (per-tool limits). */
   public long successfulCalls(UUID runId, String tool) {
     return jdbc.sql(

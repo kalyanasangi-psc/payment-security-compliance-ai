@@ -539,12 +539,34 @@ class AiSuggestionsTest extends ToolListenerIntegrationTest {
 
   @Test
   void theSecondOpinionGetsTheSameEvidenceAndIsKept() {
+    // What waits for an assessor is what the second opinion is about.
+    data(
+        "save_draft_finding",
+        map(
+            "requirementId",
+            REQ,
+            "proposedStatus",
+            "not_satisfied",
+            "rationale",
+            "The review is missing",
+            "citations",
+            List.of(
+                map("kind", "catalogue", "ref", REQ),
+                map("kind", "evidence", "ref", evidence.toString())),
+            "quotes",
+            List.of(map("evidenceId", evidence.toString(), "quote", QUOTE))));
     AgentToolSupport.cancelIfActive(world.manager, assessment, run.runId());
     run = AgentToolSupport.start(runtime, world.manager, assessment, "verification", REQ);
     assertThat(runtime.started(UUID.fromString(run.threadId())).orElseThrow().input())
         .containsEntry("requirementId", REQ)
         .containsEntry("evidenceIds", evidence.toString())
         .doesNotContainKey("evidenceTruncated");
+    JsonNode statuses = data("get_applicable_requirements", map());
+    for (JsonNode row : statuses.path("items")) {
+      boolean subject = REQ.equals(row.path("requirementId").asString());
+      assertThat(row.path("proposedFinding").asString(null))
+          .isEqualTo(subject ? "not_satisfied" : null);
+    }
     data(
         "propose_verification_result",
         map(
@@ -554,7 +576,9 @@ class AiSuggestionsTest extends ToolListenerIntegrationTest {
             "The review has no date",
             "quotes",
             List.of(map("evidenceId", evidence.toString(), "quote", QUOTE))));
-    assertThat(results(world.assessor).get(0).path("kind").asString()).isEqualTo("second_opinion");
+    JsonNode opinion = results(world.assessor).get(0);
+    assertThat(opinion.path("kind").asString()).isEqualTo("second_opinion");
+    assertThat(opinion.path("content").path("finding").asString()).isEqualTo("not_satisfied");
     // A verification run suggests no answers.
     assertThat(call("save_answer_suggestion", answers(true, QUOTE)).statusCode()).isEqualTo(403);
   }

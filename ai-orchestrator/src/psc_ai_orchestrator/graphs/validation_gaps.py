@@ -1,20 +1,21 @@
-"""Validation & Gaps graph (HLD §4.2 graph 4; LLD §5.3), version 0.1.0.
+"""Validation & Gaps graph (HLD §4.2 graph 4; LLD §5.3), version 0.2.0.
 
 plan -> index_evidence -> validate (one requirement per step, looping) -> report_interrupted ->
 wait_for_review (human interrupt; Core resumes) -> finish.
 
-For each requirement of the batch: ``get_evidence`` for the evidence the run
-knows maps to it, ``validate_compliance_rule``, then the model drafts a finding, which goes to Core
-as ``save_draft_finding``: a proposal; Core's transition service decides and G16 sends every AI
-conclusion to an assessor. Low confidence, disagreement with the rules, refused model text or an
-invalid model answer lead to ``request_human_review``. Tool results reach the model only as
-delimited data; nothing they contain is checkpointed (the step is re-executed with the same
-idempotency keys after a crash).
+For each requirement of the batch: ``get_requirement``, the text of the evidence the run knows maps to
+it (``get_evidence``, page by page) and ``validate_compliance_rule``; then one model call suggests
+answers to the pack's questions, a finding and, for a gap, a measure. All go to Core as proposals:
+``save_answer_suggestion`` and ``propose_remediation`` wait for a person, and ``save_draft_finding`` is
+decided by Core's transition service, where G16 sends every AI conclusion to an assessor.
 
-The graph's token has no ``catalogue:read`` (scope table v1), so ``get_requirement`` is not called;
-the requirement is identified by id and pack. Phase 1 has no tool that lists a requirement's
-evidence (retrieval is not available yet): the run learns evidence ids from the optional
-``evidenceIds`` run input and reads their mappings.
+Every quote is looked up in the text the model was given; Core looks it up again. A finding with a
+quote that is not there is dropped as a whole. Unreadable or too long evidence, low confidence,
+disagreement with the rules, refused model text or an invalid model answer lead to
+``request_human_review``. Tool results reach the model only as delimited data; nothing they contain is
+checkpointed (the step is re-executed with the same idempotency keys after a crash).
+
+The run learns evidence ids from the optional ``evidenceIds`` run input and reads their mappings.
 """
 
 from __future__ import annotations
@@ -37,15 +38,21 @@ from psc_ai_orchestrator.core.models import (
     GetEvidenceInput,
     Page,
     ProposalVerdict,
+    ProposeRemediationInput,
     RequestHumanReviewInput,
+    Requirement,
     ReviewRequested,
     RuleResults,
     RunCompleted,
+    SaveAnswerSuggestionInput,
     SaveDraftFindingInput,
+    SuggestedAnswer,
+    SuggestedDate,
+    SuggestionSaved,
     ValidateComplianceRuleInput,
 )
 from psc_ai_orchestrator.gateway.schemas import DraftFinding
-from psc_ai_orchestrator.gateway.types import Data, GatewayError, GatewayRequest, Instruction
+from psc_ai_orchestrator.gateway.types import Data, GatewayError, Instruction, Part
 from psc_ai_orchestrator.graphs.common import (
     MAX_REQUIREMENTS,
     Cursor,
@@ -56,10 +63,19 @@ from psc_ai_orchestrator.graphs.common import (
     check_state,
     counters,
 )
+from psc_ai_orchestrator.graphs.reading import (
+    IncompleteEvidenceError,
+    Reading,
+    is_date,
+    quotes_hold,
+    read_evidence,
+    read_requirement,
+    requirement_data,
+)
 from psc_ai_orchestrator.guard import text as text_guard
 
 NAME = "validation_gaps"
-VERSION = "0.1.0"
+VERSION = "0.2.0"
 
 _VALIDATED = frozenset({"applicable", "conditionally_applicable"})
 _CONCLUSIVE = frozenset({"satisfied", "not_satisfied"})
@@ -76,6 +92,9 @@ FALLBACK_RATIONALE = {
     "requirement.",
     "CORE_REFUSED": "The drafted finding was not accepted by the platform checks; an assessor reviews this "
     "requirement.",
+    "MODEL_REFUSED": "The model declined to answer; an assessor reviews this requirement.",
+    "QUOTE_UNVERIFIED": "The drafted finding quoted words that are not in the evidence; an assessor "
+    "reviews this requirement.",
     "TOOL_REFUSED": "The pinned rule results could not be read for this requirement; an assessor reviews it.",
 }
 REVIEW_REASON = {
@@ -84,8 +103,13 @@ REVIEW_REASON = {
     "requested.",
     "model_flagged": "The drafted finding asks for human review.",
     "fallback": "No usable model draft for this requirement; assessor review requested.",
-    "unsupported_conclusion": "A conclusion was drafted without cited evidence of this requirement; "
+    "unsupported_conclusion": "A conclusion was drafted without a passage of this requirement's evidence; "
     "assessor review requested.",
+    "quote_unverified": "The draft quoted words that are not in the evidence, so that part was dropped; "
+    "assessor review requested.",
+    "answers_refused": "Suggested answers for this requirement were not recorded; assessor review requested.",
+    "evidence_unread": "The text of this requirement's evidence could not be read completely, so nothing "
+    "was suggested; assessor review requested.",
     "tool_refused": "Data for this requirement could not be read during validation; assessor review "
     "requested.",
     "proposal_refused": "The drafted finding for this requirement was not recorded; assessor review "
@@ -180,8 +204,7 @@ def index_evidence(state: GraphState, runtime: Runtime[RunContext]) -> dict[str,
                 log=ctx.log,
             ).data
         except ToolRefusedError as e:
-            if e.status == 401:
-                raise
+            _stop_on_run_refusal(e)  # never go on as if the rest of the evidence were not there
             continue
         for mapped in _mapped_requirements(evidence):
             listed = index.setdefault(mapped, []) if mapped in batch else None
@@ -203,51 +226,97 @@ def _mapped_requirements(evidence: Evidence) -> list[str]:
 
 
 def _draft(
-    ctx: RunContext, requirement: dict[str, str], evidence: list[Evidence], rules: Envelope[RuleResults]
+    ctx: RunContext,
+    requirement: Requirement,
+    readings: list[Reading],
+    rules: Envelope[RuleResults],
+    step: str,
 ) -> tuple[DraftFinding | None, str]:
-    parts: list[Data | Instruction] = [
-        Instruction("draft_finding_task"),
-        Data("requirement", "platform", requirement),
-    ]
-    parts.extend(Data("evidence", "untrusted_tenant_content", e.model_dump(mode="json")) for e in evidence)
+    parts: list[Part] = [Instruction("draft_finding_task"), *requirement_data(requirement)]
+    parts.extend(r.data() for r in readings)
     parts.append(Data("rule_results", rules.trust, rules.data.model_dump(mode="json")))
-    ctx.check_stop()
     try:
-        response = ctx.gateway.complete(
-            GatewayRequest(
-                task_type="draft_finding",
-                parts=tuple(parts),
-                thread_id=ctx.thread_id,
-                tenant_id=ctx.tenant_id,
-                assessment_version_id=ctx.assessment_version_id,
-            ),
-            DraftFinding,
-            stop=ctx.stop,
+        response = ctx.ask(
+            "draft_finding", parts, DraftFinding, step=step, requirement_id=requirement.requirementId
         )
     except GatewayError as e:
         if e.code in ("BUDGET_EXCEEDED", "MODEL_UNAVAILABLE"):
             raise RunStoppedError("failed", e.code) from None
         return None, e.code
+    if response.withheld_units:
+        # DLP kept a part from the model: its answer rests on less than there is.
+        return None, "DLP_REFUSED"
     return response.output, "ok"
+
+
+def _suggestions(
+    requirement: Requirement, draft: DraftFinding, readings: dict[str, Reading]
+) -> tuple[list[SaveAnswerSuggestionInput], bool]:
+    """The model's answers that name a question of the pack, have its type and rest on words of that
+    evidence; and whether any answer or date was dropped."""
+    questions = {
+        (d.definitionId, q.fact): q.type for d in requirement.evidenceDefinitions for q in d.questions
+    }
+    dropped = False
+    grouped: dict[tuple[str, str], dict[str, SuggestedAnswer]] = {}
+    for a in draft.answers:
+        reading = readings.get(a.evidenceId)
+        expected = questions.get((a.definitionId, a.fact))
+        answers = grouped.setdefault((a.evidenceId, a.definitionId), {})
+        if (
+            reading is None
+            or expected != ("boolean" if isinstance(a.value, bool) else "integer")
+            or a.fact in answers
+            or not reading.holds(a.quote)
+        ):
+            dropped = True
+            continue
+        answers[a.fact] = SuggestedAnswer(fact=a.fact, value=a.value, quote=a.quote)
+    dates: dict[str, SuggestedDate] = {}
+    for d in draft.evidenceDates:
+        reading = readings.get(d.evidenceId)
+        if reading is None or not is_date(d.date) or not reading.holds(d.quote):
+            dropped = True
+            continue
+        dates[d.evidenceId] = SuggestedDate(date=d.date, quote=d.quote)
+    return [
+        SaveAnswerSuggestionInput(
+            requirementId=requirement.requirementId,
+            evidenceId=evidence_id,
+            evidenceVersion=readings[evidence_id].version,
+            definitionId=definition_id,
+            answers=list(answers.values()),
+            evidenceDate=dates.get(evidence_id),
+        )
+        for (evidence_id, definition_id), answers in grouped.items()
+        if answers
+    ], dropped
 
 
 def _finding(
     requirement_id: str,
     draft: DraftFinding,
-    evidence_ids: set[str],
+    readings: dict[str, Reading],
     rule_results: list[str],
     threshold: float,
 ) -> tuple[SaveDraftFindingInput, list[str]]:
     """Local guards over the model's draft. Returns the proposal and the review reasons."""
+    if not quotes_hold(draft.quotes, readings):
+        return _fallback(requirement_id, "QUOTE_UNVERIFIED"), ["quote_unverified"]
     reasons: list[str] = []
     citations = [Citation(kind="catalogue", ref=requirement_id)]
     for c in draft.citations:
         # Only identifiers the model was shown: no invented or foreign citations.
-        if c.kind == "evidence" and c.ref in evidence_ids and c not in citations:
+        if c.kind == "evidence" and c.ref in readings and c not in citations:
             citations.append(c)
+    for q in draft.quotes:  # quoted evidence is cited evidence
+        c = Citation(kind="evidence", ref=q.evidenceId)
+        if c not in citations:
+            citations.append(c)
+    citations = citations[:20]
     status = draft.proposedStatus
     cited_evidence = any(c.kind == "evidence" for c in citations)
-    if status in _CONCLUSIVE and not cited_evidence:
+    if status in _CONCLUSIVE and not (cited_evidence and draft.quotes):
         status = "insufficient_evidence"
         reasons.append("unsupported_conclusion")
     if (status == "satisfied" and any(r in _FAILED for r in rule_results)) or (
@@ -265,7 +334,11 @@ def _finding(
         reasons.append("fallback")
     return (
         SaveDraftFindingInput(
-            requirementId=requirement_id, proposedStatus=status, rationale=rationale, citations=citations
+            requirementId=requirement_id,
+            proposedStatus=status,
+            rationale=rationale,
+            citations=citations,
+            quotes=list(dict.fromkeys(draft.quotes)) or None,
         ),
         reasons,
     )
@@ -301,6 +374,50 @@ def _propose(ctx: RunContext, requirement_id: str, finding: SaveDraftFindingInpu
             return None, False  # human-owned (409), not found: escalated by the caller
         return verdict.reviewId or requirement_id, verdict.verdict == "escalated"
     return None, False
+
+
+def _suggest(
+    ctx: RunContext, requirement_id: str, suggestions: list[SaveAnswerSuggestionInput]
+) -> str | None:
+    """Sends the suggested answers; the code of the last refusal, if any."""
+    refused = None
+    for s in suggestions:
+        try:
+            ctx.tools.call(
+                ctx.thread_id,
+                "save_answer_suggestion",
+                s,
+                SuggestionSaved,
+                step=f"validate|{requirement_id}|answers|{s.evidenceId}|{s.definitionId}",
+                log=ctx.log,
+            )
+        except ToolRefusedError as e:
+            _stop_on_run_refusal(e)
+            refused = e.code
+    return refused
+
+
+def _measure(ctx: RunContext, requirement_id: str, draft: DraftFinding, status: str) -> str | None:
+    """A suggested measure for a requirement that is not shown to be met. The gap is visible without
+    it, so a refusal is only noted."""
+    m = draft.measure
+    if m is None or status not in ("not_satisfied", "insufficient_evidence", "missing_evidence"):
+        return None
+    if text_guard.problem(m.recommendation) or text_guard.problem(m.securityImpact):
+        return "MEASURE_TEXT_REFUSED"
+    try:
+        ctx.tools.call(
+            ctx.thread_id,
+            "propose_remediation",
+            ProposeRemediationInput(requirementId=requirement_id, **m.model_dump()),
+            SuggestionSaved,
+            step=f"validate|{requirement_id}|measure",
+            log=ctx.log,
+        )
+    except ToolRefusedError as e:
+        _stop_on_run_refusal(e)
+        return e.code
+    return None
 
 
 def _stop_on_run_refusal(e: ToolRefusedError) -> None:
@@ -345,9 +462,11 @@ def validate(state: GraphState, runtime: Runtime[RunContext]) -> dict[str, Any]:
     escalations = list(state.get("escalations") or [])
     unescalated = list(state.get("unescalated") or [])
     last_error = None
-    if requirement_id in set(state.get("cut") or []):
-        # Evidence incomplete: no status proposal, only a review request (or an unreviewed entry).
-        if _escalate(ctx, requirement_id, "evidence_truncated"):
+    step = f"validate|{requirement_id}"
+
+    def left_to_a_person(reason: str, error: dict[str, str] | None) -> dict[str, Any]:
+        # Evidence incomplete: no proposal, only a review request (or an unreviewed entry).
+        if _escalate(ctx, requirement_id, reason):
             if requirement_id not in escalations:
                 escalations.append(requirement_id)
         elif requirement_id not in unescalated:
@@ -360,49 +479,39 @@ def validate(state: GraphState, runtime: Runtime[RunContext]) -> dict[str, Any]:
                     "escalations": escalations,
                     "unescalated": unescalated,
                     "counters": counters(state, ctx),
-                    "lastError": None,
+                    "lastError": error,
                 }
             )
         )
-    reasons: list[str] = []
-    # The graph's scopes have no catalogue:read (INTERNAL_TOOL_CONTRACTS §3), so the requirement is
-    # described by its identifiers; its status came from get_applicable_requirements.
-    requirement = {"requirementId": requirement_id, "packId": pack}
-    evidence: list[Evidence] = []
-    for evidence_id in (state.get("evidenceIndex") or {}).get(requirement_id, []):
-        try:
-            evidence.append(
-                ctx.tools.call(
-                    ctx.thread_id,
-                    "get_evidence",
-                    GetEvidenceInput(evidenceId=evidence_id),
-                    Evidence,
-                    step=f"validate|{requirement_id}|evidence|{evidence_id}",
-                    log=ctx.log,
-                ).data
-            )
-        except ToolRefusedError as e:
-            _stop_on_run_refusal(e)
-            reasons.append("tool_refused")
-            last_error = {"code": e.code, "at": requirement_id}
-    rules: Envelope[RuleResults] | None
+
+    if requirement_id in set(state.get("cut") or []):
+        return left_to_a_person("evidence_truncated", None)
     try:
+        read = read_evidence(ctx, (state.get("evidenceIndex") or {}).get(requirement_id, []), step)
+    except ToolRefusedError as e:
+        _stop_on_run_refusal(e)
+        raise
+    except IncompleteEvidenceError as e:
+        return left_to_a_person("evidence_unread", {"code": e.code, "at": requirement_id})
+    readings = {r.evidence_id: r for r in read}
+    reasons: list[str] = []
+    draft: DraftFinding | None = None
+    try:
+        requirement = read_requirement(ctx, pack, requirement_id, step)
         rules = ctx.tools.call(
             ctx.thread_id,
             "validate_compliance_rule",
             ValidateComplianceRuleInput(requirementId=requirement_id),
             RuleResults,
-            step=f"validate|{requirement_id}|rules",
+            step=f"{step}|rules",
             log=ctx.log,
         )
     except ToolRefusedError as e:
         _stop_on_run_refusal(e)
-        rules = None
         last_error = {"code": e.code, "at": requirement_id}
-    if rules is None:
         finding, more = _fallback(requirement_id, "TOOL_REFUSED"), ["tool_refused"]
     else:
-        draft, code = _draft(ctx, requirement, evidence, rules)
+        draft, code = _draft(ctx, requirement, read, rules, step)
         if draft is None:
             finding, more = _fallback(requirement_id, code), ["fallback"]
             last_error = {"code": code, "at": requirement_id}
@@ -410,20 +519,29 @@ def validate(state: GraphState, runtime: Runtime[RunContext]) -> dict[str, Any]:
             finding, more = _finding(
                 requirement_id,
                 draft,
-                {e.evidenceId for e in evidence},
+                readings,
                 [r.result.lower() for r in rules.data.results],
                 ctx.limits.review_confidence,
             )
-            shown = frozenset({requirement_id, pack, *(e.evidenceId for e in evidence)})
-            ctx.forward_model_requests(
-                draft.toolRequests, f"validate|{requirement_id}", requirement_id, shown
-            )
+            suggestions, dropped = _suggestions(requirement, draft, readings)
+            if dropped:
+                more.append("quote_unverified")
+            refused = _suggest(ctx, requirement_id, suggestions)
+            if refused is not None:
+                more.append("answers_refused")
+                last_error = {"code": refused, "at": requirement_id}
+            shown = frozenset({requirement_id, pack, *readings})
+            ctx.forward_model_requests(draft.toolRequests, step, requirement_id, shown)
     reasons += more
     proposal, escalated = _propose(ctx, requirement_id, finding)
     if proposal is None:
         reasons.append("proposal_refused")
     else:
         proposals.append(proposal)
+        if draft is not None:
+            code_ = _measure(ctx, requirement_id, draft, finding.proposedStatus)
+            if code_ is not None:
+                last_error = {"code": code_, "at": requirement_id}
     if reasons:
         if _escalate(ctx, requirement_id, reasons[0]):
             escalated = True

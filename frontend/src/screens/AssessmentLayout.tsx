@@ -1,9 +1,13 @@
 import { NavLink, Outlet, useParams } from "react-router";
+import { may, useMembership } from "../session";
+import { useAi } from "../ui/ai";
 import { encodeId } from "./ids";
 
 /** The areas of one assessment. */
 export function AssessmentLayout() {
   const { organizationId, assessmentId } = useParams();
+  const membership = useMembership();
+  const ai = useAi();
   const base = `/organizations/${encodeId(organizationId)}/assessments/${encodeId(assessmentId)}`;
   return (
     <>
@@ -15,6 +19,7 @@ export function AssessmentLayout() {
         <NavLink to={`${base}/requirements`}>Requirements</NavLink>
         <NavLink to={`${base}/evidence`}>Evidence</NavLink>
         <NavLink to={`${base}/requests`}>Evidence requests</NavLink>
+        {ai.on && may(membership, "listAgentRuns") && <NavLink to={`${base}/ai`}>AI help</NavLink>}
         <NavLink to={`${base}/gaps`}>Gaps</NavLink>
         <NavLink to={`${base}/reports`}>Reports</NavLink>
       </nav>

@@ -84,6 +84,7 @@ GRAPH_SCOPES: dict[str, frozenset[str]] = {
     ),
     "validation_gaps": frozenset(
         {
+            "catalogue:read",
             "assessment:read",
             "evidence:read",
             "evidence:search",
@@ -94,7 +95,9 @@ GRAPH_SCOPES: dict[str, frozenset[str]] = {
             "review:request",
         }
     ),
-    "verification": frozenset({"assessment:read", "evidence:read", "rules:evaluate", "verification:propose"}),
+    "verification": frozenset(
+        {"catalogue:read", "assessment:read", "evidence:read", "rules:evaluate", "verification:propose"}
+    ),
     "reporting": frozenset({"assessment:read", "report:generate"}),
 }
 NEVER_PERMISSIONS = frozenset({"core-only", "human-or-core-only"})
@@ -245,10 +248,16 @@ class Status:
     applicability: str = "applicable"
     evidence_validation: str = "pending"
     finding: str = "not_assessed"
+    proposed_finding: str | None = None
     approval: str = "none"
     critical: bool = False
     set_by: str | None = None  # ai | person | review
     accepted: bool = False
+
+
+# What synthetic evidence says unless a test says otherwise.
+TEXT = "The yearly key review was performed.\nDate of the review: 2026-11-02\n"
+MAX_PAGE_BYTES = 60 * 1024
 
 
 @dataclass
@@ -262,6 +271,7 @@ class EvidenceRecord:
     provenance: dict[str, Any]
     pack_id: str
     trust_level: str = "T2"
+    pages: list[str] = field(default_factory=lambda: [TEXT])  # empty: its text cannot be shown
 
 
 @dataclass
@@ -387,6 +397,8 @@ class FakeCore:
         self.runs: dict[str, Run] = {}
         self.calls: list[CallRecord] = []
         self.verifications: list[dict[str, Any]] = []
+        self.suggestions: list[dict[str, Any]] = []
+        self.model_calls: list[dict[str, Any]] = []
         self.audit: list[dict[str, str]] = []
         self.stored_texts: list[str] = []  # every AI text Core accepted (rationale, reasons...)
         self.issued_tokens: list[str] = []
@@ -412,6 +424,20 @@ class FakeCore:
             v.catalogue[rid] = {
                 "shortTitle": spec.get("title", f"Synthetic requirement {rid}"),
                 "critical": bool(spec.get("critical", False)),
+                "text": spec.get("text", f"The synthetic control {rid} is in place and reviewed."),
+                "evidenceDefinitions": spec.get(
+                    "definitions",
+                    [
+                        {
+                            "definitionId": f"{rid}-EV",
+                            "title": "Review record",
+                            "validityDays": 365,
+                            "questions": [
+                                {"fact": "performed", "type": "boolean", "text": "Was the review performed?"}
+                            ],
+                        }
+                    ],
+                ),
             }
             v.rules[rid] = [
                 {
@@ -431,6 +457,7 @@ class FakeCore:
         requirement_ids: list[str],
         provenance: dict[str, Any],
         product_id: str | None = None,
+        pages: list[str] | None = None,
     ) -> EvidenceRecord:
         e = EvidenceRecord(
             str(uuid.uuid4()),
@@ -442,6 +469,8 @@ class FakeCore:
             provenance,
             version.pack_id,
         )
+        if pages is not None:
+            e.pages = pages
         self.evidence[e.evidence_id] = e
         return e
 
@@ -682,9 +711,10 @@ class FakeCore:
                 raise FakeCoreError(403, "FORBIDDEN", "token_tools_exceed_graph")
             if run.segment_ends_at <= self.clock():
                 raise FakeCoreError(403, "RUN_NOT_ACTIVE", "run_segment_ended")
-            if run.calls >= MAX_CALLS:
+            reports = sum(1 for c in self.calls if c.run_id == run.run_id and c.tool == "record_ai_call")
+            if (reports if tool == "record_ai_call" else run.calls) >= MAX_CALLS:
                 raise FakeCoreError(429, "QUOTA_EXCEEDED", "run_call_cap")
-            run.calls += 1
+            run.calls += tool != "record_ai_call"
         except FakeCoreError as e:
             self.audit.append(
                 {"action": "agentToolCall", "outcome": "denied", "reason": e.reason, "tool": tool}
@@ -724,6 +754,8 @@ class FakeCore:
             raise FakeCoreError(400, "INVALID_INPUT", "invalid_input")
         if tool == "refresh_obo":
             return self._refresh(run, claims, key, body, sha)
+        if tool == "record_ai_call":
+            return self._record_call(run, key, body, sha)
         definition = self.contract.get(tool)
         if definition is None:
             raise FakeCoreError(404, "NOT_FOUND", "not_found")
@@ -798,6 +830,42 @@ class FakeCore:
         data = {"token": token, "expiresAt": str(fresh_claims["exp"]), "tools": granted}
         return RawResponse(200, "application/json", json.dumps({"trust": PLATFORM, "data": data}).encode())
 
+    def _record_call(self, run: Run, key: str, body: bytes, sha: str) -> RawResponse:
+        arguments = self._parse(body)
+        control = json.loads(CONTRACT.read_text("utf-8"))["control"]["record_ai_call"]
+        if validate(control, arguments):
+            raise FakeCoreError(400, "INVALID_INPUT", "invalid_input")
+        earlier = [c for c in self.calls if c.run_id == run.run_id and c.tool == "record_ai_call"]
+        same = next((c for c in earlier if c.key == key), None)
+        if same is not None and same.sha256 != sha:
+            raise FakeCoreError(409, "IDEMPOTENCY_KEY_REUSED", "idempotency_key_reused")
+        if same is None:
+            self.model_calls.append({"runId": run.run_id, **arguments})
+            self.calls.append(
+                CallRecord(
+                    run.run_id, "record_ai_call", key, sha, True, 200, None, None, run.segment, arguments
+                )
+            )
+        data = {"trust": PLATFORM, "data": {"recorded": True}}
+        return RawResponse(200, "application/json", json.dumps(data).encode())
+
+    def _located(self, evidence_id: str, quote: str) -> int:
+        """The page a quote stands on; refused like Core does when it is not there."""
+        if scan_text(quote).outcome != "clean":
+            raise _rejected("QUOTE_NOT_ALLOWED", "prohibited data")
+        pages = [" ".join(p.split()) for p in self.evidence[evidence_id].pages]
+        wanted = " ".join(quote.split())
+        for i, page in enumerate(pages):
+            if wanted and (wanted in page or wanted in " ".join(pages[i : i + 2])):
+                return i + 1
+        raise _rejected("QUOTE_NOT_FOUND", "not in the evidence")
+
+    def _quotes(self, allowed: list[str], quotes: list[dict[str, str]]) -> None:
+        for q in quotes:
+            if q["evidenceId"] not in allowed:
+                raise _rejected("QUOTE_EVIDENCE_NOT_CITED", "not cited")
+            self._located(q["evidenceId"], q["quote"])
+
     # ---------- Tools ----------
 
     def _text(self, text: str) -> None:
@@ -868,10 +936,19 @@ class FakeCore:
             verdict, resulting = "allowed", value
         if dimension == "finding":
             status.finding = resulting
+            status.proposed_finding = value if resulting != value else None
         else:
             status.applicability = resulting
         status.set_by = "ai"
         return {"verdict": verdict, "resultingValue": resulting, "reviewId": review_id, "violations": []}
+
+    def _keep(self, run: Run, kind: str, arguments: dict[str, Any]) -> dict[str, Any]:
+        """A suggestion: stored, open, and without any effect on the assessment."""
+        suggestion_id = str(uuid.uuid4())
+        self.suggestions.append(
+            {"suggestionId": suggestion_id, "kind": kind, "runId": run.run_id, **arguments}
+        )
+        return {"suggestionId": suggestion_id}
 
     def _escalate(self, version: Version, requirement_id: str, reason: str) -> str:
         for r in self.reviews:
@@ -903,6 +980,8 @@ class FakeCore:
                 "testingProcedures": [
                     {"procedureId": f"{a['requirementId']}.a", "procedureTypes": ["examine"]}
                 ],
+                "text": entry["text"],
+                "evidenceDefinitions": copy.deepcopy(entry["evidenceDefinitions"]),
             }
         if tool == "get_applicable_requirements":
             if "packId" in a and a["packId"] != version.pack_id:
@@ -915,6 +994,7 @@ class FakeCore:
                     "applicability": s.applicability,
                     "evidenceValidation": s.evidence_validation,
                     "finding": s.finding,
+                    "proposedFinding": s.proposed_finding,
                     "approval": s.approval,
                 }
                 for rid, s in sorted(version.statuses.items())
@@ -944,6 +1024,13 @@ class FakeCore:
                 raise FakeCoreError(404, "NOT_FOUND", "not_found")
             if "version" in a and a["version"] != e.version_no:
                 raise FakeCoreError(404, "NOT_FOUND", "not_found")
+            excerpts = []
+            if "page" in a:
+                if not e.pages or len(e.pages[min(a["page"], len(e.pages)) - 1].encode()) > MAX_PAGE_BYTES:
+                    raise FakeCoreError(409, "CONFLICT", "conflict")
+                if a["page"] > len(e.pages):
+                    raise FakeCoreError(404, "NOT_FOUND", "not_found")
+                excerpts = [{"page": a["page"], "pages": len(e.pages), "text": e.pages[a["page"] - 1]}]
             provenance = {"tenantId": e.tenant_id, "trustLevel": e.trust_level, **copy.deepcopy(e.provenance)}
             return UNTRUSTED, {
                 "evidenceId": e.evidence_id,
@@ -954,7 +1041,7 @@ class FakeCore:
                     "requirements": [{"packId": e.pack_id, "requirementId": r} for r in e.requirement_ids],
                     "findings": [],
                 },
-                "content": {"ref": f"evidence:{e.evidence_id}:v{e.version_no}", "excerpts": []},
+                "content": {"ref": f"evidence:{e.evidence_id}:v{e.version_no}", "excerpts": excerpts},
             }
         if tool == "validate_compliance_rule":
             rid = self._tracked(version, a["requirementId"])
@@ -979,9 +1066,38 @@ class FakeCore:
             evidence = self._citations(version, rid, a["citations"])
             if a["proposedStatus"] in ("satisfied", "not_satisfied") and not evidence:
                 raise _rejected("AI_CONCLUSION_WITHOUT_OWN_EVIDENCE", "needs own evidence")
+            self._quotes(evidence, a.get("quotes", []))
             out = self._propose(version, rid, "finding", a["proposedStatus"])
             self.stored_texts.append(a["rationale"])
             return PLATFORM, out
+        if tool == "save_answer_suggestion":
+            rid = self._tracked(version, a["requirementId"])
+            e = self.evidence.get(a["evidenceId"])
+            if e is None or a["evidenceId"] not in self._own_evidence(version, rid):
+                raise FakeCoreError(404, "NOT_FOUND", "not_found")
+            if a["evidenceVersion"] != e.version_no:
+                raise FakeCoreError(409, "EVIDENCE_SUPERSEDED", "evidence_superseded")
+            definitions = version.catalogue[rid]["evidenceDefinitions"]
+            facts = {
+                q["fact"]: q["type"]
+                for d in definitions
+                if d["definitionId"] == a["definitionId"]
+                for q in d["questions"]
+            }
+            for answer in a["answers"]:
+                kind = "boolean" if isinstance(answer["value"], bool) else "integer"
+                if facts.get(answer["fact"]) != kind:
+                    raise FakeCoreError(400, "INVALID_REQUEST", "invalid_request")
+                self._located(a["evidenceId"], answer["quote"])
+            if "evidenceDate" in a:
+                self._located(a["evidenceId"], a["evidenceDate"]["quote"])
+            return PLATFORM, self._keep(run, "answers", a)
+        if tool == "propose_remediation":
+            self._text(a["recommendation"])
+            self._text(a["securityImpact"])
+            self._tracked(version, a["requirementId"])
+            self.stored_texts += [a["recommendation"], a["securityImpact"]]
+            return PLATFORM, self._keep(run, "measure", a)
         if tool == "propose_scope_decision":
             self._text(a["justification"])
             if not version.current:
@@ -1032,6 +1148,7 @@ class FakeCore:
             if rid is None:
                 raise FakeCoreError(403, "FORBIDDEN", "forbidden")
             self._tracked(version, rid)
+            self._quotes(sorted(self._own_evidence(version, rid)), a.get("quotes", []))
             review_id = None
             if a["outcome"] != "agree":
                 review_id = self._escalate(version, rid, a["reasons"])

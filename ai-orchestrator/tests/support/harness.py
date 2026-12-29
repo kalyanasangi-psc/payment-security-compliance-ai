@@ -11,6 +11,7 @@ from langgraph.checkpoint.base import BaseCheckpointSaver
 
 from psc_ai_orchestrator.checkpoint.memory import MemoryCheckpointSaver
 from psc_ai_orchestrator.core.client import CoreToolClient
+from psc_ai_orchestrator.gateway.adapters.base import ModelAdapter
 from psc_ai_orchestrator.gateway.adapters.fake import FakeLlm, Mode
 from psc_ai_orchestrator.gateway.audit import AuditedPayload, TraceSink
 from psc_ai_orchestrator.gateway.budget import BudgetLedger, Budgets
@@ -51,6 +52,8 @@ class Harness:
     saver: Any = None
     limits: Limits = field(default_factory=Limits)
     payloads: list[AuditedPayload] = field(default_factory=list)
+    adapter: ModelAdapter | None = None
+    ledger: BudgetLedger | None = None
     saver_factory: Callable[[Callable[[str, bytes], bool]], Any] | None = None
 
     def __post_init__(self) -> None:
@@ -58,9 +61,9 @@ class Harness:
         self.model = FakeLlm(self.mode, script=self.script)
         self.trace = TraceSink()
         self.gateway = Gateway(
-            self.model,
+            self.adapter or self.model,
             PromptRegistry(),
-            BudgetLedger(Budgets()),
+            self.ledger or BudgetLedger(Budgets()),
             audit=self.payloads.append,
             trace=self.trace,
             sleep=lambda s: None,
@@ -96,7 +99,7 @@ class Harness:
         values = dict(run_input or {})
         if subject is not None:
             values["requirementId"] = subject
-        self.manager.start(run.thread_id, graph, "0.1.0", tenant.version.version_id, values, token)
+        self.manager.start(run.thread_id, graph, "0.2.0", tenant.version.version_id, values, token)
         return run, self.manager.wait(run.thread_id)
 
     def resume(self, run: Run, decision: dict[str, str] | None = None) -> RunHandle:

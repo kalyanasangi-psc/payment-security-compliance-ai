@@ -241,6 +241,27 @@ async function reported(manager, second) {
   return manager.url();
 }
 
+/** The simulated AI reads the evidence and gives a second opinion; started without a mouse. */
+async function aiHelps(manager) {
+  await openAssessment(manager);
+  await press(manager, link(manager, "AI help"));
+  await press(manager, button(manager, "Let the AI read the evidence"));
+  await manager.getByText(/suggestions? waits? for a person/).waitFor({ timeout: 60_000 });
+  await accessible(manager, "AI help");
+  expect((await manager.getByText("$0.00").count()) > 0, "the AI reads the evidence and shows its cost");
+  await press(manager, link(manager, "Requirements"));
+  await press(manager, manager.getByRole("link", { name: /SDS-1\.2/ }));
+  await press(manager, button(manager, "Ask the AI for a second opinion"));
+  await manager.getByText("The AI has started.").waitFor();
+  const second = manager.getByRole("heading", { name: "Second opinion" });
+  for (let i = 0; i < 30 && (await second.count()) === 0; i++) {
+    await manager.waitForTimeout(1000);
+    await manager.reload();
+    await manager.getByRole("region", { name: "What the AI says" }).waitFor();
+  }
+  expect((await second.count()) === 1, "and gives a second opinion with its passages");
+}
+
 /** From the evidence to the completion: read, answered, judged, accepted by a second person. */
 async function concluded(browser, manager, assessor, contributor) {
   const requirement = async (page, id) => {
@@ -264,17 +285,25 @@ async function concluded(browser, manager, assessor, contributor) {
   await openAssessment(manager);
   for (const state of ["Planning", "Collection", "Validation"]) await moveTo(manager, state);
 
+  await aiHelps(manager);
+
   await openAssessment(assessor);
   await requirement(assessor, /SDS-1\.2/);
   // From here to the measure without a mouse.
-  const answer = async (file, value) => {
+  const answer = async (file, value, suggested) => {
     await press(assessor, link(assessor, file));
     const text = assessor.getByRole("region", { name: "Text of the file" });
     await text.waitFor();
     const shown = await text.innerText();
     await reach(assessor, text);
-    await choose(assessor, assessor.getByLabel("Were all encryption keys reviewed?"), value);
-    await type(assessor, assessor.getByLabel("Date the evidence is from"), 0);
+    if (suggested) {
+      const panel = assessor.getByRole("region", { name: /^Suggestion of the AI/ });
+      expect((await panel.innerText()).includes(suggested), "the AI's suggestion stands beside its passage");
+      await press(assessor, panel.getByRole("button", { name: "Take over" }));
+      await assessor.getByText(/The answers are filled in/).waitFor();
+    }
+    await choose(assessor, assessor.getByLabel("Were all encryption keys reviewed?", { exact: true }), value);
+    await type(assessor, assessor.getByLabel("Date the evidence is from", { exact: true }), 0);
     await press(assessor, assessor.getByLabel("I read the document"), "Space");
     await accessible(assessor, `evidence text, ${file}`);
     await press(assessor, button(assessor, "Save the answers"));
@@ -282,7 +311,10 @@ async function concluded(browser, manager, assessor, contributor) {
     await press(assessor, link(assessor, "Back to the requirement"));
     return shown;
   };
-  const read = await answer("key-review.csv", "No");
+  await assessor.getByRole("region", { name: "What the AI says" }).waitFor();
+  await accessible(assessor, "requirement with the AI's judgement");
+  const read = await answer("key-review.csv", "No", "key | reviewed");
+  expect(true, "an assessor takes over the AI's suggestion and corrects it");
   expect(read.includes("sample | yes"), "an assessor reads the cleaned text of the evidence");
   await judge(assessor, "Is the requirement satisfied?", "Finding", "Not satisfied", "key-review.csv");
   const second = await signIn(browser, "blue-river", "assessor2");

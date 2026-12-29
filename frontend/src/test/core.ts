@@ -159,6 +159,8 @@ export const LISTS = {
   "GET /assessments/a-1/scope-decisions": { json: [] },
   "GET /assessments/a-1/requirements?limit=200": { json: { items: [REQUIREMENT], nextCursor: null } },
   "GET /assessments/a-1/requirements/SDS-1.2/evidence": { json: { definitions: [], items: [] } },
+  "GET /ai-status": { json: { mode: "off" } },
+  "GET /assessments/a-1/requirements/SDS-1.2/ai-results": { json: { items: [] } },
   "GET /reviews": { json: { items: [], nextCursor: null } },
   "GET /me/webauthn/credentials": { json: [PASSKEY] },
 };

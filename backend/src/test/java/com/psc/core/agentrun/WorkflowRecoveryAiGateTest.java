@@ -140,7 +140,14 @@ class WorkflowRecoveryAiGateTest extends IntegrationTest {
     AssessmentWorld.ok(
         AssessmentWorld.propose(
             world.assessor, assessment, "SDS-1.1", "applicability", "applicable", "In scope"));
-    AgentEvidence.accepted(intake, world.tenant.id(), world.owner, assessment, "SDS-1.1");
+    AgentEvidence.readable(
+        intake,
+        world.tenant.id(),
+        world.owner,
+        assessment,
+        "{\"format\":\"text\",\"units\":[{\"name\":\"a.txt\",\"format\":\"text\",\"content\":"
+            + "\"The demo key review was not performed.\"}]}",
+        "SDS-1.1");
     String version =
         Fixtures.text(
             "SELECT v.id::text FROM psc.assessment_version v JOIN psc.assessment a"

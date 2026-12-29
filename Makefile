@@ -27,11 +27,13 @@ SBOM_DIR := build/sbom
 CLAMAV_IMAGE = $(shell sed -n 's/^ *image: *\([^ ]*clamav[^ ]*@sha256:[0-9a-f]*\) *$$/\1/p' compose.yaml)
 DEMO_CLAMD_PORT ?= 13310
 
-.PHONY: help bootstrap ocr-check lint test packs infra-check iac-check db-settings-check secrets sast sca licences sbom docs-check ci parser-image parser-image-hashes clean audit-verify provenance-verify pipeline-demo local local-stop local-reset local-check
+.PHONY: help bootstrap ocr-check lint test packs infra-check iac-check db-settings-check secrets sast sca licences sbom docs-check ci parser-image parser-image-hashes clean audit-verify provenance-verify pipeline-demo local local-stop local-reset local-check ai-eval
 
 help:
 	@echo "bootstrap  install hooks and dependencies"
 	@echo "local      run the product on this machine with sample data: http://localhost:5173"
+	@echo "           (simulated AI model; make local AI=claude uses Claude and costs money, see README)"
+	@echo "ai-eval    measure the AI with the real model (costs money, see ai-orchestrator/evals)"
 	@echo "local-stop | local-reset | local-check  stop it | delete its data (asks) | test it with throw-away data"
 	@echo "packs      psc-pack test/compat and bundle every synthetic pack"
 	@echo "ocr-check  Tesseract 5 with eng is installed (required by the evidence tests)"
@@ -216,7 +218,7 @@ pipeline-demo:
 
 # The product on this machine, with synthetic data (tools/local; README, "Running it locally").
 local:
-	@tools/local/local.sh start
+	@PSC_LOCAL_AI="$(AI)" tools/local/local.sh start
 
 local-stop:
 	@tools/local/local.sh stop
@@ -226,6 +228,14 @@ local-reset:
 
 local-check:
 	@tools/local/local.sh check
+
+# Measures the AI with the real model on invented examples. Costs money: started by a person, never in
+# CI. SET=first (three examples, prints the cost) | tuning | held_out; ai-orchestrator/evals/README.md.
+SET ?= first
+ai-eval:
+	cd ai-orchestrator && $(UV) run --frozen python evals/run.py $(SET) \
+	  --key-file "$(HOME)/.config/psc-local/anthropic.key" \
+	  --spend-file "$(HOME)/.local/state/psc-ai-spend.json" --out "$(CURDIR)/build/ai-eval"
 
 clean:
 	rm -rf build backend/build compliance-pack-sdk/build frontend/dist

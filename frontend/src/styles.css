@@ -59,3 +59,7 @@ legend { font-weight: 600; padding: 0; margin-bottom: 0.25rem; }
 .document { max-height: 26rem; overflow: auto; padding: 1rem; margin: 0 0 1rem; border: 1px solid #c3cdd6; border-radius: 8px; background: #fafbfc; font: 0.9rem/1.5 ui-monospace, monospace; white-space: pre-wrap; overflow-wrap: anywhere; }
 .code { font-family: ui-monospace, monospace; font-size: 0.85rem; overflow-wrap: anywhere; }
 td .hint { margin: 0; }
+.notice { flex-basis: 100%; margin: 0; }
+.ai { border-left: 4px solid #6b4fa0; padding-left: 1rem; }
+h4 { font-size: 1rem; margin: 0.75rem 0 0.25rem; }
+blockquote { margin: 0.25rem 0 0.5rem; padding: 0.25rem 0.75rem; border-left: 3px solid #c3cdd6; }

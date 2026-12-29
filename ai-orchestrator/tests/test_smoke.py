@@ -13,7 +13,7 @@ def test_package_imports() -> None:
 # ADR-0018 rev 4: run-start configuration may hold identifiers only (the full run-start path is
 # covered by test_graphs.test_checkpointed_state_and_configurable_hold_identifiers_only).
 def test_run_config_identifiers_only() -> None:
-    spec = GRAPHS[("validation_gaps", "0.1.0")]
+    spec = GRAPHS[("validation_gaps", "0.2.0")]
     handle = RunHandle(str(uuid.uuid4()), str(uuid.uuid4()), spec, str(uuid.uuid4()))
     config = RunManager._config(handle, 1)
     assert set(config) == {"configurable"}

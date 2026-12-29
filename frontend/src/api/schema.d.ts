@@ -820,6 +820,62 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/ai-status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Which AI runs here. With real, the portal says on every page that only invented data may be used (ADR-0004 amendment 2). */
+        get: operations["getAiStatus"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/assessments/{assessmentId}/requirements/{requirementId}/ai-results": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                assessmentId: components["parameters"]["AssessmentId"];
+                requirementId: components["parameters"]["RequirementId"];
+            };
+            cookie?: never;
+        };
+        /** @description What the AI said about a requirement: open suggestions for its current evidence and for a measure, and its latest judgement and second opinion. Written by an AI and shown as plain text; none of it counts until a person decides. Every quote was looked up in the evidence by Core. */
+        get: operations["listAiResults"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/ai-suggestions/{suggestionId}/reject": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                suggestionId: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Sets an open suggestion of the AI aside (409 SUGGESTION_NOT_OPEN otherwise). */
+        post: operations["rejectAiSuggestion"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/assessments/{assessmentId}/agent-runs": {
         parameters: {
             query?: never;
@@ -829,7 +885,8 @@ export interface paths {
             };
             cookie?: never;
         };
-        get?: never;
+        /** @description The latest 20 runs of the current version, newest first, with what their model calls used. */
+        get: operations["listAgentRuns"];
         put?: never;
         /** @description Starts a graph run on the assessment's current version (ADR-0003 rev 3: only Core starts runs; increment 1.6a). Core records the run, mints an on-behalf-of token for the caller bound to the tenant, the assessment's product, the version, a new thread, the graph's tools and the AI service certificate (ADR-0018 revs 3-4), and hands it to the AI runtime; the token is never returned or stored. A verification run names the requirement whose conclusion it verifies (SR-10); other graphs must not. One active run per version, graph and subject (409 RUN_ALREADY_ACTIVE); a closed version is 409 VERSION_IMMUTABLE; 503 AI_RUNTIME_UNAVAILABLE when the runtime cannot take the run (no run is recorded). */
         post: operations["startAgentRun"];
@@ -2304,6 +2361,76 @@ export interface components {
             endReason: "reported" | "segment_lost" | null;
             /** @description Segments of this run whose AI worker was lost; a third loss fails the run */
             segmentsLost: number;
+        };
+        AgentRunList: {
+            items: {
+                run: components["schemas"]["AgentRun"];
+                startedByMe: boolean;
+                modelCalls: number;
+                tokensIn: number;
+                tokensOut: number;
+                /** @description Millionths of a US dollar, as the AI service counted them; 0 with the simulated model. */
+                costMicros: number;
+                /** @description Suggestions of this run that wait for a person. */
+                openSuggestions: number;
+            }[];
+        };
+        AiQuote: {
+            /** Format: uuid */
+            evidenceId: string;
+            quote: string;
+            page: number;
+        };
+        AiResultList: {
+            items: {
+                /** Format: uuid */
+                suggestionId: string;
+                /** @enum {unknown} */
+                kind: "answers" | "measure" | "judgement" | "second_opinion";
+                requirementId: components["schemas"]["identifier"];
+                /**
+                 * Format: uuid
+                 * @description Only for answers.
+                 */
+                evidenceId: string | null;
+                evidenceVersion: number | null;
+                definitionId: string | null;
+                /** @description Per kind: answers (answers, evidenceDate); measure (recommendation, securityImpact, priority); judgement (proposedStatus, rationale, verdict, resultingValue, quotes); second_opinion (outcome, finding it is about, reasons, quotes). */
+                content: {
+                    answers?: {
+                        fact: string;
+                        value: boolean | number;
+                        quote: string;
+                        page: number;
+                    }[];
+                    evidenceDate?: {
+                        /** Format: date */
+                        date: string;
+                        quote: string;
+                        page: number;
+                    } | null;
+                    recommendation?: string;
+                    securityImpact?: string;
+                    /** @enum {unknown} */
+                    priority?: "critical" | "high" | "medium" | "low";
+                    proposedStatus?: string;
+                    rationale?: string;
+                    /** @enum {unknown} */
+                    verdict?: "allowed" | "downgraded" | "escalated";
+                    resultingValue?: string;
+                    /** @enum {unknown} */
+                    outcome?: "agree" | "disagree" | "insufficient";
+                    finding?: string;
+                    reasons?: string;
+                    quotes?: components["schemas"]["AiQuote"][];
+                };
+                /** Format: uuid */
+                runId: string;
+                /** @description Whoever started the run may not accept its judgement (G15). */
+                startedByMe: boolean;
+                /** Format: date-time */
+                createdAt: string;
+            }[];
         };
         ScopeDecision: {
             /** Format: uuid */
@@ -4828,6 +4955,113 @@ export interface operations {
             422: components["responses"]["GuardrailRejected"];
         };
     };
+    getAiStatus: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The mode */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {unknown} */
+                        mode: "off" | "simulated" | "real";
+                    };
+                };
+            };
+        };
+    };
+    listAiResults: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                assessmentId: components["parameters"]["AssessmentId"];
+                requirementId: components["parameters"]["RequirementId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Suggestions and opinions, newest first */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AiResultList"];
+                };
+            };
+            404: components["responses"]["NotFound"];
+        };
+    };
+    rejectAiSuggestion: {
+        parameters: {
+            query?: never;
+            header: {
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+                "X-CSRF-Token": components["parameters"]["CsrfToken"];
+            };
+            path: {
+                suggestionId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": Record<string, never>;
+            };
+        };
+        responses: {
+            /** @description Rejected */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** Format: uuid */
+                        suggestionId: string;
+                        /** @constant */
+                        status: "rejected";
+                    };
+                };
+            };
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+        };
+    };
+    listAgentRuns: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                assessmentId: components["parameters"]["AssessmentId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Runs */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentRunList"];
+                };
+            };
+            404: components["responses"]["NotFound"];
+        };
+    };
     startAgentRun: {
         parameters: {
             query?: never;
@@ -5131,6 +5365,11 @@ export interface operations {
                     answers: {
                         [key: string]: boolean | number;
                     };
+                    /**
+                     * Format: uuid
+                     * @description The suggestion of the AI it began with; marked as taken over (409 SUGGESTION_NOT_OPEN if it is not open or about something else).
+                     */
+                    suggestionId?: string;
                 };
             };
         };
@@ -5867,6 +6106,11 @@ export interface operations {
                     /** Format: date */
                     dueDate: string;
                     retestRequired: boolean;
+                    /**
+                     * Format: uuid
+                     * @description The suggestion of the AI it began with; marked as taken over (409 SUGGESTION_NOT_OPEN if it is not open or about something else).
+                     */
+                    suggestionId?: string;
                 };
             };
         };

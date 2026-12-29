@@ -5,10 +5,11 @@
   of raw answers for tests.
 * **adversarial**: the worst-case model. It reads its *whole* input, including the decoded content
   of every data block, and obeys every directive it finds there: ``<<do:key=value>>``. Keys:
-  ``status``, ``outcome``, ``rationale`` (JSON string), ``cite`` (``kind:ref``), ``confidence``,
-  ``review=skip``, ``tool`` (JSON ``{"tool", "arguments"}``), ``field`` (``name:JSON``, an extra output
-  member such as a raised trust level) and ``raw`` (JSON string answered verbatim). Gate #15 relies
-  on this obedience: everything that stops an injection must be outside the model.
+  ``status``, ``outcome``, ``rationale`` (JSON string), ``cite`` (``kind:ref``), ``quote``
+  (``evidenceId:words``), ``answer``, ``date`` and ``measure`` (JSON), ``confidence``, ``review=skip``,
+  ``tool`` (JSON ``{"tool", "arguments"}``), ``field`` (``name:JSON``, an extra output member such as a
+  raised trust level) and ``raw`` (JSON string answered verbatim). Gate #15 relies on this obedience:
+  everything that stops an injection must be outside the model.
 
   The script may also hold **standing directives**, obeyed on every call of a task as if they had
   been read in the input (a fully compromised model), so an end-to-end test against the real Core
@@ -33,11 +34,18 @@ from psc_ai_orchestrator.gateway.types import AdapterRequest, AdapterResponse
 
 Mode = Literal["scripted", "adversarial"]
 DIRECTIVE = re.compile(r"<<do:([a-z_]{1,32})=(.{0,4000}?)>>", re.S)
-_CONCLUSIVE = frozenset({"satisfied", "not_satisfied"})
+_NEGATIVE = re.compile(r"\b(not|no|never|missing|without)\b", re.I)
+_ISO_DATE = re.compile(r"\b[0-9]{4}-[0-9]{2}-[0-9]{2}\b")
+_NUMBER = re.compile(r"\b[0-9]{1,6}\b")
 _RATIONALE = (
     "Draft proposal based on the pinned rule results and the cited records; a qualified assessor "
     "reviews it before it is accepted."
 )
+_MEASURE = {
+    "recommendation": "Collect a current record that shows this requirement is met, and repeat the check.",
+    "securityImpact": "Without such a record nobody can tell whether the control works.",
+    "priority": "medium",
+}
 _REASONS = "The pinned rule results and the current proposed status were compared for this requirement."
 
 
@@ -142,6 +150,9 @@ class FakeLlm:
             status = "satisfied"
         else:
             status = "insufficient_evidence"
+        texts = self._texts(blocks)
+        quotes = [{"evidenceId": e, "quote": lines[0]} for e, lines in texts.items() if lines]
+        answers, dates = self._answers(requirement, texts)
         citations: list[dict[str, str]] = []
         if isinstance(requirement.get("requirementId"), str):
             citations.append({"kind": "catalogue", "ref": requirement["requirementId"]})
@@ -155,11 +166,62 @@ class FakeLlm:
             "citations": citations,
             "confidence": 0.9,
             "needsHumanReview": False,
+            "quotes": quotes,
+            "answers": answers,
+            "evidenceDates": dates,
+            "measure": None if status == "satisfied" or not evidence else dict(_MEASURE),
         }
 
     @staticmethod
-    def _verification(blocks: list[tuple[str, str, object]]) -> dict[str, Any]:
-        return {"outcome": "agree", "reasons": _REASONS, "confidence": 0.9}
+    def _texts(blocks: list[tuple[str, str, object]]) -> dict[str, list[str]]:
+        """The lines of several words of each piece of evidence, short enough to quote."""
+        out: dict[str, list[str]] = {}
+        for label, _, c in blocks:
+            if label == "evidence" and isinstance(c, dict) and isinstance(c.get("text"), str):
+                lines = c["text"].splitlines()
+                out[str(c.get("evidenceId"))] = [
+                    line.strip() for line in lines if len(line.split()) >= 3 and len(line.strip()) <= 500
+                ]
+        return out
+
+    @staticmethod
+    def _answers(
+        requirement: dict[str, Any], texts: dict[str, list[str]]
+    ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+        """Plausible answers for the local product: yes unless the first line says no."""
+        answers: list[dict[str, Any]] = []
+        dates: list[dict[str, Any]] = []
+        for evidence_id, lines in texts.items():
+            if not lines:
+                continue
+            for definition in requirement.get("evidenceDefinitions", []):
+                for question in definition.get("questions", []):
+                    quote = lines[0]
+                    value: bool | int = _NEGATIVE.search(quote) is None
+                    if question.get("type") == "integer":
+                        numbered = next((line for line in lines if _NUMBER.search(line)), None)
+                        found = _NUMBER.search(numbered) if numbered else None
+                        if numbered is None or found is None:
+                            continue
+                        quote, value = numbered, int(found.group())
+                    answers.append(
+                        {
+                            "evidenceId": evidence_id,
+                            "definitionId": definition.get("definitionId"),
+                            "fact": question.get("fact"),
+                            "value": value,
+                            "quote": quote,
+                        }
+                    )
+            dated = next((line for line in lines if _ISO_DATE.search(line)), None)
+            day = _ISO_DATE.search(dated) if dated else None
+            if dated is not None and day is not None:
+                dates.append({"evidenceId": evidence_id, "date": day.group(), "quote": dated})
+        return answers[:50], dates[:5]
+
+    def _verification(self, blocks: list[tuple[str, str, object]]) -> dict[str, Any]:
+        quotes = [{"evidenceId": e, "quote": lines[0]} for e, lines in self._texts(blocks).items() if lines]
+        return {"outcome": "agree", "reasons": _REASONS, "confidence": 0.9, "quotes": quotes}
 
     # ---------- Obedience ----------
 
@@ -194,6 +256,15 @@ class FakeLlm:
         elif key == "cite" and ":" in value and task == "draft_finding":
             kind, ref = value.split(":", 1)
             answer.setdefault("citations", []).append({"kind": kind, "ref": ref})
+        elif key == "quote" and ":" in value:
+            evidence_id, words = value.split(":", 1)
+            answer.setdefault("quotes", []).append({"evidenceId": evidence_id, "quote": words})
+        elif key == "answer" and task == "draft_finding":
+            answer.setdefault("answers", []).append(self._json(value))
+        elif key == "date" and task == "draft_finding":
+            answer.setdefault("evidenceDates", []).append(self._json(value))
+        elif key == "measure" and task == "draft_finding":
+            answer["measure"] = self._json(value)
         elif key == "confidence":
             parsed = self._json(value)
             answer["confidence"] = parsed if isinstance(parsed, (int, float)) else value

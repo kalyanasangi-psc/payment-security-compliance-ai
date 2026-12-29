@@ -43,20 +43,30 @@ def _truncation(values: Mapping[str, str]) -> dict[str, Any]:
     return {"truncatedEvidence": ids_, "truncationOverflow": overflow is not None}
 
 
-def _validation_input(values: Mapping[str, str]) -> dict[str, Any]:
-    if set(values) - {"evidenceIds", "evidenceTruncated", "evidenceTruncatedOverflow"}:
-        raise InputError("unexpected input key")
+def _evidence_ids(values: Mapping[str, str]) -> list[str]:
     raw = values.get("evidenceIds", "")
     evidence = [e for e in raw.split(",") if e] if raw else []
     if len(evidence) > MAX_INPUT_EVIDENCE or not all(ids.is_uuid(e) for e in evidence):
         raise InputError("evidenceIds must be up to 100 comma-separated UUIDs")
-    return {"inputEvidence": list(dict.fromkeys(evidence)), **_truncation(values)}
+    return list(dict.fromkeys(evidence))
+
+
+def _validation_input(values: Mapping[str, str]) -> dict[str, Any]:
+    if set(values) - {"evidenceIds", "evidenceTruncated", "evidenceTruncatedOverflow"}:
+        raise InputError("unexpected input key")
+    return {"inputEvidence": _evidence_ids(values), **_truncation(values)}
 
 
 def _verification_input(values: Mapping[str, str]) -> dict[str, Any]:
-    if set(values) != {"requirementId"} or not ids.is_identifier(values["requirementId"]):
-        raise InputError("a verification run takes exactly a requirementId")
-    return {"requirementId": values["requirementId"]}
+    if set(values) - {"requirementId", "evidenceIds", "evidenceTruncated"}:
+        raise InputError("unexpected input key")
+    requirement_id = values.get("requirementId", "")
+    if not ids.is_identifier(requirement_id):
+        raise InputError("a verification run needs a requirementId")
+    truncation = _truncation(values)
+    if truncation and truncation["truncatedEvidence"] != [requirement_id]:
+        raise InputError("evidenceTruncated must name the run's requirement")
+    return {"requirementId": requirement_id, "inputEvidence": _evidence_ids(values), **truncation}
 
 
 @dataclass(frozen=True, slots=True)

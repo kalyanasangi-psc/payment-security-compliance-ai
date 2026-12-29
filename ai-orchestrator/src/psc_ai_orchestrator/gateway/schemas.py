@@ -4,9 +4,9 @@ from __future__ import annotations
 
 from typing import Annotated, Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints
+from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt, StringConstraints
 
-from psc_ai_orchestrator.core.models import Citation, FindingStatus
+from psc_ai_orchestrator.core.models import Citation, Fact, FindingStatus, Identifier, Quote, Uuid
 
 
 class ToolRequest(BaseModel):
@@ -19,6 +19,31 @@ class ToolRequest(BaseModel):
     arguments: dict[str, Any] = Field(default_factory=dict)
 
 
+class Answer(BaseModel):
+    """A suggested answer to one question of the pack about one piece of evidence."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True, regex_engine="python-re")
+    evidenceId: Uuid
+    definitionId: Identifier
+    fact: Fact
+    value: StrictBool | StrictInt
+    quote: str = Field(min_length=1, max_length=500)
+
+
+class EvidenceDate(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True, regex_engine="python-re")
+    evidenceId: Uuid
+    date: Annotated[str, StringConstraints(pattern=r"^[0-9]{4}-[0-9]{2}-[0-9]{2}$")]
+    quote: str = Field(min_length=1, max_length=500)
+
+
+class Measure(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True, regex_engine="python-re")
+    recommendation: str = Field(min_length=1, max_length=4000)
+    securityImpact: str = Field(min_length=1, max_length=2000)
+    priority: Literal["critical", "high", "medium", "low"]
+
+
 class DraftFinding(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True, regex_engine="python-re")
     proposedStatus: FindingStatus
@@ -26,6 +51,10 @@ class DraftFinding(BaseModel):
     citations: list[Citation] = Field(default_factory=list, max_length=20)
     confidence: float = Field(ge=0.0, le=1.0)
     needsHumanReview: bool = False
+    quotes: list[Quote] = Field(default_factory=list, max_length=20)
+    answers: list[Answer] = Field(default_factory=list, max_length=50)
+    evidenceDates: list[EvidenceDate] = Field(default_factory=list, max_length=5)
+    measure: Measure | None = None
     toolRequests: list[ToolRequest] = Field(default_factory=list, max_length=3)
 
 
@@ -34,6 +63,7 @@ class VerificationReview(BaseModel):
     outcome: Literal["agree", "disagree", "insufficient"]
     reasons: str = Field(min_length=1, max_length=4000)
     confidence: float = Field(ge=0.0, le=1.0)
+    quotes: list[Quote] = Field(default_factory=list, max_length=20)
     toolRequests: list[ToolRequest] = Field(default_factory=list, max_length=3)
 
 

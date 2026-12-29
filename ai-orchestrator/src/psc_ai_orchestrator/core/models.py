@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator
+from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt, StringConstraints, field_validator
 
 Identifier = Annotated[
     str, StringConstraints(pattern=r"^(?![Aa][Rr][Nn]:)[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$")
@@ -29,6 +29,13 @@ class _Strict(BaseModel):
 class Citation(_Strict):
     kind: Literal["evidence", "catalogue", "knowledge", "rule_evaluation"]
     ref: Identifier
+
+
+class Quote(_Strict):
+    """Words of a piece of evidence, unchanged; Core looks them up again."""
+
+    evidenceId: Uuid
+    quote: str = Field(min_length=1, max_length=500)
 
 
 class GetRequirementInput(_Strict):
@@ -59,6 +66,7 @@ class GetApplicableRequirementsInput(_Strict):
 class GetEvidenceInput(_Strict):
     evidenceId: Uuid
     version: int | None = Field(default=None, ge=1, le=100000)
+    page: int | None = Field(default=None, ge=1, le=200)
 
 
 class ValidateComplianceRuleInput(_Strict):
@@ -85,11 +93,61 @@ class SaveDraftFindingInput(_Strict):
     proposedStatus: FindingStatus
     rationale: str = Field(min_length=1, max_length=4000)
     citations: list[Citation] = Field(max_length=20)
+    quotes: list[Quote] | None = Field(default=None, max_length=20)
+
+
+Fact = Annotated[str, StringConstraints(pattern=r"^[a-z][a-z0-9_]{0,63}$")]
+
+
+class SuggestedAnswer(_Strict):
+    fact: Fact
+    value: StrictBool | StrictInt
+    quote: str = Field(min_length=1, max_length=500)
+
+
+class SuggestedDate(_Strict):
+    date: Annotated[str, StringConstraints(pattern=r"^[0-9]{4}-[0-9]{2}-[0-9]{2}$")]
+    quote: str = Field(min_length=1, max_length=500)
+
+
+class SaveAnswerSuggestionInput(_Strict):
+    requirementId: Identifier
+    evidenceId: Uuid
+    evidenceVersion: int
+    definitionId: Identifier
+    answers: list[SuggestedAnswer] = Field(min_length=1, max_length=50)
+    evidenceDate: SuggestedDate | None = None
+
+
+class ProposeRemediationInput(_Strict):
+    requirementId: Identifier
+    recommendation: str = Field(min_length=1, max_length=4000)
+    securityImpact: str = Field(min_length=1, max_length=2000)
+    priority: Literal["critical", "high", "medium", "low"]
+
+
+class RecordAiCallInput(_Strict):
+    """What one model call used: counts, versions and its outcome, never a prompt or an answer."""
+
+    requirementId: Identifier | None
+    task: str
+    model: str
+    modelVersion: str
+    promptVersion: str
+    promptDigest: str
+    tokensIn: int
+    tokensOut: int
+    costMicros: int
+    attempts: int
+    withheldUnits: int
+    latencyMs: int
+    outcome: str
 
 
 class ProposeVerificationResultInput(_Strict):
     outcome: Literal["agree", "disagree", "insufficient"]
     reasons: str = Field(min_length=1, max_length=4000)
+    quotes: list[Quote] | None = Field(default=None, max_length=20)
 
 
 class RequestHumanReviewInput(_Strict):
@@ -120,6 +178,19 @@ class TestingProcedure(_Strict):
     procedureTypes: list[str]
 
 
+class EvidenceQuestion(_Strict):
+    fact: str
+    type: Literal["boolean", "integer"]
+    text: str
+
+
+class EvidenceDefinition(_Strict):
+    definitionId: str
+    title: str
+    validityDays: int
+    questions: list[EvidenceQuestion]
+
+
 class Requirement(_Strict):
     packId: str
     packVersion: str
@@ -130,6 +201,8 @@ class Requirement(_Strict):
     critical: bool
     assessable: bool
     testingProcedures: list[TestingProcedure]
+    text: str | None  # the standard's wording, only where the pack's licence permits it
+    evidenceDefinitions: list[EvidenceDefinition]
 
 
 class RequirementStatus(_Strict):
@@ -139,6 +212,7 @@ class RequirementStatus(_Strict):
     applicability: str
     evidenceValidation: str
     finding: str
+    proposedFinding: str | None  # waits for an assessor
     approval: str
 
 
@@ -147,10 +221,15 @@ class ApplicableRequirements(_Strict):
     nextCursor: str | None
 
 
+class Excerpt(_Strict):
+    page: int
+    pages: int
+    text: str
+
+
 class EvidenceContent(_Strict):
     ref: str
-    # Always empty in Phase 1 (contract maxItems 0); excerpts arrive with retrieval.
-    excerpts: list[str] = Field(max_length=0)
+    excerpts: list[Excerpt] = Field(max_length=1)  # the page asked for
 
 
 class Evidence(_Strict):
@@ -194,6 +273,14 @@ class VerificationRecorded(_Strict):
 
 class ReviewRequested(_Strict):
     reviewId: Uuid
+
+
+class SuggestionSaved(_Strict):
+    suggestionId: Uuid
+
+
+class AiCallRecorded(_Strict):
+    recorded: bool
 
 
 class RunCompleted(_Strict):

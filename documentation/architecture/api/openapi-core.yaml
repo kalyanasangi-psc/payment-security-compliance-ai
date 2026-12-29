@@ -2924,7 +2924,7 @@ components:
               definitionId: { type: [string, 'null'] }
               content:
                 type: object
-                description: 'Per kind: answers (answers, evidenceDate); measure (recommendation, securityImpact, priority); judgement (proposedStatus, rationale, verdict, resultingValue, quotes); second_opinion (outcome, reasons, quotes).'
+                description: 'Per kind: answers (answers, evidenceDate); measure (recommendation, securityImpact, priority); judgement (proposedStatus, rationale, verdict, resultingValue, quotes); second_opinion (outcome, finding it is about, reasons, quotes).'
                 properties:
                   answers:
                     type: array
@@ -2953,6 +2953,7 @@ components:
                   verdict: { enum: [allowed, downgraded, escalated] }
                   resultingValue: { type: string }
                   outcome: { enum: [agree, disagree, insufficient] }
+                  finding: { type: string }
                   reasons: { type: string, maxLength: 4000 }
                   quotes: { type: array, maxItems: 20, items: { $ref: '#/components/schemas/AiQuote' } }
                 additionalProperties: false

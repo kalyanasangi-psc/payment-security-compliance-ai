@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { BrowserRouter, Link, Navigate, NavLink, Outlet, Route, Routes } from "react-router";
 import { ApiError, checkSession, onSessionChanged, onSessionEnded, showsMembership, signOut } from "./api/client";
 import { useLoad } from "./api/hooks";
+import { AiHelp } from "./screens/AiHelp";
 import { Assessment } from "./screens/Assessment";
 import { AssessmentLayout } from "./screens/AssessmentLayout";
 import { Assessments } from "./screens/Assessments";
@@ -28,6 +29,7 @@ import { Scope } from "./screens/Scope";
 import { SignIn } from "./screens/SignIn";
 import { UploadEvidence } from "./screens/UploadEvidence";
 import { may, SessionContext, type Membership, useMembership } from "./session";
+import { AiNotice, AiProvider } from "./ui/ai";
 import { label } from "./ui/labels";
 import { Failure, Load, ScreenTitle } from "./ui/parts";
 
@@ -100,7 +102,13 @@ function SignedIn({ onSignedOut }: { onSignedOut: () => void }) {
   return (
     <SessionContext value={active}>
       <Routes>
-        <Route element={<Frame onSignedOut={onSignedOut} />}>
+        <Route
+          element={
+            <AiProvider>
+              <Frame onSignedOut={onSignedOut} />
+            </AiProvider>
+          }
+        >
           <Route index element={<Navigate to="/organizations" replace />} />
           <Route path="organizations" element={<Organizations />} />
           <Route path="organizations/:organizationId" element={<OrganizationLayout />}>
@@ -118,6 +126,7 @@ function SignedIn({ onSignedOut }: { onSignedOut: () => void }) {
               <Route path="requests" element={<Requests />} />
               <Route path="requests/new" element={<NewRequest />} />
               <Route path="evidence/:evidenceId" element={<EvidenceRecord />} />
+              <Route path="ai" element={<AiHelp />} />
               <Route path="gaps" element={<Gaps />} />
               <Route path="gaps/:findingId/measure" element={<NewMeasure />} />
               <Route path="measures/:remediationId" element={<Measure />} />
@@ -177,6 +186,7 @@ function Frame({ onSignedOut }: { onSignedOut: () => void }) {
         <button type="button" onClick={() => void leave()}>
           Sign out
         </button>
+        <AiNotice />
       </header>
       <main id="content" tabIndex={-1}>
         {error && <Failure error={error} />}

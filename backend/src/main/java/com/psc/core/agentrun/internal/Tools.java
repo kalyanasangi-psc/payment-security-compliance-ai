@@ -84,6 +84,8 @@ class Tools {
   private final VersionLookup versions;
   private final PackCatalogue catalogue;
   private final RequirementStatuses statuses;
+  private static final String ESCALATED = "assessor_review_required";
+
   private final AiProposals proposals;
   private final EvidenceFacts evidence;
   private final EvidenceRecords records;
@@ -198,6 +200,8 @@ class Tools {
     if (input.path("page").has("cursor")) {
       offset = cursor(input.path("page").path("cursor").asString());
     }
+    Map<String, RequirementStatuses.Conclusion> conclusions =
+        statuses.conclusions(c.version().versionId());
     List<Map<String, Object>> all = new ArrayList<>();
     for (Map<String, Object> row :
         statuses.export(c.version().versionId(), c.version().versionNo())) {
@@ -209,6 +213,7 @@ class Tools {
         item.put("applicability", row.get("applicability"));
         item.put("evidenceValidation", row.get("evidenceValidation"));
         item.put("finding", row.get("finding"));
+        item.put("proposedFinding", awaiting(row, conclusions));
         item.put("approval", row.get("approval"));
         all.add(item);
       }
@@ -225,6 +230,30 @@ class Tools {
                 .encodeToString(("o:" + to).getBytes(StandardCharsets.US_ASCII))
             : null);
     return new Result(PLATFORM, data, null);
+  }
+
+  /** The conclusion that waits for an assessor, or null: what a second opinion is about. */
+  private static String awaiting(
+      Map<String, Object> row, Map<String, RequirementStatuses.Conclusion> conclusions) {
+    RequirementStatuses.Conclusion latest =
+        conclusions.get(String.valueOf(row.get("requirementId")));
+    return ESCALATED.equals(row.get("finding"))
+            && latest != null
+            && ESCALATED.equals(latest.resultingValue())
+            && !ESCALATED.equals(latest.proposedValue())
+        ? latest.proposedValue()
+        : null;
+  }
+
+  /** The finding of a requirement as a second opinion sees it. */
+  private String findingInQuestion(Call c, String requirementId) {
+    Map<String, Object> row =
+        statuses.export(c.version().versionId(), c.version().versionNo()).stream()
+            .filter(r -> requirementId.equals(r.get("requirementId")))
+            .findFirst()
+            .orElseThrow(ApiException::notFound);
+    String awaiting = awaiting(row, statuses.conclusions(c.version().versionId()));
+    return awaiting != null ? awaiting : String.valueOf(row.get("finding"));
   }
 
   private Result getEvidence(Call c) {
@@ -490,7 +519,15 @@ class Tools {
         "second_opinion",
         null,
         null,
-        Map.of("outcome", outcome, "reasons", reasons, "quotes", quotes));
+        Map.of(
+            "outcome",
+            outcome,
+            "finding",
+            findingInQuestion(c, requirementId),
+            "reasons",
+            reasons,
+            "quotes",
+            quotes));
     Map<String, Object> data = new LinkedHashMap<>();
     data.put("verificationId", id.toString());
     data.put("outcome", outcome);
