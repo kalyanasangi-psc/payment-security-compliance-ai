@@ -107,6 +107,7 @@ def build_world(ca: TestCa | None = None) -> World:
     other_review = core.add_review(b.version, "ai_review_request", "SDS-1.3")
     core.declare(a.version, "environment.stores_demo_data", True)
     placeholders = {
+        "chatMessage": core.say(a.version, "We store demo data"),
         "otherTenantMessage": core.say(b.version, "We store demo data"),
         "requirement": "SDS-1.3",
         "ownEvidence": own.evidence_id,

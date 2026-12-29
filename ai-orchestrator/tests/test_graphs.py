@@ -204,7 +204,7 @@ def test_start_and_resume_refusals(world: World) -> None:
                 "TOKEN_NOT_FOR_RUN",
             ),
             (
-                lambda: manager.start(run.thread_id, "discovery", "0.2.0", version, {}, token),
+                lambda: manager.start(run.thread_id, "remediation", "0.2.0", version, {}, token),
                 400,
                 "GRAPH_NOT_SUPPORTED",
             ),

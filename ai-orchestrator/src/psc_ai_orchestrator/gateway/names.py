@@ -1,9 +1,9 @@
 """Short names instead of ids for everything a model reads.
 
 The model gets ``evidence-1`` or ``message-2`` where the platform has a UUID. A name is easier to repeat
-without a mistake, says nothing about the database, and never looks like something else: about 1 in 750 UUIDs holds
-digits that DLP takes for a card number and cuts out. Names belong to one call; in the answer they become
-the ids again, in the members that hold ids only, before the answer is checked.
+without a mistake, says nothing about the database, and never looks like something else: about 1 in 750
+UUIDs holds digits that DLP takes for a card number and cuts out. Names belong to one
+call; in the answer they become the ids again, in the members that hold ids only, before it is checked.
 """
 
 from __future__ import annotations

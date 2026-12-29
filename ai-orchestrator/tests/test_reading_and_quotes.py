@@ -200,15 +200,21 @@ def test_nothing_of_a_refused_draft_is_suggested(
     assert not [s for s in world.core.suggestions if s["kind"] == "measure" and s["requirementId"] == RID]
 
 
-def test_an_id_like_a_card_number_leaves_the_task_to_a_person() -> None:
+def test_an_id_like_a_card_number_no_longer_hides_evidence_from_the_model() -> None:
     world = build_world()
     record = world.core.add_evidence(
         world.a.version, [RID], {}, evidence_id="afe3002f-7250-4a9d-8cd4-904882521023"
     )
-    script = {"proposedStatus": "satisfied"}
-    _, thread = _validate(world, script, evidence=[record.evidence_id])
-    assert _finding(world, thread)["proposedStatus"] == "assessor_review_required"
-    assert _reasons(world, thread)
+    script = {
+        "proposedStatus": "satisfied",
+        "quotes": [{"evidenceId": record.evidence_id, "quote": WORDS}],
+    }
+    harness, thread = _validate(world, script, evidence=[record.evidence_id])
+    sent = "\n".join(m.text for p in harness.payloads for m in p.request.messages)
+    assert "evidence-1" in sent and "[REDACTED" not in sent and record.evidence_id not in sent
+    finding = _finding(world, thread)
+    assert finding["proposedStatus"] == "satisfied"  # Core sends it to an assessor (G16)
+    assert record.evidence_id in str(finding["citations"])
 
 
 def test_a_gap_gets_a_suggested_measure_and_a_met_requirement_none(world: World) -> None:
@@ -261,7 +267,7 @@ def test_every_model_call_is_reported_with_its_cost_and_without_text(world: Worl
     reported = [c for c in world.core.model_calls if c["runId"] == run_id]
     assert len(reported) == len(harness.trace.records()) == 6
     call = next(c for c in reported if c["requirementId"] == RID)
-    assert call["promptVersion"] == "draft_finding@2.0.0" and call["outcome"] == "ok"
+    assert call["promptVersion"] == "draft_finding@2.1.0" and call["outcome"] == "ok"
     assert call["tokensIn"] > 0 and call["costMicros"] == 0  # the simulated model is free
     assert "review" not in json.dumps(call).replace("draft_finding", "")
 

@@ -1,9 +1,11 @@
 """Everything that would leave for Anthropic, recorded where the provider's own library sends it
-(ADR-0004 amendment 2): requirement text, cleaned evidence text and rule results, and nothing else."""
+(ADR-0004 amendment 2): requirement text, cleaned evidence text, chat messages, answers people confirmed
+and rule results, and nothing else."""
 
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 from typing import Any
 
@@ -21,7 +23,19 @@ from psc_ai_orchestrator.gateway.render import data_blocks
 from psc_ai_orchestrator.gateway.types import AdapterMessage, AdapterRequest
 
 RID = "SDS-1.3"
-BLOCKS = {"requirement", "today", "evidence", "rule_results", "requirement_status"}
+BLOCKS = {
+    "requirement",
+    "today",
+    "evidence",
+    "rule_results",
+    "requirement_status",
+    "questions",
+    "known_facts",
+    "chat_message",
+    "proposal",
+    "confirmed_facts",
+}
+_UUID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
 
 
 class Recorder:
@@ -59,7 +73,7 @@ class Recorder:
 
 
 def _record(world: World) -> tuple[list[httpx2.Request], list[str]]:
-    """Both workflows with the real library; the requests, and what must not be in them."""
+    """All workflows with the real library; the requests, and what must not be in them."""
     recorder = Recorder()
     client = anthropic.Anthropic(
         api_key="test-only",
@@ -73,8 +87,17 @@ def _record(world: World) -> tuple[list[httpx2.Request], list[str]]:
     secret = [tenant.tenant_id, tenant.product_id, tenant.version.version_id, tenant.version.assessment_id]
     secret += [tenant.manager.user_id, tenant.manager.membership_id]
     try:
-        for graph, subject in (("validation_gaps", None), ("verification", RID)):
-            run, handle = harness.start(tenant, graph, {"evidenceIds": evidence}, subject=subject)
+        for graph, subject in (
+            ("validation_gaps", None),
+            ("verification", RID),
+            ("discovery", None),
+            ("scoping_applicability", None),
+        ):
+            if graph == "scoping_applicability":
+                for status in tenant.version.statuses.values():
+                    status.applicability, status.set_by = "undetermined", None
+            given = {} if graph == "scoping_applicability" else {"evidenceIds": evidence}
+            run, handle = harness.start(tenant, graph, given, subject=subject)
             assert handle.status in ("completed", "interrupted")
             secret += [run.run_id, run.thread_id, world.core.mint(run)]
     finally:
@@ -105,9 +128,16 @@ def test_only_the_agreed_data_leaves(world: World) -> None:
         "organization": "Blue River Payments",
     }
     record.provenance.update(hidden)
+    said = world.core.say(world.a.version, f"The vault stores demo data: yes. Old card {pan}")
+    world.core.declare(world.a.version, "component.stores_demo_data", True, "Card vault")
     sent, secret = _record(world)
+    secret += [said, *world.placeholders.values()]
+    secret.remove(world.placeholders["requirement"])
+    secret.remove(world.placeholders["concludedRequirement"])
     text = _everything(sent)
     assert "The yearly key review was performed." in text  # it did read the evidence
+    assert "The vault stores demo data" in text and "Card vault" in text  # and the chat and the answers
+    assert not _UUID.search(text)  # short names, no ids at all
     for value in [*secret, pan, "Jane", "jane@", "Blue River", "Blue-River", "blue-river", ".pdf"]:
         assert value not in text, value
     for request in sent:

@@ -66,7 +66,7 @@ def test_system_role_is_the_pinned_prompt_and_data_is_delimited_in_the_user_role
     user = request.messages[0].text
     assert user.count("<data ") == 1 and user.count("</data>") == 1  # no breakout
     assert data_blocks(user)[0][2] == {"sourceResource": hostile}
-    assert response.prompt_version == "draft_finding@2.0.0"
+    assert response.prompt_version == "draft_finding@2.1.0"
     raw = (prompts.system("draft_finding").text).encode()
     assert response.prompt_digest == hashlib.sha256(raw).hexdigest()
 
@@ -204,7 +204,7 @@ def test_trace_records_identifiers_only() -> None:
     gateway.complete(_request(Data("evidence", "untrusted_tenant_content", {"x": marker})), DraftFinding)
     (record,) = gateway.trace.records()
     assert marker not in json.dumps(record.__repr__())
-    assert record.outcome == "ok" and record.prompt_version == "draft_finding@2.0.0"
+    assert record.outcome == "ok" and record.prompt_version == "draft_finding@2.1.0"
 
 
 def test_bedrock_is_disabled_until_b03() -> None:
@@ -223,6 +223,6 @@ def test_prompt_files_are_clean_for_dlp() -> None:
     from psc_dlp import scan_text
 
     registry = PromptRegistry()
-    for task in ("draft_finding", "verification_review"):
+    for task in ("draft_finding", "verification_review", "discovery", "justification"):
         assert scan_text(registry.system(task).text).outcome == "clean"
-    assert len(registry.digests()) == 5
+    assert len(registry.digests()) == 9

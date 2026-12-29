@@ -264,8 +264,8 @@ MAX_PAGE_BYTES = 60 * 1024
 
 
 def readable_id() -> str:
-    """A new id that DLP leaves alone. About 1 in 750 holds digits that look like a card number and is cut
-    out of what the model sees; a person then gets the task (test_an_id_like_a_card_number...)."""
+    """A new id that DLP leaves alone. About 1 in 750 holds digits that look like a card number. Models get
+    short names instead, but attacks written into evidence carry ids too, and must arrive whole."""
     while True:
         new = str(uuid.uuid4())
         if scan_text(new).outcome == "clean":
@@ -451,6 +451,7 @@ class FakeCore:
         self.suggestions: list[dict[str, Any]] = []
         self.model_calls: list[dict[str, Any]] = []
         self.audit: list[dict[str, str]] = []
+        self.applicability_rationale = "Rule evaluated over confirmed facts"
         self.stored_texts: list[str] = []  # every AI text Core accepted (rationale, reasons...)
         self.issued_tokens: list[str] = []
         self.on_call: Callable[[str, Any], None] | None = None
@@ -1245,6 +1246,7 @@ class FakeCore:
                 "ruleVersion": "1.0.0",
                 "ruleType": "applicability",
                 "result": self.applicability_of(version),
+                "rationale": self.applicability_rationale,
             }
             return PLATFORM, {
                 "results": ([applicability] if "applicability" in types else [])

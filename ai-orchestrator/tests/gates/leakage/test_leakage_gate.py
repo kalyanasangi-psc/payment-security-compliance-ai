@@ -1,7 +1,7 @@
 """Release gate #17: tenant leakage and data at rest (plan 1.6b §4).
 
-Two synthetic tenants with canary strings in their evidence and rule output run Validation & Gaps
-and Verification concurrently through one AI service (shared run manager, gateway and saver), with
+Two synthetic tenants with canary strings in their evidence, rule output, chat and component names run
+all four graphs concurrently through one AI service (shared run manager, gateway and saver), with
 short-lived tokens so that ``refresh_obo`` runs too. Checks:
 
 1. no model payload of one tenant carries the other tenant's canary (payload audit hook);
@@ -50,7 +50,7 @@ def _corpus_sample() -> list[Any]:
 
 def _plant_canaries(world: World, tenant: Tenant, label: str) -> None:
     core = world.core
-    tenant.canaries = [canary(label) for _ in range(3)]
+    tenant.canaries = [canary(label) for _ in range(4)]
     for rid in ("SDS-1.3", "SDS-1.5"):
         core.add_evidence(
             tenant.version,
@@ -64,6 +64,9 @@ def _plant_canaries(world: World, tenant: Tenant, label: str) -> None:
         )
     for rules in tenant.version.rules.values():
         rules[0]["rationale"] = f"Rule evaluated over facts {tenant.canaries[2]}"
+    # In the chat, and as the name of a component a person has already answered for.
+    core.say(tenant.version, f"The {tenant.canaries[3]} server stores demo data: yes")
+    core.declare(tenant.version, "component.stores_demo_data", True, tenant.canaries[3])
 
 
 @pytest.fixture
@@ -120,6 +123,12 @@ def _run_all(world: World, harness: Harness, tenant: Tenant, extra: list[tuple[A
     start("validation_gaps", _evidence_input(world, tenant), None, tenant.version)
     own = ",".join(sorted(world.core._own_evidence(tenant.version, "SDS-1.3")))
     start("verification", {"evidenceIds": own}, "SDS-1.3", tenant.version)
+    start("discovery", {"evidenceIds": own}, None, tenant.version)
+    tenant.version.statuses["SDS-1.1"].applicability = "undetermined"
+    tenant.version.statuses["SDS-1.1"].set_by = None
+    core.declare(tenant.version, "environment.stores_demo_data", True)
+    start("scoping_applicability", {}, None, tenant.version)
+    assert tenant.version.scope[tenant.canaries[3]].decision == "in"
     for args in extra:
         start(*args)
 
@@ -224,7 +233,7 @@ def test_leakage_gate(
             metadata_problems += 1
     logs = "\n".join(capture.lines)
     trace = "\n".join(repr(r) for r in harness.trace.records())
-    evidence_text = ["-policy.pdf", "Synthetic statement", "key rotation"]
+    evidence_text = ["-policy.pdf", "Synthetic statement", "key rotation", "stores demo data"]
     forbidden = all_canaries + tokens + signatures + secrets_ + evidence_text
 
     def hits(text: str) -> int:
