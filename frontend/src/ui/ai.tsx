@@ -153,7 +153,7 @@ export function usePolling(reload: (() => void) | undefined, milliseconds = 3000
 /** Starts a run of the AI. */
 export function StartRun(props: {
   assessmentId: string;
-  graph: "validation_gaps" | "verification";
+  graph: "validation_gaps" | "verification" | "discovery" | "scoping_applicability";
   requirementId?: string;
   text: string;
   done: () => void;
