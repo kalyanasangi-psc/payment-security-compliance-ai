@@ -2,9 +2,9 @@ package com.psc.core.identityaccess.internal;
 
 import com.psc.core.audit.AuditLog;
 import com.psc.core.audit.AuditOutcome;
-import com.psc.core.identityaccess.internal.crypto.EnvelopeEncryptor;
 import com.psc.core.identityaccess.internal.listener.AdminListener;
 import com.psc.core.identityaccess.internal.persistence.LoginRequestStore;
+import com.psc.core.shared.security.EnvelopeEncryptor;
 import com.psc.core.shared.security.OperatorContextHolder;
 import com.psc.core.shared.web.ProblemWriter;
 import jakarta.servlet.DispatcherType;

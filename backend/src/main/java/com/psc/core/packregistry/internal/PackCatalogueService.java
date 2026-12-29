@@ -116,6 +116,20 @@ class PackCatalogueService implements PackCatalogue {
 
   @Override
   @Transactional(propagation = Propagation.MANDATORY)
+  public DiscoveryQuestions discovery(UUID packVersionId) {
+    integrity.require(packVersionId);
+    return queries.discovery(packVersionId);
+  }
+
+  @Override
+  @Transactional(propagation = Propagation.MANDATORY)
+  public List<Rule> rulesOfType(UUID packVersionId, String ruleType) {
+    integrity.require(packVersionId);
+    return queries.rules(packVersionId, null, ruleType);
+  }
+
+  @Override
+  @Transactional(propagation = Propagation.MANDATORY)
   public ReportBasis reportBasis(UUID packVersionId) {
     integrity.require(packVersionId);
     return queries.reportBasis(packVersionId);

@@ -1,7 +1,7 @@
 package com.psc.core.identityaccess.internal;
 
-import com.psc.core.identityaccess.internal.crypto.EnvelopeEncryptor;
 import com.psc.core.identityaccess.internal.persistence.LoginRequestStore;
+import com.psc.core.shared.security.EnvelopeEncryptor;
 import jakarta.servlet.http.Cookie;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;

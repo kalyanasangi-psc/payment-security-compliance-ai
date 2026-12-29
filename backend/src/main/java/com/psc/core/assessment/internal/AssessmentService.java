@@ -22,9 +22,11 @@ import com.psc.core.shared.security.TenantContext;
 import com.psc.core.shared.security.TenantContextHolder;
 import com.psc.core.shared.web.ApiException;
 import com.psc.core.tenancy.ProductDirectory;
+import com.psc.core.transition.CustomerFacts;
 import com.psc.core.transition.Guardrails;
 import com.psc.core.transition.RequirementStatuses;
 import com.psc.core.transition.RequirementStatuses.Counts;
+import com.psc.core.transition.RulePreviews;
 import com.psc.core.transition.VersionLookup;
 import com.psc.pack.semver.Semver;
 import java.util.ArrayList;
@@ -81,6 +83,8 @@ class AssessmentService {
   private final VersionLookup versions;
   private final EvidenceDirectory evidence;
   private final Remediations remediations;
+  private final RulePreviews rules;
+  private final CustomerFacts customer;
 
   AssessmentService(
       AssessmentStore store,
@@ -96,7 +100,9 @@ class AssessmentService {
       JsonMapper json,
       VersionLookup versions,
       EvidenceDirectory evidence,
-      Remediations remediations) {
+      Remediations remediations,
+      RulePreviews rules,
+      CustomerFacts customer) {
     this.store = store;
     this.packs = packs;
     this.products = products;
@@ -111,6 +117,8 @@ class AssessmentService {
     this.versions = versions;
     this.evidence = evidence;
     this.remediations = remediations;
+    this.rules = rules;
+    this.customer = customer;
   }
 
   // ---------- Reads ----------
@@ -627,6 +635,7 @@ class AssessmentService {
             "SCOPE_DECISION_HUMAN_OWNED",
             "A person's or an accepted decision for this component is not replaced by the AI");
       }
+      requireScopeRuleResult(row, componentRef, decision);
     }
     store
         .supersedeScopeDecision(row.versionId(), componentRef)
@@ -687,6 +696,46 @@ class AssessmentService {
             .filter(s -> s.id().equals(id))
             .findFirst()
             .orElseThrow());
+  }
+
+  /** The AI explains what the pack's scope rules say of confirmed facts; it never chooses. */
+  private void requireScopeRuleResult(VersionRow row, String component, String decision) {
+    String result =
+        rules.scopeOf(
+            versions.byId(row.versionId()).orElseThrow(ApiException::notFound), component);
+    if (!("in".equals(decision) ? "in_scope" : "investigate").equals(result)) {
+      audit.recordIndependently(
+          "proposeScopeDecision",
+          AuditOutcome.DENIED,
+          "assessment_version",
+          row.versionId().toString(),
+          Map.of("componentRef", component, "reasons", "AI_RESULT_NOT_FROM_RULES"));
+      throw ApiException.rejected(
+          "Rejected by compliance guardrails",
+          List.of(
+              Map.of(
+                  "code",
+                  "AI_RESULT_NOT_FROM_RULES",
+                  "message",
+                  "The decision does not follow from the pack's rules and the confirmed facts")));
+    }
+  }
+
+  /** Components with a scope decision in force. */
+  @Transactional(propagation = Propagation.MANDATORY)
+  Set<String> decidedComponents(UUID versionId) {
+    Set<String> decided = new java.util.HashSet<>();
+    store.liveScopeDecisions(versionId).forEach(s -> decided.add(s.componentRef()));
+    return decided;
+  }
+
+  /** Who declared facts about the component of a scope task (G15). */
+  @Transactional(propagation = Propagation.MANDATORY)
+  Set<UUID> scopeDeclarants(ReviewTasks.Task task) {
+    return store
+        .scopeDecision(UUID.fromString(task.subjectRef()))
+        .map(s -> customer.componentDeclarants(task.versionId(), s.componentRef()))
+        .orElse(Set.of());
   }
 
   /** What a reviewer of one of this module's tasks decides. */

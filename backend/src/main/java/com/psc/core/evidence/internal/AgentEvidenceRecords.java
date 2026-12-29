@@ -59,6 +59,12 @@ class AgentEvidenceRecords implements EvidenceRecords {
 
   @Override
   @Transactional(propagation = Propagation.MANDATORY)
+  public UUID currentVersion(UUID evidenceId, UUID assessmentId) {
+    return readings.currentVersion(evidenceId, assessmentId);
+  }
+
+  @Override
+  @Transactional(propagation = Propagation.MANDATORY)
   public UUID checkAnswers(
       UUID evidenceId,
       int evidenceVersion,

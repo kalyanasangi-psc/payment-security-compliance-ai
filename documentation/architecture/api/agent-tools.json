@@ -1812,73 +1812,245 @@
       "availability": "implemented"
     },
     {
-      "name": "save_customer_facts",
-      "mapsTo": "save_customer_facts",
-      "category": "propose",
-      "description": "Record extracted facts. Label, trust and verification state are assigned by Core (ai_inference or customer_declaration), never by the model; sources must belong to the assessment",
+      "name": "get_chat_messages",
+      "mapsTo": "get_chat_messages",
+      "category": "read",
+      "description": "The latest messages of the assessment's own chat, oldest first, as untrusted tenant content. Messages that cannot be read are left out",
       "permissions": [
-        "architecture:propose"
+        "chat:read"
       ],
-      "sideEffects": "appends customer_fact rows",
+      "sideEffects": "none",
       "idempotent": true,
       "humanApprovalRequired": false,
       "timeoutMs": 10000,
       "inputSchema": {
         "type": "object",
+        "required": [],
+        "properties": {},
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
         "required": [
-          "facts"
+          "messages",
+          "more"
         ],
         "properties": {
-          "facts": {
+          "messages": {
+            "type": "array",
+            "maxItems": 100,
+            "items": {
+              "type": "object",
+              "required": [
+                "messageId",
+                "role",
+                "text"
+              ],
+              "properties": {
+                "messageId": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "role": {
+                  "enum": [
+                    "person",
+                    "assistant"
+                  ]
+                },
+                "text": {
+                  "type": "string",
+                  "maxLength": 8000
+                },
+                "fact": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "maxLength": 128
+                },
+                "component": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "maxLength": 128
+                }
+              },
+              "additionalProperties": false
+            }
+          },
+          "more": {
+            "type": "boolean"
+          }
+        },
+        "additionalProperties": false
+      },
+      "errors": [
+        "NOT_FOUND",
+        "FORBIDDEN",
+        "INVALID_INPUT",
+        "QUOTA_EXCEEDED",
+        "CONFLICT"
+      ],
+      "aiCallable": true,
+      "perRunLimit": null,
+      "availability": "implemented"
+    },
+    {
+      "name": "get_customer_facts",
+      "mapsTo": "get_customer_facts",
+      "category": "read",
+      "description": "What the pack asks about the environment and its components, what is known, and what the scope rules say of each component's confirmed facts",
+      "permissions": [
+        "facts:read"
+      ],
+      "sideEffects": "none",
+      "idempotent": true,
+      "humanApprovalRequired": false,
+      "timeoutMs": 10000,
+      "inputSchema": {
+        "type": "object",
+        "required": [],
+        "properties": {},
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "required": [
+          "questions",
+          "componentsQuestion",
+          "environment",
+          "components"
+        ],
+        "properties": {
+          "questions": {
             "type": "array",
             "maxItems": 200,
             "items": {
               "type": "object",
               "required": [
-                "subjectRef",
-                "key",
-                "value",
-                "sources"
+                "fact",
+                "type",
+                "text"
               ],
               "properties": {
-                "subjectRef": {
+                "fact": {
                   "type": "string",
                   "maxLength": 128
                 },
-                "key": {
+                "type": {
+                  "enum": [
+                    "boolean",
+                    "integer"
+                  ]
+                },
+                "text": {
                   "type": "string",
-                  "pattern": "^[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)*$",
+                  "maxLength": 500
+                }
+              },
+              "additionalProperties": false
+            }
+          },
+          "componentsQuestion": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 500
+          },
+          "environment": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "fact",
+                "state",
+                "value"
+              ],
+              "properties": {
+                "fact": {
+                  "type": "string",
                   "maxLength": 128
+                },
+                "state": {
+                  "enum": [
+                    "missing",
+                    "to_confirm",
+                    "confirmed",
+                    "unknown",
+                    "contradiction"
+                  ]
                 },
                 "value": {
                   "type": [
-                    "string",
-                    "number",
                     "boolean",
+                    "integer",
                     "null"
                   ],
-                  "maxLength": 2000
+                  "description": "only for confirmed facts"
+                }
+              },
+              "additionalProperties": false
+            }
+          },
+          "components": {
+            "type": "array",
+            "maxItems": 50,
+            "items": {
+              "type": "object",
+              "required": [
+                "component",
+                "scopeResult",
+                "decided",
+                "facts"
+              ],
+              "properties": {
+                "component": {
+                  "type": "string",
+                  "maxLength": 200
                 },
-                "sources": {
+                "scopeResult": {
+                  "enum": [
+                    "in_scope",
+                    "investigate",
+                    "undetermined"
+                  ]
+                },
+                "decided": {
+                  "type": "boolean",
+                  "description": "a scope decision is in force"
+                },
+                "facts": {
                   "type": "array",
-                  "minItems": 1,
-                  "maxItems": 10,
                   "items": {
                     "type": "object",
                     "required": [
-                      "kind",
-                      "ref"
+                      "fact",
+                      "state",
+                      "value"
                     ],
                     "properties": {
-                      "kind": {
-                        "enum": [
-                          "chat_message",
-                          "evidence_record"
-                        ]
-                      },
-                      "ref": {
+                      "fact": {
                         "type": "string",
                         "maxLength": 128
+                      },
+                      "state": {
+                        "enum": [
+                          "missing",
+                          "to_confirm",
+                          "confirmed",
+                          "unknown",
+                          "contradiction"
+                        ]
+                      },
+                      "value": {
+                        "type": [
+                          "boolean",
+                          "integer",
+                          "null"
+                        ],
+                        "description": "only for confirmed facts"
                       }
                     },
                     "additionalProperties": false
@@ -1891,6 +2063,81 @@
         },
         "additionalProperties": false
       },
+      "errors": [
+        "NOT_FOUND",
+        "FORBIDDEN",
+        "INVALID_INPUT",
+        "QUOTA_EXCEEDED",
+        "CONFLICT"
+      ],
+      "aiCallable": true,
+      "perRunLimit": null,
+      "availability": "implemented"
+    },
+    {
+      "name": "save_customer_facts",
+      "mapsTo": "save_customer_facts",
+      "category": "propose",
+      "description": "Record one fact the customer stated in the chat or that accepted evidence shows, with the words it rests on. Core checks the pack's question, the type and that the words stand in the source, and sets the label (ai_inference or unknown), never the model. The fact counts for nothing until a person confirms it",
+      "permissions": [
+        "architecture:propose"
+      ],
+      "sideEffects": "appends one customer_fact row, or none when the same is already recorded",
+      "idempotent": true,
+      "humanApprovalRequired": false,
+      "timeoutMs": 10000,
+      "inputSchema": {
+        "type": "object",
+        "required": [
+          "fact",
+          "value",
+          "source"
+        ],
+        "properties": {
+          "fact": {
+            "type": "string",
+            "pattern": "^(environment|component)\\.[a-z][a-z0-9_]{0,63}$"
+          },
+          "component": {
+            "type": "string",
+            "pattern": "^(?![Aa][Rr][Nn]:)[A-Za-z0-9][A-Za-z0-9 ._:-]{0,127}$"
+          },
+          "value": {
+            "type": [
+              "boolean",
+              "integer",
+              "null"
+            ]
+          },
+          "source": {
+            "type": "object",
+            "required": [
+              "kind",
+              "ref",
+              "quote"
+            ],
+            "properties": {
+              "kind": {
+                "enum": [
+                  "chat_message",
+                  "evidence"
+                ]
+              },
+              "ref": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "quote": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 500
+              }
+            },
+            "additionalProperties": false
+          }
+        },
+        "additionalProperties": false
+      },
       "outputSchema": {
         "type": "object",
         "required": [
@@ -1898,7 +2145,7 @@
         ],
         "properties": {
           "saved": {
-            "type": "integer"
+            "type": "boolean"
           }
         },
         "additionalProperties": false
@@ -1907,13 +2154,14 @@
         "NOT_FOUND",
         "FORBIDDEN",
         "INVALID_INPUT",
+        "GUARDRAIL_REJECTED",
+        "VERSION_IMMUTABLE",
         "QUOTA_EXCEEDED",
-        "CONFLICT",
-        "TOOL_NOT_AVAILABLE"
+        "CONFLICT"
       ],
       "aiCallable": true,
       "perRunLimit": 50,
-      "availability": "not_available"
+      "availability": "implemented"
     },
     {
       "name": "propose_architecture_version",
@@ -2119,7 +2367,7 @@
       "name": "propose_scope_decision",
       "mapsTo": "propose_scope_decision",
       "category": "propose",
-      "description": "Scope decision with justification; guard G9; approval required. Never replaces a person's or an accepted decision for the component (409 CONFLICT); citations stored with the decision",
+      "description": "Scope decision with justification; guard G9; approval required for an exclusion. Must agree with what the pack's scope rules say of the component's confirmed facts (422 AI_RESULT_NOT_FROM_RULES). Never replaces a person's or an accepted decision for the component (409 CONFLICT); citations stored with the decision",
       "permissions": [
         "scope:propose"
       ],
@@ -2139,7 +2387,7 @@
         "properties": {
           "componentRef": {
             "type": "string",
-            "pattern": "^(?![Aa][Rr][Nn]:)[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$"
+            "pattern": "^(?![Aa][Rr][Nn]:)[A-Za-z0-9][A-Za-z0-9 ._:-]{0,127}$"
           },
           "category": {
             "enum": [
@@ -2238,7 +2486,7 @@
       "name": "propose_applicability",
       "mapsTo": "propose_applicability",
       "category": "propose",
-      "description": "Applicability per requirement; N/A needs approval (guards G7, G8)",
+      "description": "Applicability per requirement; N/A needs approval (guards G7, G8). Must agree with what the pack's applicability rules say of the confirmed facts (422 AI_RESULT_NOT_FROM_RULES)",
       "permissions": [
         "applicability:propose"
       ],
@@ -3499,11 +3747,11 @@
       "name": "post_assistant_message",
       "mapsTo": "post_assistant_message",
       "category": "propose",
-      "description": "Assistant chat reply. Core applies DLP, restricted vocabulary and markup sanitisation, then streams in checked segments (ADR-0029)",
+      "description": "Assistant chat reply. Core applies DLP, restricted vocabulary and the ban on links and markup, and refuses text that fails; shown to people as plain text (ADR-0029)",
       "permissions": [
         "chat:post"
       ],
-      "sideEffects": "stores and streams a chat message",
+      "sideEffects": "stores a chat message",
       "idempotent": true,
       "humanApprovalRequired": false,
       "timeoutMs": 10000,
@@ -3515,7 +3763,8 @@
         "properties": {
           "text": {
             "type": "string",
-            "maxLength": 8000
+            "maxLength": 8000,
+            "minLength": 1
           }
         },
         "additionalProperties": false
@@ -3523,20 +3772,12 @@
       "outputSchema": {
         "type": "object",
         "required": [
-          "messageId",
-          "dlpOutcome"
+          "messageId"
         ],
         "properties": {
           "messageId": {
             "type": "string",
             "format": "uuid"
-          },
-          "dlpOutcome": {
-            "enum": [
-              "clean",
-              "redacted",
-              "rejected"
-            ]
           }
         },
         "additionalProperties": false
@@ -3545,40 +3786,40 @@
         "NOT_FOUND",
         "FORBIDDEN",
         "INVALID_INPUT",
+        "GUARDRAIL_REJECTED",
+        "VERSION_IMMUTABLE",
         "QUOTA_EXCEEDED",
-        "CONFLICT",
-        "TOOL_NOT_AVAILABLE"
+        "CONFLICT"
       ],
       "aiCallable": true,
       "perRunLimit": 100,
-      "availability": "not_available"
+      "availability": "implemented"
     },
     {
       "name": "ask_clarification",
       "mapsTo": "ask_clarification",
       "category": "propose",
-      "description": "Clarification question to the customer, linked to a required fact",
+      "description": "Ask the customer for a fact in the words of the compliance pack; Core takes the question from the pack, never from the model. Asked once per fact and component; asking again returns the first question",
       "permissions": [
         "chat:post"
       ],
-      "sideEffects": "stores a clarification question",
+      "sideEffects": "stores a question in the chat",
       "idempotent": true,
       "humanApprovalRequired": false,
       "timeoutMs": 10000,
       "inputSchema": {
         "type": "object",
         "required": [
-          "question",
-          "factKey"
+          "fact"
         ],
         "properties": {
-          "question": {
+          "fact": {
             "type": "string",
-            "maxLength": 1000
+            "pattern": "^(components|(environment|component)\\.[a-z][a-z0-9_]{0,63})$"
           },
-          "factKey": {
+          "component": {
             "type": "string",
-            "maxLength": 128
+            "pattern": "^(?![Aa][Rr][Nn]:)[A-Za-z0-9][A-Za-z0-9 ._:-]{0,127}$"
           }
         },
         "additionalProperties": false
@@ -3600,13 +3841,14 @@
         "NOT_FOUND",
         "FORBIDDEN",
         "INVALID_INPUT",
+        "GUARDRAIL_REJECTED",
+        "VERSION_IMMUTABLE",
         "QUOTA_EXCEEDED",
-        "CONFLICT",
-        "TOOL_NOT_AVAILABLE"
+        "CONFLICT"
       ],
       "aiCallable": true,
       "perRunLimit": 50,
-      "availability": "not_available"
+      "availability": "implemented"
     },
     {
       "name": "submit_report_narrative",

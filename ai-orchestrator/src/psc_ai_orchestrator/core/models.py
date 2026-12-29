@@ -8,7 +8,17 @@ from __future__ import annotations
 
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt, StringConstraints, field_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    SerializerFunctionWrapHandler,
+    StrictBool,
+    StrictInt,
+    StringConstraints,
+    field_validator,
+    model_serializer,
+)
 
 Identifier = Annotated[
     str, StringConstraints(pattern=r"^(?![Aa][Rr][Nn]:)[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$")
@@ -160,6 +170,66 @@ class ProposeVerificationResultInput(_Strict):
     evidenceRead: list[EvidenceRead] | None = Field(default=None, max_length=20)
 
 
+class GetChatMessagesInput(_Strict):
+    pass
+
+
+class GetCustomerFactsInput(_Strict):
+    pass
+
+
+CustomerFactName = Annotated[
+    str, StringConstraints(pattern=r"^(environment|component)\.[a-z][a-z0-9_]{0,63}$")
+]
+# A name the customer uses, so with spaces; never an identifier for state or logs.
+ComponentName = Annotated[
+    str, StringConstraints(pattern=r"^(?![Aa][Rr][Nn]:)[A-Za-z0-9][A-Za-z0-9 ._:-]{0,127}$")
+]
+
+
+class FactSource(_Strict):
+    kind: Literal["chat_message", "evidence"]
+    ref: Uuid
+    quote: str = Field(min_length=1, max_length=500)
+
+
+class SaveCustomerFactsInput(_Strict):
+    fact: CustomerFactName
+    component: ComponentName | None = None
+    value: StrictBool | StrictInt | None  # None: the customer does not know
+    source: FactSource
+
+    @model_serializer(mode="wrap")
+    def _with_value(self, default: SerializerFunctionWrapHandler) -> dict[str, object]:
+        return {**default(self), "value": self.value}  # sent even when it is null
+
+
+class AskClarificationInput(_Strict):
+    fact: Annotated[
+        str, StringConstraints(pattern=r"^(components|(environment|component)\.[a-z][a-z0-9_]{0,63})$")
+    ]
+    component: ComponentName | None = None
+
+
+class PostAssistantMessageInput(_Strict):
+    text: str = Field(min_length=1, max_length=8000)
+
+
+class ProposeApplicabilityInput(_Strict):
+    requirementId: Identifier
+    status: Literal["applicable", "conditionally_applicable", "not_applicable", "undetermined"]
+    justification: str = Field(min_length=1, max_length=4000)
+    citations: list[Citation] = Field(max_length=20)
+
+
+class ProposeScopeDecisionInput(_Strict):
+    componentRef: ComponentName
+    category: Literal["cde", "connected_to", "security_impacting", "out_of_scope_candidate", "other"]
+    decision: Literal["in", "out"]
+    justification: str = Field(min_length=1, max_length=4000)
+    citations: list[Citation] = Field(max_length=20)
+
+
 class RequestHumanReviewInput(_Strict):
     subjectRef: Identifier
     reason: str = Field(min_length=1, max_length=500)
@@ -273,6 +343,64 @@ class ProposalVerdict(_Strict):
     resultingValue: str = Field(max_length=64)
     reviewId: Uuid | None = None
     violations: list[Violation] = Field(default_factory=list)
+
+
+class ChatMessage(_Strict):
+    messageId: Uuid
+    role: Literal["person", "assistant"]
+    text: str
+    fact: str | None = None  # what a question of the assistant asks for
+    component: str | None = None
+
+
+class ChatMessages(_Strict):
+    messages: list[ChatMessage] = Field(max_length=100)
+    more: bool
+
+
+class CustomerQuestion(_Strict):
+    fact: CustomerFactName
+    type: Literal["boolean", "integer"]
+    text: str
+
+
+class KnownFact(_Strict):
+    fact: CustomerFactName
+    state: Literal["missing", "to_confirm", "confirmed", "unknown", "contradiction"]
+    value: StrictBool | StrictInt | None  # only of a confirmed fact
+
+
+class ComponentFacts(_Strict):
+    component: ComponentName
+    scopeResult: Literal["in_scope", "investigate", "undetermined"]
+    decided: bool
+    facts: list[KnownFact]
+
+
+class CustomerFacts(_Strict):
+    questions: list[CustomerQuestion]
+    componentsQuestion: str | None
+    environment: list[KnownFact]
+    components: list[ComponentFacts]
+
+
+class FactSaved(_Strict):
+    saved: bool
+
+
+class QuestionAsked(_Strict):
+    questionId: Uuid
+
+
+class MessagePosted(_Strict):
+    messageId: Uuid
+
+
+class ScopeProposed(_Strict):
+    scopeDecisionId: Uuid
+    decision: Literal["in", "out"]
+    approvalState: str = Field(max_length=64)
+    reviewId: Uuid | None = None
 
 
 class VerificationRecorded(_Strict):

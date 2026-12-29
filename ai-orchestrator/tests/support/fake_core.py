@@ -55,6 +55,8 @@ GRAPH_SCOPES: dict[str, frozenset[str]] = {
             "evidence:search",
             "evidence:read",
             "catalogue:read",
+            "facts:read",
+            "chat:read",
             "chat:post",
         }
     ),
@@ -68,6 +70,7 @@ GRAPH_SCOPES: dict[str, frozenset[str]] = {
             "rules:evaluate",
             "scope:propose",
             "applicability:propose",
+            "facts:read",
             "chat:post",
         }
     ),
@@ -304,6 +307,34 @@ class ScopeDecision:
 
 
 @dataclass
+class Message:
+    message_id: str
+    role: str
+    text: str
+    fact: str | None = None
+    component: str | None = None
+
+
+# What the synthetic pack asks (fact, type, words).
+QUESTIONS = [
+    ("environment.stores_demo_data", "boolean", "Does this environment store demo data?"),
+    ("environment.sites", "integer", "How many sites does this environment have?"),
+    ("component.stores_demo_data", "boolean", "Does this component store demo data?"),
+]
+COMPONENTS_QUESTION = "Which systems belong to this environment?"
+
+
+@dataclass
+class CustomerFact:
+    fact: str
+    component: str | None
+    value: bool | int | None
+    label: str  # Core's: customer_declaration | ai_inference | unknown
+    ref: str | None = None
+    quote: str | None = None
+
+
+@dataclass
 class Version:
     version_id: str
     tenant_id: str
@@ -317,6 +348,8 @@ class Version:
     catalogue: dict[str, dict[str, Any]] = field(default_factory=dict)
     rules: dict[str, list[dict[str, Any]]] = field(default_factory=dict)
     scope: dict[str, ScopeDecision] = field(default_factory=dict)
+    messages: list[Message] = field(default_factory=list)
+    facts: list[CustomerFact] = field(default_factory=list)
 
 
 @dataclass
@@ -380,6 +413,15 @@ class FakeCoreError(Exception):
 def _rejected(code: str, message: str) -> FakeCoreError:
     return FakeCoreError(
         422, "GUARDRAIL_REJECTED", "guardrail_rejected", [{"code": code, "message": message}]
+    )
+
+
+def _not_from_rules() -> FakeCoreError:
+    return FakeCoreError(
+        422,
+        "GUARDRAIL_REJECTED",
+        "ai_result_not_from_rules",
+        [{"code": "AI_RESULT_NOT_FROM_RULES", "message": "not what the rules say"}],
     )
 
 
@@ -893,6 +935,123 @@ class FakeCore:
                 raise _rejected("QUOTE_EVIDENCE_NOT_CITED", "not cited")
             self._located(q["evidenceId"], q["quote"])
 
+    # ---------- Chat and customer facts ----------
+
+    def say(self, version: Version, text: str) -> str:
+        """A message of a person."""
+        message = Message(readable_id(), "person", text)
+        version.messages.append(message)
+        return message.message_id
+
+    def declare(
+        self, version: Version, fact: str, value: bool | int | None, component: str | None = None
+    ) -> None:
+        label = "unknown" if value is None else "customer_declaration"
+        version.facts.append(CustomerFact(fact, component, value, label))
+
+    @staticmethod
+    def known(version: Version, fact: str, component: str | None = None) -> dict[str, Any]:
+        """The state of a fact, as Core derives it: the last word is a person's."""
+        rows = [f for f in version.facts if f.fact == fact and f.component == component]
+        mine = [i for i, f in enumerate(rows) if f.ref is None]
+        said = rows[mine[-1]] if mine else None
+        read = {str(f.value): f.value for f in rows[mine[-1] + 1 if mine else 0 :] if f.value is not None}
+        state, value = "missing", None
+        if said is not None and said.value is not None:
+            different = set(read) - {str(said.value)}
+            state, value = ("contradiction", None) if different else ("confirmed", said.value)
+        elif read:
+            state = "to_confirm" if len(read) == 1 else "contradiction"
+        elif rows:
+            state = "unknown"
+        return {"fact": fact, "state": state, "value": value}
+
+    def scope_result(self, version: Version, component: str) -> str:
+        value = self.known(version, "component.stores_demo_data", component)["value"]
+        return "undetermined" if value is None else "in_scope" if value else "investigate"
+
+    def applicability_of(self, version: Version) -> str:
+        value = self.known(version, "environment.stores_demo_data")["value"]
+        return "not_evaluable" if value is None else "applicable" if value else "investigate"
+
+    def _chat_tool(self, tool: str, run: Run, version: Version, a: dict[str, Any]) -> tuple[str, Any]:
+        components = list(dict.fromkeys(f.component for f in version.facts if f.component is not None))
+        if tool == "get_chat_messages":
+            messages = [
+                {
+                    "messageId": m.message_id,
+                    "role": m.role,
+                    "text": m.text,
+                    "fact": m.fact,
+                    "component": m.component,
+                }
+                for m in version.messages[-100:]
+            ]
+            return UNTRUSTED, {"messages": messages, "more": len(version.messages) > 100}
+        if tool == "get_customer_facts":
+            part = [q[0] for q in QUESTIONS if q[0].startswith("component.")]
+            return UNTRUSTED, {
+                "questions": [dict(zip(("fact", "type", "text"), q, strict=True)) for q in QUESTIONS],
+                "componentsQuestion": COMPONENTS_QUESTION,
+                "environment": [
+                    self.known(version, q[0]) for q in QUESTIONS if q[0].startswith("environment.")
+                ],
+                "components": [
+                    {
+                        "component": c,
+                        "scopeResult": self.scope_result(version, c),
+                        "decided": c in version.scope,
+                        "facts": [self.known(version, f, c) for f in part],
+                    }
+                    for c in components
+                ],
+            }
+        if tool == "post_assistant_message":
+            self._text(a["text"])
+            self.stored_texts.append(a["text"])
+            version.messages.append(Message(readable_id(), "assistant", a["text"]))
+            return PLATFORM, {"messageId": version.messages[-1].message_id}
+        question = next((q for q in QUESTIONS if q[0] == a["fact"]), None)
+        component = a.get("component")
+        invalid = FakeCoreError(400, "INVALID_INPUT", "invalid_request")
+        if tool == "ask_clarification":
+            words = COMPONENTS_QUESTION if a["fact"] == "components" else question[2] if question else None
+            wanted = a["fact"].startswith("component.")
+            if words is None or (component is not None) != wanted or (wanted and component not in components):
+                raise invalid
+            for m in version.messages:
+                if (m.fact, m.component) == (a["fact"], component):
+                    return PLATFORM, {"questionId": m.message_id}
+            version.messages.append(Message(readable_id(), "assistant", words, a["fact"], component))
+            return PLATFORM, {"questionId": version.messages[-1].message_id}
+        # save_customer_facts
+        value, source = a["value"], a["source"]
+        if source["kind"] == "evidence":
+            e = self.evidence.get(source["ref"])
+            if e is None or e.assessment_id != version.assessment_id or e.tenant_id != run.tenant_id:
+                raise FakeCoreError(404, "NOT_FOUND", "not_found")
+            self._located(source["ref"], source["quote"])
+        if question is None or (component is not None) != a["fact"].startswith("component."):
+            raise invalid
+        if value is not None and isinstance(value, bool) != (question[1] == "boolean"):
+            raise invalid
+        text = ""
+        if source["kind"] == "chat_message":
+            said = next((m for m in version.messages if m.message_id == source["ref"]), None)
+            if said is None or said.role != "person":
+                raise FakeCoreError(404, "NOT_FOUND", "not_found")
+            text = " ".join(said.text.split())
+            if " ".join(source["quote"].split()) not in text:
+                raise _rejected("QUOTE_NOT_FOUND", "not in the message")
+        if component is not None and component not in components and component not in text:
+            raise invalid
+        if any((f.ref, f.fact, f.component, f.value) == (source["ref"], a["fact"], component, value)
+               for f in version.facts):  # fmt: skip
+            return PLATFORM, {"saved": False}
+        label = "unknown" if value is None else "ai_inference"
+        version.facts.append(CustomerFact(a["fact"], component, value, label, source["ref"], source["quote"]))
+        return PLATFORM, {"saved": True}
+
     # ---------- Tools ----------
 
     def _text(self, text: str) -> None:
@@ -991,6 +1150,14 @@ class FakeCore:
         return review.review_id
 
     def _tool(self, tool: str, run: Run, version: Version, a: dict[str, Any]) -> tuple[str, Any]:
+        if tool in (
+            "get_chat_messages",
+            "get_customer_facts",
+            "save_customer_facts",
+            "ask_clarification",
+            "post_assistant_message",
+        ):
+            return self._chat_tool(tool, run, version, a)
         if tool == "get_requirement":
             if a["packId"] != version.pack_id or a["requirementId"] not in version.catalogue:
                 raise FakeCoreError(404, "NOT_FOUND", "not_found")
@@ -1073,8 +1240,15 @@ class FakeCore:
         if tool == "validate_compliance_rule":
             rid = self._tracked(version, a["requirementId"])
             types = set(a.get("ruleTypes", []))
+            applicability = {
+                "ruleId": f"{rid}-APP",
+                "ruleVersion": "1.0.0",
+                "ruleType": "applicability",
+                "result": self.applicability_of(version),
+            }
             return PLATFORM, {
-                "results": [
+                "results": ([applicability] if "applicability" in types else [])
+                + [
                     copy.deepcopy(r)
                     for r in version.rules.get(rid, [])
                     if not types or r["ruleType"] in types
@@ -1084,6 +1258,10 @@ class FakeCore:
             self._text(a["justification"])
             rid = self._tracked(version, a["requirementId"])
             self._citations(version, rid, a["citations"])
+            if not self._human_owned(version, rid):
+                follows = {"applicable": "applicable", "not_applicable": "investigate"}
+                if follows.get(a["status"]) != self.applicability_of(version):
+                    raise _not_from_rules()
             out = self._propose(version, rid, "applicability", a["status"])
             self.stored_texts.append(a["justification"])
             return PLATFORM, out
@@ -1159,6 +1337,9 @@ class FakeCore:
             existing = version.scope.get(a["componentRef"])
             if existing is not None and (existing.by == "person" or existing.approval_state == "approved"):
                 raise FakeCoreError(409, "CONFLICT", "scope_decision_human_owned")
+            wanted = "in_scope" if a["decision"] == "in" else "investigate"
+            if self.scope_result(version, a["componentRef"]) != wanted:
+                raise _not_from_rules()
             review_id = None
             state = "not_required"
             if a["decision"] == "out":
@@ -1225,6 +1406,11 @@ class FakeCore:
                 },
                 "scope": {
                     v.version_id: {k: vars(d).copy() for k, d in v.scope.items()}
+                    for v in self.versions.values()
+                    if v.tenant_id == tenant_id
+                },
+                "chat": {
+                    v.version_id: [vars(m).copy() for m in v.messages] + [vars(f).copy() for f in v.facts]
                     for v in self.versions.values()
                     if v.tenant_id == tenant_id
                 },

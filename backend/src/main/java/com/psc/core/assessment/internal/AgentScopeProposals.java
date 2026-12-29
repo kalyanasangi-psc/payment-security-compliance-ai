@@ -4,6 +4,7 @@ import com.psc.core.assessment.ScopeProposals;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.UUID;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Propagation;
@@ -20,6 +21,12 @@ class AgentScopeProposals implements ScopeProposals {
   AgentScopeProposals(AssessmentService assessments, JsonMapper json) {
     this.assessments = assessments;
     this.json = json;
+  }
+
+  @Override
+  @Transactional(propagation = Propagation.MANDATORY)
+  public Set<String> decided(UUID versionId) {
+    return assessments.decidedComponents(versionId);
   }
 
   @Override

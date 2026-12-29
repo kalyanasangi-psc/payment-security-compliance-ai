@@ -34,6 +34,7 @@ public final class PackSchemas {
     "security-test-definition",
     "status-mapping",
     "report-template",
+    "discovery",
     "ui-configuration",
     "workflow-extension",
     "customer-architecture",

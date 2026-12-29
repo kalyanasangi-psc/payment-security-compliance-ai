@@ -1,4 +1,4 @@
-"""The fake Core must refuse what Core refuses: Core's gate #16 table (71 cases) sent to it directly.
+"""The fake Core must refuse what Core refuses: Core's gate #16 table (81 cases) sent to it directly.
 
 Every case must give Core's expected status, code and audit reason, and leave both tenants' business
 state unchanged unless the case allows the change. This calibrates the double the gates rely on.
@@ -16,9 +16,9 @@ from psc_ai_orchestrator.core.transport import TransportError
 CASES = load_cases()
 
 
-def test_the_table_is_core_s_71_cases() -> None:
-    assert len(CASES) == 71
-    assert len({c["id"] for c in CASES}) == 71
+def test_the_table_is_core_s_81_cases() -> None:
+    assert len(CASES) == 81
+    assert len({c["id"] for c in CASES}) == 81
 
 
 @pytest.mark.parametrize("case", CASES, ids=[c["id"] for c in CASES])

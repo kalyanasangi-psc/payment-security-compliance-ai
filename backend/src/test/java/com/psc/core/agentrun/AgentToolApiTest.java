@@ -147,6 +147,15 @@ class AgentToolApiTest extends ToolListenerIntegrationTest {
                 List.of(
                     map("kind", "catalogue", "ref", "SDS-1.1"),
                     map("kind", "evidence", "ref", evidence.toString())));
+    // As long as no person confirmed what the pack's rule needs, the AI cannot propose it.
+    HttpResponse<String> early = call(run, "propose_applicability", applicable);
+    assertThat(early.statusCode()).as(early.body()).isEqualTo(422);
+    assertThat(early.body()).contains("AI_RESULT_NOT_FROM_RULES");
+    AssessmentWorld.created(
+        AssessmentWorld.fact(manager, assessment, "environment.stores_demo_data", null, true));
+    AssessmentWorld.created(
+        AssessmentWorld.fact(
+            manager, assessment, "component.stores_demo_data", "marketing-site", false));
     String key = UUID.randomUUID().toString();
     HttpResponse<String> proposed =
         ai.call("propose_applicability", run.token(), thread, key, json(applicable));

@@ -4,6 +4,8 @@
   { "file": "sample-rule-applicability.json", "schema": "rule.schema.json", "expect": "valid" },
   { "file": "sample-rule-sufficiency.json", "schema": "rule.schema.json", "expect": "valid" },
   { "file": "sample-evidence-definitions.json", "schema": "evidence-definition.schema.json", "expect": "valid" },
+  { "file": "sample-discovery.json", "schema": "discovery.schema.json", "expect": "valid" },
+  { "file": "invalid-discovery-evidence-fact.json", "schema": "discovery.schema.json", "expect": "invalid" },
   { "file": "sample-test-definitions.json", "schema": "security-test-definition.schema.json", "expect": "valid" },
   { "file": "sample-workflow-extension.json", "schema": "workflow-extension.schema.json", "expect": "valid" },
   { "file": "sample-ui-configuration.json", "schema": "ui-configuration.schema.json", "expect": "valid" },

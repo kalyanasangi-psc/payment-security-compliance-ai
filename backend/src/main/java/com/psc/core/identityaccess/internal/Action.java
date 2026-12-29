@@ -246,6 +246,11 @@ public enum Action {
   // set it aside; the agent-run module checks that per kind.
   GET_AI_STATUS("getAiStatus", Access.SIGNED_IN, Set.of(), false),
   LIST_AGENT_RUNS("listAgentRuns", Access.ROLES, Roles.RESULT_READERS, false),
+  // M4 part 2: the chat, and what people declare about their environment.
+  LIST_CHAT_MESSAGES("listChatMessages", Access.ROLES, Roles.EVIDENCE_READERS, false),
+  POST_CHAT_MESSAGE("postChatMessage", Access.ROLES, Roles.FACT_GIVERS, false),
+  LIST_CUSTOMER_FACTS("listCustomerFacts", Access.ROLES, Roles.EVIDENCE_READERS, false),
+  RECORD_CUSTOMER_FACT("recordCustomerFact", Access.ROLES, Roles.FACT_GIVERS, false),
   LIST_AI_RESULTS("listAiResults", Access.ROLES, Roles.EVIDENCE_READERS, false),
   REJECT_AI_SUGGESTION("rejectAiSuggestion", Access.ROLES, Roles.EVIDENCE_READERS, false),
   RESUME_AGENT_RUN(
@@ -333,6 +338,14 @@ public enum Action {
             Role.PRODUCT_OWNER,
             Role.INTERNAL_ASSESSOR,
             Role.EXTERNAL_ASSESSOR);
+
+    /** Who speaks for the customer about its environment. */
+    static final Set<Role> FACT_GIVERS =
+        EnumSet.of(
+            Role.COMPLIANCE_MANAGER,
+            Role.SECURITY_MANAGER,
+            Role.PRODUCT_OWNER,
+            Role.INTERNAL_ASSESSOR);
 
     /** Who reads results as a whole: gaps, measures and reports. */
     static final Set<Role> RESULT_READERS =

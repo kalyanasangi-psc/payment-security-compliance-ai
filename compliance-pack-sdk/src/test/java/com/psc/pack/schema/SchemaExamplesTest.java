@@ -29,6 +29,6 @@ class SchemaExamplesTest {
       }
       checked++;
     }
-    assertThat(checked).isEqualTo(19);
+    assertThat(checked).isEqualTo(21);
   }
 }

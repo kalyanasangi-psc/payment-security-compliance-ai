@@ -1,0 +1,8 @@
+{
+  "schemaVersion": "1.0",
+  "packId": "sample-pack",
+  "packVersion": "0.1.0",
+  "questions": [
+    { "fact": "evidence.encryption_config.encrypted", "type": "boolean", "text": "Answers about evidence are not asked in a chat." }
+  ]
+}

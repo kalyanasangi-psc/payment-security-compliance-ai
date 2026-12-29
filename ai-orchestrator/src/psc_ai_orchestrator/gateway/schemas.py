@@ -6,7 +6,16 @@ from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt, StringConstraints
 
-from psc_ai_orchestrator.core.models import Citation, Fact, FindingStatus, Identifier, Quote, Uuid
+from psc_ai_orchestrator.core.models import (
+    Citation,
+    ComponentName,
+    CustomerFactName,
+    Fact,
+    FindingStatus,
+    Identifier,
+    Quote,
+    Uuid,
+)
 
 
 class ToolRequest(BaseModel):
@@ -67,7 +76,34 @@ class VerificationReview(BaseModel):
     toolRequests: list[ToolRequest] = Field(default_factory=list, max_length=3)
 
 
+class FactFound(BaseModel):
+    """An answer to one question of the pack, in the words of one message or piece of evidence."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True, regex_engine="python-re")
+    fact: CustomerFactName
+    component: ComponentName | None = None
+    value: StrictBool | StrictInt | None
+    source: Uuid
+    quote: str = Field(min_length=1, max_length=500)
+
+
+class DiscoveryNotes(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True, regex_engine="python-re")
+    facts: list[FactFound] = Field(default_factory=list, max_length=50)
+    reply: str | None = Field(default=None, max_length=2000)
+    toolRequests: list[ToolRequest] = Field(default_factory=list, max_length=3)
+
+
+class Justification(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True, regex_engine="python-re")
+    justification: str = Field(min_length=1, max_length=4000)
+    doubtful: bool = False
+    toolRequests: list[ToolRequest] = Field(default_factory=list, max_length=3)
+
+
 TASK_SCHEMAS: dict[str, type[BaseModel]] = {
     "draft_finding": DraftFinding,
     "verification_review": VerificationReview,
+    "discovery": DiscoveryNotes,
+    "justification": Justification,
 }

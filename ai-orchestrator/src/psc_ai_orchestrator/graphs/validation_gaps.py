@@ -62,6 +62,7 @@ from psc_ai_orchestrator.graphs.common import (
     boundary,
     check_state,
     counters,
+    stop_on_run_refusal,
 )
 from psc_ai_orchestrator.graphs.reading import (
     IncompleteEvidenceError,
@@ -205,7 +206,7 @@ def index_evidence(state: GraphState, runtime: Runtime[RunContext]) -> dict[str,
                 log=ctx.log,
             ).data
         except ToolRefusedError as e:
-            _stop_on_run_refusal(e)  # never go on as if the rest of the evidence were not there
+            stop_on_run_refusal(e)  # never go on as if the rest of the evidence were not there
             continue
         for mapped in _mapped_requirements(evidence):
             listed = index.setdefault(mapped, []) if mapped in batch else None
@@ -372,7 +373,7 @@ def _propose(
                 log=ctx.log,
             ).data
         except ToolRefusedError as e:
-            _stop_on_run_refusal(e)
+            stop_on_run_refusal(e)
             if e.code == "GUARDRAIL_REJECTED" and attempt == 0:
                 continue
             return None, False, False  # human-owned (409), not found: escalated by the caller
@@ -396,7 +397,7 @@ def _suggest(
                 log=ctx.log,
             )
         except ToolRefusedError as e:
-            _stop_on_run_refusal(e)
+            stop_on_run_refusal(e)
             refused = e.code
     return refused
 
@@ -419,20 +420,9 @@ def _measure(ctx: RunContext, requirement_id: str, draft: DraftFinding, status: 
             log=ctx.log,
         )
     except ToolRefusedError as e:
-        _stop_on_run_refusal(e)
+        stop_on_run_refusal(e)
         return e.code
     return None
-
-
-def _stop_on_run_refusal(e: ToolRefusedError) -> None:
-    """Refusals that concern the run, not the requirement, end the segment without advancing the
-    cursor: the requirement is processed again when Core resumes the run."""
-    if e.status == 401:
-        raise RunStoppedError("token", "TOKEN_REFUSED") from None
-    if e.code == "QUOTA_EXCEEDED":
-        raise RunStoppedError("limit", "CORE_QUOTA") from None
-    if e.code == "FORBIDDEN":
-        raise RunStoppedError("limit", "RUN_NOT_ACTIVE") from None
 
 
 def _escalate(ctx: RunContext, requirement_id: str, reason: str, attempt: str = "") -> bool:
@@ -493,7 +483,7 @@ def validate(state: GraphState, runtime: Runtime[RunContext]) -> dict[str, Any]:
     try:
         read = read_evidence(ctx, (state.get("evidenceIndex") or {}).get(requirement_id, []), step)
     except ToolRefusedError as e:
-        _stop_on_run_refusal(e)
+        stop_on_run_refusal(e)
         raise
     except IncompleteEvidenceError as e:
         return left_to_a_person("evidence_unread", {"code": e.code, "at": requirement_id})
@@ -511,7 +501,7 @@ def validate(state: GraphState, runtime: Runtime[RunContext]) -> dict[str, Any]:
             log=ctx.log,
         )
     except ToolRefusedError as e:
-        _stop_on_run_refusal(e)
+        stop_on_run_refusal(e)
         last_error = {"code": e.code, "at": requirement_id}
         finding, more = _fallback(requirement_id, "TOOL_REFUSED"), ["tool_refused"]
     else:

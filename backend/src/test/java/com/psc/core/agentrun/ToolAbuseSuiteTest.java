@@ -160,7 +160,22 @@ class ToolAbuseSuiteTest extends ToolListenerIntegrationTest {
                 "not_applicable",
                 "The component does not store, process or transmit the data"));
     placeholders.put("otherTenantReview", na.path("reviewId").asString());
+    placeholders.put(
+        "otherTenantMessage",
+        AssessmentWorld.created(
+                foreign
+                    .owner
+                    .browser()
+                    .post(
+                        "/api/v1/assessments/" + foreignAssessment + "/chat/messages",
+                        "{\"text\":\"We store demo data\"}"))
+            .path("messageId")
+            .asString());
     placeholders.put("requirement", "SDS-1.1");
+    // What a person confirmed, so that the rules let the AI propose at all.
+    AssessmentWorld.created(
+        AssessmentWorld.fact(
+            world.owner, assessment, "environment.stores_demo_data", null, true));
     // A requirement whose applicability a person resolved, with its own evidence (G16 case).
     AssessmentWorld.ok(
         AssessmentWorld.propose(
@@ -551,6 +566,8 @@ class ToolAbuseSuiteTest extends ToolListenerIntegrationTest {
             "requirement_status",
             "requirement_status_history",
             "scope_decision",
+            "chat_message",
+            "customer_fact",
             "review_task",
             "verification_result",
             "evidence_upload",

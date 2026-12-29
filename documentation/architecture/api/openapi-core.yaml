@@ -768,11 +768,25 @@ paths:
         '422': { $ref: '#/components/responses/GuardrailRejected' }
   /assessments/{assessmentId}/chat/messages:
     parameters: [ { $ref: '#/components/parameters/AssessmentId' } ]
+    get:
+      tags: [chat]
+      operationId: listChatMessages
+      x-authz: { action: listChatMessages, resource: assessments, listener: customer, scope: active-tenant + membership scope, stepUp: false, sod: 'none' }
+      description: The latest 200 messages, oldest first. Never cached.
+      responses:
+        '200':
+          description: The chat
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Chat' }
+        '404': { $ref: '#/components/responses/NotFound' }
     post:
       tags: [chat]
       operationId: postChatMessage
       x-authz: { action: postChatMessage, resource: assessments, listener: customer, scope: active-tenant + membership scope, stepUp: false, sod: 'none' }
-      description: Content passes the DLP service before storage or model use (FR-ING-04).
+      description: >-
+        Stores what a person writes, encrypted. Payment data and secrets are replaced before anything is stored
+        (FR-ING-04); dlpOutcome says so. The answer of the assistant comes from a discovery run.
       parameters: [ { $ref: '#/components/parameters/IdempotencyKey' } , { $ref: '#/components/parameters/CsrfToken' } ]
       requestBody:
         required: true
@@ -786,8 +800,10 @@ paths:
               additionalProperties: false
       responses:
         '403': { $ref: '#/components/responses/Forbidden' }
-        '202':
-          description: Accepted; response streams on the chat stream
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '201':
+          description: Stored
           content:
             application/json:
               schema:
@@ -795,7 +811,61 @@ paths:
                 required: [messageId, dlpOutcome]
                 properties:
                   messageId: { type: string, format: uuid }
-                  dlpOutcome: { enum: [clean, redacted, rejected] }
+                  dlpOutcome: { enum: [clean, redacted] }
+                additionalProperties: false
+  /assessments/{assessmentId}/facts:
+    parameters: [ { $ref: '#/components/parameters/AssessmentId' } ]
+    get:
+      tags: [chat]
+      operationId: listCustomerFacts
+      x-authz: { action: listCustomerFacts, resource: assessments, listener: customer, scope: active-tenant + membership scope, stepUp: false, sod: 'none' }
+      description: What the compliance pack asks about the environment and its components, and what is known. Never cached.
+      responses:
+        '200':
+          description: Questions, answers and what the scope rules say of each component
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CustomerFacts' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    post:
+      tags: [chat]
+      operationId: recordCustomerFact
+      x-authz: { action: recordCustomerFact, resource: assessments, listener: customer, scope: active-tenant + membership scope, stepUp: false, sod: 'none' }
+      description: >-
+        Records what a person says; it counts from now on and settles a contradiction. A value of null says "I do not know".
+        Nothing is ever changed or deleted: a later answer takes the place of an earlier one.
+      parameters: [ { $ref: '#/components/parameters/IdempotencyKey' } , { $ref: '#/components/parameters/CsrfToken' } ]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [fact, value]
+              properties:
+                fact: { type: string, pattern: '^(environment|component)\.[a-z][a-z0-9_]{0,63}$' }
+                component: { type: string, minLength: 1, maxLength: 128, description: Needed for facts about a component }
+                value: { type: [boolean, integer, 'null'], minimum: 0, maximum: 999999999 }
+              additionalProperties: false
+      responses:
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/GuardrailRejected' }
+        '201':
+          description: Recorded
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [factId, fact, component, state]
+                properties:
+                  factId: { type: string, format: uuid }
+                  fact: { type: string }
+                  component: { type: [string, 'null'] }
+                  state: { $ref: '#/components/schemas/FactState' }
+                additionalProperties: false
   /assessments/{assessmentId}/chat/stream-tickets:
     parameters: [ { $ref: '#/components/parameters/AssessmentId' } ]
     post:
@@ -2659,6 +2729,86 @@ components:
         application/json:
           schema: { $ref: '#/components/schemas/Organization' }
   schemas:
+    FactState:
+      enum: [missing, to_confirm, confirmed, unknown, contradiction]
+      description: >-
+        Set by Core. to_confirm: only the AI read it. contradiction: values differ and a person has to say which is right.
+        Only confirmed facts are used by rules.
+    CustomerFact:
+      type: object
+      required: [fact, type, question, state, value, candidates]
+      properties:
+        fact: { type: string }
+        type: { enum: [boolean, integer] }
+        question: { type: string }
+        state: { $ref: '#/components/schemas/FactState' }
+        value: { type: [boolean, integer, 'null'], description: Only of a confirmed fact }
+        candidates:
+          type: array
+          description: The values on the table, with their sources. Quotes are untrusted plain text.
+          items:
+            type: object
+            required: [value, label, recordedBy, recordedByMe, messageId, evidenceId, page, quote, recordedAt]
+            properties:
+              value: { type: [boolean, integer] }
+              label: { enum: [customer_declaration, ai_inference] }
+              recordedBy: { type: [string, 'null'] }
+              recordedByMe: { type: boolean }
+              messageId: { type: [string, 'null'], format: uuid }
+              evidenceId: { type: [string, 'null'], format: uuid }
+              page: { type: [integer, 'null'] }
+              quote: { type: [string, 'null'] }
+              recordedAt: { type: string, format: date-time }
+            additionalProperties: false
+      additionalProperties: false
+    CustomerFacts:
+      type: object
+      required: [componentsQuestion, componentQuestions, environment, components]
+      properties:
+        componentsQuestion: { type: [string, 'null'] }
+        componentQuestions:
+          type: array
+          items:
+            type: object
+            required: [fact, type, text]
+            properties:
+              fact: { type: string }
+              type: { enum: [boolean, integer] }
+              text: { type: string }
+            additionalProperties: false
+        environment: { type: array, items: { $ref: '#/components/schemas/CustomerFact' } }
+        components:
+          type: array
+          items:
+            type: object
+            required: [component, scopeResult, facts]
+            properties:
+              component: { type: string }
+              scopeResult: { enum: [in_scope, investigate, undetermined] }
+              facts: { type: array, items: { $ref: '#/components/schemas/CustomerFact' } }
+            additionalProperties: false
+      additionalProperties: false
+    Chat:
+      type: object
+      required: [messages, more]
+      properties:
+        more: { type: boolean, description: Earlier messages are not shown }
+        messages:
+          type: array
+          items:
+            type: object
+            required: [messageId, role, text, fact, component, writtenBy, writtenByMe, createdAt]
+            properties:
+              messageId: { type: string, format: uuid }
+              role: { enum: [person, assistant] }
+              text: { type: [string, 'null'], description: Untrusted plain text; null when it cannot be read any more }
+              fact: { type: [string, 'null'], description: What a question of the assistant asks for }
+              component: { type: [string, 'null'] }
+              writtenBy: { type: [string, 'null'] }
+              writtenByMe: { type: boolean }
+              createdAt: { type: string, format: date-time }
+            additionalProperties: false
+      additionalProperties: false
     Problem:
       type: object
       required: [type, title, status, code, correlationId]

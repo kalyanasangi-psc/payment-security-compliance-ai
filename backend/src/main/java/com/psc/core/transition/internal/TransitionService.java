@@ -9,6 +9,7 @@ import com.psc.core.rulesruntime.RuleEvaluations;
 import com.psc.core.shared.persistence.Outbox;
 import com.psc.core.shared.web.ApiException;
 import com.psc.core.transition.ClosureEvidence;
+import com.psc.core.transition.CustomerFacts;
 import com.psc.core.transition.Dimension;
 import com.psc.core.transition.EvidenceFacts;
 import com.psc.core.transition.EvidenceFacts.EvidenceBasis;
@@ -93,10 +94,19 @@ public class TransitionService implements RulePreviews {
   private static final Set<String> RESOLVED_APPLICABILITY =
       Set.of("applicable", "conditionally_applicable");
 
+  /** Results of applicability rules that leave room for "not applicable". */
+  private static final Set<String> NOT_APPLIED = Set.of("investigate", "not_applicable");
+
+  private static final Violation NOT_FROM_RULES =
+      new Violation(
+          "AI_RESULT_NOT_FROM_RULES",
+          "The value does not follow from the pack's rules and the confirmed facts");
+
   private final StatusStore store;
   private final PackCatalogue catalogue;
   private final RuleEvaluations evaluations;
   private final EvidenceFacts evidence;
+  private final CustomerFacts customer;
   private final Verifications verifications;
   private final TestRecords tests;
   private final ClosureEvidence closures;
@@ -113,6 +123,7 @@ public class TransitionService implements RulePreviews {
       PackCatalogue catalogue,
       RuleEvaluations evaluations,
       EvidenceFacts evidence,
+      CustomerFacts customer,
       Verifications verifications,
       TestRecords tests,
       ClosureEvidence closures,
@@ -125,6 +136,7 @@ public class TransitionService implements RulePreviews {
     this.catalogue = catalogue;
     this.evaluations = evaluations;
     this.evidence = evidence;
+    this.customer = customer;
     this.verifications = verifications;
     this.tests = tests;
     this.closures = closures;
@@ -212,6 +224,9 @@ public class TransitionService implements RulePreviews {
       requireAiMayPropose(action, version, current, proposal);
     }
     List<UUID> evaluationIds = new ArrayList<>();
+    if (proposal.source() == Source.AI && dimension == Dimension.APPLICABILITY) {
+      requireRuleResult(action, version, requirementId, proposal.value(), evaluationIds);
+    }
     GuardContext context = context(version, current, proposal, evaluationIds);
     Verdict verdict = engine.evaluate(context);
     if (verdict.kind() == Verdict.Kind.REJECTED) {
@@ -493,6 +508,9 @@ public class TransitionService implements RulePreviews {
                     : List.of(dimension)));
     users.addAll(verifications.runInitiators(versionId, requirementId));
     evidence.basis(versionId, requirementId).ifPresent(b -> users.addAll(b.contributors()));
+    if (Dimension.APPLICABILITY.column().equals(dimension)) {
+      users.addAll(customer.environmentDeclarants(versionId));
+    }
     if (Dimension.REMEDIATION.column().equals(dimension)) {
       users.addAll(closures.involved(versionId, requirementId));
     }
@@ -544,6 +562,59 @@ public class TransitionService implements RulePreviews {
       throw ApiException.conflict(
           "STATUS_HUMAN_OWNED", "A person's decision or review on this requirement is in force");
     }
+  }
+
+  /**
+   * The AI explains a result, it does not choose it: its value must follow from the pack's
+   * applicability rules on facts that people confirmed. As long as a rule has no result, the
+   * requirement stays undetermined. Not applicable still needs approval (G7).
+   */
+  private void requireRuleResult(
+      String action,
+      VersionContext version,
+      String requirementId,
+      String value,
+      List<UUID> evaluationIds) {
+    ObjectNode facts = json.createObjectNode();
+    facts.set("environment", customer.environment(version.versionId()));
+    Set<String> results = new java.util.HashSet<>();
+    for (PackCatalogue.Rule rule :
+        catalogue.rules(version.packVersionId(), requirementId, "applicability")) {
+      RuleEvaluations.Evaluation evaluation =
+          evaluations.evaluate(rule.ruleVersionId(), version.rulesRuntime(), facts);
+      evaluationIds.add(evaluation.evaluationId());
+      results.add(evaluation.result().asExpected());
+    }
+    boolean follows =
+        switch (value) {
+          case "applicable", "conditionally_applicable" -> results.equals(Set.of(value));
+          case "not_applicable" -> !results.isEmpty() && NOT_APPLIED.containsAll(results);
+          case "undetermined" -> !results.equals(Set.of("applicable"));
+          // Set only by the guardrail (G7), which refuses it.
+          default -> true;
+        };
+    if (!follows) {
+      throw reject(action, version, requirementId, List.of(NOT_FROM_RULES));
+    }
+  }
+
+  @Override
+  @Transactional(propagation = Propagation.MANDATORY)
+  public String scopeOf(VersionContext version, String component) {
+    ObjectNode facts = json.createObjectNode();
+    facts.set("component", customer.component(version.versionId(), component));
+    facts.set("environment", customer.environment(version.versionId()));
+    Set<String> results = new java.util.HashSet<>();
+    for (PackCatalogue.Rule rule : catalogue.rulesOfType(version.packVersionId(), "scope")) {
+      results.add(
+          evaluations.preview(rule.ruleVersionId(), version.rulesRuntime(), facts).asExpected());
+    }
+    if (results.contains("in_scope")) {
+      return "in_scope";
+    }
+    return results.isEmpty() || results.contains("not_evaluable") || results.contains("skipped")
+        ? "undetermined"
+        : "investigate";
   }
 
   /** True when writing {@code to} would leave a Satisfied finding without its basis. */
@@ -693,6 +764,9 @@ public class TransitionService implements RulePreviews {
       }
       ObjectNode facts = json.createObjectNode();
       facts.set("evidence", answers);
+      if ("applicability".equals(rule.ruleType())) {
+        facts.set("environment", customer.environment(version.versionId()));
+      }
       previews.add(
           new Preview(
               rule.ruleId(),

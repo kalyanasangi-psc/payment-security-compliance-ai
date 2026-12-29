@@ -86,12 +86,12 @@ public class PackQueries {
         .optional();
   }
 
-  /** Rules covering the requirement, of {@code ruleType} (every type when null). */
+  /** Rules covering the requirement (all when null), of {@code ruleType} (every type when null). */
   public List<PackCatalogue.Rule> rules(UUID packVersionId, String requirementId, String ruleType) {
     return jdbc.sql(
             "SELECT id, rule_id, rule_type, definition::text, rule_version FROM rule_version"
                 + " WHERE pack_version_id = :v AND (CAST(:t AS text) IS NULL OR rule_type = :t)"
-                + " AND :r = ANY(requirement_ids) ORDER BY rule_id")
+                + " AND (CAST(:r AS text) IS NULL OR :r = ANY(requirement_ids)) ORDER BY rule_id")
         .param("v", packVersionId)
         .param("t", ruleType)
         .param("r", requirementId)
@@ -103,6 +103,23 @@ public class PackQueries {
                 Json.parse(rs.getString(4)),
                 rs.getString(5)))
         .list();
+  }
+
+  public PackCatalogue.DiscoveryQuestions discovery(UUID packVersionId) {
+    return artefacts(packVersionId, "discovery").stream()
+        .findFirst()
+        .map(d ->
+            new PackCatalogue.DiscoveryQuestions(
+                d.path("componentsQuestion").asString(null),
+                d.path("questions")
+                    .valueStream()
+                    .map(q ->
+                        new PackCatalogue.Question(
+                            q.path("fact").asString(),
+                            q.path("type").asString(),
+                            q.path("text").asString()))
+                    .toList()))
+        .orElseGet(() -> new PackCatalogue.DiscoveryQuestions(null, List.of()));
   }
 
   public List<PackCatalogue.EvidenceDefinition> evidenceDefinitions(UUID packVersionId) {

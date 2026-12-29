@@ -97,6 +97,45 @@ class PackValidatorTest {
     assertThat(withQuestions(d -> d.remove("questions"))).isEmpty();
   }
 
+  private static List<Issue> withDiscovery(java.util.function.Consumer<ObjectNode> change)
+      throws Exception {
+    return validator.validate(
+        TestPacks.edit(
+            sds1,
+            "discovery.json",
+            r -> {
+              change.accept(r);
+              return r;
+            }),
+        TestPacks.register());
+  }
+
+  @Test
+  void discoveryAsksExactlyForWhatScopeAndApplicabilityRulesUse() throws Exception {
+    assertThat(withDiscovery(d -> d.withArray("questions").remove(0)))
+        .anySatisfy(i -> {
+          assertThat(i.code()).isEqualTo("MISSING_QUESTION");
+          assertThat(i.message()).contains("environment.stores_demo_data");
+        });
+    ObjectNode question = tools.jackson.databind.json.JsonMapper.shared().createObjectNode();
+    question.put("fact", "environment.manages_keys").put("type", "boolean").put("text", "Again?");
+    assertThat(withDiscovery(d -> d.withArray("questions").add(question.deepCopy())))
+        .anySatisfy(i -> assertThat(i.message()).contains("duplicate question"));
+    assertThat(
+            withDiscovery(d ->
+                d.withArray("questions")
+                    .add(question.deepCopy().put("fact", "environment.colour"))))
+        .anySatisfy(i -> assertThat(i.message()).contains("no applicability or scope rule"));
+    assertThat(
+            withDiscovery(d ->
+                d.withArray("questions")
+                    .add(question.deepCopy().put("fact", "evidence.encryption_config.encrypted"))))
+        .anySatisfy(i -> assertThat(i.code()).isEqualTo("SCHEMA"));
+    assertThat(withDiscovery(d -> d.remove("componentsQuestion")))
+        .anySatisfy(i -> assertThat(i.code()).isEqualTo("SCHEMA"));
+    assertThat(withDiscovery(d -> d.put("packVersion", "0.1.0"))).isNotEmpty();
+  }
+
   @Test
   void blockedOrUnknownSourcesAreRejected() throws Exception {
     PackContent pci =
@@ -282,7 +321,7 @@ class PackValidatorTest {
                     sds1,
                     PackContent.MANIFEST,
                     m -> {
-                      ((ObjectNode) m.path("contents")).put("discovery", "discovery.json");
+                      ((ObjectNode) m.path("contents")).put("remediationGuidance", "g.json");
                       return m;
                     })))
         .contains("UNSUPPORTED_CONTENT");
