@@ -20,6 +20,7 @@ import com.psc.core.transition.internal.guard.Source;
 import com.psc.core.transition.internal.persistence.StatusStore;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import org.springframework.stereotype.Component;
@@ -97,13 +98,8 @@ class TransitionReviewOutcomes implements ReviewOutcomes {
           .ifPresent(source -> details.add(new Detail("source", source)));
       details.add(new Detail("reason", reason));
     }
-    if (restsOnFacts(task) && !version.immutable()) {
-      details.add(
-          new Detail(
-              "facts_state",
-              transitions.mayBeNotApplicable(version, task.subjectRef())
-                  ? "support_it"
-                  : "no_longer_support_it"));
+    if (task.kind() == ReviewKind.NOT_APPLICABLE_APPROVAL && !version.immutable()) {
+      factsState(task, version).ifPresent(s -> details.add(new Detail("facts_state", s)));
     }
     if (task.kind() == ReviewKind.REMEDIATION_CLOSURE) {
       details.addAll(closures.describe(task.versionId(), task.subjectRef(), task.reviewId()));
@@ -198,6 +194,27 @@ class TransitionReviewOutcomes implements ReviewOutcomes {
       }
       default -> throw new IllegalStateException("not a requirement review kind: " + task.kind());
     }
+  }
+
+  /**
+   * What the confirmed facts say of the proposal; of a person's only when they speak against it.
+   */
+  private Optional<String> factsState(ReviewTasks.Task task, VersionContext version) {
+    if (catalogue
+        .pinned(version.packVersionId())
+        .map(PackCatalogue.Pinned::integrityFailed)
+        .orElse(true)) {
+      return Optional.of("cannot_be_checked");
+    }
+    if (restsOnFacts(task)) {
+      return Optional.of(
+          transitions.mayBeNotApplicable(version, task.subjectRef())
+              ? "support_it"
+              : "no_longer_support_it");
+    }
+    return transitions.applies(version, task.subjectRef())
+        ? Optional.of("speak_against_it")
+        : Optional.empty();
   }
 
   /** The AI's "not applicable" is what the rules said of confirmed facts, and nothing else. */

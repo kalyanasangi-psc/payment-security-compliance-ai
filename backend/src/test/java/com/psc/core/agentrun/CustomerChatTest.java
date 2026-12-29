@@ -504,6 +504,43 @@ class CustomerChatTest extends ToolListenerIntegrationTest {
   }
 
   @Test
+  void theReviewerSeesWhenFactsSpeakAgainstAPersonsExclusion() {
+    AgentToolSupport.toScoping(world, assessment);
+    created(fact(world.owner, assessment, PART, "vault", true));
+    for (String component : List.of("vault", "printer")) {
+      String review =
+          created(
+                  AssessmentWorld.scope(
+                      world.manager, assessment, component, "out", "It is on a separate network"))
+              .path("reviewId")
+              .asString();
+      assertThat(factsState(review)).isEqualTo("vault".equals(component) ? "speak_against_it" : "");
+    }
+  }
+
+  @Test
+  void theAiLeavesRoomForComponentsOfPeople() {
+    String message =
+        said(
+            world.owner,
+            "Stores data: "
+                + java.util.stream.IntStream.range(0, 30)
+                    .mapToObj(i -> "part-" + i)
+                    .collect(java.util.stream.Collectors.joining(", ")));
+    StartedRun run = start("discovery");
+    int refused = 0;
+    for (int i = 0; i < 30; i++) {
+      Map<String, Object> part = read(PART, true, message, "Stores data: part-0");
+      part.put("component", "part-" + i);
+      if (call(run, "save_customer_facts", part).statusCode() == 409) {
+        refused++;
+      }
+    }
+    assertThat(refused).isEqualTo(5);
+    created(fact(world.owner, assessment, PART, "one of mine", true));
+  }
+
+  @Test
   void factsWaitForDecisionsThatRestOnThem() throws Exception {
     String version =
         Fixtures.text(

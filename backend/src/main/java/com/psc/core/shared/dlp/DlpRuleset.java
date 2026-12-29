@@ -37,6 +37,30 @@ public final class DlpRuleset {
   private static final Pattern HEX_RUN =
       Pattern.compile("(?<![0-9A-Za-z])[0-9A-Fa-f][0-9A-Fa-f ]{18,8190}[0-9A-Fa-f](?![0-9A-Za-z])");
 
+  /**
+   * PINs and passwords in sentences. They also find harmless words, so they are not part of the set
+   * that decides about whole files: here a word too many is cut out, and the writer sees it.
+   */
+  private static final List<ScrubRule> SENTENCES =
+      List.of(
+          new ScrubRule(
+              "pin",
+              Pattern.compile(
+                  "(?i)\\bpins?\\b[ \\t:=]{0,4}(?:(?!iso\\b)[a-z]{1,16}[ \\t:=]{1,4}){0,6}"
+                      + "([0-9]{4,12})(?![0-9])"),
+              new int[] {1},
+              "",
+              false),
+          new ScrubRule(
+              "password",
+              Pattern.compile(
+                  "(?i)\\b(?:password|passphrase|passcode|passwort|secret)\\b[ \\t]{1,4}"
+                      + "(?:(?:is|was|now|still)[ \\t:=]{1,4}){1,3}[\"']?"
+                      + "(?=[^\\s]{0,255}[0-9!@#$%^&*+=])([^\\s\"',;<>]{4,256})"),
+              new int[] {1},
+              "",
+              false));
+
   private static final int MIN_HEX = 20;
   private static final double MIN_ENTROPY = 3.5;
 
@@ -154,6 +178,11 @@ public final class DlpRuleset {
     String current = text;
     for (ScrubRule rule : scrubRules) {
       if (every || rule.logs()) {
+        current = apply(rule, current);
+      }
+    }
+    if (every) {
+      for (ScrubRule rule : SENTENCES) {
         current = apply(rule, current);
       }
     }

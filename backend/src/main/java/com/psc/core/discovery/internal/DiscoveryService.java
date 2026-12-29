@@ -112,6 +112,10 @@ class DiscoveryService implements Discovery {
 
   static final int MAX_TEXT = 8000;
   static final int MAX_COMPONENTS = 50;
+
+  /** The AI stops here: nobody can remove a component, and people need room for theirs. */
+  static final int MAX_NAMED_BY_AI = 25;
+
   static final long MAX_MESSAGES = 1000;
   static final int MAX_FACTS = 5000;
 
@@ -250,7 +254,7 @@ class DiscoveryService implements Discovery {
     Question question = question(version, fact);
     requireValue(question, value);
     List<FactRow> all = store.facts(version.versionId());
-    String name = componentOf(fact, component, all, true);
+    String name = componentOf(fact, component, all, MAX_COMPONENTS);
     List<FactRow> before = ConfirmedFacts.rows(all, fact, name);
     Optional<FactRow> last = FactStates.lastOfPerson(before);
     Known known = FactStates.of(before);
@@ -380,7 +384,7 @@ class DiscoveryService implements Discovery {
     // A component is new only if a person named it in the chat.
     String wanted = inference.component();
     boolean named = wanted != null && words != null && Quotes.inWords(plain(words), plain(wanted));
-    String component = componentOf(inference.fact(), wanted, all, named);
+    String component = componentOf(inference.fact(), wanted, all, named ? MAX_NAMED_BY_AI : 0);
     UUID id = UUID.randomUUID();
     FactRow row =
         new FactRow(
@@ -430,7 +434,7 @@ class DiscoveryService implements Discovery {
       }
     } else {
       text = question(version, fact).text();
-      name = componentOf(fact, component, store.facts(version.versionId()), false);
+      name = componentOf(fact, component, store.facts(version.versionId()), 0);
     }
     Optional<UUID> before = store.question(version.versionId(), fact, name);
     if (before.isPresent()) {
@@ -497,10 +501,10 @@ class DiscoveryService implements Discovery {
   }
 
   /**
-   * The component as it is already known, whatever the capitals; a new one only if {@code mayAdd}.
-   * Null for a fact about the environment.
+   * The component as it is already known, whatever the capitals; a new one only while there are
+   * fewer than {@code most}. Null for a fact about the environment.
    */
-  private String componentOf(String fact, String component, List<FactRow> all, boolean mayAdd) {
+  private String componentOf(String fact, String component, List<FactRow> all, int most) {
     if (!fact.startsWith("component.")) {
       if (component != null) {
         throw invalid("This question is not about a component");
@@ -516,11 +520,12 @@ class DiscoveryService implements Discovery {
         return name;
       }
     }
-    if (!mayAdd) {
+    if (most == 0) {
       throw invalid("No such component");
     }
-    if (known.size() >= MAX_COMPONENTS) {
-      throw ApiException.conflict("TOO_MANY_COMPONENTS", "An assessment has at most 50 components");
+    if (known.size() >= most) {
+      throw ApiException.conflict(
+          "TOO_MANY_COMPONENTS", "This assessment has reached its limit of components");
     }
     List<Map<String, String>> violations = guardrails.freeText(component);
     if (!violations.isEmpty()) {

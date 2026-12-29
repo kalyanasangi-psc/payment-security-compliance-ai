@@ -12,6 +12,7 @@ import com.psc.core.packregistry.PackCatalogue;
 import com.psc.core.review.ReviewKind;
 import com.psc.core.review.ReviewTasks;
 import com.psc.core.shared.dlp.DlpRuleset;
+import com.psc.core.shared.text.VisibleText;
 import com.psc.core.shared.web.ApiException;
 import com.psc.core.transition.AiProposals;
 import com.psc.core.transition.Dimension;
@@ -808,7 +809,9 @@ class Tools {
   /** The page of each quote; refused if one does not stand in the evidence word for word. */
   private List<Integer> located(Call c, UUID evidenceId, List<String> quotes) {
     for (String quote : quotes) {
-      if (CONTROL.matcher(quote).find() || !DlpRuleset.packaged().scrub(quote).equals(quote)) {
+      if (CONTROL.matcher(quote).find()
+          || !VisibleText.of(quote).equals(quote)
+          || !DlpRuleset.packaged().scrub(quote).equals(quote)) {
         throw TextChecks.rejected("QUOTE_NOT_ALLOWED", "A quote contains data that is not allowed");
       }
     }

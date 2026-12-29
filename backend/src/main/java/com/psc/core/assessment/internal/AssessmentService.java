@@ -781,13 +781,9 @@ class AssessmentService {
       details.add(new ReviewOutcomes.Detail("decision", scope.decision()));
       details.add(new ReviewOutcomes.Detail("source", scope.source()));
       details.add(new ReviewOutcomes.Detail("reason", scope.justification()));
-      if ("ai".equals(scope.source()) && !row.immutable()) {
-        details.add(
-            new ReviewOutcomes.Detail(
-                "facts_state",
-                "investigate".equals(scopeResult(row.versionId(), scope.componentRef()))
-                    ? "support_it"
-                    : "no_longer_support_it"));
+      if (!row.immutable()) {
+        factsState(row, scope)
+            .ifPresent(s -> details.add(new ReviewOutcomes.Detail("facts_state", s)));
       }
       return new ReviewOutcomes.Subject(scope.componentRef(), details);
     }
@@ -812,6 +808,20 @@ class AssessmentService {
       }
     }
     return new ReviewOutcomes.Subject(row.name(), details);
+  }
+
+  /**
+   * What the confirmed facts say of the proposal; of a person's only when they speak against it.
+   */
+  private Optional<String> factsState(VersionRow row, ScopeRow scope) {
+    if (packs.pinned(row.packVersionId()).orElseThrow().integrityFailed()) {
+      return Optional.of("cannot_be_checked");
+    }
+    String result = scopeResult(row.versionId(), scope.componentRef());
+    if ("ai".equals(scope.source())) {
+      return Optional.of("investigate".equals(result) ? "support_it" : "no_longer_support_it");
+    }
+    return "in_scope".equals(result) ? Optional.of("speak_against_it") : Optional.empty();
   }
 
   /** Applies a scope_approval decision. */

@@ -592,4 +592,4 @@ Compliance managers, security managers, product owners and assessors may open th
 
 ## Note — Rule set 1.1.0 (2026-12-29)
 
-The rules `pin.clear` and `cvv.keyword` also find values in sentences ("my PIN is …"), because people now type into a chat. Core applies every rule, not only those for logs, to text a person typed before it is stored (`DlpRuleset.clean`); there a run of 20 or more hexadecimal digits is removed whole. A password in a sentence without ":" or "=" is not recognised.
+The rules `pin.clear` and `cvv.keyword` also find values in sentences ("my PIN is …"), because people now type into a chat. Core applies every rule, not only those for logs, to text a person typed before it is stored (`DlpRuleset.clean`); there a run of 20 or more hexadecimal digits is removed whole. It also looks there for PINs and passwords in looser sentences; these patterns find too much to decide about whole files.

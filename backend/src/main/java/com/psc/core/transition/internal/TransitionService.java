@@ -579,16 +579,20 @@ public class TransitionService implements RulePreviews {
       String requirementId,
       String value,
       List<UUID> evaluationIds) {
-    if (!follows(value, applicability(version, requirementId, evaluationIds))) {
+    ObjectNode environment = customer.environment(version.versionId());
+    if (!follows(value, applicability(version, requirementId, environment, evaluationIds))) {
       throw reject(action, version, requirementId, List.of(NOT_FROM_RULES));
     }
   }
 
   /** The results of the applicability rules on confirmed facts; recorded if a list is given. */
   private Set<String> applicability(
-      VersionContext version, String requirementId, List<UUID> evaluationIds) {
+      VersionContext version,
+      String requirementId,
+      ObjectNode environment,
+      List<UUID> evaluationIds) {
     ObjectNode facts = json.createObjectNode();
-    facts.set("environment", customer.environment(version.versionId()));
+    facts.set("environment", environment);
     Set<String> results = new java.util.HashSet<>();
     for (PackCatalogue.Rule rule :
         catalogue.rules(version.packVersionId(), requirementId, "applicability")) {
@@ -618,14 +622,29 @@ public class TransitionService implements RulePreviews {
   /** Whether the rules still leave room for "not applicable" on the facts confirmed by now. */
   @Transactional(propagation = Propagation.MANDATORY)
   boolean mayBeNotApplicable(VersionContext version, String requirementId) {
-    return follows("not_applicable", applicability(version, requirementId, null));
+    return follows(
+        "not_applicable",
+        applicability(version, requirementId, customer.environment(version.versionId()), null));
+  }
+
+  /** Whether the rules say, on the facts confirmed by now, that the requirement applies. */
+  @Transactional(propagation = Propagation.MANDATORY)
+  boolean applies(VersionContext version, String requirementId) {
+    Set<String> results =
+        applicability(version, requirementId, customer.environment(version.versionId()), null);
+    return !results.isEmpty() && RESOLVED_APPLICABILITY.containsAll(results);
   }
 
   @Override
   @Transactional(propagation = Propagation.MANDATORY)
   public List<String> withoutBasis(VersionContext version) {
-    return store.notApplicableByAi(version.versionId()).stream()
-        .filter(r -> !mayBeNotApplicable(version, r))
+    List<String> proposed = store.notApplicableByAi(version.versionId());
+    if (proposed.isEmpty()) {
+      return List.of();
+    }
+    ObjectNode environment = customer.environment(version.versionId());
+    return proposed.stream()
+        .filter(r -> !follows("not_applicable", applicability(version, r, environment, null)))
         .toList();
   }
 

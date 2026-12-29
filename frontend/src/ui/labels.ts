@@ -65,6 +65,8 @@ const NAMES: Record<string, string> = {
   facts_state: "The confirmed facts",
   support_it: "Lead to this proposal",
   no_longer_support_it: "Have changed and no longer lead to this proposal; it cannot be approved",
+  speak_against_it: "Speak against this proposal: by the rules of the compliance pack it is not left out",
+  cannot_be_checked: "Cannot be checked, because the compliance pack failed its integrity check",
   proof_state: "What the proof shows",
   enough: "Enough for the compliance pack",
   not_enough: "Not enough yet for the compliance pack; the repair cannot be accepted",
