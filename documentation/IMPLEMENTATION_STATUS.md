@@ -145,7 +145,20 @@ Pre-requisites still open: B-03 launch geography (needed for 1.7), ADR-0014 IaC 
 - Deleting the L3 branch after #18 closed #19 instead of retargeting it, because the repository does not delete merged branches automatically. The branch was restored, #19 reopened and retargeted to `main`, and its CI re-run passed before the merge.
 - For the later PRs, each next PR was retargeted to `main` before its base branch was deleted. All 1.7 branches are deleted.
 
-### Milestone M5 — Search, notifications, limits, administration, part 1 (notifications, administration): **In review (2026-12-29)**
+### Milestone M5 — Search, notifications, limits, administration, part 2 (search, usage, limits): **Implemented 2026-12-29**
+
+| Item | Result |
+|---|---|
+| Usage and limits | Module `commercial` and V33: usage recorded by the database, limits per company for AI cost, AI runs, stored evidence, open assessments and requests per minute; page "Usage"; notices at 80% and 100% (ADR-0026 amendment 1) |
+| Search | Module `retrieval` and V34: search by words in evidence (one assessment or all the person may open) and, separately, in the guidance a pack carries; results open the page (ADR-0005 amendment 1, ADR-0033 amendment 5) |
+| AI service | Graphs 0.3.0: evidence that is too long is read by its best matching passages and always goes to a person; guidance may be cited, never counts as evidence. **Guidance is not sent to the outside model** until the product owner decides |
+| Tests | `QuotaTest`, `SearchTest`, `SearchServiceTest`, additions to the tool, schema and pack tests, `Search.test.tsx`, injection gate (437 cases) and leakage gate with search; `make local-check` searches in the browser. 7 deliberate faults (product filter, no lock, licence not checked, replaced evidence found, audit inside the transaction, tools after a cancel, search without a word) each turned a test red |
+| Measured | 20,001 passages in one company: p95 53 to 70 ms for rare words, 300 to 458 ms for common ones (aim 500 ms). 28 of 30 invented questions find their page in first place |
+| Security review | 0 critical, 0 high, 5 medium, 2 low; all fixed: refusals no longer need a second database connection, the last model call of a cancelled run is counted, evidence missed in a long outage is indexed later, nobody can reserve the storage without sending files, searches are bounded, restarts and replaced versions are handled |
+| Limits | Other wording is not found, and word forms only in English. Limits are the same for every company until M9. Requirements with evidence need more tool calls, so one AI run covers about 80 of them |
+| **Next** | M6, automated evidence (to be planned); the AI measurement when the owner's key is there |
+
+### Milestone M5 — Search, notifications, limits, administration, part 1 (notifications, administration): **Merged 2026-12-29 (PR #97, `ac40395`)**
 
 | Item | Result |
 |---|---|
@@ -154,7 +167,7 @@ Pre-requisites still open: B-03 launch geography (needed for 1.7), ADR-0014 IaC 
 | Tests | `NotificationTest`, `NoticeTextsTest`, additions to the membership, audit, step-up and role tests, `Administration.test.tsx`; `make local-check` covers notices, emails, inviting, accepting, entering and withdrawing in the browser. 7 deliberate faults (recipient not checked, access not checked on reading, file name in a notice, company name not checked, no hourly limit, email to an unverified domain, old invitation after a withdrawal) each turned a test red |
 | Security review | 0 critical, 0 high, 2 medium, 10 low. Both medium points are fixed: a withdrawn member could not come back by a new invitation; one company could flood an address or delay other companies' emails. The low points are fixed too, except: one item that cannot be announced would stop that hour's reminders (no known way to cause it), and reminders have no share per company |
 | Limits | Emails are not delivered before M8. A person's role cannot be edited, only withdrawn and granted again. Core's own operators have no screens yet. The number of new notices is asked for when the screen changes, not by a timer |
-| **Next** | Part 2: search, usage and limits |
+| **Next** | Part 2, above |
 
 ### Milestone M4 — AI assistance, part 2 (chat, scope, applicability): **Merged 2026-12-29 (PR #96, `05331ee`)**
 

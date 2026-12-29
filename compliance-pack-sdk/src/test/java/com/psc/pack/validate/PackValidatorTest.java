@@ -63,6 +63,59 @@ class PackValidatorTest {
         .anySatisfy(i -> assertThat(i.message()).contains("duplicate evidence definition"));
   }
 
+  private static final String GUIDE = "knowledge/encryption-guide.json";
+
+  private static List<Issue> withGuide(java.util.function.Consumer<ObjectNode> change)
+      throws Exception {
+    return validator.validate(
+        TestPacks.edit(
+            sds1,
+            GUIDE,
+            r -> {
+              change.accept(r);
+              return r;
+            }),
+        TestPacks.register());
+  }
+
+  /** Without the right to the full text no guidance is published either (B-01). */
+  @Test
+  void knowledgeDocumentsNeedALicenceForTheFullText() throws Exception {
+    PackContent restricted =
+        TestPacks.edit(
+            sds1,
+            "manifest.json",
+            r -> {
+              ((ObjectNode) r.path("licensing")).put("fullTextPermitted", false);
+              return r;
+            });
+    assertThat(validator.validate(restricted, TestPacks.register()))
+        .anySatisfy(i -> {
+          assertThat(i.code()).isEqualTo("LICENSING");
+          assertThat(i.file()).isEqualTo(GUIDE);
+        });
+  }
+
+  @Test
+  void aKnowledgeSectionExplainsRequirementsOfThisPackAndIsUnique() throws Exception {
+    assertThat(
+            withGuide(r ->
+                ((ObjectNode) r.path("sections").get(0)).putArray("requirementIds").add("SDS-9.9")))
+        .anySatisfy(i -> {
+          assertThat(i.code()).isEqualTo("UNKNOWN_REQUIREMENT");
+          assertThat(i.file()).isEqualTo(GUIDE);
+        });
+    assertThat(
+            withGuide(r ->
+                ((ObjectNode) r.path("sections").get(1))
+                    .put("sectionId", r.path("sections").get(0).path("sectionId").asString())))
+        .anySatisfy(i -> assertThat(i.message()).contains("duplicate section"));
+    assertThat(withGuide(r -> r.put("documentId", "SDS-GUIDE-KEY")))
+        .anySatisfy(i -> assertThat(i.message()).contains("duplicate knowledge document"));
+    assertThat(withGuide(r -> r.put("packVersion", "0.0.1")))
+        .anySatisfy(i -> assertThat(i.code()).isEqualTo("PACK_MISMATCH"));
+  }
+
   /** Changes the first definition, which asks {@code evidence.encryption_config.encrypted}. */
   private static List<Issue> withQuestions(java.util.function.Consumer<ObjectNode> change)
       throws Exception {

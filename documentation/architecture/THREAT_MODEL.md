@@ -84,7 +84,7 @@
 | TM-32 | Hallucinated requirements, citations or evidence | H | H | Deterministic enumeration; citation validator (G6); catalogue as citation basis; draft documents are T0 | L |
 | TM-33 | Model-agreement mistaken for verification | M | H | Verification graph separate, deterministic re-checks, human escalation (FR-VER-02) | L |
 | TM-34 | Knowledge poisoning of authoritative store | L | H | Authoritative documents registered with hash and approval; tenant content in separate store; retrieval filters by repository | L |
-| TM-35 | Cross-tenant leakage through retrieval or embeddings | M | VH | Core retrieval with tenant + ABAC predicates; tenant-partitioned vectors; leakage suite (NFR-AIQ-11) | L |
+| TM-35 | Cross-tenant leakage through retrieval or embeddings | M | VH | Core retrieval with tenant + ABAC predicates; tenant-partitioned vectors; leakage suite (NFR-AIQ-11). Built (M5): company and products inside the SQL, RLS on every partition, no count of hidden results, only current evidence, search words neither logged nor audited; no embeddings yet | L |
 | TM-36 | Excessive agency / runaway loops consuming budget | M | M | Step, tool-call and token caps; budgets; fair share (LLD §5.1, ADR-0026) | L |
 | TM-37 | Unsafe output (certification claims, misleading labels) | M | H | Output guardrails; restricted vocabulary (G13); mandatory report labels | L |
 | TM-38 | Model/prompt regression silently lowers accuracy | M | H | Pinned model and prompt versions; regression gates on change (NFR-AIQ-12) | L |
@@ -93,7 +93,7 @@
 
 | ID | Threat | L | I | Mitigations | Residual |
 |---|---|---|---|---|---|
-| TM-46 | Denial-of-wallet via chat, run fan-out and trial tenants | H | M | Per-tenant budgets, fair share, per-run tool limits, chat rate limits, trial quotas (ADR-0026) | L |
+| TM-46 | Denial-of-wallet via chat, run fan-out and trial tenants | H | M | Per-tenant budgets, fair share, per-run tool limits, chat rate limits, trial quotas (ADR-0026). Built (M5): limits per company for AI cost, AI runs, evidence, open assessments and requests, counted under a lock | L |
 | TM-47 | SSE connection exhaustion | M | M | Single-use stream tickets; per-user stream cap; idle timeouts; WAF rate rules (ADR-0028) | L |
 | TM-48 | Step-up enrolment or account-recovery takeover (incl. MFA reset by support) | M | H | Enrolment needs existing credential or tenant-admin-approved recovery with out-of-band check and 24 h cool-down; support cannot reset (ADR-0028) | L |
 | TM-49 | Phishing through platform email or notifications with tenant- or AI-controlled text | M | M | Templates without free text links; AI text rendered as plain text; review reasons marked untrusted (ADR-0029). Built (M5): one link, to the configured portal address; the company's name on one line and only after DLP; security emails cannot be switched off | L |

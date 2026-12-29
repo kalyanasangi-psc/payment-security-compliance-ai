@@ -36,8 +36,10 @@ import { Requirements } from "./screens/Requirements";
 import { Review } from "./screens/Review";
 import { Reviews } from "./screens/Reviews";
 import { Scope } from "./screens/Scope";
+import { AssessmentSearch, CompanySearch } from "./screens/Search";
 import { SignIn } from "./screens/SignIn";
 import { UploadEvidence } from "./screens/UploadEvidence";
+import { Usage } from "./screens/Usage";
 import { may, SessionContext, type Membership, useMembership } from "./session";
 import { AiNotice, AiProvider } from "./ui/ai";
 import { label } from "./ui/labels";
@@ -137,6 +139,7 @@ function SignedIn({ onSignedOut }: { onSignedOut: () => void }) {
               <Route path="requests" element={<Requests />} />
               <Route path="requests/new" element={<NewRequest />} />
               <Route path="evidence/:evidenceId" element={<EvidenceRecord />} />
+              <Route path="search" element={<AssessmentSearch />} />
               <Route path="ai" element={<AiHelp />} />
               <Route path="gaps" element={<Gaps />} />
               <Route path="gaps/:findingId/measure" element={<NewMeasure />} />
@@ -147,6 +150,7 @@ function SignedIn({ onSignedOut }: { onSignedOut: () => void }) {
           </Route>
           <Route path="reviews" element={<Reviews />} />
           <Route path="reviews/:reviewId" element={<Review />} />
+          <Route path="search" element={<CompanySearch />} />
           <Route path="passkeys" element={<Passkeys />} />
           <Route path="notifications" element={<Notifications />} />
           <Route path="notifications/settings" element={<NotificationSettings />} />
@@ -157,6 +161,7 @@ function SignedIn({ onSignedOut }: { onSignedOut: () => void }) {
             <Route path="people/invite" element={<Invite />} />
             <Route path="invitations" element={<Invitations />} />
             <Route path="key-recovery" element={<KeyRecovery />} />
+            <Route path="usage" element={<Usage />} />
             <Route path="activity" element={<ActivityLog />} />
           </Route>
           <Route path="*" element={<NotFound />} />
@@ -225,6 +230,7 @@ function Frame({ onSignedOut }: { onSignedOut: () => void }) {
         <Link to="/organizations">Compliance AI Platform</Link>
         <nav aria-label="Yours">
           {may(membership, "decideReview") && <NavLink to="/reviews">Reviews</NavLink>}
+          {may(membership, "searchEvidence") && <NavLink to="/search">Search evidence</NavLink>}
           <NavLink to="/notifications" end>
             Notifications{unread.text && ` (${unread.text} new)`}
           </NavLink>

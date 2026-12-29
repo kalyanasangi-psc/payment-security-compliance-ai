@@ -286,7 +286,8 @@ Amendment 5 asked for a sweep, because S3's one-day rule can take about 48 hours
 | 20 h, 24 h | Alarm D-13 while the deletion is not confirmed |
 
 1. **Fail first, delete later.** A late message then finds a finished upload, which every stage already handles. The hour
-   between covers a form issued just before the 12 hours; forms are valid for 15 minutes.
+   between covers a form issued just before the 12 hours; forms are valid for 15 minutes. (Since M5 a new form is
+   issued only in the first 15 minutes of an upload, so none is valid after 30.)
 2. **Every upload is swept once,** accepted and rejected ones too: the normal clean-up may have failed, and a form can be
    used again after it. Core creates the task together with the upload (V25), so none can be missed.
 3. **A separate identity, `sweeper`,** with its own client certificate and AWS role `psc-sweeper`. It may only delete, and

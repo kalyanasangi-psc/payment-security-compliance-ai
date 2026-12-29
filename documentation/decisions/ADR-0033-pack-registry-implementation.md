@@ -108,3 +108,13 @@ Under amendment 2, an assessment whose pinned version failed verification could 
    - Outside local/test, Core reads the trust store at start-up and does not start if the file is unreadable, malformed or holds a key that is not P-256. An explicit empty list (`{"keys":[]}`) is valid: it is how the last key is revoked. Core then starts, logs that nothing is trusted, and every version fails its check (amendments 2 and 3).
    - Gitleaks has rules for P-256 private keys (PKCS#8 and SEC1) next to the Ed25519 one.
    - An ECDSA signature is not unique for a message, so nothing may use the signature bytes as an identifier; the bundle digest stays the identity.
+
+## Amendment 5 — Guidance documents in packs (approved 2026-12-29)
+
+| Status | **Approved** 2026-12-29 by the product owner with the plan for M5 |
+|---|---|
+
+1. A pack may carry guidance documents (`knowledge/*.json`) with source, version, date, licence and sections that name the requirements they explain. The pack's signature and its two approvers cover them, and an assessment keeps the version it started with. Old packs stay valid.
+2. Without `licensing.fullTextPermitted` the validator refuses a pack with such documents, and so does a trigger in the database. No PCI text is included (B-01).
+3. Guidance explains a requirement. It is never evidence, and it never decides which requirements are covered.
+4. Guidance is shown to the simulated model only. It is kept back from an outside model provider until the product owner agrees that it may leave.

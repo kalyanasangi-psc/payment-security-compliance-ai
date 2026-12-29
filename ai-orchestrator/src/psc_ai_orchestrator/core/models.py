@@ -86,6 +86,19 @@ class GetEvidenceInput(_Strict):
     page: int | None = Field(default=None, ge=1, le=200)
 
 
+class SearchCustomerDocumentsInput(_Strict):
+    query: str = Field(min_length=1, max_length=2000)
+    requirementIds: list[Identifier] | None = Field(default=None, max_length=50)
+    k: int | None = Field(default=None, ge=1, le=20)
+
+
+class SearchAuthoritativeKnowledgeInput(_Strict):
+    query: str = Field(min_length=1, max_length=2000)
+    packId: Identifier | None = None
+    requirementId: Identifier | None = None
+    k: int | None = Field(default=None, ge=1, le=20)
+
+
 class ValidateComplianceRuleInput(_Strict):
     requirementId: Identifier
     ruleTypes: list[Annotated[str, StringConstraints(pattern=r"^[a-z][a-z0-9_]{0,63}$")]] | None = Field(
@@ -319,6 +332,34 @@ class Evidence(_Strict):
     provenance: dict[str, object]
     mappings: dict[str, object]
     content: EvidenceContent
+
+
+class Passage(_Strict):
+    """A part of cleaned evidence text found by a search; untrusted."""
+
+    evidenceId: Uuid
+    evidenceVersionId: Uuid
+    evidenceVersion: int
+    page: int
+    text: str = Field(max_length=4000)
+
+
+class FoundPassages(_Strict):
+    chunks: list[Passage] = Field(max_length=20)
+
+
+class Guidance(_Strict):
+    """A section of the pack's guidance; explains a requirement and is never evidence."""
+
+    ref: Identifier
+    documentTitle: str = Field(max_length=500)
+    documentVersion: str = Field(max_length=32)
+    heading: str = Field(max_length=500)
+    text: str = Field(max_length=4000)
+
+
+class FoundGuidance(_Strict):
+    chunks: list[Guidance] = Field(max_length=20)
 
 
 class RuleResult(_Strict):

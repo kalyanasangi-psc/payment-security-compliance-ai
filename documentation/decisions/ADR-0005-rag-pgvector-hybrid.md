@@ -18,3 +18,13 @@
 **Cost.** No extra store; partition count grows with tenants (acceptable at CAP-01 GA = 100).
 **Scalability.** Re-evaluate partitioning above ~1,000 tenants (hash partitions with tenant filter + iterative scans).
 **Requirement impact.** FR-KNOW-01, -03, -04, -06; FR-IAM-03.
+
+## Amendment 1 — Words first, hash partitions (approved 2026-12-29)
+
+| Status | **Approved** 2026-12-29 by the product owner with the plan for M5 |
+|---|---|
+
+1. **Search by words comes first.** The module `retrieval` ranks with PostgreSQL's text search only: pages with all words first, then pages with some. Search by meaning (§2, embeddings) stays the target and follows behind the same interface, after the comparison ADR-0006 asks for. Until then no embedding is computed or stored.
+2. **Hash partitions instead of one partition per company (§4).** `evidence_chunk` has 16 parts by hash of the company. A partition per company would need a table created for every new company; the reason for it, recall of a vector index, does not exist yet. The company and the person's products are always part of the query, and RLS applies to every part.
+3. **No word index on evidence.** Under RLS PostgreSQL does not use one, because the match operator is not marked leakproof. The index on company and assessment is used, and the words are compared row by row. Measured with 20,000 passages of one company on a laptop: 95% of searches under 450 ms, the worst case being eight words that are on almost every page. The target is 500 ms; above that size a function with the owner's rights, or a check by a restricted role, has to be considered.
+4. **Guidance of a pack** (`knowledge_chunk`) comes with the pack (ADR-0033 amendment 5) and is searched apart from evidence, never together.

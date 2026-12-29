@@ -67,6 +67,14 @@ public class AssessmentStore {
     this.jdbc = jdbc;
   }
 
+  /** The tenant's assessments whose current version is not closed. */
+  public long countOpen() {
+    return jdbc.sql(
+            "SELECT count(DISTINCT assessment_id) FROM assessment_version WHERE immutable_at IS NULL")
+        .query(Long.class)
+        .single();
+  }
+
   public void insertAssessment(
       UUID id, UUID productId, UUID environmentId, String name, UUID createdBy) {
     jdbc.sql(

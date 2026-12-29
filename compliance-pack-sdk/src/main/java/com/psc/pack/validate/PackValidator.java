@@ -92,6 +92,7 @@ public final class PackValidator {
     many(c, "rules", "rule", kinds, issues);
     single(c, "evidenceDefinitions", "evidence-definition", kinds, issues);
     single(c, "discovery", "discovery", kinds, issues);
+    many(c, "knowledgeDocuments", "knowledge-document", kinds, issues);
     single(c, "testDefinitions", "security-test-definition", kinds, issues);
     single(c, "statusMapping", "status-mapping", kinds, issues);
     many(c, "workflowExtensions", "workflow-extension", kinds, issues);
@@ -245,6 +246,8 @@ public final class PackValidator {
     Set<String> factKeys = new HashSet<>();
     Map<String, String> questions = new LinkedHashMap<>();
     Map<String, String> asked = new LinkedHashMap<>();
+    Set<String> documents = new HashSet<>();
+    Map<String, String> explained = new LinkedHashMap<>();
     List<String> rulePaths = new ArrayList<>();
     for (Map.Entry<String, String> e : kinds.entrySet()) {
       JsonNode doc = pack.files().get(e.getKey());
@@ -315,6 +318,29 @@ public final class PackValidator {
             }
           }
         }
+        case "knowledge-document" -> {
+          samePack(e.getKey(), doc, packId, packVersion, issues);
+          if (!fullText) {
+            issues.add(
+                Issue.of(
+                    "LICENSING",
+                    e.getKey(),
+                    "knowledge documents need a manifest licence that permits the full text"));
+          }
+          if (!documents.add(doc.path("documentId").asString(""))) {
+            issues.add(Issue.of("DUPLICATE_ID", e.getKey(), "duplicate knowledge document"));
+          }
+          Set<String> sections = new HashSet<>();
+          for (JsonNode s : doc.path("sections")) {
+            String id = s.path("sectionId").asString("");
+            if (!sections.add(id)) {
+              issues.add(Issue.of("DUPLICATE_ID", e.getKey(), "duplicate section " + id));
+            }
+            for (JsonNode r : s.path("requirementIds")) {
+              explained.put(r.asString(""), e.getKey());
+            }
+          }
+        }
         case "status-mapping" -> {
           if (!packId.equals(doc.path("packId").asString(""))) {
             issues.add(Issue.of("PACK_MISMATCH", e.getKey(), "packId differs from the manifest"));
@@ -330,6 +356,12 @@ public final class PackValidator {
         issues.add(Issue.of("UNKNOWN_REQUIREMENT", "", "parent " + parent + " not in catalogue"));
       }
     }
+    explained.forEach((id, path) -> {
+      if (!requirements.containsKey(id)) {
+        issues.add(
+            Issue.of("UNKNOWN_REQUIREMENT", path, "requirement " + id + " not in catalogue"));
+      }
+    });
     checkEvidenceDefinitions(pack, kinds, requirements, procedures, issues);
     checkTestDefinitions(pack, kinds, requirements, evidenceIds, procedures, issues);
 

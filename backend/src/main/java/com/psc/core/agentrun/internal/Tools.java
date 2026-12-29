@@ -9,6 +9,7 @@ import com.psc.core.discovery.Discovery;
 import com.psc.core.evidence.EvidenceRecords;
 import com.psc.core.identityaccess.OboCall;
 import com.psc.core.packregistry.PackCatalogue;
+import com.psc.core.retrieval.Retrieval;
 import com.psc.core.review.ReviewKind;
 import com.psc.core.review.ReviewTasks;
 import com.psc.core.shared.dlp.DlpRuleset;
@@ -91,6 +92,7 @@ class Tools {
   private final AiProposals proposals;
   private final EvidenceFacts evidence;
   private final EvidenceRecords records;
+  private final Retrieval retrieval;
   private final RulePreviews rules;
   private final ScopeProposals scopes;
   private final ReviewTasks reviews;
@@ -107,6 +109,7 @@ class Tools {
       AiProposals proposals,
       EvidenceFacts evidence,
       EvidenceRecords records,
+      Retrieval retrieval,
       RulePreviews rules,
       ScopeProposals scopes,
       ReviewTasks reviews,
@@ -121,6 +124,7 @@ class Tools {
     this.proposals = proposals;
     this.evidence = evidence;
     this.records = records;
+    this.retrieval = retrieval;
     this.rules = rules;
     this.scopes = scopes;
     this.reviews = reviews;
@@ -136,6 +140,8 @@ class Tools {
       case "get_requirement" -> getRequirement(call);
       case "get_applicable_requirements" -> applicableRequirements(call);
       case "get_evidence" -> getEvidence(call);
+      case "search_customer_documents" -> searchDocuments(call);
+      case "search_authoritative_knowledge" -> searchKnowledge(call);
       case "validate_compliance_rule" -> validateRule(call);
       case "propose_applicability" -> proposeApplicability(call);
       case "save_draft_finding" -> saveDraftFinding(call);
@@ -303,6 +309,75 @@ class Tools {
     return new Result(UNTRUSTED, data, evidenceId.toString(), read);
   }
 
+  private static final int DEFAULT_FOUND = 8;
+
+  /** Passages of this assessment only; the audit entry says how many, never what was asked. */
+  private Result searchDocuments(Call c) {
+    Set<String> requirements = new HashSet<>();
+    c.input().path("requirementIds").forEach(r -> requirements.add(r.asString()));
+    List<Map<String, Object>> chunks =
+        retrieval
+            .passages(
+                c.run().assessmentId(),
+                c.version().versionId(),
+                requirements,
+                query(c),
+                c.input().path("k").asInt(DEFAULT_FOUND))
+            .stream()
+            .map(p ->
+                Map.<String, Object>of(
+                    "evidenceId", p.evidenceId().toString(),
+                    "evidenceVersionId", p.evidenceVersionId().toString(),
+                    "evidenceVersion", p.evidenceVersion(),
+                    "page", p.page(),
+                    "text", p.text()))
+            .toList();
+    return found(UNTRUSTED, chunks);
+  }
+
+  private Result searchKnowledge(Call c) {
+    PackCatalogue.PackVersion pack = pinnedPack(c);
+    if (c.input().has("packId")) {
+      requirePack(pack, c.input().path("packId").asString());
+    }
+    List<Map<String, Object>> chunks =
+        retrieval
+            .guidance(
+                pack.versionId(),
+                c.input().path("requirementId").asString(null),
+                query(c),
+                c.input().path("k").asInt(DEFAULT_FOUND))
+            .stream()
+            .map(g ->
+                Map.<String, Object>of(
+                    "ref", g.ref(),
+                    "documentTitle", g.documentTitle(),
+                    "documentVersion", g.documentVersion(),
+                    "heading", g.heading(),
+                    "text", g.text()))
+            .toList();
+    return found(PLATFORM, chunks);
+  }
+
+  private static String query(Call c) {
+    return c.input().path("query").asString().replace('\u0000', ' ');
+  }
+
+  /** The best ones that fit into an answer; a passage is never cut. */
+  private Result found(String trust, List<Map<String, Object>> chunks) {
+    List<Map<String, Object>> fitting = new ArrayList<>();
+    int bytes = 0;
+    for (Map<String, Object> chunk : chunks) {
+      bytes += json.writeValueAsString(chunk).getBytes(StandardCharsets.UTF_8).length + 1;
+      if (bytes > MAX_TEXT_BYTES) {
+        break;
+      }
+      fitting.add(chunk);
+    }
+    return new Result(
+        trust, Map.of("chunks", fitting), null, Map.of("found", String.valueOf(fitting.size())));
+  }
+
   private Result validateRule(Call c) {
     String requirementId = trackedRequirement(c, c.input().path("requirementId").asString());
     Set<String> types = new HashSet<>();
@@ -330,6 +405,9 @@ class Tools {
     text.require(in.path("justification").asString());
     String requirementId = trackedRequirement(c, in.path("requirementId").asString());
     Citations cited = citations(c, requirementId, in.path("citations"));
+    if (!cited.guidance().isEmpty()) {
+      throw citationKindNotAvailable(); // kept with a judgement only
+    }
     AiProposals.Outcome outcome =
         proposals.propose(
             "proposeApplicability",
@@ -388,6 +466,17 @@ class Tools {
     judgement.put("resultingValue", outcome.resultingValue());
     judgement.put("quotes", quotes);
     judgement.put("evidence", read);
+    // Explains the requirement; it is not evidence and no status rests on it.
+    judgement.put(
+        "guidance",
+        cited.guidance().stream()
+            .map(g ->
+                Map.of(
+                    "ref", g.ref(),
+                    "documentTitle", g.documentTitle(),
+                    "documentVersion", g.documentVersion(),
+                    "heading", g.heading()))
+            .toList());
     keep(c, requirementId, "judgement", null, null, judgement);
     return new Result(PLATFORM, verdict(outcome), requirementId);
   }
@@ -874,12 +963,14 @@ class Tools {
   }
 
   /** Cited evidence (the requirement's own, current) and cited catalogue requirements. */
-  private record Citations(List<UUID> evidence, List<String> catalogue) {}
+  private record Citations(
+      List<UUID> evidence, List<String> catalogue, List<Retrieval.Guidance> guidance) {}
 
   private Citations citations(Call c, String requirementId, JsonNode citations) {
     Set<UUID> own = own(c, requirementId);
     List<UUID> evidenceIds = new ArrayList<>();
     List<String> requirements = new ArrayList<>();
+    List<Retrieval.Guidance> guidance = new ArrayList<>();
     for (JsonNode citation : citations) {
       String ref = citation.path("ref").asString();
       switch (citation.path("kind").asString()) {
@@ -902,10 +993,19 @@ class Tools {
             requirements.add(ref);
           }
         }
+        case "knowledge" -> {
+          Retrieval.Guidance section =
+              retrieval
+                  .cited(c.version().packVersionId(), ref)
+                  .orElseThrow(Tools::citationRejected);
+          if (!guidance.contains(section)) {
+            guidance.add(section);
+          }
+        }
         default -> throw citationKindNotAvailable();
       }
     }
-    return new Citations(evidenceIds, requirements);
+    return new Citations(evidenceIds, requirements, guidance);
   }
 
   private String trackedRequirement(Call c, String requirementId) {

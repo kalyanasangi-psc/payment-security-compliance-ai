@@ -25,6 +25,7 @@ The framework lets the platform support any compliance standard **without standa
 | `workflow/*.json` | `workflow-extension` | Additional approvals, specialist reviews or required facts at fixed hook points | Optional |
 | `ui.json` | `ui-configuration` | Terminology, grouping, dashboard widgets, disclaimers | Optional |
 | `reports/*.json` | `report-template` | Report sections, formats, mandatory label, official-template guard | Optional |
+| `knowledge/*.json` | `knowledge-document` | Guidance with source, version, date and licence; sections name the requirements they explain. Only with `fullTextPermitted` (ADR-0033 amendment 5) | Optional |
 | `discovery.json` | `discovery` | Questions for the `environment.*` and `component.*` facts that scope and applicability rules use, and how to ask for the components | Needed if rules use such facts |
 | `cross-standard-mappings.json` | (Phase 7, B-06) | Expert-reviewed mappings to common controls | Optional |
 | `datasets/regression/*`, `datasets/ai-eval/*` | (Step 7 test strategy) | Expert-reviewed regression and evaluation sets | Required before publication |

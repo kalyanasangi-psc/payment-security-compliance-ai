@@ -19,6 +19,8 @@ function target(n: Notice, reviews: boolean): string | undefined {
       return "/passkeys";
     case "recovery_request":
       return "/administration/key-recovery";
+    case "quota":
+      return "/administration/usage";
   }
   if (!n.organizationId || !n.assessmentId) return undefined;
   const base = `/organizations/${encodeId(n.organizationId)}/assessments/${encodeId(n.assessmentId)}`;

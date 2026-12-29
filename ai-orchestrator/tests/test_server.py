@@ -127,7 +127,7 @@ def _start_body(
     body = {
         "threadId": run.thread_id,
         "graph": graph,
-        "graphVersion": "0.2.0",
+        "graphVersion": "0.3.0",
         "assessmentVersionId": world.a.version.version_id,
         "input": {
             "requirementId": subject,

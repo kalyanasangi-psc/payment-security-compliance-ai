@@ -1,5 +1,6 @@
 package com.psc.core.evidence.internal;
 
+import com.psc.core.evidence.EvidenceTexts;
 import com.psc.core.shared.text.Quotes;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
@@ -18,6 +19,9 @@ final class CleanedText {
   /** Characters of a page; a page ends at the end of a line where there is one. */
   static final int PAGE = 20_000;
 
+  /** Characters of a piece for searching. */
+  static final int PIECE = 1_200;
+
   /** More text than this is not shown at all: a part of a file could mislead. */
   static final int MAX_CHARACTERS = 200 * PAGE;
 
@@ -30,6 +34,42 @@ final class CleanedText {
 
   /** The pages with or without the names of the document's parts, which may be file names. */
   static List<String> pages(JsonMapper json, byte[] document, boolean names) {
+    return split(text(json, document, names, new ArrayList<>()));
+  }
+
+  /**
+   * The text in pieces for searching, each with the page a person finds it on, without the names of
+   * the document's parts. A piece ends at the end of a line where there is one.
+   */
+  static List<EvidenceTexts.Piece> pieces(JsonMapper json, byte[] document) {
+    List<int[]> names = new ArrayList<>();
+    List<String> pages = split(text(json, document, true, names));
+    List<EvidenceTexts.Piece> pieces = new ArrayList<>();
+    int start = 0;
+    for (int i = 0; i < pages.size(); i++) {
+      String page = pages.get(i);
+      int at = start;
+      for (int[] name : names) { // in the order of the text
+        if (name[1] > at && name[0] < start + page.length()) {
+          cut(page.substring(at - start, Math.max(at, name[0]) - start), i + 1, pieces);
+          at = Math.min(name[1], start + page.length());
+        }
+      }
+      cut(page.substring(at - start), i + 1, pieces);
+      start += page.length();
+    }
+    return pieces;
+  }
+
+  private static void cut(String text, int page, List<EvidenceTexts.Piece> pieces) {
+    for (String piece : split(text, PIECE)) {
+      if (!piece.isBlank()) {
+        pieces.add(new EvidenceTexts.Piece(page, piece.strip()));
+      }
+    }
+  }
+
+  private static String text(JsonMapper json, byte[] document, boolean names, List<int[]> namesAt) {
     JsonNode root;
     try {
       root = json.readTree(new String(document, StandardCharsets.UTF_8));
@@ -42,8 +82,10 @@ final class CleanedText {
     StringBuilder text = new StringBuilder();
     boolean several = names && root.path("units").size() > 1;
     for (JsonNode unit : root.path("units")) {
+      int before = text.length();
       if (several) {
         text.append("[").append(unit.path("name").asString("")).append("]\n");
+        namesAt.add(new int[] {before, text.length()});
       }
       append(json, text, unit.path("format").asString(""), unit.path("content"));
       text.append('\n');
@@ -51,7 +93,7 @@ final class CleanedText {
         throw new IllegalArgumentException("too much text");
       }
     }
-    return split(text.toString().stripTrailing());
+    return text.toString().stripTrailing();
   }
 
   /**
@@ -107,11 +149,15 @@ final class CleanedText {
   }
 
   private static List<String> split(String text) {
+    return split(text, PAGE);
+  }
+
+  private static List<String> split(String text, int size) {
     List<String> pages = new ArrayList<>();
     int from = 0;
-    while (text.length() - from > PAGE) {
-      int line = text.lastIndexOf('\n', from + PAGE - 1);
-      int to = line > from ? line + 1 : from + PAGE;
+    while (text.length() - from > size) {
+      int line = text.lastIndexOf('\n', from + size - 1);
+      int to = line > from ? line + 1 : from + size;
       if (Character.isHighSurrogate(text.charAt(to - 1))) {
         to--;
       }

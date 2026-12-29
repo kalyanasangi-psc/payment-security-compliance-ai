@@ -499,6 +499,39 @@ async function administered(browser, admin) {
   return guest;
 }
 
+/** What was uploaded is found by its words, guidance apart from it, and the use is shown. */
+async function searched(page) {
+  await link(page, "Search").click();
+  await page.getByRole("heading", { level: 1, name: "Search" }).waitFor();
+  await page.getByLabel("Words").fill("reviewed sample");
+  const hit = link(page, "key-review.csv, page 1");
+  // A file can be found a moment after it was accepted (the aim is 2 minutes).
+  for (let i = 0; i < 30 && (await hit.count()) === 0; i += 1) {
+    await button(page, "Search").click();
+    await page.getByRole("status").filter({ hasText: /The best|Nothing was found/ }).waitFor();
+    if ((await hit.count()) === 0) await page.waitForTimeout(2000);
+  }
+  expect((await hit.count()) === 1, "evidence is found by the words in it");
+  expect(!page.url().includes("sample"), "what was looked for is not in the address");
+  await accessible(page, "search");
+  await hit.click();
+  await page.getByRole("region", { name: "Text of the file" }).filter({ hasText: "sample" }).waitFor();
+  expect(true, "and opens at that page");
+  await link(page, "Search").click();
+  await page.getByLabel("Search in").selectOption({ label: "Guidance of the compliance pack" });
+  await page.getByLabel("Words").fill("encryption");
+  await button(page, "Search").click();
+  await page.getByText("It explains requirements and is no evidence.").first().waitFor();
+  expect((await hit.count()) === 0, "guidance of the pack is found apart from evidence");
+  await accessible(page, "search guidance");
+  await link(page, "Administration").click();
+  await link(page, "Usage and limits").click();
+  const stored = page.getByRole("row", { name: /^Stored evidence/ });
+  await stored.waitFor();
+  expect(/[1-9][0-9.]* (bytes|KB)/.test(await stored.innerText()), "usage and limits of the company are shown");
+  await accessible(page, "usage");
+}
+
 const browser = await chromium.launch({ channel: "chrome", headless: true });
 try {
   // The first sign-in turns the invitation into a membership, so that the person can be asked.
@@ -553,6 +586,8 @@ try {
 
   await manager.setViewportSize({ width: 1100, height: 800 });
   const requests = manager.url();
+  await searched(manager);
+  await manager.goto(requests);
   const { approvers, report } = await assessmentWork(browser, manager, contributor);
 
   const other = await signIn(browser, "cedar", "admin");

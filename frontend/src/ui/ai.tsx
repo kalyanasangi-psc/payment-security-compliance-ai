@@ -100,6 +100,12 @@ export function AiOpinions({ of, names = {} }: { of: Loaded<Schemas["AiResultLis
                 )}
                 <p className="written">{judgement.content.rationale}</p>
                 <Quotes of={judgement.content.quotes ?? []} names={names} />
+                {(judgement.content.guidance ?? []).length > 0 && (
+                  <p className="hint">
+                    Guidance of the compliance pack it used (explains the requirement, is no evidence):{" "}
+                    {judgement.content.guidance?.map((g) => `${g.documentTitle} ${g.documentVersion}, “${g.heading}”`).join("; ")}
+                  </p>
+                )}
                 {!judgement.current && <Outdated />}
                 <p className="hint">{when(judgement)}</p>
               </>

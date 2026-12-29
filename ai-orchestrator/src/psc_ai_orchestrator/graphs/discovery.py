@@ -1,4 +1,4 @@
-"""Discovery graph (HLD §4.2, FR-DISC-01 to 03), version 0.2.0.
+"""Discovery graph (HLD §4.2, FR-DISC-01 to 03), version 0.3.0.
 
 read (chat, known facts, accepted evidence -> model -> save_customer_facts, post_assistant_message) ->
 ask (what is still missing, in the pack's words) -> finish.
@@ -57,7 +57,7 @@ from psc_ai_orchestrator.graphs.reading import (
 from psc_ai_orchestrator.guard import text as text_guard
 
 NAME = "discovery"
-VERSION = "0.2.0"
+VERSION = "0.3.0"
 
 MAX_NEW_QUESTIONS = 5  # per run: a person answers a few questions, not a form
 MAX_NUMBER = 999_999_999

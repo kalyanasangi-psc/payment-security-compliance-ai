@@ -35,6 +35,7 @@ public final class PackSchemas {
     "status-mapping",
     "report-template",
     "discovery",
+    "knowledge-document",
     "ui-configuration",
     "workflow-extension",
     "customer-architecture",

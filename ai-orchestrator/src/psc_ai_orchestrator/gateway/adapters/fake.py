@@ -79,6 +79,8 @@ def _strings(value: object) -> list[str]:
 
 
 class FakeLlm:
+    stays_here = True  # nothing leaves this process
+
     def __init__(
         self,
         mode: Mode = "scripted",
@@ -179,6 +181,11 @@ class FakeLlm:
         cite_evidence = not isinstance(overrides, dict) or overrides.get("citeEvidence", True)
         if cite_evidence:
             citations.extend({"kind": "evidence", "ref": e} for e in evidence[:10])
+        citations.extend(
+            {"kind": "knowledge", "ref": str(c.get("ref"))}
+            for label, _, c in blocks
+            if label == "guidance" and isinstance(c, dict)
+        )
         return {
             "proposedStatus": status,
             "rationale": _RATIONALE,

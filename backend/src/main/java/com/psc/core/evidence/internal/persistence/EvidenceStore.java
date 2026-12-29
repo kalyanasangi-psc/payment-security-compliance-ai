@@ -119,12 +119,35 @@ public class EvidenceStore {
     this.jdbc = jdbc;
   }
 
-  /** Younger than the 12 hours after which the sweep fails an upload without an outcome (V25). */
+  /**
+   * Within a quarter of an hour. A form is valid as long again, so that no file can arrive for an
+   * upload that no longer counts as stored evidence ({@link #storedBytes}).
+   */
   public boolean mayReceiveFile(UUID uploadId) {
     return jdbc.sql(
-            "SELECT created_at > now() - interval '12 hours' FROM evidence_upload WHERE id = :id")
+            "SELECT created_at > now() - interval '15 minutes' FROM evidence_upload WHERE id = :id")
         .param("id", uploadId)
         .query(Boolean.class)
+        .single();
+  }
+
+  /** Uploads of this person for which a file may still arrive. */
+  public int awaited(UUID userId) {
+    return jdbc.sql(
+            "SELECT count(*) FROM evidence_upload WHERE uploaded_by = :u AND stage = 'created'"
+                + " AND created_at > now() - interval '30 minutes'")
+        .param("u", userId)
+        .query(Integer.class)
+        .single();
+  }
+
+  /** Bytes of the tenant's files that are kept, are being checked or may still arrive. */
+  public long storedBytes() {
+    return jdbc.sql(
+            "SELECT coalesce(sum(coalesce(received_size_bytes, size_bytes)), 0) FROM evidence_upload"
+                + " WHERE stage NOT IN ('rejected', 'failed', 'created')"
+                + " OR (stage = 'created' AND created_at > now() - interval '30 minutes')")
+        .query(Long.class)
         .single();
   }
 

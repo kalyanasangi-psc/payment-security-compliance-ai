@@ -1002,7 +1002,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** @description Creates an upload record that pins the tenant (from the session), the assessment and its current version server-side, and returns a presigned POST to the quarantine bucket with a size policy and a server-generated key (ADR-0010 rev 3 and amendment 2). The assessment must be visible to the caller (404 otherwise) and its current version open (409 when closed); every requirementId must be assessed in the version's pinned pack version (422 UNKNOWN_REQUIREMENT). The file name is stored after log-scrubbing DLP rules and dropped if the content is rejected. The idempotency record keeps only the upload id: a replay with the same Idempotency-Key returns a fresh presigned POST while the upload still awaits its file, and 409 UPLOAD_NOT_AWAITING once the file has arrived or the upload has ended. */
+        /** @description Creates an upload record that pins the tenant (from the session), the assessment and its current version server-side, and returns a presigned POST to the quarantine bucket with a size policy and a server-generated key (ADR-0010 rev 3 and amendment 2). The assessment must be visible to the caller (404 otherwise) and its current version open (409 when closed); every requirementId must be assessed in the version's pinned pack version (422 UNKNOWN_REQUIREMENT). The file name is stored after log-scrubbing DLP rules and dropped if the content is rejected. The idempotency record keeps only the upload id: a replay with the same Idempotency-Key returns a fresh presigned POST during the first 15 minutes while the upload still awaits its file, and 409 UPLOAD_NOT_AWAITING after that, or once the file has arrived or the upload has ended. 429 TOO_MANY_UPLOADS while 20 uploads of the caller await their file. */
         post: operations["createUpload"];
         delete?: never;
         options?: never;
@@ -1766,6 +1766,59 @@ export interface paths {
         };
         /** @description The person's own notices, newest first. Those that no longer concern them, or whose subject they may no longer open, are left out, so a page may be shorter than its limit. */
         get: operations["listNotifications"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/evidence/search": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Finds passages in the cleaned text of current evidence, in one assessment or in all the caller may open (ADR-0005 amendment 1). The text comes from uploaded files: show it as plain text only. That a search took place is audited, never what for. It changes nothing; it is a POST so that the words appear in no address. What is found says nothing about which requirements are covered. */
+        post: operations["searchEvidence"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/assessments/{assessmentId}/knowledge/search": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                assessmentId: components["parameters"]["AssessmentId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Finds sections in the guidance of the pack version the assessment is pinned to, where its licence permits the text. */
+        post: operations["searchKnowledge"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/usage": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description What the company uses now and its limits, and what it used in the last months (UTC). */
+        get: operations["getUsage"];
         put?: never;
         post?: never;
         delete?: never;
@@ -2572,13 +2625,20 @@ export interface components {
                 evidenceId: string | null;
                 evidenceVersion: number | null;
                 definitionId: string | null;
-                /** @description Per kind: answers (answers, evidenceDate); measure (recommendation, securityImpact, priority); judgement (proposedStatus, rationale, verdict, resultingValue, quotes, evidence read); second_opinion (outcome, finding it is about, reasons, quotes, evidence read). */
+                /** @description Per kind: answers (answers, evidenceDate); measure (recommendation, securityImpact, priority); judgement (proposedStatus, rationale, verdict, resultingValue, quotes, evidence read, guidance it cites); second_opinion (outcome, finding it is about, reasons, quotes, evidence read). */
                 content: {
                     answers?: {
                         fact: string;
                         value: boolean | number;
                         quote: string;
                         page: number;
+                    }[];
+                    /** @description Sections of the pack's guidance the judgement refers to; they explain the requirement and are not evidence */
+                    guidance?: {
+                        ref: string;
+                        documentTitle: string;
+                        documentVersion: string;
+                        heading: string;
                     }[];
                     evidenceDate?: {
                         /** Format: date */
@@ -2792,7 +2852,7 @@ export interface components {
                 /** @description A fixed sentence with at most a requirement number */
                 text: string;
                 /** @enum {unknown} */
-                subjectKind: "review_task" | "evidence_request" | "evidence_upload" | "remediation" | "agent_run" | "webauthn_credential" | "recovery_request";
+                subjectKind: "review_task" | "evidence_request" | "evidence_upload" | "remediation" | "agent_run" | "webauthn_credential" | "recovery_request" | "quota";
                 /** Format: uuid */
                 subjectId: string;
                 /** Format: uuid */
@@ -2805,6 +2865,74 @@ export interface components {
                 read: boolean;
             }[];
             nextCursor?: string | null;
+        };
+        EvidenceSearchResult: {
+            items: {
+                /** Format: uuid */
+                organizationId: string;
+                /** Format: uuid */
+                assessmentId: string;
+                assessmentName: string;
+                /** Format: uuid */
+                evidenceId: string;
+                evidenceVersion: number;
+                fileName?: string | null;
+                page: number;
+                /** @description Untrusted plain text */
+                text: string;
+                /** Format: date-time */
+                receivedAt: string;
+            }[];
+            /** @description Files in the searched assessments, among those the caller may open, that were not searched: just received, or their text cannot be shown */
+            notSearchable: number;
+        };
+        KnowledgeSearchResult: {
+            packId: string;
+            packVersion: string;
+            /** @description False when the licence of the pack does not permit its text */
+            available: boolean;
+            items: {
+                ref: string;
+                documentTitle: string;
+                documentVersion: string;
+                source: string;
+                heading: string;
+                text: string;
+            }[];
+        };
+        Usage: {
+            limits: {
+                /** @enum {unknown} */
+                quota: "ai_cost" | "ai_runs" | "storage" | "assessments";
+                /**
+                 * Format: int64
+                 * @description ai_cost: millionths of a US dollar, with what running AI may still use; storage: bytes; else a number
+                 */
+                used: number;
+                /** Format: int64 */
+                limit: number;
+                /** Format: date-time */
+                resetsAt?: string | null;
+            }[];
+            requestsPerMinutePerson: number;
+            requestsPerMinuteCompany: number;
+            months: {
+                month: string;
+                /** Format: int64 */
+                aiCostMicros: number;
+                /** Format: int64 */
+                aiTokens: number;
+                /**
+                 * Format: int64
+                 * @description Accepted in this month
+                 */
+                evidenceBytes: number;
+                /**
+                 * Format: int64
+                 * @description Created in this month
+                 */
+                assessments: number;
+            }[];
         };
         UnreadNotifications: {
             count: number;
@@ -3696,9 +3824,11 @@ export interface components {
                 "application/problem+json": components["schemas"]["Problem"];
             };
         };
-        /** @description Rate or quota limit */
+        /** @description A limit of the company (QUOTA_EXCEEDED, with `quota`) or too many requests in a minute (TOO_MANY_REQUESTS); any operation may answer it. Retry-After where waiting helps */
         TooManyRequests: {
             headers: {
+                /** @description Seconds */
+                "Retry-After"?: number;
                 [name: string]: unknown;
             };
             content: {
@@ -4693,6 +4823,7 @@ export interface operations {
             };
             400: components["responses"]["BadRequest"];
             403: components["responses"]["Forbidden"];
+            429: components["responses"]["TooManyRequests"];
         };
     };
     getAssessment: {
@@ -5497,6 +5628,7 @@ export interface operations {
             400: components["responses"]["BadRequest"];
             404: components["responses"]["NotFound"];
             409: components["responses"]["Conflict"];
+            429: components["responses"]["TooManyRequests"];
             /** @description AI runtime unavailable; no run recorded */
             503: {
                 headers: {
@@ -5563,6 +5695,7 @@ export interface operations {
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
             409: components["responses"]["Conflict"];
+            429: components["responses"]["TooManyRequests"];
             /** @description AI runtime unavailable */
             503: {
                 headers: {
@@ -6935,6 +7068,100 @@ export interface operations {
                     "application/json": components["schemas"]["NotificationPage"];
                 };
             };
+        };
+    };
+    searchEvidence: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** @description Words; quotation marks, a minus and or work as in web searches. Neither logged nor audited */
+                    query: string;
+                    /** Format: uuid */
+                    assessmentId?: string | null;
+                };
+            };
+        };
+        responses: {
+            /** @description The best matches */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EvidenceSearchResult"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            /** @description Too many searches at once or the search took too long; try again */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    searchKnowledge: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                assessmentId: components["parameters"]["AssessmentId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** @description Words; quotation marks, a minus and or work as in web searches. Neither logged nor audited */
+                    query: string;
+                };
+            };
+        };
+        responses: {
+            /** @description The best matches */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["KnowledgeSearchResult"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    getUsage: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Use and limits */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Usage"];
+                };
+            };
+            403: components["responses"]["Forbidden"];
         };
     };
     countUnreadNotifications: {

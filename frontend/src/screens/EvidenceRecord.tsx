@@ -1,10 +1,12 @@
-import { Link, useParams } from "react-router";
+import { useState } from "react";
+import { Link, useParams, useSearchParams } from "react-router";
 import type { Schemas } from "../api/client";
 import { useLoad } from "../api/hooks";
 import { may, useMembership } from "../session";
 import { label } from "../ui/labels";
 import { Load, ScreenTitle } from "../ui/parts";
 import { encodeId } from "./ids";
+import { Text } from "./ReadEvidence";
 
 type Dlp = NonNullable<Schemas["evidence-record.schema"]["pipeline"]["dlp"]>;
 
@@ -15,12 +17,19 @@ function removed(dlp: Dlp): string {
 
 /** Where a piece of evidence comes from and what was done to it. */
 export function EvidenceRecord() {
-  const id = encodeId(useParams().evidenceId);
+  const { evidenceId = "" } = useParams();
+  const id = encodeId(evidenceId);
   const record = useLoad<Schemas["evidence-record.schema"]>(`/evidence/records/${id}`);
+  // From a search: the page where the words were found.
+  const found = Number(useSearchParams()[0].get("page"));
+  const [page, setPage] = useState(found);
   const reads = may(useMembership(), "getEvidenceContent");
   return (
     <>
       <ScreenTitle>Evidence record</ScreenTitle>
+      {reads && Number.isInteger(page) && page > 0 && (
+        <Text evidenceId={evidenceId} page={page} setPage={setPage} />
+      )}
       <Load of={record}>
         {(r) => (
           <>

@@ -11,7 +11,7 @@
 | [ADR-0002](ADR-0002-messaging-sqs-outbox.md) | SQS messaging with transactional outbox | Proposed | 0001 |
 | [ADR-0003](ADR-0003-langgraph-runtime-state.md) | LangGraph OSS runtime; PostgreSQL business state is authoritative (amendment 1, approved 2026-12-09: runtime and encrypted checkpoints; amendment 2, approved 2026-12-17 (D-20): resuming a run whose AI worker was lost, FR-AI-03) | Approved (Checkpoint B, D-03) | — |
 | [ADR-0004](ADR-0004-llm-gateway-bedrock.md) | In-process LLM gateway; Bedrock-only at launch | Approved (Checkpoint B, D-03) | B-03 region |
-| [ADR-0005](ADR-0005-rag-pgvector-hybrid.md) | Hybrid retrieval served by Core, tenant-partitioned vectors |  Proposed | — |
+| [ADR-0005](ADR-0005-rag-pgvector-hybrid.md) | Hybrid retrieval served by Core, tenant-partitioned vectors (amendment 1: words first, hash partitions; approved) |  Proposed | — |
 | [ADR-0006](ADR-0006-embedding-model.md) | Embedding model chosen by evaluation | Proposed — **decision open** | B-03 |
 | [ADR-0007](ADR-0007-rules-engine-cel.md) | Normative rules in Java with CEL + decision tables | Proposed | — |
 | [ADR-0008](ADR-0008-tenancy-pool-rls-cmk.md) | Pool tenancy with RLS and per-tenant KMS keys | Proposed | — |
@@ -32,12 +32,12 @@
 | [ADR-0023](ADR-0023-connectors-credentials-egress.md) | Outbound connectors: credentials, SSRF-safe egress, sandboxed rendering | Proposed; amendment 1 (reports written directly from the data) approved 2026-12-28 | 0021 |
 | [ADR-0024](ADR-0024-regional-cells-keys-dr-deletion.md) | Regional cells, tenant keys, DR and honest deletion | Proposed; Europe first (rev 3, D-21); evidence copy to the DR region open (rev 4); databases on RDS with replicated backups approved 2026-12-27 (rev 5, D-28); users of the business database approved 2026-12-28 (rev 6, D-30) | Exact regions |
 | [ADR-0025](ADR-0025-assessment-lifecycle-guarded-transitions.md) | Assessment lifecycle state machine and guarded transitions (amendment 1: implementation; amendment 2, approved 2026-12-28: a person records what evidence shows, the pack's rule decides; amendment 3, approved 2026-12-28: when a fix counts) | Proposed | 0003, 0007 |
-| [ADR-0026](ADR-0026-tenant-quotas-fairness.md) | Per-tenant quotas, rate limits and fair sharing | Proposed | 0004 |
+| [ADR-0026](ADR-0026-tenant-quotas-fairness.md) | Per-tenant quotas, rate limits and fair sharing (amendment 1: live use counted under a lock; approved) | Proposed | 0004 |
 | [ADR-0027](ADR-0027-platform-pci-scope-and-real-data-gates.md) | Platform PCI/TPSP scope and gates before real customer data | Proposed | — |
 | [ADR-0028](ADR-0028-sessions-tokens-step-up.md) | Browser sessions (BFF), token types and transaction-bound step-up (amendment 1, approved 2026-12-07: membership validity and database clock steps) | Approved (Checkpoint B, D-03) | 0009 |
 | [ADR-0029](ADR-0029-ai-output-sinks-safe-rendering.md) | AI output sinks and safe rendering | Approved (Checkpoint B, D-03) | 0025 |
 | [ADR-0030](ADR-0030-kms-key-policies-lifecycle.md) | KMS key policies, lifecycle and destruction guard (amendment 1, approved 2026-12-26: the guard's attachment and its protected roles) | Proposed | 0008 |
 | [ADR-0031](ADR-0031-toolchain-version-baseline.md) | Toolchain and runtime version baseline | Approved | — |
 | [ADR-0032](ADR-0032-webauthn-step-up-implementation.md) | WebAuthn step-up implementation: library, challenge binding, enrolment, recovery | Approved | — |
-| [ADR-0033](ADR-0033-pack-registry-implementation.md) | Pack registry implementation: bundles, signing, installation, entitlement (amendment 1: namespaced approval principals; amendment 2: signature re-check before use; amendment 3: read and cancel an assessment whose pack fails verification; amendment 4: P-256 signatures) | Approved | — |
+| [ADR-0033](ADR-0033-pack-registry-implementation.md) | Pack registry implementation: bundles, signing, installation, entitlement (amendment 1: namespaced approval principals; amendment 2: signature re-check before use; amendment 3: read and cancel an assessment whose pack fails verification; amendment 4: P-256 signatures; amendment 5: guidance documents) | Approved | — |
 | [ADR-0034](ADR-0034-admin-listener-implementation.md) | Admin listener implementation: workforce sessions, operators, two-person admin requests (amendment 2: gated pack writes, migrations as a job) | Approved | 0009, 0011, 0028, 0032, 0033 |

@@ -1,6 +1,8 @@
 package com.psc.core.evidence.internal;
 
+import com.psc.core.evidence.EvidenceContent;
 import com.psc.core.evidence.EvidenceRecords;
+import com.psc.core.evidence.EvidenceTexts;
 import com.psc.core.evidence.internal.persistence.EvidenceStore;
 import com.psc.core.shared.web.ApiException;
 import java.util.List;
@@ -15,7 +17,7 @@ import tools.jackson.databind.node.ObjectNode;
 
 /** {@link EvidenceRecords} over the record view of {@link EvidenceService}. */
 @Component
-class AgentEvidenceRecords implements EvidenceRecords {
+class AgentEvidenceRecords implements EvidenceRecords, EvidenceTexts {
 
   private final EvidenceStore store;
   private final EvidenceService evidence;
@@ -43,6 +45,12 @@ class AgentEvidenceRecords implements EvidenceRecords {
       // Outside the bound product scope: absent.
       return Optional.empty();
     }
+  }
+
+  @Override
+  @Transactional(propagation = Propagation.MANDATORY)
+  public Optional<Text> current(UUID evidenceId) throws EvidenceContent.Unavailable {
+    return readings.searchable(evidenceId);
   }
 
   @Override

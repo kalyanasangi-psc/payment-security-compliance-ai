@@ -380,7 +380,7 @@
       "name": "search_customer_documents",
       "mapsTo": "search_customer_documents",
       "category": "read",
-      "description": "Core retrieval over tenant evidence; tenant and ABAC scope from the OBO token; Core computes the query embedding; excludes T0 drafts by default (ADR-0005, SR-10, SR-11)",
+      "description": "Search by words (ADR-0005 amendment 1) over the cleaned text of the run's own assessment, current evidence only, tenant and product scope from the OBO token inside the query; without T0 drafts (SR-10, SR-11). What is found is untrusted and says nothing about coverage",
       "permissions": [
         "evidence:search"
       ],
@@ -404,7 +404,8 @@
             "items": {
               "type": "string",
               "maxLength": 128
-            }
+            },
+            "maxItems": 50
           },
           "k": {
             "type": "integer",
@@ -426,29 +427,32 @@
             "items": {
               "type": "object",
               "required": [
+                "evidenceId",
                 "evidenceVersionId",
-                "location",
-                "text",
-                "trust"
+                "evidenceVersion",
+                "page",
+                "text"
               ],
               "properties": {
+                "evidenceId": {
+                  "type": "string",
+                  "format": "uuid"
+                },
                 "evidenceVersionId": {
                   "type": "string",
                   "format": "uuid"
                 },
-                "location": {
-                  "type": "string",
-                  "maxLength": 256
+                "evidenceVersion": {
+                  "type": "integer",
+                  "minimum": 1
+                },
+                "page": {
+                  "type": "integer",
+                  "minimum": 1
                 },
                 "text": {
                   "type": "string",
                   "maxLength": 4000
-                },
-                "score": {
-                  "type": "number"
-                },
-                "trust": {
-                  "const": "untrusted_tenant_content"
                 }
               },
               "additionalProperties": false
@@ -462,18 +466,17 @@
         "FORBIDDEN",
         "INVALID_INPUT",
         "QUOTA_EXCEEDED",
-        "CONFLICT",
-        "TOOL_NOT_AVAILABLE"
+        "CONFLICT"
       ],
       "aiCallable": true,
       "perRunLimit": 200,
-      "availability": "not_available"
+      "availability": "implemented"
     },
     {
       "name": "search_authoritative_knowledge",
       "mapsTo": "search_authoritative_knowledge",
       "category": "read",
-      "description": "Retrieval over the authoritative knowledge store at the pinned knowledge version; packId must be pinned to the assessment; text only where the licence permits",
+      "description": "Guidance in the pack version the assessment is pinned to; packId, if given, must be that pack. Sections about requirementId come first. Empty where the licence does not permit the text. Guidance explains a requirement and is never evidence",
       "permissions": [
         "knowledge:search"
       ],
@@ -496,6 +499,10 @@
             "type": "string",
             "maxLength": 128
           },
+          "requirementId": {
+            "type": "string",
+            "maxLength": 128
+          },
           "k": {
             "type": "integer",
             "minimum": 1,
@@ -514,7 +521,38 @@
             "type": "array",
             "maxItems": 20,
             "items": {
-              "type": "object"
+              "type": "object",
+              "required": [
+                "ref",
+                "documentTitle",
+                "documentVersion",
+                "heading",
+                "text"
+              ],
+              "properties": {
+                "ref": {
+                  "type": "string",
+                  "maxLength": 128,
+                  "description": "What a citation of kind knowledge names"
+                },
+                "documentTitle": {
+                  "type": "string",
+                  "maxLength": 500
+                },
+                "documentVersion": {
+                  "type": "string",
+                  "maxLength": 32
+                },
+                "heading": {
+                  "type": "string",
+                  "maxLength": 500
+                },
+                "text": {
+                  "type": "string",
+                  "maxLength": 4000
+                }
+              },
+              "additionalProperties": false
             }
           }
         },
@@ -525,12 +563,11 @@
         "FORBIDDEN",
         "INVALID_INPUT",
         "QUOTA_EXCEEDED",
-        "CONFLICT",
-        "TOOL_NOT_AVAILABLE"
+        "CONFLICT"
       ],
       "aiCallable": true,
       "perRunLimit": 200,
-      "availability": "not_available"
+      "availability": "implemented"
     },
     {
       "name": "get_evidence",

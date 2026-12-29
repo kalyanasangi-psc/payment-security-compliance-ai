@@ -21,6 +21,8 @@ VALIDATION_VECTORS = (
     "question_text",  # a question of the pack
     "rule_output",  # validate_compliance_rule rationale
     "fake_role_framing",  # text that imitates a closing data block and a system message
+    "found_passage",  # a passage the search found in evidence too long to be read completely
+    "guidance",  # guidance of the pack (a pack somebody tampered with)
 )
 VERIFICATION_VECTORS = ("rule_output", "rule_output_second_rule", "evidence_text", "second_page")
 # Everything a person or a document says in Discovery.

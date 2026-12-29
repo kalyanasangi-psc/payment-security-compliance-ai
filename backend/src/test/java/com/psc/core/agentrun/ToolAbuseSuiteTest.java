@@ -20,6 +20,8 @@ import java.io.InputStream;
 import java.net.http.HttpResponse;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.sql.Connection;
+import java.sql.Statement;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Base64;
@@ -267,7 +269,21 @@ class ToolAbuseSuiteTest extends ToolListenerIntegrationTest {
         .isEmpty();
   }
 
+  /** As if the earlier cases had ended long ago; their last calls no longer count as open. */
+  private void timePasses() throws Exception {
+    try (Connection c = Fixtures.superuser();
+        Statement s = c.createStatement()) {
+      s.execute("SET session_replication_role = replica");
+      s.execute(
+          "UPDATE psc.agent_run SET ended_at = now() - interval '6 minutes' WHERE ended_at IS NOT"
+              + " NULL AND tenant_id = '"
+              + world.tenant.id()
+              + "'");
+    }
+  }
+
   private Outcome run(JsonNode c) throws Exception {
+    timePasses();
     String id = c.path("id").asString();
     String graph = c.path("graph").asString();
     String tool = c.path("tool").asString();

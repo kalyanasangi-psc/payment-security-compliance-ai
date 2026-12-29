@@ -53,7 +53,7 @@ class ToolDispatcherSegmentTest {
         token.productScope().iterator().next(),
         thread,
         token.graph(),
-        "0.2.0",
+        "0.3.0",
         "1",
         null,
         token.userId(),

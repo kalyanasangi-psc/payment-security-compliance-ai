@@ -105,7 +105,7 @@ export function ReadEvidence() {
 }
 
 /** Text from an uploaded file: shown as it is, never as links, pictures or formatting. */
-function Text({ evidenceId, page, setPage }: { evidenceId: string; page: number; setPage: (page: number) => void }) {
+export function Text({ evidenceId, page, setPage }: { evidenceId: string; page: number; setPage: (page: number) => void }) {
   const content = useLoad<Schemas["EvidenceContent"]>(
     `/evidence/records/${encodeId(evidenceId)}/content?page=${String(page)}`,
   );

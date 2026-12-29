@@ -2,6 +2,8 @@ package com.psc.core.evidence.internal;
 
 import com.psc.core.audit.AuditLog;
 import com.psc.core.audit.AuditOutcome;
+import com.psc.core.commercial.Quota;
+import com.psc.core.commercial.Quotas;
 import com.psc.core.evidence.UploadTarget;
 import com.psc.core.evidence.UploadTarget.PresignedUpload;
 import com.psc.core.evidence.internal.persistence.EvidenceStore;
@@ -29,6 +31,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
@@ -44,12 +47,16 @@ class EvidenceService {
   /** Presigned POST lifetime. */
   static final Duration UPLOAD_TTL = Duration.ofMinutes(15);
 
+  /** Uploads of one person for which a file may still arrive. */
+  private static final int MAX_AWAITED = 20;
+
   private final EvidenceStore store;
   private final VersionLookup versions;
   private final PackCatalogue catalogue;
   private final CoreTransitions transitions;
   private final UploadTarget target;
   private final EvidenceRequestService requests;
+  private final Quotas quotas;
   private final AuditLog audit;
   private final JsonMapper json;
 
@@ -60,6 +67,7 @@ class EvidenceService {
       CoreTransitions transitions,
       UploadTarget target,
       EvidenceRequestService requests,
+      Quotas quotas,
       AuditLog audit,
       JsonMapper json) {
     this.store = store;
@@ -68,6 +76,7 @@ class EvidenceService {
     this.transitions = transitions;
     this.target = target;
     this.requests = requests;
+    this.quotas = quotas;
     this.audit = audit;
     this.json = json;
   }
@@ -111,6 +120,15 @@ class EvidenceService {
     if (evidenceRequestId != null) {
       requests.requireUsableFor(evidenceRequestId, version, requirements);
     }
+    quotas.require(Quota.STORAGE, sizeBytes);
+    // Counted behind the quota's lock: nobody reserves the company's storage without sending files.
+    if (store.awaited(me) >= MAX_AWAITED) {
+      throw new ApiException(
+              HttpStatus.TOO_MANY_REQUESTS,
+              "TOO_MANY_UPLOADS",
+              "Too many files were announced and not sent. Try again in half an hour")
+          .withProperty("retryAfterSeconds", 1800L);
+    }
     UUID uploadId = UUID.randomUUID();
     String objectKey = context.tenantId() + "/" + uploadId + "/" + UUID.randomUUID();
     store.insertUpload(
@@ -145,8 +163,8 @@ class EvidenceService {
 
   /**
    * A fresh presigned POST for an upload still awaiting its object; once the object has arrived (or
-   * the upload ended, or is past the 12 hours after which the sweep fails it, V25) a replayed
-   * create is a conflict, never a second upload slot.
+   * the upload ended, or is a quarter of an hour old) a replayed create is a conflict, never a
+   * second upload slot.
    */
   @Transactional(propagation = Propagation.MANDATORY)
   Map<String, Object> presigned(UUID uploadId) {

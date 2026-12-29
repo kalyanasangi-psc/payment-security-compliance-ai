@@ -58,6 +58,18 @@ def _validate(
     return harness, run.thread_id
 
 
+def _blocks(harness: Harness, label: str) -> list[Any]:
+    """What the model was shown about the requirement under that label."""
+    return [
+        content
+        for p in harness.payloads
+        for m in p.request.messages
+        if f'"{RID}"' in m.text
+        for name, _, content in data_blocks(m.text)
+        if name == label
+    ]
+
+
 def _finding(world: World, thread: str) -> dict[str, Any]:
     (call,) = [c for c in _calls(world, thread, "save_draft_finding", RID) if c.success]
     return call.arguments
@@ -80,7 +92,7 @@ def test_text_questions_and_date_reach_the_model_but_no_metadata(world: World) -
         {"sourceResource": "Jane-Example-review.pdf", "collector": {"identity": "Jane"}}
     )
     harness, _ = _validate(world)
-    sent = [m.text for p in harness.payloads for m in p.request.messages if RID in m.text]
+    sent = [m.text for p in harness.payloads for m in p.request.messages if f'"{RID}"' in m.text]
     blocks = {label: content for label, _, content in data_blocks(sent[0])}
     assert set(blocks["evidence"]) == {"evidenceId", "receivedAt", "trustLevel", "text"}
     assert blocks["evidence"]["text"] == TEXT
@@ -238,7 +250,10 @@ def test_a_gap_gets_a_suggested_measure_and_a_met_requirement_none(world: World)
 
 @pytest.mark.parametrize(
     ("pages", "code"),
-    [([], "EVIDENCE_UNREADABLE"), (["x" * 40_000, "y" * 40_000], "EVIDENCE_TOO_LONG")],
+    [
+        ([], "EVIDENCE_UNREADABLE"),
+        (["x" * 40_000, "y" * 40_000], "EVIDENCE_TOO_LONG"),  # and no passage fits the requirement
+    ],
 )
 def test_evidence_that_cannot_be_read_completely_is_not_judged(
     world: World, pages: list[str], code: str
@@ -249,6 +264,74 @@ def test_evidence_that_cannot_be_read_completely_is_not_judged(
     assert "could not be read completely" in _reasons(world, thread)
     assert not [p for p in harness.payloads if any(f'"{RID}"' in m.text for m in p.request.messages)]
     assert code in codes(harness, thread)
+
+
+def test_too_long_evidence_gives_suggestions_from_parts_but_no_finding(world: World) -> None:
+    own = _own(world)
+    filler = ["Nothing to see here. " * 1_900] * 2
+    world.core.evidence[own].pages = [*filler, "The review of the synthetic control:\n" + WORDS]
+    answer = {
+        "evidenceId": own,
+        "definitionId": f"{RID}-EV",
+        "fact": "performed",
+        "value": True,
+        "quote": WORDS,
+    }
+    script = {
+        "proposedStatus": "satisfied",
+        "quotes": [{"evidenceId": own, "quote": WORDS}],
+        "answers": [answer],
+        "measure": {"recommendation": "Repeat it.", "securityImpact": "Unknown.", "priority": "low"},
+    }
+    harness, thread = _validate(world, script)
+    finding = _finding(world, thread)
+    assert finding["proposedStatus"] == "assessor_review_required"
+    assert "too long" in finding["rationale"] and not finding.get("quotes")
+    assert "too long to be read completely" in _reasons(world, thread)
+    mine = [s for s in world.core.suggestions if s["requirementId"] == RID]
+    assert [s["kind"] for s in mine] == ["answers"] and mine[0]["answers"][0]["quote"] == WORDS
+    (shown,) = _blocks(harness, "evidence")
+    assert shown["onlyParts"] is True and WORDS in shown["text"] and len(shown["text"]) < 60_000
+
+
+def test_answers_from_text_the_model_was_not_shown_are_dropped(world: World) -> None:
+    own = _own(world)
+    hidden = "zzz qqq xxx"
+    world.core.evidence[own].pages = [hidden + " " * 1_200, "x" * 40_000, "y" * 40_000, WORDS + " review"]
+    answer = {"evidenceId": own, "definitionId": f"{RID}-EV", "fact": "performed", "value": True}
+    harness, _ = _validate(world, {"answers": [{**answer, "quote": hidden}]})
+    (shown,) = _blocks(harness, "evidence")
+    assert hidden not in shown["text"]
+    assert not [s for s in world.core.suggestions if s["requirementId"] == RID]
+
+
+def test_guidance_is_shown_apart_from_evidence_and_can_only_be_cited(world: World) -> None:
+    ref = f"DEMO-GUIDE:{RID}"
+    text = f"Synthetic guidance: a review record usually shows that {RID} is met."
+    citations = [
+        {"kind": "catalogue", "ref": RID},
+        {"kind": "evidence", "ref": _own(world)},
+        {"kind": "knowledge", "ref": ref},
+        {"kind": "knowledge", "ref": "DEMO-GUIDE:invented"},
+    ]
+    quote = {"evidenceId": _own(world), "quote": WORDS}
+    harness, thread = _validate(
+        world, {"proposedStatus": "satisfied", "citations": citations, "quotes": [quote]}
+    )
+    assert _finding(world, thread)["citations"] == citations[:3]
+    assert ref in [g["ref"] for g in _blocks(harness, "guidance")]
+    # A quote from the guidance shows nothing about the customer.
+    fresh = build_world()
+    _, thread = _validate(
+        fresh, {"proposedStatus": "satisfied", "quotes": [{"evidenceId": _own(fresh), "quote": text}]}
+    )
+    assert _finding(fresh, thread)["proposedStatus"] == "assessor_review_required"
+
+
+def test_a_requirement_without_guidance_is_judged_all_the_same(world: World) -> None:
+    world.a.version.guidance.clear()
+    harness, thread = _validate(world)
+    assert _finding(world, thread) and not _blocks(harness, "guidance")
 
 
 def test_evidence_that_dlp_withholds_is_not_judged(world: World) -> None:
@@ -267,7 +350,7 @@ def test_every_model_call_is_reported_with_its_cost_and_without_text(world: Worl
     reported = [c for c in world.core.model_calls if c["runId"] == run_id]
     assert len(reported) == len(harness.trace.records()) == 6
     call = next(c for c in reported if c["requirementId"] == RID)
-    assert call["promptVersion"] == "draft_finding@2.1.0" and call["outcome"] == "ok"
+    assert call["promptVersion"] == "draft_finding@2.2.0" and call["outcome"] == "ok"
     assert call["tokensIn"] > 0 and call["costMicros"] == 0  # the simulated model is free
     assert "review" not in json.dumps(call).replace("draft_finding", "")
 

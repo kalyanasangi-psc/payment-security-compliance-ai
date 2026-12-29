@@ -101,7 +101,7 @@ class Harness:
             values["requirementId"] = subject
             # As Core does: the evidence of the subject.
             values.setdefault("evidenceIds", ",".join(sorted(core._own_evidence(tenant.version, subject))))
-        self.manager.start(run.thread_id, graph, "0.2.0", tenant.version.version_id, values, token)
+        self.manager.start(run.thread_id, graph, "0.3.0", tenant.version.version_id, values, token)
         return run, self.manager.wait(run.thread_id)
 
     def resume(self, run: Run, decision: dict[str, str] | None = None) -> RunHandle:

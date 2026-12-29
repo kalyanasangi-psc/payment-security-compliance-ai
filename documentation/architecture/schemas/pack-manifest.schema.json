@@ -71,6 +71,7 @@
         "evidenceDefinitions": { "type": "string" },
         "testDefinitions": { "type": "string" },
         "discovery": { "type": "string", "description": "Discovery questions (discovery.schema.json)" },
+        "knowledgeDocuments": { "type": "array", "maxItems": 200, "items": { "type": "string" }, "description": "Guidance (knowledge-document.schema.json); needs licensing.fullTextPermitted" },
         "scopeCategories": { "type": "array", "items": { "type": "object", "required": ["categoryId", "label"], "properties": { "categoryId": { "$ref": "common.schema.json#/$defs/identifier" }, "label": { "$ref": "common.schema.json#/$defs/localizedLabel" }, "inScope": { "enum": ["yes", "no", "investigate"] } }, "additionalProperties": false } },
         "statusMapping": { "type": "string" },
         "workflowExtensions": { "type": "array", "items": { "type": "string" } },

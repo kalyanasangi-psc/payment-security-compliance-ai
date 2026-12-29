@@ -47,7 +47,7 @@ def _start_held(harness: Harness, world: World) -> tuple[Any, threading.Event]:
     harness.manager.start(
         run.thread_id,
         "validation_gaps",
-        "0.2.0",
+        "0.3.0",
         world.a.version.version_id,
         _evidence(world),
         core.mint(run),
@@ -92,6 +92,23 @@ def test_a_stopped_segment_keeps_its_thread_and_the_resume_continues(world: Worl
         assert handle.status in ("interrupted", "completed")
         saves = _successful_saves(world, run)
         assert len(saves) == len(set(saves))  # no requirement proposed twice
+    finally:
+        harness.model.hold = None
+        harness.close()
+
+
+def test_a_stopped_execution_still_reports_what_its_last_model_call_cost(world: World) -> None:
+    harness = Harness(world)
+    try:
+        run, hold = _start_held(harness, world)
+        time.sleep(0.2)
+        harness.manager.cancel(run.thread_id)
+        world.core.runs[run.thread_id].status = "cancelled"
+        before = len(world.core.calls)
+        hold.set()
+        assert harness.manager.wait(run.thread_id).status == "cancelled"
+        after = world.core.calls[before:]
+        assert [(c.tool, c.success) for c in after] == [("record_ai_call", True)]
     finally:
         harness.model.hold = None
         harness.close()
@@ -245,7 +262,7 @@ def test_a_stopped_execution_makes_no_core_call() -> None:
 def test_the_memory_saver_fences_old_segments() -> None:
     saver = MemoryCheckpointSaver()
     thread = str(uuid.uuid4())
-    saver.register_thread(thread, str(uuid.uuid4()), "validation_gaps", "0.2.0", str(uuid.uuid4()), 1)
+    saver.register_thread(thread, str(uuid.uuid4()), "validation_gaps", "0.3.0", str(uuid.uuid4()), 1)
     checkpoint = {
         "v": 4,
         "id": str(uuid.uuid1()),
@@ -358,14 +375,14 @@ def test_a_stop_of_a_queued_execution_cancels_it(world: World) -> None:
         single.start(
             first.thread_id,
             "validation_gaps",
-            "0.2.0",
+            "0.3.0",
             world.a.version.version_id,
             _evidence(world),
             core.mint(first),
         )
         second = core.create_run(world.b.version, "validation_gaps", world.b.manager)
         single.start(
-            second.thread_id, "validation_gaps", "0.2.0", world.b.version.version_id, {}, core.mint(second)
+            second.thread_id, "validation_gaps", "0.3.0", world.b.version.version_id, {}, core.mint(second)
         )
         time.sleep(0.2)
         assert single.stop(second.thread_id, 1) is True  # queued: cancelled, confirmed

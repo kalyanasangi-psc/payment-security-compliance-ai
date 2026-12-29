@@ -260,6 +260,35 @@ public class AiRecordStore {
     };
   }
 
+  /** The runs of the bound tenant working now, over all products. */
+  public long running() {
+    return jdbc.sql("SELECT count(*) FROM agent_run WHERE status = 'running'")
+        .query(Long.class)
+        .single();
+  }
+
+  /**
+   * The tenant's cost this month (UTC). A running run counts with {@code perRun}, less what its
+   * current segment spent: after a restart the AI service does not know of earlier ones. A run that
+   * was cancelled or failed within the last five minutes counts with {@code perCall}: its last call
+   * may still be reported.
+   */
+  public long costThisMonth(long perRun, long perCall) {
+    return jdbc.sql(
+            "SELECT (SELECT coalesce(sum(c.cost_micros), 0) FROM ai_call c"
+                + "   WHERE c.created_at >= date_trunc('month', now(), 'UTC'))"
+                + " + (SELECT coalesce(sum(greatest(0, :m - (SELECT coalesce(sum(c.cost_micros), 0)"
+                + "   FROM ai_call c WHERE c.tenant_id = r.tenant_id AND c.run_id = r.id"
+                + "     AND c.created_at >= r.segment_started_at))), 0)"
+                + "   FROM agent_run r WHERE r.status = 'running')"
+                + " + (SELECT :c * count(*) FROM agent_run r WHERE r.status IN ('cancelled', 'failed')"
+                + "   AND r.ended_at > now() - interval '5 minutes')")
+        .param("m", perRun)
+        .param("c", perCall)
+        .query(Long.class)
+        .single();
+  }
+
   private static UUID tenant() {
     return TenantContextHolder.require().tenantId();
   }

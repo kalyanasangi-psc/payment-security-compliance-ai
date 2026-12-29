@@ -332,7 +332,8 @@ class AssessmentWorkViewsTest extends IntegrationTest {
             pack ->
                 PackFixtures.edit(
                     PackFixtures.edit(
-                        pack,
+                        // Guidance is text too: without the licence a pack may not carry it.
+                        PackFixtures.withoutKnowledge(pack),
                         "manifest.json",
                         manifest -> {
                           ((ObjectNode) manifest.path("licensing")).put("fullTextPermitted", false);

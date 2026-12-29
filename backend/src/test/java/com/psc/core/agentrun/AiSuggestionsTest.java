@@ -594,7 +594,7 @@ class AiSuggestionsTest extends ToolListenerIntegrationTest {
         "modelVersion",
         "claude-opus-5-5",
         "promptVersion",
-        "0.2.0",
+        "0.3.0",
         "promptDigest",
         "a".repeat(64),
         "tokensIn",
@@ -643,6 +643,37 @@ class AiSuggestionsTest extends ToolListenerIntegrationTest {
     assertThat(listed.path("openSuggestions").asInt()).isEqualTo(1);
     JsonNode mode = ok(world.manager.browser().get("/api/v1/ai-status"));
     OpenApiSchemas.assertValidResponse("getAiStatus", "200", mode);
+  }
+
+  /** A call under way when the run is cancelled costs money too. */
+  @Test
+  void theLastCallOfACancelledRunIsStillRecordedAndNothingElse() throws Exception {
+    Fixtures.exec(
+        "UPDATE psc.agent_run SET status = 'cancelled', ended_at = now() WHERE id = ?",
+        run.runId());
+    assertThat(call("record_ai_call", aCall()).statusCode()).isEqualTo(200);
+    HttpResponse<String> other = call("get_applicable_requirements", map());
+    assertThat(other.statusCode()).isEqualTo(403);
+    assertThat(Json.read(other.body()).path("code").asString()).isEqualTo("RUN_NOT_ACTIVE");
+    assertThat(
+            Fixtures.count(
+                "SELECT count(*) FROM psc.usage_record WHERE metric = 'ai_cost_micros'"
+                    + " AND quantity = 10800 AND subject_id IN (SELECT id FROM psc.ai_call"
+                    + " WHERE run_id = ?)",
+                run.runId()))
+        .isEqualTo(1);
+    try (Connection c = Fixtures.superuser();
+        Statement s = c.createStatement()) {
+      s.execute("SET session_replication_role = replica");
+      s.execute(
+          "UPDATE psc.agent_run SET created_at = created_at - interval '10 minutes',"
+              + " segment_started_at = segment_started_at - interval '10 minutes',"
+              + " segment_ends_at = segment_ends_at - interval '10 minutes',"
+              + " ended_at = ended_at - interval '6 minutes' WHERE id = '"
+              + run.runId()
+              + "'");
+    }
+    assertThat(call("record_ai_call", aCall()).statusCode()).isEqualTo(403);
   }
 
   @Test

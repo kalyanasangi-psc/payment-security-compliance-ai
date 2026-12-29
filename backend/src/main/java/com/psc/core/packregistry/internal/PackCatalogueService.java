@@ -109,6 +109,13 @@ class PackCatalogueService implements PackCatalogue {
 
   @Override
   @Transactional(propagation = Propagation.MANDATORY)
+  public boolean fullTextPermitted(UUID packVersionId) {
+    integrity.require(packVersionId);
+    return queries.fullTextPermitted(packVersionId);
+  }
+
+  @Override
+  @Transactional(propagation = Propagation.MANDATORY)
   public List<EvidenceDefinition> evidenceDefinitions(UUID packVersionId) {
     integrity.require(packVersionId);
     return queries.evidenceDefinitions(packVersionId);

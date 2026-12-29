@@ -315,11 +315,11 @@ class UploadSweepTest extends IntegrationTest {
         world.manager.browser().post("/api/v1/evidence/uploads", body, key, true);
     assertThat(first.statusCode()).as(first.body()).isEqualTo(201);
     UUID id = UUID.fromString(Json.read(first.body()).path("uploadId").asString());
-    age(id, "11 hours 59 minutes");
+    age(id, "14 minutes");
     assertThat(
             world.manager.browser().post("/api/v1/evidence/uploads", body, key, true).statusCode())
         .isEqualTo(201);
-    age(id, "12 hours");
+    age(id, "15 minutes");
     HttpResponse<String> late =
         world.manager.browser().post("/api/v1/evidence/uploads", body, key, true);
     assertThat(late.statusCode()).isEqualTo(409);

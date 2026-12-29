@@ -1,4 +1,4 @@
-"""Validation & Gaps graph (HLD §4.2 graph 4; LLD §5.3), version 0.2.0.
+"""Validation & Gaps graph (HLD §4.2 graph 4; LLD §5.3), version 0.3.0.
 
 plan -> index_evidence -> validate (one requirement per step, looping) -> report_interrupted ->
 wait_for_review (human interrupt; Core resumes) -> finish.
@@ -10,7 +10,10 @@ answers to the pack's questions, a finding and, for a gap, a measure. All go to 
 decided by Core's transition service, where G16 sends every AI conclusion to an assessor.
 
 Every quote is looked up in the text the model was given; Core looks it up again. A finding with a
-quote that is not there is dropped as a whole. Unreadable or too long evidence, low confidence,
+quote that is not there is dropped as a whole. Of evidence that is too long the model sees the passages
+that fit best (``search_customer_documents``) and may suggest answers, but no finding. Guidance of the
+pack (``search_authoritative_knowledge``) explains a requirement and is never evidence. Unreadable or
+too long evidence, low confidence,
 disagreement with the rules, refused model text or an invalid model answer lead to
 ``request_human_review``. Tool results reach the model only as delimited data; nothing they contain is
 checkpointed (the step is re-executed with the same idempotency keys after a crash).
@@ -36,6 +39,7 @@ from psc_ai_orchestrator.core.models import (
     Evidence,
     GetApplicableRequirementsInput,
     GetEvidenceInput,
+    Guidance,
     Page,
     ProposalVerdict,
     ProposeRemediationInput,
@@ -68,16 +72,19 @@ from psc_ai_orchestrator.graphs.reading import (
     IncompleteEvidenceError,
     Reading,
     evidence_read,
+    guidance_data,
     is_date,
     quotes_hold,
     read_evidence,
+    read_guidance,
+    read_parts,
     read_requirement,
     requirement_data,
 )
 from psc_ai_orchestrator.guard import text as text_guard
 
 NAME = "validation_gaps"
-VERSION = "0.2.0"
+VERSION = "0.3.0"
 
 _VALIDATED = frozenset({"applicable", "conditionally_applicable"})
 _CONCLUSIVE = frozenset({"satisfied", "not_satisfied"})
@@ -97,6 +104,8 @@ FALLBACK_RATIONALE = {
     "MODEL_REFUSED": "The model declined to answer; an assessor reviews this requirement.",
     "QUOTE_UNVERIFIED": "The drafted finding quoted words that are not in the evidence; an assessor "
     "reviews this requirement.",
+    "EVIDENCE_PARTIAL": "The evidence of this requirement is too long for the model, which saw only the "
+    "passages that fit best; an assessor reviews this requirement.",
     "TOOL_REFUSED": "The pinned rule results could not be read for this requirement; an assessor reviews it.",
 }
 REVIEW_REASON = {
@@ -112,6 +121,8 @@ REVIEW_REASON = {
     "answers_refused": "Suggested answers for this requirement were not recorded; assessor review requested.",
     "evidence_unread": "The text of this requirement's evidence could not be read completely, so nothing "
     "was suggested; assessor review requested.",
+    "evidence_partial": "The evidence of this requirement is too long to be read completely; answers were "
+    "suggested from the passages that fit best, and assessor review is requested.",
     "tool_refused": "Data for this requirement could not be read during validation; assessor review "
     "requested.",
     "proposal_refused": "The drafted finding for this requirement was not recorded; assessor review "
@@ -232,9 +243,11 @@ def _draft(
     requirement: Requirement,
     readings: list[Reading],
     rules: Envelope[RuleResults],
+    guidance: list[Guidance],
     step: str,
 ) -> tuple[DraftFinding | None, str]:
     parts: list[Part] = [Instruction("draft_finding_task"), *requirement_data(requirement)]
+    parts.extend(guidance_data(guidance))
     parts.extend(r.data() for r in readings)
     parts.append(Data("rule_results", rules.trust, rules.data.model_dump(mode="json")))
     try:
@@ -299,6 +312,7 @@ def _finding(
     requirement_id: str,
     draft: DraftFinding,
     readings: dict[str, Reading],
+    guidance: list[Guidance],
     rule_results: list[str],
     threshold: float,
 ) -> tuple[SaveDraftFindingInput, list[str]]:
@@ -309,7 +323,10 @@ def _finding(
     citations = [Citation(kind="catalogue", ref=requirement_id)]
     for c in draft.citations:
         # Only identifiers the model was shown: no invented or foreign citations.
-        if c.kind == "evidence" and c.ref in readings and c not in citations:
+        shown = (c.kind == "evidence" and c.ref in readings) or (
+            c.kind == "knowledge" and any(c.ref == g.ref for g in guidance)
+        )
+        if shown and c not in citations:
             citations.append(c)
     for q in draft.quotes:  # quoted evidence is cited evidence
         c = Citation(kind="evidence", ref=q.evidenceId)
@@ -478,20 +495,32 @@ def validate(state: GraphState, runtime: Runtime[RunContext]) -> dict[str, Any]:
             )
         )
 
+    partial = False
     if requirement_id in set(state.get("cut") or []):
         return left_to_a_person("evidence_truncated", None)
     try:
-        read = read_evidence(ctx, (state.get("evidenceIndex") or {}).get(requirement_id, []), step)
+        evidence_ids = (state.get("evidenceIndex") or {}).get(requirement_id, [])
+        read = read_evidence(ctx, evidence_ids, step)
     except ToolRefusedError as e:
         stop_on_run_refusal(e)
         raise
     except IncompleteEvidenceError as e:
-        return left_to_a_person("evidence_unread", {"code": e.code, "at": requirement_id})
+        if e.code != "EVIDENCE_TOO_LONG":
+            return left_to_a_person("evidence_unread", {"code": e.code, "at": requirement_id})
+        read, partial = [], True
+    guidance: list[Guidance] = []
     readings = {r.evidence_id: r for r in read}
     reasons: list[str] = []
     draft: DraftFinding | None = None
     try:
         requirement = read_requirement(ctx, pack, requirement_id, step)
+        if partial:
+            read = read_parts(ctx, requirement, evidence_ids, step)
+            readings = {r.evidence_id: r for r in read}
+        if partial and not read:
+            return left_to_a_person("evidence_unread", {"code": "EVIDENCE_TOO_LONG", "at": requirement_id})
+        if read and ctx.gateway.stays_here:  # without evidence there is nothing to judge
+            guidance = read_guidance(ctx, pack, requirement, step)
         rules = ctx.tools.call(
             ctx.thread_id,
             "validate_compliance_rule",
@@ -505,7 +534,7 @@ def validate(state: GraphState, runtime: Runtime[RunContext]) -> dict[str, Any]:
         last_error = {"code": e.code, "at": requirement_id}
         finding, more = _fallback(requirement_id, "TOOL_REFUSED"), ["tool_refused"]
     else:
-        draft, code = _draft(ctx, requirement, read, rules, step)
+        draft, code = _draft(ctx, requirement, read, rules, guidance, step)
         if draft is None:
             finding, more = _fallback(requirement_id, code), ["fallback"]
             last_error = {"code": code, "at": requirement_id}
@@ -514,9 +543,12 @@ def validate(state: GraphState, runtime: Runtime[RunContext]) -> dict[str, Any]:
                 requirement_id,
                 draft,
                 readings,
+                guidance,
                 [r.result.lower() for r in rules.data.results],
                 ctx.limits.review_confidence,
             )
+            if partial:  # nothing is concluded from a part
+                finding, more = _fallback(requirement_id, "EVIDENCE_PARTIAL"), ["evidence_partial"]
             suggestions, dropped = _suggestions(requirement, draft, readings)
             if dropped:
                 more.append("quote_unverified")
