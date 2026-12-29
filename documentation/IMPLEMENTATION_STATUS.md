@@ -151,8 +151,8 @@ Pre-requisites still open: B-03 launch geography (needed for 1.7), ADR-0014 IaC 
 |---|---|
 | Core | Module `notification` and V32 (only adds): notices for 11 kinds of events, reminders 3 days before and after a due date, email choices, emails written to a folder locally. New events for assigned requests and measures, refused files and ended AI runs. List of open invitations; activity log with filters and names |
 | Portal | "Notifications" with the number of new ones and email settings; "Administration" with people, invitations, lost passkeys and activity log; "My companies" to accept an invitation and enter another company; asking for a new passkey |
-| Tests | `NotificationTest`, `NoticeTextsTest`, additions to the membership, audit, step-up and role tests, `Administration.test.tsx`; `make local-check` covers notices, emails, inviting, accepting, entering and withdrawing in the browser. FAULTS |
-| Security review | REVIEW |
+| Tests | `NotificationTest`, `NoticeTextsTest`, additions to the membership, audit, step-up and role tests, `Administration.test.tsx`; `make local-check` covers notices, emails, inviting, accepting, entering and withdrawing in the browser. 7 deliberate faults (recipient not checked, access not checked on reading, file name in a notice, company name not checked, no hourly limit, email to an unverified domain, old invitation after a withdrawal) each turned a test red |
+| Security review | 0 critical, 0 high, 2 medium, 10 low. Both medium points are fixed: a withdrawn member could not come back by a new invitation; one company could flood an address or delay other companies' emails. The low points are fixed too, except: one item that cannot be announced would stop that hour's reminders (no known way to cause it), and reminders have no share per company |
 | Limits | Emails are not delivered before M8. A person's role cannot be edited, only withdrawn and granted again. Core's own operators have no screens yet. The number of new notices is asked for when the screen changes, not by a timer |
 | **Next** | Part 2: search, usage and limits |
 

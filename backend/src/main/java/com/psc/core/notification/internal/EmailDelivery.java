@@ -4,6 +4,7 @@ import com.psc.core.notification.NoticeKind;
 import com.psc.core.notification.internal.persistence.EmailStore;
 import com.psc.core.notification.internal.persistence.EmailStore.Claimed;
 import com.psc.core.shared.events.EventScheduler;
+import java.io.IOException;
 import java.net.URI;
 import java.util.Optional;
 import org.slf4j.Logger;
@@ -77,7 +78,7 @@ class EmailDelivery {
             .send(
                 new MailSender.Message(
                     email.id().toString(), email.address(), text.subject(), text.body()));
-      } catch (Exception e) {
+      } catch (IOException e) {
         // The message of the exception may name the address.
         LOG.warn("Email {} was not taken over: {}", email.id(), e.getClass().getSimpleName());
         continue;

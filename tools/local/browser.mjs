@@ -320,6 +320,9 @@ async function concluded(browser, manager, assessor, contributor) {
     await page.keyboard.type("Checked against the file");
     await press(page, panel.getByRole("button", { name: "Save" }));
     await page.getByText(`Saved: ${value}.`).waitFor();
+    // The new state is loaded after that, and empties the forms.
+    const state = page.locator("dl .pair").filter({ has: page.getByText(field, { exact: true }) });
+    await state.getByText(value, { exact: true }).waitFor();
   };
   await link(manager, "Requirements").click();
   const applies = await manager.getByRole("row", { name: /SDS-1\.2/ }).innerText();
@@ -432,7 +435,7 @@ async function told(contributor) {
   });
   await press(contributor, bell);
   await accessible(contributor, "notifications");
-  await press(contributor, link(contributor, "You were asked for evidence"));
+  await press(contributor, contributor.getByRole("link", { name: /^You were asked for evidence \(requirement / }));
   await contributor.getByRole("heading", { level: 1, name: "Evidence requests" }).waitFor();
   expect(true, "and the notice leads to the request");
   let mail = "";
@@ -573,6 +576,13 @@ try {
   const guest = await administered(browser, other);
   const problems = [guest, contributor, manager, ...approvers].flatMap((page) => page.problems);
   expect(problems.length === 0, `no error in the browser's console ${problems.join("; ")}`);
+} catch (failure) {
+  // The data is invented, so the pages may be shown.
+  for (const page of browser.contexts().flatMap((c) => c.pages())) {
+    const text = await page.locator("body").innerText({ timeout: 2000 }).catch(() => "");
+    console.log(`\n-- ${page.url()}\n${text}`);
+  }
+  throw failure;
 } finally {
   await browser.close();
 }
