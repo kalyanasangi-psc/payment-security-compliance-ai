@@ -6,6 +6,7 @@ missing object."""
 
 from __future__ import annotations
 
+import contextlib
 import itertools
 import json
 from collections.abc import Iterator
@@ -17,7 +18,7 @@ from uuid import UUID, uuid4
 import pytest
 from moto.server import ThreadedMotoServer
 
-from psc_evidence.pipeline.aws_s3 import S3ObjectStore, TenantKeyFile, s3_client
+from psc_evidence.pipeline.aws_s3 import S3ObjectStore, TenantKeyFile, aws_client, s3_client
 from psc_evidence.pipeline.aws_sqs import SqsStageQueue, sqs_client
 
 REGION = "eu-central-1"
@@ -89,11 +90,16 @@ def aws(emulator: str, tmp_path: Path) -> Aws:
     keys.write_text("{}")
     made = Aws(emulator, s3_client(REGION, emulator), sqs_client(REGION, emulator), keys)
     name = f"psc-cell-{next(_CELLS)}-dev"
+    # The emulator now and then drops a connection on a busy machine (twice in CI). The product's
+    # clients try once, on purpose; making the buckets may try again.
+    setup = aws_client("s3", REGION, attempts=4, emulator=emulator)
     for kind in KINDS:
         made.buckets[kind] = f"{name}-{kind}-{REGION}-{uuid4().hex[:8]}"
-        made.s3.create_bucket(
-            Bucket=made.buckets[kind], CreateBucketConfiguration={"LocationConstraint": REGION}
-        )
+        # Repeated after a lost answer, it finds its own bucket.
+        with contextlib.suppress(setup.exceptions.BucketAlreadyOwnedByYou):
+            setup.create_bucket(
+                Bucket=made.buckets[kind], CreateBucketConfiguration={"LocationConstraint": REGION}
+            )
 
     def arn(queue: str) -> str:
         return f"arn:aws:sqs:{REGION}:{ACCOUNT}:{name}-ingest-{queue}"
@@ -104,7 +110,7 @@ def aws(emulator: str, tmp_path: Path) -> Aws:
             made.queues[queue] = made.sqs.create_queue(
                 QueueName=f"{name}-ingest-{queue}", Attributes=options
             )["QueueUrl"]
-    made.s3.put_bucket_notification_configuration(
+    setup.put_bucket_notification_configuration(
         Bucket=made.buckets["quarantine"],
         NotificationConfiguration={
             "QueueConfigurations": [{"QueueArn": arn("scan"), "Events": ["s3:ObjectCreated:*"]}]
