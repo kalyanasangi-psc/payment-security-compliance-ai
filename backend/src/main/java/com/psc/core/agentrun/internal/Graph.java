@@ -62,7 +62,7 @@ enum Graph {
   static final String SCOPE_TABLE_VERSION = "3";
 
   /** Graph version Core pins on runs until the AI service reports its own (1.6b). */
-  static final String GRAPH_VERSION = "0.2.0";
+  static final String GRAPH_VERSION = "0.3.0";
 
   /** Scope granted to every graph. */
   static final String ALL = "run:complete";

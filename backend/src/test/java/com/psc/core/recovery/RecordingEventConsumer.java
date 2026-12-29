@@ -51,7 +51,8 @@ class RecordingEventConsumer implements EventConsumer {
           "agent_run.stopped",
           "reminder.due_soon",
           "reminder.overdue",
-          "remediation.completed");
+          "remediation.completed",
+          "quota.level_reached");
 
   /** Failures still to inject, per event id. */
   static final Map<UUID, Integer> FAIL_TIMES = new ConcurrentHashMap<>();

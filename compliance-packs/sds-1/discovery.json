@@ -1,7 +1,7 @@
 {
   "schemaVersion": "1.0",
   "packId": "sds-1",
-  "packVersion": "0.4.0",
+  "packVersion": "0.5.0",
   "componentsQuestion": "Which systems, databases and applications belong to this environment?",
   "questions": [
     {

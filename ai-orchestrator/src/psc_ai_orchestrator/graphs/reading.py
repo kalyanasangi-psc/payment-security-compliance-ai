@@ -2,12 +2,14 @@
 
 The model gets a restricted view of evidence: its id, version, date, trust level and text. File names,
 collectors and other metadata stay out: they are not needed to judge it and may name people or
-companies. Text is given completely or not at all: a requirement whose evidence is too long or cannot be
-read goes to a person, so nothing is judged on a part without anybody knowing.
+companies. A requirement whose evidence is too long or cannot be read goes to a person. Of evidence that
+is too long the model gets the best matching passages, marked as parts, and only to suggest answers: no
+finding is drafted from a part.
 """
 
 from __future__ import annotations
 
+import re
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
@@ -16,15 +18,24 @@ from psc_ai_orchestrator.core.client import ToolRefusedError
 from psc_ai_orchestrator.core.models import (
     Evidence,
     EvidenceRead,
+    FoundGuidance,
+    FoundPassages,
     GetEvidenceInput,
     GetRequirementInput,
+    Guidance,
     Quote,
     Requirement,
+    SearchAuthoritativeKnowledgeInput,
+    SearchCustomerDocumentsInput,
 )
 from psc_ai_orchestrator.gateway.types import Data
 from psc_ai_orchestrator.graphs.common import RunContext
 
 MAX_TEXT = 60_000  # characters of evidence per requirement
+MAX_PARTS = 20  # passages of evidence that is too long
+GAP = "\n[...]\n"
+MAX_GUIDANCE = 4
+_WORD = re.compile(r"\b[^\W\d_]{2,}\b")
 MIN_QUOTE = 8  # characters, unless the quote is a whole line
 
 
@@ -43,6 +54,7 @@ class Reading:
     created_at: str | None
     trust_level: str
     text: str
+    complete: bool = True
 
     def data(self) -> Data:
         return Data(
@@ -53,6 +65,7 @@ class Reading:
                 "receivedAt": self.created_at,
                 "trustLevel": self.trust_level,
                 "text": self.text,
+                **({} if self.complete else {"onlyParts": True}),
             },
         )
 
@@ -151,6 +164,93 @@ def read_evidence(ctx: RunContext, evidence_ids: list[str], step: str) -> list[R
             )
         )
     return readings
+
+
+def _words(requirement: Requirement) -> str:
+    """What to search for: the plain words of the requirement and of the questions the pack asks about it,
+    so no identifier or search operator from a pack gets into a query."""
+    words = [requirement.shortTitle, requirement.text or ""]
+    for d in requirement.evidenceDefinitions:
+        words += [d.title, *(q.text for q in d.questions)]
+    return " ".join(_WORD.findall(" ".join(words)))[:2000]
+
+
+def read_parts(
+    ctx: RunContext, requirement: Requirement, evidence_ids: list[str], step: str
+) -> list[Reading]:
+    """The passages that fit the requirement best, of evidence too long to be read completely. A person
+    takes over the requirement in any case; the parts only help with suggestions."""
+    found = ctx.tools.call(
+        ctx.thread_id,
+        "search_customer_documents",
+        SearchCustomerDocumentsInput(
+            query=_words(requirement), requirementIds=[requirement.requirementId], k=MAX_PARTS
+        ),
+        FoundPassages,
+        step=f"{step}|parts",
+        log=ctx.log,
+    ).data.chunks
+    readings = []
+    for evidence_id in evidence_ids:
+        parts = [c for c in found if c.evidenceId == evidence_id]
+        if not parts:
+            continue
+        record = ctx.tools.call(
+            ctx.thread_id,
+            "get_evidence",
+            GetEvidenceInput(evidenceId=evidence_id),
+            Evidence,
+            step=f"{step}|parts|{evidence_id}",
+            log=ctx.log,
+        ).data
+        if any(c.evidenceVersion != record.evidenceVersion for c in parts):
+            continue  # replaced meanwhile
+        trust = record.provenance.get("trustLevel")
+        readings.append(
+            Reading(
+                evidence_id,
+                record.evidenceVersion,
+                record.createdAt,
+                trust if isinstance(trust, str) else "unknown",
+                GAP.join(c.text for c in sorted(parts, key=lambda c: c.page)),
+                complete=False,
+            )
+        )
+    return readings
+
+
+def read_guidance(ctx: RunContext, pack: str, requirement: Requirement, step: str) -> list[Guidance]:
+    """Sections of the pack's guidance about the requirement. Judging works without them, so a refusal
+    that concerns only this search leaves them out."""
+    try:
+        return ctx.tools.call(
+            ctx.thread_id,
+            "search_authoritative_knowledge",
+            SearchAuthoritativeKnowledgeInput(
+                query=_words(requirement),
+                packId=pack,
+                requirementId=requirement.requirementId,
+                k=MAX_GUIDANCE,
+            ),
+            FoundGuidance,
+            step=f"{step}|guidance",
+            log=ctx.log,
+        ).data.chunks
+    except ToolRefusedError as e:
+        if e.status == 401 or e.code == "FORBIDDEN":
+            raise
+        return []
+
+
+def guidance_data(guidance: list[Guidance]) -> list[Data]:
+    return [
+        Data(
+            "guidance",
+            "platform",
+            g.model_dump(mode="json", include={"ref", "documentTitle", "heading", "text"}),
+        )
+        for g in guidance
+    ]
 
 
 def requirement_data(requirement: Requirement) -> list[Data]:

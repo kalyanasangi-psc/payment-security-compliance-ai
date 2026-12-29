@@ -4,6 +4,7 @@ import com.psc.core.audit.AuditLog;
 import com.psc.core.audit.AuditOutcome;
 import com.psc.core.evidence.EvidenceContent;
 import com.psc.core.evidence.EvidenceRecords;
+import com.psc.core.evidence.EvidenceTexts;
 import com.psc.core.evidence.internal.persistence.ReadingStore;
 import com.psc.core.evidence.internal.persistence.ReadingStore.Item;
 import com.psc.core.evidence.internal.persistence.ReadingStore.NewReading;
@@ -177,6 +178,29 @@ class EvidenceReadingService {
         Map.of(
             "evidenceVersion", String.valueOf(source.versionNo()), "page", String.valueOf(page)));
     return new ContentView(evidenceId, source.versionNo(), page, pages.size(), pages.get(page - 1));
+  }
+
+  /** {@link EvidenceTexts#current}: no person is involved, so nothing is audited. */
+  Optional<EvidenceTexts.Text> searchable(UUID evidenceId) throws EvidenceContent.Unavailable {
+    Optional<Source> found = store.source(evidenceId);
+    if (found.isEmpty()) {
+      return Optional.empty();
+    }
+    Source source = found.get();
+    byte[] bytes = content.read(source.objectKey());
+    List<EvidenceTexts.Piece> pieces;
+    try {
+      pieces = sha256(bytes).equals(source.sha256()) ? CleanedText.pieces(json, bytes) : List.of();
+    } catch (IllegalArgumentException e) {
+      pieces = List.of(); // it cannot be shown either
+    }
+    return Optional.of(
+        new EvidenceTexts.Text(
+            source.evidenceId(),
+            source.evidenceVersionId(),
+            source.assessmentId(),
+            source.sha256(),
+            pieces));
   }
 
   /** A page for an AI run; the tool call that asked for it is in the audit trail. */

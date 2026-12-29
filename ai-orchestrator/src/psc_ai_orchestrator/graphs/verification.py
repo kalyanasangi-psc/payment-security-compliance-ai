@@ -1,4 +1,4 @@
-"""Verification graph (HLD §4.2, ADR-0003 §3 / AR-38), version 0.2.0.
+"""Verification graph (HLD §4.2, ADR-0003 §3 / AR-38), version 0.3.0.
 
 An independent review of one conclusion: the subject requirement is bound by Core at run start
 (SR-10) and arrives as the ``requirementId`` input, with the ids of its evidence. It reads the same
@@ -54,7 +54,7 @@ from psc_ai_orchestrator.graphs.reading import (
 from psc_ai_orchestrator.guard import text as text_guard
 
 NAME = "verification"
-VERSION = "0.2.0"
+VERSION = "0.3.0"
 
 _FAILED = frozenset({"false", "fail", "failed"})
 _PASSED = frozenset({"true", "pass", "passed"})

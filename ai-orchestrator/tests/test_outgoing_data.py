@@ -137,6 +137,8 @@ def test_only_the_agreed_data_leaves(world: World) -> None:
     text = _everything(sent)
     assert "The yearly key review was performed." in text  # it did read the evidence
     assert "The vault stores demo data" in text and "Card vault" in text  # and the chat and the answers
+    # Guidance of a pack is not among the data agreed for an outside provider.
+    assert "Synthetic guidance" not in text
     assert not _UUID.search(text)  # short names, no ids at all
     for value in [*secret, pan, "Jane", "jane@", "Blue River", "Blue-River", "blue-river", ".pdf"]:
         assert value not in text, value

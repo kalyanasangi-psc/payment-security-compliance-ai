@@ -30,6 +30,8 @@ class ToolCatalog {
           "get_requirement",
           "get_applicable_requirements",
           "get_evidence",
+          "search_customer_documents",
+          "search_authoritative_knowledge",
           "validate_compliance_rule",
           "propose_applicability",
           "propose_scope_decision",

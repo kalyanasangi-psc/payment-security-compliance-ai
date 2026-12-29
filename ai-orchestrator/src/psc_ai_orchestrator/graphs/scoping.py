@@ -1,4 +1,4 @@
-"""Scoping & Applicability graph (HLD §4.2, FR-SCOPE-01 to 03, FR-APPL-01 to 04), version 0.2.0.
+"""Scoping & Applicability graph (HLD §4.2, FR-SCOPE-01 to 03, FR-APPL-01 to 04), version 0.3.0.
 
 plan -> applicability (one undetermined requirement per step, looping) -> components (all undecided
 components) -> finish.
@@ -49,7 +49,7 @@ from psc_ai_orchestrator.graphs.reading import read_requirement
 from psc_ai_orchestrator.guard import text as text_guard
 
 NAME = "scoping_applicability"
-VERSION = "0.2.0"
+VERSION = "0.3.0"
 
 Applicability = Literal["applicable", "conditionally_applicable", "not_applicable"]
 _LEAVES_OPEN = frozenset({"investigate", "not_applicable"})

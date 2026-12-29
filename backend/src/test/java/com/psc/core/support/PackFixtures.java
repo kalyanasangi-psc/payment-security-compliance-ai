@@ -67,6 +67,19 @@ public final class PackFixtures {
     return new PackContent(files);
   }
 
+  /** A copy of {@code pack} without its guidance documents. */
+  public static PackContent withoutKnowledge(PackContent pack) {
+    Map<String, JsonNode> files = new HashMap<>(pack.files());
+    files.keySet().removeIf(path -> path.startsWith("knowledge/"));
+    return edit(
+        new PackContent(files),
+        "manifest.json",
+        manifest -> {
+          ((ObjectNode) manifest.path("contents")).remove("knowledgeDocuments");
+          return manifest;
+        });
+  }
+
   /** A copy of {@code pack} with every packVersion field set to {@code version}. */
   public static PackContent withVersion(PackContent pack, String version) {
     Map<String, JsonNode> files = new HashMap<>();

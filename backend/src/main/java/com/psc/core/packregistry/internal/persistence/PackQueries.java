@@ -253,6 +253,16 @@ public class PackQueries {
   }
 
   /** Both the manifest's licence and the catalogue must permit the full text. */
+  public boolean fullTextPermitted(UUID packVersionId) {
+    return jdbc.sql(
+            "SELECT 1 FROM pack_artefact WHERE pack_version_id = :v AND kind = 'pack-manifest'"
+                + " AND (content -> 'licensing' -> 'fullTextPermitted') = 'true'::jsonb")
+        .param("v", packVersionId)
+        .query(Integer.class)
+        .optional()
+        .isPresent();
+  }
+
   public Optional<String> permittedText(UUID packVersionId, String requirementId) {
     return jdbc.sql(
             "SELECT r.value ->> 'normativeText' FROM pack_artefact c"

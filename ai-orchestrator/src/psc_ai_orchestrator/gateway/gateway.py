@@ -76,6 +76,12 @@ class Gateway:
         self._sleep = sleep
 
     @property
+    def stays_here(self) -> bool:
+        """Whether what the model reads stays on this machine (the simulated model). Guidance of a pack
+        is not among the data agreed for an outside provider, so it is kept back from every other."""
+        return getattr(self._adapter, "stays_here", False) is True
+
+    @property
     def trace(self) -> TraceSink:
         return self._trace
 

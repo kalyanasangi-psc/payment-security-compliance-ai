@@ -27,7 +27,26 @@ public class NotificationRuns {
   /** Every event written so far reaches the notification consumer. */
   public void events() {
     while (relay.relayOnce() > 0) {}
+    // A limit that was reached is an event of its own.
+    while (dispatcher.dispatchOnce("usage") > 0) {}
+    while (relay.relayOnce() > 0) {}
     while (dispatcher.dispatchOnce(NoticeConsumer.NAME) > 0) {}
+  }
+
+  /**
+   * Every event written so far reaches the consumer. Other test classes leave evidence without a
+   * file; the consumer refuses it, and it comes back later.
+   */
+  public void consume(String consumer) {
+    while (relay.relayOnce() > 0) {}
+    int received = 1;
+    while (received > 0) {
+      try {
+        received = dispatcher.dispatchOnce(consumer);
+      } catch (IllegalStateException e) {
+        received = 1;
+      }
+    }
   }
 
   public void reminders() {

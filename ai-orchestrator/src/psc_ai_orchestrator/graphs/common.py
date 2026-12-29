@@ -18,7 +18,7 @@ from typing import Any, TypedDict, TypeVar
 from pydantic import BaseModel, ValidationError
 
 from psc_ai_orchestrator import ids
-from psc_ai_orchestrator.core.client import CallLog, CoreToolClient, ToolRefusedError
+from psc_ai_orchestrator.core.client import CallLog, CoreToolClient, ToolError, ToolRefusedError
 from psc_ai_orchestrator.core.models import (
     AiCallRecorded,
     Envelope,
@@ -104,6 +104,13 @@ class BoundTools:
             thread_id, tool, arguments, output, step=step, log=log, segment=self._segment, stop=self._stop
         )
 
+    def report(self, thread_id: str, arguments: RecordAiCallInput, *, step: str) -> None:
+        """What a model call used: the one call that is also made by a stopped execution, still with
+        its own segment's token only."""
+        self._client.call(
+            thread_id, "record_ai_call", arguments, AiCallRecorded, step=step, segment=self._segment
+        )
+
     def call_raw(
         self, thread_id: str, tool: str, arguments: dict[str, Any], *, step: str, log: CallLog | None = None
     ) -> tuple[int, str]:
@@ -164,7 +171,7 @@ class RunContext:
         self, task: str, parts: list[Part], output: type[_T], *, step: str, requirement_id: str | None
     ) -> GatewayResponse[_T]:
         """One model call, for a requirement or none. What it used is reported to Core whatever its outcome,
-        except when this execution was stopped (the spending file has it in any case)."""
+        also when this execution was stopped meanwhile: it cost money all the same."""
         self.check_stop()
         records: list[TraceRecord] = []
         try:
@@ -181,36 +188,39 @@ class RunContext:
                 observe=records.append,
             )
         finally:
-            if not self.stop.is_set():
-                for record in records:
-                    self._report(record, step, requirement_id)
+            for record in records:
+                self._report(record, step, requirement_id)
 
     def _report(self, record: TraceRecord, step: str, requirement_id: str | None) -> None:
+        report = RecordAiCallInput(
+            requirementId=requirement_id,
+            task=record.task_type,
+            model=record.model,
+            modelVersion=record.model_version,
+            promptVersion=record.prompt_version,
+            promptDigest=record.prompt_digest,
+            tokensIn=record.usage_in,
+            tokensOut=record.usage_out,
+            costMicros=record.cost_micros,
+            attempts=record.attempts,
+            withheldUnits=record.withheld_units,
+            latencyMs=record.latency_ms,
+            outcome=record.outcome,
+        )
+        # A step done again after a crash is another model call: its own key per segment.
+        step = f"{step}|call|{self.segment}"
         try:
-            self.tools.call(
-                self.thread_id,
-                "record_ai_call",
-                RecordAiCallInput(
-                    requirementId=requirement_id,
-                    task=record.task_type,
-                    model=record.model,
-                    modelVersion=record.model_version,
-                    promptVersion=record.prompt_version,
-                    promptDigest=record.prompt_digest,
-                    tokensIn=record.usage_in,
-                    tokensOut=record.usage_out,
-                    costMicros=record.cost_micros,
-                    attempts=record.attempts,
-                    withheldUnits=record.withheld_units,
-                    latencyMs=record.latency_ms,
-                    outcome=record.outcome,
-                ),
-                AiCallRecorded,
-                # A step done again after a crash is another model call: its own key per segment.
-                step=f"{step}|call|{self.segment}",
-            )
+            if isinstance(self.tools, BoundTools):
+                self.tools.report(self.thread_id, report, step=step)
+            else:
+                self.tools.call(self.thread_id, "record_ai_call", report, AiCallRecorded, step=step)
         except ToolRefusedError as e:
             _LOG.warning("a model call was not recorded by Core: %s", e.code)
+        except ToolError as e:
+            # A stopped execution ends as stopped, whether or not its last report arrived.
+            if not self.stop.is_set():
+                raise
+            _LOG.warning("the last model call of a stopped run was not recorded: %s", type(e).__name__)
 
     def forward_model_requests(
         self, requests: list[ToolRequest], step: str, subject: str, shown: frozenset[str]

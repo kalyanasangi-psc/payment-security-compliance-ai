@@ -7,6 +7,8 @@ import com.psc.core.assessment.internal.persistence.AssessmentStore.ScopeRow;
 import com.psc.core.assessment.internal.persistence.AssessmentStore.VersionRow;
 import com.psc.core.audit.AuditLog;
 import com.psc.core.audit.AuditOutcome;
+import com.psc.core.commercial.Quota;
+import com.psc.core.commercial.Quotas;
 import com.psc.core.evidence.EvidenceDirectory;
 import com.psc.core.findings.Remediations;
 import com.psc.core.identityaccess.StepUp;
@@ -85,6 +87,7 @@ class AssessmentService {
   private final Remediations remediations;
   private final RulePreviews rules;
   private final CustomerFacts customer;
+  private final Quotas quotas;
 
   AssessmentService(
       AssessmentStore store,
@@ -102,7 +105,8 @@ class AssessmentService {
       EvidenceDirectory evidence,
       Remediations remediations,
       RulePreviews rules,
-      CustomerFacts customer) {
+      CustomerFacts customer,
+      Quotas quotas) {
     this.store = store;
     this.packs = packs;
     this.products = products;
@@ -119,6 +123,7 @@ class AssessmentService {
     this.remediations = remediations;
     this.rules = rules;
     this.customer = customer;
+    this.quotas = quotas;
   }
 
   // ---------- Reads ----------
@@ -366,6 +371,7 @@ class AssessmentService {
                 ApiException.conflict(
                     "NO_PUBLISHED_PACK_VERSION", "The pack has no usable published version"));
     String runtime = runtime(pack);
+    quotas.require(Quota.ASSESSMENTS, 1);
     UUID assessmentId = UUID.randomUUID();
     UUID versionId = UUID.randomUUID();
     store.insertAssessment(assessmentId, productId, environmentId, name, me);
@@ -932,6 +938,9 @@ class AssessmentService {
                     "PACK_VERSION_NOT_USABLE", "The target pack version is no longer usable"));
     requireEntitled(target.packId());
     String runtime = runtime(target);
+    if (row.immutable()) {
+      quotas.require(Quota.ASSESSMENTS, 1); // a closed assessment is open again
+    }
     reviews.cancelLive(row.versionId());
     store.supersede(row.versionId());
     UUID versionId = UUID.randomUUID();

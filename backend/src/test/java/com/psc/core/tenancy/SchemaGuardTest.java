@@ -340,7 +340,9 @@ class SchemaGuardTest extends IntegrationTest {
             "complete_upload_cleanup",
             "evidence_cleanup_backlog",
             // Due dates (V32): writes identifiers of due items into their own tenant's outbox.
-            "raise_due_reminders");
+            "raise_due_reminders",
+            // Evidence that never became searchable (V34): the same, for its own tenant's outbox.
+            "announce_unindexed_evidence");
     List<String> inTenant =
         List.of(
             "enumerate_requirement_status",

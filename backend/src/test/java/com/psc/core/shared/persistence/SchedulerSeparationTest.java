@@ -76,6 +76,9 @@ class SchedulerSeparationTest {
   private static final String NOTICE_PURGE =
       "com.psc.core.notification.internal.NotificationJobs.purge";
 
+  /** Evidence that never became searchable (V34). */
+  private static final String INDEX_SWEEP = "com.psc.core.retrieval.internal.IndexSweep.sweep";
+
   private static final String AUDIT_BATCH_JOB =
       "com.psc.core.audit.internal.merkle.AuditBatchJob.run";
 
@@ -93,7 +96,8 @@ class SchedulerSeparationTest {
           Map.entry(EVENT_BACKLOG, EVENTS),
           Map.entry(EMAIL_DELIVERY, EVENTS),
           Map.entry(REMINDERS, EVENTS),
-          Map.entry(NOTICE_PURGE, EVENTS));
+          Map.entry(NOTICE_PURGE, EVENTS),
+          Map.entry(INDEX_SWEEP, EVENTS));
 
   /** Audit batching off: the application's usual test context. */
   @Nested

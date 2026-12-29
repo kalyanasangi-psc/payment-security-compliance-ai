@@ -1,0 +1,42 @@
+{
+  "schemaVersion": "1.0",
+  "packId": "sds-1",
+  "packVersion": "0.5.0",
+  "documentId": "SDS-GUIDE-ENC",
+  "documentVersion": "1.0",
+  "title": "Guide to encrypting demo data (invented)",
+  "effectiveDate": "2026-01-01",
+  "source": "Synthetic Demo Standard, invented for tests",
+  "licence": "Synthetic test content, no licence restrictions",
+  "sections": [
+    {
+      "sectionId": "1",
+      "heading": "What counts as a data store",
+      "text": "A data store is every place where demo data stays after a request has ended: databases, their snapshots and backups, file shares, message queues with retention and exported files. A cache that keeps demo data for longer than one hour is a data store too.",
+      "requirementIds": [
+        "SDS-1.1"
+      ]
+    },
+    {
+      "sectionId": "2",
+      "heading": "Showing that data is encrypted at rest",
+      "text": "Show the setting of the data store itself, for example an export of its configuration in which encryption is switched on, with the name of the store and the date of the export. A policy that demands encryption shows the intention only. A screenshot without a date does not show when the setting was read.",
+      "requirementIds": [
+        "SDS-1.1"
+      ]
+    },
+    {
+      "sectionId": "3",
+      "heading": "Snapshots and backups",
+      "text": "A snapshot has its own setting: a store that was encrypted later can still have older snapshots without encryption. List the snapshots with their setting, or show that older ones were deleted.",
+      "requirementIds": [
+        "SDS-1.1"
+      ]
+    },
+    {
+      "sectionId": "4",
+      "heading": "What encryption at rest does not cover",
+      "text": "Encryption at rest protects against a stolen disk or a copied file. It does not replace access control, since the store decrypts for everybody who may read from it."
+    }
+  ]
+}

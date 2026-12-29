@@ -9,6 +9,8 @@ import com.psc.core.agentrun.internal.persistence.AiRecordStore;
 import com.psc.core.agentrun.internal.persistence.AiRecordStore.Usage;
 import com.psc.core.audit.AuditLog;
 import com.psc.core.audit.AuditOutcome;
+import com.psc.core.commercial.Quota;
+import com.psc.core.commercial.Quotas;
 import com.psc.core.identityaccess.OboIssuer;
 import com.psc.core.identityaccess.OboToken;
 import com.psc.core.packregistry.PackCatalogue;
@@ -69,6 +71,8 @@ class AgentRunService {
   private final TransactionTemplate independent;
   private final RunInput inputs;
   private final AiRecordStore records;
+  private final Quotas quotas;
+  private final AiCostMeter cost;
 
   /** Runs in the list. */
   private static final int LISTED = 20;
@@ -85,6 +89,8 @@ class AgentRunService {
       PlatformTransactionManager transactionManager,
       RunInput inputs,
       AiRecordStore records,
+      Quotas quotas,
+      AiCostMeter cost,
       @org.springframework.beans.factory.annotation.Value(
               "${psc.agent-run.resume-lost-segments:false}")
           boolean resumeLostSegments) {
@@ -99,6 +105,8 @@ class AgentRunService {
     this.audit = audit;
     this.inputs = inputs;
     this.records = records;
+    this.quotas = quotas;
+    this.cost = cost;
     this.independent = new TransactionTemplate(transactionManager);
     this.independent.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
   }
@@ -169,6 +177,7 @@ class AgentRunService {
     if (requirementId != null && !statuses.tracks(version.versionId(), requirementId)) {
       throw ApiException.notFound();
     }
+    requireRoom();
     UUID runId = UUID.randomUUID();
     UUID threadId = UUID.randomUUID();
     store.insert(
@@ -211,6 +220,12 @@ class AgentRunService {
     return new Accepted(
         view(store.byId(runId).orElseThrow()),
         new Dispatch(() -> runtime.start(start), runId, threadId, "startAgentRun", true, 1, null));
+  }
+
+  /** A place among the running ones, and enough money for the most this one may use. */
+  private void requireRoom() {
+    quotas.require(Quota.AI_RUNS, 1);
+    quotas.require(Quota.AI_COST, cost.perRun());
   }
 
   /**
@@ -288,6 +303,7 @@ class AgentRunService {
           "STOP_PENDING", "The run's previous segment is still being stopped; try again later");
     }
     Graph graph = Graph.byCode(run.graph()).orElseThrow();
+    requireRoom();
     if (!store.resume(run.id())) {
       throw ApiException.conflict("RUN_NOT_INTERRUPTED", "Only an interrupted run is resumed");
     }

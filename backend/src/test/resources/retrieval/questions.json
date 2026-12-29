@@ -1,0 +1,142 @@
+{
+ "about": "Invented text and questions: which page answers which question. Some questions use other words than the page on purpose.",
+ "pages": [
+  "Network\nThe card data environment is separated from the office network by two firewalls. Rules are reviewed every six months by the network team, and unused rules are removed within five working days.",
+  "Passwords\nStaff passwords have at least fourteen characters. Accounts are locked for thirty minutes after six failed attempts. Shared accounts are forbidden.",
+  "Backups\nBackups run every night at two and are kept for ninety days in a second region. A restore is tried out each quarter and the result is recorded.",
+  "Encryption\nAll databases are encrypted at rest with AES-256. The storage volumes of the reporting server were encrypted in March. Snapshots inherit the setting of their database.",
+  "Key ceremony\nThe master key was created in a ceremony with three custodians. Each custodian keeps one component in a sealed envelope inside a separate safe.",
+  "Vulnerability scans\nInternal scans take place monthly. High findings are repaired within thirty days and scanned again. The last external scan passed in November.",
+  "Penetration test\nAn independent tester examined the payment application and the segmentation. Two medium weaknesses were found and closed before the report was final.",
+  "Logging\nAudit logs of all servers go to a central system and cannot be changed there. They are kept for twelve months, the last three of them ready for immediate analysis.",
+  "Time\nAll servers take their clock from two internal time sources, which follow an official reference.",
+  "Suppliers\nThe hosting provider and the call centre have signed agreements that state their duties for card data. Their own attestation is requested once a year.",
+  "Training\nNew employees complete security awareness training in their first week. Everyone repeats it annually and confirms having read the policy.",
+  "Incidents\nThe incident response plan names a leader who is reachable day and night. It was rehearsed in September with a stolen laptop as the scenario.",
+  "Physical access\nVisitors to the data centre wear a badge and are escorted. Camera recordings of the entrance are stored for three months.",
+  "Development\nCode is reviewed by a second developer before release. Production data is never used for testing. Dependencies are checked for known flaws on every build.",
+  "Malware\nAnti-malware software runs on all workstations and updates its signatures hourly. Employees cannot switch it off."
+ ],
+ "questions": [
+  {
+   "question": "firewall rules review",
+   "page": 1
+  },
+  {
+   "question": "How often are firewall rules reviewed?",
+   "page": 1
+  },
+  {
+   "question": "separation between office network and card data",
+   "page": 1
+  },
+  {
+   "question": "minimum password length characters",
+   "page": 2
+  },
+  {
+   "question": "account locked after failed attempts",
+   "page": 2
+  },
+  {
+   "question": "are shared accounts allowed",
+   "page": 2
+  },
+  {
+   "question": "how long are backups kept",
+   "page": 3
+  },
+  {
+   "question": "restore test each quarter",
+   "page": 3
+  },
+  {
+   "question": "databases encrypted at rest",
+   "page": 4
+  },
+  {
+   "question": "encryption of snapshots",
+   "page": 4
+  },
+  {
+   "question": "reporting server storage",
+   "page": 4
+  },
+  {
+   "question": "key custodians",
+   "page": 5
+  },
+  {
+   "question": "where are key components stored",
+   "page": 5
+  },
+  {
+   "question": "monthly internal scans",
+   "page": 6
+  },
+  {
+   "question": "when are high findings repaired",
+   "page": 6
+  },
+  {
+   "question": "independent penetration tester",
+   "page": 7
+  },
+  {
+   "question": "segmentation test weaknesses",
+   "page": 7
+  },
+  {
+   "question": "audit log retention twelve months",
+   "page": 8
+  },
+  {
+   "question": "can logs be changed",
+   "page": 8
+  },
+  {
+   "question": "clock synchronisation time source",
+   "page": 9
+  },
+  {
+   "question": "agreements with the hosting provider",
+   "page": 10
+  },
+  {
+   "question": "attestation of suppliers every year",
+   "page": 10
+  },
+  {
+   "question": "security awareness training for new employees",
+   "page": 11
+  },
+  {
+   "question": "incident response leader",
+   "page": 12
+  },
+  {
+   "question": "rehearsal of the incident plan",
+   "page": 12
+  },
+  {
+   "question": "visitor badge",
+   "page": 13
+  },
+  {
+   "question": "how long is video footage kept",
+   "page": 13
+  },
+  {
+   "question": "code review before release",
+   "page": 14
+  },
+  {
+   "question": "use of live data in tests",
+   "page": 14
+  },
+  {
+   "question": "virus protection on laptops",
+   "page": 15
+  }
+ ]
+}

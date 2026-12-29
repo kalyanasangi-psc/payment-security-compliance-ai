@@ -20,6 +20,7 @@ export function AssessmentLayout() {
         <NavLink to={`${base}/requirements`}>Requirements</NavLink>
         <NavLink to={`${base}/evidence`}>Evidence</NavLink>
         <NavLink to={`${base}/requests`}>Evidence requests</NavLink>
+        <NavLink to={`${base}/search`}>Search</NavLink>
         {ai.on && may(membership, "listAgentRuns") && <NavLink to={`${base}/ai`}>AI help</NavLink>}
         <NavLink to={`${base}/gaps`}>Gaps</NavLink>
         <NavLink to={`${base}/reports`}>Reports</NavLink>

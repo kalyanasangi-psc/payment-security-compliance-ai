@@ -10,6 +10,7 @@ export type Membership = Schemas["Membership"];
 const ALLOWED = {
   listTenantMemberships: ["org_admin", "compliance_manager", "readonly_auditor"],
   grantMembership: ["org_admin"],
+  getUsage: ["org_admin", "compliance_manager"],
   listInvitations: ["org_admin"],
   listStepUpRecoveryRequests: ["org_admin"],
   listAuditEvents: ["org_admin", "compliance_manager", "security_manager", "readonly_auditor"],
@@ -31,6 +32,13 @@ const ALLOWED = {
   ],
   acceptRequirementConclusion: ["compliance_manager", "internal_assessor", "external_assessor"],
   requestNewAssessmentVersion: ["org_admin", "compliance_manager", "product_owner", "security_manager"],
+  searchEvidence: [
+    "compliance_manager",
+    "security_manager",
+    "product_owner",
+    "internal_assessor",
+    "external_assessor",
+  ],
   getEvidenceContent: [
     "compliance_manager",
     "security_manager",

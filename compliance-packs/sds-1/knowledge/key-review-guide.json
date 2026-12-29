@@ -1,0 +1,37 @@
+{
+  "schemaVersion": "1.0",
+  "packId": "sds-1",
+  "packVersion": "0.5.0",
+  "documentId": "SDS-GUIDE-KEY",
+  "documentVersion": "1.0",
+  "title": "Guide to the yearly key review (invented)",
+  "effectiveDate": "2026-01-01",
+  "source": "Synthetic Demo Standard, invented for tests",
+  "licence": "Synthetic test content, no licence restrictions",
+  "sections": [
+    {
+      "sectionId": "1",
+      "heading": "What the review looks at",
+      "text": "For every key the review states its purpose, its owner, when it was last changed and whether it is still needed. A key without an owner is a result of the review and not a reason to leave it out.",
+      "requirementIds": [
+        "SDS-1.2"
+      ]
+    },
+    {
+      "sectionId": "2",
+      "heading": "The record of the review",
+      "text": "A usable record has the date of the review, the people who took part, the list of keys and what was decided for each. A calendar entry shows that a meeting was planned, not that the keys were reviewed.",
+      "requirementIds": [
+        "SDS-1.2"
+      ]
+    },
+    {
+      "sectionId": "3",
+      "heading": "Keys that are replaced automatically",
+      "text": "Automatic replacement does not end the need for a review: the review also asks who may use a key, and replacing it does not answer that.",
+      "requirementIds": [
+        "SDS-1.2"
+      ]
+    }
+  ]
+}

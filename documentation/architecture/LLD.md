@@ -162,11 +162,11 @@ No chat text, evidence excerpts, LLM output or tokens are checkpointed (ADR-0003
 
 | Graph | Nodes (agents and helpers) | Parallelism |
 |---|---|---|
-| Discovery | read (chat, facts, evidence; one model call; facts to confirm, reply) → ask (what is still missing, in the pack's words) → finish (0.2.0; architecture and profile later) | One after the other |
-| Scoping & Applicability | plan → applicability (one undetermined requirement per step: rules, reason, proposal) → components (all undecided) → finish, naming what stays undetermined (0.2.0) | One after the other |
+| Discovery | read (chat, facts, evidence; one model call; facts to confirm, reply) → ask (what is still missing, in the pack's words) → finish (0.3.0; architecture and profile later) | One after the other |
+| Scoping & Applicability | plan → applicability (one undetermined requirement per step: rules, reason, proposal) → components (all undecided) → finish, naming what stays undetermined (0.3.0) | One after the other |
 | Planning & Collection | plan_evidence → plan_tests → map_existing → request_collection → prepare_documents | Per evidence definition |
-| Validation & Gaps | plan → index_evidence → validate (one requirement per step: read, one model call, quote check, suggestions, finding, measure) → wait_for_review → finish (0.2.0; correlation across requirements and change detection later) | One after the other |
-| Verification | rerun_rules → read requirement and evidence → independent_review_prompt → quote check, compare → propose_verification_result (0.2.0) | Per conclusion |
+| Validation & Gaps | plan → index_evidence → validate (one requirement per step: read, guidance of the pack, one model call, quote check, suggestions, finding, measure; of evidence that is too long the best matching passages, which give suggestions but no finding) → wait_for_review → finish (0.3.0; correlation across requirements and change detection later) | One after the other |
+| Verification | rerun_rules → read requirement and evidence → independent_review_prompt → quote check, compare → propose_verification_result (0.3.0) | Per conclusion |
 | Reporting | assemble_report_data → draft_narrative → submit_report | — |
 
 Every node that reaches a conclusion calls a `propose_*` tool. It never writes status directly.
@@ -189,15 +189,25 @@ GatewayResponse { output (schema-validated), citations[], model, modelVersion, p
 
 ## 6. Retrieval (Core)
 
+Built in M5 with words only (ADR-0005 amendment 1); ranking by meaning joins later by reciprocal rank fusion.
+
 ```text
-search(query, queryEmbedding, scope{tenant from token, org/product/env/assessment}, repo, filters, k):
-  sem  = SELECT … FROM evidence_chunk_p<tenant> WHERE <ABAC predicates> ORDER BY embedding <=> :q LIMIT 4k
-  kw   = SELECT … WHERE tsv @@ websearch_to_tsquery(:query) AND <ABAC predicates> LIMIT 4k
-  rank = reciprocal_rank_fusion(sem, kw, c=60) → top k
-  return chunks with citation {evidenceVersionId, location, hash}
+search(query, scope{tenant and products from the session or token}, assessment?, requirements?, k):
+  all  = websearch_to_tsquery(query);  some = the same words joined by "or"
+         (only `all` counts if the person used quotation marks, a minus or "or")
+  SELECT best passage per page FROM evidence_chunk JOIN the current evidence version, assessment
+   WHERE tenant AND product in scope AND words @@ some
+   ORDER BY words @@ all DESC, ts_rank_cd DESC LIMIT k
 ```
 
-The authoritative repository uses the same algorithm over `knowledge_chunk` filtered by pinned knowledge version. Retrieval never decides coverage (FR-COV-01).
+| Item | Design |
+|---|---|
+| Index | A consumer of `evidence.updated` reads the evidence through `EvidenceTexts` (checksum checked) and replaces its pieces. Existing evidence was announced again by V34. What is still not searchable ten minutes after acceptance is announced again every six hours (`IndexSweep`) |
+| Result for a person | Assessment, file, page, passage; how many files they may open were not searched. Never a count of anything else |
+| Result for the AI | Only the assessment of the run's token, without drafts written by AI; untrusted text |
+| Guidance | Separate operation, tool and table; sections about the requirement first. May be cited in a draft finding (stored apart from quotes), never as evidence |
+| Cost | A search needs a word to look for; three searches by people at once per Core, three seconds each, otherwise 503 `TRY_AGAIN`. Texts are read for the best matches only |
+| Coverage | Search never decides it (FR-COV-01) |
 
 ## 7. Rules runtime
 
@@ -296,7 +306,7 @@ Core accepts results only under the job's `resultsPrefix`, runs them through the
 | Item | Design |
 |---|---|
 | Entitlement check | On assessment creation, pack selection, test plan submission, AI run start |
-| Quota counters | `UPDATE quota_counter SET count = count + :n WHERE key = :k AND count + :n <= limit RETURNING count` — fail if no row returned |
+| Quota counters | `Quotas.require(quota, amount)` in the transaction that creates something: lock the company's row in `quota_counter`, count live use, refuse with 429 `QUOTA_EXCEEDED` above the limit (ADR-0026 amendment 1). Requests per minute: one atomic counter, 429 `TOO_MANY_REQUESTS` with `Retry-After` |
 | Fair share | Gateway keeps per-tenant concurrency semaphores and allocates Bedrock TPM by weight (plan) across active tenants every 10 s |
 | Metering | Usage records emitted per AI call, storage day, test job, assessment |
 

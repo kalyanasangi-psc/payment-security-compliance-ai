@@ -129,6 +129,9 @@ public interface PackCatalogue {
   /** Every rule of a verified pack version of this type, in rule id order. */
   List<Rule> rulesOfType(UUID packVersionId, String ruleType);
 
+  /** Whether the licence of a verified pack version permits its full text to be shown. */
+  boolean fullTextPermitted(UUID packVersionId);
+
   /** What a verified pack version asks for, in the pack's order. */
   List<EvidenceDefinition> evidenceDefinitions(UUID packVersionId);
 

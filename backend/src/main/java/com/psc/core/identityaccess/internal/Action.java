@@ -51,6 +51,7 @@ public enum Action {
       Access.ROLES,
       Set.of(ORG_ADMIN, COMPLIANCE_MANAGER, SECURITY_MANAGER, READONLY_AUDITOR),
       false),
+  GET_USAGE("getUsage", Access.ROLES, Set.of(ORG_ADMIN, COMPLIANCE_MANAGER), false),
   // Increment 1.2b: step-up, credentials, guests, recovery (ADR-0032).
   CREATE_STEP_UP_CHALLENGE("createStepUpChallenge", Access.SIGNED_IN, Set.of(), false),
   CREATE_WEBAUTHN_REGISTRATION_OPTIONS(
@@ -185,6 +186,8 @@ public enum Action {
   GET_EVIDENCE_RECORD("getEvidenceRecord", Access.ROLES, Roles.TENANT, false),
   // M2: reading cleaned evidence, and answering what it shows (ADR-0025 amendment 2).
   GET_EVIDENCE_CONTENT("getEvidenceContent", Access.ROLES, Roles.EVIDENCE_READERS, false),
+  SEARCH_EVIDENCE("searchEvidence", Access.ROLES, Roles.EVIDENCE_READERS, false),
+  SEARCH_KNOWLEDGE("searchKnowledge", Access.ROLES, Roles.TENANT, false),
   LIST_REQUIREMENT_EVIDENCE("listRequirementEvidence", Access.ROLES, Roles.EVIDENCE_READERS, false),
   RECORD_EVIDENCE_FACTS(
       "recordEvidenceFacts", Access.ROLES, Set.of(INTERNAL_ASSESSOR, EXTERNAL_ASSESSOR), false),

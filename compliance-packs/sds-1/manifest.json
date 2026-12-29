@@ -1,7 +1,7 @@
 {
   "schemaVersion": "1.0",
   "packId": "sds-1",
-  "packVersion": "0.4.0",
+  "packVersion": "0.5.0",
   "displayName": {
     "en": "Synthetic Demo Standard 1 (test only)"
   },
@@ -54,6 +54,10 @@
     ],
     "evidenceDefinitions": "evidence-definitions.json",
     "discovery": "discovery.json",
+    "knowledgeDocuments": [
+      "knowledge/encryption-guide.json",
+      "knowledge/key-review-guide.json"
+    ],
     "testDefinitions": "test-definitions.json",
     "scopeCategories": [
       {

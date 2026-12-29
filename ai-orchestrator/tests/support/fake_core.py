@@ -358,6 +358,7 @@ class Version:
     scope: dict[str, ScopeDecision] = field(default_factory=dict)
     messages: list[Message] = field(default_factory=list)
     facts: list[CustomerFact] = field(default_factory=list)
+    guidance: list[dict[str, Any]] = field(default_factory=list)
 
 
 @dataclass
@@ -416,6 +417,15 @@ class FakeCoreError(Exception):
         self.reason = reason
         self.violations = violations or []
         self.stored = stored  # Core's storedResult on IDEMPOTENCY_KEY_REUSED (JSON text)
+
+
+def _words(text: str) -> set[str]:
+    return set(re.findall(r"[a-z0-9]{3,}", text.lower()))
+
+
+def _best(hits: list[tuple[int, dict[str, Any]]], k: int) -> list[dict[str, Any]]:
+    """Like Core's search, roughly: the most common words first; nothing without one."""
+    return [h for score, h in sorted(hits, key=lambda x: -x[0]) if score > 0][:k]
 
 
 def _rejected(code: str, message: str) -> FakeCoreError:
@@ -499,6 +509,16 @@ class FakeCore:
                     ],
                 ),
             }
+            v.guidance.append(
+                {
+                    "ref": f"DEMO-GUIDE:{rid}",
+                    "documentTitle": "Demo guide",
+                    "documentVersion": "1.0.0",
+                    "heading": f"About {rid}",
+                    "text": f"Synthetic guidance: a review record usually shows that {rid} is met.",
+                    "requirementIds": [rid],
+                }
+            )
             v.rules[rid] = [
                 {
                     "ruleId": f"{rid}-R1",
@@ -764,7 +784,7 @@ class FakeCore:
                 or set(claims["scope"]) != {run.product_id}
             ):
                 raise FakeCoreError(403, "FORBIDDEN", "token_not_for_run")
-            if run.status != "running":
+            if run.status != "running" and tool != "record_ai_call":  # Core: for five minutes
                 raise FakeCoreError(403, "RUN_NOT_ACTIVE", "run_not_running")
             if claims["seg"] != run.segment:
                 raise FakeCoreError(403, "RUN_NOT_ACTIVE", "token_from_earlier_segment")
@@ -1093,7 +1113,9 @@ class FakeCore:
             and requirement_id in e.requirement_ids
         }
 
-    def _citations(self, version: Version, requirement_id: str, citations: list[dict[str, str]]) -> list[str]:
+    def _citations(
+        self, version: Version, requirement_id: str, citations: list[dict[str, str]], dimension: str
+    ) -> list[str]:
         own = self._own_evidence(version, requirement_id)
         evidence: list[str] = []
         for c in citations:
@@ -1105,6 +1127,9 @@ class FakeCore:
                 evidence.append(c["ref"])
             elif c["kind"] == "catalogue":
                 if c["ref"] not in version.catalogue:
+                    raise _rejected("CITATION_UNRESOLVED", "unresolved")
+            elif c["kind"] == "knowledge" and dimension == "finding":
+                if c["ref"] not in {g["ref"] for g in version.guidance}:
                     raise _rejected("CITATION_UNRESOLVED", "unresolved")
             else:
                 raise _rejected("CITATION_KIND_NOT_AVAILABLE", "not available")
@@ -1248,6 +1273,46 @@ class FakeCore:
                 },
                 "content": {"ref": f"evidence:{e.evidence_id}:v{e.version_no}", "excerpts": excerpts},
             }
+        if tool == "search_customer_documents":
+            wanted = set(a.get("requirementIds", []))
+            words = _words(a["query"])
+            hits = [
+                (
+                    len(words & _words(piece)),
+                    {
+                        "evidenceId": e.evidence_id,
+                        "evidenceVersionId": str(uuid.uuid5(uuid.NAMESPACE_OID, e.evidence_id)),
+                        "evidenceVersion": e.version_no,
+                        "page": number,
+                        "text": piece,
+                    },
+                )
+                for e in self.evidence.values()
+                if (e.tenant_id, e.assessment_id, e.product_id)
+                == (run.tenant_id, version.assessment_id, version.product_id)
+                and e.trust_level != "T0_ai_generated_draft"
+                and (not wanted or wanted & set(e.requirement_ids))
+                for number, text in enumerate(e.pages, 1)
+                for piece in (text[i : i + 1200] for i in range(0, len(text), 1200))
+            ]
+            return UNTRUSTED, {"chunks": _best(hits, a.get("k", 8))}
+        if tool == "search_authoritative_knowledge":
+            if a.get("packId", version.pack_id) != version.pack_id:
+                raise FakeCoreError(404, "NOT_FOUND", "not_found")
+            words = _words(a["query"])
+            return PLATFORM, {
+                "chunks": _best(
+                    [
+                        (
+                            1000 * (a.get("requirementId") in g["requirementIds"])
+                            + len(words & _words(g["heading"] + " " + g["text"])),
+                            {k: v for k, v in g.items() if k != "requirementIds"},
+                        )
+                        for g in version.guidance
+                    ],
+                    a.get("k", 8),
+                )
+            }
         if tool == "validate_compliance_rule":
             rid = self._tracked(version, a["requirementId"])
             types = set(a.get("ruleTypes", []))
@@ -1269,7 +1334,7 @@ class FakeCore:
         if tool == "propose_applicability":
             self._text(a["justification"])
             rid = self._tracked(version, a["requirementId"])
-            self._citations(version, rid, a["citations"])
+            self._citations(version, rid, a["citations"], "applicability")
             if not self._human_owned(version, rid):
                 follows = {"applicable": "applicable", "not_applicable": "investigate"}
                 if follows.get(a["status"]) != self.applicability_of(version):
@@ -1280,7 +1345,7 @@ class FakeCore:
         if tool == "save_draft_finding":
             self._text(a["rationale"])
             rid = self._tracked(version, a["requirementId"])
-            evidence = self._citations(version, rid, a["citations"])
+            evidence = self._citations(version, rid, a["citations"], "finding")
             if a["proposedStatus"] in ("satisfied", "not_satisfied") and not evidence:
                 raise _rejected("AI_CONCLUSION_WITHOUT_OWN_EVIDENCE", "needs own evidence")
             read = self._read(version, rid, a.get("evidenceRead", []))

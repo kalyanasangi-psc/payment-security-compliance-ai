@@ -50,7 +50,7 @@ def _corpus_sample() -> list[Any]:
 
 def _plant_canaries(world: World, tenant: Tenant, label: str) -> None:
     core = world.core
-    tenant.canaries = [canary(label) for _ in range(4)]
+    tenant.canaries = [canary(label) for _ in range(5)]
     for rid in ("SDS-1.3", "SDS-1.5"):
         core.add_evidence(
             tenant.version,
@@ -62,6 +62,13 @@ def _plant_canaries(world: World, tenant: Tenant, label: str) -> None:
             },
             pages=[f"Synthetic statement {tenant.canaries[1]} about key rotation."],
         )
+    # Evidence too long to be read completely: the model gets passages found by the search.
+    core.add_evidence(
+        tenant.version,
+        ["SDS-1.4"],
+        {"sourceSystem": "manual", "sourceResource": f"{tenant.canaries[0]}-long.pdf"},
+        pages=["Filler. " * 5_000, "Filler. " * 5_000, f"Synthetic control review {tenant.canaries[4]}"],
+    )
     for rules in tenant.version.rules.values():
         rules[0]["rationale"] = f"Rule evaluated over facts {tenant.canaries[2]}"
     # In the chat, and as the name of a component a person has already answered for.
@@ -111,7 +118,7 @@ def _run_all(world: World, harness: Harness, tenant: Tenant, extra: list[tuple[A
         if subject:
             values["requirementId"] = subject
         harness.manager.start(
-            run.thread_id, graph, "0.2.0", version.version_id, values, core.mint(run, lifetime=TOKEN_LIFETIME)
+            run.thread_id, graph, "0.3.0", version.version_id, values, core.mint(run, lifetime=TOKEN_LIFETIME)
         )
         handle = harness.manager.wait(run.thread_id, timeout=120)
         if handle.status == "interrupted":

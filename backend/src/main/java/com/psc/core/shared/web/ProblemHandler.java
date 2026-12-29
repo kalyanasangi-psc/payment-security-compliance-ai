@@ -3,6 +3,7 @@ package com.psc.core.shared.web;
 import com.psc.core.shared.persistence.DatabaseRefusals;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ProblemDetail;
 import org.springframework.http.ResponseEntity;
@@ -30,6 +31,12 @@ public class ProblemHandler {
       response.getBody().setProperty("violations", e.violations());
     }
     e.properties().forEach((name, value) -> response.getBody().setProperty(name, value));
+    if (e.properties().get("retryAfterSeconds") instanceof Long seconds) {
+      return ResponseEntity.status(response.getStatusCode())
+          .headers(response.getHeaders())
+          .header(HttpHeaders.RETRY_AFTER, seconds.toString())
+          .body(response.getBody());
+    }
     return response;
   }
 

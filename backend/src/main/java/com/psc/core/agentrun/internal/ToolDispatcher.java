@@ -16,6 +16,8 @@ import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.time.Clock;
+import java.time.Duration;
+import java.time.OffsetDateTime;
 import java.util.HashMap;
 import java.util.HexFormat;
 import java.util.LinkedHashMap;
@@ -65,6 +67,10 @@ class ToolDispatcher {
   static final String RECORD_CALL = "record_ai_call";
   static final int MAX_CALLS = 500;
   static final int MAX_REPORTS = 1000;
+
+  /** How long after a run ended its last model calls may be reported. */
+  static final Duration LATE_REPORTS = Duration.ofMinutes(5);
+
   static final int MAX_RESPONSE_BYTES = 64 * 1024;
   static final long MAX_SEGMENT_BYTES = 2L * 1024 * 1024;
 
@@ -181,7 +187,8 @@ class ToolDispatcher {
         || !token.productScope().equals(Set.of(run.productId()))) {
       throw refused("token_not_for_run");
     }
-    if (!"running".equals(run.status())) {
+    boolean report = RECORD_CALL.equals(tool);
+    if (!"running".equals(run.status()) && !(report && justEnded(run))) {
       throw inactive("run_not_running");
     }
     // A token of an earlier segment stops working when the run is resumed (review 1.6a L2).
@@ -193,22 +200,37 @@ class ToolDispatcher {
     if (!catalog.toolsFor(graph).containsAll(token.tools())) {
       throw forbidden("token_tools_exceed_graph");
     }
-    if (!run.segmentEndsAt().toInstant().isAfter(clock.instant())) {
+    if (!report && !run.segmentEndsAt().toInstant().isAfter(clock.instant())) {
       throw inactive("run_segment_ended");
     }
     // Reports of model calls have a cap of their own, so they take nothing from the run's tools.
-    if (RECORD_CALL.equals(tool)
-        ? !store.reserveReport(run.id(), MAX_REPORTS)
-        : !store.reserveCall(run.id(), MAX_CALLS)) {
+    if (report ? !reportFits(run) : !store.reserveCall(run.id(), MAX_CALLS)) {
       throw quota("run_call_cap");
     }
     return run;
   }
 
+  /** An ended run is never changed: its reports are counted from what was recorded. */
+  private boolean reportFits(Run run) {
+    return "running".equals(run.status())
+        ? store.reserveReport(run.id(), MAX_REPORTS)
+        : store.successfulCalls(run.id(), RECORD_CALL) < MAX_REPORTS;
+  }
+
+  /**
+   * A model call that was under way when its run was cancelled or stopped cost money too. For a
+   * short time its report, and nothing else, is accepted (V33 checks the same).
+   */
+  private boolean justEnded(Run run) {
+    OffsetDateTime end = run.endedAt() == null ? run.segmentEndsAt() : run.endedAt();
+    return end.toInstant().plus(LATE_REPORTS).isAfter(clock.instant());
+  }
+
   /** Steps 2-4 in one transaction with the run locked. */
   private ResponseEntity<Object> serve(Attempt attempt, OboCall token, byte[] body) {
     Run run = store.lock(attempt.run().id()).orElseThrow(() -> refused("run_not_found"));
-    if (!"running".equals(run.status())) {
+    if (!"running".equals(run.status())
+        && !(RECORD_CALL.equals(attempt.tool()) && justEnded(run))) {
       throw inactive("run_not_running");
     }
     // Re-checked under the lock: a resume between admission and here starts a new segment.

@@ -211,6 +211,20 @@ psc:
       portal-url: ${psc.portal.url}
     reminder-initial-delay: ${PSC_NOTIFICATION_REMINDER_INITIAL_DELAY:PT1M}
     reminder-interval: ${PSC_NOTIFICATION_REMINDER_INTERVAL:PT1H}
+  # Limits per company (V33, ADR-0026 amendment 1); the same for every company until there are plans.
+  quota:
+    ai-cost-usd-per-month: ${PSC_QUOTA_AI_COST_USD_PER_MONTH:25}
+    # The most one run can cost: its token budget (AI service, per_run_tokens) at the dearest price.
+    ai-cost-usd-per-run: ${PSC_QUOTA_AI_COST_USD_PER_RUN:4}
+    ai-runs: ${PSC_QUOTA_AI_RUNS:3}
+    storage-gb: ${PSC_QUOTA_STORAGE_GB:10}
+    assessments: ${PSC_QUOTA_ASSESSMENTS:50}
+    requests-per-minute-person: ${PSC_QUOTA_REQUESTS_PER_MINUTE_PERSON:600}
+    requests-per-minute-company: ${PSC_QUOTA_REQUESTS_PER_MINUTE_COMPANY:3000}
+  # Evidence that never became searchable is announced again (V34).
+  search:
+    sweep-initial-delay: ${PSC_SEARCH_SWEEP_INITIAL_DELAY:PT5M}
+    sweep-interval: ${PSC_SEARCH_SWEEP_INTERVAL:PT6H}
   # OBO token signing key (ADR-0028 §3: its own key; P-256). Generated in memory in local/test;
   # required elsewhere until KMS signing (1.7). Base64 PKCS#8 private and X.509 public key.
   obo:
@@ -250,3 +264,6 @@ psc:
       local-directory: ${java.io.tmpdir}/psc-test-emails
     reminder-initial-delay: PT24H
     reminder-interval: PT24H
+  search:
+    sweep-initial-delay: PT24H
+    sweep-interval: PT24H
