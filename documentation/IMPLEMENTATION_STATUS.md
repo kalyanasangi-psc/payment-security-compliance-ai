@@ -153,7 +153,7 @@ Pre-requisites still open: B-03 launch geography (needed for 1.7), ADR-0014 IaC 
 | Critical requirements | V36: a second assessor without any part in it confirms with a passkey on exactly this evidence and these answers; the rules run again then. A change makes the confirmation void (ADR-0025 amendment 5). `sds-1` 0.6.0 has two such requirements and can be completed for the first time |
 | Scanner reports | SARIF, Trivy and CycloneDX files are shown as a table with tool, target and time. Code excerpts are dropped. Findings decide nothing |
 | Tests | TESTS_HERE |
-| Security review | REVIEW_HERE |
+| Security review | `security-reviewer`: 0 critical, 1 high, 6 medium, 5 low; all fixed. High: after a confirmed result was reopened, an old confirmation closed it again. Medium: "yes" suggested from incomplete data, the confirmer did not see what was unread or how old it was, two ways past DLP in scanner reports, failed scans looked complete. A second round confirmed the fixes and found 1 medium (people exempt from a GitHub rule) and 2 low, also fixed; these last fixes were not reviewed again |
 | Limits | SDS-1.1 needs AWS (M8). A critical requirement needs three assessors: one concludes, one confirms, one accepts. Tested against our own imitation of GitHub and Jenkins only |
 | **Next** | Plan M7, security testing; the AI measurement when the owner's key is there |
 

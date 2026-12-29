@@ -25,6 +25,7 @@ from psc_evidence.net.client import Answer, SafeClient, SourceError
 
 API = "https://api.github.com"
 CHANGES = 20
+EXEMPT = "bypass_pull_request_allowances"
 PAGE = 100
 PEOPLE_PAGES = 10
 
@@ -109,8 +110,15 @@ def _branch_protection(client: SafeClient, resource: str, findings: Findings) ->
         }
     counts = [side["approvals"] for side in (old, new) if side]
     approvals = max(counts)
-    # "Everybody" only if administrators are not exempt. Who may pass a newer rule is not part of the answer.
-    everybody = old["approvals"] > 0 and _enabled(classic or {}, "enforce_admins") if old else None
+    # "Everybody" only if neither administrators nor named people, teams or programs are exempt.
+    # Who may pass a newer rule is not part of the answer.
+    everybody = None
+    if old:
+        may_pass = record(
+            record((classic or {}).get("required_pull_request_reviews") or {}).get(EXEMPT) or {}
+        )
+        exempt = any(may_pass.get(kind) for kind in ("users", "teams", "apps"))
+        everybody = old["approvals"] > 0 and _enabled(classic or {}, "enforce_admins") and not exempt
     if new and new["approvals"] > 0 and not everybody:
         findings.missing("who may pass the rules of the repository", "not_available")
     findings.data = {

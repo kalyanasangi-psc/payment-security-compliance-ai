@@ -366,7 +366,9 @@ async function concluded(browser, manager, assessor, contributor) {
       const read = page.getByRole("region", { name: /^Read from the system for/ });
       await press(page, read.getByRole("button", { name: "Fill in what was read" }));
       await accessible(page, `what was read, ${file}`);
-      await press(page, button(page, "Save the answers"));
+      // One form for each kind of evidence the requirement asks for.
+      const kind = (await read.getAttribute("aria-label")).replace("Read from the system for ", "");
+      await press(page, page.getByRole("form", { name: kind }).getByRole("button", { name: "Save the answers" }));
       await page.getByText("Your answers are saved.").waitFor();
       await press(page, link(page, "Back to the requirement"));
     }
@@ -503,7 +505,7 @@ async function scanned(contributor, manager) {
   await openAssessment(manager);
   await link(manager, "Evidence").click();
   await link(manager, "scan.json").click();
-  const findings = manager.getByRole("region", { name: "Report 1" });
+  const findings = manager.getByRole("region", { name: "Report 1", exact: true });
   await findings.getByText("CVE-2026-0001").waitFor();
   expect((await findings.innerText()).includes("shop:1.4"), "a scanner report shows its findings and what was scanned");
   await accessible(manager, "findings of a scanner");

@@ -112,7 +112,9 @@ versions are `^[A-Za-z0-9][A-Za-z0-9._+:-]{0,63}$`; transformation `step` is one
 `scanReports` is optional: what a SARIF, Trivy or CycloneDX file says, after the DLP step. At most 20
 reports with `format`, `tool`, `toolVersion`, `target`, `scannedAt`, `completed`, `components`, `findings` (number),
 `notUnderstood` and at most 500 `items` each (`rule`, `title`, `severity`, `component`,
-`componentVersion`, `fixedVersion`, `place`, `line`). Code excerpts are never sent. Because of them the
+`componentVersion`, `fixedVersion`, `place`, `line`). Code excerpts are never sent.
+A file with more than 20 reports is rejected (`too_large`). Values are cut before DLP and never changed
+after it; one that no longer fits is left out. Lengths are counted in UTF-16 units. Because of them the
 body of `accepted` may have 1 MiB, for the DLP identity only; every other body stays at 64 KiB.
 
 `originalSha256` is required on `parsed`, `accepted` and `rejected` and must equal the hash the scanner

@@ -454,6 +454,42 @@ class CriticalRequirementTest extends CollectionHttpTest {
         .isInstanceOf(IllegalStateException.class);
   }
 
+  /** The database refuses it as well, whatever Core lets through. */
+  @Test
+  void theDatabaseTakesNoConfirmationOfOnesOwnWork() throws Exception {
+    UUID evidence = builds();
+    String review = concluded(evidence, 1);
+    for (Actor a : List.of(world.assessor, world.assessor2)) {
+      try (var c = Fixtures.superuser();
+          var s = c.createStatement()) {
+        c.setAutoCommit(false);
+        s.execute("SELECT set_config('app.user_id', '" + a.userId() + "', true)");
+        s.execute("ALTER TABLE psc.review_task DISABLE TRIGGER USER");
+        s.execute(
+            "UPDATE psc.review_task SET status = 'decided', decision = 'approve', decided_at ="
+                // Its own rule against deciding what one asked for is out of the way.
+                + " now(), requested_by = NULL, decided_by = '"
+                + a.userId()
+                + "' WHERE id = '"
+                + review
+                + "'");
+        String insert =
+            "INSERT INTO psc.verification_record (id, tenant_id, version_id, requirement_id,"
+                + " review_id, proposal_id, verified_by) SELECT gen_random_uuid(), t.tenant_id,"
+                + " t.version_id, t.subject_ref, t.id, (t.payload ->> 'proposalId')::uuid,"
+                + " t.decided_by FROM psc.review_task t WHERE t.id = '"
+                + review
+                + "'";
+        if (a == world.assessor) {
+          assertThatThrownBy(() -> s.execute(insert)).hasStackTraceContaining("verification_own");
+        } else {
+          assertThat(s.executeUpdate(insert)).isEqualTo(1);
+        }
+        c.rollback();
+      }
+    }
+  }
+
   /** As Core's connection would, with a signed-in user but without Core's own checks. */
   private static void as(UUID user, String sql, String review) {
     try (var connection = Fixtures.superuser();

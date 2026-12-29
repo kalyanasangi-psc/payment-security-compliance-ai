@@ -185,7 +185,7 @@ def test_a_file_that_imitates_the_reduced_form_is_checked_and_limited() -> None:
     report = {
         "format": "sarif",
         "findings": -5,
-        "items": [*broken, *[item] * 5000],
+        "items": [None, *broken, *[item] * 5000],
         "completed": "no",
         "scannedAt": "x",
         "extra": 1,
@@ -193,8 +193,9 @@ def test_a_file_that_imitates_the_reduced_form_is_checked_and_limited() -> None:
     found = scans.reports({"units": [{"content": {scans.KEY: [report] * 50}}]})
     assert len(found) <= scans.MAX_REPORTS
     assert len(json.dumps(found)) < 1024 * 1024
-    assert (found[0]["notUnderstood"], found[0]["completed"]) == (len(broken), None)
-    first = found[0]["items"][0]
+    assert (found[0]["notUnderstood"], found[0]["completed"]) == (1, None)
+    assert {f["rule"] for f in found[0]["items"][: len(broken)]} == {"(name removed)"}
+    first = found[0]["items"][len(broken)]
     assert (len(first["title"]), first["severity"], first["line"], first["place"]) == (
         300,
         "unknown",

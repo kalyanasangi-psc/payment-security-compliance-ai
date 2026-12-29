@@ -385,6 +385,12 @@ def reports(document: dict[str, Any]) -> list[dict[str, Any]]:
 def _item(value: object) -> dict[str, Any] | None:
     item = _map(value)
     values = {key: _checked(item.get(key), limit) for key, limit in _LIMITS.items()}
-    if values["rule"] is None:
+    if not item:
         return None
-    return {**values, "severity": _severity(item.get("severity")), "line": _line(item.get("line"))}
+    # DLP took the name away or made it too long: how severe it is and where stay visible.
+    return {
+        **values,
+        "rule": values["rule"] or "(name removed)",
+        "severity": _severity(item.get("severity")),
+        "line": _line(item.get("line")),
+    }

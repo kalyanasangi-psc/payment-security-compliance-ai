@@ -96,9 +96,11 @@
 
 - An assessor who had no part in the evidence, the connection it came through, the answers or the conclusion confirms it with a passkey, as the review `verification_escalation`.
 - At that moment the rules of the pack run again, and Core compares: exactly the same evidence versions, answers and conclusion. Otherwise it is refused.
-- `verification_record` stores what was confirmed. The database refuses a record without the approved review, by another person than its decider, or on changed evidence or answers.
+- `verification_record` stores what was confirmed. The database refuses a record without the approved review, by another person than its decider, by somebody with a part in the evidence, or on changed evidence or answers. That nobody confirms the result of an AI run they started is checked in Java only.
 - If evidence or an answer is added or changed later, the confirmation no longer counts: the finding opens again or the completion is blocked (`GUARDRAIL_G12_CONFIRMATION_OUTDATED`).
+- A confirmation belongs to the one decision it was made with. Whatever reopens the result, the next conclusion needs a new one; the database refuses "Satisfied" with an earlier one.
+- The confirmer sees when the evidence was read, which date it was given, and whether the product read something else or could not read the answer. Collected evidence cannot be dated later than it was read.
 - The second opinion of the AI is shown to the confirmer and counts for nothing.
 - The confirmer took part from then on, so the final acceptance (G15) needs a third person.
 
-Answers that the product read itself are suggestions as well. The pack says which value answers which question. If anything was not read, nothing is suggested. An assessor saves the answers; a differing value stays visible, also to the confirmer. The findings of a scanner report never set a result.
+Answers that the product read itself are suggestions as well. The pack says which value answers which question. If anything was not read, or a job of the build has no such check, nothing is suggested. An approval counts only for the state that was merged, and a rule only if nobody is exempt from it. An assessor saves the answers; a differing value stays visible, also to the confirmer. The findings of a scanner report never set a result.

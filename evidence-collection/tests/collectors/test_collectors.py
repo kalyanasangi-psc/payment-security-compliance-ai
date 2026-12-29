@@ -248,6 +248,13 @@ def test_without_any_change_nothing_is_said_about_approval(github: Source) -> No
 
 def test_approval_is_only_required_if_nobody_is_exempt(github: Source) -> None:
     protection = copy.deepcopy(github.data.github["demo-shop/payments"]["branches/main/protection"])
+    for exempt, required in (({"users": [], "teams": []}, True), ({"apps": [{"slug": "robot"}]}, False)):
+        protection["required_pull_request_reviews"]["bypass_pull_request_allowances"] = exempt
+        edit(github, "branches/main/protection", protection)
+        found = github.read("github.branch_protection")
+        assert found["data"]["approvalByOthersRequired"] is required
+        assert "robot" not in str(found)
+    del protection["required_pull_request_reviews"]["bypass_pull_request_allowances"]
     protection["enforce_admins"] = {"enabled": False}
     edit(github, "branches/main/protection", protection)
     assert github.read("github.branch_protection")["data"]["approvalByOthersRequired"] is False
