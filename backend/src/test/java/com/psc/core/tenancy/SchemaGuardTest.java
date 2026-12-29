@@ -194,7 +194,8 @@ class SchemaGuardTest extends IntegrationTest {
 
   /**
    * psc_app updates agent runs through a fixed column set; since V20 that includes only the segment
-   * acknowledgement (checked by the trigger), never the lost-segment columns.
+   * acknowledgement (checked by the trigger), never the lost-segment columns; since V30 also the
+   * number of reported model calls, which only grows.
    */
   @Test
   void appRoleUpdatesAgentRunsOnlyThroughKnownColumns() throws Exception {
@@ -210,7 +211,7 @@ class SchemaGuardTest extends IntegrationTest {
       assertThat(rs.next()).isTrue();
       assertThat(rs.getString(1))
           .isEqualTo(
-              "ended_at,row_version,segment_acknowledged_at,segment_ends_at,segment_no,"
+              "call_reports,ended_at,row_version,segment_acknowledged_at,segment_ends_at,segment_no,"
                   + "segment_started_at,status,tool_calls,unreviewed_requirements");
     }
   }

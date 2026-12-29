@@ -23,6 +23,8 @@ import com.psc.core.support.OpenApiSchemas;
 import com.psc.core.support.ReleaseGate;
 import java.net.http.HttpResponse;
 import java.nio.file.Files;
+import java.sql.Connection;
+import java.sql.Statement;
 import java.time.LocalDate;
 import java.time.ZoneOffset;
 import java.util.List;
@@ -364,7 +366,7 @@ class AiSuggestionsTest extends ToolListenerIntegrationTest {
   }
 
   @Test
-  void aJudgementAboutReplacedEvidenceIsRefusedOrMarked() {
+  void aJudgementAboutReplacedEvidenceIsRefusedOrMarked() throws Exception {
     data("save_draft_finding", notSatisfied());
     assertThat(results(world.assessor).get(0).path("current").asBoolean()).isTrue();
     // A second version of the same evidence arrives (no screen does this yet).
@@ -379,17 +381,32 @@ class AiSuggestionsTest extends ToolListenerIntegrationTest {
         upload,
         evidence);
     Fixtures.exec("UPDATE psc.evidence_record SET current_version_no = 2 WHERE id = ?", evidence);
-    assertThat(results(world.assessor).get(0).path("current").asBoolean()).isFalse();
-    // The new version is not assigned to the requirement: it cannot be cited ...
-    assertThat(call("save_draft_finding", notSatisfied()).statusCode()).isEqualTo(422);
-    // ... and a result that only rests on having read the old one is refused as well.
-    Map<String, Object> late = notSatisfied();
-    late.put("proposedStatus", "insufficient_evidence");
-    late.put("citations", List.of(map("kind", "catalogue", "ref", REQ)));
-    late.remove("quotes");
-    HttpResponse<String> refused = call("save_draft_finding", late);
-    assertThat(refused.statusCode()).as(refused.body()).isEqualTo(409);
-    assertThat(code(refused)).isEqualTo("CONFLICT");
+    try {
+      assertThat(results(world.assessor).get(0).path("current").asBoolean()).isFalse();
+      // The new version is not assigned to the requirement: it cannot be cited ...
+      assertThat(call("save_draft_finding", notSatisfied()).statusCode()).isEqualTo(422);
+      // ... and a result that only rests on having read the old one is refused as well.
+      Map<String, Object> late = notSatisfied();
+      late.put("proposedStatus", "insufficient_evidence");
+      late.put("citations", List.of(map("kind", "catalogue", "ref", REQ)));
+      late.remove("quotes");
+      HttpResponse<String> refused = call("save_draft_finding", late);
+      assertThat(refused.statusCode()).as(refused.body()).isEqualTo(409);
+      assertThat(code(refused)).isEqualTo("CONFLICT");
+    } finally {
+      // The made-up version would fail the provenance gate, which checks every version there is.
+      // It is append-only: only a superuser who switches the triggers off can take it away.
+      try (Connection c = Fixtures.superuser();
+          Statement sql = c.createStatement()) {
+        sql.execute("SET session_replication_role = replica");
+        sql.execute(
+            "UPDATE psc.evidence_record SET current_version_no = 1 WHERE id = '" + evidence + "'");
+        sql.execute(
+            "DELETE FROM psc.evidence_version WHERE version_no = 2 AND evidence_id = '"
+                + evidence
+                + "'");
+      }
+    }
   }
 
   @Test
@@ -641,6 +658,9 @@ class AiSuggestionsTest extends ToolListenerIntegrationTest {
     // Repeating the same report counts as well.
     assertThat(call("record_ai_call", key, aCall()).statusCode()).isEqualTo(429);
     assertThat(call("record_ai_call", aCall()).statusCode()).isEqualTo(429);
+    assertThatThrownBy(() ->
+            Fixtures.exec("UPDATE psc.agent_run SET call_reports = 0 WHERE id = ?", run.runId()))
+        .hasMessageContaining("agent_run_call_reports");
   }
 
   @Test

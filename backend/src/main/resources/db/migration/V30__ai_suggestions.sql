@@ -16,6 +16,18 @@
 ALTER TABLE agent_run ADD COLUMN call_reports integer NOT NULL DEFAULT 0 CHECK (call_reports BETWEEN 0 AND 1000);
 GRANT UPDATE (call_reports) ON agent_run TO psc_app;
 
+-- The count starts at 0 and never goes back, as for tool calls (V13).
+CREATE FUNCTION check_agent_run_call_reports() RETURNS trigger LANGUAGE plpgsql
+SET search_path = psc, pg_temp AS $$
+BEGIN
+  IF (TG_OP = 'INSERT' AND NEW.call_reports <> 0) OR (TG_OP = 'UPDATE' AND NEW.call_reports < OLD.call_reports) THEN
+    RAISE EXCEPTION 'psc:agent_run_call_reports';
+  END IF;
+  RETURN NEW;
+END $$;
+CREATE TRIGGER agent_run_call_reports BEFORE INSERT OR UPDATE ON agent_run
+  FOR EACH ROW EXECUTE FUNCTION check_agent_run_call_reports();
+
 CREATE TABLE ai_suggestion (
   id                   uuid PRIMARY KEY,
   seq                  bigint GENERATED ALWAYS AS IDENTITY,
