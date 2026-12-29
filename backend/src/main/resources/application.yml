@@ -201,6 +201,16 @@ psc:
       statement-timeout: ${PSC_DB_EVENTS_STATEMENT_TIMEOUT:30s}
       lock-timeout: ${PSC_DB_EVENTS_LOCK_TIMEOUT:5s}
       idle-in-transaction-timeout: ${PSC_DB_EVENTS_IDLE_IN_TRANSACTION_TIMEOUT:30s}
+  # Notices (V32). Emails need a sender: only local/test have one (a folder) until the AWS deployment;
+  # Core refuses to start when they are switched on without.
+  notification:
+    email:
+      enabled: ${PSC_NOTIFICATION_EMAIL_ENABLED:false}
+      interval: ${PSC_NOTIFICATION_EMAIL_INTERVAL:PT30S}
+      # The address in emails; with email switched on it must be a full http(s) address.
+      portal-url: ${psc.portal.url}
+    reminder-initial-delay: ${PSC_NOTIFICATION_REMINDER_INITIAL_DELAY:PT1M}
+    reminder-interval: ${PSC_NOTIFICATION_REMINDER_INTERVAL:PT1H}
   # OBO token signing key (ADR-0028 §3: its own key; P-256). Generated in memory in local/test;
   # required elsewhere until KMS signing (1.7). Base64 PKCS#8 private and X.509 public key.
   obo:
@@ -232,3 +242,11 @@ psc:
     relay-interval: PT24H
     dispatch-interval: PT24H
     metrics-interval: PT24H
+  notification:
+    email:
+      enabled: true
+      interval: PT24H
+      portal-url: http://localhost:5173/
+      local-directory: ${java.io.tmpdir}/psc-test-emails
+    reminder-initial-delay: PT24H
+    reminder-interval: PT24H

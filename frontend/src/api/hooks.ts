@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { ApiError, get, post } from "./client";
+import { ApiError, get, post, remove } from "./client";
 import { confirmWithPasskey, type Subject } from "./passkey";
 
 export type Loaded<T> =
@@ -115,6 +115,8 @@ export interface Terms {
   etag?: string;
   /** For a step that only a passkey can confirm. */
   approval?: Subject;
+  /** Takes something away instead of sending a form. */
+  remove?: boolean;
 }
 
 /** Sends a form. The same content sent again after a failure keeps its idempotency key. */
@@ -137,7 +139,9 @@ export function useSubmit<T>(path: string, done: (created: T) => void, terms: Te
         const confirmed = etag === undefined ? body : { ifMatch: etag, request: body };
         headers["X-Step-Up-Assertion"] = await confirmWithPasskey(approval, confirmed);
       }
-      const created = await post<T>(path, body, last.current.key, headers);
+      const created = terms.remove
+        ? ((await remove(path, headers)) as T)
+        : await post<T>(path, body, last.current.key, headers);
       last.current = undefined;
       setBusy(false);
       done(created);

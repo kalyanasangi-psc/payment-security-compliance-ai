@@ -6,9 +6,9 @@ import com.psc.core.identityaccess.internal.persistence.StepUpStore;
 import com.psc.core.identityaccess.internal.persistence.StepUpStore.Challenge;
 import com.psc.core.identityaccess.internal.persistence.StepUpStore.Credential;
 import com.psc.core.shared.persistence.Outbox;
+import com.psc.core.shared.security.TenantContextHolder;
 import com.psc.core.shared.web.ApiException;
 import com.webauthn4j.data.AuthenticationData;
-import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
@@ -122,7 +122,8 @@ public class StepUpVerifier {
               "webauthn_credential.suspended",
               "webauthn_credential",
               credential.id().toString(),
-              List.of());
+              // Whose key it is: only they can read it (V3), and only they are told.
+              TenantContextHolder.require().userId().stream().map(UUID::toString).toList());
         }
       });
       throw invalid(binding, "counter_regression");

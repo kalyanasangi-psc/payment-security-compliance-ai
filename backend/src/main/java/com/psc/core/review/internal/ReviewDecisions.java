@@ -343,6 +343,23 @@ class ReviewDecisions {
     throw ApiException.forbidden(refusal.get().name(), refusal.get().message);
   }
 
+  /** Whether the member could decide the task, whoever is signed in. */
+  @Transactional(propagation = Propagation.MANDATORY)
+  boolean mayDecide(Member member, Row row) {
+    return refusal(member, row).isEmpty();
+  }
+
+  /** The members whose role and products fit the task; {@link #mayDecide} still applies. */
+  @Transactional(propagation = Propagation.MANDATORY)
+  List<UUID> candidates(Row row) {
+    ReviewOutcomes handler = outcomes.get(row.kind());
+    return handler == null
+        ? List.of()
+        : members.activeContacts(row.productId(), handler.deciders(row.kind())).stream()
+            .map(c -> c.member().userId())
+            .toList();
+  }
+
   /** Why somebody may not decide a task. */
   private enum Refusal {
     NOT_ELIGIBLE("The reviewer may not decide this task"),

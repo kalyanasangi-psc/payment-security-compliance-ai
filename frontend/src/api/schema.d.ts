@@ -288,6 +288,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/invitations": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Invitations nobody has accepted or withdrawn, newest first; expired ones are marked. */
+        get: operations["listInvitations"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/invitations/{invitationId}": {
         parameters: {
             query?: never;
@@ -383,7 +400,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** @description Tenant-scoped audit read (no evidence content). */
+        /** @description Tenant-scoped audit read (no evidence content), newest first. Filters are combined. */
         get: operations["listAuditEvents"];
         put?: never;
         post?: never;
@@ -1747,6 +1764,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
+        /** @description The person's own notices, newest first. Those that no longer concern them, or whose subject they may no longer open, are left out, so a page may be shorter than its limit. */
         get: operations["listNotifications"];
         put?: never;
         post?: never;
@@ -1754,6 +1772,75 @@ export interface paths {
         options?: never;
         head?: never;
         patch?: never;
+        trace?: never;
+    };
+    "/notifications/unread": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description How many notices are unread, counted among the newest 100. */
+        get: operations["countUnreadNotifications"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/notifications/read": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** @description Marks all of the person's notices as read. */
+        put: operations["markAllNotificationsRead"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/notifications/{notificationId}/read": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** @description Marks one of the person's notices as read. */
+        put: operations["markNotificationRead"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/notification-preferences": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Which emails the person gets. Security emails cannot be switched off. */
+        get: operations["getNotificationPreferences"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** @description Switches emails on or off per kind; kinds left out stay as they are. */
+        patch: operations["updateNotificationPreferences"];
         trace?: never;
     };
     "/admin-auth/login": {
@@ -2304,12 +2391,16 @@ export interface components {
             validTo?: string | null;
             /** Format: date-time */
             expiresAt: string;
+            /** @description To how many products the access is limited; null for all */
+            productCount?: number | null;
         };
         StepUpRecoveryRequest: {
             /** Format: uuid */
             recoveryRequestId: string;
             /** Format: uuid */
             userId?: string;
+            /** @description Address of the person; only in the administrators' list */
+            email?: string | null;
             /** @enum {unknown} */
             status: "pending" | "approved" | "rejected" | "completed";
             /** Format: date-time */
@@ -2644,6 +2735,92 @@ export interface components {
             /** Format: date-time */
             validTo?: string | null;
             activeCredentials?: number;
+            /** @description The products the membership is limited to; null for all */
+            productIds?: string[] | null;
+            ended?: boolean;
+        };
+        InvitationPage: {
+            items: {
+                /** Format: uuid */
+                invitationId: string;
+                email: string;
+                kind: string;
+                roles: string[];
+                /** @description Null for all products */
+                productIds?: string[] | null;
+                /**
+                 * Format: date-time
+                 * @description When the access would end
+                 */
+                validTo?: string | null;
+                /**
+                 * Format: date-time
+                 * @description Until when it can be accepted
+                 */
+                expiresAt: string;
+                expired: boolean;
+                /** @description Email address of whoever invited */
+                createdBy?: string | null;
+                /** Format: date-time */
+                createdAt: string;
+            }[];
+            nextCursor?: string | null;
+        };
+        AuditEventPage: {
+            items: {
+                seq: number;
+                /** Format: date-time */
+                occurredAt: string;
+                /** Format: uuid */
+                actorUserId?: string | null;
+                /** @description Email address of the person; null for the system and people the company does not know */
+                actor?: string | null;
+                action: string;
+                /** @enum {unknown} */
+                outcome: "success" | "denied" | "failure";
+                subjectType?: string | null;
+                subjectId?: string | null;
+                correlationId?: string | null;
+            }[];
+            nextCursor?: string | null;
+        };
+        NotificationPage: {
+            items: {
+                /** Format: uuid */
+                notificationId: string;
+                kind: string;
+                /** @description A fixed sentence with at most a requirement number */
+                text: string;
+                /** @enum {unknown} */
+                subjectKind: "review_task" | "evidence_request" | "evidence_upload" | "remediation" | "agent_run" | "webauthn_credential" | "recovery_request";
+                /** Format: uuid */
+                subjectId: string;
+                /** Format: uuid */
+                assessmentId?: string | null;
+                /** Format: uuid */
+                organizationId?: string | null;
+                requirementId?: string | null;
+                /** Format: date-time */
+                createdAt: string;
+                read: boolean;
+            }[];
+            nextCursor?: string | null;
+        };
+        UnreadNotifications: {
+            count: number;
+            /** @description There may be more than the counted ones */
+            more: boolean;
+        };
+        NotificationPreferences: {
+            /** @description Whether this installation sends emails at all */
+            emailEnabled: boolean;
+            items: {
+                kind: string;
+                text: string;
+                email: boolean;
+                /** @description False for security emails */
+                changeable: boolean;
+            }[];
         };
         Connection: {
             /** Format: uuid */
@@ -4154,6 +4331,31 @@ export interface operations {
             };
             400: components["responses"]["BadRequest"];
             403: components["responses"]["Forbidden"];
+            409: components["responses"]["Conflict"];
+        };
+    };
+    listInvitations: {
+        parameters: {
+            query?: {
+                limit?: components["parameters"]["Limit"];
+                cursor?: components["parameters"]["Cursor"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Open invitations */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InvitationPage"];
+                };
+            };
+            404: components["responses"]["NotFound"];
         };
     };
     cancelInvitation: {
@@ -4269,6 +4471,14 @@ export interface operations {
             query?: {
                 limit?: components["parameters"]["Limit"];
                 cursor?: components["parameters"]["Cursor"];
+                actorUserId?: string;
+                /** @description The exact name of an action */
+                action?: string;
+                outcome?: "success" | "denied" | "failure";
+                /** @description Inclusive */
+                from?: string;
+                /** @description Exclusive */
+                to?: string;
             };
             header?: never;
             path?: never;
@@ -4282,9 +4492,10 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": Record<string, never>;
+                    "application/json": components["schemas"]["AuditEventPage"];
                 };
             };
+            400: components["responses"]["BadRequest"];
         };
     };
     listOrganizations: {
@@ -6715,15 +6926,129 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Notifications (no evidence content) */
+            /** @description Notices (no evidence content */
             200: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": Record<string, never>;
+                    "application/json": components["schemas"]["NotificationPage"];
                 };
             };
+        };
+    };
+    countUnreadNotifications: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The number */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UnreadNotifications"];
+                };
+            };
+        };
+    };
+    markAllNotificationsRead: {
+        parameters: {
+            query?: never;
+            header: {
+                "X-CSRF-Token": components["parameters"]["CsrfToken"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Marked */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    markNotificationRead: {
+        parameters: {
+            query?: never;
+            header: {
+                "X-CSRF-Token": components["parameters"]["CsrfToken"];
+            };
+            path: {
+                notificationId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Marked */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: components["responses"]["NotFound"];
+        };
+    };
+    getNotificationPreferences: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Choices */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NotificationPreferences"];
+                };
+            };
+        };
+    };
+    updateNotificationPreferences: {
+        parameters: {
+            query?: never;
+            header: {
+                "X-CSRF-Token": components["parameters"]["CsrfToken"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    email: {
+                        [key: string]: boolean;
+                    };
+                };
+            };
+        };
+        responses: {
+            /** @description Choices */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NotificationPreferences"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
         };
     };
     adminStartLogin: {

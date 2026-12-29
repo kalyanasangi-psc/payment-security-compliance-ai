@@ -86,7 +86,7 @@ class LoginService {
       return identities
           .activeMembershipOfUser(existing.get())
           .<Result>map(m -> admitted(existing.get(), m, "existing_user", identity.authTime()))
-          .orElseGet(() -> denied("no_active_membership"));
+          .orElseGet(() -> readmit(idp, existing.get(), identity));
     }
     if (!identity.emailVerified() || identity.email() == null || identity.email().isBlank()) {
       return denied("email_not_verified");
@@ -99,6 +99,26 @@ class LoginService {
     UUID userId = identities.insertUser(idp.id(), identity.subject(), email);
     identities.updateEmail(userId, email, true);
     identities.insertHomeMembership(userId, invitation.get());
+    identities.markInvitationAccepted(invitation.get().id());
+    return identities
+        .activeMembershipOfUser(userId)
+        .<Result>map(m -> admitted(userId, m, "invitation_accepted", identity.authTime()))
+        .orElseGet(() -> denied("membership_not_active"));
+  }
+
+  /**
+   * Somebody whose access ended comes back by a new invitation, as guests do on acceptance: with
+   * its roles, products and end, and nothing of the earlier ones.
+   */
+  private Result readmit(IdpRef idp, UUID userId, Identity identity) {
+    if (!identity.emailVerified() || identity.email() == null || identity.email().isBlank()) {
+      return denied("no_active_membership");
+    }
+    Optional<Invitation> invitation =
+        identities.lockInvitation(idp.id(), identity.email().toLowerCase(Locale.ROOT));
+    if (invitation.isEmpty() || !identities.renewHomeMembership(userId, invitation.get())) {
+      return denied("no_active_membership");
+    }
     identities.markInvitationAccepted(invitation.get().id());
     return identities
         .activeMembershipOfUser(userId)

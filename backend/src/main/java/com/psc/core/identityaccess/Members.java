@@ -35,6 +35,12 @@ public interface Members {
    */
   Map<UUID, String> emails(Set<UUID> userIds);
 
+  /** The active tenant-wide administrators. */
+  List<Member> administrators();
+
+  /** Who asked for this key recovery, while it waits for a decision. */
+  Optional<UUID> openRecoveryRequester(UUID recoveryRequestId);
+
   /** The user's active membership in the active tenant, if any. */
   Optional<Member> activeMember(UUID userId);
 }

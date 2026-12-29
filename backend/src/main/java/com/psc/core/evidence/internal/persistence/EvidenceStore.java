@@ -9,6 +9,7 @@ import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Types;
 import java.time.OffsetDateTime;
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -205,6 +206,13 @@ public class EvidenceStore {
         .param("id", uploadId)
         .query((rs, n) -> upload(rs))
         .optional();
+  }
+
+  public List<Upload> findUploads(Collection<UUID> ids) {
+    return jdbc.sql(UPLOAD_COLUMNS + " WHERE id = ANY(CAST(:ids AS uuid[]))")
+        .param("ids", ids.toArray(UUID[]::new))
+        .query((rs, n) -> upload(rs))
+        .list();
   }
 
   /** Reads and row-locks an upload (serialises concurrent stage calls). */

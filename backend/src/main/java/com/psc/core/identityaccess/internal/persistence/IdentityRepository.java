@@ -43,7 +43,8 @@ public class IdentityRepository {
       String kind,
       List<String> roles,
       OffsetDateTime validTo,
-      OffsetDateTime expiresAt) {}
+      OffsetDateTime expiresAt,
+      Integer productCount) {}
 
   /** A membership of the active tenant, for revocation checks. */
   public record TenantMembership(
@@ -59,14 +60,16 @@ public class IdentityRepository {
       boolean home,
       OffsetDateTime validTo) {}
 
-  /** A membership of the active tenant. */
+  /** A membership of the active tenant; {@code productIds} null = all products. */
   public record TenantMember(
       UUID membershipId,
       UUID userId,
       String email,
       String kind,
       List<String> roles,
-      OffsetDateTime validTo) {}
+      OffsetDateTime validTo,
+      List<UUID> productIds,
+      boolean ended) {}
 
   /**
    * Active now. A grant with immediate effect (valid_from equal to created_at, both from the same
@@ -139,6 +142,63 @@ public class IdentityRepository {
         .list();
   }
 
+  /** Active tenant-wide administrators, with email addresses. */
+  public List<ActiveContact> administrators() {
+    return jdbc.sql(
+            "SELECT m.id, m.tenant_id, m.roles, m.scope::text AS scope, m.user_id, u.email"
+                + " FROM membership m"
+                + " JOIN tenant t ON t.id = m.tenant_id AND t.status = 'active'"
+                + " JOIN app_user u ON u.id = m.user_id"
+                + " WHERE 'org_admin' = ANY(m.roles) AND m.scope ->> 'type' = 'tenant'"
+                + ACTIVE
+                + " ORDER BY m.user_id")
+        .query((rs, n) ->
+            new ActiveContact(
+                rs.getObject("user_id", UUID.class), rs.getString("email"), membership(rs)))
+        .list();
+  }
+
+  /** An invitation nobody has accepted yet; it may have expired. */
+  public record OpenInvitation(
+      UUID invitationId,
+      String email,
+      String kind,
+      List<String> roles,
+      List<UUID> productIds,
+      OffsetDateTime validTo,
+      OffsetDateTime expiresAt,
+      boolean expired,
+      String createdBy,
+      OffsetDateTime createdAt) {}
+
+  /** The active tenant's invitations that were neither accepted nor withdrawn, newest first. */
+  public List<OpenInvitation> openInvitations(OffsetDateTime beforeTime, UUID beforeId, int limit) {
+    return jdbc.sql(
+            "SELECT i.id, i.email, i.kind, i.roles, i.scope::text AS scope, i.valid_to,"
+                + " i.expires_at, i.expires_at <= now() AS expired, u.email AS invited_by,"
+                + " i.created_at FROM invitation i LEFT JOIN app_user u ON u.id = i.created_by"
+                + " WHERE i.accepted_at IS NULL AND i.cancelled_at IS NULL"
+                + " AND (CAST(:c AS timestamptz) IS NULL"
+                + " OR (i.created_at, i.id) < (CAST(:c AS timestamptz), CAST(:i AS uuid)))"
+                + " ORDER BY i.created_at DESC, i.id DESC LIMIT :l")
+        .param("c", beforeTime)
+        .param("i", beforeId)
+        .param("l", limit)
+        .query((rs, n) ->
+            new OpenInvitation(
+                rs.getObject("id", UUID.class),
+                rs.getString("email"),
+                rs.getString("kind"),
+                strings(rs.getArray("roles")),
+                limitedTo(rs.getString("scope")),
+                rs.getObject("valid_to", OffsetDateTime.class),
+                rs.getObject("expires_at", OffsetDateTime.class),
+                rs.getBoolean("expired"),
+                rs.getString("invited_by"),
+                rs.getObject("created_at", OffsetDateTime.class)))
+        .list();
+  }
+
   public Map<UUID, String> emails(Set<UUID> userIds) {
     Map<UUID, String> emails = new HashMap<>();
     jdbc.sql(
@@ -208,6 +268,22 @@ public class IdentityRepository {
         .param("v", invitation.validTo())
         .update();
     return id;
+  }
+
+  /** Gives an ended home membership of the bound tenant the invitation's roles, scope and end. */
+  public boolean renewHomeMembership(UUID userId, Invitation invitation) {
+    return jdbc.sql(
+                "UPDATE membership SET kind = :k, roles = CAST(:r AS text[]),"
+                    + " scope = CAST(:s AS jsonb), valid_from = now(), valid_to = :v"
+                    + " WHERE tenant_id = :t AND user_id = :u AND is_home AND valid_to <= now()")
+            .param("k", invitation.kind())
+            .param("r", invitation.roles().toArray(String[]::new))
+            .param("s", invitation.scopeJson())
+            .param("v", invitation.validTo())
+            .param("t", TenantContextHolder.require().tenantId())
+            .param("u", userId)
+            .update()
+        == 1;
   }
 
   /**
@@ -326,6 +402,30 @@ public class IdentityRepository {
         > 0;
   }
 
+  /**
+   * Withdraws every open invitation of a person's address: an earlier one must not bring back
+   * somebody whose access was withdrawn.
+   */
+  public void cancelInvitationsOf(UUID userId, UUID cancelledBy) {
+    jdbc.sql(
+            "UPDATE invitation SET cancelled_at = now(), cancelled_by = :b"
+                + " WHERE email = (SELECT u.email FROM app_user u WHERE u.id = :u)"
+                + " AND accepted_at IS NULL AND cancelled_at IS NULL")
+        .param("b", cancelledBy)
+        .param("u", userId)
+        .update();
+  }
+
+  /** Whether an invitation of this address can still be accepted. */
+  public boolean hasOpenInvitation(String email) {
+    return jdbc.sql(
+            "SELECT EXISTS (SELECT 1 FROM invitation WHERE email = :e AND accepted_at IS NULL"
+                + " AND cancelled_at IS NULL AND expires_at > now())")
+        .param("e", email)
+        .query(Boolean.class)
+        .single();
+  }
+
   public boolean endMembership(UUID membershipId) {
     return jdbc.sql(
                 "UPDATE membership SET valid_to = now() WHERE id = :id"
@@ -337,7 +437,7 @@ public class IdentityRepository {
 
   public List<GuestInvitation> myGuestInvitations() {
     return jdbc.sql(
-            "SELECT invitation_id, tenant_name, kind, roles, valid_to, expires_at"
+            "SELECT invitation_id, tenant_name, kind, roles, valid_to, expires_at, product_count"
                 + " FROM my_guest_invitations()")
         .query((rs, n) ->
             new GuestInvitation(
@@ -346,7 +446,8 @@ public class IdentityRepository {
                 rs.getString("kind"),
                 strings(rs.getArray("roles")),
                 rs.getObject("valid_to", OffsetDateTime.class),
-                rs.getObject("expires_at", OffsetDateTime.class)))
+                rs.getObject("expires_at", OffsetDateTime.class),
+                rs.getObject("product_count", Integer.class)))
         .list();
   }
 
@@ -407,7 +508,8 @@ public class IdentityRepository {
 
   public List<TenantMember> tenantMembers(UUID after, int limit) {
     return jdbc.sql(
-            "SELECT m.id, m.user_id, u.email, m.kind, m.roles, m.valid_to FROM membership m"
+            "SELECT m.id, m.user_id, u.email, m.kind, m.roles, m.valid_to, m.scope::text AS scope,"
+                + " coalesce(m.valid_to <= now(), false) AS ended FROM membership m"
                 + " JOIN app_user u ON u.id = m.user_id"
                 + " WHERE (CAST(:a AS uuid) IS NULL OR m.id > :a) ORDER BY m.id LIMIT :l")
         .param("a", after)
@@ -419,8 +521,18 @@ public class IdentityRepository {
                 rs.getString("email"),
                 rs.getString("kind"),
                 strings(rs.getArray("roles")),
-                rs.getObject("valid_to", OffsetDateTime.class)))
+                rs.getObject("valid_to", OffsetDateTime.class),
+                limitedTo(rs.getString("scope")),
+                rs.getBoolean("ended")))
         .list();
+  }
+
+  /** The products a scope is limited to, for display; null = all products. */
+  private List<UUID> limitedTo(String scopeJson) {
+    JsonNode scope = json.readTree(scopeJson);
+    return "tenant".equals(scope.path("type").asString(""))
+        ? null
+        : productIds(scope).stream().sorted().toList();
   }
 
   private MembershipRef membership(java.sql.ResultSet rs) throws SQLException {

@@ -11,10 +11,13 @@ export function PasskeyForm(props: {
   statement: string;
   path: string;
   body: unknown;
-  terms: Required<Terms>;
+  terms: Terms & Required<Pick<Terms, "approval">>;
+  /** False while something the browser cannot check is missing. */
+  ready?: boolean;
   children?: ReactNode;
   onDone: () => void;
 }) {
+  const { ready = true } = props;
   const passkeys = useLoad<Schemas["WebAuthnCredential"][]>("/me/webauthn/credentials");
   const { submit, busy, error } = useSubmit(props.path, props.onDone, props.terms);
   return (
@@ -23,7 +26,7 @@ export function PasskeyForm(props: {
       aria-label={props.title}
       onSubmit={(e) => {
         e.preventDefault();
-        if (!busy) void submit(props.body);
+        if (!busy && ready) void submit(props.body);
       }}
     >
       <h2>{props.title}</h2>
@@ -31,12 +34,13 @@ export function PasskeyForm(props: {
         {(all) =>
           all.some((c) => c.status === "active") ? (
             <>
-              {props.children}
+              {/* What was read is what is confirmed: nothing changes while the passkey is asked for. */}
+              <fieldset disabled={busy}>{props.children}</fieldset>
               <p>
                 <strong>{props.statement}</strong>
               </p>
               {error && <Failure error={error} />}
-              <button type="submit" className="primary" aria-disabled={busy}>
+              <button type="submit" className="primary" aria-disabled={busy || !ready}>
                 Confirm with your passkey
               </button>
             </>

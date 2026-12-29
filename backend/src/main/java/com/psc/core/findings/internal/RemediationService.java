@@ -11,6 +11,7 @@ import com.psc.core.findings.internal.persistence.RemediationStore.Measure;
 import com.psc.core.findings.internal.persistence.RemediationStore.Plan;
 import com.psc.core.identityaccess.Members;
 import com.psc.core.packregistry.PackCatalogue;
+import com.psc.core.shared.persistence.Outbox;
 import com.psc.core.shared.security.Role;
 import com.psc.core.shared.security.TenantContext;
 import com.psc.core.shared.security.TenantContextHolder;
@@ -209,6 +210,7 @@ class RemediationService implements Remediations {
   private final AiSuggestions suggestions;
   private final Members members;
   private final AuditLog audit;
+  private final Outbox outbox;
   private final JsonMapper json;
 
   RemediationService(
@@ -222,6 +224,7 @@ class RemediationService implements Remediations {
       AiSuggestions suggestions,
       Members members,
       AuditLog audit,
+      Outbox outbox,
       JsonMapper json) {
     this.store = store;
     this.versions = versions;
@@ -233,6 +236,7 @@ class RemediationService implements Remediations {
     this.suggestions = suggestions;
     this.members = members;
     this.audit = audit;
+    this.outbox = outbox;
     this.json = json;
   }
 
@@ -503,6 +507,7 @@ class RemediationService implements Remediations {
       details.put("suggestionId", suggestionId.toString());
     }
     record("createRemediation", remediationId, details);
+    announceOwner(remediationId, version, me);
     return Map.of("remediationId", remediationId.toString());
   }
 
@@ -570,6 +575,9 @@ class RemediationService implements Remediations {
     store.event(
         id, version.versionId(), "changed", json.writeValueAsString(changed), List.of(), null, me);
     record("updateRemediation", id, changed);
+    if (changed.containsKey("ownerUserId")) {
+      announceOwner(id, version, me);
+    }
     return get(id).remediation();
   }
 
@@ -697,6 +705,15 @@ class RemediationService implements Remediations {
   }
 
   // ---------- Helpers ----------
+
+  /** The last id is whoever assigned the measure, so that they are not told about it. */
+  private void announceOwner(UUID id, VersionContext version, UUID by) {
+    outbox.append(
+        "remediation.assigned",
+        "remediation",
+        id.toString(),
+        List.of(version.assessmentId().toString(), version.versionId().toString(), by.toString()));
+  }
 
   /** Locks version, requirement and measure in this order, and checks the etag. */
   private Measure lock(Measure seen, VersionContext version, String ifMatch) {

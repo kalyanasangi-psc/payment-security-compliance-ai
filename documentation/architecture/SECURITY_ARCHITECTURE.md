@@ -86,6 +86,8 @@ See D20 for trust boundaries. Each crossing has a control in HLD §8. Highlights
 
 - Content leaving TB3 for the model provider (TB5) is task-scoped and DLP-cleaned; tenant model policy restricts geography and inference-profile type.
 - Notifications and email never include evidence content.
+- The activity log names people by their email address, for every role that may read it (administrator, compliance manager, security manager, read-only auditor); only administrators see open invitations.
+- Emails go to members only at a domain verified for their company's sign-in (TM-59), to invited addresses at most three times a day and 200 a day per company; security emails go first and companies take turns.
 - Exports leave only through the signed-export path with assessor authorization.
 
 ## 6. Incident response hooks

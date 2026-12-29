@@ -60,6 +60,7 @@ class RecoveryController {
   record RecoveryView(
       UUID recoveryRequestId,
       UUID userId,
+      String email,
       String status,
       OffsetDateTime requestedAt,
       OffsetDateTime eligibleAt) {}
@@ -125,7 +126,7 @@ class RecoveryController {
         "recovery_request",
         created.id().toString(),
         List.of(userId.toString()));
-    return ResponseEntity.status(HttpStatus.CREATED).body(view(created));
+    return ResponseEntity.status(HttpStatus.CREATED).body(view(created, null));
   }
 
   @GetMapping("/api/v1/step-up-recovery-requests")
@@ -133,7 +134,11 @@ class RecoveryController {
   @Transactional(readOnly = true)
   public List<RecoveryView> list() {
     Scopes.requireTenantWide();
-    return recoveries.list().stream().map(RecoveryController::view).toList();
+    List<Request> requests = recoveries.list();
+    Map<UUID, String> emails =
+        identities.emails(
+            requests.stream().map(Request::userId).collect(java.util.stream.Collectors.toSet()));
+    return requests.stream().map(r -> view(r, emails.get(r.userId()))).toList();
   }
 
   /**
@@ -196,7 +201,7 @@ class RecoveryController {
         .body(Map.of("recordedAt", OffsetDateTime.now(ZoneOffset.UTC).toString()));
   }
 
-  static RecoveryView view(Request r) {
-    return new RecoveryView(r.id(), r.userId(), r.status(), r.requestedAt(), r.eligibleAt());
+  static RecoveryView view(Request r, String email) {
+    return new RecoveryView(r.id(), r.userId(), email, r.status(), r.requestedAt(), r.eligibleAt());
   }
 }

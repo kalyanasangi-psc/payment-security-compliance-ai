@@ -12,11 +12,11 @@ import org.springframework.scheduling.concurrent.ThreadPoolTaskScheduler;
  * relaying and consuming do not wait for each other.
  */
 @Configuration(value = "eventSchedulerConfig", proxyBeanMethods = false)
-class EventScheduler {
+public class EventScheduler {
 
   private static final Logger LOG = LoggerFactory.getLogger(EventScheduler.class);
 
-  static final String NAME = "eventScheduler";
+  public static final String NAME = "eventScheduler";
 
   @Bean(NAME)
   ThreadPoolTaskScheduler eventScheduler() {

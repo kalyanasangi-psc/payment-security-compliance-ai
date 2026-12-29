@@ -358,6 +358,17 @@ paths:
                   invitationId: { type: string, format: uuid }
         '400': { $ref: '#/components/responses/BadRequest' }
         '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/Conflict' }
+  /invitations:
+    get:
+      tags: [tenancy]
+      operationId: listInvitations
+      x-authz: { action: listInvitations, resource: memberships, listener: customer, scope: active-tenant + membership scope, stepUp: false, sod: 'tenant administrator (tenant-wide)' }
+      description: Invitations nobody has accepted or withdrawn, newest first; expired ones are marked.
+      parameters: [ { $ref: '#/components/parameters/Limit' }, { $ref: '#/components/parameters/Cursor' } ]
+      responses:
+        '200': { description: Open invitations, content: { application/json: { schema: { $ref: '#/components/schemas/InvitationPage' } } } }
+        '404': { $ref: '#/components/responses/NotFound' }
   /invitations/{invitationId}:
     delete:
       tags: [tenancy]
@@ -415,10 +426,18 @@ paths:
       tags: [tenancy]
       operationId: listAuditEvents
       x-authz: { action: listAuditEvents, resource: audit-events, listener: customer, scope: active-tenant + membership scope, stepUp: false, sod: 'none' }
-      description: Tenant-scoped audit read (no evidence content).
-      parameters: [ { $ref: '#/components/parameters/Limit' }, { $ref: '#/components/parameters/Cursor' } ]
+      description: Tenant-scoped audit read (no evidence content), newest first. Filters are combined.
+      parameters:
+        - { $ref: '#/components/parameters/Limit' }
+        - { $ref: '#/components/parameters/Cursor' }
+        - { name: actorUserId, in: query, schema: { type: string, format: uuid } }
+        - { name: action, in: query, description: The exact name of an action, schema: { type: string, pattern: '^[A-Za-z][A-Za-z0-9_.-]{0,99}$' } }
+        - { name: outcome, in: query, schema: { enum: [success, denied, failure] } }
+        - { name: from, in: query, description: Inclusive, schema: { type: string, format: date-time } }
+        - { name: to, in: query, description: Exclusive, schema: { type: string, format: date-time } }
       responses:
-        '200': { description: Audit events, content: { application/json: { schema: { type: object } } } }
+        '200': { description: Audit events, content: { application/json: { schema: { $ref: '#/components/schemas/AuditEventPage' } } } }
+        '400': { $ref: '#/components/responses/BadRequest' }
   /organizations:
     get:
       tags: [tenancy]
@@ -2114,13 +2133,66 @@ paths:
       tags: [notifications]
       operationId: listNotifications
       x-authz: { action: listNotifications, resource: notifications, listener: customer, scope: active-tenant + membership scope, stepUp: false, sod: 'none' }
+      description: The person's own notices, newest first. Those that no longer concern them, or whose subject they may no longer open, are left out, so a page may be shorter than its limit.
       parameters: [ { $ref: '#/components/parameters/Limit' }, { $ref: '#/components/parameters/Cursor' } ]
       responses:
-        '200':
-          description: Notifications (no evidence content)
-          content:
-            application/json:
-              schema: { type: object }
+        '200': { description: Notices (no evidence content, file names or comments), content: { application/json: { schema: { $ref: '#/components/schemas/NotificationPage' } } } }
+  /notifications/unread:
+    get:
+      tags: [notifications]
+      operationId: countUnreadNotifications
+      x-authz: { action: countUnreadNotifications, resource: notifications, listener: customer, scope: active-tenant + membership scope, stepUp: false, sod: 'none' }
+      description: How many notices are unread, counted among the newest 100.
+      responses:
+        '200': { description: The number, content: { application/json: { schema: { $ref: '#/components/schemas/UnreadNotifications' } } } }
+  /notifications/read:
+    put:
+      tags: [notifications]
+      operationId: markAllNotificationsRead
+      x-authz: { action: markAllNotificationsRead, resource: notifications, listener: customer, scope: active-tenant + membership scope, stepUp: false, sod: 'none' }
+      description: Marks all of the person's notices as read.
+      parameters: [ { $ref: '#/components/parameters/CsrfToken' } ]
+      responses:
+        '204': { description: Marked }
+  /notifications/{notificationId}/read:
+    put:
+      tags: [notifications]
+      operationId: markNotificationRead
+      x-authz: { action: markNotificationRead, resource: notifications, listener: customer, scope: active-tenant + membership scope, stepUp: false, sod: 'none' }
+      description: Marks one of the person's notices as read.
+      parameters:
+        - { name: notificationId, in: path, required: true, schema: { type: string, format: uuid } }
+        - { $ref: '#/components/parameters/CsrfToken' }
+      responses:
+        '204': { description: Marked }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /notification-preferences:
+    get:
+      tags: [notifications]
+      operationId: getNotificationPreferences
+      x-authz: { action: getNotificationPreferences, resource: notifications, listener: customer, scope: active-tenant + membership scope, stepUp: false, sod: 'none' }
+      description: Which emails the person gets. Security emails cannot be switched off.
+      responses:
+        '200': { description: Choices, content: { application/json: { schema: { $ref: '#/components/schemas/NotificationPreferences' } } } }
+    patch:
+      tags: [notifications]
+      operationId: updateNotificationPreferences
+      x-authz: { action: updateNotificationPreferences, resource: notifications, listener: customer, scope: active-tenant + membership scope, stepUp: false, sod: 'none' }
+      description: Switches emails on or off per kind; kinds left out stay as they are.
+      parameters: [ { $ref: '#/components/parameters/CsrfToken' } ]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email]
+              properties:
+                email: { type: object, minProperties: 1, maxProperties: 20, additionalProperties: { type: boolean } }
+              additionalProperties: false
+      responses:
+        '200': { description: Choices, content: { application/json: { schema: { $ref: '#/components/schemas/NotificationPreferences' } } } }
+        '400': { $ref: '#/components/responses/BadRequest' }
   /admin-auth/login:
     get:
       tags: [admin]
@@ -2875,6 +2947,7 @@ components:
         roles: { type: array, items: { type: string } }
         validTo: { type: [string, 'null'], format: date-time }
         expiresAt: { type: string, format: date-time }
+        productCount: { type: [integer, 'null'], description: To how many products the access is limited; null for all }
       additionalProperties: false
     StepUpRecoveryRequest:
       type: object
@@ -2882,6 +2955,7 @@ components:
       properties:
         recoveryRequestId: { type: string, format: uuid }
         userId: { type: string, format: uuid }
+        email: { type: [string, 'null'], description: Address of the person; only in the administrators' list }
         status: { enum: [pending, approved, rejected, completed] }
         requestedAt: { type: string, format: date-time }
         eligibleAt: { type: [string, 'null'], format: date-time }
@@ -3240,6 +3314,100 @@ components:
         roles: { type: array, items: { type: string } }
         validTo: { type: [string, 'null'], format: date-time }
         activeCredentials: { type: integer }
+        productIds: { type: [array, 'null'], items: { type: string, format: uuid }, description: The products the membership is limited to; null for all }
+        ended: { type: boolean }
+    InvitationPage:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            type: object
+            required: [invitationId, email, kind, roles, expiresAt, expired, createdAt]
+            properties:
+              invitationId: { type: string, format: uuid }
+              email: { type: string }
+              kind: { type: string }
+              roles: { type: array, items: { type: string } }
+              productIds: { type: [array, 'null'], items: { type: string, format: uuid }, description: Null for all products }
+              validTo: { type: [string, 'null'], format: date-time, description: When the access would end }
+              expiresAt: { type: string, format: date-time, description: Until when it can be accepted }
+              expired: { type: boolean }
+              createdBy: { type: [string, 'null'], description: Email address of whoever invited }
+              createdAt: { type: string, format: date-time }
+            additionalProperties: false
+        nextCursor: { type: [string, 'null'] }
+      additionalProperties: false
+    AuditEventPage:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            type: object
+            required: [seq, occurredAt, action, outcome]
+            properties:
+              seq: { type: integer }
+              occurredAt: { type: string, format: date-time }
+              actorUserId: { type: [string, 'null'], format: uuid }
+              actor: { type: [string, 'null'], description: Email address of the person; null for the system and people the company does not know }
+              action: { type: string }
+              outcome: { enum: [success, denied, failure] }
+              subjectType: { type: [string, 'null'] }
+              subjectId: { type: [string, 'null'] }
+              correlationId: { type: [string, 'null'] }
+            additionalProperties: false
+        nextCursor: { type: [string, 'null'] }
+      additionalProperties: false
+    NotificationPage:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            type: object
+            required: [notificationId, kind, text, subjectKind, subjectId, createdAt, read]
+            properties:
+              notificationId: { type: string, format: uuid }
+              kind: { type: string, maxLength: 64 }
+              text: { type: string, description: A fixed sentence with at most a requirement number }
+              subjectKind: { enum: [review_task, evidence_request, evidence_upload, remediation, agent_run, webauthn_credential, recovery_request] }
+              subjectId: { type: string, format: uuid }
+              assessmentId: { type: [string, 'null'], format: uuid }
+              organizationId: { type: [string, 'null'], format: uuid }
+              requirementId: { type: [string, 'null'] }
+              createdAt: { type: string, format: date-time }
+              read: { type: boolean }
+            additionalProperties: false
+        nextCursor: { type: [string, 'null'] }
+      additionalProperties: false
+    UnreadNotifications:
+      type: object
+      required: [count, more]
+      properties:
+        count: { type: integer, minimum: 0, maximum: 100 }
+        more: { type: boolean, description: There may be more than the counted ones }
+      additionalProperties: false
+    NotificationPreferences:
+      type: object
+      required: [emailEnabled, items]
+      properties:
+        emailEnabled: { type: boolean, description: Whether this installation sends emails at all }
+        items:
+          type: array
+          items:
+            type: object
+            required: [kind, text, email, changeable]
+            properties:
+              kind: { type: string }
+              text: { type: string }
+              email: { type: boolean }
+              changeable: { type: boolean, description: False for security emails }
+            additionalProperties: false
+      additionalProperties: false
     Connection:
       type: object
       required: [connectionId, provider, status]

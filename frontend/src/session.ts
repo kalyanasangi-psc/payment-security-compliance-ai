@@ -8,6 +8,11 @@ export type Membership = Schemas["Membership"];
  * what this list gets wrong. Mirrors Action.java.
  */
 const ALLOWED = {
+  listTenantMemberships: ["org_admin", "compliance_manager", "readonly_auditor"],
+  grantMembership: ["org_admin"],
+  listInvitations: ["org_admin"],
+  listStepUpRecoveryRequests: ["org_admin"],
+  listAuditEvents: ["org_admin", "compliance_manager", "security_manager", "readonly_auditor"],
   createOrganization: ["org_admin"],
   createProduct: ["org_admin", "compliance_manager"],
   createEnvironment: ["org_admin", "compliance_manager", "product_owner", "security_manager"],

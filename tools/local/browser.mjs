@@ -2,8 +2,9 @@
 // keyboard only, uploads it as the evidence contributor, and reads the result. Then takes the
 // assessment through scope and applicability, with approvals by passkey. Also checks the
 // screens with axe, colour contrast included. Uses the Chrome installed here; downloads nothing.
-import { readFile } from "node:fs/promises";
+import { readdir, readFile } from "node:fs/promises";
 import { createRequire } from "node:module";
+import { homedir } from "node:os";
 import { join } from "node:path";
 
 const require = createRequire(new URL("../../frontend/package.json", import.meta.url));
@@ -404,6 +405,97 @@ async function concluded(browser, manager, assessor, contributor) {
   return { second, report };
 }
 
+/** The emails to this address; locally they are files. */
+async function emailsTo(address) {
+  const folder = join(homedir(), ".local/state/psc-local-check/emails");
+  const names = await readdir(folder).catch(() => []);
+  const all = await Promise.all(names.filter((n) => n.endsWith(".txt")).map((n) => readFile(join(folder, n), "utf8")));
+  return all.filter((text) => text.startsWith(`To: ${address}\n`));
+}
+
+async function eventually(what, check) {
+  for (let i = 0; i < 40; i++) {
+    if (await check()) return expect(true, what);
+    await new Promise((later) => setTimeout(later, 1000));
+  }
+  expect(false, what);
+}
+
+/** The person who was asked for evidence is told, on the screen and by email. */
+async function told(contributor) {
+  const bell = contributor.getByRole("link", { name: /^Notifications/ });
+  await eventually("the contributor is told that something is new", async () => {
+    await contributor.reload();
+    await bell.waitFor();
+    await contributor.waitForLoadState("networkidle");
+    return (await bell.innerText()).includes("new");
+  });
+  await press(contributor, bell);
+  await accessible(contributor, "notifications");
+  await press(contributor, link(contributor, "You were asked for evidence"));
+  await contributor.getByRole("heading", { level: 1, name: "Evidence requests" }).waitFor();
+  expect(true, "and the notice leads to the request");
+  let mail = "";
+  await eventually("and gets an email", async () => {
+    [mail = ""] = await emailsTo("contributor@blue-river.example.test");
+    return mail !== "";
+  });
+  expect(mail.includes("http://localhost:5173/notifications") && !/SDS|key review|sds-1/i.test(mail), "that names no content");
+  await press(contributor, bell);
+  await press(contributor, link(contributor, "Choose which emails you get"));
+  await contributor.getByRole("checkbox", { name: "Something you are responsible for is due soon" }).waitFor();
+  await accessible(contributor, "email settings");
+}
+
+/** Company 2 invites somebody of company 1, who accepts, enters and is sent away again. */
+async function administered(browser, admin) {
+  await addPasskey(admin);
+  await press(admin, link(admin, "Administration"));
+  await press(admin, link(admin, "Invite somebody"));
+  await reach(admin, admin.getByLabel("Email address"));
+  await admin.keyboard.type("auditor@blue-river.example.test");
+  await choose(admin, admin.getByLabel("Who is it?"), "External assessor");
+  await press(admin, admin.getByRole("checkbox", { name: "Read-only auditor" }), "Space");
+  await type(admin, admin.getByLabel("Last day of access"), 30);
+  await accessible(admin, "invite");
+  await press(admin, button(admin, "Confirm with your passkey"));
+  await admin.getByRole("rowheader", { name: /auditor@blue-river/ }).waitFor();
+  await accessible(admin, "open invitations");
+  expect(true, "an administrator invites somebody with the passkey");
+  await eventually("who gets an email", async () => (await emailsTo("auditor@blue-river.example.test")).length === 1);
+
+  const guest = await signIn(browser, "blue-river", "auditor");
+  await addPasskey(guest);
+  await press(guest, link(guest, "My companies"));
+  await guest.getByText(/I accept the invitation/).waitFor();
+  await accessible(guest, "my companies");
+  await press(guest, button(guest, "Confirm with your passkey"));
+  await guest.getByText(/You accepted the invitation/).waitFor();
+  await press(guest, guest.getByRole("button", { name: /^Go to/ }));
+  await press(guest, button(guest, "Confirm with your passkey"));
+  await guest.locator("header").getByText(/Cedar/).waitFor();
+  expect((await guest.getByText("Blue River Europe").count()) === 0, "the guest enters company 2 and sees nothing of company 1");
+
+  await press(admin, link(admin, "People"));
+  await accessible(admin, "people");
+  await press(admin, admin.getByRole("button", { name: "Withdraw the access of auditor@blue-river.example.test" }));
+  await press(admin, button(admin, "Confirm with your passkey"));
+  await admin.getByText(/The access of auditor@blue-river.example.test was withdrawn/).waitFor();
+  await guest.goto(`${PORTAL}/organizations`);
+  await guest.getByRole("link", { name: /sign in/i }).or(guest.getByRole("button", { name: /sign in/i })).first().waitFor();
+  expect(true, "and is signed out when the access is withdrawn");
+
+  await press(admin, link(admin, "Activity log"));
+  await choose(admin, admin.getByLabel("Action"), "Revoke membership");
+  await admin.getByRole("rowheader", { name: "Revoke membership" }).waitFor();
+  await accessible(admin, "activity log");
+  expect((await admin.locator("tbody tr").count()) === 1, "the activity log shows who did it");
+  await admin.setViewportSize({ width: 320, height: 700 });
+  const overflow = await admin.evaluate(() => document.documentElement.scrollWidth > innerWidth);
+  expect(!overflow, "and fits a narrow window");
+  return guest;
+}
+
 const browser = await chromium.launch({ channel: "chrome", headless: true });
 try {
   // The first sign-in turns the invitation into a membership, so that the person can be asked.
@@ -426,6 +518,7 @@ try {
   expect((await row(manager).innerText()).includes("contributor@blue-river.example.test"), "asked with the keyboard only");
   await accessible(manager, "requests");
 
+  await told(contributor);
   await openAssessment(contributor);
   await link(contributor, "Evidence requests").click();
   await row(contributor).waitFor();
@@ -477,7 +570,8 @@ try {
   const answers = [await status(manager), await status(other)];
   // 403: the sample company 2 has an administrator only. ReportsTest checks its other roles (404).
   expect(answers.join() === "200,403", `nor any report or its file (company 1, company 2: ${answers.join()})`);
-  const problems = [contributor, manager, ...approvers].flatMap((page) => page.problems);
+  const guest = await administered(browser, other);
+  const problems = [guest, contributor, manager, ...approvers].flatMap((page) => page.problems);
   expect(problems.length === 0, `no error in the browser's console ${problems.join("; ")}`);
 } finally {
   await browser.close();

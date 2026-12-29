@@ -9,6 +9,7 @@ import java.sql.SQLException;
 import java.sql.Types;
 import java.time.LocalDate;
 import java.time.OffsetDateTime;
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -86,6 +87,13 @@ public class EvidenceRequestStore {
         .param("id", id)
         .query((rs, n) -> request(rs))
         .optional();
+  }
+
+  public List<Request> findAll(Collection<UUID> ids) {
+    return jdbc.sql(SELECT + " WHERE r.id = ANY(CAST(:ids AS uuid[]))")
+        .param("ids", ids.toArray(UUID[]::new))
+        .query((rs, n) -> request(rs))
+        .list();
   }
 
   /**

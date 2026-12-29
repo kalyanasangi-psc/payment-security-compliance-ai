@@ -67,21 +67,33 @@ class SchedulerSeparationTest {
   private static final String EVENT_BACKLOG =
       "com.psc.core.shared.events.EventBacklogMetrics.refresh";
 
+  /** Emails, reminders and deleting old notices (V32): a slow mail server delays no default job. */
+  private static final String EMAIL_DELIVERY =
+      "com.psc.core.notification.internal.EmailDelivery.deliver";
+
+  private static final String REMINDERS =
+      "com.psc.core.notification.internal.NotificationJobs.remind";
+  private static final String NOTICE_PURGE =
+      "com.psc.core.notification.internal.NotificationJobs.purge";
+
   private static final String AUDIT_BATCH_JOB =
       "com.psc.core.audit.internal.merkle.AuditBatchJob.run";
 
   private static final Map<String, String> DEFAULT_JOBS =
-      Map.of(
-          HOUSEKEEPING, DEFAULT,
-          REVIEW_EXPIRY, DEFAULT,
-          UPLOAD_EXPIRY, DEFAULT,
-          UPLOAD_BACKLOG, DEFAULT,
-          ADMIN_SESSIONS, DEFAULT,
-          ROLE_GUARD, ROLE_GUARD_SCHEDULER,
-          AGENT_RUN_EXPIRY, AGENT_RUN,
-          OUTBOX_RELAY, EVENTS,
-          EVENT_PURGE, EVENTS,
-          EVENT_BACKLOG, EVENTS);
+      Map.ofEntries(
+          Map.entry(HOUSEKEEPING, DEFAULT),
+          Map.entry(REVIEW_EXPIRY, DEFAULT),
+          Map.entry(UPLOAD_EXPIRY, DEFAULT),
+          Map.entry(UPLOAD_BACKLOG, DEFAULT),
+          Map.entry(ADMIN_SESSIONS, DEFAULT),
+          Map.entry(ROLE_GUARD, ROLE_GUARD_SCHEDULER),
+          Map.entry(AGENT_RUN_EXPIRY, AGENT_RUN),
+          Map.entry(OUTBOX_RELAY, EVENTS),
+          Map.entry(EVENT_PURGE, EVENTS),
+          Map.entry(EVENT_BACKLOG, EVENTS),
+          Map.entry(EMAIL_DELIVERY, EVENTS),
+          Map.entry(REMINDERS, EVENTS),
+          Map.entry(NOTICE_PURGE, EVENTS));
 
   /** Audit batching off: the application's usual test context. */
   @Nested
