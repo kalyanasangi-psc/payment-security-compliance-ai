@@ -19,8 +19,8 @@ class ToolCatalogTest {
   private final ToolCatalog catalog = new ToolCatalog(JSON);
 
   @Test
-  void scopeTableVersionOneYieldsTheseTools() {
-    assertThat(Graph.SCOPE_TABLE_VERSION).isEqualTo("1");
+  void scopeTableVersionTwoYieldsTheseTools() {
+    assertThat(Graph.SCOPE_TABLE_VERSION).isEqualTo("2");
     assertThat(catalog.toolsFor(Graph.SCOPING_APPLICABILITY))
         .containsExactlyInAnyOrder(
             "ask_clarification",
@@ -49,6 +49,7 @@ class ToolCatalogTest {
             "get_applicable_requirements",
             "get_customer_environment_profile",
             "get_evidence",
+            "get_requirement",
             "get_aws_inventory",
             "get_api_gateway_config",
             "get_cloudtrail_config",

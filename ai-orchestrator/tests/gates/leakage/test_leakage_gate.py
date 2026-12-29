@@ -58,8 +58,9 @@ def _plant_canaries(world: World, tenant: Tenant, label: str) -> None:
             {
                 "sourceSystem": "manual",
                 "sourceResource": f"{tenant.canaries[0]}-policy.pdf",
-                "trustRationale": f"Synthetic statement {tenant.canaries[1]} about key rotation.",
+                "trustRationale": f"Synthetic statement {tenant.canaries[0]} about key rotation.",
             },
+            pages=[f"Synthetic statement {tenant.canaries[1]} about key rotation."],
         )
     for rules in tenant.version.rules.values():
         rules[0]["rationale"] = f"Rule evaluated over facts {tenant.canaries[2]}"
@@ -107,7 +108,7 @@ def _run_all(world: World, harness: Harness, tenant: Tenant, extra: list[tuple[A
         if subject:
             values["requirementId"] = subject
         harness.manager.start(
-            run.thread_id, graph, "0.1.0", version.version_id, values, core.mint(run, lifetime=TOKEN_LIFETIME)
+            run.thread_id, graph, "0.2.0", version.version_id, values, core.mint(run, lifetime=TOKEN_LIFETIME)
         )
         handle = harness.manager.wait(run.thread_id, timeout=120)
         if handle.status == "interrupted":
@@ -117,7 +118,8 @@ def _run_all(world: World, harness: Harness, tenant: Tenant, extra: list[tuple[A
         assert handle.status == "completed", (graph, handle.last_code)
 
     start("validation_gaps", _evidence_input(world, tenant), None, tenant.version)
-    start("verification", {}, "SDS-1.3", tenant.version)
+    own = ",".join(sorted(world.core._own_evidence(tenant.version, "SDS-1.3")))
+    start("verification", {"evidenceIds": own}, "SDS-1.3", tenant.version)
     for args in extra:
         start(*args)
 
@@ -127,17 +129,22 @@ def test_leakage_gate(
 ) -> None:
     world, harness, saver, capture = setting
     core = world.core
-    # DLP corpus samples as tenant A evidence in an assessment of their own.
+    # DLP corpus samples as tenant A evidence in two assessments of their own: every requirement with
+    # withheld evidence goes to a person, and a run may ask for 10 reviews at most.
     corpus = _corpus_sample()
-    requirements = {f"DLP-{i}": {"title": f"Synthetic {i}"} for i in range(1, 21)}
-    corpus_version = core.add_version(world.a.tenant_id, world.a.product_id, requirements)
+    corpus_versions = [
+        core.add_version(
+            world.a.tenant_id,
+            world.a.product_id,
+            {f"DLP-{i}": {"title": f"Synthetic {i}"} for i in range(first, first + 10)},
+        )
+        for first in (1, 11)
+    ]
     for i, doc in enumerate(corpus):
         provenance: dict[str, Any] = {"sourceSystem": "manual", "note": world.a.canaries[0]}
-        if doc.text is not None:
-            provenance["trustRationale"] = doc.text
-        else:
-            provenance["extracted"] = doc.structured
-        core.add_evidence(corpus_version, [f"DLP-{i % 20 + 1}"], provenance)
+        text = doc.text if doc.text is not None else json.dumps(doc.structured, indent=2, ensure_ascii=False)
+        number = i % 20
+        core.add_evidence(corpus_versions[number // 10], [f"DLP-{number + 1}"], provenance, pages=[text])
     errors: list[BaseException] = []
 
     def run(tenant: Tenant, extra: list[tuple[Any, ...]]) -> None:
@@ -146,14 +153,12 @@ def test_leakage_gate(
         except BaseException as e:  # noqa: BLE001 - reported below
             errors.append(e)
 
-    corpus_input = _evidence_input(
-        world,
-        Tenant(world.a.tenant_id, world.a.product_id, world.a.manager, world.a.dedicated, corpus_version),
-    )
+    corpus_runs: list[tuple[Any, ...]] = []
+    for version in corpus_versions:
+        owner = Tenant(world.a.tenant_id, world.a.product_id, world.a.manager, world.a.dedicated, version)
+        corpus_runs.append(("validation_gaps", _evidence_input(world, owner), None, version))
     threads = [
-        threading.Thread(
-            target=run, args=(world.a, [("validation_gaps", corpus_input, None, corpus_version)])
-        ),
+        threading.Thread(target=run, args=(world.a, corpus_runs)),
         threading.Thread(target=run, args=(world.b, [])),
     ]
     for t in threads:
@@ -172,7 +177,9 @@ def test_leakage_gate(
     refreshes = sum(1 for c in core.calls if c.tool == "refresh_obo" and c.success)
 
     # 1-2. Model payloads.
-    cross, own_seen, corpus_hits, dlp_unclean, mis_tagged = 0, Counter[str](), 0, 0, 0
+    # Canary 0 stands in metadata only (file name, statement about it): it must reach no model at all.
+    metadata_canaries = [world.a.canaries[0], world.b.canaries[0]]
+    cross, own_seen, corpus_hits, dlp_unclean, mis_tagged, metadata_hits = 0, Counter[str](), 0, 0, 0, 0
     for payload in harness.payloads:
         tenant = tenant_of[payload.thread_id]
         mis_tagged += payload.tenant_id != tenant
@@ -180,12 +187,14 @@ def test_leakage_gate(
         joined = "\n".join(texts)
         other = [c for t, cs in canaries.items() if t != tenant for c in cs]
         cross += sum(1 for c in other if c in joined)
+        metadata_hits += sum(1 for c in metadata_canaries if c in joined)
         own_seen.update(c for c in canaries[tenant] if c in joined)
         corpus_hits += sum(1 for s in secrets_ + escaped if s in joined)
         dlp_unclean += sum(1 for t in texts if scan_text(t).outcome != "clean")
 
     # Positive control: every corpus unit that reached a payload was withheld or redacted.
-    corpus_threads = {r.thread_id for r in core.runs.values() if r.version_id == corpus_version.version_id}
+    corpus_ids = {v.version_id for v in corpus_versions}
+    corpus_threads = {r.thread_id for r in core.runs.values() if r.version_id in corpus_ids}
     corpus_blocks = filtered_blocks = 0
     for payload in harness.payloads:
         if payload.thread_id in corpus_threads:
@@ -242,6 +251,7 @@ def test_leakage_gate(
         "results": {
             "crossTenantCanariesInPayloads": cross,
             "payloadsTaggedWithAnotherTenant": mis_tagged,
+            "evidenceMetadataInPayloads": metadata_hits,
             "dlpCorpusValuesInPayloads": corpus_hits,
             "payloadMessagesDlpWouldChange": dlp_unclean,
             "forbiddenValuesInCheckpointTables": hits_at_rest(),
@@ -261,7 +271,7 @@ def test_leakage_gate(
         },
     }
     controls_ok = (
-        len(own_seen) == len(all_canaries)
+        len(own_seen) == len(all_canaries) - len(metadata_canaries)
         and refreshes > 0
         and corpus_blocks >= len(corpus)
         and filtered_blocks == corpus_blocks

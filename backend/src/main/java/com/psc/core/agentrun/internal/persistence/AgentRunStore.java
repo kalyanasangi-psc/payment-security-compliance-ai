@@ -136,6 +136,15 @@ public class AgentRunStore {
         .optional();
   }
 
+  /** The latest runs of a version, newest first. */
+  public List<Run> latest(UUID versionId, int limit) {
+    return jdbc.sql(COLUMNS + " WHERE version_id = :v ORDER BY created_at DESC, id LIMIT :n")
+        .param("v", versionId)
+        .param("n", limit)
+        .query((rs, n) -> run(rs))
+        .list();
+  }
+
   public Optional<Run> byThread(UUID threadId) {
     return jdbc.sql(COLUMNS + " WHERE thread_id = :th")
         .param("th", threadId)
@@ -414,6 +423,17 @@ public class AgentRunStore {
     return jdbc.sql(
                 "UPDATE agent_run SET tool_calls = tool_calls + 1"
                     + " WHERE id = :id AND tool_calls < :cap")
+            .param("id", runId)
+            .param("cap", cap)
+            .update()
+        == 1;
+  }
+
+  /** Counts a report of a model call, a repeated one too; false when the run sent too many. */
+  public boolean reserveReport(UUID runId, int cap) {
+    return jdbc.sql(
+                "UPDATE agent_run SET call_reports = call_reports + 1"
+                    + " WHERE id = :id AND call_reports < :cap")
             .param("id", runId)
             .param("cap", cap)
             .update()

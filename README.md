@@ -30,7 +30,7 @@ make ci
 make local
 ```
 
-Then open <http://localhost:5173> in Chrome, Edge or Firefox and choose a sample person. The command starts the database, the sign-in, the virus scanner (about 1 GB of memory), Core, the evidence service and the portal, all on `127.0.0.1` only, with two invented companies and the two synthetic sample packs. Ctrl+C stops Core, the evidence service and the portal.
+Then open <http://localhost:5173> in Chrome, Edge or Firefox and choose a sample person. The command starts the database, the sign-in, the virus scanner (about 1 GB of memory), Core, the evidence service, the AI service and the portal, all on `127.0.0.1` only, with two invented companies and the two synthetic sample packs. Ctrl+C stops everything but the containers.
 
 | Command | Does |
 |---|---|
@@ -47,5 +47,8 @@ Then open <http://localhost:5173> in Chrome, Edge or Firefox and choose a sample
 - What evidence shows is recorded by an assessor who did not upload it, and accepted by a third person (sample people “assessor” and “assessor2”). The critical requirement of the sample cannot become “Satisfied” yet.
 - A requirement that is not satisfied is fixed under “Gaps”: plan a measure, upload the proof after that, report it. Somebody who had no part in it accepts it, then the requirement is judged again.
 - “Reports” makes a copy of the results as PDF, Excel and JSON. The final review needs a gap assessment. A second person can approve a report. In the PDF only Latin, Greek and Cyrillic letters are shown.
-- Not there yet: AI, invitations. The AI service does not start with this command yet.
+- **AI.** Under “AI help” of an assessment the AI reads the evidence, suggests answers and measures, and gives its judgement; a requirement's page offers a second opinion. Nothing counts until a person accepts it, and whoever started the AI cannot accept its judgement. By default a simulated model runs: free, and its answers mean nothing.
+- `make local AI=claude` uses Claude through Anthropic's API instead. **It costs money and sends requirement and evidence text to Anthropic: use invented data only.** It needs a key in `~/.config/psc-local/anthropic.key` that only you can read (`chmod 600`); create the key in a workspace of its own in the Anthropic Console, with a monthly limit there and automatic top-up off. Never paste the key anywhere else.
+- At most $50 a month are spent, counted in `~/.local/state/psc-ai-spend.json` for the product and `make ai-eval` together; `make local-reset` keeps that file. When the limit is reached the AI stops and people go on without it.
+- Not there yet: invitations, the AI's chat.
 - The sample companies are written straight to the database, so their creation is not in the audit trail. What you do in the portal is.

@@ -1,6 +1,6 @@
 {
   "title": "Internal agent tool contracts (AI service -> Core)",
-  "status": "v1.0 - approved at Checkpoint B (D-03); Phase 1 tool set implemented in increment 1.6a (availability per tool)",
+  "status": "v1.0 - approved at Checkpoint B (D-03); Phase 1 tool set implemented in increment 1.6a (availability per tool; evidence text and suggestions in milestone M4)",
   "conventions": {
     "transport": "HTTPS + mTLS (Private CA) to Core /internal/tools/{name}",
     "authorization": "OBO token (Authorization: Bearer) required on every call, bound to the AI service certificate (cnf.x5t#S256) and the run thread (X-Run-Thread-Id); tenant, ABAC scope, assessment and allowed tools come only from the token (ADR-0018 revs 3-4, ADR-0028 section 3); the token also carries the run segment (seg): a resume starts a new segment and earlier tokens stop working; the initiator must still hold a role that may start runs",
@@ -11,7 +11,7 @@
     "errors": "problem+json with stable code: NOT_FOUND, FORBIDDEN, INVALID_INPUT, GUARDRAIL_REJECTED (violations listed), VERSION_IMMUTABLE, QUOTA_EXCEEDED, CONFLICT, TOOL_NOT_AVAILABLE, TIMEOUT; transport-level refusals before a call is authenticated: 401 UNAUTHENTICATED, 413 PAYLOAD_TOO_LARGE, 411 LENGTH_REQUIRED",
     "limits": "Request body 64 KB; per-run tool-call cap 500 (LLD 5.1); per-tool per-run limits (perRunLimit, counted on successful calls); response 64 KB per call and 2 MB per run segment",
     "availability": "implemented: served by Core; not_available: AI-callable but its Core module does not exist yet (404 TOOL_NOT_AVAILABLE when the token allows it); never_ai_callable: never in a token (403 FORBIDDEN)",
-    "controlEndpoints": "POST /internal/tools/refresh_obo (empty JSON object body): a fresh token for the same run, thread, graph and tool list (never more tools), within the run segment (30 min); authenticated by the run's current token and certificate; not listed as a tool"
+    "controlEndpoints": "POST /internal/tools/refresh_obo (empty JSON object body): a fresh token for the same run, thread, graph and tool list (never more tools), within the run segment (30 min); authenticated by the run's current token and certificate; not listed as a tool. POST /internal/tools/record_ai_call (body: control.record_ai_call): what one call of a model used; counts, versions and outcome only, never a prompt or an answer. No token lists either, so no model can ask for them"
   },
   "tools": [
     {
@@ -94,7 +94,7 @@
       "name": "get_requirement",
       "mapsTo": "get_pci_requirement",
       "category": "read",
-      "description": "Requirement from the pinned pack catalogue. Generic name because the platform is standard-agnostic (CLAUDE.md §4); replaces get_pci_requirement. packId must be one of the assessment's pinned packs",
+      "description": "Requirement from the pinned pack catalogue. Generic name because the platform is standard-agnostic (CLAUDE.md §4); replaces get_pci_requirement. packId must be one of the assessment's pinned packs. text is the standard's own wording, only where the pack's licence permits it, otherwise null; evidenceDefinitions are the questions the pack asks about evidence of this requirement",
       "permissions": [
         "catalogue:read"
       ],
@@ -130,7 +130,9 @@
           "shortTitle",
           "critical",
           "assessable",
-          "testingProcedures"
+          "testingProcedures",
+          "text",
+          "evidenceDefinitions"
         ],
         "properties": {
           "packId": {
@@ -176,6 +178,62 @@
                   "type": "array",
                   "items": {
                     "type": "string"
+                  }
+                }
+              },
+              "additionalProperties": false
+            }
+          },
+          "text": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "evidenceDefinitions": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "definitionId",
+                "title",
+                "validityDays",
+                "questions"
+              ],
+              "properties": {
+                "definitionId": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                },
+                "validityDays": {
+                  "type": "integer"
+                },
+                "questions": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "required": [
+                      "fact",
+                      "type",
+                      "text"
+                    ],
+                    "properties": {
+                      "fact": {
+                        "type": "string"
+                      },
+                      "type": {
+                        "enum": [
+                          "boolean",
+                          "integer"
+                        ]
+                      },
+                      "text": {
+                        "type": "string"
+                      }
+                    },
+                    "additionalProperties": false
                   }
                 }
               },
@@ -262,6 +320,7 @@
                 "applicability",
                 "evidenceValidation",
                 "finding",
+                "proposedFinding",
                 "approval"
               ],
               "properties": {
@@ -282,6 +341,13 @@
                 },
                 "finding": {
                   "type": "string"
+                },
+                "proposedFinding": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "description": "the conclusion that waits for an assessor while finding is assessor_review_required"
                 },
                 "approval": {
                   "type": "string"
@@ -470,7 +536,7 @@
       "name": "get_evidence",
       "mapsTo": "get_evidence",
       "category": "read",
-      "description": "Evidence record version with provenance; content only as DLP-cleaned excerpts",
+      "description": "Evidence record version with provenance; with page, one page of its DLP-cleaned text from the file whose checksum was recorded (409 CONFLICT when it cannot be shown or is too large)",
       "permissions": [
         "evidence:read"
       ],
@@ -492,6 +558,11 @@
             "type": "integer",
             "minimum": 1,
             "maximum": 100000
+          },
+          "page": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 200
           }
         },
         "additionalProperties": false
@@ -535,8 +606,28 @@
               },
               "excerpts": {
                 "type": "array",
-                "maxItems": 0,
-                "description": "DLP-cleaned excerpts arrive with retrieval (later increment); always empty in 1.6a"
+                "maxItems": 1,
+                "description": "The page asked for; empty without page",
+                "items": {
+                  "type": "object",
+                  "required": [
+                    "page",
+                    "pages",
+                    "text"
+                  ],
+                  "properties": {
+                    "page": {
+                      "type": "integer"
+                    },
+                    "pages": {
+                      "type": "integer"
+                    },
+                    "text": {
+                      "type": "string"
+                    }
+                  },
+                  "additionalProperties": false
+                }
               }
             },
             "additionalProperties": false
@@ -2716,7 +2807,7 @@
       "name": "save_draft_finding",
       "mapsTo": "save_draft_finding",
       "category": "propose",
-      "description": "Propose a finding status with rationale and citations; the transition service decides (ADR-0025). An AI conclusion (satisfied, not_satisfied, not_applicable) that the other guards allow is escalated to assessor_review_required for a finding-acceptance review (G16)",
+      "description": "Propose a finding status with rationale and citations; the transition service decides (ADR-0025). An AI conclusion (satisfied, not_satisfied, not_applicable) that the other guards allow is escalated to assessor_review_required for a finding-acceptance review (G16). Quotes come from cited evidence and stand in it word for word (422 otherwise); the judgement is kept for the reviewer",
       "permissions": [
         "finding:propose"
       ],
@@ -2775,6 +2866,54 @@
                 "ref": {
                   "type": "string",
                   "pattern": "^(?![Aa][Rr][Nn]:)[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$"
+                }
+              },
+              "additionalProperties": false
+            }
+          },
+          "quotes": {
+            "type": "array",
+            "maxItems": 20,
+            "items": {
+              "type": "object",
+              "required": [
+                "evidenceId",
+                "quote"
+              ],
+              "properties": {
+                "evidenceId": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "quote": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 500,
+                  "description": "Words of the evidence, unchanged; Core looks them up"
+                }
+              },
+              "additionalProperties": false
+            }
+          },
+          "evidenceRead": {
+            "type": "array",
+            "maxItems": 20,
+            "description": "Every piece of evidence the model was given, with its version; refused with CONFLICT when one is no longer current",
+            "items": {
+              "type": "object",
+              "required": [
+                "evidenceId",
+                "evidenceVersion"
+              ],
+              "properties": {
+                "evidenceId": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "evidenceVersion": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 100000
                 }
               },
               "additionalProperties": false
@@ -2846,33 +2985,162 @@
       "availability": "implemented"
     },
     {
-      "name": "propose_remediation",
-      "mapsTo": "propose_remediation",
+      "name": "save_answer_suggestion",
+      "mapsTo": "save_answer_suggestion",
       "category": "propose",
-      "description": "Remediation recommendation for a finding",
+      "description": "Suggest answers to the pack's questions about one piece of evidence, each with the words of the evidence it rests on. An assessor takes them over as their own or rejects them (ADR-0025 amendment 2); until then they have no effect",
       "permissions": [
         "finding:propose"
       ],
-      "sideEffects": "creates draft remediation",
+      "sideEffects": "stores a suggestion (replaces an open one for the same evidence and definition)",
       "idempotent": true,
       "humanApprovalRequired": false,
       "timeoutMs": 10000,
       "inputSchema": {
         "type": "object",
         "required": [
-          "findingId",
-          "recommendation",
-          "priority",
-          "closureEvidence"
+          "requirementId",
+          "evidenceId",
+          "evidenceVersion",
+          "definitionId",
+          "answers"
         ],
         "properties": {
-          "findingId": {
+          "requirementId": {
+            "type": "string",
+            "pattern": "^(?![Aa][Rr][Nn]:)[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$"
+          },
+          "evidenceId": {
             "type": "string",
             "format": "uuid"
           },
+          "evidenceVersion": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100000
+          },
+          "definitionId": {
+            "type": "string",
+            "pattern": "^(?![Aa][Rr][Nn]:)[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$"
+          },
+          "answers": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 50,
+            "items": {
+              "type": "object",
+              "required": [
+                "fact",
+                "value",
+                "quote"
+              ],
+              "properties": {
+                "fact": {
+                  "type": "string",
+                  "pattern": "^[a-z][a-z0-9_]{0,63}$"
+                },
+                "value": {
+                  "type": [
+                    "boolean",
+                    "integer"
+                  ],
+                  "minimum": -999999999,
+                  "maximum": 999999999
+                },
+                "quote": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 500,
+                  "description": "Words of the evidence, unchanged; Core looks them up"
+                }
+              },
+              "additionalProperties": false
+            }
+          },
+          "evidenceDate": {
+            "type": "object",
+            "description": "The day the evidence is from, if it says so",
+            "required": [
+              "date",
+              "quote"
+            ],
+            "properties": {
+              "date": {
+                "type": "string",
+                "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+              },
+              "quote": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 500,
+                "description": "Words of the evidence, unchanged; Core looks them up"
+              }
+            },
+            "additionalProperties": false
+          }
+        },
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "required": [
+          "suggestionId"
+        ],
+        "properties": {
+          "suggestionId": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        "additionalProperties": false
+      },
+      "errors": [
+        "GUARDRAIL_REJECTED",
+        "VERSION_IMMUTABLE",
+        "NOT_FOUND",
+        "FORBIDDEN",
+        "INVALID_INPUT",
+        "QUOTA_EXCEEDED",
+        "CONFLICT"
+      ],
+      "aiCallable": true,
+      "perRunLimit": null,
+      "availability": "implemented"
+    },
+    {
+      "name": "propose_remediation",
+      "mapsTo": "propose_remediation",
+      "category": "propose",
+      "description": "Suggest a measure for a requirement with a gap. A person creates the measure or does not; until then it has no effect",
+      "permissions": [
+        "finding:propose"
+      ],
+      "sideEffects": "stores a suggestion (replaces an open one for the same requirement)",
+      "idempotent": true,
+      "humanApprovalRequired": false,
+      "timeoutMs": 10000,
+      "inputSchema": {
+        "type": "object",
+        "required": [
+          "requirementId",
+          "recommendation",
+          "securityImpact",
+          "priority"
+        ],
+        "properties": {
+          "requirementId": {
+            "type": "string",
+            "pattern": "^(?![Aa][Rr][Nn]:)[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$"
+          },
           "recommendation": {
             "type": "string",
-            "maxLength": 8000
+            "minLength": 1,
+            "maxLength": 4000
+          },
+          "securityImpact": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 2000
           },
           "priority": {
             "enum": [
@@ -2881,10 +3149,6 @@
               "medium",
               "low"
             ]
-          },
-          "closureEvidence": {
-            "type": "string",
-            "maxLength": 2000
           }
         },
         "additionalProperties": false
@@ -2892,10 +3156,10 @@
       "outputSchema": {
         "type": "object",
         "required": [
-          "remediationId"
+          "suggestionId"
         ],
         "properties": {
-          "remediationId": {
+          "suggestionId": {
             "type": "string",
             "format": "uuid"
           }
@@ -2903,16 +3167,17 @@
         "additionalProperties": false
       },
       "errors": [
+        "GUARDRAIL_REJECTED",
+        "VERSION_IMMUTABLE",
         "NOT_FOUND",
         "FORBIDDEN",
         "INVALID_INPUT",
         "QUOTA_EXCEEDED",
-        "CONFLICT",
-        "TOOL_NOT_AVAILABLE"
+        "CONFLICT"
       ],
       "aiCallable": true,
       "perRunLimit": null,
-      "availability": "not_available"
+      "availability": "implemented"
     },
     {
       "name": "propose_verification_result",
@@ -2944,6 +3209,59 @@
             "type": "string",
             "minLength": 1,
             "maxLength": 4000
+          },
+          "quotes": {
+            "type": "array",
+            "maxItems": 20,
+            "items": {
+              "type": "object",
+              "required": [
+                "evidenceId",
+                "quote"
+              ],
+              "properties": {
+                "evidenceId": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "quote": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 500,
+                  "description": "Words of the evidence, unchanged; Core looks them up"
+                }
+              },
+              "additionalProperties": false
+            }
+          },
+          "evidenceRead": {
+            "type": "array",
+            "maxItems": 20,
+            "description": "Every piece of evidence the model was given, with its version; refused with CONFLICT when one is no longer current",
+            "items": {
+              "type": "object",
+              "required": [
+                "evidenceId",
+                "evidenceVersion"
+              ],
+              "properties": {
+                "evidenceId": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "evidenceVersion": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 100000
+                }
+              },
+              "additionalProperties": false
+            }
+          },
+          "finding": {
+            "type": "string",
+            "pattern": "^[a-z][a-z_]{0,63}$",
+            "description": "The finding the opinion is about; required for agree and disagree, refused with CONFLICT when it changed"
           }
         },
         "additionalProperties": false
@@ -2978,6 +3296,7 @@
         "additionalProperties": false
       },
       "errors": [
+        "GUARDRAIL_REJECTED",
         "NOT_FOUND",
         "FORBIDDEN",
         "INVALID_INPUT",
@@ -3374,5 +3693,88 @@
       "perRunLimit": 50,
       "availability": "not_available"
     }
-  ]
+  ],
+  "control": {
+    "record_ai_call": {
+      "type": "object",
+      "required": [
+        "task",
+        "model",
+        "modelVersion",
+        "promptVersion",
+        "promptDigest",
+        "tokensIn",
+        "tokensOut",
+        "costMicros",
+        "attempts",
+        "withheldUnits",
+        "latencyMs",
+        "outcome"
+      ],
+      "properties": {
+        "requirementId": {
+          "type": "string",
+          "pattern": "^(?![Aa][Rr][Nn]:)[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$"
+        },
+        "task": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9_]{0,63}$"
+        },
+        "model": {
+          "type": "string",
+          "pattern": "^(?![Aa][Rr][Nn]:)[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$"
+        },
+        "modelVersion": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[A-Za-z0-9._:@-]*$"
+        },
+        "promptVersion": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[A-Za-z0-9._:@-]+$"
+        },
+        "promptDigest": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "tokensIn": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 1000000000
+        },
+        "tokensOut": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 1000000000
+        },
+        "costMicros": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 1000000000
+        },
+        "attempts": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 10
+        },
+        "withheldUnits": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 1000000000
+        },
+        "latencyMs": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 1000000000
+        },
+        "outcome": {
+          "type": "string",
+          "pattern": "^[A-Za-z][A-Za-z0-9_]{0,63}$"
+        }
+      },
+      "additionalProperties": false
+    }
+  }
 }

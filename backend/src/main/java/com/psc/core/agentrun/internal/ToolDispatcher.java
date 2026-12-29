@@ -2,6 +2,7 @@ package com.psc.core.agentrun.internal;
 
 import com.psc.core.agentrun.internal.persistence.AgentRunStore;
 import com.psc.core.agentrun.internal.persistence.AgentRunStore.Run;
+import com.psc.core.agentrun.internal.persistence.AiRecordStore;
 import com.psc.core.audit.AuditLog;
 import com.psc.core.audit.AuditOutcome;
 import com.psc.core.identityaccess.OboCall;
@@ -61,13 +62,16 @@ class ToolDispatcher {
 
   static final String ACTION = "agentToolCall";
   static final String REFRESH = "refresh_obo";
+  static final String RECORD_CALL = "record_ai_call";
   static final int MAX_CALLS = 500;
+  static final int MAX_REPORTS = 1000;
   static final int MAX_RESPONSE_BYTES = 64 * 1024;
   static final long MAX_SEGMENT_BYTES = 2L * 1024 * 1024;
 
   private static final Pattern TOOL_NAME = Pattern.compile("^[a-z][a-z0-9_]{0,63}$");
 
   private final AgentRunStore store;
+  private final AiRecordStore records;
   private final ToolCatalog catalog;
   private final Tools tools;
   private final VersionLookup versions;
@@ -84,6 +88,7 @@ class ToolDispatcher {
 
   ToolDispatcher(
       AgentRunStore store,
+      AiRecordStore records,
       ToolCatalog catalog,
       Tools tools,
       VersionLookup versions,
@@ -93,6 +98,7 @@ class ToolDispatcher {
       JsonMapper json,
       Clock clock) {
     this.store = store;
+    this.records = records;
     this.catalog = catalog;
     this.tools = tools;
     this.versions = versions;
@@ -190,7 +196,10 @@ class ToolDispatcher {
     if (!run.segmentEndsAt().toInstant().isAfter(clock.instant())) {
       throw inactive("run_segment_ended");
     }
-    if (!store.reserveCall(run.id(), MAX_CALLS)) {
+    // Reports of model calls have a cap of their own, so they take nothing from the run's tools.
+    if (RECORD_CALL.equals(tool)
+        ? !store.reserveReport(run.id(), MAX_REPORTS)
+        : !store.reserveCall(run.id(), MAX_CALLS)) {
       throw quota("run_call_cap");
     }
     return run;
@@ -211,6 +220,9 @@ class ToolDispatcher {
     }
     if (REFRESH.equals(attempt.tool())) {
       return refresh(attempt, run, token, body);
+    }
+    if (RECORD_CALL.equals(attempt.tool())) {
+      return recordModelCall(attempt, run, token, body);
     }
     ToolCatalog.Tool tool =
         catalog
@@ -352,6 +364,63 @@ class ToolDispatcher {
     envelope.put("trust", Tools.PLATFORM);
     envelope.put("data", data);
     return ResponseEntity.ok(envelope);
+  }
+
+  /**
+   * {@code record_ai_call}: what one call of a model used, reported by the AI service itself. Not a
+   * tool: no token lists it and no model can ask for it. Counts and versions only.
+   */
+  private ResponseEntity<Object> recordModelCall(
+      Attempt attempt, Run run, OboCall token, byte[] body) {
+    JsonNode input = parse(body);
+    List<String> problems = catalog.modelCall().validate(input);
+    if (!problems.isEmpty()) {
+      throw invalid(problems);
+    }
+    ResponseEntity<Object> recorded =
+        ResponseEntity.ok(Map.of("trust", Tools.PLATFORM, "data", Map.of("recorded", true)));
+    Optional<AgentRunStore.Stored> stored = store.stored(run.id(), RECORD_CALL, attempt.key());
+    if (stored.isPresent()) {
+      if (!stored.get().requestSha256().equals(attempt.sha256())) {
+        throw ApiException.conflict(
+            "IDEMPOTENCY_KEY_REUSED", "Idempotency-Key was used with a different request");
+      }
+      auditCall(run, token, RECORD_CALL, "replayed", null);
+      return recorded;
+    }
+    records.insertCall(
+        new AiRecordStore.NewCall(
+            run.versionId(),
+            run.id(),
+            input.has("requirementId") ? input.path("requirementId").asString() : null,
+            input.path("task").asString(),
+            input.path("model").asString(),
+            input.path("modelVersion").asString(),
+            input.path("promptVersion").asString(),
+            input.path("promptDigest").asString(),
+            input.path("tokensIn").asInt(),
+            input.path("tokensOut").asInt(),
+            input.path("costMicros").asLong(),
+            input.path("attempts").asInt(),
+            input.path("withheldUnits").asInt(),
+            input.path("latencyMs").asInt(),
+            input.path("outcome").asString()));
+    store.recordCall(
+        new AgentRunStore.NewCall(
+            run.id(),
+            run.segmentNo(),
+            RECORD_CALL,
+            attempt.key(),
+            attempt.sha256(),
+            true,
+            200,
+            null,
+            null,
+            null,
+            0,
+            token.jti()));
+    auditCall(run, token, RECORD_CALL, "success", null);
+    return recorded;
   }
 
   private JsonNode parse(byte[] body) {

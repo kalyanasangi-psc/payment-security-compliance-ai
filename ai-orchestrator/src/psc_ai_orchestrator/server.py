@@ -45,11 +45,13 @@ from psc_ai_orchestrator.checkpoint.memory import MemoryCheckpointSaver  # noqa:
 from psc_ai_orchestrator.checkpoint.saver import Pool, PostgresCheckpointSaver  # noqa: E402
 from psc_ai_orchestrator.core.client import CoreToolClient  # noqa: E402
 from psc_ai_orchestrator.core.transport import HttpsTransport, client_context, thumbprint  # noqa: E402
+from psc_ai_orchestrator.gateway.adapters.anthropic_api import AnthropicApi  # noqa: E402
 from psc_ai_orchestrator.gateway.adapters.fake import FakeLlm  # noqa: E402
 from psc_ai_orchestrator.gateway.audit import TraceSink  # noqa: E402
 from psc_ai_orchestrator.gateway.budget import BudgetLedger, Budgets  # noqa: E402
 from psc_ai_orchestrator.gateway.gateway import Gateway  # noqa: E402
 from psc_ai_orchestrator.gateway.prompts import PromptRegistry  # noqa: E402
+from psc_ai_orchestrator.gateway.spend import SpendFile, SpendFileError  # noqa: E402
 from psc_ai_orchestrator.graphs.common import Limits  # noqa: E402
 from psc_ai_orchestrator.runtime import config as config_module  # noqa: E402
 from psc_ai_orchestrator.runtime.api import build_app  # noqa: E402
@@ -166,7 +168,7 @@ def build_service(cfg: config_module.Config, *, adapter: Any = None, audit: Any 
     relaxed = cfg.profile in ("local", "test")
     # Defence in depth: refused here even if the configuration was not loaded through config.load().
     config_module.validate(cfg)
-    if not relaxed and (adapter is None or isinstance(adapter, FakeLlm)):
+    if not relaxed and (adapter is None or isinstance(adapter, FakeLlm | AnthropicApi)):
         raise config_module.ConfigError(
             "no approved model adapter outside the local and test profiles (B-03)"
         )
@@ -218,8 +220,17 @@ def build_service(cfg: config_module.Config, *, adapter: Any = None, audit: Any 
         except (OSError, TokenError) as e:
             raise config_module.ConfigError(f"core.obo_public_key: {e}") from e
     tools = CoreToolClient(transport, tokens, verification_keys=keys)
+    spend = None
+    if cfg.model.spend_file is not None:
+        try:
+            spend = SpendFile(cfg.model.spend_file, cfg.model.monthly_limit_usd * 1_000_000)
+        except (OSError, SpendFileError) as e:
+            raise config_module.ConfigError(f"model.spend_file: {type(e).__name__}") from None
     if adapter is None:
-        adapter = FakeLlm.from_file(cfg.model.fake_mode, cfg.model.fake_script)
+        if cfg.model.adapter == "anthropic" and cfg.model.key_file is not None:
+            adapter = AnthropicApi(cfg.model.model_id, cfg.model.key_file)
+        else:
+            adapter = FakeLlm.from_file(cfg.model.fake_mode, cfg.model.fake_script)
     trace = TraceSink()
     gateway_kwargs: dict[str, Any] = {"trace": trace}
     if audit is not None:
@@ -227,7 +238,7 @@ def build_service(cfg: config_module.Config, *, adapter: Any = None, audit: Any 
     gateway = Gateway(
         adapter,
         PromptRegistry(),
-        BudgetLedger(Budgets(cfg.limits.per_run_tokens, cfg.limits.per_assessment_tokens)),
+        BudgetLedger(Budgets(cfg.limits.per_run_tokens, cfg.limits.per_assessment_tokens), spend),
         **gateway_kwargs,
     )
     limits = Limits(

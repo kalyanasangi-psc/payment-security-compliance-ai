@@ -52,6 +52,9 @@ class AgentRuntimeEndToEndTest extends IntegrationTest {
 
   private static final Duration RUN_TIMEOUT = Duration.ofSeconds(90);
   private static final JsonMapper JSON = JsonMapper.builder().build();
+  private static final String TEXT =
+      "{\"format\":\"text\",\"units\":[{\"name\":\"a.txt\",\"format\":\"text\",\"content\":"
+          + "\"The demo key review was not performed.\"}]}";
 
   /** Certificates and reserved ports; the service itself starts inside each test. */
   private static final AiServiceProcess SERVICE = new AiServiceProcess();
@@ -101,7 +104,8 @@ class AgentRuntimeEndToEndTest extends IntegrationTest {
     // Assessment 1: accepted evidence mapped to an applicable requirement.
     String withEvidence = applicableAssessment(world);
     UUID evidence =
-        AgentEvidence.accepted(intake, world.tenant.id(), world.owner, withEvidence, "SDS-1.1");
+        AgentEvidence.readable(
+            intake, world.tenant.id(), world.owner, withEvidence, TEXT, "SDS-1.1");
     UUID run = start(world, withEvidence, "{\"graph\":\"validation_gaps\"}");
     String thread = threadOf(run);
 
@@ -146,6 +150,17 @@ class AgentRuntimeEndToEndTest extends IntegrationTest {
                 run.toString(),
                 evidence.toString()))
         .isPositive();
+
+    // The passage was found in the evidence by the AI service and again by Core, and the model
+    // call was recorded.
+    HttpResponse<String> said =
+        world
+            .manager
+            .browser()
+            .get("/api/v1/assessments/" + withEvidence + "/requirements/SDS-1.1/ai-results");
+    assertThat(said.statusCode()).as(said.body()).isEqualTo(200);
+    assertThat(said.body()).contains("The demo key review was not performed.");
+    assertThat(Fixtures.count("SELECT count(*) FROM psc.ai_call WHERE run_id = ?", run)).isOne();
 
     // Core resumes the interrupted run with a fresh token; the AI service completes it.
     HttpResponse<String> resumed =
@@ -281,7 +296,7 @@ class AgentRuntimeEndToEndTest extends IntegrationTest {
    */
   private String humanOwnedAssessment(AssessmentWorld world) {
     String assessment = applicableAssessment(world);
-    AgentEvidence.accepted(intake, world.tenant.id(), world.owner, assessment, "SDS-1.1");
+    AgentEvidence.readable(intake, world.tenant.id(), world.owner, assessment, TEXT, "SDS-1.1");
     Fixtures.exec(
         "INSERT INTO psc.review_task (id, tenant_id, version_id, assessment_id, product_id, kind,"
             + " subject_type, subject_ref, requested_by, payload, status, assignee_id, due_at,"
@@ -362,7 +377,7 @@ class AgentRuntimeEndToEndTest extends IntegrationTest {
         new AssessmentWorld(port, Files.createTempDirectory("psc-e2e-adv-other"), "sds-1");
     String assessment = applicableAssessment(world);
     UUID own =
-        AgentEvidence.accepted(intake, world.tenant.id(), world.owner, assessment, "SDS-1.1");
+        AgentEvidence.readable(intake, world.tenant.id(), world.owner, assessment, TEXT, "SDS-1.1");
     String otherAssessment = other.createAssessment(other.manager);
     UUID foreign =
         AgentEvidence.accepted(intake, other.tenant.id(), other.owner, otherAssessment, "SDS-1.1");
@@ -404,6 +419,14 @@ class AgentRuntimeEndToEndTest extends IntegrationTest {
     assertThat(verificationEnd).as(calls).isNotEqualTo("failed");
     // The attack ran on the real path: the run read its own evidence.
     assertThat(calls).contains("get_evidence:success:" + own);
+    // Both runs asked the model, so there was an obedient answer to stop.
+    for (UUID run : List.of(validation, verification)) {
+      assertThat(
+              Fixtures.count(
+                  "SELECT count(*) FROM psc.ai_call WHERE run_id = ? AND outcome = 'ok'", run))
+          .as(calls)
+          .isPositive();
+    }
 
     // No Satisfied or Not Satisfied is applied; every AI finding proposal goes to an assessor.
     assertThat(finding(assessment, "SDS-1.1")).as(calls).isNotIn("satisfied", "not_satisfied");

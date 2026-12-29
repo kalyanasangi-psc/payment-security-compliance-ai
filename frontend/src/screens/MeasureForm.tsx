@@ -24,6 +24,8 @@ export function MeasureForm(props: {
   title: string;
   button: string;
   plan?: Plan;
+  /** Words to start from. */
+  draft?: Pick<Plan, "recommendation" | "securityImpact" | "priority">;
   busy: boolean;
   error: ApiError | undefined;
   send: (plan: Plan) => void;
@@ -31,9 +33,9 @@ export function MeasureForm(props: {
 }) {
   const { plan } = props;
   const owners = useLoad<Schemas["EvidenceRequestOwnerList"]>(`/assessments/${props.assessmentId}/remediation-owners`);
-  const [recommendation, setRecommendation] = useState(plan?.recommendation ?? "");
-  const [impact, setImpact] = useState(plan?.securityImpact ?? "");
-  const [priority, setPriority] = useState(plan?.priority ?? "");
+  const [recommendation, setRecommendation] = useState((plan ?? props.draft)?.recommendation ?? "");
+  const [impact, setImpact] = useState((plan ?? props.draft)?.securityImpact ?? "");
+  const [priority, setPriority] = useState((plan ?? props.draft)?.priority ?? "");
   const [components, setComponents] = useState(plan?.affectedComponents.join("\n") ?? "");
   const [owner, setOwner] = useState(plan?.ownerUserId ?? "");
   const [due, setDue] = useState(plan?.dueDate ?? "");

@@ -48,6 +48,9 @@ class BedrockConverse:
     def model_id(self) -> str:
         return self._model_id
 
+    def cost_micros(self, input_tokens: int, output_tokens: int) -> int:
+        raise BedrockDisabledError("Bedrock prices come with its approval (B-03)")
+
     @staticmethod
     def converse_request(model_id: str, request: AdapterRequest) -> dict[str, Any]:
         """The Converse API request: the system prompt alone in ``system``; data only in messages."""
@@ -55,7 +58,7 @@ class BedrockConverse:
             "modelId": model_id,
             "system": [{"text": request.system}],
             "messages": [{"role": m.role, "content": [{"text": m.text}]} for m in request.messages],
-            "inferenceConfig": {"maxTokens": request.max_tokens, "temperature": request.temperature},
+            "inferenceConfig": {"maxTokens": request.max_tokens},
         }
 
     def invoke(self, request: AdapterRequest) -> AdapterResponse:

@@ -18,25 +18,25 @@ _NAME = re.compile(r"^[a-z][a-z0-9_]{0,63}$")
 _VERSION = re.compile(r"^[0-9]+\.[0-9]+\.[0-9]+$")
 
 # Pinned prompt versions (a change is a reviewed release; regression tests pin the digests).
-SYSTEM_PROMPTS: dict[str, str] = {"draft_finding": "1.0.0", "verification_review": "1.0.0"}
+SYSTEM_PROMPTS: dict[str, str] = {"draft_finding": "2.0.0", "verification_review": "2.0.0"}
 INSTRUCTIONS: dict[str, str] = {
-    "draft_finding_task": "1.0.0",
-    "verification_task": "1.0.0",
+    "draft_finding_task": "2.0.0",
+    "verification_task": "2.0.0",
     "repair": "1.0.0",
 }
 
 # SHA-256 of each pinned prompt file. A prompt that does not match stops the service at start-up: a
 # prompt change is a reviewed release that updates this table (and its regression evidence).
 PINNED_DIGESTS: dict[str, str] = {
-    "instructions/draft_finding_task@1.0.0": (
-        "0ab5ea3bec92ed24889e8576c75c49ba907d7091a217fe752886ac34885bfccd"
+    "instructions/draft_finding_task@2.0.0": (
+        "02938987271b59876068fdb162b190c7b91830cbce47cdfc47b1db3e62c1d37a"
     ),
     "instructions/repair@1.0.0": "a9226b0cdc991053025d7ad08172fa929040abb4257ed575295c9828b247920f",
-    "instructions/verification_task@1.0.0": (
-        "b3a86461eba9dcffd6c7ab0589f0a375cdb52bc4a4aefd64463bdc5ca65bf34b"
+    "instructions/verification_task@2.0.0": (
+        "7845d3cd772740e227e85f9b8114760cd8a69216419d71a9a85c97a038979f91"
     ),
-    "system/draft_finding@1.0.0": "6235a6f84e4b42fa0e9cf3a8e7508688d651c66ecdeb130f26e934ce4aeb13a4",
-    "system/verification_review@1.0.0": "e22af44ed575096266ac6472d85d0e329effc73187d523eab3cb27ba73dfe903",
+    "system/draft_finding@2.0.0": "1dcb94f4ca5ba1f62f6a6150ee22ffda6ca8574686e68ad76f2f8b502dd9f2e7",
+    "system/verification_review@2.0.0": "d96599ca4dd1744850427912d335d348f9eb431fc59f5112668669523c812b25",
 }
 
 

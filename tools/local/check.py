@@ -160,6 +160,14 @@ def check_evidence(person, other, assessment):
     expect(b"evidence_upload" in rows and secret not in rows, "nor in the database")
 
 
+def check_ai(other, assessment):
+    """The simulated model runs through Core and the AI service; the browser check uses its results."""
+    expect(other.get("/ai-status") == (200, {"mode": "simulated"}), "the simulated AI runs, at no cost")
+    expect(other.get(f"/assessments/{assessment}/agent-runs")[0] in (403, 404), "company 2 sees no run of company 1")
+    ai = (STATE / "ai/ai.toml").read_text()
+    expect('adapter = "fake"' in ai and "key_file" not in ai, "no provider and no key is configured")
+
+
 def main():
     page, html = call("GET", f"http://{PORTAL}/")
     expect(page.status == 200 and b'id="root"' in html, "the portal is served")
@@ -193,6 +201,7 @@ def main():
     expect(other.get(f"/assessments/{created['assessmentId']}")[0] == 404, "not even by its address")
     expect(other.get(f"/assessments?organizationId={europe}")[0] == 404, "nor by its organisation")
     check_evidence(manager, other, created["assessmentId"])
+    check_ai(other, created["assessmentId"])
     print("\nThe local product works.")
 
 

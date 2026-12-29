@@ -8,6 +8,7 @@ a cursor and counters only (LLD §5.2); :func:`check_state` enforces that after 
 
 from __future__ import annotations
 
+import logging
 import threading
 import time
 from collections.abc import Callable, Mapping
@@ -19,16 +20,21 @@ from pydantic import BaseModel, ValidationError
 from psc_ai_orchestrator import ids
 from psc_ai_orchestrator.core.client import CallLog, CoreToolClient, ToolRefusedError
 from psc_ai_orchestrator.core.models import (
+    AiCallRecorded,
     Envelope,
     GetApplicableRequirementsInput,
     GetEvidenceInput,
     GetRequirementInput,
+    RecordAiCallInput,
     ValidateComplianceRuleInput,
 )
+from psc_ai_orchestrator.gateway.audit import TraceRecord
 from psc_ai_orchestrator.gateway.gateway import Gateway
 from psc_ai_orchestrator.gateway.schemas import ToolRequest
+from psc_ai_orchestrator.gateway.types import GatewayRequest, GatewayResponse, Part
 from psc_ai_orchestrator.tokens import TokenStore
 
+_LOG = logging.getLogger(__name__)
 _T = TypeVar("_T", bound=BaseModel)
 
 # Tools a model may ask the graph to call: reads and escalation only, and only when the run's token
@@ -153,6 +159,58 @@ class RunContext:
         """Before every node and every model call: a stopped execution ends its segment at once."""
         if self.stop.is_set():
             raise RunStoppedError("stopped", "STOPPED")
+
+    def ask(
+        self, task: str, parts: list[Part], output: type[_T], *, step: str, requirement_id: str
+    ) -> GatewayResponse[_T]:
+        """One model call for a requirement. What it used is reported to Core whatever its outcome,
+        except when this execution was stopped (the spending file has it in any case)."""
+        self.check_stop()
+        records: list[TraceRecord] = []
+        try:
+            return self.gateway.complete(
+                GatewayRequest(
+                    task_type=task,
+                    parts=tuple(parts),
+                    thread_id=self.thread_id,
+                    tenant_id=self.tenant_id,
+                    assessment_version_id=self.assessment_version_id,
+                ),
+                output,
+                stop=self.stop,
+                observe=records.append,
+            )
+        finally:
+            if not self.stop.is_set():
+                for record in records:
+                    self._report(record, step, requirement_id)
+
+    def _report(self, record: TraceRecord, step: str, requirement_id: str) -> None:
+        try:
+            self.tools.call(
+                self.thread_id,
+                "record_ai_call",
+                RecordAiCallInput(
+                    requirementId=requirement_id,
+                    task=record.task_type,
+                    model=record.model,
+                    modelVersion=record.model_version,
+                    promptVersion=record.prompt_version,
+                    promptDigest=record.prompt_digest,
+                    tokensIn=record.usage_in,
+                    tokensOut=record.usage_out,
+                    costMicros=record.cost_micros,
+                    attempts=record.attempts,
+                    withheldUnits=record.withheld_units,
+                    latencyMs=record.latency_ms,
+                    outcome=record.outcome,
+                ),
+                AiCallRecorded,
+                # A step done again after a crash is another model call: its own key per segment.
+                step=f"{step}|call|{self.segment}",
+            )
+        except ToolRefusedError as e:
+            _LOG.warning("a model call was not recorded by Core: %s", e.code)
 
     def forward_model_requests(
         self, requests: list[ToolRequest], step: str, subject: str, shown: frozenset[str]

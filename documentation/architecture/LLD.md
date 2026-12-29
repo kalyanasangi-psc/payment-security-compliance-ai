@@ -165,8 +165,8 @@ No chat text, evidence excerpts, LLM output or tokens are checkpointed (ADR-0003
 | Discovery | gather_context → extract_facts → ask_clarifications → build_architecture → propose_profile | Document extraction in parallel per evidence item |
 | Scoping & Applicability | evaluate_scope_rules → propose_scope → (resume) → evaluate_applicability → propose_applicability | Applicability fan-out per requirement batch (fair-share limited) |
 | Planning & Collection | plan_evidence → plan_tests → map_existing → request_collection → prepare_documents | Per evidence definition |
-| Validation & Gaps | validate_evidence → correlate_cross_evidence → detect_changes → analyse_gaps → recommend_remediation | Per requirement batch |
-| Verification | rerun_rules → independent_review_prompt → compare → propose_verification_result | Per conclusion |
+| Validation & Gaps | plan → index_evidence → validate (one requirement per step: read, one model call, quote check, suggestions, finding, measure) → wait_for_review → finish (0.2.0; correlation across requirements and change detection later) | One after the other |
+| Verification | rerun_rules → read requirement and evidence → independent_review_prompt → quote check, compare → propose_verification_result (0.2.0) | Per conclusion |
 | Reporting | assemble_report_data → draft_narrative → submit_report | — |
 
 Every node that reaches a conclusion calls a `propose_*` tool. It never writes status directly.
@@ -174,7 +174,7 @@ Every node that reaches a conclusion calls a `propose_*` tool. It never writes s
 ### 5.4 LLM gateway contract
 
 ```text
-GatewayRequest  { taskType, schemaId, messages[], tools?, budgetKey, assessmentVersionId, maxTokens, temperature }
+GatewayRequest  { taskType, schemaId, messages[], tools?, budgetKey, assessmentVersionId, maxTokens }
 GatewayResponse { output (schema-validated), citations[], model, modelVersion, promptVersion, usage{in,out}, costMicros, latencyMs }
 ```
 

@@ -34,6 +34,8 @@ class ToolCatalog {
           "propose_applicability",
           "propose_scope_decision",
           "save_draft_finding",
+          "save_answer_suggestion",
+          "propose_remediation",
           "propose_verification_result",
           "request_human_review",
           "complete_run");
@@ -55,6 +57,7 @@ class ToolCatalog {
   }
 
   private final Map<String, Tool> tools;
+  private final InputSchema modelCall;
 
   ToolCatalog(JsonMapper json) {
     JsonNode root;
@@ -98,6 +101,12 @@ class ToolCatalog {
       throw new IllegalStateException("the agent tool contract lacks an implemented tool");
     }
     this.tools = Collections.unmodifiableMap(byName);
+    this.modelCall = InputSchema.of(root.path("control").path("record_ai_call"));
+  }
+
+  /** The body of {@code record_ai_call}, a call of the AI service itself and not a tool. */
+  InputSchema modelCall() {
+    return modelCall;
   }
 
   Optional<Tool> tool(String name) {

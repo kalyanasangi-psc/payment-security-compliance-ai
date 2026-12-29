@@ -41,9 +41,8 @@ def test_validation_proposes_every_requirement_and_ai_conclusions_go_to_an_asses
         # Satisfied drafts with own evidence are escalated by Core (G16); the others are non-conclusive.
         assert statuses["SDS-1.3"].finding == "assessor_review_required"
         assert statuses["SDS-1.4"].finding == "assessor_review_required"
-        assert {statuses[r].finding for r in ("SDS-1.1", "SDS-1.2", "SDS-1.5", "SDS-1.6")} == {
-            "insufficient_evidence"
-        }
+        assert statuses["SDS-1.5"].finding == "assessor_review_required"
+        assert {statuses[r].finding for r in ("SDS-1.1", "SDS-1.2", "SDS-1.6")} == {"insufficient_evidence"}
         assert len(_calls(world, run.thread_id, "save_draft_finding")) == 6
         # Escalations interrupt the run; Core resumes it in a new segment.
         assert handle.status == "interrupted"
@@ -200,12 +199,12 @@ def test_start_and_resume_refusals(world: World) -> None:
         version = world.a.version.version_id
         cases = [
             (
-                lambda: manager.start(str(uuid.uuid4()), "validation_gaps", "0.1.0", version, {}, token),
+                lambda: manager.start(str(uuid.uuid4()), "validation_gaps", "0.2.0", version, {}, token),
                 400,
                 "TOKEN_NOT_FOR_RUN",
             ),
             (
-                lambda: manager.start(run.thread_id, "discovery", "0.1.0", version, {}, token),
+                lambda: manager.start(run.thread_id, "discovery", "0.2.0", version, {}, token),
                 400,
                 "GRAPH_NOT_SUPPORTED",
             ),
@@ -216,26 +215,26 @@ def test_start_and_resume_refusals(world: World) -> None:
             ),
             (
                 lambda: manager.start(
-                    run.thread_id, "validation_gaps", "0.1.0", str(uuid.uuid4()), {}, token
+                    run.thread_id, "validation_gaps", "0.2.0", str(uuid.uuid4()), {}, token
                 ),
                 400,
                 "TOKEN_NOT_FOR_RUN",
             ),
             (
                 lambda: manager.start(
-                    run.thread_id, "validation_gaps", "0.1.0", version, {"note": "free text"}, token
+                    run.thread_id, "validation_gaps", "0.2.0", version, {"note": "free text"}, token
                 ),
                 400,
                 "INVALID_INPUT",
             ),
             (
-                lambda: manager.start(run.thread_id, "validation_gaps", "0.1.0", version, {}, "not-a-token"),
+                lambda: manager.start(run.thread_id, "validation_gaps", "0.2.0", version, {}, "not-a-token"),
                 400,
                 "INVALID_TOKEN",
             ),
             (
                 lambda: manager.start(
-                    run.thread_id, "validation_gaps", "0.1.0", version, {}, core.mint(run, lifetime=-100)
+                    run.thread_id, "validation_gaps", "0.2.0", version, {}, core.mint(run, lifetime=-100)
                 ),
                 400,
                 "TOKEN_EXPIRED",
@@ -245,10 +244,10 @@ def test_start_and_resume_refusals(world: World) -> None:
             with pytest.raises(RunRefusedError) as refused:
                 call()
             assert (refused.value.status, refused.value.code) == (status, code)
-        manager.start(run.thread_id, "validation_gaps", "0.1.0", version, {}, token)
+        manager.start(run.thread_id, "validation_gaps", "0.2.0", version, {}, token)
         manager.wait(run.thread_id)
         with pytest.raises(RunRefusedError) as again:
-            manager.start(run.thread_id, "validation_gaps", "0.1.0", version, {}, core.mint(run))
+            manager.start(run.thread_id, "validation_gaps", "0.2.0", version, {}, core.mint(run))
         assert again.value.code == "THREAD_EXISTS"
         core.resume_run(run)
         with pytest.raises(RunRefusedError) as comment:

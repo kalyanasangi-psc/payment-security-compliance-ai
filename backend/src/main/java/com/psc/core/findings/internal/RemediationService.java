@@ -17,6 +17,7 @@ import com.psc.core.shared.security.TenantContextHolder;
 import com.psc.core.shared.web.ApiException;
 import com.psc.core.shared.web.Cursors;
 import com.psc.core.shared.web.Page;
+import com.psc.core.transition.AiSuggestions;
 import com.psc.core.transition.Guardrails;
 import com.psc.core.transition.MeasureTransitions;
 import com.psc.core.transition.RequirementStatuses;
@@ -205,6 +206,7 @@ class RemediationService implements Remediations {
   private final Guardrails guardrails;
   private final PackCatalogue catalogue;
   private final EvidenceDirectory evidence;
+  private final AiSuggestions suggestions;
   private final Members members;
   private final AuditLog audit;
   private final JsonMapper json;
@@ -217,6 +219,7 @@ class RemediationService implements Remediations {
       Guardrails guardrails,
       PackCatalogue catalogue,
       EvidenceDirectory evidence,
+      AiSuggestions suggestions,
       Members members,
       AuditLog audit,
       JsonMapper json) {
@@ -227,6 +230,7 @@ class RemediationService implements Remediations {
     this.guardrails = guardrails;
     this.catalogue = catalogue;
     this.evidence = evidence;
+    this.suggestions = suggestions;
     this.members = members;
     this.audit = audit;
     this.json = json;
@@ -434,8 +438,11 @@ class RemediationService implements Remediations {
         .toList();
   }
 
-  /** Creates a measure for a gap. Returns its id, all the idempotency record keeps. */
-  Map<String, Object> create(String findingId, Plan plan) {
+  /**
+   * Creates a measure for a gap. Returns its id, all the idempotency record keeps. {@code
+   * suggestionId}: the suggestion of the AI it began with, or null.
+   */
+  Map<String, Object> create(String findingId, Plan plan, UUID suggestionId) {
     UUID me = TenantContextHolder.require().userId().orElseThrow(ApiException::unauthorized);
     Matcher id = FINDING_ID.matcher(findingId);
     if (!id.matches()) {
@@ -470,6 +477,9 @@ class RemediationService implements Remediations {
         plan,
         with(List.of(me), plan.ownerUserId()),
         me);
+    if (suggestionId != null) {
+      suggestions.takeOverMeasure(suggestionId, version.versionId(), requirementId, remediationId);
+    }
     transitions.recordRemediation(
         version, requirementId, "open", "A measure was created", List.of(), me);
     Map<String, String> set =
@@ -489,6 +499,9 @@ class RemediationService implements Remediations {
     details.put("assessmentId", version.assessmentId().toString());
     details.put("requirementId", requirementId);
     details.put("gapClass", gap.code());
+    if (suggestionId != null) {
+      details.put("suggestionId", suggestionId.toString());
+    }
     record("createRemediation", remediationId, details);
     return Map.of("remediationId", remediationId.toString());
   }

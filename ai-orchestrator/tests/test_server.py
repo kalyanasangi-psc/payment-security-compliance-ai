@@ -127,9 +127,12 @@ def _start_body(
     body = {
         "threadId": run.thread_id,
         "graph": graph,
-        "graphVersion": "0.1.0",
+        "graphVersion": "0.2.0",
         "assessmentVersionId": world.a.version.version_id,
-        "input": {"requirementId": subject}
+        "input": {
+            "requirementId": subject,
+            "evidenceIds": ",".join(sorted(world.core._own_evidence(world.a.version, subject))),
+        }
         if subject
         else {
             "evidenceIds": ",".join(
@@ -282,6 +285,39 @@ def test_start_up_refuses_bedrock_and_test_only_settings_in_production(tmp_path:
     subject.write_text(text.replace(CORE_SUBJECT, "O=PSC Test"))
     assert _refused(subject)[0] == 2
     assert AI_SUBJECT != CORE_SUBJECT
+
+
+def test_start_up_refuses_anthropics_api_outside_local_and_without_its_files(tmp_path: Path) -> None:
+    world = build_world()
+    text = _write_config(tmp_path, world, world.ca, 9).read_text()
+    key = tmp_path / "model.key"
+    key.write_text("synthetic")
+    key.chmod(0o600)
+    files = f'key_file = "{key}"\nspend_file = "{tmp_path / "spend.json"}"'
+    real = text.replace('adapter = "fake"', f'adapter = "anthropic"\n{files}')
+
+    def refused(name: str, content: str) -> str:
+        path = tmp_path / f"{name}.toml"
+        path.write_text(content)
+        code, err = _refused(path)
+        assert code == 2 and "Traceback" not in err, err
+        return err
+
+    # A verification key is named, so that the provider is the first reason to refuse.
+    production = real.replace('profile = "test"', 'profile = "production"').replace(
+        "[core]\n", f'[core]\nobo_public_key = "{key}"\n'
+    )
+    assert "Anthropic's API" in refused("production", production)
+    assert "spend_file" in refused("nofiles", text.replace('adapter = "fake"', 'adapter = "anthropic"'))
+    unknown = real.replace('adapter = "anthropic"', 'adapter = "anthropic"\nmodel_id = "claude-other"')
+    assert "approved model" in refused("model", unknown)
+    above = real.replace('adapter = "anthropic"', 'adapter = "anthropic"\nmonthly_limit_usd = 51')
+    refused("limit", above)
+    (tmp_path / "spend.json").write_text("{")
+    assert "spend_file" in refused("damaged", real)
+    (tmp_path / "spend.json").unlink()
+    key.chmod(0o644)
+    refused("readable", real)
 
 
 @pytest.mark.parametrize("module", ["psc_ai_orchestrator.server", "psc_ai_orchestrator.testing"])

@@ -108,7 +108,7 @@ class RunInputTest {
   }
 
   @Test
-  void onlyValidatedRequirementsContributeAndOnlyValidationGapsGetsEvidence() {
+  void onlyValidatedRequirementsContributeAndScopingGetsNoEvidence() {
     UUID shared = UUID.randomUUID();
     UUID applicable = UUID.randomUUID();
     UUID conditional = UUID.randomUUID();
@@ -133,7 +133,14 @@ class RunInputTest {
 
     assertThat(input().forStart(Graph.SCOPING_APPLICABILITY, VERSION, null).input()).isEmpty();
     assertThat(input().forStart(Graph.VERIFICATION, VERSION, "R-1").input())
-        .containsExactly(Map.entry("requirementId", "R-1"));
+        .containsOnly(
+            Map.entry("requirementId", "R-1"),
+            Map.entry(RunInput.EVIDENCE_IDS, String.join(",", first)));
+    // Named when the second opinion does not get all evidence.
+    requirement("R-6", "applicable", ids(RunInput.MAX_PER_REQUIREMENT + 1));
+    Map<String, String> cut = input().forStart(Graph.VERIFICATION, VERSION, "R-6").input();
+    assertThat(cut).containsEntry(RunInput.EVIDENCE_TRUNCATED, "R-6");
+    assertThat(text(cut).split(",")).hasSize(RunInput.MAX_PER_REQUIREMENT);
   }
 
   @Test

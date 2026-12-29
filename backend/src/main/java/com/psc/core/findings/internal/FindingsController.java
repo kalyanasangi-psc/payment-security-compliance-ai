@@ -53,7 +53,8 @@ class FindingsController {
           List<@NotNull @Size(max = 200) @Pattern(regexp = LINE) String> affectedComponents,
       @NotNull UUID ownerUserId,
       @NotNull LocalDate dueDate,
-      @NotNull Boolean retestRequired) {}
+      @NotNull Boolean retestRequired,
+      UUID suggestionId) {}
 
   /** Body of updateRemediation. */
   record Update(
@@ -139,7 +140,8 @@ class FindingsController {
                     body.affectedComponents(),
                     body.ownerUserId(),
                     body.dueDate(),
-                    body.retestRequired())));
+                    body.retestRequired()),
+                body.suggestionId()));
   }
 
   @GetMapping("/remediations/{remediationId}")

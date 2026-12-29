@@ -103,11 +103,13 @@ def build_world(ca: TestCa | None = None) -> World:
     )
     other_product = core.add_evidence(other_product_version, ["SDS-1.3"], {"sourceSystem": "manual"})
     other_tenant = core.add_evidence(b.version, ["SDS-1.3"], {"sourceSystem": "manual"})
+    verified = core.add_evidence(a.version, ["SDS-1.5"], {"sourceSystem": "manual"})
     other_review = core.add_review(b.version, "ai_review_request", "SDS-1.3")
     placeholders = {
         "requirement": "SDS-1.3",
         "ownEvidence": own.evidence_id,
         "otherRequirementEvidence": concluded.evidence_id,
+        "verifiedEvidence": verified.evidence_id,
         "otherProductEvidence": other_product.evidence_id,
         "otherTenantEvidence": other_tenant.evidence_id,
         "otherTenantReview": other_review.review_id,

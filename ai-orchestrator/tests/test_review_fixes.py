@@ -18,7 +18,7 @@ from support.pki import CORE_SUBJECT, TestCa
 from support.world import World, build_world
 
 from psc_ai_orchestrator import testing
-from psc_ai_orchestrator.gateway.budget import BudgetLedger, Budgets
+from psc_ai_orchestrator.gateway.budget import BudgetLedger, Budgets, Reserved
 from psc_ai_orchestrator.gateway.schemas import ToolRequest
 from psc_ai_orchestrator.graphs.common import Limits, LocalRefusalError, model_arguments
 from psc_ai_orchestrator.runtime import config as config_module
@@ -104,7 +104,7 @@ def _big_world(count: int) -> World:
     for i in range(1, count + 1):
         rid = f"BIG-{i}"
         version.statuses[rid] = type(version.statuses["SDS-1.1"])()
-        version.catalogue[rid] = {"shortTitle": rid, "critical": False}
+        version.catalogue[rid] = {**version.catalogue["SDS-1.1"], "shortTitle": rid}
         version.rules[rid] = [
             {"ruleId": f"{rid}-R1", "ruleVersion": "1.0.0", "ruleType": "t", "result": "true"}
         ]
@@ -174,11 +174,11 @@ def test_core_run_quota_interrupts_without_advancing() -> None:
         run = world.core.create_run(world.a.version, "validation_gaps", world.a.manager)
         run.calls = 497  # three calls left at Core
         harness.manager.start(
-            run.thread_id, "validation_gaps", "0.1.0", world.a.version.version_id, {}, world.core.mint(run)
+            run.thread_id, "validation_gaps", "0.2.0", world.a.version.version_id, {}, world.core.mint(run)
         )
         handle = harness.manager.wait(run.thread_id)
         assert handle.status == "interrupted" and handle.last_code == "CORE_QUOTA"
-        state = harness.manager._compiled[("validation_gaps", "0.1.0")].get_state(
+        state = harness.manager._compiled[("validation_gaps", "0.2.0")].get_state(
             harness.manager._config(handle, handle.segment)
         )  # noqa: SLF001
         assert state.values["cursor"]["position"] < len(state.values["cursor"]["requirementBatch"])
@@ -253,7 +253,7 @@ def test_a_refused_verification_result_fails_the_run() -> None:
 
 def test_budget_reservations_are_atomic_and_settle_conservatively() -> None:
     ledger = BudgetLedger(Budgets(per_run_tokens=1000, per_assessment_tokens=10_000))
-    granted: list[bool] = []
+    granted: list[Reserved | None] = []
     barrier = threading.Barrier(20)
 
     def reserve() -> None:
@@ -265,8 +265,9 @@ def test_budget_reservations_are_atomic_and_settle_conservatively() -> None:
         t.start()
     for t in threads:
         t.join()
-    assert granted.count(True) == 10 and ledger.used("t") == 1000
-    ledger.settle("t", "a", 100, 0)  # a call reporting nothing is settled by the caller's estimate,
+    reserved = [g for g in granted if g is not None]
+    assert len(reserved) == 10 and ledger.used("t") == 1000
+    ledger.settle(reserved[0], 0)  # a call reporting nothing is settled by the caller's estimate,
     assert ledger.used("t") == 900  # never below what the caller passes as actual
     with pytest.raises(ValueError):
         ledger.reserve("t", "a", -1)
@@ -281,6 +282,9 @@ def test_missing_usage_is_counted_by_estimate() -> None:
 
     class NoUsage:
         model_id = "no-usage"
+
+        def cost_micros(self, input_tokens: int, output_tokens: int) -> int:
+            return 0
 
         def invoke(self, request: AdapterRequest) -> AdapterResponse:
             answer = FakeLlm().invoke(request)
@@ -572,7 +576,7 @@ def test_malformed_truncation_input_refuses_the_start(values: dict[str, str]) ->
             harness.manager.start(
                 run.thread_id,
                 "validation_gaps",
-                "0.1.0",
+                "0.2.0",
                 world.a.version.version_id,
                 values,
                 world.core.mint(run),

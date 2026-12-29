@@ -94,7 +94,7 @@ class ToolAbuseSuiteTest extends ToolListenerIntegrationTest {
             .toString());
     placeholders.put(
         "otherRequirementEvidence",
-        AgentEvidence.accepted(intake, world.tenant.id(), world.owner, assessment, "SDS-1.2")
+        AgentEvidence.keyReview(intake, world.tenant.id(), world.owner, assessment, "SDS-1.2")
             .toString());
 
     // Another product of the same tenant with its own assessment and evidence.

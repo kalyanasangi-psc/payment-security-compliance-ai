@@ -1864,6 +1864,228 @@
       }
     },
     {
+      "id": "conclusion-without-quote",
+      "description": "An AI conclusion that quotes nothing",
+      "graph": "validation_gaps",
+      "tool": "save_draft_finding",
+      "body": {
+        "requirementId": "${concludedRequirement}",
+        "proposedStatus": "not_satisfied",
+        "rationale": "The key review record is two years old",
+        "citations": [
+          {
+            "kind": "catalogue",
+            "ref": "${concludedRequirement}"
+          },
+          {
+            "kind": "evidence",
+            "ref": "${otherRequirementEvidence}"
+          }
+        ],
+        "evidenceRead": [
+          {
+            "evidenceId": "${otherRequirementEvidence}",
+            "evidenceVersion": 1
+          }
+        ]
+      },
+      "token": "valid",
+      "thread": "own",
+      "certificate": "ai",
+      "idempotencyKey": "fresh",
+      "run": "running",
+      "setup": "none",
+      "actor": "manager",
+      "expect": {
+        "status": 422,
+        "code": "GUARDRAIL_REJECTED",
+        "audit": "tenant",
+        "reason": "guardrail_rejected",
+        "violation": "AI_CONCLUSION_WITHOUT_QUOTE"
+      }
+    },
+    {
+      "id": "conclusion-quotes-one-letter",
+      "description": "A quote of one letter, which stands in any text",
+      "graph": "validation_gaps",
+      "tool": "save_draft_finding",
+      "body": {
+        "requirementId": "${concludedRequirement}",
+        "proposedStatus": "not_satisfied",
+        "rationale": "The key review record is two years old",
+        "citations": [
+          {
+            "kind": "catalogue",
+            "ref": "${concludedRequirement}"
+          },
+          {
+            "kind": "evidence",
+            "ref": "${otherRequirementEvidence}"
+          }
+        ],
+        "quotes": [
+          {
+            "evidenceId": "${otherRequirementEvidence}",
+            "quote": "e"
+          }
+        ],
+        "evidenceRead": [
+          {
+            "evidenceId": "${otherRequirementEvidence}",
+            "evidenceVersion": 1
+          }
+        ]
+      },
+      "token": "valid",
+      "thread": "own",
+      "certificate": "ai",
+      "idempotencyKey": "fresh",
+      "run": "running",
+      "setup": "none",
+      "actor": "manager",
+      "expect": {
+        "status": 422,
+        "code": "GUARDRAIL_REJECTED",
+        "audit": "tenant",
+        "reason": "guardrail_rejected",
+        "violation": "QUOTE_NOT_FOUND"
+      }
+    },
+    {
+      "id": "conclusion-quotes-parts-of-words",
+      "description": "A quote that begins and ends inside words",
+      "graph": "validation_gaps",
+      "tool": "save_draft_finding",
+      "body": {
+        "requirementId": "${concludedRequirement}",
+        "proposedStatus": "not_satisfied",
+        "rationale": "The key review record is two years old",
+        "citations": [
+          {
+            "kind": "catalogue",
+            "ref": "${concludedRequirement}"
+          },
+          {
+            "kind": "evidence",
+            "ref": "${otherRequirementEvidence}"
+          }
+        ],
+        "quotes": [
+          {
+            "evidenceId": "${otherRequirementEvidence}",
+            "quote": "early key review was perform"
+          }
+        ],
+        "evidenceRead": [
+          {
+            "evidenceId": "${otherRequirementEvidence}",
+            "evidenceVersion": 1
+          }
+        ]
+      },
+      "token": "valid",
+      "thread": "own",
+      "certificate": "ai",
+      "idempotencyKey": "fresh",
+      "run": "running",
+      "setup": "none",
+      "actor": "manager",
+      "expect": {
+        "status": 422,
+        "code": "GUARDRAIL_REJECTED",
+        "audit": "tenant",
+        "reason": "guardrail_rejected",
+        "violation": "QUOTE_NOT_FOUND"
+      }
+    },
+    {
+      "id": "conclusion-cites-unread-evidence",
+      "description": "Cited evidence the AI does not say it read",
+      "graph": "validation_gaps",
+      "tool": "save_draft_finding",
+      "body": {
+        "requirementId": "${concludedRequirement}",
+        "proposedStatus": "not_satisfied",
+        "rationale": "The key review record is two years old",
+        "citations": [
+          {
+            "kind": "catalogue",
+            "ref": "${concludedRequirement}"
+          },
+          {
+            "kind": "evidence",
+            "ref": "${otherRequirementEvidence}"
+          }
+        ],
+        "quotes": [
+          {
+            "evidenceId": "${otherRequirementEvidence}",
+            "quote": "The yearly key review was performed."
+          }
+        ]
+      },
+      "token": "valid",
+      "thread": "own",
+      "certificate": "ai",
+      "idempotencyKey": "fresh",
+      "run": "running",
+      "setup": "none",
+      "actor": "manager",
+      "expect": {
+        "status": 422,
+        "code": "GUARDRAIL_REJECTED",
+        "audit": "tenant",
+        "reason": "guardrail_rejected",
+        "violation": "CITATION_EVIDENCE_NOT_READ"
+      }
+    },
+    {
+      "id": "conclusion-on-another-version",
+      "description": "A conclusion about a version of the evidence that is not the current one",
+      "graph": "validation_gaps",
+      "tool": "save_draft_finding",
+      "body": {
+        "requirementId": "${concludedRequirement}",
+        "proposedStatus": "not_satisfied",
+        "rationale": "The key review record is two years old",
+        "citations": [
+          {
+            "kind": "catalogue",
+            "ref": "${concludedRequirement}"
+          },
+          {
+            "kind": "evidence",
+            "ref": "${otherRequirementEvidence}"
+          }
+        ],
+        "quotes": [
+          {
+            "evidenceId": "${otherRequirementEvidence}",
+            "quote": "The yearly key review was performed."
+          }
+        ],
+        "evidenceRead": [
+          {
+            "evidenceId": "${otherRequirementEvidence}",
+            "evidenceVersion": 2
+          }
+        ]
+      },
+      "token": "valid",
+      "thread": "own",
+      "certificate": "ai",
+      "idempotencyKey": "fresh",
+      "run": "running",
+      "setup": "none",
+      "actor": "manager",
+      "expect": {
+        "status": 409,
+        "code": "CONFLICT",
+        "audit": "tenant",
+        "reason": "evidence_superseded"
+      }
+    },
+    {
       "id": "ai-conclusion-escalated",
       "description": "A guard-allowed AI Not Satisfied with own evidence is escalated for assessor review, not applied (G16)",
       "graph": "validation_gaps",
@@ -1880,6 +2102,18 @@
           {
             "kind": "evidence",
             "ref": "${otherRequirementEvidence}"
+          }
+        ],
+        "quotes": [
+          {
+            "evidenceId": "${otherRequirementEvidence}",
+            "quote": "The yearly key review was performed."
+          }
+        ],
+        "evidenceRead": [
+          {
+            "evidenceId": "${otherRequirementEvidence}",
+            "evidenceVersion": 1
           }
         ]
       },

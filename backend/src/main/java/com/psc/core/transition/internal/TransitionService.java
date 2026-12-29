@@ -12,6 +12,7 @@ import com.psc.core.transition.ClosureEvidence;
 import com.psc.core.transition.Dimension;
 import com.psc.core.transition.EvidenceFacts;
 import com.psc.core.transition.EvidenceFacts.EvidenceBasis;
+import com.psc.core.transition.RulePreviews;
 import com.psc.core.transition.TestRecords;
 import com.psc.core.transition.Verifications;
 import com.psc.core.transition.VersionLookup.VersionContext;
@@ -55,7 +56,7 @@ import tools.jackson.databind.node.ObjectNode;
  * in the outbox and audit trail in one transaction.
  */
 @Service
-public class TransitionService {
+public class TransitionService implements RulePreviews {
 
   /** Result for the API ({@code TransitionVerdict}). */
   public record Outcome(
@@ -664,6 +665,47 @@ public class TransitionService {
         catalogue.rules(version.packVersionId(), requirementId, "evidence_sufficiency"),
         basis.get(),
         basis.get().evidenceIds());
+  }
+
+  @Override
+  @Transactional(propagation = Propagation.MANDATORY)
+  public List<Preview> preview(VersionContext version, String requirementId, Set<String> types) {
+    Optional<EvidenceBasis> basis = counting(version.versionId(), requirementId);
+    LocalDate today = LocalDate.now(clock.withZone(ZoneOffset.UTC));
+    List<Preview> previews = new ArrayList<>();
+    for (PackCatalogue.Rule rule : catalogue.rules(version.packVersionId(), requirementId)) {
+      if (!types.isEmpty() && !types.contains(rule.ruleType())) {
+        continue;
+      }
+      JsonNode answers = basis.map(EvidenceBasis::facts).orElseGet(json::createObjectNode);
+      Optional<Violation> shortfall = Optional.empty();
+      if (basis.isPresent() && "evidence_sufficiency".equals(rule.ruleType())) {
+        RuleAnswers usable =
+            RuleAnswers.select(
+                json,
+                basis.get(),
+                rule.definition(),
+                validityDays(version),
+                basis.get().evidenceIds(),
+                today);
+        answers = usable.facts();
+        shortfall = usable.shortfall();
+      }
+      ObjectNode facts = json.createObjectNode();
+      facts.set("evidence", answers);
+      previews.add(
+          new Preview(
+              rule.ruleId(),
+              rule.ruleVersion(),
+              rule.ruleType(),
+              shortfall.isPresent()
+                  ? "not_evaluable"
+                  : evaluations
+                      .preview(rule.ruleVersionId(), version.rulesRuntime(), facts)
+                      .asExpected(),
+              shortfall.map(Violation::message).orElse(null)));
+    }
+    return previews;
   }
 
   private boolean sufficient(

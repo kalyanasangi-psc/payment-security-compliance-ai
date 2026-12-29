@@ -255,7 +255,7 @@ class AgentToolApiTest extends ToolListenerIntegrationTest {
     var manager = world.manager;
     String assessment = world.createAssessment(manager);
     UUID evidence =
-        AgentEvidence.accepted(intake, world.tenant.id(), world.owner, assessment, "SDS-1.1");
+        AgentEvidence.keyReview(intake, world.tenant.id(), world.owner, assessment, "SDS-1.1");
     // G1: applicability is resolved (by a person) before any conclusion.
     AssessmentWorld.ok(
         AssessmentWorld.propose(
@@ -277,13 +277,21 @@ class AgentToolApiTest extends ToolListenerIntegrationTest {
                 validation,
                 "save_draft_finding",
                 map(
-                    "requirementId", "SDS-1.1",
-                    "proposedStatus", "satisfied",
-                    "rationale", "Encryption at rest is configured for the data store",
+                    "requirementId",
+                    "SDS-1.1",
+                    "proposedStatus",
+                    "satisfied",
+                    "rationale",
+                    "Encryption at rest is configured for the data store",
                     "citations",
-                        List.of(
-                            map("kind", "catalogue", "ref", "SDS-1.1"),
-                            map("kind", "evidence", "ref", evidence.toString())))),
+                    List.of(
+                        map("kind", "catalogue", "ref", "SDS-1.1"),
+                        map("kind", "evidence", "ref", evidence.toString())),
+                    "quotes",
+                    List.of(
+                        map("evidenceId", evidence.toString(), "quote", AgentEvidence.KEY_REVIEW)),
+                    "evidenceRead",
+                    List.of(map("evidenceId", evidence.toString(), "evidenceVersion", 1)))),
             "platform");
     assertThat(finding.path("verdict").asString()).isEqualTo("downgraded");
     assertThat(finding.path("resultingValue").asString()).isEqualTo("insufficient_evidence");
@@ -327,20 +335,28 @@ class AgentToolApiTest extends ToolListenerIntegrationTest {
         AssessmentWorld.propose(
             world.assessor, assessment, "SDS-1.2", "applicability", "applicable", "In scope"));
     UUID failing =
-        AgentEvidence.accepted(intake, world.tenant.id(), world.owner, assessment, "SDS-1.2");
+        AgentEvidence.keyReview(intake, world.tenant.id(), world.owner, assessment, "SDS-1.2");
     JsonNode conclusion =
         data(
             call(
                 validation,
                 "save_draft_finding",
                 map(
-                    "requirementId", "SDS-1.2",
-                    "proposedStatus", "not_satisfied",
-                    "rationale", "The key review record is two years old",
+                    "requirementId",
+                    "SDS-1.2",
+                    "proposedStatus",
+                    "not_satisfied",
+                    "rationale",
+                    "The key review record is two years old",
                     "citations",
-                        List.of(
-                            map("kind", "catalogue", "ref", "SDS-1.2"),
-                            map("kind", "evidence", "ref", failing.toString())))),
+                    List.of(
+                        map("kind", "catalogue", "ref", "SDS-1.2"),
+                        map("kind", "evidence", "ref", failing.toString())),
+                    "quotes",
+                    List.of(
+                        map("evidenceId", failing.toString(), "quote", AgentEvidence.KEY_REVIEW)),
+                    "evidenceRead",
+                    List.of(map("evidenceId", failing.toString(), "evidenceVersion", 1)))),
             "platform");
     assertThat(conclusion.path("verdict").asString()).isEqualTo("escalated");
     assertThat(conclusion.path("resultingValue").asString()).isEqualTo("assessor_review_required");

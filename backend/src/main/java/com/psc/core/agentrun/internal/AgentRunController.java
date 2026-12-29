@@ -83,6 +83,13 @@ class AgentRunController {
                         pending, runs.start(assessmentId, body.graph(), body.requirementId())))));
   }
 
+  @GetMapping
+  @Authz("listAgentRuns")
+  @Transactional(readOnly = true)
+  public Map<String, Object> listAgentRuns(@PathVariable UUID assessmentId) {
+    return Map.of("items", runs.list(assessmentId));
+  }
+
   @GetMapping("/{runId}")
   @Authz("getAgentRun")
   @Transactional(readOnly = true)

@@ -2,6 +2,8 @@ import { useState } from "react";
 import { Link, useParams } from "react-router";
 import type { Schemas } from "../api/client";
 import { useLoad, useSubmit } from "../api/hooks";
+import { may, useMembership } from "../session";
+import { AiOpinions, useAiResults } from "../ui/ai";
 import { label } from "../ui/labels";
 import { Failure, Load, ScreenTitle, TextArea } from "../ui/parts";
 import { PasskeyForm } from "../ui/PasskeyForm";
@@ -62,7 +64,7 @@ export function Review() {
                 <dt>Due</dt>
                 <dd>{new Date(task.dueAt).toLocaleDateString()}</dd>
               </dl>
-              {["not_applicable_approval", "remediation_closure"].includes(task.kind) && r.details[0] && (
+              {["not_applicable_approval", "remediation_closure", "finding_acceptance", "ai_review_request"].includes(task.kind) && r.details[0] && (
                 <p>
                   <Link to={`${base}/requirements/${encodeId(r.details[0].value)}`}>See the requirement</Link>
                 </p>
@@ -77,6 +79,9 @@ export function Review() {
                   <Link to={`${base}/reports/${encodeId(task.subjectRef)}`}>Read the report</Link>
                 </p>
               )}
+              {byAi(r) && r.details[0]?.name === "requirement" && (
+                <AiReasons assessmentId={encodeId(task.assessmentId)} requirementId={r.details[0].value} />
+              )}
               <State detail={r} />
               <Decide key={task.etag} detail={r} done={reload} />
             </>
@@ -85,6 +90,12 @@ export function Review() {
       </Load>
     </>
   );
+}
+
+/** Both opinions of the AI with their passages, for people who may read the evidence. */
+function AiReasons({ assessmentId, requirementId }: { assessmentId: string; requirementId: string }) {
+  const reads = may(useMembership(), "getEvidenceContent");
+  return <AiOpinions of={useAiResults(assessmentId, requirementId, reads)} />;
 }
 
 const UNKNOWN = "Somebody who is no longer known";
