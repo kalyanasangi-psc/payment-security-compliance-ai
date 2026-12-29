@@ -172,12 +172,19 @@ public class RemediationStore {
   public Set<UUID> failedProof(UUID versionId, String requirementId) {
     return Set.copyOf(
         jdbc.sql(
-                "SELECT l.id FROM (SELECT DISTINCT ON (p.id) p.id, e.kind"
+                "SELECT l.id FROM (SELECT DISTINCT ON (p.id) p.id, e.kind, e.created_at"
                     + " FROM remediation_event e JOIN remediation r ON r.tenant_id = e.tenant_id"
                     + "   AND r.id = e.remediation_id CROSS JOIN unnest(e.evidence_ids) AS p (id)"
                     + " WHERE r.version_id = :v AND r.requirement_id = :r"
                     + "   AND e.kind IN ('accepted', 'rejected')"
-                    + " ORDER BY p.id, e.seq DESC) l WHERE l.kind = 'rejected'")
+                    + " ORDER BY p.id, e.seq DESC) l WHERE l.kind = 'rejected'"
+                    // A newer version, handed in after the decision, is new proof.
+                    + " AND NOT EXISTS (SELECT 1 FROM evidence_record x"
+                    + "   JOIN evidence_version v ON v.tenant_id = x.tenant_id"
+                    + "     AND v.evidence_id = x.id AND v.version_no = x.current_version_no"
+                    + "   JOIN evidence_upload u ON u.tenant_id = v.tenant_id"
+                    + "     AND u.id = v.upload_id"
+                    + "   WHERE x.id = l.id AND u.created_at > l.created_at)")
             .param("v", versionId)
             .param("r", requirementId)
             .query(UUID.class)

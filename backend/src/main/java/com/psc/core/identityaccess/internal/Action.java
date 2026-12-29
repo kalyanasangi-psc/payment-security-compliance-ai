@@ -184,6 +184,7 @@ public enum Action {
   LIST_UPLOADS("listUploads", Access.ROLES, Roles.TENANT, false),
   GET_UPLOAD_STATUS("getUploadStatus", Access.ROLES, Roles.TENANT, false),
   GET_EVIDENCE_RECORD("getEvidenceRecord", Access.ROLES, Roles.TENANT, false),
+  LIST_EVIDENCE_VERSIONS("listEvidenceVersions", Access.ROLES, Roles.TENANT, false),
   // M2: reading cleaned evidence, and answering what it shows (ADR-0025 amendment 2).
   GET_EVIDENCE_CONTENT("getEvidenceContent", Access.ROLES, Roles.EVIDENCE_READERS, false),
   SEARCH_EVIDENCE("searchEvidence", Access.ROLES, Roles.EVIDENCE_READERS, false),
@@ -222,6 +223,21 @@ public enum Action {
           EVIDENCE_CONTRIBUTOR,
           INTERNAL_ASSESSOR),
       false),
+  // M6: connections (ADR-0023 amendment 2). A credential for a customer's system is entered and
+  // removed with a passkey; what is read through it can be planned by whoever may add evidence.
+  LIST_CONNECTION_PROVIDERS(
+      "listConnectionProviders", Access.ROLES, Roles.CONNECTION_READERS, false),
+  LIST_CONNECTIONS("listConnections", Access.ROLES, Roles.CONNECTION_READERS, false),
+  CREATE_CONNECTION("createConnection", Access.ROLES, Set.of(ORG_ADMIN, SECURITY_MANAGER), true),
+  DELETE_CONNECTION("deleteConnection", Access.ROLES, Set.of(ORG_ADMIN, SECURITY_MANAGER), true),
+  SET_CONNECTION_PAUSED(
+      "setConnectionPaused", Access.ROLES, Set.of(ORG_ADMIN, SECURITY_MANAGER), false),
+  VERIFY_CONNECTION("verifyConnection", Access.ROLES, Set.of(ORG_ADMIN, SECURITY_MANAGER), false),
+  LIST_COLLECTION_PLANS("listCollectionPlans", Access.ROLES, Roles.CONNECTION_READERS, false),
+  SAVE_COLLECTION_PLAN("saveCollectionPlan", Access.ROLES, Roles.COLLECTORS, false),
+  DELETE_COLLECTION_PLAN("deleteCollectionPlan", Access.ROLES, Roles.COLLECTORS, false),
+  START_COLLECTION("startCollection", Access.ROLES, Roles.COLLECTORS, false),
+  LIST_COLLECTION_JOBS("listCollectionJobs", Access.ROLES, Roles.CONNECTION_READERS, false),
   // M3: reports, a fixed copy of the results (ADR-0023 amendment 1).
   GENERATE_REPORT(
       "generateReport",
@@ -350,6 +366,21 @@ public enum Action {
             Role.PRODUCT_OWNER,
             Role.INTERNAL_ASSESSOR,
             Role.EXTERNAL_ASSESSOR);
+
+    /** Who may have evidence collected (also {@code connections.internal.CollectionSteps}). */
+    static final Set<Role> COLLECTORS =
+        EnumSet.of(
+            Role.ORG_ADMIN, Role.COMPLIANCE_MANAGER, Role.SECURITY_MANAGER, Role.PRODUCT_OWNER);
+
+    static final Set<Role> CONNECTION_READERS =
+        EnumSet.of(
+            Role.ORG_ADMIN,
+            Role.COMPLIANCE_MANAGER,
+            Role.SECURITY_MANAGER,
+            Role.PRODUCT_OWNER,
+            Role.INTERNAL_ASSESSOR,
+            Role.EXTERNAL_ASSESSOR,
+            Role.READONLY_AUDITOR);
 
     /** Who speaks for the customer about its environment. */
     static final Set<Role> FACT_GIVERS =

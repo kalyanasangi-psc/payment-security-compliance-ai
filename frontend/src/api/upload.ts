@@ -44,7 +44,7 @@ export async function upload(
   assessmentId: string,
   requirementIds: string[],
   idempotencyKey: string,
-  evidenceRequestId?: string,
+  links: { evidenceRequestId?: string; replacesEvidenceId?: string } = {},
 ): Promise<void> {
   const body = {
     assessmentId,
@@ -52,7 +52,7 @@ export async function upload(
     fileName: file.name,
     contentType: typeOf(file),
     sizeBytes: file.size,
-    ...(evidenceRequestId !== undefined && { evidenceRequestId }),
+    ...links,
   };
   let target: Schemas["PresignedUpload"];
   try {

@@ -5,22 +5,17 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.psc.core.identityaccess.internal.listener.AdminListener;
-import com.psc.core.identityaccess.internal.listener.PipelineListener;
 import com.psc.core.shared.dlp.DlpRuleset;
 import com.psc.core.support.AssessmentWorld;
 import com.psc.core.support.Browser;
 import com.psc.core.support.Fixtures;
-import com.psc.core.support.IntegrationTest;
-import com.psc.core.support.Json;
 import com.psc.core.support.Passkey;
 import com.psc.core.support.TestCa;
 import java.io.IOException;
-import java.io.UncheckedIOException;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
-import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.LinkedHashMap;
@@ -31,9 +26,6 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.beans.factory.annotation.Value;
-import org.springframework.test.context.DynamicPropertyRegistry;
-import org.springframework.test.context.DynamicPropertySource;
 import tools.jackson.databind.JsonNode;
 
 /**
@@ -41,55 +33,7 @@ import tools.jackson.databind.JsonNode;
  * a CA generated at run time, certificate-to-identity mapping, identity-to-operation enforcement,
  * one-time transitions, problem codes, audit of every refusal, and listener isolation.
  */
-class PipelineIntakeTest extends IntegrationTest {
-
-  private static final String SCANNER = "CN=psc-scanner,OU=pipeline,O=PSC Test";
-  private static final String PARSER = "CN=psc-parser,OU=pipeline,O=PSC Test";
-  private static final String DLP = "CN=psc-dlp,OU=pipeline,O=PSC Test";
-  private static final String SWEEPER = "CN=psc-sweeper,OU=pipeline,O=PSC Test";
-
-  private static final TestCa CA = TestCa.create("psc-test-pipeline-ca");
-  private static final TestCa ROGUE = TestCa.create("psc-test-rogue-ca");
-  // A scanner certificate revoked in the pipeline CA's CRL (1.7 L4).
-  private static final TestCa.Issued REVOKED_SCANNER = CA.client(SCANNER);
-  private static final Path STORES = stores();
-
-  @DynamicPropertySource
-  static void pipeline(DynamicPropertyRegistry registry) {
-    registry.add("psc.pipeline.port", () -> "0");
-    registry.add("psc.pipeline.trust-store", () -> STORES.resolve("trust.p12").toString());
-    registry.add("psc.pipeline.trust-store-password", () -> TestCa.STORE_PASSWORD);
-    registry.add("psc.pipeline.key-store", () -> STORES.resolve("server.p12").toString());
-    registry.add("psc.pipeline.key-store-password", () -> TestCa.STORE_PASSWORD);
-    registry.add("psc.pipeline.subjects.scanner", () -> SCANNER);
-    registry.add("psc.pipeline.subjects.parser", () -> PARSER);
-    registry.add("psc.pipeline.subjects.dlp", () -> DLP);
-    registry.add("psc.pipeline.subjects.sweeper", () -> SWEEPER);
-    registry.add("psc.pipeline.crl", () -> STORES.resolve("pipeline.crl").toString());
-  }
-
-  private static Path stores() {
-    try {
-      Path dir = Files.createTempDirectory("psc-pipeline-tls");
-      CA.writeTrustStore(dir, "trust");
-      CA.server().write(dir, "server");
-      java.time.Instant now = java.time.Instant.now();
-      CA.writeCrl(
-          dir.resolve("pipeline.crl"),
-          now.minusSeconds(60),
-          now.plus(Duration.ofDays(1)),
-          1,
-          REVOKED_SCANNER.chain()[0]);
-      return dir;
-    } catch (IOException e) {
-      throw new UncheckedIOException(e);
-    }
-  }
-
-  @Value("${local.server.port}")
-  private int port;
-
-  @Autowired private PipelineListener listener;
+class PipelineIntakeTest extends PipelineHttpTest {
 
   @Autowired private AdminListener admin;
 
@@ -116,49 +60,6 @@ class PipelineIntakeTest extends IntegrationTest {
     dlp = new Caller(dlpCert);
   }
 
-  /** An HTTPS client of the pipeline listener presenting one certificate (or none). */
-  private final class Caller {
-    private final HttpClient http;
-
-    Caller(TestCa.Issued certificate) {
-      this.http =
-          HttpClient.newBuilder()
-              .version(HttpClient.Version.HTTP_1_1)
-              .sslContext(TestCa.clientContext(certificate, CA))
-              .connectTimeout(Duration.ofSeconds(10))
-              .build();
-    }
-
-    HttpResponse<String> post(String path, String json) throws IOException, InterruptedException {
-      return http.send(
-          HttpRequest.newBuilder(URI.create("https://localhost:" + listener.port() + path))
-              .header("Content-Type", "application/json")
-              .POST(HttpRequest.BodyPublishers.ofString(json))
-              .build(),
-          HttpResponse.BodyHandlers.ofString());
-    }
-
-    HttpResponse<String> get(String path) throws IOException, InterruptedException {
-      return http.send(
-          HttpRequest.newBuilder(URI.create("https://localhost:" + listener.port() + path))
-              .GET()
-              .build(),
-          HttpResponse.BodyHandlers.ofString());
-    }
-
-    HttpResponse<String> report(UUID uploadId, String stage, Map<String, Object> body)
-        throws IOException, InterruptedException {
-      return post(
-          "/internal/evidence/uploads/" + uploadId + "/" + stage,
-          Passkey.json().writeValueAsString(body));
-    }
-  }
-
-  private static JsonNode status(HttpResponse<String> response, int status) {
-    assertThat(response.statusCode()).as(response.body()).isEqualTo(status);
-    return Json.read(response.body());
-  }
-
   private static javax.net.ssl.TrustManager[] trustCa() throws Exception {
     java.security.KeyStore store = java.security.KeyStore.getInstance("PKCS12");
     store.load(null, null);
@@ -167,14 +68,6 @@ class PipelineIntakeTest extends IntegrationTest {
         javax.net.ssl.TrustManagerFactory.getInstance("PKIX");
     factory.init(store);
     return factory.getTrustManagers();
-  }
-
-  private static Map<String, Object> body(Object... pairs) {
-    Map<String, Object> body = new LinkedHashMap<>();
-    for (int i = 0; i < pairs.length; i += 2) {
-      body.put((String) pairs[i], pairs[i + 1]);
-    }
-    return body;
   }
 
   private static String original(UUID uploadId) {

@@ -89,6 +89,7 @@ class PipelineListenerTest {
         PARSER,
         dlp,
         SWEEPER,
+        "CN=psc-collector,OU=pipeline,O=PSC Test",
         crlFile == null ? "" : crlFile.toString(),
         java.time.Duration.ofHours(1),
         java.time.Duration.ofDays(1));

@@ -82,6 +82,10 @@ class SchedulerSeparationTest {
   private static final String AUDIT_BATCH_JOB =
       "com.psc.core.audit.internal.merkle.AuditBatchJob.run";
 
+  /** Due collections and collectors that disappeared (V35). */
+  private static final String COLLECTION_QUEUE =
+      "com.psc.core.connections.internal.CollectionQueue.run";
+
   private static final Map<String, String> DEFAULT_JOBS =
       Map.ofEntries(
           Map.entry(HOUSEKEEPING, DEFAULT),
@@ -89,6 +93,7 @@ class SchedulerSeparationTest {
           Map.entry(UPLOAD_EXPIRY, DEFAULT),
           Map.entry(UPLOAD_BACKLOG, DEFAULT),
           Map.entry(ADMIN_SESSIONS, DEFAULT),
+          Map.entry(COLLECTION_QUEUE, DEFAULT),
           Map.entry(ROLE_GUARD, ROLE_GUARD_SCHEDULER),
           Map.entry(AGENT_RUN_EXPIRY, AGENT_RUN),
           Map.entry(OUTBOX_RELAY, EVENTS),

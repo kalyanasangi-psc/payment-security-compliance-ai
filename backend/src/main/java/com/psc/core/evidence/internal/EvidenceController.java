@@ -48,7 +48,8 @@ class EvidenceController {
                   "^[A-Za-z0-9][A-Za-z0-9!#$&^_.+-]{0,63}/[A-Za-z0-9][A-Za-z0-9!#$&^_.+-]{0,63}$")
           String contentType,
       @NotNull @Min(1) @Max(MAX_BYTES) Long sizeBytes,
-      UUID evidenceRequestId) {}
+      UUID evidenceRequestId,
+      UUID replacesEvidenceId) {}
 
   private final EvidenceService evidence;
   private final Idempotency idempotency;
@@ -80,7 +81,8 @@ class EvidenceController {
                     body.fileName(),
                     body.contentType(),
                     body.sizeBytes(),
-                    body.evidenceRequestId()));
+                    body.evidenceRequestId(),
+                    body.replacesEvidenceId()));
     return ResponseEntity.status(HttpStatus.CREATED)
         .body(evidence.presigned(evidence.uploadIdOf(stored.getBody())));
   }
@@ -107,5 +109,12 @@ class EvidenceController {
   @Transactional(readOnly = true)
   public JsonNode getEvidenceRecord(@PathVariable UUID evidenceId) {
     return evidence.record(evidenceId);
+  }
+
+  @GetMapping("/evidence/records/{evidenceId}/versions")
+  @Authz("listEvidenceVersions")
+  @Transactional(readOnly = true)
+  public EvidenceService.History listEvidenceVersions(@PathVariable UUID evidenceId) {
+    return evidence.history(evidenceId);
   }
 }

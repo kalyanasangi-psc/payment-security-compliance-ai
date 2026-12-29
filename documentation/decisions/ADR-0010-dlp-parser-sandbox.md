@@ -594,3 +594,12 @@ Compliance managers, security managers, product owners and assessors may open th
 ## Note — Rule set 1.1.0 (2026-12-29)
 
 The rules `pin.clear` and `cvv.keyword` also find values in sentences ("my PIN is …"), because people now type into a chat. Core applies every rule, not only those for logs, to text a person typed before it is stored (`DlpRuleset.clean`); there a run of 20 or more hexadecimal digits is removed whole. It also looks there for PINs and passwords in looser sentences; these patterns find too much to decide about whole files.
+
+## Amendment 19 — Origin and versions of evidence (approved 2026-12-29)
+
+Approved with the M6 plan.
+
+- **Origin.** An upload comes from a person or from a collection job. Core sets trust level, method and source from that, never from what a caller reports: a person's file is `T2_manual_upload`, also if it is a scanner's report; what a job fetched is `T3_automated_scanner` or `T4_direct_system_api`. The database accepts T3 and T4 only with a job of the same company and with the trust level Core recorded for that job.
+- **Versions.** A new collection makes the next version of the same evidence; a file can replace an uploaded one. Collected evidence cannot be replaced by a file. Only the current version counts. What people recorded about an earlier one stays readable. Nothing changes a conclusion silently: completing the assessment is refused until it is made again.
+- **Nothing new.** A scheduled run that reads the same content makes no new version and only notes the time. A run a person started always makes one.
+- **Who took part.** Whoever connected the system, planned or started the collection counts as a contributor of that evidence and cannot judge it.

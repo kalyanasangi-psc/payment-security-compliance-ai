@@ -1,5 +1,6 @@
 package com.psc.core.shared.security;
 
+import com.psc.core.shared.persistence.CollectionJobTenants;
 import com.psc.core.shared.persistence.EventMessageTenants;
 import com.psc.core.shared.persistence.UploadTenants;
 import java.util.Objects;
@@ -12,18 +13,21 @@ import org.springframework.transaction.support.TransactionSynchronizationManager
 /**
  * Narrow system bindings for work that has no signed-in user (ADR-0010 amendment 2). The tenant
  * always comes from a server-side record, never from the caller; the bound context has no user, no
- * membership and no roles. Only {@code evidence.internal} and {@code shared.events} (the event
- * consumers, V21) may use this class (ArchUnit).
+ * membership and no roles. Only {@code evidence.internal}, {@code connections.internal} (collection
+ * jobs, V35) and {@code shared.events} (the event consumers, V21) may use this class (ArchUnit).
  */
 @Component
 public final class SystemContext {
 
   private final UploadTenants uploads;
   private final EventMessageTenants events;
+  private final CollectionJobTenants jobs;
 
-  public SystemContext(UploadTenants uploads, EventMessageTenants events) {
+  public SystemContext(
+      UploadTenants uploads, EventMessageTenants events, CollectionJobTenants jobs) {
     this.uploads = uploads;
     this.events = events;
+    this.jobs = jobs;
   }
 
   /**
@@ -40,6 +44,25 @@ public final class SystemContext {
       throw new IllegalStateException("a system binding cannot start inside a transaction");
     }
     Optional<UUID> tenant = events.tenantOf(queue, messageId, receipt);
+    if (tenant.isEmpty()) {
+      return Optional.empty();
+    }
+    return Optional.of(
+        Objects.requireNonNull(TenantContextHolder.callInTenant(tenant.get(), work), "result"));
+  }
+
+  /**
+   * Runs {@code work} in the tenant recorded on a collection job the caller holds (its lease).
+   * Returns empty, without running the work, for another lease or a tenant that is not active.
+   * Refuses to run inside an open transaction (fail closed).
+   */
+  public <T> Optional<T> forCollectionJob(UUID jobId, UUID lease, Supplier<T> work) {
+    Objects.requireNonNull(jobId, "jobId");
+    Objects.requireNonNull(lease, "lease");
+    if (TransactionSynchronizationManager.isActualTransactionActive()) {
+      throw new IllegalStateException("a system binding cannot start inside a transaction");
+    }
+    Optional<UUID> tenant = jobs.tenantOf(jobId, lease);
     if (tenant.isEmpty()) {
       return Optional.empty();
     }

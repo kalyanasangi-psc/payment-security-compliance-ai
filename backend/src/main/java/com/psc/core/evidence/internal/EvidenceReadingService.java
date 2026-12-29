@@ -330,7 +330,7 @@ class EvidenceReadingService {
               item.versionNo(),
               item.fileName(),
               item.trustLevel(),
-              me.equals(item.collectedBy()),
+              me.equals(item.collectedBy()) || me.equals(item.connectedBy()),
               item.createdAt().toInstant().toString(),
               repair.isEmpty() || repair.get().counts(item.evidenceId(), item.createdAt()),
               readings.stream()
@@ -370,7 +370,7 @@ class EvidenceReadingService {
     if (versions.lockShared(version.versionId())) {
       throw ApiException.conflict("VERSION_IMMUTABLE", "The assessment version is closed");
     }
-    if (me.equals(source.collectedBy())) {
+    if (source.contributedBy(me)) {
       audit.recordIndependently(
           "recordEvidenceFacts",
           AuditOutcome.DENIED,

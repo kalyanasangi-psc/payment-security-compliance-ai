@@ -16,13 +16,13 @@ an `x-authz` action. `AuthzContractTest` and `ModuleBoundaryTest` enforce this c
 | Server certificate | `psc.pipeline.key-store` (PKCS12, exactly one private key) and `psc.pipeline.key-store-password` |
 | Client CA | `psc.pipeline.trust-store` (PKCS12 holding **exactly one** CA certificate with keyCertSign, no keys) and `psc.pipeline.trust-store-password` |
 | Limits | 16 worker threads, 64 connections, accept queue 16, 5 s connection and keep-alive timeouts; TLS sessions resumable for 300 s (cache 1,000) |
-| Identities | `psc.pipeline.subjects.scanner`, `.parser`, `.dlp`, `.sweeper`: one exact X.500 subject each, all distinct |
+| Identities | `psc.pipeline.subjects.scanner`, `.parser`, `.dlp`, `.sweeper`, `.collector`: one exact X.500 subject each, all distinct |
 | Paths | only `/internal/**` on this port; every other path is 404 here, and `/internal/**` is 404 on the customer and admin listeners (including encoded, case, `//` and `;param` variants) |
 | Session, cookies, CSRF | none (stateless; callers are services, never browsers) |
 | Body | `Content-Type: application/json`, `Content-Length` required, at most 64 KiB; unknown fields are rejected |
 
 Outside the `local` and `test` profiles Core **refuses to start** without the trust store, key store,
-both store passwords (a password-less PKCS12 store skips its integrity check) and all four subjects. In `local`/`test` the listener is off unless the trust store is configured.
+both store passwords (a password-less PKCS12 store skips its integrity check) and all five subjects. In `local`/`test` the listener is off unless the trust store is configured.
 
 ### Client certificate verification
 
@@ -220,6 +220,18 @@ audited as platform events, and so is every claim that hands out work (`evidence
 Core itself fails an upload that has no outcome 12 hours after its creation (`evidenceUploadFailed`, `raisedBy: system`);
 later stage reports get `UPLOAD_TERMINAL`.
 
+### The collector's operations (ADR-0023 amendment 2)
+
+| Operation | Request body | Response (200) |
+| --- | --- | --- |
+| `POST /internal/collections/claim` | `{}` | `{"jobId", "lease", "assignment": {"provider", "baseUrl", "resource", "capability", "credential"}}`, all null if there is none. `capability` is null for a check of the connection. This is the only answer that carries a credential; it is never logged |
+| `POST /internal/collections/{jobId}/result` | `{"lease", "sha256", "sizeBytes", "notRead", "collectorVersion"}` | `{"fields": {…}}`, the signed form for the file, or null if it says nothing new. The same report again gives a new form for the same upload |
+| `POST /internal/collections/{jobId}/checked` | `{"lease", "collectorVersion"}` | the connection works |
+| `POST /internal/collections/{jobId}/failed` | `{"lease", "reason"}` | `reason`: `access_refused`, `not_found`, `rate_limited`, `source_unavailable`, `address_forbidden`, `unexpected_answer`, `too_large`, `upload_failed`, `internal_error` |
+
+A call with another lease, or after the job ended, is refused with 409 `JOB_ENDED`. The file itself is then reported by
+scanner, parser and DLP like every upload. The scanner's report must fit the checksum the collector announced.
+
 ## 3. Identity-to-operation matrix
 
 | Identity | received | scanned | parsed | accepted | rejected | failed |
@@ -229,7 +241,7 @@ later stage reports get `UPLOAD_TERMINAL`.
 | dlp | – | – | – | yes | yes, `stage: "dlp"` only | yes |
 | sweeper | – | – | – | – | – | – |
 
-Only the sweeper may call `cleanups/claim` and `cleaned`.
+Only the sweeper may call `cleanups/claim` and `cleaned`, only the collector the operations under `/internal/collections`.
 
 A scan rejection is reported by the scanner through `scanned` with `verdict: "rejected"`, never
 through `rejected`. Any other combination is refused with `403 PIPELINE_IDENTITY_NOT_PERMITTED` and

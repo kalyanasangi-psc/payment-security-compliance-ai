@@ -105,15 +105,16 @@ class ModuleBoundaryTest {
           .because("tenant context comes only from authenticated sessions (ADR-0008)");
 
   /**
-   * Only the evidence module's internals and the event dispatcher use the system binding (ADR-0010
-   * amendment 2; V21): it binds a tenant taken from an upload or queued-event row, with no user and
-   * no roles.
+   * Only the evidence and connections modules' internals and the event dispatcher use the system
+   * binding (ADR-0010 amendment 2; V21): it binds a tenant taken from an upload or queued-event
+   * row, with no user and no roles.
    */
   @ArchTest
-  static final ArchRule onlyEvidenceInternalsUseTheSystemContext =
+  static final ArchRule onlyPipelineAdaptersUseTheSystemContext =
       noClasses()
           .that()
-          .resideOutsideOfPackages("com.psc.core.evidence.internal..")
+          .resideOutsideOfPackages(
+              "com.psc.core.evidence.internal..", "com.psc.core.connections.internal..")
           .and()
           .doNotHaveFullyQualifiedName("com.psc.core.shared.events.EventDispatcher")
           .and()
@@ -152,6 +153,19 @@ class ModuleBoundaryTest {
           .dependOnClassesThat()
           .haveFullyQualifiedName("com.psc.core.shared.persistence.EventMessageTenants")
           .because("event_message_tenant is the only cross-tenant read for event consumers");
+
+  /** The tenant of a collection job (V35) is looked up only by the system binding. */
+  @ArchTest
+  static final ArchRule onlySystemContextLooksUpCollectionJobTenants =
+      noClasses()
+          .that()
+          .doNotHaveFullyQualifiedName("com.psc.core.shared.security.SystemContext")
+          .and()
+          .doNotHaveFullyQualifiedName("com.psc.core.shared.persistence.CollectionJobTenants")
+          .should()
+          .dependOnClassesThat()
+          .haveFullyQualifiedName("com.psc.core.shared.persistence.CollectionJobTenants")
+          .because("collection_job_tenant needs the job's lease");
 
   /** The cross-tenant upload lookup is reached only through the system binding. */
   @ArchTest
@@ -231,7 +245,8 @@ class ModuleBoundaryTest {
           .should()
           .beDeclaredInClassesThat()
           .haveNameMatching(
-              "com\\.psc\\.core\\.evidence\\.internal\\.Pipeline(Intake|Cleanup)Controller")
+              "com\\.psc\\.core\\.(evidence\\.internal\\.Pipeline(Intake|Cleanup)"
+                  + "|connections\\.internal\\.PipelineCollection)Controller")
           .andShould()
           .notBeAnnotatedWith(com.psc.core.shared.security.Authz.class)
           .because("internal pipeline endpoints are an explicit, reviewed carve-out (1.5c)");

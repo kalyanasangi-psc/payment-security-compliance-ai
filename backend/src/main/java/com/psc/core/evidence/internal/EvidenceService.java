@@ -93,19 +93,21 @@ class EvidenceService {
       String fileName,
       String contentType,
       long sizeBytes,
-      UUID evidenceRequestId) {
+      UUID evidenceRequestId,
+      UUID replacesEvidenceId) {
     TenantContext context = TenantContextHolder.require();
     UUID me = context.userId().orElseThrow(ApiException::unauthorized);
     VersionContext version = visible(versions.current(assessmentId).orElse(null));
     if (version.immutable()) {
       throw ApiException.conflict("VERSION_IMMUTABLE", "The assessment version is closed");
     }
-    List<String> requirements = List.copyOf(new java.util.LinkedHashSet<>(requirementIds));
+    if (replacesEvidenceId != null) {
+      requireReplaceable(replacesEvidenceId, assessmentId, context, me);
+    }
+    List<String> requirements = covering(requirementIds, replacesEvidenceId, version);
     List<Map<String, String>> unknown = new ArrayList<>();
     for (String requirementId : requirements) {
-      // requirementExists re-verifies the pinned pack version (ADR-0033 amendment 2).
-      if (!catalogue.requirementExists(version.packVersionId(), requirementId)
-          || !transitions.tracks(version.versionId(), requirementId)) {
+      if (!assessed(version, requirementId)) {
         unknown.add(
             Map.of(
                 "code",
@@ -142,7 +144,9 @@ class EvidenceService {
             contentType,
             sizeBytes,
             objectKey,
-            evidenceRequestId));
+            evidenceRequestId,
+            null,
+            replacesEvidenceId));
     Map<String, String> details = new LinkedHashMap<>();
     details.put("assessmentId", assessmentId.toString());
     details.put("versionId", version.versionId().toString());
@@ -150,9 +154,45 @@ class EvidenceService {
     if (evidenceRequestId != null) {
       details.put("evidenceRequestId", evidenceRequestId.toString());
     }
+    if (replacesEvidenceId != null) {
+      details.put("replacesEvidenceId", replacesEvidenceId.toString());
+    }
     audit.record(
         "createUpload", AuditOutcome.SUCCESS, "evidence_upload", uploadId.toString(), details);
     return Map.of("uploadId", uploadId.toString());
+  }
+
+  boolean assessed(VersionContext version, String requirementId) {
+    // requirementExists re-verifies the pinned pack version (ADR-0033 amendment 2).
+    return catalogue.requirementExists(version.packVersionId(), requirementId)
+        && transitions.tracks(version.versionId(), requirementId);
+  }
+
+  /** A newer version belongs at least to every requirement the present one belongs to. */
+  List<String> covering(List<String> requirementIds, UUID replaces, VersionContext version) {
+    Set<String> all = new java.util.LinkedHashSet<>(requirementIds);
+    if (replaces != null) {
+      store.replaceable(replaces).orElseThrow(ApiException::notFound).requirementIds().stream()
+          .filter(id -> assessed(version, id))
+          .forEach(all::add);
+    }
+    return List.copyOf(all);
+  }
+
+  private void requireReplaceable(
+      UUID evidenceId, UUID assessmentId, TenantContext context, UUID me) {
+    EvidenceStore.Replaceable current =
+        store
+            .replaceable(evidenceId)
+            .filter(r -> r.assessmentId().equals(assessmentId))
+            .filter(r -> !onlyContributes(context) || store.contributed(evidenceId, me))
+            .orElseThrow(ApiException::notFound);
+    // Its next version would be trusted less, and the next collection would replace that one again.
+    if ("automatic".equals(current.collectionMethod())) {
+      throw ApiException.conflict(
+          "EVIDENCE_IS_COLLECTED",
+          "This evidence is collected; start the collection again instead");
+    }
   }
 
   /** The upload id of a stored or fresh createUpload result. */
@@ -196,7 +236,10 @@ class EvidenceService {
       UUID evidenceId,
       UUID uploadedBy,
       boolean uploadedByMe,
-      String createdAt) {
+      String createdAt,
+      boolean collected,
+      Integer evidenceVersion,
+      boolean replaced) {
 
     UploadView {
       requirementIds = List.copyOf(requirementIds);
@@ -242,9 +285,51 @@ class EvidenceService {
                     u.evidenceId(),
                     u.uploadedBy(),
                     u.uploadedBy().equals(me),
-                    u.createdAt().toInstant().toString()))
+                    u.createdAt().toInstant().toString(),
+                    u.collected(),
+                    u.evidenceVersion(),
+                    u.replaced()))
             .toList(),
         next);
+  }
+
+  /** One version in the history of a piece of evidence. */
+  record VersionView(
+      int evidenceVersion,
+      boolean current,
+      String fileName,
+      String sourceSystem,
+      String collectionMethod,
+      String trustLevel,
+      boolean contributedByMe,
+      String acceptedAt) {}
+
+  record History(List<VersionView> items) {
+
+    History {
+      items = List.copyOf(items);
+    }
+  }
+
+  /** Where every version of a piece of evidence came from, newest first; without its content. */
+  @Transactional(propagation = Propagation.MANDATORY)
+  History history(UUID evidenceId) {
+    CurrentVersion current = store.current(evidenceId).orElseThrow(ApiException::notFound);
+    visible(versions.current(current.assessmentId()).orElse(null));
+    UUID me = TenantContextHolder.require().userId().orElseThrow(ApiException::unauthorized);
+    return new History(
+        store.history(evidenceId).stream()
+            .map(v ->
+                new VersionView(
+                    v.versionNo(),
+                    v.current(),
+                    v.fileName(),
+                    v.sourceSystem(),
+                    v.collectionMethod(),
+                    v.trustLevel(),
+                    v.uploadedBy().equals(me),
+                    v.createdAt().toInstant().toString()))
+            .toList());
   }
 
   /** Whether the member has no other role than evidence contributor. */

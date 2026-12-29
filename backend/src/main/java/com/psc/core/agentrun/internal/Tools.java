@@ -324,6 +324,7 @@ class Tools {
                 query(c),
                 c.input().path("k").asInt(DEFAULT_FOUND))
             .stream()
+            .filter(p -> !records.staysHere(p.evidenceId()))
             .map(p ->
                 Map.<String, Object>of(
                     "evidenceId", p.evidenceId().toString(),

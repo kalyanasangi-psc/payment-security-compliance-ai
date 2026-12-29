@@ -145,6 +145,7 @@ psc:
       parser: ${PSC_PIPELINE_SUBJECT_PARSER:}
       dlp: ${PSC_PIPELINE_SUBJECT_DLP:}
       sweeper: ${PSC_PIPELINE_SUBJECT_SWEEPER:}
+      collector: ${PSC_PIPELINE_SUBJECT_COLLECTOR:}
     # CRL issued by the pipeline CA (DER file kept current by the deployment); revoked client
     # certificates are refused. Required outside local/test (1.7 L4).
     crl: ${PSC_PIPELINE_CRL:}
@@ -221,6 +222,13 @@ psc:
     assessments: ${PSC_QUOTA_ASSESSMENTS:50}
     requests-per-minute-person: ${PSC_QUOTA_REQUESTS_PER_MINUTE_PERSON:600}
     requests-per-minute-company: ${PSC_QUOTA_REQUESTS_PER_MINUTE_COMPANY:3000}
+  # Collecting evidence from connected systems (V35, ADR-0023 amendment 2). Off: nothing is queued or
+  # handed out. Practice servers: http://127.0.0.1:<port>, only with the local or test profile.
+  collection:
+    enabled: ${PSC_COLLECTION_ENABLED:true}
+    practice:
+      github: ${PSC_COLLECTION_PRACTICE_GITHUB:}
+      jenkins: ${PSC_COLLECTION_PRACTICE_JENKINS:}
   # Evidence that never became searchable is announced again (V34).
   search:
     sweep-initial-delay: ${PSC_SEARCH_SWEEP_INITIAL_DELAY:PT5M}

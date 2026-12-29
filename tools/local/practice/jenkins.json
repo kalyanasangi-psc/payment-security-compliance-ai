@@ -1,0 +1,69 @@
+{
+ "/job/demo-shop/api/json": {
+  "name": "demo-shop",
+  "jobs": [
+   {
+    "name": "build",
+    "_class": "org.jenkinsci.plugins.workflow.job.WorkflowJob",
+    "disabled": false,
+    "lastCompletedBuild": {
+     "number": 41,
+     "result": "SUCCESS",
+     "timestamp": 1798459200000
+    }
+   },
+   {
+    "name": "nightly-scan",
+    "_class": "org.jenkinsci.plugins.workflow.job.WorkflowJob",
+    "disabled": false,
+    "lastCompletedBuild": {
+     "number": 7,
+     "result": "UNSTABLE",
+     "timestamp": 1798459200000
+    }
+   },
+   {
+    "name": "old-deploy",
+    "_class": "hudson.model.FreeStyleProject",
+    "disabled": true,
+    "lastCompletedBuild": null
+   }
+  ]
+ },
+ "/job/demo-shop/job/build/lastCompletedBuild/wfapi/describe": {
+  "stages": [
+   {
+    "name": "Checkout",
+    "status": "SUCCESS"
+   },
+   {
+    "name": "Unit tests",
+    "status": "SUCCESS"
+   },
+   {
+    "name": "Static analysis",
+    "status": "SUCCESS"
+   },
+   {
+    "name": "Dependency check",
+    "status": "SUCCESS"
+   },
+   {
+    "name": "Publish",
+    "status": "SUCCESS"
+   }
+  ]
+ },
+ "/job/demo-shop/job/nightly-scan/lastCompletedBuild/wfapi/describe": {
+  "stages": [
+   {
+    "name": "Checkout",
+    "status": "SUCCESS"
+   },
+   {
+    "name": "Image scan",
+    "status": "SUCCESS"
+   }
+  ]
+ }
+}

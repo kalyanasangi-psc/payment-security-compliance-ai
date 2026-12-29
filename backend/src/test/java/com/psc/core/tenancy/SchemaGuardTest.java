@@ -334,6 +334,12 @@ class SchemaGuardTest extends IntegrationTest {
             "evidence_provenance_facts",
             // The sweep for stuck uploads (V25, ADR-0010 amendment 10): a trigger function; the
             // others return ids, quarantine keys or aggregates.
+            // Collection jobs (V35): counts, a job id with its lease, and the tenant id for a held
+            // job.
+            "queue_due_collections",
+            "claim_collection_job",
+            "collection_job_tenant",
+            "expire_collection_jobs",
             "owe_upload_cleanup",
             "fail_overdue_uploads",
             "claim_upload_cleanups",

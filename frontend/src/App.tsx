@@ -9,6 +9,7 @@ import { Assessment } from "./screens/Assessment";
 import { AssessmentLayout } from "./screens/AssessmentLayout";
 import { Assessments } from "./screens/Assessments";
 import { Companies } from "./screens/Companies";
+import { Connections, OneConnection } from "./screens/Connections";
 import { Evidence } from "./screens/Evidence";
 import { EvidenceRecord } from "./screens/EvidenceRecord";
 import { Facts } from "./screens/Facts";
@@ -126,6 +127,7 @@ function SignedIn({ onSignedOut }: { onSignedOut: () => void }) {
           <Route path="organizations/:organizationId" element={<OrganizationLayout />}>
             <Route index element={<Assessments />} />
             <Route path="products" element={<Products />} />
+            <Route path="products/:productId/connections" element={<Connections />} />
             <Route path="assessments/new" element={<NewAssessment />} />
             <Route path="assessments/:assessmentId" element={<AssessmentLayout />}>
               <Route index element={<Assessment />} />
@@ -148,6 +150,7 @@ function SignedIn({ onSignedOut }: { onSignedOut: () => void }) {
               <Route path="reports/:reportId" element={<Report />} />
             </Route>
           </Route>
+          <Route path="connections/:connectionId" element={<OneConnection />} />
           <Route path="reviews" element={<Reviews />} />
           <Route path="reviews/:reviewId" element={<Review />} />
           <Route path="search" element={<CompanySearch />} />

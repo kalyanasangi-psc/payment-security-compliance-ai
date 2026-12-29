@@ -27,7 +27,14 @@ public class ReadingStore {
       int versionNo,
       String objectKey,
       String sha256,
-      UUID collectedBy) {}
+      UUID collectedBy,
+      UUID connectedBy) {
+
+    /** Whoever had it collected or gave the access does not record what it shows. */
+    public boolean contributedBy(UUID user) {
+      return user.equals(collectedBy) || user.equals(connectedBy);
+    }
+  }
 
   /** Evidence of a requirement, current versions only. */
   public record Item(
@@ -37,6 +44,7 @@ public class ReadingStore {
       String fileName,
       String trustLevel,
       UUID collectedBy,
+      UUID connectedBy,
       OffsetDateTime createdAt) {}
 
   /** A reading to store. */
@@ -84,6 +92,13 @@ public class ReadingStore {
     }
   }
 
+  /** Joins version {@code v} to the connection {@code c} it was collected through, if any. */
+  static final String CONNECTION =
+      " LEFT JOIN evidence_upload cu ON cu.tenant_id = v.tenant_id AND cu.id = v.upload_id"
+          + " LEFT JOIN evidence_collection_job cj ON cj.tenant_id = cu.tenant_id"
+          + "   AND cj.id = cu.collection_job_id"
+          + " LEFT JOIN connection c ON c.tenant_id = cj.tenant_id AND c.id = cj.connection_id";
+
   private final TenantJdbc jdbc;
 
   ReadingStore(TenantJdbc jdbc) {
@@ -93,9 +108,10 @@ public class ReadingStore {
   public Optional<Source> source(UUID evidenceId) {
     return jdbc.sql(
             "SELECT r.id, r.assessment_id, v.id AS version_id, v.version_no, v.object_key,"
-                + " v.integrity_sha256, v.collected_by FROM evidence_record r"
-                + " JOIN evidence_version v ON v.tenant_id = r.tenant_id"
+                + " v.integrity_sha256, v.collected_by, c.created_by AS connected_by"
+                + " FROM evidence_record r JOIN evidence_version v ON v.tenant_id = r.tenant_id"
                 + " AND v.evidence_id = r.id AND v.version_no = r.current_version_no"
+                + CONNECTION
                 + " WHERE r.id = :id")
         .param("id", evidenceId)
         .query((rs, n) ->
@@ -106,7 +122,8 @@ public class ReadingStore {
                 rs.getInt("version_no"),
                 rs.getString("object_key"),
                 rs.getString("integrity_sha256"),
-                rs.getObject("collected_by", UUID.class)))
+                rs.getObject("collected_by", UUID.class),
+                rs.getObject("connected_by", UUID.class)))
         .optional();
   }
 
@@ -124,12 +141,13 @@ public class ReadingStore {
   public List<Item> evidence(UUID versionId, String requirementId) {
     return jdbc.sql(
             "SELECT v.evidence_id, v.id, v.version_no, u.file_name, v.trust_level, v.collected_by,"
-                + " v.created_at FROM evidence_mapping m"
+                + " c.created_by AS connected_by, v.created_at FROM evidence_mapping m"
                 + " JOIN evidence_version v ON v.tenant_id = m.tenant_id"
                 + "   AND v.id = m.evidence_version_id"
                 + " JOIN evidence_record r ON r.tenant_id = v.tenant_id AND r.id = v.evidence_id"
                 + "   AND r.current_version_no = v.version_no"
                 + " JOIN evidence_upload u ON u.tenant_id = v.tenant_id AND u.id = v.upload_id"
+                + CONNECTION
                 + " WHERE m.version_id = :v AND m.requirement_id = :r"
                 + " ORDER BY v.created_at DESC, v.id")
         .param("v", versionId)
@@ -142,6 +160,7 @@ public class ReadingStore {
                 rs.getString("file_name"),
                 rs.getString("trust_level"),
                 rs.getObject("collected_by", UUID.class),
+                rs.getObject("connected_by", UUID.class),
                 rs.getObject("created_at", OffsetDateTime.class)))
         .list();
   }

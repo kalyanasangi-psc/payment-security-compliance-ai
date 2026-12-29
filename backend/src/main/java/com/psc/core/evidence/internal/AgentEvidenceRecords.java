@@ -9,6 +9,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
@@ -23,8 +24,16 @@ class AgentEvidenceRecords implements EvidenceRecords, EvidenceTexts {
   private final EvidenceService evidence;
   private final EvidenceReadingService readings;
 
+  /** A real model answers, so only invented data may be given to it (ADR-0023 amendment 2). */
+  private final boolean realModel;
+
   AgentEvidenceRecords(
-      EvidenceStore store, EvidenceService evidence, EvidenceReadingService readings) {
+      EvidenceStore store,
+      EvidenceService evidence,
+      EvidenceReadingService readings,
+      @Value("${psc.agent-runtime.mode:}") String mode) {
+    // Unless the start says otherwise, a connected AI service counts as one with a real model.
+    this.realModel = !"simulated".equals(mode);
     this.readings = readings;
     this.store = store;
     this.evidence = evidence;
@@ -40,6 +49,9 @@ class AgentEvidenceRecords implements EvidenceRecords, EvidenceTexts {
     try {
       ObjectNode view = (ObjectNode) evidence.record(evidenceId);
       view.remove("tenantId");
+      if (staysHere(evidenceId)) {
+        view.remove("sourceResource");
+      }
       return Optional.of(view);
     } catch (ApiException e) {
       // Outside the bound product scope: absent.
@@ -55,7 +67,16 @@ class AgentEvidenceRecords implements EvidenceRecords, EvidenceTexts {
 
   @Override
   @Transactional(propagation = Propagation.MANDATORY)
+  public boolean staysHere(UUID evidenceId) {
+    return realModel && store.fromRealSystem(evidenceId);
+  }
+
+  @Override
+  @Transactional(propagation = Propagation.MANDATORY)
   public TextPage text(UUID evidenceId, UUID assessmentId, int page) {
+    if (staysHere(evidenceId)) {
+      throw ApiException.conflict("CONFLICT", "This evidence is not given to the AI");
+    }
     return readings.textForAgent(evidenceId, assessmentId, page);
   }
 
