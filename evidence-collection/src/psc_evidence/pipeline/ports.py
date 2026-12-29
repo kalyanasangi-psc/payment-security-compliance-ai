@@ -12,7 +12,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
 from enum import StrEnum
-from typing import BinaryIO, Protocol
+from typing import Any, BinaryIO, Protocol
 from uuid import UUID
 
 # Machine reason codes, as Core validates them (IntakeSteps.REASON).
@@ -242,6 +242,8 @@ class Cleaned:
     # SHA-256 of the intermediate bytes the DLP stage read (wire: inputSha256); Core compares it
     # with the intermediateSha256 reported by parsed (INPUT_HASH_MISMATCH).
     input_sha256: str | None = None
+    # Findings of scanner reports in the file, read from the cleaned document (scans.reports).
+    scan_reports: tuple[dict[str, Any], ...] = ()
 
 
 @dataclass(frozen=True, slots=True)

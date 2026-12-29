@@ -235,6 +235,7 @@ class IntakeSteps {
             origin.method(),
             u.uploadedBy(),
             json.writeValueAsString(provenance(u, cleaned))));
+    store.insertScans(versionRowId, cleaned.scanReports(), json);
     if (replaces) {
       store.advanceRecord(evidenceId, versionNo);
     }

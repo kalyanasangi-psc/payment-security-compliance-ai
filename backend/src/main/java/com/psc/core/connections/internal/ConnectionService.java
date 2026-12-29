@@ -232,6 +232,19 @@ class ConnectionService {
     if (!unknown.isEmpty()) {
       throw ApiException.rejected("Unknown requirements", unknown);
     }
+    List<Map<String, String>> refused =
+        evidence.notAccepted(assessmentId, requirements, connection.provider()).stream()
+            .sorted()
+            .map(id ->
+                Map.of(
+                    "code",
+                    "SOURCE_NOT_ACCEPTED",
+                    "message",
+                    "The compliance pack accepts no evidence from this system for " + id))
+            .toList();
+    if (!refused.isEmpty()) {
+      throw ApiException.rejected("Source not accepted", refused);
+    }
     UUID plan =
         store.savePlan(connectionId, assessmentId, capability, requirements, schedule, me());
     record(

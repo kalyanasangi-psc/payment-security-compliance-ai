@@ -84,7 +84,9 @@ class TransitionReviewOutcomesTest {
             versions,
             store,
             mock(com.psc.core.packregistry.PackCatalogue.class),
-            mock(com.psc.core.transition.ClosureEvidence.class))
+            mock(com.psc.core.transition.ClosureEvidence.class),
+            mock(com.psc.core.transition.EvidenceFacts.class),
+            mock(com.psc.core.transition.Verifications.class))
         .apply(task, true, "Approved", UUID.randomUUID());
 
     ArgumentCaptor<Proposal> proposal = ArgumentCaptor.forClass(Proposal.class);

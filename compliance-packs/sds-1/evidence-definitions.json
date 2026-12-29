@@ -1,7 +1,7 @@
 {
   "schemaVersion": "1.0",
   "packId": "sds-1",
-  "packVersion": "0.5.0",
+  "packVersion": "0.6.0",
   "definitions": [
     {
       "definitionId": "SDS-EV-ENC",
@@ -81,6 +81,190 @@
       "coverage": "per_environment",
       "validityDays": 365,
       "minTrustLevel": "T2_manual_upload",
+      "humanReview": {
+        "required": true,
+        "reviewerRole": "internal_assessor"
+      },
+      "preparationAssistAllowed": false
+    },
+    {
+      "definitionId": "SDS-EV-RULES",
+      "factKey": "change_rules",
+      "questions": [
+        {
+          "fact": "approval_required",
+          "type": "boolean",
+          "text": "Must somebody other than the author approve every change?"
+        }
+      ],
+      "title": "Rules for code changes",
+      "requirementIds": [
+        "SDS-2.1"
+      ],
+      "testingProcedureIds": [
+        "SDS-2.1.a"
+      ],
+      "evidenceType": "configuration",
+      "acceptableSources": [
+        "github"
+      ],
+      "targetComponentTypes": [
+        "code_repository"
+      ],
+      "collectionMethods": [
+        "automatic"
+      ],
+      "collectorMappings": [
+        {
+          "provider": "github",
+          "capability": "github.branch_protection",
+          "answers": [
+            {
+              "fact": "approval_required",
+              "field": "approvalByOthersRequired"
+            }
+          ]
+        }
+      ],
+      "frequency": "quarterly",
+      "coverage": "all_in_scope_components",
+      "validityDays": 90,
+      "minTrustLevel": "T4_direct_system_api",
+      "humanReview": {
+        "required": true,
+        "reviewerRole": "internal_assessor"
+      },
+      "preparationAssistAllowed": false
+    },
+    {
+      "definitionId": "SDS-EV-CHANGES",
+      "factKey": "merged_changes",
+      "questions": [
+        {
+          "fact": "without_approval",
+          "type": "integer",
+          "text": "How many of the latest merged changes did nobody else approve?"
+        }
+      ],
+      "title": "Latest code changes",
+      "requirementIds": [
+        "SDS-2.1"
+      ],
+      "testingProcedureIds": [
+        "SDS-2.1.a"
+      ],
+      "evidenceType": "configuration",
+      "acceptableSources": [
+        "github"
+      ],
+      "targetComponentTypes": [
+        "code_repository"
+      ],
+      "collectionMethods": [
+        "automatic"
+      ],
+      "collectorMappings": [
+        {
+          "provider": "github",
+          "capability": "github.merged_changes",
+          "answers": [
+            {
+              "fact": "without_approval",
+              "field": "withoutApproval"
+            }
+          ]
+        }
+      ],
+      "frequency": "quarterly",
+      "coverage": "all_in_scope_components",
+      "validityDays": 90,
+      "minTrustLevel": "T4_direct_system_api",
+      "humanReview": {
+        "required": true,
+        "reviewerRole": "internal_assessor"
+      },
+      "preparationAssistAllowed": false
+    },
+    {
+      "definitionId": "SDS-EV-BUILD",
+      "factKey": "build_checks",
+      "questions": [
+        {
+          "fact": "passed",
+          "type": "boolean",
+          "text": "Did the security checks of the latest builds run without an error?"
+        }
+      ],
+      "title": "Security checks in the build",
+      "requirementIds": [
+        "SDS-2.2"
+      ],
+      "testingProcedureIds": [
+        "SDS-2.2.a"
+      ],
+      "evidenceType": "configuration",
+      "acceptableSources": [
+        "github",
+        "jenkins",
+        "manual_export"
+      ],
+      "targetComponentTypes": [
+        "build_system"
+      ],
+      "collectionMethods": [
+        "automatic",
+        "manual_upload"
+      ],
+      "collectorMappings": [
+        {
+          "provider": "github",
+          "capability": "github.build_checks",
+          "answers": [
+            {
+              "fact": "passed",
+              "every": {
+                "items": "checks",
+                "name": "check",
+                "contains": [
+                  "analysis",
+                  "scan",
+                  "dependency"
+                ],
+                "state": "result",
+                "passed": [
+                  "success"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "provider": "jenkins",
+          "capability": "jenkins.steps",
+          "answers": [
+            {
+              "fact": "passed",
+              "every": {
+                "items": "jobs.steps",
+                "name": "step",
+                "contains": [
+                  "analysis",
+                  "scan",
+                  "dependency"
+                ],
+                "state": "ended",
+                "passed": [
+                  "SUCCESS"
+                ]
+              }
+            }
+          ]
+        }
+      ],
+      "frequency": "quarterly",
+      "coverage": "all_in_scope_components",
+      "validityDays": 90,
+      "minTrustLevel": "T4_direct_system_api",
       "humanReview": {
         "required": true,
         "reviewerRole": "internal_assessor"

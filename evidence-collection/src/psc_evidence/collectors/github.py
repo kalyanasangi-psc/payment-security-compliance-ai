@@ -25,6 +25,7 @@ from psc_evidence.net.client import Answer, SafeClient, SourceError
 
 API = "https://api.github.com"
 CHANGES = 20
+EXEMPT = "bypass_pull_request_allowances"
 PAGE = 100
 PEOPLE_PAGES = 10
 
@@ -109,13 +110,24 @@ def _branch_protection(client: SafeClient, resource: str, findings: Findings) ->
         }
     counts = [side["approvals"] for side in (old, new) if side]
     approvals = max(counts)
+    # "Everybody" only if neither administrators nor named people, teams or programs are exempt.
+    # Who may pass a newer rule is not part of the answer.
+    everybody = None
+    if old:
+        may_pass = record(
+            record((classic or {}).get("required_pull_request_reviews") or {}).get(EXEMPT) or {}
+        )
+        exempt = any(may_pass.get(kind) for kind in ("users", "teams", "apps"))
+        everybody = old["approvals"] > 0 and _enabled(classic or {}, "enforce_admins") and not exempt
+    if new and new["approvals"] > 0 and not everybody:
+        findings.missing("who may pass the rules of the repository", "not_available")
     findings.data = {
         "branch": text(branch),
         "changesOnlyByRequest": _either(old.get("review"), new.get("review")),
         # A place that was not read could ask for more.
         "approvalsRequired": approvals if approvals or (old and new) else None,
         "approvalByOthersRequired": _either(
-            old["approvals"] > 0 if old else None, new["approvals"] > 0 if new else None
+            everybody, (None if new["approvals"] > 0 else False) if new else None
         ),
         "checksRequired": _either(old.get("checks"), new.get("checks")),
         "forcePushForbidden": _either(old.get("force"), new.get("force")),
@@ -141,10 +153,14 @@ def _merged_changes(client: SafeClient, resource: str, findings: Findings) -> No
     listed = optional(answer, "merged changes", findings)
     if listed is None:
         return
-    if _more(answer):
-        findings.missing("closed changes before the latest 100", "too_many")
     merged = [p for p in records(listed) if p.get("merged_at") and number(p.get("number")) is not None]
     merged.sort(key=lambda p: str(p["merged_at"]), reverse=True)
+    if _more(answer):
+        # The list is sorted by the last update, which is never before the merge: a change that is not on
+        # this page was merged before the oldest update on it. Only then can a later merge be missing.
+        oldest = min((str(p.get("updated_at") or "") for p in records(listed)), default="")
+        if len(merged) < CHANGES or str(merged[CHANGES - 1]["merged_at"]) < oldest:
+            findings.missing("closed changes before the latest 100", "too_many")
     changes: list[dict[str, Any]] = []
     for change in merged[:CHANGES]:
         answer = client.get([*repository, "pulls", str(change["number"]), "reviews"], {"per_page": str(PAGE)})
@@ -183,7 +199,8 @@ def _merged_changes(client: SafeClient, resource: str, findings: Findings) -> No
         "latestChanges": changes,
         "changesLookedAt": len(changes),
         "approvedByOthers": sum(1 for c in changes if c["approvedByOthers"]),
-        "withoutApproval": sum(1 for c in changes if not c["approvedByOthers"]),
+        # Approved counts only what was merged: more can be added after an approval.
+        "withoutApproval": sum(1 for c in changes if not c["lastStateApproved"]) if changes else None,
     }
 
 

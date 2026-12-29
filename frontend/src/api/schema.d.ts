@@ -1085,6 +1085,25 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/evidence/records/{evidenceId}/scan-results": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                evidenceId: components["parameters"]["EvidenceId"];
+            };
+            cookie?: never;
+        };
+        /** @description Findings of the scanner reports in the current version of the evidence. They decide nothing, and no finding does not mean that a requirement is met. */
+        get: operations["getScanResults"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/evidence/records/{evidenceId}/readings": {
         parameters: {
             query?: never;
@@ -1116,6 +1135,26 @@ export interface paths {
         };
         /** @description What the pinned pack asks for a requirement, the evidence there is, and what people recorded of it. */
         get: operations["listRequirementEvidence"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/assessments/{assessmentId}/requirements/{requirementId}/collected-answers": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                assessmentId: components["parameters"]["AssessmentId"];
+                requirementId: components["parameters"]["RequirementId"];
+            };
+            cookie?: never;
+        };
+        /** @description What the product itself reads in collected evidence for the questions of the pack. Suggestions; only what a person records counts. Opening the files is audited. */
+        get: operations["listCollectedAnswers"];
         put?: never;
         post?: never;
         delete?: never;
@@ -3409,6 +3448,8 @@ export interface components {
                 definitionId: components["schemas"]["identifier"];
                 title: string;
                 validityDays: number;
+                /** @description From where evidence for these questions may come; manual_export is an uploaded file. */
+                acceptableSources: string[];
                 questions: {
                     fact: string;
                     /** @enum {unknown} */
@@ -3422,6 +3463,8 @@ export interface components {
                 evidenceVersion: number;
                 fileName: string;
                 trustLevel: components["schemas"]["trustLevel"];
+                /** @description The connected system it was read from, or manual_export for an uploaded file. */
+                source: string;
                 contributedByMe: boolean;
                 /** Format: date-time */
                 acceptedAt: string;
@@ -3441,6 +3484,66 @@ export interface components {
                     recordedByMe: boolean;
                     /** Format: date-time */
                     recordedAt: string;
+                    /** @description What the product itself read in the file at that moment, null if nothing. */
+                    collectedAnswers: {
+                        [key: string]: boolean | number;
+                    } | null;
+                }[];
+            }[];
+        };
+        CollectedAnswers: {
+            /** @description Per collected file and definition that it can answer. */
+            items: {
+                /** Format: uuid */
+                evidenceId: string;
+                evidenceVersion: number;
+                definitionId: components["schemas"]["identifier"];
+                provider: string;
+                /** Format: date-time */
+                readAt: string;
+                /** @description Parts that could not be read. With any of them nothing is suggested. */
+                notRead: {
+                    part: string;
+                    reason: string;
+                }[];
+                /** @description What the system leaves out without saying so. */
+                limits: string | null;
+                answers: {
+                    [key: string]: boolean | number;
+                };
+                /** @description Questions to which another collected file of this requirement gives another answer. */
+                contradicts: string[];
+            }[];
+        };
+        ScanResults: {
+            evidenceVersion: number;
+            reports: {
+                /** @enum {unknown} */
+                format: "sarif" | "trivy" | "cyclonedx";
+                tool: string | null;
+                toolVersion: string | null;
+                /** @description What the report says was looked at. */
+                target: string | null;
+                /** Format: date-time */
+                scannedAt: string | null;
+                /** @description False if the tool says that it did not finish. */
+                completed: boolean | null;
+                components: number | null;
+                /** @description All findings of the report. */
+                findings: number;
+                /** @description Entries without a name. */
+                notUnderstood: number;
+                /** @description The most severe findings. Text of the report, show it as plain text. */
+                items: {
+                    rule: string;
+                    title: string | null;
+                    /** @enum {unknown} */
+                    severity: "critical" | "high" | "medium" | "low" | "info" | "unknown";
+                    component: string | null;
+                    componentVersion: string | null;
+                    fixedVersion: string | null;
+                    place: string | null;
+                    line: number | null;
                 }[];
             }[];
         };
@@ -6150,6 +6253,29 @@ export interface operations {
             };
         };
     };
+    getScanResults: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                evidenceId: components["parameters"]["EvidenceId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Reports, none if the file holds no known report */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ScanResults"];
+                };
+            };
+            404: components["responses"]["NotFound"];
+        };
+    };
     recordEvidenceFacts: {
         parameters: {
             query?: never;
@@ -6227,6 +6353,40 @@ export interface operations {
                 };
             };
             404: components["responses"]["NotFound"];
+        };
+    };
+    listCollectedAnswers: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                assessmentId: components["parameters"]["AssessmentId"];
+                requirementId: components["parameters"]["RequirementId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Suggested answers */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CollectedAnswers"];
+                };
+            };
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            /** @description Too many files are being opened; try again */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
         };
     };
     listUploads: {

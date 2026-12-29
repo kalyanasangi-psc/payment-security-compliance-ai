@@ -89,7 +89,7 @@ propose(assessmentVersionId, requirementId, dimension, proposedValue, basis, act
 | G2 Sufficiency rule passed with pinned runtime | finding → satisfied | DOWNGRADE → insufficient_evidence |
 | G3 Min trust level and procedure types met | finding → satisfied | DOWNGRADE → insufficient_evidence or assessor_review_required |
 | G4 No T0 (AI draft) or declaration-only basis | finding → satisfied | DOWNGRADE → assessor_review_required |
-| G5 Critical requirement has verification record | finding → satisfied | ESCALATE (start verification graph) |
+| G5 Critical requirement has verification record | finding → satisfied | ESCALATE (confirmation by a second assessor, ADR-0025 amendment 5) |
 | G6 Citations resolve to pinned catalogue / knowledge | any AI-proposed status with rationale | REJECT |
 | G7 N/A needs justification + granted approval | applicability → not_applicable | ESCALATE (approval task) |
 | G8 Missing evidence never → N/A or not_satisfied | applicability, finding | REJECT |

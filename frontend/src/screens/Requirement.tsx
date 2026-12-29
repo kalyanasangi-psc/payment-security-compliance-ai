@@ -52,8 +52,8 @@ export function Requirement() {
           <ScreenTitle>{`${requirementId} ${r.title}`}</ScreenTitle>
           {r.status.critical && (
             <p className="warning">
-              This requirement is critical. It can only become “Satisfied” after an independent verification, which the
-              platform does not offer yet.
+              This requirement is critical. It only becomes “Satisfied” once a second assessor, who had no part in the
+              evidence, the answers or the result, confirms it with a passkey.
             </p>
           )}
           {r.text === null ? (

@@ -3,8 +3,10 @@ package com.psc.core.evidence.internal;
 import com.psc.core.audit.AuditLog;
 import com.psc.core.audit.AuditOutcome;
 import com.psc.core.evidence.EvidenceContent;
+import com.psc.core.evidence.EvidenceIntake;
 import com.psc.core.evidence.EvidenceRecords;
 import com.psc.core.evidence.EvidenceTexts;
+import com.psc.core.evidence.internal.persistence.EvidenceStore;
 import com.psc.core.evidence.internal.persistence.ReadingStore;
 import com.psc.core.evidence.internal.persistence.ReadingStore.Item;
 import com.psc.core.evidence.internal.persistence.ReadingStore.NewReading;
@@ -57,9 +59,14 @@ class EvidenceReadingService {
   record QuestionView(String fact, String type, String text) {}
 
   record DefinitionView(
-      String definitionId, String title, int validityDays, List<QuestionView> questions) {
+      String definitionId,
+      String title,
+      int validityDays,
+      List<QuestionView> questions,
+      List<String> acceptableSources) {
 
     DefinitionView {
+      acceptableSources = List.copyOf(acceptableSources);
       questions = List.copyOf(questions);
     }
   }
@@ -71,18 +78,23 @@ class EvidenceReadingService {
       LocalDate evidenceDate,
       String recordedBy,
       boolean recordedByMe,
-      String recordedAt) {
+      String recordedAt,
+      JsonNode collectedAnswers) {
 
     ReadingView {
       procedureTypes = List.copyOf(procedureTypes);
     }
   }
 
-  /** {@code counts}: false for what describes the state before an accepted repair. */
+  /**
+   * {@code source}: one of the sources of the pack's definitions; {@code counts}: false for what
+   * describes the state before an accepted repair.
+   */
   record ItemView(
       UUID evidenceId,
       int evidenceVersion,
       String fileName,
+      String source,
       String trustLevel,
       boolean contributedByMe,
       String acceptedAt,
@@ -99,6 +111,59 @@ class EvidenceReadingService {
     RequirementEvidence {
       definitions = List.copyOf(definitions);
       items = List.copyOf(items);
+    }
+  }
+
+  /**
+   * What the product read in a collected file. {@code contradicts}: facts for which another file of
+   * the requirement says something else.
+   */
+  record CollectedView(
+      UUID evidenceId,
+      int evidenceVersion,
+      String definitionId,
+      String provider,
+      String readAt,
+      List<CollectedAnswers.NotRead> notRead,
+      String limits,
+      Map<String, JsonNode> answers,
+      List<String> contradicts) {
+
+    CollectedView {
+      notRead = List.copyOf(notRead);
+      contradicts = List.copyOf(contradicts);
+    }
+  }
+
+  record CollectedViews(List<CollectedView> items) {
+
+    CollectedViews {
+      items = List.copyOf(items);
+    }
+  }
+
+  /** What a scanner reported; {@code findings} counts all, {@code items} are the most severe. */
+  record ScanView(
+      String format,
+      String tool,
+      String toolVersion,
+      String target,
+      String scannedAt,
+      Boolean completed,
+      Integer components,
+      int findings,
+      int notUnderstood,
+      List<EvidenceIntake.ScanFinding> items) {
+
+    ScanView {
+      items = List.copyOf(items);
+    }
+  }
+
+  record ScanViews(int evidenceVersion, List<ScanView> reports) {
+
+    ScanViews {
+      reports = List.copyOf(reports);
     }
   }
 
@@ -123,9 +188,13 @@ class EvidenceReadingService {
   /** Audit action of a refused reading for an AI run. */
   private static final String AGENT_READ = "getEvidenceForAgent";
 
+  /** Files opened for the suggestions of one requirement, the newest. */
+  private static final int MAX_COLLECTED = 20;
+
   private final Semaphore reading = new Semaphore(2);
 
   private final ReadingStore store;
+  private final EvidenceStore records;
   private final VersionLookup versions;
   private final PackCatalogue catalogue;
   private final CoreTransitions transitions;
@@ -139,6 +208,7 @@ class EvidenceReadingService {
 
   EvidenceReadingService(
       ReadingStore store,
+      EvidenceStore records,
       VersionLookup versions,
       PackCatalogue catalogue,
       CoreTransitions transitions,
@@ -150,6 +220,7 @@ class EvidenceReadingService {
       JsonMapper json,
       Clock clock) {
     this.store = store;
+    this.records = records;
     this.versions = versions;
     this.catalogue = catalogue;
     this.transitions = transitions;
@@ -243,8 +314,137 @@ class EvidenceReadingService {
         || !store.mapped(source.evidenceVersionId(), version.versionId()).contains(requirementId)) {
       throw ApiException.notFound();
     }
+    requireAccepted(definition, source);
     checked(definition, values);
     return source.evidenceVersionId();
+  }
+
+  /** Suggestions from the files the product collected for a requirement; nothing is stored. */
+  CollectedViews collectedAnswers(UUID assessmentId, String requirementId) {
+    VersionContext version = EvidenceService.visible(versions.current(assessmentId).orElse(null));
+    if (!transitions.tracks(version.versionId(), requirementId)) {
+      throw ApiException.notFound();
+    }
+    List<EvidenceDefinition> definitions =
+        catalogue.evidenceDefinitions(version.packVersionId()).stream()
+            .filter(d -> d.requirementIds().contains(requirementId))
+            .toList();
+    List<CollectedView> found = new ArrayList<>();
+    store.evidence(version.versionId(), requirementId).stream()
+        .filter(i -> i.provider() != null)
+        .limit(MAX_COLLECTED)
+        .forEach(i -> {
+          Source source = store.source(i.evidenceId()).orElseThrow(ApiException::notFound);
+          Optional<CollectedAnswers.Collected> file = collected(source, "listCollectedAnswers");
+          if (file.isEmpty()) {
+            return;
+          }
+          audit.record(
+              "listCollectedAnswers",
+              AuditOutcome.SUCCESS,
+              "evidence",
+              source.evidenceId().toString(),
+              Map.of("evidenceVersion", String.valueOf(source.versionNo())));
+          for (EvidenceDefinition d : definitions) {
+            boolean mapped =
+                d.mappings().stream()
+                    .anyMatch(m ->
+                        m.provider().equals(source.provider())
+                            && m.capability().equals(source.capability())
+                            && !m.answers().isEmpty());
+            if (mapped) {
+              found.add(
+                  new CollectedView(
+                      source.evidenceId(),
+                      source.versionNo(),
+                      d.definitionId(),
+                      source.provider(),
+                      source.createdAt().toInstant().toString(),
+                      file.get().notRead(),
+                      file.get().limits(),
+                      CollectedAnswers.of(file.get(), d, source.provider(), source.capability()),
+                      List.of()));
+            }
+          }
+        });
+    return new CollectedViews(
+        found.stream()
+            .map(v ->
+                new CollectedView(
+                    v.evidenceId(),
+                    v.evidenceVersion(),
+                    v.definitionId(),
+                    v.provider(),
+                    v.readAt(),
+                    v.notRead(),
+                    v.limits(),
+                    v.answers(),
+                    v.answers().keySet().stream()
+                        .filter(fact ->
+                            found.stream()
+                                .filter(o -> o.definitionId().equals(v.definitionId()))
+                                .map(o -> o.answers().get(fact))
+                                .anyMatch(a -> a != null && !a.equals(v.answers().get(fact))))
+                        .toList()))
+            .toList());
+  }
+
+  /** The findings of the scanner reports in the current version of the evidence. */
+  ScanViews scans(UUID evidenceId) {
+    Source source = store.source(evidenceId).orElseThrow(ApiException::notFound);
+    EvidenceService.visible(versions.current(source.assessmentId()).orElse(null));
+    List<EvidenceStore.StoredScan> scans = records.scans(source.evidenceVersionId());
+    if (!scans.isEmpty()) {
+      audit.record(
+          "getScanResults",
+          AuditOutcome.SUCCESS,
+          "evidence",
+          evidenceId.toString(),
+          Map.of("evidenceVersion", String.valueOf(source.versionNo())));
+    }
+    return new ScanViews(
+        source.versionNo(),
+        scans.stream()
+            .map(s ->
+                new ScanView(
+                    s.format(),
+                    s.tool(),
+                    s.toolVersion(),
+                    s.target(),
+                    s.scannedAt() == null ? null : s.scannedAt().toInstant().toString(),
+                    s.completed(),
+                    s.components(),
+                    s.findings(),
+                    s.notUnderstood(),
+                    records.scanFindings(s.id())))
+            .toList());
+  }
+
+  private Optional<CollectedAnswers.Collected> collected(Source source, String action) {
+    if (source.provider() == null) {
+      return Optional.empty();
+    }
+    if (!reading.tryAcquire()) {
+      throw busy();
+    }
+    try {
+      return CollectedAnswers.read(json, checkedFile(source, action));
+    } finally {
+      reading.release();
+    }
+  }
+
+  private static ApiException busy() {
+    return new ApiException(
+        HttpStatus.SERVICE_UNAVAILABLE, "TRY_AGAIN", "Too many files are being opened. Try again");
+  }
+
+  /** The pack says from where evidence for its questions may come. */
+  private static void requireAccepted(EvidenceDefinition definition, Source source) {
+    if (!definition.accepts(source.provider())) {
+      throw ApiException.conflict(
+          "SOURCE_NOT_ACCEPTED", "The compliance pack does not accept evidence from this source");
+    }
   }
 
   private Source ofAssessment(UUID evidenceId, UUID assessmentId) {
@@ -266,10 +466,7 @@ class EvidenceReadingService {
   private List<String> pages(Source source, String action, boolean names) {
     // The whole file is read for each page; few at a time, so that nobody uses up the memory.
     if (!reading.tryAcquire()) {
-      throw new ApiException(
-          HttpStatus.SERVICE_UNAVAILABLE,
-          "TRY_AGAIN",
-          "Too many files are being opened. Try again");
+      throw busy();
     }
     try {
       return CleanedText.pages(json, checkedFile(source, action), names);
@@ -329,6 +526,7 @@ class EvidenceReadingService {
               item.evidenceId(),
               item.versionNo(),
               item.fileName(),
+              item.provider() == null ? EvidenceDefinition.UPLOAD : item.provider(),
               item.trustLevel(),
               me.equals(item.collectedBy()) || item.connectedBy().contains(me),
               item.createdAt().toInstant().toString(),
@@ -343,7 +541,10 @@ class EvidenceReadingService {
                           r.evidenceDate(),
                           emails.get(r.recordedBy()),
                           me.equals(r.recordedBy()),
-                          r.createdAt().toInstant().toString()))
+                          r.createdAt().toInstant().toString(),
+                          r.collectedAnswersJson() == null
+                              ? null
+                              : json.readTree(r.collectedAnswersJson())))
                   .toList()));
     }
     List<DefinitionView> definitions =
@@ -356,7 +557,8 @@ class EvidenceReadingService {
                     d.validityDays(),
                     d.questions().stream()
                         .map(q -> new QuestionView(q.fact(), q.type(), q.text()))
-                        .toList()))
+                        .toList(),
+                    d.acceptableSources()))
             .toList();
     return new RequirementEvidence(definitions, items);
   }
@@ -384,8 +586,19 @@ class EvidenceReadingService {
           "EVIDENCE_SUPERSEDED", "There is a newer version of this evidence");
     }
     EvidenceDefinition definition = definition(version, answers.definitionId());
-    // Nobody records what a file shows that cannot be opened.
-    checkedFile(source, "recordEvidenceFacts");
+    requireAccepted(definition, source);
+    // Nobody records what a file shows that cannot be opened. What the product read itself is kept
+    // next to the answers, so that whoever confirms them sees a difference.
+    Map<String, JsonNode> read = Map.of();
+    if (source.provider() == null) {
+      checkedFile(source, "recordEvidenceFacts");
+    } else {
+      read =
+          collected(source, "recordEvidenceFacts")
+              .map(f -> CollectedAnswers.of(f, definition, source.provider(), source.capability()))
+              .orElse(Map.of());
+    }
+    String collectedAnswers = read.isEmpty() ? null : json.writeValueAsString(read);
     // Sorted, like every writer of several requirement rows.
     List<String> requirements =
         new ArrayList<>(store.mapped(source.evidenceVersionId(), version.versionId()));
@@ -396,6 +609,13 @@ class EvidenceReadingService {
     String values = json.writeValueAsString(checked(definition, answers.values()));
     if (answers.evidenceDate().isAfter(LocalDate.now(clock.withZone(ZoneOffset.UTC)).plusDays(1))) {
       throw invalid("The evidence cannot be from the future");
+    }
+    // Otherwise a file collected long ago could be passed off as fresh.
+    if (source.provider() != null
+        && answers
+            .evidenceDate()
+            .isAfter(source.createdAt().atZoneSameInstant(ZoneOffset.UTC).toLocalDate())) {
+      throw invalid("Collected evidence is not younger than the day it was read");
     }
     for (String requirementId : requirements) {
       transitions.lock(version, requirementId);
@@ -412,7 +632,8 @@ class EvidenceReadingService {
             values,
             answers.procedureTypes().stream().distinct().sorted().toList(),
             answers.evidenceDate(),
-            me));
+            me,
+            collectedAnswers));
     if (answers.suggestionId() != null) {
       suggestions.takeOverAnswers(
           answers.suggestionId(),
@@ -441,6 +662,8 @@ class EvidenceReadingService {
             String.join(",", requirements),
             "answers",
             values,
+            "collectedAnswers",
+            String.valueOf(collectedAnswers),
             "evidenceDate",
             answers.evidenceDate().toString(),
             "suggestionId",
@@ -462,22 +685,24 @@ class EvidenceReadingService {
     Map<String, JsonNode> result = new TreeMap<>();
     values.forEach((fact, value) -> {
       Question question = questions.get(fact);
-      boolean fits =
-          question != null
-              && switch (question.type()) {
-                case "boolean" -> value.isBoolean();
-                case "integer" ->
-                    value.isIntegralNumber()
-                        && value.canConvertToLong()
-                        && Math.abs(value.asLong()) <= MAX_NUMBER;
-                default -> false;
-              };
-      if (!fits) {
+      if (question == null || !fits(question, value)) {
         throw invalid("An answer does not fit the questions of the compliance pack");
       }
       result.put(fact, value);
     });
     return result;
+  }
+
+  static boolean fits(Question question, JsonNode value) {
+    return value != null
+        && switch (question.type()) {
+          case "boolean" -> value.isBoolean();
+          case "integer" ->
+              value.isIntegralNumber()
+                  && value.canConvertToLong()
+                  && Math.abs(value.asLong()) <= MAX_NUMBER;
+          default -> false;
+        };
   }
 
   private static ApiException invalid(String message) {

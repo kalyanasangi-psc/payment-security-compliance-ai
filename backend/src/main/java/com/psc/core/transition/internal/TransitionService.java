@@ -201,7 +201,11 @@ public class TransitionService implements RulePreviews {
       store.lockRow(version.versionId(), requirementId);
     }
     if (proposal.approvedByReview()
-        && conflicted(version.versionId(), requirementId, proposal.dimension().column())
+        && conflicted(
+                version.versionId(),
+                requirementId,
+                proposal.dimension().column(),
+                store.isConfirmation(reviewId))
             .contains(proposal.author())) {
       // Checked before, but the reviewer may have recorded an answer since (security review M3).
       throw ApiException.forbidden(
@@ -225,7 +229,8 @@ public class TransitionService implements RulePreviews {
     boolean onNewEvidence =
         dimension == Dimension.FINDING
             && proposal.source() != Source.AI
-            && store.concludedOnReplacedEvidence(version.versionId()).contains(requirementId);
+            && (store.concludedOnReplacedEvidence(version.versionId()).contains(requirementId)
+                || store.confirmationOutdated(version.versionId()).contains(requirementId));
     if (proposal.value().equals(current.value(dimension)) && !onNewEvidence) {
       throw ApiException.conflict("NO_CHANGE", "The requirement already has this value");
     }
@@ -236,7 +241,7 @@ public class TransitionService implements RulePreviews {
     if (proposal.source() == Source.AI && dimension == Dimension.APPLICABILITY) {
       requireRuleResult(action, version, requirementId, proposal.value(), evaluationIds);
     }
-    GuardContext context = context(version, current, proposal, evaluationIds);
+    GuardContext context = context(version, current, proposal, evaluationIds, reviewId);
     Verdict verdict = engine.evaluate(context);
     if (verdict.kind() == Verdict.Kind.REJECTED) {
       throw reject(action, version, requirementId, verdict.reasons());
@@ -445,7 +450,7 @@ public class TransitionService implements RulePreviews {
     Optional<Violation> sod =
         G15SegregationOfDuties.check(
             actor,
-            store.proposalAuthors(version.versionId(), requirementId, CONCLUSION_DIMENSIONS),
+            store.proposalAuthors(version.versionId(), requirementId, CONCLUSION_DIMENSIONS, false),
             verifications.runInitiators(version.versionId(), requirementId),
             evidence
                 .basis(version.versionId(), requirementId)
@@ -507,6 +512,13 @@ public class TransitionService implements RulePreviews {
   /** Users who may not accept or approve this requirement's conclusion (G15). */
   @Transactional(propagation = Propagation.MANDATORY)
   public Set<UUID> conflicted(UUID versionId, String requirementId, String dimension) {
+    return conflicted(versionId, requirementId, dimension, false);
+  }
+
+  /** As above; {@code confirms}: for the confirmation of a critical result by a second person. */
+  @Transactional(propagation = Propagation.MANDATORY)
+  public Set<UUID> conflicted(
+      UUID versionId, String requirementId, String dimension, boolean confirms) {
     Set<UUID> users =
         new java.util.HashSet<>(
             store.proposalAuthors(
@@ -514,7 +526,8 @@ public class TransitionService implements RulePreviews {
                 requirementId,
                 Dimension.FINDING.column().equals(dimension)
                     ? CONCLUSION_DIMENSIONS
-                    : List.of(dimension)));
+                    : List.of(dimension),
+                confirms));
     users.addAll(verifications.runInitiators(versionId, requirementId));
     evidence.basis(versionId, requirementId).ifPresent(b -> users.addAll(b.contributors()));
     if (Dimension.APPLICABILITY.column().equals(dimension)) {
@@ -870,7 +883,11 @@ public class TransitionService implements RulePreviews {
   }
 
   private GuardContext context(
-      VersionContext version, CurrentStatus current, Proposal proposal, List<UUID> evaluationIds) {
+      VersionContext version,
+      CurrentStatus current,
+      Proposal proposal,
+      List<UUID> evaluationIds,
+      UUID reviewId) {
     Optional<EvidenceBasis> basis = counting(version.versionId(), current.requirementId());
     List<RuleOutcome> rules = new ArrayList<>();
     if (claimsSufficiency(proposal)) {
@@ -920,7 +937,7 @@ public class TransitionService implements RulePreviews {
         proposal,
         basis,
         rules,
-        verifications.verificationFor(version.versionId(), current.requirementId()),
+        store.confirmation(version.versionId(), current.requirementId(), reviewId),
         tests.requiredTestBlocked(version.versionId(), current.requirementId()),
         tests.blockedTest(version.versionId(), current.requirementId()),
         closes(proposal) && proofSuffices(version, current.requirementId()),

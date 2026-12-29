@@ -11,9 +11,8 @@ import org.springframework.transaction.annotation.Transactional;
 
 /**
  * {@link Verifications} for the transition guards. Run initiators (G15) are the initiators of runs
- * that proposed or escalated anything about the requirement and of verification runs bound to it.
- * Verification records still fail closed: an AI verification result is recorded but does not yet
- * satisfy G5 on its own (whether it may is a decision for the ADR-0018 amendment; see 1.6a notes).
+ * that proposed or escalated anything about the requirement and of verification runs bound to it. A
+ * second opinion of the AI is no confirmation in the sense of G5 (ADR-0025 amendment 5).
  */
 @Component
 class AgentVerifications implements Verifications {
@@ -25,13 +24,14 @@ class AgentVerifications implements Verifications {
   }
 
   @Override
-  public Optional<UUID> verificationFor(UUID versionId, String requirementId) {
-    return Optional.empty();
+  @Transactional(propagation = Propagation.MANDATORY)
+  public Set<UUID> runInitiators(UUID versionId, String requirementId) {
+    return store.initiators(versionId, requirementId);
   }
 
   @Override
   @Transactional(propagation = Propagation.MANDATORY)
-  public Set<UUID> runInitiators(UUID versionId, String requirementId) {
-    return store.initiators(versionId, requirementId);
+  public Optional<String> opinion(UUID versionId, String requirementId) {
+    return store.opinion(versionId, requirementId);
   }
 }

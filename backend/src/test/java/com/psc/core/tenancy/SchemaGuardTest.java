@@ -800,7 +800,9 @@ class SchemaGuardTest extends IntegrationTest {
    */
   @Test
   void noUnreviewedInvokerFunctionReadsOwnerPolicyTables() throws Exception {
-    List<String> approved = List.of();
+    // evidence_basis (V36): every table it reads is limited to the tenant it is given, which its
+    // callers, two triggers and Core's queries, take from the row they work on (review of M6).
+    List<String> approved = List.of("evidence_basis");
     List<String> found = new ArrayList<>();
     try (Connection c = Fixtures.superuser();
         ResultSet rs =

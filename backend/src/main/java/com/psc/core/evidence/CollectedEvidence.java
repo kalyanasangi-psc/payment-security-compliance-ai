@@ -21,6 +21,9 @@ public interface CollectedEvidence {
   /** Those of the requirements that the assessment does not assess. */
   Set<String> notAssessed(UUID assessmentId, List<String> requirementIds);
 
+  /** Those of the requirements for which the pack accepts nothing from this provider. */
+  Set<String> notAccepted(UUID assessmentId, List<String> requirementIds, String provider);
+
   /**
    * @param requestedBy who answers for the collection and so cannot judge its evidence
    * @param replacesEvidenceId the evidence this becomes the next version of, or null; if that

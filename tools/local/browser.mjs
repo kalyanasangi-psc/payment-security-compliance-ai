@@ -127,7 +127,7 @@ async function decideComponent(page, component, kind, decision, reason) {
 async function describes(manager) {
   await press(manager, link(manager, "Facts"));
   await reach(manager, manager.getByLabel("Your message"));
-  for (const line of ["Manages keys: yes", "payment-api stores demo data: yes", "marketing-site stores demo data: no"]) {
+  for (const line of ["Manages keys: yes", "Changes software: yes", "payment-api stores demo data: yes", "marketing-site stores demo data: no"]) {
     await manager.keyboard.type(line);
     await manager.keyboard.press("Enter");
   }
@@ -135,19 +135,20 @@ async function describes(manager) {
   const component = "Does this component store demo data?";
   const notes = [
     "Yes: Does your team manage encryption keys in this environment?",
+    "Yes: Does your team change the software of this environment?",
     `Yes: ${component} (payment-api)`,
     `No: ${component} (marketing-site)`,
   ];
-  await button(manager, notes[2]).waitFor({ timeout: 60_000 });
+  await button(manager, notes[3]).waitFor({ timeout: 60_000 });
   const chat = manager.getByRole("list", { name: "Messages" });
   await chat.getByText("Does this environment store demo data?").waitFor({ timeout: 60_000 });
   await accessible(manager, "facts and chat");
-  expect((await manager.getByText("The AI read this. Please check it").count()) === 3, "the AI notes three answers from the chat and asks for the missing one");
+  expect((await manager.getByText("The AI read this. Please check it").count()) === 4, "the AI notes four answers from the chat and asks for the missing one");
   for (const note of notes) {
     await press(manager, button(manager, note));
     await button(manager, note).waitFor({ state: "detached" });
   }
-  expect((await manager.getByText(/^Confirmed: /).count()) === 3, "and the manager confirms them with the keyboard only");
+  expect((await manager.getByText(/^Confirmed: /).count()) === 4, "and the manager confirms them with the keyboard only");
 }
 
 /** The rules decide on the confirmed answers, the AI writes the reasons. */
@@ -206,8 +207,8 @@ async function assessmentWork(browser, manager, contributor) {
   await manager.reload();
   await manager.getByText("“Not applicable” is approved.").waitFor();
   expect(true, "and that a requirement does not apply");
-  const { second, report } = await concluded(browser, manager, assessor, contributor);
-  return { approvers: [owner, assessor, second], report };
+  const { second, third, collector, report } = await concluded(browser, manager, assessor, contributor);
+  return { approvers: [owner, assessor, third, second], collector, report };
 }
 
 async function uploadFile(page, name, text) {
@@ -357,6 +358,44 @@ async function concluded(browser, manager, assessor, contributor) {
     await press(assessor, link(assessor, "Back to the requirement"));
     return shown;
   };
+  /** What was read is taken over and saved, concluded, and confirmed by the second assessor. */
+  const critical = async (page, confirmer, id, ...files) => {
+    await requirement(page, new RegExp(id));
+    for (const file of files) {
+      await press(page, link(page, file));
+      const read = page.getByRole("region", { name: /^Read from the system for/ });
+      await press(page, read.getByRole("button", { name: "Fill in what was read" }));
+      await accessible(page, `what was read, ${file}`);
+      // One form for each kind of evidence the requirement asks for.
+      const kind = (await read.getAttribute("aria-label")).replace("Read from the system for ", "");
+      await press(page, page.getByRole("form", { name: kind }).getByRole("button", { name: "Save the answers" }));
+      await page.getByText("Your answers are saved.").waitFor();
+      await press(page, link(page, "Back to the requirement"));
+    }
+    for (const [form, field, value, saved] of [
+      ["Is the evidence sufficient?", "Evidence check", "Sufficient", "Sufficient"],
+      ["Is the requirement satisfied?", "Finding", "Satisfied", "Assessor review required"],
+    ]) {
+      const panel = page.getByRole("form", { name: form });
+      await panel.waitFor(); // count() does not wait for the page
+      // Unchanged since the last time, so it is not offered.
+      const offered = await panel.getByLabel(field).locator("option", { hasText: new RegExp(`^${value}$`) }).count();
+      if (offered === 0) continue;
+      await choose(page, panel.getByLabel(field), value);
+      for (const file of files) await press(page, panel.getByLabel(file), "Space");
+      await reach(page, panel.getByLabel("Reason"));
+      await page.keyboard.type("Read from the system itself");
+      await press(page, panel.getByRole("button", { name: "Save" }));
+      await page.getByText(`Saved: ${saved}.`).waitFor();
+      const state = page.locator("dl .pair").filter({ has: page.getByText(field, { exact: true }) });
+      await state.getByText(saved, { exact: true }).waitFor();
+    }
+    await approve(confirmer, new RegExp(`Confirmation of a critical requirement.*${id}|${id}.*Confirmation of a critical requirement`));
+    await page.reload();
+    const finding = page.locator("dl .pair").filter({ has: page.getByText("Finding", { exact: true }) });
+    await finding.getByText("Satisfied", { exact: true }).waitFor();
+    expect(true, `${id} is critical: satisfied only after a second assessor confirmed it with a passkey`);
+  };
   await assessor.getByRole("region", { name: "What the AI says" }).waitFor();
   await accessible(assessor, "requirement with the AI's judgement");
   const read = await answer("key-review.csv", "No", "key | reviewed");
@@ -378,6 +417,24 @@ async function concluded(browser, manager, assessor, contributor) {
   await requirement(assessor, /SDS-1\.1/);
   await judge(assessor, "Is the requirement satisfied?", "Finding", "Not applicable");
 
+  // The critical requirements: read from GitHub, answered, concluded and confirmed by a second person.
+  const { admin: collector, changesTheRule } = await collected(browser);
+  await scanned(contributor, manager);
+  await openAssessment(assessor);
+  await critical(assessor, second, "SDS-2.1", RULES, CHANGES);
+  await critical(assessor, second, "SDS-2.2", BUILDS);
+  const third = await signIn(browser, "blue-river", "assessor3");
+  await addPasskey(third);
+  await openAssessment(third);
+  const accepted = async (page, ...ids) => {
+    for (const id of ids.length ? ids : ["SDS-2.1", "SDS-2.2"]) {
+      await requirement(page, new RegExp(id));
+      await page.getByLabel("Decision").selectOption({ label: "Accept" });
+      await button(page, "Confirm with your passkey").click();
+      await page.getByText("Your decision is saved.").waitFor();
+    }
+  };
+
   await openAssessment(manager);
   for (const state of ["Verification", "Gap analysis", "Reporting"]) await moveTo(manager, state);
   const report = await reported(manager, second);
@@ -393,11 +450,25 @@ async function concluded(browser, manager, assessor, contributor) {
     await second.getByText("A second person has accepted this result.").waitFor();
   }
   expect(true, "a second assessor accepts both results with a passkey");
+  await accepted(third);
+  expect(true, "and a third one those of the critical requirements");
 
+  await changesTheRule();
   await addPasskey(manager);
   await openAssessment(manager);
-  await manager.getByText("Satisfied: 1").waitFor();
+  await manager.getByText(/There is newer evidence than the one a result rests on/).first().waitFor();
+  expect(true, "a setting that changed since then stops the completion");
+  await openAssessment(assessor);
+  await critical(assessor, second, "SDS-2.1", RULES, CHANGES);
+  await openAssessment(third);
+  await accepted(third, "SDS-2.1");
+
+  await openAssessment(manager);
+  await manager.getByText("Satisfied: 3").waitFor();
   await accessible(manager, "completion");
+  // The scanner report decides nothing by itself; leaving it aside is said openly.
+  await manager.getByText("SDS-2.2: 1 file").waitFor();
+  await manager.getByLabel("Complete the assessment without them.").check();
   await button(manager, "Confirm with your passkey").click();
   await manager.getByText("Internal review completed").first().waitFor();
   await button(manager, "Ask for a new version…").waitFor();
@@ -406,7 +477,42 @@ async function concluded(browser, manager, assessor, contributor) {
   await manager.goto(report);
   await manager.getByText(/The results have changed since this report was created/).waitFor();
   expect(true, "and the report says that the results have changed since");
-  return { second, report };
+  return { second, third, collector, report };
+}
+
+const RULES = "github-branch-protection.json";
+const CHANGES = "github-merged-changes.json";
+const BUILDS = "github-build-checks.json";
+
+/** The report of a scanner is shown as a table, and decides nothing. */
+async function scanned(contributor, manager) {
+  const report = {
+    SchemaVersion: 2,
+    ArtifactName: "shop:1.4",
+    CreatedAt: "2026-12-20T10:00:00Z",
+    Results: [
+      {
+        Target: "app/package-lock.json",
+        Vulnerabilities: [
+          { VulnerabilityID: "CVE-2026-0001", PkgName: "left", InstalledVersion: "1.0", FixedVersion: "1.1", Severity: "HIGH", Title: "An invented weakness" },
+        ],
+      },
+    ],
+  };
+  await openAssessment(contributor);
+  await link(contributor, "Evidence").click();
+  await link(contributor, "Upload evidence").click();
+  await contributor.getByLabel(/^SDS-2\.2/).check();
+  await contributor.getByLabel("File").setInputFiles({ name: "scan.json", mimeType: "application/json", buffer: Buffer.from(JSON.stringify(report)) });
+  await button(contributor, "Upload").click();
+  await link(contributor, "scan.json").waitFor({ timeout: 60_000 });
+  await openAssessment(manager);
+  await link(manager, "Evidence").click();
+  await link(manager, "scan.json").click();
+  const findings = manager.getByRole("region", { name: "Report 1", exact: true });
+  await findings.getByText("CVE-2026-0001").waitFor();
+  expect((await findings.innerText()).includes("shop:1.4"), "a scanner report shows its findings and what was scanned");
+  await accessible(manager, "findings of a scanner");
 }
 
 /** The emails to this address; locally they are files. */
@@ -569,8 +675,8 @@ async function collected(browser) {
   await press(admin, code.getByRole("button", { name: /^Choose what to collect/ }));
   const form = admin.getByRole("form", { name: "Choose what to collect" });
   await form.getByLabel("What to read").selectOption("github.branch_protection");
-  await form.getByLabel("Assessment").selectOption({ label: "Check sds-2" });
-  await press(admin, form.getByRole("checkbox").first(), "Space");
+  await form.getByLabel("Assessment").selectOption({ label: "Check sds-1" });
+  await press(admin, form.getByRole("checkbox", { name: /^SDS-2\.1/ }), "Space");
   await accessible(admin, "choose what to collect");
   await press(admin, form.getByRole("button", { name: "Save" }));
   await press(admin, code.getByRole("button", { name: /^Collect now/ }));
@@ -582,19 +688,35 @@ async function collected(browser) {
   await admin.getByText("Read by the platform directly from the system").waitFor();
   await accessible(admin, "collected evidence");
   expect(true, "a setting is read from GitHub and shown with its source");
-
-  const changed = await fetch("http://127.0.0.1:8091/practice/settings", {
-    method: "PUT",
-    body: JSON.stringify({ approvalsRequired: 2 }),
-  });
-  expect(changed.ok, "the practice repository now asks for two approvals");
   await admin.goto(connections);
-  await press(admin, code.getByRole("button", { name: /^Collect now/ }));
-  await done.nth(1).waitFor({ timeout: 60_000 });
-  await code.getByRole("link", { name: /^Show the evidence/ }).click();
-  await admin.getByText(/^Version 2: .*\(current\)/).waitFor();
-  expect((await admin.getByText(/^Version 1: /).count()) === 1, "the new reading is version 2 of the same evidence");
-  await accessible(admin, "versions of evidence");
+  for (const [capability, id, title] of [
+    ["github.merged_changes", "SDS-2.1", "Reviews of merged changes"],
+    ["github.build_checks", "SDS-2.2", "Checks in the build"],
+  ]) {
+    await press(admin, code.getByRole("button", { name: /^Choose what to collect/ }));
+    await form.getByLabel("What to read").selectOption(capability);
+    await form.getByLabel("Assessment").selectOption({ label: "Check sds-1" });
+    await form.getByRole("checkbox", { name: new RegExp(`^${id}`) }).check();
+    await form.getByRole("button", { name: "Save" }).click();
+    await code.getByRole("button", { name: new RegExp(`^Collect now: ${title}`) }).click();
+    await code.getByText(`${title}: Done`, { exact: true }).waitFor({ timeout: 60_000 });
+  }
+  expect(true, "and so are the latest changes and the checks of the build");
+
+  const changesTheRule = async () => {
+    const changed = await fetch("http://127.0.0.1:8091/practice/settings", {
+      method: "PUT",
+      body: JSON.stringify({ approvalsRequired: 2 }),
+    });
+    expect(changed.ok, "the practice repository now asks for two approvals");
+    await admin.goto(connections);
+    await press(admin, code.getByRole("button", { name: /^Collect now: Branch protection/ }));
+    await done.nth(1).waitFor({ timeout: 60_000 });
+    await code.getByRole("link", { name: /^Show the evidence: Branch protection/ }).click();
+    await admin.getByText(/^Version 2: .*\(current\)/).waitFor();
+    expect((await admin.getByText(/^Version 1: /).count()) === 1, "the new reading is version 2 of the same evidence");
+    await accessible(admin, "versions of evidence");
+  };
 
   // The token is in no table, log, file or email.
   const dump = ["exec", "psc-local-check-db", "pg_dump", "-U", "postgres", "-d", "psc", "--data-only"];
@@ -613,7 +735,7 @@ async function collected(browser) {
   await press(admin, builds.getByRole("button", { name: "Confirm with your passkey" }));
   await builds.waitFor({ state: "detached" });
   expect(true, "a connection is deleted with a passkey");
-  return admin;
+  return { admin, changesTheRule };
 }
 
 const browser = await chromium.launch({ channel: "chrome", headless: true });
@@ -672,8 +794,7 @@ try {
   const requests = manager.url();
   await searched(manager);
   await manager.goto(requests);
-  const { approvers, report } = await assessmentWork(browser, manager, contributor);
-  const collector = await collected(browser);
+  const { approvers, collector, report } = await assessmentWork(browser, manager, contributor);
 
   const other = await signIn(browser, "cedar", "admin");
   await other.goto(approvers.at(-1).url()); // the page of a requirement

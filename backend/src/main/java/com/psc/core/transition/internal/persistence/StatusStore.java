@@ -258,15 +258,24 @@ public class StatusStore {
 
   /**
    * Authors of every proposal on the requirement's dimensions in this version (SoD, G15). Whoever
-   * decided about an earlier repair had no part in it and may decide about the next one.
+   * decided about an earlier repair had no part in it and may decide about the next one; so may
+   * whoever confirmed an earlier critical result, if {@code exceptConfirmations}.
    */
-  public Set<UUID> proposalAuthors(UUID versionId, String requirementId, List<String> dimensions) {
+  public Set<UUID> proposalAuthors(
+      UUID versionId, String requirementId, List<String> dimensions, boolean exceptConfirmations) {
     return new HashSet<>(
         jdbc.sql(
                 "SELECT DISTINCT author_id FROM status_proposal WHERE version_id = :v"
                     + " AND requirement_id = :r AND dimension = ANY(CAST(:d AS text[]))"
                     + " AND author_id IS NOT NULL"
-                    + " AND NOT (dimension = 'remediation' AND source = 'review')")
+                    + " AND NOT (dimension = 'remediation' AND source = 'review')"
+                    + " AND NOT (:c AND source = 'review' AND EXISTS (SELECT 1"
+                    + "   FROM requirement_status_history h JOIN verification_record c"
+                    + "     ON c.tenant_id = h.tenant_id AND c.review_id = h.review_id"
+                    + "   WHERE h.tenant_id = status_proposal.tenant_id"
+                    + "     AND h.version_id = status_proposal.version_id"
+                    + "     AND h.proposal_id = status_proposal.id))")
+            .param("c", exceptConfirmations)
             .param("v", versionId)
             .param("r", requirementId)
             .param("d", dimensions.toArray(String[]::new))
@@ -341,6 +350,98 @@ public class StatusStore {
                 + "     AND m.requirement_id = s.requirement_id"
                 + "     AND (p.evidence_versions IS NULL OR e.id = ANY (p.evidence_versions)))"
                 + " ORDER BY s.ordinal, s.requirement_id")
+        .param("v", versionId)
+        .query(String.class)
+        .list();
+  }
+
+  /** Whether the task is the confirmation of a critical result by a second person (G5). */
+  public boolean isConfirmation(UUID reviewId) {
+    return jdbc.sql(
+            "SELECT EXISTS (SELECT 1 FROM review_task WHERE id = :id"
+                + " AND kind = 'verification_escalation')")
+        .param("id", reviewId)
+        .query(Boolean.class)
+        .single();
+  }
+
+  /**
+   * Records that the caller, who approved the review, confirms the proposed conclusion on exactly
+   * the evidence and answers it was made on (V36 checks all of it again).
+   */
+  public void confirm(
+      UUID versionId, String requirementId, UUID reviewId, UUID proposalId, UUID verifiedBy) {
+    try {
+      jdbc.sql(
+              "INSERT INTO verification_record (id, tenant_id, version_id, requirement_id,"
+                  + " review_id, proposal_id, verified_by) VALUES (:id, :t, :v, :r, :rev, :p, :u)")
+          .param("id", UUID.randomUUID())
+          .param("t", TenantContextHolder.require().tenantId())
+          .param("v", versionId)
+          .param("r", requirementId)
+          .param("rev", reviewId)
+          .param("p", proposalId)
+          .param("u", verifiedBy)
+          .update();
+    } catch (DataAccessException e) {
+      throw switch (DatabaseRefusals.reason(e).orElseThrow(() -> e)) {
+        case "verification_own" ->
+            ApiException.forbidden(
+                "SOD_VIOLATION", "The reviewer requested or contributed to the reviewed subject");
+        case "verification_outdated", "verification_invalid" ->
+            ApiException.conflict(
+                "REVIEW_SUBJECT_CHANGED",
+                "The evidence or the answers changed after the conclusion; conclude again");
+        default -> e;
+      };
+    }
+  }
+
+  /** Whether the evidence and the answers are still those the proposal was made on. */
+  public boolean basisUnchanged(UUID proposalId) {
+    return jdbc.sql(
+            "SELECT p.evidence_versions IS NOT DISTINCT FROM b.evidence_versions"
+                + " AND p.readings IS NOT DISTINCT FROM b.readings FROM status_proposal p,"
+                + " LATERAL evidence_basis(p.tenant_id, p.version_id, p.requirement_id) b"
+                + " WHERE p.id = :p")
+        .param("p", proposalId)
+        .query(Boolean.class)
+        .optional()
+        .orElse(false);
+  }
+
+  private static final String STILL_VALID =
+      "EXISTS (SELECT 1 FROM evidence_basis(c.tenant_id, c.version_id, c.requirement_id) b"
+          + " WHERE b.evidence_versions = c.evidence_versions AND b.readings = c.readings)";
+
+  /**
+   * The confirmation of the requirement's result by a second person. It counts only for the
+   * decision it was made with: whatever reopens the result later, another conclusion needs another
+   * one.
+   */
+  public Optional<UUID> confirmation(UUID versionId, String requirementId, UUID reviewId) {
+    if (reviewId == null) {
+      return Optional.empty();
+    }
+    return jdbc.sql(
+            "SELECT c.id FROM verification_record c WHERE c.version_id = :v"
+                + " AND c.requirement_id = :r AND c.review_id = :rev AND "
+                + STILL_VALID)
+        .param("rev", reviewId)
+        .param("v", versionId)
+        .param("r", requirementId)
+        .query(UUID.class)
+        .optional();
+  }
+
+  /** Satisfied critical requirements whose confirmation no longer counts. */
+  public List<String> confirmationOutdated(UUID versionId) {
+    return jdbc.sql(
+            "SELECT s.requirement_id FROM requirement_status s JOIN verification_record c"
+                + " ON c.tenant_id = s.tenant_id AND c.id = s.verification_id"
+                + " WHERE s.version_id = :v AND s.critical AND s.finding = 'satisfied' AND NOT ("
+                + STILL_VALID
+                + ") ORDER BY s.ordinal, s.requirement_id")
         .param("v", versionId)
         .query(String.class)
         .list();

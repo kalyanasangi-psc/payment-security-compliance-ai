@@ -145,7 +145,19 @@ Pre-requisites still open: B-03 launch geography (needed for 1.7), ADR-0014 IaC 
 - Deleting the L3 branch after #18 closed #19 instead of retargeting it, because the repository does not delete merged branches automatically. The branch was restored, #19 reopened and retargeted to `main`, and its CI re-run passed before the merge.
 - For the later PRs, each next PR was retargeted to `main` before its base branch was deleted. All 1.7 branches are deleted.
 
-### Milestone M6 — Automated evidence, part 1 (connections, collection, versions): **Implemented 2026-12-29**
+### Milestone M6 — Automated evidence, part 2 (answers, critical requirements, scanner reports): **Implemented 2026-12-29**
+
+| Item | Result |
+|---|---|
+| Answers | The pack says which collected value answers which question. The product fills it in, an assessor saves it. Contradictions between systems and differing answers are shown; what was not read suggests nothing. Only sources the pack accepts can answer |
+| Critical requirements | V36: a second assessor without any part in it confirms with a passkey on exactly this evidence and these answers; the rules run again then. A change makes the confirmation void (ADR-0025 amendment 5). `sds-1` 0.6.0 has two such requirements and can be completed for the first time |
+| Scanner reports | SARIF, Trivy and CycloneDX files are shown as a table with tool, target and time. Code excerpts are dropped. Findings decide nothing |
+| Tests | Core 1,079 passed; portal 212; evidence and AI service suites passed (1 skipped); `make lint`, `packs`, `secrets`, `sast`, `docs-check` passed; `make local-check` 187 checks, critical requirement from start to end and again after a changed setting. Deliberate faults (somebody with a part confirms, confirmation survives a change or a reopening, source the pack does not accept, "not read" ignored) each turned a test red. Not run: a real GitHub or Jenkins, a real AI model |
+| Security review | `security-reviewer`: 0 critical, 1 high, 6 medium, 5 low; all fixed. High: after a confirmed result was reopened, an old confirmation closed it again. Medium: "yes" suggested from incomplete data, the confirmer did not see what was unread or how old it was, two ways past DLP in scanner reports, failed scans looked complete. A second round confirmed the fixes and found 1 medium (people exempt from a GitHub rule) and 2 low, also fixed; these last fixes were not reviewed again |
+| Limits | SDS-1.1 needs AWS (M8). A critical requirement needs three assessors: one concludes, one confirms, one accepts. Tested against our own imitation of GitHub and Jenkins only |
+| **Next** | Plan M7, security testing; the AI measurement when the owner's key is there |
+
+### Milestone M6 — Automated evidence, part 1 (connections, collection, versions): **Merged 2026-12-29 (PR #99, `b53c3cd`)**
 
 | Item | Result |
 |---|---|

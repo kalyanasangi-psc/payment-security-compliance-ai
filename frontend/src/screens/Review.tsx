@@ -13,7 +13,7 @@ import { encodeId } from "./ids";
 type Detail = Schemas["ReviewDetail"];
 
 // Values of these are codes of the API; all others are names or text and stay as they are written.
-const CODES = ["category", "cause", "source", "decision", "dimension", "environment_kind", "facts_state", "previous_value", "proposed_value", "proof_state", "retest_required", "report_type", "results_since"];
+const CODES = ["ai_opinion", "category", "cause", "evidence_state", "rules_state", "trust_level", "source", "decision", "dimension", "environment_kind", "facts_state", "previous_value", "proposed_value", "proof_state", "retest_required", "report_type", "results_since"];
 
 /** Shown in another way, or not worth showing. */
 const HIDDEN = ["measure"];
@@ -53,8 +53,8 @@ export function Review() {
                     <dd>{r.title}</dd>
                   </>
                 )}
-                {r.details.filter((d) => (d.name !== "source" || d.value !== "human") && !HIDDEN.includes(d.name)).map((d) => (
-                  <div key={`${d.name} ${d.value}`} className="pair">
+                {r.details.filter((d) => (d.name !== "source" || d.value !== "human") && !HIDDEN.includes(d.name)).map((d, i) => (
+                  <div key={`${String(i)} ${d.name}`} className="pair">
                     <dt>{label(d.name)}</dt>
                     <dd className="written">{CODES.includes(d.name) ? label(d.value) : TIMES.includes(d.name) ? new Date(d.value).toLocaleString() : d.value}</dd>
                   </div>
@@ -64,9 +64,15 @@ export function Review() {
                 <dt>Due</dt>
                 <dd>{new Date(task.dueAt).toLocaleDateString()}</dd>
               </dl>
-              {["not_applicable_approval", "remediation_closure", "finding_acceptance", "ai_review_request"].includes(task.kind) && r.details[0] && (
+              {["not_applicable_approval", "remediation_closure", "finding_acceptance", "verification_escalation", "ai_review_request"].includes(task.kind) && r.details[0] && (
                 <p>
                   <Link to={`${base}/requirements/${encodeId(r.details[0].value)}`}>See the requirement</Link>
+                </p>
+              )}
+              {task.kind === "verification_escalation" && task.status !== "decided" && (
+                <p>
+                  By approving you confirm this result on exactly this evidence and these answers. Read the evidence
+                  first. If something changes later, your confirmation no longer counts.
                 </p>
               )}
               {measure && (

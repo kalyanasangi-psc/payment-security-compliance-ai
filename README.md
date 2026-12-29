@@ -44,7 +44,9 @@ Then open <http://localhost:5173> in Chrome, Edge or Firefox and choose a sample
 - Images and scanned PDFs need Tesseract (`brew install tesseract`); without it they are rejected.
 - `make local-check` also uses the product in Google Chrome, which must be installed. Nothing is downloaded for it.
 - Approvals need a passkey: open “My passkeys” within 5 minutes after signing in. Each needs a second person, for example the product owner for the profile and an assessor for the scope. Use a browser profile for each person.
-- What evidence shows is recorded by an assessor who did not upload it, and accepted by a third person (sample people “assessor” and “assessor2”). The critical requirement of the sample cannot become “Satisfied” yet.
+- What evidence shows is recorded by an assessor who did not upload it, and accepted by a third person (sample people “assessor” and “assessor2”).
+- A **critical requirement** (`SDS-2.1`, `SDS-2.2`) needs evidence that the product read itself, see “Connections”. One assessor takes over what was read and concludes, a second one confirms it with a passkey under “Reviews”, a third one accepts it (“assessor3”). If the evidence or an answer changes, this starts again.
+- Reports of scanners (SARIF, Trivy JSON, CycloneDX) can be uploaded; their findings are shown and decide nothing.
 - A requirement that is not satisfied is fixed under “Gaps”: plan a measure, upload the proof after that, report it. Somebody who had no part in it accepts it, then the requirement is judged again.
 - “Reports” makes a copy of the results as PDF, Excel and JSON. The final review needs a gap assessment. A second person can approve a report. In the PDF only Latin, Greek and Cyrillic letters are shown.
 - **AI.** Under “AI help” of an assessment the AI reads the evidence, suggests answers and measures, and gives its judgement; a requirement's page offers a second opinion. Nothing counts until a person accepts it, and whoever started the AI cannot accept its judgement. By default a simulated model runs: free, and its answers mean nothing.

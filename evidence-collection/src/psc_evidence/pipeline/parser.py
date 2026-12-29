@@ -51,7 +51,7 @@ from pathlib import Path
 from typing import Any, NoReturn
 from xml.parsers import expat
 
-from psc_evidence.pipeline import images, workfiles
+from psc_evidence.pipeline import images, scans, workfiles
 from psc_evidence.pipeline import limits as codes
 from psc_evidence.pipeline.images import ImageInfo
 from psc_evidence.pipeline.limits import ParserLimits
@@ -66,7 +66,7 @@ from psc_evidence.pipeline.ocr import (
 )
 
 PARSER_TOOL = "psc-parser"
-PARSER_TOOL_VERSION = "1.2.0"  # 1.5d: OCR of supplementary PDF images
+PARSER_TOOL_VERSION = "1.3.0"  # M6: reports of scanners are reduced to their findings
 PARSER_VERSION = f"{PARSER_TOOL}-{PARSER_TOOL_VERSION}"
 ENVELOPE_START = b'{"document":'
 ENVELOPE_END = f',"parserVersion":"{PARSER_VERSION}"}}'.encode()
@@ -331,6 +331,8 @@ def parse_bytes(
     kind = kind_of(content_type)
     ctx = context or Context(limits)
     units = units_of(kind, data, ctx, 1, "")
+    if scans.count(units) > scans.MAX_REPORTS:
+        _reject(codes.TOO_LARGE)  # never a part of the reports without saying so
     ctx.flush_deferred(len(units) + len({c for c, _ in ctx.late_unread}))
     add_unread(units, ctx.late_unread)
     if len(units) + len(ctx.images) > limits.max_units:
@@ -369,7 +371,7 @@ def _content(kind: str, data: bytes, limits: ParserLimits) -> object:
     if kind == "csv":
         return _csv(text, limits)
     if kind == "json":
-        return _json(text, limits)
+        return scans.reduce(_json(text, limits))
     if kind == "xml":
         return _xml(data, limits)
     return text

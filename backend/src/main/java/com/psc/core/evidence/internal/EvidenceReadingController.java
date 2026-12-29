@@ -1,8 +1,10 @@
 package com.psc.core.evidence.internal;
 
 import com.psc.core.evidence.internal.EvidenceReadingService.Answers;
+import com.psc.core.evidence.internal.EvidenceReadingService.CollectedViews;
 import com.psc.core.evidence.internal.EvidenceReadingService.ContentView;
 import com.psc.core.evidence.internal.EvidenceReadingService.RequirementEvidence;
+import com.psc.core.evidence.internal.EvidenceReadingService.ScanViews;
 import com.psc.core.shared.persistence.Idempotency;
 import com.psc.core.shared.security.Authz;
 import com.psc.core.shared.web.ApiException;
@@ -75,6 +77,21 @@ class EvidenceReadingController {
   public RequirementEvidence listRequirementEvidence(
       @PathVariable UUID assessmentId, @PathVariable String requirementId) {
     return readings.ofRequirement(assessmentId, requirementId);
+  }
+
+  @GetMapping("/assessments/{assessmentId}/requirements/{requirementId}/collected-answers")
+  @Authz("listCollectedAnswers")
+  @Transactional
+  public CollectedViews listCollectedAnswers(
+      @PathVariable UUID assessmentId, @PathVariable String requirementId) {
+    return readings.collectedAnswers(assessmentId, requirementId);
+  }
+
+  @GetMapping("/evidence/records/{evidenceId}/scan-results")
+  @Authz("getScanResults")
+  @Transactional
+  public ScanViews getScanResults(@PathVariable UUID evidenceId) {
+    return readings.scans(evidenceId);
   }
 
   @PostMapping("/evidence/records/{evidenceId}/readings")

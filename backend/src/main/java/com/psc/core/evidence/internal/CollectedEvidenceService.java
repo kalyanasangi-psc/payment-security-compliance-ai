@@ -7,6 +7,7 @@ import com.psc.core.evidence.UploadTarget;
 import com.psc.core.evidence.internal.persistence.EvidenceStore;
 import com.psc.core.evidence.internal.persistence.EvidenceStore.NewUpload;
 import com.psc.core.evidence.internal.persistence.EvidenceStore.Upload;
+import com.psc.core.packregistry.PackCatalogue;
 import com.psc.core.shared.security.TenantContextHolder;
 import com.psc.core.shared.web.ApiException;
 import com.psc.core.transition.VersionLookup;
@@ -35,18 +36,21 @@ class CollectedEvidenceService implements CollectedEvidence {
   private final VersionLookup versions;
   private final UploadTarget target;
   private final Quotas quotas;
+  private final PackCatalogue catalogue;
 
   CollectedEvidenceService(
       EvidenceStore store,
       EvidenceService evidence,
       VersionLookup versions,
       UploadTarget target,
-      Quotas quotas) {
+      Quotas quotas,
+      PackCatalogue catalogue) {
     this.store = store;
     this.evidence = evidence;
     this.versions = versions;
     this.target = target;
     this.quotas = quotas;
+    this.catalogue = catalogue;
   }
 
   @Override
@@ -60,6 +64,16 @@ class CollectedEvidenceService implements CollectedEvidence {
     Set<String> unknown = new HashSet<>(requirementIds);
     unknown.removeIf(id -> evidence.assessed(version, id));
     return unknown;
+  }
+
+  @Override
+  public Set<String> notAccepted(UUID assessmentId, List<String> requirementIds, String provider) {
+    VersionContext version = versions.current(assessmentId).orElseThrow(ApiException::notFound);
+    Set<String> rest = new HashSet<>(requirementIds);
+    catalogue.evidenceDefinitions(version.packVersionId()).stream()
+        .filter(d -> d.accepts(provider))
+        .forEach(d -> d.requirementIds().forEach(rest::remove));
+    return rest;
   }
 
   @Override

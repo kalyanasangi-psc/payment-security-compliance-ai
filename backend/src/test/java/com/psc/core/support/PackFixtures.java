@@ -67,6 +67,48 @@ public final class PackFixtures {
     return new PackContent(files);
   }
 
+  /**
+   * SDS-1 without its second chapter, whose critical requirements need a connected system. Most
+   * tests are about the first one and complete an assessment without that.
+   */
+  public static PackContent firstChapter(PackContent pack) {
+    Map<String, JsonNode> files = new HashMap<>(pack.files());
+    files.keySet().removeIf(path -> path.matches("rules/[a-z]+-2\\.\\d\\.json"));
+    PackContent first =
+        edit(new PackContent(files), "catalogue.json", c -> without(c, "requirements"));
+    first = edit(first, "evidence-definitions.json", d -> without(d, "definitions"));
+    first =
+        edit(
+            first,
+            "discovery.json",
+            d -> {
+              removeIf(d.path("questions"), q -> q.toString().contains("changes_software"));
+              return d;
+            });
+    first = edit(first, "ui.json", u -> without(u, "requirementGrouping"));
+    return edit(
+        first,
+        "manifest.json",
+        m -> {
+          removeIf(
+              m.path("contents").path("rules"), r -> r.asString().matches(".*-2\\.\\d\\.json"));
+          return m;
+        });
+  }
+
+  private static ObjectNode without(ObjectNode file, String list) {
+    removeIf(file.path(list), entry -> entry.toString().contains("\"SDS-2"));
+    return file;
+  }
+
+  private static void removeIf(JsonNode list, java.util.function.Predicate<JsonNode> test) {
+    for (int i = list.size() - 1; i >= 0; i--) {
+      if (test.test(list.get(i))) {
+        ((tools.jackson.databind.node.ArrayNode) list).remove(i);
+      }
+    }
+  }
+
   /** A copy of {@code pack} without its guidance documents. */
   public static PackContent withoutKnowledge(PackContent pack) {
     Map<String, JsonNode> files = new HashMap<>(pack.files());

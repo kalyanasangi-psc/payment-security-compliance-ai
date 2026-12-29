@@ -300,7 +300,7 @@ describe("requirements", () => {
     });
     open(`${BASE}/requirements/SDS-1.2`);
     expect(await screen.findByText(/may not be shown here/)).toBeTruthy();
-    expect(screen.getByText(/after an independent verification/)).toBeTruthy();
+    expect(screen.getByText(/once a second assessor/)).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Save" })).toBeNull();
   });
 
@@ -348,6 +348,33 @@ describe("reviews", () => {
     },
   });
   const DECIDE = "/reviews/v-1/decision";
+
+  it("of a critical result show what is confirmed, and that the AI does not count", async () => {
+    core("internal_assessor", {
+      "GET /reviews/v-1": review(
+        {
+          title: "Check the build",
+          details: [
+            { name: "answers", value: "scan.json, version 1: passed = true" },
+            { name: "answers", value: "checks.json, version 2: passed = true" },
+            { name: "trust_level", value: "T4_direct_system_api" },
+            { name: "ai_opinion", value: "agree" },
+            { name: "evidence_state", value: "changed_since" },
+            { name: "rules_state", value: "enough" },
+          ],
+        },
+        { kind: "verification_escalation", subjectRef: "SDS-2.2", subject: "SDS-2.2" },
+      ),
+    });
+    open("/reviews/v-1");
+    expect(await screen.findByText("Second opinion of the AI (does not count)")).toBeTruthy();
+    expect(screen.getByText("Agrees")).toBeTruthy();
+    expect(screen.getByText(/checks.json, version 2/)).toBeTruthy();
+    expect(screen.getByText(/Changed since the result was proposed/)).toBeTruthy();
+    expect(screen.getByText(/on exactly this evidence and these answers/)).toBeTruthy();
+    expect(screen.getByRole("link", { name: "See the requirement" })).toBeTruthy();
+    await accessible();
+  });
 
   it("are listed with what is overdue", async () => {
     core("internal_assessor", { "GET /reviews": { json: { items: [TASK], nextCursor: null } } });
