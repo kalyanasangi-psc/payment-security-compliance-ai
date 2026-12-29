@@ -242,6 +242,12 @@ public enum Action {
       Set.of(COMPLIANCE_MANAGER, SECURITY_MANAGER, PRODUCT_OWNER, INTERNAL_ASSESSOR),
       false),
   GET_AGENT_RUN("getAgentRun", Access.ROLES, Roles.TENANT, false),
+  // M4: what the AI suggested (ADR-0018 amendment). Whoever may take over a suggestion may also
+  // set it aside; the agent-run module checks that per kind.
+  GET_AI_STATUS("getAiStatus", Access.SIGNED_IN, Set.of(), false),
+  LIST_AGENT_RUNS("listAgentRuns", Access.ROLES, Roles.RESULT_READERS, false),
+  LIST_AI_RESULTS("listAiResults", Access.ROLES, Roles.EVIDENCE_READERS, false),
+  REJECT_AI_SUGGESTION("rejectAiSuggestion", Access.ROLES, Roles.EVIDENCE_READERS, false),
   RESUME_AGENT_RUN(
       "resumeAgentRun",
       Access.ROLES,

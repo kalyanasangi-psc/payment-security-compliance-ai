@@ -42,7 +42,8 @@ class EvidenceReadingController {
       @NotNull @Size(min = 1, max = 2)
           List<@NotNull @Pattern(regexp = "document_review|configuration_evidence") String>
               procedureTypes,
-      @NotNull @Size(min = 1, max = 50) Map<String, @NotNull JsonNode> answers) {}
+      @NotNull @Size(min = 1, max = 50) Map<String, @NotNull JsonNode> answers,
+      UUID suggestionId) {}
 
   private final EvidenceReadingService readings;
   private final Idempotency idempotency;
@@ -97,6 +98,7 @@ class EvidenceReadingController {
                     body.definitionId(),
                     body.evidenceDate(),
                     body.procedureTypes(),
-                    body.answers())));
+                    body.answers(),
+                    body.suggestionId())));
   }
 }

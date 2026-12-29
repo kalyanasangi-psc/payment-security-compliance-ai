@@ -12,6 +12,7 @@ import static org.mockito.Mockito.when;
 
 import com.psc.core.agentrun.internal.persistence.AgentRunStore;
 import com.psc.core.agentrun.internal.persistence.AgentRunStore.Run;
+import com.psc.core.agentrun.internal.persistence.AiRecordStore;
 import com.psc.core.audit.AuditLog;
 import com.psc.core.audit.AuditOutcome;
 import com.psc.core.identityaccess.OboCall;
@@ -52,7 +53,7 @@ class ToolDispatcherSegmentTest {
         token.productScope().iterator().next(),
         thread,
         token.graph(),
-        "0.1.0",
+        "0.2.0",
         "1",
         null,
         token.userId(),
@@ -108,6 +109,7 @@ class ToolDispatcherSegmentTest {
     ToolDispatcher dispatcher =
         new ToolDispatcher(
             store,
+            mock(AiRecordStore.class),
             new ToolCatalog(JSON),
             tools,
             mock(VersionLookup.class),
@@ -186,6 +188,7 @@ class ToolDispatcherSegmentTest {
     ToolDispatcher dispatcher =
         new ToolDispatcher(
             store,
+            mock(AiRecordStore.class),
             new ToolCatalog(JSON),
             tools,
             mock(VersionLookup.class),

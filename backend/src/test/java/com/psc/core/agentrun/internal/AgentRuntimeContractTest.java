@@ -31,7 +31,7 @@ class AgentRuntimeContractTest {
     assertThatThrownBy(() ->
             runtime.start(
                 new AgentRuntime.Start(
-                    thread, "reporting", "0.1.0", UUID.randomUUID(), Map.of(), TOKEN)))
+                    thread, "reporting", "0.2.0", UUID.randomUUID(), Map.of(), TOKEN)))
         .isExactlyInstanceOf(AgentRuntimeUnavailable.class);
     assertThatThrownBy(() -> runtime.resume(new AgentRuntime.Resume(thread, Map.of(), TOKEN)))
         .isExactlyInstanceOf(AgentRuntimeUnavailable.class);

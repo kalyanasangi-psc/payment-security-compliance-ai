@@ -136,6 +136,15 @@ public class AgentRunStore {
         .optional();
   }
 
+  /** The latest runs of a version, newest first. */
+  public List<Run> latest(UUID versionId, int limit) {
+    return jdbc.sql(COLUMNS + " WHERE version_id = :v ORDER BY created_at DESC, id LIMIT :n")
+        .param("v", versionId)
+        .param("n", limit)
+        .query((rs, n) -> run(rs))
+        .list();
+  }
+
   public Optional<Run> byThread(UUID threadId) {
     return jdbc.sql(COLUMNS + " WHERE thread_id = :th")
         .param("th", threadId)

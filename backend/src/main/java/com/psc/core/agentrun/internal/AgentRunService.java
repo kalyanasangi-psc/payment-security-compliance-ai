@@ -5,6 +5,8 @@ import com.psc.core.agentrun.AgentRuntime.AgentRuntimeUnavailable;
 import com.psc.core.agentrun.internal.persistence.AgentRunStore;
 import com.psc.core.agentrun.internal.persistence.AgentRunStore.OwedCancel;
 import com.psc.core.agentrun.internal.persistence.AgentRunStore.Run;
+import com.psc.core.agentrun.internal.persistence.AiRecordStore;
+import com.psc.core.agentrun.internal.persistence.AiRecordStore.Usage;
 import com.psc.core.audit.AuditLog;
 import com.psc.core.audit.AuditOutcome;
 import com.psc.core.identityaccess.OboIssuer;
@@ -66,6 +68,10 @@ class AgentRunService {
   private final AuditLog audit;
   private final TransactionTemplate independent;
   private final RunInput inputs;
+  private final AiRecordStore records;
+
+  /** Runs in the list. */
+  private static final int LISTED = 20;
 
   AgentRunService(
       AgentRunStore store,
@@ -78,6 +84,7 @@ class AgentRunService {
       AuditLog audit,
       PlatformTransactionManager transactionManager,
       RunInput inputs,
+      AiRecordStore records,
       @org.springframework.beans.factory.annotation.Value(
               "${psc.agent-run.resume-lost-segments:false}")
           boolean resumeLostSegments) {
@@ -91,6 +98,7 @@ class AgentRunService {
     this.runtime = runtime;
     this.audit = audit;
     this.inputs = inputs;
+    this.records = records;
     this.independent = new TransactionTemplate(transactionManager);
     this.independent.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
   }
@@ -231,6 +239,28 @@ class AgentRunService {
   Map<String, Object> get(UUID assessmentId, UUID runId) {
     visible(assessmentId);
     return view(runOf(assessmentId, runId));
+  }
+
+  /** The latest runs of the current version, with what they used and what still waits. */
+  @Transactional(propagation = Propagation.MANDATORY)
+  List<Map<String, Object>> list(UUID assessmentId) {
+    VersionContext version = visible(assessmentId);
+    UUID me = TenantContextHolder.require().userId().orElse(null);
+    Map<UUID, Usage> usage = records.usage(version.versionId());
+    return store.latest(version.versionId(), LISTED).stream()
+        .map(run -> {
+          Usage used = usage.getOrDefault(run.id(), Usage.NONE);
+          Map<String, Object> item = new LinkedHashMap<>();
+          item.put("run", view(run));
+          item.put("startedByMe", run.initiatedBy().equals(me));
+          item.put("modelCalls", used.calls());
+          item.put("tokensIn", used.tokensIn());
+          item.put("tokensOut", used.tokensOut());
+          item.put("costMicros", used.costMicros());
+          item.put("openSuggestions", used.open());
+          return item;
+        })
+        .toList();
   }
 
   @Transactional(propagation = Propagation.MANDATORY)

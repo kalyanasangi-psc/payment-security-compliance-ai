@@ -932,8 +932,82 @@ paths:
               schema: { $ref: '#/components/schemas/ScopeDecision' }
         '409': { $ref: '#/components/responses/Conflict' }
         '422': { $ref: '#/components/responses/GuardrailRejected' }
+  /ai-status:
+    get:
+      tags: [assessments]
+      operationId: getAiStatus
+      x-authz: { action: getAiStatus, resource: platform, listener: customer, scope: signed-in, stepUp: false, sod: 'none' }
+      description: Which AI runs here. With real, the portal says on every page that only invented data may be used (ADR-0004 amendment 2).
+      responses:
+        '200':
+          description: The mode
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [mode]
+                properties:
+                  mode: { enum: ['off', simulated, real] }
+                additionalProperties: false
+  /assessments/{assessmentId}/requirements/{requirementId}/ai-results:
+    parameters: [ { $ref: '#/components/parameters/AssessmentId' }, { $ref: '#/components/parameters/RequirementId' } ]
+    get:
+      tags: [assessments]
+      operationId: listAiResults
+      x-authz: { action: listAiResults, resource: assessments, listener: customer, scope: active-tenant + membership scope, stepUp: false, sod: 'none' }
+      description: >-
+        What the AI said about a requirement: open suggestions for its current evidence and for a measure, and its latest
+        judgement and second opinion. Written by an AI and shown as plain text; none of it counts until a person decides.
+        Every quote was looked up in the evidence by Core.
+      responses:
+        '200':
+          description: Suggestions and opinions, newest first
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AiResultList' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /ai-suggestions/{suggestionId}/reject:
+    parameters: [ { name: suggestionId, in: path, required: true, schema: { type: string, format: uuid } } ]
+    post:
+      tags: [assessments]
+      operationId: rejectAiSuggestion
+      x-authz: { action: rejectAiSuggestion, resource: assessments, listener: customer, scope: active-tenant + membership scope, stepUp: false, sod: 'only roles that could take the suggestion over: assessors for answers, planners of measures for measures (403)' }
+      description: Sets an open suggestion of the AI aside (409 SUGGESTION_NOT_OPEN otherwise).
+      parameters: [ { $ref: '#/components/parameters/IdempotencyKey' }, { $ref: '#/components/parameters/CsrfToken' } ]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, additionalProperties: false }
+      responses:
+        '200':
+          description: Rejected
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [suggestionId, status]
+                properties:
+                  suggestionId: { type: string, format: uuid }
+                  status: { const: rejected }
+                additionalProperties: false
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
   /assessments/{assessmentId}/agent-runs:
     parameters: [ { $ref: '#/components/parameters/AssessmentId' } ]
+    get:
+      tags: [assessments]
+      operationId: listAgentRuns
+      x-authz: { action: listAgentRuns, resource: assessments, listener: customer, scope: active-tenant + membership scope, stepUp: false, sod: 'none' }
+      description: The latest 20 runs of the current version, newest first, with what their model calls used.
+      responses:
+        '200':
+          description: Runs
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AgentRunList' }
+        '404': { $ref: '#/components/responses/NotFound' }
     post:
       tags: [assessments]
       operationId: startAgentRun
@@ -1167,6 +1241,7 @@ paths:
                   maxProperties: 50
                   description: Value per fact name of the definition's questions.
                   additionalProperties: { type: [boolean, integer], minimum: -999999999, maximum: 999999999 }
+                suggestionId: { type: string, format: uuid, description: 'The suggestion of the AI it began with; marked as taken over (409 SUGGESTION_NOT_OPEN if it is not open or about something else).' }
               additionalProperties: false
       responses:
         '201':
@@ -1680,6 +1755,7 @@ paths:
                 ownerUserId: { type: string, format: uuid }
                 dueDate: { type: string, format: date }
                 retestRequired: { type: boolean }
+                suggestionId: { type: string, format: uuid, description: 'The suggestion of the AI it began with; marked as taken over (409 SUGGESTION_NOT_OPEN if it is not open or about something else).' }
               additionalProperties: false
       responses:
         '201':
@@ -2800,6 +2876,90 @@ components:
           enum: [reported, segment_lost, null]
           description: 'Why the run is interrupted (ADR-0003 amendment 2): reported = the AI service ended the segment (a review wait or a limit); segment_lost = its AI worker was lost and the initiator may resume it (409 STOP_PENDING until the old segment is stopped; 409 PREVIOUS_SEGMENT_ACTIVE if the old worker is still running, the run stays resumable). Kept on a run that later failed or was cancelled; null while running.'
         segmentsLost: { type: integer, minimum: 0, maximum: 2, description: 'Segments of this run whose AI worker was lost; a third loss fails the run' }
+      additionalProperties: false
+    AgentRunList:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          maxItems: 20
+          items:
+            type: object
+            required: [run, startedByMe, modelCalls, tokensIn, tokensOut, costMicros, openSuggestions]
+            properties:
+              run: { $ref: '#/components/schemas/AgentRun' }
+              startedByMe: { type: boolean }
+              modelCalls: { type: integer, minimum: 0 }
+              tokensIn: { type: integer, minimum: 0 }
+              tokensOut: { type: integer, minimum: 0 }
+              costMicros: { type: integer, minimum: 0, description: 'Millionths of a US dollar, as the AI service counted them; 0 with the simulated model.' }
+              openSuggestions: { type: integer, minimum: 0, description: Suggestions of this run that wait for a person. }
+            additionalProperties: false
+      additionalProperties: false
+    AiQuote:
+      type: object
+      required: [evidenceId, quote, page]
+      properties:
+        evidenceId: { type: string, format: uuid }
+        quote: { type: string, maxLength: 500 }
+        page: { type: integer, minimum: 1 }
+      additionalProperties: false
+    AiResultList:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          maxItems: 200
+          items:
+            type: object
+            required: [suggestionId, kind, requirementId, evidenceId, evidenceVersion, definitionId, content, runId, startedByMe, createdAt]
+            properties:
+              suggestionId: { type: string, format: uuid }
+              kind: { enum: [answers, measure, judgement, second_opinion] }
+              requirementId: { $ref: '../schemas/common.schema.json#/$defs/identifier' }
+              evidenceId: { type: [string, 'null'], format: uuid, description: Only for answers. }
+              evidenceVersion: { type: [integer, 'null'] }
+              definitionId: { type: [string, 'null'] }
+              content:
+                type: object
+                description: 'Per kind: answers (answers, evidenceDate); measure (recommendation, securityImpact, priority); judgement (proposedStatus, rationale, verdict, resultingValue, quotes); second_opinion (outcome, reasons, quotes).'
+                properties:
+                  answers:
+                    type: array
+                    items:
+                      type: object
+                      required: [fact, value, quote, page]
+                      properties:
+                        fact: { type: string }
+                        value: { type: [boolean, integer] }
+                        quote: { type: string, maxLength: 500 }
+                        page: { type: integer, minimum: 1 }
+                      additionalProperties: false
+                  evidenceDate:
+                    type: [object, 'null']
+                    required: [date, quote, page]
+                    properties:
+                      date: { type: string, format: date }
+                      quote: { type: string, maxLength: 500 }
+                      page: { type: integer, minimum: 1 }
+                    additionalProperties: false
+                  recommendation: { type: string, maxLength: 4000 }
+                  securityImpact: { type: string, maxLength: 2000 }
+                  priority: { enum: [critical, high, medium, low] }
+                  proposedStatus: { type: string }
+                  rationale: { type: string, maxLength: 4000 }
+                  verdict: { enum: [allowed, downgraded, escalated] }
+                  resultingValue: { type: string }
+                  outcome: { enum: [agree, disagree, insufficient] }
+                  reasons: { type: string, maxLength: 4000 }
+                  quotes: { type: array, maxItems: 20, items: { $ref: '#/components/schemas/AiQuote' } }
+                additionalProperties: false
+              runId: { type: string, format: uuid }
+              startedByMe: { type: boolean, description: Whoever started the run may not accept its judgement (G15). }
+              createdAt: { type: string, format: date-time }
+            additionalProperties: false
       additionalProperties: false
     ScopeDecision:
       type: object

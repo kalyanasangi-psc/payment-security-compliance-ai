@@ -99,6 +99,27 @@ class RunInput {
     if (requirementId != null) {
       input.put("requirementId", requirementId);
     }
+    if (graph == Graph.VERIFICATION) {
+      // The second opinion reads the same evidence as the first, for its one requirement.
+      List<UUID> own =
+          evidence
+              .basis(version.versionId(), requirementId)
+              .map(EvidenceFacts.EvidenceBasis::evidenceIds)
+              .orElse(Set.of())
+              .stream()
+              .sorted(java.util.Comparator.comparing(UUID::toString))
+              .toList();
+      if (!own.isEmpty()) {
+        input.put(
+            EVIDENCE_IDS,
+            String.join(",", own.stream().limit(MAX_PER_REQUIREMENT).map(UUID::toString).toList()));
+      }
+      if (own.size() > MAX_PER_REQUIREMENT) {
+        input.put(EVIDENCE_TRUNCATED, requirementId);
+      }
+      audit.put("inputEvidence", String.valueOf(Math.min(own.size(), MAX_PER_REQUIREMENT)));
+      audit.put("inputTruncated", String.valueOf(own.size() > MAX_PER_REQUIREMENT));
+    }
     if (graph == Graph.VALIDATION_GAPS) {
       Selection selection = evidenceFor(version);
       if (!selection.ids().isEmpty()) {

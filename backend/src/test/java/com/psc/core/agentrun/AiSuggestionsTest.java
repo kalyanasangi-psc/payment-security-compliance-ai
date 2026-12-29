@@ -1,0 +1,606 @@
+package com.psc.core.agentrun;
+
+import static com.psc.core.agentrun.AgentToolSupport.AI;
+import static com.psc.core.agentrun.AgentToolSupport.json;
+import static com.psc.core.agentrun.AgentToolSupport.map;
+import static com.psc.core.support.AssessmentWorld.ok;
+import static com.psc.core.support.AssessmentWorld.propose;
+import static com.psc.core.support.AssessmentWorld.requirement;
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+import com.psc.core.agentrun.AgentToolSupport.StartedRun;
+import com.psc.core.agentrun.AgentToolSupport.ToolClient;
+import com.psc.core.agentrun.internal.RecordingAgentRuntime;
+import com.psc.core.evidence.AgentEvidence;
+import com.psc.core.evidence.EvidenceIntake;
+import com.psc.core.identityaccess.internal.listener.ToolListener;
+import com.psc.core.support.AssessmentWorld;
+import com.psc.core.support.AssessmentWorld.Actor;
+import com.psc.core.support.Fixtures;
+import com.psc.core.support.Json;
+import com.psc.core.support.OpenApiSchemas;
+import com.psc.core.support.ReleaseGate;
+import java.net.http.HttpResponse;
+import java.nio.file.Files;
+import java.time.LocalDate;
+import java.time.ZoneOffset;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.TestInstance;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
+import tools.jackson.databind.JsonNode;
+
+/**
+ * What the AI may read and suggest (V30, ADR-0018 amendment): evidence text without file names,
+ * quotes Core looks up itself, and suggestions that count for nothing until a person takes them
+ * over. Synthetic data only.
+ */
+// Release gate 1 (multi-tenant isolation) evidence.
+@ReleaseGate(1)
+@TestInstance(TestInstance.Lifecycle.PER_CLASS)
+class AiSuggestionsTest extends ToolListenerIntegrationTest {
+
+  private static final String REQ = "SDS-1.2";
+  private static final String KEYREV = "SDS-EV-KEYREV";
+  private static final LocalDate TODAY = LocalDate.now(ZoneOffset.UTC);
+  private static final String QUOTE = "All demo keys were reviewed";
+  private static final String TEXT =
+      "{\"format\":\"zip\",\"units\":["
+          + "{\"name\":\"secret-customer-name.txt\",\"format\":\"text\",\"content\":"
+          + "\"Key review of December.\\nAll demo keys\\nwere reviewed.\"},"
+          + "{\"name\":\"other-customer.txt\",\"format\":\"text\",\"content\":\"Nothing else.\"}]}";
+
+  @Value("${local.server.port}")
+  private int port;
+
+  @Autowired private ToolListener listener;
+  @Autowired private RecordingAgentRuntime runtime;
+  @Autowired private EvidenceIntake intake;
+
+  private AssessmentWorld world;
+  private ToolClient ai;
+  private String assessment;
+  private UUID evidence;
+  private StartedRun run;
+
+  @BeforeAll
+  void world() throws Exception {
+    world = new AssessmentWorld(port, Files.createTempDirectory("psc-agent-packs"), "sds-1");
+    runtime.bindCertificate(AgentToolSupport.thumbprint(AI));
+    ai = new ToolClient(AI, listener.port());
+  }
+
+  @BeforeEach
+  void aRunOverReadableEvidence() {
+    assessment = world.createAssessment(world.manager);
+    ok(propose(world.assessor, assessment, REQ, "applicability", "applicable", "In scope"));
+    evidence =
+        AgentEvidence.readable(intake, world.tenant.id(), world.owner, assessment, TEXT, REQ);
+    run = AgentToolSupport.start(runtime, world.manager, assessment, "validation_gaps", null);
+  }
+
+  @AfterEach
+  void endTheRun() {
+    AgentToolSupport.cancelIfActive(world.manager, assessment, run.runId());
+  }
+
+  // ---------- Steps ----------
+
+  private HttpResponse<String> call(String tool, Object body) {
+    return call(tool, UUID.randomUUID().toString(), body);
+  }
+
+  private HttpResponse<String> call(String tool, String key, Object body) {
+    return ai.call(tool, run.token(), run.threadId(), key, json(body));
+  }
+
+  private JsonNode data(String tool, Object body) {
+    HttpResponse<String> response = call(tool, body);
+    assertThat(response.statusCode()).as(response.body()).isEqualTo(200);
+    JsonNode data = Json.read(response.body()).path("data");
+    AgentToolSupport.assertOutput(tool, data);
+    return data;
+  }
+
+  private static String code(HttpResponse<String> response) {
+    return Json.read(response.body()).path("code").asString();
+  }
+
+  private Map<String, Object> answers(boolean performed, String quote) {
+    return map(
+        "requirementId",
+        REQ,
+        "evidenceId",
+        evidence.toString(),
+        "evidenceVersion",
+        1,
+        "definitionId",
+        KEYREV,
+        "answers",
+        List.of(map("fact", "performed", "value", performed, "quote", quote)));
+  }
+
+  private String suggested(boolean performed) {
+    return data("save_answer_suggestion", answers(performed, QUOTE))
+        .path("suggestionId")
+        .asString();
+  }
+
+  private Map<String, Object> measure() {
+    return map(
+        "requirementId",
+        REQ,
+        "recommendation",
+        "Review all keys once a year and record it.",
+        "securityImpact",
+        "Old keys may stay in use.",
+        "priority",
+        "high");
+  }
+
+  private JsonNode results(Actor by) {
+    JsonNode list =
+        ok(
+            by.browser()
+                .get("/api/v1/assessments/" + assessment + "/requirements/" + REQ + "/ai-results"));
+    OpenApiSchemas.assertValid("AiResultList", list);
+    return list.path("items");
+  }
+
+  private HttpResponse<String> takeOver(Actor by, String suggestionId, boolean performed) {
+    return by.browser()
+        .post(
+            "/api/v1/evidence/records/" + evidence + "/readings",
+            json(
+                map(
+                    "evidenceVersion",
+                    1,
+                    "definitionId",
+                    KEYREV,
+                    "evidenceDate",
+                    TODAY.toString(),
+                    "procedureTypes",
+                    List.of("document_review"),
+                    "answers",
+                    Map.of("performed", performed),
+                    "suggestionId",
+                    suggestionId)));
+  }
+
+  private static HttpResponse<String> reject(Actor by, String suggestionId) {
+    return by.browser().post("/api/v1/ai-suggestions/" + suggestionId + "/reject", "{}");
+  }
+
+  private static String status(String suggestionId) {
+    return Fixtures.text("SELECT status FROM psc.ai_suggestion WHERE id = ?::uuid", suggestionId);
+  }
+
+  private long readings() {
+    return Fixtures.count(
+        "SELECT count(*) FROM psc.evidence_reading r JOIN psc.evidence_version v"
+            + " ON v.id = r.evidence_version_id WHERE v.evidence_id = ?",
+        evidence);
+  }
+
+  // ---------- Reading ----------
+
+  @Test
+  void theAiReadsTextAndQuestionsButNoFileNames() {
+    JsonNode asked = data("get_requirement", map("packId", world.packId, "requirementId", REQ));
+    assertThat(asked.path("text").asString()).isNotBlank();
+    assertThat(asked.path("evidenceDefinitions")).hasSize(1);
+    JsonNode definition = asked.path("evidenceDefinitions").get(0);
+    assertThat(definition.path("definitionId").asString()).isEqualTo(KEYREV);
+    assertThat(definition.path("questions").get(0).path("fact").asString()).isEqualTo("performed");
+
+    JsonNode without = data("get_evidence", map("evidenceId", evidence.toString()));
+    assertThat(without.path("content").path("excerpts")).isEmpty();
+    JsonNode read = data("get_evidence", map("evidenceId", evidence.toString(), "page", 1));
+    JsonNode page = read.path("content").path("excerpts").get(0);
+    assertThat(page.path("pages").asInt()).isEqualTo(1);
+    assertThat(page.path("text").asString())
+        .contains("All demo keys\nwere reviewed.", "Nothing else.")
+        .doesNotContain("customer");
+    assertThat(
+            Fixtures.count(
+                "SELECT count(*) FROM psc.audit_event WHERE action = 'agentToolCall'"
+                    + " AND subject_id = ? AND details ->> 'tool' = 'get_evidence'"
+                    + " AND details ->> 'page' = '1'",
+                run.runId().toString()))
+        .isEqualTo(1);
+    assertThat(call("get_evidence", map("evidenceId", evidence.toString(), "page", 2)).statusCode())
+        .isEqualTo(404);
+  }
+
+  @Test
+  void aChangedFileAndAPageThatIsTooLargeAreNotRead() throws Exception {
+    java.nio.file.Path file =
+        CLEANED_FILES.resolve(
+            Fixtures.text(
+                "SELECT object_key FROM psc.evidence_version WHERE evidence_id = ?", evidence));
+    Files.writeString(file, TEXT.replace("All", "No"));
+    assertThat(call("get_evidence", map("evidenceId", evidence.toString(), "page", 1)).statusCode())
+        .isEqualTo(409);
+
+    UUID large =
+        AgentEvidence.readable(
+            intake,
+            world.tenant.id(),
+            world.owner,
+            assessment,
+            "{\"format\":\"text\",\"units\":[{\"name\":\"a.txt\",\"format\":\"text\",\"content\":\""
+                + "\\u0001".repeat(20_000)
+                + "\"}]}",
+            REQ);
+    assertThat(call("get_evidence", map("evidenceId", large.toString(), "page", 1)).statusCode())
+        .isEqualTo(409);
+  }
+
+  @Test
+  void theRulePreviewUsesTheSameAnswersAsADecision() {
+    // Nothing recorded: no outcome, and the reason a decision would give.
+    JsonNode before = data("validate_compliance_rule", map("requirementId", REQ));
+    // Recorded, but older than the rule allows.
+    assertThat(
+            world
+                .assessor
+                .browser()
+                .post(
+                    "/api/v1/evidence/records/" + evidence + "/readings",
+                    json(
+                        map(
+                            "evidenceVersion",
+                            1,
+                            "definitionId",
+                            KEYREV,
+                            "evidenceDate",
+                            TODAY.minusDays(400).toString(),
+                            "procedureTypes",
+                            List.of("document_review"),
+                            "answers",
+                            Map.of("performed", true))))
+                .statusCode())
+        .isEqualTo(201);
+    JsonNode outdated = data("validate_compliance_rule", map("requirementId", REQ));
+    assertThat(outdated.toString()).contains("not_evaluable", "rationale");
+    assertThat(before.toString()).doesNotContain("\"satisfied\"");
+  }
+
+  // ---------- Quotes ----------
+
+  @Test
+  void aQuoteThatDoesNotStandInTheEvidenceIsRefusedEverywhere() {
+    String invented = "All demo keys were reviewed twice";
+    HttpResponse<String> refused = call("save_answer_suggestion", answers(true, invented));
+    assertThat(refused.statusCode()).as(refused.body()).isEqualTo(422);
+    assertThat(code(refused)).isEqualTo("GUARDRAIL_REJECTED");
+
+    // From other evidence of the same assessment, although it stands there.
+    UUID other =
+        AgentEvidence.readable(intake, world.tenant.id(), world.owner, assessment, TEXT, "SDS-1.1");
+    Map<String, Object> finding =
+        map(
+            "requirementId",
+            REQ,
+            "proposedStatus",
+            "not_satisfied",
+            "rationale",
+            "The review is missing",
+            "citations",
+            List.of(
+                map("kind", "catalogue", "ref", REQ),
+                map("kind", "evidence", "ref", evidence.toString())),
+            "quotes",
+            List.of(map("evidenceId", other.toString(), "quote", QUOTE)));
+    assertThat(call("save_draft_finding", finding).statusCode()).isEqualTo(422);
+    finding.put("quotes", List.of(map("evidenceId", evidence.toString(), "quote", invented)));
+    assertThat(call("save_draft_finding", finding).statusCode()).isEqualTo(422);
+    assertThat(
+            Fixtures.count("SELECT count(*) FROM psc.ai_suggestion WHERE run_id = ?", run.runId()))
+        .isZero();
+    assertThat(requirement(world.manager, assessment, REQ).path("finding").asString())
+        .isNotEqualTo("assessor_review_required");
+  }
+
+  @Test
+  void aJudgementIsKeptWithItsQuotesForTheReviewer() {
+    data(
+        "save_draft_finding",
+        map(
+            "requirementId",
+            REQ,
+            "proposedStatus",
+            "not_satisfied",
+            "rationale",
+            "The review is not dated",
+            "citations",
+            List.of(
+                map("kind", "catalogue", "ref", REQ),
+                map("kind", "evidence", "ref", evidence.toString())),
+            "quotes",
+            List.of(map("evidenceId", evidence.toString(), "quote", QUOTE))));
+    JsonNode shown = results(world.assessor).get(0);
+    assertThat(shown.path("kind").asString()).isEqualTo("judgement");
+    assertThat(shown.path("startedByMe").asBoolean()).isFalse();
+    assertThat(shown.path("content").path("quotes").get(0).path("page").asInt()).isEqualTo(1);
+    assertThat(results(world.manager).get(0).path("startedByMe").asBoolean()).isTrue();
+    // Nobody decides it here; that is the review's part.
+    assertThat(reject(world.assessor, shown.path("suggestionId").asString()).statusCode())
+        .isEqualTo(409);
+  }
+
+  // ---------- Suggested answers ----------
+
+  @Test
+  void aSuggestedAnswerCountsOnlyOnceAnAssessorTakesItOver() {
+    String first = suggested(false);
+    String id = suggested(true);
+    assertThat(status(first)).isEqualTo("replaced");
+    assertThat(readings()).isZero();
+    assertThat(data("validate_compliance_rule", map("requirementId", REQ)).toString())
+        .doesNotContain("\"satisfied\"");
+
+    JsonNode shown = results(world.assessor);
+    assertThat(shown).hasSize(1);
+    JsonNode answer = shown.get(0).path("content").path("answers").get(0);
+    assertThat(answer.path("quote").asString()).isEqualTo(QUOTE);
+    assertThat(answer.path("page").asInt()).isEqualTo(1);
+
+    // Whoever supplied the evidence, or has another role, cannot.
+    assertThat(takeOver(world.owner, id, true).statusCode()).isEqualTo(403);
+    assertThat(takeOver(world.manager, id, true).statusCode()).isEqualTo(403);
+    assertThat(status(id)).isEqualTo("open");
+
+    HttpResponse<String> taken = takeOver(world.assessor, id, true);
+    assertThat(taken.statusCode()).as(taken.body()).isEqualTo(201);
+    assertThat(status(id)).isEqualTo("taken_over");
+    assertThat(
+            Fixtures.count(
+                "SELECT count(*) FROM psc.ai_suggestion s JOIN psc.evidence_reading r"
+                    + " ON r.id = s.result_id WHERE s.id = ?::uuid AND s.decided_by = ?"
+                    + " AND r.recorded_by = s.decided_by",
+                id,
+                world.assessor.userId()))
+        .isEqualTo(1);
+    // Once only, and the second attempt records nothing.
+    HttpResponse<String> again = takeOver(world.assessor, id, true);
+    assertThat(again.statusCode()).isEqualTo(409);
+    assertThat(code(again)).isEqualTo("SUGGESTION_NOT_OPEN");
+    assertThat(readings()).isEqualTo(1);
+    assertThat(results(world.assessor)).isEmpty();
+  }
+
+  @Test
+  void onlyWhoCouldTakeItOverRejectsIt() {
+    String answers = suggested(true);
+    String measure = data("propose_remediation", measure()).path("suggestionId").asString();
+    assertThat(reject(world.manager, answers).statusCode()).isEqualTo(403);
+    assertThat(reject(world.assessor, measure).statusCode()).isEqualTo(403);
+    JsonNode rejected = ok(reject(world.assessor, answers));
+    OpenApiSchemas.assertValidResponse("rejectAiSuggestion", "200", rejected);
+    ok(reject(world.manager, measure));
+    assertThat(status(answers)).isEqualTo("rejected");
+    assertThat(status(measure)).isEqualTo("rejected");
+    assertThat(takeOver(world.assessor, answers, true).statusCode()).isEqualTo(409);
+    assertThat(readings()).isZero();
+    assertThat(
+            Fixtures.count(
+                "SELECT count(*) FROM psc.audit_event WHERE action = 'rejectAiSuggestion'"
+                    + " AND subject_id IN (?, ?)",
+                answers,
+                measure))
+        .isEqualTo(2);
+  }
+
+  @Test
+  void aWrongQuestionVersionOrRequirementIsRefused() {
+    Map<String, Object> body = answers(true, QUOTE);
+    body.put("evidenceVersion", 2);
+    assertThat(call("save_answer_suggestion", body).statusCode()).isEqualTo(409);
+    body = answers(true, QUOTE);
+    body.put("requirementId", "SDS-1.1");
+    assertThat(call("save_answer_suggestion", body).statusCode()).isEqualTo(404);
+    body = answers(true, QUOTE);
+    body.put("answers", List.of(map("fact", "unknown_fact", "value", true, "quote", QUOTE)));
+    assertThat(call("save_answer_suggestion", body).statusCode()).isEqualTo(400);
+    body.put("answers", List.of(map("fact", "performed", "value", 3, "quote", QUOTE)));
+    assertThat(call("save_answer_suggestion", body).statusCode()).isEqualTo(400);
+    body = answers(true, QUOTE);
+    body.put("evidenceDate", map("date", "2026-02-31", "quote", QUOTE));
+    assertThat(call("save_answer_suggestion", body).statusCode()).isEqualTo(400);
+  }
+
+  // ---------- Measures ----------
+
+  @Test
+  void aSuggestedMeasureBecomesOneOnlyWhenAPersonCreatesIt() {
+    String id = data("propose_remediation", measure()).path("suggestionId").asString();
+    assertThat(
+            Fixtures.count(
+                "SELECT count(*) FROM psc.remediation r JOIN psc.assessment_version v"
+                    + " ON v.id = r.version_id WHERE v.assessment_id = ?::uuid",
+                assessment))
+        .isZero();
+    String findingId =
+        Fixtures.text("SELECT version_id::text FROM psc.ai_suggestion WHERE id = ?::uuid", id)
+            + ":"
+            + REQ;
+    assertThat(takeOver(world.assessor, suggested(false), false).statusCode()).isEqualTo(201);
+    ok(
+        world
+            .assessor
+            .browser()
+            .post(
+                "/api/v1/assessments/" + assessment + "/requirements/" + REQ + "/proposals",
+                json(
+                    map(
+                        "dimension",
+                        "finding",
+                        "proposedValue",
+                        "not_satisfied",
+                        "rationale",
+                        "The key review is missing.",
+                        "evidenceIds",
+                        List.of(evidence))),
+                Map.of(
+                    "If-Match",
+                    requirement(world.assessor, assessment, REQ).path("etag").asString())));
+    Map<String, Object> plan =
+        map(
+            "recommendation",
+            "Review all keys and record it.",
+            "securityImpact",
+            "Old keys may stay in use.",
+            "priority",
+            "high",
+            "affectedComponents",
+            List.of("key-store"),
+            "ownerUserId",
+            world.owner.userId(),
+            "dueDate",
+            TODAY.plusDays(10).toString(),
+            "retestRequired",
+            false,
+            "suggestionId",
+            id);
+    HttpResponse<String> created =
+        world.manager.browser().post("/api/v1/findings/" + findingId + "/remediations", json(plan));
+    assertThat(created.statusCode()).as(created.body()).isEqualTo(201);
+    assertThat(status(id)).isEqualTo("taken_over");
+    assertThat(
+            Fixtures.text("SELECT result_id::text FROM psc.ai_suggestion WHERE id = ?::uuid", id))
+        .isEqualTo(Json.read(created.body()).path("remediationId").asString());
+  }
+
+  // ---------- Calls and runs ----------
+
+  private static Map<String, Object> aCall() {
+    return map(
+        "requirementId",
+        REQ,
+        "task",
+        "validation",
+        "model",
+        "claude-opus-5-5",
+        "modelVersion",
+        "claude-opus-5-5",
+        "promptVersion",
+        "0.2.0",
+        "promptDigest",
+        "a".repeat(64),
+        "tokensIn",
+        1200,
+        "tokensOut",
+        300,
+        "costMicros",
+        10_800,
+        "attempts",
+        1,
+        "withheldUnits",
+        0,
+        "latencyMs",
+        900,
+        "outcome",
+        "ok");
+  }
+
+  @Test
+  void whatACallUsedIsRecordedOnceAndShownWithItsRun() {
+    String key = UUID.randomUUID().toString();
+    assertThat(call("record_ai_call", key, aCall()).statusCode()).isEqualTo(200);
+    assertThat(call("record_ai_call", key, aCall()).statusCode()).isEqualTo(200);
+    Map<String, Object> changed = aCall();
+    changed.put("tokensIn", 1);
+    assertThat(call("record_ai_call", key, changed).statusCode()).isEqualTo(409);
+    // No room for a prompt or an answer.
+    Map<String, Object> chatty = aCall();
+    chatty.put("prompt", "text");
+    assertThat(call("record_ai_call", chatty).statusCode()).isEqualTo(400);
+    suggested(true);
+
+    JsonNode runs =
+        ok(world.manager.browser().get("/api/v1/assessments/" + assessment + "/agent-runs"));
+    OpenApiSchemas.assertValid("AgentRunList", runs);
+    JsonNode listed = runs.path("items").get(0);
+    assertThat(listed.path("run").path("runId").asString()).isEqualTo(run.runId().toString());
+    assertThat(listed.path("modelCalls").asInt()).isEqualTo(1);
+    assertThat(listed.path("costMicros").asInt()).isEqualTo(10_800);
+    assertThat(listed.path("openSuggestions").asInt()).isEqualTo(1);
+    JsonNode mode = ok(world.manager.browser().get("/api/v1/ai-status"));
+    OpenApiSchemas.assertValidResponse("getAiStatus", "200", mode);
+  }
+
+  @Test
+  void theSecondOpinionGetsTheSameEvidenceAndIsKept() {
+    AgentToolSupport.cancelIfActive(world.manager, assessment, run.runId());
+    run = AgentToolSupport.start(runtime, world.manager, assessment, "verification", REQ);
+    assertThat(runtime.started(UUID.fromString(run.threadId())).orElseThrow().input())
+        .containsEntry("requirementId", REQ)
+        .containsEntry("evidenceIds", evidence.toString())
+        .doesNotContainKey("evidenceTruncated");
+    data(
+        "propose_verification_result",
+        map(
+            "outcome",
+            "disagree",
+            "reasons",
+            "The review has no date",
+            "quotes",
+            List.of(map("evidenceId", evidence.toString(), "quote", QUOTE))));
+    assertThat(results(world.assessor).get(0).path("kind").asString()).isEqualTo("second_opinion");
+    // A verification run suggests no answers.
+    assertThat(call("save_answer_suggestion", answers(true, QUOTE)).statusCode()).isEqualTo(403);
+  }
+
+  // ---------- Isolation and the database's own rules ----------
+
+  @Test
+  void anotherCompanyAndAnotherProductSeeNothing() throws Exception {
+    String id = suggested(true);
+    AssessmentWorld other =
+        new AssessmentWorld(port, Files.createTempDirectory("psc-agent-packs"), "sds-1");
+    String path = "/api/v1/assessments/" + assessment;
+    for (Actor stranger : List.of(other.assessor, other.manager)) {
+      assertThat(stranger.browser().get(path + "/requirements/" + REQ + "/ai-results").statusCode())
+          .isEqualTo(404);
+      assertThat(stranger.browser().get(path + "/agent-runs").statusCode()).isEqualTo(404);
+      assertThat(reject(stranger, id).statusCode()).isEqualTo(404);
+    }
+    String foreign = other.createAssessment(other.manager);
+    ok(propose(other.assessor, foreign, REQ, "applicability", "applicable", "In scope"));
+    assertThat(status(id)).isEqualTo("open");
+  }
+
+  @Test
+  void theDatabaseKeepsSuggestionsAsTheyWereMade() {
+    String id = suggested(true);
+    assertThatThrownBy(() ->
+            Fixtures.exec("UPDATE psc.ai_suggestion SET content = '{}' WHERE id = ?::uuid", id))
+        .hasMessageContaining("ai_suggestion_invalid");
+    assertThatThrownBy(() ->
+            Fixtures.exec(
+                "UPDATE psc.ai_suggestion SET status = 'taken_over', decided_by = ?,"
+                    + " decided_at = now(), result_id = gen_random_uuid() WHERE id = ?::uuid",
+                world.assessor.userId(),
+                id))
+        .hasMessageContaining("actor_mismatch");
+    assertThatThrownBy(() -> Fixtures.exec("DELETE FROM psc.ai_suggestion WHERE id = ?::uuid", id))
+        .isInstanceOf(RuntimeException.class);
+    AgentToolSupport.cancelIfActive(world.manager, assessment, run.runId());
+    assertThatThrownBy(() ->
+            Fixtures.exec(
+                "INSERT INTO psc.ai_suggestion (id, tenant_id, version_id, run_id, requirement_id,"
+                    + " kind, content, status) SELECT gen_random_uuid(), tenant_id, version_id,"
+                    + " run_id, requirement_id, 'measure', '{}', 'open' FROM psc.ai_suggestion"
+                    + " WHERE id = ?::uuid",
+                id))
+        .hasMessageContaining("ai_record_run");
+  }
+}

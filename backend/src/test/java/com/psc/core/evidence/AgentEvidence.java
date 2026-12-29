@@ -15,6 +15,17 @@ public final class AgentEvidence {
     return EvidenceFlow.accept(intake, tenantId, upload);
   }
 
+  /** Accepted evidence with a cleaned document that can be read. */
+  public static UUID readable(
+      EvidenceIntake intake,
+      UUID tenantId,
+      Actor by,
+      String assessmentId,
+      String cleaned,
+      String... requirements) {
+    return EvidenceFlow.readable(intake, by, tenantId, assessmentId, cleaned, requirements);
+  }
+
   /** Creates an upload and runs it to parsed (received, scanned clean, parsed). */
   public static UUID parsedUpload(
       EvidenceIntake intake, Actor by, String assessmentId, String... requirements) {

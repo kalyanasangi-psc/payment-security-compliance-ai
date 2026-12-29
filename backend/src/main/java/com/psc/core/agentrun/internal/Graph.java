@@ -43,17 +43,23 @@ enum Graph {
       "evidence:search",
       "knowledge:search",
       "rules:evaluate",
+      "catalogue:read",
       "testing:read",
       "finding:propose",
       "review:request"),
-  VERIFICATION("assessment:read", "evidence:read", "rules:evaluate", "verification:propose"),
+  VERIFICATION(
+      "assessment:read",
+      "evidence:read",
+      "catalogue:read",
+      "rules:evaluate",
+      "verification:propose"),
   REPORTING("assessment:read", "report:generate");
 
   /** Version of this scope table, pinned on every run (INTERNAL_TOOL_CONTRACTS.md §3). */
-  static final String SCOPE_TABLE_VERSION = "1";
+  static final String SCOPE_TABLE_VERSION = "2";
 
   /** Graph version Core pins on runs until the AI service reports its own (1.6b). */
-  static final String GRAPH_VERSION = "0.1.0";
+  static final String GRAPH_VERSION = "0.2.0";
 
   /** Scope granted to every graph. */
   static final String ALL = "run:complete";

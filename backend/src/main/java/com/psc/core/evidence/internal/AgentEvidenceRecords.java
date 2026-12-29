@@ -3,11 +3,14 @@ package com.psc.core.evidence.internal;
 import com.psc.core.evidence.EvidenceRecords;
 import com.psc.core.evidence.internal.persistence.EvidenceStore;
 import com.psc.core.shared.web.ApiException;
+import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
+import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.node.ObjectNode;
 
 /** {@link EvidenceRecords} over the record view of {@link EvidenceService}. */
@@ -16,8 +19,11 @@ class AgentEvidenceRecords implements EvidenceRecords {
 
   private final EvidenceStore store;
   private final EvidenceService evidence;
+  private final EvidenceReadingService readings;
 
-  AgentEvidenceRecords(EvidenceStore store, EvidenceService evidence) {
+  AgentEvidenceRecords(
+      EvidenceStore store, EvidenceService evidence, EvidenceReadingService readings) {
+    this.readings = readings;
     this.store = store;
     this.evidence = evidence;
   }
@@ -37,5 +43,30 @@ class AgentEvidenceRecords implements EvidenceRecords {
       // Outside the bound product scope: absent.
       return Optional.empty();
     }
+  }
+
+  @Override
+  @Transactional(propagation = Propagation.MANDATORY)
+  public TextPage text(UUID evidenceId, UUID assessmentId, int page) {
+    return readings.textForAgent(evidenceId, assessmentId, page);
+  }
+
+  @Override
+  @Transactional(propagation = Propagation.MANDATORY)
+  public List<Integer> locate(UUID evidenceId, UUID assessmentId, List<String> quotes) {
+    return readings.locate(evidenceId, assessmentId, quotes);
+  }
+
+  @Override
+  @Transactional(propagation = Propagation.MANDATORY)
+  public UUID checkAnswers(
+      UUID evidenceId,
+      int evidenceVersion,
+      UUID assessmentId,
+      String requirementId,
+      String definitionId,
+      Map<String, JsonNode> answers) {
+    return readings.checkAnswers(
+        evidenceId, evidenceVersion, assessmentId, requirementId, definitionId, answers);
   }
 }

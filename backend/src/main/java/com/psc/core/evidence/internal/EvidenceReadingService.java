@@ -3,6 +3,7 @@ package com.psc.core.evidence.internal;
 import com.psc.core.audit.AuditLog;
 import com.psc.core.audit.AuditOutcome;
 import com.psc.core.evidence.EvidenceContent;
+import com.psc.core.evidence.EvidenceRecords;
 import com.psc.core.evidence.internal.persistence.ReadingStore;
 import com.psc.core.evidence.internal.persistence.ReadingStore.Item;
 import com.psc.core.evidence.internal.persistence.ReadingStore.NewReading;
@@ -14,6 +15,7 @@ import com.psc.core.packregistry.PackCatalogue.EvidenceDefinition;
 import com.psc.core.packregistry.PackCatalogue.Question;
 import com.psc.core.shared.security.TenantContextHolder;
 import com.psc.core.shared.web.ApiException;
+import com.psc.core.transition.AiSuggestions;
 import com.psc.core.transition.ClosureEvidence;
 import com.psc.core.transition.CoreTransitions;
 import com.psc.core.transition.VersionLookup;
@@ -99,13 +101,14 @@ class EvidenceReadingService {
     }
   }
 
-  /** What a person recorded. */
+  /** What a person recorded; {@code suggestionId} if it began with a suggestion of the AI. */
   record Answers(
       int evidenceVersion,
       String definitionId,
       LocalDate evidenceDate,
       List<String> procedureTypes,
-      Map<String, JsonNode> values) {
+      Map<String, JsonNode> values,
+      UUID suggestionId) {
 
     Answers {
       procedureTypes = List.copyOf(procedureTypes);
@@ -116,6 +119,9 @@ class EvidenceReadingService {
   /** Nine digits: too few for a card number, which must not be stored (V27 checks it too). */
   private static final long MAX_NUMBER = 999_999_999;
 
+  /** Audit action of a refused reading for an AI run. */
+  private static final String AGENT_READ = "getEvidenceForAgent";
+
   private final Semaphore reading = new Semaphore(2);
 
   private final ReadingStore store;
@@ -124,6 +130,7 @@ class EvidenceReadingService {
   private final CoreTransitions transitions;
   private final ClosureEvidence closures;
   private final EvidenceContent content;
+  private final AiSuggestions suggestions;
   private final Members members;
   private final AuditLog audit;
   private final JsonMapper json;
@@ -136,6 +143,7 @@ class EvidenceReadingService {
       CoreTransitions transitions,
       ClosureEvidence closures,
       EvidenceContent content,
+      AiSuggestions suggestions,
       Members members,
       AuditLog audit,
       JsonMapper json,
@@ -146,6 +154,7 @@ class EvidenceReadingService {
     this.transitions = transitions;
     this.closures = closures;
     this.content = content;
+    this.suggestions = suggestions;
     this.members = members;
     this.audit = audit;
     this.json = json;
@@ -156,7 +165,7 @@ class EvidenceReadingService {
   ContentView content(UUID evidenceId, int page) {
     Source source = store.source(evidenceId).orElseThrow(ApiException::notFound);
     EvidenceService.visible(versions.current(source.assessmentId()).orElse(null));
-    List<String> pages = pages(source);
+    List<String> pages = pages(source, "getEvidenceContent", true);
     if (page > pages.size()) {
       throw ApiException.notFound();
     }
@@ -170,7 +179,62 @@ class EvidenceReadingService {
     return new ContentView(evidenceId, source.versionNo(), page, pages.size(), pages.get(page - 1));
   }
 
-  private List<String> pages(Source source) {
+  /** A page for an AI run; the tool call that asked for it is in the audit trail. */
+  EvidenceRecords.TextPage textForAgent(UUID evidenceId, UUID assessmentId, int page) {
+    Source source = ofAssessment(evidenceId, assessmentId);
+    List<String> pages = pages(source, AGENT_READ, false);
+    if (page < 1 || page > pages.size()) {
+      throw ApiException.notFound();
+    }
+    return new EvidenceRecords.TextPage(
+        source.versionNo(), page, pages.size(), pages.get(page - 1));
+  }
+
+  List<Integer> locate(UUID evidenceId, UUID assessmentId, List<String> quotes) {
+    List<String> pages = pages(ofAssessment(evidenceId, assessmentId), AGENT_READ, true);
+    return quotes.stream().map(q -> CleanedText.locate(pages, q)).toList();
+  }
+
+  /** {@link EvidenceRecords#checkAnswers}. */
+  UUID checkAnswers(
+      UUID evidenceId,
+      int evidenceVersion,
+      UUID assessmentId,
+      String requirementId,
+      String definitionId,
+      Map<String, JsonNode> values) {
+    Source source = ofAssessment(evidenceId, assessmentId);
+    VersionContext version = versions.current(assessmentId).orElseThrow(ApiException::notFound);
+    if (evidenceVersion != source.versionNo()) {
+      throw ApiException.conflict(
+          "EVIDENCE_SUPERSEDED", "There is a newer version of this evidence");
+    }
+    EvidenceDefinition definition = definition(version, definitionId);
+    if (!definition.requirementIds().contains(requirementId)
+        || !store.mapped(source.evidenceVersionId(), version.versionId()).contains(requirementId)) {
+      throw ApiException.notFound();
+    }
+    checked(definition, values);
+    return source.evidenceVersionId();
+  }
+
+  private Source ofAssessment(UUID evidenceId, UUID assessmentId) {
+    Source source = store.source(evidenceId).orElseThrow(ApiException::notFound);
+    if (!source.assessmentId().equals(assessmentId)) {
+      throw ApiException.notFound();
+    }
+    EvidenceService.visible(versions.current(assessmentId).orElse(null));
+    return source;
+  }
+
+  private EvidenceDefinition definition(VersionContext version, String definitionId) {
+    return catalogue.evidenceDefinitions(version.packVersionId()).stream()
+        .filter(d -> d.definitionId().equals(definitionId))
+        .findFirst()
+        .orElseThrow(() -> invalid("The compliance pack does not ask for this evidence"));
+  }
+
+  private List<String> pages(Source source, String action, boolean names) {
     // The whole file is read for each page; few at a time, so that nobody uses up the memory.
     if (!reading.tryAcquire()) {
       throw new ApiException(
@@ -179,13 +243,10 @@ class EvidenceReadingService {
           "Too many files are being opened. Try again");
     }
     try {
-      return CleanedText.pages(json, checkedFile(source, "getEvidenceContent"));
+      return CleanedText.pages(json, checkedFile(source, action), names);
     } catch (IllegalArgumentException e) {
       throw refused(
-          source,
-          "getEvidenceContent",
-          "EVIDENCE_UNAVAILABLE",
-          "The text of this evidence cannot be shown");
+          source, action, "EVIDENCE_UNAVAILABLE", "The text of this evidence cannot be shown");
     } finally {
       reading.release();
     }
@@ -293,11 +354,7 @@ class EvidenceReadingService {
       throw ApiException.conflict(
           "EVIDENCE_SUPERSEDED", "There is a newer version of this evidence");
     }
-    EvidenceDefinition definition =
-        catalogue.evidenceDefinitions(version.packVersionId()).stream()
-            .filter(d -> d.definitionId().equals(answers.definitionId()))
-            .findFirst()
-            .orElseThrow(() -> invalid("The compliance pack does not ask for this evidence"));
+    EvidenceDefinition definition = definition(version, answers.definitionId());
     // Nobody records what a file shows that cannot be opened.
     checkedFile(source, "recordEvidenceFacts");
     // Sorted, like every writer of several requirement rows.
@@ -327,6 +384,14 @@ class EvidenceReadingService {
             answers.procedureTypes().stream().distinct().sorted().toList(),
             answers.evidenceDate(),
             me));
+    if (answers.suggestionId() != null) {
+      suggestions.takeOverAnswers(
+          answers.suggestionId(),
+          version.versionId(),
+          source.evidenceVersionId(),
+          definition.definitionId(),
+          id);
+    }
     List<String> reopened = new ArrayList<>();
     for (String requirementId : requirements) {
       if (transitions.recordEvidenceAnswered(version, requirementId, me)) {
@@ -348,7 +413,9 @@ class EvidenceReadingService {
             "answers",
             values,
             "evidenceDate",
-            answers.evidenceDate().toString()));
+            answers.evidenceDate().toString(),
+            "suggestionId",
+            String.valueOf(answers.suggestionId())));
     Map<String, Object> body = new LinkedHashMap<>();
     body.put("readingId", id.toString());
     body.put("reopened", reopened);

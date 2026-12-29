@@ -24,6 +24,11 @@ final class CleanedText {
 
   /** The pages, at least one. Throws IllegalArgumentException if the document has another shape. */
   static List<String> pages(JsonMapper json, byte[] document) {
+    return pages(json, document, true);
+  }
+
+  /** The pages with or without the names of the document's parts, which may be file names. */
+  static List<String> pages(JsonMapper json, byte[] document, boolean names) {
     JsonNode root;
     try {
       root = json.readTree(new String(document, StandardCharsets.UTF_8));
@@ -34,7 +39,7 @@ final class CleanedText {
       throw new IllegalArgumentException("not a cleaned document");
     }
     StringBuilder text = new StringBuilder();
-    boolean several = root.path("units").size() > 1;
+    boolean several = names && root.path("units").size() > 1;
     for (JsonNode unit : root.path("units")) {
       if (several) {
         text.append("[").append(unit.path("name").asString("")).append("]\n");
@@ -46,6 +51,32 @@ final class CleanedText {
       }
     }
     return split(text.toString().stripTrailing());
+  }
+
+  /**
+   * The number of the page on which the quote starts, or 0. Spaces and line breaks count as one
+   * space, so that a quote may go over the end of a line or of a page.
+   */
+  static int locate(List<String> pages, String quote) {
+    String wanted = oneLine(quote);
+    if (wanted.isEmpty()) {
+      return 0;
+    }
+    for (int i = 0; i < pages.size(); i++) {
+      if (oneLine(pages.get(i)).contains(wanted)) {
+        return i + 1;
+      }
+    }
+    for (int i = 0; i + 1 < pages.size(); i++) {
+      if (oneLine(pages.get(i) + pages.get(i + 1)).contains(wanted)) {
+        return i + 1;
+      }
+    }
+    return 0;
+  }
+
+  private static String oneLine(String text) {
+    return text.replaceAll("\\s+", " ").strip();
   }
 
   private static void append(JsonMapper json, StringBuilder text, String format, JsonNode content) {

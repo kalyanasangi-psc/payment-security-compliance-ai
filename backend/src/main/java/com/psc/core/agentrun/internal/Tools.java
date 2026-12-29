@@ -2,22 +2,26 @@ package com.psc.core.agentrun.internal;
 
 import com.psc.core.agentrun.internal.persistence.AgentRunStore;
 import com.psc.core.agentrun.internal.persistence.AgentRunStore.Run;
+import com.psc.core.agentrun.internal.persistence.AiRecordStore;
+import com.psc.core.agentrun.internal.persistence.AiRecordStore.NewSuggestion;
 import com.psc.core.assessment.ScopeProposals;
 import com.psc.core.evidence.EvidenceRecords;
 import com.psc.core.identityaccess.OboCall;
 import com.psc.core.packregistry.PackCatalogue;
 import com.psc.core.review.ReviewKind;
 import com.psc.core.review.ReviewTasks;
-import com.psc.core.rulesruntime.RuleEvaluations;
+import com.psc.core.shared.dlp.DlpRuleset;
 import com.psc.core.shared.web.ApiException;
 import com.psc.core.transition.AiProposals;
 import com.psc.core.transition.Dimension;
 import com.psc.core.transition.EvidenceFacts;
 import com.psc.core.transition.RequirementStatuses;
+import com.psc.core.transition.RulePreviews;
 import com.psc.core.transition.VersionLookup;
 import com.psc.core.transition.VersionLookup.VersionContext;
-import com.psc.pack.rules.RuleResult;
 import java.nio.charset.StandardCharsets;
+import java.time.LocalDate;
+import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
 import java.util.Base64;
 import java.util.HashSet;
@@ -27,6 +31,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.regex.Pattern;
 import org.springframework.stereotype.Component;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
@@ -37,8 +42,10 @@ import tools.jackson.databind.node.ObjectNode;
  * the token's tenant (RLS), on the run's own assessment version, and checks every id the model
  * supplies against it: ids of other tenants, assessments, products or packs are not found. Tools
  * only read or propose: statuses through the transition service with source {@code ai}, scope
- * decisions through the assessment module, escalations as review tasks. The caller (the dispatcher)
- * holds the run row lock and a transaction.
+ * decisions through the assessment module, escalations as review tasks, answers and measures as
+ * suggestions a person takes over or not. Every passage quoted from evidence is looked up in it
+ * here, whatever the AI service checked before. The caller (the dispatcher) holds the run row lock
+ * and a transaction.
  */
 @Component
 class Tools {
@@ -63,10 +70,16 @@ class Tools {
     }
   }
 
+  /** Control characters a passage of cleaned text has no use for. */
+  private static final Pattern CONTROL = Pattern.compile("[\\p{Cc}&&[^\\n\\r\\t]]");
+
   /** What a tool runs with. */
   record Call(Run run, OboCall token, VersionContext version, JsonNode input) {}
 
   private static final int DEFAULT_PAGE = 50;
+
+  /** A page of text that would not fit the response limit is refused, never cut. */
+  private static final int MAX_TEXT_BYTES = 60 * 1024;
 
   private final VersionLookup versions;
   private final PackCatalogue catalogue;
@@ -74,10 +87,11 @@ class Tools {
   private final AiProposals proposals;
   private final EvidenceFacts evidence;
   private final EvidenceRecords records;
-  private final RuleEvaluations evaluations;
+  private final RulePreviews rules;
   private final ScopeProposals scopes;
   private final ReviewTasks reviews;
   private final AgentRunStore store;
+  private final AiRecordStore suggestions;
   private final TextChecks text;
   private final JsonMapper json;
 
@@ -88,10 +102,11 @@ class Tools {
       AiProposals proposals,
       EvidenceFacts evidence,
       EvidenceRecords records,
-      RuleEvaluations evaluations,
+      RulePreviews rules,
       ScopeProposals scopes,
       ReviewTasks reviews,
       AgentRunStore store,
+      AiRecordStore suggestions,
       TextChecks text,
       JsonMapper json) {
     this.versions = versions;
@@ -100,10 +115,11 @@ class Tools {
     this.proposals = proposals;
     this.evidence = evidence;
     this.records = records;
-    this.evaluations = evaluations;
+    this.rules = rules;
     this.scopes = scopes;
     this.reviews = reviews;
     this.store = store;
+    this.suggestions = suggestions;
     this.text = text;
     this.json = json;
   }
@@ -116,6 +132,8 @@ class Tools {
       case "validate_compliance_rule" -> validateRule(call);
       case "propose_applicability" -> proposeApplicability(call);
       case "save_draft_finding" -> saveDraftFinding(call);
+      case "save_answer_suggestion" -> suggestAnswers(call);
+      case "propose_remediation" -> suggestMeasure(call);
       case "propose_scope_decision" -> proposeScope(call);
       case "propose_verification_result" -> proposeVerification(call);
       case "request_human_review" -> requestReview(call);
@@ -145,6 +163,25 @@ class Tools {
         "testingProcedures",
         r.procedures().stream()
             .map(p -> Map.of("procedureId", p.procedureId(), "procedureTypes", p.procedureTypes()))
+            .toList());
+    // The standard's own words, only where the pack's licence allows it.
+    data.put("text", catalogue.permittedText(pack.versionId(), requirementId).orElse(null));
+    data.put(
+        "evidenceDefinitions",
+        catalogue.evidenceDefinitions(pack.versionId()).stream()
+            .filter(d -> d.requirementIds().contains(requirementId))
+            .map(d ->
+                Map.of(
+                    "definitionId",
+                    d.definitionId(),
+                    "title",
+                    d.title(),
+                    "validityDays",
+                    d.validityDays(),
+                    "questions",
+                    d.questions().stream()
+                        .map(q -> Map.of("fact", q.fact(), "type", q.type(), "text", q.text()))
+                        .toList()))
             .toList());
     return new Result(PLATFORM, data, r.requirementId());
   }
@@ -209,36 +246,39 @@ class Tools {
     data.put("createdAt", record.path("createdAt").asString());
     data.put("provenance", provenance);
     data.put("mappings", record.path("mappings"));
+    List<Map<String, Object>> excerpts = List.of();
+    Map<String, String> read = Map.of("evidenceVersion", String.valueOf(versionNo));
+    if (c.input().has("page")) {
+      int page = c.input().path("page").asInt();
+      EvidenceRecords.TextPage content = records.text(evidenceId, c.run().assessmentId(), page);
+      if (json.writeValueAsString(content.text()).getBytes(StandardCharsets.UTF_8).length
+          > MAX_TEXT_BYTES) {
+        throw ApiException.conflict("CONFLICT", "The page is too large to be read by a run");
+      }
+      excerpts = List.of(Map.of("page", page, "pages", content.pages(), "text", content.text()));
+      read = Map.of("evidenceVersion", String.valueOf(versionNo), "page", String.valueOf(page));
+    }
     data.put(
         "content",
-        Map.of("ref", "evidence:" + evidenceId + ":v" + versionNo, "excerpts", List.of()));
-    return new Result(UNTRUSTED, data, evidenceId.toString());
+        Map.of("ref", "evidence:" + evidenceId + ":v" + versionNo, "excerpts", excerpts));
+    return new Result(UNTRUSTED, data, evidenceId.toString(), read);
   }
 
   private Result validateRule(Call c) {
     String requirementId = trackedRequirement(c, c.input().path("requirementId").asString());
     Set<String> types = new HashSet<>();
     c.input().path("ruleTypes").forEach(t -> types.add(t.asString()));
-    ObjectNode facts = json.createObjectNode();
-    facts.set(
-        "evidence",
-        evidence
-            .basis(c.version().versionId(), requirementId)
-            .map(EvidenceFacts.EvidenceBasis::facts)
-            .orElse(json.createObjectNode()));
     List<Map<String, Object>> results = new ArrayList<>();
-    for (PackCatalogue.Rule rule : catalogue.rules(c.version().packVersionId(), requirementId)) {
-      if (!types.isEmpty() && !types.contains(rule.ruleType())) {
-        continue;
-      }
-      // Evaluated without recording: this tool is a read (security review 1.6a M3).
-      RuleResult evaluation =
-          evaluations.preview(rule.ruleVersionId(), c.version().rulesRuntime(), facts);
+    // Evaluated without recording: this tool is a read (security review 1.6a M3).
+    for (RulePreviews.Preview rule : rules.preview(c.version(), requirementId, types)) {
       Map<String, Object> item = new LinkedHashMap<>();
       item.put("ruleId", rule.ruleId());
       item.put("ruleVersion", rule.ruleVersion());
       item.put("ruleType", rule.ruleType());
-      item.put("result", evaluation.asExpected());
+      item.put("result", rule.result());
+      if (rule.reason() != null) {
+        item.put("rationale", rule.reason());
+      }
       results.add(item);
     }
     return new Result(PLATFORM, Map.of("results", results), requirementId);
@@ -279,6 +319,7 @@ class Tools {
           "AI_CONCLUSION_WITHOUT_OWN_EVIDENCE",
           "A conclusion must cite evidence mapped to this requirement");
     }
+    List<Map<String, Object>> quotes = quotes(c, cited.evidence(), in.path("quotes"));
     AiProposals.Outcome outcome =
         proposals.propose(
             "saveDraftFinding",
@@ -290,7 +331,93 @@ class Tools {
             cited.evidence(),
             cited.catalogue(),
             c.run().initiatedBy());
+    Map<String, Object> judgement = new LinkedHashMap<>();
+    judgement.put("proposedStatus", proposed);
+    judgement.put("rationale", in.path("rationale").asString());
+    judgement.put("verdict", outcome.verdict());
+    judgement.put("resultingValue", outcome.resultingValue());
+    judgement.put("quotes", quotes);
+    keep(c, requirementId, "judgement", null, null, judgement);
     return new Result(PLATFORM, verdict(outcome), requirementId);
+  }
+
+  /** Answers a person may take over as their own; until then they count for nothing. */
+  private Result suggestAnswers(Call c) {
+    JsonNode in = c.input();
+    String requirementId = trackedRequirement(c, in.path("requirementId").asString());
+    requireCurrentVersion(c);
+    UUID evidenceId = UUID.fromString(in.path("evidenceId").asString());
+    Map<String, JsonNode> values = new LinkedHashMap<>();
+    List<String> wanted = new ArrayList<>();
+    for (JsonNode answer : in.path("answers")) {
+      if (values.put(answer.path("fact").asString(), answer.path("value")) != null) {
+        throw ApiException.badRequest("INVALID_INPUT", "A question is answered twice");
+      }
+      wanted.add(answer.path("quote").asString());
+    }
+    UUID evidenceVersionId =
+        records.checkAnswers(
+            evidenceId,
+            in.path("evidenceVersion").asInt(),
+            c.run().assessmentId(),
+            requirementId,
+            in.path("definitionId").asString(),
+            values);
+    JsonNode date = in.path("evidenceDate");
+    if (date.isObject()) {
+      requireDate(date.path("date").asString());
+      wanted.add(date.path("quote").asString());
+    }
+    List<Integer> pages = located(c, evidenceId, wanted);
+    List<Map<String, Object>> answers = new ArrayList<>();
+    for (JsonNode answer : in.path("answers")) {
+      answers.add(
+          Map.of(
+              "fact",
+              answer.path("fact").asString(),
+              "value",
+              answer.path("value"),
+              "quote",
+              answer.path("quote").asString(),
+              "page",
+              pages.get(answers.size())));
+    }
+    Map<String, Object> content = new LinkedHashMap<>();
+    content.put("answers", answers);
+    content.put(
+        "evidenceDate",
+        date.isObject()
+            ? Map.of(
+                "date",
+                date.path("date").asString(),
+                "quote",
+                date.path("quote").asString(),
+                "page",
+                pages.getLast())
+            : null);
+    UUID id =
+        keep(
+            c,
+            requirementId,
+            "answers",
+            evidenceVersionId,
+            in.path("definitionId").asString(),
+            content);
+    return new Result(PLATFORM, Map.of("suggestionId", id.toString()), requirementId);
+  }
+
+  /** A measure a person may create from; it has no owner, no date and no effect. */
+  private Result suggestMeasure(Call c) {
+    JsonNode in = c.input();
+    text.require(in.path("recommendation").asString());
+    text.require(in.path("securityImpact").asString());
+    String requirementId = trackedRequirement(c, in.path("requirementId").asString());
+    Map<String, Object> content = new LinkedHashMap<>();
+    for (String field : List.of("recommendation", "securityImpact", "priority")) {
+      content.put(field, in.path(field).asString());
+    }
+    UUID id = keep(c, requirementId, "measure", null, null, content);
+    return new Result(PLATFORM, Map.of("suggestionId", id.toString()), requirementId);
   }
 
   private Result proposeScope(Call c) {
@@ -341,6 +468,8 @@ class Tools {
     }
     trackedRequirement(c, requirementId);
     String outcome = in.path("outcome").asString();
+    List<Map<String, Object>> quotes =
+        quotes(c, List.copyOf(own(c, requirementId)), in.path("quotes"));
     UUID reviewId = null;
     if (!"agree".equals(outcome)) {
       reviewId = escalate(c, requirementId, "verification_" + outcome, reasons);
@@ -355,6 +484,13 @@ class Tools {
         reasons,
         c.run().initiatedBy(),
         reviewId);
+    keep(
+        c,
+        requirementId,
+        "second_opinion",
+        null,
+        null,
+        Map.of("outcome", outcome, "reasons", reasons, "quotes", quotes));
     Map<String, Object> data = new LinkedHashMap<>();
     data.put("verificationId", id.toString());
     data.put("outcome", outcome);
@@ -415,6 +551,78 @@ class Tools {
 
   // ---------- Helpers ----------
 
+  private UUID keep(
+      Call c,
+      String requirementId,
+      String kind,
+      UUID evidenceVersionId,
+      String definitionId,
+      Map<String, Object> content) {
+    return suggestions.insert(
+        new NewSuggestion(
+            c.version().versionId(),
+            c.run().id(),
+            requirementId,
+            kind,
+            evidenceVersionId,
+            definitionId,
+            json.writeValueAsString(content)));
+  }
+
+  /** Quotes with the page each stands on; only from {@code allowed} evidence. */
+  private List<Map<String, Object>> quotes(Call c, List<UUID> allowed, JsonNode quotes) {
+    Map<UUID, List<String>> byEvidence = new LinkedHashMap<>();
+    for (JsonNode quote : quotes) {
+      UUID evidenceId = uuidOrReject(quote.path("evidenceId").asString());
+      if (!allowed.contains(evidenceId)) {
+        throw TextChecks.rejected(
+            "QUOTE_EVIDENCE_NOT_CITED", "A quote must come from cited evidence of the requirement");
+      }
+      byEvidence
+          .computeIfAbsent(evidenceId, e -> new ArrayList<>())
+          .add(quote.path("quote").asString());
+    }
+    List<Map<String, Object>> found = new ArrayList<>();
+    byEvidence.forEach((evidenceId, wanted) -> {
+      List<Integer> pages = located(c, evidenceId, wanted);
+      for (int i = 0; i < pages.size(); i++) {
+        found.add(
+            Map.of(
+                "evidenceId", evidenceId.toString(), "quote", wanted.get(i), "page", pages.get(i)));
+      }
+    });
+    return found;
+  }
+
+  /** The page of each quote; refused if one does not stand in the evidence word for word. */
+  private List<Integer> located(Call c, UUID evidenceId, List<String> quotes) {
+    for (String quote : quotes) {
+      if (CONTROL.matcher(quote).find() || !DlpRuleset.packaged().scrub(quote).equals(quote)) {
+        throw TextChecks.rejected("QUOTE_NOT_ALLOWED", "A quote contains data that is not allowed");
+      }
+    }
+    List<Integer> pages = records.locate(evidenceId, c.run().assessmentId(), quotes);
+    if (pages.contains(0)) {
+      throw TextChecks.rejected("QUOTE_NOT_FOUND", "A quote does not stand in the evidence");
+    }
+    return pages;
+  }
+
+  private static void requireDate(String date) {
+    try {
+      LocalDate.parse(date);
+    } catch (DateTimeParseException e) {
+      throw ApiException.badRequest("INVALID_INPUT", "The date is not valid");
+    }
+  }
+
+  private Set<UUID> own(Call c, String requirementId) {
+    return evidence
+        .basis(c.version().versionId(), requirementId)
+        .map(EvidenceFacts.EvidenceBasis::evidenceIds)
+        .orElse(Set.of());
+  }
+
   /**
    * Raises an AI escalation on a requirement, or returns the live one: an AI call never cancels or
    * replaces a live review task, assigned or not (security review 1.6a M1).
@@ -455,11 +663,7 @@ class Tools {
   private record Citations(List<UUID> evidence, List<String> catalogue) {}
 
   private Citations citations(Call c, String requirementId, JsonNode citations) {
-    Set<UUID> own =
-        evidence
-            .basis(c.version().versionId(), requirementId)
-            .map(EvidenceFacts.EvidenceBasis::evidenceIds)
-            .orElse(Set.of());
+    Set<UUID> own = own(c, requirementId);
     List<UUID> evidenceIds = new ArrayList<>();
     List<String> requirements = new ArrayList<>();
     for (JsonNode citation : citations) {
