@@ -610,11 +610,13 @@ async function administered(browser, admin) {
 async function testsPrepared(browser, manager, admin) {
   await openAssessment(manager);
   await press(manager, link(manager, "Tests"));
-  await manager.getByText("Cannot be done", { exact: true }).waitFor();
-  await manager.getByText(/Replaced by our own check/).waitFor();
+  // The sample's requirement for a test does not apply here; the page says so instead of hiding it.
+  await manager.getByText("This assessment needs no security test.").waitFor();
+  await press(manager, button(manager, "Show also the 1 not needed"));
+  await manager.getByText("SDS-1.1", { exact: false }).first().waitFor();
   await manager.getByText("There is no plan yet.").waitFor();
   await accessible(manager, "tests");
-  expect((await button(manager, "Plan the tests").count()) === 0, "a test without a tool is shown as not possible, and cannot be planned");
+  expect((await button(manager, "Plan the tests").count()) === 0, "a test that is not needed is shown as such, and cannot be planned");
 
   const security = await signIn(browser, "blue-river", "security"); // the first sign-in makes the membership
   const second = await signIn(browser, "blue-river", "admin2");
@@ -623,7 +625,7 @@ async function testsPrepared(browser, manager, admin) {
   for (const [page, says] of [[admin, `${name} was proposed.`], [second, `${name} may now sign`]]) {
     await press(page, link(page, "Administration"));
     await press(page, link(page, "People"));
-    await press(page, button(page, `${name} as signatory for security tests`));
+    await press(page, button(page, `Test signatory: ${name}`));
     await accessible(page, "name a testing signatory");
     await press(page, button(page, "Confirm with your passkey"));
     await page.getByRole("status").filter({ hasText: says }).waitFor();

@@ -278,8 +278,8 @@ describe("who signs for security tests", () => {
       "POST /memberships/m-2/testing-signatory": { json: { membershipId: "m-2", state: "proposed" } },
     });
     open("/administration/people");
-    fireEvent.click(await screen.findByRole("button", { name: "security@example.test as signatory for security tests" }));
-    expect(screen.queryByRole("button", { name: /limited@example.test as signatory/ })).toBeNull();
+    fireEvent.click(await screen.findByRole("button", { name: "Test signatory: security@example.test" }));
+    expect(screen.queryByRole("button", { name: /Test signatory: limited@example.test/ })).toBeNull();
     await screen.findByRole("button", { name: "Confirm with your passkey" });
     await accessible();
     calls.routes["GET /memberships"] = list({ testingSignatory: "proposed", signatoryProposedByMe: true });
@@ -296,7 +296,7 @@ describe("who signs for security tests", () => {
 
     // Whoever proposed it can only take it back.
     await waitFor(() => screen.getByText(/Proposed to sign/));
-    fireEvent.click(screen.getByRole("button", { name: "security@example.test as signatory for security tests" }));
+    fireEvent.click(screen.getByRole("button", { name: "Test signatory: security@example.test" }));
     expect(await screen.findByRole("form", { name: "security@example.test no longer signs for security tests" })).toBeTruthy();
   });
 });

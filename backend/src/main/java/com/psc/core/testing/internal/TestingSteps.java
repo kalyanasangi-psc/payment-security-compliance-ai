@@ -1,18 +1,22 @@
 package com.psc.core.testing.internal;
 
+import com.psc.core.shared.web.ApiException;
 import com.psc.core.testing.internal.TestPlanService.ProofView;
 import com.psc.core.testing.internal.persistence.TestPlanStore.Authorization;
 import com.psc.core.testing.internal.persistence.TestPlanStore.Proof;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.NoSuchElementException;
 import java.util.Set;
 import java.util.UUID;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.dao.DataAccessException;
 import org.springframework.dao.PessimisticLockingFailureException;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.TransactionDefinition;
+import org.springframework.transaction.TransactionException;
 import org.springframework.transaction.support.TransactionTemplate;
 import tools.jackson.core.JacksonException;
 import tools.jackson.databind.json.JsonMapper;
@@ -90,7 +94,13 @@ class TestingSteps {
             ended++;
             versions.add(a.versionId());
           }
-        } catch (RuntimeException e) {
+        } catch (DataAccessException
+            | TransactionException
+            | ApiException
+            | JacksonException
+            | IllegalStateException
+            | IllegalArgumentException
+            | NoSuchElementException e) {
           LOG.warn("permission {} did not end: {}", a.id(), e.getClass().getSimpleName());
         }
       }
@@ -108,7 +118,13 @@ class TestingSteps {
     for (UUID version : versions) {
       try {
         own.executeWithoutResult(tx -> needs.refresh(version));
-      } catch (RuntimeException e) {
+      } catch (DataAccessException
+          | TransactionException
+          | ApiException
+          | JacksonException
+          | IllegalStateException
+          | IllegalArgumentException
+          | NoSuchElementException e) {
         LOG.warn(
             "testing states of version {} not refreshed: {}",
             version,

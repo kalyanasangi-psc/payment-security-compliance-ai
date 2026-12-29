@@ -178,7 +178,7 @@ export function People() {
                         {canSign(m) && (m.membershipId !== membership.membershipId || m.testingSignatory !== "none") && (
                           <button
                             type="button"
-                            aria-label={`${m.email} as signatory for security tests`}
+                            aria-label={`Test signatory: ${m.email}`}
                             onClick={() => {
                               setDone("");
                               setNaming(m);
