@@ -500,6 +500,17 @@ class EvidenceReadingTest extends IntegrationTest {
     assertThat(completionBlockers()).contains("GUARDRAIL_G12_EVIDENCE_OUTDATED");
   }
 
+  @Test
+  void answersAboutAReplacedVersionDoNotCount() throws Exception {
+    applies("SDS-1.2");
+    UUID evidence = evidence("SDS-1.2");
+    recorded(world.assessor, evidence, performed(1, true));
+    replaced(evidence);
+    assertThat(judge("SDS-1.2", evidence)).isNotEqualTo("sufficient");
+    recorded(world.assessor, evidence, performed(2, true));
+    assertThat(judge("SDS-1.2", evidence)).isEqualTo("sufficient");
+  }
+
   /** Newer evidence: also a conclusion it would still support has to be made again (M6 review). */
   @Test
   void aConclusionOnReplacedEvidenceBlocksTheCompletionUntilItIsMadeAgain() throws Exception {
