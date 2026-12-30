@@ -61,8 +61,8 @@ class AssessmentController {
   record ScopeProposal(
       // No invisible or direction-changing characters: they make one name look like another.
       @NotBlank @Size(max = 200) @Pattern(regexp = "[^\\p{Cc}\\p{Cf}]*") String componentRef,
-      @NotNull @Pattern(regexp = "cde|connected_to|security_impacting|out_of_scope_candidate|other")
-          String category,
+      // One of the pinned pack's; needed when the pack has one for the decision.
+      @Pattern(regexp = "[A-Za-z0-9][A-Za-z0-9._:-]{0,127}") String category,
       @NotNull @Pattern(regexp = "in|out") String decision,
       @NotBlank @Size(max = 4000) String justification) {}
 
@@ -212,6 +212,13 @@ class AssessmentController {
   @Transactional(readOnly = true)
   public List<Map<String, Object>> listScopeDecisions(@PathVariable UUID assessmentId) {
     return assessments.scopeDecisions(assessmentId);
+  }
+
+  @GetMapping("/{assessmentId}/scope-categories")
+  @Authz("listScopeCategories")
+  @Transactional(readOnly = true)
+  public List<Map<String, Object>> listScopeCategories(@PathVariable UUID assessmentId) {
+    return assessments.scopeCategories(assessmentId);
   }
 
   @PostMapping("/{assessmentId}/scope-decisions")

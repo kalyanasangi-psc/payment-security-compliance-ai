@@ -623,8 +623,6 @@ class CustomerChatTest extends ToolListenerIntegrationTest {
         map(
             "componentRef",
             component,
-            "category",
-            "out".equals(decision) ? "out_of_scope_candidate" : "cde",
             "decision",
             decision,
             "justification",

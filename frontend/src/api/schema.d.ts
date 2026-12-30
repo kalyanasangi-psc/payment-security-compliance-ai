@@ -858,6 +858,25 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/assessments/{assessmentId}/scope-categories": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                assessmentId: components["parameters"]["AssessmentId"];
+            };
+            cookie?: never;
+        };
+        /** @description The kinds of components that the pinned compliance pack version declares (FR-SCOPE-04, ADR-0033 amendment 6). Empty when it declares none. */
+        get: operations["listScopeCategories"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/ai-status": {
         parameters: {
             query?: never;
@@ -965,7 +984,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** @description Resumes an interrupted run in a new 30-minute segment with a fresh token (409 RUN_NOT_INTERRUPTED otherwise; 409 STOP_PENDING while a lost segment's stop is unconfirmed; 409 PREVIOUS_SEGMENT_ACTIVE when the AI service still runs the lost segment, the run stays resumable; ADR-0003 amendment 2). */
+        /** @description Resumes an interrupted run in a new 30-minute segment with a fresh token (409 RUN_NOT_INTERRUPTED otherwise; 409 STOP_PENDING while a lost segment's stop is unconfirmed; 409 PREVIOUS_SEGMENT_ACTIVE when the AI service still runs the lost segment, the run stays resumable; 409 GRAPH_VERSION_CHANGED when the run was started with an earlier graph version, which ends it as failed, its proposals stay and a new run can start, ADR-0033 amendment 6; ADR-0003 amendment 2). */
         post: operations["resumeAgentRun"];
         delete?: never;
         options?: never;
@@ -3177,6 +3196,15 @@ export interface components {
                 createdAt: string;
             }[];
         };
+        ScopeCategory: {
+            categoryId: string;
+            label: string;
+            /**
+             * @description The only decision it goes with
+             * @enum {string}
+             */
+            decision: "in" | "out";
+        };
         ScopeDecision: {
             /** Format: uuid */
             scopeDecisionId: string;
@@ -3185,7 +3213,10 @@ export interface components {
             /** Format: uuid */
             reviewId?: string | null;
             componentRef: string;
-            category: string;
+            /** @description Null when the pinned pack has none for the decision */
+            category: string | null;
+            /** @description The category as the pinned pack names it. Decisions from before the packs named them keep their words */
+            categoryLabel: string | null;
             justification: string;
             /**
              * @description Who wrote it. An AI decision follows from the scope rules on confirmed facts
@@ -6569,8 +6600,8 @@ export interface operations {
             content: {
                 "application/json": {
                     componentRef: string;
-                    /** @enum {unknown} */
-                    category: "cde" | "connected_to" | "security_impacting" | "out_of_scope_candidate" | "other";
+                    /** @description A category of listScopeCategories with this decision; required when there is one, otherwise left out (422 SCOPE_CATEGORY_UNKNOWN, SCOPE_CATEGORY_DECISION, SCOPE_CATEGORY_REQUIRED) */
+                    category?: string;
                     /** @enum {unknown} */
                     decision: "in" | "out";
                     justification: string;
@@ -6589,6 +6620,28 @@ export interface operations {
             };
             409: components["responses"]["Conflict"];
             422: components["responses"]["GuardrailRejected"];
+        };
+    };
+    listScopeCategories: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                assessmentId: components["parameters"]["AssessmentId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description In the order of the pack */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ScopeCategory"][];
+                };
+            };
         };
     };
     getAiStatus: {

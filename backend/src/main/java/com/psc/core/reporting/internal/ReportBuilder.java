@@ -466,7 +466,7 @@ class ReportBuilder {
       rows.add(
           List.of(
               name(s.componentRef()),
-              Words.of(s.category()),
+              s.categoryLabel() == null ? "Not stated" : name(s.categoryLabel()),
               Words.of(s.decision()),
               switch (s.approvalState()) {
                 case "pending" -> "Waiting for approval";

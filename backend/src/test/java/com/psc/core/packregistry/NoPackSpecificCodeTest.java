@@ -7,39 +7,97 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.function.Predicate;
 import java.util.regex.Pattern;
 import java.util.stream.Stream;
 import org.junit.jupiter.api.Test;
 
 /**
- * FR-PACK-08: the platform has no standard-specific code. Production sources of Core and the SDK
- * must not name any pack, standard or source-register entry.
+ * FR-PACK-08: the platform has no standard-specific code. Production sources of Core, the SDK, the
+ * portal and the AI service must not name any pack, standard or source-register entry, nor the
+ * kinds of components of one standard (FR-SCOPE-04).
  */
 class NoPackSpecificCodeTest {
 
   private static final Pattern SPECIFIC =
       Pattern.compile("(?i)\\bsds-?\\d|\\bsds2\\b|\\bpci\\b|pci[-_ ]?dss|src-(sds|pci)");
 
+  // The architecture model has a relationship (not a component) of the name security_impacting.
+  private static final Pattern KINDS =
+      Pattern.compile(
+          "(?i)\\bcde\\b|cardholder|\\bconnected_to\\b|security_impacting(?!\" \\| \"hosted_on)|out_of_scope_candidate");
+
+  // Values stored before categories came from the packs, kept so that history stays readable, and
+  // the migrations of that time, which are never changed.
+  private static final Pattern EARLIER =
+      Pattern.compile("ScopeCategoryLabels\\.java$|V([1-9]|[1-3]\\d|40)__\\w+\\.sql$");
+
+  @Test
+  void theCommonPlatformKnowsNoKindOfComponent() throws IOException {
+    assertThat(
+            hits(
+                KINDS,
+                f -> !EARLIER.matcher(f.toString()).find(),
+                Path.of("src/main"),
+                Path.of("../compliance-pack-sdk/src/main"),
+                Path.of("../frontend/src"),
+                Path.of("../ai-orchestrator/src")))
+        .isEmpty();
+  }
+
+  /** Every scope decision goes through the one method that checks its category. */
+  @Test
+  void onePlaceWritesScopeDecisions() throws IOException {
+    assertThat(
+            hits(
+                Pattern.compile("(?i)insert\\s+into\\s+(psc\\.)?scope_decision\\b"),
+                f -> true,
+                Path.of("src/main")))
+        .hasSize(1);
+    assertThat(
+            hits(
+                Pattern.compile("\\binsertScopeDecision\\("),
+                f -> !f.toString().endsWith("Store.java"),
+                Path.of("src/main")))
+        .singleElement()
+        .asString()
+        .contains("AssessmentService.java");
+  }
+
   @Test
   void productionSourcesNameNoPackOrStandard() throws IOException {
+    assertThat(
+            hits(
+                SPECIFIC,
+                f -> true,
+                Path.of("src/main"),
+                Path.of("../compliance-pack-sdk/src/main")))
+        .isEmpty();
+  }
+
+  private static List<String> hits(Pattern pattern, Predicate<Path> searched, Path... roots)
+      throws IOException {
     List<String> hits = new ArrayList<>();
-    for (Path root : List.of(Path.of("src/main"), Path.of("../compliance-pack-sdk/src/main"))) {
+    for (Path root : roots) {
       try (Stream<Path> files = Files.walk(root)) {
         for (Path file :
             files
                 .filter(Files::isRegularFile)
-                // OS metadata such as .DS_Store is not source.
-                .filter(f -> !f.getFileName().toString().startsWith("."))
+                // OS metadata such as .DS_Store, compiled files and tests are not production
+                // source.
+                .filter(f -> f.getFileName().toString().matches("[^.].*(?<!\\.pyc)"))
+                .filter(f -> !f.getFileName().toString().contains(".test."))
+                .filter(searched)
                 .toList()) {
           List<String> lines = Files.readAllLines(file);
           for (int i = 0; i < lines.size(); i++) {
-            if (SPECIFIC.matcher(lines.get(i)).find()) {
+            if (pattern.matcher(lines.get(i)).find()) {
               hits.add(file + ":" + (i + 1));
             }
           }
         }
       }
     }
-    assertThat(hits).isEmpty();
+    return hits;
   }
 }

@@ -280,26 +280,26 @@ class PackRegistryTest extends IntegrationTest {
     PackContent v1 = unique("sds-2");
     operator.install(
         v1.packId(), v1.packVersion(), packs.stage(v1), "email:ops.alice@ops.example.test");
-    PackContent v2 = PackFixtures.withVersion(v1, "1.2.0");
+    PackContent v2 = PackFixtures.withVersion(v1, "1.3.0");
     operator.install(
         v2.packId(), v2.packVersion(), packs.stage(v2), "email:ops.alice@ops.example.test");
-    assertThat(state(v1.packId(), "1.1.0")).isEqualTo("superseded");
-    assertThat(state(v1.packId(), "1.2.0")).isEqualTo("published");
+    assertThat(state(v1.packId(), "1.2.0")).isEqualTo("superseded");
+    assertThat(state(v1.packId(), "1.3.0")).isEqualTo("published");
 
     assertThatThrownBy(
-            () -> operator.withdraw(v1.packId(), "1.2.0", "email:ops.alice@ops.example.test"))
+            () -> operator.withdraw(v1.packId(), "1.3.0", "email:ops.alice@ops.example.test"))
         .extracting(e -> ((OperatorException) e).code())
         .isEqualTo("INVALID_STATE");
     operator.raiseAdvisory(
         v1.packId(),
-        "1.2.0",
+        "1.3.0",
         "high",
         "Synthetic defect in rule logic",
         List.of("SDS2-AC-1"),
         "email:ops.alice@ops.example.test");
-    assertThat(state(v1.packId(), "1.2.0")).isEqualTo("advisory");
-    operator.withdraw(v1.packId(), "1.2.0", "email:ops.alice@ops.example.test");
-    assertThat(state(v1.packId(), "1.2.0")).isEqualTo("withdrawn");
+    assertThat(state(v1.packId(), "1.3.0")).isEqualTo("advisory");
+    operator.withdraw(v1.packId(), "1.3.0", "email:ops.alice@ops.example.test");
+    assertThat(state(v1.packId(), "1.3.0")).isEqualTo("withdrawn");
   }
 
   @Test

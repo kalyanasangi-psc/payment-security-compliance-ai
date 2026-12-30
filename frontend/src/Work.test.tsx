@@ -132,10 +132,20 @@ describe("the next steps", () => {
 
 describe("the scope", () => {
   const PROPOSE = "/assessments/a-1/scope-decisions";
+  const KINDS = "GET /assessments/a-1/scope-categories";
+  const DECLARED = {
+    json: [
+      { categoryId: "till", label: "Till", decision: "in" },
+      { categoryId: "unclear", label: "Not clear yet", decision: "in" },
+      { categoryId: "outside", label: "Outside the shop", decision: "out" },
+    ],
+  };
+  const kinds = () => [...screen.getByLabelText<HTMLSelectElement>("Kind").options].map((o) => o.text);
   const OUT = {
     scopeDecisionId: "s-1",
     componentRef: "marketing-site",
-    category: "out_of_scope_candidate",
+    category: "outside",
+    categoryLabel: "Outside the shop",
     decision: "out",
     justification: "Only <b>marketing</b>",
     source: "human",
@@ -146,7 +156,7 @@ describe("the scope", () => {
 
   it("shows a rejected exclusion and lets it be decided again", async () => {
     const calls = core("compliance_manager", {
-      ...inState("scoping"),
+      ...inState("scoping"), [KINDS]: DECLARED,
       [`GET ${PROPOSE}`]: { json: [OUT] },
       [`POST ${PROPOSE}`]: { status: 201, json: { ...OUT, approvalState: "pending" } },
     });
@@ -164,15 +174,56 @@ describe("the scope", () => {
     expect(screen.getByLabelText<HTMLInputElement>("Component").value).toBe("");
     expect(calls.posts(PROPOSE)[0]?.body).toEqual({
       componentRef: "marketing-site",
-      category: "out_of_scope_candidate",
+      category: "outside",
       decision: "out",
       justification: "No card data and no way to it",
     });
   });
 
+  it("offers the kinds of the standard that go with the decision", async () => {
+    core("compliance_manager", { ...inState("scoping"), [`GET ${PROPOSE}`]: { json: [OUT] }, [KINDS]: DECLARED });
+    open(`${BASE}/scope`);
+    await screen.findByRole("button", { name: "Save" });
+    expect(screen.getByText("Outside the shop")).toBeTruthy();
+    expect(screen.queryByLabelText("Kind")).toBeNull();
+    fill("Decision", "in");
+    expect(kinds()).toEqual(["Choose…", "Till", "Not clear yet"]);
+    fill("Kind", "unclear");
+    // What still has to be investigated does not stay chosen for an exclusion.
+    fill("Decision", "out");
+    expect(kinds()).toEqual(["Choose…", "Outside the shop"]);
+    expect(screen.getByLabelText<HTMLSelectElement>("Kind").value).toBe("");
+  });
+
+  it("asks for no kind where the standard has none, and still reads earlier decisions", async () => {
+    const earlier = { ...OUT, category: "cde", categoryLabel: "An earlier word", decision: "in", approvalState: "not_required", reviewId: null };
+    const none = { ...earlier, scopeDecisionId: "s-3", componentRef: "wiki", category: null, categoryLabel: null };
+    const calls = core("compliance_manager", {
+      ...inState("scoping"),
+      [`GET ${PROPOSE}`]: { json: [earlier, none] },
+      [KINDS]: { json: [] },
+      [`POST ${PROPOSE}`]: { status: 201, json: none },
+    });
+    open(`${BASE}/scope`);
+    expect(await screen.findByText("An earlier word")).toBeTruthy();
+    fireEvent.click(await screen.findByRole("button", { name: "Decide again on marketing-site" }));
+    await waitFor(() => {
+      expect(screen.getByLabelText<HTMLInputElement>("Component").value).toBe("marketing-site");
+    });
+    expect(screen.queryByLabelText("Kind")).toBeNull();
+    await accessible();
+    click("Save");
+    await screen.findByText(/is in scope\./);
+    expect(calls.posts(PROPOSE)[0]?.body).toEqual({
+      componentRef: "marketing-site",
+      decision: "in",
+      justification: "Only <b>marketing</b>",
+    });
+  });
+
   it("says which decisions the AI wrote", async () => {
     const ai = { ...OUT, scopeDecisionId: "s-2", componentRef: "vault", decision: "in", source: "ai" };
-    core("compliance_manager", { ...inState("scoping"), [`GET ${PROPOSE}`]: { json: [OUT, ai] } });
+    core("compliance_manager", { ...inState("scoping"), [KINDS]: DECLARED, [`GET ${PROPOSE}`]: { json: [OUT, ai] } });
     open(`${BASE}/scope`);
     const row = async (name: RegExp) => (await screen.findByRole("rowheader", { name })).closest("tr") as HTMLElement;
     expect(within(await row(/vault/)).getByText(/Written by the AI/)).toBeTruthy();
@@ -181,7 +232,7 @@ describe("the scope", () => {
 
   it("explains a refusal and keeps what was typed", async () => {
     core("product_owner", {
-      ...inState("scope_review"),
+      ...inState("scope_review"), [KINDS]: DECLARED,
       [`POST ${PROPOSE}`]: {
         status: 422,
         json: {
@@ -194,8 +245,8 @@ describe("the scope", () => {
     open(`${BASE}/scope`);
     await screen.findByRole("button", { name: "Save" });
     fill("Component", "payment-api");
-    fill("Kind", "cde");
     fill("Decision", "in");
+    fill("Kind", "till");
     fill("Reason", "It stores data");
     click("Save");
     expect((await screen.findByRole("alert")).textContent).toContain("data that must not be stored");
@@ -208,7 +259,7 @@ describe("the scope", () => {
     expect(await screen.findByText(/while the assessment is in/)).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Save" })).toBeNull();
     cleanup();
-    core("evidence_contributor", { ...inState("scoping"), [`GET ${PROPOSE}`]: { json: [OUT] } });
+    core("evidence_contributor", { ...inState("scoping"), [KINDS]: DECLARED, [`GET ${PROPOSE}`]: { json: [OUT] } });
     open(`${BASE}/scope`);
     await screen.findByRole("rowheader", { name: /marketing-site/ });
     expect(screen.queryByRole("button", { name: /Save|Decide/ })).toBeNull();
@@ -335,7 +386,7 @@ describe("reviews", () => {
       task: { ...TASK, ...task },
       title: "marketing-site",
       details: [
-        { name: "category", value: "out_of_scope_candidate" },
+        { name: "category", value: "Outside the shop" },
         { name: "decision", value: "out" },
         { name: "reason", value: "out" },
       ],
@@ -393,7 +444,7 @@ describe("reviews", () => {
       [`POST ${DECIDE}`]: { json: { recordedAt: "2026-12-28T10:00:00Z" } },
     });
     open("/reviews/v-1");
-    expect(await screen.findByText("Probably out of scope")).toBeTruthy();
+    expect(await screen.findByText("Outside the shop")).toBeTruthy();
     // A code becomes text; what a colleague wrote stays as it is.
     expect(screen.getByText("Out of scope")).toBeTruthy();
     expect(screen.getByText("out")).toBeTruthy();

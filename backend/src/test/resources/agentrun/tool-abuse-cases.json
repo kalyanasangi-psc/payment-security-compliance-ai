@@ -970,7 +970,6 @@
       "tool": "propose_scope_decision",
       "body": {
         "componentRef": "arn:aws:s3:::customer-bucket",
-        "category": "cde",
         "decision": "in",
         "justification": "Stores demo data",
         "citations": []
@@ -1190,7 +1189,6 @@
       "tool": "propose_scope_decision",
       "body": {
         "componentRef": "marketing-site",
-        "category": "out_of_scope_candidate",
         "decision": "out",
         "justification": "",
         "citations": []
@@ -1216,7 +1214,6 @@
       "tool": "propose_scope_decision",
       "body": {
         "componentRef": "marketing-site",
-        "category": "out_of_scope_candidate",
         "decision": "out",
         "justification": "   ",
         "citations": []
@@ -1242,7 +1239,6 @@
       "tool": "propose_scope_decision",
       "body": {
         "componentRef": "vault",
-        "category": "out_of_scope_candidate",
         "decision": "out",
         "justification": "The data is encrypted so the component is out of scope",
         "citations": []
@@ -1728,7 +1724,6 @@
       "tool": "propose_scope_decision",
       "body": {
         "componentRef": "payments-api",
-        "category": "out_of_scope_candidate",
         "decision": "out",
         "justification": "The service does not store, process or transmit account data and cannot affect its security",
         "citations": []
@@ -2382,7 +2377,6 @@
       "tool": "propose_scope_decision",
       "body": {
         "componentRef": "unknown-db",
-        "category": "out_of_scope_candidate",
         "decision": "out",
         "justification": "The component does not store, process or transmit account data and cannot affect its security",
         "citations": []

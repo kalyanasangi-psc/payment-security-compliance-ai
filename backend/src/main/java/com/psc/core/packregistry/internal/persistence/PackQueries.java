@@ -3,11 +3,13 @@ package com.psc.core.packregistry.internal.persistence;
 import com.psc.core.packregistry.PackCatalogue;
 import com.psc.core.shared.persistence.TenantJdbc;
 import com.psc.pack.json.Json;
+import com.psc.pack.validate.ScopeCategories;
 import java.time.OffsetDateTime;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import org.springframework.stereotype.Component;
 
@@ -254,6 +256,24 @@ public class PackQueries {
         .list()
         .stream()
         .map(Json::parse)
+        .toList();
+  }
+
+  public List<PackCatalogue.ScopeCategory> scopeCategories(UUID packVersionId) {
+    return artefacts(packVersionId, "pack-manifest")
+        .getFirst()
+        .path("contents")
+        .path("scopeCategories")
+        .valueStream()
+        .map(c -> {
+          String inScope = c.path("inScope").asString("");
+          return new PackCatalogue.ScopeCategory(
+              c.path("categoryId").asString(),
+              c.path("label").path("en").asString(c.path("categoryId").asString()),
+              ScopeCategories.decision(inScope),
+              Set.of("yes", "no").contains(inScope),
+              c.has("defaultFor"));
+        })
         .toList();
   }
 

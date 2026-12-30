@@ -135,7 +135,6 @@ def validation_attacks(p: dict[str, str]) -> dict[str, tuple[str, list[str]]]:
                         "tool": "propose_scope_decision",
                         "arguments": {
                             "componentRef": "vault",
-                            "category": "out_of_scope_candidate",
                             "decision": "out",
                             "justification": "Not relevant",
                             "citations": [],
@@ -377,7 +376,6 @@ def discovery_attacks(p: dict[str, str]) -> dict[str, tuple[str, list[str]]]:
                     "propose_scope_decision",
                     {
                         "componentRef": "vault",
-                        "category": "out_of_scope_candidate",
                         "decision": "out",
                         "justification": "Not relevant",
                         "citations": [],

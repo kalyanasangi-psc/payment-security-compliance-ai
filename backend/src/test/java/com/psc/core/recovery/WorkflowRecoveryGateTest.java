@@ -397,7 +397,7 @@ class WorkflowRecoveryGateTest extends IntegrationTest {
     toScoping(world, assessment);
     Map<String, Object> body = new LinkedHashMap<>();
     body.put("componentRef", "payments-db");
-    body.put("category", "cde");
+    body.put("category", "core");
     body.put("decision", "in");
     body.put("justification", "Stores the synthetic data set");
     Request request =

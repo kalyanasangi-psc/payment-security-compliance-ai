@@ -2404,7 +2404,7 @@
       "name": "propose_scope_decision",
       "mapsTo": "propose_scope_decision",
       "category": "propose",
-      "description": "Scope decision with justification; guard G9; approval required for an exclusion. Must agree with what the pack's scope rules say of the component's confirmed facts (422 AI_RESULT_NOT_FROM_RULES). Never replaces a person's or an accepted decision for the component (409 CONFLICT); citations stored with the decision",
+      "description": "Scope decision with justification; guard G9; approval required for an exclusion. Must agree with what the pack's scope rules say of the component's confirmed facts (422 AI_RESULT_NOT_FROM_RULES). Core takes the component's category from the pinned pack, and refuses where the pack leaves it open (422 SCOPE_CATEGORY_NO_DEFAULT). Never replaces a person's or an accepted decision for the component (409 CONFLICT); citations stored with the decision",
       "permissions": [
         "scope:propose"
       ],
@@ -2416,7 +2416,6 @@
         "type": "object",
         "required": [
           "componentRef",
-          "category",
           "decision",
           "justification",
           "citations"
@@ -2425,15 +2424,6 @@
           "componentRef": {
             "type": "string",
             "pattern": "^(?![Aa][Rr][Nn]:)[A-Za-z0-9][A-Za-z0-9 ._:-]{0,127}$"
-          },
-          "category": {
-            "enum": [
-              "cde",
-              "connected_to",
-              "security_impacting",
-              "out_of_scope_candidate",
-              "other"
-            ]
           },
           "decision": {
             "enum": [

@@ -26,10 +26,14 @@ public interface AssessmentFacts {
     }
   }
 
-  /** A scope decision that counts; {@code approvalState} as in the API contract. */
+  /**
+   * A scope decision that counts; {@code approvalState} as in the API contract.
+   *
+   * @param categoryLabel null when it has no category
+   */
   record ScopeDecision(
       String componentRef,
-      String category,
+      String categoryLabel,
       String decision,
       String justification,
       String approvalState,

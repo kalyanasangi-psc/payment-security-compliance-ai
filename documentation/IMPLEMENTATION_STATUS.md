@@ -4,7 +4,7 @@
 |---|---|
 | Current phase | **Phase 0 complete → Phase 1 (Core Platform Foundation) authorised.** Phase 2 needs B-01/B-02; synthetic data only (CLAUDE.md §6). |
 | Architecture approval | **Granted 2026-11-30** by the product owner (Checkpoint B; `planning/APPROVAL_DECISIONS.md`) |
-| Last updated | 2026-12-30 |
+| Last updated | 2026-12-31 |
 
 ## Phase 0 progress
 
@@ -19,6 +19,19 @@
 | 6 | LLD, OpenAPI skeleton, internal tool contracts, security architecture, threat model (`architecture/LLD.md`, `api/openapi-core.yaml` 58 operations, `api/agent-tools.json` + `INTERNAL_TOOL_CONTRACTS.md` 41 tools, `SECURITY_ARCHITECTURE.md`, `THREAT_MODEL.md` 50 threats) | Done (draft, pending independent security review and Checkpoint B). OpenAPI valid against OAS 3.1 meta-schema (Ajv; `$dynamicRef` neutralised, schema objects compiled strictly: 127/127); 222 refs resolve; no tenant parameters; 82 tool schemas compile; all 28 P12-S60 tools covered. |
 | 7 | RTM, roadmap, estimates, risk register, release gates, dev subagent specs, approval decisions (`requirements/REQUIREMENT_TRACEABILITY_MATRIX.csv` + `.md` 2,490/2,490 statements; `planning/` ROADMAP, ESTIMATES, RISK_REGISTER, RELEASE_GATES, TEST_STRATEGY, CUSTOMER_RESPONSIBILITY_MATRIX, DEV_SUBAGENTS, APPROVAL_DECISIONS) | Done (draft). **Checkpoint B package ready. Independent security review done 2026-11-30: 27 findings (1 Critical, 8 High) all resolved in design (`review/SECURITY_REVIEW.md`): ADR-0028…0030 added, 10 ADRs revised, OpenAPI v0.2 (74 operations), 44 agent tools, FRS v0.3 (193), threat model v0.2 (58 threats); re-validated; the five verify items confirmed against AWS docs and LangGraph source (ADR revisions applied). Ready for Checkpoint B decisions.** |
 
+### A1 — scope categories come from the standard
+
+| Item | Result |
+|---|---|
+| Approved by | The product owner, 2026-12-30, with six conditions. FR-SCOPE-04 is now met locally |
+| Result | The kinds of components come from the pack version an assessment is pinned to; five fixed PCI words left the screen, the interface, the AI tool and the database (V41, ADR-0033 amendment 6) |
+| AI | It names no category. Core takes the pack's default or the only fitting one, or refuses and a person decides |
+| History | No row was rewritten. Earlier decisions keep value, words and approval; finished reports do not change |
+| Interrupted runs | A run of the earlier graph version ends with its own reason instead of hanging; its proposals stay |
+| Rollback | The earlier program was run on V41: safe while no decision without a category exists, otherwise only a new version (`operations/SCOPE_CATEGORIES_ROLLBACK.md`) |
+| Limits | Shown with invented standards only. For a pack version without a category for exclusions (`sds-1` 0.7.0) the AI proposes none; people can |
+| **Next** | A5, or what the acceptance test finds (A4). M8 (AWS) stays paused |
+
 ### Architecture conformance matrix (AITM)
 
 | Item | Result |
@@ -26,8 +39,8 @@
 | Asked for by | The product owner, 2026-12-30 |
 | Result | Target diagram reconciled with the approved decisions (`architecture/TARGET_ARCHITECTURE.svg`, original kept); 113 elements in `review/ARCHITECTURE_CONFORMANCE_MATRIX.csv`; `make docs-check` compares them with files, requirements and backlog |
 | Review | Codex checked every row; its disputes were corrected (5 elements verified instead of 13; backlog item A5) |
-| Open | Approval of the reconciled diagram; six deviations without approval: A1, Z1, Z2, Z3, Z5, Z7 |
-| **Next** | A1, after its plan is approved. M8 (AWS) stays paused |
+| Merged | PR #108, 2026-12-30, merge `129ab32` |
+| Open | Approval of the reconciled diagram; five deviations without approval: Z1, Z2, Z3, Z5, Z7 (A1 closed the sixth) |
 
 ### A2 — small gaps found by the coverage assessment
 

@@ -237,7 +237,6 @@ class ProposeApplicabilityInput(_Strict):
 
 class ProposeScopeDecisionInput(_Strict):
     componentRef: ComponentName
-    category: Literal["cde", "connected_to", "security_impacting", "out_of_scope_candidate", "other"]
     decision: Literal["in", "out"]
     justification: str = Field(min_length=1, max_length=4000)
     citations: list[Citation] = Field(max_length=20)

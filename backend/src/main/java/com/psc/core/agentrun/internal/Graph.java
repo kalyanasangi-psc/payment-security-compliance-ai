@@ -61,9 +61,6 @@ enum Graph {
   /** Version of this scope table, pinned on every run (INTERNAL_TOOL_CONTRACTS.md §3). */
   static final String SCOPE_TABLE_VERSION = "3";
 
-  /** Graph version Core pins on runs until the AI service reports its own (1.6b). */
-  static final String GRAPH_VERSION = "0.3.0";
-
   /** Scope granted to every graph. */
   static final String ALL = "run:complete";
 
@@ -74,6 +71,14 @@ enum Graph {
 
   Graph(String... scopes) {
     this.scopes = Set.of(scopes);
+  }
+
+  /**
+   * The version Core starts, pinned on every run; the AI service refuses any other. It changes with
+   * the calls a graph makes: scoping 0.4.0 no longer names a scope category (ADR-0033 amendment 6).
+   */
+  String version() {
+    return this == SCOPING_APPLICABILITY ? "0.4.0" : "0.3.0";
   }
 
   /** API and token name, for example {@code scoping_applicability}. */

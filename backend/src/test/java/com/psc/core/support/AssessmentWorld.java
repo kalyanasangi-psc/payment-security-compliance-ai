@@ -371,11 +371,40 @@ public final class AssessmentWorld {
                 + "}");
   }
 
+  /** The first category of the pinned pack for the decision, as a person would choose it. */
+  public static String category(Actor by, String assessmentId, String decision) {
+    HttpResponse<String> declared =
+        by.browser().get("/api/v1/assessments/" + assessmentId + "/scope-categories");
+    if (declared.statusCode() != 200) {
+      return null; // a person without access: the decision itself is refused as well
+    }
+    return Json.read(declared.body())
+        .valueStream()
+        .filter(c -> decision.equals(c.path("decision").asString()))
+        .map(c -> c.path("categoryId").asString())
+        .findFirst()
+        .orElse(null);
+  }
+
   public static HttpResponse<String> scope(
       Actor by, String assessmentId, String component, String decision, String justification) {
+    return scope(
+        by, assessmentId, component, category(by, assessmentId, decision), decision, justification);
+  }
+
+  /** With this category; none is sent when it is null. */
+  public static HttpResponse<String> scope(
+      Actor by,
+      String assessmentId,
+      String component,
+      String category,
+      String decision,
+      String justification) {
     Map<String, Object> body = new LinkedHashMap<>();
     body.put("componentRef", component);
-    body.put("category", "out".equals(decision) ? "out_of_scope_candidate" : "cde");
+    if (category != null) {
+      body.put("category", category);
+    }
     body.put("decision", decision);
     body.put("justification", justification);
     return by.browser()

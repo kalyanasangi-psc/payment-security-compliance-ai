@@ -9,6 +9,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.stream.Collectors;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
@@ -102,6 +103,23 @@ class PackCatalogueService implements PackCatalogue {
   public Optional<Requirement> requirement(UUID packVersionId, String requirementId) {
     integrity.require(packVersionId);
     return queries.requirement(packVersionId, requirementId);
+  }
+
+  @Override
+  @Transactional(propagation = Propagation.MANDATORY)
+  public List<ScopeCategory> scopeCategories(UUID packVersionId) {
+    integrity.require(packVersionId);
+    return queries.scopeCategories(packVersionId);
+  }
+
+  @Override
+  @Transactional(propagation = Propagation.MANDATORY)
+  public Map<String, String> scopeCategoryLabels(UUID packVersionId) {
+    return integrity.verifies(packVersionId)
+        ? queries.scopeCategories(packVersionId).stream()
+            // A pack installed before the SDK checked it may list one twice.
+            .collect(Collectors.toMap(ScopeCategory::categoryId, ScopeCategory::label, (a, b) -> a))
+        : Map.of();
   }
 
   @Override

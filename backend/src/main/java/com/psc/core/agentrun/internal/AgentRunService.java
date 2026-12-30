@@ -188,7 +188,7 @@ class AgentRunService {
             version.productId(),
             threadId,
             graph.code(),
-            Graph.GRAPH_VERSION,
+            graph.version(),
             Graph.SCOPE_TABLE_VERSION,
             requirementId,
             me,
@@ -215,7 +215,7 @@ class AgentRunService {
     audit.record("startAgentRun", AuditOutcome.SUCCESS, "agent_run", runId.toString(), started);
     AgentRuntime.Start start =
         new AgentRuntime.Start(
-            threadId, graph.code(), Graph.GRAPH_VERSION, version.versionId(), input, token);
+            threadId, graph.code(), graph.version(), version.versionId(), input, token);
     // The runtime is called only after the run is committed (security review 1.6a M2).
     return new Accepted(
         view(store.byId(runId).orElseThrow()),
@@ -296,6 +296,9 @@ class AgentRunService {
     if (pinned.immutable() || !pinned.versionId().equals(version.versionId())) {
       throw ApiException.conflict("VERSION_IMMUTABLE", "The assessment version is closed");
     }
+    if (outdated(run)) {
+      return endOutdated(run);
+    }
     // The previous segment's stop is not confirmed yet: its worker may still be running
     // (ADR-0003 amendment 2, review H1).
     if (store.stopPending(run.id())) {
@@ -335,6 +338,53 @@ class AgentRunService {
             true,
             resumed.segmentNo(),
             null));
+  }
+
+  /** Started with a graph version that no longer exists: it can never go on. */
+  private static boolean outdated(Run run) {
+    return !Graph.byCode(run.graph()).orElseThrow().version().equals(run.graphVersion());
+  }
+
+  /**
+   * Ends an interrupted run of an earlier graph version instead of resuming it, and has the AI
+   * service forget its thread. Its proposals and their reviews stay; a new run skips what is
+   * decided. The caller learns the reason from {@link #refuseOutdated} once this has committed.
+   */
+  private Accepted endOutdated(Run run) {
+    if (!store.setStatus(run.id(), Set.of("interrupted"), "failed")) {
+      throw ApiException.conflict("RUN_NOT_INTERRUPTED", "Only an interrupted run is resumed");
+    }
+    OwedCancel queued = store.queueCancel(run.id(), run.threadId());
+    audit.record(
+        "resumeAgentRun",
+        AuditOutcome.FAILURE,
+        "agent_run",
+        run.id().toString(),
+        Map.of("reason", "graph_version_changed", "runFailed", "true"));
+    UUID thread = run.threadId();
+    return new Accepted(
+        view(store.byId(run.id()).orElseThrow()),
+        new Dispatch(
+            () -> runtime.cancel(thread), run.id(), thread, "cancelAgentRun", false, 0, queued));
+  }
+
+  /** The answer to a resume, also on a replay; an outdated run is answered with its own state. */
+  @Transactional(propagation = Propagation.MANDATORY)
+  ResponseEntity<Object> resumed(UUID assessmentId, UUID runId, ResponseEntity<Object> answer) {
+    Run run = runOf(assessmentId, runId);
+    return "failed".equals(run.status()) && outdated(run)
+        ? ResponseEntity.status(HttpStatus.CONFLICT).body(view(run))
+        : current(assessmentId, answer);
+  }
+
+  /** Outside the transaction that ended the run, so that its end stays. */
+  static ResponseEntity<Object> refuseOutdated(ResponseEntity<Object> answer) {
+    if (answer.getStatusCode() == HttpStatus.CONFLICT) {
+      throw ApiException.conflict(
+          "GRAPH_VERSION_CHANGED",
+          "The platform was updated since the run started; it has ended, start a new one");
+    }
+    return answer;
   }
 
   @Transactional(propagation = Propagation.MANDATORY)
