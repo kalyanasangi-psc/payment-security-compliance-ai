@@ -76,7 +76,7 @@ const JUDGEMENTS = {
   evidenceValidation: {
     title: "Is the evidence sufficient?",
     label: "Evidence check",
-    values: ["sufficient", "insufficient", "missing", "outdated", "conflicting", "invalid"],
+    values: ["sufficient", "insufficient", "missing", "outdated", "conflicting", "invalid", "specialist_review_required"],
   },
   finding: {
     title: "Is the requirement satisfied?",
@@ -134,6 +134,9 @@ export function Judgement(props: {
         options={options.map((v) => ({ value: v, text: v === now ? `${label(v)} (confirm)` : label(v) }))}
         onChange={setValue}
       />
+      {value === "specialist_review_required" && (
+        <p className="hint">This informs nobody. Ask the specialist yourself and record the result here afterwards.</p>
+      )}
       {!doesNotApply && items.length > 0 && (
         <Choices
           legend="Evidence you rely on"

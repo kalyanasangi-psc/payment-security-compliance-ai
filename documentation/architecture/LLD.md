@@ -117,12 +117,12 @@ Core owns state; graphs are workers. `RunCoordinator` starts or resumes a graph 
 | scoping | — | Graph 2 (scope part) | Scope proposals saved → scope_review |
 | scope_review | Review task | — | Approved → applicability; revise → scoping; missing facts → discovery |
 | applicability | — | Graph 2 (applicability, parallel per requirement) | All requirements have a status (N/A may be pending) → planning |
-| planning | — | Graph 3 (planning) | Evidence and test plans saved → collection |
-| collection | Evidence requests issued | Graph 3 (collection) | Required collection attempted → testing_authorization (if tests) or validation |
+| planning | — | Graph 3 (planning) | Evidence requested or received for at least one requirement that applies, or recorded as missing for all → collection |
+| collection | Evidence requests issued | Graph 3 (collection) | → testing_authorization (if tests) or validation. Every way into validation needs, for every requirement not approved as not applicable, requested or received evidence or a person's reasoned record that it is missing |
 | testing_authorization | Authorization tasks | — | All plans authorized or declared blocked → pending_test_results |
 | pending_test_results | Jobs signed and queued | — | All jobs terminal → validation |
 | validation | — | Graph 4 (validation, cross-evidence) | Scope/applicability change → scoping; else → verification |
-| verification | — | Verification graph (critical / high-risk only) | All verifications recorded → gap_analysis |
+| verification | — | Verification graph (critical / high-risk only) | No confirmation of a critical result is open (approved or rejected) → gap_analysis |
 | gap_analysis | Coverage recomputed | Graph 4 (gaps, remediation) | → reporting |
 | reporting | — | Graph 5 | Draft report generated → final_review |
 | final_review | Per-requirement acceptance + review tasks | — | More evidence → collection; approved → approved_readiness |

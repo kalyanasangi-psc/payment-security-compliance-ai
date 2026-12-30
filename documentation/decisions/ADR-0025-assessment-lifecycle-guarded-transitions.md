@@ -118,3 +118,16 @@ Answers that the product read itself are suggestions as well. The pack says whic
 - Two people means two operators with verified e-mail addresses that differ. Without an address to compare it is refused.
 
 **Residual.** The platform cannot check a qualification by itself; it rests on two operators. Whether a standard is invented is what they state; all qualifications for one standard must say the same, and one that was invented once stays invented, also after a withdrawal. A mark in the standard itself comes before real standards. Independence is what the assessor declares: only own evidence is checked, from every account with the same e-mail address. An account with another address is not recognised, and neither is it checked whether another account judged a result. An assessor can say that evidence is missing and then sign off alone; that never makes a requirement look met.
+
+**Amendment 7 · 2026-12-30 (A2, approved with the A2 plan). Step checks on real data, and reasons.** Three exit conditions of amendment 1 were recorded as `not_yet_available` and never stopped anything. They now do:
+
+| Condition | Met when | Otherwise |
+|---|---|---|
+| `plans_saved` (planning → collection) | evidence was requested or received for at least one requirement that applies, or none is left without a request or a record that it is missing | `LIFECYCLE_NO_EVIDENCE_REQUESTED` |
+| `collection_attempted` (into validation, from collection, the security tests or the repairs) | every requirement, except those approved as not applicable, has requested or received evidence, or a person said last, with a reason, that it is missing | `LIFECYCLE_EVIDENCE_NOT_REQUESTED`, with the number and the first ten ids |
+| `verifications_recorded` (verification → gap analysis) | no confirmation of a critical result is open; a rejected one is decided too | `LIFECYCLE_CONFIRMATIONS_OPEN` |
+
+- "Received" and "missing" say nothing about the result: the guards still decide that. Assessments past a step and older history entries do not change.
+- Rejecting a review, asking for changes, rejecting a conclusion and proposing a status need a reason with visible characters (400 `RATIONALE_REQUIRED`). For decisions with a passkey this is checked before the approval is used up.
+
+**Residual.** `plans_saved` does not yet mean a plan per requirement and testing procedure (B2). Asking for evidence is enough to go on; whether it arrives is judged in validation. `verifications_recorded` looks only at confirmations of critical results: an AI finding that waits for acceptance, or a result its author opened again, is caught at completion (G12). The passkey order for rejecting a conclusion is: reason, passkey, then segregation of duties, as before.

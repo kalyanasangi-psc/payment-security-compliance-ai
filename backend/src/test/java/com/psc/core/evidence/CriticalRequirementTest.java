@@ -267,6 +267,63 @@ class CriticalRequirementTest extends CollectionHttpTest {
     assertThat(blockers()).doesNotContain("CONFIRMATION_OUTDATED").doesNotContain("REPLACED");
   }
 
+  /** The step after the verification waits for the second person, whatever they decide. */
+  @Test
+  void anOpenConfirmationStopsTheGapAnalysis() throws Exception {
+    UUID evidence = builds();
+    String review = concluded(evidence, 1);
+    inVerification();
+    HttpResponse<String> stopped =
+        AssessmentWorld.transition(world.manager, assessmentId, "gap_analysis");
+    assertThat(stopped.statusCode()).as(stopped.body()).isEqualTo(422);
+    JsonNode violation = Json.read(stopped.body()).path("violations").get(0);
+    assertThat(violation.path("code").asString()).isEqualTo("LIFECYCLE_CONFIRMATIONS_OPEN");
+    assertThat(violation.path("message").asString()).startsWith("1 ");
+    assertThat(nextStep("gap_analysis")).isEqualTo(violation.toString());
+
+    ok(AssessmentWorld.decide(world.assessor2, review, "reject"));
+    assertThat(nextStep("gap_analysis")).isEmpty();
+    // Asked again: it stops again, until it is confirmed.
+    propose(world.assessor, BUILD, "finding", "assessment_in_progress");
+    String again =
+        propose(world.assessor, BUILD, "finding", "satisfied", evidence)
+            .path("reviewId")
+            .asString();
+    assertThat(nextStep("gap_analysis")).contains("LIFECYCLE_CONFIRMATIONS_OPEN");
+    ok(AssessmentWorld.decide(world.assessor2, again, "approve"));
+    AssessmentWorld.move(world.manager, assessmentId, "gap_analysis");
+    assertThat(
+            Fixtures.text(
+                "SELECT h.predicates::text FROM psc.lifecycle_history h"
+                    + " JOIN psc.assessment_version v ON v.id = h.version_id"
+                    + " WHERE v.assessment_id = ?::uuid AND h.to_state = 'gap_analysis'",
+                assessmentId))
+        .contains("verifications_recorded", "\"met\"")
+        .doesNotContain("not_yet_available");
+  }
+
+  private void inVerification() {
+    Fixtures.exec(
+        "UPDATE psc.assessment_version SET lifecycle_state = 'verification'"
+            + " WHERE assessment_id = ?::uuid",
+        assessmentId);
+  }
+
+  /** The first thing that blocks a step on the page of the assessment; empty if nothing does. */
+  private String nextStep(String to) {
+    return ok(world.manager.browser().get("/api/v1/assessments/" + assessmentId + "/progress"))
+        .path("nextSteps")
+        .valueStream()
+        .filter(step -> step.path("to").asString().equals(to))
+        .findFirst()
+        .orElseThrow()
+        .path("blocking")
+        .valueStream()
+        .findFirst()
+        .map(JsonNode::toString)
+        .orElse("");
+  }
+
   @Test
   void whoeverCollectedOrPlannedDoesNotConfirm() throws Exception {
     Actor planner = world.actor("compliance_manager", "internal_assessor");

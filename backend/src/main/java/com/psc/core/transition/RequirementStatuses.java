@@ -6,7 +6,13 @@ import java.util.UUID;
 /** Public API of the transition module for the assessment module. */
 public interface RequirementStatuses {
 
-  /** Deterministic coverage counters of a version (FR-COV-02); not an official score. */
+  /**
+   * Deterministic coverage counters of a version (FR-COV-02); not an official score.
+   *
+   * @param evidenceRequested requirements not approved as not applicable whose evidence was
+   *     requested or received
+   * @param evidenceNotRequested see {@link #evidenceNotRequested}
+   */
   record Counts(
       int total,
       int applicable,
@@ -20,7 +26,9 @@ public interface RequirementStatuses {
       int testsRequired,
       int testsAwaitingAuthorization,
       int testsInProgress,
-      int satisfiedWithoutTest) {}
+      int satisfiedWithoutTest,
+      int evidenceRequested,
+      int evidenceNotRequested) {}
 
   /**
    * Creates one status row per assessable requirement of the version's pinned pack version, with
@@ -32,6 +40,12 @@ public interface RequirementStatuses {
 
   /** Requirement ids whose applicability is still undetermined (lifecycle predicates). */
   List<String> undetermined(UUID versionId, int limit);
+
+  /**
+   * Requirements, except approved as not applicable, for which nobody requested or received
+   * evidence, nor recorded with a reason that it is missing.
+   */
+  List<String> evidenceNotRequested(UUID versionId, int limit);
 
   /**
    * The results of a version as a whole.

@@ -600,6 +600,18 @@ public class StatusStore {
         .optional();
   }
 
+  /** Only an approved "not applicable" is exempt, not one that waits for approval. */
+  private static final String APPLIES = "s.applicability <> 'not_applicable'";
+
+  /** Nobody asked for evidence or received any, and no person said last that it is missing. */
+  private static final String NOT_REQUESTED =
+      APPLIES
+          + " AND s.evidence_collection = 'not_requested' AND NOT (s.evidence_validation = 'missing'"
+          + " AND coalesce((SELECT p.source = 'human' AND p.proposed_value = 'missing'"
+          + " FROM status_proposal p WHERE p.version_id = s.version_id"
+          + " AND p.requirement_id = s.requirement_id AND p.dimension = 'evidence_validation'"
+          + " ORDER BY p.created_at DESC, p.id LIMIT 1), false))";
+
   public Counts counts(UUID versionId) {
     return jdbc.sql(
             "SELECT count(*),"
@@ -618,8 +630,13 @@ public class StatusStore {
                 + " count(*) FILTER (WHERE testing IN ('planned', 'awaiting_authorization')),"
                 + " count(*) FILTER (WHERE testing IN ('authorized', 'running', 'pending_results')),"
                 + " count(*) FILTER (WHERE finding = 'satisfied' AND testing IN ('planned',"
-                + "   'awaiting_authorization', 'authorized', 'running', 'pending_results'))"
-                + " FROM requirement_status WHERE version_id = :v")
+                + "   'awaiting_authorization', 'authorized', 'running', 'pending_results')),"
+                + " count(*) FILTER (WHERE "
+                + APPLIES
+                + " AND s.evidence_collection <> 'not_requested'),"
+                + " count(*) FILTER (WHERE "
+                + NOT_REQUESTED
+                + ") FROM requirement_status s WHERE s.version_id = :v")
         .param("v", versionId)
         .query((rs, n) ->
             new Counts(
@@ -635,8 +652,21 @@ public class StatusStore {
                 rs.getInt(10),
                 rs.getInt(11),
                 rs.getInt(12),
-                rs.getInt(13)))
+                rs.getInt(13),
+                rs.getInt(14),
+                rs.getInt(15)))
         .single();
+  }
+
+  public List<String> evidenceNotRequested(UUID versionId, int limit) {
+    return jdbc.sql(
+            "SELECT s.requirement_id FROM requirement_status s WHERE s.version_id = :v AND "
+                + NOT_REQUESTED
+                + " ORDER BY s.ordinal, s.requirement_id LIMIT :l")
+        .param("v", versionId)
+        .param("l", limit)
+        .query(String.class)
+        .list();
   }
 
   public List<String> undetermined(UUID versionId, int limit) {

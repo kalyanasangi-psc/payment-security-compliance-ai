@@ -16,10 +16,9 @@ import java.util.Optional;
 import org.springframework.stereotype.Component;
 
 /**
- * Core-computed exit predicates over business state (LLD section 4, ADR-0025 amendment 1). Each
- * returns its evaluation: {@code met}, {@code not_met} (with a code and message, which blocks the
- * transition) or {@code not_yet_available} (data that later increments produce; recorded, never
- * blocking and never making a requirement more favourable).
+ * Core-computed exit predicates over business state (LLD section 4, ADR-0025 amendments 1 and 7).
+ * Each returns its evaluation: {@code met} or {@code not_met} (with a code and message, which
+ * blocks the transition). Older history entries also hold {@code not_yet_available}.
  */
 @Component
 class LifecyclePredicates {
@@ -29,10 +28,6 @@ class LifecyclePredicates {
 
     static Evaluation met(String predicate) {
       return new Evaluation(predicate, "met", null, null);
-    }
-
-    static Evaluation notYetAvailable(String predicate) {
-      return new Evaluation(predicate, "not_yet_available", null, null);
     }
 
     static Evaluation notMet(String predicate, String code, String message) {
@@ -49,6 +44,9 @@ class LifecyclePredicates {
           : Map.of("predicate", predicate, "result", result, "code", code);
     }
   }
+
+  /** How many requirements a message names. */
+  private static final int NAMED = 10;
 
   private static final String REMEDY = "correct the facts or start a new version";
 
@@ -104,7 +102,7 @@ class LifecyclePredicates {
                     counts.undetermined() + " requirement(s) have undetermined applicability"));
         results.add(notApplicableHolds(version));
       }
-      case "planning->collection" -> results.add(Evaluation.notYetAvailable("plans_saved"));
+      case "planning->collection" -> results.add(evidenceAskedFor(version));
       case "collection->testing_authorization" -> {
         Counts counts = statuses.counts(version.versionId());
         results.add(
@@ -116,19 +114,21 @@ class LifecyclePredicates {
                     "No Core-recorded test plan needs authorization"));
       }
       case "collection->validation" -> {
-        results.add(Evaluation.notYetAvailable("collection_attempted"));
+        results.add(evidenceAttempted(version));
         results.add(testsAuthorized(version));
         // A permitted test runs first: that way leads over pending_test_results.
         results.add(testsDone(version));
       }
       case "testing_authorization->pending_test_results" -> results.add(testsAuthorized(version));
       case "pending_test_results->validation" -> {
+        // The way over the tests is no way around; by now their results are evidence too.
+        results.add(evidenceAttempted(version));
         results.add(testsDone(version));
         // A permission that ended meanwhile leaves a test that was not done.
         results.add(testsAuthorized(version));
       }
-      case "verification->gap_analysis" ->
-          results.add(Evaluation.notYetAvailable("verifications_recorded"));
+      case "remediation->validation" -> results.add(evidenceAttempted(version));
+      case "verification->gap_analysis" -> results.add(confirmationsDecided(version));
       case "reporting->final_review" ->
           results.add(
               draftReports.exists(version.versionId())
@@ -209,6 +209,47 @@ class LifecyclePredicates {
             changed
                 + " requirement(s) marked not applicable no longer follow from the facts; "
                 + REMEDY);
+  }
+
+  /** The plan is what was asked for; a plan per testing procedure comes later (ADR-0025 am. 7). */
+  private Evaluation evidenceAskedFor(VersionRow version) {
+    Counts counts = statuses.counts(version.versionId());
+    return counts.evidenceRequested() > 0 || counts.evidenceNotRequested() == 0
+        ? Evaluation.met("plans_saved")
+        : Evaluation.notMet(
+            "plans_saved",
+            "LIFECYCLE_NO_EVIDENCE_REQUESTED",
+            "Ask for evidence first: no requirement that applies has any requested or received");
+  }
+
+  private Evaluation evidenceAttempted(VersionRow version) {
+    int left = statuses.counts(version.versionId()).evidenceNotRequested();
+    if (left == 0) {
+      return Evaluation.met("collection_attempted");
+    }
+    List<String> first = statuses.evidenceNotRequested(version.versionId(), NAMED);
+    return Evaluation.notMet(
+        "collection_attempted",
+        "LIFECYCLE_EVIDENCE_NOT_REQUESTED",
+        left
+            + " requirement(s) without requested or received evidence: "
+            + String.join(", ", first)
+            + (left > first.size() ? " and more" : "")
+            + ". Ask for it, or record under the requirement that it is missing");
+  }
+
+  /** A critical result waits for the second person; approved or rejected, it is decided. */
+  private Evaluation confirmationsDecided(VersionRow version) {
+    long open =
+        reviews.live(version.versionId()).stream()
+            .filter(t -> t.kind() == ReviewKind.VERIFICATION_ESCALATION)
+            .count();
+    return open == 0
+        ? Evaluation.met("verifications_recorded")
+        : Evaluation.notMet(
+            "verifications_recorded",
+            "LIFECYCLE_CONFIRMATIONS_OPEN",
+            open + " critical result(s) wait for the confirmation of a second person");
   }
 
   private Evaluation testsDone(VersionRow version) {

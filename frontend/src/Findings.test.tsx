@@ -1,6 +1,6 @@
 import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { forgetSession } from "./api/client";
+import { forgetSession, type Schemas } from "./api/client";
 import { ASSESSMENT, ORG, REQUIREMENT } from "./test/core";
 import { accessible, challenge, click, core, fill, open, passkeys, signedWhatWasSent } from "./test/page";
 
@@ -333,6 +333,28 @@ describe("judging a requirement", () => {
       rationale: "All keys are listed",
       evidenceIds: ["v-1"],
     });
+  });
+
+  it("offers every outcome of the evidence check, and says that nobody informs a specialist", async () => {
+    // Complete by its type: a new outcome in the contract breaks the build here.
+    const outcomes: Record<Exclude<Schemas["RequirementDetail"]["status"]["evidenceValidation"], "not_validated">, string> = {
+      sufficient: "Sufficient",
+      insufficient: "Insufficient",
+      missing: "Missing",
+      outdated: "Outdated",
+      conflicting: "Conflicting",
+      invalid: "Invalid",
+      specialist_review_required: "Specialist review required",
+    };
+    core("internal_assessor", { ...evidence(), ...requirement({}) });
+    open(address);
+    const form = within(await screen.findByRole("form", { name: "Is the evidence sufficient?" }));
+    const field = form.getByLabelText<HTMLSelectElement>("Evidence check");
+    expect([...field.options].filter((o) => o.value !== "").map((o) => [o.value, o.text])).toEqual(Object.entries(outcomes));
+    expect(form.queryByText(/informs nobody/)).toBeNull();
+    fireEvent.change(field, { target: { value: "specialist_review_required" } });
+    expect(form.getByText(/informs nobody/)).toBeTruthy();
+    await accessible();
   });
 
   it("offers no judgement before it is clear that the requirement applies", async () => {

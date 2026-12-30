@@ -8,6 +8,7 @@ import com.psc.core.review.ReviewTasks;
 import com.psc.core.rulesruntime.RuleEvaluations;
 import com.psc.core.shared.persistence.Outbox;
 import com.psc.core.shared.web.ApiException;
+import com.psc.core.shared.web.Reasons;
 import com.psc.core.transition.ClosureEvidence;
 import com.psc.core.transition.CustomerFacts;
 import com.psc.core.transition.Dimension;
@@ -430,6 +431,9 @@ public class TransitionService implements RulePreviews {
       long expectedRowVersion,
       UUID actor,
       Map<String, String> stepUpEvidence) {
+    if (!accept) {
+      Reasons.require(comment);
+    }
     if (store.lockVersionShared(version.versionId())) {
       throw ApiException.conflict("VERSION_IMMUTABLE", "The assessment version is closed");
     }
@@ -491,9 +495,7 @@ public class TransitionService implements RulePreviews {
               new Proposal(
                   Dimension.FINDING,
                   "assessment_in_progress",
-                  comment == null || comment.isBlank()
-                      ? "Conclusion rejected by reviewer"
-                      : comment,
+                  comment,
                   List.of(),
                   Source.HUMAN,
                   actor,

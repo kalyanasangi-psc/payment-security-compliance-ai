@@ -311,6 +311,7 @@ class SecurityTestPlanTest extends SecurityTestFlow {
     move(world.manager, assessment, "planning");
     assertThat(testing("SDS-1.1")).isEqualTo("planned");
     assertThat(testing("SDS-1.2")).isEqualTo("not_required");
+    world.askForEvidence(assessment, "SDS-EV-ENC");
     move(world.manager, assessment, "collection");
     assertThat(problems(transition(world.manager, assessment, "validation")))
         .contains("LIFECYCLE_TESTS_AWAITING_AUTHORIZATION");
@@ -325,6 +326,13 @@ class SecurityTestPlanTest extends SecurityTestFlow {
     move(world.manager, assessment, "pending_test_results");
     assertThat(problems(transition(world.manager, assessment, "validation")))
         .contains("LIFECYCLE_TESTS_IN_PROGRESS");
+    // The way over the tests is no way around the evidence.
+    collection("not_requested");
+    assertThat(problems(transition(world.manager, assessment, "validation")))
+        .contains("LIFECYCLE_EVIDENCE_NOT_REQUESTED");
+    collection("requested");
+    assertThat(problems(transition(world.manager, assessment, "validation")))
+        .doesNotContain("LIFECYCLE_EVIDENCE_NOT_REQUESTED");
     // A permission that ends leaves the test undone; it does not open the way.
     ok(revoke(security, plan));
     assertThat(problems(transition(world.manager, assessment, "validation")))
@@ -457,6 +465,17 @@ class SecurityTestPlanTest extends SecurityTestFlow {
                 plan.path("authorization").path("authorizationId").asString()))
         .isEqualTo("revoked");
     assertThat(ok(stop(world.admin)).path("ended").asInt()).isZero();
+  }
+
+  /** Sets how far the evidence of the requirement that applies has come. */
+  private void collection(String value) {
+    withoutTriggers(
+        "requirement_status",
+        "UPDATE psc.requirement_status SET evidence_collection = '"
+            + value
+            + "' WHERE requirement_id = 'SDS-1.1' AND version_id = (SELECT id FROM"
+            + " psc.assessment_version WHERE assessment_id = ?::uuid)",
+        assessment);
   }
 
   @Test

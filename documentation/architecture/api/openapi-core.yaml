@@ -705,7 +705,7 @@ paths:
       tags: [assessments]
       operationId: proposeRequirementStatus
       x-authz: { action: proposeRequirementStatus, resource: assessments, listener: customer, scope: active-tenant + membership scope, stepUp: false, sod: 'none' }
-      description: Human-initiated status proposal. Processed by the transition service; may be allowed, downgraded, escalated or rejected (LLD §3).
+      description: Human-initiated status proposal. Processed by the transition service; may be allowed, downgraded, escalated or rejected (LLD §3). The rationale must not be blank (400 RATIONALE_REQUIRED, FR-VAL-02).
       parameters: [ { $ref: '#/components/parameters/IdempotencyKey' }, { $ref: '#/components/parameters/IfMatch' } , { $ref: '#/components/parameters/CsrfToken' } ]
       requestBody:
         required: true
@@ -718,6 +718,7 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/TransitionVerdict' }
+        '400': { $ref: '#/components/responses/BadRequest' }
         '409': { $ref: '#/components/responses/Conflict' }
         '412': { $ref: '#/components/responses/PreconditionFailed' }
         '422': { $ref: '#/components/responses/GuardrailRejected' }
@@ -727,7 +728,7 @@ paths:
       tags: [assessments]
       operationId: acceptRequirementConclusion
       x-authz: { action: acceptRequirementConclusion, resource: assessments, listener: customer, scope: active-tenant + membership scope, stepUp: true, sod: 'not the run initiator, proposal author, or uploader/collector of cited evidence (ADR-0018 rev 3)' }
-      description: Per-requirement human acceptance before Satisfied appears in an issued report (FR-VAL-06). Requires step-up. If-Match carries the requirement status ETag.
+      description: Per-requirement human acceptance before Satisfied appears in an issued report (FR-VAL-06). Requires step-up. If-Match carries the requirement status ETag. To reject needs a comment that is not blank (400 RATIONALE_REQUIRED, FR-REV-04).
       parameters: [ { $ref: '#/components/parameters/IdempotencyKey' } , { $ref: '#/components/parameters/StepUpAssertion' } , { $ref: '#/components/parameters/IfMatch' } , { $ref: '#/components/parameters/CsrfToken' } ]
       requestBody:
         required: true
@@ -746,6 +747,7 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/TransitionVerdict' }
+        '400': { $ref: '#/components/responses/BadRequest' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '409': { $ref: '#/components/responses/Conflict' }
         '412': { $ref: '#/components/responses/PreconditionFailed' }
@@ -2538,11 +2540,12 @@ paths:
       tags: [reviews]
       operationId: decideReview
       x-authz: { action: decideReview, resource: reviews, listener: customer, scope: active-tenant + membership scope, stepUp: true, sod: 'not the author of the reviewed subject' }
-      description: SoD enforced (FR-IAM-05); step-up for privileged decisions.
+      description: SoD enforced (FR-IAM-05); step-up for privileged decisions. reject and request_changes need a rationale that is not blank (400 RATIONALE_REQUIRED, FR-REV-04).
       parameters: [ { $ref: '#/components/parameters/IdempotencyKey' }, { $ref: '#/components/parameters/StepUpAssertion' } , { $ref: '#/components/parameters/IfMatch' } , { $ref: '#/components/parameters/CsrfToken' } ]
       requestBody: { $ref: '#/components/requestBodies/Decision' }
       responses:
         '200': { $ref: '#/components/responses/DecisionRecorded' }
+        '400': { $ref: '#/components/responses/BadRequest' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '409': { $ref: '#/components/responses/Conflict' }
         '412': { $ref: '#/components/responses/PreconditionFailed' }
