@@ -31,6 +31,8 @@ class ScopeCategoryNamesTest {
     assertThat(labels(category("a", "Ser\u200bver"), category("b", "Server")))
         .hasSize(2)
         .allMatch(l -> l.endsWith("(a)") || l.endsWith("(b)"));
+    assertThat(labels(category("a", "Caf\u00e9"), category("b", "Cafe\u0301")))
+        .allMatch(l -> l.endsWith("(a)") || l.endsWith("(b)"));
     assertThat(labels(category("a", " "), category("b", "Server")))
         .containsExactly("  (a)", "Server (b)");
   }

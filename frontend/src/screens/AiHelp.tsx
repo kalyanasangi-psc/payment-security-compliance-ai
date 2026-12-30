@@ -89,7 +89,8 @@ function RunEntry({ item, assessmentId, open, changed }: {
   const membership = useMembership();
   const path = `/assessments/${assessmentId}/agent-runs/${encodeId(run.runId)}`;
   const stop = useSubmit(`${path}/cancel`, changed);
-  const resume = useSubmit(`${path}/resume`, changed);
+  // A refusal can end the run (GRAPH_VERSION_CHANGED), so the list is loaded again either way.
+  const resume = useSubmit(`${path}/resume`, () => undefined);
   const ended = run.endedAt !== null;
   const unreviewed = run.unreviewedRequirements ?? [];
   const about = `${KINDS[run.graph] ?? run.graph}, ${new Date(run.createdAt).toLocaleString()}`;
@@ -122,7 +123,7 @@ function RunEntry({ item, assessmentId, open, changed }: {
       )}
       {open && run.status === "interrupted" && item.startedByMe && may(membership, "startAgentRun") && (
         <>
-          <button type="button" aria-label={`Continue: ${about}`} aria-disabled={resume.busy} onClick={() => void (resume.busy || resume.submit({}))}>
+          <button type="button" aria-label={`Continue: ${about}`} aria-disabled={resume.busy} onClick={() => void (resume.busy || resume.submit({}).then(changed))}>
             Continue
           </button>{" "}
         </>

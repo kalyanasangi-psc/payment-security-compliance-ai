@@ -14,9 +14,12 @@ public final class ScopeCategories {
     return "no".equals(inScope) ? "out" : "in";
   }
 
-  /** A name as a reader sees it: case, blanks and invisible characters make no difference. */
+  /**
+   * A name as a reader sees it: case, blanks, invisible characters and ways to write an accent make
+   * no difference.
+   */
   public static String name(String label) {
-    return label
+    return java.text.Normalizer.normalize(label, java.text.Normalizer.Form.NFKC)
         .replaceAll("\\p{Cf}", "")
         .replaceAll("[\\s\\p{Z}]+", " ")
         .strip()

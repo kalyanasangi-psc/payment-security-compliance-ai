@@ -192,6 +192,23 @@ describe("AI help", () => {
     expect(screen.getAllByRole("button", { name: /^Continue:/ })).toHaveLength(1);
   });
 
+  it("shows that a run from before an update has ended, and why", async () => {
+    const calls = core("compliance_manager", {
+      ...on(),
+      ...runs(run({ status: "interrupted", endedAt: null, endReason: "reported" })),
+      [`POST ${RUNS}/r-1/resume`]: { status: 409, json: { title: "Conflict", code: "GRAPH_VERSION_CHANGED" } },
+    });
+    open(`${BASE}/ai`);
+    const button = await screen.findByRole("button", { name: /^Continue:/ });
+    Object.assign(calls.routes, runs(run({ status: "failed" })));
+    fireEvent.click(button);
+    expect((await screen.findByRole("alert")).textContent).toContain("start the AI again");
+    await waitFor(() => {
+      expect(screen.queryByRole("button", { name: /^(Continue|Stop):/ })).toBeNull();
+    });
+    expect(screen.getByRole("alert").textContent).toContain("start the AI again");
+  });
+
   it("offers an auditor nothing to press", async () => {
     core("readonly_auditor", { ...on(), ...runs(run({ status: "running", endedAt: null })) });
     open(`${BASE}/ai`);
