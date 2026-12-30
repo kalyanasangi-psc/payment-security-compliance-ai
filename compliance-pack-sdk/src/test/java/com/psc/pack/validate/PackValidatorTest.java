@@ -580,7 +580,10 @@ class PackValidatorTest {
             withCategories(all ->
                 category(all, 1)
                     .putObject("label")
-                    .put("en", category(all, 0).path("label").path("en").asString() + " ")))
+                    .put(
+                        "en",
+                        category(all, 0).path("label").path("en").asString().replace(" ", "  ")
+                            + " ")))
         .singleElement()
         .satisfies(i -> assertThat(i.message()).contains("name of another one"));
     assertThat(withCategories(all -> category(all, 1).putObject("label").put("en", "  ")))

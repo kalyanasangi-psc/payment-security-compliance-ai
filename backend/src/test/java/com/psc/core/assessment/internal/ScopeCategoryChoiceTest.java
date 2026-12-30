@@ -2,6 +2,7 @@ package com.psc.core.assessment.internal;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import com.psc.core.assessment.AssessmentFacts;
 import com.psc.core.packregistry.PackCatalogue.ScopeCategory;
 import java.util.List;
 import java.util.Map;
@@ -86,13 +87,18 @@ class ScopeCategoryChoiceTest {
   }
 
   @Test
-  void theFingerprintOfAScopeDecisionKeepsTheFormOfEarlierReports() {
-    assertThat(
-            new com.psc.core.assessment.AssessmentFacts.ScopeDecision(
-                    "a-vault", "cde", "Any label", "in", "Written earlier", "not_required", "human")
-                .fingerprint())
+  void theFingerprintOfAnEarlierScopeDecisionKeepsItsForm() {
+    assertThat(fingerprint(false))
         .isEqualTo(
-            "ScopeDecision[componentRef=a-vault, category=cde, decision=in,"
+            "ScopeDecision[componentRef=a-vault, category=other, decision=in,"
                 + " justification=Written earlier, approvalState=not_required, source=human]");
+    // The same identifier from a pack means something else, so a report of before is outdated.
+    assertThat(fingerprint(true)).isNotEqualTo(fingerprint(false));
+  }
+
+  private static String fingerprint(boolean ofPack) {
+    return new AssessmentFacts.ScopeDecision(
+            "a-vault", "other", ofPack, "Label", "in", "Written earlier", "not_required", "human")
+        .fingerprint();
   }
 }

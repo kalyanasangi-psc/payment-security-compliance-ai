@@ -18,11 +18,11 @@ class ScopeCategoryNamesTest {
     assertThat(
             PackQueries.named(
                 List.of(
-                    category("a", "Server"),
-                    category("b", "server "),
+                    category("a", "Web server"),
+                    category("b", "web  server"),
                     category("c", "Till"),
                     category("d", " "))))
         .extracting(ScopeCategory::label)
-        .containsExactly("Server (a)", "server  (b)", "Till", "d");
+        .containsExactly("Web server (a)", "web  server (b)", "Till", "d");
   }
 }

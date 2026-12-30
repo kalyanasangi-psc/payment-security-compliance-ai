@@ -7,7 +7,6 @@ import com.psc.pack.validate.ScopeCategories;
 import java.time.OffsetDateTime;
 import java.util.HashMap;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
@@ -282,9 +281,7 @@ public class PackQueries {
   /** For a pack from before the SDK checked names: an empty or a repeated one shows the id. */
   static List<PackCatalogue.ScopeCategory> named(List<PackCatalogue.ScopeCategory> declared) {
     var all =
-        declared.stream()
-            .map(c -> c.label().isBlank() ? relabelled(c, c.categoryId()) : c)
-            .toList();
+        declared.stream().map(c -> name(c).isEmpty() ? relabelled(c, c.categoryId()) : c).toList();
     return all.stream()
         .map(c ->
             all.stream().filter(o -> name(o).equals(name(c))).count() == 1
@@ -300,7 +297,7 @@ public class PackQueries {
   }
 
   private static String name(PackCatalogue.ScopeCategory category) {
-    return category.label().strip().toLowerCase(Locale.ROOT);
+    return ScopeCategories.name(category.label());
   }
 
   public PackCatalogue.ReportBasis reportBasis(UUID packVersionId) {

@@ -8,7 +8,6 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import tools.jackson.databind.JsonNode;
@@ -95,7 +94,7 @@ public final class PackValidator {
       if (!ids.add(id)) {
         issues.add(scopeCategory(id, "is listed twice"));
       } else {
-        String name = c.path("label").path("en").asString(id).strip().toLowerCase(Locale.ROOT);
+        String name = ScopeCategories.name(c.path("label").path("en").asString(id));
         if (name.isEmpty()) {
           issues.add(scopeCategory(id, "has an empty name"));
         } else if (!names.add(name)) {

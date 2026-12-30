@@ -13,4 +13,9 @@ public final class ScopeCategories {
   public static String decision(String inScope) {
     return "no".equals(inScope) ? "out" : "in";
   }
+
+  /** A name as a reader sees it: two that differ only in case or blanks look the same. */
+  public static String name(String label) {
+    return label.replaceAll("[\\s\\p{Z}\\p{Cf}]+", " ").strip().toLowerCase(java.util.Locale.ROOT);
+  }
 }
