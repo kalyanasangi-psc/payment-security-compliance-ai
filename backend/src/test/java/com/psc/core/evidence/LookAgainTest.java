@@ -272,5 +272,11 @@ class LookAgainTest extends IntegrationTest {
     assertThat(causes(w.other)).containsExactly("shared_evidence_changed");
     answer(kept, w.other, LOG, TODAY);
     assertThat(causes(w.other)).isEmpty();
+    // Closing the assessment brings back nothing that was settled.
+    Fixtures.exec(
+        "UPDATE psc.assessment_version SET lifecycle_state = 'approved_readiness', immutable_at = now(),"
+            + " closed_reason = 'completed' WHERE assessment_id = ?::uuid",
+        w.other);
+    assertThat(causes(w.other)).isEmpty();
   }
 }

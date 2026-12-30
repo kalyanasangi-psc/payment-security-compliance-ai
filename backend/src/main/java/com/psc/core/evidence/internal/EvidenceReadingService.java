@@ -565,6 +565,10 @@ class EvidenceReadingService {
     readings.forEach(r -> people.add(r.recordedBy()));
     Map<UUID, String> emails = members.emails(people);
     Optional<ClosureEvidence.Repair> repair = closures.repair(version.versionId(), requirementId);
+    List<EvidenceDefinition> asked =
+        catalogue.evidenceDefinitions(version.packVersionId()).stream()
+            .filter(d -> d.requirementIds().contains(requirementId))
+            .toList();
     List<ItemView> items = new ArrayList<>();
     for (Item item : store.evidence(version.versionId(), requirementId)) {
       items.add(
@@ -578,8 +582,7 @@ class EvidenceReadingService {
               item.createdAt().toInstant().toString(),
               repair.isEmpty() || repair.get().counts(item.evidenceId(), item.createdAt()),
               !item.assessmentId().equals(assessmentId),
-              catalogue.evidenceDefinitions(version.packVersionId()).stream()
-                  .filter(d -> d.requirementIds().contains(requirementId))
+              asked.stream()
                   .map(EvidenceDefinition::definitionId)
                   .filter(d ->
                       item.assessmentId().equals(assessmentId)
@@ -604,8 +607,7 @@ class EvidenceReadingService {
                   .toList()));
     }
     List<DefinitionView> definitions =
-        catalogue.evidenceDefinitions(version.packVersionId()).stream()
-            .filter(d -> d.requirementIds().contains(requirementId))
+        asked.stream()
             .map(d ->
                 new DefinitionView(
                     d.definitionId(),

@@ -133,14 +133,14 @@ public class LookAgainStore {
   }
 
   /**
-   * Accepted offers whose evidence is no longer what was accepted. An open version whose
-   * requirements were answered from other evidence or concluded again since then needs no other
-   * look; answers that were there before settle nothing.
+   * Accepted offers whose evidence is no longer what was accepted. A requirement that was answered
+   * from other evidence or concluded again since then needs no other look; answers that were there
+   * before settle nothing. In a closed version neither can happen any more.
    */
   public List<Lost> lost(UUID versionId) {
     return jdbc.sql(
             "SELECT s.id, s.definition_id, ARRAY(SELECT q.id FROM unnest(s.requirement_ids) AS q (id)"
-                + "   WHERE a.immutable_at IS NOT NULL OR NOT (EXISTS (SELECT 1"
+                + "   WHERE NOT (EXISTS (SELECT 1"
                 + "     FROM evidence_reading g JOIN evidence_version e ON e.tenant_id = g.tenant_id"
                 + "       AND e.id = g.evidence_version_id"
                 + "     JOIN evidence_record c ON c.tenant_id = e.tenant_id AND c.id = e.evidence_id"
@@ -156,7 +156,6 @@ public class LookAgainStore {
                 + "       AND p.resulting_value IN ('satisfied', 'not_satisfied')"
                 + "       AND p.created_at > l.lost_at)))"
                 + " FROM evidence_share s"
-                + " JOIN assessment_version a ON a.tenant_id = s.tenant_id AND a.id = s.version_id"
                 + " JOIN evidence_version v ON v.tenant_id = s.tenant_id"
                 + "   AND v.id = s.evidence_version_id"
                 + " JOIN evidence_record r ON r.tenant_id = v.tenant_id AND r.id = v.evidence_id"
