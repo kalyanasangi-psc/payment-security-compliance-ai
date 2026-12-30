@@ -1,7 +1,7 @@
 {
   "schemaVersion": "1.0",
   "packId": "sds-2",
-  "packVersion": "1.0.0",
+  "packVersion": "1.1.0",
   "displayName": {
     "en": "Synthetic Demo Standard 2 (test only)"
   },
@@ -44,6 +44,7 @@
       "rules/sufficiency-logging.json"
     ],
     "evidenceDefinitions": "evidence-definitions.json",
+    "discovery": "discovery.json",
     "statusMapping": "status-mapping.json"
   },
   "compatibility": {

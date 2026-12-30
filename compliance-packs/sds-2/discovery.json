@@ -1,0 +1,17 @@
+{
+  "schemaVersion": "1.0",
+  "packId": "sds-2",
+  "packVersion": "1.1.0",
+  "questions": [
+    {
+      "fact": "environment.privileged_accounts",
+      "type": "integer",
+      "text": "How many accounts have administrator rights in this environment?"
+    },
+    {
+      "fact": "environment.server_count",
+      "type": "integer",
+      "text": "How many servers does this environment have?"
+    }
+  ]
+}
