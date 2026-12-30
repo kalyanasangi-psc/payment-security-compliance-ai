@@ -91,6 +91,8 @@ def problems(matrix: list[dict[str, str]]) -> list[str]:
             if work not in known_work:
                 bad(f"{work} is neither a backlog item nor a question in COVERAGE_ASSESSMENT.md")
         done = r["status"] == "verified"
+        if done and not parts(r["requirements"]):
+            bad("is verified, but names no requirement")
         if done and not (parts(r["implementation"]) and parts(r["verification"]) and r["runtime"] == "local product"):
             bad("is verified, but code, test or a real run is missing")
         if done == bool(r["gap"].strip()) or done == bool(parts(r["next"])):
