@@ -8,6 +8,7 @@ import com.psc.core.review.ReviewTasks;
 import com.psc.core.rulesruntime.RuleEvaluations;
 import com.psc.core.shared.persistence.Outbox;
 import com.psc.core.shared.web.ApiException;
+import com.psc.core.shared.web.Reasons;
 import com.psc.core.transition.ClosureEvidence;
 import com.psc.core.transition.CustomerFacts;
 import com.psc.core.transition.Dimension;
@@ -240,7 +241,15 @@ public class TransitionService implements RulePreviews {
             && proposal.source() == Source.HUMAN
             && CONFIRMED_BY_REPEATING.contains(proposal.value())
             && !store.statedByPerson(version.versionId(), requirementId);
-    if (proposal.value().equals(current.value(dimension)) && !onNewEvidence && !confirms) {
+    // Saying again that the evidence is missing gives the reason that an older record may lack.
+    boolean explains =
+        dimension == Dimension.EVIDENCE_VALIDATION
+            && proposal.source() == Source.HUMAN
+            && "missing".equals(proposal.value());
+    if (proposal.value().equals(current.value(dimension))
+        && !onNewEvidence
+        && !confirms
+        && !explains) {
       throw ApiException.conflict("NO_CHANGE", "The requirement already has this value");
     }
     if (proposal.source() == Source.AI) {
@@ -430,6 +439,9 @@ public class TransitionService implements RulePreviews {
       long expectedRowVersion,
       UUID actor,
       Map<String, String> stepUpEvidence) {
+    if (!accept) {
+      Reasons.require(comment);
+    }
     if (store.lockVersionShared(version.versionId())) {
       throw ApiException.conflict("VERSION_IMMUTABLE", "The assessment version is closed");
     }
@@ -491,9 +503,7 @@ public class TransitionService implements RulePreviews {
               new Proposal(
                   Dimension.FINDING,
                   "assessment_in_progress",
-                  comment == null || comment.isBlank()
-                      ? "Conclusion rejected by reviewer"
-                      : comment,
+                  comment,
                   List.of(),
                   Source.HUMAN,
                   actor,

@@ -623,7 +623,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** @description Human-initiated status proposal. Processed by the transition service; may be allowed, downgraded, escalated or rejected (LLD §3). */
+        /** @description Human-initiated status proposal. Processed by the transition service; may be allowed, downgraded, escalated or rejected (LLD §3). The rationale must not be blank (400 RATIONALE_REQUIRED, FR-VAL-02). */
         post: operations["proposeRequirementStatus"];
         delete?: never;
         options?: never;
@@ -643,7 +643,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** @description Per-requirement human acceptance before Satisfied appears in an issued report (FR-VAL-06). Requires step-up. If-Match carries the requirement status ETag. */
+        /** @description Per-requirement human acceptance before Satisfied appears in an issued report (FR-VAL-06). Requires step-up. If-Match carries the requirement status ETag. To reject needs a comment that is not blank (400 RATIONALE_REQUIRED, FR-REV-04). */
         post: operations["acceptRequirementConclusion"];
         delete?: never;
         options?: never;
@@ -1988,7 +1988,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** @description SoD enforced (FR-IAM-05); step-up for privileged decisions. */
+        /** @description SoD enforced (FR-IAM-05); step-up for privileged decisions. reject and request_changes need a rationale that is not blank (400 RATIONALE_REQUIRED, FR-REV-04). */
         post: operations["decideReview"];
         delete?: never;
         options?: never;
@@ -6130,6 +6130,7 @@ export interface operations {
                     "application/json": components["schemas"]["TransitionVerdict"];
                 };
             };
+            400: components["responses"]["BadRequest"];
             409: components["responses"]["Conflict"];
             412: components["responses"]["PreconditionFailed"];
             422: components["responses"]["GuardrailRejected"];
@@ -6170,6 +6171,7 @@ export interface operations {
                     "application/json": components["schemas"]["TransitionVerdict"];
                 };
             };
+            400: components["responses"]["BadRequest"];
             403: components["responses"]["Forbidden"];
             409: components["responses"]["Conflict"];
             412: components["responses"]["PreconditionFailed"];
@@ -8717,6 +8719,7 @@ export interface operations {
         requestBody: components["requestBodies"]["Decision"];
         responses: {
             200: components["responses"]["DecisionRecorded"];
+            400: components["responses"]["BadRequest"];
             403: components["responses"]["Forbidden"];
             409: components["responses"]["Conflict"];
             412: components["responses"]["PreconditionFailed"];

@@ -7,6 +7,8 @@ import com.psc.core.support.Fixtures.Tenant;
 import com.psc.pack.validate.PackContent;
 import java.net.http.HttpResponse;
 import java.nio.file.Path;
+import java.time.LocalDate;
+import java.time.ZoneOffset;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.UUID;
@@ -195,9 +197,20 @@ public final class AssessmentWorld {
 
   /** Decides a review with step-up; the task must be in the decider's queue. */
   public static HttpResponse<String> decide(Actor by, String reviewId, String decision) {
+    return decide(by, reviewId, decision, "Reviewed");
+  }
+
+  /** As above with this reason; null sends none. */
+  public static HttpResponse<String> decide(
+      Actor by, String reviewId, String decision, String rationale) {
     JsonNode task = task(by, reviewId);
     String etag = task == null ? "\"rt-1\"" : task.path("etag").asString();
-    String body = "{\"decision\":\"" + decision + "\",\"rationale\":\"Reviewed\"}";
+    Map<String, Object> request = new LinkedHashMap<>();
+    request.put("decision", decision);
+    if (rationale != null) {
+      request.put("rationale", rationale);
+    }
+    String body = Passkey.json().writeValueAsString(request);
     return by.browser()
         .post(
             "/api/v1/reviews/" + reviewId + "/decision",
@@ -272,7 +285,9 @@ public final class AssessmentWorld {
         ok(propose(manager, id, "SDS-1.2", "applicability", "not_applicable", justification));
     assertThat(decide(assessor, na.path("reviewId").asString(), "approve").statusCode())
         .isEqualTo(200);
-    move(manager, id, "planning", "collection", "validation", "verification", "gap_analysis");
+    move(manager, id, "planning");
+    askForEvidence(id, "SDS-EV-ENC"); // SDS-1.1, the only requirement that applies
+    move(manager, id, "collection", "validation", "verification", "gap_analysis");
     move(manager, id, "reporting");
     created(report(manager, id, "compliance_gap_assessment"));
     move(manager, id, "final_review");
@@ -281,6 +296,20 @@ public final class AssessmentWorld {
     HttpResponse<String> accepted = accept(assessor2, id, "SDS-1.2");
     assertThat(accepted.statusCode()).as(accepted.body()).isEqualTo(200);
     return id;
+  }
+
+  /** The manager asks a colleague for the evidence of a definition of the pack. */
+  public void askForEvidence(String assessmentId, String definitionId) {
+    Map<String, Object> body = new LinkedHashMap<>();
+    body.put("definitionId", definitionId);
+    body.put("ownerUserId", manager2.userId().toString());
+    body.put("dueDate", LocalDate.now(ZoneOffset.UTC).plusDays(14).toString());
+    created(
+        manager
+            .browser()
+            .post(
+                "/api/v1/assessments/" + assessmentId + "/evidence-requests",
+                Passkey.json().writeValueAsString(body)));
   }
 
   /** Makes a report of the current version. */
@@ -293,8 +322,19 @@ public final class AssessmentWorld {
 
   /** Accepts the conclusion of a requirement with the passkey. */
   public static HttpResponse<String> accept(Actor by, String assessmentId, String requirementId) {
+    return acceptance(by, assessmentId, requirementId, "accept", null);
+  }
+
+  /** Accepts or rejects the conclusion of a requirement; a null comment is not sent. */
+  public static HttpResponse<String> acceptance(
+      Actor by, String assessmentId, String requirementId, String decision, String comment) {
     String etag = requirement(by, assessmentId, requirementId).path("etag").asString();
-    String body = "{\"decision\":\"accept\"}";
+    Map<String, Object> request = new LinkedHashMap<>();
+    request.put("decision", decision);
+    if (comment != null) {
+      request.put("comment", comment);
+    }
+    String body = Passkey.json().writeValueAsString(request);
     return by.browser()
         .post(
             "/api/v1/assessments/"

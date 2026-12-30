@@ -311,6 +311,20 @@ async function aiHelps(manager) {
   expect((await second.count()) === 1, "and gives a second opinion with its passages");
 }
 
+/** The manager asks the contributor for one kind of evidence. */
+async function asksFor(manager, evidence) {
+  await openAssessment(manager);
+  await link(manager, "Evidence requests").click();
+  await link(manager, "Ask for evidence").click();
+  const chosen = await manager.getByLabel("Evidence", { exact: true }).locator("option", { hasText: evidence }).getAttribute("value");
+  await manager.getByLabel("Evidence", { exact: true }).selectOption(chosen);
+  const owner = await manager.getByLabel("Owner").locator("option", { hasText: "contributor@" }).getAttribute("value");
+  await manager.getByLabel("Owner").selectOption(owner);
+  await type(manager, manager.getByLabel("Due date"), 20);
+  await button(manager, "Ask").click();
+  await manager.getByRole("row", { name: new RegExp(evidence) }).waitFor();
+}
+
 /** From the evidence to the completion: read, answered, judged, accepted by a second person. */
 async function concluded(browser, manager, assessor, contributor) {
   const requirement = async (page, id) => {
@@ -343,6 +357,15 @@ async function concluded(browser, manager, assessor, contributor) {
   await openAssessment(manager);
   for (const state of ["Testing authorization", "Pending test results"]) await moveTo(manager, state);
   await ran(manager);
+  await openAssessment(manager);
+  // Nobody has asked for the evidence of these two yet; the page says so by name.
+  await manager.getByText(/^2 requirement\(s\) without requested or received evidence: SDS-2\.1, SDS-2\.2\./).waitFor();
+  await asksFor(manager, "Security checks in the build");
+  // The evidence of the other one can only be read from GitHub, which is connected later.
+  await openAssessment(assessor);
+  await requirement(assessor, /SDS-2\.1/);
+  await judge(assessor, "Is the evidence sufficient?", "Evidence check", "Missing");
+  expect(true, "the validation waits until evidence was asked for or recorded as missing for every requirement");
   await openAssessment(manager);
   await moveTo(manager, "Validation");
 

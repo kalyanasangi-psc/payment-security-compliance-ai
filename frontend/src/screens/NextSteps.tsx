@@ -19,8 +19,10 @@ const TASKS: Partial<Record<string, string>> = {
   scope_review: "A second person approves every component that is out of scope.",
   applicability: "Decide under Requirements which requirements apply.",
   planning: "Ask your colleagues for evidence under Evidence requests.",
-  collection: "Collect the evidence.",
+  collection:
+    "Collect the evidence. Every requirement that applies needs a request or a file. Where there is none, record under the requirement that the evidence is missing.",
   validation: "Check under Requirements what the evidence of each one shows.",
+  verification: "A second person confirms every critical result under Reviews.",
   gap_analysis: "Look at the open gaps under Gaps and plan measures.",
   remediation: "Work on the measures under Gaps.",
   reporting: "Create a gap assessment under Reports. The final review starts from one that shows the present results.",

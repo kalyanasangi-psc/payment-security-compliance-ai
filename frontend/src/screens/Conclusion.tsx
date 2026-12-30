@@ -76,7 +76,7 @@ const JUDGEMENTS = {
   evidenceValidation: {
     title: "Is the evidence sufficient?",
     label: "Evidence check",
-    values: ["sufficient", "insufficient", "missing", "outdated", "conflicting", "invalid"],
+    values: ["sufficient", "insufficient", "missing", "outdated", "conflicting", "invalid", "specialist_review_required"],
   },
   finding: {
     title: "Is the requirement satisfied?",
@@ -113,7 +113,10 @@ export function Judgement(props: {
   if (!APPLIES.includes(applicability) && !(doesNotApply && dimension === "finding")) return null;
   const offered: readonly string[] = doesNotApply ? ["not_applicable"] : values;
   // Nobody can accept that evidence is missing, so an assessor decides it by saying the same.
-  const again = dimension === "finding" && ["insufficient_evidence", "missing_evidence"].includes(now);
+  const again =
+    (dimension === "finding" && ["insufficient_evidence", "missing_evidence"].includes(now)) ||
+    // Also with a better reason; an older record may lack one, and the step to the validation needs it.
+    (dimension === "evidenceValidation" && now === "missing");
   const options = offered.filter((v) => v !== now || again);
   if (options.length === 0) return null;
   const items = evidence.status === "ready" ? evidence.data.items : [];
@@ -134,6 +137,9 @@ export function Judgement(props: {
         options={options.map((v) => ({ value: v, text: v === now ? `${label(v)} (confirm)` : label(v) }))}
         onChange={setValue}
       />
+      {value === "specialist_review_required" && (
+        <p className="hint">This informs nobody. Ask the specialist yourself and record the result here afterwards.</p>
+      )}
       {!doesNotApply && items.length > 0 && (
         <Choices
           legend="Evidence you rely on"

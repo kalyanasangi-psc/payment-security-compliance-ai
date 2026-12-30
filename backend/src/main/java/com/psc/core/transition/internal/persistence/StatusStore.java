@@ -4,6 +4,7 @@ import com.psc.core.shared.persistence.DatabaseRefusals;
 import com.psc.core.shared.persistence.TenantJdbc;
 import com.psc.core.shared.security.TenantContextHolder;
 import com.psc.core.shared.web.ApiException;
+import com.psc.core.shared.web.Reasons;
 import com.psc.core.transition.RequirementStatuses.Conclusion;
 import com.psc.core.transition.RequirementStatuses.Counts;
 import com.psc.core.transition.internal.guard.CurrentStatus;
@@ -600,6 +601,16 @@ public class StatusStore {
         .optional();
   }
 
+  /** Only an approved "not applicable" is exempt, not one that waits for approval. */
+  private static final String APPLIES = "s.applicability <> 'not_applicable'";
+
+  /** The reason if a person said last that the evidence of requirement {@code s} is missing. */
+  private static final String WHY_MISSING =
+      "(SELECT CASE WHEN p.source = 'human' AND p.proposed_value = 'missing' THEN p.rationale END"
+          + " FROM status_proposal p WHERE p.version_id = s.version_id"
+          + " AND p.requirement_id = s.requirement_id AND p.dimension = 'evidence_validation'"
+          + " AND s.evidence_validation = 'missing' ORDER BY p.created_at DESC, p.id LIMIT 1)";
+
   public Counts counts(UUID versionId) {
     return jdbc.sql(
             "SELECT count(*),"
@@ -618,8 +629,11 @@ public class StatusStore {
                 + " count(*) FILTER (WHERE testing IN ('planned', 'awaiting_authorization')),"
                 + " count(*) FILTER (WHERE testing IN ('authorized', 'running', 'pending_results')),"
                 + " count(*) FILTER (WHERE finding = 'satisfied' AND testing IN ('planned',"
-                + "   'awaiting_authorization', 'authorized', 'running', 'pending_results'))"
-                + " FROM requirement_status WHERE version_id = :v")
+                + "   'awaiting_authorization', 'authorized', 'running', 'pending_results')),"
+                + " count(*) FILTER (WHERE "
+                + APPLIES
+                + " AND s.evidence_collection <> 'not_requested')"
+                + " FROM requirement_status s WHERE s.version_id = :v")
         .param("v", versionId)
         .query((rs, n) ->
             new Counts(
@@ -635,8 +649,30 @@ public class StatusStore {
                 rs.getInt(10),
                 rs.getInt(11),
                 rs.getInt(12),
-                rs.getInt(13)))
+                rs.getInt(13),
+                rs.getInt(14)))
         .single();
+  }
+
+  /**
+   * Nobody asked for evidence or received any, and no person said with a reason that it is missing.
+   */
+  public List<String> evidenceNotRequested(UUID versionId) {
+    record Open(String requirementId, String whyMissing) {}
+    return jdbc
+        .sql(
+            "SELECT s.requirement_id, "
+                + WHY_MISSING
+                + " FROM requirement_status s WHERE s.version_id = :v AND "
+                + APPLIES
+                + " AND s.evidence_collection = 'not_requested' ORDER BY s.ordinal, s.requirement_id")
+        .param("v", versionId)
+        .query((rs, n) -> new Open(rs.getString(1), rs.getString(2)))
+        .list()
+        .stream()
+        .filter(open -> !Reasons.visible(open.whyMissing()))
+        .map(Open::requirementId)
+        .toList();
   }
 
   public List<String> undetermined(UUID versionId, int limit) {

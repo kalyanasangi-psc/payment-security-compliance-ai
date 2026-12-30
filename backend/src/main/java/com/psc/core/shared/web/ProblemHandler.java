@@ -12,6 +12,7 @@ import org.springframework.web.HttpMediaTypeNotSupportedException;
 import org.springframework.web.HttpRequestMethodNotSupportedException;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.MissingRequestHeaderException;
+import org.springframework.web.bind.MissingServletRequestParameterException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.method.annotation.HandlerMethodValidationException;
@@ -45,6 +46,8 @@ public class ProblemHandler {
     HandlerMethodValidationException.class,
     HttpMessageNotReadableException.class,
     MissingRequestHeaderException.class,
+    // Not its parent class: that also covers faults of our own, which stay 500.
+    MissingServletRequestParameterException.class,
     MethodArgumentTypeMismatchException.class
   })
   ResponseEntity<ProblemDetail> invalid(Exception e) {

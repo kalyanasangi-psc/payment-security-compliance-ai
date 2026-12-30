@@ -19,6 +19,18 @@
 | 6 | LLD, OpenAPI skeleton, internal tool contracts, security architecture, threat model (`architecture/LLD.md`, `api/openapi-core.yaml` 58 operations, `api/agent-tools.json` + `INTERNAL_TOOL_CONTRACTS.md` 41 tools, `SECURITY_ARCHITECTURE.md`, `THREAT_MODEL.md` 50 threats) | Done (draft, pending independent security review and Checkpoint B). OpenAPI valid against OAS 3.1 meta-schema (Ajv; `$dynamicRef` neutralised, schema objects compiled strictly: 127/127); 222 refs resolve; no tenant parameters; 82 tool schemas compile; all 28 P12-S60 tools covered. |
 | 7 | RTM, roadmap, estimates, risk register, release gates, dev subagent specs, approval decisions (`requirements/REQUIREMENT_TRACEABILITY_MATRIX.csv` + `.md` 2,490/2,490 statements; `planning/` ROADMAP, ESTIMATES, RISK_REGISTER, RELEASE_GATES, TEST_STRATEGY, CUSTOMER_RESPONSIBILITY_MATRIX, DEV_SUBAGENTS, APPROVAL_DECISIONS) | Done (draft). **Checkpoint B package ready. Independent security review done 2026-11-30: 27 findings (1 Critical, 8 High) all resolved in design (`review/SECURITY_REVIEW.md`): ADR-0028…0030 added, 10 ADRs revised, OpenAPI v0.2 (74 operations), 44 agent tools, FRS v0.3 (193), threat model v0.2 (58 threats); re-validated; the five verify items confirmed against AWS docs and LangGraph source (ADR revisions applied). Ready for Checkpoint B decisions.** |
 
+### A2 — small gaps found by the coverage assessment
+
+| Item | Result |
+|---|---|
+| Asked for by | The product owner, 2026-12-30 (plan approved the same day). FR-REV-04, FR-VAL-02, FR-SCOPE-05 are now met locally |
+| Reasons | Rejecting, asking for changes and every judgement need a reason one can see (400 `RATIONALE_REQUIRED`), checked before the passkey approval is used up |
+| Step checks | Asked for evidence, tried to collect it, confirmations decided: the three checks now stop an assessment and name what is missing (ADR-0025 amendment 7) |
+| Also | A missing address parameter answers 400; "specialist review required" can be chosen; both ways back from the scope review are tested |
+| Security review | No critical or high finding. One medium fixed: a "not applicable" that nobody had approved got a requirement past the evidence check. Four low: three fixed, one is a documented limit (ADR-0025 amendment 7) |
+| Checked | `make ci`; `make local-check` (234 checks); nine deliberate faults, each caught; Codex reviews, all findings fixed. An older "missing" without a reason can be said again with one |
+| Follow-up | Rejecting a request of another operator still needs no reason (`AdminController`) |
+
 ### Milestone M4 — AI assistance: first measurement of the real model
 
 | Item | Result |

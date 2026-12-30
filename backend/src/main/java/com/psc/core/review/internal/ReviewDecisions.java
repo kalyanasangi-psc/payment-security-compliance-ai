@@ -14,6 +14,7 @@ import com.psc.core.shared.persistence.Outbox;
 import com.psc.core.shared.security.Role;
 import com.psc.core.shared.security.TenantContextHolder;
 import com.psc.core.shared.web.ApiException;
+import com.psc.core.shared.web.Reasons;
 import com.psc.core.transition.Guardrails;
 import com.psc.core.transition.VersionLookup;
 import java.time.Duration;
@@ -271,6 +272,9 @@ class ReviewDecisions {
           "REVIEW_ASSIGNED_TO_OTHER", "The task is assigned to another reviewer");
     }
     requireEligible(me, row, "decideReview");
+    if (!"approve".equals(decision)) {
+      Reasons.require(rationale); // before the passkey approval is used up (FR-REV-04)
+    }
     List<Map<String, String>> wording = guardrails.freeText(rationale);
     if (!wording.isEmpty()) {
       throw ApiException.rejected("Rejected by compliance guardrails", wording);
@@ -295,9 +299,7 @@ class ReviewDecisions {
       if (!store.returnToQueue(row.id(), row.rowVersion(), rationale)) {
         throw preconditionFailed();
       }
-      if (rationale != null && !rationale.isBlank()) {
-        store.addComment(row.id(), rationale, me.userId());
-      }
+      store.addComment(row.id(), rationale, me.userId());
     } else {
       boolean approve = "approve".equals(decision);
       if (!store.decide(

@@ -155,7 +155,10 @@ class AssessmentWorkViewsTest extends IntegrationTest {
     for (String requirement : List.of("SDS-1.1", "SDS-1.2")) {
       ok(propose(world.manager, id, requirement, "applicability", "applicable", "Data is stored"));
     }
-    move(world.manager, id, "planning", "collection", "validation", "verification");
+    move(world.manager, id, "planning");
+    world.askForEvidence(id, "SDS-EV-ENC");
+    world.askForEvidence(id, "SDS-EV-KEYREV");
+    move(world.manager, id, "collection", "validation", "verification");
     move(world.manager, id, "gap_analysis", "reporting");
     assertThat(steps()).containsEntry("final_review", List.of("LIFECYCLE_NO_DRAFT_REPORT"));
     created(AssessmentWorld.report(world.manager, id, "compliance_gap_assessment"));

@@ -8,6 +8,7 @@ import com.psc.core.shared.security.TenantContextHolder;
 import com.psc.core.shared.web.ApiException;
 import com.psc.core.shared.web.Bodies;
 import com.psc.core.shared.web.Cursors;
+import com.psc.core.shared.web.Reasons;
 import com.psc.core.transition.Dimension;
 import com.psc.core.transition.VersionLookup;
 import com.psc.core.transition.VersionLookup.VersionContext;
@@ -153,6 +154,7 @@ class TransitionController {
     StatusProposal body = bodies.bind(raw, StatusProposal.class);
     requireRequirementId(requirementId);
     VersionContext version = visible(assessmentId);
+    Reasons.require(body.rationale());
     long expected = rowVersion(ifMatch, version);
     Dimension dimension =
         Dimension.byApiName(body.dimension())
@@ -197,6 +199,10 @@ class TransitionController {
     Acceptance body = bodies.bind(raw, Acceptance.class);
     requireRequirementId(requirementId);
     VersionContext version = visible(assessmentId);
+    boolean accept = "accept".equals(body.decision());
+    if (!accept) {
+      Reasons.require(body.comment()); // before the passkey approval is used up (FR-REV-04)
+    }
     long expected = rowVersion(ifMatch, version);
     UUID me = TenantContextHolder.require().userId().orElseThrow(ApiException::unauthorized);
     return idempotency.execute(
@@ -215,13 +221,7 @@ class TransitionController {
           return verdict(
               version.versionNo(),
               transitions.accept(
-                  version,
-                  requirementId,
-                  "accept".equals(body.decision()),
-                  body.comment(),
-                  expected,
-                  me,
-                  evidence));
+                  version, requirementId, accept, body.comment(), expected, me, evidence));
         });
   }
 

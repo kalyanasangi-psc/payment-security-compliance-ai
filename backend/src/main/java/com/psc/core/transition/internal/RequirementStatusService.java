@@ -63,6 +63,12 @@ class RequirementStatusService implements RequirementStatuses, Guardrails {
 
   @Override
   @Transactional(propagation = Propagation.MANDATORY)
+  public List<String> evidenceNotRequested(UUID versionId) {
+    return store.evidenceNotRequested(versionId);
+  }
+
+  @Override
+  @Transactional(propagation = Propagation.MANDATORY)
   public List<Map<String, Object>> export(UUID versionId, int versionNo) {
     List<Map<String, Object>> all = new ArrayList<>();
     Integer afterOrdinal = null;

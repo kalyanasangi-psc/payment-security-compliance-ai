@@ -136,7 +136,9 @@ class AssessmentLifecycleTest extends IntegrationTest {
     assertThat(decided.path("applicability").asString()).isEqualTo("not_applicable");
     assertThat(decided.path("approval").asString()).isEqualTo("accepted");
 
-    move(m, id, "planning", "collection");
+    move(m, id, "planning");
+    world.askForEvidence(id, "SDS-EV-ENC");
+    move(m, id, "collection");
     assertThat(violationCodes(problem(transition(m, id, "testing_authorization"), 422)))
         .contains("LIFECYCLE_NO_TESTS_PLANNED");
     move(m, id, "validation", "verification", "gap_analysis", "reporting");

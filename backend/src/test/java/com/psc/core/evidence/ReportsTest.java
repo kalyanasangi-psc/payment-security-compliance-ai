@@ -547,6 +547,19 @@ class ReportsTest extends IntegrationTest {
     }
   }
 
+  @Test
+  void aDownloadNeedsAKnownFormat() throws Exception {
+    String content = "/api/v1/reports/" + make(world.manager, "scope_assessment") + "/content";
+    for (String query : List.of("", "?format=", "?format=docx")) {
+      HttpResponse<String> refused = world.manager.browser().get(content + query);
+      assertThat(refused.statusCode()).as(query + refused.body()).isEqualTo(400);
+      JsonNode problem = Json.read(refused.body());
+      OpenApiSchemas.assertValid("Problem", problem);
+      assertThat(problem.path("code").asString()).isEqualTo("INVALID_REQUEST");
+      assertThat(refused.body()).doesNotContain("Exception");
+    }
+  }
+
   private String base() {
     return "/api/v1/assessments/" + assessmentId + "/reports";
   }

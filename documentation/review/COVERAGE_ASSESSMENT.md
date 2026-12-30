@@ -4,7 +4,7 @@
 |---|---|
 | Status | For the product owner. An assessment only: no requirement, decision or program was changed |
 | Date and version | 2026-12-30, `main` at `0490835` (after M9) |
-| Updated | 2026-12-30 with the first measurement of the real AI model ([method and results](../../ai-orchestrator/evals/README.md)): NFR-AIQ-02, 06, 09 and 13 went from "not measured" to "partly" |
+| Updated | 2026-12-30 with the first measurement of the real AI model ([method and results](../../ai-orchestrator/evals/README.md)): NFR-AIQ-02, 06, 09 and 13 went from "not measured" to "partly". Updated the same day with A2: FR-REV-04, FR-VAL-02 and FR-SCOPE-05 went from "partly" to "met locally" |
 | Compared with | Master requirements v1.2 through the 193 functional requirements (FRS), 73 non-functional requirements (NFRS), the 28 release gates and the 29 product acceptance criteria |
 | Every requirement | [`COVERAGE_MATRIX.csv`](COVERAGE_MATRIX.csv): state, what exists with file or test, what is missing, backlog item |
 
@@ -12,13 +12,13 @@
 
 - **The product works from start to end on one computer, with invented standards.** `make local-check` passed on this version with 233 checks.
 - **It cannot be sold yet.** Three things are missing: real standards, a hosted installation, and several functions a pilot customer needs.
-- **Of the 193 functional requirements, 80 are met locally, 90 partly, 21 not at all.** One needs AWS and one is blocked by usage rights.
+- **Of the 193 functional requirements, 83 are met locally, 87 partly, 21 not at all.** One needs AWS and one is blocked by usage rights.
 - **The real AI judged 45 of 45 invented examples correctly** and followed none of 6 hidden instructions. The examples are short and our own. Qualified reviewers have not checked them, so this does not release the AI.
 - **What is left is about 91–145 pull requests.** That is about 270–440 hours at the pace so far, without waiting times. Licences, reviewers, AWS and independent tests set the calendar, not the programming.
 
 | | Met locally | Partly | Not built | Not measured | Needs AWS | Blocked outside | Total |
 |---|---|---|---|---|---|---|---|
-| Functional requirements | 80 | 90 | 21 | — | 1 | 1 | 193 |
+| Functional requirements | 83 | 87 | 21 | — | 1 | 1 | 193 |
 | Non-functional requirements | 9 | 33 | 7 | 17 | 3 | 4 | 73 |
 | Release gates | 5 | 11 | 1 | 1 | 1 | 9 | 28 |
 
@@ -29,12 +29,12 @@
 | Part | Met locally | Partly | Not built or blocked |
 |---|---|---|---|
 | 1 Vision, 2 Standard packs, 3 Architecture | 13 | 8 | 0 |
-| 4 Core engines | 12 | 22 | 7 |
+| 4 Core engines | 13 | 21 | 7 |
 | 5 AI workflow | 13 | 12 | 1 |
 | 6 Knowledge and rules | 14 | 8 | 0 |
 | 7 Evidence collection | 3 | 6 | 5 |
 | 8 Security testing | 5 | 12 | 2 |
-| 9 Security and guardrails | 21 | 17 | 1 |
+| 9 Security and guardrails | 22 | 16 | 1 |
 | 10 Portals and commerce | 8 | 8 | 1 |
 | 11 Reports and continuous compliance | 4 | 5 | 1 |
 | 12 Data and APIs, 15 Release gates | 4 | 2 | 0 |
@@ -66,8 +66,8 @@ Eleven of the 29 are met locally, 14 partly, three not, one is blocked.
 
 **Defects found on the way**
 - **Scope categories are fixed in the screen, the interface and the database.** They follow PCI DSS. This breaks our rule that the common platform knows no single standard (FR-SCOPE-04). It does not disturb the acceptance test. → A1
-- **Three step checks never stop anything:** plans saved, collection attempted, verifications recorded. The history honestly says "not yet available", and the final completion check does not depend on them. → A2
-- **A rejection without a reason is accepted by the server.** Only the screen asks for one. → A2
+- ~~Three step checks never stop anything: plans saved, collection attempted, verifications recorded.~~ Closed with A2.
+- ~~A rejection without a reason is accepted by the server.~~ Closed with A2, also for judgements whose reason was only blanks.
 
 ## 4. Simulated or local only
 
@@ -121,7 +121,7 @@ The virus scanner, text recognition, the PDF and Office reader, the search, Post
 | ID | Work | Pull requests | Needs | Requirements |
 |---|---|---|---|---|
 | **A1** | Scope categories come from the standard, not from the code | 1 | Your OK: changes the shared API and one database rule | SCOPE-04 |
-| **A2** | Close small gaps: a rejection needs a reason on the server too; three placeholder step checks; missing address parameter answers 400; all outcomes selectable; test for both "revise scope" loops | 1 | — | REV-04, VAL-02, SCOPE-05 |
+| **A2** | **Done.** Close small gaps: a rejection needs a reason on the server too; three placeholder step checks; missing address parameter answers 400; all outcomes selectable; test for both "revise scope" loops | 1 | — | REV-04, VAL-02, SCOPE-05 |
 | **A3** | Real AI model: judgement and second opinion are **measured, targets reached**. Left: chat, scope and applicability suggestions, long documents, answer times, cost of a whole assessment | 1 | Your OK for the cost; one run of the present examples costs about $2.50 | NFR-AIQ-02, NFR-AIQ-04, NFR-AIQ-06, NFR-AIQ-09, NFR-AIQ-13, NFR-PERF-04 |
 | **A4** | Fix what the acceptance test finds | 1–2 | Your acceptance test | — |
 
@@ -188,7 +188,7 @@ The virus scanner, text recognition, the PDF and Office reader, the search, Post
 
 **Suggested order**
 1. A4 as soon as you have tried the product, then the rest of A3. Both show what really matters.
-2. A2, then A1.
+2. A1 (A2 is done).
 3. B1 and B2: they close the three acceptance criteria that are furthest away, except the cloud analysis.
 4. B4, B5 and B6: without them nobody can run the product for a customer.
 5. B3 and B10, which the AI measurement now allows, then B7–B9 and B11.
