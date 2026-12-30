@@ -25,6 +25,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.function.Supplier;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -164,6 +165,10 @@ class SharedEvidenceEndsTest extends IntegrationTest {
   private record Repair(Shared failed, Shared proof, String measure, String review) {}
 
   private Repair repair() {
+    return repair(() -> List.of(accepted(w.world.assessor, 400)));
+  }
+
+  private Repair repair(Supplier<List<Shared>> proving) {
     Shared failed = accepted(w.world.assessor, 30);
     concluded("finding", "not_satisfied", failed.evidence());
     Map<String, Object> plan = new LinkedHashMap<>();
@@ -185,7 +190,7 @@ class SharedEvidenceEndsTest extends IntegrationTest {
                     .post("/api/v1/findings/" + version + ":" + REQ + "/remediations", json(plan)))
             .path("remediationId")
             .asString();
-    Shared proof = accepted(w.world.assessor, 400);
+    List<Shared> proof = proving.get();
     JsonNode detail = ok(w.contributor.browser().get("/api/v1/remediations/" + measure));
     HttpResponse<String> reported =
         w.contributor
@@ -195,13 +200,13 @@ class SharedEvidenceEndsTest extends IntegrationTest {
                 json(
                     Map.of(
                         "closureEvidenceIds",
-                        List.of(proof.evidence()),
+                        proof.stream().map(Shared::evidence).toList(),
                         "comment",
                         "Changed the setting.")),
                 Map.of("If-Match", detail.path("remediation").path("etag").asString()));
     assertThat(reported.statusCode()).as(reported.body()).isEqualTo(202);
     return new Repair(
-        failed, proof, measure, Json.read(reported.body()).path("reviewId").asString());
+        failed, proof.getFirst(), measure, Json.read(reported.body()).path("reviewId").asString());
   }
 
   @Test
@@ -231,14 +236,7 @@ class SharedEvidenceEndsTest extends IntegrationTest {
         .isNotEqualTo("sufficient");
     // It can be repaired again, and the report says that the first repair no longer counts.
     concluded("finding", "not_satisfied", repair.failed().evidence());
-    HttpResponse<String> made =
-        AssessmentWorld.report(w.world.manager, w.other, "remediation_plan");
-    String report =
-        w.world
-            .manager
-            .browser()
-            .get("/api/v1/reports/" + Json.read(made.body()).path("reportId").asString())
-            .body();
+    String report = report();
     assertThat(report).as(report).contains("its proof was withdrawn");
   }
 
@@ -303,14 +301,56 @@ class SharedEvidenceEndsTest extends IntegrationTest {
     assertThat(status().path("finding").asString()).isEqualTo("assessment_in_progress");
     assertThat(status().path("evidenceValidation").asString()).isEqualTo("not_validated");
     assertThat(status().path("evidenceCollection").asString()).isNotEqualTo("not_requested");
-    assertThat(
-            Fixtures.count(
-                "SELECT count(*) FROM psc.evidence_reading g WHERE g.version_id = (SELECT id FROM"
-                    + " psc.assessment_version WHERE assessment_id = ?::uuid) AND"
-                    + " psc.evidence_counts_for(g.tenant_id, g.evidence_version_id, g.version_id,"
-                    + " g.definition_id, 'SDS2-LG-1')",
-                w.other))
-        .isEqualTo(1);
+    assertThat(counting()).isEqualTo(1);
+  }
+
+  /** One of two acceptances ended before the repair was accepted: it was no proof of it. */
+  @Test
+  void aWithdrawalBeforeTheRepairWasAcceptedDoesNotEndIt() throws Exception {
+    w = LinkedWorld.withTwoDefinitions(port, artifacts).linked();
+    ok(propose(w.world.manager, w.other, REQ, "applicability", "applicable", "Logs are kept."));
+    Repair repair =
+        repair(() -> {
+          Shared both = accepted(w.world.assessor, 400);
+          acceptFor(w.world.assessor, both.evidence(), 1, LinkedWorld.LOG_TOO);
+          created(answer(both.evidence(), 1, LinkedWorld.LOG_TOO, 400));
+          ok(withdraw(w.world.manager, both.offer()));
+          return List.of(both, accepted(w.world.assessor, 400));
+        });
+    ok(decide(w.world.manager2, repair.review(), "approve"));
+    String report = report();
+    assertThat(report).contains("Closed").doesNotContain("its proof was withdrawn");
+  }
+
+  @Test
+  void aClosedAssessmentKeepsWhatItRestedOn() {
+    Shared one = accepted(w.world.assessor, 400);
+    Fixtures.exec(
+        "UPDATE psc.assessment_version SET lifecycle_state = 'approved_readiness', immutable_at = now(),"
+            + " closed_reason = 'completed' WHERE assessment_id = ?::uuid",
+        w.other);
+    ok(withdraw(w.world.manager, one.offer()));
+    assertThat(counting()).isEqualTo(1);
+  }
+
+  private String report() {
+    HttpResponse<String> made =
+        AssessmentWorld.report(w.world.manager, w.other, "remediation_plan");
+    return w.world
+        .manager
+        .browser()
+        .get("/api/v1/reports/" + Json.read(made.body()).path("reportId").asString())
+        .body();
+  }
+
+  /** Answers of the second assessment that count for the requirement. */
+  private long counting() {
+    return Fixtures.count(
+        "SELECT count(*) FROM psc.evidence_reading g WHERE g.version_id = (SELECT id FROM"
+            + " psc.assessment_version WHERE assessment_id = ?::uuid) AND"
+            + " psc.evidence_counts_for(g.tenant_id, g.evidence_version_id, g.version_id,"
+            + " g.definition_id, 'SDS2-LG-1')",
+        w.other);
   }
 
   @Test

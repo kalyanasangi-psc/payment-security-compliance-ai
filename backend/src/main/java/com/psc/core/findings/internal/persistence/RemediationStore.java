@@ -169,6 +169,8 @@ public class RemediationStore {
           + " AND s.version_id = r.version_id AND s.evidence_id = ANY (r.proof_evidence_ids)"
           + " AND r.requirement_id = ANY (s.requirement_ids)"
           + " AND s.status = 'withdrawn' AND s.decided_at <= r.closed_at"
+          // What was withdrawn before did not count when the repair was accepted.
+          + " AND s.withdrawn_at > r.closed_at"
           + " AND EXISTS (SELECT 1 FROM evidence_reading g WHERE g.tenant_id = s.tenant_id"
           + "   AND g.version_id = s.version_id AND g.evidence_version_id = s.evidence_version_id"
           + "   AND g.definition_id = s.definition_id AND g.created_at <= r.closed_at"

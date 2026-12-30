@@ -263,7 +263,11 @@ CREATE FUNCTION evidence_counts_for(p_tenant uuid, p_evidence_version uuid, p_ve
         WHERE e.tenant_id = p_tenant AND e.id = p_evidence_version AND v.id = p_version)
       OR EXISTS (SELECT 1 FROM evidence_share s WHERE s.tenant_id = p_tenant
         AND s.evidence_version_id = p_evidence_version AND s.version_id = p_version
-        AND s.definition_id = p_definition AND s.status = 'accepted' AND p_requirement = ANY (s.requirement_ids)))
+        AND s.definition_id = p_definition AND p_requirement = ANY (s.requirement_ids)
+        -- What a closed assessment rested on stays as it was, whatever is withdrawn afterwards.
+        AND (s.status = 'accepted' OR (s.status = 'withdrawn' AND s.decided_by IS NOT NULL
+          AND EXISTS (SELECT 1 FROM assessment_version c WHERE c.tenant_id = p_tenant AND c.id = p_version
+            AND c.immutable_at <= s.withdrawn_at)))))
 $$;
 
 CREATE FUNCTION check_evidence_reading_definition() RETURNS trigger LANGUAGE plpgsql
