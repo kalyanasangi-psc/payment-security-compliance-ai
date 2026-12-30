@@ -424,12 +424,16 @@ describe("a result that evidence is missing", () => {
     expect(within(field).queryByRole("option", { name: "Satisfied (confirm)" })).toBeNull();
   });
 
-  it("can get the reason that an older record lacks", async () => {
-    core("internal_assessor", { ...evidence(), ...requirement({ evidenceValidation: "missing" }) });
+  it.each([
+    ["", true],
+    ["\u200b", true],
+    ["None was kept", false],
+  ])("can get the reason that an older record lacks (%j)", async (rationale, offered) => {
+    const missing = { ...proposal(true), dimension: "evidenceValidation", proposedValue: "missing", rationale };
+    core("internal_assessor", { ...evidence(), ...requirement({ evidenceValidation: "missing" }, [missing]) });
     open(`${BASE}/requirements/SDS-1.2`);
-    within(await screen.findByRole("form", { name: "Is the evidence sufficient?" })).getByRole("option", {
-      name: "Missing (confirm)",
-    });
+    const form = within(await screen.findByRole("form", { name: "Is the evidence sufficient?" }));
+    expect(form.queryByRole("option", { name: "Missing (confirm)" }) !== null).toBe(offered);
   });
 });
 

@@ -213,8 +213,8 @@ class LifecyclePredicates {
 
   /** The plan is what was asked for; a plan per testing procedure comes later (ADR-0025 am. 7). */
   private Evaluation evidenceAskedFor(VersionRow version) {
-    Counts counts = statuses.counts(version.versionId());
-    return counts.evidenceRequested() > 0 || counts.evidenceNotRequested() == 0
+    return statuses.counts(version.versionId()).evidenceRequested() > 0
+            || statuses.evidenceNotRequested(version.versionId()).isEmpty()
         ? Evaluation.met("plans_saved")
         : Evaluation.notMet(
             "plans_saved",
@@ -223,18 +223,17 @@ class LifecyclePredicates {
   }
 
   private Evaluation evidenceAttempted(VersionRow version) {
-    int left = statuses.counts(version.versionId()).evidenceNotRequested();
-    if (left == 0) {
+    List<String> left = statuses.evidenceNotRequested(version.versionId());
+    if (left.isEmpty()) {
       return Evaluation.met("collection_attempted");
     }
-    List<String> first = statuses.evidenceNotRequested(version.versionId(), NAMED);
     return Evaluation.notMet(
         "collection_attempted",
         "LIFECYCLE_EVIDENCE_NOT_REQUESTED",
-        left
+        left.size()
             + " requirement(s) without requested or received evidence: "
-            + String.join(", ", first)
-            + (left > first.size() ? " and more" : "")
+            + String.join(", ", left.subList(0, Math.min(NAMED, left.size())))
+            + (left.size() > NAMED ? " and more" : "")
             + ". Ask for it, or record under the requirement that it is missing");
   }
 

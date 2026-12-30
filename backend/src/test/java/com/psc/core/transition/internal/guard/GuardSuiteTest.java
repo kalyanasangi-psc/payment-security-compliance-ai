@@ -727,7 +727,6 @@ class GuardSuiteTest {
           0,
           0,
           satisfiedBlocked,
-          0,
           0);
     }
 
@@ -754,7 +753,7 @@ class GuardSuiteTest {
       assertThat(G12CompletionBlockers.check(counts(0, 0, 0, 0, 0), 0, false)).isEmpty();
       assertThat(
               G12CompletionBlockers.check(
-                  new Counts(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0), 0, false))
+                  new Counts(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0), 0, false))
           .extracting(Violation::code)
           .containsExactly("GUARDRAIL_G12_NO_REQUIREMENTS");
     }

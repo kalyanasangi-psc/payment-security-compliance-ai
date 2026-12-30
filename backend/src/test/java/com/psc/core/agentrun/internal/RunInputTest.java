@@ -39,7 +39,7 @@ class RunInputTest {
     RequirementStatuses statuses =
         new RequirementStatuses() {
           @Override
-          public List<String> evidenceNotRequested(UUID versionId, int limit) {
+          public List<String> evidenceNotRequested(UUID versionId) {
             throw new UnsupportedOperationException();
           }
 

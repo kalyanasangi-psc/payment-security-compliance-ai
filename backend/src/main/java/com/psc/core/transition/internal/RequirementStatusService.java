@@ -63,8 +63,8 @@ class RequirementStatusService implements RequirementStatuses, Guardrails {
 
   @Override
   @Transactional(propagation = Propagation.MANDATORY)
-  public List<String> evidenceNotRequested(UUID versionId, int limit) {
-    return store.evidenceNotRequested(versionId).stream().limit(limit).toList();
+  public List<String> evidenceNotRequested(UUID versionId) {
+    return store.evidenceNotRequested(versionId);
   }
 
   @Override

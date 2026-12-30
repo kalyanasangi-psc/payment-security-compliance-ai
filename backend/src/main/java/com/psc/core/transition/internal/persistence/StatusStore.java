@@ -612,7 +612,6 @@ public class StatusStore {
           + " AND s.evidence_validation = 'missing' ORDER BY p.created_at DESC, p.id LIMIT 1)";
 
   public Counts counts(UUID versionId) {
-    int notRequested = evidenceNotRequested(versionId).size();
     return jdbc.sql(
             "SELECT count(*),"
                 + " count(*) FILTER (WHERE applicability = 'applicable'),"
@@ -651,8 +650,7 @@ public class StatusStore {
                 rs.getInt(11),
                 rs.getInt(12),
                 rs.getInt(13),
-                rs.getInt(14),
-                notRequested))
+                rs.getInt(14)))
         .single();
   }
 
