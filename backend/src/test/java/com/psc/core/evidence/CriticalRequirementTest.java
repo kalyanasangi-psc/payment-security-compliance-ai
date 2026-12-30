@@ -25,6 +25,7 @@ import java.util.Map;
 import java.util.UUID;
 import java.util.function.UnaryOperator;
 import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.node.ArrayNode;
 import tools.jackson.databind.node.ObjectNode;
@@ -190,6 +191,39 @@ class CriticalRequirementTest extends CollectionHttpTest {
     String refused = AssessmentWorld.complete(world.manager, assessmentId).body();
     assertThat(refused).contains("GUARDRAIL_G12"); // the other requirements are still open
     return refused;
+  }
+
+  @Autowired private com.psc.core.evidence.internal.LookAgainRuns looks;
+
+  @Test
+  void aChangedCollectedValueAsksForAnotherLookAndChangesNothing() throws Exception {
+    UUID evidence = builds();
+    concluded(evidence, 1);
+    String before = finding(BUILD);
+    looks.deliver();
+    assertThat(changedValues()).isZero();
+    // The same value again needs no look; a different one does, once.
+    read(connected, planned, collectedFile(PASSED.replace("code scan", "nightly scan")));
+    looks.deliver();
+    assertThat(changedValues()).isZero();
+    read(connected, planned, collectedFile(PASSED.replace("success", "failure")));
+    looks.deliver();
+    looks.aDayLater();
+    assertThat(changedValues()).isEqualTo(1);
+    assertThat(finding(BUILD)).isEqualTo(before);
+    // Answered for the new file: settled.
+    status(answer(world.assessor, evidence, 3, "SDS-EV-BUILD", Map.of("passed", false)), 201);
+    assertThat(changedValues()).isZero();
+  }
+
+  private long changedValues() {
+    return ok(world.assessor.browser().get("/api/v1/assessments/" + assessmentId + "/look-again"))
+        .path("items")
+        .valueStream()
+        .filter(h ->
+            h.path("cause").asString().equals("value_changed")
+                && h.path("requirementIds").get(0).asString().equals(BUILD))
+        .count();
   }
 
   // ---------- The second person ----------

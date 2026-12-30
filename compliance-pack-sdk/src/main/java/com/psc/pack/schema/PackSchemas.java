@@ -38,6 +38,7 @@ public final class PackSchemas {
     "knowledge-document",
     "ui-configuration",
     "workflow-extension",
+    "control-library",
     "customer-architecture",
     "evidence-record",
     "common-event"

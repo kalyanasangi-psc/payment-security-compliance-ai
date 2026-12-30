@@ -1,0 +1,44 @@
+{
+  "schemaVersion": "1.0",
+  "libraryId": "sample-controls",
+  "libraryVersion": "1.0.0",
+  "name": "Sample control library (test only)",
+  "sample": true,
+  "controls": [
+    {
+      "controlId": "CC-ROUTINE",
+      "title": "Regular security routine",
+      "description": "One regular routine looks after encryption keys and security logs, and its record shows what was checked and how the logs are kept.",
+      "mappings": [
+        {
+          "packId": "sds-1",
+          "packVersions": ">=0.7.0 <1.0.0",
+          "requirementId": "SDS-1.2"
+        },
+        {
+          "packId": "sds-2",
+          "packVersions": ">=1.1.0 <2.0.0",
+          "requirementId": "SDS2-LG-1"
+        }
+      ]
+    }
+  ],
+  "approval": {
+    "status": "approved",
+    "authoredBy": "email:synthetic-author@packs.example.test",
+    "approvers": [
+      {
+        "principalId": "email:reviewer-a@packs.example.test",
+        "role": "synthetic control library reviewer",
+        "qualification": "Synthetic reviewer A (test only)",
+        "approvedAt": "2026-12-30T10:00:00Z"
+      },
+      {
+        "principalId": "email:reviewer-c@packs.example.test",
+        "role": "synthetic control library reviewer",
+        "qualification": "Synthetic reviewer C (test only)",
+        "approvedAt": "2026-12-30T10:05:00Z"
+      }
+    ]
+  }
+}

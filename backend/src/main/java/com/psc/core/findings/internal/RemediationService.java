@@ -726,6 +726,7 @@ class RemediationService implements Remediations {
 
   @Override
   public List<Reported> all(UUID versionId) {
+    Set<UUID> withdrawn = store.withoutProof(versionId);
     return store.all(versionId).stream()
         .map(m ->
             new Reported(
@@ -740,6 +741,7 @@ class RemediationService implements Remediations {
                 m.plan().dueDate(),
                 m.plan().retestRequired(),
                 m.status(),
+                withdrawn.contains(m.id()),
                 m.proof(),
                 m.openedAt(),
                 m.closedAt(),

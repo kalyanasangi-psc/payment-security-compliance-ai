@@ -8,6 +8,7 @@ import com.psc.pack.rules.RulesRuntime;
 import com.psc.pack.schema.PackSchemas;
 import com.psc.pack.semver.Semver;
 import com.psc.pack.source.SourceRegister;
+import com.psc.pack.validate.ControlLibrary;
 import com.psc.pack.validate.PackChecks;
 import com.psc.pack.validate.PackContent;
 import com.psc.pack.validate.PackValidator;
@@ -18,11 +19,15 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.TreeSet;
+import java.util.stream.Stream;
 import tools.jackson.core.JacksonException;
+import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.node.ArrayNode;
 import tools.jackson.databind.node.ObjectNode;
 
@@ -57,6 +62,7 @@ public final class PscPack {
         case "validate", "lint", "test", "compat" -> check(command, Path.of(args[1]), options, out);
         case "bundle" -> bundle(Path.of(args[1]), options, out);
         case "diff" -> diff(Path.of(args[1]), args.length > 2 ? Path.of(args[2]) : null, out);
+        case "controls" -> controls(Path.of(args[1]), options, out);
         case "init" -> init(Path.of(args[1]), options, out);
         default -> usage(out);
       };
@@ -166,6 +172,47 @@ public final class PscPack {
         changes.addObject().put("path", path).put("change", change);
       }
     }
+    out.println(Json.MAPPER.writerWithDefaultPrettyPrinter().writeValueAsString(node));
+    return PASS;
+  }
+
+  /** Checks a common control library against the packs next to it, or in --packs. */
+  private static int controls(Path file, Map<String, String> options, PrintStream out)
+      throws IOException {
+    Path packs =
+        options.containsKey("--packs")
+            ? Path.of(options.get("--packs"))
+            : file.toAbsolutePath().getParent().getParent();
+    JsonNode library = Json.parse(Files.readAllBytes(file));
+    Map<String, Map<String, Set<String>>> known = new HashMap<>();
+    try (Stream<Path> dirs = Files.list(packs)) {
+      for (Path dir : dirs.sorted().toList()) {
+        if (Files.exists(dir.resolve(PackContent.MANIFEST))) {
+          PackContent pack = PackContent.fromDirectory(dir);
+          String catalogue = pack.manifest().at("/contents/requirementCatalogue").asString("");
+          JsonNode content = pack.files().get(catalogue);
+          if (content != null) {
+            known
+                .computeIfAbsent(pack.packId(), k -> new LinkedHashMap<>())
+                .put(pack.packVersion(), ControlLibrary.assessable(content));
+          }
+        }
+      }
+    }
+    List<Issue> issues =
+        ControlLibrary.validate(
+            file.getFileName().toString(),
+            library,
+            new PackSchemas(),
+            id -> known.getOrDefault(id, Map.of()));
+    String name =
+        library.path("libraryId").asString("") + "@" + library.path("libraryVersion").asString("");
+    if (!issues.isEmpty()) {
+      report(out, "controls", name, issues, "fail");
+      return FAIL;
+    }
+    ObjectNode node = header("controls", name, "pass");
+    node.put("sha256", ControlLibrary.sha256(library));
     out.println(Json.MAPPER.writerWithDefaultPrettyPrinter().writeValueAsString(node));
     return PASS;
   }
@@ -303,7 +350,7 @@ public final class PscPack {
   private static int usage(PrintStream out) {
     out.println(
         "{\"tool\":\"psc-pack\",\"status\":\"error\",\"usage\":\"psc-pack <validate|lint|test|compat|bundle> <packDir>"
-            + " [--register file] [--out dir] | diff <bundleA> <bundleB> | init <dir> --pack-id id --standard id\"}");
+            + " [--register file] [--out dir] | diff <bundleA> <bundleB> | controls <file> [--packs dir] | init <dir> --pack-id id --standard id\"}");
     return ENVIRONMENT;
   }
 }

@@ -92,7 +92,8 @@ class EvidenceDatabaseTest extends IntegrationTest {
         .contains("permission denied");
     assertThat(refusal("UPDATE psc.evidence_version SET classification = 'public'"))
         .contains("permission denied");
-    assertThat(refusal("DELETE FROM psc.evidence_mapping")).contains("permission denied");
+    // Only the mapping of withdrawn shared evidence may go (V39); one of an own file never does.
+    assertThat(refusal("DELETE FROM psc.evidence_mapping")).contains("psc:append_only");
     assertThat(refusal("DELETE FROM psc.evidence_upload")).contains("permission denied");
     // A record's version number only increases.
     assertThat(

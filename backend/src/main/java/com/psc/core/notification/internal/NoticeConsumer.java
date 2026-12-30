@@ -37,6 +37,7 @@ class NoticeConsumer implements EventConsumer {
           "agent_run.stopped",
           "quota.level_reached",
           "connection.paused",
+          "assessment.look_again",
           "reminder.due_soon",
           "reminder.overdue",
           "webauthn_credential.suspended",

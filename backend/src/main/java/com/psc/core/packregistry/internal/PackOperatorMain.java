@@ -28,6 +28,7 @@ import java.util.UUID;
  *   entitle  --tenant UUID --pack ID --operator WHO
  *   revoke   --tenant UUID --pack ID --operator WHO
  *   sync-sources --file PATH --operator WHO
+ *   install-controls --file PATH --sha256 HEX --operator WHO
  * </pre>
  */
 public final class PackOperatorMain {
@@ -92,6 +93,9 @@ public final class PackOperatorMain {
             operator.revoke(
                 UUID.fromString(o.getOrDefault("--tenant", "")), o.getOrDefault("--pack", ""), who);
         case "sync-sources" -> operator.syncSources(Path.of(o.getOrDefault("--file", "")), who);
+        case "install-controls" ->
+            operator.installControls(
+                Path.of(o.getOrDefault("--file", "")), o.getOrDefault("--sha256", ""), who);
         default -> {
           out.println(
               "{\"tool\":\"pack-operator\",\"status\":\"error\",\"message\":\"unknown command\"}");

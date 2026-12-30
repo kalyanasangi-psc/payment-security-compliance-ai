@@ -89,6 +89,9 @@ class SchedulerSeparationTest {
   /** Security tests whose service disappeared (V38). */
   private static final String TEST_JOBS = "com.psc.core.testing.internal.TestJobQueue.run";
 
+  /** The daily look at what needs another look (V39). */
+  private static final String LOOK_AGAIN = "com.psc.core.evidence.internal.LookAgainWatch.announce";
+
   private static final Map<String, String> DEFAULT_JOBS =
       Map.ofEntries(
           Map.entry(HOUSEKEEPING, DEFAULT),
@@ -106,7 +109,8 @@ class SchedulerSeparationTest {
           Map.entry(EMAIL_DELIVERY, EVENTS),
           Map.entry(REMINDERS, EVENTS),
           Map.entry(NOTICE_PURGE, EVENTS),
-          Map.entry(INDEX_SWEEP, EVENTS));
+          Map.entry(INDEX_SWEEP, EVENTS),
+          Map.entry(LOOK_AGAIN, EVENTS));
 
   /** Audit batching off: the application's usual test context. */
   @Nested

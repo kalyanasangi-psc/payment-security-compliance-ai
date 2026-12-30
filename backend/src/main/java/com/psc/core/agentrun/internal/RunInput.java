@@ -1,15 +1,19 @@
 package com.psc.core.agentrun.internal;
 
+import com.psc.core.evidence.EvidenceRecords;
 import com.psc.core.transition.EvidenceFacts;
 import com.psc.core.transition.RequirementStatuses;
 import com.psc.core.transition.VersionLookup.VersionContext;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.function.BiFunction;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
@@ -63,10 +67,38 @@ class RunInput {
 
   private final RequirementStatuses statuses;
   private final EvidenceFacts evidence;
+  private final BiFunction<UUID, Set<UUID>, Set<UUID>> fromElsewhere;
 
-  RunInput(RequirementStatuses statuses, EvidenceFacts evidence) {
+  @Autowired
+  RunInput(RequirementStatuses statuses, EvidenceFacts evidence, EvidenceRecords records) {
+    this(statuses, evidence, records::fromElsewhere);
+  }
+
+  RunInput(
+      RequirementStatuses statuses,
+      EvidenceFacts evidence,
+      BiFunction<UUID, Set<UUID>, Set<UUID>> fromElsewhere) {
     this.statuses = statuses;
     this.evidence = evidence;
+    this.fromElsewhere = fromElsewhere;
+  }
+
+  /**
+   * The evidence of a requirement a run may read, and how much was left out because it belongs to a
+   * linked assessment: a run is bound to one assessment (ADR-0035).
+   */
+  private record Readable(Set<UUID> ids, int leftOut) {}
+
+  private Readable readable(VersionContext version, String requirementId) {
+    Set<UUID> all =
+        evidence
+            .basis(version.versionId(), requirementId)
+            .map(EvidenceFacts.EvidenceBasis::evidenceIds)
+            .orElse(Set.of());
+    Set<UUID> elsewhere = fromElsewhere.apply(version.assessmentId(), all);
+    Set<UUID> ids = new HashSet<>(all);
+    ids.removeAll(elsewhere);
+    return new Readable(ids, elsewhere.size());
   }
 
   /**
@@ -102,24 +134,21 @@ class RunInput {
     }
     if (graph == Graph.VERIFICATION) {
       // The second opinion reads the same evidence as the first, for its one requirement.
+      Readable found = readable(version, requirementId);
       List<UUID> own =
-          evidence
-              .basis(version.versionId(), requirementId)
-              .map(EvidenceFacts.EvidenceBasis::evidenceIds)
-              .orElse(Set.of())
-              .stream()
-              .sorted(java.util.Comparator.comparing(UUID::toString))
-              .toList();
+          found.ids().stream().sorted(java.util.Comparator.comparing(UUID::toString)).toList();
       if (!own.isEmpty()) {
         input.put(
             EVIDENCE_IDS,
             String.join(",", own.stream().limit(MAX_PER_REQUIREMENT).map(UUID::toString).toList()));
       }
-      if (own.size() > MAX_PER_REQUIREMENT) {
+      boolean cut = own.size() > MAX_PER_REQUIREMENT || found.leftOut() > 0;
+      if (cut) {
         input.put(EVIDENCE_TRUNCATED, requirementId);
       }
       audit.put("inputEvidence", String.valueOf(Math.min(own.size(), MAX_PER_REQUIREMENT)));
-      audit.put("inputTruncated", String.valueOf(own.size() > MAX_PER_REQUIREMENT));
+      audit.put("inputTruncated", String.valueOf(cut));
+      audit.put("inputFromLinked", String.valueOf(found.leftOut()));
     }
     if (graph == Graph.DISCOVERY) {
       // Any accepted evidence may show a fact, whatever its requirement; a few pieces are enough,
@@ -127,14 +156,10 @@ class RunInput {
       List<UUID> some = new ArrayList<>();
       boolean cut = false;
       for (Map<String, Object> row : statuses.export(version.versionId(), version.versionNo())) {
+        Readable found = readable(version, String.valueOf(row.get("requirementId")));
+        cut |= found.leftOut() > 0;
         for (UUID id :
-            evidence
-                .basis(version.versionId(), String.valueOf(row.get("requirementId")))
-                .map(EvidenceFacts.EvidenceBasis::evidenceIds)
-                .orElse(Set.of())
-                .stream()
-                .sorted(java.util.Comparator.comparing(UUID::toString))
-                .toList()) {
+            found.ids().stream().sorted(java.util.Comparator.comparing(UUID::toString)).toList()) {
           if (some.contains(id)) {
             continue;
           }
@@ -206,11 +231,8 @@ class RunInput {
       }
       requirements++;
       String requirementId = String.valueOf(row.get("requirementId"));
-      Set<UUID> mapped =
-          evidence
-              .basis(version.versionId(), requirementId)
-              .map(EvidenceFacts.EvidenceBasis::evidenceIds)
-              .orElse(Set.of());
+      Readable found = readable(version, requirementId);
+      Set<UUID> mapped = found.ids();
       int share = (int) mapped.stream().filter(chosen::contains).count();
       List<UUID> fresh = new ArrayList<>();
       for (UUID id : mapped) {
@@ -226,8 +248,9 @@ class RunInput {
         chosen.add(id);
         share++;
       }
-      if (share < Math.min(MAX_PER_REQUIREMENT, mapped.size())) {
-        // This requirement has current evidence the run was not given (the total cap).
+      if (share < Math.min(MAX_PER_REQUIREMENT, mapped.size()) || found.leftOut() > 0) {
+        // This requirement has current evidence the run was not given: the total cap, or it
+        // belongs to a linked assessment.
         truncated = true;
         cut.add(requirementId);
       }

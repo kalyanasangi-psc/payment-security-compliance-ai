@@ -157,11 +157,52 @@ public class RemediationStore {
         .optional();
   }
 
-  /** When the last measure opened whose fix was accepted. */
+  /**
+   * Whether answers that proved {@code r} no longer count: they were about evidence accepted from a
+   * linked assessment, that acceptance was withdrawn, and the same version was not accepted again
+   * for the same questions. A newer version proves nothing by itself.
+   */
+  private static final String PROOF_WITHDRAWN =
+      "EXISTS (SELECT 1 FROM evidence_share s JOIN evidence_version v"
+          + "   ON v.tenant_id = s.tenant_id AND v.id = s.evidence_version_id"
+          + " WHERE s.tenant_id = r.tenant_id"
+          + " AND s.version_id = r.version_id AND s.evidence_id = ANY (r.proof_evidence_ids)"
+          + " AND r.requirement_id = ANY (s.requirement_ids)"
+          + " AND s.status = 'withdrawn' AND s.decided_at <= r.closed_at"
+          // What was withdrawn before did not count when the repair was accepted.
+          + " AND s.withdrawn_at > r.closed_at"
+          + " AND EXISTS (SELECT 1 FROM evidence_reading g WHERE g.tenant_id = s.tenant_id"
+          + "   AND g.version_id = s.version_id AND g.evidence_version_id = s.evidence_version_id"
+          + "   AND g.definition_id = s.definition_id AND g.created_at <= r.closed_at"
+          + "   AND r.requirement_id = ANY (g.requirement_ids))"
+          // Answers about an earlier version did not count any more when the repair was accepted.
+          + " AND NOT EXISTS (SELECT 1 FROM evidence_share n JOIN evidence_version w"
+          + "   ON w.tenant_id = n.tenant_id AND w.id = n.evidence_version_id"
+          + "   WHERE n.tenant_id = s.tenant_id AND n.version_id = s.version_id"
+          + "   AND n.evidence_id = s.evidence_id AND n.decided_at <= r.closed_at"
+          + "   AND w.version_no > v.version_no AND n.status IN ('accepted', 'withdrawn'))"
+          + " AND NOT evidence_counts_for(s.tenant_id, s.evidence_version_id, s.version_id,"
+          + "   s.definition_id, r.requirement_id))";
+
+  /** Closed measures of the version whose proof was withdrawn since: they repair nothing now. */
+  public Set<UUID> withoutProof(UUID versionId) {
+    return Set.copyOf(
+        jdbc.sql(
+                "SELECT r.id FROM remediation r WHERE r.version_id = :v AND r.status = 'closed'"
+                    + " AND "
+                    + PROOF_WITHDRAWN)
+            .param("v", versionId)
+            .query(UUID.class)
+            .list());
+  }
+
+  /** When the last measure opened whose fix was accepted, on proof that still stands. */
   public Optional<OffsetDateTime> repairedSince(UUID versionId, String requirementId) {
     return jdbc.sql(
-            "SELECT opened_at FROM remediation WHERE version_id = :v AND requirement_id = :r"
-                + " AND status = 'closed' ORDER BY opened_at DESC LIMIT 1")
+            "SELECT r.opened_at FROM remediation r WHERE r.version_id = :v"
+                + " AND r.requirement_id = :r AND r.status = 'closed' AND NOT "
+                + PROOF_WITHDRAWN
+                + " ORDER BY r.opened_at DESC LIMIT 1")
         .param("v", versionId)
         .param("r", requirementId)
         .query(OffsetDateTime.class)
@@ -284,7 +325,7 @@ public class RemediationStore {
         jdbc.sql(
                 "UPDATE remediation SET status = CASE WHEN :ok THEN 'closed' ELSE 'open' END,"
                     + " closed_by = CASE WHEN :ok THEN CAST(:by AS uuid) END,"
-                    + " closed_at = CASE WHEN :ok THEN now() END, row_version = row_version + 1,"
+                    + " closed_at = CASE WHEN :ok THEN clock_timestamp() END, row_version = row_version + 1,"
                     + " updated_at = now() WHERE id = :id")
             .param("id", id)
             .param("ok", accepted)

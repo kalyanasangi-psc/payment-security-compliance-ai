@@ -44,7 +44,7 @@ export function ReadEvidence() {
         {(e) => {
           const item = e.items.find((i) => i.evidenceId === params.evidenceId);
           if (!item) return <p>This file does not belong to the requirement, or there is a newer one.</p>;
-          const all = e.definitions.filter((d) => d.questions.length > 0);
+          const all = e.definitions.filter((d) => d.questions.length > 0 && item.definitionIds.includes(d.definitionId));
           const asked = all.filter((d) => d.acceptableSources.includes(item.source));
           return (
             <>
@@ -54,6 +54,12 @@ export function ReadEvidence() {
                   {label(item.trustLevel)}, {new Date(item.acceptedAt).toLocaleDateString()} ({age(item.acceptedAt)})
                 </span>
               </p>
+              {item.shared && (
+                <p>
+                  From a linked assessment. It was accepted for this standard; the questions below are this standard&apos;s
+                  own.
+                </p>
+              )}
               <Text evidenceId={item.evidenceId} page={page} setPage={setPage} />
               <ScanResults evidenceId={item.evidenceId} />
               <h2>What it shows</h2>
@@ -198,6 +204,7 @@ function Questions({ definition, item, collected, suggestion, suggestionGone, sh
   show: (page: number) => void;
   done: (reopened: string[]) => void;
 }) {
+  const { assessmentId } = useParams();
   const [given, setGiven] = useState<Record<string, string>>({});
   const [date, setDate] = useState("");
   // The result of a security test shows what was tested, and nothing else.
@@ -228,6 +235,7 @@ function Questions({ definition, item, collected, suggestion, suggestionGone, sh
           definitionId: definition.definitionId,
           evidenceDate: date,
           procedureTypes: ways,
+          ...(item.shared && { assessmentId }),
           answers: Object.fromEntries(
             definition.questions.map((q) => [
               q.fact,

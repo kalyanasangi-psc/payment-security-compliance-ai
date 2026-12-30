@@ -1,11 +1,18 @@
 {
   "schemaVersion": "1.0",
   "packId": "sds-2",
-  "packVersion": "1.0.0",
+  "packVersion": "1.1.0",
   "definitions": [
     {
       "definitionId": "SDS2-EV-ACCESS",
       "factKey": "access_review",
+      "questions": [
+        {
+          "fact": "days_since_review",
+          "type": "integer",
+          "text": "How many days before this record was made did the last access review take place?"
+        }
+      ],
       "title": "Access review record",
       "requirementIds": [
         "SDS2-AC-1"
@@ -35,6 +42,13 @@
     {
       "definitionId": "SDS2-EV-LOG",
       "factKey": "log_config",
+      "questions": [
+        {
+          "fact": "retention_days",
+          "type": "integer",
+          "text": "For how many days are security events kept?"
+        }
+      ],
       "title": "Logging configuration",
       "requirementIds": [
         "SDS2-LG-1"

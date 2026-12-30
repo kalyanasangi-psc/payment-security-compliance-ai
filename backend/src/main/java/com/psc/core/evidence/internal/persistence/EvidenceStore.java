@@ -121,9 +121,11 @@ public class EvidenceStore {
       boolean current,
       String trustLevel,
       UUID collectedBy,
-      Set<UUID> connectedBy) {
+      Set<UUID> connectedBy,
+      Set<UUID> acceptedBy) {
 
     public Support {
+      acceptedBy = Set.copyOf(acceptedBy);
       connectedBy = Set.copyOf(connectedBy);
     }
   }
@@ -695,12 +697,31 @@ public class EvidenceStore {
         .list();
   }
 
+  /** Records among these that another assessment owns. */
+  public Set<UUID> fromElsewhere(UUID assessmentId, Set<UUID> evidenceIds) {
+    if (evidenceIds.isEmpty()) {
+      return Set.of();
+    }
+    return Set.copyOf(
+        jdbc.sql(
+                "SELECT id FROM evidence_record WHERE id = ANY (CAST(:ids AS uuid[]))"
+                    + " AND assessment_id <> :a")
+            .param("ids", evidenceIds.toArray(UUID[]::new))
+            .param("a", assessmentId)
+            .query(UUID.class)
+            .list());
+  }
+
   /** Accepted evidence versions mapped to the requirement on the assessment version. */
   public List<Support> support(UUID versionId, String requirementId) {
     return jdbc.sql(
             "SELECT v.evidence_id, v.version_no = r.current_version_no AS current, v.trust_level,"
                 + " v.collected_by,"
                 + ReadingStore.CONNECTED_BY
+                + ", ARRAY(SELECT s.decided_by FROM evidence_share s WHERE s.tenant_id = m.tenant_id"
+                + "   AND s.evidence_version_id = m.evidence_version_id"
+                + "   AND s.version_id = m.version_id AND s.status = 'accepted'"
+                + "   AND m.requirement_id = ANY (s.requirement_ids)) AS accepted_by"
                 + " FROM evidence_mapping m"
                 + " JOIN evidence_version v ON v.tenant_id = m.tenant_id"
                 + "   AND v.id = m.evidence_version_id"
@@ -716,7 +737,8 @@ public class EvidenceStore {
                 rs.getBoolean("current"),
                 rs.getString("trust_level"),
                 rs.getObject("collected_by", UUID.class),
-                ReadingStore.connectedBy(rs)))
+                ReadingStore.connectedBy(rs),
+                Set.copyOf(List.of((UUID[]) rs.getArray("accepted_by").getArray()))))
         .list();
   }
 

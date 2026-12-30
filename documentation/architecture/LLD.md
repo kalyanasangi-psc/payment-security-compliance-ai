@@ -55,6 +55,7 @@ Spring Boot 3 / Java 21, Spring Modulith-style modules. Modules communicate thro
 | findings-remediation (package `findings`) | Gaps (computed from the statuses), remediation; security findings from M7 | `Remediations`; implements the port `ClosureEvidence` | `remediation.completed` | compliance_finding, security_finding, remediation |
 | test-catalogue / tool-registry (package `testcatalogue`) | The tests of the pinned pack, joined with the tools that are switched on | `TestCatalogue` | — | security_tool (the tests are artefacts of the pack) |
 | test-planning (package `testing`) | Needed and blocked tests, plans, ownership proofs, permissions, signed jobs, their results and the stop (ADR-0022, ADR-0012 amendment 1) | implements the ports `TestPreparation` and `TestRecords`, and the review kind `test_plan_approval` | — | security_test_plan, security_test_plan_revision, security_test_block, target_ownership_proof, security_test_authorization, security_test_job |
+| commoncontrols | Control library in use, links between assessments, which requirements have a control in common (ADR-0035) | `CommonControls` | — |
 | review-approval | Review queue, approvals (three kinds), SoD | `ReviewService` | `approval.granted` | human_review, approval |
 | reporting | Reports as fixed copies of the results; writes PDF, Excel and JSON from them (ADR-0023 amendment 1) | implements the port `DraftReports` | — | report |
 | continuous | Event intake, impact analysis, migration proposals | `ContinuousService` | — | (impact records) |

@@ -8,6 +8,7 @@ import com.psc.core.shared.web.ApiException;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
@@ -37,6 +38,12 @@ class AgentEvidenceRecords implements EvidenceRecords, EvidenceTexts {
     this.readings = readings;
     this.store = store;
     this.evidence = evidence;
+  }
+
+  @Override
+  @Transactional(propagation = Propagation.MANDATORY)
+  public Set<UUID> fromElsewhere(UUID assessmentId, Set<UUID> evidenceIds) {
+    return store.fromElsewhere(assessmentId, evidenceIds);
   }
 
   @Override

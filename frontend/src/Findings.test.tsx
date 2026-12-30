@@ -24,6 +24,7 @@ const ITEM = {
   source: "manual_export",
   trustLevel: "T2_manual_upload",
   contributedByMe: false,
+  definitionIds: ["SDS-EV-KEYREV"],
   acceptedAt: "2026-12-28T10:00:00Z",
   counts: true,
   readings: [] as object[],

@@ -46,4 +46,13 @@ public interface CoreTransitions {
    * True when the value changed.
    */
   boolean recordEvidenceAnswered(VersionContext version, String requirementId, UUID recordedBy);
+
+  /**
+   * Evidence accepted from a linked assessment no longer belongs to the requirement: conclusions
+   * made on it, a repair it proved and the judgement of the evidence are open again. True if a
+   * conclusion or judgement was.
+   *
+   * @param requested whether a request for evidence of the requirement is still open
+   */
+  boolean recordEvidenceWithdrawn(VersionContext version, String requirementId, boolean requested);
 }

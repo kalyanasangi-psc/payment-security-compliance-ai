@@ -117,7 +117,7 @@ function UploadForm(props: {
   const [chosen, setChosen] = useState<string[]>(props.initial);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<ApiError>();
-  const last = useRef<{ file: File; chosen: string[]; key: string } | undefined>(undefined);
+  const last = useRef<{ file: File; chosen: string[]; key: string; again: boolean } | undefined>(undefined);
   const problem = file && unusable(file);
   const missing =
     file === undefined
@@ -128,20 +128,23 @@ function UploadForm(props: {
           ? `Choose at most ${String(MAX_REQUIREMENTS)} requirements.`
           : undefined;
 
-  const send = async () => {
+  const send = async (despiteKnownFile = false) => {
     if (busy) return;
     if (file === undefined || problem !== undefined || missing !== undefined) {
       setError(new ApiError(0, "INCOMPLETE", problem ?? missing ?? ""));
       return;
     }
     // The same file for the same requirements is the same upload, however often it is tried.
-    if (last.current?.file !== file || last.current.chosen !== chosen) {
-      last.current = { file, chosen, key: crypto.randomUUID() };
+    // So is "upload it again anyway", also when it has to be tried a second time.
+    if (last.current?.file !== file || last.current.chosen !== chosen || (despiteKnownFile && !last.current.again)) {
+      last.current = { file, chosen, key: crypto.randomUUID(), again: despiteKnownFile };
     }
+    const { key, again } = last.current;
     setBusy(true);
     setError(undefined);
     try {
-      await upload(file, assessmentId, chosen, last.current.key, {
+      await upload(file, assessmentId, chosen, key, {
+        ...(again && { despiteKnownFile: again }),
         ...(request && { evidenceRequestId: request.evidenceRequestId }),
         ...(props.replaces !== undefined && { replacesEvidenceId: props.replaces }),
       });
@@ -197,7 +200,24 @@ function UploadForm(props: {
           <legend>Requirements this file is evidence for</legend>
           {props.children(choices)}
         </fieldset>
-        {error && <Failure error={error} />}
+        {error?.known ? (
+          <div role="alert" className="warning">
+            <p>This file was accepted as evidence for this product already.</p>
+            <p>
+              <Link
+                to={`/organizations/${encodeId(organizationId)}/assessments/${encodeId(error.known.assessmentId)}/evidence/${encodeId(error.known.evidenceId)}`}
+              >
+                Open that evidence
+              </Link>{" "}
+              to use it, or to offer it to a linked assessment.
+            </p>
+            <button type="button" aria-disabled={busy} onClick={() => void send(true)}>
+              Upload it again anyway
+            </button>
+          </div>
+        ) : (
+          error && <Failure error={error} />
+        )}
         <button type="submit" className="primary" aria-disabled={busy}>
           Upload
         </button>

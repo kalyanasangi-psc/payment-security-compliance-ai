@@ -3,6 +3,7 @@ package com.psc.core.evidence;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.node.ObjectNode;
@@ -14,6 +15,9 @@ import tools.jackson.databind.node.ObjectNode;
  * assessment and its product is in the bound scope.
  */
 public interface EvidenceRecords {
+
+  /** Those of {@code evidenceIds} that belong to another assessment: a run may not read them. */
+  Set<UUID> fromElsewhere(UUID assessmentId, Set<UUID> evidenceIds);
 
   /** The current version of a record of {@code assessmentId}, without the tenant id. */
   Optional<ObjectNode> currentOf(UUID evidenceId, UUID assessmentId);

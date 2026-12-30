@@ -1,13 +1,14 @@
 import { useRef, useState } from "react";
 import { Link, useParams } from "react-router";
 import type { Schemas } from "../api/client";
-import { useLoad } from "../api/hooks";
+import { useAll, useLoad } from "../api/hooks";
 import { may, useMembership } from "../session";
 import { CreateForm } from "../ui/CreateForm";
 import { label } from "../ui/labels";
-import { Load, ScreenTitle, SelectField } from "../ui/parts";
+import { Failure, Load, ScreenTitle, SelectField } from "../ui/parts";
 import { encodeId } from "./ids";
 
+type Summary = Schemas["AssessmentSummary"];
 type Product = Schemas["Product"];
 type Environment = Schemas["Environment"];
 const KINDS: Environment["kind"][] = ["production", "staging", "test", "development"];
@@ -15,6 +16,7 @@ const KINDS: Environment["kind"][] = ["production", "staging", "test", "developm
 export function Products() {
   const membership = useMembership();
   const path = `/organizations/${encodeId(useParams().organizationId)}/products`;
+  const assessments = useAll<Summary>(`/assessments?organizationId=${encodeId(useParams().organizationId)}`);
   const products = useLoad<Schemas["ProductPage"]>(path);
   return (
     <>
@@ -22,9 +24,14 @@ export function Products() {
       <Load of={products}>
         {({ items }) => (
           <>
+            {assessments.status === "failed" && <Failure error={assessments.error} retry={assessments.reload} />}
             {items.length === 0 && <p>There are no products yet. An assessment needs a product with an environment.</p>}
             {items.map((p) => (
-              <ProductPanel key={p.productId} product={p} />
+              <ProductPanel
+                key={p.productId}
+                product={p}
+                assessments={assessments.status === "ready" ? assessments.data : []}
+              />
             ))}
             {may(membership, "createProduct") && (
               <CreateForm
@@ -44,7 +51,27 @@ export function Products() {
   );
 }
 
-function ProductPanel({ product }: { product: Product }) {
+/** The standards an environment is assessed against; they are compared in the assessment. */
+function Standards({ assessments }: { assessments: Summary[] }) {
+  const { organizationId } = useParams();
+  const compares = may(useMembership(), "listLinkedAssessments");
+  if (assessments.length === 0) return null;
+  return (
+    <ul>
+      {assessments.map((a) => (
+        <li key={a.assessmentId}>
+          <Link
+            to={`/organizations/${encodeId(organizationId)}/assessments/${encodeId(a.assessmentId)}${compares ? "/standards" : ""}`}
+          >
+            {a.packs.map((p) => p.packId).join(", ")}: {a.name}
+          </Link>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+function ProductPanel({ product, assessments }: { product: Product; assessments: Summary[] }) {
   const membership = useMembership();
   const path = `/products/${product.productId}/environments`;
   const environments = useLoad<Environment[]>(path);
@@ -63,6 +90,7 @@ function ProductPanel({ product }: { product: Product }) {
               {items.map((e) => (
                 <li key={e.environmentId}>
                   {e.name} <span className="hint">({label(e.kind)})</span>
+                  <Standards assessments={assessments.filter((a) => a.environmentId === e.environmentId)} />
                 </li>
               ))}
             </ul>

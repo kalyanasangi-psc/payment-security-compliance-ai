@@ -29,6 +29,15 @@ class CoreTransitionService implements CoreTransitions, TestingTransitions, Meas
   /** Collection values that accepted evidence moves forward. */
   private static final Set<String> BEFORE_COLLECTION = Set.of("not_requested", "requested");
 
+  private static final Set<String> COLLECTED = Set.of("partially_collected", "collected");
+
+  /** Findings that were not made on evidence. */
+  private static final Set<String> WITHOUT_EVIDENCE =
+      Set.of("not_assessed", "assessment_in_progress", "not_applicable", "missing_evidence");
+
+  private static final String WITHDRAWN =
+      "Evidence accepted from a linked assessment was withdrawn";
+
   private final StatusStore store;
   private final TransitionService transitions;
   private final EvidenceFacts evidence;
@@ -165,9 +174,64 @@ class CoreTransitionService implements CoreTransitions, TestingTransitions, Meas
   }
 
   @Override
-  @Transactional(propagation = Propagation.MANDATORY)
   public boolean recordEvidenceAnswered(
       VersionContext version, String requirementId, UUID recordedBy) {
+    return judgeAgain(
+        "recordEvidenceAnswered",
+        "New answers were recorded for the evidence",
+        version,
+        requirementId,
+        recordedBy);
+  }
+
+  @Override
+  public boolean recordEvidenceWithdrawn(
+      VersionContext version, String requirementId, boolean requested) {
+    lock(version, requirementId);
+    CurrentStatus before =
+        store.read(version.versionId(), requirementId).orElseThrow(ApiException::notFound);
+    // A conclusion of any kind goes with the evidence it was made on, also "not satisfied".
+    boolean reopened =
+        !WITHOUT_EVIDENCE.contains(before.finding())
+            && store.restsOnLostEvidence(version.versionId(), requirementId);
+    if (reopened) {
+      withdrawn(Dimension.FINDING, "assessment_in_progress", version, requirementId);
+    }
+    if ("closed".equals(before.remediation())
+        && !transitions.repaired(version.versionId(), requirementId)) {
+      withdrawn(Dimension.REMEDIATION, "none", version, requirementId);
+    }
+    boolean none =
+        evidence
+            .basis(version.versionId(), requirementId)
+            .map(b -> b.evidenceIds().isEmpty())
+            .orElse(true);
+    if (none && COLLECTED.contains(before.evidenceCollection())) {
+      withdrawn(
+          Dimension.EVIDENCE_COLLECTION,
+          requested ? "requested" : "not_requested",
+          version,
+          requirementId);
+    }
+    return judgeAgain("recordEvidenceWithdrawn", WITHDRAWN, version, requirementId, null)
+        || reopened;
+  }
+
+  /** Core's own step: whoever withdrew the evidence concluded nothing, and is in the audit log. */
+  private void withdrawn(
+      Dimension dimension, String value, VersionContext version, String requirementId) {
+    // Like recordRemediation past the check for people, who change the measure instead.
+    transitions.apply(
+        "recordEvidenceWithdrawn",
+        version,
+        requirementId,
+        new Proposal(dimension, value, WITHDRAWN, List.of(), Source.CORE, null, List.of(), false),
+        store.read(version.versionId(), requirementId).orElseThrow().rowVersion(),
+        null);
+  }
+
+  private boolean judgeAgain(
+      String action, String reason, VersionContext version, String requirementId, UUID by) {
     lock(version, requirementId);
     CurrentStatus current =
         store.read(version.versionId(), requirementId).orElseThrow(ApiException::notFound);
@@ -175,16 +239,16 @@ class CoreTransitionService implements CoreTransitions, TestingTransitions, Meas
       return false;
     }
     transitions.propose(
-        "recordEvidenceAnswered",
+        action,
         version,
         requirementId,
         new Proposal(
             Dimension.EVIDENCE_VALIDATION,
             "not_validated",
-            "New answers were recorded for the evidence",
+            reason,
             List.of(),
             Source.CORE,
-            recordedBy,
+            by,
             List.of(),
             false),
         current.rowVersion(),

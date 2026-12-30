@@ -194,6 +194,23 @@ public enum Action {
   GET_SCAN_RESULTS("getScanResults", Access.ROLES, Roles.EVIDENCE_READERS, false),
   RECORD_EVIDENCE_FACTS(
       "recordEvidenceFacts", Access.ROLES, Set.of(INTERNAL_ASSESSOR, EXTERNAL_ASSESSOR), false),
+  // M9: linked assessments and evidence offered to another standard (ADR-0035). Who decides
+  // neither offered nor contributed the evidence; the evidence module and V39 check that.
+  LIST_LINKED_ASSESSMENTS("listLinkedAssessments", Access.ROLES, Roles.RESULT_READERS, false),
+  LINK_ASSESSMENTS("linkAssessments", Access.ROLES, Set.of(ORG_ADMIN, COMPLIANCE_MANAGER), false),
+  UNLINK_ASSESSMENTS(
+      "unlinkAssessments", Access.ROLES, Set.of(ORG_ADMIN, COMPLIANCE_MANAGER), false),
+  LIST_LOOK_AGAIN("listLookAgain", Access.ROLES, Roles.RESULT_READERS, false),
+  LIST_SHARED_EVIDENCE("listSharedEvidence", Access.ROLES, Roles.EVIDENCE_READERS, false),
+  OFFER_EVIDENCE(
+      "offerEvidence",
+      Access.ROLES,
+      Set.of(COMPLIANCE_MANAGER, SECURITY_MANAGER, INTERNAL_ASSESSOR),
+      false),
+  DECIDE_SHARED_EVIDENCE(
+      "decideSharedEvidence", Access.ROLES, Set.of(INTERNAL_ASSESSOR, EXTERNAL_ASSESSOR), false),
+  WITHDRAW_SHARED_EVIDENCE(
+      "withdrawSharedEvidence", Access.ROLES, Set.of(COMPLIANCE_MANAGER, INTERNAL_ASSESSOR), false),
   // M3: gaps and the measures that fix them (ADR-0025 amendment 3). Whoever is responsible for a
   // measure sees and reports it; the findings module checks that.
   LIST_FINDINGS("listFindings", Access.ROLES, Roles.RESULT_READERS, false),

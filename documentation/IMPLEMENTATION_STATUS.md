@@ -145,7 +145,22 @@ Pre-requisites still open: B-03 launch geography (needed for 1.7), ADR-0014 IaC 
 - Deleting the L3 branch after #18 closed #19 instead of retargeting it, because the repository does not delete merged branches automatically. The branch was restored, #19 reopened and retargeted to `main`, and its CI re-run passed before the merge.
 - For the later PRs, each next PR was retargeted to `main` before its base branch was deleted. All 1.7 branches are deleted.
 
-### Milestone M7 — Security testing, part 2 (running, stopping, results): **In review (2026-12-30)**
+### Milestone M9 — Several standards, part 1 (linked assessments, shared evidence, another look)
+
+| Item | Result |
+|---|---|
+| Linked assessments | One assessment per standard, linked within the same product and environment (V39, ADR-0035). Each keeps its own result; there is no combined score |
+| Control library | New module `commoncontrols` and a toolkit check. A library counts only after two approvals, neither by its author. The sample library is invented and says so; the source for PCI standards stays open (B-06) |
+| Shared evidence | A file requested once is offered to the linked assessment. It counts there only after an assessor confirmed scope, age, method and coverage and answered that standard's own questions. Withdrawing it opens the conclusions and repairs that rested on it again |
+| Another look | Four causes, each announced once: too old, changed value from a connection, new version of the standard, changed or withdrawn shared evidence. No result changes by itself |
+| Sample packs | `sds-2` 1.1.0 with questions and rules; existing assessments stay on 1.0.0 |
+| Tests | Core 1,165, portal 236 (one test failed once while the computer was busy, then passed in every later run), Python suites (1 skipped), pack toolkit, `packs`, `lint`, `sast`, `secrets`, `sca`, `licences`, `docs-check` passed. `make local-check`: 220 checks, with linking, offering, checking and withdrawing in the browser. The two fixes after the last review were made after the full Core run and tested with the affected classes; CI runs everything again. Deliberate faults: all noticed, one only after it got a test of its own |
+| Security review | `security-reviewer`, round 1: 0 critical, 2 high, 4 medium, 6 low. Round 2: all fixed, and 1 medium and 7 low new; fixed too, or decided in ADR-0035. Codex then looked at it in five rounds: 14 points, 5 of them serious, all real and fixed, 4 of them in the fixes of the rounds before. Among them: an acceptance is for one set of questions, a closed result stays whatever is withdrawn later, and the order under the locks decides |
+| Second reviewer | `AGENTS.md` holds the review rules for Codex, which the owner wants as an additional reviewer of pull requests. Its reviews are advice, no merge condition; the owner connects it on GitHub |
+| Limits | Invented standards prove the mechanism, not that real standards are mapped correctly. The library is not signed yet (before M8). One failing offer among several linked assessments, a changed value for two sets of questions, and more than 50 waiting files have no test of their own |
+| **Next** | Part 2: outside assessors and plans |
+
+### Milestone M7 — Security testing, part 2 (running, stopping, results): **Merged 2026-12-30 (PR #102, `dab2756`)**
 
 | Item | Result |
 |---|---|

@@ -3,7 +3,7 @@ import { useNavigate, useParams } from "react-router";
 import type { Schemas } from "../api/client";
 import { useLoad, useSubmit } from "../api/hooks";
 import { label } from "../ui/labels";
-import { DateField, Failure, Load, ScreenTitle, SelectField } from "../ui/parts";
+import { Choices, DateField, Failure, Load, ScreenTitle, SelectField } from "../ui/parts";
 import { encodeId } from "./ids";
 import { ownerOptions, today, useOwners } from "./Requests";
 
@@ -26,6 +26,8 @@ export function NewRequest() {
   );
 }
 
+const target = (d: Definition["alsoFor"][number]) => `${d.assessmentId} ${d.definitionId}`;
+
 function Form({ definitions, owners }: { definitions: Definition[]; owners: { value: string; text: string }[] }) {
   const { organizationId, assessmentId } = useParams();
   const id = encodeId(assessmentId);
@@ -38,6 +40,7 @@ function Form({ definitions, owners }: { definitions: Definition[]; owners: { va
   const { submit, busy, error } = useSubmit(`/assessments/${id}/evidence-requests`, () => {
     void navigate(`/organizations/${encodeId(organizationId)}/assessments/${id}/requests`);
   });
+  const [also, setAlso] = useState<string[]>([]);
   const free = definitions.filter((d) => d.requested !== true);
   const definition = free.find((d) => d.definitionId === chosen);
   const existing = definition?.acceptedEvidence ?? 0;
@@ -51,7 +54,17 @@ function Form({ definitions, owners }: { definitions: Definition[]; owners: { va
       onSubmit={(e) => {
         e.preventDefault();
         if (!busy) {
-          void submit({ definitionId: chosen, ownerUserId: owner, dueDate: due, despiteExistingEvidence: despite });
+          void submit({
+            definitionId: chosen,
+            ownerUserId: owner,
+            dueDate: due,
+            despiteExistingEvidence: despite,
+            ...(also.length > 0 && {
+              alsoFor: (definition?.alsoFor ?? [])
+                .filter((d) => also.includes(target(d)))
+                .map((d) => ({ assessmentId: d.assessmentId, definitionId: d.definitionId })),
+            }),
+          });
         }
       }}
     >
@@ -62,6 +75,7 @@ function Form({ definitions, owners }: { definitions: Definition[]; owners: { va
         onChange={(value) => {
           setChosen(value);
           setDespite(false);
+          setAlso([]);
         }}
       />
       {definition && (
@@ -86,6 +100,20 @@ function Form({ definitions, owners }: { definitions: Definition[]; owners: { va
           <dt>Already there</dt>
           <dd>{existing === 0 ? "Nothing" : `${String(existing)} that passed the checks`}</dd>
         </dl>
+      )}
+      {definition && definition.alsoFor.length > 0 && (
+        <>
+          <Choices
+            legend="Offer the file to a linked assessment too"
+            options={definition.alsoFor.map((d) => ({
+              value: target(d),
+              text: `${d.assessmentName} (${d.packId}): ${d.title}, for ${d.requirementIds.join(", ")}`,
+            }))}
+            chosen={also}
+            onChange={setAlso}
+          />
+          <p className="hint">It counts there only after an assessor has checked it for that standard.</p>
+        </>
       )}
       <SelectField label="Owner" value={owner} options={owners} onChange={setOwner} />
       <DateField label="Due date" value={due} min={today()} onChange={setDue} />

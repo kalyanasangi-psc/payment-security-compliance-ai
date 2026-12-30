@@ -47,6 +47,7 @@ export function EvidenceOf({ evidence }: { evidence: Loaded<Evidence> }) {
                       {label(item.trustLevel)}, {new Date(item.acceptedAt).toLocaleDateString()} ({age(item.acceptedAt)})
                     </span>
                   </p>
+                  {item.shared && <p className="hint">From a linked assessment, checked for this standard.</p>}
                   {!item.counts && (
                     <p className="hint">From before the repair that was accepted. It no longer counts.</p>
                   )}

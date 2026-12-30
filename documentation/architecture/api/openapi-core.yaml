@@ -1210,6 +1210,191 @@ paths:
               schema: { $ref: '#/components/schemas/AgentRun' }
         '404': { $ref: '#/components/responses/NotFound' }
         '409': { $ref: '#/components/responses/Conflict' }
+  /assessments/{assessmentId}/links:
+    parameters: [ { $ref: '#/components/parameters/AssessmentId' } ]
+    get:
+      tags: [assessments]
+      operationId: listLinkedAssessments
+      x-authz: { action: listLinkedAssessments, resource: assessments, listener: customer, scope: active-tenant + membership scope, stepUp: false, sod: 'none' }
+      description: >-
+        The assessments of other standards linked with this one, and those that could be: same product, same environment,
+        another standard (FR-MULTI-01, ADR-0035). Each has its own result; there is no combined one.
+      responses:
+        '200':
+          description: Linked assessments and candidates
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/LinkedAssessments' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    post:
+      tags: [assessments]
+      operationId: linkAssessments
+      x-authz: { action: linkAssessments, resource: assessments, listener: customer, scope: active-tenant + membership scope, stepUp: false, sod: 'none' }
+      description: >-
+        Links two assessments, so that evidence can be requested once and offered to the other. Changes no result. 422
+        LINK_NOT_POSSIBLE for another environment or the same standard, 409 ALREADY_LINKED.
+      parameters: [ { $ref: '#/components/parameters/IdempotencyKey' }, { $ref: '#/components/parameters/CsrfToken' } ]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [assessmentId]
+              properties:
+                assessmentId: { type: string, format: uuid }
+              additionalProperties: false
+      responses:
+        '201':
+          description: Linked
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/LinkedAssessments' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/Unprocessable' }
+  /assessments/{assessmentId}/links/{linkedAssessmentId}:
+    parameters: [ { $ref: '#/components/parameters/AssessmentId' }, { $ref: '#/components/parameters/LinkedAssessmentId' } ]
+    delete:
+      tags: [assessments]
+      operationId: unlinkAssessments
+      x-authz: { action: unlinkAssessments, resource: assessments, listener: customer, scope: active-tenant + membership scope, stepUp: false, sod: 'none' }
+      description: Ends the link. What was accepted before stays; nothing new can be offered or accepted.
+      parameters: [ { $ref: '#/components/parameters/CsrfToken' } ]
+      responses:
+        '204': { description: No longer linked }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /assessments/{assessmentId}/look-again:
+    parameters: [ { $ref: '#/components/parameters/AssessmentId' } ]
+    get:
+      tags: [assessments]
+      operationId: listLookAgain
+      x-authz: { action: listLookAgain, resource: assessments, listener: customer, scope: active-tenant + membership scope, stepUp: false, sod: 'none' }
+      description: >-
+        What needs another look, and why (FR-CONT-01 to 04). A hint only: no result changes, and a person starts a
+        reassessment with requestNewAssessmentVersion.
+      responses:
+        '200':
+          description: Hints, by cause
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/LookAgainList' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /assessments/{assessmentId}/shared-evidence:
+    parameters: [ { $ref: '#/components/parameters/AssessmentId' } ]
+    get:
+      tags: [evidence]
+      operationId: listSharedEvidence
+      x-authz: { action: listSharedEvidence, resource: assessments, listener: customer, scope: active-tenant + membership scope, stepUp: false, sod: 'none' }
+      description: Evidence of linked assessments offered to this one, and evidence of this one offered to others, newest first (the latest 200).
+      responses:
+        '200':
+          description: Offers and what was decided
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SharedEvidenceList' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /evidence/records/{evidenceId}/offers:
+    parameters: [ { $ref: '#/components/parameters/EvidenceId' } ]
+    post:
+      tags: [evidence]
+      operationId: offerEvidence
+      x-authz: { action: offerEvidence, resource: evidence, listener: customer, scope: active-tenant + membership scope, stepUp: false, sod: 'none' }
+      description: >-
+        Offers accepted evidence to a linked assessment whose standard looks at the same control. It counts there only after
+        decideSharedEvidence. 422 NO_COMMON_CONTROL, 409 ALREADY_OFFERED or EVIDENCE_SUPERSEDED.
+      parameters: [ { $ref: '#/components/parameters/IdempotencyKey' }, { $ref: '#/components/parameters/CsrfToken' } ]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [evidenceVersion, assessmentId, definitionId]
+              properties:
+                evidenceVersion: { type: integer, minimum: 1 }
+                assessmentId: { type: string, format: uuid, description: The linked assessment. }
+                definitionId: { $ref: '../schemas/common.schema.json#/$defs/identifier' }
+              additionalProperties: false
+      responses:
+        '201':
+          description: Offered
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SharedEvidence' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/Unprocessable' }
+  /shared-evidence/{sharedEvidenceId}/decision:
+    parameters: [ { $ref: '#/components/parameters/SharedEvidenceId' } ]
+    post:
+      tags: [evidence]
+      operationId: decideSharedEvidence
+      x-authz: { action: decideSharedEvidence, resource: evidence, listener: customer, scope: active-tenant + membership scope, stepUp: false, sod: 'neither who offered nor who contributed the evidence' }
+      description: >-
+        An assessor accepts or refuses offered evidence for this standard. Accepting needs all four confirmations; refusing
+        needs at least one that does not hold, and a comment. Accepted evidence belongs to the requirements; this standard's
+        own questions are still to be answered. If-Match carries the `etag`. 403 SHARED_EVIDENCE_OWN, 409 EVIDENCE_SUPERSEDED,
+        422 NO_COMMON_CONTROL when the control library in use no longer connects the two.
+      parameters: [ { $ref: '#/components/parameters/IfMatch' }, { $ref: '#/components/parameters/CsrfToken' } ]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [accept, scopeFits, ageFits, methodFits, coverageFits]
+              properties:
+                accept: { type: boolean }
+                scopeFits: { type: boolean }
+                ageFits: { type: boolean }
+                methodFits: { type: boolean }
+                coverageFits: { type: boolean }
+                comment: { type: string, minLength: 1, maxLength: 2000 }
+              additionalProperties: false
+      responses:
+        '200':
+          description: Decided
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SharedEvidence' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '412': { $ref: '#/components/responses/PreconditionFailed' }
+        '422': { $ref: '#/components/responses/Unprocessable' }
+  /shared-evidence/{sharedEvidenceId}/withdrawal:
+    parameters: [ { $ref: '#/components/parameters/SharedEvidenceId' } ]
+    post:
+      tags: [evidence]
+      operationId: withdrawSharedEvidence
+      x-authz: { action: withdrawSharedEvidence, resource: evidence, listener: customer, scope: active-tenant + membership scope, stepUp: false, sod: 'none' }
+      description: >-
+        Withdraws an offer, also an accepted one. In an open assessment the evidence no longer counts; a closed one keeps its
+        result and shows a hint. Conclusions made on it are open again. If-Match carries the `etag`.
+      parameters: [ { $ref: '#/components/parameters/IfMatch' }, { $ref: '#/components/parameters/CsrfToken' } ]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [reason]
+              properties:
+                reason: { type: string, minLength: 1, maxLength: 2000 }
+              additionalProperties: false
+      responses:
+        '200':
+          description: Withdrawn
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SharedEvidence' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '412': { $ref: '#/components/responses/PreconditionFailed' }
+        '422': { $ref: '#/components/responses/Unprocessable' }
   /evidence/uploads:
     post:
       tags: [evidence]
@@ -1244,6 +1429,13 @@ paths:
                 fileName: { type: string, minLength: 1, maxLength: 255, description: 'Display name; no control characters or path separators.' }
                 contentType: { type: string, maxLength: 100 }
                 sizeBytes: { type: integer, minimum: 1, maximum: 209715200 }
+                sha256:
+                  type: string
+                  pattern: '^[a-f0-9]{64}$'
+                  description: >-
+                    Fingerprint of the file. If the same file was accepted for this product and environment already, 409
+                    EVIDENCE_KNOWN names that evidence, so that it can be used instead.
+                despiteKnownFile: { type: boolean, default: false }
                 evidenceRequestId:
                   type: string
                   format: uuid
@@ -1374,6 +1566,10 @@ paths:
               type: object
               required: [evidenceVersion, definitionId, evidenceDate, procedureTypes, answers]
               properties:
+                assessmentId:
+                  type: string
+                  format: uuid
+                  description: The assessment the answers are for, if the evidence was accepted from a linked one. Absent for its own.
                 evidenceVersion: { type: integer, minimum: 1 }
                 definitionId: { $ref: '../schemas/common.schema.json#/$defs/identifier' }
                 evidenceDate: { type: string, format: date, description: The day the evidence is from. }
@@ -1525,6 +1721,19 @@ paths:
                 ownerUserId: { type: string, format: uuid }
                 dueDate: { type: string, format: date }
                 despiteExistingEvidence: { type: boolean, default: false }
+                alsoFor:
+                  type: array
+                  maxItems: 20
+                  description: >-
+                    Linked assessments the file is offered to when it is accepted (422 NO_COMMON_CONTROL). It counts there
+                    only after decideSharedEvidence.
+                  items:
+                    type: object
+                    required: [assessmentId, definitionId]
+                    properties:
+                      assessmentId: { type: string, format: uuid }
+                      definitionId: { $ref: '../schemas/common.schema.json#/$defs/identifier' }
+                    additionalProperties: false
               additionalProperties: false
       responses:
         '201':
@@ -3092,6 +3301,8 @@ components:
     ArchitectureVersionId: { name: architectureVersionId, in: path, required: true, schema: { type: string, format: uuid } }
     UploadId: { name: uploadId, in: path, required: true, schema: { type: string, format: uuid } }
     EvidenceId: { name: evidenceId, in: path, required: true, schema: { type: string, format: uuid } }
+    LinkedAssessmentId: { name: linkedAssessmentId, in: path, required: true, schema: { type: string, format: uuid } }
+    SharedEvidenceId: { name: sharedEvidenceId, in: path, required: true, schema: { type: string, format: uuid } }
     EvidenceRequestId: { name: evidenceRequestId, in: path, required: true, schema: { type: string, format: uuid } }
     ConnectionId: { name: connectionId, in: path, required: true, schema: { type: string, format: uuid } }
     TestPlanId: { name: testPlanId, in: path, required: true, schema: { type: string, format: uuid } }
@@ -3700,7 +3911,7 @@ components:
       additionalProperties: false
     EvidenceDefinition:
       type: object
-      required: [definitionId, title, requirementIds, evidenceType, frequency, validityDays, acceptedEvidence, requested]
+      required: [definitionId, title, requirementIds, evidenceType, frequency, validityDays, acceptedEvidence, requested, alsoFor]
       properties:
         definitionId: { type: string }
         title: { type: string }
@@ -3710,6 +3921,101 @@ components:
         validityDays: { type: integer, minimum: 0 }
         acceptedEvidence: { type: [integer, 'null'], minimum: 0, description: Accepted evidence mapped to any of these requirements }
         requested: { type: [boolean, 'null'], description: True while a request for it is open }
+        alsoFor:
+          type: array
+          description: Definitions of linked assessments that look at the same control. Empty for whoever can neither request nor offer evidence.
+          items: { $ref: '#/components/schemas/CommonDefinition' }
+      additionalProperties: false
+    CommonDefinition:
+      type: object
+      required: [assessmentId, assessmentName, packId, definitionId, title, requirementIds, controls]
+      properties:
+        assessmentId: { type: string, format: uuid }
+        assessmentName: { type: string }
+        packId: { type: string }
+        definitionId: { $ref: '../schemas/common.schema.json#/$defs/identifier' }
+        title: { type: string }
+        requirementIds: { type: array, items: { $ref: '../schemas/common.schema.json#/$defs/identifier' } }
+        controls: { type: array, items: { type: string }, description: Titles of the common controls. }
+      additionalProperties: false
+    LinkedAssessment:
+      type: object
+      required: [assessmentId, name, packId, packVersion, lifecycleState, closed, linked, total, satisfied, notSatisfied, open, notApplicable]
+      properties:
+        assessmentId: { type: string, format: uuid }
+        name: { type: string }
+        packId: { type: string }
+        packVersion: { type: string }
+        lifecycleState: { type: string }
+        closed: { type: boolean }
+        linked: { type: boolean, description: False for one that could be linked. }
+        total: { type: integer, minimum: 0, description: Requirements of this standard. Internal readiness, no official score. }
+        satisfied: { type: integer, minimum: 0 }
+        notSatisfied: { type: integer, minimum: 0 }
+        open: { type: integer, minimum: 0 }
+        notApplicable: { type: integer, minimum: 0 }
+      additionalProperties: false
+    LinkedAssessments:
+      type: object
+      required: [current, items, sampleControls, label]
+      properties:
+        current: { $ref: '#/components/schemas/LinkedAssessment' }
+        items: { type: array, items: { $ref: '#/components/schemas/LinkedAssessment' } }
+        sampleControls: { type: [boolean, 'null'], description: True if the control library in use is invented; null without a library. }
+        label: { const: internal_readiness_not_official_score }
+      additionalProperties: false
+    LookAgainList:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            type: object
+            required: [cause, subjectId, requirementIds, detail, since]
+            properties:
+              cause: { enum: [evidence_expired, value_changed, standard_changed, shared_evidence_changed] }
+              subjectId: { type: string, format: uuid, description: The answers that expired, the collected evidence version, the new pack version or the offer. }
+              requirementIds: { type: array, minItems: 1, items: { $ref: '../schemas/common.schema.json#/$defs/identifier' } }
+              detail: { type: [string, 'null'], description: The title of the evidence or the new version of the standard. }
+              since: { type: string, format: date }
+            additionalProperties: false
+      additionalProperties: false
+    SharedEvidence:
+      type: object
+      required: [sharedEvidenceId, incoming, evidenceId, evidenceVersion, fileName, trustLevel, acceptedAt, sourcePackId, targetPackId, definitionId, title, requirementIds, controls, status, current, mayDecide, scopeFits, ageFits, methodFits, coverageFits, comment, decidedAt, withdrawalReason, createdAt, etag]
+      properties:
+        sharedEvidenceId: { type: string, format: uuid }
+        incoming: { type: boolean, description: Offered to this assessment. }
+        evidenceId: { type: string, format: uuid }
+        evidenceVersion: { type: integer, minimum: 1 }
+        fileName: { type: [string, 'null'] }
+        trustLevel: { $ref: '../schemas/common.schema.json#/$defs/trustLevel' }
+        acceptedAt: { type: string, format: date-time }
+        sourcePackId: { type: string }
+        targetPackId: { type: string }
+        definitionId: { $ref: '../schemas/common.schema.json#/$defs/identifier' }
+        title: { type: [string, 'null'] }
+        requirementIds: { type: array, items: { $ref: '../schemas/common.schema.json#/$defs/identifier' } }
+        controls: { type: array, items: { type: string } }
+        status: { enum: [offered, accepted, refused, withdrawn] }
+        current: { type: boolean, description: False when there is a newer version of the evidence. }
+        mayDecide: { type: boolean, description: False for whoever offered or contributed it. }
+        scopeFits: { type: [boolean, 'null'] }
+        ageFits: { type: [boolean, 'null'] }
+        methodFits: { type: [boolean, 'null'] }
+        coverageFits: { type: [boolean, 'null'] }
+        comment: { type: [string, 'null'] }
+        decidedAt: { type: [string, 'null'], format: date-time }
+        withdrawalReason: { type: [string, 'null'] }
+        createdAt: { type: string, format: date-time }
+        etag: { type: string }
+      additionalProperties: false
+    SharedEvidenceList:
+      type: object
+      required: [items]
+      properties:
+        items: { type: array, items: { $ref: '#/components/schemas/SharedEvidence' } }
       additionalProperties: false
     EvidenceRequestPage:
       type: object
@@ -3815,7 +4121,7 @@ components:
               notificationId: { type: string, format: uuid }
               kind: { type: string, maxLength: 64 }
               text: { type: string, description: A fixed sentence with at most a requirement number }
-              subjectKind: { enum: [review_task, evidence_request, evidence_upload, remediation, agent_run, webauthn_credential, recovery_request, quota, connection] }
+              subjectKind: { enum: [review_task, evidence_request, evidence_upload, remediation, agent_run, webauthn_credential, recovery_request, quota, connection, assessment] }
               subjectId: { type: string, format: uuid }
               assessmentId: { type: [string, 'null'], format: uuid }
               organizationId: { type: [string, 'null'], format: uuid }
@@ -4388,7 +4694,7 @@ components:
           type: array
           items:
             type: object
-            required: [evidenceId, evidenceVersion, fileName, source, trustLevel, contributedByMe, acceptedAt, counts, readings]
+            required: [evidenceId, evidenceVersion, fileName, source, trustLevel, contributedByMe, acceptedAt, counts, shared, definitionIds, readings]
             properties:
               evidenceId: { type: string, format: uuid }
               evidenceVersion: { type: integer, minimum: 1 }
@@ -4400,6 +4706,11 @@ components:
               counts:
                 type: boolean
                 description: False for evidence that shows the state before an accepted repair, or a rejected attempt.
+              shared: { type: boolean, description: True for evidence accepted from a linked assessment. }
+              definitionIds:
+                type: array
+                description: The definitions that can be answered about it. For shared evidence only those it was accepted for.
+                items: { $ref: '../schemas/common.schema.json#/$defs/identifier' }
               readings:
                 type: array
                 description: The latest answers per definition.

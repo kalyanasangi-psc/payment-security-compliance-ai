@@ -96,6 +96,7 @@ packs:
 	for p in $(PACKS); do $(PSC_PACK) compat compliance-packs/$$p 2>/dev/null >build/gate-reports/gate-18/$$p.json || { cat build/gate-reports/gate-18/$$p.json; exit 1; }; done
 	python3 -I ci-cd/scripts/gate18_report.py build/gate-reports/gate-18 build/gate-reports/gate-18.json
 	set -o pipefail; for p in $(PACKS); do $(PSC_PACK) bundle compliance-packs/$$p --out build/packs 2>/dev/null | python3 -I -c 'import json,sys; d=json.load(sys.stdin); print(d["pack"], d["sha256"])' || exit 1; done
+	$(PSC_PACK) controls compliance-packs/common-controls/sample.json 2>/dev/null
 
 # Infrastructure policies as reviewed data (increment 1.7 L3, L2): KMS key policies and the tenant-key
 # SCP against ADR-0030 (stdlib), and Kubernetes NetworkPolicies against the reviewed flow table

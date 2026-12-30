@@ -8,6 +8,7 @@ import com.psc.core.shared.persistence.Idempotency;
 import com.psc.core.shared.security.Authz;
 import com.psc.core.shared.web.Bodies;
 import com.psc.core.shared.web.Page;
+import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Size;
@@ -38,7 +39,13 @@ class EvidenceRequestController {
       @NotNull @Pattern(regexp = "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$") String definitionId,
       @NotNull UUID ownerUserId,
       @NotNull LocalDate dueDate,
-      Boolean despiteExistingEvidence) {}
+      Boolean despiteExistingEvidence,
+      @Size(max = 20) List<@NotNull @Valid Also> alsoFor) {}
+
+  /** A linked assessment that needs evidence for the same control. */
+  record Also(
+      @NotNull UUID assessmentId,
+      @NotNull @Pattern(regexp = "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$") String definitionId) {}
 
   /** Body of updateEvidenceRequest. */
   record Update(
@@ -115,7 +122,8 @@ class EvidenceRequestController {
                 body.definitionId(),
                 body.ownerUserId(),
                 body.dueDate(),
-                Boolean.TRUE.equals(body.despiteExistingEvidence())));
+                Boolean.TRUE.equals(body.despiteExistingEvidence()),
+                body.alsoFor() == null ? List.of() : body.alsoFor()));
   }
 
   @PatchMapping("/evidence-requests/{evidenceRequestId}")

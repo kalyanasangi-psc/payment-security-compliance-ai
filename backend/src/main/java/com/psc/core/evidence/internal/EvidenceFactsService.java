@@ -97,6 +97,8 @@ class EvidenceFactsService implements EvidenceFacts {
         contributors.add(s.collectedBy());
       }
       contributors.addAll(s.connectedBy());
+      // Whoever let a linked assessment's evidence count here judged it already.
+      contributors.addAll(s.acceptedBy());
       if (!s.current()) {
         continue;
       }

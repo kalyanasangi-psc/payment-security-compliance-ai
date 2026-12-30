@@ -2,6 +2,9 @@ package com.psc.core.evidence.internal;
 
 import com.psc.core.audit.AuditLog;
 import com.psc.core.audit.AuditOutcome;
+import com.psc.core.commoncontrols.CommonControls.Match;
+import com.psc.core.evidence.internal.EvidenceRequestController.Also;
+import com.psc.core.evidence.internal.SharedEvidenceService.CommonView;
 import com.psc.core.evidence.internal.persistence.EvidenceRequestStore;
 import com.psc.core.evidence.internal.persistence.EvidenceRequestStore.Request;
 import com.psc.core.identityaccess.Members;
@@ -39,6 +42,11 @@ import org.springframework.transaction.annotation.Transactional;
 @Transactional(propagation = Propagation.MANDATORY)
 class EvidenceRequestService {
 
+  /** Who can ask linked assessments' owners for evidence too, or offer it there. */
+  private static final Set<Role> MAY_SHARE =
+      Set.of(
+          Role.ORG_ADMIN, Role.COMPLIANCE_MANAGER, Role.SECURITY_MANAGER, Role.INTERNAL_ASSESSOR);
+
   /** Who may upload, and so may own a request; the same roles as the action createUpload. */
   static final Set<Role> MAY_OWN =
       Set.of(
@@ -58,9 +66,11 @@ class EvidenceRequestService {
       String frequency,
       Integer validityDays,
       Integer acceptedEvidence,
-      Boolean requested) {
+      Boolean requested,
+      List<CommonView> alsoFor) {
 
     DefinitionView {
+      alsoFor = List.copyOf(alsoFor);
       requirementIds = List.copyOf(requirementIds);
     }
   }
@@ -92,6 +102,7 @@ class EvidenceRequestService {
   record Changes(UUID ownerUserId, LocalDate dueDate, String status, String blockedReason) {}
 
   private final EvidenceRequestStore store;
+  private final SharedEvidenceService shared;
   private final VersionLookup versions;
   private final PackCatalogue catalogue;
   private final CoreTransitions transitions;
@@ -101,6 +112,7 @@ class EvidenceRequestService {
 
   EvidenceRequestService(
       EvidenceRequestStore store,
+      SharedEvidenceService shared,
       VersionLookup versions,
       PackCatalogue catalogue,
       CoreTransitions transitions,
@@ -108,6 +120,7 @@ class EvidenceRequestService {
       AuditLog audit,
       Outbox outbox) {
     this.store = store;
+    this.shared = shared;
     this.versions = versions;
     this.catalogue = catalogue;
     this.transitions = transitions;
@@ -119,6 +132,8 @@ class EvidenceRequestService {
   List<DefinitionView> definitions(UUID assessmentId) {
     VersionContext version = EvidenceService.visible(versions.current(assessmentId).orElse(null));
     boolean contributor = EvidenceService.onlyContributes(TenantContextHolder.require());
+    // The names of linked assessments: only for those who can ask for or offer something there.
+    boolean mayShare = TenantContextHolder.require().roles().stream().anyMatch(MAY_SHARE::contains);
     Set<String> open =
         store.open(version.versionId()).stream()
             .map(Request::definitionId)
@@ -135,7 +150,12 @@ class EvidenceRequestService {
                 contributor
                     ? null
                     : store.acceptedEvidence(version.versionId(), d.requirementIds()),
-                contributor ? null : open.contains(d.definitionId())))
+                contributor ? null : open.contains(d.definitionId()),
+                !mayShare
+                    ? List.of()
+                    : shared.common(version, d.requirementIds(), null).stream()
+                        .map(SharedEvidenceService::view)
+                        .toList()))
         .toList();
   }
 
@@ -154,7 +174,8 @@ class EvidenceRequestService {
       String definitionId,
       UUID ownerUserId,
       LocalDate dueDate,
-      boolean despiteExisting) {
+      boolean despiteExisting,
+      List<Also> alsoFor) {
     UUID me = TenantContextHolder.require().userId().orElseThrow(ApiException::unauthorized);
     VersionContext version = EvidenceService.visible(versions.current(assessmentId).orElse(null));
     if (versions.lockShared(version.versionId())) {
@@ -189,6 +210,13 @@ class EvidenceRequestService {
         ownerUserId,
         dueDate,
         me);
+    if (!alsoFor.isEmpty()) {
+      List<Match> common = shared.common(version, definition.requirementIds(), null);
+      for (Also also : alsoFor) {
+        shared.addTarget(
+            id, SharedEvidenceService.require(common, also.assessmentId(), also.definitionId()));
+      }
+    }
     for (String requirementId : new TreeSet<>(definition.requirementIds())) {
       transitions.recordEvidenceRequested(version, requirementId, me);
     }
@@ -200,7 +228,11 @@ class EvidenceRequestService {
             "definitionId", definitionId,
             "ownerUserId", ownerUserId.toString(),
             "dueDate", dueDate.toString(),
-            "existingEvidence", String.valueOf(existing)));
+            "existingEvidence", String.valueOf(existing),
+            "alsoFor",
+                alsoFor.stream()
+                    .map(a -> a.assessmentId() + "/" + a.definitionId())
+                    .collect(Collectors.joining(","))));
     announceOwner(id, version);
     return Map.of("evidenceRequestId", id.toString());
   }

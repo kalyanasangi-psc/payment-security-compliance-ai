@@ -12,6 +12,8 @@ export class ApiError extends Error {
     readonly reference: string | undefined = undefined,
     /** The single reasons of a refusal, by stable code. */
     readonly reasons: Schemas["Violation"][] = [],
+    /** The accepted evidence that is the same file (EVIDENCE_KNOWN). */
+    readonly known: { evidenceId: string; assessmentId: string } | undefined = undefined,
   ) {
     super(message);
     this.name = "ApiError";
@@ -86,7 +88,10 @@ async function problem(response: Response): Promise<ApiError> {
   const reasons = (body.violations ?? []).map((v) => ({ code: v.code ?? "", message: v.message ?? "" }));
   const message = body.detail ?? body.title ?? "The request failed.";
   const code = body.code ?? `HTTP_${String(response.status)}`;
-  return new ApiError(response.status, code, message, body.correlationId, reasons);
+  const { evidenceId, assessmentId } = body as Record<string, unknown>;
+  const known =
+    typeof evidenceId === "string" && typeof assessmentId === "string" ? { evidenceId, assessmentId } : undefined;
+  return new ApiError(response.status, code, message, body.correlationId, reasons, known);
 }
 
 export async function get<T>(path: string, signal?: AbortSignal): Promise<T> {

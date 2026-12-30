@@ -11,6 +11,7 @@ import com.psc.pack.rules.RulesRuntime;
 import com.psc.pack.schema.PackSchemas;
 import com.psc.pack.semver.Semver;
 import com.psc.pack.source.SourceRegister;
+import com.psc.pack.validate.ControlLibrary;
 import com.psc.pack.validate.PackChecks;
 import com.psc.pack.validate.PackContent;
 import com.psc.pack.validate.PackValidator;
@@ -648,6 +649,52 @@ public final class PackOperator {
           }
         });
     return count[0];
+  }
+
+  /**
+   * Puts a version of the common control library into use (FR-MULTI-02, ADR-0035): approved by two
+   * people, none of them the author or the operator, with every requirement known to the installed
+   * packs it is meant for. Local command only until a signed library exists.
+   */
+  public void installControls(Path file, String expectedSha256, String operator)
+      throws OperatorException {
+    transition(
+        "installControlLibrary",
+        Map.of("sha256", expectedSha256, "operator", operator),
+        store -> {
+          validActors(List.of(Set.of(operator)));
+          JsonNode library;
+          try {
+            library = Json.parse(read(file, 5L * 1024 * 1024));
+          } catch (IOException e) {
+            throw new OperatorException("INVALID_INPUT", "cannot read the library file");
+          }
+          String sha256 = ControlLibrary.sha256(library);
+          require(sha256.equals(expectedSha256), "DIGEST_MISMATCH", "another file was expected");
+          store.lockPack("control-library");
+          Map<String, Map<String, Set<String>>> installed = store.assessableRequirements();
+          List<Issue> issues =
+              ControlLibrary.validate(
+                  "control library", library, schemas, id -> installed.getOrDefault(id, Map.of()));
+          require(
+              issues.isEmpty(),
+              "VALIDATION_FAILED",
+              issues.stream().map(Issue::code).distinct().toList().toString());
+          Set<String> approvers = new HashSet<>();
+          collectApprovers(library, approvers);
+          requireSeparation(approvers, List.of(Set.of(operator)));
+          Semver version = Semver.parse(library.path("libraryVersion").asString(""));
+          for (String earlier :
+              store.controlLibraryVersions(library.path("libraryId").asString(""))) {
+            require(
+                version.compareTo(Semver.parse(earlier)) > 0,
+                "VERSION_NOT_NEWER",
+                "only versions newer than every installed version can be installed ("
+                    + earlier
+                    + ")");
+          }
+          store.insertControlLibrary(library, sha256, operator);
+        });
   }
 
   /** One unit of work: an own transaction, or a savepoint in the joined transaction. */

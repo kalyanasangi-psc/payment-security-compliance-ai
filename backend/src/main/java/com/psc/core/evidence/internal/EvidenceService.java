@@ -12,6 +12,7 @@ import com.psc.core.evidence.internal.persistence.EvidenceStore.ListedUpload;
 import com.psc.core.evidence.internal.persistence.EvidenceStore.Mapping;
 import com.psc.core.evidence.internal.persistence.EvidenceStore.NewUpload;
 import com.psc.core.evidence.internal.persistence.EvidenceStore.Upload;
+import com.psc.core.evidence.internal.persistence.SharedEvidenceStore;
 import com.psc.core.packregistry.PackCatalogue;
 import com.psc.core.shared.dlp.DlpRuleset;
 import com.psc.core.shared.security.Role;
@@ -56,6 +57,7 @@ class EvidenceService {
   private final CoreTransitions transitions;
   private final UploadTarget target;
   private final EvidenceRequestService requests;
+  private final SharedEvidenceStore shared;
   private final Quotas quotas;
   private final AuditLog audit;
   private final JsonMapper json;
@@ -67,6 +69,7 @@ class EvidenceService {
       CoreTransitions transitions,
       UploadTarget target,
       EvidenceRequestService requests,
+      SharedEvidenceStore shared,
       Quotas quotas,
       AuditLog audit,
       JsonMapper json) {
@@ -76,6 +79,7 @@ class EvidenceService {
     this.transitions = transitions;
     this.target = target;
     this.requests = requests;
+    this.shared = shared;
     this.quotas = quotas;
     this.audit = audit;
     this.json = json;
@@ -94,7 +98,8 @@ class EvidenceService {
       String contentType,
       long sizeBytes,
       UUID evidenceRequestId,
-      UUID replacesEvidenceId) {
+      UUID replacesEvidenceId,
+      String sha256) {
     TenantContext context = TenantContextHolder.require();
     UUID me = context.userId().orElseThrow(ApiException::unauthorized);
     VersionContext version = visible(versions.current(assessmentId).orElse(null));
@@ -121,6 +126,9 @@ class EvidenceService {
     }
     if (evidenceRequestId != null) {
       requests.requireUsableFor(evidenceRequestId, version, requirements);
+    }
+    if (sha256 != null) {
+      requireUnknown(assessmentId, sha256, onlyContributes(context) ? me : null);
     }
     quotas.require(Quota.STORAGE, sizeBytes);
     // Counted behind the quota's lock: nobody reserves the company's storage without sending files.
@@ -338,6 +346,22 @@ class EvidenceService {
             .toList());
   }
 
+  /**
+   * The same file again: the evidence there is can be used instead. The fingerprint is what the
+   * browser says, so it is a hint only; who only contributes hears of their own files alone.
+   */
+  private void requireUnknown(UUID assessmentId, String sha256, UUID onlyBy) {
+    shared
+        .known(assessmentId, sha256, onlyBy)
+        .ifPresent(known -> {
+          throw ApiException.conflict(
+                  "EVIDENCE_KNOWN", "This file is accepted as evidence for this product already")
+              .withProperty("evidenceId", known.evidenceId().toString())
+              .withProperty("evidenceVersion", known.versionNo())
+              .withProperty("assessmentId", known.assessmentId().toString());
+        });
+  }
+
   /** Whether the member has no other role than evidence contributor. */
   static boolean onlyContributes(TenantContext context) {
     return context.roles().equals(Set.of(Role.EVIDENCE_CONTRIBUTOR));
@@ -373,6 +397,13 @@ class EvidenceService {
     ArrayNode requirements = mappings.putArray("requirements");
     Map<UUID, String> packIds = new HashMap<>();
     for (Mapping m : store.mappings(current.versionId())) {
+      // Only of its own assessment: where else it was accepted is told there.
+      if (versions
+          .byId(m.versionId())
+          .filter(v -> v.assessmentId().equals(current.assessmentId()))
+          .isEmpty()) {
+        continue;
+      }
       String packId = packIds.computeIfAbsent(m.versionId(), this::packId);
       ObjectNode item = requirements.addObject();
       item.put("packId", packId);

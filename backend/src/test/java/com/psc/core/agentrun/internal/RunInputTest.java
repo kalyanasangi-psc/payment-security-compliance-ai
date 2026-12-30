@@ -33,6 +33,7 @@ class RunInputTest {
 
   private final List<Map<String, Object>> rows = new ArrayList<>();
   private final Map<String, Set<UUID>> mapped = new HashMap<>();
+  private final Set<UUID> elsewhere = new HashSet<>();
 
   private RunInput input() {
     RequirementStatuses statuses =
@@ -94,7 +95,15 @@ class RunInputTest {
                         Set.of()));
           }
         };
-    return new RunInput(statuses, facts);
+    return new RunInput(
+        statuses,
+        facts,
+        (assessmentId, ids) -> {
+          assertThat(assessmentId).isEqualTo(VERSION.assessmentId());
+          Set<UUID> found = new HashSet<>(ids);
+          found.retainAll(elsewhere);
+          return found;
+        });
   }
 
   private void requirement(String id, String applicability, Set<UUID> evidence) {
@@ -150,6 +159,28 @@ class RunInputTest {
     Map<String, String> cut = input().forStart(Graph.VERIFICATION, VERSION, "R-6").input();
     assertThat(cut).containsEntry(RunInput.EVIDENCE_TRUNCATED, "R-6");
     assertThat(text(cut).split(",")).hasSize(RunInput.MAX_PER_REQUIREMENT);
+  }
+
+  @Test
+  void evidenceOfALinkedAssessmentIsLeftOutAndSaidSo() {
+    UUID own = UUID.randomUUID();
+    UUID linked = UUID.randomUUID();
+    elsewhere.add(linked);
+    requirement("R-1", "applicable", Set.of(own, linked));
+    requirement("R-2", "applicable", Set.of(linked));
+    requirement("R-3", "applicable", Set.of(own));
+    RunInput.Selection selection = input().evidenceFor(VERSION);
+    assertThat(selection.ids()).containsExactly(own);
+    assertThat(selection.cut()).containsExactly("R-1", "R-2");
+    assertThat(selection.truncated()).isTrue();
+    RunInput.Prepared second = input().forStart(Graph.VERIFICATION, VERSION, "R-2");
+    assertThat(second.input())
+        .containsOnly(
+            Map.entry("requirementId", "R-2"), Map.entry(RunInput.EVIDENCE_TRUNCATED, "R-2"));
+    assertThat(second.audit()).containsEntry("inputFromLinked", "1");
+    RunInput.Prepared discovery = input().forStart(Graph.DISCOVERY, VERSION, null);
+    assertThat(text(discovery.input())).isEqualTo(own.toString());
+    assertThat(discovery.audit()).containsEntry("inputTruncated", "true");
   }
 
   @Test

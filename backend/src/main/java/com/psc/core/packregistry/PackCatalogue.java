@@ -206,6 +206,9 @@ public interface PackCatalogue {
   /** The single published version of a pack, if any. */
   Optional<PackVersion> published(String packId);
 
+  /** The published version, saying whether it fails its integrity check instead of refusing. */
+  Optional<Pinned> publishedOrBroken(String packId);
+
   Optional<PackVersion> version(UUID versionId);
 
   /**

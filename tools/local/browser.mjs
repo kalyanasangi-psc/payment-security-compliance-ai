@@ -75,11 +75,11 @@ async function type(page, field, days) {
 const link = (page, name) => page.getByRole("link", { name, exact: true });
 const button = (page, name) => page.getByRole("button", { name, exact: true });
 
-async function openAssessment(page) {
+async function openAssessment(page, name = "Check sds-1") {
   await link(page, "Compliance AI Platform").click();
   await link(page, "Blue River Europe").click();
-  await link(page, "Check sds-1").click();
-  await page.getByRole("heading", { level: 1, name: "Check sds-1" }).waitFor();
+  await link(page, name).click();
+  await page.getByRole("heading", { level: 1, name }).waitFor();
 }
 
 /** Adds a passkey of Chrome's virtual security key, as a fingerprint reader would answer. */
@@ -246,7 +246,7 @@ async function repaired(manager, contributor, second, readProof) {
   await link(contributor, "SDS-1.2").click();
   const measure = contributor.url();
   await link(contributor, "Upload proof").click();
-  await uploadFile(contributor, "key-review-2.csv", "key,reviewed\nsample,yes\n");
+  await uploadFile(contributor, "key-review-2.csv", "key,reviewed\nsample,yes\nsecond,yes\n");
   await button(contributor, "Upload").click();
   await link(contributor, "key-review-2.csv").waitFor({ timeout: 60_000 });
   await contributor.goto(measure);
@@ -914,6 +914,44 @@ async function collected(admin) {
   return changesTheRule;
 }
 
+/** Requested once, checked again for the second standard, and withdrawn there. */
+async function sharedOnce(manager, assessor) {
+  await openAssessment(assessor, "Check sds-2");
+  await press(assessor, link(assessor, "Standards"));
+  await assessor.getByText("It does not count yet.", { exact: false }).waitFor();
+  expect(true, "the file requested once is offered to the other standard, and does not count there yet");
+  await press(assessor, button(assessor, "Check key-review.csv for this standard"));
+  const check = assessor.getByRole("form", { name: "Check key-review.csv" });
+  for (const box of await check.getByRole("checkbox").all()) await press(assessor, box, "Space");
+  await accessible(assessor, "check of shared evidence");
+  await press(assessor, button(assessor, "Accept for this standard"));
+  await press(assessor, link(assessor, "SDS2-LG-1"));
+  const text = assessor.getByRole("region", { name: "Text of the file" });
+  await text.waitFor();
+  await assessor.getByRole("spinbutton").fill("400");
+  await type(assessor, assessor.getByLabel("Date the evidence is from", { exact: true }), 0);
+  await press(assessor, assessor.getByLabel("I checked a configuration in it"), "Space");
+  await press(assessor, button(assessor, "Save the answers"));
+  await assessor.getByText("Your answers are saved.").waitFor();
+  await accessible(assessor, "questions of the second standard");
+  expect(true, "an assessor accepts it there and answers that standard's own question");
+
+  await openAssessment(manager, "Check sds-2");
+  await press(manager, link(manager, "Standards"));
+  await press(manager, button(manager, "Withdraw key-review.csv"));
+  await manager.getByLabel("Why it is withdrawn").fill("It is about another system");
+  await press(manager, button(manager, "Withdraw"));
+  await manager.getByText("Withdrawn: It is about another system").waitFor();
+  await press(manager, link(manager, "Overview"));
+  const hints = manager.getByRole("region", { name: "Needs another look" });
+  await hints.getByRole("link", { name: "SDS2-LG-1" }).waitFor();
+  await accessible(manager, "needs another look");
+  expect(true, "withdrawn evidence asks for another look");
+  await openAssessment(manager);
+  await manager.getByText("Internal review completed").first().waitFor();
+  expect(true, "and the result of the first standard stays as it is");
+}
+
 const browser = await chromium.launch({ channel: "chrome", headless: true });
 try {
   // The first sign-in turns the invitation into a membership, so that the person can be asked.
@@ -922,10 +960,16 @@ try {
 
   await press(manager, link(manager, "Blue River Europe"));
   await press(manager, link(manager, "Check sds-1"));
+  await press(manager, link(manager, "Standards"));
+  await press(manager, button(manager, "Link Check sds-2"));
+  await button(manager, "End the link with Check sds-2").waitFor();
+  await accessible(manager, "standards side by side");
+  expect(true, "two assessments of different standards are linked");
   await press(manager, link(manager, "Evidence requests"));
   await press(manager, link(manager, "Ask for evidence"));
   await reach(manager, manager.getByLabel("Evidence", { exact: true }));
   await manager.keyboard.type("Annual key");
+  await press(manager, manager.getByRole("checkbox", { name: /^Check sds-2/ }), "Space");
   await reach(manager, manager.getByLabel("Owner"));
   await manager.keyboard.type("contributor");
   await type(manager, manager.getByLabel("Due date"), 20);
@@ -971,6 +1015,8 @@ try {
   await searched(manager);
   await manager.goto(requests);
   const { approvers, collector, report, testers } = await assessmentWork(browser, manager, contributor);
+
+  await sharedOnce(manager, approvers[1]);
 
   const other = await signIn(browser, "cedar", "admin");
   await other.goto(approvers.at(-1).url()); // the page of a requirement

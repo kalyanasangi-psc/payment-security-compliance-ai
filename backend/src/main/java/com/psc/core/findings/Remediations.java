@@ -27,7 +27,7 @@ public interface Remediations {
    */
   Carried carryOver(VersionContext from, VersionContext to);
 
-  /** A measure as a report shows it. */
+  /** A measure as a report shows it; {@code proofWithdrawn}: closed, but it no longer counts. */
   record Reported(
       UUID remediationId,
       String requirementId,
@@ -40,6 +40,7 @@ public interface Remediations {
       LocalDate dueDate,
       boolean retestRequired,
       String status,
+      boolean proofWithdrawn,
       List<UUID> proof,
       OffsetDateTime openedAt,
       OffsetDateTime closedAt,
