@@ -816,8 +816,8 @@ class SchemaGuardTest extends IntegrationTest {
     // callers, two triggers and Core's queries, take from the row they work on (review of M6).
     // took_part_in_test (V38): the same, for the tenant of the row its triggers work on.
     // assessments_linked, contributed_evidence, controls_connect, evidence_counts_for (V39): the
-    // same; no definer calls them. contributed_to_version, is_outside_assessor,
-    // undecided_requirements (V40): the same.
+    // same; no definer calls them. contributed_to_version, finding_stated_by_person,
+    // is_outside_assessor, undecided_requirements (V40): the same.
     List<String> approved =
         List.of(
             "assessments_linked",
@@ -826,6 +826,7 @@ class SchemaGuardTest extends IntegrationTest {
             "controls_connect",
             "evidence_basis",
             "evidence_counts_for",
+            "finding_stated_by_person",
             "is_outside_assessor",
             "took_part_in_test",
             "undecided_requirements");

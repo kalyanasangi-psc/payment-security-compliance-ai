@@ -59,6 +59,7 @@ class AssessorService implements AssessorStanding {
     QUALIFICATION_ENDED("The qualification for this standard has ended"),
     NO_DECLARATION("Independence has not been declared for this assessment"),
     OWN_EVIDENCE("Nobody signs off an assessment they supplied evidence for"),
+    OUTDATED_RESULTS("Some results rest on evidence or answers that changed since"),
     UNDECIDED_RESULTS("Some requirements have no decided result yet"),
     STANDARD_WITHDRAWN("The standard's version was withdrawn or is under a warning");
 
@@ -95,6 +96,12 @@ class AssessorService implements AssessorStanding {
 
   private record Checked(
       Qualification qualification, Declaration declaration, int undecided, List<Missing> missing) {}
+
+  private static final Set<String> OUTDATED =
+      Set.of(
+          "GUARDRAIL_G12_EVIDENCE_OUTDATED",
+          "GUARDRAIL_G12_EVIDENCE_REPLACED",
+          "GUARDRAIL_G12_CONFIRMATION_OUTDATED");
 
   private final AssessorStore store;
   private final VersionLookup versions;
@@ -171,6 +178,11 @@ class AssessorService implements AssessorStanding {
     }
     if (store.contributed(version, members.samePeople(Set.of(me)))) {
       missing.add(Missing.OWN_EVIDENCE);
+    }
+    // What completion refuses as outdated is not signed off either.
+    if (guardrails.completionBlockers(version.versionId(), 0, false).stream()
+        .anyMatch(b -> OUTDATED.contains(b.get("code")))) {
+      missing.add(Missing.OUTDATED_RESULTS);
     }
     if (undecided > 0) {
       missing.add(Missing.UNDECIDED_RESULTS);

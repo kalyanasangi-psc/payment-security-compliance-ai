@@ -64,12 +64,23 @@ class SignOffTest extends IntegrationTest {
   void setUp() throws Exception {
     world = new AssessmentWorld(port, artifacts, "sds-1");
     assessment = world.readySds1();
+    nothingHandedIn();
     guest = OutsideAssessors.guest(world, assessment);
     one = Operators.signIn(admin.port(), Operators.TENANT_OPERATORS);
     two = Operators.signIn(admin.port(), Operators.TENANT_OPERATORS);
   }
 
   // ---------- Steps ----------
+
+  /** The rule made "insufficient" of what the assessor said; now they say it themselves. */
+  private void nothingHandedIn() {
+    ok(concluded("insufficient_evidence"));
+  }
+
+  private HttpResponse<String> concluded(String finding) {
+    return AssessmentWorld.propose(
+        world.assessor, assessment, "SDS-1.1", "finding", finding, "Nothing was handed in");
+  }
 
   private static String code(HttpResponse<String> response) {
     JsonNode body = Json.read(response.body());
@@ -270,6 +281,7 @@ class SignOffTest extends IntegrationTest {
         assessment,
         LinkedWorld.CLEANED,
         "SDS-1.1");
+    nothingHandedIn();
     JsonNode report = made(world.manager);
     assertThat(missing()).isEmpty();
     // As if they had sent it in before they became the outside assessor.
@@ -319,26 +331,48 @@ class SignOffTest extends IntegrationTest {
       assertThat(missing()).as(source).containsExactly("UNDECIDED_RESULTS");
       assertThat(standing(guest).path("undecided").asInt()).isEqualTo(1);
     }
-    ok(
-        AssessmentWorld.propose(
-            world.assessor,
-            assessment,
-            "SDS-1.1",
-            "finding",
-            "insufficient_evidence",
-            "Nothing was handed in"));
+    nothingHandedIn();
     assertThat(missing()).isEmpty();
     // Once is enough.
-    assertThat(
-            code(
-                AssessmentWorld.propose(
-                    world.assessor,
-                    assessment,
-                    "SDS-1.1",
-                    "finding",
-                    "insufficient_evidence",
-                    "Nothing was handed in")))
-        .isEqualTo("NO_CHANGE");
+    assertThat(code(concluded("insufficient_evidence"))).isEqualTo("NO_CHANGE");
+    // What a rule made of something else is not what the person said.
+    JsonNode lowered = ok(concluded("satisfied"));
+    assertThat(lowered.path("resultingValue").asString()).isEqualTo("insufficient_evidence");
+    assertThat(missing()).containsExactly("UNDECIDED_RESULTS");
+    nothingHandedIn();
+    assertThat(missing()).isEmpty();
+    // New evidence has to be looked at first.
+    EvidenceFlow.readable(
+        intake,
+        world.actor("evidence_contributor"),
+        world.tenant.id(),
+        assessment,
+        LinkedWorld.CLEANED,
+        "SDS-1.1");
+    assertThat(missing()).containsExactly("UNDECIDED_RESULTS");
+    nothingHandedIn();
+    assertThat(missing()).isEmpty();
+  }
+
+  /** What completion would refuse is not signed off either. */
+  @Test
+  void anAcceptedResultWithoutSufficientEvidenceTodayIsOutdated() throws Exception {
+    qualify(TODAY.plusDays(5));
+    declare();
+    try (var c = Fixtures.superuser();
+        var s = c.createStatement()) {
+      s.execute("SET session_replication_role = replica");
+      s.execute(
+          "UPDATE psc.requirement_status SET critical = false, finding = 'satisfied', evidence_validation ="
+              + " 'sufficient', accepted_at = now(), accepted_by = '"
+              + world.assessor2.userId()
+              + "' WHERE requirement_id = 'SDS-1.1' AND version_id = (SELECT id FROM"
+              + " psc.assessment_version WHERE assessment_id = '"
+              + assessment
+              + "')");
+    }
+    assertThat(missing()).containsExactly("OUTDATED_RESULTS");
+    assertThat(code(sign(guest, made(world.manager)))).isEqualTo("[OUTDATED_RESULTS]");
   }
 
   /** The same evidence from another account of the same person, also for the database. */
@@ -349,6 +383,7 @@ class SignOffTest extends IntegrationTest {
     Actor contributor = world.actor("evidence_contributor");
     EvidenceFlow.readable(
         intake, contributor, world.tenant.id(), assessment, LinkedWorld.CLEANED, "SDS-1.1");
+    nothingHandedIn();
     JsonNode report = made(world.manager);
     Fixtures.exec(
         "UPDATE psc.app_user SET email = (SELECT upper(email) FROM psc.app_user WHERE id = ?)"
@@ -384,8 +419,20 @@ class SignOffTest extends IntegrationTest {
             .asString();
     Operator twin =
         Operators.signInWithEmail(
-            admin.port(), "twin-" + UUID.randomUUID(), one.email(), true, "psc-tenant-operators");
+            admin.port(),
+            "twin-" + UUID.randomUUID(),
+            one.email(),
+            true,
+            Operators.TENANT_OPERATORS);
     assertThat(code(Operators.decide(twin, request, "approve"))).isEqualTo("SOD_VIOLATION");
+    Operator unknown =
+        Operators.signInWithEmail(
+            admin.port(),
+            "unknown-" + UUID.randomUUID(),
+            "unknown-" + UUID.randomUUID() + "@ops.example.test",
+            false,
+            Operators.TENANT_OPERATORS);
+    assertThat(code(Operators.decide(unknown, request, "approve"))).isEqualTo("SOD_UNVERIFIABLE");
 
     Fixtures.exec(
         "UPDATE psc.app_user SET email = ? WHERE id = ?",
@@ -420,6 +467,13 @@ class SignOffTest extends IntegrationTest {
         ok(two.browser().get("/api/v1/admin/assessor-verifications?userId=" + guest.userId()));
     OpenApiSchemas.assertValidResponse("adminListAssessorVerifications", "200", list);
     assertThat(list.path("items").get(0).path("qualificationId").asString()).isEqualTo(id);
+    assertThat(
+            ok(two.browser().get("/api/v1/admin/assessor-verifications?packId=" + world.packId))
+                .path("items")
+                .size())
+        .isEqualTo(1);
+    assertThat(two.browser().get("/api/v1/admin/assessor-verifications").statusCode())
+        .isEqualTo(400);
     Operator pack = Operators.signIn(admin.port(), Operators.PACK_OPERATORS);
     assertThat(
             pack.browser()

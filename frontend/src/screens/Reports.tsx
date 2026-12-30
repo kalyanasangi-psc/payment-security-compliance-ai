@@ -3,7 +3,7 @@ import { Link, useNavigate, useParams } from "react-router";
 import type { Schemas } from "../api/client";
 import { usePages, useSubmit } from "../api/hooks";
 import { may, useMembership } from "../session";
-import { label } from "../ui/labels";
+import { reportLabel } from "../ui/labels";
 import { Failure, PagedList, ScreenTitle, SelectField } from "../ui/parts";
 import { encodeId } from "./ids";
 
@@ -63,7 +63,7 @@ function All({ id }: { id: string }) {
                       <Link to={r.reportId}>{r.title}</Link>
                     </th>
                     <td>
-                      {label(r.label)}
+                      {reportLabel(r)}
                       {r.approval.state === "pending" && <p className="hint">Waiting for a review</p>}
                     </td>
                     <td>

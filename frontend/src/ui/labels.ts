@@ -131,3 +131,9 @@ export function label(code: string): string {
   const text = code.replaceAll("_", " ");
   return NAMES[code] ?? text.charAt(0).toUpperCase() + text.slice(1);
 }
+
+/** The label of a report, and whether a sign-off behind it still applies. */
+export function reportLabel(report: { label: string; signOff: { applies: boolean } | null }): string {
+  const ended = report.label === "qualified_assessor_reviewed" && report.signOff?.applies === false;
+  return ended ? `${label(report.label)} (no longer applies)` : label(report.label);
+}

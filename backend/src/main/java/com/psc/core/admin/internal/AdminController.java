@@ -368,11 +368,15 @@ class AdminController {
     return accepted(requests.request(Kind.ASSESSOR_QUALIFICATION, fields, key));
   }
 
-  /** What is recorded for a person, for example to withdraw it. */
+  /** What is recorded for a person or a standard, for example to withdraw it. */
   @GetMapping("/assessor-verifications")
   @Authz("adminListAssessorVerifications")
-  public Qualifications adminListAssessorVerifications(@RequestParam UUID userId) {
-    return new Qualifications(assessors.of(userId));
+  public Qualifications adminListAssessorVerifications(
+      @RequestParam(required = false) UUID userId, @RequestParam(required = false) String packId) {
+    if (userId == null && packId == null) {
+      throw ApiException.badRequest("PERSON_OR_STANDARD", "Name a person or a standard");
+    }
+    return new Qualifications(assessors.recorded(userId, packId));
   }
 
   /** Taking a qualification away does not wait for a second operator. */

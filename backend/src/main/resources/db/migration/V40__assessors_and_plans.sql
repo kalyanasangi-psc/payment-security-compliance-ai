@@ -116,6 +116,13 @@ END $$;
 CREATE TRIGGER qualification_change BEFORE UPDATE OR DELETE ON assessor_qualification
   FOR EACH ROW EXECUTE FUNCTION check_qualification_change();
 
+-- Whether these are two different people: two operators with verified email addresses that differ.
+CREATE FUNCTION admin_two_people(p_first uuid, p_second uuid) RETURNS boolean
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path = psc, pg_temp AS $$
+  SELECT coalesce((SELECT a.email <> b.email FROM platform_operator a, platform_operator b
+    WHERE a.id = p_first AND b.id = p_second), false)
+$$;
+
 -- Why these operators cannot record this qualification, or NULL; nothing else about the person. A standard is either
 -- invented or real, so all its qualifications say the same.
 CREATE FUNCTION admin_qualification_refusal(p_user uuid, p_pack text, p_sample boolean, p_operators uuid[])
@@ -123,6 +130,10 @@ RETURNS text LANGUAGE sql STABLE SECURITY DEFINER SET search_path = psc, pg_temp
   SELECT CASE
     WHEN NOT EXISTS (SELECT 1 FROM app_user u WHERE u.id = p_user)
       OR NOT EXISTS (SELECT 1 FROM compliance_pack c WHERE c.pack_id = p_pack) THEN 'UNKNOWN_SUBJECT'
+    -- Without an address nobody can tell whether it is their own.
+    WHEN EXISTS (SELECT 1 FROM app_user u WHERE u.id = p_user AND u.email IS NULL)
+      OR EXISTS (SELECT 1 FROM platform_operator o WHERE o.id = ANY (p_operators) AND o.email IS NULL)
+      THEN 'NO_EMAIL_TO_COMPARE'
     WHEN EXISTS (SELECT 1 FROM app_user u JOIN platform_operator o ON o.email = lower(u.email)
       WHERE u.id = p_user AND o.id = ANY (p_operators)) THEN 'OWN_QUALIFICATION'
     WHEN p_sample IS NULL OR EXISTS (SELECT 1 FROM assessor_qualification q
@@ -138,7 +149,8 @@ DECLARE
 BEGIN
   -- One at a time for a standard.
   PERFORM 1 FROM compliance_pack c WHERE c.pack_id = v_p ->> 'packId' FOR UPDATE;
-  IF coalesce((v_p ->> 'verifiedUntil')::date < (now() AT TIME ZONE 'UTC')::date, true)
+  IF NOT admin_two_people(p_operator, (SELECT r.requested_by FROM admin_request r WHERE r.id = p_request))
+     OR coalesce((v_p ->> 'verifiedUntil')::date < (now() AT TIME ZONE 'UTC')::date, true)
      OR admin_qualification_refusal((v_p ->> 'userId')::uuid, v_p ->> 'packId', (v_p ->> 'sample')::boolean,
        ARRAY[p_operator, (SELECT r.requested_by FROM admin_request r WHERE r.id = p_request)]) IS NOT NULL THEN
     RAISE EXCEPTION 'psc:invalid_qualification_request';
@@ -244,17 +256,28 @@ LANGUAGE sql STABLE SET search_path = psc, pg_temp AS $$
         AND (s.offered_by = p_user OR contributed_evidence(p_tenant, s.evidence_version_id, p_user)))
 $$;
 
--- Requirements without a result a person decided on. A result that says that evidence is missing cannot be accepted, so
--- it counts when a person set it; one that only the AI or Core set does not.
+-- Whether the finding is exactly what a person said last, on the evidence and answers of today. Not what the AI or Core
+-- set, and not what a rule made of something else the person said.
+CREATE FUNCTION finding_stated_by_person(p_tenant uuid, p_version uuid, p_requirement text) RETURNS boolean
+LANGUAGE sql STABLE SET search_path = psc, pg_temp AS $$
+  SELECT coalesce((SELECT h.source IN ('human', 'review') AND h.verdict = 'allowed' AND h.proposed_value = h.to_value
+      AND EXISTS (SELECT 1 FROM status_proposal p, LATERAL evidence_basis(p_tenant, p_version, p_requirement) b
+        WHERE p.tenant_id = h.tenant_id AND p.id = h.proposal_id
+          AND p.evidence_versions = b.evidence_versions AND p.readings = b.readings)
+    FROM requirement_status_history h WHERE h.tenant_id = p_tenant AND h.version_id = p_version
+      AND h.requirement_id = p_requirement AND h.dimension = 'finding'
+    ORDER BY h.row_version DESC, h.created_at DESC LIMIT 1), false)
+$$;
+
+-- Requirements without a result a person decided on. Nobody can accept that evidence is missing, so it counts when a
+-- person said exactly that.
 CREATE FUNCTION undecided_requirements(p_tenant uuid, p_version uuid) RETURNS integer
 LANGUAGE sql STABLE SET search_path = psc, pg_temp AS $$
   SELECT count(*)::integer FROM requirement_status s WHERE s.tenant_id = p_tenant AND s.version_id = p_version
     AND NOT ((s.applicability = 'not_applicable' AND s.finding = 'not_applicable')
       OR (s.applicability = 'applicable' AND s.finding IN ('satisfied', 'not_satisfied') AND s.accepted_by IS NOT NULL)
       OR (s.applicability = 'applicable' AND s.finding IN ('insufficient_evidence', 'missing_evidence')
-        AND coalesce((SELECT h.source FROM requirement_status_history h WHERE h.tenant_id = s.tenant_id
-          AND h.version_id = s.version_id AND h.requirement_id = s.requirement_id AND h.dimension = 'finding'
-          ORDER BY h.row_version DESC, h.created_at DESC LIMIT 1), 'core') IN ('human', 'review')))
+        AND finding_stated_by_person(s.tenant_id, s.version_id, s.requirement_id)))
 $$;
 
 CREATE FUNCTION check_assessor_record() RETURNS trigger LANGUAGE plpgsql SET search_path = psc, pg_temp AS $$
@@ -527,6 +550,7 @@ BEGIN
   SELECT * INTO v_plan FROM plan_version
     WHERE plan_id = v_p ->> 'planId' AND version_no = (v_p ->> 'planVersion')::integer;
   IF NOT FOUND OR v_trial IS NULL OR v_ends < v_today
+     OR NOT admin_two_people(p_operator, (SELECT r.requested_by FROM admin_request r WHERE r.id = p_request))
      OR (v_trial AND (v_plan.trial_days = 0 OR v_ends IS NOT NULL
        OR EXISTS (SELECT 1 FROM subscription s WHERE s.tenant_id = v_tenant AND s.trial)))
      OR EXISTS (SELECT 1 FROM subscription s JOIN plan_version o ON o.id = s.plan_version_id
@@ -587,12 +611,14 @@ ALTER TABLE notification_preference DROP CONSTRAINT notification_preference_kind
     'overdue', 'limit_near', 'limit_reached', 'connection_paused', 'look_again', 'assessor_note'));
 
 -- ---------- Who may call what ----------
+REVOKE ALL ON FUNCTION admin_two_people(uuid, uuid) FROM PUBLIC;
 REVOKE ALL ON FUNCTION admin_qualification_refusal(uuid, text, boolean, uuid[]) FROM PUBLIC;
 REVOKE ALL ON FUNCTION admin_record_assessor_qualification(uuid, uuid, text) FROM PUBLIC;
 REVOKE ALL ON FUNCTION admin_withdraw_assessor_qualification(uuid, uuid, text) FROM PUBLIC;
 REVOKE ALL ON FUNCTION admin_assign_plan(uuid, uuid, text, text) FROM PUBLIC;
 REVOKE ALL ON FUNCTION announce_statements_due(integer) FROM PUBLIC;
 REVOKE ALL ON FUNCTION record_standard_booking() FROM PUBLIC;
+REVOKE ALL ON FUNCTION finding_stated_by_person(uuid, uuid, text) FROM PUBLIC;
 REVOKE ALL ON FUNCTION is_outside_assessor(uuid, uuid, uuid) FROM PUBLIC;
 REVOKE ALL ON FUNCTION contributed_to_version(uuid, uuid, uuid, uuid) FROM PUBLIC;
 REVOKE ALL ON FUNCTION undecided_requirements(uuid, uuid) FROM PUBLIC;
@@ -604,3 +630,4 @@ GRANT EXECUTE ON FUNCTION announce_statements_due(integer) TO psc_app;
 GRANT EXECUTE ON FUNCTION is_outside_assessor(uuid, uuid, uuid) TO psc_app;
 GRANT EXECUTE ON FUNCTION contributed_to_version(uuid, uuid, uuid, uuid) TO psc_app;
 GRANT EXECUTE ON FUNCTION undecided_requirements(uuid, uuid) TO psc_app;
+GRANT EXECUTE ON FUNCTION finding_stated_by_person(uuid, uuid, text) TO psc_app;

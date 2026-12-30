@@ -23,8 +23,8 @@ public interface AssessorQualifications {
       OffsetDateTime recordedAt,
       OffsetDateTime withdrawnAt) {}
 
-  /** All qualifications recorded for a person, the newest first. */
-  List<Recorded> of(UUID userId);
+  /** What is recorded for a person, for a standard or for both (null: any), the newest first. */
+  List<Recorded> recorded(UUID userId, String packId);
 
   /** Why these operators cannot record it, or empty. */
   Optional<String> refusal(UUID userId, String packId, boolean sample, List<UUID> operators);

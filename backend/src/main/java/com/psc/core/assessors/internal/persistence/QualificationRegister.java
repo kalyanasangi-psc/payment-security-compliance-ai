@@ -23,13 +23,16 @@ class QualificationRegister implements AssessorQualifications {
   }
 
   @Override
-  public List<Recorded> of(UUID userId) {
+  public List<Recorded> recorded(UUID userId, String packId) {
     return db.inTransaction(jdbc ->
         jdbc.sql(
                 "SELECT id, user_id, pack_id, qualification, sample, verified_until, recorded_at,"
-                    + " withdrawn_at FROM assessor_qualification WHERE user_id = :u"
+                    + " withdrawn_at FROM assessor_qualification"
+                    + " WHERE (CAST(:u AS uuid) IS NULL OR user_id = :u)"
+                    + " AND (CAST(:p AS text) IS NULL OR pack_id = :p)"
                     + " ORDER BY recorded_at DESC, id LIMIT 200")
-            .param("u", userId)
+            .param("u", userId, java.sql.Types.OTHER)
+            .param("p", packId, java.sql.Types.VARCHAR)
             .query((rs, n) ->
                 new Recorded(
                     rs.getObject("id", UUID.class),

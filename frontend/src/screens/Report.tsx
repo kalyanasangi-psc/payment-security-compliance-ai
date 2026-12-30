@@ -2,7 +2,7 @@ import { useState } from "react";
 import { useParams } from "react-router";
 import type { Schemas } from "../api/client";
 import { useLoad, useSubmit } from "../api/hooks";
-import { label } from "../ui/labels";
+import { reportLabel } from "../ui/labels";
 import { Failure, Load, ScreenTitle } from "../ui/parts";
 import { encodeId } from "./ids";
 import { since } from "./Reports";
@@ -26,7 +26,7 @@ export function Report() {
           <>
             <ScreenTitle>{d.content.title}</ScreenTitle>
             <p>
-              <strong>{label(d.report.label)}.</strong> {d.statement}
+              <strong>{reportLabel(d.report)}.</strong> {d.statement}
             </p>
             <Standing report={d.report} />
             <ul className="downloads">

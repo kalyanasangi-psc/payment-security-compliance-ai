@@ -239,11 +239,7 @@ public class TransitionService implements RulePreviews {
         dimension == Dimension.FINDING
             && proposal.source() == Source.HUMAN
             && CONFIRMED_BY_REPEATING.contains(proposal.value())
-            && !Set.of("human", "review")
-                .contains(
-                    store
-                        .ownership(version.versionId(), requirementId, dimension.column())
-                        .source());
+            && !store.statedByPerson(version.versionId(), requirementId);
     if (proposal.value().equals(current.value(dimension)) && !onNewEvidence && !confirms) {
       throw ApiException.conflict("NO_CHANGE", "The requirement already has this value");
     }

@@ -2735,7 +2735,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** @description The qualifications recorded for one person, the newest first, at most 200. */
+        /** @description The qualifications recorded for one person, for one standard or for both, the newest first, at most 200. One of the two is required. */
         get: operations["adminListAssessorVerifications"];
         put?: never;
         /** @description Requests recording an assessor's qualification for one standard, checked by hand against the public listings of the standard's owner (two-person, M-08). */
@@ -4293,7 +4293,7 @@ export interface components {
             declaredAt: string | null;
             /** @description Requirements without a decided result */
             undecided: number;
-            missing: ("NOT_QUALIFIED" | "QUALIFICATION_ENDED" | "NO_DECLARATION" | "OWN_EVIDENCE" | "UNDECIDED_RESULTS" | "STANDARD_WITHDRAWN")[];
+            missing: ("NOT_QUALIFIED" | "QUALIFICATION_ENDED" | "NO_DECLARATION" | "OWN_EVIDENCE" | "OUTDATED_RESULTS" | "UNDECIDED_RESULTS" | "STANDARD_WITHDRAWN")[];
         };
         AssessorNotePage: {
             items: {
@@ -9934,8 +9934,9 @@ export interface operations {
     };
     adminListAssessorVerifications: {
         parameters: {
-            query: {
-                userId: string;
+            query?: {
+                userId?: string;
+                packId?: string;
             };
             header?: never;
             path?: never;
@@ -9968,6 +9969,7 @@ export interface operations {
                     };
                 };
             };
+            400: components["responses"]["BadRequest"];
             403: components["responses"]["Forbidden"];
         };
     };

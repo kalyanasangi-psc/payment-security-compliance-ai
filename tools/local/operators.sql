@@ -4,10 +4,10 @@
 SET search_path = psc;
 BEGIN;
 
-INSERT INTO platform_operator (id, issuer, subject, status, approved_roles) VALUES
-  ('30000000-0000-4000-8000-000000000001', 'sample:no-sign-in', 'first', 'active', '{tenant_operator}'),
-  ('30000000-0000-4000-8000-000000000002', 'sample:no-sign-in', 'second', 'active', '{tenant_operator}')
-ON CONFLICT DO NOTHING;
+INSERT INTO platform_operator (id, issuer, subject, email, status, approved_roles) VALUES
+  ('30000000-0000-4000-8000-000000000001', 'sample:no-sign-in', 'first', 'first@operators.example.test', 'active', '{tenant_operator}'),
+  ('30000000-0000-4000-8000-000000000002', 'sample:no-sign-in', 'second', 'second@operators.example.test', 'active', '{tenant_operator}')
+ON CONFLICT (id) DO UPDATE SET email = excluded.email;
 -- Random bytes instead of a key: nobody can sign with it.
 INSERT INTO operator_webauthn_credential (id, operator_id, credential_id, attested_credential_data, uv_initialized)
 SELECT gen_random_uuid(), o.id, uuid_send(gen_random_uuid()), uuid_send(gen_random_uuid()), true

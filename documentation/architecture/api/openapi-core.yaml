@@ -3356,8 +3356,8 @@ paths:
       operationId: adminListAssessorVerifications
       x-authz: { action: adminListAssessorVerifications, resource: admin, listener: admin, scope: platform operator, stepUp: false, sod: 'none' }
       security: [ { workforceSession: [] } ]
-      description: The qualifications recorded for one person, the newest first, at most 200.
-      parameters: [ { name: userId, in: query, required: true, schema: { type: string, format: uuid } } ]
+      description: The qualifications recorded for one person, for one standard or for both, the newest first, at most 200. One of the two is required.
+      parameters: [ { name: userId, in: query, required: false, schema: { type: string, format: uuid } }, { name: packId, in: query, required: false, schema: { type: string, maxLength: 64 } } ]
       responses:
         '200':
           description: Qualifications
@@ -3383,6 +3383,7 @@ paths:
                         withdrawnAt: { type: [string, 'null'], format: date-time }
                       additionalProperties: false
                 additionalProperties: false
+        '400': { $ref: '#/components/responses/BadRequest' }
         '403': { $ref: '#/components/responses/Forbidden' }
     post:
       tags: [admin]
@@ -5251,7 +5252,7 @@ components:
         declarationVersion: { type: integer }
         declaredAt: { type: [string, 'null'], format: date-time }
         undecided: { type: integer, description: Requirements without a decided result }
-        missing: { type: array, items: { enum: [NOT_QUALIFIED, QUALIFICATION_ENDED, NO_DECLARATION, OWN_EVIDENCE, UNDECIDED_RESULTS, STANDARD_WITHDRAWN] } }
+        missing: { type: array, items: { enum: [NOT_QUALIFIED, QUALIFICATION_ENDED, NO_DECLARATION, OWN_EVIDENCE, OUTDATED_RESULTS, UNDECIDED_RESULTS, STANDARD_WITHDRAWN] } }
       additionalProperties: false
     AssessorNotePage:
       type: object

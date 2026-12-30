@@ -211,6 +211,10 @@ class AdminRequests {
     });
   }
 
+  private static boolean hasEmail(Set<String> identities) {
+    return identities.stream().anyMatch(i -> i.startsWith("email:"));
+  }
+
   /** What operators type is stored for good, so card data and secrets are refused before. */
   private static void requireClean(Collection<?> values) {
     for (Object value : values) {
@@ -253,8 +257,13 @@ class AdminRequests {
         throw sod("An operator cannot approve the reset of their own keys");
       }
       List<Set<String>> actors = actors(payload, op);
-      if (Set.of(Kind.ASSESSOR_QUALIFICATION, Kind.PLAN_ASSIGNMENT).contains(kind)
-          && !Collections.disjoint(actors.get(0), actors.get(1))) {
+      boolean twoPeople = Set.of(Kind.ASSESSOR_QUALIFICATION, Kind.PLAN_ASSIGNMENT).contains(kind);
+      if (twoPeople && !actors.stream().allMatch(AdminRequests::hasEmail)) {
+        // Without a verified address nobody can tell whether these are two people.
+        throw ApiException.forbidden(
+            "SOD_UNVERIFIABLE", "Both operators need a verified email address for this");
+      }
+      if (twoPeople && !Collections.disjoint(actors.get(0), actors.get(1))) {
         throw sod("Two different people decide this, not two accounts of one person");
       }
       if (!approve) {

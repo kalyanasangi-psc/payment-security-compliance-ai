@@ -97,6 +97,7 @@ const TEXTS: Record<string, string> = {
   QUALIFICATION_ENDED: "Your recorded qualification for this standard has ended or was withdrawn.",
   NO_DECLARATION: "Declare first that you are independent for this assessment.",
   OWN_EVIDENCE: "You supplied evidence for this assessment, so somebody else has to sign it off.",
+  OUTDATED_RESULTS: "Some results rest on evidence or answers that have changed since. They have to be decided again.",
   UNDECIDED_RESULTS: "Some requirements have no decided result yet.",
   STANDARD_WITHDRAWN: "This version of the standard was withdrawn, or a defect was reported in it.",
   REPORT_CHANGED: "This is not the report you read. Load the page again.",
