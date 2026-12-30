@@ -17,8 +17,12 @@ class ScopeCategoryNamesTest {
   void theIdentifierTellsEqualNamesApart() {
     assertThat(
             PackQueries.named(
-                List.of(category("a", "Server"), category("b", "server "), category("c", "Till"))))
+                List.of(
+                    category("a", "Server"),
+                    category("b", "server "),
+                    category("c", "Till"),
+                    category("d", " "))))
         .extracting(ScopeCategory::label)
-        .containsExactly("Server (a)", "server  (b)", "Till");
+        .containsExactly("Server (a)", "server  (b)", "Till", "d");
   }
 }

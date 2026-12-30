@@ -770,6 +770,10 @@ class AssessmentService {
             ? ScopeCategoryChoice.ofAi(declared, decision)
             : ScopeCategoryChoice.ofPerson(declared, chosen, decision);
     if (choice.refusal() == null) {
+      if (choice.category() != null) {
+        // It is stored and audited, so it is checked like every other text, though a pack names it.
+        requireText(choice.category());
+      }
       return choice.category();
     }
     audit.recordIndependently(

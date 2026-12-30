@@ -94,9 +94,13 @@ public final class PackValidator {
       String id = c.path("categoryId").asString("");
       if (!ids.add(id)) {
         issues.add(scopeCategory(id, "is listed twice"));
-      } else if (!names.add(
-          c.path("label").path("en").asString(id).strip().toLowerCase(Locale.ROOT))) {
-        issues.add(scopeCategory(id, "has the name of another one"));
+      } else {
+        String name = c.path("label").path("en").asString(id).strip().toLowerCase(Locale.ROOT);
+        if (name.isEmpty()) {
+          issues.add(scopeCategory(id, "has an empty name"));
+        } else if (!names.add(name)) {
+          issues.add(scopeCategory(id, "has the name of another one"));
+        }
       }
       String decision = c.path("defaultFor").asString("");
       if (decision.isEmpty()) {

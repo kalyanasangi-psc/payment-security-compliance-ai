@@ -233,6 +233,24 @@ class ScopeCategoriesTest extends IntegrationTest {
   }
 
   @Test
+  void aCategoryThatLooksLikeACardNumberIsNotStored() throws Exception {
+    String card = "41111111" + "11111111";
+    world("sds-1", c -> ((ObjectNode) c.path("scopeCategories").get(0)).put("categoryId", card));
+    long before = rows();
+    HttpResponse<String> answer = scope(world.manager, id, "shop", card, "in", "It takes orders.");
+    assertThat(answer.statusCode()).as(answer.body()).isEqualTo(422);
+    assertThat(answer.body()).contains("TEXT_PROHIBITED_DATA").doesNotContain(card);
+    assertThat(rows()).isEqualTo(before);
+    assertThat(
+            Fixtures.count(
+                "SELECT count(*) FROM psc.audit_event WHERE tenant_id = ?"
+                    + " AND details::text LIKE ?",
+                world.tenant.id(),
+                "%" + card + "%"))
+        .isZero();
+  }
+
+  @Test
   void aPackWithoutCategoriesNeedsAndTakesNone() throws Exception {
     world("sds-1", c -> c.remove("scopeCategories"));
     assertThat(categories()).isEmpty();

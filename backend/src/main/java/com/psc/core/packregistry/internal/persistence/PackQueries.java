@@ -279,21 +279,24 @@ public class PackQueries {
             .toList());
   }
 
-  /**
-   * A pack from before the SDK checked it may give two the same name: then the id tells them apart.
-   */
-  static List<PackCatalogue.ScopeCategory> named(List<PackCatalogue.ScopeCategory> all) {
+  /** For a pack from before the SDK checked names: an empty or a repeated one shows the id. */
+  static List<PackCatalogue.ScopeCategory> named(List<PackCatalogue.ScopeCategory> declared) {
+    var all =
+        declared.stream()
+            .map(c -> c.label().isBlank() ? relabelled(c, c.categoryId()) : c)
+            .toList();
     return all.stream()
         .map(c ->
             all.stream().filter(o -> name(o).equals(name(c))).count() == 1
                 ? c
-                : new PackCatalogue.ScopeCategory(
-                    c.categoryId(),
-                    c.label() + " (" + c.categoryId() + ")",
-                    c.decision(),
-                    c.exact(),
-                    c.byDefault()))
+                : relabelled(c, c.label() + " (" + c.categoryId() + ")"))
         .toList();
+  }
+
+  private static PackCatalogue.ScopeCategory relabelled(
+      PackCatalogue.ScopeCategory c, String label) {
+    return new PackCatalogue.ScopeCategory(
+        c.categoryId(), label, c.decision(), c.exact(), c.byDefault());
   }
 
   private static String name(PackCatalogue.ScopeCategory category) {
