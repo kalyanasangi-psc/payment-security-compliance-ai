@@ -25,8 +25,8 @@
 |---|---|
 | Asked for by | The product owner, 2026-12-30 |
 | Result | Target diagram reconciled with the approved decisions (`architecture/TARGET_ARCHITECTURE.svg`, original kept); 113 elements in `review/ARCHITECTURE_CONFORMANCE_MATRIX.csv`; `make docs-check` compares them with files, requirements and backlog |
-| Review | Codex checked every row; its disputes were corrected (6 elements verified instead of 13; backlog item A5) |
-| Open | Approval of the reconciled diagram; five deviations without approval: A1, Z1, Z2, Z5, Z7 |
+| Review | Codex checked every row; its disputes were corrected (5 elements verified instead of 13; backlog item A5) |
+| Open | Approval of the reconciled diagram; six deviations without approval: A1, Z1, Z2, Z3, Z5, Z7 |
 | **Next** | A1, after its plan is approved. M8 (AWS) stays paused |
 
 ### A2 — small gaps found by the coverage assessment
