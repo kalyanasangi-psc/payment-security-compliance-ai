@@ -16,11 +16,11 @@ The product owner decided that the product runs locally first; AWS work is pause
 | M1 | Evidence: upload, scan, accept or reject, requests |
 | M2 | Assessment work: requirements, scope, reviews, passkey approvals |
 | M3 | Findings and reports |
-| M4 | AI assistance |
+| M4 | AI assistance (measured with the real model 2026-12-30) |
 | M5 | Knowledge search, metering, notifications, administration screens |
 | M6 | Automated evidence |
 | M7 | Security testing against a local practice target |
-| M8 | AWS go-live |
+| M8 | AWS go-live (paused) |
 | M9 | Multi-standard, assessor portal, billing |
 
 These local milestones are not the milestones M1–M9 of §2, which stay the commercial ones.

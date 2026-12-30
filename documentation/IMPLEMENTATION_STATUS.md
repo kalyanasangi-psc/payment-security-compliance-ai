@@ -19,14 +19,15 @@
 | 6 | LLD, OpenAPI skeleton, internal tool contracts, security architecture, threat model (`architecture/LLD.md`, `api/openapi-core.yaml` 58 operations, `api/agent-tools.json` + `INTERNAL_TOOL_CONTRACTS.md` 41 tools, `SECURITY_ARCHITECTURE.md`, `THREAT_MODEL.md` 50 threats) | Done (draft, pending independent security review and Checkpoint B). OpenAPI valid against OAS 3.1 meta-schema (Ajv; `$dynamicRef` neutralised, schema objects compiled strictly: 127/127); 222 refs resolve; no tenant parameters; 82 tool schemas compile; all 28 P12-S60 tools covered. |
 | 7 | RTM, roadmap, estimates, risk register, release gates, dev subagent specs, approval decisions (`requirements/REQUIREMENT_TRACEABILITY_MATRIX.csv` + `.md` 2,490/2,490 statements; `planning/` ROADMAP, ESTIMATES, RISK_REGISTER, RELEASE_GATES, TEST_STRATEGY, CUSTOMER_RESPONSIBILITY_MATRIX, DEV_SUBAGENTS, APPROVAL_DECISIONS) | Done (draft). **Checkpoint B package ready. Independent security review done 2026-11-30: 27 findings (1 Critical, 8 High) all resolved in design (`review/SECURITY_REVIEW.md`): ADR-0028…0030 added, 10 ADRs revised, OpenAPI v0.2 (74 operations), 44 agent tools, FRS v0.3 (193), threat model v0.2 (58 threats); re-validated; the five verify items confirmed against AWS docs and LangGraph source (ADR revisions applied). Ready for Checkpoint B decisions.** |
 
-### First measurement of the real AI model
+### Milestone M4 — AI assistance: first measurement of the real model
 
 | Item | Result |
 |---|---|
 | Asked for by | The product owner, 2026-12-30, with invented data and at most $10; $3.18 spent |
-| Result | `claude-opus-5-5`: 45 of 45 held-out examples right, no wrong "satisfied", all 256 quotes valid, none of 6 attacks worked. All targets reached without changing a prompt. Table and limits: `ai-orchestrator/evals/README.md` |
+| Result | `claude-opus-5-5`: 45 of 45 held-out examples right, no wrong "satisfied", all 256 quotes valid, none of 6 attacks worked. All targets reached without changing a prompt. Method, settings, cost and limits: `ai-orchestrator/evals/README.md` |
 | Fixed | The test gave every document the upload date 1 December, also those dated later. Its own test now |
 | Limits | Short, clear examples by the developers, not reviewed by experts (B-02). Chat, scope and applicability suggestions are not measured. This is no release of the AI (gates 9–14) |
+| Milestones | M0–M7 and M9 are complete locally, M4 now with its measurement. **M8 (AWS) stays paused** by decision of the product owner |
 
 ## Blockers
 
@@ -182,7 +183,7 @@ Pre-requisites still open: B-03 launch geography (needed for 1.7), ADR-0014 IaC 
 | Security review | `security-reviewer`, round 1: 0 critical, 1 high (results only the AI set counted as decided), 5 medium, 9 low. Round 2: 0 critical, 0 high, 3 medium, 4 low, two of them rests of the first fixes. Codex, two rounds: 7 points. All fixed or decided in ADR-0025, except that two approvals of a trial at the same moment answer the second with an error. Two points of Codex were not taken over: `If-Match` for the sign-off (the checksum takes its place) and an idempotency key for the declaration (a repeatable PUT) |
 | Limits | Invented standards, qualifications, plans and prices. Operators have no web pages. The traceability matrix still shows the state of phase 0 for all requirements. What is not in M9 stands in the roadmap |
 | Merged | PR #104, `0490835` |
-| **Next** | M9 is complete. The state of every requirement and the backlog: `review/COVERAGE_ASSESSMENT.md` (2026-12-30). M8 (AWS) when the owner decides |
+| **Next** | M9 is complete. The state of every requirement and the backlog: `review/COVERAGE_ASSESSMENT.md` (2026-12-30). M8 (AWS) stays paused |
 
 ### Milestone M7 — Security testing, part 2 (running, stopping, results): **Merged 2026-12-30 (PR #102, `dab2756`)**
 
@@ -281,7 +282,7 @@ Pre-requisites still open: B-03 launch geography (needed for 1.7), ADR-0014 IaC 
 | Portal and start | "AI help" with progress, stop and cost; suggestion beside its passage; both opinions on the requirement and in the review; `make local` starts the AI service with a simulated model |
 | Tests | `test_reading_and_quotes.py`, `test_outgoing_data.py`, `AiSuggestionsTest`, `Ai.test.tsx`; injection and leakage gates now with evidence text; `make local-check` runs the AI in the browser. Deliberate faults (quote not checked, limit ignored, real provider in production, AI conclusion without a person) each turned a test red |
 | Security review | `security-reviewer`: 0 critical, 0 high, 2 medium, 5 low; all fixed. M1: conclusions name the evidence versions and the finding they are about, checked by Core. M2: quotes are whole words of a minimum length and required for every conclusion. L1: every request to the provider is reserved. L2: no measure from a refused draft. L3: only Core gets the token signing key. L4: no proxy from the environment. L5: repeated reports of model calls are limited and audited |
-| Limits | **Quality with the real model is not measured yet**: `make ai-eval` waits for the owner's key. Two dates side by side can look like a card number and are then cut out of the evidence. No scans or pictures. Prompts and answers are not kept |
+| Limits | Quality with the real model was measured later, on 2026-12-30 (entry above). Two dates side by side can look like a card number and are then cut out of the evidence. No scans or pictures. Prompts and answers are not kept |
 | **Next** | The measurement; part 2 above |
 
 ### Milestone M3 — Results, part 2 (reports): **Merged 2026-12-28 (PR #94, `dc81cd2`)**
