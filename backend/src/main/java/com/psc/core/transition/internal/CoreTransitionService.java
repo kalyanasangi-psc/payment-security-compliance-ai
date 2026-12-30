@@ -5,6 +5,7 @@ import com.psc.core.transition.CoreTransitions;
 import com.psc.core.transition.Dimension;
 import com.psc.core.transition.EvidenceFacts;
 import com.psc.core.transition.MeasureTransitions;
+import com.psc.core.transition.TestingTransitions;
 import com.psc.core.transition.VersionLookup.VersionContext;
 import com.psc.core.transition.internal.guard.CurrentStatus;
 import com.psc.core.transition.internal.guard.Proposal;
@@ -23,7 +24,7 @@ import org.springframework.transaction.annotation.Transactional;
  * TransitionService}.
  */
 @Service
-class CoreTransitionService implements CoreTransitions, MeasureTransitions {
+class CoreTransitionService implements CoreTransitions, TestingTransitions, MeasureTransitions {
 
   /** Collection values that accepted evidence moves forward. */
   private static final Set<String> BEFORE_COLLECTION = Set.of("not_requested", "requested");
@@ -125,6 +126,27 @@ class CoreTransitionService implements CoreTransitions, MeasureTransitions {
             null,
             List.of(),
             false),
+        current.rowVersion(),
+        null);
+    return true;
+  }
+
+  @Override
+  @Transactional(propagation = Propagation.MANDATORY)
+  public boolean recordTesting(
+      VersionContext version, String requirementId, String value, String reason) {
+    lock(version, requirementId);
+    CurrentStatus current =
+        store.read(version.versionId(), requirementId).orElseThrow(ApiException::notFound);
+    if (value.equals(current.testing())) {
+      return false;
+    }
+    transitions.propose(
+        "recordTesting",
+        version,
+        requirementId,
+        new Proposal(
+            Dimension.TESTING, value, reason, List.of(), Source.CORE, null, List.of(), false),
         current.rowVersion(),
         null);
     return true;

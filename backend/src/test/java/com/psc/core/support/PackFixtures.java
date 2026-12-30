@@ -72,6 +72,53 @@ public final class PackFixtures {
    * tests are about the first one and complete an assessment without that.
    */
   public static PackContent firstChapter(PackContent pack) {
+    return withoutTests(firstChapterWithTests(pack));
+  }
+
+  /** The pack asks for no security test. */
+  private static PackContent withoutTests(PackContent pack) {
+    Map<String, JsonNode> files = new HashMap<>(pack.files());
+    files.remove("test-definitions.json");
+    return edit(
+        new PackContent(files),
+        "manifest.json",
+        manifest -> {
+          ((ObjectNode) manifest.path("contents")).remove("testDefinitions");
+          return manifest;
+        });
+  }
+
+  /**
+   * The first chapter, whose requirement SDS-1.1 needs a test that the platform's own tool can run
+   * (with an attacking profile next to the harmless one), and SDS-1.2 one that attacks.
+   */
+  public static PackContent testable(PackContent pack) {
+    return edit(
+        firstChapterWithTests(pack),
+        "test-definitions.json",
+        file -> {
+          var tests = (tools.jackson.databind.node.ArrayNode) file.path("tests");
+          ObjectNode tls = (ObjectNode) tests.get(0);
+          ((tools.jackson.databind.node.ArrayNode) tls.path("supportedTools")).add("psc-web-check");
+          ((tools.jackson.databind.node.ArrayNode) tls.path("approvedProfiles"))
+              .addObject()
+              .put("profileId", "tls-hard")
+              .put("intrusive", true)
+              .put("maxRatePerSecond", 5);
+          ObjectNode attack = tls.deepCopy();
+          attack.put("testId", "SDS-T-ATTACK");
+          attack.put("safetyClass", "intrusive");
+          ((tools.jackson.databind.node.ArrayNode) attack.path("approvalRequirements"))
+              .add("platform_testing_operations");
+          ((tools.jackson.databind.node.ArrayNode) attack.path("applicableRequirements"))
+              .removeAll()
+              .add("SDS-1.2");
+          tests.add(attack);
+          return file;
+        });
+  }
+
+  private static PackContent firstChapterWithTests(PackContent pack) {
     Map<String, JsonNode> files = new HashMap<>(pack.files());
     files.keySet().removeIf(path -> path.matches("rules/[a-z]+-2\\.\\d\\.json"));
     PackContent first =

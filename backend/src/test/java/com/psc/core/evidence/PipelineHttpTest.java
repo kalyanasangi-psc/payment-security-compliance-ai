@@ -40,6 +40,10 @@ abstract class PipelineHttpTest extends IntegrationTest {
   // A scanner certificate revoked in the pipeline CA's CRL (1.7 L4).
   static final TestCa.Issued REVOKED_SCANNER = CA.client(SCANNER);
   static final Path STORES = stores();
+  // The practice website, as far as Core sees it: the files that prove control.
+  static final Map<String, com.sun.net.httpserver.HttpHandler> PRACTICE_SITE =
+      new java.util.concurrent.ConcurrentHashMap<>();
+  static final int PRACTICE_PORT = practiceSite();
 
   @DynamicPropertySource
   static void pipeline(DynamicPropertyRegistry registry) {
@@ -54,7 +58,42 @@ abstract class PipelineHttpTest extends IntegrationTest {
     registry.add("psc.pipeline.subjects.sweeper", () -> SWEEPER);
     registry.add("psc.pipeline.subjects.collector", () -> COLLECTOR);
     registry.add("psc.collection.practice.github", () -> PRACTICE_GITHUB);
+    registry.add("psc.testing.practice-port", () -> Integer.toString(PRACTICE_PORT));
     registry.add("psc.pipeline.crl", () -> STORES.resolve("pipeline.crl").toString());
+  }
+
+  private static int practiceSite() {
+    try {
+      var server =
+          com.sun.net.httpserver.HttpServer.create(
+              new java.net.InetSocketAddress(java.net.InetAddress.getLoopbackAddress(), 0), 0);
+      server.setExecutor(java.util.concurrent.Executors.newVirtualThreadPerTaskExecutor());
+      server.createContext(
+          "/",
+          exchange -> {
+            var page = PRACTICE_SITE.get(exchange.getRequestURI().getPath());
+            if (page == null) {
+              exchange.sendResponseHeaders(404, -1);
+              exchange.close();
+            } else {
+              page.handle(exchange);
+            }
+          });
+      server.start();
+      return server.getAddress().getPort();
+    } catch (IOException e) {
+      throw new UncheckedIOException(e);
+    }
+  }
+
+  static com.sun.net.httpserver.HttpHandler page(int status, String body) {
+    return exchange -> {
+      byte[] bytes = body.getBytes(java.nio.charset.StandardCharsets.UTF_8);
+      exchange.sendResponseHeaders(status, bytes.length);
+      try (var out = exchange.getResponseBody()) {
+        out.write(bytes);
+      }
+    };
   }
 
   static Path stores() {

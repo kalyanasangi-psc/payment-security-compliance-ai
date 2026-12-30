@@ -133,8 +133,12 @@ export function remove(path: string, headers: Record<string, string>): Promise<v
 }
 
 /** Sets something that can be repeated without harm. */
-export function put<T = undefined>(path: string, body: unknown = {}): Promise<T> {
-  return change<T>("PUT", path, body, {});
+export function put<T = undefined>(
+  path: string,
+  body: unknown = {},
+  headers: Record<string, string> = {},
+): Promise<T> {
+  return change<T>("PUT", path, body, headers);
 }
 
 /** Changes what was read with `etag`; Core refuses it (412) if someone else changed it since. */

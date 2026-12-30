@@ -297,6 +297,33 @@ class PackValidatorTest {
     assertThat(codes(oneApprover)).contains("APPROVERS");
   }
 
+  /** A heading has no status, so the test would be needed by nothing. */
+  @Test
+  void aTestForAHeadingIsRefused() throws Exception {
+    String heading =
+        sds1.files()
+            .get("catalogue.json")
+            .path("requirements")
+            .valueStream()
+            .filter(r -> !r.path("assessable").asBoolean(true))
+            .findFirst()
+            .orElseThrow()
+            .path("requirementId")
+            .asString();
+    assertThat(
+            codes(
+                TestPacks.edit(
+                    sds1,
+                    "test-definitions.json",
+                    d -> {
+                      ((ObjectNode) d.path("tests").get(0))
+                          .putArray("applicableRequirements")
+                          .add(heading);
+                      return d;
+                    })))
+        .contains("NOT_ASSESSABLE");
+  }
+
   @Test
   void crossReferencesAreChecked() throws Exception {
     assertThat(

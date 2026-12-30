@@ -53,8 +53,8 @@ Spring Boot 3 / Java 21, Spring Modulith-style modules. Modules communicate thro
 | validation | Sufficiency and freshness evaluation, contradiction records | `ValidationService` | — | (validation results) |
 | verification | Verification records, escalation | `VerificationService` | — | verification_result |
 | findings-remediation (package `findings`) | Gaps (computed from the statuses), remediation; security findings from M7 | `Remediations`; implements the port `ClosureEvidence` | `remediation.completed` | compliance_finding, security_finding, remediation |
-| test-catalogue / tool-registry | Reference data for tests and tools | `TestCatalogue` | — | security_test_definition, security_tool |
-| test-planning | Plans, ownership proofs | `TestPlanningService` | — | security_test_plan, target_ownership_proof |
+| test-catalogue / tool-registry (package `testcatalogue`) | The tests of the pinned pack, joined with the tools that are switched on | `TestCatalogue` | — | security_tool (the tests are artefacts of the pack) |
+| test-planning (package `testing`) | Needed and blocked tests, plans, ownership proofs, permissions and the stop (ADR-0022 amendment 1) | implements the ports `TestPreparation` and `TestRecords`, and the review kind `test_plan_approval` | — | security_test_plan, security_test_plan_revision, security_test_block, target_ownership_proof, security_test_authorization |
 | review-approval | Review queue, approvals (three kinds), SoD | `ReviewService` | `approval.granted` | human_review, approval |
 | reporting | Reports as fixed copies of the results; writes PDF, Excel and JSON from them (ADR-0023 amendment 1) | implements the port `DraftReports` | — | report |
 | continuous | Event intake, impact analysis, migration proposals | `ContinuousService` | — | (impact records) |
@@ -98,7 +98,7 @@ propose(assessmentVersionId, requirementId, dimension, proposedValue, basis, act
 | G11 Remediation closure needs validated closure evidence + reviewer | remediation → closed | ESCALATE |
 | G12 Assessment completion: coverage complete, no conditional applicability, no pending approvals, no pack advisory | lifecycle → approved_readiness | REJECT with blocking list |
 | G13 Restricted vocabulary in rationale ("certified", "PCI compliant") | any free text | REJECT |
-| G14 A requirement whose required test is `blocked` cannot be Satisfied; `blocked` findings must reference a Core-recorded blocked test; the testing dimension is written only by Core | finding, testing | REJECT |
+| G14 A requirement whose required test is `blocked` or not done yet cannot be Satisfied (G12 checks this again at completion); `blocked` findings must reference a Core-recorded blocked test; the testing dimension is written only by Core | finding, testing | REJECT |
 | G15 SoD: acceptor is not the run initiator, proposal author, or uploader/collector of cited evidence (ADR-0018 rev 3) | acceptance, approvals | REJECT |
 | G16 AI conclusion needs review: an AI-sourced finding of satisfied, not satisfied or not applicable that the other guards allow is escalated to `assessor_review_required` with a finding-acceptance review; an assessor's approval applies the escalated value (increment 1.6a, ADR-0018 amendment 1) | finding (AI source) | ESCALATE |
 

@@ -606,6 +606,40 @@ async function administered(browser, admin) {
   return guest;
 }
 
+/** Which security tests are needed is shown; two administrators name who may sign for them. */
+async function testsPrepared(browser, manager, admin) {
+  await openAssessment(manager);
+  await press(manager, link(manager, "Tests"));
+  // The sample's requirement for a test does not apply here; the page says so instead of hiding it.
+  await manager.getByText("This assessment needs no security test.").waitFor();
+  await press(manager, button(manager, "Show also the 1 not needed"));
+  await manager.getByText("SDS-1.1", { exact: false }).first().waitFor();
+  await manager.getByText("There is no plan yet.").waitFor();
+  await accessible(manager, "tests");
+  expect((await button(manager, "Plan the tests").count()) === 0, "a test that is not needed is shown as such, and cannot be planned");
+
+  const security = await signIn(browser, "blue-river", "security"); // the first sign-in makes the membership
+  const second = await signIn(browser, "blue-river", "admin2");
+  await addPasskey(second);
+  const name = "security@blue-river.example.test";
+  for (const [page, says] of [[admin, `${name} was proposed.`], [second, `${name} may now sign`]]) {
+    await press(page, link(page, "Administration"));
+    await press(page, link(page, "People"));
+    await press(page, button(page, `Test signatory: ${name}`));
+    await accessible(page, "name a testing signatory");
+    await press(page, button(page, "Confirm with your passkey"));
+    await page.getByRole("status").filter({ hasText: says }).waitFor();
+  }
+  expect(true, "two administrators name who signs for security tests, each with a passkey");
+  await openAssessment(security);
+  await press(security, link(security, "Tests"));
+  await press(security, button(security, "Stop everything…"));
+  await press(security, button(security, "Stop all tests of the company"));
+  await security.getByText("Stopped. Permissions ended: 0.").waitFor();
+  expect(true, "stopping everything needs no passkey");
+  return [security, second];
+}
+
 /** What was uploaded is found by its words, guidance apart from it, and the use is shown. */
 async function searched(page) {
   await link(page, "Search").click();
@@ -814,8 +848,9 @@ try {
   const answers = [await status(manager), await status(other)];
   // 403: the sample company 2 has an administrator only. ReportsTest checks its other roles (404).
   expect(answers.join() === "200,403", `nor any report or its file (company 1, company 2: ${answers.join()})`);
+  const testers = await testsPrepared(browser, manager, collector);
   const guest = await administered(browser, other);
-  const problems = [guest, collector, contributor, manager, ...approvers].flatMap((page) => page.problems);
+  const problems = [guest, ...testers, collector, contributor, manager, ...approvers].flatMap((page) => page.problems);
   expect(problems.length === 0, `no error in the browser's console ${problems.join("; ")}`);
 } catch (failure) {
   // The data is invented, so the pages may be shown.

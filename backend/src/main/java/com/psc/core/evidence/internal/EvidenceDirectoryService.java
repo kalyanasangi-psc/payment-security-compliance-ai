@@ -23,4 +23,10 @@ class EvidenceDirectoryService implements EvidenceDirectory {
   public List<Item> accepted(UUID versionId) {
     return store.accepted(versionId);
   }
+
+  @Override
+  @Transactional(propagation = Propagation.MANDATORY)
+  public java.util.Optional<HandedIn> acceptedUpload(UUID versionId, UUID uploadId) {
+    return store.acceptedUpload(versionId, uploadId);
+  }
 }

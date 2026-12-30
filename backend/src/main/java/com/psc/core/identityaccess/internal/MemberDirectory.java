@@ -4,6 +4,7 @@ import com.psc.core.identityaccess.Members;
 import com.psc.core.identityaccess.internal.persistence.IdentityRepository;
 import com.psc.core.identityaccess.internal.persistence.IdentityRepository.MembershipRef;
 import com.psc.core.identityaccess.internal.persistence.RecoveryStore;
+import com.psc.core.identityaccess.internal.persistence.SignatoryStore;
 import com.psc.core.shared.security.Role;
 import java.util.List;
 import java.util.Map;
@@ -21,9 +22,12 @@ class MemberDirectory implements Members {
 
   private final IdentityRepository repository;
   private final RecoveryStore recoveries;
+  private final SignatoryStore signatories;
 
-  MemberDirectory(IdentityRepository repository, RecoveryStore recoveries) {
+  MemberDirectory(
+      IdentityRepository repository, RecoveryStore recoveries, SignatoryStore signatories) {
     this.repository = repository;
+    this.signatories = signatories;
     this.recoveries = recoveries;
   }
 
@@ -37,6 +41,12 @@ class MemberDirectory implements Members {
   @Transactional(propagation = Propagation.MANDATORY)
   public Map<UUID, String> emails(Set<UUID> userIds) {
     return userIds.isEmpty() ? Map.of() : repository.emails(userIds);
+  }
+
+  @Override
+  @Transactional(propagation = Propagation.MANDATORY)
+  public Set<UUID> samePeople(Set<UUID> userIds) {
+    return repository.samePeople(userIds);
   }
 
   @Override
@@ -64,6 +74,16 @@ class MemberDirectory implements Members {
         .byId(recoveryRequestId)
         .filter(r -> "pending".equals(r.status()))
         .map(RecoveryStore.Request::userId);
+  }
+
+  @Override
+  @Transactional(propagation = Propagation.MANDATORY)
+  public boolean testingSignatory(UUID userId) {
+    return repository
+            .activeMembershipOfUser(userId)
+            .filter(m -> m.tenantWide() && TestingSignatories.maySign(m.roles()))
+            .isPresent()
+        && signatories.live().stream().anyMatch(s -> s.confirmed() && s.userId().equals(userId));
   }
 
   private static Member member(UUID userId, MembershipRef m) {

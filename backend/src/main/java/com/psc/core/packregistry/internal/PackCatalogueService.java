@@ -123,6 +123,13 @@ class PackCatalogueService implements PackCatalogue {
 
   @Override
   @Transactional(propagation = Propagation.MANDATORY)
+  public List<TestDefinition> testDefinitions(UUID packVersionId) {
+    integrity.require(packVersionId);
+    return queries.testDefinitions(packVersionId);
+  }
+
+  @Override
+  @Transactional(propagation = Propagation.MANDATORY)
   public DiscoveryQuestions discovery(UUID packVersionId) {
     integrity.require(packVersionId);
     return queries.discovery(packVersionId);

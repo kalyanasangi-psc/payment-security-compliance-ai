@@ -13,12 +13,12 @@ import { encodeId } from "./ids";
 type Detail = Schemas["ReviewDetail"];
 
 // Values of these are codes of the API; all others are names or text and stay as they are written.
-const CODES = ["ai_opinion", "category", "cause", "evidence_state", "rules_state", "trust_level", "source", "decision", "dimension", "environment_kind", "facts_state", "previous_value", "proposed_value", "proof_state", "retest_required", "report_type", "results_since"];
+const CODES = ["ai_opinion", "category", "cause", "evidence_state", "rules_state", "trust_level", "source", "decision", "dimension", "environment_kind", "facts_state", "previous_value", "proposed_value", "proof_state", "retest_required", "report_type", "results_since", "plan_since"];
 
 /** Shown in another way, or not worth showing. */
 const HIDDEN = ["measure"];
 
-const TIMES = ["measure_opened", "created_at"];
+const TIMES = ["measure_opened", "created_at", "not_before", "not_after", "signed_at", "document_at", "valid_until"];
 
 const NAMED_AFTER_ASSESSMENT = ["profile_confirmation", "migration_approval"];
 
@@ -78,6 +78,12 @@ export function Review() {
               {measure && (
                 <p>
                   <Link to={`${base}/measures/${encodeId(measure.value)}`}>See the measure and its history</Link>
+                </p>
+              )}
+              {task.kind === "test_plan_approval" && (
+                <p>
+                  By approving you permit exactly this plan. Any change of it needs a new signature and a new approval.{" "}
+                  <Link to={`${base}/tests`}>See the tests and the plan</Link>
                 </p>
               )}
               {task.kind === "report_approval" && (

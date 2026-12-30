@@ -240,6 +240,25 @@ public enum Action {
   DELETE_COLLECTION_PLAN("deleteCollectionPlan", Access.ROLES, Roles.COLLECTORS, false),
   START_COLLECTION("startCollection", Access.ROLES, Roles.COLLECTORS, false),
   LIST_COLLECTION_JOBS("listCollectionJobs", Access.ROLES, Roles.CONNECTION_READERS, false),
+  // M7: security tests (ADR-0022). Starting takes a signature and a second person; stopping takes
+  // neither. The decision about a signed plan is decideReview.
+  DESIGNATE_TESTING_SIGNATORY("designateTestingSignatory", Access.ROLES, Set.of(ORG_ADMIN), true),
+  LIST_REQUIRED_TESTS("listRequiredTests", Access.ROLES, Roles.TEST_READERS, false),
+  SET_TEST_BLOCKED("setTestBlocked", Access.ROLES, Roles.TEST_PLANNERS, false),
+  LIST_TEST_PLANS("listTestPlans", Access.ROLES, Roles.TEST_READERS, false),
+  GET_TEST_PLAN("getTestPlan", Access.ROLES, Roles.TEST_READERS, false),
+  CREATE_TEST_PLAN("createTestPlan", Access.ROLES, Roles.TEST_PLANNERS, false),
+  UPDATE_TEST_PLAN("updateTestPlan", Access.ROLES, Roles.TEST_PLANNERS, false),
+  START_OWNERSHIP_PROOF("startOwnershipProof", Access.ROLES, Roles.TEST_PLANNERS, false),
+  VERIFY_OWNERSHIP_PROOF("verifyOwnershipProof", Access.ROLES, Roles.TEST_PLANNERS, false),
+  SIGN_TEST_AUTHORIZATION(
+      "signTestAuthorization", Access.ROLES, Set.of(ORG_ADMIN, SECURITY_MANAGER), true),
+  REVOKE_TEST_AUTHORIZATION("revokeTestAuthorization", Access.ROLES, Roles.TEST_STOPPERS, false),
+  EMERGENCY_STOP_TENANT_TESTING(
+      "emergencyStopTenantTesting",
+      Access.ROLES,
+      Set.of(ORG_ADMIN, COMPLIANCE_MANAGER, SECURITY_MANAGER),
+      false),
   // M3: reports, a fixed copy of the results (ADR-0023 amendment 1).
   GENERATE_REPORT(
       "generateReport",
@@ -383,6 +402,30 @@ public enum Action {
             Role.INTERNAL_ASSESSOR,
             Role.EXTERNAL_ASSESSOR,
             Role.READONLY_AUDITOR);
+
+    static final Set<Role> TEST_READERS =
+        EnumSet.of(
+            Role.ORG_ADMIN,
+            Role.COMPLIANCE_MANAGER,
+            Role.SECURITY_MANAGER,
+            Role.PRODUCT_OWNER,
+            Role.SECURITY_TESTER,
+            Role.INTERNAL_ASSESSOR,
+            Role.EXTERNAL_ASSESSOR,
+            Role.READONLY_AUDITOR);
+
+    static final Set<Role> TEST_PLANNERS =
+        EnumSet.of(Role.COMPLIANCE_MANAGER, Role.SECURITY_MANAGER, Role.SECURITY_TESTER);
+
+    /** Everybody who sees the tests of their own company; guests and auditors only read. */
+    static final Set<Role> TEST_STOPPERS =
+        EnumSet.of(
+            Role.ORG_ADMIN,
+            Role.COMPLIANCE_MANAGER,
+            Role.SECURITY_MANAGER,
+            Role.PRODUCT_OWNER,
+            Role.SECURITY_TESTER,
+            Role.INTERNAL_ASSESSOR);
 
     /** Who speaks for the customer about its environment. */
     static final Set<Role> FACT_GIVERS =

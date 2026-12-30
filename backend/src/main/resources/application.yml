@@ -229,6 +229,11 @@ psc:
     practice:
       github: ${PSC_COLLECTION_PRACTICE_GITHUB:}
       jenkins: ${PSC_COLLECTION_PRACTICE_JENKINS:}
+  # Security tests (V37, ADR-0022 amendment 1). Off: nothing can be planned or permitted; stopping still works.
+  # The practice website of this machine is the only target; 0: there is none. No setting adds another one.
+  testing:
+    enabled: ${PSC_TESTING_ENABLED:true}
+    practice-port: ${PSC_TESTING_PRACTICE_PORT:0}
   # Evidence that never became searchable is announced again (V34).
   search:
     sweep-initial-delay: ${PSC_SEARCH_SWEEP_INITIAL_DELAY:PT5M}

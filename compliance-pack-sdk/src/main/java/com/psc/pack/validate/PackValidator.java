@@ -567,6 +567,14 @@ public final class PackValidator {
       }
       for (JsonNode t : pack.files().get(e.getKey()).path("tests")) {
         for (JsonNode r : t.path("applicableRequirements")) {
+          JsonNode named = requirements.get(r.asString(""));
+          if (named != null && !named.path("assessable").asBoolean(true)) {
+            issues.add(
+                Issue.of(
+                    "NOT_ASSESSABLE",
+                    e.getKey(),
+                    r.asString("") + " is a heading, not a requirement"));
+          }
           if (!requirements.containsKey(r.asString(""))) {
             issues.add(
                 Issue.of(

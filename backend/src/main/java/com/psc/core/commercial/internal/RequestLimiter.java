@@ -14,6 +14,7 @@ import java.time.Clock;
 import java.time.LocalTime;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Component;
@@ -27,6 +28,10 @@ import org.springframework.web.servlet.HandlerInterceptor;
  */
 @Component
 class RequestLimiter implements HandlerInterceptor {
+
+  /** Stopping security tests must always work (ADR-0022). */
+  private static final Set<String> NEVER_REFUSED =
+      Set.of("revokeTestAuthorization", "emergencyStopTenantTesting");
 
   private final QuotaStore store;
   private final Limits limits;
@@ -44,9 +49,11 @@ class RequestLimiter implements HandlerInterceptor {
   public boolean preHandle(
       HttpServletRequest request, HttpServletResponse response, Object handler) {
     Optional<UUID> user = TenantContextHolder.current().flatMap(TenantContext::userId);
-    if (user.isEmpty()
-        || !(handler instanceof HandlerMethod method)
-        || method.getMethodAnnotation(Authz.class) == null) {
+    if (user.isEmpty() || !(handler instanceof HandlerMethod method)) {
+      return true;
+    }
+    Authz authz = method.getMethodAnnotation(Authz.class);
+    if (authz == null || NEVER_REFUSED.contains(authz.value())) {
       return true;
     }
     Requests counted = store.countRequest(user.get());

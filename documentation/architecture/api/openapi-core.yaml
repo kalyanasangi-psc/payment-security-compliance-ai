@@ -399,12 +399,29 @@ paths:
       tags: [tenancy]
       operationId: designateTestingSignatory
       x-authz: { action: designateTestingSignatory, resource: memberships, listener: customer, scope: active-tenant + membership scope, stepUp: true, sod: 'two different tenant administrators' }
-      description: Requires two different tenant administrators (second call completes the designation) and step-up (ADR-0022).
+      description: >-
+        Requires two different tenant administrators (the second call completes the designation) and step-up; neither
+        names themself. For administrators and security managers with access to the whole company (ADR-0022).
       parameters: [ { $ref: '#/components/parameters/IdempotencyKey' }, { $ref: '#/components/parameters/StepUpAssertion' } , { $ref: '#/components/parameters/CsrfToken' } ]
-      requestBody: { $ref: '#/components/requestBodies/Decision' }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [decision]
+              properties:
+                decision: { enum: [approve, reject], description: approve names the member or confirms the naming; reject withdraws it }
+              additionalProperties: false
       responses:
-        '202': { $ref: '#/components/responses/AcceptedForReview' }
+        '200':
+          description: The state of the designation
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TestingSignatory' }
         '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
   /support-access-requests:
     get:
       tags: [tenancy]
@@ -738,7 +755,7 @@ paths:
       tags: [assessments]
       operationId: requestCompletion
       x-authz: { action: requestCompletion, resource: assessments, listener: customer, scope: active-tenant + membership scope, stepUp: true, sod: 'none' }
-      description: Returns the blocking-conditions list until coverage, applicability and approvals are complete (FR-ASM-07, guard G12). If-Match carries the assessment ETag. With resultsFingerprint (from getAssessmentProgress) Core refuses the completion if any result changed since it was shown (409 RESULTS_CHANGED). Accepted evidence that nobody has read (unreadEvidence of getAssessmentProgress) needs an explicit confirmation (409 UNREAD_EVIDENCE).
+      description: Returns the blocking-conditions list until coverage, applicability and approvals are complete (FR-ASM-07, guard G12). If-Match carries the assessment ETag. With resultsFingerprint (from getAssessmentProgress) Core refuses the completion if any result changed since it was shown (409 RESULTS_CHANGED). Accepted evidence that nobody has read (unreadEvidence of getAssessmentProgress) needs an explicit confirmation (409 UNREAD_EVIDENCE). 409 TESTS_CHANGED when which security tests are needed has changed; going back to collection shows it.
       parameters: [ { $ref: '#/components/parameters/IdempotencyKey' } , { $ref: '#/components/parameters/StepUpAssertion' } , { $ref: '#/components/parameters/IfMatch' } , { $ref: '#/components/parameters/CsrfToken' } ]
       requestBody:
         required: false
@@ -1762,6 +1779,50 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/CollectionJobPage' }
         '404': { $ref: '#/components/responses/NotFound' }
+  /assessments/{assessmentId}/required-tests:
+    parameters: [ { $ref: '#/components/parameters/AssessmentId' } ]
+    get:
+      tags: [testing]
+      operationId: listRequiredTests
+      x-authz: { action: listRequiredTests, resource: assessments, listener: customer, scope: active-tenant + membership scope, stepUp: false, sod: 'none' }
+      description: Every test the pinned pack asks for in the current version, whether it can be done and where it stands (FR-TEST-01).
+      responses:
+        '200':
+          description: Tests in the order of the pack
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RequiredTests' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /assessments/{assessmentId}/required-tests/{testId}/block:
+    parameters: [ { $ref: '#/components/parameters/AssessmentId' }, { $ref: '#/components/parameters/TestId' } ]
+    put:
+      tags: [testing]
+      operationId: setTestBlocked
+      x-authz: { action: setTestBlocked, resource: assessments, listener: customer, scope: active-tenant + membership scope, stepUp: false, sod: 'none' }
+      description: Records that a test cannot be done, or that it can again. A blocked test never counts as done and ends the permission of a plan that contains it.
+      parameters: [ { $ref: '#/components/parameters/CsrfToken' } ]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [blocked]
+              properties:
+                blocked: { type: boolean }
+                reasonCode: { enum: [no_access, no_authorization, other], description: With blocked = true }
+                reason: { type: string, minLength: 10, maxLength: 1000, description: With blocked = true }
+              additionalProperties: false
+      responses:
+        '200':
+          description: The test
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RequiredTest' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/GuardrailRejected' }
   /assessments/{assessmentId}/test-plans:
     parameters: [ { $ref: '#/components/parameters/AssessmentId' } ]
     get:
@@ -1770,12 +1831,30 @@ paths:
       x-authz: { action: listTestPlans, resource: assessments, listener: customer, scope: active-tenant + membership scope, stepUp: false, sod: 'none' }
       responses:
         '200':
-          description: Test plans
+          description: The test plan of the current version, or an empty list
           content:
             application/json:
               schema:
                 type: array
                 items: { $ref: '#/components/schemas/TestPlan' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    post:
+      tags: [testing]
+      operationId: createTestPlan
+      x-authz: { action: createTestPlan, resource: assessments, listener: customer, scope: active-tenant + membership scope, stepUp: false, sod: 'none' }
+      description: One plan per assessment version. Targets outside the approved practice target and attacking profiles are refused (ADR-0022 amendment 1).
+      parameters: [ { $ref: '#/components/parameters/IdempotencyKey' }, { $ref: '#/components/parameters/CsrfToken' } ]
+      requestBody: { $ref: '#/components/requestBodies/TestPlanContent' }
+      responses:
+        '201':
+          description: The plan
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TestPlan' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/GuardrailRejected' }
   /test-plans/{testPlanId}:
     parameters: [ { $ref: '#/components/parameters/TestPlanId' } ]
     get:
@@ -1784,17 +1863,36 @@ paths:
       x-authz: { action: getTestPlan, resource: test-plans, listener: customer, scope: active-tenant + membership scope, stepUp: false, sod: 'none' }
       responses:
         '200':
-          description: Test plan with targets, profiles, proofs and approvals
+          description: Test plan with targets, profiles, proofs and permission
           content:
             application/json:
               schema: { $ref: '#/components/schemas/TestPlan' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    put:
+      tags: [testing]
+      operationId: updateTestPlan
+      x-authz: { action: updateTestPlan, resource: test-plans, listener: customer, scope: active-tenant + membership scope, stepUp: false, sod: 'none' }
+      description: Writes the next revision. The signature and the approval of the earlier one end.
+      parameters: [ { $ref: '#/components/parameters/IfMatch' }, { $ref: '#/components/parameters/CsrfToken' } ]
+      requestBody: { $ref: '#/components/requestBodies/TestPlanContent' }
+      responses:
+        '200':
+          description: The plan
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TestPlan' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '412': { $ref: '#/components/responses/PreconditionFailed' }
+        '422': { $ref: '#/components/responses/GuardrailRejected' }
   /test-plans/{testPlanId}/ownership-proofs:
     parameters: [ { $ref: '#/components/parameters/TestPlanId' } ]
     post:
       tags: [testing]
       operationId: startOwnershipProof
       x-authz: { action: startOwnershipProof, resource: test-plans, listener: customer, scope: active-tenant + membership scope, stepUp: false, sod: 'none' }
-      description: Starts a proof per target type (DNS TXT, HTTP file, linked AWS account, RDAP + letter) (ADR-0022).
+      description: Starts a proof of control over a target of the plan. Only http_file is offered so far; the other methods are refused (ADR-0022 amendment 1).
       parameters: [ { $ref: '#/components/parameters/IdempotencyKey' } , { $ref: '#/components/parameters/CsrfToken' } ]
       requestBody:
         required: true
@@ -1808,35 +1906,42 @@ paths:
                 method: { enum: [dns_txt, http_file, aws_account_link, rdap_and_letter, third_party_authorization] }
               additionalProperties: false
       responses:
-        '403': { $ref: '#/components/responses/Forbidden' }
-        '404': { $ref: '#/components/responses/NotFound' }
         '201':
           description: Challenge issued
           content:
             application/json:
               schema: { $ref: '#/components/schemas/OwnershipProof' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
   /ownership-proofs/{ownershipProofId}/verification:
     parameters: [ { $ref: '#/components/parameters/OwnershipProofId' } ]
     post:
       tags: [testing]
       operationId: verifyOwnershipProof
       x-authz: { action: verifyOwnershipProof, resource: ownership-proofs, listener: customer, scope: active-tenant + membership scope, stepUp: false, sod: 'none' }
-      parameters: [ { $ref: '#/components/parameters/IdempotencyKey' } , { $ref: '#/components/parameters/CsrfToken' } ]
+      description: Fetches the file from the target. No redirect is followed.
+      parameters: [ { $ref: '#/components/parameters/CsrfToken' } ]
       responses:
-        '403': { $ref: '#/components/responses/Forbidden' }
-        '404': { $ref: '#/components/responses/NotFound' }
         '200':
           description: Result
           content:
             application/json:
               schema: { $ref: '#/components/schemas/OwnershipProof' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
   /test-plans/{testPlanId}/authorizations:
     parameters: [ { $ref: '#/components/parameters/TestPlanId' } ]
     post:
       tags: [testing]
       operationId: signTestAuthorization
-      x-authz: { action: signTestAuthorization, resource: test-plans, listener: customer, scope: active-tenant + membership scope, stepUp: true, sod: 'designated testing signatory; not the plan author' }
-      description: Testing signatory signs over the server-computed planDigest (tests, targets, profiles, windows, limits); Core hashes the uploaded signed document itself. WebAuthn step-up bound to planDigest (ADR-0022, ADR-0028).
+      x-authz: { action: signTestAuthorization, resource: test-plans, listener: customer, scope: active-tenant + membership scope, stepUp: true, sod: 'designated testing signatory; not a plan author' }
+      description: >-
+        The testing signatory signs over the planDigest Core computed (tests, tools, profiles, targets, window, limits);
+        Core uses the checksum it recorded for the uploaded document. The signature raises a review of kind
+        test_plan_approval, which a third person decides with decideReview (ADR-0022, ADR-0028).
       parameters: [ { $ref: '#/components/parameters/IdempotencyKey' }, { $ref: '#/components/parameters/StepUpAssertion' }, { $ref: '#/components/parameters/IfMatch' } , { $ref: '#/components/parameters/CsrfToken' } ]
       requestBody:
         required: true
@@ -1846,26 +1951,26 @@ paths:
               type: object
               required: [planDigest, signedDocumentUploadId, validUntil]
               properties:
-                planDigest: { type: string, pattern: '^[a-f0-9]{64}$', description: Must equal the digest Core computed for the current plan version }
-                signedDocumentUploadId: { type: string, format: uuid }
-                validUntil: { type: string, format: date-time }
+                planDigest: { type: string, pattern: '^[a-f0-9]{64}$', description: Must equal the digest Core computed for the current revision }
+                signedDocumentUploadId: { type: string, format: uuid, description: 'An upload of the signatory for this assessment that was checked and accepted' }
+                validUntil: { type: string, format: date-time, description: 'Not before the end of the window and at most 90 days ahead' }
               additionalProperties: false
       responses:
-        '201': { $ref: '#/components/responses/DecisionRecorded' }
+        '201':
+          description: Signed; waiting for the approval
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [authorizationId, reviewId]
+                properties:
+                  authorizationId: { type: string, format: uuid }
+                  reviewId: { type: string, format: uuid }
         '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '412': { $ref: '#/components/responses/PreconditionFailed' }
         '422': { $ref: '#/components/responses/GuardrailRejected' }
-  /test-plans/{testPlanId}/approvals:
-    parameters: [ { $ref: '#/components/parameters/TestPlanId' } ]
-    post:
-      tags: [testing]
-      operationId: approveTestPlan
-      x-authz: { action: approveTestPlan, resource: test-plans, listener: customer, scope: active-tenant + membership scope, stepUp: true, sod: 'not the plan author or the signatory' }
-      description: Plan approver (different principal from signatory and author). Intrusive profiles also need a platform Testing Operations approval via the admin API.
-      parameters: [ { $ref: '#/components/parameters/IdempotencyKey' }, { $ref: '#/components/parameters/StepUpAssertion' } , { $ref: '#/components/parameters/IfMatch' } , { $ref: '#/components/parameters/CsrfToken' } ]
-      requestBody: { $ref: '#/components/requestBodies/Decision' }
-      responses:
-        '201': { $ref: '#/components/responses/DecisionRecorded' }
-        '403': { $ref: '#/components/responses/Forbidden' }
   /test-plans/{testPlanId}/jobs:
     parameters: [ { $ref: '#/components/parameters/TestPlanId' } ]
     get:
@@ -1897,10 +2002,14 @@ paths:
       tags: [testing]
       operationId: revokeTestAuthorization
       x-authz: { action: revokeTestAuthorization, resource: test-authorizations, listener: customer, scope: active-tenant + membership scope, stepUp: false, sod: 'none' }
-      description: Revoke an authorization; running jobs are stopped via the revocation list (no step-up).
-      parameters: [ { $ref: '#/components/parameters/IdempotencyKey' } , { $ref: '#/components/parameters/CsrfToken' } ]
+      description: Revoke an authorization; a running test stops (no step-up).
+      parameters: [ { $ref: '#/components/parameters/CsrfToken' } ]
       responses:
-        '202': { $ref: '#/components/responses/AcceptedJob' }
+        '200':
+          description: How many permissions ended
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TestingStopped' }
         '404': { $ref: '#/components/responses/NotFound' }
   /testing/emergency-stop:
     post:
@@ -1908,20 +2017,23 @@ paths:
       operationId: emergencyStopTenantTesting
       x-authz: { action: emergencyStopTenantTesting, resource: testing, listener: customer, scope: active-tenant + membership scope, stepUp: false, sod: 'none' }
       description: Stops all security testing for the caller's tenant (NFR-PERF-09). No step-up — stopping must never be slowed (ADR-0022).
-      parameters: [ { $ref: '#/components/parameters/IdempotencyKey' } , { $ref: '#/components/parameters/CsrfToken' } ]
+      parameters: [ { $ref: '#/components/parameters/CsrfToken' } ]
       requestBody:
-        required: true
+        required: false
         content:
           application/json:
             schema:
               type: object
-              required: [reason]
               properties:
-                reason: { type: string, maxLength: 2000 }
+                reason: { type: string, maxLength: 1000, description: Optional; only its length and checksum are recorded }
               additionalProperties: false
       responses:
         '403': { $ref: '#/components/responses/Forbidden' }
-        '202': { $ref: '#/components/responses/AcceptedJob' }
+        '200':
+          description: How many permissions ended
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TestingStopped' }
   /assessments/{assessmentId}/findings:
     parameters: [ { $ref: '#/components/parameters/AssessmentId' } ]
     get:
@@ -2938,6 +3050,7 @@ components:
     EvidenceRequestId: { name: evidenceRequestId, in: path, required: true, schema: { type: string, format: uuid } }
     ConnectionId: { name: connectionId, in: path, required: true, schema: { type: string, format: uuid } }
     TestPlanId: { name: testPlanId, in: path, required: true, schema: { type: string, format: uuid } }
+    TestId: { name: testId, in: path, required: true, schema: { type: string, pattern: '^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$' } }
     OwnershipProofId: { name: ownershipProofId, in: path, required: true, schema: { type: string, format: uuid } }
     FindingId: { name: findingId, in: path, required: true, description: 'Assessment version and requirement, separated by a colon.', schema: { type: string, maxLength: 165 } }
     RemediationId: { name: remediationId, in: path, required: true, schema: { type: string, format: uuid } }
@@ -2950,6 +3063,29 @@ components:
     JobId: { name: jobId, in: path, required: true, schema: { type: string, format: uuid } }
     AuthorizationId: { name: authorizationId, in: path, required: true, schema: { type: string, format: uuid } }
   requestBodies:
+    TestPlanContent:
+      required: true
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [tests, targets, window, limits]
+            properties:
+              tests:
+                type: array
+                minItems: 1
+                maxItems: 10
+                items:
+                  type: object
+                  required: [testId, profileId]
+                  properties:
+                    testId: { type: string, maxLength: 64 }
+                    profileId: { type: string, maxLength: 64 }
+                  additionalProperties: false
+              targets: { type: array, minItems: 1, maxItems: 5, items: { type: string, maxLength: 255 } }
+              window: { $ref: '#/components/schemas/TestWindow' }
+              limits: { $ref: '#/components/schemas/TestLimits' }
+            additionalProperties: false
     NamedResource:
       required: true
       content:
@@ -3574,6 +3710,8 @@ components:
         activeCredentials: { type: integer }
         productIds: { type: [array, 'null'], items: { type: string, format: uuid }, description: The products the membership is limited to; null for all }
         ended: { type: boolean }
+        testingSignatory: { enum: [none, proposed, confirmed], description: 'Whether the member may sign permissions for security tests (ADR-0022)' }
+        signatoryProposedByMe: { type: boolean }
     InvitationPage:
       type: object
       required: [items]
@@ -3854,32 +3992,146 @@ components:
         items: { type: array, items: { $ref: '#/components/schemas/CollectionJob' } }
         nextCursor: { type: [string, 'null'] }
       additionalProperties: false
+    TestWindow:
+      type: object
+      required: [notBefore, notAfter]
+      properties:
+        notBefore: { type: string, format: date-time }
+        notAfter: { type: string, format: date-time, description: At most 14 days later }
+      additionalProperties: false
+    TestLimits:
+      type: object
+      required: [requestsPerSecond, maxRequests, maxMinutes]
+      properties:
+        requestsPerSecond: { type: integer, minimum: 1, maximum: 20 }
+        maxRequests: { type: integer, minimum: 1, maximum: 20000 }
+        maxMinutes: { type: integer, minimum: 1, maximum: 60, description: Of one test }
+      additionalProperties: false
+    TestingSignatory:
+      type: object
+      required: [membershipId, state]
+      properties:
+        membershipId: { type: string, format: uuid }
+        state: { enum: [none, proposed, confirmed] }
+      additionalProperties: false
+    TestingStopped:
+      type: object
+      required: [ended, left]
+      properties:
+        ended: { type: integer, minimum: 0 }
+        left: { type: integer, minimum: 0, description: Permissions that could not be ended; try again }
+      additionalProperties: false
+    RequiredTests:
+      type: object
+      required: [items, targets, mayPlan]
+      properties:
+        items: { type: array, items: { $ref: '#/components/schemas/RequiredTest' } }
+        targets: { type: array, items: { type: string }, description: The only addresses that can be tested so far }
+        mayPlan: { type: boolean, description: The caller may plan tests and the version is open }
+      additionalProperties: false
+    RequiredTest:
+      type: object
+      required: [testId, objective, methodology, requirementIds, tool, toolName, profiles, frequency, limitations, state, blockedCode, blockedReason, inPlan]
+      properties:
+        testId: { type: string }
+        objective: { type: string }
+        methodology: { type: string }
+        requirementIds: { type: array, items: { type: string } }
+        tool: { type: [string, 'null'], description: The tool that would run it; null if none is switched on }
+        toolName: { type: [string, 'null'] }
+        profiles:
+          type: array
+          description: Harmless profiles only
+          items:
+            type: object
+            required: [profileId, maxRequestsPerSecond]
+            properties:
+              profileId: { type: string }
+              maxRequestsPerSecond: { type: integer }
+            additionalProperties: false
+        frequency: { type: string }
+        limitations: { type: string }
+        state: { enum: [not_needed, planned, awaiting_authorization, authorized, blocked], description: planned = needed and in no plan yet }
+        blockedCode: { enum: [tool_not_enabled, no_access, no_authorization, other, null] }
+        blockedReason: { type: [string, 'null'] }
+        inPlan: { type: boolean }
+      additionalProperties: false
     TestPlan:
       type: object
-      required: [testPlanId, tests, targets, status]
+      required: [testPlanId, assessmentId, revision, planDigest, tests, targets, window, limits, intrusive, status, authorization, authoredByMe, lastAuthor, updatedAt, maySign, signRefusal, etag]
       properties:
         testPlanId: { type: string, format: uuid }
-        tests: { type: array, items: { type: string } }
+        assessmentId: { type: string, format: uuid }
+        revision: { type: integer }
+        planDigest: { type: string }
+        tests:
+          type: array
+          items:
+            type: object
+            required: [testId, tool, profileId]
+            properties:
+              testId: { type: string }
+              tool: { type: string }
+              profileId: { type: string }
+            additionalProperties: false
         targets:
           type: array
           items:
             type: object
-            required: [target, proofStatus]
+            required: [target, proofStatus, proof]
             properties:
               target: { type: string }
-              proofStatus: { enum: [missing, pending, verified, expired] }
+              proofStatus: { enum: [missing, pending, failed, verified, expired] }
+              proof:
+                anyOf:
+                  - { $ref: '#/components/schemas/OwnershipProof' }
+                  - { type: 'null' }
+            additionalProperties: false
+        window: { $ref: '#/components/schemas/TestWindow' }
+        limits: { $ref: '#/components/schemas/TestLimits' }
         intrusive: { type: boolean }
-        status: { $ref: '../schemas/assessment.schema.json#/$defs/testingStatus' }
+        status: { enum: [awaiting_authorization, authorized] }
+        authorization:
+          description: The latest permission, also one that ended; null before the first signature
+          anyOf:
+            - { $ref: '#/components/schemas/TestAuthorization' }
+            - { type: 'null' }
+        authoredByMe: { type: boolean, description: The caller wrote a revision and so can neither sign nor approve }
+        lastAuthor: { type: [string, 'null'] }
+        updatedAt: { type: string, format: date-time }
+        maySign: { type: boolean }
+        signRefusal: { enum: [not_signatory, author, closed, blocked_test, proof_missing, window_over, signed, null] }
+        etag: { type: string }
+      additionalProperties: false
+    TestAuthorization:
+      type: object
+      required: [authorizationId, revision, state, signedBy, signedAt, validUntil, documentSha256, approvedBy, approvedAt, reviewId, mayRevoke]
+      properties:
+        authorizationId: { type: string, format: uuid }
+        revision: { type: integer }
+        state: { enum: [signed, approved, rejected, revoked, superseded, expired] }
+        signedBy: { type: [string, 'null'] }
+        signedAt: { type: string, format: date-time }
+        validUntil: { type: string, format: date-time }
+        documentSha256: { type: string }
+        approvedBy: { type: [string, 'null'] }
+        approvedAt: { type: [string, 'null'], format: date-time }
+        reviewId: { type: [string, 'null'], format: uuid, description: The approval that is waiting }
+        mayRevoke: { type: boolean }
+      additionalProperties: false
     OwnershipProof:
       type: object
-      required: [ownershipProofId, target, method, status]
+      required: [ownershipProofId, target, method, location, challenge, status, checkedAt, expiresAt]
       properties:
         ownershipProofId: { type: string, format: uuid }
         target: { type: string }
         method: { type: string }
-        challenge: { type: [string, 'null'] }
+        location: { type: string, description: Where the file has to be }
+        challenge: { type: string, description: What the file has to hold, exactly }
         status: { enum: [pending, verified, failed, expired] }
+        checkedAt: { type: [string, 'null'], format: date-time }
         expiresAt: { type: [string, 'null'], format: date-time }
+      additionalProperties: false
     TestJob:
       type: object
       required: [jobId, testId, status]

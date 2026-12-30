@@ -29,6 +29,12 @@ public interface EvidenceDirectory {
       boolean read,
       boolean answeredAgain) {}
 
+  /** A file a person handed in that passed every check; {@code sha256} is of the file as sent. */
+  record HandedIn(String sha256, UUID uploadedBy, String fileName, java.time.OffsetDateTime at) {}
+
+  /** A file somebody uploaded for this version of the assessment, if it was accepted. */
+  java.util.Optional<HandedIn> acceptedUpload(UUID versionId, UUID uploadId);
+
   /** By requirement, latest first. */
   List<Item> accepted(UUID versionId);
 }

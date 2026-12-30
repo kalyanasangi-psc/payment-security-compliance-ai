@@ -225,6 +225,27 @@ public class ReadingStore {
         .list();
   }
 
+  /** A person's upload for this version that passed every check and is not replaced. */
+  public Optional<EvidenceDirectory.HandedIn> acceptedUpload(UUID versionId, UUID uploadId) {
+    return jdbc.sql(
+            "SELECT u.received_sha256, u.uploaded_by, u.file_name, u.created_at"
+                + " FROM evidence_upload u"
+                + " JOIN evidence_version v ON v.tenant_id = u.tenant_id AND v.upload_id = u.id"
+                + " JOIN evidence_record r ON r.tenant_id = v.tenant_id AND r.id = v.evidence_id"
+                + "   AND r.current_version_no = v.version_no"
+                + " WHERE u.id = :u AND u.version_id = :v AND u.stage = 'accepted'"
+                + " AND u.collection_job_id IS NULL")
+        .param("u", uploadId)
+        .param("v", versionId)
+        .query((rs, n) ->
+            new EvidenceDirectory.HandedIn(
+                rs.getString("received_sha256"),
+                rs.getObject("uploaded_by", UUID.class),
+                rs.getString("file_name"),
+                rs.getObject("created_at", java.time.OffsetDateTime.class)))
+        .optional();
+  }
+
   /** The current accepted evidence of a version per requirement it is mapped to. */
   public List<EvidenceDirectory.Item> accepted(UUID versionId) {
     return jdbc.sql(

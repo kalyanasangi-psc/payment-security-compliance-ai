@@ -1,5 +1,6 @@
 package com.psc.core.assessment.internal;
 
+import com.psc.core.assessment.TestPreparation;
 import com.psc.core.assessment.internal.AssessmentController.CompletionRequest;
 import com.psc.core.assessment.internal.LifecyclePredicates.Evaluation;
 import com.psc.core.assessment.internal.persistence.AssessmentStore;
@@ -69,6 +70,21 @@ class AssessmentService {
       String etag) {}
 
   private static final Pattern ETAG = Pattern.compile("^\"av-(\\d{1,9})-(\\d{1,18})\"$");
+
+  /** From here on it is known which security tests are needed, and none may be forgotten. */
+  private static final Set<String> WITH_TESTS =
+      Set.of(
+          "planning",
+          "collection",
+          "testing_authorization",
+          "pending_test_results",
+          "validation",
+          "verification",
+          "gap_analysis",
+          "remediation",
+          "reporting",
+          "final_review");
+
   private static final Set<Role> CANCELLERS = Set.of(Role.ORG_ADMIN, Role.COMPLIANCE_MANAGER);
 
   private final AssessmentStore store;
@@ -88,6 +104,7 @@ class AssessmentService {
   private final RulePreviews rules;
   private final CustomerFacts customer;
   private final Quotas quotas;
+  private final TestPreparation tests;
 
   AssessmentService(
       AssessmentStore store,
@@ -106,7 +123,8 @@ class AssessmentService {
       Remediations remediations,
       RulePreviews rules,
       CustomerFacts customer,
-      Quotas quotas) {
+      Quotas quotas,
+      TestPreparation tests) {
     this.store = store;
     this.packs = packs;
     this.products = products;
@@ -124,6 +142,7 @@ class AssessmentService {
     this.rules = rules;
     this.customer = customer;
     this.quotas = quotas;
+    this.tests = tests;
   }
 
   // ---------- Reads ----------
@@ -434,6 +453,9 @@ class AssessmentService {
       if (!Lifecycle.edge(from, to)) {
         throw edgeRefused(from, to);
       }
+      if (WITH_TESTS.contains(from)) {
+        tests.refresh(row.versionId());
+      }
       evaluations = predicates.evaluate(row, to);
     }
     List<Map<String, String>> blocking = blocking(evaluations);
@@ -453,6 +475,7 @@ class AssessmentService {
       throw ApiException.rejected("Lifecycle exit conditions are not met", blocking);
     }
     if (closed != null) {
+      tests.close(row.versionId());
       reviews.cancelLive(row.versionId());
     }
     if (!store.updateLifecycle(row.versionId(), row.rowVersion(), to, closed)) {
@@ -465,6 +488,9 @@ class AssessmentService {
         me,
         rationale,
         json.writeValueAsString(evaluations.stream().map(Evaluation::asMap).toList()));
+    if ("planning".equals(to)) {
+      tests.refresh(row.versionId());
+    }
     if ("profile_confirmation".equals(to)) {
       reviews.raise(
           new ReviewTasks.NewTask(
@@ -537,12 +563,20 @@ class AssessmentService {
           Map.of("reasons", String.join(",", blockers.stream().map(b -> b.get("code")).toList())));
       throw ApiException.rejected("Completion is blocked", blockers);
     }
+    // Applicability or answers may have changed since the tests were last looked at.
+    tests.refresh(row.versionId());
+    if (!statuses.results(row.versionId()).fingerprint().equals(fingerprint)) {
+      throw ApiException.conflict(
+          "TESTS_CHANGED",
+          "Which security tests are needed has changed. Go back to collecting evidence");
+    }
     int unread = unread(row).stream().mapToInt(Unread::files).sum();
     if (unread > 0 && !despiteUnread) {
       throw ApiException.conflict(
           "UNREAD_EVIDENCE", "Nobody has read " + unread + " accepted file(s) yet");
     }
     details.put("unreadEvidence", Integer.toString(unread));
+    tests.close(row.versionId());
     if (!store.updateLifecycle(
         row.versionId(), row.rowVersion(), Lifecycle.APPROVED, "completed")) {
       throw preconditionFailed();
@@ -941,6 +975,7 @@ class AssessmentService {
     if (row.immutable()) {
       quotas.require(Quota.ASSESSMENTS, 1); // a closed assessment is open again
     }
+    tests.close(row.versionId());
     reviews.cancelLive(row.versionId());
     store.supersede(row.versionId());
     UUID versionId = UUID.randomUUID();

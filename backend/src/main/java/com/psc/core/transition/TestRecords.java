@@ -4,14 +4,14 @@ import java.util.Optional;
 import java.util.UUID;
 
 /**
- * Port: Core-recorded security test jobs (Phase 4). Phase 1 records no tests, so a {@code blocked}
- * finding can never cite one (G14).
+ * Port of the testing module: which tests a requirement needs could not be done, so that a {@code
+ * blocked} finding can cite one (G14).
  */
 public interface TestRecords {
 
   /** True when a test the requirement needs is recorded as blocked. */
   boolean requiredTestBlocked(UUID versionId, String requirementId);
 
-  /** The Core-recorded blocked test job a {@code blocked} finding refers to, if any. */
+  /** The Core-recorded blocked test a {@code blocked} finding refers to, if any. */
   Optional<UUID> blockedTest(UUID versionId, String requirementId);
 }

@@ -169,6 +169,31 @@ public interface PackCatalogue {
   /** Whether the licence of a verified pack version permits its full text to be shown. */
   boolean fullTextPermitted(UUID packVersionId);
 
+  /** A way to run a test; {@code maxRequestsPerSecond} is 0 where the pack sets none. */
+  record TestProfile(String profileId, boolean intrusive, int maxRequestsPerSecond) {}
+
+  /** A security test the pack asks for ({@code security-test-definition.schema.json}). */
+  record TestDefinition(
+      String testId,
+      List<String> requirementIds,
+      String objective,
+      String methodology,
+      List<String> tools,
+      List<TestProfile> profiles,
+      String safetyClass,
+      String frequency,
+      String limitations) {
+
+    public TestDefinition {
+      requirementIds = List.copyOf(requirementIds);
+      tools = List.copyOf(tools);
+      profiles = List.copyOf(profiles);
+    }
+  }
+
+  /** The tests a verified pack version asks for, in the pack's order. */
+  List<TestDefinition> testDefinitions(UUID packVersionId);
+
   /** What a verified pack version asks for, in the pack's order. */
   List<EvidenceDefinition> evidenceDefinitions(UUID packVersionId);
 

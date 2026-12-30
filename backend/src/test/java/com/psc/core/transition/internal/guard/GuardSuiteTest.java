@@ -714,7 +714,19 @@ class GuardSuiteTest {
     private Counts counts(
         int undetermined, int pending, int conditional, int unassessed, int satisfiedBlocked) {
       return new Counts(
-          10, 5, 2, conditional, undetermined, pending, unassessed, 3, satisfiedBlocked, 0, 0, 0);
+          10,
+          5,
+          2,
+          conditional,
+          undetermined,
+          pending,
+          unassessed,
+          3,
+          satisfiedBlocked,
+          0,
+          0,
+          0,
+          satisfiedBlocked);
     }
 
     @Test
@@ -731,14 +743,16 @@ class GuardSuiteTest {
               "GUARDRAIL_G12_COVERAGE_INCOMPLETE",
               "GUARDRAIL_G12_REVIEWS_PENDING",
               "GUARDRAIL_G12_PACK_ADVISORY",
-              "GUARDRAIL_G12_BLOCKED_TEST_SATISFIED");
+              "GUARDRAIL_G12_BLOCKED_TEST_SATISFIED",
+              "GUARDRAIL_G12_TEST_NOT_DONE");
     }
 
     @Test
     void completeCoveragePasses() {
       assertThat(G12CompletionBlockers.check(counts(0, 0, 0, 0, 0), 0, false)).isEmpty();
       assertThat(
-              G12CompletionBlockers.check(new Counts(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0), 0, false))
+              G12CompletionBlockers.check(
+                  new Counts(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0), 0, false))
           .extracting(Violation::code)
           .containsExactly("GUARDRAIL_G12_NO_REQUIREMENTS");
     }
@@ -795,6 +809,33 @@ class GuardSuiteTest {
                               "assessment_in_progress"))
                       .verdict()))
           .contains("GUARDRAIL_G14_BLOCKED_TEST");
+    }
+
+    @Test
+    void aTestNotDoneYetPreventsSatisfied() {
+      for (String testing :
+          List.of(
+              "planned", "awaiting_authorization", "authorized", "running", "pending_results")) {
+        assertThat(
+                codes(
+                    ok().current(
+                            status(
+                                false,
+                                "applicable",
+                                "sufficient",
+                                testing,
+                                "assessment_in_progress"))
+                        .verdict()))
+            .as(testing)
+            .contains("GUARDRAIL_G14_TEST_NOT_DONE");
+      }
+      assertThat(
+              ok().current(
+                      status(
+                          false, "applicable", "sufficient", "completed", "assessment_in_progress"))
+                  .verdict()
+                  .kind())
+          .isEqualTo(Verdict.Kind.ALLOWED);
     }
 
     @Test

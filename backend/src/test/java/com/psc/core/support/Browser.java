@@ -145,13 +145,18 @@ public final class Browser {
 
   /** PUT with CSRF. */
   public HttpResponse<String> put(String path, String json) {
-    return send(
+    return put(path, json, Map.of());
+  }
+
+  /** PUT with CSRF and extra headers. */
+  public HttpResponse<String> put(String path, String json, Map<String, String> headers) {
+    HttpRequest.Builder builder =
         HttpRequest.newBuilder(URI.create(base + path))
             .header("Content-Type", "application/json")
             .header("X-CSRF-Token", csrfToken())
-            .PUT(HttpRequest.BodyPublishers.ofString(json))
-            .build(),
-        true);
+            .PUT(HttpRequest.BodyPublishers.ofString(json));
+    headers.forEach(builder::header);
+    return send(builder.build(), true);
   }
 
   /** PATCH with CSRF and If-Match. */
