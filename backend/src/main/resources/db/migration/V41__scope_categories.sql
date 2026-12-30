@@ -1,5 +1,6 @@
 -- Backlog item A1 (FR-SCOPE-04, ADR-0033 amendment 6): the kinds of components come from the pinned compliance pack.
--- The fixed list of five goes; Core checks a new value against the pack. No row is changed.
+-- Core checks a new value against the pack and marks it category_of_pack. The fixed list of five stays for every other
+-- decision: those made before, whose words must not change if a pack uses the same identifier. No row is changed.
 --
 -- Enforced here, independently of the Java code:
 --   * A category has the form of an identifier, or there is none: the pack declares none for the decision.
@@ -11,17 +12,20 @@
 -- Otherwise the fault is repaired in a new version. Decisions are never rewritten
 -- (documentation/operations/SCOPE_CATEGORIES_ROLLBACK.md).
 
+ALTER TABLE scope_decision ADD COLUMN category_of_pack boolean NOT NULL DEFAULT false;
 ALTER TABLE scope_decision DROP CONSTRAINT scope_decision_category_check;
 ALTER TABLE scope_decision ALTER COLUMN category DROP NOT NULL;
 ALTER TABLE scope_decision ADD CONSTRAINT scope_decision_category_check
-  CHECK (category ~ '^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$');
+  CHECK (CASE WHEN category_of_pack THEN category IS NULL OR category ~ '^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$'
+              ELSE category IS NOT NULL AND category IN
+                ('cde', 'connected_to', 'security_impacting', 'out_of_scope_candidate', 'other') END);
 
 CREATE OR REPLACE FUNCTION check_scope_decision_change() RETURNS trigger LANGUAGE plpgsql
 SET search_path = psc, pg_temp AS $$
 BEGIN
   IF NEW.id <> OLD.id OR NEW.tenant_id <> OLD.tenant_id OR NEW.version_id <> OLD.version_id
      OR NEW.component_ref <> OLD.component_ref OR NEW.category IS DISTINCT FROM OLD.category
-     OR NEW.decision <> OLD.decision
+     OR NEW.category_of_pack <> OLD.category_of_pack OR NEW.decision <> OLD.decision
      OR NEW.justification <> OLD.justification OR NEW.proposed_by <> OLD.proposed_by
      OR NEW.created_at <> OLD.created_at OR NEW.review_id IS DISTINCT FROM OLD.review_id
         AND OLD.review_id IS NOT NULL THEN

@@ -28,9 +28,9 @@ class NoPackSpecificCodeTest {
           "(?i)\\bcde\\b|cardholder|\\bconnected_to\\b|security_impacting(?!\" \\| \"hosted_on)|out_of_scope_candidate");
 
   // Values stored before categories came from the packs, kept so that history stays readable, and
-  // the migrations of that time, which are never changed.
+  // the migrations up to the one that marks them.
   private static final Pattern EARLIER =
-      Pattern.compile("ScopeCategoryLabels\\.java$|V([1-9]|[1-3]\\d|40)__\\w+\\.sql$");
+      Pattern.compile("ScopeCategoryLabels\\.java$|V([1-9]|[1-3]\\d|4[01])__\\w+\\.sql$");
 
   @Test
   void theCommonPlatformKnowsNoKindOfComponent() throws IOException {

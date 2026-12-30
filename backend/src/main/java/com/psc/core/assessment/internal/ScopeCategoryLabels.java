@@ -1,5 +1,6 @@
 package com.psc.core.assessment.internal;
 
+import com.psc.core.assessment.internal.persistence.AssessmentStore.ScopeRow;
 import java.util.Map;
 
 /**
@@ -20,13 +21,19 @@ final class ScopeCategoryLabels {
 
   private ScopeCategoryLabels() {}
 
-  /** Null for a decision without a category. */
-  static String of(String category, Map<String, String> ofPack) {
+  /**
+   * Null for a decision without a category. An earlier decision keeps its earlier word, even if the
+   * pack gives the same identifier another label.
+   */
+  static String of(ScopeRow decision, Map<String, String> ofPack) {
+    return of(decision.category(), decision.categoryOfPack(), ofPack);
+  }
+
+  static String of(String category, boolean fromPack, Map<String, String> ofPack) {
     if (category == null) {
       return null;
     }
-    String label = ofPack.get(category);
     // The identifier itself, when the pack fails verification and cannot be read.
-    return label != null ? label : EARLIER.getOrDefault(category, category);
+    return (fromPack ? ofPack : EARLIER).getOrDefault(category, category);
   }
 }

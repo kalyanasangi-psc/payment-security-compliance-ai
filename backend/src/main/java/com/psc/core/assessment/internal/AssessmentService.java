@@ -380,7 +380,7 @@ class AssessmentService {
   @Transactional(propagation = Propagation.MANDATORY)
   List<Map<String, Object>> scopeCategories(UUID assessmentId) {
     VersionRow row = visible(assessmentId);
-    return packs.scopeCategories(row.packVersionId()).stream()
+    return ScopeCategoryChoice.usable(packs.scopeCategories(row.packVersionId())).stream()
         .map(c ->
             Map.<String, Object>of(
                 "categoryId", c.categoryId(), "label", c.label(), "decision", c.decision()))
@@ -874,8 +874,7 @@ class AssessmentService {
         details.add(
             new ReviewOutcomes.Detail(
                 "category",
-                ScopeCategoryLabels.of(
-                    scope.category(), packs.scopeCategoryLabels(row.packVersionId()))));
+                ScopeCategoryLabels.of(scope, packs.scopeCategoryLabels(row.packVersionId()))));
       }
       details.add(new ReviewOutcomes.Detail("decision", scope.decision()));
       details.add(new ReviewOutcomes.Detail("source", scope.source()));
@@ -1167,7 +1166,7 @@ class AssessmentService {
     view.put("scopeDecisionId", s.id().toString());
     view.put("componentRef", s.componentRef());
     view.put("category", s.category());
-    view.put("categoryLabel", ScopeCategoryLabels.of(s.category(), labels));
+    view.put("categoryLabel", ScopeCategoryLabels.of(s, labels));
     view.put("decision", s.decision());
     view.put("justification", s.justification());
     view.put("source", s.source());

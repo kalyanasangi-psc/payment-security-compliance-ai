@@ -65,12 +65,23 @@ class ScopeCategoryChoiceTest {
   }
 
   @Test
+  void oneThatAnEarlierPackListsTwiceIsNotUsed() {
+    ScopeCategory twice = category("core", "out", true, true);
+    assertThat(ScopeCategoryChoice.usable(List.of(CORE, NEAR, twice))).containsExactly(NEAR);
+    assertThat(person("core", "in", CORE, twice)).isEqualTo("SCOPE_CATEGORY_UNKNOWN");
+    assertThat(person("core", "out", CORE, twice)).isEqualTo("SCOPE_CATEGORY_UNKNOWN");
+    assertThat(person(null, "out", CORE, twice)).isNull();
+    assertThat(ai("in", CORE, twice)).isEqualTo("SCOPE_CATEGORY_NO_DEFAULT");
+    assertThat(ai("out", CORE, twice)).isEqualTo("SCOPE_CATEGORY_NO_DEFAULT");
+  }
+
+  @Test
   void aLabelComesFromThePackThenFromTheClosedListThenIsTheIdentifier() {
-    assertThat(ScopeCategoryLabels.of("cde", Map.of("cde", "Of the pack")))
-        .isEqualTo("Of the pack");
-    assertThat(ScopeCategoryLabels.of("cde", Map.of("core", "Core system")))
-        .isEqualTo("Cardholder data environment");
-    assertThat(ScopeCategoryLabels.of("core", Map.of())).isEqualTo("core");
-    assertThat(ScopeCategoryLabels.of(null, Map.of("core", "Core system"))).isNull();
+    Map<String, String> pack = Map.of("cde", "Of the pack");
+    assertThat(ScopeCategoryLabels.of("cde", true, pack)).isEqualTo("Of the pack");
+    assertThat(ScopeCategoryLabels.of("cde", false, pack)).isEqualTo("Cardholder data environment");
+    assertThat(ScopeCategoryLabels.of("cde", true, Map.of())).isEqualTo("cde");
+    assertThat(ScopeCategoryLabels.of("core", true, Map.of())).isEqualTo("core");
+    assertThat(ScopeCategoryLabels.of(null, true, Map.of("core", "Core system"))).isNull();
   }
 }

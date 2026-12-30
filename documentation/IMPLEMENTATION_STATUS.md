@@ -26,10 +26,11 @@
 | Approved by | The product owner, 2026-12-30, with six conditions. FR-SCOPE-04 is now met locally |
 | Result | The kinds of components come from the pack version an assessment is pinned to; five fixed PCI words left the screen, the interface, the AI tool and the database (V41, ADR-0033 amendment 6) |
 | AI | It names no category. Core takes the pack's default or the only fitting one, or refuses and a person decides |
-| History | No row was rewritten. Earlier decisions keep value, words and approval; finished reports do not change |
+| History | No row was rewritten. The database marks which values come from a pack, so earlier decisions keep value, words and approval; finished reports do not change |
 | Interrupted runs | A run of the earlier graph version ends with its own reason instead of hanging; its proposals stay |
 | Rollback | The earlier program was run on V41: safe while no decision without a category exists, otherwise only a new version (`operations/SCOPE_CATEGORIES_ROLLBACK.md`) |
 | Security review | No critical or high finding. Both others fixed: the rollback query could have counted 0 for a role that sees one company only (medium); the thread of an ended run stayed open in the AI service (low) |
+| Codex | Agreed with the four changed rows of the matrix. Two findings about earlier packs fixed: a category listed twice is not used; an earlier decision keeps its word if a pack has the same identifier |
 | Deliberate faults | Eight, each turned a test red |
 | Limits | Shown with invented standards only. For a pack version without a category for exclusions (`sds-1` 0.7.0) the AI proposes none; people can |
 | **Next** | A5, or what the acceptance test finds (A4). M8 (AWS) stays paused |

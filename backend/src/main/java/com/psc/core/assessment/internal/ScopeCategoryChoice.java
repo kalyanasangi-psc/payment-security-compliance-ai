@@ -16,9 +16,20 @@ record ScopeCategoryChoice(String category, String refusal) {
   static final String REQUIRED = "SCOPE_CATEGORY_REQUIRED";
   static final String NO_DEFAULT = "SCOPE_CATEGORY_NO_DEFAULT";
 
+  /**
+   * Without those that a pack from before the SDK checked it lists twice: which one is meant is not
+   * clear, so neither is offered or stored.
+   */
+  static List<ScopeCategory> usable(List<ScopeCategory> declared) {
+    return declared.stream()
+        .filter(
+            c -> declared.stream().filter(d -> d.categoryId().equals(c.categoryId())).count() == 1)
+        .toList();
+  }
+
   /** What a person chose; null only where the pack has no category for the decision. */
-  static ScopeCategoryChoice ofPerson(
-      List<ScopeCategory> declared, String chosen, String decision) {
+  static ScopeCategoryChoice ofPerson(List<ScopeCategory> all, String chosen, String decision) {
+    List<ScopeCategory> declared = usable(all);
     if (chosen == null) {
       return declared.stream().anyMatch(c -> c.decision().equals(decision))
           ? refused(REQUIRED)
@@ -42,9 +53,10 @@ record ScopeCategoryChoice(String category, String refusal) {
     if (declared.isEmpty()) {
       return new ScopeCategoryChoice(null, null);
     }
-    List<String> defaults = ids(declared, decision, ScopeCategory::byDefault);
+    List<ScopeCategory> usable = usable(declared);
+    List<String> defaults = ids(usable, decision, ScopeCategory::byDefault);
     List<String> found =
-        defaults.isEmpty() ? ids(declared, decision, ScopeCategory::exact) : defaults;
+        defaults.isEmpty() ? ids(usable, decision, ScopeCategory::exact) : defaults;
     return found.size() == 1
         ? new ScopeCategoryChoice(found.getFirst(), null)
         : refused(NO_DEFAULT);

@@ -342,6 +342,23 @@ class ScopeCategoriesTest extends IntegrationTest {
         .isEqualTo(1);
   }
 
+  /** The pack uses one of the five earlier identifiers for something else. */
+  @Test
+  void anEarlierDecisionKeepsItsWordWhenThePackHasTheSameIdentifier() throws Exception {
+    world(
+        "sds-1",
+        c -> {
+          ObjectNode core = (ObjectNode) c.path("scopeCategories").get(0);
+          core.put("categoryId", "other").putObject("label").put("en", "Of the pack");
+        });
+    earlierDecision("a-old", "other", "in");
+    created(scope(world.manager, id, "b-new", "other", "in", "It takes orders."));
+    assertThat(decisions().findValuesAsString("categoryLabel"))
+        .containsExactly("Other", "Of the pack");
+    assertThat(reported("a-old").get(1).asString()).isEqualTo("Other");
+    assertThat(reported("b-new").get(1).asString()).isEqualTo("Of the pack");
+  }
+
   @Test
   void aFinishedReportDoesNotChangeWithALaterDecision() throws Exception {
     world("sds-1", c -> {});
@@ -365,13 +382,17 @@ class ScopeCategoriesTest extends IntegrationTest {
         new String[] {
           "SET category = 'core' WHERE component_ref = 'shop'",
           "SET category = NULL WHERE component_ref = 'a-vault'",
-          "SET category = 'core' WHERE component_ref = 'a-vault'"
+          "SET category = 'core' WHERE component_ref = 'a-vault'",
+          "SET category_of_pack = true WHERE component_ref = 'a-vault'"
         }) {
       assertThatThrownBy(() -> asAdmin("UPDATE psc.scope_decision " + change))
           .as(change)
           .hasMessageContaining("scope_decision_immutable");
     }
-    assertThatThrownBy(() -> earlierDecision("b", "with spaces", "in"))
+    // Without the mark of a pack only the five earlier values are possible, as before V41.
+    assertThatThrownBy(() -> earlierDecision("b", "core", "in"))
+        .hasMessageContaining("scope_decision_category_check");
+    assertThatThrownBy(() -> earlierDecision("b", null, "in"))
         .hasMessageContaining("scope_decision_category_check");
     // What the rollback guide asks for: decisions an earlier program cannot put into a report.
     assertThat(
@@ -425,7 +446,7 @@ class ScopeCategoriesTest extends IntegrationTest {
     Fixtures.exec("ALTER TABLE psc.pack_version DISABLE TRIGGER USER");
     try {
       Fixtures.exec(
-          "UPDATE psc.pack_version SET bundle_sha256 = repeat('0', 64) WHERE pack_id = ?",
+          "UPDATE psc.pack_version SET bundle_sha256 = repeat(md5(pack_id), 2) WHERE pack_id = ?",
           world.packId);
     } finally {
       Fixtures.exec("ALTER TABLE psc.pack_version ENABLE TRIGGER USER");

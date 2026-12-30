@@ -117,7 +117,7 @@ class PackCatalogueService implements PackCatalogue {
   public Map<String, String> scopeCategoryLabels(UUID packVersionId) {
     return integrity.verifies(packVersionId)
         ? queries.scopeCategories(packVersionId).stream()
-            // A pack installed before the SDK checked it may list one twice.
+            // A pack from before the SDK checked it may list one twice; such a one is never stored.
             .collect(Collectors.toMap(ScopeCategory::categoryId, ScopeCategory::label, (a, b) -> a))
         : Map.of();
   }
