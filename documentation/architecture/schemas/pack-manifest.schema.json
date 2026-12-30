@@ -72,7 +72,7 @@
         "testDefinitions": { "type": "string" },
         "discovery": { "type": "string", "description": "Discovery questions (discovery.schema.json)" },
         "knowledgeDocuments": { "type": "array", "maxItems": 200, "items": { "type": "string" }, "description": "Guidance (knowledge-document.schema.json); needs licensing.fullTextPermitted" },
-        "scopeCategories": { "type": "array", "items": { "type": "object", "required": ["categoryId", "label"], "properties": { "categoryId": { "$ref": "common.schema.json#/$defs/identifier" }, "label": { "$ref": "common.schema.json#/$defs/localizedLabel" }, "inScope": { "enum": ["yes", "no", "investigate"] } }, "additionalProperties": false } },
+        "scopeCategories": { "type": "array", "maxItems": 50, "description": "Kinds of components a person chooses from in a scope decision; checked by Core against the pinned version (ADR-0033 amendment 6)", "items": { "type": "object", "required": ["categoryId", "label"], "properties": { "categoryId": { "$ref": "common.schema.json#/$defs/identifier" }, "label": { "$ref": "common.schema.json#/$defs/localizedLabel" }, "inScope": { "enum": ["yes", "no", "investigate"], "description": "no: only for a component that is out of scope; every other value, also a missing one: only for one that is in scope" }, "defaultFor": { "enum": ["in", "out"], "description": "The category of a proposal by the AI with this decision (platform API 1.1)" } }, "additionalProperties": false } },
         "statusMapping": { "type": "string" },
         "workflowExtensions": { "type": "array", "items": { "type": "string" } },
         "uiConfiguration": { "type": "string" },

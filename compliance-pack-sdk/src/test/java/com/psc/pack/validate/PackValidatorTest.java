@@ -9,6 +9,7 @@ import java.util.HashMap;
 import java.util.List;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
+import tools.jackson.databind.node.ArrayNode;
 import tools.jackson.databind.node.ObjectNode;
 
 /**
@@ -548,5 +549,75 @@ class PackValidatorTest {
     java.nio.file.Files.write(dir.resolve("bad.json"), new byte[] {'"', (byte) 0xC3, '"'});
     org.assertj.core.api.Assertions.assertThatThrownBy(() -> PackContent.fromDirectory(dir))
         .hasMessageContaining("UTF-8");
+  }
+
+  private static List<Issue> withCategories(java.util.function.Consumer<ArrayNode> change)
+      throws Exception {
+    return validator.validate(
+        TestPacks.edit(
+            sds1,
+            "manifest.json",
+            m -> {
+              change.accept((ArrayNode) m.path("contents").path("scopeCategories"));
+              return m;
+            }),
+        TestPacks.register());
+  }
+
+  private static ObjectNode category(ArrayNode all, int i) {
+    return (ObjectNode) all.get(i);
+  }
+
+  @Test
+  void aScopeCategoryIsListedOnceAndHasOneFittingDefault() throws Exception {
+    assertThat(withCategories(all -> all.add(category(all, 0).deepCopy().without("defaultFor"))))
+        .singleElement()
+        .satisfies(i -> {
+          assertThat(i.code()).isEqualTo("SCOPE_CATEGORY");
+          assertThat(i.message()).contains("listed twice");
+        });
+    assertThat(withCategories(all -> category(all, 1).put("defaultFor", "in")))
+        .singleElement()
+        .satisfies(i -> assertThat(i.message()).contains("second default for 'in'"));
+    assertThat(withCategories(all -> category(all, 0).put("defaultFor", "neither")))
+        .anySatisfy(i -> assertThat(i.code()).isEqualTo("SCHEMA"));
+    // What still needs investigation, and what the pack leaves open, never stands for "out".
+    for (String undecided : new String[] {"investigate", "yes", ""}) {
+      assertThat(
+              withCategories(all -> {
+                category(all, 2).remove("defaultFor");
+                ObjectNode c = category(all, 1);
+                c.put("defaultFor", "out");
+                if (undecided.isEmpty()) {
+                  c.remove("inScope");
+                } else {
+                  c.put("inScope", undecided);
+                }
+              }))
+          .as(undecided)
+          .singleElement()
+          .satisfies(i -> assertThat(i.message()).contains("cannot be the default for 'out'"));
+    }
+  }
+
+  @Test
+  void packsWithoutDefaultsOrWithoutCategoriesStayValid() throws Exception {
+    assertThat(
+            withCategories(all -> {
+              all.remove(2);
+              category(all, 0).remove("defaultFor");
+            }))
+        .isEmpty();
+    assertThat(
+            validator.validate(
+                TestPacks.edit(
+                    sds1,
+                    "manifest.json",
+                    m -> {
+                      ((ObjectNode) m.path("contents")).remove("scopeCategories");
+                      return m;
+                    }),
+                TestPacks.register()))
+        .isEmpty();
   }
 }

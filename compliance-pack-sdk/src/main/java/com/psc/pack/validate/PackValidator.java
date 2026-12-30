@@ -76,8 +76,35 @@ public final class PackValidator {
     }
     checkSource(manifest, register, issues);
     checkApproval(PackContent.MANIFEST, "pack", manifest.path("approval"), issues);
+    checkScopeCategories(manifest, issues);
     crossReferences(pack, manifest, kinds, issues);
     return issues;
+  }
+
+  /** One id, one default per decision, and a default only for the decision its category allows. */
+  private static void checkScopeCategories(JsonNode manifest, List<Issue> issues) {
+    Set<String> ids = new HashSet<>();
+    Set<String> defaults = new HashSet<>();
+    for (JsonNode c : manifest.path("contents").path("scopeCategories")) {
+      String id = c.path("categoryId").asString("");
+      if (!ids.add(id)) {
+        issues.add(scopeCategory(id, "is listed twice"));
+      }
+      String decision = c.path("defaultFor").asString("");
+      if (decision.isEmpty()) {
+        continue;
+      }
+      if (!defaults.add(decision)) {
+        issues.add(scopeCategory(id, "is a second default for '" + decision + "'"));
+      }
+      if (!decision.equals(ScopeCategories.decision(c.path("inScope").asString("")))) {
+        issues.add(scopeCategory(id, "cannot be the default for '" + decision + "'"));
+      }
+    }
+  }
+
+  private static Issue scopeCategory(String id, String problem) {
+    return Issue.of("SCOPE_CATEGORY", PackContent.MANIFEST, "scope category " + id + " " + problem);
   }
 
   /** Pack-relative path → schema name for every file listed in the manifest. */

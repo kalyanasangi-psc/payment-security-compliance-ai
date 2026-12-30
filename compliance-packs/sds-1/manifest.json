@@ -1,7 +1,7 @@
 {
   "schemaVersion": "1.0",
   "packId": "sds-1",
-  "packVersion": "0.7.0",
+  "packVersion": "0.8.0",
   "displayName": {
     "en": "Synthetic Demo Standard 1 (test only)"
   },
@@ -71,7 +71,8 @@
         "label": {
           "en": "Core system"
         },
-        "inScope": "yes"
+        "inScope": "yes",
+        "defaultFor": "in"
       },
       {
         "categoryId": "investigate",
@@ -79,6 +80,14 @@
           "en": "Needs investigation"
         },
         "inScope": "investigate"
+      },
+      {
+        "categoryId": "outside",
+        "label": {
+          "en": "Outside the demo service"
+        },
+        "inScope": "no",
+        "defaultFor": "out"
       }
     ],
     "statusMapping": "status-mapping.json",
@@ -95,7 +104,7 @@
     ]
   },
   "compatibility": {
-    "platformApi": ">=1.0.0 <2.0.0",
+    "platformApi": ">=1.1.0 <2.0.0",
     "rulesRuntime": ">=1.0.0 <2.0.0"
   },
   "executableExtensions": [],

@@ -1,7 +1,7 @@
 {
   "schemaVersion": "1.0",
   "packId": "sds-2",
-  "packVersion": "1.1.0",
+  "packVersion": "1.2.0",
   "displayName": {
     "en": "Synthetic Demo Standard 2 (test only)"
   },
@@ -40,15 +40,41 @@
     "rules": [
       "rules/applicability-access.json",
       "rules/applicability-logging.json",
+      "rules/scope-access.json",
       "rules/sufficiency-access.json",
       "rules/sufficiency-logging.json"
     ],
     "evidenceDefinitions": "evidence-definitions.json",
     "discovery": "discovery.json",
+    "scopeCategories": [
+      {
+        "categoryId": "administered",
+        "label": {
+          "en": "Administered system"
+        },
+        "inScope": "yes",
+        "defaultFor": "in"
+      },
+      {
+        "categoryId": "supporting",
+        "label": {
+          "en": "Supporting system"
+        },
+        "inScope": "yes"
+      },
+      {
+        "categoryId": "elsewhere",
+        "label": {
+          "en": "Not part of the service"
+        },
+        "inScope": "no",
+        "defaultFor": "out"
+      }
+    ],
     "statusMapping": "status-mapping.json"
   },
   "compatibility": {
-    "platformApi": ">=1.0.0 <2.0.0",
+    "platformApi": ">=1.1.0 <2.0.0",
     "rulesRuntime": ">=1.0.0 <2.0.0"
   },
   "executableExtensions": [],
