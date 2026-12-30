@@ -2,6 +2,7 @@ package com.psc.pack.validate;
 
 import com.psc.pack.model.Issue;
 import com.psc.pack.schema.PackSchemas;
+import com.psc.pack.semver.Semver;
 import com.psc.pack.source.SourceRegister;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -94,10 +95,10 @@ public final class PackValidator {
       if (!ids.add(id)) {
         issues.add(scopeCategory(id, "is listed twice"));
       } else {
-        String name = ScopeCategories.name(c.path("label").path("en").asString(id));
-        if (name.isEmpty()) {
-          issues.add(scopeCategory(id, "has an empty name"));
-        } else if (!names.add(name)) {
+        String label = c.path("label").path("en").asString("");
+        if (!ScopeCategories.plain(label)) {
+          issues.add(scopeCategory(id, "needs a name of plain characters and single spaces"));
+        } else if (!names.add(ScopeCategories.name(label))) {
           issues.add(scopeCategory(id, "has the name of another one"));
         }
       }
@@ -111,6 +112,15 @@ public final class PackValidator {
       if (!decision.equals(ScopeCategories.decision(c.path("inScope").asString("")))) {
         issues.add(scopeCategory(id, "cannot be the default for '" + decision + "'"));
       }
+    }
+    // Platform interface 1.0 does not know the field and refuses the manifest.
+    String range = manifest.path("compatibility").path("platformApi").asString("");
+    if (!defaults.isEmpty() && Semver.satisfies("1.0.0", range)) {
+      issues.add(
+          Issue.of(
+              "SCOPE_CATEGORY",
+              PackContent.MANIFEST,
+              "defaultFor needs platform API 1.1, so compatibility.platformApi must start there"));
     }
   }
 

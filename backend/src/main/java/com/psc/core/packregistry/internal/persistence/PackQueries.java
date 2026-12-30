@@ -279,12 +279,13 @@ public class PackQueries {
   }
 
   /**
-   * For a pack from before the SDK checked names: if one is empty or looks like another, all show
-   * their identifier, so that no two can look the same.
+   * For a pack from before the SDK checked names: if one is not plain or repeated, all show their
+   * identifier, so that no two can look the same.
    */
   static List<PackCatalogue.ScopeCategory> named(List<PackCatalogue.ScopeCategory> declared) {
     List<String> names = declared.stream().map(c -> ScopeCategories.name(c.label())).toList();
-    if (!names.contains("") && names.stream().distinct().count() == names.size()) {
+    if (declared.stream().allMatch(c -> ScopeCategories.plain(c.label()))
+        && names.stream().distinct().count() == names.size()) {
       return declared;
     }
     return declared.stream()

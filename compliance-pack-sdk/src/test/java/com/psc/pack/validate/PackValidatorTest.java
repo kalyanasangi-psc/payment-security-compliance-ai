@@ -569,6 +569,32 @@ class PackValidatorTest {
   }
 
   @Test
+  void aDefaultNeedsTheInterfaceThatKnowsIt() throws Exception {
+    assertThat(withPlatform(">=1.0.0 <2.0.0", false))
+        .singleElement()
+        .satisfies(i -> assertThat(i.message()).contains("platform API 1.1"));
+    assertThat(withPlatform(">=1.1.0 <2.0.0", false)).isEmpty();
+    assertThat(withPlatform(">=1.0.0 <2.0.0", true)).isEmpty();
+  }
+
+  private static List<Issue> withPlatform(String range, boolean withoutDefaults) throws Exception {
+    return validator.validate(
+        TestPacks.edit(
+            sds1,
+            "manifest.json",
+            m -> {
+              ((ObjectNode) m.path("compatibility")).put("platformApi", range);
+              if (withoutDefaults) {
+                m.path("contents")
+                    .path("scopeCategories")
+                    .forEach(c -> ((ObjectNode) c).remove("defaultFor"));
+              }
+              return m;
+            }),
+        TestPacks.register());
+  }
+
+  @Test
   void aScopeCategoryIsListedOnceAndHasOneFittingDefault() throws Exception {
     assertThat(withCategories(all -> all.add(category(all, 0).deepCopy().without("defaultFor"))))
         .singleElement()
@@ -576,23 +602,24 @@ class PackValidatorTest {
           assertThat(i.code()).isEqualTo("SCOPE_CATEGORY");
           assertThat(i.message()).contains("listed twice");
         });
-    assertThat(
-            withCategories(all ->
-                category(all, 1)
-                    .putObject("label")
-                    .put(
-                        "en",
-                        category(all, 0)
-                                .path("label")
-                                .path("en")
-                                .asString()
-                                .replace(" ", " \u200b ")
-                            + " ")))
+    assertThat(withCategories(all -> category(all, 1).putObject("label").put("en", "CORE system")))
         .singleElement()
         .satisfies(i -> assertThat(i.message()).contains("name of another one"));
-    assertThat(withCategories(all -> category(all, 1).putObject("label").put("en", "  ")))
-        .singleElement()
-        .satisfies(i -> assertThat(i.message()).contains("empty name"));
+    for (String odd :
+        List.of(
+            "  ",
+            "Core  system",
+            "Core system ",
+            "Co\u200bre system",
+            "Core system\ufe0f",
+            "C\u043ere system",
+            "Core\u00a0system",
+            "Core\nsystem")) {
+      assertThat(withCategories(all -> category(all, 1).putObject("label").put("en", odd)))
+          .as(odd)
+          .singleElement()
+          .satisfies(i -> assertThat(i.message()).contains("plain characters"));
+    }
     assertThat(withCategories(all -> category(all, 1).put("defaultFor", "in")))
         .singleElement()
         .satisfies(i -> assertThat(i.message()).contains("second default for 'in'"));

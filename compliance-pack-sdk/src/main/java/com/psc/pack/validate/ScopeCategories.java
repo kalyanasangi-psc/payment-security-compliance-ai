@@ -15,14 +15,16 @@ public final class ScopeCategories {
   }
 
   /**
-   * A name as a reader sees it: case, blanks, invisible characters and ways to write an accent make
-   * no difference.
+   * Whether an English name is made only of characters that everybody can see and tell apart:
+   * printable ASCII with single spaces inside. One closed rule, since the ways to write two names
+   * that look the same in Unicode have no end.
    */
+  public static boolean plain(String label) {
+    return label.matches("[!-~]+( [!-~]+)*");
+  }
+
+  /** A plain name for comparing: case makes no difference. */
   public static String name(String label) {
-    return java.text.Normalizer.normalize(label, java.text.Normalizer.Form.NFKC)
-        .replaceAll("\\p{Cf}", "")
-        .replaceAll("[\\s\\p{Z}]+", " ")
-        .strip()
-        .toLowerCase(java.util.Locale.ROOT);
+    return label.toLowerCase(java.util.Locale.ROOT);
   }
 }
