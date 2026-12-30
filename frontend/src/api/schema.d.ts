@@ -2735,7 +2735,8 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get?: never;
+        /** @description The qualifications recorded for one person, the newest first, at most 200. */
+        get: operations["adminListAssessorVerifications"];
         put?: never;
         /** @description Requests recording an assessor's qualification for one standard, checked by hand against the public listings of the standard's owner (two-person, M-08). */
         post: operations["adminRecordAssessorVerification"];
@@ -2895,6 +2896,8 @@ export interface components {
             validTo: string | null;
             /** @description True for the membership this session is using */
             active: boolean;
+            /** @description Whether the access is limited to single assessments; known for the active membership only */
+            singleAssessments: boolean | null;
         };
         WebAuthnCredential: {
             /** Format: uuid */
@@ -3336,7 +3339,8 @@ export interface components {
             trustLevel: components["schemas"]["trustLevel"];
             /** Format: date-time */
             acceptedAt: string;
-            sourcePackId: string;
+            /** @description Null for whoever is limited to single assessments, and when it cannot be read */
+            sourcePackId: string | null;
             targetPackId: string;
             definitionId: components["schemas"]["identifier"];
             title: string | null;
@@ -9925,6 +9929,45 @@ export interface operations {
         };
         responses: {
             202: components["responses"]["AcceptedForReview"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    adminListAssessorVerifications: {
+        parameters: {
+            query: {
+                userId: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Qualifications */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        items: {
+                            /** Format: uuid */
+                            qualificationId: string;
+                            /** Format: uuid */
+                            userId: string;
+                            packId: string;
+                            qualification: string;
+                            sample: boolean;
+                            /** Format: date */
+                            verifiedUntil: string;
+                            /** Format: date-time */
+                            recordedAt: string;
+                            /** Format: date-time */
+                            withdrawnAt: string | null;
+                        }[];
+                    };
+                };
+            };
             403: components["responses"]["Forbidden"];
         };
     };

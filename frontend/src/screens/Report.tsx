@@ -6,6 +6,7 @@ import { label } from "../ui/labels";
 import { Failure, Load, ScreenTitle } from "../ui/parts";
 import { encodeId } from "./ids";
 import { since } from "./Reports";
+import { SignOff } from "./SignOff";
 
 type Detail = Schemas["ReportDetail"];
 type Section = Schemas["ReportContent"]["sections"][number];
@@ -38,6 +39,7 @@ export function Report() {
               ))}
             </ul>
             <Approval report={d.report} reload={report.reload} />
+            <SignOff report={d.report} reload={report.reload} />
             <h2>About this report</h2>
             <Fields of={d.content.about} />
             <h2>Limitations</h2>

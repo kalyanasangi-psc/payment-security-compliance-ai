@@ -70,7 +70,18 @@ class PlanRegister implements PlanAdministration {
               .param("t", tenantId)
               .query(Boolean.class)
               .single();
-      return trial && used ? "TRIAL_USED" : null;
+      if (trial && used) {
+        return "TRIAL_USED";
+      }
+      boolean otherCurrency =
+          jdbc.sql(
+                  "SELECT EXISTS (SELECT 1 FROM subscription s JOIN plan_version o"
+                      + " ON o.id = s.plan_version_id WHERE s.tenant_id = :t AND o.currency <> :c)")
+              .param("t", tenantId)
+              .param("c", plan.currency())
+              .query(Boolean.class)
+              .single();
+      return otherCurrency ? "CURRENCY_CHANGE" : null;
     });
   }
 

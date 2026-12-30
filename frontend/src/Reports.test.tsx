@@ -21,6 +21,8 @@ const REPORT = {
   earlierVersion: false,
   approval: { state: "none", by: null as string | null, at: null as string | null },
   mayRequestApproval: true,
+  signOff: null,
+  maySignOff: false,
 };
 const CONTENT = {
   schemaVersion: "1.0",

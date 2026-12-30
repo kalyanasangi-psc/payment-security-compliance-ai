@@ -6,14 +6,17 @@ BEGIN;
 
 INSERT INTO tenant (id, name, geography) VALUES
   ('10000000-0000-4000-8000-000000000001', 'Blue River Payments (sample)', 'eu'),
-  ('20000000-0000-4000-8000-000000000001', 'Cedar Shop (sample)', 'eu')
+  ('20000000-0000-4000-8000-000000000001', 'Cedar Shop (sample)', 'eu'),
+  ('30000000-0000-4000-8000-000000000003', 'Harbour Assessors (sample)', 'eu')
 ON CONFLICT DO NOTHING;
 
 INSERT INTO identity_provider (id, tenant_id, issuer, idp_key, verified_domains) VALUES
   ('10000000-0000-4000-8000-000000000002', '10000000-0000-4000-8000-000000000001',
    'http://localhost:8090/local', 'blue-river', '{blue-river.example.test}'),
   ('20000000-0000-4000-8000-000000000002', '20000000-0000-4000-8000-000000000001',
-   'http://localhost:8090/local', 'cedar', '{cedar.example.test}')
+   'http://localhost:8090/local', 'cedar', '{cedar.example.test}'),
+  ('30000000-0000-4000-8000-000000000004', '30000000-0000-4000-8000-000000000003',
+   'http://localhost:8090/local', 'harbour', '{harbour.example.test}')
 ON CONFLICT DO NOTHING;
 
 -- An invitation becomes a membership at the first sign-in. Unused ones are renewed at every start.

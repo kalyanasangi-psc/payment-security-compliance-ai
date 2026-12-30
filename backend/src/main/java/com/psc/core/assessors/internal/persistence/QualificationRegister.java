@@ -2,6 +2,11 @@ package com.psc.core.assessors.internal.persistence;
 
 import com.psc.core.assessors.AssessorQualifications;
 import com.psc.core.shared.persistence.AdminDatabase;
+import com.psc.core.transition.Guardrails;
+import java.time.LocalDate;
+import java.time.OffsetDateTime;
+import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
 import org.springframework.stereotype.Component;
 
@@ -10,19 +15,54 @@ import org.springframework.stereotype.Component;
 class QualificationRegister implements AssessorQualifications {
 
   private final AdminDatabase db;
+  private final Guardrails guardrails;
 
-  QualificationRegister(AdminDatabase db) {
+  QualificationRegister(AdminDatabase db, Guardrails guardrails) {
     this.db = db;
+    this.guardrails = guardrails;
   }
 
   @Override
-  public boolean subjectExists(UUID userId, String packId) {
+  public List<Recorded> of(UUID userId) {
     return db.inTransaction(jdbc ->
-        jdbc.sql("SELECT admin_assessor_subject_exists(:u, :p)")
+        jdbc.sql(
+                "SELECT id, user_id, pack_id, qualification, sample, verified_until, recorded_at,"
+                    + " withdrawn_at FROM assessor_qualification WHERE user_id = :u"
+                    + " ORDER BY recorded_at DESC, id LIMIT 200")
             .param("u", userId)
-            .param("p", packId)
-            .query(Boolean.class)
-            .single());
+            .query((rs, n) ->
+                new Recorded(
+                    rs.getObject("id", UUID.class),
+                    rs.getObject("user_id", UUID.class),
+                    rs.getString("pack_id"),
+                    rs.getString("qualification"),
+                    rs.getBoolean("sample"),
+                    rs.getObject("verified_until", LocalDate.class),
+                    rs.getObject("recorded_at", OffsetDateTime.class),
+                    rs.getObject("withdrawn_at", OffsetDateTime.class)))
+            .list());
+  }
+
+  @Override
+  public Optional<String> refusal(
+      UUID userId, String packId, boolean sample, List<UUID> operators) {
+    return db.inTransaction(jdbc ->
+        Optional.ofNullable(
+                jdbc.sql(
+                        "SELECT coalesce(admin_qualification_refusal(:u, :p, :s,"
+                            + " CAST(:o AS uuid[])), '')")
+                    .param("u", userId)
+                    .param("p", packId)
+                    .param("s", sample)
+                    .param("o", operators.toArray(UUID[]::new))
+                    .query(String.class)
+                    .single())
+            .filter(r -> !r.isEmpty()));
+  }
+
+  @Override
+  public boolean mayBePrinted(String qualification) {
+    return guardrails.freeText(qualification).isEmpty();
   }
 
   @Override

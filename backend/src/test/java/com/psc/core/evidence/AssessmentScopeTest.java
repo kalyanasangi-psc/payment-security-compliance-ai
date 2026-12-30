@@ -7,6 +7,7 @@ import static com.psc.core.support.AssessmentWorld.created;
 import static com.psc.core.support.AssessmentWorld.ok;
 import static com.psc.core.support.AssessmentWorld.report;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.psc.core.identityaccess.internal.Action;
 import com.psc.core.support.AssessmentWorld.Actor;
@@ -52,7 +53,6 @@ class AssessmentScopeTest extends IntegrationTest {
           "markAllNotificationsRead",
           "getNotificationPreferences",
           "updateNotificationPreferences",
-          "listEntitledPacks",
           "listAssessments",
           "getAssessment",
           "getAssessmentVersion",
@@ -231,6 +231,13 @@ class AssessmentScopeTest extends IntegrationTest {
         .containsExactly(w.other);
     ok(guest.browser().get("/api/v1/assessments/" + w.other));
     assertThat(ok(guest.browser().get("/api/v1/reviews")).path("items")).isEmpty();
+    JsonNode mine = ok(guest.browser().get("/api/v1/me/memberships"));
+    mine.forEach(m -> OpenApiSchemas.assertValid("Membership", m));
+    assertThat(
+            mine.valueStream()
+                .filter(m -> m.path("active").asBoolean())
+                .map(m -> m.path("singleAssessments").asBoolean()))
+        .containsExactly(true);
     // The person who invites sees what the access is limited to.
     JsonNode person =
         ok(w.world.admin.browser().get("/api/v1/memberships"))
@@ -253,6 +260,7 @@ class AssessmentScopeTest extends IntegrationTest {
         guest.browser().get("/api/v1/assessments/" + w.other + "/shared-evidence");
     JsonNode item = ok(list).path("items").get(0);
     assertThat(item.path("incoming").asBoolean()).isTrue();
+    assertThat(item.path("sourcePackId").isNull()).isTrue();
     assertThat(list.body()).doesNotContain("Readiness").doesNotContain(w.one);
     assertThat(guest.browser().get(content).body()).contains("logs kept").doesNotContain(w.one);
     // They decide it for their standard and answer its questions.
@@ -326,5 +334,25 @@ class AssessmentScopeTest extends IntegrationTest {
                     "external_assessor",
                     "external_assessor")))
         .isEqualTo("ONE_KIND_OF_SCOPE");
+    // An empty limit is a mistake and never the whole company.
+    for (Map<String, Object> empty :
+        List.<Map<String, Object>>of(
+            Map.of(), Map.of("assessmentIds", List.of()), Map.of("productIds", List.of()))) {
+      assertThat(
+              code(
+                  OutsideAssessors.invite(
+                      w.world.admin, email, empty, "external_assessor", "external_assessor")))
+          .isEqualTo("EMPTY_SCOPE");
+    }
+    // The database accepts no limit it could not read.
+    for (String broken : List.of("[\"x\"]", "[1]", "[null]")) {
+      assertThatThrownBy(() ->
+              Fixtures.exec(
+                  "UPDATE psc.membership SET scope = jsonb_build_object('type', 'assessments',"
+                      + " 'assessmentIds', ?::jsonb) WHERE user_id = ?",
+                  broken,
+                  guest.userId()))
+          .hasStackTraceContaining("membership_scope_check");
+    }
   }
 }

@@ -14,6 +14,18 @@ type Shared = Schemas["SharedEvidence"];
 /** The standards of one product and environment side by side. There is no combined result. */
 export function Standards() {
   const id = encodeId(useParams().assessmentId);
+  // Whoever has access to single assessments sees nothing of the others.
+  return may(useMembership(), "listLinkedAssessments") ? (
+    <SideBySide id={id} />
+  ) : (
+    <>
+      <ScreenTitle>Evidence shared with this assessment</ScreenTitle>
+      <SharedEvidence id={id} />
+    </>
+  );
+}
+
+function SideBySide({ id }: { id: string }) {
   const membership = useMembership();
   const links = useLoad<Linked>(`/assessments/${id}/links`);
   return (
@@ -186,6 +198,11 @@ function SharedEvidence({ id }: { id: string }) {
   );
 }
 
+/** Whoever sees only this assessment is not told which standard the file comes from. */
+function offered(from: string | null): string {
+  return from === null ? "offered from another assessment" : `offered from ${from}`;
+}
+
 function state(s: Shared): string {
   switch (s.status) {
     case "offered":
@@ -207,7 +224,7 @@ function Offer({ offer, changed }: { offer: Shared; changed: () => void }) {
   return (
     <li>
       <p>
-        <strong>{name}</strong>, {offer.incoming ? `offered from ${offer.sourcePackId}` : `offered to ${offer.targetPackId}`}
+        <strong>{name}</strong>, {offer.incoming ? offered(offer.sourcePackId) : `offered to ${offer.targetPackId}`}
         : {offer.title ?? offer.definitionId}
       </p>
       <p>{state(offer)}</p>

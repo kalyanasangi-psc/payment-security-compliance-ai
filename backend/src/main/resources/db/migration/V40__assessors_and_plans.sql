@@ -28,6 +28,8 @@ ALTER TABLE membership DROP CONSTRAINT membership_scope_check,
     OR (scope ->> 'type' = 'assessments'
         AND jsonb_typeof(scope -> 'assessmentIds') = 'array'
         AND jsonb_array_length(scope -> 'assessmentIds') BETWEEN 1 AND 100
+        AND NOT jsonb_path_exists(scope, '$.assessmentIds[*] ? (@.type() != "string")')
+        AND NOT jsonb_path_exists(scope, '$.assessmentIds[*] ? (!(@ like_regex "^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$"))')
         AND (scope - 'type' - 'assessmentIds') = '{}'::jsonb
         AND kind = 'external_assessor' AND roles = ARRAY['external_assessor'] AND valid_to IS NOT NULL), false));
 ALTER TABLE invitation DROP CONSTRAINT invitation_scope,
@@ -40,6 +42,8 @@ ALTER TABLE invitation DROP CONSTRAINT invitation_scope,
     OR (scope ->> 'type' = 'assessments'
         AND jsonb_typeof(scope -> 'assessmentIds') = 'array'
         AND jsonb_array_length(scope -> 'assessmentIds') BETWEEN 1 AND 100
+        AND NOT jsonb_path_exists(scope, '$.assessmentIds[*] ? (@.type() != "string")')
+        AND NOT jsonb_path_exists(scope, '$.assessmentIds[*] ? (!(@ like_regex "^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$"))')
         AND (scope - 'type' - 'assessmentIds') = '{}'::jsonb
         AND guest AND kind = 'external_assessor' AND roles = ARRAY['external_assessor']), false));
 
@@ -112,11 +116,18 @@ END $$;
 CREATE TRIGGER qualification_change BEFORE UPDATE OR DELETE ON assessor_qualification
   FOR EACH ROW EXECUTE FUNCTION check_qualification_change();
 
--- Whether there is such a person and such a standard; nothing else about them.
-CREATE FUNCTION admin_assessor_subject_exists(p_user uuid, p_pack text) RETURNS boolean
-LANGUAGE sql STABLE SECURITY DEFINER SET search_path = psc, pg_temp AS $$
-  SELECT EXISTS (SELECT 1 FROM app_user u WHERE u.id = p_user)
-    AND EXISTS (SELECT 1 FROM compliance_pack c WHERE c.pack_id = p_pack)
+-- Why these operators cannot record this qualification, or NULL; nothing else about the person. A standard is either
+-- invented or real, so all its qualifications say the same.
+CREATE FUNCTION admin_qualification_refusal(p_user uuid, p_pack text, p_sample boolean, p_operators uuid[])
+RETURNS text LANGUAGE sql STABLE SECURITY DEFINER SET search_path = psc, pg_temp AS $$
+  SELECT CASE
+    WHEN NOT EXISTS (SELECT 1 FROM app_user u WHERE u.id = p_user)
+      OR NOT EXISTS (SELECT 1 FROM compliance_pack c WHERE c.pack_id = p_pack) THEN 'UNKNOWN_SUBJECT'
+    WHEN EXISTS (SELECT 1 FROM app_user u JOIN platform_operator o ON o.email = lower(u.email)
+      WHERE u.id = p_user AND o.id = ANY (p_operators)) THEN 'OWN_QUALIFICATION'
+    WHEN p_sample IS NULL OR EXISTS (SELECT 1 FROM assessor_qualification q
+      WHERE q.pack_id = p_pack AND q.withdrawn_at IS NULL AND q.sample <> p_sample) THEN 'SAMPLE_MISMATCH'
+  END
 $$;
 
 CREATE FUNCTION admin_record_assessor_qualification(p_request uuid, p_operator uuid, p_rationale text)
@@ -125,9 +136,11 @@ DECLARE
   v_p jsonb := admin_pending_request(p_request, 'assessor_qualification', p_operator, 'tenant_operator');
   v_id uuid := gen_random_uuid();
 BEGIN
-  IF NOT admin_assessor_subject_exists((v_p ->> 'userId')::uuid, v_p ->> 'packId')
-     OR coalesce((v_p ->> 'verifiedUntil')::date < (now() AT TIME ZONE 'UTC')::date, true)
-     OR jsonb_typeof(v_p -> 'sample') IS DISTINCT FROM 'boolean' THEN
+  -- One at a time for a standard.
+  PERFORM 1 FROM compliance_pack c WHERE c.pack_id = v_p ->> 'packId' FOR UPDATE;
+  IF coalesce((v_p ->> 'verifiedUntil')::date < (now() AT TIME ZONE 'UTC')::date, true)
+     OR admin_qualification_refusal((v_p ->> 'userId')::uuid, v_p ->> 'packId', (v_p ->> 'sample')::boolean,
+       ARRAY[p_operator, (SELECT r.requested_by FROM admin_request r WHERE r.id = p_request)]) IS NOT NULL THEN
     RAISE EXCEPTION 'psc:invalid_qualification_request';
   END IF;
   INSERT INTO assessor_qualification (id, user_id, pack_id, qualification, sample, verified_until, evidence_note,
@@ -231,13 +244,17 @@ LANGUAGE sql STABLE SET search_path = psc, pg_temp AS $$
         AND (s.offered_by = p_user OR contributed_evidence(p_tenant, s.evidence_version_id, p_user)))
 $$;
 
--- Requirements without a result a person decided on.
+-- Requirements without a result a person decided on. A result that says that evidence is missing cannot be accepted, so
+-- it counts when a person set it; one that only the AI or Core set does not.
 CREATE FUNCTION undecided_requirements(p_tenant uuid, p_version uuid) RETURNS integer
 LANGUAGE sql STABLE SET search_path = psc, pg_temp AS $$
   SELECT count(*)::integer FROM requirement_status s WHERE s.tenant_id = p_tenant AND s.version_id = p_version
     AND NOT ((s.applicability = 'not_applicable' AND s.finding = 'not_applicable')
       OR (s.applicability = 'applicable' AND s.finding IN ('satisfied', 'not_satisfied') AND s.accepted_by IS NOT NULL)
-      OR (s.applicability = 'applicable' AND s.finding IN ('insufficient_evidence', 'missing_evidence')))
+      OR (s.applicability = 'applicable' AND s.finding IN ('insufficient_evidence', 'missing_evidence')
+        AND coalesce((SELECT h.source FROM requirement_status_history h WHERE h.tenant_id = s.tenant_id
+          AND h.version_id = s.version_id AND h.requirement_id = s.requirement_id AND h.dimension = 'finding'
+          ORDER BY h.row_version DESC, h.created_at DESC LIMIT 1), 'core') IN ('human', 'review')))
 $$;
 
 CREATE FUNCTION check_assessor_record() RETURNS trigger LANGUAGE plpgsql SET search_path = psc, pg_temp AS $$
@@ -288,7 +305,9 @@ BEGIN
       AND d.id = NEW.declaration_id AND d.version_id = NEW.version_id AND d.user_id = NEW.user_id) THEN
     RAISE EXCEPTION 'psc:sign_off_no_declaration';
   END IF;
-  IF contributed_to_version(NEW.tenant_id, NEW.assessment_id, NEW.version_id, NEW.user_id) THEN
+  -- Whichever of their accounts they used.
+  IF EXISTS (SELECT 1 FROM app_user a JOIN app_user b ON lower(b.email) = lower(a.email) OR b.id = a.id
+      WHERE a.id = NEW.user_id AND contributed_to_version(NEW.tenant_id, NEW.assessment_id, NEW.version_id, b.id)) THEN
     RAISE EXCEPTION 'psc:sign_off_own_evidence';
   END IF;
   IF undecided_requirements(NEW.tenant_id, NEW.version_id) > 0 THEN
@@ -538,7 +557,8 @@ BEGIN
         FROM subscription s GROUP BY s.tenant_id) f
       WHERE f.first <= v_last AND (SELECT count(*) FROM billing_statement b WHERE b.tenant_id = f.tenant_id)
         < (extract(year FROM age(v_last, f.first)) * 12 + extract(month FROM age(v_last, f.first)) + 1)
-      ORDER BY f.tenant_id LIMIT least(greatest(p_batch, 1), 1000)
+      -- In no order, so that companies whose month cannot be closed do not keep the others waiting.
+      ORDER BY random() LIMIT least(greatest(p_batch, 1), 1000)
   LOOP
     PERFORM announce_event(r.tenant_id, 'statement.due', 'tenant', r.tenant_id, '[]'::jsonb);
     v_count := v_count + 1;
@@ -567,7 +587,7 @@ ALTER TABLE notification_preference DROP CONSTRAINT notification_preference_kind
     'overdue', 'limit_near', 'limit_reached', 'connection_paused', 'look_again', 'assessor_note'));
 
 -- ---------- Who may call what ----------
-REVOKE ALL ON FUNCTION admin_assessor_subject_exists(uuid, text) FROM PUBLIC;
+REVOKE ALL ON FUNCTION admin_qualification_refusal(uuid, text, boolean, uuid[]) FROM PUBLIC;
 REVOKE ALL ON FUNCTION admin_record_assessor_qualification(uuid, uuid, text) FROM PUBLIC;
 REVOKE ALL ON FUNCTION admin_withdraw_assessor_qualification(uuid, uuid, text) FROM PUBLIC;
 REVOKE ALL ON FUNCTION admin_assign_plan(uuid, uuid, text, text) FROM PUBLIC;
@@ -576,7 +596,7 @@ REVOKE ALL ON FUNCTION record_standard_booking() FROM PUBLIC;
 REVOKE ALL ON FUNCTION is_outside_assessor(uuid, uuid, uuid) FROM PUBLIC;
 REVOKE ALL ON FUNCTION contributed_to_version(uuid, uuid, uuid, uuid) FROM PUBLIC;
 REVOKE ALL ON FUNCTION undecided_requirements(uuid, uuid) FROM PUBLIC;
-GRANT EXECUTE ON FUNCTION admin_assessor_subject_exists(uuid, text) TO psc_admin;
+GRANT EXECUTE ON FUNCTION admin_qualification_refusal(uuid, text, boolean, uuid[]) TO psc_admin;
 GRANT EXECUTE ON FUNCTION admin_record_assessor_qualification(uuid, uuid, text) TO psc_admin;
 GRANT EXECUTE ON FUNCTION admin_withdraw_assessor_qualification(uuid, uuid, text) TO psc_admin;
 GRANT EXECUTE ON FUNCTION admin_assign_plan(uuid, uuid, text, text) TO psc_admin;

@@ -22,3 +22,12 @@
 **Rev 3 · 2026-11-30 (SR-06, SR-07, SR-09).** Sessions, token types and step-up are specified in **ADR-0028** (BFF cookies, separate token types, transaction-bound WebAuthn; the IdP `amr` shortcut no longer replaces platform step-up for cross-tenant principals or testing, pack, export and admin actions). **Multi-tenant principals** (external assessors, lab reviewers, partners): entering any tenant other than the user's home tenant requires platform WebAuthn; each external membership must be approved by an admin of the target tenant and re-attested every 90 days; memberships lapse automatically. Customer users join only by invitation: an invite is bound to the invited email **and** the tenant's mapped IdP (or a local account created through the invite link); Cognito user attributes are read-only for the app client except non-security profile fields, and email changes require re-verification and do not transfer pending invitations.
 
 **Rev 4 · 2026-11-30 (verified behaviour).** Cognito passes recognised `amr` values through only for OIDC providers; for SAML providers it issues `amr: ["fed"]`, and no Lambda trigger can change these claims (the claims are also still rolling out to user pools). Therefore the platform **never** uses IdP `amr`/`acr` to satisfy step-up: every operation marked `stepUp: true` requires the platform's own WebAuthn assertion (ADR-0028). IdP `amr` may be recorded for audit only.
+
+**Rev 5 · 2026-12-30 (milestone M9, approved with the M9 plan). Access to named assessments.** Beside `{"type":"tenant"}` and `{"type":"products"}` a membership can have the scope `{"type":"assessments","assessmentIds":[…]}`.
+
+- Only an outside assessor (`external_assessor` with no other role) can have it, and always with an end date of at most 90 days.
+- **It fails closed.** Such a person has no product. A call accepts the scope only if it is on a fixed list in `Action`; every other call answers 403 and is audited. A test goes through all calls of the contract and fails if one accepts the scope without being on the list.
+- What lies outside the named assessments is not found (404), also in lists, search, reviews, notices and reports.
+- Evidence that another assessment shares with one of theirs is shown with its content only: not its record, history, or the assessment it comes from.
+- A limit that names nothing is refused and never means the whole company.
+- The access of assessors invited for products or for the whole company does not change.

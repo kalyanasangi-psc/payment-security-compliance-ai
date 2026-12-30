@@ -8,6 +8,7 @@ import com.psc.core.audit.AuditOutcome;
 import com.psc.core.commercial.PlanAdministration;
 import com.psc.core.identityaccess.OperatorStepUp;
 import com.psc.core.packregistry.PackAdministration;
+import com.psc.core.shared.dlp.DlpRuleset;
 import com.psc.core.shared.security.OperatorContext;
 import com.psc.core.shared.security.OperatorContextHolder;
 import com.psc.core.shared.security.OperatorRole;
@@ -20,12 +21,15 @@ import java.time.LocalDate;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collection;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.TreeSet;
@@ -75,6 +79,10 @@ class AdminRequests {
   /** Request field holding the requester's identities (internal: not in the summary). */
   static final String REQUESTER_IDS = "requesterIdentities";
 
+  /** Fields an operator types freely; checksums and names are checked by their own rules. */
+  private static final List<String> FREE_TEXT =
+      List.of("qualification", "evidenceNote", "domainEvidence", "reason");
+
   private static final int MAX_QUALIFIED_YEARS = 3;
 
   private static final Pattern DOMAIN =
@@ -120,6 +128,7 @@ class AdminRequests {
     // Any pending operator may ask for its own activation; other kinds need the kind's role.
     OperatorContext op =
         kind == Kind.OPERATOR_ACTIVATION ? OperatorContextHolder.require() : requireRole(kind);
+    requireClean(FREE_TEXT.stream().map(fields::get).filter(Objects::nonNull).toList());
     validate(kind, fields, op);
     Map<String, Object> payload = new LinkedHashMap<>(fields);
     payload.put(REQUESTER_IDS, new ArrayList<>(new TreeSet<>(op.identities())));
@@ -156,6 +165,9 @@ class AdminRequests {
   Map<String, Object> decide(
       UUID requestId, boolean approve, String rationale, Map<String, String> stepUpEvidence) {
     OperatorContext op = OperatorContextHolder.require();
+    if (rationale != null) {
+      requireClean(List.of(rationale));
+    }
     String[] closed = {null};
     boolean completed = false;
     Request decided;
@@ -179,6 +191,33 @@ class AdminRequests {
       throw ApiException.conflict(closed[0], "The request is no longer pending");
     }
     return view(decided);
+  }
+
+  /** Takes a qualification away; recorded in the same transaction. */
+  void withdrawQualification(UUID qualificationId, String reason) {
+    OperatorContext op = OperatorContextHolder.require();
+    requireClean(List.of(reason));
+    store.inTransaction(tx -> {
+      if (!assessors.withdraw(qualificationId, op.operatorId(), reason)) {
+        throw ApiException.notFound();
+      }
+      audit.recordAdmin(
+          "adminWithdrawAssessorVerification",
+          AuditOutcome.SUCCESS,
+          Map.of(
+              "operator", op.operatorId().toString(),
+              "qualificationId", qualificationId.toString()));
+      return null;
+    });
+  }
+
+  /** What operators type is stored for good, so card data and secrets are refused before. */
+  private static void requireClean(Collection<?> values) {
+    for (Object value : values) {
+      if (value instanceof String text && !DlpRuleset.packaged().clean(text).equals(text)) {
+        throw refused("PROHIBITED_CONTENT", "The text contains data that must not be stored");
+      }
+    }
   }
 
   private Request decideInTransaction(
@@ -212,6 +251,11 @@ class AdminRequests {
       if (kind == Kind.OPERATOR_CREDENTIAL_RESET
           && op.operatorId().toString().equals(payload.path("operatorId").asString())) {
         throw sod("An operator cannot approve the reset of their own keys");
+      }
+      List<Set<String>> actors = actors(payload, op);
+      if (Set.of(Kind.ASSESSOR_QUALIFICATION, Kind.PLAN_ASSIGNMENT).contains(kind)
+          && !Collections.disjoint(actors.get(0), actors.get(1))) {
+        throw sod("Two different people decide this, not two accounts of one person");
       }
       if (!approve) {
         tx.decide(r.id(), "rejected", op.operatorId(), rationale, null);
@@ -330,7 +374,13 @@ class AdminRequests {
       }
       case ASSESSOR_QUALIFICATION -> {
         UUID user = UUID.fromString(p.path("userId").asString());
-        if (!assessors.subjectExists(user, p.path("packId").asString())
+        if (assessors
+                .refusal(
+                    user,
+                    p.path("packId").asString(),
+                    p.path("sample").asBoolean(),
+                    List.of(requestedBy, op.operatorId()))
+                .isPresent()
             || LocalDate.parse(p.path("verifiedUntil").asString())
                 .isBefore(LocalDate.now(ZoneOffset.UTC))) {
           throw new PackAdministration.Refused(
@@ -447,9 +497,17 @@ class AdminRequests {
               "INVALID_END",
               "A qualification is recorded for at most " + MAX_QUALIFIED_YEARS + " years");
         }
-        if (!assessors.subjectExists(
-            UUID.fromString((String) f.get("userId")), (String) f.get("packId"))) {
-          throw refused("UNKNOWN_SUBJECT", "There is no such person or standard");
+        Optional<String> reason =
+            assessors.refusal(
+                UUID.fromString((String) f.get("userId")),
+                (String) f.get("packId"),
+                (Boolean) f.get("sample"),
+                List.of(op.operatorId()));
+        if (reason.isPresent()) {
+          throw refused(reason.get(), "The qualification cannot be recorded: " + reason.get());
+        }
+        if (!assessors.mayBePrinted((String) f.get("qualification"))) {
+          throw refused("RESTRICTED_WORDING", "The qualification uses words a report must not");
         }
       }
       case PLAN_ASSIGNMENT -> {

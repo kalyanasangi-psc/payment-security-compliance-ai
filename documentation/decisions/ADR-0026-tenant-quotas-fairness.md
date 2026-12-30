@@ -21,3 +21,15 @@
 2. **Limits** are settings of the installation, equal for all companies until M9: AI $25 a month, 3 AI runs at a time, 10 GB of evidence, 50 open assessments, 600 requests a minute per person and 3,000 per company. The shared limit of $50 for the real model stays on top.
 3. **A limit only stops something new** (429, audited after the request, so that a refusal never waits for a second database connection; a notice at 80% and 100%). Reading, reviewing and reports always work. Continuing an AI run that is waiting counts as new.
 4. Fair sharing of the model's capacity (§3) and queues follow with AWS.
+
+## Amendment 2 — Limits per plan, and plans without payments (approved 2026-12-30)
+
+| Status | **Approved** 2026-12-30 by the product owner with the plan for M9 |
+|---|---|
+
+1. **Change to amendment 1, §2.** A company with a plan has the limits of its plan. A company without one keeps the limits of the installation, so nothing changed for existing companies.
+2. **Plans** have versions that never change, with limits, a price and a price for each booked standard, in whole cents. Both existing plans and their prices are invented. Two platform operators assign one; a company gets at most one trial.
+3. **An ended plan or a smaller limit stops only something new**: assessments, versions, AI runs, connections and test plans (403 `PLAN_ENDED`). Reading, reviewing, evidence, finishing open assessments and reports go on. Nothing is deleted and no result changes.
+4. **A booked standard** is an entitlement. Taking it away stops new assessments only.
+5. **Monthly statement.** Each day belongs to the plan given last on it. A line costs the monthly price times its days divided by the days of the month, rounded half up once. A trial costs nothing. A month is closed a day after its end, once, with its checksum, and never changes. It says that it is not an invoice.
+6. No payment provider and no card data. Operators use the admin listener; there are no web pages for them.

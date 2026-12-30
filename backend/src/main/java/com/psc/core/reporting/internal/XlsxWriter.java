@@ -122,7 +122,7 @@ final class XlsxWriter {
   /** Every sheet says what it is, also when it is copied out of the file. */
   private static List<Row> heading(Printable p, String title) {
     return List.of(
-        new Row(true, List.of(p.label().text())),
+        new Row(true, List.of(p.heading())),
         new Row(false, List.of(p.statement())),
         new Row(false, List.of(p.review())),
         new Row(false, List.of()),

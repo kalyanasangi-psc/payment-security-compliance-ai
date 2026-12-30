@@ -21,9 +21,11 @@ import { Measure } from "./screens/Measure";
 import { NewAssessment } from "./screens/NewAssessment";
 import { OrganizationLayout } from "./screens/OrganizationLayout";
 import { Organizations } from "./screens/Organizations";
+import { Plan } from "./screens/Plan";
 import { Products } from "./screens/Products";
 import { NewMeasure } from "./screens/NewMeasure";
 import { NewRequest } from "./screens/NewRequest";
+import { Notes } from "./screens/Notes";
 import { Notifications } from "./screens/Notifications";
 import { NotificationSettings } from "./screens/NotificationSettings";
 import { Passkeys } from "./screens/Passkeys";
@@ -138,6 +140,7 @@ function SignedIn({ onSignedOut }: { onSignedOut: () => void }) {
               <Route path="requirements" element={<Requirements />} />
               <Route path="requirements/:requirementId" element={<Requirement />} />
               <Route path="requirements/:requirementId/evidence/:evidenceId" element={<ReadEvidence />} />
+              <Route path="notes" element={<Notes />} />
               <Route path="evidence" element={<Evidence />} />
               <Route path="evidence/new" element={<UploadEvidence />} />
               <Route path="requests" element={<Requests />} />
@@ -169,6 +172,7 @@ function SignedIn({ onSignedOut }: { onSignedOut: () => void }) {
             <Route path="invitations" element={<Invitations />} />
             <Route path="key-recovery" element={<KeyRecovery />} />
             <Route path="usage" element={<Usage />} />
+            <Route path="plan" element={<Plan />} />
             <Route path="activity" element={<ActivityLog />} />
           </Route>
           <Route path="*" element={<NotFound />} />

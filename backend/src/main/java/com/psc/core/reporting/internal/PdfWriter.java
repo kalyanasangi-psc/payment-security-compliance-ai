@@ -191,7 +191,7 @@ final class PdfWriter {
     stream.close();
     frame(p);
     var information = document.getDocumentInformation();
-    information.setTitle(p.label().text() + ": " + c.title());
+    information.setTitle(p.heading() + ": " + c.title());
     information.setSubject(p.statement());
   }
 
@@ -333,7 +333,7 @@ final class PdfWriter {
       try (PDPageContentStream s =
           new PDPageContentStream(document, document.getPage(i), AppendMode.APPEND, true, true)) {
         float top = PDRectangle.A4.getHeight() - 40;
-        draw(s, bold, 10, MARGIN, top, p.label().text());
+        draw(s, bold, 10, MARGIN, top, p.heading());
         draw(s, regular, SMALL, MARGIN, top - 13, p.content().title());
         draw(s, regular, 8, MARGIN, 40, ReportLabel.STATEMENT);
         boolean sample = !p.statement().equals(ReportLabel.STATEMENT);

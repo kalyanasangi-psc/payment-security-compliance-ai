@@ -128,6 +128,15 @@ class ReportService implements DraftReports {
       return ReportLabel.statement(signOff != null && signOff.sample());
     }
 
+    /** The label on every page and sheet. */
+    String heading() {
+      return label == ReportLabel.QUALIFIED_ASSESSOR_REVIEWED
+              && signOff != null
+              && !signOff.applies()
+          ? label.text() + " (no longer applies)"
+          : label.text();
+    }
+
     /** Who looked at the report, for people. */
     String review() {
       String text =

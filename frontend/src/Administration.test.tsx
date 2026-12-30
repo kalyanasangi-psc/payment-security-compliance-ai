@@ -222,7 +222,7 @@ describe("administration", () => {
     fireEvent.click(screen.getByRole("checkbox", { name: "External assessor" }));
     const until = new Date(Date.now() + 30 * 86_400_000).toLocaleDateString("sv");
     fill("Last day of access", until);
-    fireEvent.click(screen.getByRole("checkbox", { name: "Only for some products" }));
+    fireEvent.click(screen.getByRole("radio", { name: "Only some products" }));
     // Nothing chosen yet: nothing is sent.
     fireEvent.submit(screen.getByRole("form", { name: "Invitation" }));
     expect(calls.posts("/memberships")).toHaveLength(0);
@@ -247,10 +247,10 @@ describe("administration", () => {
   it("does not limit an administrator to products", async () => {
     core("org_admin");
     open("/administration/people/invite");
-    fireEvent.click(await screen.findByRole("checkbox", { name: "Only for some products" }));
+    fireEvent.click(await screen.findByRole("radio", { name: "Only some products" }));
     fill("Who is it?", "member");
     fireEvent.click(screen.getByRole("checkbox", { name: "Administrator" }));
-    expect(screen.queryByRole("checkbox", { name: "Only for some products" })).toBeNull();
+    expect(screen.queryByRole("radio", { name: "Only some products" })).toBeNull();
     expect(screen.getByText(/as Administrator, to everything/)).toBeTruthy();
   });
 

@@ -298,6 +298,136 @@ class SignOffTest extends IntegrationTest {
     assertThat(sign(guest, report).statusCode()).isIn(409, 422);
   }
 
+  /** What only the AI or Core set is not decided, until a person says the same. */
+  @Test
+  void aResultOnlyTheAiSetIsNotDecided() throws Exception {
+    qualify(TODAY.plusDays(5));
+    declare();
+    assertThat(missing()).isEmpty();
+    for (String source : List.of("ai", "core")) {
+      try (var c = Fixtures.superuser();
+          var s = c.createStatement()) {
+        s.execute("SET session_replication_role = replica");
+        s.execute(
+            "UPDATE psc.requirement_status_history SET source = '"
+                + source
+                + "' WHERE dimension = 'finding' AND requirement_id = 'SDS-1.1' AND version_id ="
+                + " (SELECT id FROM psc.assessment_version WHERE assessment_id = '"
+                + assessment
+                + "')");
+      }
+      assertThat(missing()).as(source).containsExactly("UNDECIDED_RESULTS");
+      assertThat(standing(guest).path("undecided").asInt()).isEqualTo(1);
+    }
+    ok(
+        AssessmentWorld.propose(
+            world.assessor,
+            assessment,
+            "SDS-1.1",
+            "finding",
+            "insufficient_evidence",
+            "Nothing was handed in"));
+    assertThat(missing()).isEmpty();
+    // Once is enough.
+    assertThat(
+            code(
+                AssessmentWorld.propose(
+                    world.assessor,
+                    assessment,
+                    "SDS-1.1",
+                    "finding",
+                    "insufficient_evidence",
+                    "Nothing was handed in")))
+        .isEqualTo("NO_CHANGE");
+  }
+
+  /** The same evidence from another account of the same person, also for the database. */
+  @Test
+  void anotherAccountOfThePersonCounts() throws Exception {
+    String qualification = qualify(TODAY.plusDays(5));
+    declare();
+    Actor contributor = world.actor("evidence_contributor");
+    EvidenceFlow.readable(
+        intake, contributor, world.tenant.id(), assessment, LinkedWorld.CLEANED, "SDS-1.1");
+    JsonNode report = made(world.manager);
+    Fixtures.exec(
+        "UPDATE psc.app_user SET email = (SELECT upper(email) FROM psc.app_user WHERE id = ?)"
+            + " WHERE id = ?",
+        guest.userId(),
+        contributor.userId());
+    assertThat(code(sign(guest, report))).isEqualTo("[OWN_EVIDENCE]");
+    assertThatThrownBy(() ->
+            LinkedWorld.execAs(
+                guest.userId(),
+                "INSERT INTO psc.assessor_sign_off (id, tenant_id, report_id, assessment_id,"
+                    + " version_id, user_id, declaration_id, qualification_id, qualification,"
+                    + " qualified_until, sample, results_fingerprint, content_sha256) SELECT"
+                    + " gen_random_uuid(), r.tenant_id, r.id, r.assessment_id, r.version_id, ?,"
+                    + " d.id, q.id, q.qualification, q.verified_until, q.sample,"
+                    + " r.results_fingerprint, r.content_sha256 FROM psc.report r JOIN"
+                    + " psc.independence_declaration d ON d.version_id = r.version_id JOIN"
+                    + " psc.assessor_qualification q ON q.id = ?::uuid WHERE r.id = ?",
+                guest.userId(),
+                qualification,
+                UUID.fromString(report.path("reportId").asString())))
+        .hasStackTraceContaining("psc:sign_off_own_evidence");
+  }
+
+  /** Two people, neither of them the assessor, and nothing in it that must not be stored. */
+  @Test
+  void operatorsAreTwoPeopleAndTypeNothingProhibited() {
+    LocalDate until = TODAY.plusDays(5);
+    String body = OutsideAssessors.qualification(guest.userId(), world.packId, until);
+    String request =
+        Json.read(OutsideAssessors.requestQualification(one, body).body())
+            .path("reviewId")
+            .asString();
+    Operator twin =
+        Operators.signInWithEmail(
+            admin.port(), "twin-" + UUID.randomUUID(), one.email(), true, "psc-tenant-operators");
+    assertThat(code(Operators.decide(twin, request, "approve"))).isEqualTo("SOD_VIOLATION");
+
+    Fixtures.exec(
+        "UPDATE psc.app_user SET email = ? WHERE id = ?",
+        two.email().toUpperCase(java.util.Locale.ROOT),
+        guest.userId());
+    assertThat(code(OutsideAssessors.requestQualification(two, body)))
+        .contains("OWN_QUALIFICATION");
+    assertThat(ok(Operators.decide(two, request, "approve")).path("status").asString())
+        .isEqualTo("failed");
+
+    assertThat(
+            code(
+                OutsideAssessors.requestQualification(
+                    one, body.replace("for tests only", "card 4111 1111 1111 1111"))))
+        .contains("PROHIBITED_CONTENT");
+    assertThat(
+            code(
+                OutsideAssessors.requestQualification(
+                    one, body.replace("Sample qualified assessor", "This company is certified"))))
+        .contains("RESTRICTED_WORDING");
+    assertThat(missing()).contains("NOT_QUALIFIED");
+  }
+
+  @Test
+  void aStandardIsInventedOrRealAndOperatorsSeeWhatIsRecorded() {
+    String id = qualify(TODAY.plusDays(5));
+    String real =
+        OutsideAssessors.qualification(guest.userId(), world.packId, TODAY.plusDays(9))
+            .replace("\"sample\":true", "\"sample\":false");
+    assertThat(code(OutsideAssessors.requestQualification(one, real))).contains("SAMPLE_MISMATCH");
+    JsonNode list =
+        ok(two.browser().get("/api/v1/admin/assessor-verifications?userId=" + guest.userId()));
+    OpenApiSchemas.assertValidResponse("adminListAssessorVerifications", "200", list);
+    assertThat(list.path("items").get(0).path("qualificationId").asString()).isEqualTo(id);
+    Operator pack = Operators.signIn(admin.port(), Operators.PACK_OPERATORS);
+    assertThat(
+            pack.browser()
+                .get("/api/v1/admin/assessor-verifications?userId=" + guest.userId())
+                .statusCode())
+        .isEqualTo(403);
+  }
+
   @Test
   void onlyOutsideAssessorsSignAndTwoOperatorsQualify() {
     JsonNode report = made(world.manager);
@@ -378,6 +508,8 @@ class SignOffTest extends IntegrationTest {
     assertThat(note(guest, "SDS-9.9", "comment", "Hm").statusCode()).isEqualTo(404);
     assertThat(code(note(guest, "SDS-1.1", "comment", "Card 4111 1111 1111 1111")))
         .isEqualTo("PROHIBITED_CONTENT");
+    assertThat(note(guest, "SDS-1.1", "comment", "This company is PCI certified").statusCode())
+        .isEqualTo(422);
     assertThat(note(world.owner, "SDS-1.1", "comment", "Hm").statusCode()).isEqualTo(403);
     String at = "/api/v1/assessments/" + assessment + "/assessor-notes";
     JsonNode page = ok(world.owner.browser().get(at + "?requirementId=SDS-1.1&limit=1"));

@@ -70,6 +70,10 @@ public class TransitionService implements RulePreviews {
 
   static final Set<String> CONCLUSIVE = Set.of("satisfied", "not_satisfied", "not_applicable");
 
+  /** Results nobody can accept: a person decides them by saying the same (V40, sign-off). */
+  private static final Set<String> CONFIRMED_BY_REPEATING =
+      Set.of("insufficient_evidence", "missing_evidence");
+
   /** A finding rests on the evidence judgement too: both authors are conflicted (review L7). */
   static final List<String> CONCLUSION_DIMENSIONS =
       List.of(Dimension.FINDING.column(), Dimension.EVIDENCE_VALIDATION.column());
@@ -231,7 +235,16 @@ public class TransitionService implements RulePreviews {
             && proposal.source() != Source.AI
             && (store.concludedOnReplacedEvidence(version.versionId()).contains(requirementId)
                 || store.confirmationOutdated(version.versionId()).contains(requirementId));
-    if (proposal.value().equals(current.value(dimension)) && !onNewEvidence) {
+    boolean confirms =
+        dimension == Dimension.FINDING
+            && proposal.source() == Source.HUMAN
+            && CONFIRMED_BY_REPEATING.contains(proposal.value())
+            && !Set.of("human", "review")
+                .contains(
+                    store
+                        .ownership(version.versionId(), requirementId, dimension.column())
+                        .source());
+    if (proposal.value().equals(current.value(dimension)) && !onNewEvidence && !confirms) {
       throw ApiException.conflict("NO_CHANGE", "The requirement already has this value");
     }
     if (proposal.source() == Source.AI) {

@@ -243,6 +243,10 @@ class MembershipGrants {
     Set<UUID> productIds = scope == null ? Set.of() : ids(scope.productIds(), "UNKNOWN_PRODUCT");
     Set<UUID> assessmentIds =
         scope == null ? Set.of() : ids(scope.assessmentIds(), "UNKNOWN_ASSESSMENT");
+    if (scope != null && productIds.isEmpty() && assessmentIds.isEmpty()) {
+      // An empty limit is a mistake and never means everything.
+      throw ApiException.badRequest("EMPTY_SCOPE", "The limit names no product and no assessment");
+    }
     if (!productIds.isEmpty() && !assessmentIds.isEmpty()) {
       throw ApiException.badRequest(
           "ONE_KIND_OF_SCOPE", "Access is limited to products or to assessments, not to both");

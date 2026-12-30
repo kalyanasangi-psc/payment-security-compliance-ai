@@ -100,6 +100,13 @@ class AdminController {
       @NotNull Boolean trial,
       LocalDate endsOn) {}
 
+  record Qualifications(List<AssessorQualifications.Recorded> items) {
+
+    Qualifications {
+      items = List.copyOf(items);
+    }
+  }
+
   record Plans(List<PlanAdministration.Plan> items) {
 
     Plans {
@@ -361,6 +368,13 @@ class AdminController {
     return accepted(requests.request(Kind.ASSESSOR_QUALIFICATION, fields, key));
   }
 
+  /** What is recorded for a person, for example to withdraw it. */
+  @GetMapping("/assessor-verifications")
+  @Authz("adminListAssessorVerifications")
+  public Qualifications adminListAssessorVerifications(@RequestParam UUID userId) {
+    return new Qualifications(assessors.of(userId));
+  }
+
   /** Taking a qualification away does not wait for a second operator. */
   @PostMapping("/assessor-verifications/{qualificationId}/withdrawal")
   @Authz("adminWithdrawAssessorVerification")
@@ -375,13 +389,7 @@ class AdminController {
         qualificationId.toString(),
         raw,
         assertion);
-    if (!assessors.withdraw(qualificationId, operator(), body.reason())) {
-      throw ApiException.notFound();
-    }
-    audit.recordPlatform(
-        "adminWithdrawAssessorVerification",
-        AuditOutcome.SUCCESS,
-        Map.of("operator", operator().toString(), "qualificationId", qualificationId.toString()));
+    requests.withdrawQualification(qualificationId, body.reason());
     return ResponseEntity.noContent().build();
   }
 

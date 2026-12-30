@@ -58,7 +58,7 @@ export function Invitations() {
                       <p className="hint">{label(i.kind)}</p>
                     </th>
                     <td>{i.roles.map(label).join(", ")}</td>
-                    <td>{limitedTo(i.productIds)}</td>
+                    <td>{limitedTo(i)}</td>
                     <td>{day(i.validTo)}</td>
                     <td>{i.expired ? "Expired" : day(i.expiresAt)}</td>
                     <td>{i.createdBy ?? "The platform"}</td>

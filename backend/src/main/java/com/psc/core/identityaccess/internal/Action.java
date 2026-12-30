@@ -374,6 +374,8 @@ public enum Action {
       "adminRecordAssessorVerification", Set.of(OperatorRole.TENANT_OPERATOR), true),
   ADMIN_WITHDRAW_ASSESSOR_VERIFICATION(
       "adminWithdrawAssessorVerification", Set.of(OperatorRole.TENANT_OPERATOR), true),
+  ADMIN_LIST_ASSESSOR_VERIFICATIONS(
+      "adminListAssessorVerifications", Set.of(OperatorRole.TENANT_OPERATOR), false),
   ADMIN_LIST_PLANS("adminListPlans", Set.of(OperatorRole.TENANT_OPERATOR), false),
   ADMIN_ASSIGN_PLAN("adminAssignPlan", Set.of(OperatorRole.TENANT_OPERATOR), true),
   ADMIN_REQUEST_OPERATOR_CREDENTIAL_RESET(
@@ -408,7 +410,6 @@ public enum Action {
           "markAllNotificationsRead",
           "getNotificationPreferences",
           "updateNotificationPreferences",
-          "listEntitledPacks",
           "listAssessments",
           "getAssessment",
           "getAssessmentVersion",

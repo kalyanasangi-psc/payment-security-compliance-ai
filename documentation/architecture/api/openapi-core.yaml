@@ -3351,6 +3351,39 @@ paths:
         '403': { $ref: '#/components/responses/Forbidden' }
         '202': { $ref: '#/components/responses/AcceptedForReview' }
   /admin/assessor-verifications:
+    get:
+      tags: [admin]
+      operationId: adminListAssessorVerifications
+      x-authz: { action: adminListAssessorVerifications, resource: admin, listener: admin, scope: platform operator, stepUp: false, sod: 'none' }
+      security: [ { workforceSession: [] } ]
+      description: The qualifications recorded for one person, the newest first, at most 200.
+      parameters: [ { name: userId, in: query, required: true, schema: { type: string, format: uuid } } ]
+      responses:
+        '200':
+          description: Qualifications
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items:
+                      type: object
+                      required: [qualificationId, userId, packId, qualification, sample, verifiedUntil, recordedAt, withdrawnAt]
+                      properties:
+                        qualificationId: { type: string, format: uuid }
+                        userId: { type: string, format: uuid }
+                        packId: { type: string }
+                        qualification: { type: string }
+                        sample: { type: boolean }
+                        verifiedUntil: { type: string, format: date }
+                        recordedAt: { type: string, format: date-time }
+                        withdrawnAt: { type: [string, 'null'], format: date-time }
+                      additionalProperties: false
+                additionalProperties: false
+        '403': { $ref: '#/components/responses/Forbidden' }
     post:
       tags: [admin]
       operationId: adminRecordAssessorVerification
@@ -3739,7 +3772,7 @@ components:
               message: { type: string }
     Membership:
       type: object
-      required: [membershipId, tenantName, kind, roles, validTo, active]
+      required: [membershipId, tenantName, kind, roles, validTo, active, singleAssessments]
       properties:
         membershipId: { type: string, format: uuid }
         tenantName: { type: string }
@@ -3747,6 +3780,9 @@ components:
         roles: { type: array, items: { type: string } }
         validTo: { type: [string, 'null'], format: date-time }
         active: { type: boolean, description: True for the membership this session is using }
+        singleAssessments:
+          type: [boolean, 'null']
+          description: Whether the access is limited to single assessments; known for the active membership only
     WebAuthnCredential:
       type: object
       required: [credentialId, status, createdAt]
@@ -4215,7 +4251,7 @@ components:
         fileName: { type: [string, 'null'] }
         trustLevel: { $ref: '../schemas/common.schema.json#/$defs/trustLevel' }
         acceptedAt: { type: string, format: date-time }
-        sourcePackId: { type: string }
+        sourcePackId: { type: [string, 'null'], description: 'Null for whoever is limited to single assessments, and when it cannot be read' }
         targetPackId: { type: string }
         definitionId: { $ref: '../schemas/common.schema.json#/$defs/identifier' }
         title: { type: [string, 'null'] }

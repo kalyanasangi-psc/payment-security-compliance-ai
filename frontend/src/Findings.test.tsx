@@ -388,7 +388,18 @@ describe("judging a requirement", () => {
     });
     open(address);
     await screen.findByRole("link", { name: "key-review.csv" });
-    expect(screen.queryByRole("form")).toBeNull();
+    // A note changes no result, so it can still be written.
+    expect(screen.getAllByRole("form").map((f) => f.getAttribute("aria-label"))).toEqual(["New note"]);
+  });
+});
+
+describe("a result that evidence is missing", () => {
+  it("can be confirmed by saying the same", async () => {
+    core("internal_assessor", { ...evidence(), ...requirement({ finding: "insufficient_evidence" }) });
+    open(`${BASE}/requirements/SDS-1.2`);
+    const field = await screen.findByLabelText("Finding");
+    within(field).getByRole("option", { name: "Insufficient evidence (confirm)" });
+    expect(within(field).queryByRole("option", { name: "Satisfied (confirm)" })).toBeNull();
   });
 });
 

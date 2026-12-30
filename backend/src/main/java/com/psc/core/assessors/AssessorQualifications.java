@@ -1,5 +1,9 @@
 package com.psc.core.assessors;
 
+import java.time.LocalDate;
+import java.time.OffsetDateTime;
+import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
 
 /**
@@ -8,8 +12,25 @@ import java.util.UUID;
  */
 public interface AssessorQualifications {
 
-  /** Whether there is such a person and such a standard. */
-  boolean subjectExists(UUID userId, String packId);
+  /** A recorded qualification, as operators see it. */
+  record Recorded(
+      UUID qualificationId,
+      UUID userId,
+      String packId,
+      String qualification,
+      boolean sample,
+      LocalDate verifiedUntil,
+      OffsetDateTime recordedAt,
+      OffsetDateTime withdrawnAt) {}
+
+  /** All qualifications recorded for a person, the newest first. */
+  List<Recorded> of(UUID userId);
+
+  /** Why these operators cannot record it, or empty. */
+  Optional<String> refusal(UUID userId, String packId, boolean sample, List<UUID> operators);
+
+  /** Whether the text may stand in a report: no restricted words. */
+  boolean mayBePrinted(String qualification);
 
   /** Inside the approval's admin transaction; closes the request. Returns the qualification. */
   UUID record(UUID requestId, UUID approvedBy, String rationale);

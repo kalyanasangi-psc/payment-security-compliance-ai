@@ -104,3 +104,15 @@
 - The confirmer took part from then on, so the final acceptance (G15) needs a third person.
 
 Answers that the product read itself are suggestions as well. The pack says which value answers which question. If anything was not read, or a job of the build has no such check, nothing is suggested. An approval counts only for the state that was merged, and a rule only if nobody is exempt from it. An assessor saves the answers; a differing value stays visible, also to the confirmer. The findings of a scanner report never set a result.
+
+**Amendment 6 · 2026-12-30 (milestone M9, approved with the M9 plan). Sign-off by an outside assessor.** It is a decision about one report, beside the results and never instead of them.
+
+- **Who.** An active outside assessor with a recorded qualification for this standard that is valid today, and a declaration of independence for this version. Nobody signs off an assessment in which they supplied evidence, whichever of their accounts they used.
+- **Decided** means that a person decided. “Satisfied” and “not satisfied” need the acceptance. “Insufficient” and “missing evidence” cannot be accepted, so they count once a person set them; one that only the AI or Core set waits until a person says the same.
+- **Qualification.** Two different people, both platform operators and neither of them the assessor, record it after a check by hand, with an end date of at most three years. One operator can withdraw it. A qualification that ends later leaves the earlier sign-off visible, with its date and the qualification as it was that day.
+- **What.** Exactly the results the report shows: the passkey confirms the checksum of the report, and the results must be the current ones and all decided. When a result changes, the sign-off no longer applies, and the report says so.
+- **Label.** Only then does the report carry `qualified_assessor_reviewed`. It still says that it is no certification. For the invented standards it also says that standard and qualification are invented. "Formally approved" is not built (B-02).
+- **Notes** of assessors and compliance managers on a requirement change no result and are never altered. An observation is not a finding.
+- The database checks these conditions once more when the sign-off is written.
+
+**Residual.** The platform cannot check a qualification by itself; it rests on two operators. Whether a standard is invented is what they state; all qualifications for one standard must say the same. A mark in the standard itself comes before real standards. Independence is what the assessor declares: only own evidence is checked, from every account with the same e-mail address, not whether another account of the same person judged a result.

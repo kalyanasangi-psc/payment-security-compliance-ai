@@ -17,6 +17,7 @@ import com.psc.core.shared.security.TenantContextHolder;
 import com.psc.core.shared.web.ApiException;
 import com.psc.core.shared.web.Cursors;
 import com.psc.core.shared.web.Page;
+import com.psc.core.transition.Guardrails;
 import com.psc.core.transition.RequirementStatuses;
 import com.psc.core.transition.VersionLookup;
 import com.psc.core.transition.VersionLookup.VersionContext;
@@ -99,6 +100,7 @@ class AssessorService implements AssessorStanding {
   private final VersionLookup versions;
   private final PackCatalogue catalogue;
   private final RequirementStatuses statuses;
+  private final Guardrails guardrails;
   private final Members members;
   private final Outbox outbox;
   private final AuditLog audit;
@@ -109,6 +111,7 @@ class AssessorService implements AssessorStanding {
       VersionLookup versions,
       PackCatalogue catalogue,
       RequirementStatuses statuses,
+      Guardrails guardrails,
       Members members,
       Outbox outbox,
       AuditLog audit,
@@ -117,6 +120,7 @@ class AssessorService implements AssessorStanding {
     this.versions = versions;
     this.catalogue = catalogue;
     this.statuses = statuses;
+    this.guardrails = guardrails;
     this.members = members;
     this.outbox = outbox;
     this.audit = audit;
@@ -234,11 +238,15 @@ class AssessorService implements AssessorStanding {
     if (!statuses.tracks(version.versionId(), requirementId)) {
       throw ApiException.notFound();
     }
-    if (!DlpRuleset.packaged().scrub(text).equals(text)) {
+    if (!DlpRuleset.packaged().clean(text).equals(text)) {
       throw new ApiException(
           HttpStatus.UNPROCESSABLE_CONTENT,
           "PROHIBITED_CONTENT",
           "The text contains data that must not be stored");
+    }
+    List<Map<String, String>> wording = guardrails.freeText(text);
+    if (!wording.isEmpty()) {
+      throw ApiException.rejected("The note uses words nobody may use here", wording);
     }
     if (store.lastHour(me()) >= NOTES_PER_HOUR) {
       throw new ApiException(

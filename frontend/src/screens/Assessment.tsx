@@ -79,7 +79,7 @@ function why(h: Hint): string {
 
 /** Hints only. A person decides whether to look, and starts a new version. */
 function LookAgain({ id }: { id: string }) {
-  const allowed = may(useMembership(), "listLinkedAssessments");
+  const allowed = may(useMembership(), "listLookAgain");
   return allowed ? <Hints id={id} /> : null;
 }
 
