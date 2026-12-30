@@ -44,7 +44,7 @@ export function ReadEvidence() {
         {(e) => {
           const item = e.items.find((i) => i.evidenceId === params.evidenceId);
           if (!item) return <p>This file does not belong to the requirement, or there is a newer one.</p>;
-          const all = e.definitions.filter((d) => d.questions.length > 0);
+          const all = e.definitions.filter((d) => d.questions.length > 0 && item.definitionIds.includes(d.definitionId));
           const asked = all.filter((d) => d.acceptableSources.includes(item.source));
           return (
             <>

@@ -280,6 +280,15 @@ describe("shared evidence", () => {
     });
     const [first, second] = calls.posts("/evidence/uploads");
     expect(second?.headers.get("Idempotency-Key")).not.toBe(first?.headers.get("Idempotency-Key"));
+    // It failed for another reason: trying again is still the same upload.
+    await screen.findByRole("alert");
+    fireEvent.click(button("Upload"));
+    await waitFor(() => {
+      expect(calls.posts("/evidence/uploads")).toHaveLength(3);
+    });
+    const third = calls.posts("/evidence/uploads")[2];
+    expect(third?.body).toMatchObject({ despiteKnownFile: true });
+    expect(third?.headers.get("Idempotency-Key")).toBe(second?.headers.get("Idempotency-Key"));
   });
 });
 

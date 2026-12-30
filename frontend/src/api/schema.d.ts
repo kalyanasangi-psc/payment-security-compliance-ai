@@ -3867,6 +3867,8 @@ export interface components {
                 counts: boolean;
                 /** @description True for evidence accepted from a linked assessment. */
                 shared: boolean;
+                /** @description The definitions that can be answered about it. For shared evidence only those it was accepted for. */
+                definitionIds: components["schemas"]["identifier"][];
                 /** @description The latest answers per definition. */
                 readings: {
                     definitionId: components["schemas"]["identifier"];

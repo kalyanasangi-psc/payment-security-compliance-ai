@@ -4694,7 +4694,7 @@ components:
           type: array
           items:
             type: object
-            required: [evidenceId, evidenceVersion, fileName, source, trustLevel, contributedByMe, acceptedAt, counts, shared, readings]
+            required: [evidenceId, evidenceVersion, fileName, source, trustLevel, contributedByMe, acceptedAt, counts, shared, definitionIds, readings]
             properties:
               evidenceId: { type: string, format: uuid }
               evidenceVersion: { type: integer, minimum: 1 }
@@ -4707,6 +4707,10 @@ components:
                 type: boolean
                 description: False for evidence that shows the state before an accepted repair, or a rejected attempt.
               shared: { type: boolean, description: True for evidence accepted from a linked assessment. }
+              definitionIds:
+                type: array
+                description: The definitions that can be answered about it. For shared evidence only those it was accepted for.
+                items: { $ref: '../schemas/common.schema.json#/$defs/identifier' }
               readings:
                 type: array
                 description: The latest answers per definition.

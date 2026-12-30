@@ -134,14 +134,36 @@ public class LookAgainStore {
 
   /**
    * Accepted offers whose evidence is no longer what was accepted. An open version whose
-   * requirements were answered from other evidence since needs no other look.
+   * requirements were answered from other evidence or concluded again since then needs no other
+   * look; answers that were there before settle nothing.
    */
   public List<Lost> lost(UUID versionId) {
     return jdbc.sql(
-            "SELECT s.id, s.definition_id, s.requirement_ids FROM evidence_share s"
+            "SELECT s.id, s.definition_id, ARRAY(SELECT q.id FROM unnest(s.requirement_ids) AS q (id)"
+                + "   WHERE a.immutable_at IS NOT NULL OR NOT (EXISTS (SELECT 1"
+                + "     FROM evidence_reading g JOIN evidence_version e ON e.tenant_id = g.tenant_id"
+                + "       AND e.id = g.evidence_version_id"
+                + "     JOIN evidence_record c ON c.tenant_id = e.tenant_id AND c.id = e.evidence_id"
+                + "       AND c.current_version_no = e.version_no"
+                + "     WHERE g.tenant_id = s.tenant_id AND g.version_id = s.version_id"
+                + "       AND g.definition_id = s.definition_id AND g.created_at > l.lost_at"
+                + "       AND q.id = ANY (g.requirement_ids)"
+                + "       AND evidence_counts_for(g.tenant_id, g.evidence_version_id, g.version_id,"
+                + "         g.definition_id, q.id))"
+                + "     OR EXISTS (SELECT 1 FROM status_proposal p WHERE p.tenant_id = s.tenant_id"
+                + "       AND p.version_id = s.version_id AND p.requirement_id = q.id"
+                + "       AND p.dimension = 'finding' AND p.source = 'human'"
+                + "       AND p.resulting_value IN ('satisfied', 'not_satisfied')"
+                + "       AND p.created_at > l.lost_at)))"
+                + " FROM evidence_share s"
+                + " JOIN assessment_version a ON a.tenant_id = s.tenant_id AND a.id = s.version_id"
                 + " JOIN evidence_version v ON v.tenant_id = s.tenant_id"
                 + "   AND v.id = s.evidence_version_id"
                 + " JOIN evidence_record r ON r.tenant_id = v.tenant_id AND r.id = v.evidence_id"
+                + " CROSS JOIN LATERAL (SELECT least(s.withdrawn_at, (SELECT min(n.created_at)"
+                + "   FROM evidence_version n WHERE n.tenant_id = v.tenant_id"
+                + "   AND n.evidence_id = v.evidence_id AND n.version_no > v.version_no))"
+                + "   AS lost_at) l"
                 + " WHERE s.version_id = :v AND s.decided_by IS NOT NULL AND s.scope_fits"
                 + " AND s.age_fits AND s.method_fits AND s.coverage_fits"
                 + " AND (s.status = 'withdrawn' OR v.version_no <> r.current_version_no)"

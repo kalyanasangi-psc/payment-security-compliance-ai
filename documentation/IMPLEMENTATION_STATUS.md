@@ -155,9 +155,9 @@ Pre-requisites still open: B-03 launch geography (needed for 1.7), ADR-0014 IaC 
 | Another look | Four causes, each announced once: too old, changed value from a connection, new version of the standard, changed or withdrawn shared evidence. No result changes by itself |
 | Sample packs | `sds-2` 1.1.0 with questions and rules; existing assessments stay on 1.0.0 |
 | Tests | @TESTS@ |
-| Security review | `security-reviewer`, round 1: 0 critical, 2 high, 4 medium, 6 low. Round 2: all fixed, and 1 medium and 7 low new; fixed too, or decided in ADR-0035. Codex (third look, whole change): 2 serious and 3 smaller points, all real and fixed: an acceptance is now for one set of questions, a newer version does not keep a repair whose proof was withdrawn, and changed values are named for each set of questions without a limit of 50 |
+| Security review | `security-reviewer`, round 1: 0 critical, 2 high, 4 medium, 6 low. Round 2: all fixed, and 1 medium and 7 low new; fixed too, or decided in ADR-0035. Codex then looked at it in four rounds: 12 points, 5 of them serious, all real and fixed, 4 of them in the fixes of the rounds before. Among them: an acceptance is for one set of questions, a closed result stays whatever is withdrawn later, and the order under the locks decides |
 | Second reviewer | `AGENTS.md` holds the review rules for Codex, which the owner wants as an additional reviewer of pull requests. Its reviews are advice, no merge condition; the owner connects it on GitHub |
-| Limits | Invented standards prove the mechanism, not that real standards are mapped correctly. The library is not signed yet (before M8). One failing offer among several linked assessments, and a changed value for two sets of questions, have no test of their own |
+| Limits | Invented standards prove the mechanism, not that real standards are mapped correctly. The library is not signed yet (before M8). One failing offer among several linked assessments, a changed value for two sets of questions, and more than 50 waiting files have no test of their own |
 | **Next** | Part 2: outside assessors and plans |
 
 ### Milestone M7 — Security testing, part 2 (running, stopping, results): **Merged 2026-12-30 (PR #102, `dab2756`)**

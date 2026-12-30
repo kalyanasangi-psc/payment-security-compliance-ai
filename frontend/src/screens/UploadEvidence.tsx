@@ -117,7 +117,7 @@ function UploadForm(props: {
   const [chosen, setChosen] = useState<string[]>(props.initial);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<ApiError>();
-  const last = useRef<{ file: File; chosen: string[]; key: string } | undefined>(undefined);
+  const last = useRef<{ file: File; chosen: string[]; key: string; again: boolean } | undefined>(undefined);
   const problem = file && unusable(file);
   const missing =
     file === undefined
@@ -135,14 +135,16 @@ function UploadForm(props: {
       return;
     }
     // The same file for the same requirements is the same upload, however often it is tried.
-    if (last.current?.file !== file || last.current.chosen !== chosen || despiteKnownFile) {
-      last.current = { file, chosen, key: crypto.randomUUID() };
+    // So is "upload it again anyway", also when it has to be tried a second time.
+    if (last.current?.file !== file || last.current.chosen !== chosen || (despiteKnownFile && !last.current.again)) {
+      last.current = { file, chosen, key: crypto.randomUUID(), again: despiteKnownFile };
     }
+    const { key, again } = last.current;
     setBusy(true);
     setError(undefined);
     try {
-      await upload(file, assessmentId, chosen, last.current.key, {
-        ...(despiteKnownFile && { despiteKnownFile }),
+      await upload(file, assessmentId, chosen, key, {
+        ...(again && { despiteKnownFile: again }),
         ...(request && { evidenceRequestId: request.evidenceRequestId }),
         ...(props.replaces !== undefined && { replacesEvidenceId: props.replaces }),
       });

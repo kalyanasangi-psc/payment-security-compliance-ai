@@ -161,8 +161,7 @@ class LookAgainService {
     before.forEach(f -> since.put(f.cause() + f.subjectId(), f.since()));
     LocalDate today = LocalDate.now(clock.withZone(ZoneOffset.UTC));
     List<Hint> found = new ArrayList<>();
-    List<Answered> answered = store.answered(version.versionId());
-    expired(answered, definitions, version, today).forEach(found::add);
+    expired(store.answered(version.versionId()), definitions, version, today).forEach(found::add);
     List<Found> values = before.stream().filter(f -> f.cause().equals(VALUE)).toList();
     if (!values.isEmpty()) {
       List<Collected> waiting = store.collectedAnew(version.versionId());
@@ -182,11 +181,7 @@ class LookAgainService {
       }
     }
     for (Lost lost : store.lost(version.versionId())) {
-      List<String> open = new ArrayList<>(expecting(version, lost.requirementIds()));
-      // In an open version the requirement may have been answered from other evidence since.
-      answered.stream()
-          .filter(a -> !version.immutable() && a.definitionId().equals(lost.definitionId()))
-          .forEach(a -> open.removeAll(a.requirementIds()));
+      List<String> open = expecting(version, lost.requirementIds());
       if (!open.isEmpty()) {
         found.add(
             new Hint(SHARED, lost.shareId(), open, title(definitions, lost.definitionId()), null));

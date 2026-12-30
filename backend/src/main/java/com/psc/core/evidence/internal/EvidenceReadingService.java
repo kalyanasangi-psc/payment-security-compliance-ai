@@ -101,9 +101,11 @@ class EvidenceReadingService {
       String acceptedAt,
       boolean counts,
       boolean shared,
+      List<String> definitionIds,
       List<ReadingView> readings) {
 
     ItemView {
+      definitionIds = List.copyOf(definitionIds);
       readings = List.copyOf(readings);
     }
   }
@@ -576,6 +578,15 @@ class EvidenceReadingService {
               item.createdAt().toInstant().toString(),
               repair.isEmpty() || repair.get().counts(item.evidenceId(), item.createdAt()),
               !item.assessmentId().equals(assessmentId),
+              catalogue.evidenceDefinitions(version.packVersionId()).stream()
+                  .filter(d -> d.requirementIds().contains(requirementId))
+                  .map(EvidenceDefinition::definitionId)
+                  .filter(d ->
+                      item.assessmentId().equals(assessmentId)
+                          || store
+                              .answerable(item.evidenceVersionId(), version.versionId(), d)
+                              .contains(requirementId))
+                  .toList(),
               readings.stream()
                   .filter(r -> r.evidenceVersionId().equals(item.evidenceVersionId()))
                   .map(r ->

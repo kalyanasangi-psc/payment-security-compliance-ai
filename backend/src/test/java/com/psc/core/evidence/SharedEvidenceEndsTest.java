@@ -272,6 +272,15 @@ class SharedEvidenceEndsTest extends IntegrationTest {
     UUID evidence = w.evidence(intake);
     JsonNode first = acceptFor(w.world.assessor, evidence, 1, LOG);
     created(answer(evidence, 1, LOG, 400));
+    JsonNode shown =
+        ok(w.world
+                .assessor
+                .browser()
+                .get("/api/v1/assessments/" + w.other + "/requirements/" + REQ + "/evidence"))
+            .path("items")
+            .get(0)
+            .path("definitionIds");
+    assertThat(shown.valueStream().map(JsonNode::asString)).containsExactly(LOG);
     HttpResponse<String> other = answer(evidence, 1, LinkedWorld.LOG_TOO, 400);
     assertThat(other.statusCode()).as(other.body()).isIn(400, 422);
     assertThatThrownBy(() ->

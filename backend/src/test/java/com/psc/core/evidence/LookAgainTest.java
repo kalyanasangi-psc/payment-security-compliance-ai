@@ -258,4 +258,19 @@ class LookAgainTest extends IntegrationTest {
     assertThat(toldAbout(elsewhere, w.one)).isZero();
     assertThat(toldAbout(stranger, w.one)).isZero();
   }
+
+  /** Answers about another file from before the loss: nobody looked at it again since. */
+  @Test
+  void olderAnswersDoNotHideWithdrawnEvidence() {
+    UUID kept = w.evidence(intake);
+    accepted(kept);
+    answer(kept, w.other, LOG, TODAY);
+    UUID gone = w.evidence(intake);
+    JsonNode offer = accepted(gone);
+    answer(gone, w.other, LOG, TODAY);
+    ok(LinkedWorld.withdraw(w.world.manager, offer));
+    assertThat(causes(w.other)).containsExactly("shared_evidence_changed");
+    answer(kept, w.other, LOG, TODAY);
+    assertThat(causes(w.other)).isEmpty();
+  }
 }
