@@ -14,6 +14,7 @@ import re
 import sys
 from collections import Counter
 from pathlib import Path
+from xml.etree import ElementTree
 
 ROOT = Path(__file__).resolve().parents[2]
 REVIEW = ROOT / "documentation" / "review"
@@ -24,6 +25,7 @@ DIAGRAM = ROOT / "documentation" / "architecture" / "TARGET_ARCHITECTURE.svg"
 STATUS = ("verified", "partial", "simulated", "scaffold", "missing", "blocked")
 CONFORMANCE = ("conforms", "approved_deviation", "open_deviation", "not_built")
 RUNTIME = ("local product", "tests only", "never")
+BOXES = ("rect", "circle", "ellipse", "polygon")
 CODEX = re.compile(r"not reviewed|(agreed|disputed) \d{4}-\d{2}-\d{2}( \(.+\))?")
 
 
@@ -98,12 +100,15 @@ def problems(matrix: list[dict[str, str]]) -> list[str]:
             not absent and r["conformance"] == "not_built"
         ):
             bad("conformance does not fit the status")
-    diagram = DIAGRAM.read_text(encoding="utf-8")
-    for shape in re.findall(r"<(?:rect|circle|ellipse|polygon)\b[^>]*>", diagram):
+    labels = []
+    # Elements only: ElementTree leaves comments out, so a box that is commented out is not drawn.
+    for shape in ElementTree.parse(DIAGRAM).iter():
+        label = shape.get("data-aitm", "").strip()
+        if label:
+            labels.append(label)
         # A frame only groups boxes; everything else that is drawn is an element.
-        if not re.search(r'\bdata-(?:aitm|frame)="[^"\s][^"]*"', shape):
-            found.append(f"the diagram has a box without data-aitm: {shape[:60]}")
-    labels = re.findall(r'data-aitm="([^"]+)"', diagram)
+        elif shape.tag.rpartition("}")[2] in BOXES and not shape.get("data-frame", "").strip():
+            found.append(f"the diagram has a box without data-aitm at x={shape.get('x')} y={shape.get('y')}")
     drawn = {i for label in labels for i in label.split()}
     found += [f"{i}: is in the diagram but has no row" for i in sorted(drawn - set(ids))]
     must = {i for i in ids if i[:2] in ("UI", "EN", "AG", "PK")}
