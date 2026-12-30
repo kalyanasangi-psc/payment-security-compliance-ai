@@ -49,7 +49,7 @@ CREATE TABLE control_mapping (
 CREATE FUNCTION check_control_library() RETURNS trigger LANGUAGE plpgsql SET search_path = psc, pg_temp AS $$
 BEGIN
   IF TG_OP = 'INSERT' THEN
-    IF NEW.state <> 'published'
+    IF NEW.state <> 'published' OR NEW.installed_at <> now()
        OR (SELECT count(DISTINCT lower(a)) FROM unnest(NEW.approvers) AS a) <> cardinality(NEW.approvers) THEN
       RAISE EXCEPTION 'psc:control_library_invalid';
     END IF;
@@ -67,6 +67,17 @@ CREATE TRIGGER control_library_no_delete BEFORE DELETE ON control_library_versio
   FOR EACH ROW EXECUTE FUNCTION reject_pack_change();
 CREATE TRIGGER control_mapping_no_change BEFORE UPDATE OR DELETE ON control_mapping
   FOR EACH ROW EXECUTE FUNCTION reject_pack_change();
+-- What was approved is complete once its installation is: nothing is added to it afterwards.
+CREATE FUNCTION check_control_mapping() RETURNS trigger LANGUAGE plpgsql SET search_path = psc, pg_temp AS $$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM control_library_version l WHERE l.id = NEW.library_version_id
+      AND l.state = 'published' AND l.installed_at = now()) THEN
+    RAISE EXCEPTION 'psc:control_library_invalid';
+  END IF;
+  RETURN NEW;
+END $$;
+CREATE TRIGGER control_mapping_check BEFORE INSERT ON control_mapping
+  FOR EACH ROW EXECUTE FUNCTION check_control_mapping();
 GRANT SELECT ON control_library_version, control_mapping TO psc_app;
 GRANT SELECT, INSERT ON control_library_version, control_mapping TO psc_pack_admin;
 GRANT UPDATE (state) ON control_library_version TO psc_pack_admin;
@@ -127,6 +138,19 @@ LANGUAGE sql STABLE SET search_path = psc, pg_temp AS $$
     AND l.first_id = least(p_one, p_other) AND l.second_id = greatest(p_one, p_other))
 $$;
 
+-- Whether the library in use connects each of the requirements to one of the controls, for the version's own pack.
+-- Which versions of the pack a mapping is meant for is checked by Core.
+CREATE FUNCTION controls_connect(p_tenant uuid, p_version uuid, p_requirements text[], p_controls text[])
+RETURNS boolean LANGUAGE sql STABLE SET search_path = psc, pg_temp AS $$
+  SELECT NOT EXISTS (SELECT 1 FROM unnest(p_requirements) AS r (id) WHERE NOT EXISTS (
+    SELECT 1 FROM control_library_version l
+      JOIN control_mapping m ON m.library_version_id = l.id AND m.requirement_id = r.id
+        AND m.control_id = ANY (p_controls)
+      JOIN assessment_pack ap ON ap.tenant_id = p_tenant AND ap.version_id = p_version
+      JOIN pack_version pv ON pv.id = ap.pack_version_id AND pv.pack_id = m.pack_id
+      WHERE l.state = 'published'))
+$$;
+
 -- ---------- One request for several standards ----------
 CREATE TABLE evidence_request_target (
   tenant_id        uuid NOT NULL REFERENCES tenant (id),
@@ -135,6 +159,8 @@ CREATE TABLE evidence_request_target (
   version_id       uuid NOT NULL,
   definition_id    text NOT NULL CHECK (length(definition_id) BETWEEN 1 AND 128),
   requirement_ids  text[] NOT NULL CHECK (cardinality(requirement_ids) BETWEEN 1 AND 50),
+  -- As the library in use said then.
+  library_version_id uuid NOT NULL REFERENCES control_library_version (id),
   control_ids      text[] NOT NULL CHECK (cardinality(control_ids) BETWEEN 1 AND 50),
   PRIMARY KEY (tenant_id, request_id, version_id, definition_id),
   FOREIGN KEY (tenant_id, request_id) REFERENCES evidence_request (tenant_id, id),
@@ -171,6 +197,8 @@ CREATE TABLE evidence_share (
   version_id            uuid NOT NULL,
   definition_id         text NOT NULL CHECK (length(definition_id) BETWEEN 1 AND 128),
   requirement_ids       text[] NOT NULL CHECK (cardinality(requirement_ids) BETWEEN 1 AND 50),
+  -- The library the offer was made with; the one in use when it is accepted must still say so.
+  library_version_id    uuid NOT NULL REFERENCES control_library_version (id),
   control_ids           text[] NOT NULL CHECK (cardinality(control_ids) BETWEEN 1 AND 50),
   status                text NOT NULL DEFAULT 'offered'
     CHECK (status IN ('offered', 'accepted', 'refused', 'withdrawn')),
@@ -241,6 +269,9 @@ BEGIN
           WHERE r.tenant_id = NEW.tenant_id AND r.id = NEW.evidence_id AND v.id = NEW.evidence_version_id
             AND r.assessment_id = NEW.source_assessment_id)
        OR NOT assessments_linked(NEW.tenant_id, NEW.source_assessment_id, NEW.assessment_id)
+       OR NOT EXISTS (SELECT 1 FROM control_library_version l
+          WHERE l.id = NEW.library_version_id AND l.state = 'published')
+       OR NOT controls_connect(NEW.tenant_id, NEW.version_id, NEW.requirement_ids, NEW.control_ids)
        OR EXISTS (SELECT 1 FROM unnest(NEW.requirement_ids) AS r (id) WHERE NOT EXISTS (
           SELECT 1 FROM requirement_status s WHERE s.tenant_id = NEW.tenant_id
             AND s.version_id = NEW.version_id AND s.requirement_id = r.id)) THEN
@@ -275,6 +306,10 @@ BEGIN
     AND v.immutable_at IS NULL FOR SHARE;
   IF NOT FOUND THEN
     RAISE EXCEPTION 'psc:version_immutable';
+  END IF;
+  IF NEW.status = 'accepted'
+     AND NOT controls_connect(NEW.tenant_id, NEW.version_id, NEW.requirement_ids, NEW.control_ids) THEN
+    RAISE EXCEPTION 'psc:evidence_share_no_control';
   END IF;
   -- Only what still counts where it comes from, and only while the two belong together.
   IF NEW.status = 'accepted' AND NOT EXISTS (SELECT 1 FROM evidence_record r
@@ -367,6 +402,19 @@ CREATE TRIGGER evidence_share_settle_accepted AFTER UPDATE OF status ON evidence
 CREATE TRIGGER evidence_share_settle_withdrawn AFTER UPDATE OF status ON evidence_share
   FOR EACH ROW WHEN (OLD.status = 'accepted' AND NEW.status = 'withdrawn') EXECUTE FUNCTION settle_evidence_share();
 
+-- Whoever let evidence of a linked assessment count here does not confirm a critical result that rests on it.
+CREATE FUNCTION check_shared_evidence_judge() RETURNS trigger LANGUAGE plpgsql SET search_path = psc, pg_temp AS $$
+BEGIN
+  IF EXISTS (SELECT 1 FROM evidence_share s WHERE s.tenant_id = NEW.tenant_id AND s.version_id = NEW.version_id
+      AND s.status = 'accepted' AND s.decided_by = NEW.verified_by
+      AND NEW.requirement_id = ANY (s.requirement_ids)) THEN
+    RAISE EXCEPTION 'psc:verification_own';
+  END IF;
+  RETURN NEW;
+END $$;
+CREATE TRIGGER verification_record_shared BEFORE INSERT ON verification_record
+  FOR EACH ROW EXECUTE FUNCTION check_shared_evidence_judge();
+
 -- The same file again: found by its fingerprint.
 CREATE INDEX evidence_upload_fingerprint ON evidence_upload (tenant_id, received_sha256) WHERE stage = 'accepted';
 
@@ -378,7 +426,7 @@ CREATE TABLE look_again (
   version_id       uuid NOT NULL,
   cause            text NOT NULL CHECK (cause IN ('evidence_expired', 'value_changed', 'standard_changed',
     'shared_evidence_changed')),
-  -- What it is about: an evidence version, a pack version or an offer.
+  -- What it is about: answers that expired, a collected evidence version, a pack version or an offer.
   subject_id       uuid NOT NULL,
   requirement_ids  text[] NOT NULL CHECK (cardinality(requirement_ids) >= 1),
   found_at         timestamptz NOT NULL DEFAULT now(),
@@ -441,16 +489,18 @@ END $$;
 REVOKE ALL ON FUNCTION announce_assessment_watch(integer) FROM PUBLIC;
 REVOKE ALL ON FUNCTION assessments_linked(uuid, uuid, uuid) FROM PUBLIC;
 REVOKE ALL ON FUNCTION contributed_evidence(uuid, uuid, uuid) FROM PUBLIC;
+REVOKE ALL ON FUNCTION controls_connect(uuid, uuid, text[], text[]) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION announce_assessment_watch(integer) TO psc_app;
 GRANT EXECUTE ON FUNCTION assessments_linked(uuid, uuid, uuid) TO psc_app;
 GRANT EXECUTE ON FUNCTION contributed_evidence(uuid, uuid, uuid) TO psc_app;
+GRANT EXECUTE ON FUNCTION controls_connect(uuid, uuid, text[], text[]) TO psc_app;
 
 GRANT SELECT, DELETE ON assessment_link TO psc_app;
 GRANT INSERT (tenant_id, first_id, second_id, created_by) ON assessment_link TO psc_app;
 GRANT SELECT, INSERT ON evidence_request_target TO psc_app;
 GRANT SELECT ON evidence_share, look_again TO psc_app;
 GRANT INSERT (id, tenant_id, evidence_id, evidence_version_id, source_assessment_id, assessment_id, version_id,
-  definition_id, requirement_ids, control_ids, offered_by) ON evidence_share TO psc_app;
+  definition_id, requirement_ids, library_version_id, control_ids, offered_by) ON evidence_share TO psc_app;
 GRANT UPDATE (status, scope_fits, age_fits, method_fits, coverage_fits, comment, decided_by, decided_at,
   withdrawn_by, withdrawn_at, withdrawal_reason, row_version) ON evidence_share TO psc_app;
 GRANT INSERT (id, tenant_id, assessment_id, version_id, cause, subject_id, requirement_ids) ON look_again TO psc_app;

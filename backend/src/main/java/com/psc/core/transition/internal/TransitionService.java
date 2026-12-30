@@ -813,6 +813,12 @@ public class TransitionService implements RulePreviews {
             b.withReadings(since(repair.get().since(), repair.get().failedProof(), b.readings())));
   }
 
+  /** Whether a repair was accepted on proof that still stands. */
+  @Transactional(propagation = Propagation.MANDATORY)
+  boolean repaired(UUID versionId, String requirementId) {
+    return closures.repair(versionId, requirementId).isPresent();
+  }
+
   private Map<String, Integer> validityDays(VersionContext version) {
     Map<String, Integer> days = new HashMap<>();
     for (PackCatalogue.EvidenceDefinition d :

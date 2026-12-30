@@ -157,11 +157,36 @@ public class RemediationStore {
         .optional();
   }
 
-  /** When the last measure opened whose fix was accepted. */
+  /** Whether evidence that proved {@code r} was accepted from a linked assessment and withdrawn. */
+  private static final String PROOF_WITHDRAWN =
+      "EXISTS (SELECT 1 FROM evidence_share s WHERE s.tenant_id = r.tenant_id"
+          + " AND s.version_id = r.version_id AND s.evidence_id = ANY (r.proof_evidence_ids)"
+          + " AND r.requirement_id = ANY (s.requirement_ids)"
+          + " AND s.status = 'withdrawn' AND s.decided_by IS NOT NULL"
+          + " AND NOT EXISTS (SELECT 1 FROM evidence_mapping m JOIN evidence_version v"
+          + "   ON v.tenant_id = m.tenant_id AND v.id = m.evidence_version_id"
+          + "   WHERE m.tenant_id = r.tenant_id AND m.version_id = r.version_id"
+          + "   AND m.requirement_id = r.requirement_id AND v.evidence_id = s.evidence_id))";
+
+  /** Closed measures of the version whose proof was withdrawn since: they repair nothing now. */
+  public Set<UUID> withoutProof(UUID versionId) {
+    return Set.copyOf(
+        jdbc.sql(
+                "SELECT r.id FROM remediation r WHERE r.version_id = :v AND r.status = 'closed'"
+                    + " AND "
+                    + PROOF_WITHDRAWN)
+            .param("v", versionId)
+            .query(UUID.class)
+            .list());
+  }
+
+  /** When the last measure opened whose fix was accepted, on proof that still stands. */
   public Optional<OffsetDateTime> repairedSince(UUID versionId, String requirementId) {
     return jdbc.sql(
-            "SELECT opened_at FROM remediation WHERE version_id = :v AND requirement_id = :r"
-                + " AND status = 'closed' ORDER BY opened_at DESC LIMIT 1")
+            "SELECT r.opened_at FROM remediation r WHERE r.version_id = :v"
+                + " AND r.requirement_id = :r AND r.status = 'closed' AND NOT "
+                + PROOF_WITHDRAWN
+                + " ORDER BY r.opened_at DESC LIMIT 1")
         .param("v", versionId)
         .param("r", requirementId)
         .query(OffsetDateTime.class)

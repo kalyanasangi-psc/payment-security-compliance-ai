@@ -351,6 +351,20 @@ class SharedEvidenceTest extends IntegrationTest {
           });
       return library;
     });
+    // An offer from before does not count on the earlier library, but keeps its words.
+    assertThat(code(decide(w.world.assessor, offer, true, true, null)))
+        .isEqualTo("NO_COMMON_CONTROL");
+    assertThatThrownBy(() ->
+            LinkedWorld.execAs(
+                w.world.assessor.userId(),
+                "UPDATE psc.evidence_share SET status = 'accepted', scope_fits = true,"
+                    + " age_fits = true, method_fits = true, coverage_fits = true,"
+                    + " decided_by = ?, decided_at = now(), row_version = 2 WHERE evidence_id = ?",
+                w.world.assessor.userId(),
+                evidence))
+        .hasStackTraceContaining("psc:evidence_share_no_control");
+    assertThat(shared(w.world.assessor, w.other).get(0).path("controls").get(0).asString())
+        .isEqualTo("Regular security routine");
     ok(withdraw(w.world.manager, offer));
     assertThat(code(w.offer(w.world.manager, evidence, 1))).isEqualTo("NO_COMMON_CONTROL");
   }
@@ -381,6 +395,20 @@ class SharedEvidenceTest extends IntegrationTest {
       ((ObjectNode) library.at("/controls/0/mappings/0")).put("requirementId", "SDS-9.9");
       return library;
     });
+    // An earlier version of the library in use, or the same one again.
+    String libraryId =
+        Fixtures.text(
+            "SELECT library_id FROM psc.control_library_version WHERE id = ?::uuid", used);
+    refused(library -> library.put("libraryId", libraryId).put("libraryVersion", "0.9.0"));
+    refused(library -> library.put("libraryId", libraryId));
+    // Nothing is added to an approved library.
+    assertThatThrownBy(() ->
+            Fixtures.exec(
+                "INSERT INTO psc.control_mapping SELECT library_version_id, 'CC-NEW', 'New', pack_id,"
+                    + " pack_versions, requirement_id FROM psc.control_mapping"
+                    + " WHERE library_version_id = ?::uuid",
+                used))
+        .hasStackTraceContaining("psc:control_library_invalid");
     assertThat(
             Fixtures.text(
                 "SELECT id::text FROM psc.control_library_version WHERE state = 'published'"))
@@ -401,7 +429,9 @@ class SharedEvidenceTest extends IntegrationTest {
     JsonNode also = definition.path("alsoFor").get(0);
     assertThat(also.path("assessmentId").asString()).isEqualTo(w.other);
     assertThat(also.path("definitionId").asString()).isEqualTo(LOG);
-    assertThat(definition(w.contributor).path("alsoFor")).isEmpty();
+    for (Actor by : List.of(w.contributor, w.world.owner)) {
+      assertThat(definition(by).path("alsoFor")).isEmpty();
+    }
     UUID request =
         UUID.fromString(created(request(w.other, LOG)).path("evidenceRequestId").asString());
     UUID upload = uploadFor(request, null);
@@ -531,9 +561,12 @@ class SharedEvidenceTest extends IntegrationTest {
       assertThat(decide(by, offer, true, true, null).statusCode()).isEqualTo(403);
     }
     for (Actor by : List.of(w.world.owner, w.contributor, w.world.actor("external_assessor"))) {
+      assertThat(link(by, w.one, w.other).statusCode()).isEqualTo(403);
+    }
+    for (Actor by :
+        List.of(w.world.admin, w.world.owner, w.contributor, w.world.actor("external_assessor"))) {
       assertThat(w.offer(by, evidence, 1).statusCode()).isEqualTo(403);
       assertThat(withdraw(by, offer).statusCode()).isEqualTo(403);
-      assertThat(link(by, w.one, w.other).statusCode()).isEqualTo(403);
     }
     LinkedWorld stranger = new LinkedWorld(port, artifacts);
     Actor elsewhere = w.world.actor("internal_assessor", "compliance_manager");
@@ -569,6 +602,16 @@ class SharedEvidenceTest extends IntegrationTest {
                     + " WHERE s.evidence_id = ?",
                 evidence))
         .hasStackTraceContaining("psc:evidence_upload_mismatch");
+    // Nor from whoever contributed the file.
+    assertThatThrownBy(() ->
+            LinkedWorld.execAs(
+                w.contributor.userId(),
+                "UPDATE psc.evidence_share SET status = 'accepted', scope_fits = true,"
+                    + " age_fits = true, method_fits = true, coverage_fits = true,"
+                    + " decided_by = ?, decided_at = now(), row_version = 2 WHERE evidence_id = ?",
+                w.contributor.userId(),
+                evidence))
+        .hasStackTraceContaining("psc:evidence_share_own");
     // Nor an offer that was accepted from the start, or by the person who made it.
     assertThatThrownBy(() ->
             LinkedWorld.execAs(

@@ -13,7 +13,12 @@ public class ControlStore {
 
   /** Which requirement of which pack versions belongs to a control. */
   public record Mapping(
-      String controlId, String title, String packId, String packVersions, String requirementId) {}
+      UUID libraryVersionId,
+      String controlId,
+      String title,
+      String packId,
+      String packVersions,
+      String requirementId) {}
 
   /** An assessment with its product and environment. */
   public record Place(UUID assessmentId, String name, UUID productId, UUID environmentId) {}
@@ -32,17 +37,29 @@ public class ControlStore {
 
   public List<Mapping> mappings() {
     return jdbc.sql(
-            "SELECT m.control_id, m.control_title, m.pack_id, m.pack_versions, m.requirement_id"
+            "SELECT l.id, m.control_id, m.control_title, m.pack_id, m.pack_versions, m.requirement_id"
                 + " FROM control_mapping m JOIN control_library_version l"
                 + "   ON l.id = m.library_version_id AND l.state = 'published'"
                 + " ORDER BY m.control_id, m.pack_id, m.requirement_id")
         .query((rs, n) ->
             new Mapping(
-                rs.getString(1),
+                rs.getObject(1, UUID.class),
                 rs.getString(2),
                 rs.getString(3),
                 rs.getString(4),
-                rs.getString(5)))
+                rs.getString(5),
+                rs.getString(6)))
+        .list();
+  }
+
+  /** What controls are called in a version of the library, also one that is no longer in use. */
+  public List<String> titles(UUID libraryVersionId, List<String> controlIds) {
+    return jdbc.sql(
+            "SELECT DISTINCT control_title FROM control_mapping WHERE library_version_id = :l"
+                + " AND control_id = ANY (CAST(:c AS text[])) ORDER BY 1")
+        .param("l", libraryVersionId)
+        .param("c", controlIds.toArray(String[]::new))
+        .query(String.class)
         .list();
   }
 

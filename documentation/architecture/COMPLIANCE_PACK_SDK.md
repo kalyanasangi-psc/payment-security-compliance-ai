@@ -77,6 +77,7 @@ The 16 SDK providers of P02-S07 are satisfied **declaratively** in the initial p
 | `compat` | Compatibility suite against the target platform API and rules-runtime versions; dependency resolution |
 | `diff` | Requirement, rule, procedure and evidence changes between two pack versions (feeds FR-KNOW-05 impact reports) |
 | `bundle` | Produces the canonical bundle and its SHA-256 digest for approval and signing |
+| `controls` | A control library (`compliance-packs/common-controls/`, schema `control-library.schema.json`): every requirement exists in the packs of the named versions, two approvers who are not the author; prints the SHA-256 for `install-controls` (ADR-0035) |
 
 Exit codes: 0 pass, 1 validation failure, 2 environment error. Machine-readable report in JSON for CI.
 

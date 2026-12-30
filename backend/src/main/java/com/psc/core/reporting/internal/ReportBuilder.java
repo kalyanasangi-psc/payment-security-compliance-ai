@@ -658,7 +658,13 @@ class ReportBuilder {
               List.of(
                   new Field("measure_id", "Measure", m.remediationId().toString()),
                   new Field("gap", "Gap", Words.of(m.gapClass())),
-                  new Field("status", "State", Words.of(m.status())),
+                  new Field(
+                      "status",
+                      "State",
+                      Words.of(m.status())
+                          + (m.proofWithdrawn()
+                              ? "; its proof was withdrawn, so this repair no longer counts"
+                              : "")),
                   new Field("priority", "Priority", Words.of(m.priority())),
                   new Field("responsible", "Responsible", person(d, m.ownerUserId())),
                   new Field("due_date", "Due", m.dueDate().toString()),

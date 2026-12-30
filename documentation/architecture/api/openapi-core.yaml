@@ -1334,7 +1334,8 @@ paths:
       description: >-
         An assessor accepts or refuses offered evidence for this standard. Accepting needs all four confirmations; refusing
         needs at least one that does not hold, and a comment. Accepted evidence belongs to the requirements; this standard's
-        own questions are still to be answered. If-Match carries the `etag`. 403 SHARED_EVIDENCE_OWN.
+        own questions are still to be answered. If-Match carries the `etag`. 403 SHARED_EVIDENCE_OWN, 409 EVIDENCE_SUPERSEDED,
+        422 NO_COMMON_CONTROL when the control library in use no longer connects the two.
       parameters: [ { $ref: '#/components/parameters/IfMatch' }, { $ref: '#/components/parameters/CsrfToken' } ]
       requestBody:
         required: true
@@ -1371,7 +1372,7 @@ paths:
       x-authz: { action: withdrawSharedEvidence, resource: evidence, listener: customer, scope: active-tenant + membership scope, stepUp: false, sod: 'none' }
       description: >-
         Withdraws an offer, also an accepted one. In an open assessment the evidence no longer counts; a closed one keeps its
-        result and shows a hint. If-Match carries the `etag`.
+        result and shows a hint. Conclusions made on it are open again. If-Match carries the `etag`.
       parameters: [ { $ref: '#/components/parameters/IfMatch' }, { $ref: '#/components/parameters/CsrfToken' } ]
       requestBody:
         required: true
@@ -3922,7 +3923,7 @@ components:
         requested: { type: [boolean, 'null'], description: True while a request for it is open }
         alsoFor:
           type: array
-          description: Definitions of linked assessments that look at the same control.
+          description: Definitions of linked assessments that look at the same control. Empty for whoever can neither request nor offer evidence.
           items: { $ref: '#/components/schemas/CommonDefinition' }
       additionalProperties: false
     CommonDefinition:
@@ -3974,7 +3975,7 @@ components:
             required: [cause, subjectId, requirementIds, detail, since]
             properties:
               cause: { enum: [evidence_expired, value_changed, standard_changed, shared_evidence_changed] }
-              subjectId: { type: string, format: uuid }
+              subjectId: { type: string, format: uuid, description: The answers that expired, the collected evidence version, the new pack version or the offer. }
               requirementIds: { type: array, minItems: 1, items: { $ref: '../schemas/common.schema.json#/$defs/identifier' } }
               detail: { type: [string, 'null'], description: The title of the evidence or the new version of the standard. }
               since: { type: string, format: date }

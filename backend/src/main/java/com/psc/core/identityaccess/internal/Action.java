@@ -205,15 +205,12 @@ public enum Action {
   OFFER_EVIDENCE(
       "offerEvidence",
       Access.ROLES,
-      Set.of(ORG_ADMIN, COMPLIANCE_MANAGER, SECURITY_MANAGER, INTERNAL_ASSESSOR),
+      Set.of(COMPLIANCE_MANAGER, SECURITY_MANAGER, INTERNAL_ASSESSOR),
       false),
   DECIDE_SHARED_EVIDENCE(
       "decideSharedEvidence", Access.ROLES, Set.of(INTERNAL_ASSESSOR, EXTERNAL_ASSESSOR), false),
   WITHDRAW_SHARED_EVIDENCE(
-      "withdrawSharedEvidence",
-      Access.ROLES,
-      Set.of(ORG_ADMIN, COMPLIANCE_MANAGER, INTERNAL_ASSESSOR),
-      false),
+      "withdrawSharedEvidence", Access.ROLES, Set.of(COMPLIANCE_MANAGER, INTERNAL_ASSESSOR), false),
   // M3: gaps and the measures that fix them (ADR-0025 amendment 3). Whoever is responsible for a
   // measure sees and reports it; the findings module checks that.
   LIST_FINDINGS("listFindings", Access.ROLES, Roles.RESULT_READERS, false),

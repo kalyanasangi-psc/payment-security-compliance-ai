@@ -14,10 +14,7 @@ public class LookAgainStore {
 
   /** The latest answers about one piece of evidence that counts. */
   public record Answered(
-      UUID evidenceVersionId,
-      String definitionId,
-      List<String> requirementIds,
-      LocalDate evidenceDate) {
+      UUID readingId, String definitionId, List<String> requirementIds, LocalDate evidenceDate) {
 
     public Answered {
       requirementIds = List.copyOf(requirementIds);
@@ -71,7 +68,7 @@ public class LookAgainStore {
   /** Current evidence only, and per evidence and definition the latest answers. */
   public List<Answered> answered(UUID versionId) {
     return jdbc.sql(
-            "SELECT DISTINCT ON (g.evidence_version_id, g.definition_id) g.evidence_version_id,"
+            "SELECT DISTINCT ON (g.evidence_version_id, g.definition_id) g.id,"
                 + " g.definition_id, g.requirement_ids, g.evidence_date FROM evidence_reading g"
                 + " JOIN evidence_version v ON v.tenant_id = g.tenant_id"
                 + "   AND v.id = g.evidence_version_id"

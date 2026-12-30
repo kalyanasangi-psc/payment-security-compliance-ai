@@ -113,6 +113,18 @@ Columns: owner module · T = tenant-scoped · versioning · retention class (§5
 | Security Test Result *(V38: no table of its own)* | result intake | ✓ | Immutable | R-ASM | Restricted | an evidence version with `evidence_upload.test_job_id`; its findings are in `scan_report` and `scan_finding` |
 | Security Finding | findings-remediation | ✓ | Mutable with history | R-ASM | Confidential | severity, target, normalised data, mapping |
 
+### 2.6a Several standards *(added, V39, ADR-0035)*
+
+| Entity | Owner | T | Versioning | Retention | Class. | Key attributes |
+|---|---|---|---|---|---|---|
+| Control Library Version | commoncontrols | — | Immutable, one in use | R-REF | Internal | version, SHA-256, author, at least two approvers, sample |
+| Control Mapping | commoncontrols | — | Immutable | R-REF | Internal | control, pack, range of pack versions, requirement |
+| Assessment Link | commoncontrols | ✓ | Created and removed | R-ASM | Confidential | two assessments of different packs, same product and environment |
+| Evidence Request Target | evidence | ✓ | Append-only | R-ASM | Confidential | linked assessment the requested file is offered to, library version |
+| Evidence Share | evidence | ✓ | Moves only forward | R-ASM | Confidential | evidence version, target version, requirements, library version and controls, four confirmations, decided and withdrawn by, reason |
+| Look Again | evidence | ✓ | Append-only | R-ASM | Confidential | cause, subject, requirements, found at; one for each cause and subject of a version |
+| Assessment Watch | evidence | ✓ | Mutable | R-OPS | Internal | when the assessment was last looked through |
+
 ### 2.7 Findings, remediation, reports
 
 | Entity | Owner | T | Versioning | Retention | Class. | Key attributes |

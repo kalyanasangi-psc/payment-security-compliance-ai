@@ -5,6 +5,7 @@ import com.psc.core.audit.AuditOutcome;
 import com.psc.core.commoncontrols.CommonControls;
 import com.psc.core.commoncontrols.CommonControls.Common;
 import com.psc.core.commoncontrols.CommonControls.Match;
+import com.psc.core.evidence.internal.persistence.EvidenceRequestStore;
 import com.psc.core.evidence.internal.persistence.ReadingStore;
 import com.psc.core.evidence.internal.persistence.ReadingStore.Source;
 import com.psc.core.evidence.internal.persistence.SharedEvidenceStore;
@@ -25,12 +26,19 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.TreeSet;
 import java.util.UUID;
+import java.util.stream.Collectors;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 
 /**
  * Evidence of one standard offered to another (FR-MULTI-02/03, ADR-0035). It counts there only
@@ -40,6 +48,8 @@ import org.springframework.transaction.annotation.Transactional;
 @Service
 @Transactional(propagation = Propagation.MANDATORY)
 class SharedEvidenceService {
+
+  private static final Logger LOG = LoggerFactory.getLogger(SharedEvidenceService.class);
 
   /** A definition of a linked assessment that looks at the same control. */
   record CommonView(
@@ -92,30 +102,37 @@ class SharedEvidenceService {
 
   private final SharedEvidenceStore store;
   private final ReadingStore readings;
+  private final EvidenceRequestStore requests;
   private final CommonControls controls;
   private final VersionLookup versions;
   private final PackCatalogue catalogue;
   private final CoreTransitions transitions;
   private final AuditLog audit;
   private final Outbox outbox;
+  private final TransactionTemplate apart;
 
   SharedEvidenceService(
       SharedEvidenceStore store,
       ReadingStore readings,
+      EvidenceRequestStore requests,
       CommonControls controls,
       VersionLookup versions,
       PackCatalogue catalogue,
       CoreTransitions transitions,
       AuditLog audit,
-      Outbox outbox) {
+      Outbox outbox,
+      PlatformTransactionManager transactions) {
     this.store = store;
     this.readings = readings;
+    this.requests = requests;
     this.controls = controls;
     this.versions = versions;
     this.catalogue = catalogue;
     this.transitions = transitions;
     this.audit = audit;
     this.outbox = outbox;
+    this.apart = new TransactionTemplate(transactions);
+    this.apart.setPropagationBehavior(TransactionDefinition.PROPAGATION_NESTED);
   }
 
   /** What linked assessments ask for the same controls, where the requirement expects evidence. */
@@ -129,6 +146,7 @@ class SharedEvidenceService {
       if (!expected.isEmpty()) {
         found.add(
             new Match(
+                m.libraryVersionId(),
                 m.version(),
                 m.assessmentName(),
                 m.packId(),
@@ -179,6 +197,7 @@ class SharedEvidenceService {
         m.version().versionId(),
         m.definitionId(),
         requirements(m),
+        m.libraryVersionId(),
         controlIds(m));
   }
 
@@ -216,31 +235,62 @@ class SharedEvidenceService {
    * meant for. Whatever no longer fits is left out, and never stops the file itself.
    */
   void offerOn(UUID requestId, UUID evidenceId, VersionContext from, List<String> requirementIds) {
+    List<NewShare> offers = new ArrayList<>();
+    apart(evidenceId, null, () -> offers.addAll(due(requestId, evidenceId, from, requirementIds)));
+    for (NewShare offer : offers) {
+      apart(
+          evidenceId,
+          offer.assessmentId(),
+          () -> {
+            if (store.insert(offer)) {
+              record(
+                  "offerEvidence",
+                  offer.id(),
+                  evidenceId,
+                  offer.assessmentId(),
+                  Map.of(
+                      "definitionId", offer.definitionId(),
+                      "inTheNameOf", offer.offeredBy().toString()));
+            }
+          });
+    }
+  }
+
+  private List<NewShare> due(
+      UUID requestId, UUID evidenceId, VersionContext from, List<String> requirementIds) {
     List<Target> targets = store.targets(requestId, evidenceId);
     if (targets.isEmpty()) {
-      return;
+      return List.of();
     }
     Source source = readings.source(evidenceId).orElseThrow();
     List<Match> matches = common(from, requirementIds, source.provider());
+    List<NewShare> offers = new ArrayList<>();
     for (Target t : targets) {
-      Optional<Match> match =
-          matches.stream()
-              .filter(m ->
-                  m.version().assessmentId().equals(t.assessmentId())
-                      && m.definitionId().equals(t.definitionId()))
-              .findFirst();
-      if (match.isEmpty()) {
-        continue;
-      }
-      UUID id = UUID.randomUUID();
-      if (store.insert(share(id, source, match.get(), t.offeredBy()))) {
-        record(
-            "offerEvidence",
-            id,
-            evidenceId,
-            t.assessmentId(),
-            Map.of("definitionId", t.definitionId(), "inTheNameOf", t.offeredBy().toString()));
-      }
+      matches.stream()
+          .filter(m ->
+              m.version().assessmentId().equals(t.assessmentId())
+                  && m.definitionId().equals(t.definitionId()))
+          .findFirst()
+          .ifPresent(m -> offers.add(share(UUID.randomUUID(), source, m, t.offeredBy())));
+    }
+    return offers;
+  }
+
+  /** Taken back alone when it fails: the accepted file and the other offers stay. */
+  private void apart(UUID evidenceId, UUID assessmentId, Runnable step) {
+    try {
+      apart.executeWithoutResult(s -> step.run());
+    } catch (RuntimeException e) {
+      String reason = e instanceof ApiException known ? known.code() : e.getClass().getSimpleName();
+      LOG.warn("Evidence was not offered on: {}", reason);
+      audit.record(
+          "offerEvidence",
+          AuditOutcome.FAILURE,
+          "evidence",
+          evidenceId.toString(),
+          assessmentId == null
+              ? Map.of("reason", reason)
+              : Map.of("reason", reason, "assessmentId", assessmentId.toString()));
     }
   }
 
@@ -282,6 +332,9 @@ class SharedEvidenceService {
     if (decision.accept() && !share.current()) {
       throw SharedEvidenceStore.outdated();
     }
+    if (decision.accept()) {
+      requireStillCommon(share);
+    }
     store.decide(id, decision, me);
     if (decision.accept()) {
       for (String requirementId : requirements) {
@@ -322,8 +375,15 @@ class SharedEvidenceService {
     store.withdraw(id, reason, me);
     List<String> reopened = new ArrayList<>();
     if (accepted && !closed) {
+      // Another accepted offer of the same evidence may still cover some of them.
+      requirements.removeAll(readings.mapped(share.evidenceVersionId(), version.versionId()));
+      Set<String> requested =
+          requests.open(version.versionId()).stream()
+              .flatMap(r -> r.requirementIds().stream())
+              .collect(Collectors.toSet());
       for (String requirementId : requirements) {
-        if (transitions.recordEvidenceWithdrawn(version, requirementId, me)) {
+        if (transitions.recordEvidenceWithdrawn(
+            version, requirementId, requested.contains(requirementId))) {
           reopened.add(requirementId);
         }
       }
@@ -343,6 +403,31 @@ class SharedEvidenceService {
             "versionClosed", String.valueOf(closed),
             "reopened", String.join(",", reopened)));
     return view(store.find(id, me).orElseThrow(), true);
+  }
+
+  /** What the library in use says now, not what it said when the evidence was offered. */
+  private void requireStillCommon(Share share) {
+    if (!controls.linked(share.sourceAssessmentId()).contains(share.assessmentId())) {
+      throw SharedEvidenceStore.outdated();
+    }
+    VersionContext from = versions.byId(share.sourceVersionId()).orElseThrow();
+    Source source = readings.source(share.evidenceId()).orElseThrow();
+    Match match =
+        require(
+            controls.matches(
+                from,
+                readings.mapped(share.evidenceVersionId(), from.versionId()),
+                source.provider()),
+            share.assessmentId(),
+            share.definitionId());
+    Set<String> still =
+        match.common().stream()
+            .filter(c -> share.controlIds().contains(c.controlId()))
+            .map(Common::requirementId)
+            .collect(Collectors.toSet());
+    if (!still.containsAll(share.requirementIds())) {
+      throw refused("NO_COMMON_CONTROL", "The control library in use no longer connects the two");
+    }
   }
 
   private Share locked(UUID id, String ifMatch, UUID me) {
@@ -376,6 +461,7 @@ class SharedEvidenceService {
         m.version().versionId(),
         m.definitionId(),
         requirements(m),
+        m.libraryVersionId(),
         controlIds(m),
         by);
   }
@@ -403,7 +489,7 @@ class SharedEvidenceService {
                     .findFirst())
             .orElse(null),
         s.requirementIds(),
-        controls.titles(s.controlIds()),
+        controls.titles(s.libraryVersionId(), s.controlIds()),
         s.status(),
         s.current(),
         !s.offeredBy().equals(me()) && !s.contributed(),

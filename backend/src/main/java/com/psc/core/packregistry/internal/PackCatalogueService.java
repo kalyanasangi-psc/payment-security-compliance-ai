@@ -64,7 +64,17 @@ class PackCatalogueService implements PackCatalogue {
   @Override
   @Transactional(propagation = Propagation.MANDATORY)
   public Optional<Pinned> pinned(UUID versionId) {
-    return queries.version(versionId).map(v -> new Pinned(v, !integrity.verifies(v.versionId())));
+    return queries.version(versionId).map(this::checked);
+  }
+
+  @Override
+  @Transactional(propagation = Propagation.MANDATORY)
+  public Optional<Pinned> publishedOrBroken(String packId) {
+    return queries.publishedVersion(packId).map(this::checked);
+  }
+
+  private Pinned checked(PackVersion version) {
+    return new Pinned(version, !integrity.verifies(version.versionId()));
   }
 
   @Override

@@ -537,7 +537,7 @@ public class AgentRunStore {
                 + " AND NOT EXISTS (SELECT 1 FROM evidence_mapping m JOIN evidence_version e"
                 + "   ON e.tenant_id = m.tenant_id AND e.id = m.evidence_version_id"
                 + "   WHERE m.tenant_id = o.tenant_id AND m.version_id = o.version_id"
-                + "   AND m.requirement_id = o.requirement_id AND e.created_at > o.created_at)"
+                + "   AND m.requirement_id = o.requirement_id AND greatest(e.created_at, m.created_at) > o.created_at)"
                 + " AND NOT EXISTS (SELECT 1 FROM evidence_reading g WHERE g.tenant_id ="
                 + "   o.tenant_id AND g.version_id = o.version_id"
                 + "   AND o.requirement_id = ANY (g.requirement_ids)"

@@ -86,12 +86,17 @@ public class ReadingStore {
     }
   }
 
-  /** A stored reading; {@code latest} = no later one for the same evidence and definition. */
+  /**
+   * A stored reading; {@code latest} = no later one for the same evidence and definition, {@code
+   * mapped} = the evidence still belongs to the requirement (it does not once a linked assessment's
+   * evidence was withdrawn).
+   */
   public record Reading(
       UUID evidenceId,
       UUID evidenceVersionId,
       boolean currentVersion,
       boolean latest,
+      boolean mapped,
       String trustLevel,
       String definitionId,
       String factKey,
@@ -107,9 +112,9 @@ public class ReadingStore {
       procedureTypes = List.copyOf(procedureTypes);
     }
 
-    /** Whether it counts: superseded versions of a file and superseded readings do not. */
+    /** Whether it counts: superseded files and answers do not, nor does withdrawn evidence. */
     public boolean counts() {
-      return currentVersion && latest;
+      return currentVersion && latest && mapped;
     }
   }
 
@@ -231,6 +236,9 @@ public class ReadingStore {
                 + "   AND l.evidence_version_id = g.evidence_version_id"
                 + "   AND l.version_id = g.version_id AND l.definition_id = g.definition_id"
                 + "   AND l.seq > g.seq) AS latest,"
+                + " EXISTS (SELECT 1 FROM evidence_mapping m WHERE m.tenant_id = g.tenant_id"
+                + "   AND m.evidence_version_id = g.evidence_version_id"
+                + "   AND m.version_id = g.version_id AND m.requirement_id = :r) AS mapped,"
                 + " v.trust_level, g.definition_id, g.fact_key, g.answers::text AS answers,"
                 + " g.collected_answers::text AS collected_answers,"
                 + " g.procedure_types, g.evidence_date, g.recorded_by, g.created_at,"
@@ -309,6 +317,7 @@ public class ReadingStore {
         rs.getObject("evidence_version_id", UUID.class),
         rs.getBoolean("current_version"),
         rs.getBoolean("latest"),
+        rs.getBoolean("mapped"),
         rs.getString("trust_level"),
         rs.getString("definition_id"),
         rs.getString("fact_key"),

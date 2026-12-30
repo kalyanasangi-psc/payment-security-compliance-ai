@@ -81,6 +81,7 @@ class ControlMatcher implements CommonControls {
       if (!here.isEmpty()) {
         found.add(
             new Match(
+                library.get(0).libraryVersionId(),
                 other,
                 name,
                 pack.get().packId(),
@@ -113,12 +114,8 @@ class ControlMatcher implements CommonControls {
   }
 
   @Override
-  public List<String> titles(List<String> controlIds) {
-    return store.mappings().stream()
-        .filter(m -> controlIds.contains(m.controlId()))
-        .map(Mapping::title)
-        .distinct()
-        .toList();
+  public List<String> titles(UUID libraryVersionId, List<String> controlIds) {
+    return store.titles(libraryVersionId, controlIds);
   }
 
   @Override

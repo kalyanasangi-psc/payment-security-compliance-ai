@@ -683,6 +683,16 @@ public final class PackOperator {
           Set<String> approvers = new HashSet<>();
           collectApprovers(library, approvers);
           requireSeparation(approvers, List.of(Set.of(operator)));
+          Semver version = Semver.parse(library.path("libraryVersion").asString(""));
+          for (String earlier :
+              store.controlLibraryVersions(library.path("libraryId").asString(""))) {
+            require(
+                version.compareTo(Semver.parse(earlier)) > 0,
+                "VERSION_NOT_NEWER",
+                "only versions newer than every installed version can be installed ("
+                    + earlier
+                    + ")");
+          }
           store.insertControlLibrary(library, sha256, operator);
         });
   }

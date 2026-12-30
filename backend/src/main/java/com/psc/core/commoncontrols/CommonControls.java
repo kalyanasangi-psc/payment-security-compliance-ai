@@ -19,6 +19,7 @@ public interface CommonControls {
    * requirements that were asked about; {@code common} has only those that do.
    */
   record Match(
+      UUID libraryVersionId,
       VersionContext version,
       String assessmentName,
       String packId,
@@ -43,8 +44,8 @@ public interface CommonControls {
   /** The assessments linked with this one. */
   List<UUID> linked(UUID assessmentId);
 
-  /** Titles of controls by id; ids an earlier library had and this one has not are left out. */
-  List<String> titles(List<String> controlIds);
+  /** Titles of controls as that version of the library names them. */
+  List<String> titles(UUID libraryVersionId, List<String> controlIds);
 
   /** Whether the library in use is invented; empty without a library. */
   Optional<Boolean> sample();

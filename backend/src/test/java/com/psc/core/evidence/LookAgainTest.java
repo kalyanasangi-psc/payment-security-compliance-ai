@@ -132,6 +132,36 @@ class LookAgainTest extends IntegrationTest {
     // Newer answers settle it.
     answer(evidence, w.other, LOG, TODAY);
     assertThat(causes(w.other)).isEmpty();
+    // They get old too: that is news again, although the evidence is the same.
+    answer(evidence, w.other, LOG, TODAY.minusDays(95));
+    runs.aDayLater();
+    assertThat(causes(w.other)).containsExactly("evidence_expired");
+    assertThat(
+            Fixtures.text(
+                "SELECT count(*)::text FROM psc.look_again WHERE assessment_id = ?::uuid", w.other))
+        .isEqualTo("2");
+  }
+
+  @Test
+  void aBrokenNewVersionOfTheStandardHidesNoOtherCause() throws Exception {
+    PackContent broken = PackFixtures.withVersion(w.second, "1.2.0");
+    w.world.operator.install(
+        broken.packId(), broken.packVersion(), w.world.packs.stage(broken), OPERATOR);
+    try (var c = Fixtures.superuser();
+        var s = c.createStatement()) {
+      s.execute("SET session_replication_role = replica");
+      s.execute(
+          "UPDATE psc.requirement SET short_title = 'Altered' WHERE pack_version_id ="
+              + " (SELECT id FROM psc.pack_version WHERE pack_id = '"
+              + broken.packId()
+              + "' AND pack_version = '1.2.0')");
+    }
+    UUID evidence = w.evidence(intake);
+    accepted(evidence);
+    answer(evidence, w.other, LOG, TODAY.minusDays(100));
+    runs.aDayLater();
+    assertThat(causes(w.other)).containsExactly("evidence_expired");
+    assertThat(toldAbout(w.world.assessor, w.other)).isEqualTo(1);
   }
 
   @Test

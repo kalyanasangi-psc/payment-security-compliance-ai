@@ -122,9 +122,9 @@ const ALLOWED = {
     "internal_assessor",
     "external_assessor",
   ],
-  offerEvidence: ["org_admin", "compliance_manager", "security_manager", "internal_assessor"],
+  offerEvidence: ["compliance_manager", "security_manager", "internal_assessor"],
   decideSharedEvidence: ["internal_assessor", "external_assessor"],
-  withdrawSharedEvidence: ["org_admin", "compliance_manager", "internal_assessor"],
+  withdrawSharedEvidence: ["compliance_manager", "internal_assessor"],
   createUpload: [
     "org_admin",
     "compliance_manager",

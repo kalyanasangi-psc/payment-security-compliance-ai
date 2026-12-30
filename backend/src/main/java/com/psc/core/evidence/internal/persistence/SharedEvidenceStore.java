@@ -36,6 +36,7 @@ public class SharedEvidenceStore {
       UUID versionId,
       String definitionId,
       List<String> requirementIds,
+      UUID libraryVersionId,
       List<String> controlIds,
       String status,
       UUID offeredBy,
@@ -66,6 +67,7 @@ public class SharedEvidenceStore {
       UUID versionId,
       String definitionId,
       List<String> requirementIds,
+      UUID libraryVersionId,
       List<String> controlIds,
       UUID offeredBy) {
 
@@ -143,8 +145,9 @@ public class SharedEvidenceStore {
       return jdbc.sql(
                   "INSERT INTO evidence_share (id, tenant_id, evidence_id, evidence_version_id,"
                       + " source_assessment_id, assessment_id, version_id, definition_id,"
-                      + " requirement_ids, control_ids, offered_by) VALUES (:id, :t, :e, :ev, :s,"
-                      + " :a, :v, :d, CAST(:r AS text[]), CAST(:c AS text[]), :by)"
+                      + " requirement_ids, library_version_id, control_ids, offered_by) VALUES (:id,"
+                      + " :t, :e, :ev, :s, :a, :v, :d, CAST(:r AS text[]), :l,"
+                      + " CAST(:c AS text[]), :by)"
                       + " ON CONFLICT DO NOTHING")
               .param("id", s.id())
               .param("t", TenantContextHolder.require().tenantId())
@@ -155,6 +158,7 @@ public class SharedEvidenceStore {
               .param("v", s.versionId())
               .param("d", s.definitionId())
               .param("r", s.requirementIds().toArray(String[]::new))
+              .param("l", s.libraryVersionId())
               .param("c", s.controlIds().toArray(String[]::new))
               .param("by", s.offeredBy())
               .update()
@@ -207,18 +211,20 @@ public class SharedEvidenceStore {
       UUID versionId,
       String definitionId,
       List<String> requirementIds,
+      UUID libraryVersionId,
       List<String> controlIds) {
     try {
       jdbc.sql(
               "INSERT INTO evidence_request_target (tenant_id, request_id, assessment_id,"
-                  + " version_id, definition_id, requirement_ids, control_ids) VALUES (:t, :q, :a,"
-                  + " :v, :d, CAST(:r AS text[]), CAST(:c AS text[])) ON CONFLICT DO NOTHING")
+                  + " version_id, definition_id, requirement_ids, library_version_id, control_ids)"
+                  + " VALUES (:t, :q, :a, :v, :d, CAST(:r AS text[]), :l, CAST(:c AS text[])) ON CONFLICT DO NOTHING")
           .param("t", TenantContextHolder.require().tenantId())
           .param("q", requestId)
           .param("a", assessmentId)
           .param("v", versionId)
           .param("d", definitionId)
           .param("r", requirementIds.toArray(String[]::new))
+          .param("l", libraryVersionId)
           .param("c", controlIds.toArray(String[]::new))
           .update();
     } catch (DataAccessException e) {
@@ -239,7 +245,7 @@ public class SharedEvidenceStore {
                 + "     WHERE t.request_id = CAST(:q AS uuid)"
                 + "   UNION ALL SELECT s.assessment_id, s.definition_id, s.offered_by, s.created_at"
                 + "     FROM evidence_share s WHERE s.evidence_id = :e AND s.status <> 'withdrawn')"
-                + " AS f ORDER BY assessment_id, definition_id, created_at DESC")
+                + " AS f ORDER BY assessment_id, definition_id, created_at DESC LIMIT 50")
         .param("q", requestId, java.sql.Types.OTHER)
         .param("e", evidenceId)
         .query((rs, n) ->
@@ -287,6 +293,7 @@ public class SharedEvidenceStore {
         rs.getObject("version_id", UUID.class),
         rs.getString("definition_id"),
         List.of((String[]) rs.getArray("requirement_ids").getArray()),
+        rs.getObject("library_version_id", UUID.class),
         List.of((String[]) rs.getArray("control_ids").getArray()),
         rs.getString("status"),
         rs.getObject("offered_by", UUID.class),
@@ -303,11 +310,19 @@ public class SharedEvidenceStore {
   }
 
   private static RuntimeException refusal(DataAccessException e) {
+    if (DatabaseRefusals.checkViolation(e)) {
+      return ApiException.badRequest("INVALID_REQUEST", "The request is not valid");
+    }
     return switch (DatabaseRefusals.reason(e).orElse("")) {
       case "version_immutable" ->
           ApiException.conflict("VERSION_IMMUTABLE", "The assessment version is closed");
       case "evidence_share_own" -> own();
       case "evidence_share_outdated" -> outdated();
+      case "evidence_share_no_control" ->
+          new ApiException(
+              org.springframework.http.HttpStatus.UNPROCESSABLE_CONTENT,
+              "NO_COMMON_CONTROL",
+              "The control library in use no longer connects the two");
       default -> e;
     };
   }

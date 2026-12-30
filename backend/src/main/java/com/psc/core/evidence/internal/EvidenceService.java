@@ -397,6 +397,13 @@ class EvidenceService {
     ArrayNode requirements = mappings.putArray("requirements");
     Map<UUID, String> packIds = new HashMap<>();
     for (Mapping m : store.mappings(current.versionId())) {
+      // Only of its own assessment: where else it was accepted is told there.
+      if (versions
+          .byId(m.versionId())
+          .filter(v -> v.assessmentId().equals(current.assessmentId()))
+          .isEmpty()) {
+        continue;
+      }
       String packId = packIds.computeIfAbsent(m.versionId(), this::packId);
       ObjectNode item = requirements.addObject();
       item.put("packId", packId);

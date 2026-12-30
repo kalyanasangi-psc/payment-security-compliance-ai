@@ -1101,7 +1101,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** @description An assessor accepts or refuses offered evidence for this standard. Accepting needs all four confirmations; refusing needs at least one that does not hold, and a comment. Accepted evidence belongs to the requirements; this standard's own questions are still to be answered. If-Match carries the `etag`. 403 SHARED_EVIDENCE_OWN. */
+        /** @description An assessor accepts or refuses offered evidence for this standard. Accepting needs all four confirmations; refusing needs at least one that does not hold, and a comment. Accepted evidence belongs to the requirements; this standard's own questions are still to be answered. If-Match carries the `etag`. 403 SHARED_EVIDENCE_OWN, 409 EVIDENCE_SUPERSEDED, 422 NO_COMMON_CONTROL when the control library in use no longer connects the two. */
         post: operations["decideSharedEvidence"];
         delete?: never;
         options?: never;
@@ -1120,7 +1120,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** @description Withdraws an offer, also an accepted one. In an open assessment the evidence no longer counts; a closed one keeps its result and shows a hint. If-Match carries the `etag`. */
+        /** @description Withdraws an offer, also an accepted one. In an open assessment the evidence no longer counts; a closed one keeps its result and shows a hint. Conclusions made on it are open again. If-Match carries the `etag`. */
         post: operations["withdrawSharedEvidence"];
         delete?: never;
         options?: never;
@@ -3101,7 +3101,7 @@ export interface components {
             acceptedEvidence: number | null;
             /** @description True while a request for it is open */
             requested: boolean | null;
-            /** @description Definitions of linked assessments that look at the same control. */
+            /** @description Definitions of linked assessments that look at the same control. Empty for whoever can neither request nor offer evidence. */
             alsoFor: components["schemas"]["CommonDefinition"][];
         };
         CommonDefinition: {
@@ -3144,7 +3144,10 @@ export interface components {
             items: {
                 /** @enum {unknown} */
                 cause: "evidence_expired" | "value_changed" | "standard_changed" | "shared_evidence_changed";
-                /** Format: uuid */
+                /**
+                 * Format: uuid
+                 * @description The answers that expired
+                 */
                 subjectId: string;
                 requirementIds: components["schemas"]["identifier"][];
                 /** @description The title of the evidence or the new version of the standard. */

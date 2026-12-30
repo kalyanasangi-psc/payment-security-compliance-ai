@@ -1,5 +1,6 @@
 package com.psc.core.packregistry.internal.persistence;
 
+import com.psc.pack.validate.PackValidator;
 import java.sql.Array;
 import java.sql.Connection;
 import java.sql.PreparedStatement;
@@ -338,6 +339,21 @@ public final class OperatorStore {
     return packs;
   }
 
+  public List<String> controlLibraryVersions(String libraryId) throws SQLException {
+    try (PreparedStatement s =
+        c.prepareStatement(
+            "SELECT library_version FROM control_library_version WHERE library_id = ?")) {
+      s.setString(1, libraryId);
+      try (ResultSet rs = s.executeQuery()) {
+        List<String> versions = new ArrayList<>();
+        while (rs.next()) {
+          versions.add(rs.getString(1));
+        }
+        return versions;
+      }
+    }
+  }
+
   /** Stores a checked control library, which takes the place of the one in use. */
   public void insertControlLibrary(JsonNode library, String sha256, String operator)
       throws SQLException {
@@ -347,7 +363,8 @@ public final class OperatorStore {
     List<String> approvers = new ArrayList<>();
     library
         .at("/approval/approvers")
-        .forEach(a -> approvers.add(a.path("principalId").asString("")));
+        .forEach(a ->
+            approvers.add(PackValidator.canonicalPrincipal(a.path("principalId").asString(""))));
     update("UPDATE control_library_version SET state = 'superseded' WHERE state = 'published'");
     UUID id = UUID.randomUUID();
     update(
@@ -359,7 +376,7 @@ public final class OperatorStore {
         library.path("name").asString(""),
         library.path("sample").asBoolean(true),
         sha256,
-        library.at("/approval/authoredBy").asString(""),
+        PackValidator.canonicalPrincipal(library.at("/approval/authoredBy").asString("")),
         approvers.toArray(String[]::new),
         operator);
     for (JsonNode control : library.path("controls")) {

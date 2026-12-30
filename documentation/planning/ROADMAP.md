@@ -25,6 +25,8 @@ The product owner decided that the product runs locally first; AWS work is pause
 
 These local milestones are not the milestones M1–M9 of §2, which stay the commercial ones.
 
+**Open after M9** (planned as separate steps): several standards inside one assessment; the other events of FR-CONT-01, automatic reassessment and webhooks; reading a connection after an assessment is completed; laboratory status, partners and resellers, testing credits, feature flags, a payment provider and real invoices; signed evidence export (FR-PROV-05), Word reports and official templates; recovery test, SOC 2 and ISO preparation, production.
+
 ## 1. Phases
 
 | Phase | Scope (summary) | Duration (range) | Depends on | Exit |

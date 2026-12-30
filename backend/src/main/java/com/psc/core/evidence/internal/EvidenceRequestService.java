@@ -42,6 +42,11 @@ import org.springframework.transaction.annotation.Transactional;
 @Transactional(propagation = Propagation.MANDATORY)
 class EvidenceRequestService {
 
+  /** Who can ask linked assessments' owners for evidence too, or offer it there. */
+  private static final Set<Role> MAY_SHARE =
+      Set.of(
+          Role.ORG_ADMIN, Role.COMPLIANCE_MANAGER, Role.SECURITY_MANAGER, Role.INTERNAL_ASSESSOR);
+
   /** Who may upload, and so may own a request; the same roles as the action createUpload. */
   static final Set<Role> MAY_OWN =
       Set.of(
@@ -127,6 +132,8 @@ class EvidenceRequestService {
   List<DefinitionView> definitions(UUID assessmentId) {
     VersionContext version = EvidenceService.visible(versions.current(assessmentId).orElse(null));
     boolean contributor = EvidenceService.onlyContributes(TenantContextHolder.require());
+    // The names of linked assessments: only for those who can ask for or offer something there.
+    boolean mayShare = TenantContextHolder.require().roles().stream().anyMatch(MAY_SHARE::contains);
     Set<String> open =
         store.open(version.versionId()).stream()
             .map(Request::definitionId)
@@ -144,7 +151,7 @@ class EvidenceRequestService {
                     ? null
                     : store.acceptedEvidence(version.versionId(), d.requirementIds()),
                 contributor ? null : open.contains(d.definitionId()),
-                contributor
+                !mayShare
                     ? List.of()
                     : shared.common(version, d.requirementIds(), null).stream()
                         .map(SharedEvidenceService::view)

@@ -207,8 +207,7 @@ class LookAgainService {
       List<String> still = expecting(version, requirementIds);
       if (!still.isEmpty()) {
         found.add(
-            new Hint(
-                EXPIRED, a.evidenceVersionId(), still, title(definitions, a.definitionId()), null));
+            new Hint(EXPIRED, a.readingId(), still, title(definitions, a.definitionId()), null));
       }
     });
     return found;
@@ -244,7 +243,10 @@ class LookAgainService {
 
   private Optional<Hint> standard(PackVersion mine) {
     return catalogue
-        .published(mine.packId())
+        .publishedOrBroken(mine.packId())
+        // A broken version is nothing to move to, and must not hide the other causes.
+        .filter(p -> !p.integrityFailed())
+        .map(Pinned::version)
         .filter(p ->
             !p.defective()
                 && Semver.parse(p.packVersion()).compareTo(Semver.parse(mine.packVersion())) > 0)

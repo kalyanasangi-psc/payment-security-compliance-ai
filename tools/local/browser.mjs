@@ -246,7 +246,7 @@ async function repaired(manager, contributor, second, readProof) {
   await link(contributor, "SDS-1.2").click();
   const measure = contributor.url();
   await link(contributor, "Upload proof").click();
-  await uploadFile(contributor, "key-review-2.csv", "key,reviewed\nsample,yes\n");
+  await uploadFile(contributor, "key-review-2.csv", "key,reviewed\nsample,yes\nsecond,yes\n");
   await button(contributor, "Upload").click();
   await link(contributor, "key-review-2.csv").waitFor({ timeout: 60_000 });
   await contributor.goto(measure);
