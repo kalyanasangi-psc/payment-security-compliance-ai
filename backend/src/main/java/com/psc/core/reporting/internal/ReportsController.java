@@ -7,6 +7,7 @@ import com.psc.core.shared.security.Authz;
 import com.psc.core.shared.web.ApiException;
 import com.psc.core.shared.web.Bodies;
 import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Size;
 import java.util.UUID;
 import org.springframework.http.CacheControl;
@@ -33,6 +34,9 @@ class ReportsController {
 
   /** Body of generateReport. */
   record NewReport(@NotNull @Size(max = 64) String reportType) {}
+
+  /** Body of signOffReport: exactly the content the person read. */
+  record NewSignOff(@NotNull @Pattern(regexp = "^[a-f0-9]{64}$") String contentSha256) {}
 
   private final ReportService reports;
   private final ReportFiles files;
@@ -123,5 +127,22 @@ class ReportsController {
         "",
         HttpStatus.ACCEPTED,
         () -> reports.requestApproval(reportId));
+  }
+
+  @PostMapping("/reports/{reportId}/sign-off")
+  @Authz("signOffReport")
+  @Transactional
+  public ResponseEntity<Object> signOffReport(
+      @PathVariable UUID reportId,
+      @RequestHeader("Idempotency-Key") UUID key,
+      @RequestHeader(value = "X-Step-Up-Assertion", required = false) String assertion,
+      @RequestBody JsonNode raw) {
+    NewSignOff body = bodies.bind(raw, NewSignOff.class);
+    return idempotency.execute(
+        "signOffReport:" + reportId,
+        key,
+        raw,
+        HttpStatus.CREATED,
+        () -> reports.signOff(reportId, body.contentSha256(), raw, assertion));
   }
 }

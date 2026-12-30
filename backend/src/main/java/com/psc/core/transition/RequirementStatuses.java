@@ -48,6 +48,9 @@ public interface RequirementStatuses {
 
   Results results(UUID versionId);
 
+  /** Whether the version has this requirement. */
+  boolean tracks(UUID versionId, String requirementId);
+
   /** The latest proposal of a finding: why, on which evidence, by whom. */
   record Conclusion(
       String rationale,

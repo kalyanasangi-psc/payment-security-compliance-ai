@@ -2,8 +2,10 @@ package com.psc.core.admin.internal;
 
 import com.psc.core.admin.internal.persistence.AdminRequestStore;
 import com.psc.core.admin.internal.persistence.AdminRequestStore.Request;
+import com.psc.core.assessors.AssessorQualifications;
 import com.psc.core.audit.AuditLog;
 import com.psc.core.audit.AuditOutcome;
+import com.psc.core.commercial.PlanAdministration;
 import com.psc.core.identityaccess.OperatorStepUp;
 import com.psc.core.packregistry.PackAdministration;
 import com.psc.core.shared.security.OperatorContext;
@@ -14,6 +16,8 @@ import com.psc.core.tenancy.TenantProvisioning;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
+import java.time.LocalDate;
+import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
@@ -47,6 +51,8 @@ class AdminRequests {
     PACK_WITHDRAW(OperatorRole.PACK_OPERATOR),
     TENANT_PROVISION(OperatorRole.TENANT_OPERATOR),
     IDP_DOMAINS_CHANGE(OperatorRole.TENANT_OPERATOR),
+    ASSESSOR_QUALIFICATION(OperatorRole.TENANT_OPERATOR),
+    PLAN_ASSIGNMENT(OperatorRole.TENANT_OPERATOR),
     OPERATOR_CREDENTIAL_RESET(OperatorRole.PLATFORM_ADMIN),
     /** Requested by the pending operator itself; decided by an active platform_admin (H1). */
     OPERATOR_ACTIVATION(OperatorRole.PLATFORM_ADMIN);
@@ -69,6 +75,8 @@ class AdminRequests {
   /** Request field holding the requester's identities (internal: not in the summary). */
   static final String REQUESTER_IDS = "requesterIdentities";
 
+  private static final int MAX_QUALIFIED_YEARS = 3;
+
   private static final Pattern DOMAIN =
       Pattern.compile("^(?=.{1,253}$)([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.)+[a-z]{2,63}$");
   private static final Pattern EMAIL =
@@ -78,6 +86,8 @@ class AdminRequests {
   private final AdminRequestStore store;
   private final PackAdministration packs;
   private final TenantProvisioning tenants;
+  private final AssessorQualifications assessors;
+  private final PlanAdministration plans;
   private final OperatorStepUp operators;
   private final AuditLog audit;
   private final JsonMapper json;
@@ -87,6 +97,8 @@ class AdminRequests {
       AdminRequestStore store,
       PackAdministration packs,
       TenantProvisioning tenants,
+      AssessorQualifications assessors,
+      PlanAdministration plans,
       OperatorStepUp operators,
       AuditLog audit,
       JsonMapper json,
@@ -95,6 +107,8 @@ class AdminRequests {
     this.store = store;
     this.packs = packs;
     this.tenants = tenants;
+    this.assessors = assessors;
+    this.plans = plans;
     this.operators = operators;
     this.audit = audit;
     this.json = json;
@@ -314,6 +328,31 @@ class AdminRequests {
         }
         yield Map.of("changed", true);
       }
+      case ASSESSOR_QUALIFICATION -> {
+        UUID user = UUID.fromString(p.path("userId").asString());
+        if (!assessors.subjectExists(user, p.path("packId").asString())
+            || LocalDate.parse(p.path("verifiedUntil").asString())
+                .isBefore(LocalDate.now(ZoneOffset.UTC))) {
+          throw new PackAdministration.Refused(
+              "QUALIFICATION_STALE", "the person, the standard or the end date no longer fits");
+        }
+        UUID id = assessors.record(requestId, op.operatorId(), rationale);
+        yield Map.of("qualificationId", id.toString());
+      }
+      case PLAN_ASSIGNMENT -> {
+        String reason =
+            plans.refusal(
+                UUID.fromString(p.path("tenantId").asString()),
+                p.path("planId").asString(),
+                p.path("planVersion").asInt(),
+                p.path("trial").asBoolean(),
+                p.hasNonNull("endsOn") ? LocalDate.parse(p.path("endsOn").asString()) : null);
+        if (reason != null) {
+          throw new PackAdministration.Refused(reason, "the plan cannot be assigned");
+        }
+        UUID id = plans.assign(requestId, op.operatorId(), rationale);
+        yield Map.of("subscriptionId", id.toString());
+      }
       case OPERATOR_CREDENTIAL_RESET -> {
         int revoked = operators.resetCredentials(UUID.fromString(p.path("operatorId").asString()));
         yield Map.of("revokedCredentials", revoked);
@@ -399,6 +438,32 @@ class AdminRequests {
         inUse(
             tenants.domainsInUse(
                 verified, UUID.fromString((String) f.get("tenantId")), (String) f.get("idpKey")));
+      }
+      case ASSESSOR_QUALIFICATION -> {
+        LocalDate until = LocalDate.parse((String) f.get("verifiedUntil"));
+        LocalDate today = LocalDate.now(ZoneOffset.UTC);
+        if (until.isBefore(today) || until.isAfter(today.plusYears(MAX_QUALIFIED_YEARS))) {
+          throw refused(
+              "INVALID_END",
+              "A qualification is recorded for at most " + MAX_QUALIFIED_YEARS + " years");
+        }
+        if (!assessors.subjectExists(
+            UUID.fromString((String) f.get("userId")), (String) f.get("packId"))) {
+          throw refused("UNKNOWN_SUBJECT", "There is no such person or standard");
+        }
+      }
+      case PLAN_ASSIGNMENT -> {
+        String ends = (String) f.get("endsOn");
+        String reason =
+            plans.refusal(
+                UUID.fromString((String) f.get("tenantId")),
+                (String) f.get("planId"),
+                (Integer) f.get("planVersion"),
+                (Boolean) f.get("trial"),
+                ends == null ? null : LocalDate.parse(ends));
+        if (reason != null) {
+          throw refused(reason, "The plan cannot be assigned: " + reason);
+        }
       }
       case OPERATOR_CREDENTIAL_RESET -> {
         UUID target = UUID.fromString((String) f.get("operatorId"));

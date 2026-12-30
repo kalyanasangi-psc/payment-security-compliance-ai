@@ -57,7 +57,7 @@ public class SearchStore {
           + "   AND v.version_no = r.current_version_no AND v.id = c.evidence_version_id"
           // Only a minus finds almost everything: at least one word must be there to look for.
           + " WHERE c.tenant_id = :t AND querytree(q.some) NOT IN ('', 'T') AND c.words @@ q.some"
-          + "   AND (:wide OR a.product_id = ANY(:products))"
+          + "   AND (:wide OR a.product_id = ANY(:products) OR a.id = ANY(:own))"
           + "   AND (CAST(:a AS uuid) IS NULL OR c.assessment_id = CAST(:a AS uuid))";
 
   /** The texts are read for the best ones only. */
@@ -217,10 +217,11 @@ public class SearchStore {
                 + "   AND v.version_no = r.current_version_no"
                 + " LEFT JOIN evidence_index i ON i.tenant_id = v.tenant_id"
                 + "   AND i.evidence_version_id = v.id"
-                + " WHERE coalesce(i.pieces, 0) = 0 AND (:wide OR a.product_id = ANY(:products))"
+                + " WHERE coalesce(i.pieces, 0) = 0 AND (:wide OR a.product_id = ANY(:products) OR a.id = ANY(:own))"
                 + "   AND (CAST(:a AS uuid) IS NULL OR a.id = CAST(:a AS uuid))")
         .param("wide", context.tenantWide())
         .param("products", context.productScope().toArray(UUID[]::new))
+        .param("own", context.assessmentScope().toArray(UUID[]::new))
         .param("a", assessmentId)
         .query(Integer.class)
         .single();
@@ -239,6 +240,7 @@ public class SearchStore {
         .param("t", context.tenantId())
         .param("wide", context.tenantWide())
         .param("products", context.productScope().toArray(UUID[]::new))
+        .param("own", context.assessmentScope().toArray(UUID[]::new))
         .param("a", assessmentId)
         .param("n", limit);
   }

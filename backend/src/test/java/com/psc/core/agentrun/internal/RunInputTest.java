@@ -39,6 +39,11 @@ class RunInputTest {
     RequirementStatuses statuses =
         new RequirementStatuses() {
           @Override
+          public boolean tracks(UUID versionId, String requirementId) {
+            throw new UnsupportedOperationException();
+          }
+
+          @Override
           public Results results(UUID versionId) {
             throw new UnsupportedOperationException();
           }

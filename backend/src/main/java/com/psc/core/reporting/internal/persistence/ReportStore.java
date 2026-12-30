@@ -1,13 +1,23 @@
 package com.psc.core.reporting.internal.persistence;
 
+import com.psc.core.assessors.AssessorStanding;
+import com.psc.core.shared.persistence.DatabaseRefusals;
 import com.psc.core.shared.persistence.TenantJdbc;
 import com.psc.core.shared.security.TenantContextHolder;
+import com.psc.core.shared.web.ApiException;
 import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.time.LocalDate;
 import java.time.OffsetDateTime;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
+import java.util.function.Function;
+import java.util.stream.Collectors;
+import org.springframework.dao.DataAccessException;
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Component;
 
 /** Reports (V29), in the bound tenant under RLS. The content never changes. */
@@ -54,6 +64,15 @@ public class ReportStore {
       formats = List.copyOf(formats);
     }
   }
+
+  /** An assessor's sign-off of a report (V40). */
+  public record SignOff(
+      UUID reportId,
+      UUID userId,
+      String qualification,
+      LocalDate qualifiedUntil,
+      boolean sample,
+      OffsetDateTime signedAt) {}
 
   private static final String COLUMNS =
       "SELECT id, seq, assessment_id, version_id, report_type, title, formats, label,"
@@ -155,13 +174,69 @@ public class ReportStore {
   /** Marks a report as reviewed by the signed-in person; false when it already is. */
   public boolean approve(UUID id, String label, UUID by) {
     return jdbc.sql(
-                "UPDATE report SET label = :l, approved_by = :by, approved_at = now()"
+                "UPDATE report SET label = CASE label WHEN 'internal_readiness' THEN :l ELSE label END,"
+                    + " approved_by = :by, approved_at = now()"
                     + " WHERE id = :id AND approved_by IS NULL")
             .param("l", label)
             .param("by", by)
             .param("id", id)
             .update()
         == 1;
+  }
+
+  /** The database checks who signs and what the sign-off rests on once more. */
+  public void signOff(UUID id, Row report, UUID by, AssessorStanding.Standing standing) {
+    try {
+      jdbc.sql(
+              "INSERT INTO assessor_sign_off (id, tenant_id, report_id, assessment_id, version_id,"
+                  + " user_id, declaration_id, qualification_id, qualification, qualified_until,"
+                  + " sample, results_fingerprint, content_sha256) VALUES (:id, :t, :r, :a, :v, :u,"
+                  + " :d, :q, :qt, :qu, :s, :f, :c)")
+          .param("id", id)
+          .param("t", TenantContextHolder.require().tenantId())
+          .param("r", report.id())
+          .param("a", report.assessmentId())
+          .param("v", report.versionId())
+          .param("u", by)
+          .param("d", standing.declarationId())
+          .param("q", standing.qualificationId())
+          .param("qt", standing.qualification())
+          .param("qu", standing.verifiedUntil())
+          .param("s", standing.sample())
+          .param("f", report.fingerprint())
+          .param("c", report.sha256())
+          .update();
+    } catch (DuplicateKeyException e) {
+      throw ApiException.conflict("REPORT_SIGNED_OFF", "The report has been signed off already");
+    } catch (DataAccessException e) {
+      if (DatabaseRefusals.reason(e).filter(r -> r.startsWith("sign_off_")).isPresent()) {
+        throw ApiException.conflict(
+            "SIGN_OFF_REFUSED", "This assessment cannot be signed off now; load it again");
+      }
+      throw e;
+    }
+    jdbc.sql("UPDATE report SET label = 'qualified_assessor_reviewed' WHERE id = :id")
+        .param("id", report.id())
+        .update();
+  }
+
+  public Map<UUID, SignOff> signOffs(Set<UUID> reportIds) {
+    return jdbc
+        .sql(
+            "SELECT report_id, user_id, qualification, qualified_until, sample, signed_at"
+                + " FROM assessor_sign_off WHERE report_id = ANY(CAST(:r AS uuid[]))")
+        .param("r", reportIds.toArray(UUID[]::new))
+        .query((rs, n) ->
+            new SignOff(
+                rs.getObject("report_id", UUID.class),
+                rs.getObject("user_id", UUID.class),
+                rs.getString("qualification"),
+                rs.getObject("qualified_until", LocalDate.class),
+                rs.getBoolean("sample"),
+                rs.getObject("signed_at", OffsetDateTime.class)))
+        .list()
+        .stream()
+        .collect(Collectors.toMap(SignOff::reportId, Function.identity()));
   }
 
   private static Row row(ResultSet rs) throws SQLException {

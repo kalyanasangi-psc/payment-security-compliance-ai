@@ -176,6 +176,10 @@ class AuthorizationInterceptor implements HandlerInterceptor {
       refuse(action, "role");
       throw ApiException.forbidden("FORBIDDEN", "Operation is not permitted");
     }
+    if (context.limitedToAssessments() && !action.forSingleAssessments()) {
+      refuse(action, "assessment_scope");
+      throw ApiException.forbidden("FORBIDDEN", "Operation is not permitted");
+    }
     // Step-up operations need an assertion; the handler verifies it against the exact request
     // (StepUpVerifier, ADR-0032). Without one the request stops here.
     if (action.stepUp() && (stepUpHeader == null || stepUpHeader.isBlank())) {

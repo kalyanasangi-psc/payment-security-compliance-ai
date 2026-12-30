@@ -9,4 +9,10 @@ public interface Quotas {
    * creates what it asked for in this transaction.
    */
   void require(Quota quota, long amount);
+
+  /**
+   * Refuses with 403 {@code PLAN_ENDED} when the company's plan has ended. Asked before something
+   * new is started, never before reading, reviewing or finishing what is there.
+   */
+  void requireActivePlan();
 }

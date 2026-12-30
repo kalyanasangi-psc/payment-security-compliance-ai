@@ -2,6 +2,7 @@ package com.psc.core.identityaccess.internal;
 
 import com.psc.core.audit.AuditLog;
 import com.psc.core.audit.AuditOutcome;
+import com.psc.core.identityaccess.AssessmentDirectory;
 import com.psc.core.identityaccess.internal.persistence.IdentityRepository;
 import com.psc.core.identityaccess.internal.persistence.IdentityRepository.MyMembership;
 import com.psc.core.identityaccess.internal.persistence.IdentityRepository.NewInvitation;
@@ -50,7 +51,7 @@ class MembershipGrants {
   /** OpenAPI grantMembership scope. */
   record Scope(
       @Size(max = 500) List<@Pattern(regexp = "^[0-9a-fA-F-]{36}$") String> productIds,
-      @Size(max = 500) List<String> assessmentIds) {}
+      @Size(max = 100) List<@Pattern(regexp = "^[0-9a-fA-F-]{36}$") String> assessmentIds) {}
 
   /** OpenAPI grantMembership body. */
   record Grant(
@@ -87,6 +88,7 @@ class MembershipGrants {
 
   private final IdentityRepository identities;
   private final ProductDirectory products;
+  private final AssessmentDirectory assessments;
   private final SignatoryStore signatories;
   private final StepUpVerifier verifier;
   private final SessionRevoker sessions;
@@ -98,6 +100,7 @@ class MembershipGrants {
   MembershipGrants(
       IdentityRepository identities,
       ProductDirectory products,
+      AssessmentDirectory assessments,
       SignatoryStore signatories,
       StepUpVerifier verifier,
       SessionRevoker sessions,
@@ -107,6 +110,7 @@ class MembershipGrants {
       JsonMapper json) {
     this.identities = identities;
     this.products = products;
+    this.assessments = assessments;
     this.signatories = signatories;
     this.verifier = verifier;
     this.sessions = sessions;
@@ -131,7 +135,7 @@ class MembershipGrants {
         throw ApiException.badRequest("ROLE_NOT_ALLOWED", "Role not allowed for this kind");
       }
     }
-    String scopeJson = scopeJson(grant.scope());
+    String scopeJson = scopeJson(grant);
     if (grant.roles().contains(Role.ORG_ADMIN.code()) && !scopeJson.contains("\"tenant\"")) {
       throw ApiException.badRequest(
           "ADMIN_MUST_BE_TENANT_WIDE", "Tenant administrators cannot be limited to products");
@@ -234,32 +238,57 @@ class MembershipGrants {
     return accepted;
   }
 
-  private String scopeJson(Scope scope) {
-    if (scope == null || scope.productIds() == null || scope.productIds().isEmpty()) {
-      if (scope != null && scope.assessmentIds() != null && !scope.assessmentIds().isEmpty()) {
-        throw ApiException.badRequest(
-            "ASSESSMENT_SCOPE_UNAVAILABLE", "Assessment scopes are available from increment 1.3");
-      }
-      return "{\"type\":\"tenant\"}";
-    }
-    if (scope.assessmentIds() != null && !scope.assessmentIds().isEmpty()) {
+  private String scopeJson(Grant grant) {
+    Scope scope = grant.scope();
+    Set<UUID> productIds = scope == null ? Set.of() : ids(scope.productIds(), "UNKNOWN_PRODUCT");
+    Set<UUID> assessmentIds =
+        scope == null ? Set.of() : ids(scope.assessmentIds(), "UNKNOWN_ASSESSMENT");
+    if (!productIds.isEmpty() && !assessmentIds.isEmpty()) {
       throw ApiException.badRequest(
-          "ASSESSMENT_SCOPE_UNAVAILABLE", "Assessment scopes are available from increment 1.3");
+          "ONE_KIND_OF_SCOPE", "Access is limited to products or to assessments, not to both");
     }
+    if (!assessmentIds.isEmpty()) {
+      // Only what an outside assessor does is released for this scope; V40 checks it too.
+      if (!"external_assessor".equals(grant.kind())
+          || !List.of("external_assessor").equals(grant.roles())) {
+        throw ApiException.badRequest(
+            "ASSESSOR_ONLY", "Only outside assessors are limited to single assessments");
+      }
+      if (!assessments.allExist(assessmentIds)) {
+        throw unknown("UNKNOWN_ASSESSMENT");
+      }
+      return scopeJson("assessments", "assessmentIds", assessmentIds);
+    }
+    if (!productIds.isEmpty()) {
+      if (!products.allExist(productIds)) {
+        throw unknown("UNKNOWN_PRODUCT");
+      }
+      return scopeJson("products", "productIds", productIds);
+    }
+    return "{\"type\":\"tenant\"}";
+  }
+
+  private String scopeJson(String type, String field, Set<UUID> ids) {
+    return json.writeValueAsString(
+        Map.of("type", type, field, ids.stream().map(UUID::toString).sorted().toList()));
+  }
+
+  private static Set<UUID> ids(List<String> given, String code) {
     Set<UUID> ids = new HashSet<>();
-    for (String id : scope.productIds()) {
-      try {
-        ids.add(UUID.fromString(id));
-      } catch (IllegalArgumentException e) {
-        throw ApiException.badRequest("UNKNOWN_PRODUCT", "Unknown product in scope");
+    if (given != null) {
+      for (String id : given) {
+        try {
+          ids.add(UUID.fromString(id));
+        } catch (IllegalArgumentException e) {
+          throw unknown(code);
+        }
       }
     }
-    if (!products.allExist(ids)) {
-      throw ApiException.badRequest("UNKNOWN_PRODUCT", "Unknown product in scope");
-    }
-    return json.writeValueAsString(
-        Map.of(
-            "type", "products", "productIds", ids.stream().map(UUID::toString).sorted().toList()));
+    return ids;
+  }
+
+  private static ApiException unknown(String code) {
+    return ApiException.badRequest(code, "The scope names something that does not exist");
   }
 
   private OffsetDateTime validTo(String value, Duration max) {

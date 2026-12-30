@@ -28,7 +28,7 @@ class ReportReviewOutcomes implements ReviewOutcomes {
 
   @Override
   public Set<Role> deciders(ReviewKind kind) {
-    // An external assessor is not the customer; their review is a label of its own (M9, B-02).
+    // An external assessor is not the customer; their sign-off is a label of its own (M9).
     return Set.of(
         Role.COMPLIANCE_MANAGER, Role.SECURITY_MANAGER, Role.PRODUCT_OWNER, Role.INTERNAL_ASSESSOR);
   }

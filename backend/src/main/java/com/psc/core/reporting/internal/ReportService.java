@@ -1,12 +1,15 @@
 package com.psc.core.reporting.internal;
 
 import com.psc.core.assessment.DraftReports;
+import com.psc.core.assessors.AssessorStanding;
 import com.psc.core.audit.AuditLog;
 import com.psc.core.audit.AuditOutcome;
 import com.psc.core.identityaccess.Members;
+import com.psc.core.identityaccess.StepUp;
 import com.psc.core.reporting.internal.persistence.ReportStore;
 import com.psc.core.reporting.internal.persistence.ReportStore.NewReport;
 import com.psc.core.reporting.internal.persistence.ReportStore.Row;
+import com.psc.core.reporting.internal.persistence.ReportStore.SignOff;
 import com.psc.core.review.ReviewKind;
 import com.psc.core.review.ReviewOutcomes;
 import com.psc.core.review.ReviewTasks;
@@ -29,6 +32,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.stream.Collectors;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -61,6 +65,19 @@ class ReportService implements DraftReports {
   record Approval(String state, String by, String at) {}
 
   /**
+   * An assessor's sign-off.
+   *
+   * @param applies the results are still the ones that were signed off
+   */
+  record SignOffView(
+      String by,
+      String at,
+      String qualification,
+      String qualifiedUntil,
+      boolean sample,
+      boolean applies) {}
+
+  /**
    * @param resultsChanged the version's results are no longer those of the report
    * @param earlierVersion the assessment has a newer version
    */
@@ -78,7 +95,9 @@ class ReportService implements DraftReports {
       boolean resultsChanged,
       boolean earlierVersion,
       Approval approval,
-      boolean mayRequestApproval) {
+      boolean mayRequestApproval,
+      SignOffView signOff,
+      boolean maySignOff) {
 
     ReportView {
       formats = List.copyOf(formats);
@@ -102,13 +121,44 @@ class ReportService implements DraftReports {
       String sha256,
       ReportLabel label,
       String approvedBy,
-      OffsetDateTime approvedAt) {}
+      OffsetDateTime approvedAt,
+      SignOffView signOff) {
+
+    String statement() {
+      return ReportLabel.statement(signOff != null && signOff.sample());
+    }
+
+    /** Who looked at the report, for people. */
+    String review() {
+      String text =
+          approvedBy == null
+              ? "Not reviewed by a second person"
+              : "Reviewed by " + approvedBy + " on " + approvedAt.toLocalDate();
+      if (signOff == null) {
+        return text;
+      }
+      return text
+          + ". Signed off by the outside assessor "
+          + signOff.by()
+          + " ("
+          + signOff.qualification()
+          + ", recorded until "
+          + signOff.qualifiedUntil()
+          + ") on "
+          + signOff.at().substring(0, 10)
+          + (signOff.applies()
+              ? ""
+              : ". The results have changed since then, so the sign-off no longer applies");
+    }
+  }
 
   private final ReportStore store;
   private final ReportBuilder builder;
   private final VersionLookup versions;
   private final ReviewTasks reviews;
   private final Members members;
+  private final AssessorStanding assessors;
+  private final StepUp stepUp;
   private final AuditLog audit;
   private final JsonMapper json;
 
@@ -118,6 +168,8 @@ class ReportService implements DraftReports {
       VersionLookup versions,
       ReviewTasks reviews,
       Members members,
+      AssessorStanding assessors,
+      StepUp stepUp,
       AuditLog audit,
       JsonMapper json) {
     this.store = store;
@@ -125,6 +177,8 @@ class ReportService implements DraftReports {
     this.versions = versions;
     this.reviews = reviews;
     this.members = members;
+    this.assessors = assessors;
+    this.stepUp = stepUp;
     this.audit = audit;
     this.json = json;
   }
@@ -228,9 +282,10 @@ class ReportService implements DraftReports {
         "report",
         reportId.toString(),
         Map.of("label", row.label(), "contentSha256", row.sha256()));
+    ReportView view = views(List.of(row)).getFirst();
     return new ReportDetail(
-        views(List.of(row)).getFirst(),
-        ReportLabel.STATEMENT,
+        view,
+        ReportLabel.statement(view.signOff() != null && view.signOff().sample()),
         json.readValue(text, ReportContent.class));
   }
 
@@ -259,7 +314,8 @@ class ReportService implements DraftReports {
             : members
                 .emails(Set.of(row.approvedBy()))
                 .getOrDefault(row.approvedBy(), "a former member"),
-        row.approvedAt());
+        row.approvedAt(),
+        views(List.of(row)).getFirst().signOff());
   }
 
   /** Asks a second person to review a report. */
@@ -294,6 +350,43 @@ class ReportService implements DraftReports {
     return Map.of("reviewId", review.toString());
   }
 
+  /**
+   * The outside assessor puts their name to the results this report shows (FR-ASR-03). Bound to the
+   * exact content: a result that changes afterwards ends it.
+   */
+  Map<String, Object> signOff(UUID reportId, String contentSha256, Object raw, String assertion) {
+    UUID me = TenantContextHolder.require().userId().orElseThrow(ApiException::unauthorized);
+    Row row = usable(reportId);
+    // From here on nobody records an answer, a status or a scope decision for this version.
+    versions.lockForFacts(row.versionId());
+    VersionContext version = versions.current(row.assessmentId()).orElseThrow();
+    Map<String, String> details =
+        new HashMap<>(
+            stepUp.verify("signOffReport", "report", reportId.toString(), raw, assertion));
+    if (!row.sha256().equals(contentSha256)) {
+      throw ApiException.conflict("REPORT_CHANGED", "This is not the report that was shown");
+    }
+    if (row.label().equals(ReportLabel.QUALIFIED_ASSESSOR_REVIEWED.code())) {
+      throw ApiException.conflict("REPORT_SIGNED_OFF", "The report has been signed off already");
+    }
+    if (!version.versionId().equals(row.versionId())
+        || !builder.fingerprint(version).equals(row.fingerprint())) {
+      throw ApiException.conflict(
+          "RESULTS_CHANGED", "The results have changed since the report was made; make a new one");
+    }
+    content(row); // intact
+    AssessorStanding.Standing standing = assessors.require(version);
+    UUID id = UUID.randomUUID();
+    store.signOff(id, row, me, standing);
+    details.put("signOffId", id.toString());
+    details.put("contentSha256", row.sha256());
+    details.put("resultsFingerprint", row.fingerprint());
+    details.put("qualificationId", standing.qualificationId().toString());
+    details.put("declarationId", standing.declarationId().toString());
+    audit.record("signOffReport", AuditOutcome.SUCCESS, "report", reportId.toString(), details);
+    return Map.of("signOffId", id.toString());
+  }
+
   // ---------- For the review ----------
 
   UUID createdBy(UUID reportId) {
@@ -325,7 +418,7 @@ class ReportService implements DraftReports {
         "report",
         reportId.toString(),
         Map.of(
-            "label", ReportLabel.CUSTOMER_REVIEWED.code(),
+            "label", store.find(reportId).orElseThrow().label(),
             "contentSha256", store.find(reportId).orElseThrow().sha256()));
   }
 
@@ -347,7 +440,11 @@ class ReportService implements DraftReports {
 
   private List<ReportView> views(List<Row> rows) {
     boolean mayAsk = TenantContextHolder.require().hasAnyRole(MAY_CREATE);
+    boolean assessor = TenantContextHolder.require().hasAnyRole(Set.of(Role.EXTERNAL_ASSESSOR));
+    Map<UUID, SignOff> signed =
+        store.signOffs(rows.stream().map(Row::id).collect(Collectors.toSet()));
     Set<UUID> people = new HashSet<>();
+    signed.values().forEach(s -> people.add(s.userId()));
     Map<UUID, VersionContext> of = new HashMap<>();
     Map<UUID, String> now = new HashMap<>();
     Map<UUID, Integer> latest = new HashMap<>();
@@ -365,6 +462,9 @@ class ReportService implements DraftReports {
         .map(r -> {
           VersionContext version = of.get(r.versionId());
           Approval approval = approval(r, emails);
+          boolean changed = !now.get(r.versionId()).equals(r.fingerprint());
+          boolean earlier = version.versionNo() < latest.get(r.assessmentId());
+          SignOff s = signed.get(r.id());
           return new ReportView(
               r.id(),
               r.assessmentId(),
@@ -376,10 +476,20 @@ class ReportService implements DraftReports {
               r.sha256(),
               r.createdAt().toInstant().toString(),
               emails.get(r.createdBy()),
-              !now.get(r.versionId()).equals(r.fingerprint()),
-              version.versionNo() < latest.get(r.assessmentId()),
+              changed,
+              earlier,
               approval,
-              mayAsk && Set.of("none", "rejected").contains(approval.state()));
+              mayAsk && Set.of("none", "rejected").contains(approval.state()),
+              s == null
+                  ? null
+                  : new SignOffView(
+                      emails.getOrDefault(s.userId(), "a former member"),
+                      s.signedAt().toInstant().toString(),
+                      s.qualification(),
+                      s.qualifiedUntil().toString(),
+                      s.sample(),
+                      !changed && !earlier),
+              assessor && s == null && !changed && !earlier);
         })
         .toList();
   }
@@ -408,7 +518,7 @@ class ReportService implements DraftReports {
 
   private static VersionContext visible(VersionContext version) {
     TenantContext me = TenantContextHolder.require();
-    if (version == null || !me.canAccessProduct(version.productId())) {
+    if (version == null || !me.canAccess(version.productId(), version.assessmentId())) {
       throw ApiException.notFound();
     }
     return version;

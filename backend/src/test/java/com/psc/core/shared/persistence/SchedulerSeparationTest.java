@@ -92,6 +92,10 @@ class SchedulerSeparationTest {
   /** The daily look at what needs another look (V39). */
   private static final String LOOK_AGAIN = "com.psc.core.evidence.internal.LookAgainWatch.announce";
 
+  /** Companies with a month to close (V40). */
+  private static final String STATEMENTS =
+      "com.psc.core.commercial.internal.StatementCloser.announce";
+
   private static final Map<String, String> DEFAULT_JOBS =
       Map.ofEntries(
           Map.entry(HOUSEKEEPING, DEFAULT),
@@ -110,7 +114,8 @@ class SchedulerSeparationTest {
           Map.entry(REMINDERS, EVENTS),
           Map.entry(NOTICE_PURGE, EVENTS),
           Map.entry(INDEX_SWEEP, EVENTS),
-          Map.entry(LOOK_AGAIN, EVENTS));
+          Map.entry(LOOK_AGAIN, EVENTS),
+          Map.entry(STATEMENTS, EVENTS));
 
   /** Audit batching off: the application's usual test context. */
   @Nested

@@ -114,6 +114,7 @@ class MembershipController {
                     m.validTo(),
                     keys.getOrDefault(m.userId(), 0),
                     m.productIds(),
+                    m.assessmentIds(),
                     m.ended(),
                     state(named.get(m.membershipId())),
                     named.containsKey(m.membershipId())
@@ -134,6 +135,7 @@ class MembershipController {
       OffsetDateTime validTo,
       int activeCredentials,
       List<UUID> productIds,
+      List<UUID> assessmentIds,
       boolean ended,
       String testingSignatory,
       boolean signatoryProposedByMe) {}

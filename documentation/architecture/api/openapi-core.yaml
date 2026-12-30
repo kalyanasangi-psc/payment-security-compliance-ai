@@ -31,6 +31,7 @@ tags:
   - name: findings
   - name: reviews
   - name: reports
+  - name: assessors
   - name: packs
   - name: notifications
   - name: commercial
@@ -2648,6 +2649,143 @@ paths:
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
         '409': { $ref: '#/components/responses/Conflict' }
+  /reports/{reportId}/sign-off:
+    parameters: [ { $ref: '#/components/parameters/ReportId' } ]
+    post:
+      tags: [assessors]
+      operationId: signOffReport
+      x-authz: { action: signOffReport, resource: reports, listener: customer, scope: active-tenant + membership scope, stepUp: true, sod: 'an outside assessor who supplied no evidence for the assessment' }
+      description: >-
+        The outside assessor signs off exactly the results this report shows (FR-ASR-03). Needs a recorded qualification
+        that is valid today for the standard, a declaration of independence for this version and a decided result for
+        every requirement. Afterwards the label is `qualified_assessor_reviewed`. No certification.
+      parameters: [ { $ref: '#/components/parameters/IdempotencyKey' }, { $ref: '#/components/parameters/StepUpAssertion' }, { $ref: '#/components/parameters/CsrfToken' } ]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [contentSha256]
+              properties:
+                contentSha256: { type: string, pattern: '^[a-f0-9]{64}$', description: The fingerprint of the report that was read }
+              additionalProperties: false
+      responses:
+        '201':
+          description: Signed off
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [signOffId]
+                properties:
+                  signOffId: { type: string, format: uuid }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/GuardrailRejected' }
+  /assessments/{assessmentId}/assessor-standing:
+    parameters: [ { $ref: '#/components/parameters/AssessmentId' } ]
+    get:
+      tags: [assessors]
+      operationId: getAssessorStanding
+      x-authz: { action: getAssessorStanding, resource: assessments, listener: customer, scope: active-tenant + membership scope, stepUp: false, sod: 'none' }
+      description: What the signed-in outside assessor needs before signing off this assessment, and what is missing.
+      responses:
+        '200': { description: Standing, content: { application/json: { schema: { $ref: '#/components/schemas/AssessorStanding' } } } }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /assessments/{assessmentId}/independence-declaration:
+    parameters: [ { $ref: '#/components/parameters/AssessmentId' } ]
+    put:
+      tags: [assessors]
+      operationId: declareIndependence
+      x-authz: { action: declareIndependence, resource: assessments, listener: customer, scope: active-tenant + membership scope, stepUp: false, sod: 'the assessor themself' }
+      description: The outside assessor declares independence for the current version, in the wording that was shown. Repeating it changes nothing.
+      parameters: [ { $ref: '#/components/parameters/CsrfToken' } ]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [declarationVersion]
+              properties:
+                declarationVersion: { type: integer }
+              additionalProperties: false
+      responses:
+        '200': { description: Standing, content: { application/json: { schema: { $ref: '#/components/schemas/AssessorStanding' } } } }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+  /assessments/{assessmentId}/assessor-notes:
+    parameters: [ { $ref: '#/components/parameters/AssessmentId' } ]
+    get:
+      tags: [assessors]
+      operationId: listAssessorNotes
+      x-authz: { action: listAssessorNotes, resource: assessments, listener: customer, scope: active-tenant + membership scope, stepUp: false, sod: 'none' }
+      description: Notes on requirements of the current version, newest first.
+      parameters:
+        - { name: requirementId, in: query, schema: { type: string, maxLength: 128 } }
+        - { $ref: '#/components/parameters/Limit' }
+        - { $ref: '#/components/parameters/Cursor' }
+      responses:
+        '200': { description: Notes, content: { application/json: { schema: { $ref: '#/components/schemas/AssessorNotePage' } } } }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    post:
+      tags: [assessors]
+      operationId: addAssessorNote
+      x-authz: { action: addAssessorNote, resource: assessments, listener: customer, scope: active-tenant + membership scope, stepUp: false, sod: 'none' }
+      description: >-
+        Writes a note on a requirement. Only assessors ask for evidence or record an observation; an observation is no
+        finding and changes no result. Notes are never changed or removed.
+      parameters: [ { $ref: '#/components/parameters/IdempotencyKey' }, { $ref: '#/components/parameters/CsrfToken' } ]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [requirementId, kind, text]
+              properties:
+                requirementId: { $ref: '../schemas/common.schema.json#/$defs/identifier' }
+                kind: { enum: [comment, evidence_needed, observation] }
+                text: { type: string, minLength: 1, maxLength: 2000 }
+              additionalProperties: false
+      responses:
+        '201':
+          description: Written
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [noteId]
+                properties:
+                  noteId: { type: string, format: uuid }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '422': { $ref: '#/components/responses/GuardrailRejected' }
+        '429': { description: Too many notes in the last hour }
+  /plan:
+    get:
+      tags: [commercial]
+      operationId: getPlan
+      x-authz: { action: getPlan, resource: plan, listener: customer, scope: active-tenant + membership scope, stepUp: false, sod: 'none' }
+      description: The company's plan, its booked standards and what this month has cost up to today. No payments.
+      responses:
+        '200': { description: Plan, content: { application/json: { schema: { $ref: '#/components/schemas/Plan' } } } }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /statements:
+    get:
+      tags: [commercial]
+      operationId: listStatements
+      x-authz: { action: listStatements, resource: statements, listener: customer, scope: active-tenant + membership scope, stepUp: false, sod: 'none' }
+      description: Closed months, newest first. A closed month never changes and is no invoice.
+      parameters: [ { $ref: '#/components/parameters/Limit' }, { $ref: '#/components/parameters/Cursor' } ]
+      responses:
+        '200': { description: Closed months, content: { application/json: { schema: { $ref: '#/components/schemas/StatementPage' } } } }
+        '403': { $ref: '#/components/responses/Forbidden' }
   /packs:
     get:
       tags: [packs]
@@ -3216,9 +3354,9 @@ paths:
     post:
       tags: [admin]
       operationId: adminRecordAssessorVerification
-      x-authz: { action: adminRecordAssessorVerification, resource: admin, listener: admin, scope: active-tenant + membership scope, stepUp: true, sod: 'two different operators' }
+      x-authz: { action: adminRecordAssessorVerification, resource: admin, listener: admin, scope: platform operator, stepUp: true, sod: 'tenant_operator; approval by a different tenant_operator' }
       security: [ { workforceSession: [] } ]
-      description: Manual verification against public PCI SSC listings (M-08).
+      description: Requests recording an assessor's qualification for one standard, checked by hand against the public listings of the standard's owner (two-person, M-08).
       parameters: [ { $ref: '#/components/parameters/IdempotencyKey' } , { $ref: '#/components/parameters/StepUpAssertion' } , { $ref: '#/components/parameters/CsrfToken' } ]
       requestBody:
         required: true
@@ -3226,16 +3364,100 @@ paths:
           application/json:
             schema:
               type: object
-              required: [userId, qualification, verifiedUntil, evidenceNote]
+              required: [userId, packId, qualification, sample, verifiedUntil, evidenceNote]
               properties:
                 userId: { type: string, format: uuid }
-                qualification: { type: string, maxLength: 100 }
-                verifiedUntil: { type: string, format: date }
-                evidenceNote: { type: string, maxLength: 2000 }
+                packId: { type: string, maxLength: 64 }
+                qualification: { type: string, minLength: 1, maxLength: 100 }
+                sample: { type: boolean, description: 'An invented qualification for an invented standard, shown with every sign-off' }
+                verifiedUntil: { type: string, format: date, description: The last day; at most three years from now }
+                evidenceNote: { type: string, minLength: 10, maxLength: 2000 }
               additionalProperties: false
       responses:
+        '202': { $ref: '#/components/responses/AcceptedForReview' }
         '403': { $ref: '#/components/responses/Forbidden' }
-        '201': { description: Recorded }
+        '422': { $ref: '#/components/responses/GuardrailRejected' }
+  /admin/assessor-verifications/{qualificationId}/withdrawal:
+    parameters: [ { name: qualificationId, in: path, required: true, schema: { type: string, format: uuid } } ]
+    post:
+      tags: [admin]
+      operationId: adminWithdrawAssessorVerification
+      x-authz: { action: adminWithdrawAssessorVerification, resource: admin, listener: admin, scope: platform operator, stepUp: true, sod: 'tenant_operator; at once, without a second person' }
+      security: [ { workforceSession: [] } ]
+      description: Takes a recorded qualification away. Earlier sign-offs stay with their date.
+      parameters: [ { $ref: '#/components/parameters/StepUpAssertion' }, { $ref: '#/components/parameters/CsrfToken' } ]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [reason]
+              properties:
+                reason: { type: string, minLength: 10, maxLength: 2000 }
+              additionalProperties: false
+      responses:
+        '204': { description: Withdrawn }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /admin/plans:
+    get:
+      tags: [admin]
+      operationId: adminListPlans
+      x-authz: { action: adminListPlans, resource: admin, listener: admin, scope: platform operator, stepUp: false, sod: 'none' }
+      security: [ { workforceSession: [] } ]
+      description: Every version of every plan. Prices in whole cents a month.
+      responses:
+        '200':
+          description: Plans
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items:
+                      type: object
+                      required: [planId, planVersion, name, sample, currency, priceCents, standardPriceCents, trialDays]
+                      properties:
+                        planId: { type: string }
+                        planVersion: { type: integer }
+                        name: { type: string }
+                        sample: { type: boolean }
+                        currency: { type: string }
+                        priceCents: { type: integer, format: int64 }
+                        standardPriceCents: { type: integer, format: int64 }
+                        trialDays: { type: integer }
+                      additionalProperties: false
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /admin/tenants/{tenantId}/plan-assignments:
+    parameters: [ { name: tenantId, in: path, required: true, schema: { type: string, format: uuid } } ]
+    post:
+      tags: [admin]
+      operationId: adminAssignPlan
+      x-authz: { action: adminAssignPlan, resource: admin, listener: admin, scope: platform operator, stepUp: true, sod: 'tenant_operator; approval by a different tenant_operator' }
+      security: [ { workforceSession: [] } ]
+      description: Requests giving a company a plan, as a trial or with a last day if wanted (two-person). No payments.
+      parameters: [ { $ref: '#/components/parameters/IdempotencyKey' }, { $ref: '#/components/parameters/StepUpAssertion' }, { $ref: '#/components/parameters/CsrfToken' } ]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [planId, planVersion, trial]
+              properties:
+                planId: { type: string, pattern: '^[a-z][a-z0-9-]{1,31}$' }
+                planVersion: { type: integer, minimum: 1, maximum: 10000 }
+                trial: { type: boolean, description: 'Once per company, for the days the plan offers' }
+                endsOn: { type: [string, 'null'], format: date, description: 'The last day (UTC); not with a trial' }
+              additionalProperties: false
+      responses:
+        '202': { $ref: '#/components/responses/AcceptedForReview' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '422': { $ref: '#/components/responses/GuardrailRejected' }
 components:
   securitySchemes:
     sessionCookie:
@@ -3563,6 +3785,7 @@ components:
         validTo: { type: [string, 'null'], format: date-time }
         expiresAt: { type: string, format: date-time }
         productCount: { type: [integer, 'null'], description: To how many products the access is limited; null for all }
+        assessmentCount: { type: [integer, 'null'], description: 'To how many single assessments the access is limited, or null' }
       additionalProperties: false
     StepUpRecoveryRequest:
       type: object
@@ -4057,6 +4280,7 @@ components:
         email: { type: string }
         kind: { type: string }
         roles: { type: array, items: { type: string } }
+        assessmentIds: { type: [array, 'null'], items: { type: string, format: uuid }, description: The single assessments the membership is limited to; null when it is not }
         validTo: { type: [string, 'null'], format: date-time }
         activeCredentials: { type: integer }
         productIds: { type: [array, 'null'], items: { type: string, format: uuid }, description: The products the membership is limited to; null for all }
@@ -4078,6 +4302,7 @@ components:
               kind: { type: string }
               roles: { type: array, items: { type: string } }
               productIds: { type: [array, 'null'], items: { type: string, format: uuid }, description: Null for all products }
+              assessmentIds: { type: [array, 'null'], items: { type: string, format: uuid }, description: 'The single assessments of the invitation, or null' }
               validTo: { type: [string, 'null'], format: date-time, description: When the access would end }
               expiresAt: { type: string, format: date-time, description: Until when it can be accepted }
               expired: { type: boolean }
@@ -4121,7 +4346,7 @@ components:
               notificationId: { type: string, format: uuid }
               kind: { type: string, maxLength: 64 }
               text: { type: string, description: A fixed sentence with at most a requirement number }
-              subjectKind: { enum: [review_task, evidence_request, evidence_upload, remediation, agent_run, webauthn_credential, recovery_request, quota, connection, assessment] }
+              subjectKind: { enum: [review_task, evidence_request, evidence_upload, remediation, agent_run, webauthn_credential, recovery_request, quota, connection, assessment, assessor_note] }
               subjectId: { type: string, format: uuid }
               assessmentId: { type: [string, 'null'], format: uuid }
               organizationId: { type: [string, 'null'], format: uuid }
@@ -4934,14 +5159,14 @@ components:
     Report:
       type: object
       description: A fixed copy of an assessment version's results. Never a certificate or an official score.
-      required: [reportId, assessmentId, assessmentVersionNo, reportType, title, label, formats, contentSha256, createdAt, createdBy, resultsChanged, earlierVersion, approval, mayRequestApproval]
+      required: [reportId, assessmentId, assessmentVersionNo, reportType, title, label, formats, contentSha256, createdAt, createdBy, resultsChanged, earlierVersion, approval, mayRequestApproval, signOff, maySignOff]
       properties:
         reportId: { type: string, format: uuid }
         assessmentId: { type: string, format: uuid }
         assessmentVersionNo: { type: integer }
         reportType: { enum: [compliance_gap_assessment, remediation_plan, requirement_applicability_matrix, scope_assessment, executive_management] }
         title: { type: string }
-        label: { enum: [ai_generated_draft, customer_reviewed, internal_readiness, qualified_assessor_reviewed, formally_approved], description: Today only internal_readiness and customer_reviewed can occur. }
+        label: { enum: [ai_generated_draft, customer_reviewed, internal_readiness, qualified_assessor_reviewed, formally_approved], description: 'internal_readiness, customer_reviewed or, after a sign-off, qualified_assessor_reviewed. The others do not occur yet.' }
         formats: { type: array, minItems: 1, items: { enum: [pdf, xlsx, json] } }
         contentSha256: { type: string, pattern: '^[a-f0-9]{64}$' }
         createdAt: { type: string, format: date-time }
@@ -4957,6 +5182,150 @@ components:
             at: { type: [string, 'null'], format: date-time }
           additionalProperties: false
         mayRequestApproval: { type: boolean }
+        signOff:
+          anyOf: [ { $ref: '#/components/schemas/SignOff' }, { type: 'null' } ]
+        maySignOff: { type: boolean, description: 'The caller is an outside assessor and the report shows the current results. Whether everything else is there says getAssessorStanding.' }
+      additionalProperties: false
+    SignOff:
+      type: object
+      description: An outside assessor's sign-off of exactly these results. No certification.
+      required: [by, at, qualification, qualifiedUntil, sample, applies]
+      properties:
+        by: { type: string }
+        at: { type: string, format: date-time }
+        qualification: { type: string, description: As recorded when the report was signed off }
+        qualifiedUntil: { type: string, format: date, description: As recorded when the report was signed off }
+        sample: { type: boolean, description: The standard and the qualification are invented samples }
+        applies: { type: boolean, description: False once a result has changed }
+      additionalProperties: false
+    AssessorStanding:
+      type: object
+      description: What the signed-in outside assessor needs before signing off, and what is missing.
+      required: [qualification, declarationText, declarationVersion, declaredAt, undecided, missing]
+      properties:
+        qualification:
+          type: [object, 'null']
+          required: [text, verifiedUntil, sample]
+          properties:
+            text: { type: string }
+            verifiedUntil: { type: string, format: date }
+            sample: { type: boolean }
+          additionalProperties: false
+        declarationText: { type: string }
+        declarationVersion: { type: integer }
+        declaredAt: { type: [string, 'null'], format: date-time }
+        undecided: { type: integer, description: Requirements without a decided result }
+        missing: { type: array, items: { enum: [NOT_QUALIFIED, QUALIFICATION_ENDED, NO_DECLARATION, OWN_EVIDENCE, UNDECIDED_RESULTS, STANDARD_WITHDRAWN] } }
+      additionalProperties: false
+    AssessorNotePage:
+      type: object
+      required: [items, nextCursor]
+      properties:
+        items:
+          type: array
+          items:
+            type: object
+            required: [noteId, requirementId, kind, text, author, mine, createdAt]
+            properties:
+              noteId: { type: string, format: uuid }
+              requirementId: { type: string }
+              kind: { enum: [comment, evidence_needed, observation] }
+              text: { type: string }
+              author: { type: [string, 'null'] }
+              mine: { type: boolean }
+              createdAt: { type: string, format: date-time }
+            additionalProperties: false
+        nextCursor: { type: [string, 'null'] }
+      additionalProperties: false
+    Plan:
+      type: object
+      description: The company's plan and what this month has cost up to today. No payments.
+      required: [plan, standards, thisMonth]
+      properties:
+        plan:
+          type: [object, 'null']
+          description: Null for the base plan, which has limits only.
+          required: [planId, planVersion, name, sample, currency, priceCents, standardPriceCents, trial, startsAt, endsOn, ended]
+          properties:
+            planId: { type: string }
+            planVersion: { type: integer }
+            name: { type: string }
+            sample: { type: boolean, description: An invented plan with invented prices }
+            currency: { type: string }
+            priceCents: { type: integer, format: int64, description: Whole cents a month }
+            standardPriceCents: { type: integer, format: int64, description: Whole cents a month for each booked standard }
+            trial: { type: boolean }
+            startsAt: { type: string, format: date-time }
+            endsOn: { type: [string, 'null'], format: date, description: The last day (UTC) }
+            ended: { type: boolean, description: Nothing new can be started; everything there stays usable }
+          additionalProperties: false
+        standards:
+          type: array
+          items:
+            type: object
+            required: [packId, name, bookedAt]
+            properties:
+              packId: { type: string }
+              name: { type: string }
+              bookedAt: { type: string, format: date-time }
+            additionalProperties: false
+        thisMonth:
+          anyOf: [ { $ref: '#/components/schemas/StatementContent' }, { type: 'null' } ]
+      additionalProperties: false
+    StatementContent:
+      type: object
+      description: A month by the prices of the plan, in whole cents. Never an invoice.
+      required: [schemaVersion, period, note, sample, currency, lines, totalCents, usage]
+      properties:
+        schemaVersion: { type: string }
+        period: { type: string, pattern: '^[0-9]{4}-[0-9]{2}$' }
+        note: { type: string }
+        sample: { type: boolean }
+        currency: { type: string }
+        lines:
+          type: array
+          items:
+            type: object
+            required: [kind, label, planId, planVersion, packId, days, daysInMonth, monthlyPriceCents, trial, amountCents]
+            properties:
+              kind: { enum: [plan, standard] }
+              label: { type: string }
+              planId: { type: string }
+              planVersion: { type: integer }
+              packId: { type: [string, 'null'] }
+              days: { type: integer }
+              daysInMonth: { type: integer }
+              monthlyPriceCents: { type: integer, format: int64 }
+              trial: { type: boolean }
+              amountCents: { type: integer, format: int64 }
+            additionalProperties: false
+        totalCents: { type: integer, format: int64 }
+        usage:
+          type: object
+          required: [aiCostMicros, aiTokens, evidenceBytes, assessments]
+          properties:
+            aiCostMicros: { type: integer, format: int64 }
+            aiTokens: { type: integer, format: int64 }
+            evidenceBytes: { type: integer, format: int64 }
+            assessments: { type: integer, format: int64 }
+          additionalProperties: false
+      additionalProperties: false
+    StatementPage:
+      type: object
+      required: [items, nextCursor]
+      properties:
+        items:
+          type: array
+          items:
+            type: object
+            required: [statementId, closedAt, contentSha256, content]
+            properties:
+              statementId: { type: string, format: uuid }
+              closedAt: { type: string, format: date-time }
+              contentSha256: { type: string, pattern: '^[a-f0-9]{64}$' }
+              content: { $ref: '#/components/schemas/StatementContent' }
+            additionalProperties: false
+        nextCursor: { type: [string, 'null'] }
       additionalProperties: false
     ReportPage:
       type: object
@@ -4976,9 +5345,11 @@ components:
       additionalProperties: false
     ReportFile:
       type: object
-      required: [label, statement, reportId, approvedAt, contentSha256, content]
+      required: [label, statement, reportId, approvedAt, signOff, contentSha256, content]
       properties:
-        label: { enum: [internal_readiness, customer_reviewed] }
+        label: { enum: [internal_readiness, customer_reviewed, qualified_assessor_reviewed] }
+        signOff:
+          anyOf: [ { $ref: '#/components/schemas/SignOff' }, { type: 'null' } ]
         statement: { type: string }
         reportId: { type: string, format: uuid }
         approvedAt: { type: [string, 'null'], format: date-time }
@@ -5056,7 +5427,7 @@ components:
       required: [requestId, kind, status, summary, requestedBy, requestedAt, expiresAt]
       properties:
         requestId: { type: string, format: uuid }
-        kind: { enum: [pack_install, pack_withdraw, tenant_provision, idp_domains_change, operator_credential_reset, operator_activation] }
+        kind: { enum: [pack_install, pack_withdraw, tenant_provision, idp_domains_change, assessor_qualification, plan_assignment, operator_credential_reset, operator_activation] }
         status: { enum: [pending, approved, rejected, expired, failed] }
         summary: { type: object }
         requestedBy: { type: string, format: uuid }

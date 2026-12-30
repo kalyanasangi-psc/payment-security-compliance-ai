@@ -9,6 +9,7 @@ import java.sql.SQLException;
 import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import org.springframework.dao.DataAccessException;
 import org.springframework.stereotype.Component;
@@ -183,16 +184,38 @@ public class AssessmentStore {
         .optional();
   }
 
-  /** Current versions of the assessments visible in the caller's product scope (keyset by id). */
-  public List<VersionRow> list(boolean tenantWide, List<UUID> products, UUID after, int limit) {
+  /** How many of these assessments the tenant has. */
+  public int count(Set<UUID> assessments) {
+    return jdbc.sql("SELECT count(*) FROM assessment WHERE id = ANY(CAST(:s AS uuid[]))")
+        .param("s", assessments.toArray(UUID[]::new))
+        .query(Integer.class)
+        .single();
+  }
+
+  /** Which of the assessments belong to one of the products. */
+  public List<UUID> ofProducts(Set<UUID> products, List<UUID> assessments) {
+    return jdbc.sql(
+            "SELECT id FROM assessment WHERE product_id = ANY(CAST(:p AS uuid[]))"
+                + " AND id = ANY(CAST(:s AS uuid[]))")
+        .param("p", products.toArray(UUID[]::new))
+        .param("s", assessments.toArray(UUID[]::new))
+        .query(UUID.class)
+        .list();
+  }
+
+  /** Current versions of the assessments visible in the caller's scope (keyset by id). */
+  public List<VersionRow> list(
+      boolean tenantWide, List<UUID> products, List<UUID> assessments, UUID after, int limit) {
     return jdbc.sql(
             VERSION_COLUMNS
                 + " WHERE v.version_no = a.current_version_no"
-                + " AND (:wide OR a.product_id = ANY(CAST(:p AS uuid[])))"
+                + " AND (:wide OR a.product_id = ANY(CAST(:p AS uuid[]))"
+                + "   OR a.id = ANY(CAST(:s AS uuid[])))"
                 + " AND (CAST(:after AS uuid) IS NULL OR a.id > CAST(:after AS uuid))"
                 + " ORDER BY a.id LIMIT :l")
         .param("wide", tenantWide)
         .param("p", products.toArray(UUID[]::new))
+        .param("s", assessments.toArray(UUID[]::new))
         .param("after", after)
         .param("l", limit)
         .query((rs, n) -> version(rs))

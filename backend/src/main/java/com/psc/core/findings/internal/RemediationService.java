@@ -788,7 +788,8 @@ class RemediationService implements Remediations {
   }
 
   private static VersionContext visible(VersionContext version) {
-    if (version == null || !TenantContextHolder.require().canAccessProduct(version.productId())) {
+    if (version == null
+        || !TenantContextHolder.require().canAccess(version.productId(), version.assessmentId())) {
       throw ApiException.notFound();
     }
     return version;

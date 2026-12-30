@@ -6,7 +6,6 @@ import com.psc.core.identityaccess.Members.Member;
 import com.psc.core.notification.NoticeKind;
 import com.psc.core.notification.internal.persistence.NotificationStore;
 import com.psc.core.notification.internal.persistence.NotificationStore.Row;
-import com.psc.core.shared.security.TenantContext;
 import com.psc.core.shared.security.TenantContextHolder;
 import com.psc.core.shared.web.ApiException;
 import com.psc.core.shared.web.Cursors;
@@ -176,12 +175,7 @@ class NotificationService {
   }
 
   private static Member me() {
-    TenantContext context = TenantContextHolder.require();
-    return new Member(
-        context.userId().orElseThrow(ApiException::unauthorized),
-        context.roles(),
-        context.tenantWide(),
-        context.productScope());
+    return Member.of(TenantContextHolder.require());
   }
 
   private static NoticeView view(Row r) {

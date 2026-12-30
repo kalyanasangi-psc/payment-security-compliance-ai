@@ -52,6 +52,8 @@ public enum Action {
       Set.of(ORG_ADMIN, COMPLIANCE_MANAGER, SECURITY_MANAGER, READONLY_AUDITOR),
       false),
   GET_USAGE("getUsage", Access.ROLES, Set.of(ORG_ADMIN, COMPLIANCE_MANAGER), false),
+  GET_PLAN("getPlan", Access.ROLES, Set.of(ORG_ADMIN, COMPLIANCE_MANAGER), false),
+  LIST_STATEMENTS("listStatements", Access.ROLES, Set.of(ORG_ADMIN), false),
   // Increment 1.2b: step-up, credentials, guests, recovery (ADR-0032).
   CREATE_STEP_UP_CHALLENGE("createStepUpChallenge", Access.SIGNED_IN, Set.of(), false),
   CREATE_WEBAUTHN_REGISTRATION_OPTIONS(
@@ -303,6 +305,17 @@ public enum Action {
           INTERNAL_ASSESSOR,
           EXTERNAL_ASSESSOR),
       false),
+  // M9: outside assessors (ADR-0025 amendment). Whether somebody is qualified, independent and had
+  // no part in the evidence is checked by the assessors module and by V40.
+  GET_ASSESSOR_STANDING("getAssessorStanding", Access.ROLES, Set.of(EXTERNAL_ASSESSOR), false),
+  DECLARE_INDEPENDENCE("declareIndependence", Access.ROLES, Set.of(EXTERNAL_ASSESSOR), false),
+  SIGN_OFF_REPORT("signOffReport", Access.ROLES, Set.of(EXTERNAL_ASSESSOR), true),
+  LIST_ASSESSOR_NOTES("listAssessorNotes", Access.ROLES, Roles.RESULT_READERS, false),
+  ADD_ASSESSOR_NOTE(
+      "addAssessorNote",
+      Access.ROLES,
+      Set.of(COMPLIANCE_MANAGER, INTERNAL_ASSESSOR, EXTERNAL_ASSESSOR),
+      false),
   // Increment 1.6a: agent runs. Running AI work proposes statuses and scope, so the roles that
   // may propose start and resume runs; stopping needs no step-up (ADR-0028 §5).
   START_AGENT_RUN(
@@ -357,6 +370,12 @@ public enum Action {
   ADMIN_PROVISION_TENANT("adminProvisionTenant", Set.of(OperatorRole.TENANT_OPERATOR), true),
   ADMIN_REQUEST_IDP_DOMAINS_CHANGE(
       "adminRequestIdpDomainsChange", Set.of(OperatorRole.TENANT_OPERATOR), true),
+  ADMIN_RECORD_ASSESSOR_VERIFICATION(
+      "adminRecordAssessorVerification", Set.of(OperatorRole.TENANT_OPERATOR), true),
+  ADMIN_WITHDRAW_ASSESSOR_VERIFICATION(
+      "adminWithdrawAssessorVerification", Set.of(OperatorRole.TENANT_OPERATOR), true),
+  ADMIN_LIST_PLANS("adminListPlans", Set.of(OperatorRole.TENANT_OPERATOR), false),
+  ADMIN_ASSIGN_PLAN("adminAssignPlan", Set.of(OperatorRole.TENANT_OPERATOR), true),
   ADMIN_REQUEST_OPERATOR_CREDENTIAL_RESET(
       "adminRequestOperatorCredentialReset", Set.of(OperatorRole.PLATFORM_ADMIN), true),
   // A pending operator asks to be activated; a different active platform_admin decides (H1).
@@ -375,6 +394,70 @@ public enum Action {
           "adminCreateWebAuthnRegistrationOptions",
           "adminRegisterWebAuthnCredential",
           "adminRequestActivation");
+
+  /**
+   * The only actions for somebody limited to single assessments (ADR-0009 amendment). Each checks
+   * the assessment itself, not only its product; whatever is not here is refused for them.
+   */
+  private static final Set<String> FOR_SINGLE_ASSESSMENTS =
+      Set.of(
+          "listOrganizations",
+          "listNotifications",
+          "countUnreadNotifications",
+          "markNotificationRead",
+          "markAllNotificationsRead",
+          "getNotificationPreferences",
+          "updateNotificationPreferences",
+          "listEntitledPacks",
+          "listAssessments",
+          "getAssessment",
+          "getAssessmentVersion",
+          "getCoverage",
+          "getAssessmentProgress",
+          "getRequirement",
+          "listRequirementStatuses",
+          "proposeRequirementStatus",
+          "acceptRequirementConclusion",
+          "listScopeDecisions",
+          "listMyReviewTasks",
+          "getReview",
+          "assignReviewTask",
+          "decideReview",
+          "listEvidenceDefinitions",
+          "listEvidenceRequests",
+          "getEvidenceRecord",
+          "listEvidenceVersions",
+          "getEvidenceContent",
+          "searchEvidence",
+          "searchKnowledge",
+          "listRequirementEvidence",
+          "listCollectedAnswers",
+          "getScanResults",
+          "recordEvidenceFacts",
+          "listLookAgain",
+          "listSharedEvidence",
+          "decideSharedEvidence",
+          "listFindings",
+          "listRemediations",
+          "getRemediation",
+          "generateReport",
+          "listReports",
+          "getReport",
+          "getReportContent",
+          "requestReportApproval",
+          "listAiResults",
+          "rejectAiSuggestion",
+          "listCustomerFacts",
+          "getAssessorStanding",
+          "declareIndependence",
+          "listAssessorNotes",
+          "addAssessorNote",
+          "signOffReport");
+
+  /** True for the actions somebody limited to single assessments may use. */
+  public boolean forSingleAssessments() {
+    return access != Access.ROLES || FOR_SINGLE_ASSESSMENTS.contains(operation);
+  }
 
   /** True for the admin actions a pending operator may use. */
   public boolean allowedWhilePending() {

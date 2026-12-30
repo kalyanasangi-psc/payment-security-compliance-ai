@@ -2071,6 +2071,117 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/reports/{reportId}/sign-off": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                reportId: components["parameters"]["ReportId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description The outside assessor signs off exactly the results this report shows (FR-ASR-03). Needs a recorded qualification that is valid today for the standard, a declaration of independence for this version and a decided result for every requirement. Afterwards the label is `qualified_assessor_reviewed`. No certification. */
+        post: operations["signOffReport"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/assessments/{assessmentId}/assessor-standing": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                assessmentId: components["parameters"]["AssessmentId"];
+            };
+            cookie?: never;
+        };
+        /** @description What the signed-in outside assessor needs before signing off this assessment, and what is missing. */
+        get: operations["getAssessorStanding"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/assessments/{assessmentId}/independence-declaration": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                assessmentId: components["parameters"]["AssessmentId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        /** @description The outside assessor declares independence for the current version, in the wording that was shown. Repeating it changes nothing. */
+        put: operations["declareIndependence"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/assessments/{assessmentId}/assessor-notes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                assessmentId: components["parameters"]["AssessmentId"];
+            };
+            cookie?: never;
+        };
+        /** @description Notes on requirements of the current version, newest first. */
+        get: operations["listAssessorNotes"];
+        put?: never;
+        /** @description Writes a note on a requirement. Only assessors ask for evidence or record an observation; an observation is no finding and changes no result. Notes are never changed or removed. */
+        post: operations["addAssessorNote"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/plan": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description The company's plan, its booked standards and what this month has cost up to today. No payments. */
+        get: operations["getPlan"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/statements": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Closed months, newest first. A closed month never changes and is no invoice. */
+        get: operations["listStatements"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/packs": {
         parameters: {
             query?: never;
@@ -2626,8 +2737,63 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** @description Manual verification against public PCI SSC listings (M-08). */
+        /** @description Requests recording an assessor's qualification for one standard, checked by hand against the public listings of the standard's owner (two-person, M-08). */
         post: operations["adminRecordAssessorVerification"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/assessor-verifications/{qualificationId}/withdrawal": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                qualificationId: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Takes a recorded qualification away. Earlier sign-offs stay with their date. */
+        post: operations["adminWithdrawAssessorVerification"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/plans": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Every version of every plan. Prices in whole cents a month. */
+        get: operations["adminListPlans"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/tenants/{tenantId}/plan-assignments": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                tenantId: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Requests giving a company a plan, as a trial or with a last day if wanted (two-person). No payments. */
+        post: operations["adminAssignPlan"];
         delete?: never;
         options?: never;
         head?: never;
@@ -2776,6 +2942,8 @@ export interface components {
             expiresAt: string;
             /** @description To how many products the access is limited; null for all */
             productCount?: number | null;
+            /** @description To how many single assessments the access is limited, or null */
+            assessmentCount?: number | null;
         };
         StepUpRecoveryRequest: {
             /** Format: uuid */
@@ -3233,6 +3401,8 @@ export interface components {
             email: string;
             kind: string;
             roles: string[];
+            /** @description The single assessments the membership is limited to; null when it is not */
+            assessmentIds?: string[] | null;
             /** Format: date-time */
             validTo?: string | null;
             activeCredentials?: number;
@@ -3255,6 +3425,8 @@ export interface components {
                 roles: string[];
                 /** @description Null for all products */
                 productIds?: string[] | null;
+                /** @description The single assessments of the invitation, or null */
+                assessmentIds?: string[] | null;
                 /**
                  * Format: date-time
                  * @description When the access would end
@@ -3299,7 +3471,7 @@ export interface components {
                 /** @description A fixed sentence with at most a requirement number */
                 text: string;
                 /** @enum {unknown} */
-                subjectKind: "review_task" | "evidence_request" | "evidence_upload" | "remediation" | "agent_run" | "webauthn_credential" | "recovery_request" | "quota" | "connection" | "assessment";
+                subjectKind: "review_task" | "evidence_request" | "evidence_upload" | "remediation" | "agent_run" | "webauthn_credential" | "recovery_request" | "quota" | "connection" | "assessment" | "assessor_note";
                 /** Format: uuid */
                 subjectId: string;
                 /** Format: uuid */
@@ -4061,7 +4233,7 @@ export interface components {
             reportType: "compliance_gap_assessment" | "remediation_plan" | "requirement_applicability_matrix" | "scope_assessment" | "executive_management";
             title: string;
             /**
-             * @description Today only internal_readiness and customer_reviewed can occur.
+             * @description internal_readiness, customer_reviewed or, after a sign-off, qualified_assessor_reviewed. The others do not occur yet.
              * @enum {unknown}
              */
             label: "ai_generated_draft" | "customer_reviewed" | "internal_readiness" | "qualified_assessor_reviewed" | "formally_approved";
@@ -4082,6 +4254,142 @@ export interface components {
                 at: string | null;
             };
             mayRequestApproval: boolean;
+            signOff: components["schemas"]["SignOff"] | null;
+            /** @description The caller is an outside assessor and the report shows the current results. Whether everything else is there says getAssessorStanding. */
+            maySignOff: boolean;
+        };
+        /** @description An outside assessor's sign-off of exactly these results. No certification. */
+        SignOff: {
+            by: string;
+            /** Format: date-time */
+            at: string;
+            /** @description As recorded when the report was signed off */
+            qualification: string;
+            /**
+             * Format: date
+             * @description As recorded when the report was signed off
+             */
+            qualifiedUntil: string;
+            /** @description The standard and the qualification are invented samples */
+            sample: boolean;
+            /** @description False once a result has changed */
+            applies: boolean;
+        };
+        /** @description What the signed-in outside assessor needs before signing off, and what is missing. */
+        AssessorStanding: {
+            qualification: {
+                text: string;
+                /** Format: date */
+                verifiedUntil: string;
+                sample: boolean;
+            } | null;
+            declarationText: string;
+            declarationVersion: number;
+            /** Format: date-time */
+            declaredAt: string | null;
+            /** @description Requirements without a decided result */
+            undecided: number;
+            missing: ("NOT_QUALIFIED" | "QUALIFICATION_ENDED" | "NO_DECLARATION" | "OWN_EVIDENCE" | "UNDECIDED_RESULTS" | "STANDARD_WITHDRAWN")[];
+        };
+        AssessorNotePage: {
+            items: {
+                /** Format: uuid */
+                noteId: string;
+                requirementId: string;
+                /** @enum {unknown} */
+                kind: "comment" | "evidence_needed" | "observation";
+                text: string;
+                author: string | null;
+                mine: boolean;
+                /** Format: date-time */
+                createdAt: string;
+            }[];
+            nextCursor: string | null;
+        };
+        /** @description The company's plan and what this month has cost up to today. No payments. */
+        Plan: {
+            /** @description Null for the base plan, which has limits only. */
+            plan: {
+                planId: string;
+                planVersion: number;
+                name: string;
+                /** @description An invented plan with invented prices */
+                sample: boolean;
+                currency: string;
+                /**
+                 * Format: int64
+                 * @description Whole cents a month
+                 */
+                priceCents: number;
+                /**
+                 * Format: int64
+                 * @description Whole cents a month for each booked standard
+                 */
+                standardPriceCents: number;
+                trial: boolean;
+                /** Format: date-time */
+                startsAt: string;
+                /**
+                 * Format: date
+                 * @description The last day (UTC)
+                 */
+                endsOn: string | null;
+                /** @description Nothing new can be started; everything there stays usable */
+                ended: boolean;
+            } | null;
+            standards: {
+                packId: string;
+                name: string;
+                /** Format: date-time */
+                bookedAt: string;
+            }[];
+            thisMonth: components["schemas"]["StatementContent"] | null;
+        };
+        /** @description A month by the prices of the plan, in whole cents. Never an invoice. */
+        StatementContent: {
+            schemaVersion: string;
+            period: string;
+            note: string;
+            sample: boolean;
+            currency: string;
+            lines: {
+                /** @enum {unknown} */
+                kind: "plan" | "standard";
+                label: string;
+                planId: string;
+                planVersion: number;
+                packId: string | null;
+                days: number;
+                daysInMonth: number;
+                /** Format: int64 */
+                monthlyPriceCents: number;
+                trial: boolean;
+                /** Format: int64 */
+                amountCents: number;
+            }[];
+            /** Format: int64 */
+            totalCents: number;
+            usage: {
+                /** Format: int64 */
+                aiCostMicros: number;
+                /** Format: int64 */
+                aiTokens: number;
+                /** Format: int64 */
+                evidenceBytes: number;
+                /** Format: int64 */
+                assessments: number;
+            };
+        };
+        StatementPage: {
+            items: {
+                /** Format: uuid */
+                statementId: string;
+                /** Format: date-time */
+                closedAt: string;
+                contentSha256: string;
+                content: components["schemas"]["StatementContent"];
+            }[];
+            nextCursor: string | null;
         };
         ReportPage: {
             items: components["schemas"]["Report"][];
@@ -4096,7 +4404,8 @@ export interface components {
         };
         ReportFile: {
             /** @enum {unknown} */
-            label: "internal_readiness" | "customer_reviewed";
+            label: "internal_readiness" | "customer_reviewed" | "qualified_assessor_reviewed";
+            signOff: components["schemas"]["SignOff"] | null;
             statement: string;
             /** Format: uuid */
             reportId: string;
@@ -4153,7 +4462,7 @@ export interface components {
             /** Format: uuid */
             requestId: string;
             /** @enum {unknown} */
-            kind: "pack_install" | "pack_withdraw" | "tenant_provision" | "idp_domains_change" | "operator_credential_reset" | "operator_activation";
+            kind: "pack_install" | "pack_withdraw" | "tenant_provision" | "idp_domains_change" | "assessor_qualification" | "plan_assignment" | "operator_credential_reset" | "operator_activation";
             /** @enum {unknown} */
             status: "pending" | "approved" | "rejected" | "expired" | "failed";
             summary: Record<string, never>;
@@ -8558,6 +8867,224 @@ export interface operations {
             409: components["responses"]["Conflict"];
         };
     };
+    signOffReport: {
+        parameters: {
+            query?: never;
+            header: {
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+                /** @description WebAuthn assertion over a single-use challenge from createStepUpChallenge bound to this action and resource digest (ADR-0028). For operations that also take If-Match, the digested body is {"ifMatch":<If-Match value>,"request":<request body or {}>} (ADR-0025 amendment 1). No other values accepted. */
+                "X-Step-Up-Assertion": components["parameters"]["StepUpAssertion"];
+                "X-CSRF-Token": components["parameters"]["CsrfToken"];
+            };
+            path: {
+                reportId: components["parameters"]["ReportId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** @description The fingerprint of the report that was read */
+                    contentSha256: string;
+                };
+            };
+        };
+        responses: {
+            /** @description Signed off */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** Format: uuid */
+                        signOffId: string;
+                    };
+                };
+            };
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["GuardrailRejected"];
+        };
+    };
+    getAssessorStanding: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                assessmentId: components["parameters"]["AssessmentId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Standing */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AssessorStanding"];
+                };
+            };
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    declareIndependence: {
+        parameters: {
+            query?: never;
+            header: {
+                "X-CSRF-Token": components["parameters"]["CsrfToken"];
+            };
+            path: {
+                assessmentId: components["parameters"]["AssessmentId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    declarationVersion: number;
+                };
+            };
+        };
+        responses: {
+            /** @description Standing */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AssessorStanding"];
+                };
+            };
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+        };
+    };
+    listAssessorNotes: {
+        parameters: {
+            query?: {
+                requirementId?: string;
+                limit?: components["parameters"]["Limit"];
+                cursor?: components["parameters"]["Cursor"];
+            };
+            header?: never;
+            path: {
+                assessmentId: components["parameters"]["AssessmentId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Notes */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AssessorNotePage"];
+                };
+            };
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    addAssessorNote: {
+        parameters: {
+            query?: never;
+            header: {
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+                "X-CSRF-Token": components["parameters"]["CsrfToken"];
+            };
+            path: {
+                assessmentId: components["parameters"]["AssessmentId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    requirementId: components["schemas"]["identifier"];
+                    /** @enum {unknown} */
+                    kind: "comment" | "evidence_needed" | "observation";
+                    text: string;
+                };
+            };
+        };
+        responses: {
+            /** @description Written */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** Format: uuid */
+                        noteId: string;
+                    };
+                };
+            };
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            422: components["responses"]["GuardrailRejected"];
+            /** @description Too many notes in the last hour */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    getPlan: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Plan */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Plan"];
+                };
+            };
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    listStatements: {
+        parameters: {
+            query?: {
+                limit?: components["parameters"]["Limit"];
+                cursor?: components["parameters"]["Cursor"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Closed months */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StatementPage"];
+                };
+            };
+            403: components["responses"]["Forbidden"];
+        };
+    };
     listEntitledPacks: {
         parameters: {
             query?: never;
@@ -9418,22 +9945,124 @@ export interface operations {
                 "application/json": {
                     /** Format: uuid */
                     userId: string;
+                    packId: string;
                     qualification: string;
-                    /** Format: date */
+                    /** @description An invented qualification for an invented standard, shown with every sign-off */
+                    sample: boolean;
+                    /**
+                     * Format: date
+                     * @description The last day; at most three years from now
+                     */
                     verifiedUntil: string;
                     evidenceNote: string;
                 };
             };
         };
         responses: {
-            /** @description Recorded */
-            201: {
+            202: components["responses"]["AcceptedForReview"];
+            403: components["responses"]["Forbidden"];
+            422: components["responses"]["GuardrailRejected"];
+        };
+    };
+    adminWithdrawAssessorVerification: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description WebAuthn assertion over a single-use challenge from createStepUpChallenge bound to this action and resource digest (ADR-0028). For operations that also take If-Match, the digested body is {"ifMatch":<If-Match value>,"request":<request body or {}>} (ADR-0025 amendment 1). No other values accepted. */
+                "X-Step-Up-Assertion": components["parameters"]["StepUpAssertion"];
+                "X-CSRF-Token": components["parameters"]["CsrfToken"];
+            };
+            path: {
+                qualificationId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    reason: string;
+                };
+            };
+        };
+        responses: {
+            /** @description Withdrawn */
+            204: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content?: never;
             };
             403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    adminListPlans: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Plans */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        items: {
+                            planId: string;
+                            planVersion: number;
+                            name: string;
+                            sample: boolean;
+                            currency: string;
+                            /** Format: int64 */
+                            priceCents: number;
+                            /** Format: int64 */
+                            standardPriceCents: number;
+                            trialDays: number;
+                        }[];
+                    };
+                };
+            };
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    adminAssignPlan: {
+        parameters: {
+            query?: never;
+            header: {
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+                /** @description WebAuthn assertion over a single-use challenge from createStepUpChallenge bound to this action and resource digest (ADR-0028). For operations that also take If-Match, the digested body is {"ifMatch":<If-Match value>,"request":<request body or {}>} (ADR-0025 amendment 1). No other values accepted. */
+                "X-Step-Up-Assertion": components["parameters"]["StepUpAssertion"];
+                "X-CSRF-Token": components["parameters"]["CsrfToken"];
+            };
+            path: {
+                tenantId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    planId: string;
+                    planVersion: number;
+                    /** @description Once per company, for the days the plan offers */
+                    trial: boolean;
+                    /**
+                     * Format: date
+                     * @description The last day (UTC); not with a trial
+                     */
+                    endsOn?: string | null;
+                };
+            };
+        };
+        responses: {
+            202: components["responses"]["AcceptedForReview"];
+            403: components["responses"]["Forbidden"];
+            422: components["responses"]["GuardrailRejected"];
         };
     };
 }

@@ -1,8 +1,10 @@
 package com.psc.core.admin.internal;
 
 import com.psc.core.admin.internal.AdminRequests.Kind;
+import com.psc.core.assessors.AssessorQualifications;
 import com.psc.core.audit.AuditLog;
 import com.psc.core.audit.AuditOutcome;
+import com.psc.core.commercial.PlanAdministration;
 import com.psc.core.identityaccess.OperatorStepUp;
 import com.psc.core.packregistry.PackAdministration;
 import com.psc.core.shared.persistence.AdminIdempotency;
@@ -13,10 +15,13 @@ import com.psc.core.shared.web.ApiException;
 import com.psc.core.shared.web.Bodies;
 import com.psc.core.shared.web.Cursors;
 import jakarta.validation.Valid;
+import jakarta.validation.constraints.Max;
+import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Size;
+import java.time.LocalDate;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -79,12 +84,37 @@ class AdminController {
       @NotNull @Size(max = 20) List<@NotBlank @Size(max = 253) String> verifiedDomains,
       @NotBlank @Size(min = 10, max = 2000) String domainEvidence) {}
 
+  record Qualification(
+      @NotNull UUID userId,
+      @NotNull @Pattern(regexp = "^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$") String packId,
+      @NotBlank @Size(max = 100) String qualification,
+      @NotNull Boolean sample,
+      @NotNull LocalDate verifiedUntil,
+      @NotBlank @Size(min = 10, max = 2000) String evidenceNote) {}
+
+  record Withdrawal(@NotBlank @Size(min = 10, max = 2000) String reason) {}
+
+  record PlanAssignment(
+      @NotNull @Pattern(regexp = "^[a-z][a-z0-9-]{1,31}$") String planId,
+      @NotNull @Min(1) @Max(10000) Integer planVersion,
+      @NotNull Boolean trial,
+      LocalDate endsOn) {}
+
+  record Plans(List<PlanAdministration.Plan> items) {
+
+    Plans {
+      items = List.copyOf(items);
+    }
+  }
+
   record Decision(
       @NotNull @Pattern(regexp = "approve|reject") String decision,
       @Size(max = 2000) String rationale) {}
 
   private final AdminRequests requests;
   private final PackAdministration packs;
+  private final AssessorQualifications assessors;
+  private final PlanAdministration plans;
   private final OperatorStepUp stepUp;
   private final AdminIdempotency idempotency;
   private final Bodies bodies;
@@ -93,12 +123,16 @@ class AdminController {
   AdminController(
       AdminRequests requests,
       PackAdministration packs,
+      AssessorQualifications assessors,
+      PlanAdministration plans,
       OperatorStepUp stepUp,
       AdminIdempotency idempotency,
       Bodies bodies,
       AuditLog audit) {
     this.requests = requests;
     this.packs = packs;
+    this.assessors = assessors;
+    this.plans = plans;
     this.stepUp = stepUp;
     this.idempotency = idempotency;
     this.bodies = bodies;
@@ -305,6 +339,74 @@ class AdminController {
     fields.put("verifiedDomains", body.verifiedDomains());
     fields.put("domainEvidence", body.domainEvidence());
     return accepted(requests.request(Kind.IDP_DOMAINS_CHANGE, fields, key));
+  }
+
+  /** Manual verification against the public listings of the standard's owner (M-08). */
+  @PostMapping("/assessor-verifications")
+  @Authz("adminRecordAssessorVerification")
+  public ResponseEntity<Object> adminRecordAssessorVerification(
+      @RequestHeader("Idempotency-Key") UUID key,
+      @RequestHeader(value = "X-Step-Up-Assertion", required = false) String assertion,
+      @RequestBody JsonNode raw) {
+    Qualification body = bodies.bind(raw, Qualification.class);
+    stepUp.verify(
+        "adminRecordAssessorVerification", "app_user", body.userId().toString(), raw, assertion);
+    Map<String, Object> fields = new LinkedHashMap<>();
+    fields.put("userId", body.userId().toString());
+    fields.put("packId", body.packId());
+    fields.put("qualification", body.qualification());
+    fields.put("sample", body.sample());
+    fields.put("verifiedUntil", body.verifiedUntil().toString());
+    fields.put("evidenceNote", body.evidenceNote());
+    return accepted(requests.request(Kind.ASSESSOR_QUALIFICATION, fields, key));
+  }
+
+  /** Taking a qualification away does not wait for a second operator. */
+  @PostMapping("/assessor-verifications/{qualificationId}/withdrawal")
+  @Authz("adminWithdrawAssessorVerification")
+  public ResponseEntity<Void> adminWithdrawAssessorVerification(
+      @PathVariable UUID qualificationId,
+      @RequestHeader(value = "X-Step-Up-Assertion", required = false) String assertion,
+      @RequestBody JsonNode raw) {
+    Withdrawal body = bodies.bind(raw, Withdrawal.class);
+    stepUp.verify(
+        "adminWithdrawAssessorVerification",
+        "assessor_qualification",
+        qualificationId.toString(),
+        raw,
+        assertion);
+    if (!assessors.withdraw(qualificationId, operator(), body.reason())) {
+      throw ApiException.notFound();
+    }
+    audit.recordPlatform(
+        "adminWithdrawAssessorVerification",
+        AuditOutcome.SUCCESS,
+        Map.of("operator", operator().toString(), "qualificationId", qualificationId.toString()));
+    return ResponseEntity.noContent().build();
+  }
+
+  @GetMapping("/plans")
+  @Authz("adminListPlans")
+  public Plans adminListPlans() {
+    return new Plans(plans.plans());
+  }
+
+  @PostMapping("/tenants/{tenantId}/plan-assignments")
+  @Authz("adminAssignPlan")
+  public ResponseEntity<Object> adminAssignPlan(
+      @PathVariable UUID tenantId,
+      @RequestHeader("Idempotency-Key") UUID key,
+      @RequestHeader(value = "X-Step-Up-Assertion", required = false) String assertion,
+      @RequestBody JsonNode raw) {
+    PlanAssignment body = bodies.bind(raw, PlanAssignment.class);
+    stepUp.verify("adminAssignPlan", "tenant", tenantId.toString(), raw, assertion);
+    Map<String, Object> fields = new LinkedHashMap<>();
+    fields.put("tenantId", tenantId.toString());
+    fields.put("planId", body.planId());
+    fields.put("planVersion", body.planVersion());
+    fields.put("trial", body.trial());
+    fields.put("endsOn", body.endsOn() == null ? null : body.endsOn().toString());
+    return accepted(requests.request(Kind.PLAN_ASSIGNMENT, fields, key));
   }
 
   @PostMapping("/operators/{operatorId}/credential-resets")

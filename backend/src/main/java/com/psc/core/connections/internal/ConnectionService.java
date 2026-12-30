@@ -2,6 +2,7 @@ package com.psc.core.connections.internal;
 
 import com.psc.core.audit.AuditLog;
 import com.psc.core.audit.AuditOutcome;
+import com.psc.core.commercial.Quotas;
 import com.psc.core.connections.internal.persistence.ConnectionStore;
 import com.psc.core.connections.internal.persistence.ConnectionStore.Connection;
 import com.psc.core.connections.internal.persistence.ConnectionStore.Job;
@@ -83,6 +84,7 @@ class ConnectionService {
   private final ProductDirectory products;
   private final CollectedEvidence evidence;
   private final EnvelopeEncryptor encryptor;
+  private final Quotas quotas;
   private final AuditLog audit;
   private final boolean enabled;
 
@@ -92,6 +94,7 @@ class ConnectionService {
       ProductDirectory products,
       CollectedEvidence evidence,
       EnvelopeEncryptor encryptor,
+      Quotas quotas,
       AuditLog audit,
       @Value("${psc.collection.enabled:true}") boolean enabled) {
     this.store = store;
@@ -99,6 +102,7 @@ class ConnectionService {
     this.products = products;
     this.evidence = evidence;
     this.encryptor = encryptor;
+    this.quotas = quotas;
     this.audit = audit;
     this.enabled = enabled;
   }
@@ -128,6 +132,7 @@ class ConnectionService {
             .productOfEnvironment(environmentId)
             .filter(TenantContextHolder.require()::canAccessProduct)
             .orElseThrow(ApiException::notFound);
+    quotas.requireActivePlan();
     Catalogue.Address address = catalogue.address(provider, baseUrl);
     Catalogue.checkResource(provider, resource);
     if (Catalogue.JENKINS.equals(provider) && credential.indexOf(':') < 1) {

@@ -16,6 +16,7 @@ import com.psc.core.identityaccess.Members;
 import com.psc.core.packregistry.PackCatalogue;
 import com.psc.core.packregistry.PackCatalogue.EvidenceDefinition;
 import com.psc.core.packregistry.PackCatalogue.Question;
+import com.psc.core.shared.security.TenantContext;
 import com.psc.core.shared.security.TenantContextHolder;
 import com.psc.core.shared.web.ApiException;
 import com.psc.core.transition.AiSuggestions;
@@ -240,7 +241,7 @@ class EvidenceReadingService {
   /** A page of the cleaned text. Every opening is in the audit trail, refused ones too. */
   ContentView content(UUID evidenceId, int page) {
     Source source = store.source(evidenceId).orElseThrow(ApiException::notFound);
-    EvidenceService.visible(versions.current(source.assessmentId()).orElse(null));
+    readable(source);
     List<String> pages = pages(source, "getEvidenceContent", true);
     if (page > pages.size()) {
       throw ApiException.notFound();
@@ -253,6 +254,20 @@ class EvidenceReadingService {
         Map.of(
             "evidenceVersion", String.valueOf(source.versionNo()), "page", String.valueOf(page)));
     return new ContentView(evidenceId, source.versionNo(), page, pages.size(), pages.get(page - 1));
+  }
+
+  /**
+   * The evidence belongs to an assessment the person may see. Somebody limited to single
+   * assessments also reads what was offered to or accepted in one of theirs, and only that: not the
+   * record, its history or the assessment it comes from.
+   */
+  private void readable(Source source) {
+    TenantContext context = TenantContextHolder.require();
+    if (context.limitedToAssessments()
+        && store.sharedWith(source.evidenceVersionId(), context.assessmentScope())) {
+      return;
+    }
+    EvidenceService.visible(versions.current(source.assessmentId()).orElse(null));
   }
 
   /** {@link EvidenceTexts#current}: no person is involved, so nothing is audited. */
@@ -413,7 +428,7 @@ class EvidenceReadingService {
   /** The findings of the scanner reports in the current version of the evidence. */
   ScanViews scans(UUID evidenceId) {
     Source source = store.source(evidenceId).orElseThrow(ApiException::notFound);
-    EvidenceService.visible(versions.current(source.assessmentId()).orElse(null));
+    readable(source);
     List<EvidenceStore.StoredScan> scans = records.scans(source.evidenceVersionId());
     if (!scans.isEmpty()) {
       audit.record(

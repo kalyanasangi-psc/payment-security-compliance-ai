@@ -59,6 +59,7 @@ class ReportFilesTest {
         "0".repeat(64),
         ReportLabel.INTERNAL_READINESS,
         null,
+        null,
         null);
   }
 
@@ -173,7 +174,7 @@ class ReportFilesTest {
   /** One company makes one file at a time; another one still gets its own meanwhile. */
   @Test
   void aCompanyCannotKeepTheOthersWaiting() throws Exception {
-    ReportFiles files = new ReportFiles();
+    ReportFiles files = new ReportFiles(tools.jackson.databind.json.JsonMapper.shared());
     Printable small = report("A line.", 1);
     UUID slow = UUID.randomUUID();
     CountDownLatch started = new CountDownLatch(1);

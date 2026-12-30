@@ -552,7 +552,7 @@ class DiscoveryService implements Discovery {
 
   private VersionContext visible(UUID assessmentId) {
     VersionContext version = versions.current(assessmentId).orElseThrow(ApiException::notFound);
-    if (!TenantContextHolder.require().canAccessProduct(version.productId())) {
+    if (!TenantContextHolder.require().canAccess(version.productId(), version.assessmentId())) {
       throw ApiException.notFound();
     }
     return version;

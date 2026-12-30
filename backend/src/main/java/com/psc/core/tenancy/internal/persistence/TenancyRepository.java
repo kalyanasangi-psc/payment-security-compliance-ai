@@ -86,13 +86,17 @@ public class TenancyRepository implements com.psc.core.tenancy.ProductDirectory 
   }
 
   /** Organizations that contain at least one of the given products (product-scoped members). */
-  public List<Organization> organizationsForProducts(List<UUID> products, UUID after, int limit) {
+  public List<Organization> organizationsFor(
+      List<UUID> products, List<UUID> assessments, UUID after, int limit) {
     return jdbc.sql(
             "SELECT DISTINCT o.id, o.name FROM organization o JOIN product p"
                 + " ON p.tenant_id = o.tenant_id AND p.organization_id = o.id"
-                + " WHERE p.id = ANY(CAST(:p AS uuid[])) AND (CAST(:a AS uuid) IS NULL OR o.id > :a)"
+                + " WHERE (p.id = ANY(CAST(:p AS uuid[])) OR EXISTS (SELECT 1 FROM assessment s"
+                + "   WHERE s.tenant_id = p.tenant_id AND s.product_id = p.id"
+                + "   AND s.id = ANY(CAST(:s AS uuid[])))) AND (CAST(:a AS uuid) IS NULL OR o.id > :a)"
                 + " ORDER BY o.id LIMIT :l")
         .param("p", products.toArray(UUID[]::new))
+        .param("s", assessments.toArray(UUID[]::new))
         .param("a", after)
         .param("l", limit + 1)
         .query((rs, n) -> new Organization(rs.getObject("id", UUID.class), rs.getString("name")))

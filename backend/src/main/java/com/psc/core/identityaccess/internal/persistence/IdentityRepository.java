@@ -29,9 +29,15 @@ public class IdentityRepository {
    *
    * @param tenantWide true for scope {@code {"type":"tenant"}}
    * @param productIds products of a {@code {"type":"products"}} scope
+   * @param assessmentIds assessments of a {@code {"type":"assessments"}} scope
    */
   public record MembershipRef(
-      UUID id, UUID tenantId, List<String> roles, boolean tenantWide, Set<UUID> productIds) {}
+      UUID id,
+      UUID tenantId,
+      List<String> roles,
+      boolean tenantWide,
+      Set<UUID> productIds,
+      Set<UUID> assessmentIds) {}
 
   /** A pending member invitation. */
   public record Invitation(
@@ -45,7 +51,8 @@ public class IdentityRepository {
       List<String> roles,
       OffsetDateTime validTo,
       OffsetDateTime expiresAt,
-      Integer productCount) {}
+      Integer productCount,
+      Integer assessmentCount) {}
 
   /** A membership of the active tenant, for revocation checks. */
   public record TenantMembership(
@@ -70,6 +77,7 @@ public class IdentityRepository {
       List<String> roles,
       OffsetDateTime validTo,
       List<UUID> productIds,
+      List<UUID> assessmentIds,
       boolean ended) {}
 
   /**
@@ -124,19 +132,24 @@ public class IdentityRepository {
 
   public record ActiveContact(UUID userId, String email, MembershipRef membership) {}
 
-  /** Active memberships with one of the roles and the product in scope, with email addresses. */
-  public List<ActiveContact> activeContacts(UUID productId, String... roles) {
+  /**
+   * Active memberships with one of the roles and the product in scope, or the single assessment
+   * when one is given, with email addresses.
+   */
+  public List<ActiveContact> activeContacts(UUID productId, UUID assessmentId, String... roles) {
     return jdbc.sql(
             "SELECT m.id, m.tenant_id, m.roles, m.scope::text AS scope, m.user_id, u.email"
                 + " FROM membership m"
                 + " JOIN tenant t ON t.id = m.tenant_id AND t.status = 'active'"
                 + " JOIN app_user u ON u.id = m.user_id"
                 + " WHERE m.roles && CAST(:r AS text[]) AND (m.scope ->> 'type' = 'tenant'"
-                + " OR m.scope -> 'productIds' @> to_jsonb(CAST(:p AS text)))"
+                + " OR m.scope -> 'productIds' @> to_jsonb(CAST(:p AS text))"
+                + " OR m.scope -> 'assessmentIds' @> to_jsonb(CAST(:a AS text)))"
                 + ACTIVE
                 + " ORDER BY u.email, m.user_id")
         .param("r", roles)
         .param("p", productId.toString())
+        .param("a", assessmentId == null ? null : assessmentId.toString())
         .query((rs, n) ->
             new ActiveContact(
                 rs.getObject("user_id", UUID.class), rs.getString("email"), membership(rs)))
@@ -166,6 +179,7 @@ public class IdentityRepository {
       String kind,
       List<String> roles,
       List<UUID> productIds,
+      List<UUID> assessmentIds,
       OffsetDateTime validTo,
       OffsetDateTime expiresAt,
       boolean expired,
@@ -192,6 +206,7 @@ public class IdentityRepository {
                 rs.getString("kind"),
                 strings(rs.getArray("roles")),
                 limitedTo(rs.getString("scope")),
+                assessments(rs.getString("scope")),
                 rs.getObject("valid_to", OffsetDateTime.class),
                 rs.getObject("expires_at", OffsetDateTime.class),
                 rs.getBoolean("expired"),
@@ -451,8 +466,8 @@ public class IdentityRepository {
 
   public List<GuestInvitation> myGuestInvitations() {
     return jdbc.sql(
-            "SELECT invitation_id, tenant_name, kind, roles, valid_to, expires_at, product_count"
-                + " FROM my_guest_invitations()")
+            "SELECT invitation_id, tenant_name, kind, roles, valid_to, expires_at, product_count,"
+                + " assessment_count FROM my_guest_invitations()")
         .query((rs, n) ->
             new GuestInvitation(
                 rs.getObject("invitation_id", UUID.class),
@@ -461,7 +476,8 @@ public class IdentityRepository {
                 strings(rs.getArray("roles")),
                 rs.getObject("valid_to", OffsetDateTime.class),
                 rs.getObject("expires_at", OffsetDateTime.class),
-                rs.getObject("product_count", Integer.class)))
+                rs.getObject("product_count", Integer.class),
+                rs.getObject("assessment_count", Integer.class)))
         .list();
   }
 
@@ -537,6 +553,7 @@ public class IdentityRepository {
                 strings(rs.getArray("roles")),
                 rs.getObject("valid_to", OffsetDateTime.class),
                 limitedTo(rs.getString("scope")),
+                assessments(rs.getString("scope")),
                 rs.getBoolean("ended")))
         .list();
   }
@@ -546,7 +563,15 @@ public class IdentityRepository {
     JsonNode scope = json.readTree(scopeJson);
     return "tenant".equals(scope.path("type").asString(""))
         ? null
-        : productIds(scope).stream().sorted().toList();
+        : ids(scope, "products", "productIds").stream().sorted().toList();
+  }
+
+  /** The single assessments a scope is limited to, for display; null = no such limit. */
+  private List<UUID> assessments(String scopeJson) {
+    JsonNode scope = json.readTree(scopeJson);
+    return "assessments".equals(scope.path("type").asString(""))
+        ? ids(scope, "assessments", "assessmentIds").stream().sorted().toList()
+        : null;
   }
 
   private MembershipRef membership(java.sql.ResultSet rs) throws SQLException {
@@ -557,16 +582,17 @@ public class IdentityRepository {
         rs.getObject("tenant_id", UUID.class),
         strings(rs.getArray("roles")),
         tenantWide,
-        tenantWide ? Set.of() : productIds(scope));
+        ids(scope, "products", "productIds"),
+        ids(scope, "assessments", "assessmentIds"));
   }
 
-  /** Products of a products scope; anything unexpected yields no products (fail closed). */
-  private static Set<UUID> productIds(JsonNode scope) {
-    if (!"products".equals(scope.path("type").asString(""))) {
+  /** What a scope of this type names; anything unexpected yields nothing (fail closed). */
+  private static Set<UUID> ids(JsonNode scope, String type, String field) {
+    if (!type.equals(scope.path("type").asString(""))) {
       return Set.of();
     }
     List<UUID> ids = new ArrayList<>();
-    for (JsonNode id : scope.path("productIds")) {
+    for (JsonNode id : scope.path(field)) {
       try {
         ids.add(UUID.fromString(id.asString("")));
       } catch (IllegalArgumentException e) {

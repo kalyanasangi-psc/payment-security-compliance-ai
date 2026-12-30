@@ -206,7 +206,10 @@ class SharedEvidenceService {
 
   List<SharedView> list(UUID assessmentId) {
     VersionContext version = EvidenceService.visible(versions.current(assessmentId).orElse(null));
+    boolean limited = TenantContextHolder.require().limitedToAssessments();
     return store.of(assessmentId, version.versionId(), me()).stream()
+        // Where else this assessment's evidence went is not theirs to know.
+        .filter(s -> !limited || s.assessmentId().equals(assessmentId))
         .map(s -> view(s, s.assessmentId().equals(assessmentId)))
         .toList();
   }

@@ -102,7 +102,7 @@ class LookAgainWatch implements EventConsumer, NoticeSource {
             .filter(id ->
                 versions
                     .current(id)
-                    .filter(v -> member.canAccessProduct(v.productId()))
+                    .filter(v -> member.canAccess(v.productId(), v.assessmentId()))
                     .isPresent())
             .filter(service::any)
             .collect(Collectors.toSet());

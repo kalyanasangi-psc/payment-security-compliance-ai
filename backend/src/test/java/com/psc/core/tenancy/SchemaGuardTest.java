@@ -356,7 +356,11 @@ class SchemaGuardTest extends IntegrationTest {
             // Evidence that never became searchable (V34): the same, for its own tenant's outbox.
             "announce_unindexed_evidence",
             // The daily look through every assessment (V39): the same.
-            "announce_assessment_watch");
+            "announce_assessment_watch",
+            // Only their words match (V40): the number of assessments of a person's own invitation,
+            // and the operators' note about a qualification. Neither reads these tables.
+            "my_guest_invitations",
+            "admin_record_assessor_qualification");
     List<String> inTenant =
         List.of(
             "enumerate_requirement_status",
@@ -812,15 +816,19 @@ class SchemaGuardTest extends IntegrationTest {
     // callers, two triggers and Core's queries, take from the row they work on (review of M6).
     // took_part_in_test (V38): the same, for the tenant of the row its triggers work on.
     // assessments_linked, contributed_evidence, controls_connect, evidence_counts_for (V39): the
-    // same; no definer calls them.
+    // same; no definer calls them. contributed_to_version, is_outside_assessor,
+    // undecided_requirements (V40): the same.
     List<String> approved =
         List.of(
             "assessments_linked",
             "contributed_evidence",
+            "contributed_to_version",
             "controls_connect",
             "evidence_basis",
             "evidence_counts_for",
-            "took_part_in_test");
+            "is_outside_assessor",
+            "took_part_in_test",
+            "undecided_requirements");
     List<String> found = new ArrayList<>();
     try (Connection c = Fixtures.superuser();
         ResultSet rs =

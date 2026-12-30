@@ -55,8 +55,8 @@ class UsageController {
                     limits.of(q),
                     q == Quota.AI_COST ? quotas.nextMonth().toString() : null))
             .toList(),
-        limits.perPerson(),
-        limits.perCompany(),
+        limits.requests().person(),
+        limits.requests().company(),
         store.months());
   }
 }
