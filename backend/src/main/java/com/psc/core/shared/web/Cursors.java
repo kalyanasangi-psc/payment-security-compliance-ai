@@ -13,6 +13,7 @@ public final class Cursors {
 
   public static final int DEFAULT_LIMIT = 50;
   public static final int MAX_LIMIT = 200;
+  private static final long LAST_DAY = LocalDate.of(9999, 12, 31).toEpochDay();
 
   private Cursors() {}
 
@@ -28,6 +29,17 @@ public final class Cursors {
 
   public static Optional<Long> decodeLong(String cursor) {
     return decode(cursor).map(Cursors::parseLong);
+  }
+
+  /** A day as its number since 1970; Java reads days that PostgreSQL refuses. */
+  public static Optional<LocalDate> decodeDay(String cursor) {
+    return decodeLong(cursor)
+        .map(day -> {
+          if (day < 0 || day > LAST_DAY) {
+            throw invalid();
+          }
+          return LocalDate.ofEpochDay(day);
+        });
   }
 
   public static int limit(Integer requested) {

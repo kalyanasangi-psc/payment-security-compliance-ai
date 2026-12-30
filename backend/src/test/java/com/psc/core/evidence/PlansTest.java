@@ -331,6 +331,17 @@ class PlansTest extends IntegrationTest {
       assertThat(other.browser().get("/api/v1/plan").statusCode()).isEqualTo(403);
     }
     assertThat(world.manager.browser().get("/api/v1/statements").statusCode()).isEqualTo(403);
+    for (long day : List.of(Long.MAX_VALUE, -1L)) {
+      assertThat(
+              code(
+                  world
+                      .admin
+                      .browser()
+                      .get(
+                          "/api/v1/statements?cursor="
+                              + com.psc.core.shared.web.Cursors.encode(Long.toString(day)))))
+          .isEqualTo("INVALID_CURSOR");
+    }
     Fixtures.scopeToProducts(world.manager2.userId(), world.productId);
     assertThat(world.manager2.browser().get("/api/v1/plan").statusCode()).isIn(403, 404);
     AssessmentWorld stranger = new AssessmentWorld(port, artifacts, "sds-1");

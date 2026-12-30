@@ -50,8 +50,9 @@ class MembershipGrants {
 
   /** OpenAPI grantMembership scope. */
   record Scope(
-      @Size(max = 500) List<@Pattern(regexp = "^[0-9a-fA-F-]{36}$") String> productIds,
-      @Size(max = 100) List<@Pattern(regexp = "^[0-9a-fA-F-]{36}$") String> assessmentIds) {}
+      @Size(max = 500) List<@NotNull @Pattern(regexp = "^[0-9a-fA-F-]{36}$") String> productIds,
+      @Size(max = 100)
+          List<@NotNull @Pattern(regexp = "^[0-9a-fA-F-]{36}$") String> assessmentIds) {}
 
   /** OpenAPI grantMembership body. */
   record Grant(

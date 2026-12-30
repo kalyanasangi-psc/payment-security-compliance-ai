@@ -127,7 +127,7 @@ class PlanService {
 
   Page<StatementView> statements(Integer limit, String cursor) {
     int size = Cursors.limit(limit);
-    LocalDate before = Cursors.decodeLong(cursor).map(LocalDate::ofEpochDay).orElse(null);
+    LocalDate before = Cursors.decodeDay(cursor).orElse(null);
     List<Statement> rows = plans.statements(before, size + 1);
     String next = null;
     if (rows.size() > size) {

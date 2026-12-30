@@ -344,6 +344,14 @@ class AssessmentScopeTest extends IntegrationTest {
                       w.world.admin, email, empty, "external_assessor", "external_assessor")))
           .isEqualTo("EMPTY_SCOPE");
     }
+    HttpResponse<String> unnamed =
+        OutsideAssessors.invite(
+            w.world.admin,
+            email,
+            Map.of("assessmentIds", java.util.Collections.singletonList(null)),
+            "external_assessor",
+            "external_assessor");
+    assertThat(unnamed.statusCode()).as(unnamed.body()).isEqualTo(400);
     // The database accepts no limit it could not read.
     for (String broken : List.of("[\"x\"]", "[1]", "[null]")) {
       assertThatThrownBy(() ->
