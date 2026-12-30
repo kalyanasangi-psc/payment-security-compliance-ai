@@ -105,13 +105,20 @@ class SignOffTest extends IntegrationTest {
     return standing(guest).path("missing").valueStream().map(JsonNode::asString).toList();
   }
 
+  private String declaration(int versionNo) {
+    return "{\"declarationVersion\":"
+        + standing(guest).path("declarationVersion")
+        + ",\"assessmentVersionNo\":"
+        + versionNo
+        + "}";
+  }
+
   private void declare() {
     ok(
         guest
             .browser()
             .put(
-                "/api/v1/assessments/" + assessment + "/independence-declaration",
-                "{\"declarationVersion\":" + standing(guest).path("declarationVersion") + "}"));
+                "/api/v1/assessments/" + assessment + "/independence-declaration", declaration(1)));
   }
 
   private JsonNode made(Actor by) {
@@ -162,6 +169,16 @@ class SignOffTest extends IntegrationTest {
     assertThat(code(sign(guest, report))).isEqualTo("[NOT_QUALIFIED, NO_DECLARATION]");
     qualify(TODAY);
     assertThat(code(sign(guest, report))).isEqualTo("[NO_DECLARATION]");
+    // Only for the version they were shown.
+    assertThat(standing(guest).path("assessmentVersionNo").asInt()).isEqualTo(1);
+    assertThat(
+            code(
+                guest
+                    .browser()
+                    .put(
+                        "/api/v1/assessments/" + assessment + "/independence-declaration",
+                        declaration(2))))
+        .isEqualTo("VERSION_CHANGED");
     declare();
     assertThat(missing()).isEmpty();
     assertThat(read(guest, report).path("report").path("maySignOff").asBoolean()).isTrue();
@@ -474,6 +491,17 @@ class SignOffTest extends IntegrationTest {
         .isEqualTo(1);
     assertThat(two.browser().get("/api/v1/admin/assessor-verifications").statusCode())
         .isEqualTo(400);
+    // Withdrawing it does not make the standard real.
+    HttpResponse<String> withdrawn =
+        Operators.stepUpPost(
+            one,
+            "/api/v1/admin/assessor-verifications/" + id + "/withdrawal",
+            "adminWithdrawAssessorVerification",
+            "assessor_qualification",
+            id,
+            "{\"reason\":\"No longer on the invented list.\"}");
+    assertThat(withdrawn.statusCode()).as(withdrawn.body()).isEqualTo(204);
+    assertThat(code(OutsideAssessors.requestQualification(one, real))).contains("SAMPLE_MISMATCH");
     Operator pack = Operators.signIn(admin.port(), Operators.PACK_OPERATORS);
     assertThat(
             pack.browser()

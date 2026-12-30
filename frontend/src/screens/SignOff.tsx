@@ -94,7 +94,7 @@ function Declare({ path, standing: s, done }: { path: string; standing: Standing
       aria-label="Independence"
       onSubmit={(e) => {
         e.preventDefault();
-        if (!busy) void submit({ declarationVersion: s.declarationVersion });
+        if (!busy) void submit({ declarationVersion: s.declarationVersion, assessmentVersionNo: s.assessmentVersionNo });
       }}
     >
       <p className="written">{s.declarationText}</p>

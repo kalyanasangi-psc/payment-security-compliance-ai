@@ -76,6 +76,7 @@ class AssessorService implements AssessorStanding {
       QualificationView qualification,
       String declarationText,
       int declarationVersion,
+      int assessmentVersionNo,
       String declaredAt,
       int undecided,
       List<String> missing) {
@@ -135,7 +136,8 @@ class AssessorService implements AssessorStanding {
   }
 
   StandingView standing(UUID assessmentId) {
-    Checked c = check(visible(assessmentId));
+    VersionContext version = visible(assessmentId);
+    Checked c = check(version);
     Qualification q = c.qualification();
     return new StandingView(
         q == null
@@ -143,6 +145,7 @@ class AssessorService implements AssessorStanding {
             : new QualificationView(q.text(), q.verifiedUntil().toString(), q.sample()),
         TEXT,
         TEXT_VERSION,
+        version.versionNo(),
         c.declaration() == null ? null : c.declaration().declaredAt().toInstant().toString(),
         c.undecided(),
         c.missing().stream().map(Missing::name).toList());
@@ -193,9 +196,13 @@ class AssessorService implements AssessorStanding {
     return new Checked(q, declaration, undecided, missing);
   }
 
-  /** The person confirms the text they were shown. */
-  void declare(UUID assessmentId, int textVersion) {
+  /** The person confirms the text they were shown, for the version they were shown. */
+  void declare(UUID assessmentId, int textVersion, int versionNo) {
     VersionContext version = visible(assessmentId);
+    if (versionNo != version.versionNo()) {
+      throw ApiException.conflict(
+          "VERSION_CHANGED", "The assessment has a new version; look at it before you declare");
+    }
     if (textVersion != TEXT_VERSION) {
       throw ApiException.conflict("TEXT_CHANGED", "The declaration has a new wording; read it");
     }
@@ -260,6 +267,7 @@ class AssessorService implements AssessorStanding {
     if (!wording.isEmpty()) {
       throw ApiException.rejected("The note uses words nobody may use here", wording);
     }
+    store.lockAuthor(me());
     if (store.lastHour(me()) >= NOTES_PER_HOUR) {
       throw new ApiException(
           HttpStatus.TOO_MANY_REQUESTS, "NOTE_LIMIT", "Too many notes in the last hour");

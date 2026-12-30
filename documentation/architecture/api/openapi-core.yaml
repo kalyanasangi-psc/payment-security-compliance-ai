@@ -2709,9 +2709,10 @@ paths:
           application/json:
             schema:
               type: object
-              required: [declarationVersion]
+              required: [declarationVersion, assessmentVersionNo]
               properties:
                 declarationVersion: { type: integer }
+                assessmentVersionNo: { type: integer, description: The version the person was shown; another one is refused with 409 }
               additionalProperties: false
       responses:
         '200': { description: Standing, content: { application/json: { schema: { $ref: '#/components/schemas/AssessorStanding' } } } }
@@ -5238,7 +5239,7 @@ components:
     AssessorStanding:
       type: object
       description: What the signed-in outside assessor needs before signing off, and what is missing.
-      required: [qualification, declarationText, declarationVersion, declaredAt, undecided, missing]
+      required: [qualification, declarationText, declarationVersion, assessmentVersionNo, declaredAt, undecided, missing]
       properties:
         qualification:
           type: [object, 'null']
@@ -5250,6 +5251,7 @@ components:
           additionalProperties: false
         declarationText: { type: string }
         declarationVersion: { type: integer }
+        assessmentVersionNo: { type: integer }
         declaredAt: { type: [string, 'null'], format: date-time }
         undecided: { type: integer, description: Requirements without a decided result }
         missing: { type: array, items: { enum: [NOT_QUALIFIED, QUALIFICATION_ENDED, NO_DECLARATION, OWN_EVIDENCE, OUTDATED_RESULTS, UNDECIDED_RESULTS, STANDARD_WITHDRAWN] } }

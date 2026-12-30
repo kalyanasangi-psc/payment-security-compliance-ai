@@ -10,6 +10,7 @@ const STANDING = {
   qualification: { text: "Sample assessor of SDS", verifiedUntil: "2027-06-30", sample: true },
   declarationText: "I am independent of this company.",
   declarationVersion: 1,
+  assessmentVersionNo: 2,
   declaredAt: null as string | null,
   undecided: 0,
   missing: ["NO_DECLARATION"],
@@ -150,7 +151,7 @@ describe("the sign-off", () => {
     fireEvent.click(screen.getByRole("checkbox", { name: "I declare this for this assessment" }));
     click("Declare independence");
     await screen.findByText(/I reviewed exactly the results/);
-    expect(calls.calls.find((c) => c.method === "PUT")?.body).toEqual({ declarationVersion: 1 });
+    expect(calls.calls.find((c) => c.method === "PUT")?.body).toEqual({ declarationVersion: 1, assessmentVersionNo: 2 });
     click("Confirm with your passkey");
     await screen.findByText(/Signed off by assessor@firm\.example\.test/);
     const sent = calls.posts("/reports/r-1/sign-off")[0];

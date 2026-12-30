@@ -124,7 +124,7 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path = psc, pg_temp AS $$
 $$;
 
 -- Why these operators cannot record this qualification, or NULL; nothing else about the person. A standard is either
--- invented or real, so all its qualifications say the same.
+-- invented or real, so all its qualifications say the same. Once invented, always invented: a report must not lose that sentence.
 CREATE FUNCTION admin_qualification_refusal(p_user uuid, p_pack text, p_sample boolean, p_operators uuid[])
 RETURNS text LANGUAGE sql STABLE SECURITY DEFINER SET search_path = psc, pg_temp AS $$
   SELECT CASE
@@ -137,7 +137,7 @@ RETURNS text LANGUAGE sql STABLE SECURITY DEFINER SET search_path = psc, pg_temp
     WHEN EXISTS (SELECT 1 FROM app_user u JOIN platform_operator o ON o.email = lower(u.email)
       WHERE u.id = p_user AND o.id = ANY (p_operators)) THEN 'OWN_QUALIFICATION'
     WHEN p_sample IS NULL OR EXISTS (SELECT 1 FROM assessor_qualification q
-      WHERE q.pack_id = p_pack AND q.withdrawn_at IS NULL AND q.sample <> p_sample) THEN 'SAMPLE_MISMATCH'
+      WHERE q.pack_id = p_pack AND q.sample <> p_sample AND (q.withdrawn_at IS NULL OR q.sample)) THEN 'SAMPLE_MISMATCH'
   END
 $$;
 

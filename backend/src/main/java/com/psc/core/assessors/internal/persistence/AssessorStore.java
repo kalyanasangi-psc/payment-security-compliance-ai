@@ -147,6 +147,14 @@ public class AssessorStore {
         .list();
   }
 
+  /** One note of a person at a time, so that the count before it holds. */
+  public void lockAuthor(UUID userId) {
+    jdbc.sql("SELECT pg_advisory_xact_lock(hashtextextended(:k, 0))::text")
+        .param("k", "assessor_note:" + userId)
+        .query(String.class)
+        .single();
+  }
+
   /** How many notes this person wrote in the last hour. */
   public int lastHour(UUID userId) {
     return jdbc.sql(

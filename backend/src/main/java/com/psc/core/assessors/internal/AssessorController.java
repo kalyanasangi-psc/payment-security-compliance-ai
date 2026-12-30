@@ -31,7 +31,8 @@ import tools.jackson.databind.JsonNode;
 class AssessorController {
 
   /** Body of declareIndependence. */
-  record DeclarationRequest(@NotNull Integer declarationVersion) {}
+  record DeclarationRequest(
+      @NotNull Integer declarationVersion, @NotNull Integer assessmentVersionNo) {}
 
   /** Body of addAssessorNote. */
   record NewNote(
@@ -61,7 +62,8 @@ class AssessorController {
   @Transactional
   public StandingView declareIndependence(
       @PathVariable UUID assessmentId, @RequestBody JsonNode raw) {
-    service.declare(assessmentId, bodies.bind(raw, DeclarationRequest.class).declarationVersion());
+    DeclarationRequest body = bodies.bind(raw, DeclarationRequest.class);
+    service.declare(assessmentId, body.declarationVersion(), body.assessmentVersionNo());
     return service.standing(assessmentId);
   }
 

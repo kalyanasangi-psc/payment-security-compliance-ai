@@ -4289,6 +4289,7 @@ export interface components {
             } | null;
             declarationText: string;
             declarationVersion: number;
+            assessmentVersionNo: number;
             /** Format: date-time */
             declaredAt: string | null;
             /** @description Requirements without a decided result */
@@ -8951,6 +8952,8 @@ export interface operations {
             content: {
                 "application/json": {
                     declarationVersion: number;
+                    /** @description The version the person was shown; another one is refused with 409 */
+                    assessmentVersionNo: number;
                 };
             };
         };
