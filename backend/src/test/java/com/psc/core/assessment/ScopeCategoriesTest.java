@@ -367,7 +367,7 @@ class ScopeCategoriesTest extends IntegrationTest {
           "SET category = NULL WHERE component_ref = 'a-vault'",
           "SET category = 'core' WHERE component_ref = 'a-vault'"
         }) {
-      assertThatThrownBy(() -> asOwner("UPDATE psc.scope_decision " + change))
+      assertThatThrownBy(() -> asAdmin("UPDATE psc.scope_decision " + change))
           .as(change)
           .hasMessageContaining("scope_decision_immutable");
     }
@@ -380,9 +380,17 @@ class ScopeCategoriesTest extends IntegrationTest {
                     + " AND tenant_id = ?",
                 world.tenant.id()))
         .isEqualTo(1);
+    // The platform's own role would see no company and count 0; the guide's first line prevents it.
+    try (Connection c = Fixtures.asOwner();
+        var s = c.createStatement()) {
+      s.execute("SET row_security = off");
+      assertThatThrownBy(() ->
+              s.executeQuery("SELECT count(*) FROM psc.scope_decision WHERE category IS NULL"))
+          .hasMessageContaining("row-level security");
+    }
   }
 
-  private void asOwner(String update) throws Exception {
+  private void asAdmin(String update) throws Exception {
     try (Connection c = Fixtures.superuser();
         PreparedStatement s =
             c.prepareStatement(update + " AND tenant_id = '" + world.tenant.id() + "'")) {

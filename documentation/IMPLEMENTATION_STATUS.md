@@ -29,6 +29,8 @@
 | History | No row was rewritten. Earlier decisions keep value, words and approval; finished reports do not change |
 | Interrupted runs | A run of the earlier graph version ends with its own reason instead of hanging; its proposals stay |
 | Rollback | The earlier program was run on V41: safe while no decision without a category exists, otherwise only a new version (`operations/SCOPE_CATEGORIES_ROLLBACK.md`) |
+| Security review | No critical or high finding. Both others fixed: the rollback query could have counted 0 for a role that sees one company only (medium); the thread of an ended run stayed open in the AI service (low) |
+| Deliberate faults | Eight, each turned a test red |
 | Limits | Shown with invented standards only. For a pack version without a category for exclusions (`sds-1` 0.7.0) the AI proposes none; people can |
 | **Next** | A5, or what the acceptance test finds (A4). M8 (AWS) stays paused |
 

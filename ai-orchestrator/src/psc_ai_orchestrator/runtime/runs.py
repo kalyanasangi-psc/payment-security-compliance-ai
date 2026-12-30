@@ -334,6 +334,13 @@ class RunManager:
                     return ended
                 info = self._saver.thread(thread_id)
                 spec = GRAPHS.get((info.graph, info.graph_version)) if info is not None else None
+                if info is not None and spec is None:
+                    # Begun with a graph version this program no longer has (ADR-0033 amendment 6):
+                    # nothing of it runs here, and closing the thread fences out any older process.
+                    self._tokens.drop(thread_id)
+                    self._saver.close_thread(thread_id)
+                    _LOG.info("run cancel of an earlier graph version thread=%s", thread_id)
+                    return CancelledThread(thread_id)
                 if info is None or spec is None:
                     # Unknown thread: a no-op success (§5) that a later start cannot get past.
                     self._tokens.drop(thread_id)

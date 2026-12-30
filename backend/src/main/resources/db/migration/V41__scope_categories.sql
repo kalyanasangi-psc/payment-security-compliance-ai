@@ -6,7 +6,8 @@
 --   * A decision keeps its category for ever, also "none" (the earlier trigger did not see a change from or to null).
 --
 -- Rollback (forward-only): an earlier program runs with this file. Its reports fail for a decision without a category,
--- so going back is safe only while this returns 0: SELECT count(*) FROM psc.scope_decision WHERE category IS NULL;
+-- so going back is safe only while this returns 0, asked by an administrator outside row-level security:
+--   SET row_security = off; SELECT count(*) FROM psc.scope_decision WHERE category IS NULL;
 -- Otherwise the fault is repaired in a new version. Decisions are never rewritten
 -- (documentation/operations/SCOPE_CATEGORIES_ROLLBACK.md).
 
