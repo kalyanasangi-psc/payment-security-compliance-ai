@@ -675,20 +675,6 @@ public class StatusStore {
         .toList();
   }
 
-  /** Whether a person said last, with a reason, that the evidence is missing. */
-  public boolean missingExplained(UUID versionId, String requirementId) {
-    return jdbc.sql(
-            "SELECT coalesce("
-                + WHY_MISSING
-                + ", '') FROM requirement_status s WHERE s.version_id = :v AND s.requirement_id = :r")
-        .param("v", versionId)
-        .param("r", requirementId)
-        .query(String.class)
-        .optional()
-        .filter(Reasons::visible)
-        .isPresent();
-  }
-
   public List<String> undetermined(UUID versionId, int limit) {
     return jdbc.sql(
             "SELECT requirement_id FROM requirement_status WHERE version_id = :v"

@@ -241,12 +241,11 @@ public class TransitionService implements RulePreviews {
             && proposal.source() == Source.HUMAN
             && CONFIRMED_BY_REPEATING.contains(proposal.value())
             && !store.statedByPerson(version.versionId(), requirementId);
-    // Who said "missing" without a visible reason, as was possible before, can add one.
+    // Saying again that the evidence is missing gives the reason that an older record may lack.
     boolean explains =
         dimension == Dimension.EVIDENCE_VALIDATION
             && proposal.source() == Source.HUMAN
-            && "missing".equals(proposal.value())
-            && !store.missingExplained(version.versionId(), requirementId);
+            && "missing".equals(proposal.value());
     if (proposal.value().equals(current.value(dimension))
         && !onNewEvidence
         && !confirms

@@ -14,7 +14,6 @@ import com.psc.core.support.Fixtures;
 import com.psc.core.support.IntegrationTest;
 import com.psc.core.support.Json;
 import com.psc.core.support.OpenApiSchemas;
-import com.psc.core.support.Passkey;
 import java.net.http.HttpResponse;
 import java.nio.file.Path;
 import java.util.List;
@@ -171,12 +170,13 @@ class AssessmentStepChecksTest extends IntegrationTest {
       said("human", nothing);
       stopped("validation", "LIFECYCLE_EVIDENCE_NOT_REQUESTED");
     }
-    // The way on is to say the same again with a reason, once.
+    // The way on is to say the same again with a reason. Other judgements cannot be repeated.
     ok(propose(world.assessor, id, "SDS-1.2", "evidenceValidation", "missing", "No record"));
-    var again = propose(world.assessor, id, "SDS-1.2", "evidenceValidation", "missing", "Again");
+    assertThat(blocking("validation")).isEmpty();
+    ok(propose(world.assessor, id, "SDS-1.1", "evidenceValidation", "outdated", "From 2019"));
+    var again = propose(world.assessor, id, "SDS-1.1", "evidenceValidation", "outdated", "Again");
     assertThat(again.statusCode()).isEqualTo(409);
-    assertThat(Passkey.json().readTree(again.body()).path("code").asString())
-        .isEqualTo("NO_CHANGE");
+    assertThat(again.body()).contains("NO_CHANGE");
     move(world.manager, id, "validation");
   }
 

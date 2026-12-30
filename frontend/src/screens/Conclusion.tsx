@@ -92,15 +92,6 @@ const JUDGEMENTS = {
   },
 } as const;
 
-/** A reason that shows something; Core has the same rule (`Reasons`). */
-const VISIBLE = /[^\s\p{C}\p{Z}\p{Mn}\u115f\u1160\u3164\uffa0\u2800]/u;
-
-/** An older record may say "missing" without the reason that the step to the validation needs. */
-const unexplained = (detail: Detail) => {
-  const last = detail.proposals.find((p) => p.dimension === "evidenceValidation");
-  return !(last?.source === "human" && last.proposedValue === "missing" && VISIBLE.test(last.rationale ?? ""));
-};
-
 /** A judgement with the evidence it rests on. The rules of the compliance pack may lower it. */
 export function Judgement(props: {
   dimension: keyof typeof JUDGEMENTS;
@@ -124,7 +115,8 @@ export function Judgement(props: {
   // Nobody can accept that evidence is missing, so an assessor decides it by saying the same.
   const again =
     (dimension === "finding" && ["insufficient_evidence", "missing_evidence"].includes(now)) ||
-    (dimension === "evidenceValidation" && now === "missing" && unexplained(detail));
+    // Also with a better reason; an older record may lack one, and the step to the validation needs it.
+    (dimension === "evidenceValidation" && now === "missing");
   const options = offered.filter((v) => v !== now || again);
   if (options.length === 0) return null;
   const items = evidence.status === "ready" ? evidence.data.items : [];
