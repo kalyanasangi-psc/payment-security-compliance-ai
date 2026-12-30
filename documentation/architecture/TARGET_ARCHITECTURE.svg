@@ -1,7 +1,7 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 360 897" width="100%" role="img" aria-labelledby="t d" font-family="-apple-system, &quot;system-ui&quot;, &quot;Segoe UI&quot;, sans-serif" font-weight="430" fill="currentColor" style="color:rgb(26, 28, 31)">
 <title id="t">Target architecture, reconciled with the approved decisions</title>
 <desc id="d">Reconciled from "Consolidated target architecture.svg". Shows the target, not what is built: data-aitm names the rows of documentation/review/ARCHITECTURE_CONFORMANCE_MATRIX.csv.</desc>
-<rect x="5" y="5" width="350" height="35" rx="5" stroke="#64748b" fill="#64748b" fill-opacity=".08"/>
+<rect x="5" y="5" width="350" height="35" rx="5" stroke="#64748b" fill="#64748b" fill-opacity=".08" data-frame="title"/>
 <text x="180" y="19" font-size="11.5" font-weight="bold" text-anchor="middle" fill="currentColor">Payment Security &amp; Compliance AI Platform</text>
 <text x="180" y="32" font-size="9.5" text-anchor="middle" fill="currentColor">Enterprise Multi-Tenant Central SaaS</text>
 <rect x="5" y="50" width="114" height="25" rx="3" stroke="#64748b" fill="#64748b" fill-opacity=".05" data-aitm="UI-01"/>
@@ -46,7 +46,7 @@
 <text x="265.0" y="268" font-size="9" text-anchor="middle" fill="currentColor">Compliance Reporting</text>
 <rect x="12" y="275" width="336" height="15" rx="3" stroke="#64748b" fill="#64748b" fill-opacity=".05" data-aitm="AG-15"/>
 <text x="180.0" y="286" font-size="9" text-anchor="middle" fill="currentColor">Continuous Compliance</text>
-<rect x="5" y="311" width="350" height="84" rx="5" stroke="#64748b" fill="#64748b" fill-opacity=".06"/>
+<rect x="5" y="311" width="350" height="84" rx="5" stroke="#64748b" fill="#64748b" fill-opacity=".06" data-frame="compliance packs"/>
 <text x="180" y="327" font-size="11.5" font-weight="bold" text-anchor="middle" fill="currentColor">Pluggable Compliance Standard Packs</text>
 <rect x="12" y="336" width="166" height="15" rx="3" stroke="#64748b" fill="#64748b" fill-opacity=".05" data-aitm="PK-01"/>
 <text x="95.0" y="347" font-size="9.5" text-anchor="middle" fill="currentColor">PCI DSS</text>
@@ -63,7 +63,7 @@
 <rect x="5" y="405" width="350" height="30" rx="4" stroke="#64748b" fill="#64748b" fill-opacity=".07" data-aitm="PF-01 PF-02 PF-03 PF-04 PF-05"/>
 <text x="180" y="418" font-size="10.5" font-weight="bold" text-anchor="middle" fill="currentColor">Compliance Pack Framework &amp; SDK</text>
 <text x="180" y="429" font-size="8.5" text-anchor="middle" fill="currentColor">Registry · Rules · Versioning · Common Controls</text>
-<rect x="5" y="445" width="350" height="156" rx="5" stroke="#64748b" fill="#64748b" fill-opacity=".035"/>
+<rect x="5" y="445" width="350" height="156" rx="5" stroke="#64748b" fill="#64748b" fill-opacity=".035" data-frame="product engines"/>
 <text x="180" y="460" font-size="11.5" font-weight="bold" text-anchor="middle" fill="currentColor">Reusable Product Engines</text>
 <rect x="12" y="468" width="166" height="15" rx="3" stroke="#64748b" fill="#64748b" fill-opacity=".05" data-aitm="EN-01"/>
 <text x="95.0" y="479" font-size="8.6" text-anchor="middle" fill="currentColor">Architecture Intelligence</text>

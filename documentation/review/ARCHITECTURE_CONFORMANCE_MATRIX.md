@@ -92,7 +92,7 @@ Z3 (stricter limits for archives) is not a deviation of the architecture, but is
 ## 6. How this was made
 
 - From the coverage assessment of the same day, whose findings were checked in the code, and from a comparison of the diagram with the Reference Architecture, HLD, LLD, security architecture and ADRs.
-- **Codex checked all 113 rows against the code on 2026-12-30.** In the first round it agreed with 65 and disputed 48. Most disputes were right: "verified" fell from 13 to 6 elements, three requirements went back to "partly", and backlog item A5 was added. In the second round it agreed with 42 of these 48 and disputed 6, which were corrected too. The column `codex_review` holds its last word on each row; "not reviewed" there means changed since.
+- **Codex checked all 113 rows against the code on 2026-12-30.** In the first round it agreed with 65 and disputed 48. Most disputes were right: "verified" fell from 13 to 6 elements, three requirements went back to "partly", and backlog item A5 was added. In the second round it agreed with 42 of these 48 and disputed 6, which were corrected too; in the third it agreed with those, so that it now agrees with every row. The column `codex_review` holds its last word on each row; "not reviewed" there means changed since.
 - One dispute was not taken over: that the AI looks at applicability before scope (FL-01). LLD §5.3 describes this order.
 - No tests were run for it. The last full run was the one for A2 (PR #107).
 - Rows describe elements, not every class. Finer rows are added when somebody works on them.

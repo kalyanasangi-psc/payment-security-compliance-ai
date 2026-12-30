@@ -98,7 +98,12 @@ def problems(matrix: list[dict[str, str]]) -> list[str]:
             not absent and r["conformance"] == "not_built"
         ):
             bad("conformance does not fit the status")
-    labels = re.findall(r'data-aitm="([^"]+)"', DIAGRAM.read_text(encoding="utf-8"))
+    diagram = DIAGRAM.read_text(encoding="utf-8")
+    for shape in re.findall(r"<(?:rect|circle|ellipse|polygon)\b[^>]*>", diagram):
+        # A frame only groups boxes; everything else that is drawn is an element.
+        if not re.search(r'\bdata-(?:aitm|frame)="[^"\s][^"]*"', shape):
+            found.append(f"the diagram has a box without data-aitm: {shape[:60]}")
+    labels = re.findall(r'data-aitm="([^"]+)"', diagram)
     drawn = {i for label in labels for i in label.split()}
     found += [f"{i}: is in the diagram but has no row" for i in sorted(drawn - set(ids))]
     must = {i for i in ids if i[:2] in ("UI", "EN", "AG", "PK")}
