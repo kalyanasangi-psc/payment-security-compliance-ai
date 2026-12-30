@@ -513,9 +513,10 @@ for ECS in the core VPC, three zones each), and about 0.09 USD per hour of a run
    is distribution and needs a new review.
 
 **Residuals.**
-- **No findings does not mean no weaknesses.** For Alpine the scanner knows only those with a fix. Known without one: CVE-2026-137992 in `libexpat` up to
-  2.11.0, about attribute declarations. They need a DOCTYPE, where our parser stops; the child's limits are the second line. Every change of
-  the lock file includes a look for others by hand.
+- **No findings does not mean no weaknesses.** For Alpine the scanner knows only those with a fix. Known without one, all in `libexpat` up to
+  2.11.0: CVE-2026-137992, CVE-2026-141595 (slow attribute declarations) and CVE-2026-154165 (a write outside its memory) need a DOCTYPE,
+  where our parser stops; CVE-2026-141596 needs a program that pauses the parser, and CVE-2026-137951 an unusual build. The child's limits
+  are the second line. Every change of the lock file includes a look for others by hand (last on 2026-12-30, with `musl` 1.2.6-r9).
 - **Not proven on Fargate:** that `/work` gets its owner together with a read-only file system, and Alpine's name lookup behind the DNS Firewall.
 - **Not reproducible bit for bit,** because old packages disappear. Digest and SBOM say what was built.
 - **What the check proves.** Since 2026-12-26 the repository holds the hash of the package list for both architectures (`packages.sha256`), with every file's
