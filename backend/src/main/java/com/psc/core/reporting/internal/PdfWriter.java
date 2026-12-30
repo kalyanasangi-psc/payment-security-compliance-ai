@@ -175,12 +175,7 @@ final class PdfWriter {
     fields(c.about());
     fields(
         List.of(
-            new Field(
-                "approval",
-                "Review of this report",
-                p.approvedBy() == null
-                    ? "Not reviewed by a second person"
-                    : "Reviewed by " + p.approvedBy() + " on " + p.approvedAt().toLocalDate()),
+            new Field("approval", "Review of this report", p.review()),
             new Field("sha256", "Checksum of the content", p.sha256())));
     heading("Limitations");
     for (String limitation : c.limitations()) {
@@ -196,8 +191,8 @@ final class PdfWriter {
     stream.close();
     frame(p);
     var information = document.getDocumentInformation();
-    information.setTitle(p.label().text() + ": " + c.title());
-    information.setSubject(ReportLabel.STATEMENT);
+    information.setTitle(p.heading() + ": " + c.title());
+    information.setSubject(p.statement());
   }
 
   private void section(Section s) throws IOException {
@@ -338,10 +333,14 @@ final class PdfWriter {
       try (PDPageContentStream s =
           new PDPageContentStream(document, document.getPage(i), AppendMode.APPEND, true, true)) {
         float top = PDRectangle.A4.getHeight() - 40;
-        draw(s, bold, 10, MARGIN, top, p.label().text());
+        draw(s, bold, 10, MARGIN, top, p.heading());
         draw(s, regular, SMALL, MARGIN, top - 13, p.content().title());
         draw(s, regular, 8, MARGIN, 40, ReportLabel.STATEMENT);
-        draw(s, regular, 8, MARGIN, 28, "Page " + (i + 1) + " of " + pages);
+        boolean sample = !p.statement().equals(ReportLabel.STATEMENT);
+        if (sample) {
+          draw(s, regular, 8, MARGIN, 30, ReportLabel.SAMPLE.strip());
+        }
+        draw(s, regular, 8, MARGIN, sample ? 20 : 28, "Page " + (i + 1) + " of " + pages);
       }
     }
   }

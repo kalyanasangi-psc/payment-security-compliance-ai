@@ -2,10 +2,13 @@ package com.psc.core.admin.internal;
 
 import com.psc.core.admin.internal.persistence.AdminRequestStore;
 import com.psc.core.admin.internal.persistence.AdminRequestStore.Request;
+import com.psc.core.assessors.AssessorQualifications;
 import com.psc.core.audit.AuditLog;
 import com.psc.core.audit.AuditOutcome;
+import com.psc.core.commercial.PlanAdministration;
 import com.psc.core.identityaccess.OperatorStepUp;
 import com.psc.core.packregistry.PackAdministration;
+import com.psc.core.shared.dlp.DlpRuleset;
 import com.psc.core.shared.security.OperatorContext;
 import com.psc.core.shared.security.OperatorContextHolder;
 import com.psc.core.shared.security.OperatorRole;
@@ -14,14 +17,19 @@ import com.psc.core.tenancy.TenantProvisioning;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
+import java.time.LocalDate;
+import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collection;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.TreeSet;
@@ -47,6 +55,8 @@ class AdminRequests {
     PACK_WITHDRAW(OperatorRole.PACK_OPERATOR),
     TENANT_PROVISION(OperatorRole.TENANT_OPERATOR),
     IDP_DOMAINS_CHANGE(OperatorRole.TENANT_OPERATOR),
+    ASSESSOR_QUALIFICATION(OperatorRole.TENANT_OPERATOR),
+    PLAN_ASSIGNMENT(OperatorRole.TENANT_OPERATOR),
     OPERATOR_CREDENTIAL_RESET(OperatorRole.PLATFORM_ADMIN),
     /** Requested by the pending operator itself; decided by an active platform_admin (H1). */
     OPERATOR_ACTIVATION(OperatorRole.PLATFORM_ADMIN);
@@ -69,6 +79,12 @@ class AdminRequests {
   /** Request field holding the requester's identities (internal: not in the summary). */
   static final String REQUESTER_IDS = "requesterIdentities";
 
+  /** Fields an operator types freely; checksums and names are checked by their own rules. */
+  private static final List<String> FREE_TEXT =
+      List.of("qualification", "evidenceNote", "domainEvidence", "reason");
+
+  private static final int MAX_QUALIFIED_YEARS = 3;
+
   private static final Pattern DOMAIN =
       Pattern.compile("^(?=.{1,253}$)([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.)+[a-z]{2,63}$");
   private static final Pattern EMAIL =
@@ -78,6 +94,8 @@ class AdminRequests {
   private final AdminRequestStore store;
   private final PackAdministration packs;
   private final TenantProvisioning tenants;
+  private final AssessorQualifications assessors;
+  private final PlanAdministration plans;
   private final OperatorStepUp operators;
   private final AuditLog audit;
   private final JsonMapper json;
@@ -87,6 +105,8 @@ class AdminRequests {
       AdminRequestStore store,
       PackAdministration packs,
       TenantProvisioning tenants,
+      AssessorQualifications assessors,
+      PlanAdministration plans,
       OperatorStepUp operators,
       AuditLog audit,
       JsonMapper json,
@@ -95,6 +115,8 @@ class AdminRequests {
     this.store = store;
     this.packs = packs;
     this.tenants = tenants;
+    this.assessors = assessors;
+    this.plans = plans;
     this.operators = operators;
     this.audit = audit;
     this.json = json;
@@ -106,6 +128,7 @@ class AdminRequests {
     // Any pending operator may ask for its own activation; other kinds need the kind's role.
     OperatorContext op =
         kind == Kind.OPERATOR_ACTIVATION ? OperatorContextHolder.require() : requireRole(kind);
+    requireClean(FREE_TEXT.stream().map(fields::get).filter(Objects::nonNull).toList());
     validate(kind, fields, op);
     Map<String, Object> payload = new LinkedHashMap<>(fields);
     payload.put(REQUESTER_IDS, new ArrayList<>(new TreeSet<>(op.identities())));
@@ -142,6 +165,9 @@ class AdminRequests {
   Map<String, Object> decide(
       UUID requestId, boolean approve, String rationale, Map<String, String> stepUpEvidence) {
     OperatorContext op = OperatorContextHolder.require();
+    if (rationale != null) {
+      requireClean(List.of(rationale));
+    }
     String[] closed = {null};
     boolean completed = false;
     Request decided;
@@ -165,6 +191,37 @@ class AdminRequests {
       throw ApiException.conflict(closed[0], "The request is no longer pending");
     }
     return view(decided);
+  }
+
+  /** Takes a qualification away; recorded in the same transaction. */
+  void withdrawQualification(UUID qualificationId, String reason) {
+    OperatorContext op = OperatorContextHolder.require();
+    requireClean(List.of(reason));
+    store.inTransaction(tx -> {
+      if (!assessors.withdraw(qualificationId, op.operatorId(), reason)) {
+        throw ApiException.notFound();
+      }
+      audit.recordAdmin(
+          "adminWithdrawAssessorVerification",
+          AuditOutcome.SUCCESS,
+          Map.of(
+              "operator", op.operatorId().toString(),
+              "qualificationId", qualificationId.toString()));
+      return null;
+    });
+  }
+
+  private static boolean hasEmail(Set<String> identities) {
+    return identities.stream().anyMatch(i -> i.startsWith("email:"));
+  }
+
+  /** What operators type is stored for good, so card data and secrets are refused before. */
+  private static void requireClean(Collection<?> values) {
+    for (Object value : values) {
+      if (value instanceof String text && !DlpRuleset.packaged().clean(text).equals(text)) {
+        throw refused("PROHIBITED_CONTENT", "The text contains data that must not be stored");
+      }
+    }
   }
 
   private Request decideInTransaction(
@@ -198,6 +255,16 @@ class AdminRequests {
       if (kind == Kind.OPERATOR_CREDENTIAL_RESET
           && op.operatorId().toString().equals(payload.path("operatorId").asString())) {
         throw sod("An operator cannot approve the reset of their own keys");
+      }
+      List<Set<String>> actors = actors(payload, op);
+      boolean twoPeople = Set.of(Kind.ASSESSOR_QUALIFICATION, Kind.PLAN_ASSIGNMENT).contains(kind);
+      if (twoPeople && !actors.stream().allMatch(AdminRequests::hasEmail)) {
+        // Without a verified address nobody can tell whether these are two people.
+        throw ApiException.forbidden(
+            "SOD_UNVERIFIABLE", "Both operators need a verified email address for this");
+      }
+      if (twoPeople && !Collections.disjoint(actors.get(0), actors.get(1))) {
+        throw sod("Two different people decide this, not two accounts of one person");
       }
       if (!approve) {
         tx.decide(r.id(), "rejected", op.operatorId(), rationale, null);
@@ -314,6 +381,37 @@ class AdminRequests {
         }
         yield Map.of("changed", true);
       }
+      case ASSESSOR_QUALIFICATION -> {
+        UUID user = UUID.fromString(p.path("userId").asString());
+        if (assessors
+                .refusal(
+                    user,
+                    p.path("packId").asString(),
+                    p.path("sample").asBoolean(),
+                    List.of(requestedBy, op.operatorId()))
+                .isPresent()
+            || LocalDate.parse(p.path("verifiedUntil").asString())
+                .isBefore(LocalDate.now(ZoneOffset.UTC))) {
+          throw new PackAdministration.Refused(
+              "QUALIFICATION_STALE", "the person, the standard or the end date no longer fits");
+        }
+        UUID id = assessors.record(requestId, op.operatorId(), rationale);
+        yield Map.of("qualificationId", id.toString());
+      }
+      case PLAN_ASSIGNMENT -> {
+        String reason =
+            plans.refusal(
+                UUID.fromString(p.path("tenantId").asString()),
+                p.path("planId").asString(),
+                p.path("planVersion").asInt(),
+                p.path("trial").asBoolean(),
+                p.hasNonNull("endsOn") ? LocalDate.parse(p.path("endsOn").asString()) : null);
+        if (reason != null) {
+          throw new PackAdministration.Refused(reason, "the plan cannot be assigned");
+        }
+        UUID id = plans.assign(requestId, op.operatorId(), rationale);
+        yield Map.of("subscriptionId", id.toString());
+      }
       case OPERATOR_CREDENTIAL_RESET -> {
         int revoked = operators.resetCredentials(UUID.fromString(p.path("operatorId").asString()));
         yield Map.of("revokedCredentials", revoked);
@@ -399,6 +497,40 @@ class AdminRequests {
         inUse(
             tenants.domainsInUse(
                 verified, UUID.fromString((String) f.get("tenantId")), (String) f.get("idpKey")));
+      }
+      case ASSESSOR_QUALIFICATION -> {
+        LocalDate until = LocalDate.parse((String) f.get("verifiedUntil"));
+        LocalDate today = LocalDate.now(ZoneOffset.UTC);
+        if (until.isBefore(today) || until.isAfter(today.plusYears(MAX_QUALIFIED_YEARS))) {
+          throw refused(
+              "INVALID_END",
+              "A qualification is recorded for at most " + MAX_QUALIFIED_YEARS + " years");
+        }
+        Optional<String> reason =
+            assessors.refusal(
+                UUID.fromString((String) f.get("userId")),
+                (String) f.get("packId"),
+                (Boolean) f.get("sample"),
+                List.of(op.operatorId()));
+        if (reason.isPresent()) {
+          throw refused(reason.get(), "The qualification cannot be recorded: " + reason.get());
+        }
+        if (!assessors.mayBePrinted((String) f.get("qualification"))) {
+          throw refused("RESTRICTED_WORDING", "The qualification uses words a report must not");
+        }
+      }
+      case PLAN_ASSIGNMENT -> {
+        String ends = (String) f.get("endsOn");
+        String reason =
+            plans.refusal(
+                UUID.fromString((String) f.get("tenantId")),
+                (String) f.get("planId"),
+                (Integer) f.get("planVersion"),
+                (Boolean) f.get("trial"),
+                ends == null ? null : LocalDate.parse(ends));
+        if (reason != null) {
+          throw refused(reason, "The plan cannot be assigned: " + reason);
+        }
       }
       case OPERATOR_CREDENTIAL_RESET -> {
         UUID target = UUID.fromString((String) f.get("operatorId"));

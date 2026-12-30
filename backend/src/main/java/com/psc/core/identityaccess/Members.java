@@ -1,6 +1,8 @@
 package com.psc.core.identityaccess;
 
 import com.psc.core.shared.security.Role;
+import com.psc.core.shared.security.TenantContext;
+import com.psc.core.shared.web.ApiException;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -11,15 +13,36 @@ import java.util.UUID;
 public interface Members {
 
   /** An active membership of a user in the active tenant. */
-  record Member(UUID userId, Set<Role> roles, boolean tenantWide, Set<UUID> productIds) {
+  record Member(
+      UUID userId,
+      Set<Role> roles,
+      boolean tenantWide,
+      Set<UUID> productIds,
+      Set<UUID> assessmentIds) {
 
     public Member {
       roles = Set.copyOf(roles);
       productIds = Set.copyOf(productIds);
+      assessmentIds = Set.copyOf(assessmentIds);
+    }
+
+    /** The signed-in member. */
+    public static Member of(TenantContext context) {
+      return new Member(
+          context.userId().orElseThrow(ApiException::unauthorized),
+          context.roles(),
+          context.tenantWide(),
+          context.productScope(),
+          context.assessmentScope());
     }
 
     public boolean canAccessProduct(UUID productId) {
       return tenantWide || productIds.contains(productId);
+    }
+
+    /** Also for somebody limited to single assessments, for one of theirs. */
+    public boolean canAccess(UUID productId, UUID assessmentId) {
+      return canAccessProduct(productId) || assessmentIds.contains(assessmentId);
     }
   }
 
@@ -28,6 +51,9 @@ public interface Members {
 
   /** The active members with one of the roles and access to the product, by email. */
   List<Contact> activeContacts(UUID productId, Set<Role> roles);
+
+  /** The same, and whoever is limited to single assessments with this one among them. */
+  List<Contact> activeContacts(UUID productId, UUID assessmentId, Set<Role> roles);
 
   /**
    * The addresses of these users, for showing who did something. A user the active tenant does not

@@ -55,7 +55,10 @@ class RecordingEventConsumer implements EventConsumer {
           "quota.level_reached",
           "connection.paused",
           "assessment.watch_due",
-          "assessment.look_again");
+          "assessment.look_again",
+          "assessor_note.added",
+          "plan.assigned",
+          "statement.due");
 
   /** Failures still to inject, per event id. */
   static final Map<UUID, Integer> FAIL_TIMES = new ConcurrentHashMap<>();

@@ -50,11 +50,28 @@ export function member(...roles: string[]) {
     "GET /me/memberships": {
       json: [
         { membershipId: "m-0", tenantName: "Other company", kind: "partner", roles: ["org_admin"], validTo: null, active: false },
-        { membershipId: "m-1", tenantName: "Sample company", kind: "member", roles, validTo: null, active: true },
+        { membershipId: "m-1", tenantName: "Sample company", kind: "member", roles, validTo: null, active: true, singleAssessments: false },
       ],
     },
   };
 }
+
+/** An outside assessor whose access is limited to single assessments. */
+export const ASSIGNED = {
+  "GET /me/memberships": {
+    json: [
+      {
+        membershipId: "m-1",
+        tenantName: "Sample company",
+        kind: "external_assessor",
+        roles: ["external_assessor"],
+        validTo: "2027-02-01T12:00:00Z",
+        active: true,
+        singleAssessments: true,
+      },
+    ],
+  },
+};
 
 export const ORG = "0f000000-0000-4000-8000-000000000001";
 export const ASSESSMENT = {
@@ -162,6 +179,7 @@ export const LISTS = {
   "GET /assessments/a-1/scope-decisions": { json: [] },
   "GET /assessments/a-1/requirements?limit=200": { json: { items: [REQUIREMENT], nextCursor: null } },
   "GET /assessments/a-1/requirements/SDS-1.2/evidence": { json: { definitions: [], items: [] } },
+  "GET /assessments/a-1/assessor-notes?requirementId=SDS-1.2": { json: { items: [], nextCursor: null } },
   "GET /ai-status": { json: { mode: "off" } },
   "GET /assessments/a-1/requirements/SDS-1.2/ai-results": { json: { items: [] } },
   "GET /reviews": { json: { items: [], nextCursor: null } },

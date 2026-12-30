@@ -8,6 +8,7 @@ import { label } from "../ui/labels";
 import { Failure, Load, Reasons, ScreenTitle, SelectField, TextArea } from "../ui/parts";
 import { Acceptance, EvidenceOf, Judgement } from "./Conclusion";
 import { encodeId } from "./ids";
+import { NotesOf } from "./Notes";
 
 type Detail = Schemas["RequirementDetail"];
 type Verdict = Schemas["TransitionVerdict"];
@@ -125,6 +126,9 @@ export function Requirement() {
                 if (detail.status === "ready") detail.reload();
               }}
             />
+          )}
+          {may(membership, "listAssessorNotes") && (
+            <NotesOf assessmentId={id} requirementId={requirementId} />
           )}
           <Proposals detail={r} />
           <Changes detail={r} />

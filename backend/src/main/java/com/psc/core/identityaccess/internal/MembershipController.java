@@ -36,14 +36,18 @@ import tools.jackson.databind.JsonNode;
 @RequestMapping("/api/v1")
 class MembershipController {
 
-  /** OpenAPI {@code Membership}; {@code active} marks the one this session is using. */
+  /**
+   * OpenAPI {@code Membership}; {@code active} marks the one this session is using, and only of
+   * that one the scope is known here.
+   */
   record MembershipView(
       UUID membershipId,
       String tenantName,
       String kind,
       List<String> roles,
       OffsetDateTime validTo,
-      boolean active) {}
+      boolean active,
+      Boolean singleAssessments) {}
 
   private final IdentityRepository identities;
   private final MembershipGrants grants;
@@ -82,7 +86,8 @@ class MembershipController {
                 m.kind(),
                 m.roles(),
                 m.validTo(),
-                m.membershipId().equals(active)))
+                m.membershipId().equals(active),
+                m.membershipId().equals(active) ? context.limitedToAssessments() : null))
         .toList();
   }
 
@@ -114,6 +119,7 @@ class MembershipController {
                     m.validTo(),
                     keys.getOrDefault(m.userId(), 0),
                     m.productIds(),
+                    m.assessmentIds(),
                     m.ended(),
                     state(named.get(m.membershipId())),
                     named.containsKey(m.membershipId())
@@ -134,6 +140,7 @@ class MembershipController {
       OffsetDateTime validTo,
       int activeCredentials,
       List<UUID> productIds,
+      List<UUID> assessmentIds,
       boolean ended,
       String testingSignatory,
       boolean signatoryProposedByMe) {}
@@ -213,7 +220,8 @@ class MembershipController {
                 accepted.kind(),
                 accepted.roles(),
                 accepted.validTo(),
-                false));
+                false,
+                null));
   }
 
   /** The company's open invitations: addresses of people outside it, for administrators only. */

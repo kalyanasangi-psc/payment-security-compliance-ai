@@ -2,6 +2,8 @@ package com.psc.core.commercial.internal.persistence;
 
 import com.psc.core.shared.persistence.TenantJdbc;
 import com.psc.core.shared.security.TenantContextHolder;
+import java.sql.ResultSet;
+import java.sql.SQLException;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -15,11 +17,24 @@ public class QuotaStore {
   /** The requests of this minute, this one included. */
   public record Requests(long person, long company) {}
 
+  /** The company's own limits of requests a minute, or null with the base plan. */
+  public record RequestLimits(long person, long company) {}
+
+  public record Counted(Requests requests, RequestLimits limits) {}
+
   /** What was used in a month (UTC), as {@code 2026-12}. */
   public record Month(
       String month, long aiCostMicros, long aiTokens, long evidenceBytes, long assessments) {}
 
   private static final String REQUESTS = "requests";
+
+  private static final String MONTHS =
+      "SELECT to_char(occurred_at AT TIME ZONE 'UTC', 'YYYY-MM') AS month,"
+          + " coalesce(sum(quantity) FILTER (WHERE metric = 'ai_cost_micros'), 0) AS cost,"
+          + " coalesce(sum(quantity) FILTER (WHERE metric = 'ai_tokens'), 0) AS tokens,"
+          + " coalesce(sum(quantity) FILTER (WHERE metric = 'evidence_bytes'), 0) AS bytes,"
+          + " coalesce(sum(quantity) FILTER (WHERE metric = 'assessments'), 0) AS assessments"
+          + " FROM usage_record";
 
   private final TenantJdbc jdbc;
 
@@ -58,9 +73,17 @@ public class QuotaStore {
 
   /** Counts one request; its own short transaction. */
   @Transactional
-  public Requests countRequest(UUID userId) {
+  public Counted countRequest(UUID userId) {
+    RequestLimits limits =
+        jdbc.sql(
+                "SELECT p.requests_person, p.requests_company FROM subscription s"
+                    + " JOIN plan_version p ON p.id = s.plan_version_id ORDER BY s.seq DESC LIMIT 1")
+            .query((rs, n) ->
+                new RequestLimits(rs.getLong("requests_person"), rs.getLong("requests_company")))
+            .optional()
+            .orElse(null);
     long person = count(REQUESTS + ":" + userId);
-    return new Requests(person, count(REQUESTS));
+    return new Counted(new Requests(person, count(REQUESTS)), limits);
   }
 
   private long count(String key) {
@@ -76,24 +99,36 @@ public class QuotaStore {
         .single();
   }
 
+  /** One month, for example {@code 2026-12}; zeros without any use. */
+  public Month month(String month) {
+    return jdbc.sql(
+            MONTHS
+                + " WHERE occurred_at >= (CAST(:m AS date)::timestamp AT TIME ZONE 'UTC')"
+                + " AND occurred_at < ((CAST(:m AS date) + interval '1 month') AT TIME ZONE 'UTC')"
+                + " GROUP BY 1")
+        .param("m", month + "-01")
+        .query((rs, n) -> month(rs))
+        .optional()
+        .orElse(new Month(month, 0, 0, 0, 0));
+  }
+
   /** The last twelve months with any use, newest first. */
   public List<Month> months() {
     return jdbc.sql(
-            "SELECT to_char(occurred_at AT TIME ZONE 'UTC', 'YYYY-MM') AS month,"
-                + " coalesce(sum(quantity) FILTER (WHERE metric = 'ai_cost_micros'), 0) AS cost,"
-                + " coalesce(sum(quantity) FILTER (WHERE metric = 'ai_tokens'), 0) AS tokens,"
-                + " coalesce(sum(quantity) FILTER (WHERE metric = 'evidence_bytes'), 0) AS bytes,"
-                + " coalesce(sum(quantity) FILTER (WHERE metric = 'assessments'), 0) AS assessments"
-                + " FROM usage_record WHERE occurred_at > now() - interval '13 months'"
+            MONTHS
+                + " WHERE occurred_at > now() - interval '13 months'"
                 + " GROUP BY 1 ORDER BY 1 DESC LIMIT 12")
-        .query((rs, n) ->
-            new Month(
-                rs.getString("month"),
-                rs.getLong("cost"),
-                rs.getLong("tokens"),
-                rs.getLong("bytes"),
-                rs.getLong("assessments")))
+        .query((rs, n) -> month(rs))
         .list();
+  }
+
+  private static Month month(ResultSet rs) throws SQLException {
+    return new Month(
+        rs.getString("month"),
+        rs.getLong("cost"),
+        rs.getLong("tokens"),
+        rs.getLong("bytes"),
+        rs.getLong("assessments"));
   }
 
   private static UUID tenant() {

@@ -428,6 +428,7 @@ start() {
   say "Loading the sample data"
   sql <tools/local/seed.sql >/dev/null
   install_packs
+  sql <tools/local/operators.sql >/dev/null
   say "Starting the evidence service (the virus scanner needs up to two minutes)"
   wait_for "the virus scanner" 300 /dev/null docker exec "$NAME-clamav" clamdscan --ping 1
   mkdir -p "$STATE/evidence"

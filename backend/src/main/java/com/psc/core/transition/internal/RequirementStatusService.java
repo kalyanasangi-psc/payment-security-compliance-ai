@@ -45,6 +45,12 @@ class RequirementStatusService implements RequirementStatuses, Guardrails {
 
   @Override
   @Transactional(propagation = Propagation.MANDATORY)
+  public boolean tracks(UUID versionId, String requirementId) {
+    return store.read(versionId, requirementId).isPresent();
+  }
+
+  @Override
+  @Transactional(propagation = Propagation.MANDATORY)
   public Counts counts(UUID versionId) {
     return store.counts(versionId);
   }

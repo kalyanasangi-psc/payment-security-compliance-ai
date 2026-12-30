@@ -206,7 +206,10 @@ class SharedEvidenceService {
 
   List<SharedView> list(UUID assessmentId) {
     VersionContext version = EvidenceService.visible(versions.current(assessmentId).orElse(null));
+    boolean limited = TenantContextHolder.require().limitedToAssessments();
     return store.of(assessmentId, version.versionId(), me()).stream()
+        // Where else this assessment's evidence went is not theirs to know.
+        .filter(s -> !limited || s.assessmentId().equals(assessmentId))
         .map(s -> view(s, s.assessmentId().equals(assessmentId)))
         .toList();
   }
@@ -481,7 +484,11 @@ class SharedEvidenceService {
         s.fileName(),
         s.trustLevel(),
         s.acceptedAt().toInstant().toString(),
-        pinned(s.sourceVersionId()).map(p -> p.version().packId()).orElse(null),
+        // Whoever sees only this assessment does not learn which standards the company has beside
+        // it.
+        TenantContextHolder.require().limitedToAssessments()
+            ? null
+            : pinned(s.sourceVersionId()).map(p -> p.version().packId()).orElse(null),
         target.map(p -> p.version().packId()).orElse(null),
         s.definitionId(),
         // A list stays readable when the pack fails its check; its titles are then missing.

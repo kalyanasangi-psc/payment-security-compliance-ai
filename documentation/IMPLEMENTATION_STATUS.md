@@ -158,7 +158,21 @@ Pre-requisites still open: B-03 launch geography (needed for 1.7), ADR-0014 IaC 
 | Security review | `security-reviewer`, round 1: 0 critical, 2 high, 4 medium, 6 low. Round 2: all fixed, and 1 medium and 7 low new; fixed too, or decided in ADR-0035. Codex then looked at it in five rounds: 14 points, 5 of them serious, all real and fixed, 4 of them in the fixes of the rounds before. Among them: an acceptance is for one set of questions, a closed result stays whatever is withdrawn later, and the order under the locks decides |
 | Second reviewer | `AGENTS.md` holds the review rules for Codex, which the owner wants as an additional reviewer of pull requests. Its reviews are advice, no merge condition; the owner connects it on GitHub |
 | Limits | Invented standards prove the mechanism, not that real standards are mapped correctly. The library is not signed yet (before M8). One failing offer among several linked assessments, a changed value for two sets of questions, and more than 50 waiting files have no test of their own |
-| **Next** | Part 2: outside assessors and plans |
+| Merged | PR #103, `3610afb` |
+
+### Milestone M9 — Outside assessors and plans, part 2
+
+| Item | Result |
+|---|---|
+| Access to named assessments | Outside assessors can be limited to single assessments, with an end date (V40, ADR-0009 rev 5). Every call that is not on a fixed list refuses them; a test goes through the whole contract |
+| Qualification and sign-off | Two different operators record a qualification for one standard with an end date. With it, a declaration of independence and a passkey, the assessor signs off exactly the results a report shows (ADR-0025 amendment 6). A changed result ends it. Every report still says that it is no certification |
+| Decided results | “Insufficient” and “missing evidence” count for a sign-off only when a person said exactly that, on the evidence of today; not what the AI or a rule made of it |
+| Notes | Outside assessors and compliance managers write notes on requirements; they change no result |
+| Plans | Limits per plan, trials, booked standards and a monthly statement in whole cents (ADR-0026 amendment 2). An ended plan stops only something new. Two invented plans, no payments. Companies without a plan keep today's limits |
+| Tests | Core 1,195, portal 251, Python suites (1 skipped), pack toolkit, `packs`, `lint`, `sast`, `secrets`, `licences`, `docs-check` passed. `make local-check`: 233 checks, with invitation, notes, declaration, sign-off and the plan in the browser. The two small fixes after the last review were made after the full Core run and tested with the affected classes; CI runs everything again. Deliberate faults: 11, all noticed |
+| Security review | `security-reviewer`, round 1: 0 critical, 1 high (results only the AI set counted as decided), 5 medium, 9 low. Round 2: 0 critical, 0 high, 3 medium, 4 low, two of them rests of the first fixes. Codex, two rounds: 7 points. All fixed or decided in ADR-0025, except that two approvals of a trial at the same moment answer the second with an error. Two points of Codex were not taken over: `If-Match` for the sign-off (the checksum takes its place) and an idempotency key for the declaration (a repeatable PUT) |
+| Limits | Invented standards, qualifications, plans and prices. Operators have no web pages. The traceability matrix still shows the state of phase 0 for all requirements. What is not in M9 stands in the roadmap |
+| **Next** | M9 is complete. AI measurement once the owner's key is there; M8 (AWS) when the owner decides |
 
 ### Milestone M7 — Security testing, part 2 (running, stopping, results): **Merged 2026-12-30 (PR #102, `dab2756`)**
 

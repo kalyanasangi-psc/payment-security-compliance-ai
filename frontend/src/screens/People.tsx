@@ -10,7 +10,9 @@ import { encodeId } from "./ids";
 
 type Member = Schemas["TenantMember"];
 
-export function limitedTo(productIds: string[] | null | undefined): string {
+export function limitedTo(access: { productIds?: string[] | null; assessmentIds?: string[] | null }): string {
+  const { productIds, assessmentIds } = access;
+  if (assessmentIds) return assessmentIds.length === 1 ? "1 assessment" : `${String(assessmentIds.length)} assessments`;
   if (!productIds) return "All products";
   return productIds.length === 1 ? "1 product" : `${String(productIds.length)} products`;
 }
@@ -158,7 +160,7 @@ export function People() {
                         <p className="hint">Proposed to sign for security tests; a second administrator has to confirm</p>
                       )}
                     </td>
-                    <td>{limitedTo(m.productIds)}</td>
+                    <td>{limitedTo(m)}</td>
                     <td>{m.ended ? `Ended ${day(m.validTo)}` : day(m.validTo)}</td>
                     <td>{m.activeCredentials ?? 0}</td>
                     {admin && (
@@ -198,7 +200,7 @@ export function People() {
       </PagedList>
       {admin && (
         <p className="hint">
-          Roles and products of a person cannot be changed: withdraw the access and invite the person again.
+          Roles and access of a person cannot be changed: withdraw the access and invite the person again.
         </p>
       )}
     </>

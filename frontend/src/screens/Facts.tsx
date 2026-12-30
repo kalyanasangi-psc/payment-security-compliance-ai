@@ -50,7 +50,7 @@ export function Facts() {
       <Load of={facts}>
         {(data) => <Answers id={id} facts={data} answers={answers} changed={facts.reload} />}
       </Load>
-      {on && <ChatSection id={id} open={open} changed={facts.reload} />}
+      {on && !membership?.singleAssessments && <ChatSection id={id} open={open} changed={facts.reload} />}
       {on && open && may(membership, "startAgentRun") && (
         <section aria-labelledby="propose">
           <h2 id="propose">Scope and applicability</h2>

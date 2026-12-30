@@ -112,7 +112,9 @@ export function Judgement(props: {
   const doesNotApply = applicability === "not_applicable";
   if (!APPLIES.includes(applicability) && !(doesNotApply && dimension === "finding")) return null;
   const offered: readonly string[] = doesNotApply ? ["not_applicable"] : values;
-  const options = offered.filter((v) => v !== now);
+  // Nobody can accept that evidence is missing, so an assessor decides it by saying the same.
+  const again = dimension === "finding" && ["insufficient_evidence", "missing_evidence"].includes(now);
+  const options = offered.filter((v) => v !== now || again);
   if (options.length === 0) return null;
   const items = evidence.status === "ready" ? evidence.data.items : [];
   return (
@@ -129,7 +131,7 @@ export function Judgement(props: {
       <SelectField
         label={field}
         value={value}
-        options={options.map((v) => ({ value: v, text: label(v) }))}
+        options={options.map((v) => ({ value: v, text: v === now ? `${label(v)} (confirm)` : label(v) }))}
         onChange={setValue}
       />
       {!doesNotApply && items.length > 0 && (

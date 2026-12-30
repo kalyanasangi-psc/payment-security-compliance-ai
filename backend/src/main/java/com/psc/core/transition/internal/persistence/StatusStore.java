@@ -350,6 +350,16 @@ public class StatusStore {
           + "   AND h.decided_by IS NOT NULL AND h.withdrawn_at > p.created_at"
           + "   AND NOT h.after_closure))";
 
+  /** Whether the finding is exactly what a person said last, on the evidence of today (V40). */
+  public boolean statedByPerson(UUID versionId, String requirementId) {
+    return jdbc.sql("SELECT finding_stated_by_person(:t, :v, :r)")
+        .param("t", TenantContextHolder.require().tenantId())
+        .param("v", versionId)
+        .param("r", requirementId)
+        .query(Boolean.class)
+        .single();
+  }
+
   /** Whether the latest conclusion was made on evidence that no longer belongs to it. */
   public boolean restsOnLostEvidence(UUID versionId, String requirementId) {
     return jdbc.sql(

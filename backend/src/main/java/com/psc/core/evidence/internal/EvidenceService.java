@@ -445,7 +445,8 @@ class EvidenceService {
 
   /** Outside the caller's product scope or absent: 404. */
   static VersionContext visible(VersionContext version) {
-    if (version == null || !TenantContextHolder.require().canAccessProduct(version.productId())) {
+    if (version == null
+        || !TenantContextHolder.require().canAccess(version.productId(), version.assessmentId())) {
       throw ApiException.notFound();
     }
     return version;

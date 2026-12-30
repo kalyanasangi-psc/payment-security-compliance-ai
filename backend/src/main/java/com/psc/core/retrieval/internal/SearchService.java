@@ -147,7 +147,7 @@ class SearchService implements Retrieval {
   private VersionContext visible(UUID assessmentId) {
     return versions
         .current(assessmentId)
-        .filter(v -> TenantContextHolder.require().canAccessProduct(v.productId()))
+        .filter(v -> TenantContextHolder.require().canAccess(v.productId(), v.assessmentId()))
         .orElseThrow(ApiException::notFound);
   }
 }

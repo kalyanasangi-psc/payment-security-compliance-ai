@@ -22,7 +22,7 @@ class UsageConsumer implements EventConsumer {
 
   @Override
   public Set<String> eventTypes() {
-    return Set.of("agent_run.stopped", "evidence.updated", "assessment.created");
+    return Set.of("agent_run.stopped", "evidence.updated", "assessment.created", "plan.assigned");
   }
 
   @Override

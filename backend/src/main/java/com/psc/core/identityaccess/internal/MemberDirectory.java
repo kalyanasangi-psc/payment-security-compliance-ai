@@ -52,8 +52,15 @@ class MemberDirectory implements Members {
   @Override
   @Transactional(propagation = Propagation.MANDATORY)
   public List<Contact> activeContacts(UUID productId, Set<Role> roles) {
+    return activeContacts(productId, null, roles);
+  }
+
+  @Override
+  @Transactional(propagation = Propagation.MANDATORY)
+  public List<Contact> activeContacts(UUID productId, UUID assessmentId, Set<Role> roles) {
     return repository
-        .activeContacts(productId, roles.stream().map(Role::code).toArray(String[]::new))
+        .activeContacts(
+            productId, assessmentId, roles.stream().map(Role::code).toArray(String[]::new))
         .stream()
         .map(c -> new Contact(member(c.userId(), c.membership()), c.email()))
         .toList();
@@ -94,6 +101,7 @@ class MemberDirectory implements Members {
             .flatMap(Optional::stream)
             .collect(Collectors.toUnmodifiableSet()),
         m.tenantWide(),
-        m.productIds());
+        m.productIds(),
+        m.assessmentIds());
   }
 }

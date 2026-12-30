@@ -952,6 +952,91 @@ async function sharedOnce(manager, assessor) {
   expect(true, "and the result of the first standard stays as it is");
 }
 
+/** An outside assessor gets one of two linked assessments, and signs off exactly its results. */
+async function signedOff(browser, manager, admin) {
+  await press(admin, link(admin, "Administration"));
+  await press(admin, link(admin, "People"));
+  await press(admin, link(admin, "Invite somebody"));
+  await reach(admin, admin.getByLabel("Email address"));
+  await admin.keyboard.type("assessor@harbour.example.test");
+  await choose(admin, admin.getByLabel("Who is it?"), "External assessor");
+  await press(admin, admin.getByRole("checkbox", { name: "External assessor" }), "Space");
+  await type(admin, admin.getByLabel("Last day of access"), 30);
+  await admin.getByRole("radio", { name: "Only some assessments" }).check();
+  await press(admin, admin.getByRole("checkbox", { name: /^Check sds-1 / }), "Space");
+  await accessible(admin, "invite to one assessment");
+  await press(admin, button(admin, "Confirm with your passkey"));
+  await admin.getByRole("row", { name: /assessor@harbour/ }).getByText("1 assessment").waitFor();
+
+  const outside = await signIn(browser, "harbour", "assessor");
+  await addPasskey(outside);
+  await press(outside, link(outside, "My companies"));
+  await outside.getByText("1 assessment only").waitFor();
+  await press(outside, button(outside, "Confirm with your passkey"));
+  await outside.getByText(/You accepted the invitation/).waitFor();
+  await press(outside, outside.getByRole("button", { name: /^Go to Blue River/ }));
+  await press(outside, button(outside, "Confirm with your passkey"));
+  await outside.locator("header").getByText(/Blue River/).waitFor();
+  await link(outside, "Blue River Europe").click();
+  await link(outside, "Check sds-1").waitFor();
+  expect((await link(outside, "Check sds-2").count()) === 0, "an outside assessor sees the assigned assessment and not the linked one");
+  await openAssessment(outside);
+  await accessible(outside, "assigned assessment");
+  for (const tab of ["Facts", "Scope", "Requirements", "Notes", "Evidence requests", "Shared evidence", "Search", "Gaps", "Reports"]) {
+    await link(outside, tab).click();
+    await outside.getByRole("heading", { level: 1 }).waitFor();
+    await outside.waitForLoadState("networkidle");
+    if ((await outside.getByRole("alert").count()) > 0) throw new Error(`${tab} fails for an outside assessor`);
+  }
+  expect(true, "and opens every area shown to them");
+  await openAssessment(outside);
+  await press(outside, link(outside, "Requirements"));
+  await press(outside, outside.getByRole("link", { name: /SDS-1\.2/ }));
+  await choose(outside, outside.getByLabel("Kind of note"), "Observation");
+  await reach(outside, outside.getByLabel("Note", { exact: true }));
+  await outside.keyboard.type("The review covers the sample keys");
+  await accessible(outside, "requirement with notes");
+  await press(outside, button(outside, "Add the note"));
+  await outside.getByText("The note is saved.").waitFor();
+
+  await openAssessment(manager);
+  await press(manager, link(manager, "Notes"));
+  await manager.getByText("The review covers the sample keys").waitFor();
+  await accessible(manager, "notes");
+  await press(manager, link(manager, "Reports"));
+  await choose(manager, manager.getByLabel("Kind of report"), "Gap assessment: results of all requirements, gaps and evidence");
+  await press(manager, button(manager, "Create report"));
+  await manager.getByRole("heading", { level: 1, name: "Gap assessment" }).waitFor();
+  expect((await manager.getByRole("heading", { name: "Sign-off by a qualified assessor" }).count()) === 0, "nobody from the company can sign off");
+
+  await outside.goto(manager.url());
+  await outside.getByText("Your recorded qualification: Sample assessor of sds-1", { exact: false }).waitFor();
+  await press(outside, outside.getByRole("checkbox", { name: "I declare this for this assessment" }), "Space");
+  await accessible(outside, "declaration of independence");
+  await press(outside, button(outside, "Declare independence"));
+  await press(outside, button(outside, "Confirm with your passkey"));
+  await outside.getByText(/^Signed off by assessor@harbour/).waitFor();
+  await accessible(outside, "signed report");
+  await manager.reload();
+  await manager.getByText("Qualified-assessor-reviewed report.").waitFor();
+  await manager.getByText("The standard and the qualification are invented samples.").waitFor();
+  expect((await manager.getByText(/no certification/).count()) > 0, "a qualified, independent assessor signs off, and the report says that it is no certification");
+  const arrives = manager.waitForEvent("download");
+  await press(manager, link(manager, "Download JSON"));
+  const file = JSON.parse(await readFile(await (await arrives).path(), "utf8"));
+  expect(file.signOff?.sample === true && file.label === "qualified_assessor_reviewed", "the file carries the same label");
+  return outside;
+}
+
+/** What the company booked and what the month has cost; nothing is paid here. */
+async function plan(admin) {
+  await press(admin, link(admin, "Administration"));
+  await press(admin, link(admin, "Plan and statements"));
+  await admin.getByText("Business (sample)").first().waitFor();
+  await accessible(admin, "plan");
+  expect((await admin.getByText(/not an invoice/).count()) > 0, "the plan shows this month and that it is no invoice");
+}
+
 const browser = await chromium.launch({ channel: "chrome", headless: true });
 try {
   // The first sign-in turns the invitation into a membership, so that the person can be asked.
@@ -1016,6 +1101,8 @@ try {
   await manager.goto(requests);
   const { approvers, collector, report, testers } = await assessmentWork(browser, manager, contributor);
 
+  const outside = await signedOff(browser, manager, collector);
+  await plan(collector);
   await sharedOnce(manager, approvers[1]);
 
   const other = await signIn(browser, "cedar", "admin");
@@ -1038,7 +1125,7 @@ try {
   expect(answers.join() === "200,403", `nor any report or its file (company 1, company 2: ${answers.join()})`);
   await stopsEverything(testers[0]);
   const guest = await administered(browser, other);
-  const problems = [guest, ...testers, collector, contributor, manager, ...approvers].flatMap((page) => page.problems);
+  const problems = [guest, outside, ...testers, collector, contributor, manager, ...approvers].flatMap((page) => page.problems);
   expect(problems.length === 0, `no error in the browser's console ${problems.join("; ")}`);
 } catch (failure) {
   // The data is invented, so the pages may be shown.

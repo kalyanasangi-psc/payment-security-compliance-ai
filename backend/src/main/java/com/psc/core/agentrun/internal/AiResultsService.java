@@ -81,7 +81,7 @@ class AiResultsService implements AiSuggestions {
   Results ofRequirement(UUID assessmentId, String requirementId) {
     TenantContext me = TenantContextHolder.require();
     VersionContext version = versions.current(assessmentId).orElseThrow(ApiException::notFound);
-    if (!me.canAccessProduct(version.productId())
+    if (!me.canAccess(version.productId(), version.assessmentId())
         || !statuses.tracks(version.versionId(), requirementId)) {
       throw ApiException.notFound();
     }
@@ -108,7 +108,7 @@ class AiResultsService implements AiSuggestions {
     TenantContext me = TenantContextHolder.require();
     Suggestion s = store.lock(suggestionId).orElseThrow(ApiException::notFound);
     VersionContext version = versions.byId(s.versionId()).orElseThrow(ApiException::notFound);
-    if (!me.canAccessProduct(version.productId())) {
+    if (!me.canAccess(version.productId(), version.assessmentId())) {
       throw ApiException.notFound();
     }
     if (!me.hasAnyRole("measure".equals(s.kind()) ? PLANNERS : ASSESSORS)) {

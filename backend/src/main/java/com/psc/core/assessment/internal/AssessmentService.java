@@ -180,7 +180,12 @@ class AssessmentService {
   @Transactional(propagation = Propagation.MANDATORY)
   List<VersionRow> list(UUID after, int limit) {
     TenantContext context = TenantContextHolder.require();
-    return store.list(context.tenantWide(), List.copyOf(context.productScope()), after, limit);
+    return store.list(
+        context.tenantWide(),
+        List.copyOf(context.productScope()),
+        List.copyOf(context.assessmentScope()),
+        after,
+        limit);
   }
 
   /**
@@ -190,14 +195,20 @@ class AssessmentService {
   @Transactional(propagation = Propagation.MANDATORY)
   List<VersionRow> listOfOrganization(UUID organizationId, UUID after, int limit) {
     TenantContext context = TenantContextHolder.require();
-    List<UUID> visible =
-        products.productsOfOrganization(organizationId).orElseThrow(ApiException::notFound).stream()
-            .filter(context::canAccessProduct)
-            .toList();
+    Set<UUID> all =
+        products.productsOfOrganization(organizationId).orElseThrow(ApiException::notFound);
+    if (context.limitedToAssessments()) {
+      List<UUID> own = store.ofProducts(all, List.copyOf(context.assessmentScope()));
+      if (own.isEmpty()) {
+        throw ApiException.notFound();
+      }
+      return store.list(false, List.of(), own, after, limit);
+    }
+    List<UUID> visible = all.stream().filter(context::canAccessProduct).toList();
     if (visible.isEmpty() && !context.tenantWide()) {
       throw ApiException.notFound();
     }
-    return store.list(false, visible, after, limit);
+    return store.list(false, visible, List.of(), after, limit);
   }
 
   /** The export view of one version ({@code assessment.schema.json}). */
@@ -895,6 +906,7 @@ class AssessmentService {
     visible(assessmentId);
     VersionRow row = store.lockCurrent(assessmentId).orElseThrow(ApiException::notFound);
     requireText(reason);
+    quotas.requireActivePlan();
     PackVersion pinned = packs.version(row.packVersionId()).orElseThrow();
     requireEntitled(pinned.packId());
     PackVersion target = pinned;
@@ -972,6 +984,7 @@ class AssessmentService {
                     "PACK_VERSION_NOT_USABLE", "The target pack version is no longer usable"));
     requireEntitled(target.packId());
     String runtime = runtime(target);
+    quotas.requireActivePlan();
     if (row.immutable()) {
       quotas.require(Quota.ASSESSMENTS, 1); // a closed assessment is open again
     }
@@ -1058,7 +1071,7 @@ class AssessmentService {
   }
 
   private static void requireProduct(VersionRow row) {
-    if (!TenantContextHolder.require().canAccessProduct(row.productId())) {
+    if (!TenantContextHolder.require().canAccess(row.productId(), row.assessmentId())) {
       throw ApiException.notFound();
     }
   }

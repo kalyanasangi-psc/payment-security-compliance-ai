@@ -121,14 +121,10 @@ final class XlsxWriter {
 
   /** Every sheet says what it is, also when it is copied out of the file. */
   private static List<Row> heading(Printable p, String title) {
-    String approved =
-        p.approvedBy() == null
-            ? "Not reviewed by a second person"
-            : "Reviewed by " + p.approvedBy() + " on " + p.approvedAt().toLocalDate();
     return List.of(
-        new Row(true, List.of(p.label().text())),
-        new Row(false, List.of(ReportLabel.STATEMENT)),
-        new Row(false, List.of(approved)),
+        new Row(true, List.of(p.heading())),
+        new Row(false, List.of(p.statement())),
+        new Row(false, List.of(p.review())),
         new Row(false, List.of()),
         new Row(true, List.of(title)));
   }

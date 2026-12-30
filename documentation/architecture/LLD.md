@@ -59,7 +59,8 @@ Spring Boot 3 / Java 21, Spring Modulith-style modules. Modules communicate thro
 | review-approval | Review queue, approvals (three kinds), SoD | `ReviewService` | `approval.granted` | human_review, approval |
 | reporting | Reports as fixed copies of the results; writes PDF, Excel and JSON from them (ADR-0023 amendment 1) | implements the port `DraftReports` | — | report |
 | continuous | Event intake, impact analysis, migration proposals | `ContinuousService` | — | (impact records) |
-| commercial | Subscriptions, entitlements, metering, quota counters | `EntitlementService`, `QuotaService` | — | subscription, entitlement, usage_record, quota_counter |
+| assessors | Qualification, independence and notes of outside assessors; whether somebody may sign off (ADR-0025 amendment 6) | `AssessorStanding`, `AssessorQualifications` | — | assessor_qualification, independence_declaration, assessor_note |
+| commercial | Plans, bookings, monthly statements, entitlements, metering, quota counters (ADR-0026) | `EntitlementService`, `Quotas`, `PlanAdministration` | — | subscription, entitlement, usage_record, quota_counter |
 | notification | In-app and email notifications (no evidence content) | `NoticeSource` (each module says who is told about its subjects, and whether that still holds), `MailSender` | domain events | notification, notification_preference, email_outbox, due_reminder |
 | audit | Audit insert, Merkle batcher, verifier | `AuditLog.record(…)` | — | audit_event, audit_batch |
 

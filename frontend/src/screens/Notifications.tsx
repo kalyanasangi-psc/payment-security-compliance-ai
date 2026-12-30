@@ -32,6 +32,7 @@ function target(n: Notice, reviews: boolean): string | undefined {
     remediation: `measures/${subject}`,
     agent_run: "ai",
     assessment: "",
+    assessor_note: `requirements/${encodeId(n.requirementId ?? "")}`,
   };
   return `${base}/${PLACES[n.subjectKind]}`.replace(/\/$/, "");
 }

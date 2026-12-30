@@ -2,15 +2,17 @@ package com.psc.core.assessment.internal;
 
 import com.psc.core.assessment.AssessmentFacts;
 import com.psc.core.assessment.internal.persistence.AssessmentStore;
+import com.psc.core.identityaccess.AssessmentDirectory;
 import com.psc.core.tenancy.ProductDirectory;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
 @Component
-class AssessmentFactsService implements AssessmentFacts {
+class AssessmentFactsService implements AssessmentFacts, AssessmentDirectory {
 
   private final AssessmentStore store;
   private final ProductDirectory products;
@@ -44,5 +46,11 @@ class AssessmentFactsService implements AssessmentFacts {
                           s.source()))
                   .toList());
         });
+  }
+
+  @Override
+  @Transactional(propagation = Propagation.MANDATORY)
+  public boolean allExist(Set<UUID> assessmentIds) {
+    return store.count(assessmentIds) == assessmentIds.size();
   }
 }

@@ -13,6 +13,7 @@ export function Administration() {
           <NavLink to="/administration/key-recovery">Lost passkeys</NavLink>
         )}
         {may(membership, "getUsage") && <NavLink to="/administration/usage">Usage and limits</NavLink>}
+        {may(membership, "getPlan") && <NavLink to="/administration/plan">Plan and statements</NavLink>}
         {may(membership, "listAuditEvents") && <NavLink to="/administration/activity">Activity log</NavLink>}
       </nav>
       <Outlet />

@@ -11,6 +11,25 @@ const ALLOWED = {
   listTenantMemberships: ["org_admin", "compliance_manager", "readonly_auditor"],
   grantMembership: ["org_admin"],
   getUsage: ["org_admin", "compliance_manager"],
+  getPlan: ["org_admin", "compliance_manager"],
+  listStatements: ["org_admin"],
+  listAssessorNotes: [
+    "compliance_manager",
+    "security_manager",
+    "product_owner",
+    "internal_assessor",
+    "external_assessor",
+    "readonly_auditor",
+  ],
+  addAssessorNote: ["compliance_manager", "internal_assessor", "external_assessor"],
+  listLookAgain: [
+    "compliance_manager",
+    "security_manager",
+    "product_owner",
+    "internal_assessor",
+    "external_assessor",
+    "readonly_auditor",
+  ],
   listConnections: [
     "org_admin",
     "compliance_manager",
@@ -135,7 +154,25 @@ const ALLOWED = {
   ],
 } as const;
 
+/** What an outside assessor with access to single assessments may use of the list above. */
+const FOR_SINGLE_ASSESSMENTS: readonly (keyof typeof ALLOWED)[] = [
+  "listAssessorNotes",
+  "addAssessorNote",
+  "listLookAgain",
+  "proposeRequirementStatus",
+  "acceptRequirementConclusion",
+  "searchEvidence",
+  "getEvidenceContent",
+  "listFindings",
+  "recordEvidenceFacts",
+  "listCustomerFacts",
+  "decideReview",
+  "listSharedEvidence",
+  "decideSharedEvidence",
+];
+
 export function may(membership: Membership, action: keyof typeof ALLOWED): boolean {
+  if (membership.singleAssessments && !FOR_SINGLE_ASSESSMENTS.includes(action)) return false;
   const roles: readonly string[] = ALLOWED[action];
   return membership.roles.some((role) => roles.includes(role));
 }

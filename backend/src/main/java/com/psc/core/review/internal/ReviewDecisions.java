@@ -12,7 +12,6 @@ import com.psc.core.review.internal.persistence.ReviewStore;
 import com.psc.core.review.internal.persistence.ReviewStore.Row;
 import com.psc.core.shared.persistence.Outbox;
 import com.psc.core.shared.security.Role;
-import com.psc.core.shared.security.TenantContext;
 import com.psc.core.shared.security.TenantContextHolder;
 import com.psc.core.shared.web.ApiException;
 import com.psc.core.transition.Guardrails;
@@ -205,6 +204,7 @@ class ReviewDecisions {
         kinds,
         me.tenantWide(),
         List.copyOf(me.productIds()),
+        List.copyOf(me.assessmentIds()),
         afterDue,
         afterId,
         limit);
@@ -355,7 +355,9 @@ class ReviewDecisions {
     ReviewOutcomes handler = outcomes.get(row.kind());
     return handler == null
         ? List.of()
-        : members.activeContacts(row.productId(), handler.deciders(row.kind())).stream()
+        : members
+            .activeContacts(row.productId(), row.assessmentId(), handler.deciders(row.kind()))
+            .stream()
             .map(c -> c.member().userId())
             .toList();
   }
@@ -383,21 +385,19 @@ class ReviewDecisions {
     }
     if (!hasAny(member, handler.deciders(row.kind()))
         || (handler.tenantWideOnly(row.kind()) && !member.tenantWide())
-        || !member.canAccessProduct(row.productId())) {
+        || !member.canAccess(row.productId(), row.assessmentId())) {
       return Optional.of(Refusal.NOT_ELIGIBLE);
     }
     return Optional.empty();
   }
 
   private Member me() {
-    TenantContext context = TenantContextHolder.require();
-    UUID user = context.userId().orElseThrow(ApiException::unauthorized);
-    return new Member(user, context.roles(), context.tenantWide(), context.productScope());
+    return Member.of(TenantContextHolder.require());
   }
 
   private Row visible(UUID reviewId, Member me) {
     Row row = store.find(reviewId).orElseThrow(ApiException::notFound);
-    if (!me.canAccessProduct(row.productId())) {
+    if (!me.canAccess(row.productId(), row.assessmentId())) {
       throw ApiException.notFound();
     }
     return row;
@@ -405,7 +405,7 @@ class ReviewDecisions {
 
   private Row lockVisible(UUID reviewId, Member me) {
     Row row = store.lock(reviewId).orElseThrow(ApiException::notFound);
-    if (!me.canAccessProduct(row.productId())) {
+    if (!me.canAccess(row.productId(), row.assessmentId())) {
       throw ApiException.notFound();
     }
     return row;

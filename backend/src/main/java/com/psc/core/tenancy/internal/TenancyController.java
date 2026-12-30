@@ -72,7 +72,11 @@ class TenancyController {
     List<Organization> rows =
         context.tenantWide()
             ? repository.organizations(after, size)
-            : repository.organizationsForProducts(List.copyOf(context.productScope()), after, size);
+            : repository.organizationsFor(
+                List.copyOf(context.productScope()),
+                List.copyOf(context.assessmentScope()),
+                after,
+                size);
     if (rows.size() > size) {
       return new Page<>(
           rows.subList(0, size), Cursors.encode(rows.get(size - 1).organizationId().toString()));

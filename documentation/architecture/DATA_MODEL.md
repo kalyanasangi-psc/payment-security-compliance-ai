@@ -125,6 +125,19 @@ Columns: owner module · T = tenant-scoped · versioning · retention class (§5
 | Look Again | evidence | ✓ | Append-only | R-ASM | Confidential | cause, subject, requirements, found at; one for each cause and subject of a version |
 | Assessment Watch | evidence | ✓ | Mutable | R-OPS | Internal | when the assessment was last looked through |
 
+### 2.6b Outside assessors and plans *(added, V40, ADR-0009 rev 5, ADR-0025 amendment 6, ADR-0026 amendment 2)*
+
+| Entity | Owner | T | Versioning | Retention | Class. | Key attributes |
+|---|---|---|---|---|---|---|
+| Assessor Qualification | assessors | — | Only the withdrawal is added | R-AUD | Confidential | person, pack, text, sample, last day, note about the check, two operators; a company sees only its own members' |
+| Independence Declaration | assessors | ✓ | Append-only | R-ASM | Confidential | person, assessment version, version of the wording |
+| Assessor Note | assessors | ✓ | Append-only | R-ASM | Confidential | requirement, kind (comment, evidence needed, observation), text after DLP |
+| Assessor Sign-off | reporting | ✓ | Append-only | R-RPT | Confidential | report and its checksum, qualification, declaration, person |
+| Plan Version | commercial | — | Immutable | R-REF | Internal | limits, price and price per standard in cents, days of trial, sample |
+| Subscription | commercial | ✓ | Append-only, the newest counts | R-COM | Internal | plan version, trial, start, last day, request of the operators |
+| Standard Booking | commercial | ✓ | Only the end is added | R-COM | Internal | pack, booked and ended at; written with the entitlement |
+| Billing Statement | commercial | ✓ | Append-only, one for each month | R-COM | Internal | period, lines and total in cents, usage, SHA-256 |
+
 ### 2.7 Findings, remediation, reports
 
 | Entity | Owner | T | Versioning | Retention | Class. | Key attributes |
@@ -160,7 +173,7 @@ Implemented in `backend/src/main/resources/db/migration/` (Flyway, schema `psc`)
 | Home membership | At most one per user (partial unique index) and only in the tenant of the user's IdP (trigger `membership_home_check`); entering any other tenant needs step-up |
 | Housekeeping | `purge_login_requests(batch)`, `purge_idempotency_keys(batch)` (SECURITY DEFINER, bounded) run by a scheduled job; idempotency keys kept 24 h |
 | Audit | `audit_event` / `platform_audit_event` insert-only: triggers reject UPDATE, DELETE and TRUNCATE for every role; `psc_app` has INSERT/SELECT only |
-| Membership scope | `membership.scope` is explicit and CHECK-constrained: `{"type":"tenant"}` (default) or `{"type":"products","productIds":[1..500 ids]}`; anything else is rejected, and unparseable values grant no products (fail closed). Tenant-wide lists (audit events, members) and creates of organizations/products need a tenant-wide membership |
+| Membership scope | `membership.scope` is explicit and CHECK-constrained: `{"type":"tenant"}` (default) or `{"type":"products","productIds":[1..500 ids]}`, or, for outside assessors only, `{"type":"assessments","assessmentIds":[…]}` (V40); anything else is rejected, and unparseable values grant no products (fail closed). Tenant-wide lists (audit events, members) and creates of organizations/products need a tenant-wide membership |
 
 ### 2.10 Physical notes (increment 1.2b, ADR-0032)
 

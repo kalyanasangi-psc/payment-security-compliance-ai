@@ -55,6 +55,7 @@ const NAMES: Record<string, string> = {
   report_approval: "Review of a report",
   internal_readiness: "Internal readiness assessment",
   customer_reviewed: "Customer-reviewed report",
+  qualified_assessor_reviewed: "Qualified-assessor-reviewed report",
   report_type: "Kind of report",
   compliance_gap_assessment: "Gap assessment",
   requirement_applicability_matrix: "Applicability matrix",
@@ -129,4 +130,10 @@ export function actionLabel(action: string): string {
 export function label(code: string): string {
   const text = code.replaceAll("_", " ");
   return NAMES[code] ?? text.charAt(0).toUpperCase() + text.slice(1);
+}
+
+/** The label of a report, and whether a sign-off behind it still applies. */
+export function reportLabel(report: { label: string; signOff: { applies: boolean } | null }): string {
+  const ended = report.label === "qualified_assessor_reviewed" && report.signOff?.applies === false;
+  return ended ? `${label(report.label)} (no longer applies)` : label(report.label);
 }

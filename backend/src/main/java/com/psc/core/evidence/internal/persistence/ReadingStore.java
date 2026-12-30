@@ -377,6 +377,17 @@ public class ReadingStore {
     }
   }
 
+  /** Whether this version of the evidence is offered to or accepted in one of the assessments. */
+  public boolean sharedWith(UUID evidenceVersionId, Set<UUID> assessmentIds) {
+    return jdbc.sql(
+            "SELECT EXISTS (SELECT 1 FROM evidence_share WHERE evidence_version_id = :e"
+                + " AND assessment_id = ANY(CAST(:a AS uuid[])) AND status IN ('offered', 'accepted'))")
+        .param("e", evidenceVersionId)
+        .param("a", assessmentIds.toArray(UUID[]::new))
+        .query(Boolean.class)
+        .single();
+  }
+
   /** Whoever contributed the evidence may not record what it shows. */
   public static ApiException own() {
     return ApiException.forbidden(

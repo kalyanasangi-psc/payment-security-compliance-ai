@@ -112,6 +112,7 @@ class TenantContextFilter extends OncePerRequestFilter {
         Optional.of(psc.membershipId()),
         roles,
         membership.tenantWide(),
-        membership.productIds());
+        membership.productIds(),
+        membership.assessmentIds());
   }
 }

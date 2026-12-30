@@ -3,6 +3,8 @@ package com.psc.core.commercial.internal;
 import com.psc.core.audit.AuditLog;
 import com.psc.core.audit.AuditOutcome;
 import com.psc.core.commercial.internal.persistence.QuotaStore;
+import com.psc.core.commercial.internal.persistence.QuotaStore.Counted;
+import com.psc.core.commercial.internal.persistence.QuotaStore.RequestLimits;
 import com.psc.core.commercial.internal.persistence.QuotaStore.Requests;
 import com.psc.core.shared.security.Authz;
 import com.psc.core.shared.security.TenantContext;
@@ -56,14 +58,15 @@ class RequestLimiter implements HandlerInterceptor {
     if (authz == null || NEVER_REFUSED.contains(authz.value())) {
       return true;
     }
-    Requests counted = store.countRequest(user.get());
-    boolean person = counted.person() > limits.perPerson();
-    if (!person && counted.company() <= limits.perCompany()) {
+    Counted both = store.countRequest(user.get());
+    Requests counted = both.requests();
+    RequestLimits limit = limits.requests(both.limits());
+    boolean person = counted.person() > limit.person();
+    if (!person && counted.company() <= limit.company()) {
       return true;
     }
     // Once a minute: the audit trail must not grow with every refused request.
-    if (counted.person() == limits.perPerson() + 1
-        || counted.company() == limits.perCompany() + 1) {
+    if (counted.person() == limit.person() + 1 || counted.company() == limit.company() + 1) {
       audit.recordIndependently(
           "limitRequests",
           AuditOutcome.DENIED,

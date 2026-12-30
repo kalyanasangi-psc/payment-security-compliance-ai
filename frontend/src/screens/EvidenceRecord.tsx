@@ -34,7 +34,12 @@ export function EvidenceRecord() {
         <Text evidenceId={evidenceId} page={page} setPage={setPage} />
       )}
       {reads && <ScanResults evidenceId={evidenceId} />}
-      <Load of={record}>
+      {membership.singleAssessments && record.status === "failed" && record.error.status === 404 ? (
+        <p>
+          This file belongs to another assessment. Only its text is open to you, and only while it is shared with yours.
+        </p>
+      ) : (
+        <Load of={record}>
         {(r) => (
           <>
             <p>This file passed the automatic checks. That does not make it sufficient evidence.</p>
@@ -98,7 +103,8 @@ export function EvidenceRecord() {
             </ol>
           </>
         )}
-      </Load>
+        </Load>
+      )}
     </>
   );
 }

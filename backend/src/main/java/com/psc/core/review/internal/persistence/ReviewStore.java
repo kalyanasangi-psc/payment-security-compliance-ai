@@ -132,6 +132,7 @@ public class ReviewStore {
       List<String> kinds,
       boolean tenantWide,
       List<UUID> products,
+      List<UUID> assessments,
       OffsetDateTime afterDue,
       UUID afterId,
       int limit) {
@@ -140,7 +141,8 @@ public class ReviewStore {
                 + " WHERE status IN ('open', 'assigned')"
                 + " AND (assignee_id = :me OR (status = 'open' AND kind = ANY(CAST(:k AS text[]))))"
                 + " AND (requested_by IS NULL OR requested_by <> :me)"
-                + " AND (:wide OR product_id = ANY(CAST(:p AS uuid[])))"
+                + " AND (:wide OR product_id = ANY(CAST(:p AS uuid[]))"
+                + "   OR assessment_id = ANY(CAST(:s AS uuid[])))"
                 + " AND (CAST(:d AS timestamptz) IS NULL"
                 + "      OR (due_at, id) > (CAST(:d AS timestamptz), CAST(:a AS uuid)))"
                 + " ORDER BY due_at, id LIMIT :l")
@@ -148,6 +150,7 @@ public class ReviewStore {
         .param("k", kinds.toArray(String[]::new))
         .param("wide", tenantWide)
         .param("p", products.toArray(UUID[]::new))
+        .param("s", assessments.toArray(UUID[]::new))
         .param("d", afterDue)
         .param("a", afterId)
         .param("l", limit)

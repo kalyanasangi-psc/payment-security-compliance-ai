@@ -46,9 +46,11 @@ export function Companies() {
                   <dd>{i.roles.map(label).join(", ")}</dd>
                   <dt>Access to</dt>
                   <dd>
-                    {i.productCount == null
-                      ? "Everything in the company"
-                      : `${String(i.productCount)} ${i.productCount === 1 ? "product" : "products"}`}
+                    {i.assessmentCount != null
+                      ? `${String(i.assessmentCount)} ${i.assessmentCount === 1 ? "assessment" : "assessments"} only`
+                      : i.productCount == null
+                        ? "Everything in the company"
+                        : `${String(i.productCount)} ${i.productCount === 1 ? "product" : "products"}`}
                   </dd>
                   <dt>Access until</dt>
                   <dd>{day(i.validTo)}</dd>

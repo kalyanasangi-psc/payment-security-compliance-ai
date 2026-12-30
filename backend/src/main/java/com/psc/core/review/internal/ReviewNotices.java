@@ -65,7 +65,7 @@ class ReviewNotices implements NoticeSource {
         .filter(row ->
             kind == NoticeKind.REVIEW_DECIDED
                 ? member.userId().equals(row.requestedBy())
-                    && member.canAccessProduct(row.productId())
+                    && member.canAccess(row.productId(), row.assessmentId())
                 : row.live()
                     && (row.assigneeId() == null || row.assigneeId().equals(member.userId()))
                     && decisions.mayDecide(member, row))

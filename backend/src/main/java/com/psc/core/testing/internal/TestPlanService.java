@@ -2,6 +2,7 @@ package com.psc.core.testing.internal;
 
 import com.psc.core.audit.AuditLog;
 import com.psc.core.audit.AuditOutcome;
+import com.psc.core.commercial.Quotas;
 import com.psc.core.evidence.EvidenceDirectory;
 import com.psc.core.identityaccess.Members;
 import com.psc.core.identityaccess.StepUp;
@@ -195,6 +196,7 @@ class TestPlanService {
   private final EvidenceDirectory evidence;
   private final Guardrails guardrails;
   private final StepUp stepUp;
+  private final Quotas quotas;
   private final AuditLog audit;
   private final JsonMapper json;
   private final Clock clock;
@@ -211,6 +213,7 @@ class TestPlanService {
       EvidenceDirectory evidence,
       Guardrails guardrails,
       StepUp stepUp,
+      Quotas quotas,
       AuditLog audit,
       JsonMapper json,
       Clock clock,
@@ -225,6 +228,7 @@ class TestPlanService {
     this.evidence = evidence;
     this.guardrails = guardrails;
     this.stepUp = stepUp;
+    this.quotas = quotas;
     this.audit = audit;
     this.json = json;
     this.clock = clock;
@@ -324,6 +328,7 @@ class TestPlanService {
       throw ApiException.conflict(
           "TEST_PLAN_EXISTS", "This assessment has a test plan; change that one");
     }
+    quotas.requireActivePlan();
     UUID id = UUID.randomUUID();
     PlanContent content = content(id, 1, version, entered);
     store.insertPlan(id, assessmentId, version.versionId(), version.productId());

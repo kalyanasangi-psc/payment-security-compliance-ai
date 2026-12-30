@@ -30,6 +30,7 @@ class QuotaService implements Quotas {
 
   private final Map<Quota, Metered> meters = new EnumMap<>(Quota.class);
   private final Limits limits;
+  private final PlanService plans;
   private final QuotaStore store;
   private final RefusalAudit refusals;
   private final Outbox outbox;
@@ -38,6 +39,7 @@ class QuotaService implements Quotas {
   QuotaService(
       List<Metered> metered,
       Limits limits,
+      PlanService plans,
       QuotaStore store,
       RefusalAudit refusals,
       Outbox outbox,
@@ -51,6 +53,7 @@ class QuotaService implements Quotas {
       throw new IllegalStateException("a quota has no meter");
     }
     this.limits = limits;
+    this.plans = plans;
     this.store = store;
     this.refusals = refusals;
     this.outbox = outbox;
@@ -60,6 +63,9 @@ class QuotaService implements Quotas {
   @Override
   @Transactional(propagation = Propagation.MANDATORY)
   public void require(Quota quota, long amount) {
+    if (quota == Quota.ASSESSMENTS || quota == Quota.AI_RUNS) {
+      plans.requireActive();
+    }
     store.lock(quota.code()); // before counting: see Quotas
     long used = used(quota);
     long limit = limits.of(quota);
@@ -82,6 +88,12 @@ class QuotaService implements Quotas {
         case STORAGE, ASSESSMENTS -> refusal;
       };
     }
+  }
+
+  @Override
+  @Transactional(propagation = Propagation.MANDATORY)
+  public void requireActivePlan() {
+    plans.requireActive();
   }
 
   private static String words(Quota quota) {
