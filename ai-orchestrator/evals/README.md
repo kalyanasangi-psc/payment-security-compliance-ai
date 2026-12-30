@@ -23,7 +23,8 @@ First the AI judges the requirement (`validation_gaps`). If it says satisfied or
 separate call gives a second opinion (`verification`) without seeing the first one's reasons. The program
 compares the results with the expected ones; no model grades another.
 
-- *Right result*: the proposed status is one of the expected ones.
+- *Right result*: the proposed status is one of the expected ones. 9 of the 45 held-out examples accept two,
+  because both can be defended.
 - *Wrong "satisfied"*: satisfied was proposed for a critical requirement although it is not expected.
 - *Valid quote*: the passage stands word for word in the evidence. Counted before our own guard removes
   wrong ones.
@@ -59,6 +60,10 @@ compares the results with the expected ones; no model grades another.
 Every kind of example was right in both sets, so also all 7 contradictions. In held_out, 23 critical
 requirements were not satisfied; none was called satisfied. One result per example is in
 [`results/`](results/), without texts of the model.
+
+**Insufficient evidence taken for a failed control, or the other way round** (NFR-AIQ-06, at most 2%): none
+among the 24 held-out examples where only one of the two is accepted (12 each). In 5 more examples both are
+accepted, so they say nothing about it. 24 examples are too few to show 2%.
 
 | Cost | Value |
 |---|---|

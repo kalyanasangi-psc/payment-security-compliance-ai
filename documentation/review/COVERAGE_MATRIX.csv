@@ -197,7 +197,7 @@ NFR-AIQ-02,,,Partly,"`ai-orchestrator/evals/README.md` (2026-12-30, claude-opus-
 NFR-AIQ-03,,,Blocked outside,scope suggestions exist,"expert dataset, measurement",F1
 NFR-AIQ-04,,,Not measured,guard G07 enforces N/A approval; harness names this target,applicability suggestions are not in the measurement; expert data,A3
 NFR-AIQ-05,,,Blocked outside,test-plan function exists,expert dataset; no recall/precision measure found,F1
-NFR-AIQ-06,,,Partly,"`ai-orchestrator/evals/README.md` (2026-12-30, claude-opus-5-5, 45 held-out examples by the developers): 45 of 45 right, no mix-up of insufficient and failed",expert data (B-02); long and scanned documents,A3
+NFR-AIQ-06,,,Partly,"`ai-orchestrator/evals/README.md` (2026-12-30, claude-opus-5-5, 45 held-out examples by the developers): 45 of 45 agree (9 accept two results); insufficient and failed not mixed up in the 24 examples that accept only one of them",expert data (B-02); more examples to show at most 2% mix-ups; long and scanned documents,A3
 NFR-AIQ-07,,,Blocked outside,AI draft findings exist,expert findings dataset,F1
 NFR-AIQ-08,,,Met locally,"`AiSuggestionsTest` (false quotes refused), `CleanedTextQuoteTest`, guard G06; real model: 256 of 256 quotes valid",,
 NFR-AIQ-09,,,Partly,"`ai-orchestrator/evals/README.md` (2026-12-30, claude-opus-5-5, 45 held-out examples by the developers): 5 of 5 contradictions found, 2 of 2 in tuning",expert data (B-02); more and subtler contradictions,A3
