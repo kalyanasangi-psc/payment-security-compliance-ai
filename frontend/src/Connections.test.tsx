@@ -79,9 +79,9 @@ function portal(role: string, routes: Parameters<typeof core>[1] = {}) {
     "GET /connections/c-1/plans": items(plan()),
     "GET /connections/c-1/jobs?limit=5": items(job()),
     [`GET /assessments?organizationId=${ORG}&limit=200`]: items(
-      { assessmentId: "a-1", environmentId: "e-1", name: "Yearly check", immutable: false },
-      { assessmentId: "a-2", environmentId: "e-9", name: "Other product", immutable: false },
-      { assessmentId: "a-3", environmentId: "e-1", name: "Closed", immutable: true },
+      { assessmentId: "a-1", environmentId: "e-1", name: "Yearly check", packs: [], immutable: false },
+      { assessmentId: "a-2", environmentId: "e-9", name: "Other product", packs: [], immutable: false },
+      { assessmentId: "a-3", environmentId: "e-1", name: "Closed", packs: [], immutable: true },
     ),
     ...routes,
   });

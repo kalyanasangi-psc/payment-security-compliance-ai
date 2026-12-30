@@ -128,20 +128,21 @@ function UploadForm(props: {
           ? `Choose at most ${String(MAX_REQUIREMENTS)} requirements.`
           : undefined;
 
-  const send = async () => {
+  const send = async (despiteKnownFile = false) => {
     if (busy) return;
     if (file === undefined || problem !== undefined || missing !== undefined) {
       setError(new ApiError(0, "INCOMPLETE", problem ?? missing ?? ""));
       return;
     }
     // The same file for the same requirements is the same upload, however often it is tried.
-    if (last.current?.file !== file || last.current.chosen !== chosen) {
+    if (last.current?.file !== file || last.current.chosen !== chosen || despiteKnownFile) {
       last.current = { file, chosen, key: crypto.randomUUID() };
     }
     setBusy(true);
     setError(undefined);
     try {
       await upload(file, assessmentId, chosen, last.current.key, {
+        ...(despiteKnownFile && { despiteKnownFile }),
         ...(request && { evidenceRequestId: request.evidenceRequestId }),
         ...(props.replaces !== undefined && { replacesEvidenceId: props.replaces }),
       });
@@ -197,7 +198,24 @@ function UploadForm(props: {
           <legend>Requirements this file is evidence for</legend>
           {props.children(choices)}
         </fieldset>
-        {error && <Failure error={error} />}
+        {error?.known ? (
+          <div role="alert" className="warning">
+            <p>This file was accepted as evidence for this product already.</p>
+            <p>
+              <Link
+                to={`/organizations/${encodeId(organizationId)}/assessments/${encodeId(error.known.assessmentId)}/evidence/${encodeId(error.known.evidenceId)}`}
+              >
+                Open that evidence
+              </Link>{" "}
+              to use it, or to offer it to a linked assessment.
+            </p>
+            <button type="button" aria-disabled={busy} onClick={() => void send(true)}>
+              Upload it again anyway
+            </button>
+          </div>
+        ) : (
+          error && <Failure error={error} />
+        )}
         <button type="submit" className="primary" aria-disabled={busy}>
           Upload
         </button>

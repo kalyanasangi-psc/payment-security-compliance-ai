@@ -165,9 +165,29 @@ class CoreTransitionService implements CoreTransitions, TestingTransitions, Meas
   }
 
   @Override
-  @Transactional(propagation = Propagation.MANDATORY)
   public boolean recordEvidenceAnswered(
       VersionContext version, String requirementId, UUID recordedBy) {
+    return judgeAgain(
+        "recordEvidenceAnswered",
+        "New answers were recorded for the evidence",
+        version,
+        requirementId,
+        recordedBy);
+  }
+
+  @Override
+  public boolean recordEvidenceWithdrawn(
+      VersionContext version, String requirementId, UUID withdrawnBy) {
+    return judgeAgain(
+        "recordEvidenceWithdrawn",
+        "Evidence accepted from a linked assessment was withdrawn",
+        version,
+        requirementId,
+        withdrawnBy);
+  }
+
+  private boolean judgeAgain(
+      String action, String reason, VersionContext version, String requirementId, UUID by) {
     lock(version, requirementId);
     CurrentStatus current =
         store.read(version.versionId(), requirementId).orElseThrow(ApiException::notFound);
@@ -175,16 +195,16 @@ class CoreTransitionService implements CoreTransitions, TestingTransitions, Meas
       return false;
     }
     transitions.propose(
-        "recordEvidenceAnswered",
+        action,
         version,
         requirementId,
         new Proposal(
             Dimension.EVIDENCE_VALIDATION,
             "not_validated",
-            "New answers were recorded for the evidence",
+            reason,
             List.of(),
             Source.CORE,
-            recordedBy,
+            by,
             List.of(),
             false),
         current.rowVersion(),

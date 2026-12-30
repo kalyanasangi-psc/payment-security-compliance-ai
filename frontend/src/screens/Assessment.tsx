@@ -1,6 +1,7 @@
-import { useParams } from "react-router";
+import { Link, useParams } from "react-router";
 import type { Schemas } from "../api/client";
 import { useLoad } from "../api/hooks";
+import { may, useMembership } from "../session";
 import { label } from "../ui/labels";
 import { Failure, Load, ScreenTitle } from "../ui/parts";
 import { encodeId } from "./ids";
@@ -52,9 +53,64 @@ export function Assessment() {
             </p>
           )}
           <NextSteps key={a.etag} assessment={a} changed={assessment.status === "ready" ? assessment.reload : undefined} />
+          <LookAgain key={`again ${a.etag}`} id={id} />
           <Counters key={`coverage ${a.etag}`} id={id} />
         </>
       )}
+    </Load>
+  );
+}
+
+type Hint = Schemas["LookAgainList"]["items"][number];
+
+function why(h: Hint): string {
+  const detail = h.detail ?? "";
+  switch (h.cause) {
+    case "evidence_expired":
+      return `${detail === "" ? "Evidence" : detail}: older than this standard allows.`;
+    case "value_changed":
+      return `${detail === "" ? "Evidence" : detail}: the connected system now says something else.`;
+    case "standard_changed":
+      return `There is version ${detail} of the standard, and it changes these requirements.`;
+    case "shared_evidence_changed":
+      return `${detail === "" ? "Shared evidence" : detail}: replaced or withdrawn after it was accepted here.`;
+  }
+}
+
+/** Hints only. A person decides whether to look, and starts a new version. */
+function LookAgain({ id }: { id: string }) {
+  const allowed = may(useMembership(), "listLinkedAssessments");
+  return allowed ? <Hints id={id} /> : null;
+}
+
+function Hints({ id }: { id: string }) {
+  const hints = useLoad<Schemas["LookAgainList"]>(`/assessments/${id}/look-again`);
+  return (
+    <Load of={hints}>
+      {({ items }) =>
+        items.length > 0 && (
+          <section aria-label="Needs another look">
+            <h2>Needs another look</h2>
+            <p>These are hints. No result was changed.</p>
+            <ul className="entries">
+              {items.map((h) => (
+                <li key={`${h.cause} ${h.subjectId}`}>
+                  <p>{why(h)}</p>
+                  <p>
+                    {h.requirementIds.map((r, i) => (
+                      <span key={r}>
+                        {i > 0 && ", "}
+                        <Link to={`requirements/${encodeId(r)}`}>{r}</Link>
+                      </span>
+                    ))}
+                  </p>
+                  <p className="hint">Since {new Date(h.since).toLocaleDateString()}</p>
+                </li>
+              ))}
+            </ul>
+          </section>
+        )
+      }
     </Load>
   );
 }

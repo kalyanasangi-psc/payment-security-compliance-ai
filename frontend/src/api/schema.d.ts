@@ -993,6 +993,141 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/assessments/{assessmentId}/links": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                assessmentId: components["parameters"]["AssessmentId"];
+            };
+            cookie?: never;
+        };
+        /** @description The assessments of other standards linked with this one, and those that could be: same product, same environment, another standard (FR-MULTI-01, ADR-0035). Each has its own result; there is no combined one. */
+        get: operations["listLinkedAssessments"];
+        put?: never;
+        /** @description Links two assessments, so that evidence can be requested once and offered to the other. Changes no result. 422 LINK_NOT_POSSIBLE for another environment or the same standard, 409 ALREADY_LINKED. */
+        post: operations["linkAssessments"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/assessments/{assessmentId}/links/{linkedAssessmentId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                assessmentId: components["parameters"]["AssessmentId"];
+                linkedAssessmentId: components["parameters"]["LinkedAssessmentId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** @description Ends the link. What was accepted before stays; nothing new can be offered or accepted. */
+        delete: operations["unlinkAssessments"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/assessments/{assessmentId}/look-again": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                assessmentId: components["parameters"]["AssessmentId"];
+            };
+            cookie?: never;
+        };
+        /** @description What needs another look, and why (FR-CONT-01 to 04). A hint only: no result changes, and a person starts a reassessment with requestNewAssessmentVersion. */
+        get: operations["listLookAgain"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/assessments/{assessmentId}/shared-evidence": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                assessmentId: components["parameters"]["AssessmentId"];
+            };
+            cookie?: never;
+        };
+        /** @description Evidence of linked assessments offered to this one, and evidence of this one offered to others, newest first (the latest 200). */
+        get: operations["listSharedEvidence"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/evidence/records/{evidenceId}/offers": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                evidenceId: components["parameters"]["EvidenceId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Offers accepted evidence to a linked assessment whose standard looks at the same control. It counts there only after decideSharedEvidence. 422 NO_COMMON_CONTROL, 409 ALREADY_OFFERED or EVIDENCE_SUPERSEDED. */
+        post: operations["offerEvidence"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/shared-evidence/{sharedEvidenceId}/decision": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                sharedEvidenceId: components["parameters"]["SharedEvidenceId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description An assessor accepts or refuses offered evidence for this standard. Accepting needs all four confirmations; refusing needs at least one that does not hold, and a comment. Accepted evidence belongs to the requirements; this standard's own questions are still to be answered. If-Match carries the `etag`. 403 SHARED_EVIDENCE_OWN. */
+        post: operations["decideSharedEvidence"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/shared-evidence/{sharedEvidenceId}/withdrawal": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                sharedEvidenceId: components["parameters"]["SharedEvidenceId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Withdraws an offer, also an accepted one. In an open assessment the evidence no longer counts; a closed one keeps its result and shows a hint. If-Match carries the `etag`. */
+        post: operations["withdrawSharedEvidence"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/evidence/uploads": {
         parameters: {
             query?: never;
@@ -2966,6 +3101,96 @@ export interface components {
             acceptedEvidence: number | null;
             /** @description True while a request for it is open */
             requested: boolean | null;
+            /** @description Definitions of linked assessments that look at the same control. */
+            alsoFor: components["schemas"]["CommonDefinition"][];
+        };
+        CommonDefinition: {
+            /** Format: uuid */
+            assessmentId: string;
+            assessmentName: string;
+            packId: string;
+            definitionId: components["schemas"]["identifier"];
+            title: string;
+            requirementIds: components["schemas"]["identifier"][];
+            /** @description Titles of the common controls. */
+            controls: string[];
+        };
+        LinkedAssessment: {
+            /** Format: uuid */
+            assessmentId: string;
+            name: string;
+            packId: string;
+            packVersion: string;
+            lifecycleState: string;
+            closed: boolean;
+            /** @description False for one that could be linked. */
+            linked: boolean;
+            /** @description Requirements of this standard. Internal readiness */
+            total: number;
+            satisfied: number;
+            notSatisfied: number;
+            open: number;
+            notApplicable: number;
+        };
+        LinkedAssessments: {
+            current: components["schemas"]["LinkedAssessment"];
+            items: components["schemas"]["LinkedAssessment"][];
+            /** @description True if the control library in use is invented; null without a library. */
+            sampleControls: boolean | null;
+            /** @constant */
+            label: "internal_readiness_not_official_score";
+        };
+        LookAgainList: {
+            items: {
+                /** @enum {unknown} */
+                cause: "evidence_expired" | "value_changed" | "standard_changed" | "shared_evidence_changed";
+                /** Format: uuid */
+                subjectId: string;
+                requirementIds: components["schemas"]["identifier"][];
+                /** @description The title of the evidence or the new version of the standard. */
+                detail: string | null;
+                /** Format: date */
+                since: string;
+            }[];
+        };
+        SharedEvidence: {
+            /** Format: uuid */
+            sharedEvidenceId: string;
+            /** @description Offered to this assessment. */
+            incoming: boolean;
+            /** Format: uuid */
+            evidenceId: string;
+            evidenceVersion: number;
+            fileName: string | null;
+            trustLevel: components["schemas"]["trustLevel"];
+            /** Format: date-time */
+            acceptedAt: string;
+            sourcePackId: string;
+            targetPackId: string;
+            definitionId: components["schemas"]["identifier"];
+            title: string | null;
+            requirementIds: components["schemas"]["identifier"][];
+            controls: string[];
+            /** @enum {unknown} */
+            status: "offered" | "accepted" | "refused" | "withdrawn";
+            /** @description False when there is a newer version of the evidence. */
+            current: boolean;
+            /** @description False for whoever offered or contributed it. */
+            mayDecide: boolean;
+            scopeFits: boolean | null;
+            ageFits: boolean | null;
+            methodFits: boolean | null;
+            coverageFits: boolean | null;
+            comment: string | null;
+            /** Format: date-time */
+            decidedAt: string | null;
+            withdrawalReason: string | null;
+            /** Format: date-time */
+            createdAt: string;
+            etag: string;
+        };
+        SharedEvidenceList: {
+            items: components["schemas"]["SharedEvidence"][];
         };
         EvidenceRequestPage: {
             items: components["schemas"]["EvidenceRequest"][];
@@ -3071,7 +3296,7 @@ export interface components {
                 /** @description A fixed sentence with at most a requirement number */
                 text: string;
                 /** @enum {unknown} */
-                subjectKind: "review_task" | "evidence_request" | "evidence_upload" | "remediation" | "agent_run" | "webauthn_credential" | "recovery_request" | "quota" | "connection";
+                subjectKind: "review_task" | "evidence_request" | "evidence_upload" | "remediation" | "agent_run" | "webauthn_credential" | "recovery_request" | "quota" | "connection" | "assessment";
                 /** Format: uuid */
                 subjectId: string;
                 /** Format: uuid */
@@ -3637,6 +3862,8 @@ export interface components {
                 acceptedAt: string;
                 /** @description False for evidence that shows the state before an accepted repair, or a rejected attempt. */
                 counts: boolean;
+                /** @description True for evidence accepted from a linked assessment. */
+                shared: boolean;
                 /** @description The latest answers per definition. */
                 readings: {
                     definitionId: components["schemas"]["identifier"];
@@ -4177,15 +4404,15 @@ export interface components {
                 };
             };
         };
-        /** @enum {unknown} */
-        collectionMethod: "automatic" | "manual_upload" | "prepared_from_verified_information" | "interview" | "observation" | "specialist_testing" | "laboratory_evaluation";
-        /** @enum {unknown} */
-        dataClassification: "public" | "internal" | "confidential" | "restricted";
         /**
          * @description Ordered; minimum levels are set by pack sufficiency rules (ADR-0025).
          * @enum {unknown}
          */
         trustLevel: "T0_ai_generated_draft" | "T1_customer_declaration" | "T2_manual_upload" | "T3_automated_scanner" | "T4_direct_system_api" | "T5_signed_report" | "T6_assessor_observation" | "T7_laboratory_report";
+        /** @enum {unknown} */
+        collectionMethod: "automatic" | "manual_upload" | "prepared_from_verified_information" | "interview" | "observation" | "specialist_testing" | "laboratory_evaluation";
+        /** @enum {unknown} */
+        dataClassification: "public" | "internal" | "confidential" | "restricted";
         /**
          * Evidence record version with provenance
          * @description DRAFT v0.1. Source: P04-S21 (23 provenance fields, trust characteristics), ADR-0010 (pipeline, DLP), A-03 (trust level; hash is not authenticity).
@@ -4431,6 +4658,8 @@ export interface components {
         ArchitectureVersionId: string;
         UploadId: string;
         EvidenceId: string;
+        LinkedAssessmentId: string;
+        SharedEvidenceId: string;
         EvidenceRequestId: string;
         ConnectionId: string;
         TestPlanId: string;
@@ -6292,6 +6521,252 @@ export interface operations {
             409: components["responses"]["Conflict"];
         };
     };
+    listLinkedAssessments: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                assessmentId: components["parameters"]["AssessmentId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Linked assessments and candidates */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LinkedAssessments"];
+                };
+            };
+            404: components["responses"]["NotFound"];
+        };
+    };
+    linkAssessments: {
+        parameters: {
+            query?: never;
+            header: {
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+                "X-CSRF-Token": components["parameters"]["CsrfToken"];
+            };
+            path: {
+                assessmentId: components["parameters"]["AssessmentId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** Format: uuid */
+                    assessmentId: string;
+                };
+            };
+        };
+        responses: {
+            /** @description Linked */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LinkedAssessments"];
+                };
+            };
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["Unprocessable"];
+        };
+    };
+    unlinkAssessments: {
+        parameters: {
+            query?: never;
+            header: {
+                "X-CSRF-Token": components["parameters"]["CsrfToken"];
+            };
+            path: {
+                assessmentId: components["parameters"]["AssessmentId"];
+                linkedAssessmentId: components["parameters"]["LinkedAssessmentId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description No longer linked */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: components["responses"]["NotFound"];
+        };
+    };
+    listLookAgain: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                assessmentId: components["parameters"]["AssessmentId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Hints, by cause */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LookAgainList"];
+                };
+            };
+            404: components["responses"]["NotFound"];
+        };
+    };
+    listSharedEvidence: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                assessmentId: components["parameters"]["AssessmentId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Offers and what was decided */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SharedEvidenceList"];
+                };
+            };
+            404: components["responses"]["NotFound"];
+        };
+    };
+    offerEvidence: {
+        parameters: {
+            query?: never;
+            header: {
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+                "X-CSRF-Token": components["parameters"]["CsrfToken"];
+            };
+            path: {
+                evidenceId: components["parameters"]["EvidenceId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    evidenceVersion: number;
+                    /**
+                     * Format: uuid
+                     * @description The linked assessment.
+                     */
+                    assessmentId: string;
+                    definitionId: components["schemas"]["identifier"];
+                };
+            };
+        };
+        responses: {
+            /** @description Offered */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SharedEvidence"];
+                };
+            };
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["Unprocessable"];
+        };
+    };
+    decideSharedEvidence: {
+        parameters: {
+            query?: never;
+            header: {
+                "If-Match": components["parameters"]["IfMatch"];
+                "X-CSRF-Token": components["parameters"]["CsrfToken"];
+            };
+            path: {
+                sharedEvidenceId: components["parameters"]["SharedEvidenceId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    accept: boolean;
+                    scopeFits: boolean;
+                    ageFits: boolean;
+                    methodFits: boolean;
+                    coverageFits: boolean;
+                    comment?: string;
+                };
+            };
+        };
+        responses: {
+            /** @description Decided */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SharedEvidence"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            412: components["responses"]["PreconditionFailed"];
+            422: components["responses"]["Unprocessable"];
+        };
+    };
+    withdrawSharedEvidence: {
+        parameters: {
+            query?: never;
+            header: {
+                "If-Match": components["parameters"]["IfMatch"];
+                "X-CSRF-Token": components["parameters"]["CsrfToken"];
+            };
+            path: {
+                sharedEvidenceId: components["parameters"]["SharedEvidenceId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    reason: string;
+                };
+            };
+        };
+        responses: {
+            /** @description Withdrawn */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SharedEvidence"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            412: components["responses"]["PreconditionFailed"];
+            422: components["responses"]["Unprocessable"];
+        };
+    };
     createUpload: {
         parameters: {
             query?: never;
@@ -6312,6 +6787,10 @@ export interface operations {
                     fileName: string;
                     contentType: string;
                     sizeBytes: number;
+                    /** @description Fingerprint of the file. If the same file was accepted for this product and environment already, 409 EVIDENCE_KNOWN names that evidence, so that it can be used instead. */
+                    sha256?: string;
+                    /** @default false */
+                    despiteKnownFile?: boolean;
                     /**
                      * Format: uuid
                      * @description The request this file answers. It belongs to the same assessment version and covers the requirement ids (422 REQUEST_MISMATCH), and it is not collected (409 REQUEST_CLOSED).
@@ -6492,6 +6971,11 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": {
+                    /**
+                     * Format: uuid
+                     * @description The assessment the answers are for, if the evidence was accepted from a linked one. Absent for its own.
+                     */
+                    assessmentId?: string;
                     evidenceVersion: number;
                     definitionId: components["schemas"]["identifier"];
                     /**
@@ -6711,6 +7195,12 @@ export interface operations {
                     dueDate: string;
                     /** @default false */
                     despiteExistingEvidence?: boolean;
+                    /** @description Linked assessments the file is offered to when it is accepted (422 NO_COMMON_CONTROL). It counts there only after decideSharedEvidence. */
+                    alsoFor?: {
+                        /** Format: uuid */
+                        assessmentId: string;
+                        definitionId: components["schemas"]["identifier"];
+                    }[];
                 };
             };
         };

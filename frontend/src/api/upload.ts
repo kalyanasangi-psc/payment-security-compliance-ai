@@ -35,6 +35,12 @@ export function unusable(file: File): string | undefined {
   return undefined;
 }
 
+/** Lets Core say that it has this file already. */
+async function fingerprint(file: File): Promise<string> {
+  const hash = await crypto.subtle.digest("SHA-256", await file.arrayBuffer());
+  return Array.from(new Uint8Array(hash), (b) => b.toString(16).padStart(2, "0")).join("");
+}
+
 /**
  * Announces the file to Core and sends it to the address Core signed. With the same key, a second
  * try after a failure continues the first one instead of creating another upload.
@@ -44,7 +50,7 @@ export async function upload(
   assessmentId: string,
   requirementIds: string[],
   idempotencyKey: string,
-  links: { evidenceRequestId?: string; replacesEvidenceId?: string } = {},
+  links: { evidenceRequestId?: string; replacesEvidenceId?: string; despiteKnownFile?: boolean } = {},
 ): Promise<void> {
   const body = {
     assessmentId,
@@ -52,6 +58,7 @@ export async function upload(
     fileName: file.name,
     contentType: typeOf(file),
     sizeBytes: file.size,
+    sha256: await fingerprint(file),
     ...links,
   };
   let target: Schemas["PresignedUpload"];

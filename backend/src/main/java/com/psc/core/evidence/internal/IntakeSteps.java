@@ -78,6 +78,7 @@ class IntakeSteps {
   private final AuditLog audit;
   private final CollectionOrigins origins;
   private final TestOrigins tests;
+  private final SharedEvidenceService shared;
   private final JsonMapper json;
 
   IntakeSteps(
@@ -89,6 +90,7 @@ class IntakeSteps {
       AuditLog audit,
       CollectionOrigins origins,
       TestOrigins tests,
+      SharedEvidenceService shared,
       JsonMapper json) {
     this.store = store;
     this.requests = requests;
@@ -98,6 +100,7 @@ class IntakeSteps {
     this.audit = audit;
     this.origins = origins;
     this.tests = tests;
+    this.shared = shared;
     this.json = json;
   }
 
@@ -264,6 +267,8 @@ class IntakeSteps {
       store.insertMapping(versionRowId, version.versionId(), requirementId);
       transitions.recordEvidenceCollected(version, requirementId, List.of(evidenceId));
     }
+    // Offered to linked assessments; it counts there only after somebody checked it for them.
+    shared.offerOn(u.evidenceRequestId(), evidenceId, version, u.requirementIds());
     settled(u);
     outbox.append(
         "evidence.updated",

@@ -164,7 +164,7 @@ class SecurityReviewFixesTest extends IntegrationTest {
     String id = world.createAssessment(world.manager);
     world.operator.raiseAdvisory(
         world.packId,
-        "1.0.0",
+        "1.1.0",
         "medium",
         "Synthetic advisory",
         List.of(),
@@ -199,16 +199,16 @@ class SecurityReviewFixesTest extends IntegrationTest {
     String id = world.createAssessment(m);
     String v1Etag = AssessmentWorld.etag(m, id);
     String v1ReqEtag = requirement(m, id, "SDS2-AC-1").path("etag").asString();
-    PackContent v2 = PackFixtures.withVersion(world.pack, "1.1.0");
+    PackContent v2 = PackFixtures.withVersion(world.pack, "1.2.0");
     world.operator.install(
-        v2.packId(), "1.1.0", world.packs.stage(v2), "email:ops.alice@ops.example.test");
+        v2.packId(), "1.2.0", world.packs.stage(v2), "email:ops.alice@ops.example.test");
     HttpResponse<String> requested =
         m.browser()
             .post(
                 "/api/v1/assessments/" + id + "/versions",
                 "{\"reason\":\"Migrate\",\"migrateTo\":[{\"packId\":\""
                     + world.packId
-                    + "\",\"packVersion\":\"1.1.0\"}]}");
+                    + "\",\"packVersion\":\"1.2.0\"}]}");
     String review = Json.read(requested.body()).path("reviewId").asString();
     assertThat(decide(world.manager2, review, "approve").statusCode()).isEqualTo(200);
     assertThat(AssessmentWorld.etag(m, id)).isNotEqualTo(v1Etag);

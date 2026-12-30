@@ -40,6 +40,7 @@ import { Scope } from "./screens/Scope";
 import { AssessmentSearch, CompanySearch } from "./screens/Search";
 import { SecurityTests } from "./screens/SecurityTests";
 import { SignIn } from "./screens/SignIn";
+import { Standards } from "./screens/Standards";
 import { UploadEvidence } from "./screens/UploadEvidence";
 import { Usage } from "./screens/Usage";
 import { may, SessionContext, type Membership, useMembership } from "./session";
@@ -142,6 +143,7 @@ function SignedIn({ onSignedOut }: { onSignedOut: () => void }) {
               <Route path="requests" element={<Requests />} />
               <Route path="requests/new" element={<NewRequest />} />
               <Route path="evidence/:evidenceId" element={<EvidenceRecord />} />
+              <Route path="standards" element={<Standards />} />
               <Route path="search" element={<AssessmentSearch />} />
               <Route path="ai" element={<AiHelp />} />
               <Route path="tests" element={<SecurityTests />} />

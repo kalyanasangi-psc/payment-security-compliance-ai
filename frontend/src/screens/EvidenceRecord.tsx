@@ -7,6 +7,7 @@ import { age } from "../ui/age";
 import { label } from "../ui/labels";
 import { Load, ScreenTitle } from "../ui/parts";
 import { encodeId } from "./ids";
+import { OfferEvidence } from "./OfferEvidence";
 import { ScanResults, Text } from "./ReadEvidence";
 
 type Dlp = NonNullable<Schemas["evidence-record.schema"]["pipeline"]["dlp"]>;
@@ -85,6 +86,7 @@ export function EvidenceRecord() {
                 </Link>
               </p>
             )}
+            {may(membership, "offerEvidence") && <OfferEvidence evidenceId={r.evidenceId} version={r.evidenceVersion} requirementIds={r.mappings.requirements.map((m) => m.requirementId)} />}
             {r.evidenceVersion > 1 && <Versions evidenceId={id} />}
             <h2>What was done to the file</h2>
             <ol>

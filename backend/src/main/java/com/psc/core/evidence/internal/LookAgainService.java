@@ -1,0 +1,290 @@
+package com.psc.core.evidence.internal;
+
+import com.psc.core.evidence.internal.persistence.LookAgainStore;
+import com.psc.core.evidence.internal.persistence.LookAgainStore.Answered;
+import com.psc.core.evidence.internal.persistence.LookAgainStore.Collected;
+import com.psc.core.evidence.internal.persistence.LookAgainStore.Found;
+import com.psc.core.evidence.internal.persistence.LookAgainStore.Lost;
+import com.psc.core.packregistry.PackCatalogue;
+import com.psc.core.packregistry.PackCatalogue.EvidenceDefinition;
+import com.psc.core.packregistry.PackCatalogue.PackVersion;
+import com.psc.core.packregistry.PackCatalogue.Pinned;
+import com.psc.core.packregistry.PackCatalogue.Rule;
+import com.psc.core.shared.persistence.Outbox;
+import com.psc.core.transition.CoreTransitions;
+import com.psc.core.transition.VersionLookup;
+import com.psc.core.transition.VersionLookup.VersionContext;
+import com.psc.pack.semver.Semver;
+import java.time.Clock;
+import java.time.LocalDate;
+import java.time.ZoneOffset;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Optional;
+import java.util.Set;
+import java.util.TreeSet;
+import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.Function;
+import java.util.stream.Collectors;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Propagation;
+import org.springframework.transaction.annotation.Transactional;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.json.JsonMapper;
+
+/**
+ * What needs another look, and why (FR-CONT-01 to 04, ADR-0035). It never changes a result: a
+ * person looks, answers the questions again or starts a new version of the assessment.
+ */
+@Service
+@Transactional(propagation = Propagation.MANDATORY)
+class LookAgainService {
+
+  static final String EXPIRED = "evidence_expired";
+  static final String VALUE = "value_changed";
+  static final String STANDARD = "standard_changed";
+  static final String SHARED = "shared_evidence_changed";
+
+  /** {@code detail}: the title of what the pack asks for, or the new version of the standard. */
+  record Hint(
+      String cause, UUID subjectId, List<String> requirementIds, String detail, String since) {
+
+    Hint {
+      requirementIds = List.copyOf(requirementIds);
+    }
+  }
+
+  private record Change(UUID from, UUID to) {}
+
+  private final LookAgainStore store;
+  private final EvidenceReadingService readings;
+  private final VersionLookup versions;
+  private final PackCatalogue catalogue;
+  private final CoreTransitions transitions;
+  private final Outbox outbox;
+  private final JsonMapper json;
+  private final Clock clock;
+
+  /** Pack versions never change, so what differs between two of them does not either. */
+  private final Map<Change, List<String>> changes = new ConcurrentHashMap<>();
+
+  LookAgainService(
+      LookAgainStore store,
+      EvidenceReadingService readings,
+      VersionLookup versions,
+      PackCatalogue catalogue,
+      CoreTransitions transitions,
+      Outbox outbox,
+      JsonMapper json,
+      Clock clock) {
+    this.store = store;
+    this.readings = readings;
+    this.versions = versions;
+    this.catalogue = catalogue;
+    this.transitions = transitions;
+    this.outbox = outbox;
+    this.json = json;
+    this.clock = clock;
+  }
+
+  List<Hint> list(UUID assessmentId) {
+    return hints(EvidenceService.visible(versions.current(assessmentId).orElse(null)));
+  }
+
+  /** Looks an assessment through and announces what was not known before. */
+  void look(UUID assessmentId) {
+    VersionContext version = versions.current(assessmentId).orElse(null);
+    if (version == null || "cancelled".equals(version.lifecycleState())) {
+      return;
+    }
+    boolean added = false;
+    for (Hint h : hints(version)) {
+      added |= add(version, h.cause(), h.subjectId(), h.requirementIds());
+    }
+    for (Collected c : store.collectedAnew(version.versionId())) {
+      if (differs(c, version)) {
+        added |= add(version, VALUE, c.evidenceVersionId(), c.requirementIds());
+      }
+    }
+    if (added) {
+      outbox.append(
+          "assessment.look_again",
+          "assessment",
+          assessmentId.toString(),
+          List.of(version.versionId().toString()));
+    }
+  }
+
+  /** The assessments an accepted file may matter to: its own, and those that accepted it. */
+  List<UUID> concerned(UUID evidenceId) {
+    return store.acceptedIn(evidenceId);
+  }
+
+  private boolean add(VersionContext v, String cause, UUID subject, List<String> requirementIds) {
+    return store.insert(v.assessmentId(), v.versionId(), cause, subject, requirementIds);
+  }
+
+  /** What is so at this moment. A changed value is found when it arrives and is read back here. */
+  private List<Hint> hints(VersionContext version) {
+    Optional<Pinned> pinned =
+        catalogue.pinned(version.packVersionId()).filter(p -> !p.integrityFailed());
+    if ("cancelled".equals(version.lifecycleState()) || pinned.isEmpty()) {
+      return List.of();
+    }
+    Map<String, EvidenceDefinition> definitions =
+        catalogue.evidenceDefinitions(version.packVersionId()).stream()
+            .collect(
+                Collectors.toMap(
+                    EvidenceDefinition::definitionId, Function.identity(), (a, b) -> a));
+    List<Found> before = store.found(version.versionId());
+    Map<String, LocalDate> since = new HashMap<>();
+    before.forEach(f -> since.put(f.cause() + f.subjectId(), f.since()));
+    LocalDate today = LocalDate.now(clock.withZone(ZoneOffset.UTC));
+    List<Hint> found = new ArrayList<>();
+    List<Answered> answered = store.answered(version.versionId());
+    expired(answered, definitions, version, today).forEach(found::add);
+    before.stream()
+        .filter(f -> f.cause().equals(VALUE))
+        .flatMap(f ->
+            store.collectedAnew(version.versionId()).stream()
+                .filter(c -> c.evidenceVersionId().equals(f.subjectId()))
+                .limit(1)
+                .map(c -> hint(VALUE, f.subjectId(), f.requirementIds(), definitions, c)))
+        .forEach(found::add);
+    for (Lost lost : store.lost(version.versionId())) {
+      List<String> open = new ArrayList<>(expecting(version, lost.requirementIds()));
+      // In an open version the requirement may have been answered from other evidence since.
+      answered.stream()
+          .filter(a -> !version.immutable() && a.definitionId().equals(lost.definitionId()))
+          .forEach(a -> open.removeAll(a.requirementIds()));
+      if (!open.isEmpty()) {
+        found.add(
+            new Hint(SHARED, lost.shareId(), open, title(definitions, lost.definitionId()), null));
+      }
+    }
+    standard(pinned.get().version()).ifPresent(found::add);
+    return found.stream()
+        .map(h ->
+            new Hint(
+                h.cause(),
+                h.subjectId(),
+                h.requirementIds(),
+                h.detail(),
+                since.getOrDefault(h.cause() + h.subjectId(), today).toString()))
+        .sorted(Comparator.comparing(Hint::since).reversed().thenComparing(Hint::cause))
+        .toList();
+  }
+
+  /** The newest answers of a definition for a requirement are older than the standard allows. */
+  private List<Hint> expired(
+      List<Answered> answered,
+      Map<String, EvidenceDefinition> definitions,
+      VersionContext version,
+      LocalDate today) {
+    Map<String, Answered> newest = new HashMap<>();
+    for (Answered a : answered) {
+      for (String requirementId : a.requirementIds()) {
+        newest.merge(
+            a.definitionId() + " " + requirementId,
+            a,
+            (x, y) -> y.evidenceDate().isAfter(x.evidenceDate()) ? y : x);
+      }
+    }
+    Map<Answered, Set<String>> old = new HashMap<>();
+    newest.forEach((key, a) -> {
+      EvidenceDefinition d = definitions.get(a.definitionId());
+      if (d != null && a.evidenceDate().isBefore(today.minusDays(d.validityDays()))) {
+        old.computeIfAbsent(a, k -> new TreeSet<>()).add(key.substring(key.indexOf(' ') + 1));
+      }
+    });
+    List<Hint> found = new ArrayList<>();
+    old.forEach((a, requirementIds) -> {
+      List<String> still = expecting(version, requirementIds);
+      if (!still.isEmpty()) {
+        found.add(
+            new Hint(
+                EXPIRED, a.evidenceVersionId(), still, title(definitions, a.definitionId()), null));
+      }
+    });
+    return found;
+  }
+
+  private List<String> expecting(VersionContext version, java.util.Collection<String> ids) {
+    return ids.stream()
+        .filter(r -> transitions.expectsEvidence(version.versionId(), r))
+        .sorted()
+        .toList();
+  }
+
+  private static Hint hint(
+      String cause,
+      UUID subject,
+      List<String> requirementIds,
+      Map<String, EvidenceDefinition> definitions,
+      Collected c) {
+    return new Hint(cause, subject, requirementIds, title(definitions, c.definitionId()), null);
+  }
+
+  private static String title(Map<String, EvidenceDefinition> definitions, String id) {
+    return definitions.containsKey(id) ? definitions.get(id).title() : null;
+  }
+
+  /** Whether the product now reads something else than what was recorded before. */
+  private boolean differs(Collected c, VersionContext version) {
+    Map<String, JsonNode> now = readings.collectedNow(c.evidenceId(), version, c.definitionId());
+    JsonNode before = json.readTree(c.answersJson());
+    return now.entrySet().stream()
+        .anyMatch(e -> before.has(e.getKey()) && !before.path(e.getKey()).equals(e.getValue()));
+  }
+
+  private Optional<Hint> standard(PackVersion mine) {
+    return catalogue
+        .published(mine.packId())
+        .filter(p ->
+            !p.defective()
+                && Semver.parse(p.packVersion()).compareTo(Semver.parse(mine.packVersion())) > 0)
+        .map(p ->
+            new Hint(
+                STANDARD,
+                p.versionId(),
+                changes.computeIfAbsent(new Change(mine.versionId(), p.versionId()), this::changed),
+                p.packVersion(),
+                null));
+  }
+
+  /** Requirements that are new, gone, or asked about, judged or tested differently. */
+  private List<String> changed(Change change) {
+    Map<String, Object> before = shape(change.from());
+    Map<String, Object> after = shape(change.to());
+    Set<String> ids = new TreeSet<>(before.keySet());
+    ids.addAll(after.keySet());
+    List<String> differ =
+        ids.stream().filter(id -> !Objects.equals(before.get(id), after.get(id))).toList();
+    return differ.isEmpty() ? List.copyOf(ids) : differ;
+  }
+
+  private Map<String, Object> shape(UUID packVersionId) {
+    List<EvidenceDefinition> definitions = catalogue.evidenceDefinitions(packVersionId);
+    Map<String, Object> shape = new HashMap<>();
+    for (String id : catalogue.reportBasis(packVersionId).requirements().keySet()) {
+      shape.put(
+          id,
+          List.of(
+              catalogue.requirement(packVersionId, id),
+              catalogue.permittedText(packVersionId, id),
+              definitions.stream().filter(d -> d.requirementIds().contains(id)).toList(),
+              catalogue.rules(packVersionId, id).stream().map(Rule::definition).toList()));
+    }
+    return shape;
+  }
+
+  /** Whether there is something to look at now. */
+  boolean any(UUID assessmentId) {
+    return versions.current(assessmentId).map(v -> !hints(v).isEmpty()).orElse(false);
+  }
+}

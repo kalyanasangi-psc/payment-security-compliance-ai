@@ -145,6 +145,7 @@ describe("uploading", () => {
       fileName: "Review.CSV",
       contentType: "text/csv",
       sizeBytes: 3,
+      sha256: "1eb7c54d52831bbfe8942af0b1c56b7409523a59ed6ca99c1174fef7eb32c1b5",
     });
     const [sent] = calls.posts(TARGET);
     expect([...(sent?.body as FormData).keys()]).toEqual(["key", "x-psc-signature", "file"]);

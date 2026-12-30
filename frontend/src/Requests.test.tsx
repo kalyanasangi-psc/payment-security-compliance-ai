@@ -49,6 +49,7 @@ const definition = (changes: object = {}) => ({
   validityDays: 90,
   acceptedEvidence: 0,
   requested: false,
+  alsoFor: [] as object[],
   ...changes,
 });
 const list = (...items: object[]) => ({ json: { items, nextCursor: null } });

@@ -45,7 +45,8 @@ class EvidenceReadingController {
           List<@NotNull @Pattern(regexp = "document_review|configuration_evidence|test") String>
               procedureTypes,
       @NotNull @Size(min = 1, max = 50) Map<String, @NotNull JsonNode> answers,
-      UUID suggestionId) {}
+      UUID suggestionId,
+      UUID assessmentId) {}
 
   private final EvidenceReadingService readings;
   private final Idempotency idempotency;
@@ -110,6 +111,7 @@ class EvidenceReadingController {
         () ->
             readings.record(
                 evidenceId,
+                body.assessmentId(),
                 new Answers(
                     body.evidenceVersion(),
                     body.definitionId(),

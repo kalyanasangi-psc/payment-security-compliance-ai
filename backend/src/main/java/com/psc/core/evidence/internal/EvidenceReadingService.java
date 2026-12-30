@@ -100,6 +100,7 @@ class EvidenceReadingService {
       boolean contributedByMe,
       String acceptedAt,
       boolean counts,
+      boolean shared,
       List<ReadingView> readings) {
 
     ItemView {
@@ -390,6 +391,23 @@ class EvidenceReadingService {
             .toList());
   }
 
+  /**
+   * What the product reads in newly collected evidence, for comparison only; empty when the file
+   * cannot be opened now. No person is involved.
+   */
+  Map<String, JsonNode> collectedNow(UUID evidenceId, VersionContext version, String definitionId) {
+    Source source = store.source(evidenceId).orElseThrow(ApiException::notFound);
+    try {
+      return collected(source, "watchCollectedEvidence")
+          .map(f ->
+              CollectedAnswers.of(
+                  f, definition(version, definitionId), source.provider(), source.capability()))
+          .orElse(Map.of());
+    } catch (ApiException e) {
+      return Map.of(); // the next daily look tries again
+    }
+  }
+
   /** The findings of the scanner reports in the current version of the evidence. */
   ScanViews scans(UUID evidenceId) {
     Source source = store.source(evidenceId).orElseThrow(ApiException::notFound);
@@ -557,6 +575,7 @@ class EvidenceReadingService {
               me.equals(item.collectedBy()) || item.connectedBy().contains(me),
               item.createdAt().toInstant().toString(),
               repair.isEmpty() || repair.get().counts(item.evidenceId(), item.createdAt()),
+              !item.assessmentId().equals(assessmentId),
               readings.stream()
                   .filter(r -> r.evidenceVersionId().equals(item.evidenceVersionId()))
                   .map(r ->
@@ -589,12 +608,24 @@ class EvidenceReadingService {
     return new RequirementEvidence(definitions, items);
   }
 
-  /** Stores the answers; a requirement whose evidence was found sufficient is judged again. */
-  Map<String, Object> record(UUID evidenceId, Answers answers) {
+  /**
+   * Stores the answers; a requirement whose evidence was found sufficient is judged again.
+   *
+   * @param assessmentId the assessment they are for, or null for the evidence's own. Another one
+   *     only where the evidence was accepted: then it is mapped there.
+   */
+  Map<String, Object> record(UUID evidenceId, UUID assessmentId, Answers answers) {
     UUID me = me();
     Source source = store.source(evidenceId).orElseThrow(ApiException::notFound);
     VersionContext version =
-        EvidenceService.visible(versions.current(source.assessmentId()).orElse(null));
+        EvidenceService.visible(
+            versions
+                .current(assessmentId == null ? source.assessmentId() : assessmentId)
+                .orElse(null));
+    if (!version.assessmentId().equals(source.assessmentId())
+        && store.mapped(source.evidenceVersionId(), version.versionId()).isEmpty()) {
+      throw ApiException.notFound();
+    }
     if (versions.lockShared(version.versionId())) {
       throw ApiException.conflict("VERSION_IMMUTABLE", "The assessment version is closed");
     }
@@ -686,21 +717,15 @@ class EvidenceReadingService {
         AuditOutcome.SUCCESS,
         "evidence",
         evidenceId.toString(),
-        Map.of(
-            "readingId",
-            id.toString(),
-            "definitionId",
-            definition.definitionId(),
-            "requirements",
-            String.join(",", requirements),
-            "answers",
-            values,
-            "collectedAnswers",
-            String.valueOf(collectedAnswers),
-            "evidenceDate",
-            answers.evidenceDate().toString(),
-            "suggestionId",
-            String.valueOf(answers.suggestionId())));
+        Map.ofEntries(
+            Map.entry("assessmentId", version.assessmentId().toString()),
+            Map.entry("readingId", id.toString()),
+            Map.entry("definitionId", definition.definitionId()),
+            Map.entry("requirements", String.join(",", requirements)),
+            Map.entry("answers", values),
+            Map.entry("collectedAnswers", String.valueOf(collectedAnswers)),
+            Map.entry("evidenceDate", answers.evidenceDate().toString()),
+            Map.entry("suggestionId", String.valueOf(answers.suggestionId()))));
     Map<String, Object> body = new LinkedHashMap<>();
     body.put("readingId", id.toString());
     body.put("reopened", reopened);

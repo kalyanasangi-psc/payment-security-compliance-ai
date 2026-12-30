@@ -7,8 +7,13 @@ import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
+import java.util.TreeMap;
+import java.util.TreeSet;
 import java.util.UUID;
+import tools.jackson.databind.JsonNode;
 
 /**
  * JDBC for the pack operator, on a connection of the {@code psc_pack_admin} role (dev/test command;
@@ -312,6 +317,64 @@ public final class OperatorStore {
         requirementIds,
         runtimeRange,
         json);
+  }
+
+  /** The assessable requirements of every installed pack version, by pack and version. */
+  public Map<String, Map<String, Set<String>>> assessableRequirements() throws SQLException {
+    Map<String, Map<String, Set<String>>> packs = new TreeMap<>();
+    try (PreparedStatement s =
+            c.prepareStatement(
+                "SELECT v.pack_id, v.pack_version, r.requirement_id FROM pack_version v"
+                    + " JOIN requirement r ON r.pack_version_id = v.id AND r.assessable"
+                    + " WHERE v.state <> 'withdrawn'");
+        ResultSet rs = s.executeQuery()) {
+      while (rs.next()) {
+        packs
+            .computeIfAbsent(rs.getString(1), k -> new TreeMap<>())
+            .computeIfAbsent(rs.getString(2), k -> new TreeSet<>())
+            .add(rs.getString(3));
+      }
+    }
+    return packs;
+  }
+
+  /** Stores a checked control library, which takes the place of the one in use. */
+  public void insertControlLibrary(JsonNode library, String sha256, String operator)
+      throws SQLException {
+    if (gated) {
+      throw new SQLException("the control library is installed by the local command only");
+    }
+    List<String> approvers = new ArrayList<>();
+    library
+        .at("/approval/approvers")
+        .forEach(a -> approvers.add(a.path("principalId").asString("")));
+    update("UPDATE control_library_version SET state = 'superseded' WHERE state = 'published'");
+    UUID id = UUID.randomUUID();
+    update(
+        "INSERT INTO control_library_version (id, library_id, library_version, name, sample, sha256,"
+            + " authored_by, approvers, installed_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        id,
+        library.path("libraryId").asString(""),
+        library.path("libraryVersion").asString(""),
+        library.path("name").asString(""),
+        library.path("sample").asBoolean(true),
+        sha256,
+        library.at("/approval/authoredBy").asString(""),
+        approvers.toArray(String[]::new),
+        operator);
+    for (JsonNode control : library.path("controls")) {
+      for (JsonNode m : control.path("mappings")) {
+        update(
+            "INSERT INTO control_mapping (library_version_id, control_id, control_title, pack_id,"
+                + " pack_versions, requirement_id) VALUES (?, ?, ?, ?, ?, ?)",
+            id,
+            control.path("controlId").asString(""),
+            control.path("title").asString(""),
+            m.path("packId").asString(""),
+            m.path("packVersions").asString(""),
+            m.path("requirementId").asString(""));
+      }
+    }
   }
 
   /** Withdraws a version under advisory; false when it is in another state. */

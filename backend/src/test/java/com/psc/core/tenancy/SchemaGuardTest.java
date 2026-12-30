@@ -257,7 +257,8 @@ class SchemaGuardTest extends IntegrationTest {
     String[] tables = {
       "standard_source", "compliance_pack", "rules_runtime_version", "pack_version",
           "pack_artefact",
-      "requirement", "testing_procedure", "rule_version", "pack_advisory", "pack_entitlement"
+      "requirement", "testing_procedure", "rule_version", "pack_advisory", "pack_entitlement",
+      "control_library_version", "control_mapping"
     };
     try (Connection c = Fixtures.superuser()) {
       for (String table : tables) {
@@ -353,7 +354,9 @@ class SchemaGuardTest extends IntegrationTest {
             // Due dates (V32): writes identifiers of due items into their own tenant's outbox.
             "raise_due_reminders",
             // Evidence that never became searchable (V34): the same, for its own tenant's outbox.
-            "announce_unindexed_evidence");
+            "announce_unindexed_evidence",
+            // The daily look through every assessment (V39): the same.
+            "announce_assessment_watch");
     List<String> inTenant =
         List.of(
             "enumerate_requirement_status",
@@ -808,7 +811,10 @@ class SchemaGuardTest extends IntegrationTest {
     // evidence_basis (V36): every table it reads is limited to the tenant it is given, which its
     // callers, two triggers and Core's queries, take from the row they work on (review of M6).
     // took_part_in_test (V38): the same, for the tenant of the row its triggers work on.
-    List<String> approved = List.of("evidence_basis", "took_part_in_test");
+    // assessments_linked, contributed_evidence (V39): the same; no definer calls them.
+    List<String> approved =
+        List.of(
+            "assessments_linked", "contributed_evidence", "evidence_basis", "took_part_in_test");
     List<String> found = new ArrayList<>();
     try (Connection c = Fixtures.superuser();
         ResultSet rs =

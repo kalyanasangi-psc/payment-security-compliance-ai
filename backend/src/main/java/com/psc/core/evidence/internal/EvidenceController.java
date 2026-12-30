@@ -49,7 +49,9 @@ class EvidenceController {
           String contentType,
       @NotNull @Min(1) @Max(MAX_BYTES) Long sizeBytes,
       UUID evidenceRequestId,
-      UUID replacesEvidenceId) {}
+      UUID replacesEvidenceId,
+      @Pattern(regexp = "^[a-f0-9]{64}$") String sha256,
+      Boolean despiteKnownFile) {}
 
   private final EvidenceService evidence;
   private final Idempotency idempotency;
@@ -82,7 +84,8 @@ class EvidenceController {
                     body.contentType(),
                     body.sizeBytes(),
                     body.evidenceRequestId(),
-                    body.replacesEvidenceId()));
+                    body.replacesEvidenceId(),
+                    Boolean.TRUE.equals(body.despiteKnownFile()) ? null : body.sha256()));
     return ResponseEntity.status(HttpStatus.CREATED)
         .body(evidence.presigned(evidence.uploadIdOf(stored.getBody())));
   }

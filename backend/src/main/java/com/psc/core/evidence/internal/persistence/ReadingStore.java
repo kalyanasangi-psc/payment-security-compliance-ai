@@ -58,7 +58,8 @@ public class ReadingStore {
       UUID collectedBy,
       Set<UUID> connectedBy,
       OffsetDateTime createdAt,
-      String provider) {
+      String provider,
+      UUID assessmentId) {
 
     public Item {
       connectedBy = Set.copyOf(connectedBy);
@@ -192,6 +193,7 @@ public class ReadingStore {
   public List<Item> evidence(UUID versionId, String requirementId) {
     return jdbc.sql(
             "SELECT v.evidence_id, v.id, v.version_no, u.file_name, v.trust_level, v.collected_by,"
+                + " r.assessment_id,"
                 + CONNECTED_BY
                 + ", v.created_at, "
                 + PROVIDER
@@ -216,7 +218,8 @@ public class ReadingStore {
                 rs.getObject("collected_by", UUID.class),
                 connectedBy(rs),
                 rs.getObject("created_at", OffsetDateTime.class),
-                rs.getString("provider")))
+                rs.getString("provider"),
+                rs.getObject("assessment_id", UUID.class)))
         .list();
   }
 

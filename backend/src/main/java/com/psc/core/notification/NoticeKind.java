@@ -18,6 +18,7 @@ public enum NoticeKind {
   LIMIT_REACHED("Your company has reached one of its limits", false),
   CONNECTION_PAUSED(
       "A connection to one of your systems was paused after failing three times", false),
+  LOOK_AGAIN("An assessment needs another look", false),
   KEY_SUSPENDED("One of your security keys was suspended", true),
   RECOVERY_REQUESTED("Somebody asks to replace their security keys", true),
   /** By email only: the invited person has no place in the company yet. */

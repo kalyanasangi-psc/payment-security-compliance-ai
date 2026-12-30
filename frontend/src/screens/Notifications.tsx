@@ -31,8 +31,9 @@ function target(n: Notice, reviews: boolean): string | undefined {
     evidence_upload: "evidence",
     remediation: `measures/${subject}`,
     agent_run: "ai",
+    assessment: "",
   };
-  return `${base}/${PLACES[n.subjectKind]}`;
+  return `${base}/${PLACES[n.subjectKind]}`.replace(/\/$/, "");
 }
 
 /** What concerns this person. A notice disappears by itself when it no longer does. */

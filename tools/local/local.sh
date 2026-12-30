@@ -390,6 +390,19 @@ print(manifest["packVersion"], json.loads(sys.argv[2])["sha256"])' "compliance-p
       fi
     done
   done
+  # Which requirements of the two sample standards look at the same control.
+  local library=compliance-packs/common-controls/sample.json
+  read -r version sha < <(python3 -I -c '
+import json, sys
+print(json.load(open(sys.argv[1]))["libraryVersion"], json.loads(sys.argv[2])["sha256"])' "$library" \
+    "$("$bin/psc-pack" controls "$library" --packs compliance-packs)")
+  stored=$(sql -At -c "SELECT sha256 FROM psc.control_library_version
+    WHERE library_id = 'sample-controls' AND library_version = '$version'")
+  if [[ -z $stored ]]; then
+    operator install-controls --file "../$library" --sha256 "$sha" --operator "$OPERATOR"
+  elif [[ $stored != "$sha" ]]; then
+    die "the sample control library changed since it was installed; run: make local-reset"
+  fi
 }
 
 start() {

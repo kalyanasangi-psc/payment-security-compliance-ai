@@ -46,4 +46,10 @@ public interface CoreTransitions {
    * True when the value changed.
    */
   boolean recordEvidenceAnswered(VersionContext version, String requirementId, UUID recordedBy);
+
+  /**
+   * Evidence accepted from a linked assessment no longer counts: a requirement whose evidence was
+   * found sufficient is judged again. True if that was the case.
+   */
+  boolean recordEvidenceWithdrawn(VersionContext version, String requirementId, UUID withdrawnBy);
 }
