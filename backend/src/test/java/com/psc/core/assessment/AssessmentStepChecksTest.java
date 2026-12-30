@@ -162,20 +162,24 @@ class AssessmentStepChecksTest extends IntegrationTest {
             "missing",
             "No key was ever reviewed, so there is no record"));
     assertThat(blocking("validation")).isEmpty();
-    // The same said by anything but a person does not count (no code does that today).
-    saidBy("core");
+    // The same said by anything but a person does not count (no code does that today), nor
+    // without a reason, as it was possible before.
+    said("core", "No record");
     stopped("validation", "LIFECYCLE_EVIDENCE_NOT_REQUESTED");
-    saidBy("human");
+    said("human", " \n ");
+    stopped("validation", "LIFECYCLE_EVIDENCE_NOT_REQUESTED");
+    said("human", "No record");
     move(world.manager, id, "validation");
   }
 
-  private void saidBy(String source) {
+  private void said(String source, String why) {
     Fixtures.exec("ALTER TABLE psc.status_proposal DISABLE TRIGGER USER");
     try {
       Fixtures.exec(
-          "UPDATE psc.status_proposal SET source = ? WHERE tenant_id = ?"
+          "UPDATE psc.status_proposal SET source = ?, rationale = ? WHERE tenant_id = ?"
               + " AND proposed_value = 'missing'",
           source,
+          why,
           world.tenant.id());
     } finally {
       Fixtures.exec("ALTER TABLE psc.status_proposal ENABLE TRIGGER USER");

@@ -608,7 +608,8 @@ public class StatusStore {
       APPLIES
           + " AND s.evidence_collection = 'not_requested' AND NOT (s.evidence_validation = 'missing'"
           + " AND coalesce((SELECT p.source = 'human' AND p.proposed_value = 'missing'"
-          + " FROM status_proposal p WHERE p.version_id = s.version_id"
+          // Records from before reasons were enforced may hold a blank one.
+          + " AND p.rationale ~ '[^[:space:]]' FROM status_proposal p WHERE p.version_id = s.version_id"
           + " AND p.requirement_id = s.requirement_id AND p.dimension = 'evidence_validation'"
           + " ORDER BY p.created_at DESC, p.id LIMIT 1), false))";
 
