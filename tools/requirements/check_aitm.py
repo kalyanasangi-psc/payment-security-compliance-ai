@@ -102,7 +102,7 @@ def problems(matrix: list[dict[str, str]]) -> list[str]:
             bad("conformance does not fit the status")
     labels = []
     # Elements only: ElementTree leaves comments out, so a box that is commented out is not drawn.
-    for shape in ElementTree.parse(DIAGRAM).iter():
+    for shape in ElementTree.parse(DIAGRAM).iter():  # noqa: S314 - a file of this repository
         label = shape.get("data-aitm", "").strip()
         if label:
             labels.append(label)
