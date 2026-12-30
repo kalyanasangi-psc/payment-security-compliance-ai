@@ -157,16 +157,30 @@ public class RemediationStore {
         .optional();
   }
 
-  /** Whether evidence that proved {@code r} was accepted from a linked assessment and withdrawn. */
+  /**
+   * Whether answers that proved {@code r} no longer count: they were about evidence accepted from a
+   * linked assessment, that acceptance was withdrawn, and the same version was not accepted again
+   * for the same questions. A newer version proves nothing by itself.
+   */
   private static final String PROOF_WITHDRAWN =
-      "EXISTS (SELECT 1 FROM evidence_share s WHERE s.tenant_id = r.tenant_id"
+      "EXISTS (SELECT 1 FROM evidence_share s JOIN evidence_version v"
+          + "   ON v.tenant_id = s.tenant_id AND v.id = s.evidence_version_id"
+          + " WHERE s.tenant_id = r.tenant_id"
           + " AND s.version_id = r.version_id AND s.evidence_id = ANY (r.proof_evidence_ids)"
           + " AND r.requirement_id = ANY (s.requirement_ids)"
-          + " AND s.status = 'withdrawn' AND s.decided_by IS NOT NULL"
-          + " AND NOT EXISTS (SELECT 1 FROM evidence_mapping m JOIN evidence_version v"
-          + "   ON v.tenant_id = m.tenant_id AND v.id = m.evidence_version_id"
-          + "   WHERE m.tenant_id = r.tenant_id AND m.version_id = r.version_id"
-          + "   AND m.requirement_id = r.requirement_id AND v.evidence_id = s.evidence_id))";
+          + " AND s.status = 'withdrawn' AND s.decided_at <= r.closed_at"
+          + " AND EXISTS (SELECT 1 FROM evidence_reading g WHERE g.tenant_id = s.tenant_id"
+          + "   AND g.version_id = s.version_id AND g.evidence_version_id = s.evidence_version_id"
+          + "   AND g.definition_id = s.definition_id AND g.created_at <= r.closed_at"
+          + "   AND r.requirement_id = ANY (g.requirement_ids))"
+          // Answers about an earlier version did not count any more when the repair was accepted.
+          + " AND NOT EXISTS (SELECT 1 FROM evidence_share n JOIN evidence_version w"
+          + "   ON w.tenant_id = n.tenant_id AND w.id = n.evidence_version_id"
+          + "   WHERE n.tenant_id = s.tenant_id AND n.version_id = s.version_id"
+          + "   AND n.evidence_id = s.evidence_id AND n.decided_at <= r.closed_at"
+          + "   AND w.version_no > v.version_no AND n.status IN ('accepted', 'withdrawn'))"
+          + " AND NOT evidence_counts_for(s.tenant_id, s.evidence_version_id, s.version_id,"
+          + "   s.definition_id, r.requirement_id))";
 
   /** Closed measures of the version whose proof was withdrawn since: they repair nothing now. */
   public Set<UUID> withoutProof(UUID versionId) {

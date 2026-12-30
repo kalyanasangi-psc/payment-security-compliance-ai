@@ -17,6 +17,7 @@ import java.util.Map;
 import java.util.UUID;
 import java.util.function.UnaryOperator;
 import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.node.ArrayNode;
 import tools.jackson.databind.node.ObjectNode;
 
 /**
@@ -28,6 +29,7 @@ final class LinkedWorld {
   static final String OPERATOR = "email:ops.alice@ops.example.test";
   static final String KEYREV = "SDS-EV-KEYREV"; // SDS-1.2: 365 days
   static final String LOG = "SDS2-EV-LOG"; // SDS2-LG-1: 90 days
+  static final String LOG_TOO = "SDS2-EV-LOG-TOO"; // only withTwoDefinitions
   static final String CLEANED =
       "{\"format\":\"csv\",\"units\":[{\"name\":\"routine.csv\",\"format\":\"csv\","
           + "\"content\":[[\"checked\",\"logs kept\"],[\"yes\",\"400 days\"]]}]}";
@@ -40,9 +42,54 @@ final class LinkedWorld {
   private final Path artifacts;
 
   LinkedWorld(int port, Path artifacts) throws Exception {
+    this(port, artifacts, UnaryOperator.identity());
+  }
+
+  /** The second standard asks two sets of questions about the same requirement. */
+  static LinkedWorld withTwoDefinitions(int port, Path artifacts) throws Exception {
+    return new LinkedWorld(
+        port,
+        artifacts,
+        pack ->
+            PackFixtures.edit(
+                PackFixtures.edit(pack, "rules/sufficiency-logging.json", LinkedWorld::usingBoth),
+                "evidence-definitions.json",
+                file -> {
+                  ArrayNode all = (ArrayNode) file.path("definitions");
+                  for (JsonNode d : List.copyOf(all.valueStream().toList())) {
+                    if (LOG.equals(d.path("definitionId").asString())) {
+                      ObjectNode more = (ObjectNode) d.deepCopy();
+                      more.put("definitionId", LOG_TOO);
+                      more.put("factKey", "log_more");
+                      more.put("title", "Log settings, second set of questions");
+                      all.add(more);
+                    }
+                  }
+                  return file;
+                }));
+  }
+
+  private static ObjectNode usingBoth(ObjectNode rule) {
+    ((ArrayNode) rule.path("inputFacts")).add("evidence.log_more.retention_days");
+    ((ObjectNode) rule.path("logic"))
+        .put(
+            "expression",
+            "facts.evidence.log_config.retention_days >= 365"
+                + " && facts.evidence.log_more.retention_days >= 365"
+                + " ? 'sufficient' : 'insufficient'");
+    for (JsonNode example : rule.path("regressionCases")) {
+      ObjectNode facts = (ObjectNode) example.at("/facts/evidence");
+      facts.set("log_more", facts.path("log_config").deepCopy());
+    }
+    return rule;
+  }
+
+  private LinkedWorld(int port, Path artifacts, UnaryOperator<PackContent> change)
+      throws Exception {
     this.artifacts = artifacts;
     world = new AssessmentWorld(port, artifacts, "sds-1");
-    second = PackFixtures.unique("sds-2", UUID.randomUUID().toString().substring(0, 8));
+    second =
+        change.apply(PackFixtures.unique("sds-2", UUID.randomUUID().toString().substring(0, 8)));
     world.operator.install(
         second.packId(), second.packVersion(), world.packs.stage(second), OPERATOR);
     world.operator.entitle(world.tenant.id(), second.packId(), OPERATOR);
@@ -101,10 +148,21 @@ final class LinkedWorld {
   }
 
   HttpResponse<String> offer(Actor by, UUID evidence, int version) {
+    return offer(by, evidence, version, LOG);
+  }
+
+  HttpResponse<String> offer(Actor by, UUID evidence, int version, String definitionId) {
     return by.browser()
         .post(
             "/api/v1/evidence/records/" + evidence + "/offers",
-            json(Map.of("evidenceVersion", version, "assessmentId", other, "definitionId", LOG)));
+            json(
+                Map.of(
+                    "evidenceVersion",
+                    version,
+                    "assessmentId",
+                    other,
+                    "definitionId",
+                    definitionId)));
   }
 
   static HttpResponse<String> decide(

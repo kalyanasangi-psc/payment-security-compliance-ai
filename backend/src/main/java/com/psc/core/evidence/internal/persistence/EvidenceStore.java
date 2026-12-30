@@ -738,7 +738,7 @@ public class EvidenceStore {
                 rs.getString("trust_level"),
                 rs.getObject("collected_by", UUID.class),
                 ReadingStore.connectedBy(rs),
-                Set.of((UUID[]) rs.getArray("accepted_by").getArray())))
+                Set.copyOf(List.of((UUID[]) rs.getArray("accepted_by").getArray()))))
         .list();
   }
 

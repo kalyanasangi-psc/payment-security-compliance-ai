@@ -61,23 +61,34 @@ class SharedEvidenceEndsTest extends IntegrationTest {
   /** Evidence of the first assessment, accepted by {@code by} for the second and answered. */
   private Shared accepted(Actor by, int retentionDays) {
     UUID evidence = w.evidence(intake);
-    JsonNode offer =
-        ok(
-            LinkedWorld.decide(
-                by, created(w.offer(w.world.manager, evidence, 1)), true, true, null));
+    JsonNode offer = acceptFor(by, evidence, 1, LOG);
+    created(answer(evidence, 1, LOG, retentionDays));
+    return new Shared(evidence, offer);
+  }
+
+  private JsonNode acceptFor(Actor by, UUID evidence, int version, String definition) {
+    return ok(
+        LinkedWorld.decide(
+            by,
+            created(w.offer(w.world.manager, evidence, version, definition)),
+            true,
+            true,
+            null));
+  }
+
+  private HttpResponse<String> answer(
+      UUID evidence, int version, String definition, int retentionDays) {
     Map<String, Object> body = new LinkedHashMap<>();
-    body.put("evidenceVersion", 1);
-    body.put("definitionId", LOG);
+    body.put("evidenceVersion", version);
+    body.put("definitionId", definition);
     body.put("evidenceDate", TODAY.toString());
     body.put("procedureTypes", List.of("configuration_evidence"));
     body.put("answers", Map.of("retention_days", retentionDays));
     body.put("assessmentId", w.other);
-    created(
-        w.world
-            .assessor
-            .browser()
-            .post("/api/v1/evidence/records/" + evidence + "/readings", json(body)));
-    return new Shared(evidence, offer);
+    return w.world
+        .assessor
+        .browser()
+        .post("/api/v1/evidence/records/" + evidence + "/readings", json(body));
   }
 
   private JsonNode status() {
@@ -229,6 +240,91 @@ class SharedEvidenceEndsTest extends IntegrationTest {
             .get("/api/v1/reports/" + Json.read(made.body()).path("reportId").asString())
             .body();
     assertThat(report).as(report).contains("its proof was withdrawn");
+  }
+
+  /** Version 2 was accepted too, but it is version 1 that proved the repair. */
+  @Test
+  void aNewerVersionDoesNotKeepARepairWhoseProofWasWithdrawn() {
+    Repair repair = repair();
+    ok(decide(w.world.manager2, repair.review(), "approve"));
+    UUID evidence = repair.proof().evidence();
+    UUID upload =
+        UUID.fromString(
+            created(EvidenceFlow.replace(w.contributor, w.one, evidence, "SDS-1.2"))
+                .path("uploadId")
+                .asString());
+    EvidenceFlow.readable(
+        intake, w.world.tenant.id(), upload, LinkedWorld.CLEANED.replace("400", "401"));
+    // It was offered on by itself, like the version before.
+    JsonNode newer =
+        ok(w.world.assessor.browser().get("/api/v1/assessments/" + w.other + "/shared-evidence"))
+            .path("items")
+            .get(0);
+    assertThat(newer.path("evidenceVersion").asInt()).isEqualTo(2);
+    ok(LinkedWorld.decide(w.world.assessor, newer, true, true, null));
+    assertThat(status().path("remediation").asString()).isEqualTo("closed");
+    ok(withdraw(w.world.manager, repair.proof().offer()));
+    assertThat(status().path("remediation").asString()).isEqualTo("none");
+  }
+
+  @Test
+  void anAcceptanceIsForOneSetOfQuestions() throws Exception {
+    w = LinkedWorld.withTwoDefinitions(port, artifacts).linked();
+    ok(propose(w.world.manager, w.other, REQ, "applicability", "applicable", "Logs are kept."));
+    UUID evidence = w.evidence(intake);
+    JsonNode first = acceptFor(w.world.assessor, evidence, 1, LOG);
+    created(answer(evidence, 1, LOG, 400));
+    HttpResponse<String> other = answer(evidence, 1, LinkedWorld.LOG_TOO, 400);
+    assertThat(other.statusCode()).as(other.body()).isIn(400, 422);
+    assertThatThrownBy(() ->
+            LinkedWorld.execAs(
+                w.world.assessor.userId(),
+                "INSERT INTO psc.evidence_reading (id, tenant_id, evidence_version_id, version_id,"
+                    + " definition_id, fact_key, requirement_ids, answers, procedure_types,"
+                    + " evidence_date, recorded_by) SELECT gen_random_uuid(), tenant_id,"
+                    + " evidence_version_id, version_id, ?, fact_key, requirement_ids, answers,"
+                    + " procedure_types, evidence_date, recorded_by FROM psc.evidence_reading"
+                    + " WHERE version_id = (SELECT id FROM psc.assessment_version"
+                    + " WHERE assessment_id = ?::uuid)",
+                LinkedWorld.LOG_TOO,
+                w.other))
+        .hasMessageContaining("psc:evidence_reading_invalid");
+
+    acceptFor(w.world.assessor2, evidence, 1, LinkedWorld.LOG_TOO);
+    created(answer(evidence, 1, LinkedWorld.LOG_TOO, 400));
+    concluded("evidenceValidation", "sufficient", evidence);
+    concluded("finding", "satisfied", evidence);
+    // Both who accepted it took part, not only one of them.
+    for (Actor by : List.of(w.world.assessor, w.world.assessor2)) {
+      assertThat(accept(by, w.other, REQ).statusCode()).isEqualTo(403);
+    }
+    // The file still belongs to the requirement, but half of what the result rests on is gone.
+    ok(withdraw(w.world.manager, first));
+    assertThat(status().path("finding").asString()).isEqualTo("assessment_in_progress");
+    assertThat(status().path("evidenceValidation").asString()).isEqualTo("not_validated");
+    assertThat(status().path("evidenceCollection").asString()).isNotEqualTo("not_requested");
+    assertThat(
+            Fixtures.count(
+                "SELECT count(*) FROM psc.evidence_reading g WHERE g.version_id = (SELECT id FROM"
+                    + " psc.assessment_version WHERE assessment_id = ?::uuid) AND"
+                    + " psc.evidence_counts_for(g.tenant_id, g.evidence_version_id, g.version_id,"
+                    + " g.definition_id, 'SDS2-LG-1')",
+                w.other))
+        .isEqualTo(1);
+  }
+
+  @Test
+  void aNotSatisfiedResultGoesWithOneOfTwoAcceptances() throws Exception {
+    w = LinkedWorld.withTwoDefinitions(port, artifacts).linked();
+    ok(propose(w.world.manager, w.other, REQ, "applicability", "applicable", "Logs are kept."));
+    UUID evidence = w.evidence(intake);
+    JsonNode first = acceptFor(w.world.assessor, evidence, 1, LOG);
+    acceptFor(w.world.assessor, evidence, 1, LinkedWorld.LOG_TOO);
+    created(answer(evidence, 1, LOG, 30));
+    created(answer(evidence, 1, LinkedWorld.LOG_TOO, 30));
+    concluded("finding", "not_satisfied", evidence);
+    ok(withdraw(w.world.manager, first));
+    assertThat(status().path("finding").asString()).isEqualTo("assessment_in_progress");
   }
 
   @Test

@@ -94,7 +94,7 @@ function Hints({ id }: { id: string }) {
             <p>These are hints. No result was changed.</p>
             <ul className="entries">
               {items.map((h) => (
-                <li key={`${h.cause} ${h.subjectId}`}>
+                <li key={`${h.cause} ${h.subjectId} ${h.detail}`}>
                   <p>{why(h)}</p>
                   <p>
                     {h.requirementIds.map((r, i) => (

@@ -665,7 +665,9 @@ class EvidenceReadingService {
     String collectedAnswers = read.isEmpty() ? null : json.writeValueAsString(read);
     // Sorted, like every writer of several requirement rows.
     List<String> requirements =
-        new ArrayList<>(store.mapped(source.evidenceVersionId(), version.versionId()));
+        new ArrayList<>(
+            store.answerable(
+                source.evidenceVersionId(), version.versionId(), definition.definitionId()));
     requirements.retainAll(definition.requirementIds());
     if (requirements.isEmpty()) {
       throw invalid("The evidence does not belong to a requirement of this definition");

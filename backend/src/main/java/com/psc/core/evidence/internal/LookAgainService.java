@@ -21,6 +21,7 @@ import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -104,11 +105,19 @@ class LookAgainService {
     }
     boolean added = false;
     for (Hint h : hints(version)) {
-      added |= add(version, h.cause(), h.subjectId(), h.requirementIds());
+      if (h.cause().equals(VALUE)) {
+        continue; // read from what was found before
+      }
+      added |= add(version, h.cause(), h.subjectId(), "", h.requirementIds());
     }
+    Set<List<Object>> known = new HashSet<>();
+    store.found(version.versionId()).stream()
+        .filter(f -> f.cause().equals(VALUE))
+        .forEach(f -> known.add(List.of(f.subjectId(), f.definitionId())));
     for (Collected c : store.collectedAnew(version.versionId())) {
-      if (differs(c, version)) {
-        added |= add(version, VALUE, c.evidenceVersionId(), c.requirementIds());
+      if (!known.contains(List.<Object>of(c.evidenceVersionId(), c.definitionId()))
+          && differs(c, version)) {
+        added |= add(version, VALUE, c.evidenceVersionId(), c.definitionId(), c.requirementIds());
       }
     }
     if (added) {
@@ -125,8 +134,14 @@ class LookAgainService {
     return store.acceptedIn(evidenceId);
   }
 
-  private boolean add(VersionContext v, String cause, UUID subject, List<String> requirementIds) {
-    return store.insert(v.assessmentId(), v.versionId(), cause, subject, requirementIds);
+  private boolean add(
+      VersionContext v,
+      String cause,
+      UUID subject,
+      String definitionId,
+      List<String> requirementIds) {
+    return store.insert(
+        v.assessmentId(), v.versionId(), cause, subject, definitionId, requirementIds);
   }
 
   /** What is so at this moment. A changed value is found when it arrives and is read back here. */
@@ -148,14 +163,24 @@ class LookAgainService {
     List<Hint> found = new ArrayList<>();
     List<Answered> answered = store.answered(version.versionId());
     expired(answered, definitions, version, today).forEach(found::add);
-    before.stream()
-        .filter(f -> f.cause().equals(VALUE))
-        .flatMap(f ->
-            store.collectedAnew(version.versionId()).stream()
-                .filter(c -> c.evidenceVersionId().equals(f.subjectId()))
-                .limit(1)
-                .map(c -> hint(VALUE, f.subjectId(), f.requirementIds(), definitions, c)))
-        .forEach(found::add);
+    List<Found> values = before.stream().filter(f -> f.cause().equals(VALUE)).toList();
+    if (!values.isEmpty()) {
+      List<Collected> waiting = store.collectedAnew(version.versionId());
+      for (Found f : values) {
+        waiting.stream()
+            .filter(c ->
+                c.evidenceVersionId().equals(f.subjectId())
+                    && c.definitionId().equals(f.definitionId()))
+            .map(c ->
+                new Hint(
+                    VALUE,
+                    f.subjectId(),
+                    c.requirementIds(),
+                    title(definitions, c.definitionId()),
+                    f.since().toString()))
+            .forEach(found::add);
+      }
+    }
     for (Lost lost : store.lost(version.versionId())) {
       List<String> open = new ArrayList<>(expecting(version, lost.requirementIds()));
       // In an open version the requirement may have been answered from other evidence since.
@@ -175,7 +200,9 @@ class LookAgainService {
                 h.subjectId(),
                 h.requirementIds(),
                 h.detail(),
-                since.getOrDefault(h.cause() + h.subjectId(), today).toString()))
+                h.since() != null
+                    ? h.since()
+                    : since.getOrDefault(h.cause() + h.subjectId(), today).toString()))
         .sorted(Comparator.comparing(Hint::since).reversed().thenComparing(Hint::cause))
         .toList();
   }
@@ -218,15 +245,6 @@ class LookAgainService {
         .filter(r -> transitions.expectsEvidence(version.versionId(), r))
         .sorted()
         .toList();
-  }
-
-  private static Hint hint(
-      String cause,
-      UUID subject,
-      List<String> requirementIds,
-      Map<String, EvidenceDefinition> definitions,
-      Collected c) {
-    return new Hint(cause, subject, requirementIds, title(definitions, c.definitionId()), null);
   }
 
   private static String title(Map<String, EvidenceDefinition> definitions, String id) {

@@ -251,6 +251,33 @@ LANGUAGE sql STABLE SET search_path = psc, pg_temp AS $$
       AND (v.collected_by = p_user OR u.uploaded_by = p_user OR c.created_by = p_user OR p_user = ANY (p.planners)))
 $$;
 
+-- Whether answers to a definition about this evidence count for the requirement: the evidence belongs to it,
+-- and evidence of another assessment was accepted for this very definition.
+CREATE FUNCTION evidence_counts_for(p_tenant uuid, p_evidence_version uuid, p_version uuid, p_definition text,
+  p_requirement text) RETURNS boolean LANGUAGE sql STABLE SET search_path = psc, pg_temp AS $$
+  SELECT EXISTS (SELECT 1 FROM evidence_mapping m WHERE m.tenant_id = p_tenant
+      AND m.evidence_version_id = p_evidence_version AND m.version_id = p_version AND m.requirement_id = p_requirement)
+    AND (EXISTS (SELECT 1 FROM evidence_version e
+        JOIN evidence_record r ON r.tenant_id = e.tenant_id AND r.id = e.evidence_id
+        JOIN assessment_version v ON v.tenant_id = r.tenant_id AND v.assessment_id = r.assessment_id
+        WHERE e.tenant_id = p_tenant AND e.id = p_evidence_version AND v.id = p_version)
+      OR EXISTS (SELECT 1 FROM evidence_share s WHERE s.tenant_id = p_tenant
+        AND s.evidence_version_id = p_evidence_version AND s.version_id = p_version
+        AND s.definition_id = p_definition AND s.status = 'accepted' AND p_requirement = ANY (s.requirement_ids)))
+$$;
+
+CREATE FUNCTION check_evidence_reading_definition() RETURNS trigger LANGUAGE plpgsql
+SET search_path = psc, pg_temp AS $$
+BEGIN
+  IF EXISTS (SELECT 1 FROM unnest(NEW.requirement_ids) AS r (id) WHERE NOT evidence_counts_for(NEW.tenant_id,
+       NEW.evidence_version_id, NEW.version_id, NEW.definition_id, r.id)) THEN
+    RAISE EXCEPTION 'psc:evidence_reading_invalid';
+  END IF;
+  RETURN NEW;
+END $$;
+CREATE TRIGGER evidence_reading_definition BEFORE INSERT ON evidence_reading
+  FOR EACH ROW EXECUTE FUNCTION check_evidence_reading_definition();
+
 CREATE FUNCTION check_evidence_share() RETURNS trigger LANGUAGE plpgsql SET search_path = psc, pg_temp AS $$
 DECLARE
   v_user uuid := nullif(current_setting('app.user_id', true), '')::uuid;
@@ -428,9 +455,11 @@ CREATE TABLE look_again (
     'shared_evidence_changed')),
   -- What it is about: answers that expired, a collected evidence version, a pack version or an offer.
   subject_id       uuid NOT NULL,
+  -- For a changed value: the questions it answers. One file can answer several.
+  definition_id    text NOT NULL DEFAULT '' CHECK (length(definition_id) <= 128),
   requirement_ids  text[] NOT NULL CHECK (cardinality(requirement_ids) >= 1),
   found_at         timestamptz NOT NULL DEFAULT now(),
-  UNIQUE (tenant_id, version_id, cause, subject_id),
+  UNIQUE (tenant_id, version_id, cause, subject_id, definition_id),
   FOREIGN KEY (tenant_id, assessment_id, version_id) REFERENCES assessment_version (tenant_id, assessment_id, id)
 );
 CREATE TRIGGER look_again_no_change BEFORE UPDATE OR DELETE ON look_again
@@ -490,10 +519,12 @@ REVOKE ALL ON FUNCTION announce_assessment_watch(integer) FROM PUBLIC;
 REVOKE ALL ON FUNCTION assessments_linked(uuid, uuid, uuid) FROM PUBLIC;
 REVOKE ALL ON FUNCTION contributed_evidence(uuid, uuid, uuid) FROM PUBLIC;
 REVOKE ALL ON FUNCTION controls_connect(uuid, uuid, text[], text[]) FROM PUBLIC;
+REVOKE ALL ON FUNCTION evidence_counts_for(uuid, uuid, uuid, text, text) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION announce_assessment_watch(integer) TO psc_app;
 GRANT EXECUTE ON FUNCTION assessments_linked(uuid, uuid, uuid) TO psc_app;
 GRANT EXECUTE ON FUNCTION contributed_evidence(uuid, uuid, uuid) TO psc_app;
 GRANT EXECUTE ON FUNCTION controls_connect(uuid, uuid, text[], text[]) TO psc_app;
+GRANT EXECUTE ON FUNCTION evidence_counts_for(uuid, uuid, uuid, text, text) TO psc_app;
 
 GRANT SELECT, DELETE ON assessment_link TO psc_app;
 GRANT INSERT (tenant_id, first_id, second_id, created_by) ON assessment_link TO psc_app;
@@ -503,7 +534,7 @@ GRANT INSERT (id, tenant_id, evidence_id, evidence_version_id, source_assessment
   definition_id, requirement_ids, library_version_id, control_ids, offered_by) ON evidence_share TO psc_app;
 GRANT UPDATE (status, scope_fits, age_fits, method_fits, coverage_fits, comment, decided_by, decided_at,
   withdrawn_by, withdrawn_at, withdrawal_reason, row_version) ON evidence_share TO psc_app;
-GRANT INSERT (id, tenant_id, assessment_id, version_id, cause, subject_id, requirement_ids) ON look_again TO psc_app;
+GRANT INSERT (id, tenant_id, assessment_id, version_id, cause, subject_id, definition_id, requirement_ids) ON look_again TO psc_app;
 
 -- ---------- Notices ----------
 ALTER TABLE notification DROP CONSTRAINT notification_kind_check,

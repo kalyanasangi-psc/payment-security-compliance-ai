@@ -43,7 +43,12 @@ public class LookAgainStore {
   }
 
   /** A reason that was found before. */
-  public record Found(String cause, UUID subjectId, List<String> requirementIds, LocalDate since) {
+  public record Found(
+      String cause,
+      UUID subjectId,
+      String definitionId,
+      List<String> requirementIds,
+      LocalDate since) {
 
     public Found {
       requirementIds = List.copyOf(requirementIds);
@@ -69,7 +74,10 @@ public class LookAgainStore {
   public List<Answered> answered(UUID versionId) {
     return jdbc.sql(
             "SELECT DISTINCT ON (g.evidence_version_id, g.definition_id) g.id,"
-                + " g.definition_id, g.requirement_ids, g.evidence_date FROM evidence_reading g"
+                + " g.definition_id, ARRAY(SELECT q.id FROM unnest(g.requirement_ids) AS q (id)"
+                + "   WHERE evidence_counts_for(g.tenant_id, g.evidence_version_id, g.version_id,"
+                + "     g.definition_id, q.id)) AS requirement_ids,"
+                + " g.evidence_date FROM evidence_reading g"
                 + " JOIN evidence_version v ON v.tenant_id = g.tenant_id"
                 + "   AND v.id = g.evidence_version_id"
                 + " JOIN evidence_record r ON r.tenant_id = v.tenant_id AND r.id = v.evidence_id"
@@ -88,11 +96,15 @@ public class LookAgainStore {
         .list();
   }
 
-  /** The latest 50; {@code answersJson}: the last answers about an earlier version of it. */
+  /** {@code answersJson}: the last answers about an earlier version of it. */
   public List<Collected> collectedAnew(UUID versionId) {
-    return jdbc.sql(
+    return jdbc
+        .sql(
             "SELECT DISTINCT ON (v.created_at, v.id, g.definition_id) v.evidence_id, v.id,"
-                + " g.definition_id, g.requirement_ids, g.answers::text FROM evidence_reading g"
+                + " g.definition_id, ARRAY(SELECT q.id FROM unnest(g.requirement_ids) AS q (id)"
+                + "   WHERE evidence_counts_for(g.tenant_id, v.id, g.version_id,"
+                + "     g.definition_id, q.id)) AS requirement_ids,"
+                + " g.answers::text FROM evidence_reading g"
                 + " JOIN evidence_version p ON p.tenant_id = g.tenant_id"
                 + "   AND p.id = g.evidence_version_id"
                 + " JOIN evidence_record r ON r.tenant_id = p.tenant_id AND r.id = p.evidence_id"
@@ -105,7 +117,7 @@ public class LookAgainStore {
                 + " AND NOT EXISTS (SELECT 1 FROM evidence_reading l WHERE l.tenant_id = v.tenant_id"
                 + "   AND l.evidence_version_id = v.id AND l.version_id = g.version_id"
                 + "   AND l.definition_id = g.definition_id)"
-                + " ORDER BY v.created_at DESC, v.id, g.definition_id, g.seq DESC LIMIT 50")
+                + " ORDER BY v.created_at DESC, v.id, g.definition_id, g.seq DESC")
         .param("v", versionId)
         .query((rs, n) ->
             new Collected(
@@ -114,7 +126,10 @@ public class LookAgainStore {
                 rs.getString(3),
                 List.of((String[]) rs.getArray(4).getArray()),
                 rs.getString(5)))
-        .list();
+        .list()
+        .stream()
+        .filter(c -> !c.requirementIds().isEmpty())
+        .toList();
   }
 
   /**
@@ -152,10 +167,15 @@ public class LookAgainStore {
 
   /** False when it was found before. */
   public boolean insert(
-      UUID assessmentId, UUID versionId, String cause, UUID subject, List<String> requirementIds) {
+      UUID assessmentId,
+      UUID versionId,
+      String cause,
+      UUID subject,
+      String definitionId,
+      List<String> requirementIds) {
     return jdbc.sql(
                 "INSERT INTO look_again (id, tenant_id, assessment_id, version_id, cause,"
-                    + " subject_id, requirement_ids) VALUES (:id, :t, :a, :v, :c, :s,"
+                    + " subject_id, definition_id, requirement_ids) VALUES (:id, :t, :a, :v, :c, :s, :d,"
                     + " CAST(:r AS text[])) ON CONFLICT DO NOTHING")
             .param("id", UUID.randomUUID())
             .param("t", TenantContextHolder.require().tenantId())
@@ -163,6 +183,7 @@ public class LookAgainStore {
             .param("v", versionId)
             .param("c", cause)
             .param("s", subject)
+            .param("d", definitionId)
             .param("r", requirementIds.toArray(String[]::new))
             .update()
         == 1;
@@ -170,15 +191,16 @@ public class LookAgainStore {
 
   public List<Found> found(UUID versionId) {
     return jdbc.sql(
-            "SELECT cause, subject_id, requirement_ids, (found_at AT TIME ZONE 'UTC')::date"
+            "SELECT cause, subject_id, definition_id, requirement_ids, (found_at AT TIME ZONE 'UTC')::date"
                 + " FROM look_again WHERE version_id = :v ORDER BY found_at, id")
         .param("v", versionId)
         .query((rs, n) ->
             new Found(
                 rs.getString(1),
                 rs.getObject(2, UUID.class),
-                List.of((String[]) rs.getArray(3).getArray()),
-                rs.getObject(4, LocalDate.class)))
+                rs.getString(3),
+                List.of((String[]) rs.getArray(4).getArray()),
+                rs.getObject(5, LocalDate.class)))
         .list();
   }
 }

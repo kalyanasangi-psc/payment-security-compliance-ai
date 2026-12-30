@@ -335,13 +335,19 @@ public class StatusStore {
 
   /** Whether the latest conclusion of {@code s} was made on evidence that was withdrawn since. */
   private static final String ON_LOST_EVIDENCE =
-      "EXISTS (SELECT 1 FROM (SELECT q.evidence_versions FROM status_proposal q"
+      "EXISTS (SELECT 1 FROM (SELECT q.evidence_versions, q.created_at"
+          + " FROM status_proposal q"
           + " WHERE q.tenant_id = s.tenant_id AND q.version_id = s.version_id"
           + " AND q.requirement_id = s.requirement_id AND q.dimension = 'finding'"
           + " ORDER BY q.created_at DESC, q.id LIMIT 1) p, unnest(p.evidence_versions) AS u (id)"
           + " WHERE NOT EXISTS (SELECT 1 FROM evidence_mapping m WHERE m.tenant_id = s.tenant_id"
           + "   AND m.version_id = s.version_id AND m.requirement_id = s.requirement_id"
-          + "   AND m.evidence_version_id = u.id))";
+          + "   AND m.evidence_version_id = u.id)"
+          // It may still belong to the requirement through another accepted offer.
+          + " OR EXISTS (SELECT 1 FROM evidence_share h WHERE h.tenant_id = s.tenant_id"
+          + "   AND h.version_id = s.version_id AND h.evidence_version_id = u.id"
+          + "   AND s.requirement_id = ANY (h.requirement_ids) AND h.status = 'withdrawn'"
+          + "   AND h.decided_by IS NOT NULL AND h.withdrawn_at > p.created_at))";
 
   /** Whether the latest conclusion was made on evidence that no longer belongs to it. */
   public boolean restsOnLostEvidence(UUID versionId, String requirementId) {

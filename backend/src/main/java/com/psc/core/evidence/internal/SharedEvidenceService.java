@@ -375,8 +375,6 @@ class SharedEvidenceService {
     store.withdraw(id, reason, me);
     List<String> reopened = new ArrayList<>();
     if (accepted && !closed) {
-      // Another accepted offer of the same evidence may still cover some of them.
-      requirements.removeAll(readings.mapped(share.evidenceVersionId(), version.versionId()));
       Set<String> requested =
           requests.open(version.versionId()).stream()
               .flatMap(r -> r.requirementIds().stream())

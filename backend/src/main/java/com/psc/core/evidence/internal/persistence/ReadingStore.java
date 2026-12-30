@@ -184,6 +184,20 @@ public class ReadingStore {
         .optional();
   }
 
+  /** Requirements for which answers to this definition count: shared evidence only as accepted. */
+  public List<String> answerable(UUID evidenceVersionId, UUID versionId, String definitionId) {
+    return jdbc.sql(
+            "SELECT m.requirement_id FROM evidence_mapping m WHERE m.evidence_version_id = :e"
+                + " AND m.version_id = :v AND evidence_counts_for(m.tenant_id,"
+                + "   m.evidence_version_id, m.version_id, :d, m.requirement_id)"
+                + " ORDER BY m.requirement_id")
+        .param("e", evidenceVersionId)
+        .param("v", versionId)
+        .param("d", definitionId)
+        .query(String.class)
+        .list();
+  }
+
   /** Requirements the evidence is mapped to on the assessment version. */
   public List<String> mapped(UUID evidenceVersionId, UUID versionId) {
     return jdbc.sql(
@@ -236,9 +250,8 @@ public class ReadingStore {
                 + "   AND l.evidence_version_id = g.evidence_version_id"
                 + "   AND l.version_id = g.version_id AND l.definition_id = g.definition_id"
                 + "   AND l.seq > g.seq) AS latest,"
-                + " EXISTS (SELECT 1 FROM evidence_mapping m WHERE m.tenant_id = g.tenant_id"
-                + "   AND m.evidence_version_id = g.evidence_version_id"
-                + "   AND m.version_id = g.version_id AND m.requirement_id = :r) AS mapped,"
+                + " evidence_counts_for(g.tenant_id, g.evidence_version_id, g.version_id,"
+                + "   g.definition_id, :r) AS mapped,"
                 + " v.trust_level, g.definition_id, g.fact_key, g.answers::text AS answers,"
                 + " g.collected_answers::text AS collected_answers,"
                 + " g.procedure_types, g.evidence_date, g.recorded_by, g.created_at,"

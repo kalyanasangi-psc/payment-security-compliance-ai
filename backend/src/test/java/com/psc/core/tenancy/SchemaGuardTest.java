@@ -811,14 +811,15 @@ class SchemaGuardTest extends IntegrationTest {
     // evidence_basis (V36): every table it reads is limited to the tenant it is given, which its
     // callers, two triggers and Core's queries, take from the row they work on (review of M6).
     // took_part_in_test (V38): the same, for the tenant of the row its triggers work on.
-    // assessments_linked, contributed_evidence, controls_connect (V39): the same; no definer calls
-    // them.
+    // assessments_linked, contributed_evidence, controls_connect, evidence_counts_for (V39): the
+    // same; no definer calls them.
     List<String> approved =
         List.of(
             "assessments_linked",
             "contributed_evidence",
             "controls_connect",
             "evidence_basis",
+            "evidence_counts_for",
             "took_part_in_test");
     List<String> found = new ArrayList<>();
     try (Connection c = Fixtures.superuser();
