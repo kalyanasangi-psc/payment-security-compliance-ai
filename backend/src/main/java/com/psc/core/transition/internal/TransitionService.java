@@ -241,7 +241,16 @@ public class TransitionService implements RulePreviews {
             && proposal.source() == Source.HUMAN
             && CONFIRMED_BY_REPEATING.contains(proposal.value())
             && !store.statedByPerson(version.versionId(), requirementId);
-    if (proposal.value().equals(current.value(dimension)) && !onNewEvidence && !confirms) {
+    // Who said "missing" without a visible reason, as was possible before, can add one.
+    boolean explains =
+        dimension == Dimension.EVIDENCE_VALIDATION
+            && proposal.source() == Source.HUMAN
+            && "missing".equals(proposal.value())
+            && !store.missingExplained(version.versionId(), requirementId);
+    if (proposal.value().equals(current.value(dimension))
+        && !onNewEvidence
+        && !confirms
+        && !explains) {
       throw ApiException.conflict("NO_CHANGE", "The requirement already has this value");
     }
     if (proposal.source() == Source.AI) {

@@ -423,6 +423,14 @@ describe("a result that evidence is missing", () => {
     within(field).getByRole("option", { name: "Insufficient evidence (confirm)" });
     expect(within(field).queryByRole("option", { name: "Satisfied (confirm)" })).toBeNull();
   });
+
+  it("can get the reason that an older record lacks", async () => {
+    core("internal_assessor", { ...evidence(), ...requirement({ evidenceValidation: "missing" }) });
+    open(`${BASE}/requirements/SDS-1.2`);
+    within(await screen.findByRole("form", { name: "Is the evidence sufficient?" })).getByRole("option", {
+      name: "Missing (confirm)",
+    });
+  });
 });
 
 describe("an accepted result", () => {

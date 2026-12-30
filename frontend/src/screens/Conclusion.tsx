@@ -113,7 +113,10 @@ export function Judgement(props: {
   if (!APPLIES.includes(applicability) && !(doesNotApply && dimension === "finding")) return null;
   const offered: readonly string[] = doesNotApply ? ["not_applicable"] : values;
   // Nobody can accept that evidence is missing, so an assessor decides it by saying the same.
-  const again = dimension === "finding" && ["insufficient_evidence", "missing_evidence"].includes(now);
+  const again =
+    (dimension === "finding" && ["insufficient_evidence", "missing_evidence"].includes(now)) ||
+    // An older record may lack the reason that the step to the validation needs.
+    (dimension === "evidenceValidation" && now === "missing");
   const options = offered.filter((v) => v !== now || again);
   if (options.length === 0) return null;
   const items = evidence.status === "ready" ? evidence.data.items : [];

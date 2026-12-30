@@ -4,6 +4,7 @@ import com.psc.core.shared.persistence.DatabaseRefusals;
 import com.psc.core.shared.persistence.TenantJdbc;
 import com.psc.core.shared.security.TenantContextHolder;
 import com.psc.core.shared.web.ApiException;
+import com.psc.core.shared.web.Reasons;
 import com.psc.core.transition.RequirementStatuses.Conclusion;
 import com.psc.core.transition.RequirementStatuses.Counts;
 import com.psc.core.transition.internal.guard.CurrentStatus;
@@ -603,17 +604,15 @@ public class StatusStore {
   /** Only an approved "not applicable" is exempt, not one that waits for approval. */
   private static final String APPLIES = "s.applicability <> 'not_applicable'";
 
-  /** Nobody asked for evidence or received any, and no person said last that it is missing. */
-  private static final String NOT_REQUESTED =
-      APPLIES
-          + " AND s.evidence_collection = 'not_requested' AND NOT (s.evidence_validation = 'missing'"
-          + " AND coalesce((SELECT p.source = 'human' AND p.proposed_value = 'missing'"
-          // Records from before reasons were enforced may hold a blank one.
-          + " AND p.rationale ~ '[^[:space:]]' FROM status_proposal p WHERE p.version_id = s.version_id"
+  /** The reason if a person said last that the evidence of requirement {@code s} is missing. */
+  private static final String WHY_MISSING =
+      "(SELECT CASE WHEN p.source = 'human' AND p.proposed_value = 'missing' THEN p.rationale END"
+          + " FROM status_proposal p WHERE p.version_id = s.version_id"
           + " AND p.requirement_id = s.requirement_id AND p.dimension = 'evidence_validation'"
-          + " ORDER BY p.created_at DESC, p.id LIMIT 1), false))";
+          + " AND s.evidence_validation = 'missing' ORDER BY p.created_at DESC, p.id LIMIT 1)";
 
   public Counts counts(UUID versionId) {
+    int notRequested = evidenceNotRequested(versionId).size();
     return jdbc.sql(
             "SELECT count(*),"
                 + " count(*) FILTER (WHERE applicability = 'applicable'),"
@@ -634,10 +633,8 @@ public class StatusStore {
                 + "   'awaiting_authorization', 'authorized', 'running', 'pending_results')),"
                 + " count(*) FILTER (WHERE "
                 + APPLIES
-                + " AND s.evidence_collection <> 'not_requested'),"
-                + " count(*) FILTER (WHERE "
-                + NOT_REQUESTED
-                + ") FROM requirement_status s WHERE s.version_id = :v")
+                + " AND s.evidence_collection <> 'not_requested')"
+                + " FROM requirement_status s WHERE s.version_id = :v")
         .param("v", versionId)
         .query((rs, n) ->
             new Counts(
@@ -655,19 +652,43 @@ public class StatusStore {
                 rs.getInt(12),
                 rs.getInt(13),
                 rs.getInt(14),
-                rs.getInt(15)))
+                notRequested))
         .single();
   }
 
-  public List<String> evidenceNotRequested(UUID versionId, int limit) {
-    return jdbc.sql(
-            "SELECT s.requirement_id FROM requirement_status s WHERE s.version_id = :v AND "
-                + NOT_REQUESTED
-                + " ORDER BY s.ordinal, s.requirement_id LIMIT :l")
+  /**
+   * Nobody asked for evidence or received any, and no person said with a reason that it is missing.
+   */
+  public List<String> evidenceNotRequested(UUID versionId) {
+    record Open(String requirementId, String whyMissing) {}
+    return jdbc
+        .sql(
+            "SELECT s.requirement_id, "
+                + WHY_MISSING
+                + " FROM requirement_status s WHERE s.version_id = :v AND "
+                + APPLIES
+                + " AND s.evidence_collection = 'not_requested' ORDER BY s.ordinal, s.requirement_id")
         .param("v", versionId)
-        .param("l", limit)
+        .query((rs, n) -> new Open(rs.getString(1), rs.getString(2)))
+        .list()
+        .stream()
+        .filter(open -> !Reasons.visible(open.whyMissing()))
+        .map(Open::requirementId)
+        .toList();
+  }
+
+  /** Whether a person said last, with a reason, that the evidence is missing. */
+  public boolean missingExplained(UUID versionId, String requirementId) {
+    return jdbc.sql(
+            "SELECT coalesce("
+                + WHY_MISSING
+                + ", '') FROM requirement_status s WHERE s.version_id = :v AND s.requirement_id = :r")
+        .param("v", versionId)
+        .param("r", requirementId)
         .query(String.class)
-        .list();
+        .optional()
+        .filter(Reasons::visible)
+        .isPresent();
   }
 
   public List<String> undetermined(UUID versionId, int limit) {

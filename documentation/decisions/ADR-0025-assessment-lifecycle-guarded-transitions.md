@@ -129,5 +129,6 @@ Answers that the product read itself are suggestions as well. The pack says whic
 
 - "Received" and "missing" say nothing about the result: the guards still decide that. Assessments past a step and older history entries do not change.
 - Rejecting a review, asking for changes, rejecting a conclusion and proposing a status need a reason with visible characters (400 `RATIONALE_REQUIRED`). For decisions with a passkey this is checked before the approval is used up.
+- A "missing" recorded before reasons were enforced counts only if its reason shows something. A person may say "missing" once more to add one; with a visible reason the repetition is refused as before (409 `NO_CHANGE`).
 
 **Residual.** `plans_saved` does not yet mean a plan per requirement and testing procedure (B2). Asking for evidence is enough to go on; whether it arrives is judged in validation. `verifications_recorded` looks only at confirmations of critical results: an AI finding that waits for acceptance, or a result its author opened again, is caught at completion (G12). The passkey order for rejecting a conclusion is: reason, passkey, then segregation of duties, as before.
