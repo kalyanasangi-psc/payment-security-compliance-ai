@@ -4,7 +4,7 @@
 |---|---|
 | Status | For the product owner. An assessment only: no requirement, decision or program was changed |
 | Date and version | 2026-12-30, `main` at `0490835` (after M9) |
-| Updated | 2026-12-30 with the first measurement of the real AI model ([method and results](../../ai-orchestrator/evals/README.md)): NFR-AIQ-02, 06, 09 and 13 went from "not measured" to "partly". Updated the same day with A2: FR-REV-04, FR-VAL-02 and FR-SCOPE-05 went from "partly" to "met locally" |
+| Updated | 2026-12-30 with the first measurement of the real AI model ([method and results](../../ai-orchestrator/evals/README.md)): NFR-AIQ-02, 06, 09 and 13 went from "not measured" to "partly". Updated the same day with A2: FR-REV-04, FR-VAL-02 and FR-SCOPE-05 went from "partly" to "met locally". The [architecture matrix](ARCHITECTURE_CONFORMANCE_MATRIX.md) and its check by Codex moved FR-IAM-05, FR-ING-04 and FR-GRD-06 back to "partly" and added A5 and Z7 |
 | Compared with | Master requirements v1.2 through the 193 functional requirements (FRS), 73 non-functional requirements (NFRS), the 28 release gates and the 29 product acceptance criteria |
 | Every requirement | [`COVERAGE_MATRIX.csv`](COVERAGE_MATRIX.csv): state, what exists with file or test, what is missing, backlog item |
 
@@ -12,13 +12,13 @@
 
 - **The product works from start to end on one computer, with invented standards.** `make local-check` passed on this version with 233 checks.
 - **It cannot be sold yet.** Three things are missing: real standards, a hosted installation, and several functions a pilot customer needs.
-- **Of the 193 functional requirements, 83 are met locally, 87 partly, 21 not at all.** One needs AWS and one is blocked by usage rights.
+- **Of the 193 functional requirements, 80 are met locally, 90 partly, 21 not at all.** One needs AWS and one is blocked by usage rights.
 - **The real AI judged 45 of 45 invented examples correctly** and followed none of 6 hidden instructions. The examples are short and our own. Qualified reviewers have not checked them, so this does not release the AI.
-- **What is left is about 91–145 pull requests.** That is about 270–440 hours at the pace so far, without waiting times. Licences, reviewers, AWS and independent tests set the calendar, not the programming.
+- **What is left is about 92–146 pull requests.** That is about 270–440 hours at the pace so far, without waiting times. Licences, reviewers, AWS and independent tests set the calendar, not the programming.
 
 | | Met locally | Partly | Not built | Not measured | Needs AWS | Blocked outside | Total |
 |---|---|---|---|---|---|---|---|
-| Functional requirements | 83 | 87 | 21 | — | 1 | 1 | 193 |
+| Functional requirements | 80 | 90 | 21 | — | 1 | 1 | 193 |
 | Non-functional requirements | 9 | 33 | 7 | 17 | 3 | 4 | 73 |
 | Release gates | 5 | 11 | 1 | 1 | 1 | 9 | 28 |
 
@@ -34,8 +34,8 @@
 | 6 Knowledge and rules | 14 | 8 | 0 |
 | 7 Evidence collection | 3 | 6 | 5 |
 | 8 Security testing | 5 | 12 | 2 |
-| 9 Security and guardrails | 22 | 16 | 1 |
-| 10 Portals and commerce | 8 | 8 | 1 |
+| 9 Security and guardrails | 19 | 19 | 1 |
+| 10 Portals and commerce | 7 | 9 | 1 |
 | 11 Reports and continuous compliance | 4 | 5 | 1 |
 | 12 Data and APIs, 15 Release gates | 4 | 2 | 0 |
 
@@ -116,7 +116,7 @@ The virus scanner, text recognition, the PDF and Office reader, the search, Post
 
 **How the effort is estimated.** M1 to M9 took 17 pull requests in 47 hours, so about 3 hours each, including planning, reviews and waiting for checks. Hours below are pull requests × 3 and mean Claude Code's working time. Groups A, B and E are similar to past work. C, D and F are less certain: nothing has ever run on AWS or been checked by a qualified assessor. Your time, reviewers, licences and outside firms are not included. The older figure of 375–580 person-months in `ESTIMATES.md` describes a human team and stays as it is.
 
-### A. Now: acceptance test and AI measurement — 4–5 pull requests, about 12–15 h
+### A. Now: acceptance test, AI measurement, findings of Codex — 5–6 pull requests, about 15–18 h
 
 | ID | Work | Pull requests | Needs | Requirements |
 |---|---|---|---|---|
@@ -124,6 +124,7 @@ The virus scanner, text recognition, the PDF and Office reader, the search, Post
 | **A2** | **Done.** Close small gaps: a rejection needs a reason on the server too; three placeholder step checks; missing address parameter answers 400; all outcomes selectable; test for both "revise scope" loops | 1 | — | REV-04, VAL-02, SCOPE-05 |
 | **A3** | Real AI model: judgement and second opinion are **measured, targets reached**. Left: chat, scope and applicability suggestions, long documents, answer times, cost of a whole assessment | 1 | Your OK for the cost; one run of the present examples costs about $2.50 | NFR-AIQ-02, NFR-AIQ-04, NFR-AIQ-06, NFR-AIQ-09, NFR-AIQ-13, NFR-PERF-04 |
 | **A4** | Fix what the acceptance test finds | 1–2 | Your acceptance test | — |
+| **A5** | Full data protection rules for file names, AI texts and reasons in Core; regular anchoring of the audit in the local product; the web check must look at the values of the script and frame headers, and at broken connections | 1 | — | ING-04 |
 
 ### B. Before a pilot, no AWS needed — 25–37 pull requests, about 75–111 h
 
@@ -137,7 +138,7 @@ The virus scanner, text recognition, the PDF and Office reader, the search, Post
 | **B6** | Support access only with the company's approval and for a limited time; list of sub-processors with notice of changes | 1–2 | — | ADM-02, ADM-03, NFR-SEC-08 |
 | **B7** | Test planning: requirement report, all fields, existing reports counted first; tool register with licence check | 2 | — | STP-01, STP-02, STP-03, STP-04, TEST-02, TEST-03 |
 | **B8** | Reports: further types a pilot needs, Word, official result terms, rendering in a closed box, label for AI drafts | 2–3 | Official templates stay off (B-01) | REP-01, REP-03, REP-07, ASM-05 |
-| **B9** | Review queue: assign, delegate, escalate; mark other languages for a person | 1 | — | REV-01, DISC-04, NFR-UX-03 |
+| **B9** | Review queue: assign, delegate, escalate; a declared conflict of interest stops an approval; mark other languages for a person | 1 | — | REV-01, IAM-05, DISC-04, NFR-UX-03 |
 | **B10** | AI gateway: record of approved models, pinned prompts and settings, comparison with the last measurement, answers shown while written | 1–2 | A3 first | AI-06, GRD-07, NFR-AIQ-12, NFR-PERF-03 |
 | **B11** | Quality and operations: metrics and traces, correlation ids, alerts, load tests, coverage figure, browser test and contrast in CI, API compatibility check | 3–5 | — | 28 (see matrix) |
 
@@ -184,11 +185,11 @@ The virus scanner, text recognition, the PDF and Office reader, the search, Post
 |---|---|---|---|---|
 | **G1** | Independent tests and assessments: penetration test, isolation, the platform's own PCI scope, SOC 2 and ISO | 1–3 | Outside firms; needed before any real customer data | 7 (see matrix) |
 
-**Shortest way to a first pilot:** A, B, C, F1 and G. That is 55–83 pull requests, about 165–250 hours, plus the outside work. D is needed only if the pilot customer wants evidence from AWS or tests of their systems; E only when money is charged.
+**Shortest way to a first pilot:** A, B, C, F1 and G. That is 56–84 pull requests, about 170–250 hours, plus the outside work. D is needed only if the pilot customer wants evidence from AWS or tests of their systems; E only when money is charged.
 
 **Suggested order**
 1. A4 as soon as you have tried the product, then the rest of A3. Both show what really matters.
-2. A1 (A2 is done).
+2. A1 (A2 is done), then A5.
 3. B1 and B2: they close the three acceptance criteria that are furthest away, except the cloud analysis.
 4. B4, B5 and B6: without them nobody can run the product for a customer.
 5. B3 and B10, which the AI measurement now allows, then B7–B9 and B11.
@@ -207,6 +208,7 @@ The virus scanner, text recognition, the PDF and Office reader, the search, Post
 | Z4 | A1 changes the shared API and a database rule | Approve |
 | Z5 | The HLD plans the testing service in Java; it is written in Python | Correct the HLD |
 | Z6 | FRS, NFRS, PRD and HLD still say "draft", although their approval was recorded on 2026-11-30 | Correct the headers |
+| Z7 | Changes of the lifecycle and of the scope have their own checks and do not go through the transition service, as ADR-0025 and FR-GRD-06 say (found by Codex) | Move them (1 pull request) or approve the separate path in the ADR |
 
 ## 9. Ready for the acceptance test
 
