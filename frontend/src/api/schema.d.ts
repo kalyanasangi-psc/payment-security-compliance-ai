@@ -3215,8 +3215,8 @@ export interface components {
             componentRef: string;
             /** @description Null when the pinned pack has none for the decision */
             category: string | null;
-            /** @description The category as the pinned pack names it. Decisions from before the packs named them keep their words */
-            categoryLabel: string | null;
+            /** @description The category as the pinned pack names it. Decisions from before the packs named them keep their words. Absent only when a repeated request gets its stored answer from before this field existed */
+            categoryLabel?: string | null;
             justification: string;
             /**
              * @description Who wrote it. An AI decision follows from the scope rules on confirmed facts

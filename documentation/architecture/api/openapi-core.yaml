@@ -4112,14 +4112,14 @@ components:
       additionalProperties: false
     ScopeDecision:
       type: object
-      required: [scopeDecisionId, componentRef, category, categoryLabel, decision, justification, source, approvalState]
+      required: [scopeDecisionId, componentRef, category, decision, justification, source, approvalState]
       properties:
         scopeDecisionId: { type: string, format: uuid }
         decision: { enum: [in, out] }
         reviewId: { type: [string, 'null'], format: uuid }
         componentRef: { type: string }
         category: { type: [string, 'null'], description: Null when the pinned pack has none for the decision }
-        categoryLabel: { type: [string, 'null'], description: 'The category as the pinned pack names it. Decisions from before the packs named them keep their words' }
+        categoryLabel: { type: [string, 'null'], description: 'The category as the pinned pack names it. Decisions from before the packs named them keep their words. Absent only when a repeated request gets its stored answer from before this field existed' }
         justification: { type: string }
         source: { enum: [human, ai], description: Who wrote it. An AI decision follows from the scope rules on confirmed facts }
         evidenceIds: { type: array, items: { type: string, format: uuid } }
