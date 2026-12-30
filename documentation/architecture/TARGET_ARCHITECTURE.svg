@@ -1,0 +1,132 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 360 897" width="100%" role="img" aria-labelledby="t d" font-family="-apple-system, &quot;system-ui&quot;, &quot;Segoe UI&quot;, sans-serif" font-weight="430" fill="currentColor" style="color:rgb(26, 28, 31)">
+<title id="t">Target architecture, reconciled with the approved decisions</title>
+<desc id="d">Reconciled from "Consolidated target architecture.svg". Shows the target, not what is built: data-aitm names the rows of documentation/review/ARCHITECTURE_CONFORMANCE_MATRIX.csv.</desc>
+<rect x="5" y="5" width="350" height="35" rx="5" stroke="#64748b" fill="#64748b" fill-opacity=".08"/>
+<text x="180" y="19" font-size="11.5" font-weight="bold" text-anchor="middle" fill="currentColor">Payment Security &amp; Compliance AI Platform</text>
+<text x="180" y="32" font-size="9.5" text-anchor="middle" fill="currentColor">Enterprise Multi-Tenant Central SaaS</text>
+<rect x="5" y="50" width="114" height="25" rx="3" stroke="#64748b" fill="#64748b" fill-opacity=".05" data-aitm="UI-01"/>
+<text x="62" y="66" font-size="10" text-anchor="middle" fill="currentColor">Customer Portal</text>
+<rect x="123" y="50" width="114" height="25" rx="3" stroke="#64748b" fill="#64748b" fill-opacity=".05" data-aitm="UI-02"/>
+<text x="180" y="66" font-size="10" text-anchor="middle" fill="currentColor">Assessor Portal</text>
+<rect x="241" y="50" width="114" height="25" rx="3" stroke="#64748b" fill="#64748b" fill-opacity=".05" data-aitm="UI-03"/>
+<text x="298" y="66" font-size="10" text-anchor="middle" fill="currentColor">Admin Portal</text>
+<rect x="5" y="85" width="350" height="30" rx="4" stroke="#64748b" fill="#64748b" fill-opacity=".07" data-aitm="CO-01 CO-02 CO-03 CO-04 CO-05 SC-12"/>
+<text x="180" y="98" font-size="10.5" font-weight="bold" text-anchor="middle" fill="currentColor">Load Balancer &amp; WAF · OIDC</text>
+<text x="180" y="109" font-size="8.5" text-anchor="middle" fill="currentColor">Spring Boot Backend: lifecycle · reviews · audit</text>
+<path d="M180 115 V125" stroke="#64748b" fill="none"/>
+<rect x="5" y="125" width="350" height="176" rx="5" stroke="#64748b" fill="#64748b" fill-opacity=".04" data-aitm="DU-03"/>
+<text x="180" y="141" font-size="12" font-weight="bold" text-anchor="middle" fill="currentColor">LangGraph AI Assessment Orchestration</text>
+<rect x="12" y="149" width="166" height="15" rx="3" stroke="#64748b" fill="#64748b" fill-opacity=".05" data-aitm="AG-01"/>
+<text x="95.0" y="160" font-size="9" text-anchor="middle" fill="currentColor">Customer Discovery</text>
+<rect x="182" y="149" width="166" height="15" rx="3" stroke="#64748b" fill="#64748b" fill-opacity=".05" data-aitm="AG-02"/>
+<text x="265.0" y="160" font-size="9" text-anchor="middle" fill="currentColor">Architecture Intelligence</text>
+<rect x="12" y="167" width="166" height="15" rx="3" stroke="#64748b" fill="#64748b" fill-opacity=".05" data-aitm="AG-03"/>
+<text x="95.0" y="178" font-size="9" text-anchor="middle" fill="currentColor">Scope Determination</text>
+<rect x="182" y="167" width="166" height="15" rx="3" stroke="#64748b" fill="#64748b" fill-opacity=".05" data-aitm="AG-04"/>
+<text x="265.0" y="178" font-size="9" text-anchor="middle" fill="currentColor">Requirement Applicability</text>
+<rect x="12" y="185" width="166" height="15" rx="3" stroke="#64748b" fill="#64748b" fill-opacity=".05" data-aitm="AG-05"/>
+<text x="95.0" y="196" font-size="9" text-anchor="middle" fill="currentColor">Evidence Planning</text>
+<rect x="182" y="185" width="166" height="15" rx="3" stroke="#64748b" fill="#64748b" fill-opacity=".05" data-aitm="AG-06"/>
+<text x="265.0" y="196" font-size="9" text-anchor="middle" fill="currentColor">Security Test Planning</text>
+<rect x="12" y="203" width="166" height="15" rx="3" stroke="#64748b" fill="#64748b" fill-opacity=".05" data-aitm="AG-07"/>
+<text x="95.0" y="214" font-size="9" text-anchor="middle" fill="currentColor">Evidence Collection</text>
+<rect x="182" y="203" width="166" height="15" rx="3" stroke="#64748b" fill="#64748b" fill-opacity=".05" data-aitm="AG-08"/>
+<text x="265.0" y="214" font-size="9" text-anchor="middle" fill="currentColor">Evidence Document Preparation</text>
+<rect x="12" y="221" width="166" height="15" rx="3" stroke="#64748b" fill="#64748b" fill-opacity=".05" data-aitm="AG-09"/>
+<text x="95.0" y="232" font-size="9" text-anchor="middle" fill="currentColor">Evidence Validation</text>
+<rect x="182" y="221" width="166" height="15" rx="3" stroke="#64748b" fill="#64748b" fill-opacity=".05" data-aitm="AG-10"/>
+<text x="265.0" y="232" font-size="9" text-anchor="middle" fill="currentColor">Cross-Evidence Validation</text>
+<rect x="12" y="239" width="166" height="15" rx="3" stroke="#64748b" fill="#64748b" fill-opacity=".05" data-aitm="AG-11"/>
+<text x="95.0" y="250" font-size="9" text-anchor="middle" fill="currentColor">Assessment Verification</text>
+<rect x="182" y="239" width="166" height="15" rx="3" stroke="#64748b" fill="#64748b" fill-opacity=".05" data-aitm="AG-12"/>
+<text x="265.0" y="250" font-size="9" text-anchor="middle" fill="currentColor">Gap Analysis</text>
+<rect x="12" y="257" width="166" height="15" rx="3" stroke="#64748b" fill="#64748b" fill-opacity=".05" data-aitm="AG-13"/>
+<text x="95.0" y="268" font-size="9" text-anchor="middle" fill="currentColor">Remediation</text>
+<rect x="182" y="257" width="166" height="15" rx="3" stroke="#64748b" fill="#64748b" fill-opacity=".05" data-aitm="AG-14"/>
+<text x="265.0" y="268" font-size="9" text-anchor="middle" fill="currentColor">Compliance Reporting</text>
+<rect x="12" y="275" width="336" height="15" rx="3" stroke="#64748b" fill="#64748b" fill-opacity=".05" data-aitm="AG-15"/>
+<text x="180.0" y="286" font-size="9" text-anchor="middle" fill="currentColor">Continuous Compliance</text>
+<rect x="5" y="311" width="350" height="84" rx="5" stroke="#64748b" fill="#64748b" fill-opacity=".06"/>
+<text x="180" y="327" font-size="11.5" font-weight="bold" text-anchor="middle" fill="currentColor">Pluggable Compliance Standard Packs</text>
+<rect x="12" y="336" width="166" height="15" rx="3" stroke="#64748b" fill="#64748b" fill-opacity=".05" data-aitm="PK-01"/>
+<text x="95.0" y="347" font-size="9.5" text-anchor="middle" fill="currentColor">PCI DSS</text>
+<rect x="182" y="336" width="166" height="15" rx="3" stroke="#64748b" fill="#64748b" fill-opacity=".05" data-aitm="PK-02"/>
+<text x="265.0" y="347" font-size="9.5" text-anchor="middle" fill="currentColor">PCI MPoC</text>
+<rect x="12" y="354" width="166" height="15" rx="3" stroke="#64748b" fill="#64748b" fill-opacity=".05" data-aitm="PK-03"/>
+<text x="95.0" y="365" font-size="9.5" text-anchor="middle" fill="currentColor">PCI PIN</text>
+<rect x="182" y="354" width="166" height="15" rx="3" stroke="#64748b" fill="#64748b" fill-opacity=".05" data-aitm="PK-04"/>
+<text x="265.0" y="365" font-size="9.5" text-anchor="middle" fill="currentColor">PCI Secure SLC</text>
+<rect x="12" y="372" width="166" height="15" rx="3" stroke="#64748b" fill="#64748b" fill-opacity=".05" data-aitm="PK-05"/>
+<text x="95.0" y="383" font-size="9.5" text-anchor="middle" fill="currentColor">PCI Secure Software</text>
+<rect x="182" y="372" width="166" height="15" rx="3" stroke="#64748b" fill="#64748b" fill-opacity=".05" data-aitm="PK-06" stroke-dasharray="3 2"/>
+<text x="265.0" y="383" font-size="9.5" text-anchor="middle" fill="currentColor">Future Standards</text>
+<rect x="5" y="405" width="350" height="30" rx="4" stroke="#64748b" fill="#64748b" fill-opacity=".07" data-aitm="PF-01 PF-02 PF-03 PF-04 PF-05"/>
+<text x="180" y="418" font-size="10.5" font-weight="bold" text-anchor="middle" fill="currentColor">Compliance Pack Framework &amp; SDK</text>
+<text x="180" y="429" font-size="8.5" text-anchor="middle" fill="currentColor">Registry · Rules · Versioning · Common Controls</text>
+<rect x="5" y="445" width="350" height="156" rx="5" stroke="#64748b" fill="#64748b" fill-opacity=".035"/>
+<text x="180" y="460" font-size="11.5" font-weight="bold" text-anchor="middle" fill="currentColor">Reusable Product Engines</text>
+<rect x="12" y="468" width="166" height="15" rx="3" stroke="#64748b" fill="#64748b" fill-opacity=".05" data-aitm="EN-01"/>
+<text x="95.0" y="479" font-size="8.6" text-anchor="middle" fill="currentColor">Architecture Intelligence</text>
+<rect x="182" y="468" width="166" height="15" rx="3" stroke="#64748b" fill="#64748b" fill-opacity=".05" data-aitm="EN-02"/>
+<text x="265.0" y="479" font-size="8.6" text-anchor="middle" fill="currentColor">Compliance Intelligence</text>
+<rect x="12" y="486" width="166" height="15" rx="3" stroke="#64748b" fill="#64748b" fill-opacity=".05" data-aitm="EN-03"/>
+<text x="95.0" y="497" font-size="8.6" text-anchor="middle" fill="currentColor">Assessment Coverage</text>
+<rect x="182" y="486" width="166" height="15" rx="3" stroke="#64748b" fill="#64748b" fill-opacity=".05" data-aitm="EN-04"/>
+<text x="265.0" y="497" font-size="8.6" text-anchor="middle" fill="currentColor">Payment Technical Intelligence</text>
+<rect x="12" y="504" width="166" height="15" rx="3" stroke="#64748b" fill="#64748b" fill-opacity=".05" data-aitm="EN-05"/>
+<text x="95.0" y="515" font-size="8.6" text-anchor="middle" fill="currentColor">Evidence Planning &amp; Collection</text>
+<rect x="182" y="504" width="166" height="15" rx="3" stroke="#64748b" fill="#64748b" fill-opacity=".05" data-aitm="EN-06"/>
+<text x="265.0" y="515" font-size="8.6" text-anchor="middle" fill="currentColor">Security Test Planning</text>
+<rect x="12" y="522" width="166" height="15" rx="3" stroke="#64748b" fill="#64748b" fill-opacity=".05" data-aitm="EN-07"/>
+<text x="95.0" y="533" font-size="8.6" text-anchor="middle" fill="currentColor">Security Test Execution</text>
+<rect x="182" y="522" width="166" height="15" rx="3" stroke="#64748b" fill="#64748b" fill-opacity=".05" data-aitm="EN-08"/>
+<text x="265.0" y="533" font-size="8.6" text-anchor="middle" fill="currentColor">Evidence Validation</text>
+<rect x="12" y="540" width="166" height="15" rx="3" stroke="#64748b" fill="#64748b" fill-opacity=".05" data-aitm="EN-09"/>
+<text x="95.0" y="551" font-size="8.6" text-anchor="middle" fill="currentColor">Evidence Trust &amp; Provenance</text>
+<rect x="182" y="540" width="166" height="15" rx="3" stroke="#64748b" fill="#64748b" fill-opacity=".05" data-aitm="EN-10"/>
+<text x="265.0" y="551" font-size="8.6" text-anchor="middle" fill="currentColor">Independent Verification</text>
+<rect x="12" y="558" width="166" height="15" rx="3" stroke="#64748b" fill="#64748b" fill-opacity=".05" data-aitm="EN-11"/>
+<text x="95.0" y="569" font-size="8.6" text-anchor="middle" fill="currentColor">Reporting Engine</text>
+<rect x="182" y="558" width="166" height="15" rx="3" stroke="#64748b" fill="#64748b" fill-opacity=".05" data-aitm="EN-12"/>
+<text x="265.0" y="569" font-size="8.6" text-anchor="middle" fill="currentColor">Continuous Compliance</text>
+<rect x="12" y="576" width="336" height="15" rx="3" stroke="#64748b" fill="#64748b" fill-opacity=".05" data-aitm="EN-13"/>
+<text x="180.0" y="587" font-size="8.6" text-anchor="middle" fill="currentColor">Commercial SaaS Management</text>
+<rect x="5" y="611" width="350" height="30" rx="4" stroke="#64748b" fill="#64748b" fill-opacity=".07" data-aitm="GR-01 GR-02 GR-03 GR-04"/>
+<text x="180" y="624" font-size="10.5" font-weight="bold" text-anchor="middle" fill="currentColor">Compliance &amp; AI Security Guardrails</text>
+<text x="180" y="635" font-size="8.5" text-anchor="middle" fill="currentColor">Cross-cutting policy enforcement · DLP · Human review</text>
+<rect x="5" y="651" width="114" height="35" rx="4" stroke="#64748b" fill="#64748b" fill-opacity=".06" data-aitm="KM-01"/>
+<text x="62" y="665" font-size="10" font-weight="bold" text-anchor="middle" fill="currentColor">Standards RAG</text>
+<text x="62" y="677" font-size="8.5" text-anchor="middle" fill="currentColor">Approved knowledge</text>
+<rect x="123" y="651" width="114" height="35" rx="4" stroke="#64748b" fill="#64748b" fill-opacity=".06" data-aitm="KM-02"/>
+<text x="180" y="665" font-size="10" font-weight="bold" text-anchor="middle" fill="currentColor">Customer RAG</text>
+<text x="180" y="677" font-size="8.5" text-anchor="middle" fill="currentColor">Tenant evidence</text>
+<rect x="241" y="651" width="114" height="35" rx="4" stroke="#64748b" fill="#64748b" fill-opacity=".06" data-aitm="KM-03 IN-07"/>
+<text x="298" y="665" font-size="10" font-weight="bold" text-anchor="middle" fill="currentColor">LLM Gateway</text>
+<text x="298" y="677" font-size="8.5" text-anchor="middle" fill="currentColor">Claude first · others later</text>
+<rect x="5" y="696" width="350" height="30" rx="4" stroke="#64748b" fill="#64748b" fill-opacity=".07" data-aitm="DU-04 FL-02 TB-02"/>
+<text x="180" y="709" font-size="10.5" font-weight="bold" text-anchor="middle" fill="currentColor">Evidence Intake</text>
+<text x="180" y="720" font-size="8.5" text-anchor="middle" fill="currentColor">Quarantine · Virus scan · Isolated parser · DLP</text>
+<rect x="5" y="736" width="350" height="34" rx="4" stroke="#64748b" fill="#64748b" fill-opacity=".05" data-aitm="AW-01 AW-02 AW-03 AW-04 AW-05 AW-06 AW-07"/>
+<text x="180" y="750" font-size="11" font-weight="bold" text-anchor="middle" fill="currentColor">AWS SaaS Infrastructure</text>
+<text x="180" y="762" font-size="9" text-anchor="middle" fill="currentColor">EKS · PostgreSQL · S3 · KMS · SQS · Secrets Manager</text>
+<rect x="5" y="780" width="172" height="36" rx="4" stroke="#64748b" fill="#64748b" fill-opacity=".05" data-aitm="IN-02 IN-03 IN-04"/>
+<text x="91" y="794" font-size="10.5" font-weight="bold" text-anchor="middle" fill="currentColor">Evidence Connectors</text>
+<text x="91" y="807" font-size="9" text-anchor="middle" fill="currentColor">AWS · Git · Jenkins · Scanner files</text>
+<rect x="183" y="780" width="172" height="36" rx="4" stroke="#64748b" fill="#64748b" fill-opacity=".05" data-aitm="DU-05 DU-06 IF-05 TB-06"/>
+<text x="269" y="794" font-size="10.5" font-weight="bold" text-anchor="middle" fill="currentColor">Isolated Test Workers</text>
+<text x="269" y="807" font-size="9" text-anchor="middle" fill="currentColor">Separate account · Signed jobs</text>
+<path d="M91 816 V828 M46 854 V828 H122 V854" stroke="#64748b" fill="none"/>
+<path d="M269 816 V838 M142 854 V838 H314 V854 M224 838 V854" stroke="#64748b" fill="none"/>
+<rect x="5" y="854" width="83" height="38" rx="4" stroke="#64748b" fill="#64748b" fill-opacity=".05" data-aitm="IN-05"/>
+<text x="46.5" y="870" font-size="9.5" font-weight="bold" text-anchor="middle" fill="currentColor">Customer Tools</text>
+<text x="46.5" y="882" font-size="8" text-anchor="middle" fill="currentColor">Git · CI · Docs</text>
+<rect x="94" y="854" width="83" height="38" rx="4" stroke="#64748b" fill="#64748b" fill-opacity=".05" data-aitm="IN-01"/>
+<text x="135.5" y="870" font-size="9.5" font-weight="bold" text-anchor="middle" fill="currentColor">Customer AWS</text>
+<text x="135.5" y="882" font-size="8" text-anchor="middle" fill="currentColor">Read-only role</text>
+<rect x="183" y="854" width="83" height="38" rx="4" stroke="#64748b" fill="#64748b" fill-opacity=".05" data-aitm="IN-06"/>
+<text x="224.5" y="870" font-size="9.5" font-weight="bold" text-anchor="middle" fill="currentColor">Customer DC</text>
+<text x="224.5" y="882" font-size="8" text-anchor="middle" fill="currentColor">VPN tests · exports</text>
+<rect x="272" y="854" width="83" height="38" rx="4" stroke="#64748b" fill="#64748b" fill-opacity=".05" data-aitm="IN-10"/>
+<text x="313.5" y="870" font-size="9.5" font-weight="bold" text-anchor="middle" fill="currentColor">Public Systems</text>
+<text x="313.5" y="882" font-size="8" text-anchor="middle" fill="currentColor">Permitted tests</text>
+</svg>

@@ -4,6 +4,7 @@
 **Status:** Proposed baseline; subject to architecture approval.  
 **Companion documents:** `CLAUDE.md`, `documentation/requirements/MASTER_PRODUCT_REQUIREMENTS_V1.2.md`.  
 **Revision:** 2026-11-30: PCI TSP and PCI 3DS Core removed (SD-01/SD-02, `documentation/review/SCOPE_DECISIONS.md`).  
+**Picture:** `TARGET_ARCHITECTURE.svg`, with later approved decisions; differences and state of implementation in `documentation/review/ARCHITECTURE_CONFORMANCE_MATRIX.md`.  
 **Purpose:** Define the logical architecture and constraints for detailed design, not a finalized physical deployment or certification claim.
 
 ## 1. Architectural decisions

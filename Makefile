@@ -166,6 +166,7 @@ sbom:
 	@ls -1 $(SBOM_DIR)
 
 docs-check:
+	python3 -I tools/requirements/check_aitm.py
 	cd tools/docs && $(NODE) check-mermaid.mjs
 
 ci: ocr-check lint test packs infra-check iac-check db-settings-check secrets sast sca licences sbom docs-check

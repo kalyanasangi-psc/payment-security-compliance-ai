@@ -15,6 +15,7 @@ Read the relevant documents before planning or implementing a change:
 - `documentation/requirements/MASTER_PRODUCT_REQUIREMENTS_V1.2.md` — complete product requirements (current baseline; v1.1 retained as history), all 77 sections and embedded reference diagrams.
 - `documentation/requirements/REQUIREMENT_TRACEABILITY_MATRIX.md` — requirement coverage and acceptance criteria.
 - `documentation/architecture/REFERENCE_ARCHITECTURE.md` — approved logical architecture.
+- `documentation/review/ARCHITECTURE_CONFORMANCE_MATRIX.md` — what of the architecture is built, tested, deviating or missing; update the affected rows in every pull request.
 - `documentation/architecture/HLD.md` and `LLD.md` — detailed design.
 - `documentation/architecture/SECURITY_ARCHITECTURE.md` — security boundaries and controls.
 - `documentation/decisions/` — approved architecture decision records (ADRs).
