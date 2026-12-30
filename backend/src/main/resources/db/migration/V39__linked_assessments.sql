@@ -215,6 +215,8 @@ CREATE TABLE evidence_share (
   withdrawn_by          uuid REFERENCES app_user (id),
   withdrawn_at          timestamptz,
   withdrawal_reason     text CHECK (length(withdrawal_reason) BETWEEN 1 AND 2000),
+  -- Set by the trigger, under the lock of the version: its result rested on the evidence and stays.
+  after_closure         boolean NOT NULL DEFAULT false,
   row_version           bigint NOT NULL DEFAULT 1,
   UNIQUE (tenant_id, id),
   FOREIGN KEY (tenant_id, evidence_id) REFERENCES evidence_record (tenant_id, id),
@@ -266,8 +268,7 @@ CREATE FUNCTION evidence_counts_for(p_tenant uuid, p_evidence_version uuid, p_ve
         AND s.definition_id = p_definition AND p_requirement = ANY (s.requirement_ids)
         -- What a closed assessment rested on stays as it was, whatever is withdrawn afterwards.
         AND (s.status = 'accepted' OR (s.status = 'withdrawn' AND s.decided_by IS NOT NULL
-          AND EXISTS (SELECT 1 FROM assessment_version c WHERE c.tenant_id = p_tenant AND c.id = p_version
-            AND c.immutable_at <= s.withdrawn_at)))))
+          AND s.after_closure))))
 $$;
 
 CREATE FUNCTION check_evidence_reading_definition() RETURNS trigger LANGUAGE plpgsql
@@ -325,8 +326,14 @@ BEGIN
          OLD.age_fits, OLD.method_fits, OLD.coverage_fits, OLD.comment, OLD.decided_by, OLD.decided_at) THEN
       RAISE EXCEPTION 'psc:actor_mismatch';
     END IF;
+    -- now() is when the transaction began; what counts is what happened first under the locks.
+    PERFORM 1 FROM assessment_version v WHERE v.tenant_id = NEW.tenant_id AND v.id = NEW.version_id
+      AND v.immutable_at IS NULL FOR SHARE;
+    NEW.after_closure := NOT FOUND;
+    NEW.withdrawn_at := clock_timestamp();
     RETURN NEW;
   END IF;
+  NEW.decided_at := clock_timestamp();
   IF NEW.decided_by IS DISTINCT FROM v_user THEN
     RAISE EXCEPTION 'psc:actor_mismatch';
   END IF;

@@ -333,6 +333,45 @@ class SharedEvidenceEndsTest extends IntegrationTest {
     assertThat(counting()).isEqualTo(1);
   }
 
+  /** Both withdrawals began before what they waited for: the order under the locks counts. */
+  @Test
+  void theOrderCountsAndNotWhenATransactionBegan() throws Exception {
+    Repair repair = repair();
+    withdrawnByOneWhoBeganBefore(
+        repair.proof(), () -> ok(decide(w.world.manager2, repair.review(), "approve")));
+    assertThat(report()).contains("its proof was withdrawn");
+
+    Shared one = accepted(w.world.assessor, 400);
+    withdrawnByOneWhoBeganBefore(
+        one,
+        () ->
+            Fixtures.exec(
+                "UPDATE psc.assessment_version SET lifecycle_state = 'approved_readiness',"
+                    + " immutable_at = now(), closed_reason = 'completed'"
+                    + " WHERE assessment_id = ?::uuid",
+                w.other));
+    assertThat(counting(one.evidence())).isEqualTo(1);
+  }
+
+  private void withdrawnByOneWhoBeganBefore(Shared shared, Runnable meanwhile) throws Exception {
+    try (var c = Fixtures.superuser();
+        var s = c.createStatement()) {
+      c.setAutoCommit(false);
+      s.execute("SELECT now()");
+      meanwhile.run();
+      s.execute("SELECT set_config('app.user_id', '" + w.world.manager.userId() + "', true)");
+      s.execute(
+          "UPDATE psc.evidence_share SET status = 'withdrawn', row_version = row_version + 1,"
+              + " withdrawal_reason = 'Meant for another system.', withdrawn_at = now(),"
+              + " withdrawn_by = '"
+              + w.world.manager.userId()
+              + "' WHERE id = '"
+              + shared.offer().path("sharedEvidenceId").asString()
+              + "'");
+      c.commit();
+    }
+  }
+
   private String report() {
     HttpResponse<String> made =
         AssessmentWorld.report(w.world.manager, w.other, "remediation_plan");
@@ -345,12 +384,19 @@ class SharedEvidenceEndsTest extends IntegrationTest {
 
   /** Answers of the second assessment that count for the requirement. */
   private long counting() {
+    return counting(null);
+  }
+
+  private long counting(UUID evidence) {
     return Fixtures.count(
         "SELECT count(*) FROM psc.evidence_reading g WHERE g.version_id = (SELECT id FROM"
             + " psc.assessment_version WHERE assessment_id = ?::uuid) AND"
             + " psc.evidence_counts_for(g.tenant_id, g.evidence_version_id, g.version_id,"
-            + " g.definition_id, 'SDS2-LG-1')",
-        w.other);
+            + " g.definition_id, 'SDS2-LG-1') AND (?::uuid IS NULL OR g.evidence_version_id IN"
+            + " (SELECT id FROM psc.evidence_version WHERE evidence_id = ?::uuid))",
+        w.other,
+        evidence,
+        evidence);
   }
 
   @Test

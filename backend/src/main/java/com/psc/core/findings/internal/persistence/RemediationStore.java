@@ -325,7 +325,7 @@ public class RemediationStore {
         jdbc.sql(
                 "UPDATE remediation SET status = CASE WHEN :ok THEN 'closed' ELSE 'open' END,"
                     + " closed_by = CASE WHEN :ok THEN CAST(:by AS uuid) END,"
-                    + " closed_at = CASE WHEN :ok THEN now() END, row_version = row_version + 1,"
+                    + " closed_at = CASE WHEN :ok THEN clock_timestamp() END, row_version = row_version + 1,"
                     + " updated_at = now() WHERE id = :id")
             .param("id", id)
             .param("ok", accepted)

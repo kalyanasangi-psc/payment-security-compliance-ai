@@ -348,8 +348,7 @@ public class StatusStore {
           + "   AND h.version_id = s.version_id AND h.evidence_version_id = u.id"
           + "   AND s.requirement_id = ANY (h.requirement_ids) AND h.status = 'withdrawn'"
           + "   AND h.decided_by IS NOT NULL AND h.withdrawn_at > p.created_at"
-          + "   AND NOT EXISTS (SELECT 1 FROM assessment_version c WHERE c.tenant_id = h.tenant_id"
-          + "     AND c.id = h.version_id AND c.immutable_at <= h.withdrawn_at)))";
+          + "   AND NOT h.after_closure))";
 
   /** Whether the latest conclusion was made on evidence that no longer belongs to it. */
   public boolean restsOnLostEvidence(UUID versionId, String requirementId) {
