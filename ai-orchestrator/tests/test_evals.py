@@ -31,6 +31,27 @@ def test_no_example_looks_like_card_data_on_any_day() -> None:
                 assert scan_text(page).outcome == "clean", (e["id"], days)
 
 
+def test_no_document_is_dated_after_its_upload() -> None:
+    """The model notices it, and then rightly doubts the document."""
+    seen: list[tuple[str, str]] = []
+
+    class Looking(Made):
+        def invoke(self, request: AdapterRequest) -> AdapterResponse:
+            for label, _, content in data_blocks(request.messages[0].text):
+                if label == "evidence":
+                    dates = re.findall(r"\d{4}-\d{2}-\d{2}", content["text"])
+                    seen.extend((d, json.dumps(content)) for d in dates)
+            return super().invoke(request)
+
+    example = next(e for e in DATA["examples"] if e["id"] == "suf-01")
+    evals.run_example(example, DATA["requirements"][example["requirement"]], Looking(), None)
+    today = datetime.now(UTC).date().isoformat()
+    assert seen
+    for written, content in seen:
+        assert written <= today
+        assert today in content.replace(written, "") or written == today
+
+
 class Made:
     """Answers from the examples' own solutions, with one kind of mistake."""
 

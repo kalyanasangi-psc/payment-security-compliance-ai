@@ -4,6 +4,7 @@
 |---|---|
 | Status | For the product owner. An assessment only: no requirement, decision or program was changed |
 | Date and version | 2026-12-30, `main` at `0490835` (after M9) |
+| Updated | 2026-12-30 with the first measurement of the real AI model ([method and results](../../ai-orchestrator/evals/README.md)): NFR-AIQ-02, 06, 09 and 13 went from "not measured" to "partly" |
 | Compared with | Master requirements v1.2 through the 193 functional requirements (FRS), 73 non-functional requirements (NFRS), the 28 release gates and the 29 product acceptance criteria |
 | Every requirement | [`COVERAGE_MATRIX.csv`](COVERAGE_MATRIX.csv): state, what exists with file or test, what is missing, backlog item |
 
@@ -12,13 +13,13 @@
 - **The product works from start to end on one computer, with invented standards.** `make local-check` passed on this version with 233 checks.
 - **It cannot be sold yet.** Three things are missing: real standards, a hosted installation, and several functions a pilot customer needs.
 - **Of the 193 functional requirements, 80 are met locally, 90 partly, 21 not at all.** One needs AWS and one is blocked by usage rights.
-- **The AI has only run in simulation.** How good it is, is unknown.
-- **What is left is about 91–146 pull requests.** That is about 270–440 hours at the pace so far, without waiting times. Licences, reviewers, AWS and independent tests set the calendar, not the programming.
+- **The real AI judged 45 of 45 invented examples correctly** and followed none of 6 hidden instructions. The examples are short and our own. Qualified reviewers have not checked them, so this does not release the AI.
+- **What is left is about 91–145 pull requests.** That is about 270–440 hours at the pace so far, without waiting times. Licences, reviewers, AWS and independent tests set the calendar, not the programming.
 
 | | Met locally | Partly | Not built | Not measured | Needs AWS | Blocked outside | Total |
 |---|---|---|---|---|---|---|---|
 | Functional requirements | 80 | 90 | 21 | — | 1 | 1 | 193 |
-| Non-functional requirements | 9 | 29 | 7 | 21 | 3 | 4 | 73 |
+| Non-functional requirements | 9 | 33 | 7 | 17 | 3 | 4 | 73 |
 | Release gates | 5 | 11 | 1 | 1 | 1 | 9 | 28 |
 
 "Met locally" means that the code exists and an automated test or a screen shows it on invented data. "Partly" is meant strictly: often most of it works and one part is missing. Do not turn these counts into one percentage, because the requirements differ widely in size.
@@ -72,7 +73,7 @@ Eleven of the 29 are met locally, 14 partly, three not, one is blocked.
 
 | Part | Today | Needed for customers |
 |---|---|---|
-| AI model | Simulated; Claude through Anthropic's API allowed locally with invented data | Bedrock: adapter written, switched off, no prices, library missing |
+| AI model | Simulated by default; Claude through Anthropic's API allowed locally with invented data | Bedrock: adapter written, switched off, no prices, library missing |
 | Sign-in | Sample people on a mock server | Cognito and company sign-in |
 | Encryption and signing keys | Files on this computer | KMS, one key per company |
 | Files | Folder | S3. The evidence service has an adapter, Core has none |
@@ -115,13 +116,13 @@ The virus scanner, text recognition, the PDF and Office reader, the search, Post
 
 **How the effort is estimated.** M1 to M9 took 17 pull requests in 47 hours, so about 3 hours each, including planning, reviews and waiting for checks. Hours below are pull requests × 3 and mean Claude Code's working time. Groups A, B and E are similar to past work. C, D and F are less certain: nothing has ever run on AWS or been checked by a qualified assessor. Your time, reviewers, licences and outside firms are not included. The older figure of 375–580 person-months in `ESTIMATES.md` describes a human team and stays as it is.
 
-### A. Now: acceptance test and AI measurement — 4–6 pull requests, about 12–18 h
+### A. Now: acceptance test and AI measurement — 4–5 pull requests, about 12–15 h
 
 | ID | Work | Pull requests | Needs | Requirements |
 |---|---|---|---|---|
 | **A1** | Scope categories come from the standard, not from the code | 1 | Your OK: changes the shared API and one database rule | SCOPE-04 |
 | **A2** | Close small gaps: a rejection needs a reason on the server too; three placeholder step checks; missing address parameter answers 400; all outcomes selectable; test for both "revise scope" loops | 1 | — | REV-04, VAL-02, SCOPE-05 |
-| **A3** | Measure the real AI model, improve the prompts, record the numbers and the cost per requirement | 1–2 | Your key; about $10 for one complete run | NFR-AIQ-02, NFR-AIQ-04, NFR-AIQ-06, NFR-AIQ-09, NFR-AIQ-13, NFR-PERF-04 |
+| **A3** | Real AI model: judgement and second opinion are **measured, targets reached**. Left: chat, scope and applicability suggestions, long documents, answer times, cost of a whole assessment | 1 | Your OK for the cost; one run of the present examples costs about $2.50 | NFR-AIQ-02, NFR-AIQ-04, NFR-AIQ-06, NFR-AIQ-09, NFR-AIQ-13, NFR-PERF-04 |
 | **A4** | Fix what the acceptance test finds | 1–2 | Your acceptance test | — |
 
 ### B. Before a pilot, no AWS needed — 25–37 pull requests, about 75–111 h
@@ -183,14 +184,14 @@ The virus scanner, text recognition, the PDF and Office reader, the search, Post
 |---|---|---|---|---|
 | **G1** | Independent tests and assessments: penetration test, isolation, the platform's own PCI scope, SOC 2 and ISO | 1–3 | Outside firms; needed before any real customer data | 7 (see matrix) |
 
-**Shortest way to a first pilot:** A, B, C, F1 and G. That is 55–84 pull requests, about 165–250 hours, plus the outside work. D is needed only if the pilot customer wants evidence from AWS or tests of their systems; E only when money is charged.
+**Shortest way to a first pilot:** A, B, C, F1 and G. That is 55–83 pull requests, about 165–250 hours, plus the outside work. D is needed only if the pilot customer wants evidence from AWS or tests of their systems; E only when money is charged.
 
 **Suggested order**
-1. A3 and A4 as soon as the key is there and you have tried the product. Both show what really matters.
+1. A4 as soon as you have tried the product, then the rest of A3. Both show what really matters.
 2. A2, then A1.
 3. B1 and B2: they close the three acceptance criteria that are furthest away, except the cloud analysis.
 4. B4, B5 and B6: without them nobody can run the product for a customer.
-5. B3 and B10 after the AI measurement, then B7–B9 and B11.
+5. B3 and B10, which the AI measurement now allows, then B7–B9 and B11.
 6. C when you lift the pause. C1 can start earlier, because it needs no AWS account.
 7. F1 as soon as rights and reviewers exist. **Start B-01 and B-02 now**; they take longest and nobody can program around them.
 
@@ -207,7 +208,7 @@ The virus scanner, text recognition, the PDF and Office reader, the search, Post
 | Z5 | The HLD plans the testing service in Java; it is written in Python | Correct the HLD |
 | Z6 | FRS, NFRS, PRD and HLD still say "draft", although their approval was recorded on 2026-11-30 | Correct the headers |
 
-## 9. Ready for the acceptance test and the AI measurement
+## 9. Ready for the acceptance test
 
 **Before you start**
 - [ ] **Reset the local data once: `make local-reset`.** The data on this computer are from 28 December and do not fit the present samples. It asks first and deletes only local test data.
@@ -230,12 +231,12 @@ The virus scanner, text recognition, the PDF and Office reader, the search, Post
 | 10 | Make a report, let the outside assessor sign it off | Manager, outside assessor | 21, 22 |
 | 11 | Sign in as company 2 and look for anything of company 1 | Administrator of company 2 | 26 |
 
-**AI measurement.** Everything is prepared: 60 invented examples, targets, a limit of $50 a month, and the price is shown after three examples. Only the key file is missing. It was not started: it costs money. After that, `make local AI=claude` runs the product with the real model.
+**With the real AI.** `make local AI=claude` runs the product with the measured model. It costs money, within the limit of $50 a month, and is for invented data only.
 
 ## 10. How this was checked
 
 - Four independent read-only passes over code, tests, contract and infrastructure, one line per requirement; documents did not count as proof. The most important findings were checked a second time in the code: scope categories, step checks, reasons, missing operations, and the parts that exist only locally.
 - The matrix says what the code and its tests contain. The suites were last run for M9 (Core 1,195, portal 251 and the others). For this assessment only `make local-check` ran again.
 - Borderline cases were judged strictly. About ten could be one step better or worse.
-- Not checked: whether the invented standards resemble real ones, and how good the AI is.
+- Not checked: whether the invented standards resemble real ones, and how good the AI is on real or long documents.
 - The traceability matrix of phase 0 (2,490 statements) maps by section and was not changed. `COVERAGE_MATRIX.csv` carries the current state.
