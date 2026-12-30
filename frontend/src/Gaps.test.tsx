@@ -77,6 +77,7 @@ const measure = (changes: object = {}, detail: object = {}) => ({
       expectedEvidence: [{ definitionId: "SDS-EV-KEYREV", title: "Annual key review record" }],
       retestProcedures: ["SDS-1.2.a"],
       needsSystemEvidence: false,
+      testsAgain: [],
       proof: [PROOF],
       history: [EVENT],
       ...detail,
@@ -241,6 +242,22 @@ describe("a measure", () => {
     await screen.findByText(/The report was taken back/);
     expect(calls.calls.find((c) => c.method === "PATCH")?.body).toEqual({ status: "in_progress" });
     expect(screen.queryByRole("form", { name: "Report as done" })).toBeNull();
+  });
+
+  it("says which tests have to be done again, and starts one", async () => {
+    const again = { testId: "SDS-T-WEB", objective: "The website has no serious weakness", done: false, named: false, testPlanId: "tp-1" };
+    const calls = core("compliance_manager", {
+      ...measure({}, { testsAgain: [again, { ...again, testId: "SDS-T-TLS", done: true, testPlanId: null }] }),
+      "POST /test-plans/tp-1/jobs": { status: 201, json: {} },
+    });
+    open(`${BASE}/measures/m-1`);
+    expect(await screen.findByText("Not done since the measure was opened.")).toBeTruthy();
+    expect(screen.getByText("Done again, but not named as proof yet.")).toBeTruthy();
+    await accessible();
+    click("Test again: SDS-T-WEB");
+    expect(await screen.findByText("The test was started. Its result appears under Tests.")).toBeTruthy();
+    expect(calls.posts("/test-plans/tp-1/jobs")[0]?.body).toEqual({ testId: "SDS-T-WEB" });
+    expect(screen.queryByRole("button", { name: "Test again: SDS-T-TLS" })).toBeNull();
   });
 
   it("shows its history", async () => {

@@ -31,6 +31,8 @@ abstract class PipelineHttpTest extends IntegrationTest {
   static final String SCANNER = "CN=psc-scanner,OU=pipeline,O=PSC Test";
   static final String PARSER = "CN=psc-parser,OU=pipeline,O=PSC Test";
   static final String DLP = "CN=psc-dlp,OU=pipeline,O=PSC Test";
+  static final String TESTER = "CN=psc-tester,OU=pipeline,O=PSC Test";
+  static final String CHECK_IMAGE = "sha256:" + "ab".repeat(32);
   static final String COLLECTOR = "CN=psc-collector,OU=pipeline,O=PSC Test";
   static final String PRACTICE_GITHUB = "http://127.0.0.1:8091";
   static final String SWEEPER = "CN=psc-sweeper,OU=pipeline,O=PSC Test";
@@ -57,6 +59,9 @@ abstract class PipelineHttpTest extends IntegrationTest {
     registry.add("psc.pipeline.subjects.dlp", () -> DLP);
     registry.add("psc.pipeline.subjects.sweeper", () -> SWEEPER);
     registry.add("psc.pipeline.subjects.collector", () -> COLLECTOR);
+    registry.add("psc.pipeline.subjects.tester", () -> TESTER);
+    registry.add("psc.testing.check-image", () -> CHECK_IMAGE);
+    registry.add("psc.testing.zap-loaded", () -> "true");
     registry.add("psc.collection.practice.github", () -> PRACTICE_GITHUB);
     registry.add("psc.testing.practice-port", () -> Integer.toString(PRACTICE_PORT));
     registry.add("psc.pipeline.crl", () -> STORES.resolve("pipeline.crl").toString());

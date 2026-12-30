@@ -45,6 +45,7 @@ import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
+import tools.jackson.databind.node.ObjectNode;
 
 /**
  * Opening evidence and recording what it shows (ADR-0025 amendment 2, ADR-0010 amendment 18). A
@@ -428,10 +429,35 @@ class EvidenceReadingService {
       throw busy();
     }
     try {
-      return CollectedAnswers.read(json, checkedFile(source, action));
+      byte[] file = checkedFile(source, action);
+      return EvidenceDefinition.SECURITY_TEST.equals(source.provider())
+          ? tested(source)
+          : CollectedAnswers.read(json, file);
     } finally {
       reading.release();
     }
+  }
+
+  /** How many weaknesses a security test listed; nothing if one of them was not understood. */
+  private Optional<CollectedAnswers.Collected> tested(Source source) {
+    List<EvidenceStore.StoredScan> scans = records.scans(source.evidenceVersionId());
+    if (scans.size() != 1) {
+      return Optional.empty();
+    }
+    EvidenceStore.StoredScan scan = scans.getFirst();
+    List<EvidenceIntake.ScanFinding> listed = records.scanFindings(scan.id());
+    if (scan.notUnderstood() > 0 || listed.size() != scan.findings()) {
+      return Optional.empty();
+    }
+    ObjectNode atLeast = json.createObjectNode();
+    int count = 0;
+    for (String severity : List.of("critical", "high", "medium", "low", "info", "unknown")) {
+      count += (int) listed.stream().filter(f -> f.severity().equals(severity)).count();
+      atLeast.put(severity, count);
+    }
+    ObjectNode data = json.createObjectNode();
+    data.set("atLeast", atLeast);
+    return Optional.of(new CollectedAnswers.Collected(data, List.of(), null));
   }
 
   private static ApiException busy() {
@@ -587,6 +613,13 @@ class EvidenceReadingService {
     }
     EvidenceDefinition definition = definition(version, answers.definitionId());
     requireAccepted(definition, source);
+    // The result of a test shows what was tested, and nothing else shows that.
+    boolean tested = EvidenceDefinition.SECURITY_TEST.equals(source.provider());
+    if (tested
+        ? !answers.procedureTypes().equals(List.of("test"))
+        : answers.procedureTypes().contains("test")) {
+      throw invalid("Only the result of a security test, and nothing else, counts as a test");
+    }
     // Nobody records what a file shows that cannot be opened. What the product read itself is kept
     // next to the answers, so that whoever confirms them sees a difference.
     Map<String, JsonNode> read = Map.of();

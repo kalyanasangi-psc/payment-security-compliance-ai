@@ -4,6 +4,8 @@ import com.psc.core.packregistry.PackCatalogue;
 import com.psc.core.shared.web.ApiException;
 import com.psc.core.testcatalogue.TestCatalogue;
 import com.psc.core.testcatalogue.TestCatalogue.CatalogueTest;
+import com.psc.core.testing.internal.persistence.TestJobStore;
+import com.psc.core.testing.internal.persistence.TestJobStore.Job;
 import com.psc.core.testing.internal.persistence.TestPlanStore;
 import com.psc.core.testing.internal.persistence.TestPlanStore.Authorization;
 import com.psc.core.testing.internal.persistence.TestPlanStore.Block;
@@ -45,6 +47,9 @@ class TestNeeds {
     PLANNED("planned", "A test that the requirement needs is not planned yet"),
     AWAITING_AUTHORIZATION("awaiting_authorization", "The test plan is not permitted yet"),
     AUTHORIZED("authorized", "Two people permitted the test plan"),
+    RUNNING("running", "A test that the requirement needs is running"),
+    PENDING_RESULTS("pending_results", "The result of a test is being checked"),
+    COMPLETED("completed", "Every test that the requirement needs was done"),
     NOT_NEEDED("not_required", "No test is needed");
 
     private final String status;
@@ -62,17 +67,33 @@ class TestNeeds {
 
   /**
    * @param requirementIds those that need the test; the pack's when none does
+   * @param done those of them whose evidence the result of the last complete run is
+   * @param state of the test for the others, or completed if there are none
    */
-  record Need(CatalogueTest test, List<String> requirementIds, State state, Block block) {
+  record Need(
+      CatalogueTest test, List<String> requirementIds, Set<String> done, State state, Block block) {
 
     Need {
       requirementIds = List.copyOf(requirementIds);
+      done = Set.copyOf(done);
+    }
+
+    State stateFor(String requirementId) {
+      if (state == State.NOT_NEEDED || !requirementIds.contains(requirementId)) {
+        return State.NOT_NEEDED;
+      }
+      return done.contains(requirementId) ? State.COMPLETED : state;
+    }
+
+    List<String> open() {
+      return requirementIds.stream().filter(r -> !done.contains(r)).toList();
     }
   }
 
   private static final Set<String> WITHOUT_TEST = Set.of("not_applicable");
 
   private final TestPlanStore store;
+  private final TestJobStore jobs;
   private final TestCatalogue catalogue;
   private final RequirementStatuses statuses;
   private final RulePreviews rules;
@@ -83,6 +104,7 @@ class TestNeeds {
 
   TestNeeds(
       TestPlanStore store,
+      TestJobStore jobs,
       TestCatalogue catalogue,
       RequirementStatuses statuses,
       RulePreviews rules,
@@ -91,6 +113,7 @@ class TestNeeds {
       VersionLookup versions,
       JsonMapper json) {
     this.store = store;
+    this.jobs = jobs;
     this.catalogue = catalogue;
     this.statuses = statuses;
     this.rules = rules;
@@ -122,6 +145,15 @@ class TestNeeds {
     PlanContent planned = plan.map(this::content).orElse(null);
     boolean permitted =
         plan.flatMap(p -> store.latestAuthorization(p.id())).filter(TestNeeds::permits).isPresent();
+    Map<String, State> live = new HashMap<>();
+    Map<String, Set<String>> covered = new HashMap<>();
+    for (Job job : jobs.counting(version.versionId())) {
+      if (job.live()) {
+        live.put(job.testId(), state(job));
+      } else {
+        covered.put(job.testId(), jobs.covered(job.id()));
+      }
+    }
     Map<String, Boolean> needed = new HashMap<>();
     List<Need> result = new ArrayList<>();
     for (CatalogueTest test : catalogue.tests(version.packVersionId())) {
@@ -132,10 +164,22 @@ class TestNeeds {
               .sorted()
               .toList();
       Block block = blocks.get(test.testId());
+      Set<String> done =
+          byPerson(block)
+              ? Set.of()
+              : requirements.stream()
+                  .filter(covered.getOrDefault(test.testId(), Set.of())::contains)
+                  .collect(Collectors.toSet());
       State state;
       if (requirements.isEmpty()) {
         state = State.NOT_NEEDED;
-      } else if (test.unavailable() != null || byPerson(block)) {
+      } else if (byPerson(block)) {
+        state = State.BLOCKED;
+      } else if (done.containsAll(requirements)) {
+        state = State.COMPLETED; // also if its tool is gone by now
+      } else if (live.containsKey(test.testId())) {
+        state = live.get(test.testId());
+      } else if (test.unavailable() != null) {
         state = State.BLOCKED;
       } else if (planned == null || !planned.contains(test.testId())) {
         state = State.PLANNED;
@@ -146,10 +190,16 @@ class TestNeeds {
           new Need(
               test,
               requirements.isEmpty() ? test.definition().requirementIds() : requirements,
+              done,
               state,
               block));
     }
     return List.copyOf(result);
+  }
+
+  /** Of a live run. One that is done stays done, also if its permission ended later. */
+  private static State state(Job job) {
+    return "checking".equals(job.status()) ? State.PENDING_RESULTS : State.RUNNING;
   }
 
   static boolean permits(Authorization a) {
@@ -190,21 +240,22 @@ class TestNeeds {
     for (Need need : needs) {
       boolean here = need.state() == State.BLOCKED && !byPerson(need.block());
       if (here && need.block() == null) {
-        store.block(
-            versionId, need.test().testId(), need.requirementIds(), "tool_not_enabled", null, null);
+        store.block(versionId, need.test().testId(), need.open(), "tool_not_enabled", null, null);
       } else if (!here && need.block() != null && !byPerson(need.block())) {
         store.unblock(need.block().id());
       }
       for (String requirement : need.test().definition().requirementIds()) {
-        State state =
-            need.state() != State.NOT_NEEDED && need.requirementIds().contains(requirement)
-                ? need.state()
-                : State.NOT_NEEDED;
-        byRequirement.merge(requirement, state, (a, b) -> a.compareTo(b) <= 0 ? a : b);
+        byRequirement.merge(
+            requirement, need.stateFor(requirement), (a, b) -> a.compareTo(b) <= 0 ? a : b);
       }
     }
     byRequirement.forEach((requirement, state) -> {
       if (transitions.tracks(versionId, requirement)) {
+        if (state == State.COMPLETED) {
+          // Every test counted here was done after its last block. Completing directly from
+          // blocked is refused (G10), so the end of the block is recorded first.
+          transitions.recordTestingUnblocked(version, requirement);
+        }
         transitions.recordTesting(version, requirement, state.status, state.reason);
       }
     });

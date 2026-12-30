@@ -22,7 +22,11 @@ public interface ClosureEvidence {
    * @param reviewId the review it waits for
    */
   record Report(
-      OffsetDateTime openedAt, Set<UUID> evidenceIds, Set<UUID> failedProof, UUID reviewId) {
+      OffsetDateTime openedAt,
+      OffsetDateTime reportedAt,
+      Set<UUID> evidenceIds,
+      Set<UUID> failedProof,
+      UUID reviewId) {
 
     public Report {
       evidenceIds = Set.copyOf(evidenceIds);

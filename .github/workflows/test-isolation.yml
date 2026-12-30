@@ -1,0 +1,45 @@
+# The isolation of a security test with real containers (ADR-0012 amendment 1): breaking out of one, stopping
+# it, and a small run of ZAP against our own practice website. Apart from ci.yml, because it needs ZAP's image
+# (about 1 GB). As there: no secrets, a read-only token, no pull_request_target.
+name: test-isolation
+
+on:
+  pull_request:
+    paths: ['security-testing/**', 'Makefile', '.github/workflows/test-isolation.yml']
+  push:
+    branches: [main]
+    paths: ['security-testing/**', 'Makefile', '.github/workflows/test-isolation.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  # Only a pull request's superseded runs are cancelled; every other run has a group of its own.
+  group: test-isolation-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: true
+
+jobs:
+  test-isolation:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: '0.13.10'
+
+      - name: The image of ZAP (pinned by its digest)
+        run: make testing-zap
+
+      - name: Break out, stop, scan
+        run: |
+          set -euo pipefail
+          docker version --format '{{.Server.Version}}'
+          make testing-check | tee result.txt
+          if grep -q skipped result.txt; then echo "a test was skipped"; exit 1; fi

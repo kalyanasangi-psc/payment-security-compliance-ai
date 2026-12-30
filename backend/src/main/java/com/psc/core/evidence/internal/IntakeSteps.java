@@ -10,6 +10,7 @@ import com.psc.core.evidence.EvidenceIntake.RejectionStage;
 import com.psc.core.evidence.EvidenceIntake.Result;
 import com.psc.core.evidence.EvidenceIntake.Transformation;
 import com.psc.core.evidence.EvidenceIntake.Verdict;
+import com.psc.core.evidence.TestOrigins;
 import com.psc.core.evidence.internal.persistence.EvidenceRequestStore;
 import com.psc.core.evidence.internal.persistence.EvidenceStore;
 import com.psc.core.evidence.internal.persistence.EvidenceStore.NewVersion;
@@ -76,6 +77,7 @@ class IntakeSteps {
   private final Outbox outbox;
   private final AuditLog audit;
   private final CollectionOrigins origins;
+  private final TestOrigins tests;
   private final JsonMapper json;
 
   IntakeSteps(
@@ -86,6 +88,7 @@ class IntakeSteps {
       Outbox outbox,
       AuditLog audit,
       CollectionOrigins origins,
+      TestOrigins tests,
       JsonMapper json) {
     this.store = store;
     this.requests = requests;
@@ -94,6 +97,7 @@ class IntakeSteps {
     this.outbox = outbox;
     this.audit = audit;
     this.origins = origins;
+    this.tests = tests;
     this.json = json;
   }
 
@@ -203,6 +207,9 @@ class IntakeSteps {
     if (versions.lockShared(version.versionId())) {
       throw new Refused("VERSION_IMMUTABLE");
     }
+    if (u.testJobId() != null) {
+      tests.beforeSettling(u.testJobId());
+    }
     // Lock the requirement rows before the mappings reference them (their foreign keys take
     // key-share locks); sorted, so two uploads for the same requirements never deadlock.
     for (String requirementId : new java.util.TreeSet<>(u.requirementIds())) {
@@ -257,6 +264,7 @@ class IntakeSteps {
       store.insertMapping(versionRowId, version.versionId(), requirementId);
       transitions.recordEvidenceCollected(version, requirementId, List.of(evidenceId));
     }
+    settled(u);
     outbox.append(
         "evidence.updated",
         "evidence_record",
@@ -270,6 +278,9 @@ class IntakeSteps {
     details.put("evidenceVersion", String.valueOf(versionNo));
     if (u.collectionJobId() != null) {
       details.put("collectionJobId", u.collectionJobId().toString());
+    }
+    if (u.testJobId() != null) {
+      details.put("testJobId", u.testJobId().toString());
     }
     details.put("trustLevel", origin.trustLevel());
     details.put("dlpOutcome", cleaned.dlpOutcome().name().toLowerCase(Locale.ROOT));
@@ -307,6 +318,7 @@ class IntakeSteps {
       requireScannedOriginal(u, originalSha256);
     }
     store.markRejected(uploadId, code, reason, hash);
+    settled(u);
     return applied(REJECTED, uploadId, "rejected", Map.of("stage", code, "reason", reason));
   }
 
@@ -339,6 +351,7 @@ class IntakeSteps {
     require(reached(u, first), "STAGE_ORDER");
     require(ORDER.indexOf(u.stage()) <= ORDER.indexOf(last), "STAGE_PASSED");
     store.markFailed(uploadId, reason);
+    settled(u);
     return applied(FAILED, uploadId, "failed", Map.of("reason", reason));
   }
 
@@ -458,6 +471,13 @@ class IntakeSteps {
     return new Result(stage, true, null);
   }
 
+  /** The database has ended the job of the file (V38); the states of its test follow. */
+  private void settled(Upload u) {
+    if (u.testJobId() != null) {
+      tests.settled(u.testJobId());
+    }
+  }
+
   private static Result unchanged(Upload u) {
     return new Result(u.stage(), false, u.evidenceId());
   }
@@ -474,6 +494,19 @@ class IntakeSteps {
       String resultSha256) {}
 
   private Origin origin(Upload u) {
+    if (u.testJobId() != null) {
+      CollectionOrigins.Origin t =
+          tests.of(u.testJobId()).orElseThrow(() -> new Refused("ORIGIN_MISMATCH"));
+      return new Origin(
+          t.sourceSystem(),
+          t.sourceResource(),
+          "automatic",
+          "psc-testing-service",
+          t.collectorVersion(),
+          TrustLevels.AUTOMATED_SCANNER,
+          "Result of a security test that the platform ran; an assessor concludes what it means",
+          t.resultSha256());
+    }
     if (u.collectionJobId() == null) {
       return new Origin(
           SOURCE_SYSTEM,

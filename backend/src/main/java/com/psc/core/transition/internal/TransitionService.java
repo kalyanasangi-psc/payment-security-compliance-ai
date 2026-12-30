@@ -737,6 +737,31 @@ public class TransitionService implements RulePreviews {
   }
 
   /**
+   * Whether every test the requirement needs was done again since the measure opened, with its
+   * result among the proof (FR-GAP-03). Always so where the pack has no test for it.
+   */
+  @Transactional(propagation = Propagation.MANDATORY)
+  boolean testedAgain(VersionContext version, String requirementId) {
+    return closures
+        .reported(version.versionId(), requirementId)
+        .filter(r ->
+            retests(version, requirementId, r.openedAt(), r.reportedAt()).stream()
+                .allMatch(t -> t.shownBy(r.evidenceIds())))
+        .isPresent();
+  }
+
+  /** The tests that have to be done again after a repair: those the requirement needs. */
+  private List<TestRecords.Retest> retests(
+      VersionContext version, String requirementId, OffsetDateTime since, OffsetDateTime until) {
+    boolean needed =
+        store
+            .read(version.versionId(), requirementId)
+            .filter(s -> !"not_required".equals(s.testing()))
+            .isPresent();
+    return needed ? tests.retests(version, requirementId, since, until) : List.of();
+  }
+
+  /**
    * Whether the reported proof shows the fix (G11): only answers about evidence that was handed in
    * after the measure opened, and is not from an earlier day, count; and with them every
    * sufficiency rule of the requirement holds. What is not named as proof, but is just as new and
@@ -754,7 +779,8 @@ public class TransitionService implements RulePreviews {
     List<PackCatalogue.Rule> rules =
         catalogue.rules(version.packVersionId(), requirementId, "evidence_sufficiency");
     // All proof that was named must have been read, not only the file that helps.
-    return later.stream()
+    return testedAgain(version, requirementId)
+        && later.stream()
             .map(EvidenceFacts.Reading::evidenceId)
             .collect(java.util.stream.Collectors.toSet())
             .containsAll(report.get().evidenceIds())

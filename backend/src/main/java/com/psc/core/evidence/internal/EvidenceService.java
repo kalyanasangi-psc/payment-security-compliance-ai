@@ -146,6 +146,7 @@ class EvidenceService {
             objectKey,
             evidenceRequestId,
             null,
+            null,
             replacesEvidenceId));
     Map<String, String> details = new LinkedHashMap<>();
     details.put("assessmentId", assessmentId.toString());

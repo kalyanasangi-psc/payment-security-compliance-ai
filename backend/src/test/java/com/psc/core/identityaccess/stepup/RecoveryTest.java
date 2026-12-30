@@ -92,8 +92,9 @@ class RecoveryTest extends IntegrationTest {
     HttpResponse<String> early = new Passkey().register(fresh);
     assertThat(Json.read(early.body()).path("code").asString()).isEqualTo("ENROLMENT_NOT_ALLOWED");
 
+    // A minute, not a second: the database's clock can be ahead of the one of this machine.
     Fixtures.exec(
-        "UPDATE psc.stepup_recovery_request SET eligible_at = now() - interval '1 second' WHERE id = ?",
+        "UPDATE psc.stepup_recovery_request SET eligible_at = now() - interval '1 minute' WHERE id = ?",
         UUID.fromString(id));
     HttpResponse<String> registered = new Passkey().register(fresh);
     assertThat(registered.statusCode()).as(registered.body()).isEqualTo(201);

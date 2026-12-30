@@ -1,6 +1,7 @@
 package com.psc.core.testing.internal;
 
 import com.psc.core.shared.web.ApiException;
+import com.psc.core.testing.internal.TestJobService.JobView;
 import com.psc.core.testing.internal.TestPlanService.ProofView;
 import com.psc.core.testing.internal.persistence.TestPlanStore.Authorization;
 import com.psc.core.testing.internal.persistence.TestPlanStore.Proof;
@@ -39,6 +40,7 @@ class TestingSteps {
   private static final int ROUNDS = 3;
 
   private final TestPlanService plans;
+  private final TestJobService jobs;
   private final TestNeeds needs;
   private final PracticeTarget practice;
   private final JsonMapper json;
@@ -46,11 +48,13 @@ class TestingSteps {
 
   TestingSteps(
       TestPlanService plans,
+      TestJobService jobs,
       TestNeeds needs,
       PracticeTarget practice,
       JsonMapper json,
       PlatformTransactionManager transactionManager) {
     this.plans = plans;
+    this.jobs = jobs;
     this.needs = needs;
     this.practice = practice;
     this.json = json;
@@ -81,6 +85,13 @@ class TestingSteps {
         }
       }
     }
+  }
+
+  JobView cancel(UUID jobId) {
+    JobView cancelled = own.execute(tx -> jobs.cancel(jobId));
+    UUID version = own.execute(tx -> jobs.versionOf(jobId));
+    refresh(Set.of(version));
+    return cancelled;
   }
 
   Stopped stopEverything(String body) {

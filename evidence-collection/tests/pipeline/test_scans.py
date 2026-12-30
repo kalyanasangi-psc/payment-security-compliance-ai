@@ -267,3 +267,50 @@ def test_findings_of_an_unknown_kind_are_counted() -> None:
     result = {"Target": "x", "Packages": [{}], "Licenses": [{"Name": "GPL"}, {"Name": "MIT"}]}
     (found,) = _reports({"SchemaVersion": 2, "ArtifactName": "x", "Results": [result]})
     assert (found["findings"], found["notUnderstood"]) == (0, 2)
+
+
+def _own_test(**more: Any) -> dict[str, Any]:
+    finding = {
+        "rule": "psc-header-csp",
+        "severity": "medium",
+        "title": "Content-Security-Policy is missing",
+        "place": "/",
+        "evidence": "password = hunter2",
+    }
+    return {
+        "format": "psc-security-test-1",
+        "test": "SDS-T-TLS",
+        "tool": "psc-web-check",
+        "toolVersion": "psc-web-check-1.0.0",
+        "target": "https://practice.psc.test:8443",
+        "endedAt": "2026-12-01T10:00:00Z",
+        "findings": [finding],
+        "withoutFinding": ["psc-certificate-expiry"],
+        "notCovered": ["Pages other than the start page"],
+        "meaning": "No finding does not mean that a requirement is met.",
+        "somethingElse": "hunter2",
+        **more,
+    }
+
+
+def test_our_own_test_keeps_its_findings_and_its_limits() -> None:
+    document = parse(json.dumps(_own_test()).encode(), "application/json")
+    text = json.dumps(document)
+    assert "hunter2" not in text
+    assert "Pages other than the start page" in text and "No finding does not mean" in text
+    (found,) = scans.reports(document)
+    assert (found["format"], found["tool"], found["completed"]) == ("security_test", "psc-web-check", True)
+    assert (found["target"], found["scannedAt"]) == ("https://practice.psc.test:8443", "2026-12-01T10:00:00Z")
+    assert [(i["rule"], i["severity"], i["place"]) for i in found["items"]] == [
+        ("psc-header-csp", "medium", "/")
+    ]
+
+
+def test_a_broken_result_of_a_test_is_not_a_result_without_findings() -> None:
+    (found,) = _reports(
+        _own_test(findings=[{"severity": "high"}, "text", {"rule": "a", "severity": "worst"}])
+    )
+    assert found["notUnderstood"] == 2 and found["findings"] == 1
+    assert found["items"][0]["severity"] == "unknown"
+    (found,) = _reports(_own_test(findings="none", endedAt="2999-01-01T00:00:00Z", tool=7))
+    assert found["scannedAt"] is None and found["tool"] is None

@@ -1,7 +1,7 @@
 {
   "schemaVersion": "1.0",
   "packId": "sds-1",
-  "packVersion": "0.6.0",
+  "packVersion": "0.7.0",
   "componentsQuestion": "Which systems, databases and applications belong to this environment?",
   "questions": [
     {
@@ -18,6 +18,11 @@
       "fact": "environment.changes_software",
       "type": "boolean",
       "text": "Does your team change the software of this environment?"
+    },
+    {
+      "fact": "environment.public_website",
+      "type": "boolean",
+      "text": "Does this environment have a public website?"
     },
     {
       "fact": "component.stores_demo_data",

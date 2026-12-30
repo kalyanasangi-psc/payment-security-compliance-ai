@@ -4,6 +4,7 @@ import { patch, type ApiError, type Schemas } from "../api/client";
 import { asApiError, useLoad, useSubmit } from "../api/hooks";
 import { label } from "../ui/labels";
 import { Choices, Failure, Load, ScreenTitle, TextArea } from "../ui/parts";
+import { StartTest } from "../ui/TestRuns";
 import { Overdue } from "./Gaps";
 import { encodeId } from "./ids";
 import { MeasureForm, type Plan } from "./MeasureForm";
@@ -74,6 +75,12 @@ export function Measure() {
             </dl>
             <Change key={`change ${m.etag}`} detail={d} path={path} saved={saved} />
             <Proof detail={d} />
+            <TestsAgain
+              detail={d}
+              started={() => {
+                saved("The test was started. Its result appears under Tests.");
+              }}
+            />
             <Report key={`report ${m.etag}`} detail={d} path={path} saved={saved} />
             <History detail={d} />
           </>
@@ -207,6 +214,40 @@ function Proof({ detail: d }: { detail: Detail }) {
           <Link to={`../evidence/new?requirement=${encodeURIComponent(m.requirementId)}`}>Upload proof</Link>
         </p>
       )}
+    </>
+  );
+}
+
+function TestsAgain({ detail: d, started }: { detail: Detail; started: () => void }) {
+  if (d.testsAgain.length === 0) return null;
+  return (
+    <>
+      <h2>Tests</h2>
+      <p>The repair is accepted only if each of these tests was done again and its result is named as proof.</p>
+      <ul className="entries">
+        {d.testsAgain.map((t) => (
+          <li key={t.testId}>
+            <p>
+              <strong>{t.objective}</strong>
+            </p>
+            <p>
+              {!t.done
+                ? "Not done since the measure was opened."
+                : t.named
+                  ? "Done again, and named in the last report."
+                  : "Done again, but not named as proof yet."}
+            </p>
+            {!t.done && t.testPlanId === null && !d.remediation.versionClosed && (
+              <p className="hint">
+                It needs a permitted plan first: <Link to="../tests">see the tests</Link>.
+              </p>
+            )}
+            {t.testPlanId !== null && d.remediation.status !== "closed" && !d.remediation.versionClosed && (
+              <StartTest planId={t.testPlanId} testId={t.testId} text="Test again" started={started} />
+            )}
+          </li>
+        ))}
+      </ul>
     </>
   );
 }

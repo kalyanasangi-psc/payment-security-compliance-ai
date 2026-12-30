@@ -22,6 +22,7 @@ import com.psc.core.transition.AiSuggestions;
 import com.psc.core.transition.Guardrails;
 import com.psc.core.transition.MeasureTransitions;
 import com.psc.core.transition.RequirementStatuses;
+import com.psc.core.transition.TestRecords;
 import com.psc.core.transition.VersionLookup;
 import com.psc.core.transition.VersionLookup.VersionContext;
 import java.time.LocalDate;
@@ -165,6 +166,16 @@ class RemediationService implements Remediations {
   record ExpectedEvidence(String definitionId, String title) {}
 
   /**
+   * A test that has to be done again before the fix can be accepted.
+   *
+   * @param done a run began after the measure opened and has a result
+   * @param named the last report named that result as proof
+   * @param testPlanId the permitted plan it can be started from, or null
+   */
+  record RetestView(
+      String testId, String objective, boolean done, boolean named, UUID testPlanId) {}
+
+  /**
    * A measure with its proof and history.
    *
    * @param expectedEvidence what the pack asks for to show that the requirement is met
@@ -176,12 +187,14 @@ class RemediationService implements Remediations {
       List<ExpectedEvidence> expectedEvidence,
       List<String> retestProcedures,
       boolean needsSystemEvidence,
+      List<RetestView> testsAgain,
       List<ProofView> proof,
       List<EventView> history) {
 
     RemediationDetail {
       expectedEvidence = List.copyOf(expectedEvidence);
       retestProcedures = List.copyOf(retestProcedures);
+      testsAgain = List.copyOf(testsAgain);
       proof = List.copyOf(proof);
       history = List.copyOf(history);
     }
@@ -203,6 +216,7 @@ class RemediationService implements Remediations {
   private final RemediationStore store;
   private final VersionLookup versions;
   private final RequirementStatuses statuses;
+  private final TestRecords tests;
   private final MeasureTransitions transitions;
   private final Guardrails guardrails;
   private final PackCatalogue catalogue;
@@ -217,6 +231,7 @@ class RemediationService implements Remediations {
       RemediationStore store,
       VersionLookup versions,
       RequirementStatuses statuses,
+      TestRecords tests,
       MeasureTransitions transitions,
       Guardrails guardrails,
       PackCatalogue catalogue,
@@ -229,6 +244,7 @@ class RemediationService implements Remediations {
     this.store = store;
     this.versions = versions;
     this.statuses = statuses;
+    this.tests = tests;
     this.transitions = transitions;
     this.guardrails = guardrails;
     this.catalogue = catalogue;
@@ -394,6 +410,7 @@ class RemediationService implements Remediations {
     }
     boolean readable =
         catalogue.pinned(version.packVersionId()).filter(p -> !p.integrityFailed()).isPresent();
+    List<TestRecords.Retest> again = readable ? retests(version, m) : List.of();
     return new RemediationDetail(
         view(m, version, catalogue.titles(version.packVersionId()), emails),
         readable
@@ -410,8 +427,30 @@ class RemediationService implements Remediations {
                 .orElse(List.of())
             : List.of(),
         readable && needsSystemEvidence(version, m.requirementId()),
-        candidates(m),
+        testsAgain(m, again),
+        candidates(m, again),
         history);
+  }
+
+  /** The tests the requirement needs, and what was done of them since the measure opened. */
+  private List<TestRecords.Retest> retests(VersionContext version, Measure m) {
+    boolean needed =
+        statuses.export(version.versionId(), version.versionNo()).stream()
+            .filter(s -> m.requirementId().equals(s.get("requirementId")))
+            .anyMatch(s -> !"not_required".equals(s.get("testing")));
+    return !needed ? List.of() : tests.retests(version, m.requirementId(), m.openedAt(), null);
+  }
+
+  private static List<RetestView> testsAgain(Measure m, List<TestRecords.Retest> again) {
+    return again.stream()
+        .map(t ->
+            new RetestView(
+                t.testId(),
+                t.objective(),
+                !t.evidenceIds().isEmpty(),
+                t.shownBy(Set.copyOf(m.proof())),
+                t.permittedPlan()))
+        .toList();
   }
 
   /** Whether a rule asks for more trust than an uploaded file ever has (T2). */
@@ -423,15 +462,19 @@ class RemediationService implements Remediations {
 
   /**
    * What was handed in for the requirement since the measure opened. Somebody who sees only their
-   * own measures sees only their own files.
+   * own measures sees only their own files, and that the tests were done again: without naming
+   * their results nobody could report the fix.
    */
-  private List<ProofView> candidates(Measure m) {
+  private List<ProofView> candidates(Measure m, List<TestRecords.Retest> again) {
     TenantContext me = TenantContextHolder.require();
     UUID onlyBy = me.hasAnyRole(SEE_ALL) ? null : me.userId().orElse(null);
     return evidence.accepted(m.versionId()).stream()
         .filter(i -> i.requirementId().equals(m.requirementId()))
         .filter(i -> i.receivedAt().isAfter(m.openedAt()))
-        .filter(i -> onlyBy == null || onlyBy.equals(i.contributedBy()))
+        .filter(i ->
+            onlyBy == null
+                || onlyBy.equals(i.contributedBy())
+                || again.stream().anyMatch(t -> t.evidenceIds().contains(i.evidenceId())))
         .map(i ->
             new ProofView(
                 i.evidenceId(),

@@ -127,7 +127,7 @@ async function decideComponent(page, component, kind, decision, reason) {
 async function describes(manager) {
   await press(manager, link(manager, "Facts"));
   await reach(manager, manager.getByLabel("Your message"));
-  for (const line of ["Manages keys: yes", "Changes software: yes", "payment-api stores demo data: yes", "marketing-site stores demo data: no"]) {
+  for (const line of ["Manages keys: yes", "Changes software: yes", "Public website: yes", "payment-api stores demo data: yes", "marketing-site stores demo data: no"]) {
     await manager.keyboard.type(line);
     await manager.keyboard.press("Enter");
   }
@@ -136,19 +136,20 @@ async function describes(manager) {
   const notes = [
     "Yes: Does your team manage encryption keys in this environment?",
     "Yes: Does your team change the software of this environment?",
+    "Yes: Does this environment have a public website?",
     `Yes: ${component} (payment-api)`,
     `No: ${component} (marketing-site)`,
   ];
-  await button(manager, notes[3]).waitFor({ timeout: 60_000 });
+  await button(manager, notes[4]).waitFor({ timeout: 60_000 });
   const chat = manager.getByRole("list", { name: "Messages" });
   await chat.getByText("Does this environment store demo data?").waitFor({ timeout: 60_000 });
   await accessible(manager, "facts and chat");
-  expect((await manager.getByText("The AI read this. Please check it").count()) === 4, "the AI notes four answers from the chat and asks for the missing one");
+  expect((await manager.getByText("The AI read this. Please check it").count()) === 5, "the AI notes five answers from the chat and asks for the missing one");
   for (const note of notes) {
     await press(manager, button(manager, note));
     await button(manager, note).waitFor({ state: "detached" });
   }
-  expect((await manager.getByText(/^Confirmed: /).count()) === 4, "and the manager confirms them with the keyboard only");
+  expect((await manager.getByText(/^Confirmed: /).count()) === 5, "and the manager confirms them with the keyboard only");
 }
 
 /** The rules decide on the confirmed answers, the AI writes the reasons. */
@@ -158,12 +159,14 @@ async function proposes(manager) {
   await manager.getByText("The AI has started.").waitFor();
   await press(manager, link(manager, "Scope"));
   const row = manager.getByRole("row", { name: /marketing-site/ });
-  for (let i = 0; i < 30 && (await row.count()) === 0; i++) {
+  const other = manager.getByRole("row", { name: /payment-api/ });
+  // One is written after the other.
+  for (let i = 0; i < 30 && ((await row.count()) === 0 || (await other.count()) === 0); i++) {
     await manager.waitForTimeout(1000);
     await manager.reload();
     await manager.getByRole("form", { name: "Decide on a component" }).waitFor();
   }
-  const [inside, outside] = [await manager.getByRole("row", { name: /payment-api/ }).innerText(), await row.innerText()];
+  const [inside, outside] = [await other.innerText(), await row.innerText()];
   expect(inside.includes("In scope") && inside.includes("Written by the AI"), "the AI proposes a component in scope");
   expect(outside.includes("Waiting for approval"), "and an exclusion, which waits for a person");
 }
@@ -207,8 +210,8 @@ async function assessmentWork(browser, manager, contributor) {
   await manager.reload();
   await manager.getByText("“Not applicable” is approved.").waitFor();
   expect(true, "and that a requirement does not apply");
-  const { second, third, collector, report } = await concluded(browser, manager, assessor, contributor);
-  return { approvers: [owner, assessor, third, second], collector, report };
+  const { second, third, collector, report, testers } = await concluded(browser, manager, assessor, contributor);
+  return { approvers: [owner, assessor, third, second], collector, report, testers };
 }
 
 async function uploadFile(page, name, text) {
@@ -330,7 +333,18 @@ async function concluded(browser, manager, assessor, contributor) {
   const applies = await manager.getByRole("row", { name: /SDS-1\.2/ }).innerText();
   expect(applies.includes("Applicable"), "SDS-1.2 applies, from the confirmed answer");
   await openAssessment(manager);
-  for (const state of ["Planning", "Collection", "Validation"]) await moveTo(manager, state);
+  for (const state of ["Planning", "Collection"]) await moveTo(manager, state);
+  // With a needed test the way leads over its permission and its result.
+  const second = await signIn(browser, "blue-river", "assessor2");
+  await addPasskey(second);
+  const collector = await signIn(browser, "blue-river", "admin");
+  await addPasskey(collector);
+  const testers = await permitted(browser, manager, collector);
+  await openAssessment(manager);
+  for (const state of ["Testing authorization", "Pending test results"]) await moveTo(manager, state);
+  await ran(manager);
+  await openAssessment(manager);
+  await moveTo(manager, "Validation");
 
   await aiHelps(manager);
 
@@ -402,8 +416,6 @@ async function concluded(browser, manager, assessor, contributor) {
   expect(true, "an assessor takes over the AI's suggestion and corrects it");
   expect(read.includes("sample | yes"), "an assessor reads the cleaned text of the evidence");
   await judge(assessor, "Is the requirement satisfied?", "Finding", "Not satisfied", "key-review.csv");
-  const second = await signIn(browser, "blue-river", "assessor2");
-  await addPasskey(second);
   await repaired(manager, contributor, second, async () => {
     await assessor.reload();
     await answer("key-review-2.csv", "Yes");
@@ -418,8 +430,9 @@ async function concluded(browser, manager, assessor, contributor) {
   await judge(assessor, "Is the requirement satisfied?", "Finding", "Not applicable");
 
   // The critical requirements: read from GitHub, answered, concluded and confirmed by a second person.
-  const { admin: collector, changesTheRule } = await collected(browser);
+  const changesTheRule = await collected(collector);
   await scanned(contributor, manager);
+  await testedAgain({ manager, contributor, assessor, second, requirement, judge });
   await openAssessment(assessor);
   await critical(assessor, second, "SDS-2.1", RULES, CHANGES);
   await critical(assessor, second, "SDS-2.2", BUILDS);
@@ -441,7 +454,7 @@ async function concluded(browser, manager, assessor, contributor) {
   await openAssessment(manager);
   await moveTo(manager, "Final review");
   await openAssessment(second);
-  for (const id of [/SDS-1\.2/, /SDS-1\.1/]) {
+  for (const id of [/SDS-1\.2/, /SDS-1\.1/, /SDS-2\.3/]) {
     await requirement(second, id);
     await second.getByLabel("Decision").selectOption({ label: "Accept" });
     await button(second, "Confirm with your passkey").click();
@@ -449,7 +462,7 @@ async function concluded(browser, manager, assessor, contributor) {
     await second.reload();
     await second.getByText("A second person has accepted this result.").waitFor();
   }
-  expect(true, "a second assessor accepts both results with a passkey");
+  expect(true, "a second assessor accepts these results with a passkey");
   await accepted(third);
   expect(true, "and a third one those of the critical requirements");
 
@@ -464,7 +477,7 @@ async function concluded(browser, manager, assessor, contributor) {
   await accepted(third, "SDS-2.1");
 
   await openAssessment(manager);
-  await manager.getByText("Satisfied: 3").waitFor();
+  await manager.getByText("Satisfied: 4").waitFor();
   await accessible(manager, "completion");
   // The scanner report decides nothing by itself; leaving it aside is said openly.
   await manager.getByText("SDS-2.2: 1 file").waitFor();
@@ -477,7 +490,7 @@ async function concluded(browser, manager, assessor, contributor) {
   await manager.goto(report);
   await manager.getByText(/The results have changed since this report was created/).waitFor();
   expect(true, "and the report says that the results have changed since");
-  return { second, third, collector, report };
+  return { second, third, collector, report, testers };
 }
 
 const RULES = "github-branch-protection.json";
@@ -606,19 +619,10 @@ async function administered(browser, admin) {
   return guest;
 }
 
-/** Which security tests are needed is shown; two administrators name who may sign for them. */
-async function testsPrepared(browser, manager, admin) {
-  await openAssessment(manager);
-  await press(manager, link(manager, "Tests"));
-  // The sample's requirement for a test does not apply here; the page says so instead of hiding it.
-  await manager.getByText("This assessment needs no security test.").waitFor();
-  await press(manager, button(manager, "Show also the 1 not needed"));
-  await manager.getByText("SDS-1.1", { exact: false }).first().waitFor();
-  await manager.getByText("There is no plan yet.").waitFor();
-  await accessible(manager, "tests");
-  expect((await button(manager, "Plan the tests").count()) === 0, "a test that is not needed is shown as such, and cannot be planned");
-
+/** Two administrators name who may sign for security tests. */
+async function signatory(browser, admin) {
   const security = await signIn(browser, "blue-river", "security"); // the first sign-in makes the membership
+  await addPasskey(security);
   const second = await signIn(browser, "blue-river", "admin2");
   await addPasskey(second);
   const name = "security@blue-river.example.test";
@@ -631,13 +635,153 @@ async function testsPrepared(browser, manager, admin) {
     await page.getByRole("status").filter({ hasText: says }).waitFor();
   }
   expect(true, "two administrators name who signs for security tests, each with a passkey");
+  return [security, second];
+}
+
+const PRACTICE = "http://127.0.0.1:8093";
+const RESULT = "security-test-sds-t-web.json";
+
+async function practice(path, fields) {
+  const sent = await fetch(`${PRACTICE}${path}`, { method: "POST", body: new URLSearchParams(fields), redirect: "manual" });
+  if (sent.status !== 303) throw new Error(`the practice website answered ${sent.status}`);
+}
+
+/** The security test of SDS-2.3 against the practice website, with ZAP: planned, proven, signed, approved. */
+async function permitted(browser, manager, collector) {
+  await openAssessment(manager);
+  await press(manager, link(manager, "Tests"));
+  await manager.getByText("Needed, not planned yet; done with: OWASP ZAP", { exact: false }).waitFor();
+  // The other test of the sample belongs to a requirement that does not apply; the page says so.
+  await press(manager, button(manager, "Show also the 1 not needed"));
+  await manager.getByText("SDS-T-TLS, for SDS-1.1", { exact: false }).waitFor();
+  await press(manager, button(manager, "Plan the tests"));
+  await accessible(manager, "plan security tests");
+  await press(manager, button(manager, "Save the plan"));
+  await manager.getByText("The plan was saved.").waitFor();
+  await press(manager, button(manager, "Prove control over the website"));
+  const of = async (name) => manager.locator("dl").filter({ hasText: "Content" }).locator(`dt:text-is("${name}") + dd`).last().innerText();
+  await button(manager, "Check the file").waitFor();
+  await practice("/file", { address: await of("Address"), content: await of("Content") });
+  await press(manager, button(manager, "Check the file"));
+  await manager.getByText("Control over the website is proven.").waitFor();
+  await accessible(manager, "test plan");
+  expect(true, "a test is planned, and control over the practice website is proven with a file");
+
+  const [security, admin2] = await signatory(browser, collector);
+  await openAssessment(security);
+  await link(security, "Evidence").click();
+  await link(security, "Upload evidence").click();
+  await security.getByLabel(/^SDS-1\.1/).check();
+  await uploadFile(security, "permission.csv", "text\nSample permission. Not legally checked.\n");
+  await button(security, "Upload").click();
+  await link(security, "permission.csv").waitFor({ timeout: 60_000 });
+  await press(security, link(security, "Tests"));
+  const document = security.getByLabel("Signed document");
+  await document.waitFor();
+  await document.selectOption({ index: 1 });
+  await accessible(security, "sign a test plan");
+  await press(security, button(security, "Confirm with your passkey"));
+  await security.getByText(/You signed the plan/).waitFor();
+  expect((await button(manager, /^Run/).count()) === 0, "a signed plan alone starts nothing");
+  await approve(admin2, /Permission for security tests/);
+  expect(true, "the signatory signs exactly this plan, and a third person approves it");
+  return [security, admin2];
+}
+
+/** Stopped once, then done. */
+async function ran(manager) {
+  await openAssessment(manager);
+  await press(manager, link(manager, "Tests"));
+  await press(manager, button(manager, "Run: SDS-T-WEB"));
+  await manager.getByText("SDS-T-WEB: Running").waitFor({ timeout: 60_000 });
+  await manager.waitForTimeout(3000); // until its containers are there
+  const running = () => execFileSync("docker", ["ps", "-q", "--filter", "label=psc.testing=psc-local-check"]).toString().trim();
+  expect(running() !== "", "the test runs in containers of its own");
+  await accessible(manager, "a running test");
+  await press(manager, button(manager, "Stop this test: SDS-T-WEB"));
+  const asked = Date.now();
+  await manager.getByText("SDS-T-WEB: Stopped; there is no result").waitFor();
+  while (running() !== "" && Date.now() - asked < 60_000) await manager.waitForTimeout(200);
+  const took = (Date.now() - asked) / 1000;
+  expect(took < 20, `and is gone ${took.toFixed(1)} s after somebody stopped it`);
+
+  const runs = async (name) => {
+    await openAssessment(manager);
+    await press(manager, link(manager, "Tests"));
+    const before = await manager.getByRole("link", { name: "See the result of SDS-T-WEB" }).count();
+    await press(manager, button(manager, name));
+    await manager.getByRole("link", { name: "See the result of SDS-T-WEB" }).nth(before).waitFor({ timeout: 180_000 });
+  };
+  await runs("Run again: SDS-T-WEB");
+  await accessible(manager, "a finished test");
+  expect(true, "the test is done and leads to its result");
+}
+
+/** Its result is concluded; then the website is repaired, tested again and the repair accepted. */
+async function testedAgain({ manager, contributor, assessor, second, requirement, judge }) {
+  const reads = async () => {
+    await openAssessment(assessor);
+    await requirement(assessor, /SDS-2\.3/);
+    await press(assessor, link(assessor, RESULT));
+    const read = assessor.getByRole("region", { name: /^Read from the system for/ });
+    await press(assessor, read.getByRole("button", { name: "Fill in what was read" }));
+    await accessible(assessor, "the result of a test");
+    const found = Number(await assessor.getByLabel(/^How many weaknesses/).inputValue());
+    await press(assessor, button(assessor, "Save the answers"));
+    await assessor.getByText("Your answers are saved.").waitFor();
+    await press(assessor, link(assessor, "Back to the requirement"));
+    return found;
+  };
+  const found = await reads();
+  expect(found > 0, `the platform counts ${found} serious weaknesses on the weak website, and an assessor confirms it`);
+  await judge(assessor, "Is the requirement satisfied?", "Finding", "Not satisfied", RESULT);
+
+  await openAssessment(manager);
+  await press(manager, link(manager, "Gaps"));
+  await press(manager, link(manager, "Plan a measure for SDS-2.3"));
+  await manager.getByLabel("What is to be done").fill("Set the missing headers");
+  await manager.getByLabel("What can happen if it is not done").fill("Pages can be shown inside other websites");
+  await manager.getByLabel("Affected components, one per line").fill("practice website");
+  await manager.getByLabel("Priority").selectOption({ label: "High" });
+  await manager.getByLabel("Responsible person").selectOption({ label: "contributor@blue-river.example.test" });
+  await type(manager, manager.getByLabel("Due date"), 10);
+  await press(manager, button(manager, "Save the measure"));
+  await manager.getByText("Not done since the measure was opened.").waitFor();
+  const measure = manager.url();
+  await accessible(manager, "a measure that needs a new test");
+  await practice("/settings", { repaired: "yes" });
+  await press(manager, button(manager, "Test again: SDS-T-WEB"));
+  await manager.getByText(/The test was started/).waitFor();
+  const again = manager.getByText("Done again, but not named as proof yet.");
+  for (let i = 0; i < 90 && (await again.count()) === 0; i++) {
+    await manager.waitForTimeout(2000);
+    await manager.reload();
+    await manager.getByRole("heading", { level: 1, name: "Measure for SDS-2.3" }).waitFor();
+    await manager.getByRole("heading", { name: "Tests", exact: true }).waitFor();
+  }
+  expect((await again.count()) === 1, "after the repair the same test is done again under the same permission");
+
+  await contributor.goto(measure);
+  await press(contributor, contributor.getByLabel(RESULT), "Space");
+  await press(contributor, button(contributor, "Report as done"));
+  await contributor.getByText(/Reported\. Somebody who had no part/).waitFor();
+  expect((await reads()) === 0, "the new result lists no serious weakness");
+  await approve(second, /SDS-2\.3/);
+  await contributor.reload();
+  await contributor.getByText("Repair accepted").waitFor();
+  expect(true, "and the repair is accepted because of the new test");
+  await assessor.reload();
+  await judge(assessor, "Is the evidence sufficient?", "Evidence check", "Sufficient", RESULT);
+  await judge(assessor, "Is the requirement satisfied?", "Finding", "Satisfied", RESULT);
+}
+
+async function stopsEverything(security) {
   await openAssessment(security);
   await press(security, link(security, "Tests"));
   await press(security, button(security, "Stop everything…"));
   await press(security, button(security, "Stop all tests of the company"));
   await security.getByText("Stopped. Permissions ended: 0.").waitFor();
-  expect(true, "stopping everything needs no passkey");
-  return [security, second];
+  expect(true, "stopping everything needs no passkey; the permission had ended with the assessment");
 }
 
 /** What was uploaded is found by its words, guidance apart from it, and the use is shown. */
@@ -691,9 +835,7 @@ async function connect(page, name, system, resourceLabel, resource, tokenLabel, 
 }
 
 /** Settings are read from the practice GitHub; after a change there, the evidence has a new version. */
-async function collected(browser) {
-  const admin = await signIn(browser, "blue-river", "admin");
-  await addPasskey(admin);
+async function collected(admin) {
   await link(admin, "Compliance AI Platform").click();
   await link(admin, "Blue River Europe").click();
   await link(admin, "Products and environments").click();
@@ -769,7 +911,7 @@ async function collected(browser) {
   await press(admin, builds.getByRole("button", { name: "Confirm with your passkey" }));
   await builds.waitFor({ state: "detached" });
   expect(true, "a connection is deleted with a passkey");
-  return { admin, changesTheRule };
+  return changesTheRule;
 }
 
 const browser = await chromium.launch({ channel: "chrome", headless: true });
@@ -828,7 +970,7 @@ try {
   const requests = manager.url();
   await searched(manager);
   await manager.goto(requests);
-  const { approvers, collector, report } = await assessmentWork(browser, manager, contributor);
+  const { approvers, collector, report, testers } = await assessmentWork(browser, manager, contributor);
 
   const other = await signIn(browser, "cedar", "admin");
   await other.goto(approvers.at(-1).url()); // the page of a requirement
@@ -848,7 +990,7 @@ try {
   const answers = [await status(manager), await status(other)];
   // 403: the sample company 2 has an administrator only. ReportsTest checks its other roles (404).
   expect(answers.join() === "200,403", `nor any report or its file (company 1, company 2: ${answers.join()})`);
-  const testers = await testsPrepared(browser, manager, collector);
+  await stopsEverything(testers[0]);
   const guest = await administered(browser, other);
   const problems = [guest, ...testers, collector, contributor, manager, ...approvers].flatMap((page) => page.problems);
   expect(problems.length === 0, `no error in the browser's console ${problems.join("; ")}`);

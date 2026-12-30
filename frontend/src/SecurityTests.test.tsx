@@ -73,8 +73,24 @@ const plan = (changes: object = {}) => ({
   etag: '"tp-1"',
   ...changes,
 });
+const JOBS = "GET /test-plans/tp-1/jobs";
+const job = (changes: Partial<Schemas["TestJob"]> = {}): Schemas["TestJob"] => ({
+  jobId: "j-1",
+  testId: "T-TLS",
+  target: TARGET,
+  status: "running",
+  toolVersion: null,
+  requests: null,
+  error: null,
+  evidenceId: null,
+  createdAt: "2026-12-30T10:00:00Z",
+  startedAt: "2026-12-30T10:00:05Z",
+  endedAt: null,
+  mayCancel: true,
+  ...changes,
+});
 function portal(role: string, tests: object, plans: object[], routes: Parameters<typeof core>[1] = {}) {
-  return core(role, { [TESTS]: tests, [PLANS]: { json: plans }, ...routes });
+  return core(role, { [TESTS]: tests, [PLANS]: { json: plans }, [JOBS]: { json: [] }, ...routes });
 }
 
 beforeEach(() => {
@@ -86,6 +102,48 @@ afterEach(() => {
 });
 
 describe("security tests of an assessment", () => {
+  const permitted = plan({ status: "authorized", authorization: permission({ state: "approved" }) });
+
+  it("runs a permitted test and can stop it", async () => {
+    const calls = portal("compliance_manager", needed(true, test({ state: "authorized", inPlan: true })), [permitted], {
+      "POST /test-plans/tp-1/jobs": { status: 201, json: job({ status: "queued" }) },
+      "POST /test-jobs/j-1/cancel": { json: job({ status: "cancelled" }) },
+    });
+    open(PAGE);
+    const run = await screen.findByRole("button", { name: "Run: T-TLS" });
+    calls.routes[JOBS] = { json: [job()] };
+    fireEvent.click(run);
+    expect(await screen.findByText("A test is running. This page follows it.")).toBeTruthy();
+    expect(calls.posts("/test-plans/tp-1/jobs")[0]?.body).toEqual({ testId: "T-TLS" });
+    // One at a time.
+    expect(screen.queryByRole("button", { name: /^Run/ })).toBeNull();
+    await accessible();
+    calls.routes[JOBS] = { json: [job({ status: "cancelled", error: "cancelled", mayCancel: false })] };
+    click("Stop this test: T-TLS");
+    expect(await screen.findByText(/Stopped; there is no result/)).toBeTruthy();
+    expect(screen.getByText("Somebody stopped it.")).toBeTruthy();
+    expect(await screen.findByRole("button", { name: "Run again: T-TLS" })).toBeTruthy();
+  });
+
+  it("leads to the result, and never calls a missing result a good one", async () => {
+    portal("internal_assessor", needed(false, test({ state: "completed", inPlan: true })), [permitted], {
+      [JOBS]: {
+        json: [
+          job({ status: "completed", evidenceId: "e-1", requests: 31, toolVersion: "1.0.0", endedAt: "2026-12-30T10:01:00Z", mayCancel: false }),
+          job({ jobId: "j-0", status: "blocked", error: "image_missing", mayCancel: false }),
+        ],
+      },
+    });
+    open(PAGE);
+    const link = await screen.findByRole("link", { name: "See the result of T-TLS" });
+    expect(link.getAttribute("href")).toBe(`/organizations/${ORG}/assessments/a-1/requirements/SDS-1.1/evidence/e-1`);
+    expect(screen.getByText(/does not say what it found/)).toBeTruthy();
+    expect(screen.getByText(/Could not be done; there is no result/)).toBeTruthy();
+    expect(screen.getByText("The program for this test is not on this machine.")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /Run|Stop this/ })).toBeNull();
+    await accessible();
+  });
+
   it("shows what is needed, what cannot be done and why, and hides what is not needed", async () => {
     portal(
       "readonly_auditor",

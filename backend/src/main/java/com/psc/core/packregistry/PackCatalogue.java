@@ -108,6 +108,9 @@ public interface PackCatalogue {
     /** The source of a file that a person uploads. */
     public static final String UPLOAD = "manual_export";
 
+    /** The source of a result of a security test of this platform. */
+    public static final String SECURITY_TEST = "security_test";
+
     public EvidenceDefinition {
       questions = List.copyOf(questions);
       requirementIds = List.copyOf(requirementIds);

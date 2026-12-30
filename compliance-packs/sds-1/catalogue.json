@@ -1,7 +1,7 @@
 {
   "schemaVersion": "1.0",
   "packId": "sds-1",
-  "packVersion": "0.6.0",
+  "packVersion": "0.7.0",
   "standardVersion": "1.0",
   "fullTextPermitted": true,
   "requirements": [
@@ -133,6 +133,32 @@
           },
           "procedureTypes": [
             "configuration_evidence"
+          ]
+        }
+      ]
+    },
+    {
+      "requirementId": "SDS-2.3",
+      "parentId": "SDS-2",
+      "level": 2,
+      "shortTitle": "Check the public website regularly",
+      "sourceRef": {
+        "documentId": "SDS-STD",
+        "documentVersion": "1.0",
+        "location": "2.3"
+      },
+      "normativeText": "The public website of the demo system is tested for weaknesses at least every quarter, and serious weaknesses are fixed.",
+      "critical": false,
+      "testingProcedures": [
+        {
+          "procedureId": "SDS-2.3.a",
+          "sourceRef": {
+            "documentId": "SDS-STD",
+            "documentVersion": "1.0",
+            "location": "2.3.a"
+          },
+          "procedureTypes": [
+            "test"
           ]
         }
       ]

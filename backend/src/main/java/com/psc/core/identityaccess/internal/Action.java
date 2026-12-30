@@ -254,6 +254,9 @@ public enum Action {
   SIGN_TEST_AUTHORIZATION(
       "signTestAuthorization", Access.ROLES, Set.of(ORG_ADMIN, SECURITY_MANAGER), true),
   REVOKE_TEST_AUTHORIZATION("revokeTestAuthorization", Access.ROLES, Roles.TEST_STOPPERS, false),
+  LIST_TEST_JOBS("listTestJobs", Access.ROLES, Roles.TEST_READERS, false),
+  START_SECURITY_TEST("startSecurityTest", Access.ROLES, Roles.TEST_PLANNERS, false),
+  CANCEL_TEST_JOB("cancelTestJob", Access.ROLES, Roles.TEST_STOPPERS, false),
   EMERGENCY_STOP_TENANT_TESTING(
       "emergencyStopTenantTesting",
       Access.ROLES,

@@ -1,4 +1,5 @@
-"""Reports of security scanners: SARIF 2.1 (Semgrep and others), Trivy JSON and CycloneDX JSON (FR-COL-05).
+"""Reports of security scanners: SARIF 2.1 (Semgrep and others), Trivy JSON and CycloneDX JSON (FR-COL-05),
+and the results of our own security tests (FR-TEST-10).
 
 :func:`reduce` runs in the parser's child process. It keeps what a finding is, how severe it is and where
 it was found, and drops the rest: code excerpts, messages (they can quote code or a found secret), code
@@ -18,6 +19,8 @@ from datetime import UTC, datetime
 from typing import Any
 
 KEY = "scanReports"
+OWN_FORMAT = "psc-security-test-1"  # security-testing/src/psc_testing/service.py
+FORMATS = ("sarif", "trivy", "cyclonedx", "security_test")
 SEVERITIES = ("critical", "high", "medium", "low", "info", "unknown")
 MAX_REPORTS = 20
 MAX_FINDINGS = 500  # kept of a report, the most severe first
@@ -314,10 +317,41 @@ def _cyclonedx_findings(
             yield _finding(item.get("id"), severity, component=name, componentVersion=version)
 
 
+# ---------- Our own security tests ----------
+
+
+def _security_test(document: dict[str, Any]) -> list[dict[str, Any]]:
+    """That the file says so does not make it one: Core knows which file came from the testing service."""
+    report = _report(
+        "security_test",
+        document.get("tool"),
+        document.get("toolVersion"),
+        document.get("target"),
+        document.get("endedAt"),
+        (
+            _finding(
+                item.get("rule"),
+                _severity(item.get("severity")),
+                title=item.get("title"),
+                place=item.get("place"),
+            )
+            for item in map(_map, _list(document.get("findings")))
+        ),
+        True,  # the service hands in nothing for a test that did not finish
+    )
+    for key in ("withoutFinding", "notCovered"):
+        report[key] = [t for t in (_text(v, 300) for v in _list(document.get(key))[:100]) if t]
+    report["test"] = _text(document.get("test"), 100)
+    report["meaning"] = _text(document.get("meaning"), 500)
+    return [report]
+
+
 # ---------- Both ends ----------
 
 
 def _reader(document: dict[str, Any]) -> Callable[[dict[str, Any]], list[dict[str, Any]]] | None:
+    if document.get("format") == OWN_FORMAT:
+        return _security_test
     if isinstance(document.get("runs"), list) and str(document.get("version", "")).startswith("2."):
         return _sarif
     if document.get("bomFormat") == "CycloneDX":
@@ -351,7 +385,7 @@ def reports(document: dict[str, Any]) -> list[dict[str, Any]]:
         if set(content) != {KEY}:
             continue
         for report in map(_map, _list(content[KEY])):
-            if len(found) == MAX_REPORTS or report.get("format") not in ("sarif", "trivy", "cyclonedx"):
+            if len(found) == MAX_REPORTS or report.get("format") not in FORMATS:
                 break
             items: list[dict[str, Any]] = []
             unclear = _count(report.get("notUnderstood")) or 0

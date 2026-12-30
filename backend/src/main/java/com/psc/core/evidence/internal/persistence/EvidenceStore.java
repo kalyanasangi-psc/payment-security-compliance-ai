@@ -56,6 +56,7 @@ public class EvidenceStore {
       String intermediateSha256,
       UUID evidenceRequestId,
       UUID collectionJobId,
+      UUID testJobId,
       UUID replacesEvidenceId) {
 
     public Upload {
@@ -76,6 +77,7 @@ public class EvidenceStore {
       String objectKey,
       UUID evidenceRequestId,
       UUID collectionJobId,
+      UUID testJobId,
       UUID replacesEvidenceId) {
 
     public NewUpload {
@@ -131,7 +133,8 @@ public class EvidenceStore {
           + " size_bytes, object_key, stage, received_at, received_sha256, received_size_bytes,"
           + " scanner_version, parser_version, dlp_ruleset_version, evidence_id, rejection_stage,"
           + " rejection_reason, original_sha256, failure_reason, intermediate_sha256,"
-          + " evidence_request_id, collection_job_id, replaces_evidence_id FROM evidence_upload";
+          + " evidence_request_id, collection_job_id, test_job_id, replaces_evidence_id"
+          + " FROM evidence_upload";
 
   private final TenantJdbc jdbc;
 
@@ -177,8 +180,8 @@ public class EvidenceStore {
                 "INSERT INTO evidence_upload (id, tenant_id, assessment_id, version_id,"
                     + " requirement_ids, uploaded_by, file_name, content_type, size_bytes,"
                     + " object_key, stage, evidence_request_id, collection_job_id,"
-                    + " replaces_evidence_id) VALUES (:id, :t, :a, :v,"
-                    + " CAST(:r AS text[]), :by, :fn, :ct, :sz, :k, 'created', :q, :j, :re)")
+                    + " test_job_id, replaces_evidence_id) VALUES (:id, :t, :a, :v,"
+                    + " CAST(:r AS text[]), :by, :fn, :ct, :sz, :k, 'created', :q, :j, :tj, :re)")
             .param("id", u.id())
             .param("t", TenantContextHolder.require().tenantId())
             .param("a", u.assessmentId())
@@ -191,6 +194,7 @@ public class EvidenceStore {
             .param("k", u.objectKey())
             .param("q", u.evidenceRequestId(), java.sql.Types.OTHER)
             .param("j", u.collectionJobId(), java.sql.Types.OTHER)
+            .param("tj", u.testJobId(), java.sql.Types.OTHER)
             .param("re", u.replacesEvidenceId(), java.sql.Types.OTHER)
             .update());
   }
@@ -226,7 +230,7 @@ public class EvidenceStore {
             "SELECT u.id, u.requirement_ids, u.uploaded_by, u.file_name, u.content_type,"
                 + " u.size_bytes, u.stage, u.evidence_id, u.created_at,"
                 + " coalesce(u.rejection_reason, u.failure_reason) AS reason,"
-                + " u.collection_job_id IS NOT NULL AS collected, v.version_no,"
+                + " (u.collection_job_id IS NOT NULL OR u.test_job_id IS NOT NULL) AS collected, v.version_no,"
                 + " coalesce(v.version_no < r.current_version_no, false) AS replaced"
                 + " FROM evidence_upload u"
                 + " LEFT JOIN evidence_version v ON v.tenant_id = u.tenant_id AND v.upload_id = u.id"
@@ -429,6 +433,14 @@ public class EvidenceStore {
   /** The upload announced for a collection job, if there is one. */
   public Optional<UUID> uploadOfJob(UUID jobId) {
     return jdbc.sql("SELECT id FROM evidence_upload WHERE collection_job_id = :j")
+        .param("j", jobId)
+        .query(UUID.class)
+        .optional();
+  }
+
+  /** The upload announced for a security test, if there is one. */
+  public Optional<UUID> uploadOfTest(UUID jobId) {
+    return jdbc.sql("SELECT id FROM evidence_upload WHERE test_job_id = :j")
         .param("j", jobId)
         .query(UUID.class)
         .optional();
@@ -763,6 +775,7 @@ public class EvidenceStore {
         rs.getString("intermediate_sha256"),
         rs.getObject("evidence_request_id", UUID.class),
         rs.getObject("collection_job_id", UUID.class),
+        rs.getObject("test_job_id", UUID.class),
         rs.getObject("replaces_evidence_id", UUID.class));
   }
 }

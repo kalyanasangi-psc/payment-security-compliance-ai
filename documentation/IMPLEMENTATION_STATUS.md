@@ -4,7 +4,7 @@
 |---|---|
 | Current phase | **Phase 0 complete → Phase 1 (Core Platform Foundation) authorised.** Phase 2 needs B-01/B-02; synthetic data only (CLAUDE.md §6). |
 | Architecture approval | **Granted 2026-11-30** by the product owner (Checkpoint B; `planning/APPROVAL_DECISIONS.md`) |
-| Last updated | 2026-12-29 |
+| Last updated | 2026-12-30 |
 
 ## Phase 0 progress
 
@@ -145,7 +145,21 @@ Pre-requisites still open: B-03 launch geography (needed for 1.7), ADR-0014 IaC 
 - Deleting the L3 branch after #18 closed #19 instead of retargeting it, because the repository does not delete merged branches automatically. The branch was restored, #19 reopened and retargeted to `main`, and its CI re-run passed before the merge.
 - For the later PRs, each next PR was retargeted to `main` before its base branch was deleted. All 1.7 branches are deleted.
 
-### Milestone M7 — Security testing, part 1 (planning and permission): **Implemented 2026-12-29**
+### Milestone M7 — Security testing, part 2 (running, stopping, results): **In review (2026-12-30)**
+
+| Item | Result |
+|---|---|
+| Running | New unit `security-testing/` and V38. Core signs each job; the service checks signature, time and repetition, and stops everything when Core's list of ended jobs is older than 60 s. Each test runs in a container of its own whose only way out is a gateway to the practice website (ADR-0012 amendment 1) |
+| Tools | Our own check of encryption, headers and cookies, and OWASP ZAP 2.17.1, passive only. ZAP's image is loaded once with `make testing-zap` (about 1.05 GB); without it its tests are blocked |
+| Results | Scanned, parsed and checked for sensitive data like every file, then evidence of level T3 that somebody who had no part in the test judges. An incomplete run has no result |
+| Repairs | Accepted only with a test that began after the measure was opened, was over before the report, and is named as proof |
+| Sample pack | `sds-1` 0.7.0 with SDS-2.3, the regular check of the public website |
+| Tests | Core 1,123 (in two runs; one recovery test had a margin smaller than the difference between two clocks and was corrected), portal 225, evidence (1 skipped) and AI service suites, testing service 75, 23 with real containers including a ZAP run and breaking out (`make testing-check`, own workflow `test-isolation`), pack toolkit, `packs`, `lint`, `sast`, `secrets`, `sca`, `licences`, `docs-check` passed. `make local-check`: 211 checks with the whole way from plan to accepted repair in the browser; a stopped test was gone after 2.8 s. 14 deliberate faults: 10 noticed at once; for 4 a second barrier refused as well, and the most important of them (who may judge, in the database) got a test of its own |
+| Security review | `security-reviewer`: 0 critical, 0 high, 5 medium, 6 low; all fixed, each with a test where one is possible. The fixes were not reviewed a second time (rule of the plan: only after critical or high) |
+| Limits | Practice website only. Containers on one machine are weaker than the AWS design, so gates 5 and 6 are prepared, not passed. A repair cannot be accepted while its test cannot run on this machine |
+| **Next** | Plan M8; the AI measurement when the owner's key is there |
+
+### Milestone M7 — Security testing, part 1 (planning and permission): **Merged 2026-12-30 (PR #101, `41ddb97`)**
 
 | Item | Result |
 |---|---|
@@ -156,7 +170,6 @@ Pre-requisites still open: B-03 launch geography (needed for 1.7), ADR-0014 IaC 
 | Tests | Core 1,103 passed; portal 222; evidence (2 skipped) and AI service suites passed; pack toolkit, `packs`, `sast`, `secrets`, `docs-check`, `lint` passed; `make local-check` 193 checks, among them naming the signatory. 13 deliberate faults (an author approves, another address allowed, a blocked test counts, a permitted test is skipped, a permission survives a change or the end of the assessment, one administrator is enough, the approval without a review in the database …) were all noticed. One portal test failed once on the loaded machine and passed in every run since. Not run: the whole way from plan to approval in the browser, because the sample pack has no test that can be planned yet |
 | Security review | `security-reviewer`, two rounds: 0 critical, 2 high, 6 medium, 9 low, then 7 low. High: a permitted test could be skipped; a stop could fail or be undone by another permission. All high and medium fixed. Left: one limit for proof checks for all companies (M8), completion shows changed tests only after the passkey |
 | Limits | No test runs yet, so a requirement with a needed test cannot become Satisfied. In `sds-1` the only test has no tool and is blocked until 0.7.0. Legal validity of documents is not checked (B-05) |
-| **Next** | Part 2: isolated runs against the practice website, stopping them, results |
 
 ### Milestone M6 — Automated evidence, part 2 (answers, critical requirements, scanner reports): **Merged 2026-12-29 (PR #100, `3b26ee3`)**
 

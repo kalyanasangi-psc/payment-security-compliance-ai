@@ -154,6 +154,18 @@ class CoreTransitionService implements CoreTransitions, TestingTransitions, Meas
 
   @Override
   @Transactional(propagation = Propagation.MANDATORY)
+  public void recordTestingUnblocked(VersionContext version, String requirementId) {
+    lock(version, requirementId);
+    if (store
+        .read(version.versionId(), requirementId)
+        .filter(s -> "blocked".equals(s.testing()))
+        .isPresent()) {
+      recordTesting(version, requirementId, "planned", "No test is blocked any more");
+    }
+  }
+
+  @Override
+  @Transactional(propagation = Propagation.MANDATORY)
   public boolean recordEvidenceAnswered(
       VersionContext version, String requirementId, UUID recordedBy) {
     lock(version, requirementId);

@@ -97,6 +97,7 @@ const ALLOWED = {
     "external_assessor",
     "readonly_auditor",
   ],
+  startSecurityTest: ["compliance_manager", "security_manager", "security_tester"],
   decideReview: [
     "org_admin",
     "compliance_manager",

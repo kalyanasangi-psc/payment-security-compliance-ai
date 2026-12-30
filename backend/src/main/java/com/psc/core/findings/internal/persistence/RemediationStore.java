@@ -192,7 +192,8 @@ public class RemediationStore {
   }
 
   /** The report that raised a review. */
-  public record Submission(UUID remediationId, UUID reviewId, List<UUID> evidenceIds) {
+  public record Submission(
+      UUID remediationId, UUID reviewId, List<UUID> evidenceIds, OffsetDateTime reportedAt) {
 
     public Submission {
       evidenceIds = List.copyOf(evidenceIds);
@@ -201,7 +202,8 @@ public class RemediationStore {
 
   public Optional<Submission> submission(UUID versionId, String requirementId, UUID reviewId) {
     return jdbc.sql(
-            "SELECT e.remediation_id, e.changes ->> 'reviewId' AS review_id, e.evidence_ids"
+            "SELECT e.remediation_id, e.changes ->> 'reviewId' AS review_id, e.evidence_ids,"
+                + " e.created_at"
                 + " FROM remediation_event e JOIN remediation r ON r.tenant_id = e.tenant_id"
                 + "   AND r.id = e.remediation_id"
                 + " WHERE r.version_id = :v AND r.requirement_id = :r AND e.kind = 'submitted'"
@@ -214,7 +216,8 @@ public class RemediationStore {
             new Submission(
                 rs.getObject("remediation_id", UUID.class),
                 UUID.fromString(rs.getString("review_id")),
-                List.of((UUID[]) rs.getArray("evidence_ids").getArray())))
+                List.of((UUID[]) rs.getArray("evidence_ids").getArray()),
+                rs.getObject("created_at", OffsetDateTime.class)))
         .optional();
   }
 

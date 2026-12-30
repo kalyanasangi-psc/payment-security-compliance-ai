@@ -76,7 +76,12 @@ class PipelineSecurityConfig {
                     PipelineListener.INTERNAL + "collections/claim",
                     PipelineListener.INTERNAL + "collections/*/result",
                     PipelineListener.INTERNAL + "collections/*/checked",
-                    PipelineListener.INTERNAL + "collections/*/failed")
+                    PipelineListener.INTERNAL + "collections/*/failed",
+                    PipelineListener.INTERNAL + "test-jobs/claim",
+                    PipelineListener.INTERNAL + "test-jobs/withdrawn",
+                    PipelineListener.INTERNAL + "test-jobs/*/alive",
+                    PipelineListener.INTERNAL + "test-jobs/*/result",
+                    PipelineListener.INTERNAL + "test-jobs/*/failed")
                 .authenticated()
                 .anyRequest()
                 .denyAll())

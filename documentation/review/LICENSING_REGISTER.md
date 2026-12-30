@@ -14,7 +14,7 @@ Key question for every tool: **may we run it as part of a multi-tenant commercia
 
 | Tool | Category | Licence (verify) | SaaS / service-provider concern | Initial recommendation |
 |---|---|---|---|---|
-| OWASP ZAP | DAST / API | Apache-2.0 | Low | Off until the other licences in its image are checked (M7 part 2) |
+| OWASP ZAP 2.17.1 | DAST / API | Apache-2.0 | Low | **On since M7**, official image `ghcr.io/zaproxy/zaproxy`, pinned by digest, unmodified, as a separate process, for our own practice website. **We do not pass the image on.** Also inside (read from the image 2026-12-30): libraries under LGPL-2.1/3.0, GPL-2.0 (JavaHelp), Artistic, OFL and BSD-style licences (`/zap/license`); Debian 12 with 516 packages under GPL, LGPL, BSD, MIT and others, some files AGPL-3; Firefox (MPL-2.0); OpenJDK 17 (GPL-2.0 with Classpath exception). Running it unmodified for ourselves raises no duty to publish. This is our own reading, not legal advice: confirm before M8, and before any delivery of the image to customers |
 | Burp Suite DAST (ex-Enterprise) | DAST | Commercial | Licence must permit testing third-party targets from our SaaS. Per-agent cost. | Customer-owned integration first; own licence only after review |
 | Nmap | Network discovery | Nmap Public Source License (NPSL) | NPSL restricts some commercial embedding and redistribution. An OEM licence may be needed for SaaS. **High priority to verify.** | Hold until verified |
 | Nessus (Tenable) | Vuln assessment | Commercial EULA | Use on behalf of third parties and MSSP terms differ by product. | Prefer customer-owned Tenable API integration |

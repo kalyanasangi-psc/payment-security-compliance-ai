@@ -18,7 +18,7 @@ DOCKER   := $(call tool,docker)
 TESSERACT := $(call tool,tesseract)
 TOFU     := $(call tool,tofu)
 # Python projects (paths): the services and the shared libraries they depend on by path.
-PY_SERVICES := ai-orchestrator evidence-collection libs/psc-dlp
+PY_SERVICES := ai-orchestrator evidence-collection security-testing libs/psc-dlp
 SDK_GRADLE := cd compliance-pack-sdk && ../backend/gradlew --quiet
 PSC_PACK := compliance-pack-sdk/build/install/psc-pack/bin/psc-pack
 PACKS := sds-1 sds-2
@@ -27,7 +27,7 @@ SBOM_DIR := build/sbom
 CLAMAV_IMAGE = $(shell sed -n 's/^ *image: *\([^ ]*clamav[^ ]*@sha256:[0-9a-f]*\) *$$/\1/p' compose.yaml)
 DEMO_CLAMD_PORT ?= 13310
 
-.PHONY: help bootstrap ocr-check lint test packs infra-check iac-check db-settings-check secrets sast sca licences sbom docs-check ci parser-image parser-image-hashes clean audit-verify provenance-verify pipeline-demo local local-stop local-reset local-check ai-eval
+.PHONY: help bootstrap ocr-check lint test packs infra-check iac-check db-settings-check secrets sast sca licences sbom docs-check ci parser-image parser-image-hashes clean audit-verify provenance-verify pipeline-demo local local-stop local-reset local-check ai-eval testing-images testing-zap testing-check
 
 help:
 	@echo "bootstrap  install hooks and dependencies"
@@ -35,6 +35,8 @@ help:
 	@echo "           (simulated AI model; make local AI=claude uses Claude and costs money, see README)"
 	@echo "ai-eval    measure the AI with the real model (costs money, see ai-orchestrator/evals)"
 	@echo "local-stop | local-reset | local-check  stop it | delete its data (asks) | test it with throw-away data"
+	@echo "testing-zap    load ZAP for the website test: about 1.05 GB from ghcr.io, once"
+	@echo "testing-check  security tests in real containers: isolation, stop, ZAP if it is loaded (docker)"
 	@echo "packs      psc-pack test/compat and bundle every synthetic pack"
 	@echo "ocr-check  Tesseract 5 with eng is installed (required by the evidence tests)"
 	@echo "infra-check  infrastructure policy linters and their self-tests (no cloud access)"
@@ -53,6 +55,16 @@ bootstrap:
 	cd tools/docs && $(NPM) ci --no-fund --no-audit
 	cd tools/licence-gate && $(NPM) ci --no-fund --no-audit
 	cd tools/api-types && $(NPM) ci --no-fund --no-audit
+
+# Security testing (ADR-0012 amendment 1). The exact ZAP image is the one of Core's tool register.
+ZAP_IMAGE = $(shell sed -n "s/.*image = '\(ghcr.io\/zaproxy[^']*\)'.*/\1/p" backend/src/main/resources/db/migration/V38__security_test_jobs.sql)
+testing-images:
+	for i in inside practice; do $(DOCKER) build --quiet --target $$i --tag psc-testing-$$i --file security-testing/image/Dockerfile security-testing || exit 1; done
+testing-zap:
+	@echo "Loading ZAP (Apache-2.0), about 1.05 GB: $(ZAP_IMAGE)"
+	$(DOCKER) pull --quiet $(ZAP_IMAGE)
+testing-check: testing-images
+	cd security-testing && $(UV) run --frozen pytest docker-tests
 
 # Tesseract 5 with the eng traineddata runs OCR in the evidence parse stage (ADR-0010 amd. 4).
 # Local: brew install tesseract. CI: pinned tesseract-ocr packages (.github/workflows/ci.yml).

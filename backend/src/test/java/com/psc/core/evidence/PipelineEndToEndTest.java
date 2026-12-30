@@ -79,6 +79,7 @@ class PipelineEndToEndTest extends IntegrationTest {
     registry.add("psc.pipeline.subjects.sweeper", () -> SWEEPER);
     registry.add(
         "psc.pipeline.subjects.collector", () -> "CN=psc-collector,OU=pipeline,O=PSC Test");
+    registry.add("psc.pipeline.subjects.tester", () -> "CN=psc-tester,OU=pipeline,O=PSC Test");
   }
 
   private static Path tlsDirectory() {

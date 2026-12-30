@@ -12,7 +12,7 @@
       ],
       "testingProcedureRefs": [],
       "objective": "Confirm public endpoints offer only strong TLS configurations",
-      "methodology": "TLS configuration scan",
+      "methodology": "TLS versions, certificate, security headers and cookies",
       "targetComponentType": "api",
       "applicabilityCondition": "component.public == true",
       "networkPerspective": "internet",
@@ -20,7 +20,7 @@
       "requiredCredentials": "none",
       "requiredEnvironment": "production_like",
       "supportedTools": [
-        "testssl"
+        "psc-web-check"
       ],
       "approvedProfiles": [
         {
@@ -51,6 +51,58 @@
         "automated_with_human_validation"
       ],
       "limitations": "Automated scan; does not replace qualified penetration testing."
+    },
+    {
+      "testId": "SDS-T-WEB",
+      "applicableStandards": [
+        "SDS"
+      ],
+      "applicableRequirements": [
+        "SDS-2.3"
+      ],
+      "testingProcedureRefs": [
+        "SDS-2.3.a"
+      ],
+      "objective": "Find known weaknesses of the public website without attacking it",
+      "methodology": "Crawling and passive analysis of the answers",
+      "targetComponentType": "web_application",
+      "applicabilityCondition": "component.public == true",
+      "networkPerspective": "internet",
+      "requiredAccess": "Public network reachability",
+      "requiredCredentials": "none",
+      "requiredEnvironment": "production_like",
+      "supportedTools": [
+        "zap"
+      ],
+      "approvedProfiles": [
+        {
+          "profileId": "web-baseline",
+          "intrusive": false,
+          "maxRatePerSecond": 20
+        }
+      ],
+      "prerequisites": [
+        "Target ownership proof valid"
+      ],
+      "expectedEvidence": [
+        "SDS-EV-WEBTEST"
+      ],
+      "coverageCriteria": "Every page reachable by links without signing in",
+      "frequency": "quarterly",
+      "retesting": "After remediation",
+      "automationFeasibility": "full",
+      "testerQualifications": [],
+      "assessorInvolvement": "review",
+      "laboratoryInvolvement": "none",
+      "safetyClass": "non_destructive_active",
+      "approvalRequirements": [
+        "testing_signatory",
+        "plan_approver"
+      ],
+      "executionModes": [
+        "automated_with_human_validation"
+      ],
+      "limitations": "Passive only: pages behind a sign-in and weaknesses that show only under attack are not covered; does not replace qualified penetration testing."
     }
   ]
 }

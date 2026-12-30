@@ -41,8 +41,8 @@ class EvidenceReadingController {
       @NotNull @Min(1) Integer evidenceVersion,
       @NotNull @Pattern(regexp = "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$") String definitionId,
       @NotNull LocalDate evidenceDate,
-      @NotNull @Size(min = 1, max = 2)
-          List<@NotNull @Pattern(regexp = "document_review|configuration_evidence") String>
+      @NotNull @Size(min = 1, max = 3)
+          List<@NotNull @Pattern(regexp = "document_review|configuration_evidence|test") String>
               procedureTypes,
       @NotNull @Size(min = 1, max = 50) Map<String, @NotNull JsonNode> answers,
       UUID suggestionId) {}

@@ -1,7 +1,7 @@
 {
   "schemaVersion": "1.0",
   "packId": "sds-1",
-  "packVersion": "0.6.0",
+  "packVersion": "0.7.0",
   "documentId": "SDS-GUIDE-ENC",
   "documentVersion": "1.0",
   "title": "Guide to encrypting demo data (invented)",

@@ -158,6 +158,12 @@ class TransitionReviewOutcomes implements ReviewOutcomes {
             new Detail(
                 "proof_state",
                 transitions.proofSuffices(version, task.subjectRef()) ? "enough" : "not_enough"));
+        details.add(
+            new Detail(
+                "tests_again",
+                transitions.testedAgain(version, task.subjectRef())
+                    ? "tests_done"
+                    : "tests_missing"));
       }
     }
     return new Subject(catalogue.titles(version.packVersionId()).get(task.subjectRef()), details);
