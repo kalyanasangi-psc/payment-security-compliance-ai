@@ -28,6 +28,7 @@
 | Step checks | Asked for evidence, tried to collect it, confirmations decided: the three checks now stop an assessment and name what is missing (ADR-0025 amendment 7) |
 | Also | A missing address parameter answers 400; "specialist review required" can be chosen; both ways back from the scope review are tested |
 | Security review | No critical or high finding. One medium fixed: a "not applicable" that nobody had approved got a requirement past the evidence check. Four low: three fixed, one is a documented limit (ADR-0025 amendment 7) |
+| Checked | `make ci`; `make local-check` (234 checks); nine deliberate faults, each caught; Codex reviews, all findings fixed. An older "missing" without a reason can be said again with one |
 | Follow-up | Rejecting a request of another operator still needs no reason (`AdminController`) |
 
 ### Milestone M4 — AI assistance: first measurement of the real model

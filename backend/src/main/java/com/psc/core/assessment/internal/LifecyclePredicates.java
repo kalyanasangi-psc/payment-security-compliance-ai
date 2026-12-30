@@ -234,7 +234,8 @@ class LifecyclePredicates {
             + " requirement(s) without requested or received evidence: "
             + String.join(", ", left.subList(0, Math.min(NAMED, left.size())))
             + (left.size() > NAMED ? " and more" : "")
-            + ". Ask for it, or record under the requirement that it is missing");
+            + ". Ask for it, collect it from a connected system, or record under the requirement"
+            + " that it is missing");
   }
 
   /** A critical result waits for the second person; approved or rejected, it is decided. */

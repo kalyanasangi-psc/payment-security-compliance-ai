@@ -360,8 +360,12 @@ async function concluded(browser, manager, assessor, contributor) {
   await openAssessment(manager);
   // Nobody has asked for the evidence of these two yet; the page says so by name.
   await manager.getByText(/^2 requirement\(s\) without requested or received evidence: SDS-2\.1, SDS-2\.2\./).waitFor();
-  for (const evidence of ["Rules for code changes", "Security checks in the build"]) await asksFor(manager, evidence);
-  expect(true, "the validation waits until evidence was asked for every requirement that applies");
+  await asksFor(manager, "Security checks in the build");
+  // The evidence of the other one can only be read from GitHub, which is connected later.
+  await openAssessment(assessor);
+  await requirement(assessor, /SDS-2\.1/);
+  await judge(assessor, "Is the evidence sufficient?", "Evidence check", "Missing");
+  expect(true, "the validation waits until evidence was asked for or recorded as missing for every requirement");
   await openAssessment(manager);
   await moveTo(manager, "Validation");
 
