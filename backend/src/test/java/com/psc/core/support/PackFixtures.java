@@ -99,7 +99,6 @@ public final class PackFixtures {
         file -> {
           var tests = (tools.jackson.databind.node.ArrayNode) file.path("tests");
           ObjectNode tls = (ObjectNode) tests.get(0);
-          ((tools.jackson.databind.node.ArrayNode) tls.path("supportedTools")).add("psc-web-check");
           ((tools.jackson.databind.node.ArrayNode) tls.path("approvedProfiles"))
               .addObject()
               .put("profileId", "tls-hard")
@@ -124,12 +123,15 @@ public final class PackFixtures {
     PackContent first =
         edit(new PackContent(files), "catalogue.json", c -> without(c, "requirements"));
     first = edit(first, "evidence-definitions.json", d -> without(d, "definitions"));
+    first = edit(first, "test-definitions.json", t -> without(t, "tests"));
     first =
         edit(
             first,
             "discovery.json",
             d -> {
-              removeIf(d.path("questions"), q -> q.toString().contains("changes_software"));
+              removeIf(
+                  d.path("questions"),
+                  q -> q.toString().matches(".*(changes_software|public_website).*"));
               return d;
             });
     first = edit(first, "ui.json", u -> without(u, "requirementGrouping"));

@@ -47,6 +47,7 @@ class MeasureClosure implements ClosureEvidence {
                 .map(s ->
                     new Report(
                         m.openedAt(),
+                        s.reportedAt(),
                         Set.copyOf(m.proof()),
                         failedOtherThan(m.proof(), versionId, requirementId),
                         s.reviewId())));

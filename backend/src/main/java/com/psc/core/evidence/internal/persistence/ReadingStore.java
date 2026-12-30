@@ -1,6 +1,7 @@
 package com.psc.core.evidence.internal.persistence;
 
 import com.psc.core.evidence.EvidenceDirectory;
+import com.psc.core.packregistry.PackCatalogue.EvidenceDefinition;
 import com.psc.core.shared.persistence.DatabaseRefusals;
 import com.psc.core.shared.persistence.TenantJdbc;
 import com.psc.core.shared.security.TenantContextHolder;
@@ -118,11 +119,25 @@ public class ReadingStore {
           + "   AND cj.id = cu.collection_job_id"
           + " LEFT JOIN connection c ON c.tenant_id = cj.tenant_id AND c.id = cj.connection_id"
           + " LEFT JOIN evidence_collection_plan cp ON cp.tenant_id = cj.tenant_id"
-          + "   AND cp.id = cj.plan_id";
+          + "   AND cp.id = cj.plan_id"
+          + " LEFT JOIN security_test_job tj ON tj.tenant_id = cu.tenant_id"
+          + "   AND tj.id = cu.test_job_id";
 
-  /** Who connected the system or ever planned the collection; needs {@link #CONNECTION}. */
+  /** From which system it comes, or null for an uploaded file; needs {@link #CONNECTION}. */
+  static final String PROVIDER =
+      " CASE WHEN tj.id IS NOT NULL THEN '"
+          + EvidenceDefinition.SECURITY_TEST
+          + "' ELSE c.provider END AS provider";
+
+  /**
+   * Who connected the system or ever planned the collection, or wrote the plan of the security
+   * test; needs {@link #CONNECTION}.
+   */
   static final String CONNECTED_BY =
-      " CASE WHEN c.id IS NULL THEN '{}'::uuid[] ELSE array_append(cp.planners, c.created_by) END"
+      " CASE WHEN c.id IS NOT NULL THEN array_append(cp.planners, c.created_by)"
+          + " WHEN tj.id IS NOT NULL THEN ARRAY(SELECT DISTINCT tr.author_id"
+          + "   FROM security_test_plan_revision tr WHERE tr.tenant_id = tj.tenant_id"
+          + "   AND tr.plan_id = tj.plan_id) ELSE '{}'::uuid[] END"
           + " AS connected_by";
 
   static Set<UUID> connectedBy(ResultSet rs) throws SQLException {
@@ -138,7 +153,9 @@ public class ReadingStore {
   public Optional<Source> source(UUID evidenceId) {
     return jdbc.sql(
             "SELECT r.id, r.assessment_id, v.id AS version_id, v.version_no, v.object_key,"
-                + " v.integrity_sha256, v.collected_by, v.created_at, c.provider, cp.capability,"
+                + " v.integrity_sha256, v.collected_by, v.created_at, "
+                + PROVIDER
+                + ", coalesce(tj.test_id, cp.capability) AS capability,"
                 + CONNECTED_BY
                 + " FROM evidence_record r JOIN evidence_version v ON v.tenant_id = r.tenant_id"
                 + " AND v.evidence_id = r.id AND v.version_no = r.current_version_no"
@@ -176,7 +193,9 @@ public class ReadingStore {
     return jdbc.sql(
             "SELECT v.evidence_id, v.id, v.version_no, u.file_name, v.trust_level, v.collected_by,"
                 + CONNECTED_BY
-                + ", v.created_at, c.provider FROM evidence_mapping m"
+                + ", v.created_at, "
+                + PROVIDER
+                + " FROM evidence_mapping m"
                 + " JOIN evidence_version v ON v.tenant_id = m.tenant_id"
                 + "   AND v.id = m.evidence_version_id"
                 + " JOIN evidence_record r ON r.tenant_id = v.tenant_id AND r.id = v.evidence_id"
@@ -234,7 +253,7 @@ public class ReadingStore {
                 + " JOIN evidence_record r ON r.tenant_id = v.tenant_id AND r.id = v.evidence_id"
                 + "   AND r.current_version_no = v.version_no"
                 + " WHERE u.id = :u AND u.version_id = :v AND u.stage = 'accepted'"
-                + " AND u.collection_job_id IS NULL")
+                + " AND u.collection_job_id IS NULL AND u.test_job_id IS NULL")
         .param("u", uploadId)
         .param("v", versionId)
         .query((rs, n) ->

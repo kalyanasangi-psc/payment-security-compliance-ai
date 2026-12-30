@@ -16,13 +16,13 @@ an `x-authz` action. `AuthzContractTest` and `ModuleBoundaryTest` enforce this c
 | Server certificate | `psc.pipeline.key-store` (PKCS12, exactly one private key) and `psc.pipeline.key-store-password` |
 | Client CA | `psc.pipeline.trust-store` (PKCS12 holding **exactly one** CA certificate with keyCertSign, no keys) and `psc.pipeline.trust-store-password` |
 | Limits | 16 worker threads, 64 connections, accept queue 16, 5 s connection and keep-alive timeouts; TLS sessions resumable for 300 s (cache 1,000) |
-| Identities | `psc.pipeline.subjects.scanner`, `.parser`, `.dlp`, `.sweeper`, `.collector`: one exact X.500 subject each, all distinct |
+| Identities | `psc.pipeline.subjects.scanner`, `.parser`, `.dlp`, `.sweeper`, `.collector`, `.tester`: one exact X.500 subject each, all distinct |
 | Paths | only `/internal/**` on this port; every other path is 404 here, and `/internal/**` is 404 on the customer and admin listeners (including encoded, case, `//` and `;param` variants) |
 | Session, cookies, CSRF | none (stateless; callers are services, never browsers) |
 | Body | `Content-Type: application/json`, `Content-Length` required, at most 64 KiB; unknown fields are rejected |
 
 Outside the `local` and `test` profiles Core **refuses to start** without the trust store, key store,
-both store passwords (a password-less PKCS12 store skips its integrity check) and all five subjects. In `local`/`test` the listener is off unless the trust store is configured.
+both store passwords (a password-less PKCS12 store skips its integrity check) and all six subjects. In `local`/`test` the listener is off unless the trust store is configured.
 
 ### Client certificate verification
 
@@ -241,6 +241,19 @@ An unknown job, another lease or a lease that ran out (after five minutes) gives
 ended, or whose file has arrived, refuses with 409 `JOB_ENDED`; from then on the checks of the file decide. The file itself is then reported by
 scanner, parser and DLP like every upload. The scanner's report must fit the checksum the collector announced.
 
+### The testing service's operations (ADR-0012 amendment 1)
+
+| Operation | Request body | Response (200) |
+| --- | --- | --- |
+| `POST /internal/test-jobs/claim` | `{}` | `{"jobId", "lease", "job"}`, all null if there is none. `job` is the signed job (JWS, ES256, type `psc-test-job+jws`) |
+| `POST /internal/test-jobs/withdrawn` | `{}` | `{"list"}`: the signed list (type `psc-test-withdrawals+jws`) with `iat`, `jobs` and `everything`. 404 if this Core has no key for jobs |
+| `POST /internal/test-jobs/{jobId}/alive` | `{"lease"}` | `{"ended"}`: false, and the lease holds for another minute; or true, if the test is not permitted any more and has to stop |
+| `POST /internal/test-jobs/{jobId}/result` | `{"lease", "sha256", "sizeBytes", "requests", "toolVersion"}` | `{"fields": {…}}`, the signed form for the file (at most 1 MiB). The same report again gives a new form for the same upload |
+| `POST /internal/test-jobs/{jobId}/failed` | `{"lease", "reason"}` | `reason`: `isolation_failed`, `isolation_mismatch`, `image_missing`, `target_unavailable`, `job_invalid` (these mean "blocked"), `tool_failed`, `time_over`, `limit_reached`, `not_complete`, `stopped`, `upload_failed`, `internal_error` |
+
+An unknown job, another lease or one that ran out gives 404. A job that ended refuses with 409. Core looks at the permission again
+at `claim` and at `result`. The file is reported by scanner, parser and DLP like every upload.
+
 ## 3. Identity-to-operation matrix
 
 | Identity | received | scanned | parsed | accepted | rejected | failed |
@@ -250,7 +263,7 @@ scanner, parser and DLP like every upload. The scanner's report must fit the che
 | dlp | – | – | – | yes | yes, `stage: "dlp"` only | yes |
 | sweeper | – | – | – | – | – | – |
 
-Only the sweeper may call `cleanups/claim` and `cleaned`, only the collector the operations under `/internal/collections`.
+Only the sweeper may call `cleanups/claim` and `cleaned`, only the collector the operations under `/internal/collections`, and only the tester those under `/internal/test-jobs`.
 
 A scan rejection is reported by the scanner through `scanned` with `verdict: "rejected"`, never
 through `rejected`. Any other combination is refused with `403 PIPELINE_IDENTITY_NOT_PERMITTED` and

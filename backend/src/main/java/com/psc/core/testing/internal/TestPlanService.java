@@ -663,19 +663,18 @@ class TestPlanService {
   void decide(ReviewTasks.Task task, boolean approve, UUID by) {
     UUID planId = UUID.fromString(task.subjectRef());
     Plan plan = lock(planId);
-    Authorization signed =
-        store
-            .authorization(authorizationId(task))
-            .filter(a -> "signed".equals(a.status()) && a.digest().equals(plan.digest()))
-            .orElseThrow(() ->
-                ApiException.conflict(
-                    "TEST_PLAN_CHANGED", "The plan or its signature is no longer the same"));
+    Authorization signed = store.authorization(authorizationId(task)).orElseThrow();
+    boolean waits = "signed".equals(signed.status()) && signed.digest().equals(plan.digest());
     if (approve) {
       requireOn();
       VersionContext version = versions.byId(plan.versionId()).orElseThrow();
       if (!members.testingSignatory(signed.signedBy())) {
         throw ApiException.conflict(
             "NOT_TESTING_SIGNATORY", "The person who signed may no longer sign");
+      }
+      if (!waits) {
+        throw ApiException.conflict(
+            "TEST_PLAN_CHANGED", "The plan or its signature is no longer the same");
       }
       if (evidence.acceptedUpload(plan.versionId(), signed.documentId()).isEmpty()) {
         throw ApiException.conflict(
@@ -688,7 +687,7 @@ class TestPlanService {
       if (!store.approve(signed.id(), by)) {
         throw ApiException.conflict("TEST_PLAN_CHANGED", "The test plan changed; load it again");
       }
-    } else {
+    } else if (waits) { // a signature that ended by itself leaves only the review to close
       store.end(signed.id(), "rejected", by);
     }
     needs.refresh(plan.versionId());

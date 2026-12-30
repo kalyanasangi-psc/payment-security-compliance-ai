@@ -10,7 +10,8 @@ import org.springframework.stereotype.Component;
 public class ToolStore {
 
   /** {@code offReason} is null for a tool that is switched on. */
-  public record ToolRow(String toolId, String name, String offReason) {}
+  public record ToolRow(
+      String toolId, String name, String offReason, String version, String image) {}
 
   private final TenantJdbc jdbc;
 
@@ -20,9 +21,14 @@ public class ToolStore {
 
   public Map<String, ToolRow> all() {
     return jdbc
-        .sql("SELECT tool_id, name, off_reason FROM security_tool")
+        .sql("SELECT tool_id, name, off_reason, version, image FROM security_tool")
         .query((rs, n) ->
-            new ToolRow(rs.getString("tool_id"), rs.getString("name"), rs.getString("off_reason")))
+            new ToolRow(
+                rs.getString("tool_id"),
+                rs.getString("name"),
+                rs.getString("off_reason"),
+                rs.getString("version"),
+                rs.getString("image")))
         .list()
         .stream()
         .collect(Collectors.toUnmodifiableMap(ToolRow::toolId, t -> t));

@@ -25,12 +25,14 @@ public interface CollectedEvidence {
   Set<String> notAccepted(UUID assessmentId, List<String> requirementIds, String provider);
 
   /**
+   * @param securityTest the job is a security test, not a collection
    * @param requestedBy who answers for the collection and so cannot judge its evidence
    * @param replacesEvidenceId the evidence this becomes the next version of, or null; if that
    *     belongs to an earlier version of the assessment, this becomes new evidence
    */
   record Result(
       UUID jobId,
+      boolean securityTest,
       UUID assessmentId,
       List<String> requirementIds,
       UUID requestedBy,
@@ -51,6 +53,9 @@ public interface CollectedEvidence {
 
   /** Whether the job's file was announced and has not arrived. */
   boolean awaited(UUID jobId);
+
+  /** The same for the result of a security test. */
+  boolean testAwaited(UUID jobId);
 
   /** Whether the evidence still is what a file with this checksum would make it. */
   boolean unchanged(UUID evidenceId, UUID assessmentId, List<String> requirementIds, String sha256);

@@ -146,6 +146,7 @@ psc:
       dlp: ${PSC_PIPELINE_SUBJECT_DLP:}
       sweeper: ${PSC_PIPELINE_SUBJECT_SWEEPER:}
       collector: ${PSC_PIPELINE_SUBJECT_COLLECTOR:}
+      tester: ${PSC_PIPELINE_SUBJECT_TESTER:}
     # CRL issued by the pipeline CA (DER file kept current by the deployment); revoked client
     # certificates are refused. Required outside local/test (1.7 L4).
     crl: ${PSC_PIPELINE_CRL:}
@@ -234,6 +235,13 @@ psc:
   testing:
     enabled: ${PSC_TESTING_ENABLED:true}
     practice-port: ${PSC_TESTING_PRACTICE_PORT:0}
+    # The programs of the tests on this machine: the image of our own check, and whether ZAP's was loaded.
+    check-image: ${PSC_TESTING_CHECK_IMAGE:}
+    zap-loaded: ${PSC_TESTING_ZAP_LOADED:false}
+    # Signs jobs for the testing service (P-256, its own key); generated in memory in local and test if unset.
+    job-key-id: ${PSC_TESTING_JOB_KEY_ID:}
+    job-private-key: ${PSC_TESTING_JOB_PRIVATE_KEY:}
+    job-public-key: ${PSC_TESTING_JOB_PUBLIC_KEY:}
   # Evidence that never became searchable is announced again (V34).
   search:
     sweep-initial-delay: ${PSC_SEARCH_SWEEP_INITIAL_DELAY:PT5M}

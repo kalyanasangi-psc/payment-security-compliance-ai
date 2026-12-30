@@ -5,6 +5,7 @@ import { useAll, useLoad, useSubmit, type Loaded } from "../api/hooks";
 import { may, useMembership } from "../session";
 import { Choices, DateField, Failure, Load, NumberField, ScreenTitle, SelectField, TextArea } from "../ui/parts";
 import { PasskeyForm } from "../ui/PasskeyForm";
+import { TestRuns } from "../ui/TestRuns";
 import { encodeId } from "./ids";
 
 type Tests = Schemas["RequiredTests"];
@@ -18,6 +19,9 @@ const STATES: Record<Test["state"], string> = {
   planned: "Needed, not planned yet",
   awaiting_authorization: "Planned, not permitted yet",
   authorized: "Permitted",
+  running: "Running",
+  pending_results: "Done; its result is being checked",
+  completed: "Done; a person says what the result shows",
   blocked: "Cannot be done",
 };
 
@@ -97,6 +101,7 @@ export function SecurityTests() {
                   planning={planning}
                   setPlanning={setPlanning}
                   changed={refresh}
+                  settled={tests.reload}
                 />
               )}
             </Load>
@@ -254,6 +259,7 @@ function PlanPart(props: {
   planning: boolean;
   setPlanning: (on: boolean) => void;
   changed: (text: string) => void;
+  settled: () => void;
 }) {
   const { plan, tests, planning, setPlanning } = props;
   const possible = tests.items.filter((t) => !["not_needed", "blocked"].includes(t.state));
@@ -270,6 +276,9 @@ function PlanPart(props: {
       ) : (
         <>
           {plan && <PlanView plan={plan} mayPlan={tests.mayPlan} assessmentId={props.assessmentId} changed={props.changed} />}
+          {plan?.authorization && (
+            <TestRuns key={plan.testPlanId} plan={plan} tests={tests.items} settled={props.settled} />
+          )}
           {mayPlan && (
             <button
               type="button"

@@ -54,7 +54,7 @@ Spring Boot 3 / Java 21, Spring Modulith-style modules. Modules communicate thro
 | verification | Verification records, escalation | `VerificationService` | — | verification_result |
 | findings-remediation (package `findings`) | Gaps (computed from the statuses), remediation; security findings from M7 | `Remediations`; implements the port `ClosureEvidence` | `remediation.completed` | compliance_finding, security_finding, remediation |
 | test-catalogue / tool-registry (package `testcatalogue`) | The tests of the pinned pack, joined with the tools that are switched on | `TestCatalogue` | — | security_tool (the tests are artefacts of the pack) |
-| test-planning (package `testing`) | Needed and blocked tests, plans, ownership proofs, permissions and the stop (ADR-0022 amendment 1) | implements the ports `TestPreparation` and `TestRecords`, and the review kind `test_plan_approval` | — | security_test_plan, security_test_plan_revision, security_test_block, target_ownership_proof, security_test_authorization |
+| test-planning (package `testing`) | Needed and blocked tests, plans, ownership proofs, permissions, signed jobs, their results and the stop (ADR-0022, ADR-0012 amendment 1) | implements the ports `TestPreparation` and `TestRecords`, and the review kind `test_plan_approval` | — | security_test_plan, security_test_plan_revision, security_test_block, target_ownership_proof, security_test_authorization, security_test_job |
 | review-approval | Review queue, approvals (three kinds), SoD | `ReviewService` | `approval.granted` | human_review, approval |
 | reporting | Reports as fixed copies of the results; writes PDF, Excel and JSON from them (ADR-0023 amendment 1) | implements the port `DraftReports` | — | report |
 | continuous | Event intake, impact analysis, migration proposals | `ContinuousService` | — | (impact records) |
@@ -252,6 +252,8 @@ The rest of this section describes the deployment on AWS (M8).
 Each collection job runs as its own short-lived task with a per-job identity and **receives** short-lived credentials from Core (assumed with the connection's external ID and `sts:SourceIdentity`, or a short-lived OAuth access token); collectors cannot read Secrets Manager or tenant keys. They reach customers only through the SSRF-safe proxy with the canonical dual-stack deny list, and write output into quarantine like any upload (ADR-0023 rev 2).
 
 ## 9. Security testing
+
+> **Built so far (M7):** the local form of ADR-0012 amendment 1 in `security-testing/`: Docker containers instead of Fargate tasks, a gateway container instead of the proxy task, a file instead of DynamoDB. What follows is the target on AWS (M8).
 
 ### 9.1 Signed job (JWS, KMS ECDSA P-256)
 

@@ -603,3 +603,11 @@ Approved with the M6 plan.
 - **Versions.** A new collection makes the next version of the same evidence; a file can replace an uploaded one. Collected evidence cannot be replaced by a file. Only the current version counts. What people recorded about an earlier one stays readable. A conclusion keeps which versions it was made on. If one was replaced, completing the assessment is refused until the conclusion is made again. Evidence of an earlier version of the assessment is never replaced; there a newer file or collection is new evidence.
 - **Nothing new.** A scheduled run that reads the same content makes no new version and only notes the time. A run a person started always makes one.
 - **Who took part.** Whoever connected the system, ever planned or started the collection counts as a contributor of that evidence and cannot judge it.
+
+## Amendment 20 — Results of security tests (approved 2026-12-29)
+
+Approved with the M7 plan. Adds to amendment 19.
+
+- **Origin.** A third way in, besides a person and a collection: a test job. Trust level is always `T3_automated_scanner`. Core announces the file only for a running, still permitted job, and the scanner's checksum has to be the announced one.
+- **Way.** The same scan, parser and DLP as an upload. The report holds findings with place, never the bodies of requests or answers. DLP applies to it as to every file; a report with something prohibited is rejected.
+- **Versions.** The same test on the same target makes the next version of the same evidence. Neither a file nor a collection replaces it.

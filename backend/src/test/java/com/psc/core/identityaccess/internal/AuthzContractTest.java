@@ -138,7 +138,12 @@ class AuthzContractTest {
             Map.entry(
                 "POST /internal/collections/{jobId}/checked", Set.of(PipelineIdentity.COLLECTOR)),
             Map.entry(
-                "POST /internal/collections/{jobId}/failed", Set.of(PipelineIdentity.COLLECTOR)));
+                "POST /internal/collections/{jobId}/failed", Set.of(PipelineIdentity.COLLECTOR)),
+            Map.entry("POST /internal/test-jobs/claim", Set.of(PipelineIdentity.TESTER)),
+            Map.entry("POST /internal/test-jobs/withdrawn", Set.of(PipelineIdentity.TESTER)),
+            Map.entry("POST /internal/test-jobs/{jobId}/alive", Set.of(PipelineIdentity.TESTER)),
+            Map.entry("POST /internal/test-jobs/{jobId}/result", Set.of(PipelineIdentity.TESTER)),
+            Map.entry("POST /internal/test-jobs/{jobId}/failed", Set.of(PipelineIdentity.TESTER)));
     JavaClasses classes =
         new ClassFileImporter()
             .withImportOption(ImportOption.Predefined.DO_NOT_INCLUDE_TESTS)

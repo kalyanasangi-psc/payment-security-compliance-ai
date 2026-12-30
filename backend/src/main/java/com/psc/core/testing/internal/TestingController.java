@@ -5,6 +5,7 @@ import com.psc.core.shared.security.Authz;
 import com.psc.core.shared.web.ApiException;
 import com.psc.core.shared.web.Bodies;
 import com.psc.core.testing.internal.PlanContent.Limits;
+import com.psc.core.testing.internal.TestJobService.JobView;
 import com.psc.core.testing.internal.TestPlanService.Entered;
 import com.psc.core.testing.internal.TestPlanService.PlanView;
 import com.psc.core.testing.internal.TestPlanService.ProofView;
@@ -95,14 +96,23 @@ class TestingController {
       @NotNull UUID signedDocumentUploadId,
       @NotBlank @Size(max = 64) String validUntil) {}
 
+  /** Body of startSecurityTest. */
+  record NewJob(@NotNull @Pattern(regexp = ID) String testId) {}
+
   private final TestPlanService plans;
+  private final TestJobService jobs;
   private final TestingSteps steps;
   private final Idempotency idempotency;
   private final Bodies bodies;
 
   TestingController(
-      TestPlanService plans, TestingSteps steps, Idempotency idempotency, Bodies bodies) {
+      TestPlanService plans,
+      TestJobService jobs,
+      TestingSteps steps,
+      Idempotency idempotency,
+      Bodies bodies) {
     this.plans = plans;
+    this.jobs = jobs;
     this.steps = steps;
     this.idempotency = idempotency;
     this.bodies = bodies;
@@ -217,6 +227,35 @@ class TestingController {
                 ifMatch,
                 raw,
                 assertion));
+  }
+
+  @GetMapping("/test-plans/{testPlanId}/jobs")
+  @Authz("listTestJobs")
+  @Transactional(readOnly = true)
+  public List<JobView> listTestJobs(@PathVariable UUID testPlanId) {
+    return jobs.list(testPlanId);
+  }
+
+  @PostMapping("/test-plans/{testPlanId}/jobs")
+  @Authz("startSecurityTest")
+  @Transactional
+  public ResponseEntity<Object> startSecurityTest(
+      @PathVariable UUID testPlanId,
+      @RequestHeader("Idempotency-Key") UUID key,
+      @RequestBody JsonNode raw) {
+    NewJob body = bodies.bind(raw, NewJob.class);
+    return idempotency.execute(
+        "startSecurityTest:" + testPlanId,
+        key,
+        raw,
+        HttpStatus.CREATED,
+        () -> jobs.start(testPlanId, body.testId()));
+  }
+
+  @PostMapping("/test-jobs/{jobId}/cancel")
+  @Authz("cancelTestJob")
+  public JobView cancelTestJob(@PathVariable UUID jobId) {
+    return steps.cancel(jobId);
   }
 
   /** Stopping needs no passkey (ADR-0022). */

@@ -117,7 +117,7 @@ class PipelineIntakeController {
       @Size(max = 20) List<@NotNull @Valid ScanBody> scanReports) {}
 
   record ScanBody(
-      @NotNull @Pattern(regexp = "sarif|trivy|cyclonedx") String format,
+      @NotNull @Pattern(regexp = "sarif|trivy|cyclonedx|security_test") String format,
       @Size(max = 200) String tool,
       @Size(max = 200) String toolVersion,
       @Size(max = 500) String target,

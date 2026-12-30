@@ -40,7 +40,7 @@ The 16 SDK providers of P02-S07 are satisfied **declaratively** in the initial p
 | Scope | `rules/` type `scope`, `manifest.contents.scopeCategories` | compliance-intelligence |
 | Applicability | `rules/` type `applicability` | compliance-intelligence |
 | Evidence Requirement | `evidence-definitions.json`, `rules/` type `evidence_requirement` | evidence-planning |
-| Evidence Collection Mapping | `evidence-definitions.json → collectorMappings` | connections, collectors |
+| Evidence Collection Mapping | `evidence-definitions.json → collectorMappings`; for the result of a security test: provider `security_test`, capability = the test's id, answers from `atLeast.<severity>` (how many findings of at least that severity) | connections, collectors, testing |
 | Security Test Planning | `test-definitions.json`, `rules/` type `test_requirement` | test-planning |
 | Technical Validation | `rules/` type `configuration_validation` | validation |
 | Deterministic Rule | all `rules/` | rules-runtime |

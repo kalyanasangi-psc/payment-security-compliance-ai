@@ -8,8 +8,13 @@ import java.util.UUID;
 /** The tests of a pack with the tool that would run each. */
 public interface TestCatalogue {
 
-  /** A tool that is switched on. */
-  record Tool(String toolId, String name) {}
+  /**
+   * A tool that is switched on.
+   *
+   * @param version the only one that runs
+   * @param image its image by fingerprint; null for our own check, whose image is built here
+   */
+  record Tool(String toolId, String name, String version, String image) {}
 
   /**
    * @param tool the first of the pack's tools that is switched on, or null

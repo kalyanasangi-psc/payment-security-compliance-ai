@@ -1,7 +1,7 @@
 {
   "schemaVersion": "1.0",
   "packId": "sds-1",
-  "packVersion": "0.6.0",
+  "packVersion": "0.7.0",
   "definitions": [
     {
       "definitionId": "SDS-EV-ENC",
@@ -265,6 +265,55 @@
       "coverage": "all_in_scope_components",
       "validityDays": 90,
       "minTrustLevel": "T4_direct_system_api",
+      "humanReview": {
+        "required": true,
+        "reviewerRole": "internal_assessor"
+      },
+      "preparationAssistAllowed": false
+    },
+    {
+      "definitionId": "SDS-EV-WEBTEST",
+      "factKey": "website_test",
+      "questions": [
+        {
+          "fact": "serious_weaknesses",
+          "type": "integer",
+          "text": "How many weaknesses of severity high or medium does the result list?"
+        }
+      ],
+      "title": "Result of the website test",
+      "requirementIds": [
+        "SDS-2.3"
+      ],
+      "testingProcedureIds": [
+        "SDS-2.3.a"
+      ],
+      "evidenceType": "scan_report",
+      "acceptableSources": [
+        "security_test"
+      ],
+      "targetComponentTypes": [
+        "web_application"
+      ],
+      "collectionMethods": [
+        "automatic"
+      ],
+      "collectorMappings": [
+        {
+          "provider": "security_test",
+          "capability": "SDS-T-WEB",
+          "answers": [
+            {
+              "fact": "serious_weaknesses",
+              "field": "atLeast.medium"
+            }
+          ]
+        }
+      ],
+      "frequency": "quarterly",
+      "coverage": "all_in_scope_components",
+      "validityDays": 90,
+      "minTrustLevel": "T3_automated_scanner",
       "humanReview": {
         "required": true,
         "reviewerRole": "internal_assessor"

@@ -304,7 +304,7 @@ class SchemaGuardTest extends IntegrationTest {
    */
   private static final String OWNER_POLICY_TABLES =
       "(assessment|review_task|requirement_status|scope_decision|evidence_|agent_run"
-          + "|agent_tool_call|verification_result|agent_run_pending_cancel|remediation)";
+          + "|agent_tool_call|verification_result|agent_run_pending_cancel|remediation|security_test_job)";
 
   /**
    * Owner policies on assessment, review, evidence and agent-run tables reach every psc_owner
@@ -340,6 +340,11 @@ class SchemaGuardTest extends IntegrationTest {
             "claim_collection_job",
             "collection_job_tenant",
             "expire_collection_jobs",
+            // Security tests (V38): the same, and the numbers of jobs that were stopped.
+            "claim_test_job",
+            "test_job_tenant",
+            "withdrawn_test_jobs",
+            "expire_test_jobs",
             "owe_upload_cleanup",
             "fail_overdue_uploads",
             "claim_upload_cleanups",
@@ -802,7 +807,8 @@ class SchemaGuardTest extends IntegrationTest {
   void noUnreviewedInvokerFunctionReadsOwnerPolicyTables() throws Exception {
     // evidence_basis (V36): every table it reads is limited to the tenant it is given, which its
     // callers, two triggers and Core's queries, take from the row they work on (review of M6).
-    List<String> approved = List.of("evidence_basis");
+    // took_part_in_test (V38): the same, for the tenant of the row its triggers work on.
+    List<String> approved = List.of("evidence_basis", "took_part_in_test");
     List<String> found = new ArrayList<>();
     try (Connection c = Fixtures.superuser();
         ResultSet rs =

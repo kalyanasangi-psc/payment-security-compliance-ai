@@ -109,8 +109,8 @@ Columns: owner module · T = tenant-scoped · versioning · retention class (§5
 | Security Test Authorization | authorization | ✓ | Append-only | R-AUD | Confidential | signatory, approvers, signed document hash, validity, intrusive approval |
 | Testing Signatory *(added, V37)* | identity-access | ✓ | Append-only | R-AUD | Confidential | membership, proposed and confirmed by two administrators, ended_at |
 | Security Test Block *(added, V37)* | test-planning | ✓ | Append-only | R-ASM | Confidential | test, requirements, reason; a requirement with one is never satisfied (G14) |
-| Security Test Job | job-manager | ✓ | Mutable with history | R-ASM | Confidential | signed job digest, status, tool version, timestamps |
-| Security Test Result | result intake | ✓ | Immutable | R-ASM | Restricted | evidence_version_id (raw after DLP), normalised summary, coverage, limitations |
+| Security Test Job *(built, V38)* | job-manager (package `testing`) | ✓ | Moves only forward, ends once | R-ASM | Confidential | permission, test, tool, profile, target, who started it, status, lease, tool version, requests, checksum of the result, evidence, reason |
+| Security Test Result *(V38: no table of its own)* | result intake | ✓ | Immutable | R-ASM | Restricted | an evidence version with `evidence_upload.test_job_id`; its findings are in `scan_report` and `scan_finding` |
 | Security Finding | findings-remediation | ✓ | Mutable with history | R-ASM | Confidential | severity, target, normalised data, mapping |
 
 ### 2.7 Findings, remediation, reports

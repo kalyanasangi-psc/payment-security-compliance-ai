@@ -169,6 +169,7 @@ class CollectionSteps {
         evidence.announce(
             new CollectedEvidence.Result(
                 jobId,
+                false,
                 plan.assessmentId(),
                 plan.requirementIds(),
                 job.requestedBy(),

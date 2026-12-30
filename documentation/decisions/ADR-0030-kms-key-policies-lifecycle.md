@@ -14,3 +14,5 @@
 **Amendment 1 · 2026-12-26 (approved by the product owner, with ADR-0014 amendment 1).** The guard of point 2 is attached by `modules/org-guardrails` to each core account, with that account's DR region. Its text
 is unchanged. A second rule protects its exceptions: `psc-tenant-offboarding` and `psc-tenant-key-provisioner` change only from the management account; `psc-core` and `psc-dlp-stage` only through
 `psc-iac-deployer` or the management account; nobody inside the account can take any of them. The wider guard list in `infrastructure/policies/kms/README.md` still needs its own approval.
+
+**Amendment 2 · 2026-12-29 (milestone M7, approved with the M7 plan).** Test jobs and the withdrawal list (ADR-0012) are signed with an ECDSA P-256 key used for nothing else. Until M8 the private part is given to Core as a setting (`PSC_TESTING_JOB_PRIVATE_KEY`); `make local` makes it on the machine with mode 0600, outside the source. The testing service gets the public part only. Core signs nothing and hands out no job if a part is missing or the two do not fit. On AWS the key moves into KMS, and rotation follows point 3.

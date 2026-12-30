@@ -200,7 +200,9 @@ function Questions({ definition, item, collected, suggestion, suggestionGone, sh
 }) {
   const [given, setGiven] = useState<Record<string, string>>({});
   const [date, setDate] = useState("");
-  const [ways, setWays] = useState<string[]>([]);
+  // The result of a security test shows what was tested, and nothing else.
+  const tested = item.source === "security_test";
+  const [ways, setWays] = useState<string[]>(tested ? ["test"] : []);
   const [incomplete, setIncomplete] = useState(false);
   const [takenOver, setTakenOver] = useState<string>();
   const [filledIn, setFilledIn] = useState(false);
@@ -245,7 +247,7 @@ function Questions({ definition, item, collected, suggestion, suggestionGone, sh
             const values = Object.entries(collected.answers).map(([fact, value]) => [fact, String(value)]);
             setGiven({ ...given, ...(Object.fromEntries(values) as Record<string, string>) });
             setDate(collected.readAt.slice(0, 10));
-            setWays(["configuration_evidence"]);
+            if (!tested) setWays(["configuration_evidence"]);
             setTakenOver(undefined);
             setFilledIn(true);
           }}
@@ -286,7 +288,7 @@ function Questions({ definition, item, collected, suggestion, suggestionGone, sh
         max={new Date().toISOString().slice(0, 10)}
         onChange={setDate}
       />
-      <Choices legend="How you checked it" options={WAYS} chosen={ways} onChange={setWays} />
+      {!tested && <Choices legend="How you checked it" options={WAYS} chosen={ways} onChange={setWays} />}
       {incomplete && (
         <p role="alert" className="failure">
           Say how you checked it.

@@ -14,4 +14,10 @@ public interface TestingTransitions {
 
   /** Records how far the security tests of the requirement are. True when the value changed. */
   boolean recordTesting(VersionContext version, String requirementId, String value, String reason);
+
+  /**
+   * Records that no test of the requirement is blocked any more, if one was: a blocked test never
+   * counts as completed (G10), so this comes before a completion that was reached without it.
+   */
+  void recordTestingUnblocked(VersionContext version, String requirementId);
 }

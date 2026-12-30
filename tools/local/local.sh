@@ -38,7 +38,21 @@ image() { awk -v s="  $1:" '$0==s{f=1;next} f&&/image:/{print $2;exit}' compose.
 running() { [[ $(docker inspect -f '{{.State.Running}}' "$1" 2>/dev/null) == true ]]; }
 sql() { docker exec -i "$NAME-db" psql -X -q -v ON_ERROR_STOP=1 -U postgres -d psc "$@"; }
 
-remove_containers() { docker rm -f "$NAME-db" "$NAME-signin" "$NAME-clamav" >/dev/null 2>&1 || true; }
+remove_containers() {
+  docker rm -f "$NAME-db" "$NAME-signin" "$NAME-clamav" >/dev/null 2>&1 || true
+  remove_testing
+}
+
+# The practice website and whatever a security test left behind; only what carries our name.
+remove_testing() {
+  local left
+  left=$(docker ps -aq --filter "label=psc.testing=$NAME")
+  # shellcheck disable=SC2086 # several ids
+  docker rm -f "$NAME-practice" $left >/dev/null 2>&1 || true
+  left=$(docker network ls -q --filter "label=psc.testing=$NAME")
+  # shellcheck disable=SC2086
+  docker network rm "$NAME-practice" $left >/dev/null 2>&1 || true
+}
 
 need_docker() { docker info >/dev/null 2>&1 || die "Docker is not running (start it with: colima start)"; }
 
@@ -47,7 +61,8 @@ wipe() {
   docker volume rm "$NAME-db" >/dev/null 2>&1 || true
   # The key goes last: a database without its key cannot be used.
   [[ -z $(docker volume ls -q --filter "name=^$NAME-db\$") ]] || die "the volume $NAME-db could not be deleted"
-  rm -rf "$STATE/keys" "$STATE/packs" "$STATE/evidence" "$STATE/tls" "$STATE/upload.key" "$STATE/ai" "$STATE/emails"
+  rm -rf "$STATE/keys" "$STATE/packs" "$STATE/evidence" "$STATE/tls" "$STATE/upload.key" "$STATE/ai" "$STATE/emails" \
+    "$STATE/testing"
 }
 
 stop_programs() {
@@ -69,6 +84,7 @@ finish() {
   local code=$?
   trap - EXIT
   stop_programs
+  remove_testing
   if [[ $CMD == check ]]; then
     wipe
     if [[ $code == 0 ]]; then rm -rf "$STATE"; fi
@@ -104,10 +120,13 @@ check_machine() {
   esac
   need_docker
   [[ -d frontend/node_modules/playwright-core ]] || (cd frontend && npm ci --no-fund --no-audit)
+  if [[ $CMD == check ]] && ! docker image inspect "$(zap_image)" >/dev/null 2>&1; then
+    die "the check runs a real test with ZAP; load it once with: make testing-zap"
+  fi
   if [[ $CMD == check ]] && { running psc-local-db || running psc-local-signin || running psc-local-clamav; }; then
     die "stop the local product first (make local-stop)"
   fi
-  for port in 5432 8090 3310 8080 8081 8082 8083 8085 8086 8091 8092 5173; do
+  for port in 5432 8090 3310 8080 8081 8082 8083 8085 8086 8091 8092 8093 5173; do
     if [[ $port == 5432 ]] && running "$NAME-db"; then continue; fi
     if [[ $port == 8090 ]] && running "$NAME-signin"; then continue; fi
     if [[ $port == 3310 ]] && running "$NAME-clamav"; then continue; fi
@@ -167,6 +186,9 @@ load_settings() {
   PSC_AGENT_RUNTIME_CERTIFICATE_THUMBPRINT=$(openssl x509 -in "$STATE/tls/ai-orchestrator.pem" -outform DER |
     openssl dgst -sha256 -binary | base64 | tr '+/' '-_' | tr -d '=\n')
   PSC_AGENTRUNTIME_MODE=$([[ $AI == claude ]] && echo real || echo simulated)
+  PSC_TESTING_JOB_PUBLIC_KEY=$(sed '/^-/d' "$STATE/tls/test-jobs.pem" | tr -d '\n')
+  PSC_TESTING_CHECK_IMAGE=$(docker image inspect psc-testing-inside --format '{{.Id}}')
+  PSC_TESTING_ZAP_LOADED=$(docker image inspect "$(zap_image)" >/dev/null 2>&1 && echo true || echo false)
   PSC_OBO_PUBLIC_KEY=$(sed '/^-/d' "$STATE/tls/obo.pem" | tr -d '\n')
   PSC_EVIDENCE_LOCALUPLOAD_KEYFILE=$STATE/upload.key
   PSC_CRYPTO_LOCAL_KEY_FILE=$STATE/keys/data.key
@@ -183,6 +205,22 @@ build() {
   (cd frontend && npm run --silent build)
   (cd evidence-collection && uv sync --quiet --frozen)
   (cd ai-orchestrator && uv sync --quiet --frozen)
+  (cd security-testing && uv sync --quiet --frozen)
+  testing_images
+}
+
+# Our own check and the practice website: Alpine and Python, about 60 MB, built once.
+testing_images() {
+  local one
+  for one in inside practice; do
+    docker build --quiet --target "$one" --tag "psc-testing-$one" --file security-testing/image/Dockerfile \
+      security-testing >/dev/null || die "the image psc-testing-$one could not be built"
+  done
+}
+
+# The exact image that Core's tool register names.
+zap_image() {
+  sed -n "s/.*image = '\(ghcr.io\/zaproxy[^']*\)'.*/\1/p" backend/src/main/resources/db/migration/V38__security_test_jobs.sql
 }
 
 signing_key() {
@@ -225,13 +263,16 @@ certificates() {
     openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -keyout ca.key -out ca.pem -days 90 \
       -sha256 -subj "/O=PSC Local/CN=psc-local-pipeline-ca" -addext "keyUsage=critical,keyCertSign,cRLSign"
     certificate core serverAuth
-    for name in scanner parser dlp sweeper collector runtime ai-orchestrator; do certificate "$name" clientAuth; done
+    for name in scanner parser dlp sweeper collector tester runtime ai-orchestrator; do certificate "$name" clientAuth; done
     certificate ai-server serverAuth
     openssl pkcs12 -export -inkey runtime.key -in runtime.pem -certfile ca.pem -name runtime \
       -out runtime.p12 -passout env:STORE_PASSWORD
     # The key pair of the tokens Core gives the AI service for one run.
     openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256 -out obo.key
     openssl pkey -in obo.key -pubout -out obo.pem
+    # The key pair of the jobs Core gives the testing service.
+    openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256 -out test-jobs.key
+    openssl pkey -in test-jobs.key -pubout -out test-jobs.pem
     openssl pkcs12 -export -inkey core.key -in core.pem -certfile ca.pem -name core -out core.p12 \
       -passout env:STORE_PASSWORD
     "$JAVA_HOME/bin/keytool" -importcert -noprompt -alias pipeline-ca -file ca.pem -keystore trust.p12 \
@@ -241,7 +282,8 @@ certificates() {
   set -e
   ((made == 0)) || die "the certificates could not be made; log: $STATE/tls.log"
   OBO_PRIVATE_KEY=$(sed '/^-/d' "$STATE/tls/obo.key" | tr -d '\n')
-  rm -f "$STATE/tls/obo.key"
+  JOB_PRIVATE_KEY=$(sed '/^-/d' "$STATE/tls/test-jobs.key" | tr -d '\n')
+  rm -f "$STATE/tls/obo.key" "$STATE/tls/test-jobs.key"
   [[ -s $STATE/upload.key ]] || openssl rand -hex 32 >"$STATE/upload.key"
 }
 
@@ -291,6 +333,38 @@ collection() {
   wait_for "the collector" 30 "$STATE/collector.log" grep -q "collector ready" "$STATE/collector.log"
 }
 
+# The practice website, and the program that runs permitted security tests against it. Only this program uses
+# Docker for them, with fixed settings (ADR-0012 amendment 1).
+testing() {
+  local python=$ROOT/security-testing/.venv/bin/python
+  # Its key goes in once and stays in memory.
+  docker network create --internal --opt com.docker.network.bridge.gateway_mode_ipv4=isolated \
+    "$NAME-practice" >/dev/null
+  docker create --interactive --name "$NAME-practice" --publish "127.0.0.1:8093:8080" --read-only \
+    --tmpfs /tmp:rw,noexec,nosuid,size=1m --cap-drop ALL --security-opt no-new-privileges --memory 128m \
+    --pids-limit 100 psc-testing-practice >/dev/null
+  docker network connect "$NAME-practice" "$NAME-practice"
+  "$python" -I -c '
+import json, sys
+from datetime import timedelta
+from psc_testing import certificates
+certificate, key = certificates.make("practice.psc.test", timedelta(days=90))
+with open(sys.argv[1], "w") as file:
+    file.write(certificate)
+print(json.dumps({"certificate": certificate + key}))' "$STATE/tls/practice.pem" |
+    docker start -ai "$NAME-practice" >"$STATE/practice-website.log" 2>&1 &
+  PIDS+=($!)
+  wait_for "the practice website" 30 "$STATE/practice-website.log" curl -fsS http://127.0.0.1:8093/health
+  mkdir -p "$STATE/testing"
+  env -i PATH="$PATH" HOME="$HOME" ${DOCKER_HOST:+DOCKER_HOST="$DOCKER_HOST"} \
+    "$python" -I -m psc_testing.service --profile local --instance "$NAME" --tls "$STATE/tls" \
+    --key-id "$PSC_TESTING_JOB_KEY_ID" --state "$STATE/testing" --inside-image "$PSC_TESTING_CHECK_IMAGE" \
+    --practice-network "$NAME-practice" --practice-container "$NAME-practice" \
+    --practice-certificate "$STATE/tls/practice.pem" >"$STATE/testing.log" 2>&1 &
+  PIDS+=($!)
+  wait_for "the testing service" 60 "$STATE/testing.log" grep -q "testing service ready" "$STATE/testing.log"
+}
+
 install_packs() {
   local bin=compliance-pack-sdk/build/install/psc-pack/bin pack out version sha bundle stored tenant
   operator sync-sources --file ../compliance-packs/source-register.json --operator "$OPERATOR"
@@ -334,8 +408,8 @@ start() {
   say "Starting the database, the sign-in and the virus scanner"
   start_containers
   say "Starting Core"
-  # Only Core gets the key that signs the runs' tokens.
-  PSC_OBO_PRIVATE_KEY=$OBO_PRIVATE_KEY "$JAVA_HOME/bin/java" -jar backend/build/libs/core-0.1.0-SNAPSHOT.jar >"$STATE/core.log" 2>&1 &
+  # Only Core gets the keys that sign the runs' tokens and the test jobs.
+  PSC_OBO_PRIVATE_KEY=$OBO_PRIVATE_KEY PSC_TESTING_JOB_PRIVATE_KEY=$JOB_PRIVATE_KEY "$JAVA_HOME/bin/java" -jar backend/build/libs/core-0.1.0-SNAPSHOT.jar >"$STATE/core.log" 2>&1 &
   PIDS+=($!)
   wait_for "Core" 120 "$STATE/core.log" curl -fsS http://127.0.0.1:8080/actuator/health
   say "Loading the sample data"
@@ -351,6 +425,12 @@ start() {
   PIDS+=($!)
   wait_for "the evidence service" 60 "$STATE/evidence.log" curl -fsS http://127.0.0.1:8085/health
   collection
+  if [[ $PSC_TESTING_ZAP_LOADED == true ]]; then
+    say "Starting the practice website and the testing service"
+  else
+    say "Starting the practice website and the testing service (without ZAP: make testing-zap loads it)"
+  fi
+  testing
   if [[ $AI == claude ]]; then
     say "Starting the AI service with Claude (Anthropic): use invented data only"
   else
@@ -366,7 +446,7 @@ start() {
 case $CMD in
   start)
     start
-    printf '\nReady: open http://localhost:5173 in Chrome, Edge or Firefox.\nLogs: %s. Emails: %s. Ctrl+C stops.\n' "$STATE" "$STATE/emails"
+    printf '\nReady: open http://localhost:5173 in Chrome, Edge or Firefox.\nPractice website for security tests: http://127.0.0.1:8093\nLogs: %s. Emails: %s. Ctrl+C stops.\n' "$STATE" "$STATE/emails"
     while all_running; do sleep 2; done
     die "one of the programs stopped; see the logs in $STATE"
     ;;

@@ -1609,7 +1609,8 @@ export interface paths {
         };
         get: operations["listTestJobs"];
         put?: never;
-        post?: never;
+        /** @description Starts one test of a plan that two people permitted, inside its time window. Everything the permission rests on is checked again when the test is handed out and when its result arrives (ADR-0022 amendment 2). */
+        post: operations["startSecurityTest"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1627,7 +1628,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** @description Cancel a job (no step-up). */
+        /** @description Cancel a job (no step-up). It hands in no result; the testing service cuts its network within seconds. */
         post: operations["cancelTestJob"];
         delete?: never;
         options?: never;
@@ -3334,7 +3335,7 @@ export interface components {
              * @description planned = needed and in no plan yet
              * @enum {unknown}
              */
-            state: "not_needed" | "planned" | "awaiting_authorization" | "authorized" | "blocked";
+            state: "not_needed" | "planned" | "awaiting_authorization" | "authorized" | "running" | "pending_results" | "completed" | "blocked";
             /** @enum {unknown} */
             blockedCode: "tool_not_enabled" | "no_access" | "no_authorization" | "other" | null;
             blockedReason: string | null;
@@ -3413,17 +3414,34 @@ export interface components {
             /** Format: date-time */
             expiresAt: string | null;
         };
+        /** @description One run of a test. Its result is evidence that a person judges; "completed" only says that the test was done. */
         TestJob: {
             /** Format: uuid */
             jobId: string;
             testId: string;
-            /** @enum {unknown} */
-            status: "queued" | "running" | "completed" | "failed" | "cancelled" | "blocked";
-            toolVersion?: string | null;
+            target: string;
+            /**
+             * @description checking: the test is over and its file is being checked; blocked: the test could not be done at all
+             * @enum {unknown}
+             */
+            status: "queued" | "running" | "checking" | "completed" | "failed" | "cancelled" | "blocked";
+            toolVersion: string | null;
+            /** @description How many requests the target got */
+            requests: number | null;
+            /** @description Why there is no result; a code */
+            error: string | null;
+            /** Format: uuid */
+            evidenceId: string | null;
             /** Format: date-time */
-            startedAt?: string | null;
+            createdAt: string;
             /** Format: date-time */
-            endedAt?: string | null;
+            startedAt: string | null;
+            /**
+             * Format: date-time
+             * @description When the test itself was over
+             */
+            endedAt: string | null;
+            mayCancel: boolean;
         };
         /** @enum {unknown} */
         GapClass: "confirmed_control_failure" | "potential_weakness" | "conflicting_evidence" | "missing_evidence" | "insufficient_testing" | "unresolved_applicability" | "unassessed_requirement";
@@ -3519,6 +3537,18 @@ export interface components {
             retestProcedures: string[];
             /** @description A rule asks for evidence straight from a system. The fix can be reported but not accepted with uploaded files. */
             needsSystemEvidence: boolean;
+            /** @description The tests the requirement needs. The fix is accepted only if each was done again since the measure opened and its result is named as proof. */
+            testsAgain: {
+                testId: string;
+                objective: string;
+                done: boolean;
+                named: boolean;
+                /**
+                 * Format: uuid
+                 * @description The permitted plan it can be started from; null if there is none
+                 */
+                testPlanId: string | null;
+            }[];
             /** @description Accepted evidence of the requirement handed in since the measure opened; a person who sees only their own measures sees only their own files. */
             proof: {
                 /** Format: uuid */
@@ -6469,7 +6499,8 @@ export interface operations {
                      * @description The day the evidence is from.
                      */
                     evidenceDate: string;
-                    procedureTypes: ("document_review" | "configuration_evidence")[];
+                    /** @description "test" alone, and only, for the result of a security test of this platform. */
+                    procedureTypes: ("document_review" | "configuration_evidence" | "test")[];
                     /** @description Value per fact name of the definition's questions. */
                     answers: {
                         [key: string]: boolean | number;
@@ -7394,13 +7425,64 @@ export interface operations {
                     "application/json": components["schemas"]["TestJob"][];
                 };
             };
+            404: components["responses"]["NotFound"];
+        };
+    };
+    startSecurityTest: {
+        parameters: {
+            query?: never;
+            header: {
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+                "X-CSRF-Token": components["parameters"]["CsrfToken"];
+            };
+            path: {
+                testPlanId: components["parameters"]["TestPlanId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    testId: string;
+                };
+            };
+        };
+        responses: {
+            /** @description The test waits for the testing service */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TestJob"];
+                };
+            };
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            /** @description The test may not start now; the code says why */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Too many tests of this plan in the last hour */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
         };
     };
     cancelTestJob: {
         parameters: {
             query?: never;
             header: {
-                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
                 "X-CSRF-Token": components["parameters"]["CsrfToken"];
             };
             path: {
@@ -7410,8 +7492,25 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            202: components["responses"]["AcceptedJob"];
+            /** @description The cancelled job */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TestJob"];
+                };
+            };
             404: components["responses"]["NotFound"];
+            /** @description The test is over already */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
         };
     };
     revokeTestAuthorization: {

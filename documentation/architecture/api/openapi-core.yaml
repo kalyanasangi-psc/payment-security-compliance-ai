@@ -1380,8 +1380,9 @@ paths:
                 procedureTypes:
                   type: array
                   minItems: 1
-                  maxItems: 2
-                  items: { enum: [document_review, configuration_evidence] }
+                  maxItems: 3
+                  description: '"test" alone, and only, for the result of a security test of this platform.'
+                  items: { enum: [document_review, configuration_evidence, test] }
                 answers:
                   type: object
                   minProperties: 1
@@ -1985,16 +1986,60 @@ paths:
               schema:
                 type: array
                 items: { $ref: '#/components/schemas/TestJob' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    post:
+      tags: [testing]
+      operationId: startSecurityTest
+      x-authz: { action: startSecurityTest, resource: test-plans, listener: customer, scope: active-tenant + membership scope, stepUp: false, sod: 'none' }
+      description: Starts one test of a plan that two people permitted, inside its time window. Everything the permission rests on is checked again when the test is handed out and when its result arrives (ADR-0022 amendment 2).
+      parameters: [ { $ref: '#/components/parameters/IdempotencyKey' } , { $ref: '#/components/parameters/CsrfToken' } ]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [testId]
+              properties:
+                testId: { type: string, maxLength: 64 }
+              additionalProperties: false
+      responses:
+        '201':
+          description: The test waits for the testing service
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TestJob' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409':
+          description: The test may not start now; the code says why
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+        '429':
+          description: Too many tests of this plan in the last hour
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
   /test-jobs/{jobId}/cancel:
     parameters: [ { $ref: '#/components/parameters/JobId' } ]
     post:
       tags: [testing]
       operationId: cancelTestJob
       x-authz: { action: cancelTestJob, resource: test-jobs, listener: customer, scope: active-tenant + membership scope, stepUp: false, sod: 'none' }
-      description: Cancel a job (no step-up).
-      parameters: [ { $ref: '#/components/parameters/IdempotencyKey' } , { $ref: '#/components/parameters/CsrfToken' } ]
+      description: Cancel a job (no step-up). It hands in no result; the testing service cuts its network within seconds.
+      parameters: [ { $ref: '#/components/parameters/CsrfToken' } ]
       responses:
-        '202': { $ref: '#/components/responses/AcceptedJob' }
+        '200':
+          description: The cancelled job
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TestJob' }
+        '409':
+          description: The test is over already
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
         '404': { $ref: '#/components/responses/NotFound' }
   /test-authorizations/{authorizationId}/revocation:
     parameters: [ { $ref: '#/components/parameters/AuthorizationId' } ]
@@ -4051,7 +4096,7 @@ components:
             additionalProperties: false
         frequency: { type: string }
         limitations: { type: string }
-        state: { enum: [not_needed, planned, awaiting_authorization, authorized, blocked], description: planned = needed and in no plan yet }
+        state: { enum: [not_needed, planned, awaiting_authorization, authorized, running, pending_results, completed, blocked], description: planned = needed and in no plan yet }
         blockedCode: { enum: [tool_not_enabled, no_access, no_authorization, other, null] }
         blockedReason: { type: [string, 'null'] }
         inPlan: { type: boolean }
@@ -4134,14 +4179,22 @@ components:
       additionalProperties: false
     TestJob:
       type: object
-      required: [jobId, testId, status]
+      description: One run of a test. Its result is evidence that a person judges; "completed" only says that the test was done.
+      required: [jobId, testId, target, status, toolVersion, requests, error, evidenceId, createdAt, startedAt, endedAt, mayCancel]
       properties:
         jobId: { type: string, format: uuid }
         testId: { type: string }
-        status: { enum: [queued, running, completed, failed, cancelled, blocked] }
+        target: { type: string }
+        status: { enum: [queued, running, checking, completed, failed, cancelled, blocked], description: "checking: the test is over and its file is being checked; blocked: the test could not be done at all" }
         toolVersion: { type: [string, 'null'] }
+        requests: { type: [integer, 'null'], description: How many requests the target got }
+        error: { type: [string, 'null'], description: Why there is no result; a code }
+        evidenceId: { type: [string, 'null'], format: uuid }
+        createdAt: { type: string, format: date-time }
         startedAt: { type: [string, 'null'], format: date-time }
-        endedAt: { type: [string, 'null'], format: date-time }
+        endedAt: { type: [string, 'null'], format: date-time, description: When the test itself was over }
+        mayCancel: { type: boolean }
+      additionalProperties: false
     GapClass: { enum: [confirmed_control_failure, potential_weakness, conflicting_evidence, missing_evidence, insufficient_testing, unresolved_applicability, unassessed_requirement] }
     FindingPage:
       type: object
@@ -4221,7 +4274,7 @@ components:
       additionalProperties: false
     RemediationDetail:
       type: object
-      required: [remediation, expectedEvidence, retestProcedures, needsSystemEvidence, proof, history]
+      required: [remediation, expectedEvidence, retestProcedures, needsSystemEvidence, testsAgain, proof, history]
       properties:
         remediation: { $ref: '#/components/schemas/Remediation' }
         expectedEvidence:
@@ -4235,6 +4288,19 @@ components:
             additionalProperties: false
         retestProcedures: { type: array, items: { type: string } }
         needsSystemEvidence: { type: boolean, description: 'A rule asks for evidence straight from a system. The fix can be reported but not accepted with uploaded files.' }
+        testsAgain:
+          type: array
+          description: The tests the requirement needs. The fix is accepted only if each was done again since the measure opened and its result is named as proof.
+          items:
+            type: object
+            required: [testId, objective, done, named, testPlanId]
+            properties:
+              testId: { type: string }
+              objective: { type: string }
+              done: { type: boolean }
+              named: { type: boolean }
+              testPlanId: { type: [string, 'null'], format: uuid, description: 'The permitted plan it can be started from; null if there is none' }
+            additionalProperties: false
         proof:
           type: array
           description: Accepted evidence of the requirement handed in since the measure opened; a person who sees only their own measures sees only their own files.

@@ -78,7 +78,7 @@ class CollectedEvidenceService implements CollectedEvidence {
 
   @Override
   public Map<String, String> announce(Result r) {
-    Optional<Upload> before = store.uploadOfJob(r.jobId()).flatMap(store::findUpload);
+    Optional<Upload> before = uploadOf(r.jobId(), r.securityTest());
     Upload upload = before.orElse(null);
     if (upload == null) {
       VersionContext version =
@@ -104,7 +104,8 @@ class CollectedEvidenceService implements CollectedEvidence {
               r.sizeBytes(),
               TenantContextHolder.require().tenantId() + "/" + id + "/" + UUID.randomUUID(),
               null,
-              r.jobId(),
+              r.securityTest() ? null : r.jobId(),
+              r.securityTest() ? r.jobId() : null,
               replaces));
       upload = store.findUpload(id).orElseThrow();
     } else if (!"created".equals(upload.stage()) || upload.sizeBytes() != r.sizeBytes()) {
@@ -118,11 +119,17 @@ class CollectedEvidenceService implements CollectedEvidence {
 
   @Override
   public boolean awaited(UUID jobId) {
-    return store
-        .uploadOfJob(jobId)
-        .flatMap(store::findUpload)
-        .filter(u -> "created".equals(u.stage()))
-        .isPresent();
+    return uploadOf(jobId, false).filter(u -> "created".equals(u.stage())).isPresent();
+  }
+
+  @Override
+  public boolean testAwaited(UUID jobId) {
+    return uploadOf(jobId, true).filter(u -> "created".equals(u.stage())).isPresent();
+  }
+
+  private Optional<Upload> uploadOf(UUID jobId, boolean securityTest) {
+    return (securityTest ? store.uploadOfTest(jobId) : store.uploadOfJob(jobId))
+        .flatMap(store::findUpload);
   }
 
   @Override

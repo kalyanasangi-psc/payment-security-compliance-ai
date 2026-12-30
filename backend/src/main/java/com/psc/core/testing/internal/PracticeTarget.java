@@ -30,6 +30,7 @@ class PracticeTarget {
   static final String ADDRESS = "https://practice.psc.test:8443";
 
   private static final Duration TIMEOUT = Duration.ofSeconds(3);
+  private static final Duration TURN = Duration.ofSeconds(15);
   private static final int MAX_BYTES = 200;
 
   /** A slow website must not hold up everybody else's requests. */
@@ -77,6 +78,26 @@ class PracticeTarget {
           "TOO_MANY_PROOFS",
           "Too many proofs are checked right now. Try again in a few seconds");
     }
+    return lookAndRelease(proofId, challenge);
+  }
+
+  /** The same for a test that is about to start: it waits for its turn instead of being refused. */
+  boolean stillHolds(String target, UUID proofId, String challenge) {
+    if (!addresses().contains(target)) {
+      return false;
+    }
+    try {
+      if (!looks.tryAcquire(TURN.toMillis(), TimeUnit.MILLISECONDS)) {
+        return false;
+      }
+    } catch (InterruptedException e) {
+      Thread.currentThread().interrupt();
+      return false;
+    }
+    return lookAndRelease(proofId, challenge);
+  }
+
+  private boolean lookAndRelease(UUID proofId, String challenge) {
     try {
       return look(proofId, challenge);
     } finally {
