@@ -278,26 +278,24 @@ public class PackQueries {
             .toList());
   }
 
-  /** For a pack from before the SDK checked names: an empty or a repeated one shows the id. */
+  /**
+   * For a pack from before the SDK checked names: if one is empty or looks like another, all show
+   * their identifier, so that no two can look the same.
+   */
   static List<PackCatalogue.ScopeCategory> named(List<PackCatalogue.ScopeCategory> declared) {
-    var all =
-        declared.stream().map(c -> name(c).isEmpty() ? relabelled(c, c.categoryId()) : c).toList();
-    return all.stream()
+    List<String> names = declared.stream().map(c -> ScopeCategories.name(c.label())).toList();
+    if (!names.contains("") && names.stream().distinct().count() == names.size()) {
+      return declared;
+    }
+    return declared.stream()
         .map(c ->
-            all.stream().filter(o -> name(o).equals(name(c))).count() == 1
-                ? c
-                : relabelled(c, c.label() + " (" + c.categoryId() + ")"))
+            new PackCatalogue.ScopeCategory(
+                c.categoryId(),
+                c.label() + " (" + c.categoryId() + ")",
+                c.decision(),
+                c.exact(),
+                c.byDefault()))
         .toList();
-  }
-
-  private static PackCatalogue.ScopeCategory relabelled(
-      PackCatalogue.ScopeCategory c, String label) {
-    return new PackCatalogue.ScopeCategory(
-        c.categoryId(), label, c.decision(), c.exact(), c.byDefault());
-  }
-
-  private static String name(PackCatalogue.ScopeCategory category) {
-    return ScopeCategories.name(category.label());
   }
 
   public PackCatalogue.ReportBasis reportBasis(UUID packVersionId) {

@@ -13,16 +13,25 @@ class ScopeCategoryNamesTest {
     return new ScopeCategory(id, label, "in", true, false);
   }
 
+  private static List<String> labels(ScopeCategory... declared) {
+    return PackQueries.named(List.of(declared)).stream().map(ScopeCategory::label).toList();
+  }
+
   @Test
-  void theIdentifierTellsEqualNamesApart() {
+  void clearNamesStayAsTheyAre() {
+    assertThat(labels(category("a", "Till"), category("b", "Web server")))
+        .containsExactly("Till", "Web server");
+  }
+
+  @Test
+  void theIdentifierTellsDoubtfulNamesApart() {
     assertThat(
-            PackQueries.named(
-                List.of(
-                    category("a", "Web server"),
-                    category("b", "web  server"),
-                    category("c", "Till"),
-                    category("d", " "))))
-        .extracting(ScopeCategory::label)
-        .containsExactly("Web server (a)", "web  server (b)", "Till", "d");
+            labels(category("a", "Server"), category("b", "server"), category("c", "Server (a)")))
+        .containsExactly("Server (a)", "server (b)", "Server (a) (c)");
+    assertThat(labels(category("a", "Ser\u200bver"), category("b", "Server")))
+        .hasSize(2)
+        .allMatch(l -> l.endsWith("(a)") || l.endsWith("(b)"));
+    assertThat(labels(category("a", " "), category("b", "Server")))
+        .containsExactly("  (a)", "Server (b)");
   }
 }

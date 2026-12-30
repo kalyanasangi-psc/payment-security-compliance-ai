@@ -14,8 +14,12 @@ public final class ScopeCategories {
     return "no".equals(inScope) ? "out" : "in";
   }
 
-  /** A name as a reader sees it: two that differ only in case or blanks look the same. */
+  /** A name as a reader sees it: case, blanks and invisible characters make no difference. */
   public static String name(String label) {
-    return label.replaceAll("[\\s\\p{Z}\\p{Cf}]+", " ").strip().toLowerCase(java.util.Locale.ROOT);
+    return label
+        .replaceAll("\\p{Cf}", "")
+        .replaceAll("[\\s\\p{Z}]+", " ")
+        .strip()
+        .toLowerCase(java.util.Locale.ROOT);
   }
 }

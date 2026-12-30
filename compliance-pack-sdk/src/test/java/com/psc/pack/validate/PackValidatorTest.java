@@ -582,7 +582,11 @@ class PackValidatorTest {
                     .putObject("label")
                     .put(
                         "en",
-                        category(all, 0).path("label").path("en").asString().replace(" ", "  ")
+                        category(all, 0)
+                                .path("label")
+                                .path("en")
+                                .asString()
+                                .replace(" ", " \u200b ")
                             + " ")))
         .singleElement()
         .satisfies(i -> assertThat(i.message()).contains("name of another one"));
