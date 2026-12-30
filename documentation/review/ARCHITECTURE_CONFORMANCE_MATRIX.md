@@ -5,13 +5,13 @@
 | Status | First version, 2026-12-30, `main` at `7fa43db` (after A2). The reconciled diagram is a proposal until the product owner approves it |
 | Every element | [`ARCHITECTURE_CONFORMANCE_MATRIX.csv`](ARCHITECTURE_CONFORMANCE_MATRIX.csv): references, code, interfaces, tests, state, gap, next step, Codex review |
 | Target diagram | [`TARGET_ARCHITECTURE.svg`](../architecture/TARGET_ARCHITECTURE.svg), reconciled from the owner's [original](<../architecture/Consolidated target architecture.svg>), which stays as it was |
-| What stands elsewhere | Each requirement: [`COVERAGE_MATRIX.csv`](COVERAGE_MATRIX.csv). Backlog, effort and the questions Z1 to Z6: [`COVERAGE_ASSESSMENT.md`](COVERAGE_ASSESSMENT.md). Each statement of the master requirements: [traceability matrix](../requirements/REQUIREMENT_TRACEABILITY_MATRIX.md). Order of work: [roadmap](../planning/ROADMAP.md) |
+| What stands elsewhere | Each requirement: [`COVERAGE_MATRIX.csv`](COVERAGE_MATRIX.csv). Backlog, effort and the questions Z1 to Z7: [`COVERAGE_ASSESSMENT.md`](COVERAGE_ASSESSMENT.md). Each statement of the master requirements: [traceability matrix](../requirements/REQUIREMENT_TRACEABILITY_MATRIX.md). Order of work: [roadmap](../planning/ROADMAP.md) |
 
 ## 1. Result in short
 
 - **The structure follows the approved architecture.** The deployment units, the central rules and the separation of companies are built as designed.
-- **The product is not complete.** Of 13 engines, 11 work in part, one works against our practice website only, and one does not exist. Of 15 agents, 7 have an AI step. No real standard and nothing on AWS exists.
-- **Four deviations have no approval yet** (section 4). One of them is A1.
+- **The product is not complete.** Of 13 engines, 11 work in part, one works against our practice website only, and one does not exist. Of 15 agents, 7 have an AI step of their own; an eighth works in part inside validation. No real standard and nothing on AWS exists.
+- **Five deviations have no approval yet** (section 4). One of them is A1.
 
 | Group | verified | partial | simulated | scaffold | missing | blocked | Total |
 |---|---|---|---|---|---|---|---|
@@ -19,7 +19,7 @@
 | Edge and core | 0 | 3 | 3 | 0 | 1 | 0 | 7 |
 | Deployment units | 0 | 5 | 1 | 0 | 0 | 0 | 6 |
 | Product engines | 0 | 11 | 1 | 0 | 1 | 0 | 13 |
-| Runtime agents | 0 | 7 | 0 | 0 | 8 | 0 | 15 |
+| Runtime agents | 0 | 8 | 0 | 0 | 7 | 0 | 15 |
 | Compliance packs | 0 | 0 | 1 | 0 | 0 | 5 | 6 |
 | Pack framework | 0 | 4 | 1 | 0 | 0 | 0 | 5 |
 | Knowledge and models | 1 | 3 | 0 | 0 | 0 | 0 | 4 |
@@ -30,7 +30,7 @@
 | Trust boundaries | 1 | 4 | 2 | 0 | 0 | 0 | 7 |
 | Security controls | 3 | 8 | 1 | 2 | 0 | 0 | 14 |
 | AWS infrastructure (paused) | 0 | 0 | 0 | 7 | 0 | 0 | 7 |
-| **All** | 6 | 64 | 16 | 9 | 13 | 5 | 113 |
+| **All** | 6 | 65 | 16 | 9 | 12 | 5 | 113 |
 
 | State | Meaning |
 |---|---|
@@ -74,6 +74,7 @@ These changes only carry over what was already decided.
 | Element | Deviation | Decision |
 |---|---|---|
 | EN-02, AG-03, PK-06 | Scope categories of PCI DSS are fixed in the common platform | A1 removes it |
+| CO-04, GR-01 | Changes of the lifecycle and of the scope do not go through the transition service | Z7 |
 | DU-05 | The testing service is written in Python, not in Java | Z5 |
 | EN-09 | The original of an upload is deleted, but FR-PROV-03 wants it kept | Z1 |
 | SC-02, KM-02 | No access or search by organisation or environment, which FR-IAM-03 and ADR-0005 name | Z2 |
@@ -91,7 +92,7 @@ Z3 (stricter limits for archives) is not a deviation of the architecture, but is
 ## 6. How this was made
 
 - From the coverage assessment of the same day, whose findings were checked in the code, and from a comparison of the diagram with the Reference Architecture, HLD, LLD, security architecture and ADRs.
-- **Codex checked all 113 rows against the code on 2026-12-30.** In the first round it agreed with 65 and disputed 48. Most disputes were right: "verified" fell from 13 to 6 elements, two requirements went back to "partly", and backlog item A5 was added.
+- **Codex checked all 113 rows against the code on 2026-12-30.** In the first round it agreed with 65 and disputed 48. Most disputes were right: "verified" fell from 13 to 6 elements, three requirements went back to "partly", and backlog item A5 was added. In the second round it agreed with 42 of these 48 and disputed 6, which were corrected too. The column `codex_review` holds its last word on each row; "not reviewed" there means changed since.
 - One dispute was not taken over: that the AI looks at applicability before scope (FL-01). LLD §5.3 describes this order.
 - No tests were run for it. The last full run was the one for A2 (PR #107).
 - Rows describe elements, not every class. Finer rows are added when somebody works on them.
