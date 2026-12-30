@@ -292,6 +292,7 @@ class EvidenceRecord:
     pack_id: str
     trust_level: str = "T2"
     pages: list[str] = field(default_factory=lambda: [TEXT])  # empty: its text cannot be shown
+    created_at: str = "2026-12-01T00:00:00Z"
 
 
 @dataclass
@@ -1265,7 +1266,7 @@ class FakeCore:
             return UNTRUSTED, {
                 "evidenceId": e.evidence_id,
                 "evidenceVersion": e.version_no,
-                "createdAt": "2026-12-01T00:00:00Z",
+                "createdAt": e.created_at,
                 "provenance": provenance,
                 "mappings": {
                     "requirements": [{"packId": e.pack_id, "requirementId": r} for r in e.requirement_ids],

@@ -4,6 +4,7 @@
 |---|---|
 | Status | For the product owner. An assessment only: no requirement, decision or program was changed |
 | Date and version | 2026-12-30, `main` at `0490835` (after M9) |
+| Since then | The AI was measured with the real model on 2026-12-30, after this assessment ([results](../../ai-orchestrator/evals/README.md#results)). The text below keeps the state before that |
 | Compared with | Master requirements v1.2 through the 193 functional requirements (FRS), 73 non-functional requirements (NFRS), the 28 release gates and the 29 product acceptance criteria |
 | Every requirement | [`COVERAGE_MATRIX.csv`](COVERAGE_MATRIX.csv): state, what exists with file or test, what is missing, backlog item |
 

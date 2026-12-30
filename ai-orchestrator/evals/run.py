@@ -132,6 +132,9 @@ def run_example(
         core.add_evidence(tenant.version, [rid], {"trustLevel": "T2_manual_upload"}, pages=[page])
         for page in example["evidence"]
     ]
+    for record in evidence:
+        # Uploaded now: a document dated after its own upload is rightly doubted.
+        record.created_at = datetime.now(UTC).isoformat(timespec="seconds").replace("+00:00", "Z")
     listening = _Listening(adapter)
     harness = Harness(world, adapter=listening, ledger=BudgetLedger(Budgets(), spend))
     ids = ",".join(e.evidence_id for e in evidence)
