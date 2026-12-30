@@ -82,15 +82,15 @@ def problems(matrix: list[dict[str, str]]) -> list[str]:
                 bad(f"requirement {req} is not in the coverage matrix")
             elif r["status"] == "verified" and coverage[req] != "Met locally":
                 bad(f"is verified, but {req} is {coverage[req]!r}")
-        for ref in re.findall(r"\b(?:UI|CO|DU|EN|AG|PK|PF|KM|GR|IF|IN|FL|TB|SC|AW)-\d{2}\b", r["interfaces"] + r["gap"]):
+        for ref in re.findall(r"\b(?:UI|CO|DU|EN|AG|PK|PF|KM|GR|IF|IN|FL|TB|SC|AW)-\d{2}\b", r["interfaces"] + " " + r["gap"]):
             if ref not in ids:
                 bad(f"refers to {ref}, which has no row")
         for work in parts(r["next"]):
             if work not in known_work:
                 bad(f"{work} is neither a backlog item nor a question in COVERAGE_ASSESSMENT.md")
         done = r["status"] == "verified"
-        if done and not (r["implementation"] and r["verification"] and r["runtime"] != "never"):
-            bad("is verified, but code, test or a run is missing")
+        if done and not (parts(r["implementation"]) and parts(r["verification"]) and r["runtime"] == "local product"):
+            bad("is verified, but code, test or a real run is missing")
         if done == bool(r["gap"]) or done == bool(r["next"]):
             bad("a verified row has no gap and no next step, every other row has both")
         absent = r["status"] in ("missing", "blocked")

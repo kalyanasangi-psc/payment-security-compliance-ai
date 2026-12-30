@@ -16,21 +16,21 @@
 | Group | verified | partial | simulated | scaffold | missing | blocked | Total |
 |---|---|---|---|---|---|---|---|
 | Presentation | 0 | 3 | 0 | 0 | 0 | 0 | 3 |
-| Edge and core | 1 | 2 | 3 | 0 | 1 | 0 | 7 |
+| Edge and core | 0 | 3 | 3 | 0 | 1 | 0 | 7 |
 | Deployment units | 0 | 5 | 1 | 0 | 0 | 0 | 6 |
 | Product engines | 0 | 11 | 1 | 0 | 1 | 0 | 13 |
 | Runtime agents | 0 | 7 | 0 | 0 | 8 | 0 | 15 |
 | Compliance packs | 0 | 0 | 1 | 0 | 0 | 5 | 6 |
-| Pack framework | 1 | 3 | 1 | 0 | 0 | 0 | 5 |
+| Pack framework | 0 | 4 | 1 | 0 | 0 | 0 | 5 |
 | Knowledge and models | 1 | 3 | 0 | 0 | 0 | 0 | 4 |
-| Guardrails | 3 | 1 | 0 | 0 | 0 | 0 | 4 |
-| Interfaces | 2 | 3 | 1 | 0 | 0 | 0 | 6 |
-| Integrations | 0 | 2 | 3 | 0 | 5 | 0 | 10 |
+| Guardrails | 0 | 4 | 0 | 0 | 0 | 0 | 4 |
+| Interfaces | 1 | 4 | 1 | 0 | 0 | 0 | 6 |
+| Integrations | 0 | 3 | 4 | 0 | 3 | 0 | 10 |
 | Data flows | 0 | 5 | 1 | 0 | 0 | 0 | 6 |
 | Trust boundaries | 1 | 4 | 2 | 0 | 0 | 0 | 7 |
-| Security controls | 4 | 7 | 2 | 1 | 0 | 0 | 14 |
+| Security controls | 3 | 8 | 1 | 2 | 0 | 0 | 14 |
 | AWS infrastructure (paused) | 0 | 0 | 0 | 7 | 0 | 0 | 7 |
-| **All** | 13 | 56 | 16 | 8 | 15 | 5 | 113 |
+| **All** | 6 | 64 | 16 | 9 | 13 | 5 | 113 |
 
 | State | Meaning |
 |---|---|
@@ -73,10 +73,10 @@ These changes only carry over what was already decided.
 
 | Element | Deviation | Decision |
 |---|---|---|
-| EN-02, AG-03 | Scope categories of PCI DSS are fixed in the common platform | A1 removes it |
+| EN-02, AG-03, PK-06 | Scope categories of PCI DSS are fixed in the common platform | A1 removes it |
 | DU-05 | The testing service is written in Python, not in Java | Z5 |
 | EN-09 | The original of an upload is deleted, but FR-PROV-03 wants it kept | Z1 |
-| SC-02 | No access by organisation or environment, which FR-IAM-03 names | Z2 |
+| SC-02, KM-02 | No access or search by organisation or environment, which FR-IAM-03 and ADR-0005 name | Z2 |
 
 Z3 (stricter limits for archives) is not a deviation of the architecture, but is open too.
 
@@ -91,5 +91,7 @@ Z3 (stricter limits for archives) is not a deviation of the architecture, but is
 ## 6. How this was made
 
 - From the coverage assessment of the same day, whose findings were checked in the code, and from a comparison of the diagram with the Reference Architecture, HLD, LLD, security architecture and ADRs.
+- **Codex checked all 113 rows against the code on 2026-12-30.** In the first round it agreed with 65 and disputed 48. Most disputes were right: "verified" fell from 13 to 6 elements, two requirements went back to "partly", and backlog item A5 was added.
+- One dispute was not taken over: that the AI looks at applicability before scope (FL-01). LLD §5.3 describes this order.
 - No tests were run for it. The last full run was the one for A2 (PR #107).
 - Rows describe elements, not every class. Finer rows are added when somebody works on them.
