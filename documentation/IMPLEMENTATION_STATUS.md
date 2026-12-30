@@ -172,7 +172,8 @@ Pre-requisites still open: B-03 launch geography (needed for 1.7), ADR-0014 IaC 
 | Tests | Core 1,195, portal 251, Python suites (1 skipped), pack toolkit, `packs`, `lint`, `sast`, `secrets`, `licences`, `docs-check` passed. `make local-check`: 233 checks, with invitation, notes, declaration, sign-off and the plan in the browser. The two small fixes after the last review were made after the full Core run and tested with the affected classes; CI runs everything again. Deliberate faults: 11, all noticed |
 | Security review | `security-reviewer`, round 1: 0 critical, 1 high (results only the AI set counted as decided), 5 medium, 9 low. Round 2: 0 critical, 0 high, 3 medium, 4 low, two of them rests of the first fixes. Codex, two rounds: 7 points. All fixed or decided in ADR-0025, except that two approvals of a trial at the same moment answer the second with an error. Two points of Codex were not taken over: `If-Match` for the sign-off (the checksum takes its place) and an idempotency key for the declaration (a repeatable PUT) |
 | Limits | Invented standards, qualifications, plans and prices. Operators have no web pages. The traceability matrix still shows the state of phase 0 for all requirements. What is not in M9 stands in the roadmap |
-| **Next** | M9 is complete. AI measurement once the owner's key is there; M8 (AWS) when the owner decides |
+| Merged | PR #104, `0490835` |
+| **Next** | M9 is complete. The state of every requirement and the backlog: `review/COVERAGE_ASSESSMENT.md` (2026-12-30). AI measurement once the owner's key is there; M8 (AWS) when the owner decides |
 
 ### Milestone M7 — Security testing, part 2 (running, stopping, results): **Merged 2026-12-30 (PR #102, `dab2756`)**
 
