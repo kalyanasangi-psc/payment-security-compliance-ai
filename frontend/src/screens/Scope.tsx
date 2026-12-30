@@ -132,7 +132,9 @@ function Propose(props: ProposeProps) {
 
 function ProposeForm({ id, before, done, categories }: ProposeProps & { categories: Category[] }) {
   const [component, setComponent] = useState(before?.componentRef ?? "");
-  const [category, setCategory] = useState(before?.category ?? "");
+  // An earlier kind stays chosen only if it still means the same: a standard can reuse its identifier.
+  const same = categories.find((c) => c.categoryId === before?.category && c.label === before.categoryLabel);
+  const [category, setCategory] = useState(same?.categoryId ?? "");
   const [decision, setDecision] = useState<string>(before?.decision ?? "");
   const [why, setWhy] = useState(before?.justification ?? "");
   const kinds = categories.filter((c) => c.decision === decision);

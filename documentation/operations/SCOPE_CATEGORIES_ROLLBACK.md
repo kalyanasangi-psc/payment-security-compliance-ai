@@ -11,13 +11,13 @@ Run this as a database administrator who is not subject to row-level security. I
 
 ```sql
 SET row_security = off;
-SELECT count(*) FROM psc.scope_decision WHERE category IS NULL;
+SELECT count(*) FROM psc.scope_decision WHERE category_of_pack;
 ```
 
 | Result | What to do |
 |---|---|
-| **0** | The earlier program may run on this database |
-| **More than 0** | Do **not** go back. The earlier program cannot create a report for an assessment that has a decision without a category (error 500). Repair the fault in a new version |
+| **0** | The earlier program may run on this database: nobody has decided with the newer one yet |
+| **More than 0** | Do **not** go back. The earlier program cannot report these decisions correctly. Repair the fault in a new version |
 
 Stop the newer program before you count. Otherwise a new decision can arrive after the query.
 
@@ -27,7 +27,8 @@ Stop the newer program before you count. Otherwise a new decision can arrive aft
 
 | Data | Behaviour |
 |---|---|
-| Decisions with a category of a pack, such as `core` | Readable in the screen and in reports, shown as the identifier instead of the label |
+| Decisions with a category of a pack | **Can be named wrongly:** it looks the identifier up in its own word list, so `core` becomes "The platform" in a report |
+| Decisions without a category | **A new report fails** (error 500) |
 | New decisions | It offers and stores its five fixed values again. The database accepts them, and the newer program shows them later with their earlier words |
 | Interrupted AI runs of the newer version | Cannot be resumed; they end as failed. Start a new run |
 | Packs with platform interface 1.1 | Installed versions stay usable. New ones cannot be installed |
@@ -37,7 +38,7 @@ Stop the newer program before you count. Otherwise a new decision can arrive aft
 On 2026-12-31 the program of `129ab32` (before A1) ran with V41 added:
 
 - `ReportsTest`, `AssessmentWorkViewsTest`, `AssessmentLifecycleTest` and `CustomerChatTest` passed.
-- With a decision of the category `core`, the list (200) and a new report (201) worked.
+- With a decision of the category `core`, a new report was created (201) but called the kind "The platform".
 - With a decision without a category, the list worked (200) and a new report failed (500).
 
 The last two points came from a test written only for this check in a separate copy. In the repository, `ScopeCategoriesTest.theDatabaseNeverLetsACategoryChange` covers the query, the error for the platform's own role and the protection of the values.

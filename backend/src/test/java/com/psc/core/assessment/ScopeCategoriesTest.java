@@ -394,10 +394,10 @@ class ScopeCategoriesTest extends IntegrationTest {
         .hasMessageContaining("scope_decision_category_check");
     assertThatThrownBy(() -> earlierDecision("b", null, "in"))
         .hasMessageContaining("scope_decision_category_check");
-    // What the rollback guide asks for: decisions an earlier program cannot put into a report.
+    // What the rollback guide asks for: decisions an earlier program cannot report correctly.
     assertThat(
             Fixtures.count(
-                "SELECT count(*) FROM psc.scope_decision WHERE category IS NULL"
+                "SELECT count(*) FROM psc.scope_decision WHERE category_of_pack"
                     + " AND tenant_id = ?",
                 world.tenant.id()))
         .isEqualTo(1);
@@ -406,7 +406,7 @@ class ScopeCategoriesTest extends IntegrationTest {
         var s = c.createStatement()) {
       s.execute("SET row_security = off");
       assertThatThrownBy(() ->
-              s.executeQuery("SELECT count(*) FROM psc.scope_decision WHERE category IS NULL"))
+              s.executeQuery("SELECT count(*) FROM psc.scope_decision WHERE category_of_pack"))
           .hasMessageContaining("row-level security");
     }
   }

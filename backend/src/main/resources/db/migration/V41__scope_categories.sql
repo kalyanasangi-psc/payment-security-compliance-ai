@@ -6,9 +6,10 @@
 --   * A category has the form of an identifier, or there is none: the pack declares none for the decision.
 --   * A decision keeps its category for ever, also "none" (the earlier trigger did not see a change from or to null).
 --
--- Rollback (forward-only): an earlier program runs with this file. Its reports fail for a decision without a category,
--- so going back is safe only while this returns 0, asked by an administrator outside row-level security:
---   SET row_security = off; SELECT count(*) FROM psc.scope_decision WHERE category IS NULL;
+-- Rollback (forward-only): an earlier program runs with this file, but its reports fail for a decision without a
+-- category and can name a category of a pack wrongly. So going back is safe only while this returns 0, asked by an
+-- administrator outside row-level security:
+--   SET row_security = off; SELECT count(*) FROM psc.scope_decision WHERE category_of_pack;
 -- Otherwise the fault is repaired in a new version. Decisions are never rewritten
 -- (documentation/operations/SCOPE_CATEGORIES_ROLLBACK.md).
 

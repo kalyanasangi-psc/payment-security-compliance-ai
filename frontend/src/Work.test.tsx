@@ -195,6 +195,17 @@ describe("the scope", () => {
     expect(screen.getByLabelText<HTMLSelectElement>("Kind").value).toBe("");
   });
 
+  it("does not choose a kind that means something else now", async () => {
+    const earlier = { ...OUT, category: "till", categoryLabel: "An earlier word", decision: "in", approvalState: "not_required", reviewId: null };
+    core("compliance_manager", { ...inState("scoping"), [`GET ${PROPOSE}`]: { json: [earlier] }, [KINDS]: DECLARED });
+    open(`${BASE}/scope`);
+    fireEvent.click(await screen.findByRole("button", { name: "Decide again on marketing-site" }));
+    await waitFor(() => {
+      expect(screen.getByLabelText<HTMLInputElement>("Component").value).toBe("marketing-site");
+    });
+    expect(screen.getByLabelText<HTMLSelectElement>("Kind").value).toBe("");
+  });
+
   it("asks for no kind where the standard has none, and still reads earlier decisions", async () => {
     const earlier = { ...OUT, category: "cde", categoryLabel: "An earlier word", decision: "in", approvalState: "not_required", reviewId: null };
     const none = { ...earlier, scopeDecisionId: "s-3", componentRef: "wiki", category: null, categoryLabel: null };

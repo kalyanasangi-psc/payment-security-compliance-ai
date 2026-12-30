@@ -137,4 +137,4 @@ The common platform had five fixed kinds of components, taken from PCI DSS. Now 
 
 **Consequence.** For a pack version that has no category for exclusions, such as `sds-1` 0.7.0, the AI can no longer propose an exclusion. A person can.
 
-**Rollback.** See [`SCOPE_CATEGORIES_ROLLBACK.md`](../operations/SCOPE_CATEGORIES_ROLLBACK.md).
+**Rollback.** Going back is safe only before the first decision with a category of a pack, or without one, is stored. See [`SCOPE_CATEGORIES_ROLLBACK.md`](../operations/SCOPE_CATEGORIES_ROLLBACK.md).
