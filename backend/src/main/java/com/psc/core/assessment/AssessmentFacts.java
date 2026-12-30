@@ -29,15 +29,39 @@ public interface AssessmentFacts {
   /**
    * A scope decision that counts; {@code approvalState} as in the API contract.
    *
-   * @param categoryLabel null when it has no category
+   * @param category the stored identifier, null when it has none
+   * @param categoryLabel its words, null when it has none
    */
   record ScopeDecision(
       String componentRef,
+      String category,
       String categoryLabel,
       String decision,
       String justification,
       String approvalState,
-      String source) {}
+      String source) {
+
+    /**
+     * What the fingerprint of a report covers. Its form must never change: stored fingerprints were
+     * made with it, and another form would make every earlier report look outdated and refuse its
+     * sign-off. The label is not part of it, since it is no result.
+     */
+    public String fingerprint() {
+      return "ScopeDecision[componentRef="
+          + componentRef
+          + ", category="
+          + category
+          + ", decision="
+          + decision
+          + ", justification="
+          + justification
+          + ", approvalState="
+          + approvalState
+          + ", source="
+          + source
+          + "]";
+    }
+  }
 
   Optional<Facts> facts(UUID versionId);
 }

@@ -117,7 +117,7 @@ class ReportBuilder {
         .facts(versionId)
         .orElseThrow()
         .scope()
-        .forEach(s -> all.append('\n').append(s.toString()));
+        .forEach(s -> all.append('\n').append(s.fingerprint()));
     evidence.accepted(versionId).stream()
         .map(e -> e.requirementId() + ":" + e.evidenceId() + ":" + e.evidenceVersion() + e.read())
         .sorted()

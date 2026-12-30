@@ -84,4 +84,15 @@ class ScopeCategoryChoiceTest {
     assertThat(ScopeCategoryLabels.of("core", true, Map.of())).isEqualTo("core");
     assertThat(ScopeCategoryLabels.of(null, true, Map.of("core", "Core system"))).isNull();
   }
+
+  @Test
+  void theFingerprintOfAScopeDecisionKeepsTheFormOfEarlierReports() {
+    assertThat(
+            new com.psc.core.assessment.AssessmentFacts.ScopeDecision(
+                    "a-vault", "cde", "Any label", "in", "Written earlier", "not_required", "human")
+                .fingerprint())
+        .isEqualTo(
+            "ScopeDecision[componentRef=a-vault, category=cde, decision=in,"
+                + " justification=Written earlier, approvalState=not_required, source=human]");
+  }
 }

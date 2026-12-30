@@ -43,6 +43,7 @@ class AssessmentFactsService implements AssessmentFacts, AssessmentDirectory {
                   .map(s ->
                       new ScopeDecision(
                           s.componentRef(),
+                          s.category(),
                           ScopeCategoryLabels.of(s, labels),
                           s.decision(),
                           s.justification(),
