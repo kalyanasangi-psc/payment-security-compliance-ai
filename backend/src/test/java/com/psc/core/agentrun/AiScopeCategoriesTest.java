@@ -102,6 +102,10 @@ class AiScopeCategoriesTest extends ToolListenerIntegrationTest {
     run = AgentToolSupport.start(runtime, world.manager, assessment, "scoping_applicability", null);
   }
 
+  private static ObjectNode label(String text) {
+    return tools.jackson.databind.node.JsonNodeFactory.instance.objectNode().put("en", text);
+  }
+
   /** As the first sample pack declared them up to version 0.7.0. */
   private static void earlier(ArrayNode categories) {
     categories.remove(2);
@@ -208,8 +212,14 @@ class AiScopeCategoriesTest extends ToolListenerIntegrationTest {
     world(c -> {
       ((ObjectNode) c.get(0)).remove("defaultFor");
       ((ObjectNode) c.get(2)).remove("defaultFor");
-      c.add(((ObjectNode) c.get(0).deepCopy()).put("categoryId", "second"));
-      c.add(((ObjectNode) c.get(2).deepCopy()).put("categoryId", "far"));
+      c.add(
+          ((ObjectNode) c.get(0).deepCopy())
+              .put("categoryId", "second")
+              .set("label", label("Second system")));
+      c.add(
+          ((ObjectNode) c.get(2).deepCopy())
+              .put("categoryId", "far")
+              .set("label", label("Far away")));
     });
     undecided("shop", "in");
     undecided("wiki", "out");

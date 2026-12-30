@@ -8,6 +8,7 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import tools.jackson.databind.JsonNode;
@@ -81,14 +82,21 @@ public final class PackValidator {
     return issues;
   }
 
-  /** One id, one default per decision, and a default only for the decision its category allows. */
+  /**
+   * One id and one name, one default per decision, and a default only for the decision its category
+   * allows.
+   */
   private static void checkScopeCategories(JsonNode manifest, List<Issue> issues) {
     Set<String> ids = new HashSet<>();
+    Set<String> names = new HashSet<>();
     Set<String> defaults = new HashSet<>();
     for (JsonNode c : manifest.path("contents").path("scopeCategories")) {
       String id = c.path("categoryId").asString("");
       if (!ids.add(id)) {
         issues.add(scopeCategory(id, "is listed twice"));
+      } else if (!names.add(
+          c.path("label").path("en").asString(id).strip().toLowerCase(Locale.ROOT))) {
+        issues.add(scopeCategory(id, "has the name of another one"));
       }
       String decision = c.path("defaultFor").asString("");
       if (decision.isEmpty()) {

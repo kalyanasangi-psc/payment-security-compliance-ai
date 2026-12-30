@@ -576,6 +576,13 @@ class PackValidatorTest {
           assertThat(i.code()).isEqualTo("SCOPE_CATEGORY");
           assertThat(i.message()).contains("listed twice");
         });
+    assertThat(
+            withCategories(all ->
+                category(all, 1)
+                    .putObject("label")
+                    .put("en", category(all, 0).path("label").path("en").asString() + " ")))
+        .singleElement()
+        .satisfies(i -> assertThat(i.message()).contains("name of another one"));
     assertThat(withCategories(all -> category(all, 1).put("defaultFor", "in")))
         .singleElement()
         .satisfies(i -> assertThat(i.message()).contains("second default for 'in'"));

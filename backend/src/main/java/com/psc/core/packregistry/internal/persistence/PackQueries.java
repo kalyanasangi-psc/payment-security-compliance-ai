@@ -7,6 +7,7 @@ import com.psc.pack.validate.ScopeCategories;
 import java.time.OffsetDateTime;
 import java.util.HashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
@@ -260,21 +261,43 @@ public class PackQueries {
   }
 
   public List<PackCatalogue.ScopeCategory> scopeCategories(UUID packVersionId) {
-    return artefacts(packVersionId, "pack-manifest")
-        .getFirst()
-        .path("contents")
-        .path("scopeCategories")
-        .valueStream()
-        .map(c -> {
-          String inScope = c.path("inScope").asString("");
-          return new PackCatalogue.ScopeCategory(
-              c.path("categoryId").asString(),
-              c.path("label").path("en").asString(c.path("categoryId").asString()),
-              ScopeCategories.decision(inScope),
-              Set.of("yes", "no").contains(inScope),
-              c.has("defaultFor"));
-        })
+    return named(
+        artefacts(packVersionId, "pack-manifest")
+            .getFirst()
+            .path("contents")
+            .path("scopeCategories")
+            .valueStream()
+            .map(c -> {
+              String inScope = c.path("inScope").asString("");
+              return new PackCatalogue.ScopeCategory(
+                  c.path("categoryId").asString(),
+                  c.path("label").path("en").asString(c.path("categoryId").asString()),
+                  ScopeCategories.decision(inScope),
+                  Set.of("yes", "no").contains(inScope),
+                  c.has("defaultFor"));
+            })
+            .toList());
+  }
+
+  /**
+   * A pack from before the SDK checked it may give two the same name: then the id tells them apart.
+   */
+  static List<PackCatalogue.ScopeCategory> named(List<PackCatalogue.ScopeCategory> all) {
+    return all.stream()
+        .map(c ->
+            all.stream().filter(o -> name(o).equals(name(c))).count() == 1
+                ? c
+                : new PackCatalogue.ScopeCategory(
+                    c.categoryId(),
+                    c.label() + " (" + c.categoryId() + ")",
+                    c.decision(),
+                    c.exact(),
+                    c.byDefault()))
         .toList();
+  }
+
+  private static String name(PackCatalogue.ScopeCategory category) {
+    return category.label().strip().toLowerCase(Locale.ROOT);
   }
 
   public PackCatalogue.ReportBasis reportBasis(UUID packVersionId) {
