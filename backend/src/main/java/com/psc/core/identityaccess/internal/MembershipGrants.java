@@ -126,7 +126,7 @@ class MembershipGrants {
   Map<String, Object> grant(Grant grant, JsonNode raw, String stepUp) {
     Scopes.requireTenantWide();
     UUID admin = currentUser();
-    StoredText.require(grant.email());
+    StoredText.requireDetail(grant.email());
     String email = grant.email().toLowerCase(Locale.ROOT);
     if (identities.currentUserEmail(admin).map(email::equals).orElse(false)) {
       throw ApiException.forbidden("SELF_GRANT", "You cannot grant a membership to yourself");

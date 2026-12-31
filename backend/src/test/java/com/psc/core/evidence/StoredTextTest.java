@@ -167,32 +167,12 @@ class StoredTextTest extends IntegrationTest {
                     admin.browser(), "grantMembership", "memberships", chance, "{}")
                 .statusCode())
         .isEqualTo(201);
+    String invited = invitation("person-" + chance + "@example.test");
+    assertThat(grant(admin, invited).statusCode()).isEqualTo(201);
     refused(
         Passkey.challengeResponse(admin.browser(), "grantMembership", "memberships", card, "{}"));
     refused(Passkey.challengeResponse(admin.browser(), "grantMembership", card, "new", "{}"));
-    String grant =
-        json(
-            Map.of(
-                "email",
-                card + "@example.test",
-                "kind",
-                "member",
-                "roles",
-                List.of("readonly_auditor"),
-                "validTo",
-                java.time.Instant.now().plusSeconds(86_400).toString()));
-    refused(
-        admin
-            .browser()
-            .post(
-                "/api/v1/memberships",
-                grant,
-                Map.of(
-                    "X-Step-Up-Assertion",
-                    admin
-                        .key()
-                        .approve(
-                            admin.browser(), "grantMembership", "memberships", "new", grant))));
+    refused(grant(admin, invitation(card + "@example.test")));
     String id = world.createAssessment(world.manager);
     ObjectNode body =
         (ObjectNode)
@@ -200,6 +180,27 @@ class StoredTextTest extends IntegrationTest {
     body.put("contentType", "application/" + card);
     refused(world.manager.browser().post("/api/v1/evidence/uploads", body.toString()));
     nothingKept(output);
+  }
+
+  private static String invitation(String email) {
+    return json(
+        Map.of(
+            "email",
+            email,
+            "kind",
+            "member",
+            "roles",
+            List.of("readonly_auditor"),
+            "validTo",
+            java.time.Instant.now().plusSeconds(86_400).toString()));
+  }
+
+  private static HttpResponse<String> grant(Actor admin, String body) {
+    String assertion =
+        admin.key().approve(admin.browser(), "grantMembership", "memberships", "new", body);
+    return admin
+        .browser()
+        .post("/api/v1/memberships", body, Map.of("X-Step-Up-Assertion", assertion));
   }
 
   @Test

@@ -41,6 +41,7 @@
 | Codex, ninth round | Two findings, both fixed: a card number spread over the lines of a list in a report; text behind a complete long secret stays |
 | Codex, tenth round | Two findings, both fixed: "PIN changed to ..." counts as given; a question that was not delivered is no refusal |
 | Codex, eleventh round | Two findings. Fixed: the web check also offers Ed25519 and other modern signatures. Not changed, again: "PIN 2026" in reasons (see sixth round) |
+| Found by CI | An e-mail address with a random identifier was refused if its digits looked like a card number by chance (1 in 570). Fixed: identifiers pass there, too, and a test holds one such case |
 | Known limit | The web check does not know endings of two parts: `*.co.uk` counts as one website |
 | No change of | Database structure, stored texts, finished reports, rights, dependencies |
 | Database | V42 changes one row of the tool catalogue: the version of the web check. The approved plan said "no database change"; without this row the test service would refuse every result of 1.1.0. For the product owner to confirm with the merge |
