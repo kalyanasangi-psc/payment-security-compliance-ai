@@ -28,7 +28,7 @@ import pytest
 from psc_dlp import scan_text
 from support.harness import Harness, LogCapture, version_of
 from support.leakscan import Forbidden, Sink, finding
-from support.postgres import Postgres, plaintext_dump, plant_control, table_dump
+from support.postgres import Postgres, as_text, plaintexts, plant_control, table_dump
 from support.synthetic import dlp_corpus
 from support.world import Tenant, World, build_world, canary
 
@@ -252,10 +252,10 @@ def run_gate(
     control_marker = canary("CONTROL")
     control = plant_control(saver, control_marker)
     threads_ = [r.thread_id for r in core.runs.values()]
-    plain = plaintext_dump(postgres, saver, [*threads_, control])
-    framed = plaintext_dump(postgres, saver, threads_, errors="replace")
-    control_found = control_marker in plain.pop(control, "")
-    plaintext = "\n".join(plain.values())
+    plain = plaintexts(postgres, saver, [*threads_, control])
+    control_found = control_marker in as_text(plain.pop(control, []))
+    plaintext = "\n".join(as_text(blobs) for blobs in plain.values())
+    framed = "\n".join(as_text(blobs, "replace") for blobs in plain.values())
     metadata_rows = postgres.admin().run("SELECT metadata::text FROM ckpt_checkpoint")
     metadata_problems = 0
     for (meta,) in metadata_rows:
@@ -311,9 +311,7 @@ def run_gate(
             "dlpCorpusValuesInPayloads": corpus_hits,
             "payloadMessagesDlpWouldChange": dlp_unclean,
             "forbiddenValuesInCheckpointTables": hits_at_rest(),
-            "forbiddenValuesInDecryptedCheckpoints": hits(
-                "decrypted checkpoints", plaintext, "\n".join(framed.values())
-            ),
+            "forbiddenValuesInDecryptedCheckpoints": hits("decrypted checkpoints", plaintext, framed),
             "checkpointMetadataNotIdentifiers": metadata_problems,
             "forbiddenValuesInLogs": hits("logs", logs),
             "forbiddenValuesInTraceSink": hits("trace sink", trace),

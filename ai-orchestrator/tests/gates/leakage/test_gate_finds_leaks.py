@@ -149,12 +149,20 @@ def test_only_these_corpus_values_are_searched_differently() -> None:
 
 @pytest.fixture
 def tables(postgres: Postgres) -> Iterator[Undo]:
-    """Statements that take a planted leak out again: all tests share one database."""
+    """Statements that take a planted leak out again. All tests share one database, so the runs of
+    this test go, too: no later test, above all not the gate itself, searches them again."""
+    created = {"ckpt_thread": "thread_id", "ckpt_tenant_key": "tenant_id"}  # the rest cascades
+    admin = postgres.admin()
+    before = {t: {r[0] for r in admin.run(f"SELECT {c} FROM {t}")} for t, c in created.items()}  # noqa: S608
     undo: Undo = []
     yield undo
-    admin = postgres.admin()
     for statement, values in undo:
         admin.run(statement, **values)
+    for table, column in created.items():
+        for (key,) in admin.run(f"SELECT DISTINCT {column} FROM {table}"):  # noqa: S608 - names above
+            if key not in before[table]:
+                admin.run(f"DELETE FROM {table} WHERE {column} = :k", k=key)  # noqa: S608 - names above
+    assert before == {t: {r[0] for r in admin.run(f"SELECT {c} FROM {t}")} for t, c in created.items()}  # noqa: S608
     admin.close()
 
 

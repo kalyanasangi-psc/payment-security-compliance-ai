@@ -31,6 +31,7 @@
 | Codex, second round | One finding, fixed: planted log lines go only to the gate's own capture, not to the output of the test run |
 | Codex, third round | Two findings, both fixed: channel versions with few digits or an exponent were not recognised; impossible dates counted as times |
 | Codex, fourth round | One finding, fixed: a channel version before a full stop was not recognised |
+| Codex, fifth round | No gap in the search. Two findings on the tests, both fixed: each planted run is removed again, so the gate does not search it later; states are decrypted once, not twice |
 | Known limit | A PIN attached without any separator to a channel version whose random number is below 0.001 and unusually short can be taken for a part of it: once in 400,000 constructed cases, never in 2,000,000 real random numbers. In a stored state a separator always stands between two values |
 | A5 | **Closed.** What is left, all low, is backlog item A6 |
 

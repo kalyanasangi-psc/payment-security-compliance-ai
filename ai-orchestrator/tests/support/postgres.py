@@ -147,21 +147,21 @@ def thread_ids(db: Postgres) -> list[str]:
         admin.close()
 
 
-def plaintext_dump(
-    db: Postgres, saver: object, threads: list[str], *, errors: str = "ignore"
-) -> dict[str, str]:
+def plaintexts(db: Postgres, saver: object, threads: list[str]) -> dict[str, list[bytes]]:
     """Every checkpoint, its metadata and every pending write of the given threads (those whose
     keys this saver holds; the session database is shared), decrypted through the saver and
-    serialised: the at-rest scan must look at plaintext, not only at ciphertext. ``errors`` as for
-    ``bytes.decode``: with "replace", what separates two values stays visible."""
-    out: dict[str, str] = {}
+    serialised: the at-rest scan must look at plaintext, not only at ciphertext."""
     present = set(thread_ids(db))
-    for thread in threads:
-        if thread not in present:
-            continue
-        blobs = saver.plaintexts(thread)  # type: ignore[attr-defined]
-        out[thread] = "\n".join(b.decode("utf-8", errors) for b in blobs)
-    return out
+    return {t: list(saver.plaintexts(t)) for t in threads if t in present}  # type: ignore[attr-defined]
+
+
+def as_text(blobs: list[bytes], errors: str = "ignore") -> str:
+    """``errors`` as for ``bytes.decode``: "replace" keeps what separates two values visible."""
+    return "\n".join(b.decode("utf-8", errors) for b in blobs)
+
+
+def plaintext_dump(db: Postgres, saver: object, threads: list[str]) -> dict[str, str]:
+    return {t: as_text(blobs) for t, blobs in plaintexts(db, saver, threads).items()}
 
 
 def plant_control(saver: object, marker: str) -> str:
