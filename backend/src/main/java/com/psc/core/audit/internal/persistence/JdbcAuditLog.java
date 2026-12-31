@@ -96,7 +96,7 @@ class JdbcAuditLog implements AuditLog {
         .param("a", action)
         .param("o", outcome.code())
         .param("st", subjectType)
-        .param("si", subjectId)
+        .param("si", subjectId == null ? null : DlpRuleset.packaged().storableDetail(subjectId))
         .param("c", CorrelationId.current())
         .param("d", toJson(details))
         .update();

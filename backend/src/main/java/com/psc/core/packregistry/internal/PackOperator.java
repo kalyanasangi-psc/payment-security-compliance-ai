@@ -514,6 +514,11 @@ public final class PackOperator {
               !description.isBlank() && description.length() <= 4000,
               "INVALID_INPUT",
               "invalid description");
+          require(
+              !DlpRuleset.packaged().prohibited(description)
+                  && affectedRequirementIds.stream().noneMatch(DlpRuleset.packaged()::prohibited),
+              "INVALID_INPUT",
+              "a text contains data that must not be stored");
           var version =
               store
                   .version(packId, packVersion)

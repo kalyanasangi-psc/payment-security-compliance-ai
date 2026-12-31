@@ -13,6 +13,7 @@ import java.util.TreeMap;
 import java.util.TreeSet;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
+import java.util.stream.Stream;
 import org.junit.jupiter.api.Test;
 import tools.jackson.databind.JsonNode;
 
@@ -136,18 +137,35 @@ class TextFieldsTest {
 
     notText("encrypted before it is stored and never returned", "createConnection.credential");
     notText("searched for, not stored", "searchEvidence.query", "searchKnowledge.query");
-    notText("only its fingerprint and length are recorded", "emergencyStopTenantTesting.reason");
+    tested(
+        "evidence.SecurityTestPlanTest",
+        "theReasonOfAnEmergencyStopLeavesNoChecksumOfACardNumber",
+        "emergencyStopTenantTesting.reason");
+    tested(
+        "evidence.StoredTextTest",
+        "namesOfThingsAreCheckedToo",
+        "createStepUpChallenge.resourceType",
+        "createStepUpChallenge.resourceId",
+        "createUpload.contentType",
+        "grantMembership.email");
+    tested(
+        "admin.AdminOperationsTest",
+        "nothingOperatorsTypeKeepsCardDataOrSecrets",
+        "adminCreateStepUpChallenge.resourceType",
+        "adminCreateStepUpChallenge.resourceId",
+        "adminRaisePackAdvisory.affectedRequirementIds[]",
+        "adminProvisionTenant.verifiedDomains[]",
+        "adminProvisionTenant.firstAdminEmail",
+        "adminProvisionTenant.idp.idpKey",
+        "adminProvisionTenant.idp.issuer",
+        "adminRequestIdpDomainsChange.idpKey",
+        "adminRequestIdpDomainsChange.verifiedDomains[]");
     notText(
         "one of the platform's own values, compared exactly",
         "createStepUpChallenge.action",
-        "createStepUpChallenge.resourceType",
-        "createStepUpChallenge.resourceId",
         "adminCreateStepUpChallenge.action",
-        "adminCreateStepUpChallenge.resourceType",
-        "adminCreateStepUpChallenge.resourceId",
         "grantMembership.roles[]",
         "proposeRequirementStatus.proposedValue",
-        "createUpload.contentType",
         "saveCollectionPlan.capability");
     notText(
         "must name something that exists: a pack, a requirement, a test or a permitted target",
@@ -165,12 +183,9 @@ class TextFieldsTest {
         "startSecurityTest.testId",
         "adminRequestPackInstall.packId",
         "adminRequestPackInstall.packVersion",
-        "adminRaisePackAdvisory.affectedRequirementIds[]",
-        "adminRecordAssessorVerification.packId");
-    notText(
-        "a domain name, checked against its form",
-        "adminProvisionTenant.verifiedDomains[]",
-        "adminRequestIdpDomainsChange.verifiedDomains[]");
+        "adminAssignPlan.planId",
+        "adminRecordAssessorVerification.packId",
+        "proposeScopeDecision.category");
   }
 
   @Test
@@ -205,7 +220,7 @@ class TextFieldsTest {
     }
   }
 
-  /** Two calls keep the text without the value instead of refusing it. */
+  /** The chat keeps the text without the value, and an emergency stop always stops. */
   @Test
   void theContractSaysThatATextCanBeRefused() {
     Set<String> silent = new TreeSet<>();
@@ -219,7 +234,7 @@ class TextFieldsTest {
                 silent.add(id);
               }
             }));
-    assertThat(silent).isSubsetOf("createUpload", "postChatMessage");
+    assertThat(silent).isSubsetOf("emergencyStopTenantTesting", "postChatMessage");
   }
 
   private static String operation(String field) {
@@ -253,6 +268,19 @@ class TextFieldsTest {
     return current;
   }
 
+  private static boolean canHoldACardNumber(JsonNode s) {
+    if (!s.has("pattern")) {
+      return true;
+    }
+    Pattern form = Pattern.compile(s.path("pattern").asString());
+    String card = "4111111111111111";
+    return s.path("maxLength").asInt(1000) >= card.length()
+        && Stream.of("", "a", "a-", "a/", "https://a.example/", "a@", "sds:")
+            .flatMap(
+                front -> Stream.of("", ".example", "@a.example").map(end -> front + card + end))
+            .anyMatch(text -> form.matcher(text).find());
+  }
+
   private static void collect(JsonNode schema, String path, int depth, Set<String> found) {
     JsonNode s = resolved(schema);
     if (depth > 6) {
@@ -263,10 +291,10 @@ class TextFieldsTest {
             ? s.path("type").valueStream().map(JsonNode::asString).collect(Collectors.toSet())
             : Set.of(s.path("type").asString(""));
     if (types.contains("string")
-        && !s.has("format")
+        && !Set.of("uuid", "date", "date-time").contains(s.path("format").asString(""))
         && !s.has("enum")
         && !s.has("const")
-        && !s.has("pattern")) {
+        && canHoldACardNumber(s)) {
       found.add(path);
     }
     s.path("properties")

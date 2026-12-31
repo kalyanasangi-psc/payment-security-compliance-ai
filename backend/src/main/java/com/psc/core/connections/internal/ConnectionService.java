@@ -232,7 +232,9 @@ class ConnectionService {
                     "code",
                     "UNKNOWN_REQUIREMENT",
                     "message",
-                    "Requirement " + id + " is not assessed in this assessment version"))
+                    "Requirement "
+                        + DlpRuleset.packaged().storable(id)
+                        + " is not assessed in this assessment version"))
             .toList();
     if (!unknown.isEmpty()) {
       throw ApiException.rejected("Unknown requirements", unknown);

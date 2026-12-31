@@ -11,6 +11,8 @@ import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.regex.PatternSyntaxException;
+import java.util.stream.Collectors;
+import java.util.stream.Stream;
 import tools.jackson.core.JacksonException;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
@@ -90,13 +92,12 @@ public final class DlpRuleset {
               Pattern.compile(
                   "(?i)\\b(?:password|passphrase|passcode|passwort|secret)\\b[ \\t]{1,4}"
                       + "(?:(?:is|was|now|still)[ \\t:=]{1,4}){1,3}[\"']?"
-                      + "(?!(?:aes|sha|rsa|hmac|pbkdf|bcrypt|scrypt|argon|md|tls|des|3des|base)"
-                      + "(?:[-_/]?[0-9]{1,4}){0,2}(?:-[a-z]{2,12})?(?:[\\s.,;:)\"']|$))"
+                      + "(?!(?:sha-?(?:1|224|256|384|512)|sha3-(?:224|256|384|512)"
+                      + "|aes-?(?:128|192|256)(?:-(?:gcm|cbc|ctr|ccm|xts))?|rsa-?(?:2048|3072|4096)"
+                      + "|hmac-sha-?(?:1|256|384|512)|pbkdf2|argon2(?:id|i|d)?|md5|3des|base-?64"
+                      + "|tls-?1\\.[0-3])(?:[\\s.,;:)\"']|$))"
                       + "(?=[^\\s]{0,255}[0-9!@#$%^&*+=])([^\\s\"',;<>]{4,256})"),
               1));
-
-  /** The marks this class leaves behind; what is inside one was removed already. */
-  private static final Pattern MARKER = Pattern.compile("\\[REDACTED:[a-z0-9_]{1,40}]");
 
   /** An identifier (UUID) or a SHA-256 value as the platform writes them. */
   private static final Pattern IDENTIFIER =
@@ -120,9 +121,23 @@ public final class DlpRuleset {
   private final String version;
   private final List<ScrubRule> scrubRules;
 
+  /**
+   * The marks this class leaves behind; what is inside one was removed already. Only the exact
+   * categories: anything else in such brackets is read like any other text.
+   */
+  private final Pattern marker;
+
   private DlpRuleset(String version, List<ScrubRule> scrubRules) {
     this.version = version;
     this.scrubRules = scrubRules;
+    this.marker =
+        Pattern.compile(
+            Stream.concat(
+                    Stream.of("pin", "password", "secret"),
+                    scrubRules.stream().map(ScrubRule::category))
+                .distinct()
+                .map(Pattern::quote)
+                .collect(Collectors.joining("|", "\\[REDACTED:(?:", ")]")));
   }
 
   private static volatile DlpRuleset packaged;
@@ -228,15 +243,24 @@ public final class DlpRuleset {
    * people see it, and with URL escapes and character references resolved.
    */
   public boolean prohibited(String text) {
-    if (found(normalise(text))) {
+    return prohibited(text, false);
+  }
+
+  /** The same for a name or key of a thing, which may hold an identifier or fingerprint. */
+  public boolean prohibitedDetail(String text) {
+    return prohibited(text, true);
+  }
+
+  private boolean prohibited(String text, boolean keepIdentifiers) {
+    if (found(normalise(text), keepIdentifiers)) {
       return true;
     }
     String visible = VisibleText.of(text);
-    if (!visible.equals(text) && found(normalise(visible))) {
+    if (!visible.equals(text) && found(normalise(visible), keepIdentifiers)) {
       return true;
     }
     String decoded = EncodedText.decoded(visible);
-    return !decoded.equals(visible) && found(normalise(decoded));
+    return !decoded.equals(visible) && found(normalise(decoded), keepIdentifiers);
   }
 
   /**
@@ -244,15 +268,22 @@ public final class DlpRuleset {
    * replaced by {@code [REDACTED:<category>]}. For names nobody can be asked to change.
    */
   public String storable(String text) {
+    return storable(text, false);
+  }
+
+  private String storable(String text, boolean keepIdentifiers) {
     String current = text;
     for (int pass = 0; pass < MAX_PASSES; pass++) {
-      if (!prohibited(current)) {
+      if (!prohibited(current, keepIdentifiers)) {
         return current;
       }
       String visible = normalise(VisibleText.of(current));
-      current = withoutFound(found(visible) ? visible : normalise(EncodedText.decoded(visible)));
+      current =
+          withoutFound(
+              found(visible, keepIdentifiers) ? visible : normalise(EncodedText.decoded(visible)),
+              keepIdentifiers);
     }
-    return prohibited(current) ? "[REDACTED:secret]" : current;
+    return prohibited(current, keepIdentifiers) ? "[REDACTED:secret]" : current;
   }
 
   /**
@@ -261,16 +292,11 @@ public final class DlpRuleset {
    * everything beside an identifier are replaced as in {@link #storable}.
    */
   public String storableDetail(String text) {
-    String kept = withoutFound(normalise(VisibleText.of(text)), true);
-    return kept.equals(normalise(VisibleText.of(text))) ? text : kept;
+    return storable(text, true);
   }
 
-  private boolean found(String text) {
-    return !withoutFound(text).equals(text);
-  }
-
-  private String withoutFound(String text) {
-    return withoutFound(text, false);
+  private boolean found(String text, boolean keepIdentifiers) {
+    return !withoutFound(text, keepIdentifiers).equals(text);
   }
 
   private String withoutFound(String text, boolean keepIdentifiers) {
@@ -285,10 +311,10 @@ public final class DlpRuleset {
   }
 
   /** One rule as the Python engine applies it: confirmed, in its context, outside of a mark. */
-  private static String applyExactly(ScrubRule rule, String text, boolean keepIdentifiers) {
+  private String applyExactly(ScrubRule rule, String text, boolean keepIdentifiers) {
     boolean chipData = "emv_tlv".equals(rule.validator());
     Matcher m = rule.pattern().matcher(text);
-    Matcher marks = MARKER.matcher(text);
+    Matcher marks = marker.matcher(text);
     Matcher identifiers = keepIdentifiers ? IDENTIFIER.matcher(text) : null;
     StringBuilder out = null;
     int position = 0;

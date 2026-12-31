@@ -49,6 +49,10 @@ import tools.jackson.databind.json.JsonMapper;
 @Service
 public class CredentialService {
 
+  /** The names of the standard (WebAuthn, AuthenticatorTransport); a browser could send others. */
+  private static final Set<String> TRANSPORTS =
+      Set.of("usb", "nfc", "ble", "smart-card", "hybrid", "internal");
+
   /** How a registration is allowed. */
   public enum Path {
     FIRST,
@@ -170,7 +174,10 @@ public class CredentialService {
         authenticator.isFlagBE(),
         authenticator.isFlagBS(),
         attested.getAaguid() == null ? null : attested.getAaguid().getValue(),
-        transports.stream().map(AuthenticatorTransport::getValue).toList(),
+        transports.stream()
+            .map(AuthenticatorTransport::getValue)
+            .filter(TRANSPORTS::contains)
+            .toList(),
         label);
     if (path == Path.RECOVERY) {
       recoveries

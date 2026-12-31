@@ -40,7 +40,12 @@
     "signing_salt: {random}",
     "tag 5A08{pan}5F2403281231",
     "tag 5A 08 41 11 11 11 11 11 11 11 5F 24 03 28 12 31",
-    "0100440000000000000016{pan}000000"
+    "0100440000000000000016{pan}000000",
+    "[REDACTED:{pan}]",
+    "PIN&colon; 4821",
+    "DB_PASSWORD&equals;{password}",
+    "4111&nbsp1111&nbsp1111&nbsp1111",
+    "&#x00000034;111 1111 1111 1111"
   ],
   "harmless": [
     "",
@@ -70,6 +75,8 @@
     "my PIN is now 4821",
     "The PINs are 4821 and 5930",
     "the password is {password}",
-    "Our secret was still: {password}"
+    "Our secret was still: {password}",
+    "The password is Tls1234",
+    "the password is Base-2024"
   ]
 }

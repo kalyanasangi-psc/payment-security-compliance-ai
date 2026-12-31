@@ -147,6 +147,7 @@ paths:
                   expiresAt: { type: string, format: date-time }
                   summary: { type: string, description: Human-readable description of the action shown before signing }
         '400': { $ref: '#/components/responses/BadRequest' }
+        '422': { $ref: '#/components/responses/Unprocessable' }
   /me/webauthn/registration-options:
     post:
       tags: [session]
@@ -365,6 +366,7 @@ paths:
         '400': { $ref: '#/components/responses/BadRequest' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/Unprocessable' }
   /invitations:
     get:
       tags: [tenancy]
@@ -3032,6 +3034,7 @@ paths:
           content:
             application/json:
               schema: { type: object }
+        '422': { $ref: '#/components/responses/Unprocessable' }
   /admin/me/webauthn/registration-options:
     post:
       tags: [admin]

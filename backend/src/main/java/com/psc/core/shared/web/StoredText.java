@@ -11,7 +11,16 @@ public final class StoredText {
 
   /** The refusal never repeats the text ({@code null}: nothing was typed). */
   public static void require(String text) {
-    if (text != null && DlpRuleset.packaged().prohibited(text)) {
+    refuse(text != null && DlpRuleset.packaged().prohibited(text));
+  }
+
+  /** The same for a name or key of a thing, which may hold an identifier or fingerprint. */
+  public static void requireDetail(String text) {
+    refuse(text != null && DlpRuleset.packaged().prohibitedDetail(text));
+  }
+
+  private static void refuse(boolean prohibited) {
+    if (prohibited) {
       String message = "The text contains data that must not be stored";
       throw ApiException.rejected(
           message, List.of(Map.of("code", "TEXT_PROHIBITED_DATA", "message", message)));

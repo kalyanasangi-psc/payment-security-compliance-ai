@@ -9,6 +9,7 @@ import static com.psc.core.support.AssessmentWorld.requirement;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import com.psc.core.shared.dlp.DlpRuleset;
 import com.psc.core.support.AssessmentWorld;
 import com.psc.core.support.AssessmentWorld.Actor;
 import com.psc.core.support.Fixtures;
@@ -507,6 +508,36 @@ class ReportsTest extends IntegrationTest {
         .startsWith("[Name not shown");
   }
 
+  /** Past the triggers, which keep a measure from being rewritten like this. */
+  private void overwrite(String assignment) throws SQLException {
+    try (Connection c = Fixtures.superuser();
+        Statement sql = c.createStatement()) {
+      sql.execute("SET session_replication_role = replica");
+      assertThat(
+              sql.executeUpdate(
+                  "UPDATE psc.remediation SET "
+                      + assignment
+                      + " WHERE assessment_id = '"
+                      + assessmentId
+                      + "'"))
+          .isEqualTo(1);
+    }
+  }
+
+  @Test
+  void theLinesOfAListAreNotReadAsOneNumber() throws Exception {
+    applicable();
+    conclude("finding", "not_satisfied", read(false), "The key review is missing");
+    // Together their digits pass the test of a card number; each is an ordinary address.
+    List<String> parts = List.of("192.168.10.21", "192.168.10.22", "192.168.10.23");
+    assertThat(DlpRuleset.packaged().prohibited(String.join("\n", parts))).isTrue();
+    measure("Rotate the keys");
+    overwrite("affected_components = string_to_array('" + String.join(",", parts) + "', ',')");
+    String id = make(world.manager, "compliance_gap_assessment");
+    assertThat(value(finding(get(world.owner, id), REQ).path("fields"), "affected_components"))
+        .isEqualTo(String.join("\n", parts));
+  }
+
   /**
    * Written before the stricter rules (A5): stays readable, and a new report leaves the value out.
    */
@@ -516,18 +547,7 @@ class ReportsTest extends IntegrationTest {
     conclude("finding", "not_satisfied", read(false), "The key review is missing");
     measure("Rotate the keys");
     String card = "4111 1111 " + "1111 1111";
-    try (Connection c = Fixtures.superuser();
-        Statement sql = c.createStatement()) {
-      sql.execute("SET session_replication_role = replica");
-      assertThat(
-              sql.executeUpdate(
-                  "UPDATE psc.remediation SET recommendation = 'Rotate, see "
-                      + card
-                      + " soon' WHERE assessment_id = '"
-                      + assessmentId
-                      + "'"))
-          .isEqualTo(1);
-    }
+    overwrite("recommendation = 'Rotate, see " + card + " soon'");
     assertThat(
             ok(world.manager.browser().get("/api/v1/assessments/" + assessmentId + "/remediations"))
                 .toString())

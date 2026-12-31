@@ -4,6 +4,7 @@ import com.psc.core.shared.persistence.Idempotency;
 import com.psc.core.shared.security.Authz;
 import com.psc.core.shared.web.Bodies;
 import com.psc.core.shared.web.Page;
+import com.psc.core.shared.web.StoredText;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;
@@ -25,6 +26,7 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.node.ObjectNode;
 
 /** Evidence uploads and records (ADR-0010 rev 3 and amendment 2). */
 @RestController
@@ -69,12 +71,16 @@ class EvidenceController {
   public ResponseEntity<Object> createUpload(
       @RequestHeader("Idempotency-Key") UUID key, @RequestBody JsonNode raw) {
     NewUpload body = bodies.bind(raw, NewUpload.class);
+    StoredText.require(body.contentType());
+    // The key remembers a checksum of the request: never one of a name with card data in it.
+    JsonNode kept =
+        ((ObjectNode) raw.deepCopy()).put("fileName", EvidenceService.displayName(body.fileName()));
     // The idempotency record keeps only the upload id; the presigned POST is never stored.
     ResponseEntity<Object> stored =
         idempotency.execute(
             "createUpload",
             key,
-            raw,
+            kept,
             HttpStatus.CREATED,
             () ->
                 evidence.createUpload(

@@ -1,7 +1,13 @@
 package com.psc.core.shared.dlp;
 
 import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
+import java.util.HashMap;
+import java.util.Map;
+import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import org.springframework.web.util.HtmlUtils;
 
@@ -13,9 +19,32 @@ final class EncodedText {
 
   /** References without their semicolon are read, too, as browsers do. */
   private static final Pattern NUMBER =
-      Pattern.compile("&#(?:[xX]([0-9A-Fa-f]{1,6})|([0-9]{1,7}));?");
+      Pattern.compile("&#(?:[xX]0*([0-9A-Fa-f]{1,6})(?![0-9A-Fa-f])|0*([0-9]{1,7})(?![0-9]));?");
+
+  private static final Pattern NAME = Pattern.compile("&([A-Za-z][A-Za-z0-9]{0,31};?)");
+
+  /** The names Spring does not know; it has only those of HTML 4, and only with a semicolon. */
+  private static final Map<String, String> NAMES = names();
 
   private EncodedText() {}
+
+  private static Map<String, String> names() {
+    try (InputStream in =
+        EncodedText.class.getClassLoader().getResourceAsStream("dlp/character-names.txt")) {
+      Map<String, String> found = new HashMap<>();
+      for (String line : new String(in.readAllBytes(), StandardCharsets.UTF_8).split("\n")) {
+        if (!line.startsWith("#")) {
+          int gap = line.indexOf(' ');
+          found.put(
+              line.substring(0, gap),
+              Character.toString(Integer.parseInt(line.substring(gap + 1), 16)));
+        }
+      }
+      return Map.copyOf(found);
+    } catch (IOException e) {
+      throw new UncheckedIOException(e);
+    }
+  }
 
   static String decoded(String text) {
     if (text.indexOf('%') < 0 && text.indexOf('&') < 0) {
@@ -66,9 +95,22 @@ final class EncodedText {
                       ? Integer.parseInt(m.group(1), 16)
                       : Integer.parseInt(m.group(2));
               return Character.isValidCodePoint(code) && code > 0
-                  ? java.util.regex.Matcher.quoteReplacement(Character.toString(code))
+                  ? Matcher.quoteReplacement(Character.toString(code))
                   : "";
             });
-    return HtmlUtils.htmlUnescape(numbers);
+    String named =
+        NAME.matcher(numbers).replaceAll(m -> Matcher.quoteReplacement(character(m.group(1))));
+    return HtmlUtils.htmlUnescape(named);
+  }
+
+  /** As browsers and Python read it: the whole name, or the longest beginning that is one. */
+  private static String character(String name) {
+    for (int end = name.length(); end > 1; end--) {
+      String found = NAMES.get(name.substring(0, end));
+      if (found != null) {
+        return found + name.substring(end);
+      }
+    }
+    return "&" + name;
   }
 }

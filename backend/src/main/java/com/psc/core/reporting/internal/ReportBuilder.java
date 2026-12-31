@@ -44,6 +44,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
+import java.util.stream.Collector;
 import java.util.stream.Collectors;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Propagation;
@@ -571,7 +572,7 @@ class ReportBuilder {
                 name(e.fileName())
                     + (used.contains(e.evidenceId()) ? "" : " (not named in the rationale)"))
             .distinct()
-            .collect(Collectors.joining("\n"));
+            .collect(joined(d));
     String closure = String.join("\n", expected.getOrDefault(requirement, List.of()));
     d.fixed().add(closure);
     String procedures = known == null ? "" : String.join(", ", known.procedureIds());
@@ -594,9 +595,7 @@ class ReportBuilder {
                 "Affected components",
                 m == null
                     ? Words.NONE
-                    : m.affectedComponents().stream()
-                        .map(this::name)
-                        .collect(Collectors.joining("\n"))),
+                    : m.affectedComponents().stream().map(this::name).collect(joined(d))),
             new Field("evidence", "Evidence", Words.orNone(evidenceText)),
             new Field("rationale", "Rationale", rationale(latest, conclusion)),
             new Field("status", "Result", Words.result(s) + " (" + Words.of(gap.code()) + ")"),
@@ -675,9 +674,7 @@ class ReportBuilder {
                   new Field(
                       "affected_components",
                       "Affected components",
-                      m.affectedComponents().stream()
-                          .map(this::name)
-                          .collect(Collectors.joining("\n"))),
+                      m.affectedComponents().stream().map(this::name).collect(joined(d))),
                   new Field(
                       "retest",
                       "Test again",
@@ -688,7 +685,7 @@ class ReportBuilder {
                       Words.orNone(
                           m.proof().stream()
                               .map(p -> names.getOrDefault(p, p.toString()))
-                              .collect(Collectors.joining("\n")))),
+                              .collect(joined(d)))),
                   new Field("opened_at", "Opened at", time(m.openedAt())),
                   new Field(
                       "closed_at",
@@ -784,6 +781,19 @@ class ReportBuilder {
   }
 
   // ---------- Wording (FR-REP-06) ----------
+
+  /**
+   * One entry per line. Each was checked by itself ({@link #name}) or is an identifier; together,
+   * the numbers of two lines could look like one card number, so the whole is not checked again.
+   */
+  private static Collector<CharSequence, ?, String> joined(Data d) {
+    return Collectors.collectingAndThen(
+        Collectors.joining("\n"),
+        text -> {
+          d.fixed().add(text);
+          return text;
+        });
+  }
 
   /** A name people chose elsewhere; one that a report must not repeat does not stop the report. */
   private String name(String text) {

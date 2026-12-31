@@ -26,16 +26,27 @@ REFUSED_WITHIN = 8.0
 MAX_ANSWER = 1024 * 1024
 _OLD = {0x0300: "SSL 3.0", 0x0301: "TLS 1.0", 0x0302: "TLS 1.1"}
 _CURRENT = {0x0303: "TLS 1.2", 0x0304: "TLS 1.3"}
-# Broken, or without forward secrecy: NULL, export, RC4, DES, 3DES, plain RSA key exchange.
-_WEAK = [0x0001, 0x0002, 0x0004, 0x0005, 0x0009, 0x000A, 0x0015, 0x0016, 0x002F, 0x0035, 0x003C, 0x003D,
-         0xC007, 0xC011, 0xC008, 0xC012]  # fmt: skip
+# Broken, without forward secrecy or without proof of who answers: NULL, export, RC4, DES, 3DES, plain RSA and
+# static Diffie-Hellman key exchange, anonymous. The registry's numbers of these for TLS 1.2, without PSK,
+# KRB5 and national ones.
+_WEAK = [
+    *range(0x0001, 0x001C),
+    *range(0x002F, 0x0032), *range(0x0034, 0x0038), *range(0x003A, 0x0040),
+    *range(0x0041, 0x0044), 0x0046, *range(0x0068, 0x006A), 0x006C, 0x006D,
+    *range(0x0084, 0x0087), 0x0089, *range(0x0096, 0x0099), 0x009B, 0x009C, 0x009D, 0x00A0, 0x00A1,
+    *range(0x00A4, 0x00A8), 0x00BA, 0x00C0,
+    *range(0xC001, 0xC009), *range(0xC00B, 0xC013), *range(0xC015, 0xC01A),
+    0xC025, 0xC026, 0xC029, 0xC02A, 0xC02D, 0xC02E, 0xC031, 0xC032, 0xC09C, 0xC09D, 0xC0A0, 0xC0A1,
+]  # fmt: skip
 _STRONG = [0xC02B, 0xC02F, 0xC02C, 0xC030, 0xCCA9, 0xCCA8]
-_OLDER = [0xC009, 0xC013, 0xC00A, 0xC014, 0x002F, 0x0035]
+_OLDER = [0xC009, 0xC013, 0xC00A, 0xC014, 0x0032, 0x0033, 0x0038, 0x0039, 0x0045, 0x0088, 0x009A]
 _TLS13 = [0x1301, 0x1302, 0x1303]
 # What a site says when it wants none of what was offered (RFC 8446, section 6): handshake failure, protocol
 # version, insufficient security. Older ones close the connection properly instead: close notify.
 _REFUSALS = {0, 40, 70, 71}
 ONE_YEAR = 31_536_000
+# The end of the headers of an answer that is not an interim one (1xx).
+_FINAL = re.compile(rb"(?:\A|\r\n\r\n)HTTP/1\.\d (?!1).*?\r\n\r\n", re.DOTALL)
 
 
 class NotCheckedError(Exception):
@@ -68,22 +79,25 @@ class Site:
 
     def answers(self, version: int, ciphers: list[int]) -> bool | None:
         """Whether the site goes on with exactly this version and one of these ciphers. None: it hung up
-        without a word, which can be its way to refuse, or a connection that broke."""
+        without a word, which can be its way to refuse, or a connection that broke. Any other answer, such as
+        an internal error, says nothing about the version: not checked."""
         with self.connect() as out:
             began = time.monotonic()
             try:
                 out.sendall(hello(self.host, version, ciphers))
+                if not out.recv(1, socket.MSG_PEEK):
+                    raise ConnectionError  # not a word
                 kind, body = _record(out)
-            except (ConnectionError, EOFError):
+            except ConnectionError:
                 if time.monotonic() - began > REFUSED_WITHIN:
                     raise NotCheckedError from None
                 return None
-            except OSError:
+            except (OSError, EOFError):
                 raise NotCheckedError from None
         if kind == 21 and len(body) == 2 and body[1] in _REFUSALS:
             return False  # it says no
         if kind != 22 or len(body) < 40 or body[0] != 2:
-            return None
+            raise NotCheckedError
         chosen = _chosen(body)
         return chosen[0] == version and chosen[1] in ciphers
 
@@ -133,14 +147,16 @@ class Site:
                 name = f"{self.host}:{self.port}"
                 out.sendall(f"GET / HTTP/1.1\r\nHost: {name}\r\nConnection: close\r\n\r\n".encode())
                 text = b""
-                while b"\r\n\r\n" not in text and len(text) < MAX_ANSWER:
+                while not _FINAL.search(text) and len(text) < MAX_ANSWER:
                     part = out.recv(16384)
                     if not part:
                         break
                     text += part
             except OSError:
                 raise NotCheckedError from None
-        head, end, _ = text.partition(b"\r\n\r\n")
+        head, end, rest = text.partition(b"\r\n\r\n")
+        while re.match(rb"HTTP/1\.1 1\d\d\b", head):  # an interim answer, such as Early Hints
+            head, end, rest = rest.partition(b"\r\n\r\n")
         first, *lines = head.decode("latin-1").split("\r\n")
         if not end or not first.startswith("HTTP/1."):
             raise NotCheckedError
@@ -281,29 +297,47 @@ def _policies(values: list[str]) -> list[dict[str, list[str]]]:
     return policies
 
 
-# Sources that let in scripts, or pages with a frame, of nearly everybody.
-_ANYBODY = {"*", "http:", "https:", "data:", "blob:", "http://*", "https://*", "*:*"}
+# A source that names nearly everybody: a scheme alone, or a wildcard for every host (of one ending).
+_ANYBODY = re.compile(
+    r"[a-z][a-z0-9+.-]*:|(?:[a-z][a-z0-9+.-]*://)?\*(?:\.[a-z0-9-]+)?(?::(?:\*|\d+))?(?:/.*)?"
+)
+
+
+def _anybody(sources: list[str]) -> bool:
+    return any(_ANYBODY.fullmatch(source) for source in sources)
 
 
 def _limits_scripts(policy: dict[str, list[str]]) -> bool:
-    sources = policy.get("script-src", policy.get("default-src"))
-    if sources is None or "'unsafe-eval'" in sources:
+    """For script elements and for attributes such as onclick: each may have a rule of its own."""
+    general = policy.get("script-src", policy.get("default-src"))
+    if general is None or "'unsafe-eval'" in general:
         return False
-    # With a nonce or a hash browsers ignore 'unsafe-inline', and with 'strict-dynamic' the addresses as well:
-    # both are then there for older browsers.
-    named = any(s.startswith(("'nonce-", "'sha256-", "'sha384-", "'sha512-")) for s in sources)
-    if _ANYBODY & set(sources) and not (named and "'strict-dynamic'" in sources):
-        return False
-    return "'unsafe-inline'" not in sources or named
+    for sources in (policy.get("script-src-elem", general), policy.get("script-src-attr", general)):
+        # With a nonce or a hash browsers ignore 'unsafe-inline', and with 'strict-dynamic' the addresses as
+        # well: both are then there for older browsers.
+        named = any(s.startswith(("'nonce-", "'sha256-", "'sha384-", "'sha512-")) for s in sources)
+        if "'unsafe-inline'" in sources and not named:
+            return False
+        if _anybody(sources) and not (named and "'strict-dynamic'" in sources):
+            return False
+    return True
 
 
 def _limits_frames(policies: list[dict[str, list[str]]], options: list[str]) -> bool:
     ancestors = [p["frame-ancestors"] for p in policies if "frame-ancestors" in p]
     if ancestors:  # browsers then ignore X-Frame-Options
-        return any(not _ANYBODY & set(sources) for sources in ancestors)
+        return any(not _anybody(sources) for sources in ancestors)
     found = set(_items(options))
     # Several different values, or one browsers do not know (ALLOWALL, ALLOW-FROM), protect nothing.
     return found in ({"deny"}, {"sameorigin"})
+
+
+# Whether other websites learn no more than the name of this one. Browsers follow the last value they know.
+_REFERRER = {
+    "no-referrer": True, "same-origin": True, "origin": True, "strict-origin": True,
+    "origin-when-cross-origin": True, "strict-origin-when-cross-origin": True,
+    "no-referrer-when-downgrade": False, "unsafe-url": False,
+}  # fmt: skip
 
 
 def headers(site: Site, report: Report) -> None:
@@ -314,13 +348,13 @@ def headers(site: Site, report: Report) -> None:
             values.setdefault(name, []).append(value)
     # Browsers follow the first of several HSTS headers only (RFC 6797, section 8.1).
     lasting = re.search(
-        r"(?:^|;)\s*max-age\s*=\s*\"?(\d{1,12})",
+        r"(?:^|;)\s*max-age\s*=\s*(?:(\d{1,12})|\"(\d{1,12})\")\s*(?:;|$)",
         values.get("strict-transport-security", [""])[0],
         re.IGNORECASE,
     )
     policies = _policies(values.get("content-security-policy", []))
     report.say(
-        lasting is not None and int(lasting[1]) >= ONE_YEAR // 2,
+        lasting is not None and int(lasting[1] or lasting[2]) >= ONE_YEAR // 2,
         "psc-header-hsts",
         "medium",
         "Strict-Transport-Security is missing or lasts less than half a year",
@@ -344,13 +378,13 @@ def headers(site: Site, report: Report) -> None:
         "Other websites may show this one in a frame",
     )
     report.say(
-        any(_items(values.get("referrer-policy", []))),
+        [_REFERRER[v] for v in _items(values.get("referrer-policy", [])) if v in _REFERRER][-1:] == [True],
         "psc-header-referrer",
         "low",
-        "Referrer-Policy is missing",
+        "Referrer-Policy is missing or passes on whole addresses",
     )
     report.say(
-        not re.search(r"\d", " ".join(values.get("server", []))),
+        not re.search(r"\d", " ".join(values.get("server", []) + values.get("x-powered-by", []))),
         "psc-header-version",
         "info",
         "The server tells its version",
@@ -359,6 +393,9 @@ def headers(site: Site, report: Report) -> None:
     flags = [
         {p.strip().partition("=")[0].lower() for p in v.split(";")[1:]} for n, v in found if n == "set-cookie"
     ]
+    if not flags:
+        report.not_checked.append("cookies: the start page sets none")
+        return
     for flag, severity in (("secure", "medium"), ("httponly", "medium"), ("samesite", "low")):
         good = all(flag in given for given in flags)
         report.say(good, f"psc-cookie-{flag}", severity, f"A cookie is set without the flag {flag}")

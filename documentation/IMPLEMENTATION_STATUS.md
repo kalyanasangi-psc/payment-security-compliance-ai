@@ -25,10 +25,12 @@
 |---|---|
 | Approved by | The product owner, 2026-12-31 (plan). FR-ING-04 is now met locally |
 | Texts | Core checks every stored text with the same exact rules as the evidence service (ADR-0010 amendment 21). Unchecked until now, found on the way: names of companies' organisations, products and environments, of new companies and of operators' passkeys; reasons and references when a passkey is reset; the text of a warning about a pack |
-| Interface | 12 calls name the refusal 422, which the contract did not say before. `TextFieldsTest` fails for a new text field without a check |
+| Interface | 15 calls name the refusal 422, which the contract did not say before. `TextFieldsTest` fails for a new text field without a check |
 | Audit | Its two writers replace what callers overlook. The entry about a refused pack holds kinds and numbers only |
 | Local seals | `make local` seals the audit every five minutes; `make local-audit` checks it (ADR-0017 amendment 7) |
-| Web check 1.1.0 | Several headers of one name; only values that protect; a broken connection is "not checked", never "refused". Earlier results keep their version |
+| Web check 1.1.0 | Several headers of one name; only values that protect; the complete list of weak ciphers; a broken connection or an error is "not checked", never "refused"; no statement about cookies if none is set. Earlier results keep their version |
+| Security review | No critical, two high: a made-up redaction mark hid a card number, and several fields listed as harmless were stored unchecked. Both fixed, as were the seven medium findings except one, which needs a decision: the chat does not resolve URL and HTML escapes. Of the eight low ones seven fixed; Core does not clean the findings of a scanner a second time |
+| Codex, first round | Three findings, all fixed: encoded values in the audit, errors read as refusals, separate rules for script elements and attributes |
 | No change of | Database, stored texts, finished reports, rights, dependencies |
 | Known | The signed order for a test still names web check 1.0.0, because that name is in the database (V38). The result, the evidence and the report name the version that ran, 1.1.0. To correct with the next migration |
 | Before | PR #110 (documents) merged as `0145c49`; CI on `main` green |

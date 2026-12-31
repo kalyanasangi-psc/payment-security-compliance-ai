@@ -158,6 +158,51 @@ class StoredTextTest extends IntegrationTest {
   }
 
   @Test
+  void namesOfThingsAreCheckedToo(CapturedOutput output) throws Exception {
+    Actor admin = world.admin;
+    // An identifier whose digits look like a card number by chance is no reason to refuse.
+    String chance = "41111111-1111-4111-8111-111111111111";
+    assertThat(
+            Passkey.challengeResponse(
+                    admin.browser(), "grantMembership", "memberships", chance, "{}")
+                .statusCode())
+        .isEqualTo(201);
+    refused(
+        Passkey.challengeResponse(admin.browser(), "grantMembership", "memberships", card, "{}"));
+    refused(Passkey.challengeResponse(admin.browser(), "grantMembership", card, "new", "{}"));
+    String grant =
+        json(
+            Map.of(
+                "email",
+                card + "@example.test",
+                "kind",
+                "member",
+                "roles",
+                List.of("readonly_auditor"),
+                "validTo",
+                java.time.Instant.now().plusSeconds(86_400).toString()));
+    refused(
+        admin
+            .browser()
+            .post(
+                "/api/v1/memberships",
+                grant,
+                Map.of(
+                    "X-Step-Up-Assertion",
+                    admin
+                        .key()
+                        .approve(
+                            admin.browser(), "grantMembership", "memberships", "new", grant))));
+    String id = world.createAssessment(world.manager);
+    ObjectNode body =
+        (ObjectNode)
+            Passkey.json().readTree(EvidenceFlow.body(id, List.of("SDS-1.1"), EvidenceFlow.SIZE));
+    body.put("contentType", "application/" + card);
+    refused(world.manager.browser().post("/api/v1/evidence/uploads", body.toString()));
+    nothingKept(output);
+  }
+
+  @Test
   void aFileNameIsKeptWithoutTheValue(CapturedOutput output) throws Exception {
     String id = world.createAssessment(world.manager);
     List<String> names = new ArrayList<>(texts);

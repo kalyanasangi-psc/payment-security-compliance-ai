@@ -118,7 +118,9 @@ class EvidenceService {
                 "code",
                 "UNKNOWN_REQUIREMENT",
                 "message",
-                "Requirement " + requirementId + " is not assessed in this assessment version"));
+                "Requirement "
+                    + DlpRuleset.packaged().storable(requirementId)
+                    + " is not assessed in this assessment version"));
       }
     }
     if (!unknown.isEmpty()) {

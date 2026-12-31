@@ -89,6 +89,8 @@ class OperatorController {
   public ResponseEntity<Object> adminCreateStepUpChallenge(
       @RequestHeader("Idempotency-Key") UUID key, @RequestBody JsonNode raw) {
     ChallengeRequest body = bodies.bind(raw, ChallengeRequest.class);
+    StoredText.requireDetail(body.resourceType());
+    StoredText.requireDetail(body.resourceId());
     return idempotency.execute(
         operatorId(),
         "adminCreateStepUpChallenge",

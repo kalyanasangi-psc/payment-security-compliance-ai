@@ -544,6 +544,21 @@ class SecurityTestPlanTest extends SecurityTestFlow {
   }
 
   @Test
+  void theReasonOfAnEmergencyStopLeavesNoChecksumOfACardNumber() {
+    ok(
+        security
+            .browser()
+            .post("/api/v1/testing/emergency-stop", "{\"reason\":\"41111111" + "11111111\"}"));
+    assertThat(
+            Fixtures.text(
+                "SELECT details::text FROM psc.audit_event WHERE tenant_id = ?"
+                    + " AND action = 'emergencyStopTenantTesting'",
+                world.tenant.id()))
+        .contains("withheld")
+        .doesNotContain("reasonSha256", "reasonLength", "4111");
+  }
+
+  @Test
   void aPermissionEndsWithItsAssessment() {
     JsonNode plan = approved();
     move(world.manager, assessment, "cancelled");

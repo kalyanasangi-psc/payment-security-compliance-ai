@@ -105,6 +105,9 @@ CSP, XFO = "Content-Security-Policy", "X-Frame-Options"
         ([(CSP, "frame-ancestors 'self' https://a.example.test")], True),
         ([(CSP, "frame-ancestors *")], False),
         ([(CSP, "frame-ancestors https:")], False),
+        ([(CSP, "frame-ancestors https://*:*")], False),
+        ([(CSP, "frame-ancestors *:443")], False),
+        ([(CSP, "frame-ancestors *.example.test")], True),
         ([(CSP, "frame-ancestors *"), (XFO, "DENY")], False),  # browsers ignore the older header then
         ([(CSP, "frame-ancestors 'none'"), (CSP, "default-src 'self'")], True),
         ([(CSP, "default-src 'self'"), (CSP, "frame-ancestors 'none'")], True),
@@ -130,6 +133,10 @@ def test_only_a_value_that_protects_counts_for_frames(found: list[tuple[str, str
         (["script-src *"], False),
         (["script-src 'self' https:"], False),
         (["script-src 'self' data:"], False),
+        (["script-src http://*:*"], False),
+        (["default-src 'self'; script-src-elem * 'unsafe-inline'"], False),
+        (["default-src 'self'; script-src-attr 'unsafe-inline'"], False),
+        (["script-src 'self'; script-src-elem 'nonce-abc'; script-src-attr 'none'"], True),
         (["default-src 'self' 'unsafe-inline'"], False),
         (["script-src 'self' 'unsafe-eval'"], False),
         (["img-src 'self'"], False),  # says nothing about scripts
@@ -149,7 +156,48 @@ def test_browsers_follow_the_first_of_several_hsts_headers() -> None:
     )
     assert "psc-header-hsts" not in header_findings(long, short)
     assert "psc-header-hsts" in header_findings(short, long)
-    assert "psc-header-hsts" in header_findings(("Strict-Transport-Security", "x-max-age=31536000"))
+    for broken in ("x-max-age=31536000", "max-age=31536000abc", 'max-age="31536000'):
+        assert "psc-header-hsts" in header_findings(("Strict-Transport-Security", broken))
+    assert "psc-header-hsts" not in header_findings(
+        ("Strict-Transport-Security", 'max-age="31536000"; preload')
+    )
+
+
+@pytest.mark.parametrize(
+    ("value", "good"),
+    [
+        ("no-referrer", True),
+        ("unsafe-url", False),
+        ("nonsense", False),
+        ("no-referrer, strict-origin-when-cross-origin", True),
+        ("no-referrer, unsafe-url", False),
+        ("strict-origin, unknown-new-value", True),
+    ],
+)
+def test_only_a_referrer_rule_that_protects_counts(value: str, good: bool) -> None:
+    assert ("psc-header-referrer" not in header_findings(("Referrer-Policy", value))) == good
+
+
+def test_without_a_cookie_nothing_is_said_about_cookies() -> None:
+    report = web_check.Report()
+    web_check.headers(Page(("X-Powered-By", "Shop/2.1")), report)
+    assert not [p for p in report.passed if "cookie" in p]
+    assert report.not_checked == ["cookies: the start page sets none"]
+    assert "psc-header-version" in {f["rule"] for f in report.findings}
+
+
+def test_the_answer_after_an_interim_one_counts() -> None:
+    interim = b"HTTP/1.1 103 Early Hints\r\nLink: </a>\r\n\r\n"
+    assert not web_check._FINAL.search(interim)
+    assert not web_check._FINAL.search(interim + b"HTTP/1.1 200 OK\r\nA: b\r\n")
+    assert web_check._FINAL.search(interim + b"HTTP/1.1 200 OK\r\nA: b\r\n\r\n")
+    assert web_check._FINAL.search(b"HTTP/1.0 404 Not Found\r\nA: b\r\n\r\n")
+
+
+def test_the_weak_ciphers_are_all_weak() -> None:
+    assert {0x009C, 0x009D, 0x0035, 0x0041, 0x0018} <= set(web_check._WEAK)
+    assert not set(web_check._WEAK) & {*web_check._STRONG, *web_check._OLDER, *web_check._TLS13}
+    assert not set(web_check._WEAK) & {0x009E, 0x009F, 0x0067, 0x006B, 0x0033, 0x0039}
 
 
 class Answers(web_check.Site):
@@ -199,14 +247,30 @@ def test_a_connection_that_stays_broken_says_nothing() -> None:
     ("sent", "expected"),
     [
         (b"\x15\x03\x01\x00\x02\x02\x46", False),  # protocol version: a clear no
-        (b"\x15\x03\x01\x00\x02\x02\x50", None),  # internal error: says nothing
         (b"", None),
-        (b"\x16\x03\x01", None),
     ],
 )
 def test_what_a_site_sends_back(
     gateway: Open, practice: Practice, sent: bytes, expected: bool | None
 ) -> None:
+    assert answer_to(gateway, sent) is expected
+
+
+@pytest.mark.parametrize(
+    "sent",
+    [
+        b"\x15\x03\x01\x00\x02\x02\x50",
+        b"HTTP/1.1 400 Bad Request\r\n\r\n",
+        b"\x16\x03\x01",
+        b"\x16\x03\x01\x00\x01\x0e",
+    ],
+)
+def test_an_error_of_the_site_is_no_refusal(gateway: Open, practice: Practice, sent: bytes) -> None:
+    with pytest.raises(web_check.NotCheckedError):
+        answer_to(gateway, sent)
+
+
+def answer_to(gateway: Open, sent: bytes) -> bool | None:
     server = socket.create_server(("127.0.0.1", 0))
 
     def once() -> None:
@@ -218,5 +282,5 @@ def test_what_a_site_sends_back(
     one, port = gateway()
     one.settings.address, one.settings.port = "127.0.0.1", server.getsockname()[1]
     site = web_check.Site(("127.0.0.1", port), HOST, server.getsockname()[1])
-    assert site.answers(0x0301, web_check._OLDER) is expected
-    server.close()
+    with server:
+        return site.answers(0x0301, web_check._OLDER)

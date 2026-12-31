@@ -5243,6 +5243,7 @@ export interface operations {
                 };
             };
             400: components["responses"]["BadRequest"];
+            422: components["responses"]["Unprocessable"];
         };
     };
     createWebAuthnRegistrationOptions: {
@@ -5577,6 +5578,7 @@ export interface operations {
             400: components["responses"]["BadRequest"];
             403: components["responses"]["Forbidden"];
             409: components["responses"]["Conflict"];
+            422: components["responses"]["Unprocessable"];
         };
     };
     listInvitations: {
@@ -9540,6 +9542,7 @@ export interface operations {
                     "application/json": Record<string, never>;
                 };
             };
+            422: components["responses"]["Unprocessable"];
         };
     };
     adminCreateWebAuthnRegistrationOptions: {

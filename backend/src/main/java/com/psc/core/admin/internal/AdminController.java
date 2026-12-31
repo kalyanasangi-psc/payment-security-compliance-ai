@@ -222,6 +222,9 @@ class AdminController {
       @RequestBody JsonNode raw) {
     Advisory body = bodies.bind(raw, Advisory.class);
     StoredText.require(body.description());
+    if (body.affectedRequirementIds() != null) {
+      body.affectedRequirementIds().forEach(StoredText::require);
+    }
     requirePackRef(packId, packVersion);
     return failureAudited(() ->
         idempotency.execute(

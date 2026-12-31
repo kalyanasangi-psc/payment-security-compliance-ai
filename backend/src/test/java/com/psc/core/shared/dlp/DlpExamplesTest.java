@@ -26,7 +26,9 @@ class DlpExamplesTest {
       String kept = rules.storable(text);
       assertThat(kept).as(text).contains("[REDACTED:");
       assertThat(rules.prohibited(kept)).as(kept).isFalse();
-      assertThat(kept).doesNotContain("1111 1111", "11111111", "Summer", "4821", "q9Xv");
+      assertThat(kept)
+          .doesNotContain(
+              "1111 1111", "11111111", "Summer", "4821", "q9Xv", "Tls1234", "Base-2024");
     }
   }
 
@@ -44,6 +46,16 @@ class DlpExamplesTest {
   void charactersNobodySeesHideNothing() {
     assertThat(rules.prohibited("4111\u200b1111\u00001111\u00011111")).isTrue();
     assertThat(rules.prohibited("PIN\u2063 is 48\u200d21")).isTrue();
+  }
+
+  /** The audit's net reads encoded text, too, and leaves only whole identifiers alone. */
+  @Test
+  void aDetailKeepsIdentifiersOnly() {
+    String id = "41111111-1111-4111-8111-111111111111";
+    assertThat(rules.storableDetail(id + ":SDS-1.1")).isEqualTo(id + ":SDS-1.1");
+    assertThat(rules.storableDetail("pack 4111%201111%201111%201111")).contains("[REDACTED:pan]");
+    assertThat(rules.storableDetail(id + " 4111 1111 1111 1111")).isEqualTo(id + " [REDACTED:pan]");
+    assertThat(rules.prohibitedDetail("[REDACTED:4111111111111111]")).isTrue();
   }
 
   @Test

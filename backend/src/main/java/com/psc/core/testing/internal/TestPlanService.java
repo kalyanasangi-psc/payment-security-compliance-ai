@@ -11,6 +11,7 @@ import com.psc.core.packregistry.PackCatalogue.TestProfile;
 import com.psc.core.review.ReviewKind;
 import com.psc.core.review.ReviewOutcomes;
 import com.psc.core.review.ReviewTasks;
+import com.psc.core.shared.dlp.DlpRuleset;
 import com.psc.core.shared.security.Role;
 import com.psc.core.shared.security.TenantContext;
 import com.psc.core.shared.security.TenantContextHolder;
@@ -778,7 +779,10 @@ class TestPlanService {
     Map<String, String> details = new HashMap<>();
     details.put("ended", Integer.toString(ended));
     details.put("left", Integer.toString(left));
-    if (reason != null && !reason.isBlank()) {
+    // The checksum of a card number is as good as the number: everybody can try them all.
+    if (reason != null && DlpRuleset.packaged().prohibited(reason)) {
+      details.put("reason", "withheld");
+    } else if (reason != null && !reason.isBlank()) {
       details.put("reasonSha256", sha256(reason));
       details.put("reasonLength", Integer.toString(reason.length()));
     }

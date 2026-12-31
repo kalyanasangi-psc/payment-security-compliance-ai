@@ -618,16 +618,103 @@ class AdminOperationsTest extends IntegrationTest {
                       Map.of("registrationId", id, "label", text, "credential", Map.of("id", "x"))),
                   Map.of()));
     }
+    String number = "41111111" + "11111111";
+    Map<String, Object> company = new java.util.LinkedHashMap<>();
+    company.put("name", "Company");
+    company.put("geography", "eu");
+    company.put("idp", Map.of("issuer", Containers.issuer(), "idpKey", "form-" + suffix));
+    company.put("verifiedDomains", List.of("form-" + suffix + ".test"));
+    company.put("domainEvidence", "DNS TXT record");
+    company.put("firstAdminEmail", "first@form-" + suffix + ".test");
+    Map<String, Object> wrong = new java.util.LinkedHashMap<>();
+    wrong.put("verifiedDomains", List.of(number + ".example.com"));
+    wrong.put("firstAdminEmail", number + "@form-" + suffix + ".test");
+    for (var one : wrong.entrySet()) {
+      Map<String, Object> changed = new java.util.LinkedHashMap<>(company);
+      changed.put(one.getKey(), one.getValue());
+      notKept(provision(all, changed));
+    }
+    for (Map<String, String> idp :
+        List.of(
+            Map.of("issuer", Containers.issuer(), "idpKey", number),
+            Map.of("issuer", "https://idp.example.test/" + number, "idpKey", "x"))) {
+      Map<String, Object> changed = new java.util.LinkedHashMap<>(company);
+      changed.put("idp", idp);
+      notKept(provision(all, changed));
+    }
+    String tenantId = UUID.randomUUID().toString();
+    for (Map<String, Object> change :
+        List.<Map<String, Object>>of(
+            Map.of(
+                "idpKey",
+                number,
+                "verifiedDomains",
+                List.of("a.test"),
+                "domainEvidence",
+                "DNS record"),
+            Map.of(
+                "idpKey",
+                "x",
+                "verifiedDomains",
+                List.of(number + ".test"),
+                "domainEvidence",
+                "DNS record"))) {
+      notKept(
+          stepUpPost(
+              all,
+              "/api/v1/admin/tenants/" + tenantId + "/idp-domains",
+              "adminRequestIdpDomainsChange",
+              "tenant",
+              tenantId,
+              json(change)));
+    }
+    notKept(
+        stepUpPost(
+            all,
+            "/api/v1/admin/packs/some-pack/versions/1.0.0/advisories",
+            "adminRaisePackAdvisory",
+            "pack_version",
+            "some-pack@1.0.0",
+            json(
+                Map.of(
+                    "severity",
+                    "high",
+                    "description",
+                    "Wrong rule",
+                    "affectedRequirementIds",
+                    List.of("SDS-1.1", number)))));
+    for (List<String> subject : List.of(List.of("tenant", number), List.of(number, "new"))) {
+      notKept(
+          all.browser()
+              .post(
+                  "/api/v1/admin/me/step-up-challenges",
+                  json(
+                      Map.of(
+                          "action",
+                          "adminProvisionTenant",
+                          "resourceType",
+                          subject.get(0),
+                          "resourceId",
+                          subject.get(1),
+                          "resourceDigest",
+                          "0".repeat(64))),
+                  Map.of()));
+    }
     for (String table : List.of("platform_audit_event", "admin_request", "pack_advisory")) {
       assertThat(
               Fixtures.count(
                   "SELECT count(*) FROM psc."
                       + table
-                      + " t WHERE t::text LIKE '%Seen 4111%' OR t::text LIKE ?",
+                      + " t WHERE t::text LIKE '%Seen 4111%' OR t::text LIKE '%4111111111111111%' OR t::text LIKE ?",
                   "%" + password + "%"))
           .as(table)
           .isZero();
     }
+  }
+
+  private HttpResponse<String> provision(Operator by, Map<String, Object> company) {
+    return stepUpPost(
+        by, "/api/v1/admin/tenants", "adminProvisionTenant", "admin_request", "new", json(company));
   }
 
   private static String json(Map<String, ?> body) {

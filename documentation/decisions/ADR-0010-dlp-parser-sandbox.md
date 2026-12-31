@@ -621,9 +621,11 @@ Approved with the plan for A5. Until then Core checked many texts only with the 
 - **Refused:** reasons, comments, names, texts of the AI and of operators (422, the value is never repeated). **Replaced:** file names and names of connections.
 - **PINs.** Rules for whole files also find a number that merely follows the word "PIN". For texts people type, a PIN is refused when it is given as one ("PIN is …", "PIN: …"). "The PIN policy of 2026" passes.
 - **The chat** stays as strict as before (`DlpRuleset.clean`), and log lines keep their reduced rules.
+- **Names and keys of things** (identity providers, domains, e-mail addresses, the subject of a passkey approval, file types) are checked, too, but a UUID or SHA-256 fingerprint in them passes.
+- **No checksum** of a text with prohibited data is kept, because a card number can be found from its checksum by trying.
 - **Audit as the last net.** Both writers of audit details replace what the rules find. Identifiers (UUID) and SHA-256 fingerprints keep their form, because about one in 500 contains digits that pass as a card number by chance.
 - **Refused packs.** The operator audit keeps the kind and number of the problems. The full messages appear only on the operator's screen, without what the rules find.
 - **Texts from before** are not rewritten. A new report shows the replacement instead of the value.
-- **New text fields.** `TextFieldsTest` fails for every text field of the contract that has neither a test with prohibited data nor a stated reason why it needs none.
+- **New text fields.** `TextFieldsTest` fails for every field of the contract that could hold a card number and has neither a test with prohibited data nor a stated reason why it needs none.
 
-**Residual.** Rules find what they know. A PIN in a loose sentence ("I use 4711 as my PIN") passes in reasons and names. A card number inside an identifier in the audit stays; the calls that take texts refuse it before.
+**Residual.** Rules find what they know. The chat does not resolve URL and HTML escapes, so an encoded card number is stored there (encrypted) until the product owner decides about it. Findings that a scanner reports are cleaned by the DLP stage only, not again by Core. The approval of a new connection keeps, for its short life, the checksum the browser computed over the request, including the name. A PIN in a loose sentence ("I use 4711 as my PIN") passes in reasons and names. A card number inside an identifier in the audit stays; the calls that take texts refuse it before.
