@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Status | First version, 2026-12-30, `main` at `7fa43db` (after A2). The reconciled diagram is a proposal until the product owner approves it |
+| Status | 2026-12-31, `main` at `b3edab0` (after A1); first version 2026-12-30. The reconciled diagram is a proposal until the product owner approves it |
 | Every element | [`ARCHITECTURE_CONFORMANCE_MATRIX.csv`](ARCHITECTURE_CONFORMANCE_MATRIX.csv): references, code, interfaces, tests, state, gap, next step, Codex review |
 | Target diagram | [`TARGET_ARCHITECTURE.svg`](../architecture/TARGET_ARCHITECTURE.svg), reconciled from the owner's [original](<../architecture/Consolidated target architecture.svg>), which stays as it was |
 | What stands elsewhere | Each requirement: [`COVERAGE_MATRIX.csv`](COVERAGE_MATRIX.csv). Backlog, effort and the questions Z1 to Z7: [`COVERAGE_ASSESSMENT.md`](COVERAGE_ASSESSMENT.md). Each statement of the master requirements: [traceability matrix](../requirements/REQUIREMENT_TRACEABILITY_MATRIX.md). Order of work: [roadmap](../planning/ROADMAP.md) |
@@ -91,6 +91,7 @@ These changes only carry over what was already decided.
 
 - From the coverage assessment of the same day, whose findings were checked in the code, and from a comparison of the diagram with the Reference Architecture, HLD, LLD, security architecture and ADRs.
 - **Codex checked all 113 rows against the code on 2026-12-30.** In the first round it agreed with 65 and disputed 48. Most disputes were right: "verified" fell from 13 to 5 elements, three requirements went back to "partly", and backlog item A5 was added. In the second round it agreed with 42 of these 48 and disputed 6, which were corrected too; in the third it agreed with those, so that it now agrees with every row. The column `codex_review` holds its last word on each row; "not reviewed" there means changed since.
+- **A1 changed four rows** (EN-02, AG-03, PK-06, PF-02): the deviation about scope categories is closed. Codex checked these rows again on 2026-12-31 and agreed.
 - One dispute was not taken over: that the AI looks at applicability before scope (FL-01). LLD §5.3 describes this order.
-- No tests were run for it. The last full run was the one for A2 (PR #107).
+- No tests were run for the first version. The last full run, with the browser check, was the one for A1 (PR #109).
 - Rows describe elements, not every class. Finer rows are added when somebody works on them.

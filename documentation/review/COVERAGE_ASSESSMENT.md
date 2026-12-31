@@ -4,7 +4,7 @@
 |---|---|
 | Status | For the product owner. An assessment only: no requirement, decision or program was changed |
 | Date and version | 2026-12-30, `main` at `0490835` (after M9) |
-| Updated | 2026-12-30 with the first measurement of the real AI model ([method and results](../../ai-orchestrator/evals/README.md)): NFR-AIQ-02, 06, 09 and 13 went from "not measured" to "partly". Updated the same day with A2: FR-REV-04, FR-VAL-02 and FR-SCOPE-05 went from "partly" to "met locally". The [architecture matrix](ARCHITECTURE_CONFORMANCE_MATRIX.md) and its check by Codex moved FR-IAM-05, FR-ING-04 and FR-GRD-06 back to "partly" and added A5 and Z7 |
+| Updated | 2026-12-30 with the first measurement of the real AI model ([method and results](../../ai-orchestrator/evals/README.md)): NFR-AIQ-02, 06, 09 and 13 went from "not measured" to "partly". Updated the same day with A2: FR-REV-04, FR-VAL-02 and FR-SCOPE-05 went from "partly" to "met locally". The [architecture matrix](ARCHITECTURE_CONFORMANCE_MATRIX.md) and its check by Codex moved FR-IAM-05, FR-ING-04 and FR-GRD-06 back to "partly" and added A5 and Z7. Updated 2026-12-31 with A1: FR-SCOPE-04 is "met locally" |
 | Compared with | Master requirements v1.2 through the 193 functional requirements (FRS), 73 non-functional requirements (NFRS), the 28 release gates and the 29 product acceptance criteria |
 | Every requirement | [`COVERAGE_MATRIX.csv`](COVERAGE_MATRIX.csv): state, what exists with file or test, what is missing, backlog item |
 
