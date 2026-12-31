@@ -135,6 +135,8 @@ def test_only_a_value_that_protects_counts_for_frames(found: list[tuple[str, str
         (["script-src 'self' https:"], False),
         (["script-src 'self' data:"], False),
         (["script-src http://*:*"], False),
+        (["script-src 'self' 'unsafe-eval'", "script-src *"], True),
+        (["script-src 'self' 'unsafe-inline'", "script-src * 'unsafe-inline'"], False),
         (["script-src 'self' 'nonce-' 'unsafe-inline'"], False),
         (["script-src 'self' 'sha256-' 'unsafe-inline'"], False),
         (["default-src 'self'; script-src-elem * 'unsafe-inline'"], False),

@@ -35,6 +35,7 @@
 | Codex, third round | Three findings, all fixed: a text with track data or a private key is now withheld completely instead of losing only the part the rule matches; an answer that breaks off is no refusal |
 | Codex, fourth round | Three findings, all fixed: a secret longer than its pattern goes as a whole, in both programs; a TLS finding stays when a later question has no answer; an invalid HSTS header does not count |
 | Codex, fifth round | Two findings, both fixed: the version above, and TLS answers whose parts do not fit |
+| Codex, sixth round | Three findings. Fixed: a secret visible only when decoded withholds the whole text; several content policies count together. Not changed: "PIN 2026" stays allowed in reasons, as approved in the plan |
 | Known limit | The web check does not know endings of two parts: `*.co.uk` counts as one website |
 | No change of | Database structure, stored texts, finished reports, rights, dependencies |
 | Database | V42 changes one row of the tool catalogue: the version of the web check. The approved plan said "no database change"; without this row the test service would refuse every result of 1.1.0. For the product owner to confirm with the merge |

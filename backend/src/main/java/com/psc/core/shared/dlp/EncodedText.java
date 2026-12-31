@@ -6,7 +6,9 @@ import java.io.InputStream;
 import java.io.UncheckedIOException;
 import java.nio.charset.Charset;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -50,9 +52,11 @@ final class EncodedText {
     }
   }
 
-  static String decoded(String text) {
+  /** The text after each layer that decoding changes. A later layer can split what one shows. */
+  static List<String> layers(String text) {
+    List<String> layers = new ArrayList<>();
     if (text.indexOf('%') < 0 && text.indexOf('&') < 0 && text.indexOf('+') < 0) {
-      return text;
+      return layers;
     }
     String current = text;
     for (int layer = 0; layer < LAYERS; layer++) {
@@ -60,9 +64,10 @@ final class EncodedText {
       if (next.equals(current)) {
         break;
       }
+      layers.add(next);
       current = next;
     }
-    return current;
+    return layers;
   }
 
   private static String escapes(String text) {

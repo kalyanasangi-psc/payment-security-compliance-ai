@@ -7,6 +7,7 @@ import java.text.Normalizer;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
+import java.util.Optional;
 import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -264,15 +265,14 @@ public final class DlpRuleset {
     if (!visible.equals(text) && found(normalise(visible), keepIdentifiers)) {
       return true;
     }
-    String decoded = decoded(visible);
-    return !decoded.equals(visible) && found(normalise(decoded), keepIdentifiers);
+    return decoded(visible).anyMatch(layer -> found(layer, keepIdentifiers));
   }
 
   /**
    * The text itself, or, if it is {@link #prohibited}, what may be stored of it: every such value
    * replaced by {@code [REDACTED:<category>]}. Of a text with data whose rule rejects, such as a
-   * private key or a card's track, nothing stays: the rule may match only a part of it. For names
-   * nobody can be asked to change.
+   * private key or a card's track, nothing stays: the rule may match only a part of it; nor of one
+   * that shows its value only when decoded. For names nobody can be asked to change.
    */
   public String storable(String text) {
     return storable(text, false);
@@ -285,14 +285,25 @@ public final class DlpRuleset {
         return current;
       }
       String visible = normalise(VisibleText.of(current));
-      String withheld = withheld(current, visible, keepIdentifiers);
-      if (withheld != null) {
-        return withheld;
+      List<String> forms = Stream.of(normalise(current), visible).distinct().toList();
+      List<String> decoded = decoded(visible).toList();
+      Optional<String> rejected =
+          Stream.concat(forms.stream(), decoded.stream())
+              .flatMap(form -> category(form, keepIdentifiers, true).stream())
+              .findFirst();
+      if (rejected.isPresent()) {
+        return "[REDACTED:" + rejected.get() + "]";
       }
-      current =
-          withoutFound(
-              found(visible, keepIdentifiers) ? visible : normalise(decoded(visible)),
-              keepIdentifiers);
+      if (!found(visible, keepIdentifiers)) {
+        // Only encoded: where the value ends in the text as written is not known.
+        return "[REDACTED:"
+            + decoded.stream()
+                .flatMap(form -> category(form, keepIdentifiers, false).stream())
+                .findFirst()
+                .orElse("secret")
+            + "]";
+      }
+      current = withoutFound(visible, keepIdentifiers);
     }
     return prohibited(current, keepIdentifiers) ? "[REDACTED:secret]" : current;
   }
@@ -306,21 +317,21 @@ public final class DlpRuleset {
     return storable(text, true);
   }
 
-  private String withheld(String text, String visible, boolean keepIdentifiers) {
-    for (String form : List.of(normalise(text), visible, normalise(decoded(visible)))) {
-      for (ScrubRule rule : scrubRules) {
-        boolean keep = keepIdentifiers && NUMBERS.contains(rule.validator());
-        if (rule.withholds() && !applyExactly(rule, form, keep).equals(form)) {
-          return "[REDACTED:" + rule.category() + "]";
-        }
-      }
-    }
-    return null;
+  /** The category of the first rule that finds something; if wanted, of those that reject only. */
+  private Optional<String> category(String text, boolean keepIdentifiers, boolean rejecting) {
+    return Stream.concat(scrubRules.stream(), STATEMENTS.stream())
+        .filter(rule -> rule.withholds() || !rejecting)
+        .filter(rule -> {
+          boolean keep = keepIdentifiers && NUMBERS.contains(rule.validator());
+          return !applyExactly(rule, text, keep).equals(text);
+        })
+        .map(ScrubRule::category)
+        .findFirst();
   }
 
   /** What an escape stands for can be invisible, too. */
-  private static String decoded(String visible) {
-    return VisibleText.of(EncodedText.decoded(visible));
+  private static Stream<String> decoded(String visible) {
+    return EncodedText.layers(visible).stream().map(VisibleText::of).map(DlpRuleset::normalise);
   }
 
   private boolean found(String text, boolean keepIdentifiers) {

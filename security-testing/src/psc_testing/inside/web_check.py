@@ -371,20 +371,33 @@ def _anybody(sources: list[str]) -> bool:
     return any(_ANYBODY.fullmatch(source) for source in sources)
 
 
-def _limits_scripts(policy: dict[str, list[str]]) -> bool:
-    """For script elements and for attributes such as onclick: each may have a rule of its own."""
-    general = policy.get("script-src", policy.get("default-src"))
-    if general is None or "'unsafe-eval'" in general:
-        return False
-    for sources in (policy.get("script-src-elem", general), policy.get("script-src-attr", general)):
-        # With a nonce or a hash browsers ignore 'unsafe-inline', and with 'strict-dynamic' the addresses as
-        # well: both are then there for older browsers.
-        named = any(_NAMED.fullmatch(source) for source in sources)
-        if "'unsafe-inline'" in sources and not named:
-            return False
-        if _anybody(sources) and not (named and "'strict-dynamic'" in sources):
-            return False
-    return True
+def _limits_scripts(policies: list[dict[str, list[str]]]) -> bool:
+    """Whether no way for foreign scripts is left. Browsers apply all policies: one that
+    closes a way is enough for it."""
+
+    def closed(kind: str, closes: Callable[[list[str]], bool]) -> bool:
+        """``kind``: a script element or an attribute such as onclick; each may have a rule of its own."""
+        rules = (policy.get(kind, policy.get("script-src", policy.get("default-src"))) for policy in policies)
+        return any(sources is not None and closes(sources) for sources in rules)
+
+    def inline(sources: list[str]) -> bool:
+        # With a nonce or a hash browsers ignore 'unsafe-inline'; it is then there for older browsers.
+        return "'unsafe-inline'" not in sources or _names_scripts(sources)
+
+    def addresses(sources: list[str]) -> bool:
+        # The same with 'strict-dynamic' and the addresses.
+        return not _anybody(sources) or (_names_scripts(sources) and "'strict-dynamic'" in sources)
+
+    return (
+        closed("script-src-elem", inline)
+        and closed("script-src-elem", addresses)
+        and closed("script-src-attr", inline)
+        and closed("script-src", lambda sources: "'unsafe-eval'" not in sources)
+    )
+
+
+def _names_scripts(sources: list[str]) -> bool:
+    return any(_NAMED.fullmatch(source) for source in sources)
 
 
 def _limits_frames(policies: list[dict[str, list[str]]], options: list[str]) -> bool:
@@ -441,7 +454,7 @@ def headers(site: Site, report: Report) -> None:
         "Strict-Transport-Security is missing or lasts less than half a year",
     )
     report.say(
-        any(_limits_scripts(policy) for policy in policies),
+        _limits_scripts(policies),
         "psc-header-csp",
         "medium",
         "Content-Security-Policy is missing or allows inline scripts or scripts from anywhere",

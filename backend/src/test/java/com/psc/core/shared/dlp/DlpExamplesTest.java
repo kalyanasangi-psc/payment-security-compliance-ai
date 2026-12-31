@@ -48,6 +48,15 @@ class DlpExamplesTest {
     assertThat(rules.prohibited("PIN\u2063 is 48\u200d21")).isTrue();
   }
 
+  /** A later layer reads the plus of a password as a blank and would leave its end. */
+  @Test
+  void anEncodedPasswordLeavesNothingBehind() {
+    for (String text :
+        List.of("a DB_PASSWORD%3DAb1x%2BQ9zrest b", "a DB_PASSWORD%253DAb1x%252BQ9zrest b")) {
+      assertThat(rules.storable(text)).isEqualTo("[REDACTED:password]");
+    }
+  }
+
   @Test
   void aVeryLongPasswordGoesAsAWhole() {
     String text = "db password=" + "Ab1x".repeat(150) + " end";
