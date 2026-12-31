@@ -621,6 +621,11 @@ class RemediationTest extends IntegrationTest {
     Map<String, Object> body = plan(contributor);
     body.put("affectedComponents", List.of("db " + card));
     assertThat(code(create(world.manager, body))).isEqualTo("TEXT_PROHIBITED_DATA");
+    // Nor in pieces over several entries; addresses are no pieces of a number.
+    body.put("affectedComponents", List.of("4111 1111", "1111 1111"));
+    assertThat(code(create(world.manager, body))).isEqualTo("TEXT_PROHIBITED_DATA");
+    body.put("affectedComponents", List.of("PCI", "certified"));
+    assertThat(code(create(world.manager, body))).isEqualTo("GUARDRAIL_G13_RESTRICTED_VOCABULARY");
     body.put("affectedComponents", List.of());
     assertThat(create(world.manager, body).statusCode()).isEqualTo(400);
     body = plan(contributor);

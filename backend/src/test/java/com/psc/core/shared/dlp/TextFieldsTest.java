@@ -13,9 +13,9 @@ import java.util.TreeMap;
 import java.util.TreeSet;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
-import java.util.stream.Stream;
 import org.junit.jupiter.api.Test;
 import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.json.JsonMapper;
 
 /**
  * Every text a caller can send is accounted for (FR-ING-04): a new text field in the contract makes
@@ -168,8 +168,16 @@ class TextFieldsTest {
         "proposeRequirementStatus.proposedValue",
         "saveCollectionPlan.capability");
     notText(
-        "must name something that exists: a pack, a requirement, a test or a permitted target",
+        "must name something that exists: a pack and what it defines, a test or a permitted target",
         "createAssessment.packIds[]",
+        "addAssessorNote.requirementId",
+        "createEvidenceRequest.alsoFor[].definitionId",
+        "createEvidenceRequest.definitionId",
+        "createUpload.requirementIds[]",
+        "offerEvidence.definitionId",
+        "recordCustomerFact.fact",
+        "recordEvidenceFacts.definitionId",
+        "startAgentRun.requirementId",
         "requestNewAssessmentVersion.migrateTo[].packId",
         "requestNewAssessmentVersion.migrateTo[].packVersion",
         "saveCollectionPlan.requirementIds[]",
@@ -260,25 +268,34 @@ class TextFieldsTest {
     return found;
   }
 
+  /** Follows references, also into the files under schemas/. One that leads nowhere is an error. */
   private static JsonNode resolved(JsonNode node) {
     JsonNode current = node;
-    while (current.has("$ref") && current.path("$ref").asString().startsWith("#/")) {
-      current = OpenApiSchemas.root().at(current.path("$ref").asString().substring(1));
+    while (current.has("$ref")) {
+      String ref = current.path("$ref").asString();
+      String file = ref.substring(0, ref.indexOf('#') < 0 ? ref.length() : ref.indexOf('#'));
+      JsonNode root = file.isEmpty() ? OpenApiSchemas.root() : schemaFile(file);
+      current = ref.contains("#/") ? root.at(ref.substring(ref.indexOf('#') + 1)) : root;
+      assertThat(current.isMissingNode()).as(ref).isFalse();
     }
     return current;
   }
 
+  /** A reference inside such a file would be read against the contract; none is in a request. */
+  private static JsonNode schemaFile(String ref) {
+    return JsonMapper.shared()
+        .readTree(
+            Path.of("../documentation/architecture/schemas")
+                .resolve(Path.of(ref).getFileName())
+                .toFile());
+  }
+
+  /** Forms without room for a card number. Any other pattern counts as a text. */
+  private static final Set<String> SAFE_FORMS =
+      Set.of("^[a-f0-9]{64}$", "^[0-9]{4}-[0-9]{2}$", "^[a-z]{2,8}$");
+
   private static boolean canHoldACardNumber(JsonNode s) {
-    if (!s.has("pattern")) {
-      return true;
-    }
-    Pattern form = Pattern.compile(s.path("pattern").asString());
-    String card = "4111111111111111";
-    return s.path("maxLength").asInt(1000) >= card.length()
-        && Stream.of("", "a", "a-", "a/", "https://a.example/", "a@", "sds:")
-            .flatMap(
-                front -> Stream.of("", ".example", "@a.example").map(end -> front + card + end))
-            .anyMatch(text -> form.matcher(text).find());
+    return !SAFE_FORMS.contains(s.path("pattern").asString(""));
   }
 
   private static void collect(JsonNode schema, String path, int depth, Set<String> found) {

@@ -134,6 +134,8 @@ def test_only_a_value_that_protects_counts_for_frames(found: list[tuple[str, str
         (["script-src 'self' https:"], False),
         (["script-src 'self' data:"], False),
         (["script-src http://*:*"], False),
+        (["script-src 'self' 'nonce-' 'unsafe-inline'"], False),
+        (["script-src 'self' 'sha256-' 'unsafe-inline'"], False),
         (["default-src 'self'; script-src-elem * 'unsafe-inline'"], False),
         (["default-src 'self'; script-src-attr 'unsafe-inline'"], False),
         (["script-src 'self'; script-src-elem 'nonce-abc'; script-src-attr 'none'"], True),
@@ -156,7 +158,12 @@ def test_browsers_follow_the_first_of_several_hsts_headers() -> None:
     )
     assert "psc-header-hsts" not in header_findings(long, short)
     assert "psc-header-hsts" in header_findings(short, long)
-    for broken in ("x-max-age=31536000", "max-age=31536000abc", 'max-age="31536000'):
+    for broken in (
+        "x-max-age=31536000",
+        "max-age=31536000abc",
+        "max-age=31536000; max-age=0",
+        'max-age="31536000',
+    ):
         assert "psc-header-hsts" in header_findings(("Strict-Transport-Security", broken))
     assert "psc-header-hsts" not in header_findings(
         ("Strict-Transport-Security", 'max-age="31536000"; preload')
@@ -178,6 +185,36 @@ def test_only_a_referrer_rule_that_protects_counts(value: str, good: bool) -> No
     assert ("psc-header-referrer" not in header_findings(("Referrer-Policy", value))) == good
 
 
+@pytest.mark.parametrize(
+    ("end", "good"),
+    [("SameSite=Lax", True), ("samesite=strict", True), ("SameSite=None", False), ("SameSite=x", False)],
+)
+def test_same_site_needs_a_value_that_protects(end: str, good: bool) -> None:
+    found = header_findings(("Set-Cookie", f"a=b; Secure; HttpOnly; {end}"))
+    assert ("psc-cookie-samesite" not in found) == good
+
+
+def server_hello(version: int, cipher: int, size: int = 65535) -> bytes:
+    """As a site sends it, in records of this size."""
+    body = version.to_bytes(2, "big") + bytes(32) + b"\x20" + bytes(32) + cipher.to_bytes(2, "big") + b"\x00"
+    message = b"\x02" + len(body).to_bytes(3, "big") + body
+    parts = [message[i : i + size] for i in range(0, len(message), size)]
+    return b"".join(b"\x16\x03\x01" + len(p).to_bytes(2, "big") + p for p in parts)
+
+
+@pytest.mark.parametrize("size", [65535, 64, 3])
+def test_an_answer_in_pieces_is_read_as_a_whole(gateway: Open, practice: Practice, size: int) -> None:
+    assert answer_to(gateway, server_hello(0x0301, 0xC013, size)) is True
+    assert answer_to(gateway, server_hello(0x0303, 0xC013, size)) is False
+
+
+def test_an_answer_nobody_can_read_is_no_refusal(gateway: Open, practice: Practice) -> None:
+    unfinished = server_hello(0x0301, 0xC013, 64)[:69]
+    for sent in (server_hello(0x0301, 0x1301), server_hello(0x9999, 0xC013), unfinished):
+        with pytest.raises(web_check.NotCheckedError):
+            answer_to(gateway, sent)
+
+
 def test_without_a_cookie_nothing_is_said_about_cookies() -> None:
     report = web_check.Report()
     web_check.headers(Page(("X-Powered-By", "Shop/2.1")), report)
@@ -195,7 +232,7 @@ def test_the_answer_after_an_interim_one_counts() -> None:
 
 
 def test_the_weak_ciphers_are_all_weak() -> None:
-    assert {0x009C, 0x009D, 0x0035, 0x0041, 0x0018} <= set(web_check._WEAK)
+    assert {0x00BF, 0xC07A, 0x009C, 0x009D, 0x0035, 0x0041, 0x0018} <= set(web_check._WEAK)
     assert not set(web_check._WEAK) & {*web_check._STRONG, *web_check._OLDER, *web_check._TLS13}
     assert not set(web_check._WEAK) & {0x009E, 0x009F, 0x0067, 0x006B, 0x0033, 0x0039}
 

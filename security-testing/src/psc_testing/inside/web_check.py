@@ -37,6 +37,9 @@ _WEAK = [
     *range(0x00A4, 0x00A8), 0x00BA, 0x00C0,
     *range(0xC001, 0xC009), *range(0xC00B, 0xC013), *range(0xC015, 0xC01A),
     0xC025, 0xC026, 0xC029, 0xC02A, 0xC02D, 0xC02E, 0xC031, 0xC032, 0xC09C, 0xC09D, 0xC0A0, 0xC0A1,
+    # Camellia with SHA-256 or GCM
+    0x00BB, 0x00BC, 0x00BF, 0x00C1, 0x00C2, 0x00C5, 0xC074, 0xC075, 0xC078, 0xC079, 0xC07A, 0xC07B, 0xC07E,
+    0xC07F, *range(0xC082, 0xC086), 0xC088, 0xC089, 0xC08C, 0xC08D,
 ]  # fmt: skip
 _STRONG = [0xC02B, 0xC02F, 0xC02C, 0xC030, 0xCCA9, 0xCCA8]
 _OLDER = [0xC009, 0xC013, 0xC00A, 0xC014, 0x0032, 0x0033, 0x0038, 0x0039, 0x0045, 0x0088, 0x009A]
@@ -87,7 +90,7 @@ class Site:
                 out.sendall(hello(self.host, version, ciphers))
                 if not out.recv(1, socket.MSG_PEEK):
                     raise ConnectionError  # not a word
-                kind, body = _record(out)
+                kind, body = _message(out)
             except ConnectionError:
                 if time.monotonic() - began > REFUSED_WITHIN:
                     raise NotCheckedError from None
@@ -96,10 +99,14 @@ class Site:
                 raise NotCheckedError from None
         if kind == 21 and len(body) == 2 and body[1] in _REFUSALS:
             return False  # it says no
-        if kind != 22 or len(body) < 40 or body[0] != 2:
+        if kind != 22 or body[:1] != b"\x02":
             raise NotCheckedError
-        chosen = _chosen(body)
-        return chosen[0] == version and chosen[1] in ciphers
+        chosen, cipher = _chosen(body)
+        if chosen != version:
+            return False
+        if cipher not in ciphers:  # not what was offered
+            raise NotCheckedError
+        return True
 
     def offers(self, version: int, ciphers: list[int], works: Callable[[], bool]) -> bool:
         """Like ``answers``, but sure. A site that hangs up has refused only if it does so twice and
@@ -168,10 +175,12 @@ def hello(host: str, version: int, ciphers: list[int]) -> bytes:
     """A ClientHello that offers one version only."""
     name = host.encode("ascii")
     extensions = _extension(0, struct.pack("!HBH", len(name) + 3, 0, len(name)) + name)
-    extensions += _extension(10, struct.pack("!HHH", 4, 0x001D, 0x0017))
+    extensions += _extension(10, struct.pack("!5H", 8, 0x001D, 0x0017, 0x0018, 0x0019))
     extensions += _extension(11, b"\x01\x00")
     if version >= 0x0303:
-        schemes = struct.pack("!8H", 0x0403, 0x0804, 0x0401, 0x0503, 0x0805, 0x0501, 0x0806, 0x0601)
+        # The last five are old, among them SHA-1 and DSA: a site that knows only those must be found, too.
+        good = (0x0403, 0x0804, 0x0401, 0x0503, 0x0805, 0x0501, 0x0806, 0x0601)
+        schemes = struct.pack("!13H", *good, 0x0603, 0x0201, 0x0203, 0x0202, 0x0402)
         extensions += _extension(13, struct.pack("!H", len(schemes)) + schemes)
     if version == 0x0304:
         extensions += _extension(43, b"\x02\x03\x04")
@@ -194,6 +203,19 @@ def _extension(number: int, content: bytes) -> bytes:
 def _record(source: socket.socket) -> tuple[int, bytes]:
     kind, _, length = struct.unpack("!BHH", _exactly(source, 5))
     return kind, _exactly(source, min(length, 16640))
+
+
+def _message(source: socket.socket) -> tuple[int, bytes]:
+    """A record; of a handshake the whole first message, which may be spread over several records."""
+    kind, body = _record(source)
+    for _ in range(64):
+        if kind != 22 or (len(body) >= 4 and len(body) >= 4 + int.from_bytes(body[1:4], "big")):
+            return kind, body
+        more, part = _record(source)
+        if more != 22:
+            break
+        body += part
+    raise NotCheckedError
 
 
 def _exactly(source: socket.socket, count: int) -> bytes:
@@ -221,7 +243,9 @@ def _chosen(body: bytes) -> tuple[int, int]:
                 version = int.from_bytes(body[at + 4 : at + 6], "big")
             at += 4 + length
     except (IndexError, struct.error):
-        return 0, 0
+        raise NotCheckedError from None
+    if version not in (0x0300, *_OLD, *_CURRENT):
+        raise NotCheckedError
     return version, cipher
 
 
@@ -297,7 +321,10 @@ def _policies(values: list[str]) -> list[dict[str, list[str]]]:
     return policies
 
 
-# A source that names nearly everybody: a scheme alone, or a wildcard for every host (of one ending).
+# One script by its nonce or its hash. An empty one, left by a template, counts for no browser.
+_NAMED = re.compile(r"'(?:nonce|sha256|sha384|sha512)-[a-z0-9+/_-]+={0,2}'")
+# A source that names nearly everybody: a scheme alone, or a wildcard for every host (of one ending). Endings
+# of two parts, such as *.co.uk, are not known here.
 _ANYBODY = re.compile(
     r"[a-z][a-z0-9+.-]*:|(?:[a-z][a-z0-9+.-]*://)?\*(?:\.[a-z0-9-]+)?(?::(?:\*|\d+))?(?:/.*)?"
 )
@@ -315,7 +342,7 @@ def _limits_scripts(policy: dict[str, list[str]]) -> bool:
     for sources in (policy.get("script-src-elem", general), policy.get("script-src-attr", general)):
         # With a nonce or a hash browsers ignore 'unsafe-inline', and with 'strict-dynamic' the addresses as
         # well: both are then there for older browsers.
-        named = any(s.startswith(("'nonce-", "'sha256-", "'sha384-", "'sha512-")) for s in sources)
+        named = any(_NAMED.fullmatch(source) for source in sources)
         if "'unsafe-inline'" in sources and not named:
             return False
         if _anybody(sources) and not (named and "'strict-dynamic'" in sources):
@@ -332,12 +359,22 @@ def _limits_frames(policies: list[dict[str, list[str]]], options: list[str]) -> 
     return found in ({"deny"}, {"sameorigin"})
 
 
+_TELLING = ("server", "x-powered-by", "x-aspnet-version", "x-aspnetmvc-version")
+
 # Whether other websites learn no more than the name of this one. Browsers follow the last value they know.
 _REFERRER = {
     "no-referrer": True, "same-origin": True, "origin": True, "strict-origin": True,
     "origin-when-cross-origin": True, "strict-origin-when-cross-origin": True,
     "no-referrer-when-downgrade": False, "unsafe-url": False,
 }  # fmt: skip
+
+
+def _lasting(value: str) -> int:
+    """The seconds of an HSTS header. One that names a directive twice is not valid (RFC 6797, 6.1)."""
+    pairs = [part.partition("=") for part in value.lower().split(";") if part.strip()]
+    directives = {name.strip(): given.strip() for name, _, given in pairs}
+    found = re.fullmatch(r"(\d{1,12})|\"(\d{1,12})\"", directives.get("max-age", ""))
+    return int(found[1] or found[2]) if found and len(directives) == len(pairs) else 0
 
 
 def headers(site: Site, report: Report) -> None:
@@ -347,14 +384,10 @@ def headers(site: Site, report: Report) -> None:
         if name != "set-cookie":
             values.setdefault(name, []).append(value)
     # Browsers follow the first of several HSTS headers only (RFC 6797, section 8.1).
-    lasting = re.search(
-        r"(?:^|;)\s*max-age\s*=\s*(?:(\d{1,12})|\"(\d{1,12})\")\s*(?:;|$)",
-        values.get("strict-transport-security", [""])[0],
-        re.IGNORECASE,
-    )
+    lasting = _lasting(values.get("strict-transport-security", [""])[0])
     policies = _policies(values.get("content-security-policy", []))
     report.say(
-        lasting is not None and int(lasting[1] or lasting[2]) >= ONE_YEAR // 2,
+        lasting >= ONE_YEAR // 2,
         "psc-header-hsts",
         "medium",
         "Strict-Transport-Security is missing or lasts less than half a year",
@@ -384,19 +417,26 @@ def headers(site: Site, report: Report) -> None:
         "Referrer-Policy is missing or passes on whole addresses",
     )
     report.say(
-        not re.search(r"\d", " ".join(values.get("server", []) + values.get("x-powered-by", []))),
+        not re.search(r"\d", " ".join(v for name in _TELLING for v in values.get(name, []))),
         "psc-header-version",
         "info",
         "The server tells its version",
     )
     # Never the name or the value of a cookie: either can be a secret.
     flags = [
-        {p.strip().partition("=")[0].lower() for p in v.split(";")[1:]} for n, v in found if n == "set-cookie"
+        {
+            name.strip(): given.strip()
+            for name, _, given in (p.partition("=") for p in v.lower().split(";")[1:])
+        }
+        for n, v in found
+        if n == "set-cookie"
     ]
     if not flags:
         report.not_checked.append("cookies: the start page sets none")
         return
-    for flag, severity in (("secure", "medium"), ("httponly", "medium"), ("samesite", "low")):
+    good = all(given.get("samesite") in ("lax", "strict") for given in flags)
+    report.say(good, "psc-cookie-samesite", "low", "A cookie also goes along with calls from other websites")
+    for flag, severity in (("secure", "medium"), ("httponly", "medium")):
         good = all(flag in given for given in flags)
         report.say(good, f"psc-cookie-{flag}", severity, f"A cookie is set without the flag {flag}")
 

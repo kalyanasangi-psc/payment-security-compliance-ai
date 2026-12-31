@@ -55,6 +55,12 @@ class DlpExamplesTest {
     assertThat(rules.storableDetail(id + ":SDS-1.1")).isEqualTo(id + ":SDS-1.1");
     assertThat(rules.storableDetail("pack 4111%201111%201111%201111")).contains("[REDACTED:pan]");
     assertThat(rules.storableDetail(id + " 4111 1111 1111 1111")).isEqualTo(id + " [REDACTED:pan]");
+    // Chip data does not hide beside a fingerprint.
+    assertThat(rules.prohibitedDetail("5A08" + "41111111" + "11111111 " + "ab".repeat(32)))
+        .isTrue();
+    assertThat(rules.prohibitedDetail("ab".repeat(32) + " 5A08" + "41111111" + "11111111"))
+        .isTrue();
+    assertThat(rules.prohibitedDetail("ab".repeat(32))).isFalse();
     assertThat(rules.prohibitedDetail("[REDACTED:4111111111111111]")).isTrue();
   }
 

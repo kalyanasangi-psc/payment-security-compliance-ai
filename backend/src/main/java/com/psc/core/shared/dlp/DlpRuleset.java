@@ -259,7 +259,7 @@ public final class DlpRuleset {
     if (!visible.equals(text) && found(normalise(visible), keepIdentifiers)) {
       return true;
     }
-    String decoded = EncodedText.decoded(visible);
+    String decoded = decoded(visible);
     return !decoded.equals(visible) && found(normalise(decoded), keepIdentifiers);
   }
 
@@ -280,7 +280,7 @@ public final class DlpRuleset {
       String visible = normalise(VisibleText.of(current));
       current =
           withoutFound(
-              found(visible, keepIdentifiers) ? visible : normalise(EncodedText.decoded(visible)),
+              found(visible, keepIdentifiers) ? visible : normalise(decoded(visible)),
               keepIdentifiers);
     }
     return prohibited(current, keepIdentifiers) ? "[REDACTED:secret]" : current;
@@ -293,6 +293,11 @@ public final class DlpRuleset {
    */
   public String storableDetail(String text) {
     return storable(text, true);
+  }
+
+  /** What an escape stands for can be invisible, too. */
+  private static String decoded(String visible) {
+    return VisibleText.of(EncodedText.decoded(visible));
   }
 
   private boolean found(String text, boolean keepIdentifiers) {
@@ -324,6 +329,16 @@ public final class DlpRuleset {
           chipData ? hexRun(text, from) : m.find(from) ? new int[] {m.start(), m.end()} : null;
       if (match == null) {
         break;
+      }
+      if (chipData && identifiers != null) { // up to an identifier, and again after it
+        int[] next = firstTouching(identifiers, match);
+        if (next != null && next[0] <= match[0]) {
+          from = next[1];
+          continue;
+        }
+        if (next != null) {
+          match[1] = next[0];
+        }
       }
       int[] value;
       if (rule.luhn()) {
@@ -381,13 +396,17 @@ public final class DlpRuleset {
   }
 
   private static boolean touches(Matcher identifiers, int[] span) {
+    return firstTouching(identifiers, span) != null;
+  }
+
+  private static int[] firstTouching(Matcher identifiers, int[] span) {
     identifiers.reset();
     while (identifiers.find() && identifiers.start() < span[1]) {
       if (identifiers.end() > span[0]) {
-        return true;
+        return new int[] {identifiers.start(), identifiers.end()};
       }
     }
-    return false;
+    return null;
   }
 
   private static boolean insideMark(Matcher marks, int[] span) {

@@ -18,12 +18,17 @@ public final class G13RestrictedVocabulary implements Guard {
 
   /** Applies G13 to any free text (scope justifications, review rationales, comments). */
   public static Optional<Violation> check(String text, Vocabulary vocabulary) {
-    // As written and as people see it: invisible characters must not hide a word or a number.
-    String visible = text == null ? null : VisibleText.of(text);
     if (text != null && prohibited(text)) {
       return Optional.of(
           new Violation("TEXT_PROHIBITED_DATA", "The text contains data that must not be stored"));
     }
+    return wording(text, vocabulary);
+  }
+
+  /** The claims alone, for a text whose parts were checked for prohibited data one by one. */
+  public static Optional<Violation> wording(String text, Vocabulary vocabulary) {
+    // As written and as people see it: invisible characters must not hide a word.
+    String visible = text == null ? null : VisibleText.of(text);
     if (vocabulary.restricted(text)
         || vocabulary.restricted(visible)
         || (text != null && vocabulary.restricted(VisibleText.folded(text)))) {

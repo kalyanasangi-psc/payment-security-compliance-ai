@@ -164,6 +164,7 @@ class AdminController {
       @RequestHeader(value = "X-Step-Up-Assertion", required = false) String assertion,
       @RequestBody JsonNode raw) {
     Decision body = bodies.bind(raw, Decision.class);
+    StoredText.require(body.rationale()); // before a checksum of it is kept
     return idempotency.execute(
         operator(),
         "adminDecideRequest:" + requestId,

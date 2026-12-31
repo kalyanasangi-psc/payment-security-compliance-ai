@@ -134,9 +134,12 @@ def _act_span(rule: Rule, match: re.Match[str], validated: Span) -> Span | None:
     return None
 
 
+_CONTROL = re.compile(r"[\x00-\x08\x0e-\x1f\x7f-\x84\x86-\x9f]")
+
+
 def _decoded(text: str) -> str | None:
     """The text with URL escapes and HTML character references decoded, if that changes it."""
-    if "%" not in text and "&" not in text:
+    if not any(sign in text for sign in "%&+"):
         return None
     decoded = text
     for _ in range(3):  # nested encodings (%2520, &#37;34) up to three layers
@@ -144,6 +147,7 @@ def _decoded(text: str) -> str | None:
         if step == decoded:
             break
         decoded = step
+    decoded = _CONTROL.sub("", decoded)  # what an escape stands for can be invisible
     return decoded if decoded != text else None
 
 

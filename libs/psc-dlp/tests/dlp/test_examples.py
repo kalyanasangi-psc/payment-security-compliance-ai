@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import html.entities
 import json
 from pathlib import Path
 
@@ -26,3 +27,9 @@ def test_prohibited(text: str) -> None:
 @pytest.mark.parametrize("text", _FILE["harmless"])
 def test_harmless(text: str) -> None:
     assert scan_text(_filled(text)).outcome == "clean"
+
+
+def test_core_knows_the_same_character_names() -> None:
+    names = Path(__file__).parents[4] / "backend/src/main/resources/dlp/character-names.txt"
+    lines = [line.split() for line in names.read_text().splitlines() if not line.startswith("#")]
+    assert {name: "".join(chr(int(c, 16)) for c in codes) for name, *codes in lines} == html.entities.html5

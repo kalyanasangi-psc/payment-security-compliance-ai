@@ -784,14 +784,16 @@ class ReportBuilder {
 
   /**
    * One entry per line. Each was checked by itself ({@link #name}) or is an identifier; together,
-   * the numbers of two lines could look like one card number, so the whole is not checked again.
+   * the numbers of two lines could look like one card number, so the whole is not checked for those
+   * again. Words that together make a claim are withheld.
    */
-  private static Collector<CharSequence, ?, String> joined(Data d) {
+  private Collector<CharSequence, ?, String> joined(Data d) {
     return Collectors.collectingAndThen(
         Collectors.joining("\n"),
         text -> {
-          d.fixed().add(text);
-          return text;
+          String safe = guardrails.wording(text).isEmpty() ? text : NAME_WITHHELD;
+          d.fixed().add(safe);
+          return safe;
         });
   }
 

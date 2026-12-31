@@ -536,6 +536,11 @@ class ReportsTest extends IntegrationTest {
     String id = make(world.manager, "compliance_gap_assessment");
     assertThat(value(finding(get(world.owner, id), REQ).path("fields"), "affected_components"))
         .isEqualTo(String.join("\n", parts));
+    // A claim spread over the lines of an old list is still none the report may make.
+    overwrite("affected_components = ARRAY['PCI', 'certified']");
+    id = make(world.manager, "compliance_gap_assessment");
+    assertThat(value(finding(get(world.owner, id), REQ).path("fields"), "affected_components"))
+        .doesNotContain("certified");
   }
 
   /**

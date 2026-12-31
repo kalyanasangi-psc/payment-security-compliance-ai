@@ -4,12 +4,12 @@ import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.UncheckedIOException;
+import java.nio.charset.Charset;
 import java.nio.charset.StandardCharsets;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
-import org.springframework.web.util.HtmlUtils;
 
 /** Text with URL escapes and character references resolved, as the Python engine reads it. */
 final class EncodedText {
@@ -17,13 +17,15 @@ final class EncodedText {
   /** Nested encodings ({@code %2520}) up to this depth. */
   private static final int LAYERS = 3;
 
+  private static final Charset WINDOWS = Charset.forName("windows-1252");
+
   /** References without their semicolon are read, too, as browsers do. */
   private static final Pattern NUMBER =
       Pattern.compile("&#(?:[xX]0*([0-9A-Fa-f]{1,6})(?![0-9A-Fa-f])|0*([0-9]{1,7})(?![0-9]));?");
 
   private static final Pattern NAME = Pattern.compile("&([A-Za-z][A-Za-z0-9]{0,31};?)");
 
-  /** The names Spring does not know; it has only those of HTML 4, and only with a semicolon. */
+  /** All names of HTML 5; those that browsers also read without a semicolon are in it twice. */
   private static final Map<String, String> NAMES = names();
 
   private EncodedText() {}
@@ -34,10 +36,12 @@ final class EncodedText {
       Map<String, String> found = new HashMap<>();
       for (String line : new String(in.readAllBytes(), StandardCharsets.UTF_8).split("\n")) {
         if (!line.startsWith("#")) {
-          int gap = line.indexOf(' ');
-          found.put(
-              line.substring(0, gap),
-              Character.toString(Integer.parseInt(line.substring(gap + 1), 16)));
+          String[] parts = line.split(" ");
+          StringBuilder characters = new StringBuilder();
+          for (int i = 1; i < parts.length; i++) {
+            characters.appendCodePoint(Integer.parseInt(parts[i], 16));
+          }
+          found.put(parts[0], characters.toString());
         }
       }
       return Map.copyOf(found);
@@ -47,7 +51,7 @@ final class EncodedText {
   }
 
   static String decoded(String text) {
-    if (text.indexOf('%') < 0 && text.indexOf('&') < 0) {
+    if (text.indexOf('%') < 0 && text.indexOf('&') < 0 && text.indexOf('+') < 0) {
       return text;
     }
     String current = text;
@@ -94,13 +98,14 @@ final class EncodedText {
                   m.group(1) != null
                       ? Integer.parseInt(m.group(1), 16)
                       : Integer.parseInt(m.group(2));
+              if (code >= 0x80 && code <= 0x9F) { // read as Windows characters, such as a dash
+                return new String(new byte[] {(byte) code}, WINDOWS);
+              }
               return Character.isValidCodePoint(code) && code > 0
                   ? Matcher.quoteReplacement(Character.toString(code))
                   : "";
             });
-    String named =
-        NAME.matcher(numbers).replaceAll(m -> Matcher.quoteReplacement(character(m.group(1))));
-    return HtmlUtils.htmlUnescape(named);
+    return NAME.matcher(numbers).replaceAll(m -> Matcher.quoteReplacement(character(m.group(1))));
   }
 
   /** As browsers and Python read it: the whole name, or the longest beginning that is one. */
