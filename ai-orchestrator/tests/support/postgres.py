@@ -147,22 +147,26 @@ def thread_ids(db: Postgres) -> list[str]:
         admin.close()
 
 
-def plaintext_dump(db: Postgres, saver: object, threads: list[str]) -> dict[str, str]:
+def plaintexts(db: Postgres, saver: object, threads: list[str]) -> dict[str, list[bytes]]:
     """Every checkpoint, its metadata and every pending write of the given threads (those whose
     keys this saver holds; the session database is shared), decrypted through the saver and
     serialised: the at-rest scan must look at plaintext, not only at ciphertext."""
-    out: dict[str, str] = {}
     present = set(thread_ids(db))
-    for thread in threads:
-        if thread not in present:
-            continue
-        blobs = saver.plaintexts(thread)  # type: ignore[attr-defined]
-        out[thread] = "\n".join(b.decode("utf-8", "ignore") for b in blobs)
-    return out
+    return {t: list(saver.plaintexts(t)) for t in threads if t in present}  # type: ignore[attr-defined]
 
 
-def plant_control(saver: object, marker: str) -> str:
-    """A control thread whose state write carries ``marker`` (positive control for at-rest scans)."""
+def as_text(blobs: list[bytes], errors: str = "ignore") -> str:
+    """``errors`` as for ``bytes.decode``: "replace" keeps what separates two values visible."""
+    return "\n".join(b.decode("utf-8", errors) for b in blobs)
+
+
+def plaintext_dump(db: Postgres, saver: object, threads: list[str]) -> dict[str, str]:
+    return {t: as_text(blobs) for t, blobs in plaintexts(db, saver, threads).items()}
+
+
+def plant_control(saver: object, marker: str, in_checkpoint: str = "") -> str:
+    """A control thread whose state write carries ``marker`` (positive control for at-rest scans);
+    ``in_checkpoint`` stands in the checkpoint itself."""
     import uuid as _uuid
 
     thread = str(_uuid.uuid4())
@@ -171,7 +175,7 @@ def plant_control(saver: object, marker: str) -> str:
         "v": 4,
         "id": str(_uuid.uuid1()),
         "ts": "2026-12-09T00:00:00+00:00",
-        "channel_values": {},
+        "channel_values": {"notes": in_checkpoint} if in_checkpoint else {},
         "channel_versions": {},
         "versions_seen": {},
         "updated_channels": None,

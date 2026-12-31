@@ -10,7 +10,8 @@ short-lived tokens so that ``refresh_obo`` runs too. Checks:
 
 Checkpoints are on a real PostgreSQL (Docker; never skipped). Positive controls prove the checks
 can fail: each tenant's own canary must reach its own payloads. The report is written to
-``build/leakage-gate-report.json``.
+``build/leakage-gate-report.json``; ``found`` names kind and place of a finding, never the value.
+Whether the gate finds real leaks, and nothing else, is tested in ``test_gate_finds_leaks.py``.
 """
 
 from __future__ import annotations
@@ -19,14 +20,15 @@ import json
 import logging
 import threading
 from collections import Counter
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any
 
 import pytest
 from psc_dlp import scan_text
 from support.harness import Harness, LogCapture, version_of
-from support.postgres import Postgres, plaintext_dump, plant_control, table_dump
+from support.leakscan import Forbidden, Sink, finding
+from support.postgres import Postgres, as_text, plaintexts, plant_control, table_dump
 from support.synthetic import dlp_corpus
 from support.world import Tenant, World, build_world, canary
 
@@ -145,9 +147,22 @@ def _run_all(world: World, harness: Harness, tenant: Tenant, extra: list[tuple[A
         start(*args)
 
 
-def test_leakage_gate(
-    setting: tuple[World, Harness, PostgresCheckpointSaver, LogCapture], postgres: Postgres
-) -> None:
+Setting = tuple[World, Harness, PostgresCheckpointSaver, LogCapture]
+
+
+def test_leakage_gate(setting: Setting, postgres: Postgres) -> None:
+    report = run_gate(setting, postgres)
+    REPORT.parent.mkdir(parents=True, exist_ok=True)
+    REPORT.write_text(json.dumps(report, indent=2, sort_keys=True), encoding="utf-8")
+    assert report["controlsOk"], report["positiveControls"]
+    assert all(v == 0 for v in report["results"].values()), (report["results"], report["found"])
+    assert report["passed"]
+
+
+def run_gate(
+    setting: Setting, postgres: Postgres, leak: Callable[[list[Any]], None] | None = None
+) -> dict[str, Any]:
+    """The whole gate. ``leak`` gets the corpus samples after the runs and before the search."""
     world, harness, saver, capture = setting
     core = world.core
     # DLP corpus samples as tenant A evidence in two assessments of their own: every requirement with
@@ -187,11 +202,14 @@ def test_leakage_gate(
     for t in threads:
         t.join(timeout=600)
     assert not errors, errors
+    if leak is not None:
+        leak(corpus)
 
     tenant_of = {run.thread_id: run.tenant_id for run in core.runs.values()}
     canaries = {world.a.tenant_id: world.a.canaries, world.b.tenant_id: world.b.canaries}
     all_canaries = world.a.canaries + world.b.canaries
-    secrets_ = [s for doc in corpus for s in doc.secrets if len(s) >= 6]
+    corpus_values = [Forbidden(f"corpus:{d.category}", s) for d in corpus for s in d.secrets if len(s) >= 6]
+    secrets_ = [f.value for f in corpus_values]
     escaped = [json.dumps(s, ensure_ascii=True)[1:-1] for s in secrets_]
     tokens = list(core.issued_tokens)
     signatures = [t.rsplit(".", 1)[1] for t in tokens]
@@ -233,9 +251,11 @@ def test_leakage_gate(
     # a canary planted in a state write of a control thread must be found by the same scan.
     control_marker = canary("CONTROL")
     control = plant_control(saver, control_marker)
-    plain = plaintext_dump(postgres, saver, [r.thread_id for r in core.runs.values()] + [control])
-    control_found = control_marker in plain.pop(control, "")
-    plaintext = "\n".join(plain.values())
+    threads_ = [r.thread_id for r in core.runs.values()]
+    plain = plaintexts(postgres, saver, [*threads_, control])
+    control_found = control_marker in as_text(plain.pop(control, []))
+    plaintext = "\n".join(as_text(blobs) for blobs in plain.values())
+    framed = "\n".join(as_text(blobs, "replace") for blobs in plain.values())
     metadata_rows = postgres.admin().run("SELECT metadata::text FROM ckpt_checkpoint")
     metadata_problems = 0
     for (meta,) in metadata_rows:
@@ -246,19 +266,34 @@ def test_leakage_gate(
     logs = "\n".join(capture.lines)
     trace = "\n".join(repr(r) for r in harness.trace.records())
     evidence_text = ["-policy.pdf", "Synthetic statement", "key rotation", "stores demo data"]
-    forbidden = all_canaries + tokens + signatures + secrets_ + evidence_text
+    forbidden = [
+        *(Forbidden("canary", c) for c in all_canaries),
+        *(Forbidden("token", t) for t in tokens),
+        *(Forbidden("token signature", s) for s in signatures),
+        *corpus_values,
+        *(Forbidden("evidence text", t) for t in evidence_text),
+    ]
+    found: list[dict[str, object]] = []
 
-    def hits(text: str) -> int:
-        return sum(1 for f in forbidden if f in text)
+    def hits(name: str, text: str, framed_text: str | None = None) -> int:
+        sink = Sink(name, text, framed_text)
+        held = [f for f in forbidden if sink.holds(f)]
+        found.extend(finding(name, f) for f in held)
+        return len(held)
 
     def hits_at_rest() -> int:
         # Every value is looked for in the readable dump (text columns, decoded bytes). The hex of
         # binary columns is random ciphertext, in which a short value (a 6-digit corpus secret) occurs
         # by chance in a large dump; it is searched only for values of HEX_SCAN_MIN characters or
         # more, where a chance match (16**-16 per position) is negligible.
-        return sum(1 for f in forbidden if f in at_rest_text or (len(f) >= HEX_SCAN_MIN and f in at_rest))
+        sink = Sink("checkpoint tables", at_rest_text)
+        held = [
+            f for f in forbidden if sink.holds(f) or (len(f.value) >= HEX_SCAN_MIN and f.value in at_rest)
+        ]
+        found.extend(finding(sink.name, f) for f in held)
+        return len(held)
 
-    report = {
+    report: dict[str, Any] = {
         "gate": "#17 tenant leakage and data at rest",
         "increment": "1.6b",
         "tenants": 2,
@@ -276,10 +311,10 @@ def test_leakage_gate(
             "dlpCorpusValuesInPayloads": corpus_hits,
             "payloadMessagesDlpWouldChange": dlp_unclean,
             "forbiddenValuesInCheckpointTables": hits_at_rest(),
-            "forbiddenValuesInDecryptedCheckpoints": hits(plaintext),
+            "forbiddenValuesInDecryptedCheckpoints": hits("decrypted checkpoints", plaintext, framed),
             "checkpointMetadataNotIdentifiers": metadata_problems,
-            "forbiddenValuesInLogs": hits(logs),
-            "forbiddenValuesInTraceSink": hits(trace),
+            "forbiddenValuesInLogs": hits("logs", logs),
+            "forbiddenValuesInTraceSink": hits("trace sink", trace),
         },
         "positiveControls": {
             "ownCanariesSeenInOwnPayloads": sorted(own_seen),
@@ -301,8 +336,7 @@ def test_leakage_gate(
         and len(dump["ckpt_checkpoint"]) > 0
         and capture.lines
     )
+    report["found"] = found
+    report["controlsOk"] = bool(controls_ok)
     report["passed"] = bool(controls_ok) and all(v == 0 for v in report["results"].values())
-    REPORT.parent.mkdir(parents=True, exist_ok=True)
-    REPORT.write_text(json.dumps(report, indent=2, sort_keys=True), encoding="utf-8")
-    assert controls_ok, report["positiveControls"]
-    assert all(v == 0 for v in report["results"].values()), report["results"]
+    return report

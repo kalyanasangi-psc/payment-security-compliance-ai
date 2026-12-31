@@ -19,6 +19,24 @@
 | 6 | LLD, OpenAPI skeleton, internal tool contracts, security architecture, threat model (`architecture/LLD.md`, `api/openapi-core.yaml` 58 operations, `api/agent-tools.json` + `INTERNAL_TOOL_CONTRACTS.md` 41 tools, `SECURITY_ARCHITECTURE.md`, `THREAT_MODEL.md` 50 threats) | Done (draft, pending independent security review and Checkpoint B). OpenAPI valid against OAS 3.1 meta-schema (Ajv; `$dynamicRef` neutralised, schema objects compiled strictly: 127/127); 222 refs resolve; no tenant parameters; 82 tool schemas compile; all 28 P12-S60 tools covered. |
 | 7 | RTM, roadmap, estimates, risk register, release gates, dev subagent specs, approval decisions (`requirements/REQUIREMENT_TRACEABILITY_MATRIX.csv` + `.md` 2,490/2,490 statements; `planning/` ROADMAP, ESTIMATES, RISK_REGISTER, RELEASE_GATES, TEST_STRATEGY, CUSTOMER_RESPONSIBILITY_MATRIX, DEV_SUBAGENTS, APPROVAL_DECISIONS) | Done (draft). **Checkpoint B package ready. Independent security review done 2026-11-30: 27 findings (1 Critical, 8 High) all resolved in design (`review/SECURITY_REVIEW.md`): ADR-0028…0030 added, 10 ADRs revised, OpenAPI v0.2 (74 operations), 44 agent tools, FRS v0.3 (193), threat model v0.2 (58 threats); re-validated; the five verify items confirmed against AWS docs and LangGraph source (ADR revisions applied). Ready for Checkpoint B decisions.** |
 
+### Leakage gate: chance matches of short numbers
+
+| Item | Result |
+|---|---|
+| Approved by | The product owner, 2026-12-31, after one failed CI run of A5 |
+| Cause | Four of the 88 corpus values are PINs of six digits. The state of the runs holds about 1,230 different sequences of six digits, all from random identifiers, times, digests and LangGraph's channel versions: a chance match in about one of 200 runs. The failed run itself can no longer prove which value it was, because the gate only counted |
+| Change | Test code only. For numbers of up to eight digits, complete identifiers of four exact formats are left out before the search; what touches one is still found. All other values, places, counts and the limit of zero are as before. The list of findings in the report names kind and place, never the value. Payloads to the model are searched without the exception. In a real run 0 sequences are left in the states (before: 1,227) and 1 in the tables (199) |
+| Tests | `test_gate_finds_leaks.py`: a PIN placed inside such identifiers in states, tables, logs and the trace passes, and fails with the old search; 17 planted leaks, one at a time through the whole gate, each fail it. Six deliberate faults in the search each turn tests red |
+| Codex, first round | Two findings, both real and fixed: a PIN directly behind a channel version, and one in an all-digit UUID followed by text, were not searched. Of 300,000 real versions with a PIN behind them none hides it now |
+| Codex, second round | One finding, fixed: planted log lines go only to the gate's own capture, not to the output of the test run |
+| Codex, third round | Two findings, both fixed: channel versions with few digits or an exponent were not recognised; impossible dates counted as times |
+| Codex, fourth round | One finding, fixed: a channel version before a full stop was not recognised |
+| Codex, fifth round | No gap in the search. Two findings on the tests, both fixed: each planted run is removed again, so the gate does not search it later; states are decrypted once, not twice |
+| Codex, sixth round | One finding on the tests, fixed: leaks are planted only in runs of the test itself |
+| Security review | Nothing critical or high. Medium: one of the ten counters had no planted leak; low: the checkpoint itself and the hex search had none, wording. All fixed with three more leaks. One low point was there before and goes to A6: if the service ever logged a forbidden value, the test output would show that (synthetic) line |
+| Known limit | A PIN attached without any separator to a channel version whose random number is below 0.001 and unusually short can be taken for a part of it: once in 400,000 constructed cases, never in 2,000,000 real random numbers. In a stored state a separator always stands between two values |
+| A5 | **Closed.** What is left, all low, is backlog item A6 |
+
 ### Chat: values in URL or HTML encoding
 
 | Item | Result |
