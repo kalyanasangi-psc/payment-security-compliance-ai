@@ -19,8 +19,8 @@ def _no_pan(*texts: object) -> bool:
 
 
 def test_engine_and_rule_set_versions() -> None:
-    assert ENGINE_VERSION == "1.1.0"
-    assert load().version == "1.1.0"
+    assert ENGINE_VERSION == "1.2.0"
+    assert load().version == "1.2.0"
     assert SEAM_CHARS >= 19 + 18 * 4  # the longest PAN the rule set accepts
 
 

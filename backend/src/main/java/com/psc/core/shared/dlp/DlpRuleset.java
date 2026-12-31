@@ -11,7 +11,6 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
-import java.util.TreeMap;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.regex.PatternSyntaxException;
@@ -120,6 +119,8 @@ public final class DlpRuleset {
 
   /** The shortest longest length of a pattern for a secret. */
   private static final int LONG_SECRET = 128;
+
+  private static final String SECRET_ENDS = " \t\r\n\"',;&<>()[]{}";
 
   private static final int CHIP_DATA_PAIRS = 4096;
 
@@ -325,19 +326,23 @@ public final class DlpRuleset {
         .findFirst();
   }
 
-  /** A category that decoding shows more often than the text as written. */
+  /** A category of which decoding shows another value, a longer one, or one more. */
   private Optional<String> revealed(String visible, List<String> decoded, boolean keep) {
-    Map<String, Long> shown = byCategory(visible, keep);
+    List<String> shown = values(visible, keep).stream().map(Map.Entry::getValue).toList();
     return decoded.stream()
-        .flatMap(layer -> byCategory(layer, keep).entrySet().stream())
-        .filter(e -> e.getValue() > shown.getOrDefault(e.getKey(), 0L))
+        .flatMap(layer -> {
+          List<String> left = new ArrayList<>(shown);
+          return values(layer, keep).stream().filter(e -> !left.remove(e.getValue()));
+        })
         .map(Map.Entry::getKey)
         .findFirst();
   }
 
-  private Map<String, Long> byCategory(String text, boolean keepIdentifiers) {
+  /** Category and value of each hit. */
+  private List<Map.Entry<String, String>> values(String text, boolean keepIdentifiers) {
     return hits(text, keepIdentifiers).stream()
-        .collect(Collectors.groupingBy(Hit::category, TreeMap::new, Collectors.counting()));
+        .map(h -> Map.entry(h.category(), text.substring(h.start(), h.end())))
+        .toList();
   }
 
   /** What an escape stands for can be invisible, too. */
@@ -436,7 +441,8 @@ public final class DlpRuleset {
       int[] span = chipData || rule.groups()[0] == 0 ? value : actSpan(rule, m);
       if (span != null && !NUMBERS.contains(rule.validator())) {
         span = new int[] {span[0], secretEnd(text, span)};
-        from = Math.max(from, span[1]);
+        // A value can hold the label of the next one: "password=a&x=password=...".
+        from = Math.max(match[0] + 1, span[0]);
       }
       if (span != null && !insideMark(marks, span)) {
         hits.add(new Hit(span[0], span[1], rule.category()));
@@ -452,9 +458,18 @@ public final class DlpRuleset {
    */
   private static int secretEnd(String text, int[] span) {
     int end = span[1];
+    if (end + 2 < text.length()
+        && text.charAt(end) == '%'
+        && Character.digit(text.charAt(end + 1), 16) >= 0
+        && Character.digit(text.charAt(end + 2), 16) >= 0) {
+      // It goes on in URL escapes, which its pattern does not know.
+      while (end < text.length() && SECRET_ENDS.indexOf(text.charAt(end)) < 0) {
+        end++;
+      }
+    }
     if (end - span[0] < LONG_SECRET
         || end == text.length()
-        || " \t\r\n\"',;&<>()[]{}".indexOf(text.charAt(end)) >= 0) {
+        || SECRET_ENDS.indexOf(text.charAt(end)) >= 0) {
       return end;
     }
     int line = text.indexOf('\n', end);

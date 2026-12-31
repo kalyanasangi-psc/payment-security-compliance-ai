@@ -246,6 +246,7 @@ def test_an_answer_nobody_can_read_is_no_refusal(gateway: Open, practice: Practi
     for sent in (
         server_hello(0x0301, 0x1301),
         server_hello(0x9999, 0xC013),
+        server_hello(0x0300, 0x1301),
         server_hello(0x0303, 0xC013),  # newer than what was offered
         unfinished,
         borrowed,

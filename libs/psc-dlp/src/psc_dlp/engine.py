@@ -26,7 +26,7 @@ _LOG = logging.getLogger(__name__)
 _MAX_PASSES = 3
 # The engine's own version (the rule set is versioned separately). 1.1.0 (increment 1.5d): seam
 # scanning across ordered parts (``scan_seams``) and the CSV row pass in ``scan_structured``.
-ENGINE_VERSION = "1.1.0"
+ENGINE_VERSION = "1.2.0"
 # Characters taken from each side of a seam: longer than the longest PAN the rule set accepts
 # (19 digits with up to 4 separators between each, 19 + 18 * 4 = 91 characters).
 SEAM_CHARS = 96
@@ -104,7 +104,8 @@ def _find(text: str, ruleset: Ruleset, limits: Limits) -> list[Finding]:
                     continue
                 if rule.validator not in _NUMBERS:
                     act = _secret_span(target, act)
-                    position = max(position, act[1])
+                    # A value can hold the label of the next one: "password=a&x=password=...".
+                    position = max(match.start() + 1, act[0])
                 start, end = normalised.span(*act)
                 findings.append(Finding(rule.id, rule.category, rule.action, start, end))
                 if len(findings) > limits.max_findings:
@@ -147,10 +148,16 @@ _SECRET_ENDS = frozenset(" \t\r\n\"',;&<>()[]{}")
 _NUMBERS = frozenset({"pan", "track_pan", "iso8583", "emv_tlv"})
 
 
+_ESCAPE = re.compile(r"%[0-9A-Fa-f]{2}")
+
+
 def _secret_span(text: str, span: Span) -> Span:
     start, end = span
+    if _ESCAPE.match(text, end):  # the secret goes on in URL escapes, which its pattern does not know
+        while end < len(text) and text[end] not in _SECRET_ENDS:
+            end += 1
     if end - start < _LONG_SECRET or end == len(text) or text[end] in _SECRET_ENDS:
-        return span
+        return start, end
     line = text.find("\n", end)
     return start, len(text) if line < 0 else line
 

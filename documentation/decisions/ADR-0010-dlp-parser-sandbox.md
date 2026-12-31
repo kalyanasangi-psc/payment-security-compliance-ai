@@ -596,6 +596,10 @@ Compliance managers, security managers, product owners and assessors may open th
 
 The rules `pin.clear` and `cvv.keyword` also find values in sentences ("my PIN is …"), because people now type into a chat. Core applies every rule, not only those for logs, to text a person typed before it is stored (`DlpRuleset.clean`); there a run of 20 or more hexadecimal digits is removed whole. It also looks there for PINs and passwords in looser sentences; these patterns find too much to decide about whole files.
 
+## Note — Rule set and engine 1.2.0 (2026-12-31)
+
+Quoted passwords, passwords in XML and in addresses are found up to 8,192 and 1,024 characters instead of 256 and 128. After a hit the search goes on inside the value, because it can hold the label of the next secret. A secret that goes on in URL escapes, or beyond the longest length of its rule, is replaced to its end. Found by Codex during the review of A5. The version is only recorded with a new assessment and changes no earlier one.
+
 ## Amendment 19 — Origin and versions of evidence (approved 2026-12-29)
 
 Approved with the M6 plan.

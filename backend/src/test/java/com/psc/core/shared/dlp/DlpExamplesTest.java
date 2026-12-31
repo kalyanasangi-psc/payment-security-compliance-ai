@@ -108,6 +108,9 @@ class DlpExamplesTest {
     secrets.put("password=Qw7rTz" + card + "mNb8vC", List.of("Qw7r", "4111", "8vC"));
     secrets.put("password=" + "Hj5k".repeat(80), List.of("Hj5k"));
     secrets.put("Bearer " + "Kd3f" + card + "Lp6sGh2jWe9r", List.of("Kd3f", "4111", "We9r"));
+    secrets.put("password=\"" + "Vn4x ".repeat(80) + "\"", List.of("Vn4x"));
+    secrets.put("Bearer Ab3dEf6hIj9kLm2nOp%2Fq5Rs8Tu", List.of("Ab3d", "Rs8T"));
+    secrets.put("Bearer Bc3dEf6hIj9kLm2nOp&#47;u5Rv8Tu", List.of("Bc3d", "Rv8T"));
     secrets.put(card + "=29121010000098765432", List.of("4111", "2912", "9876"));
     secrets.put("AKIA" + "Z7Y6X5W4V3U2T1S0", List.of("Z7Y6", "T1S0"));
     secrets.put("PIN: 4821", List.of("4821"));

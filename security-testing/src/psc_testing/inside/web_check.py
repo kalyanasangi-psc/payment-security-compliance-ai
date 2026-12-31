@@ -106,11 +106,9 @@ class Site:
         if kind != 22 or body[:1] != b"\x02":
             raise NotCheckedError
         chosen, cipher = _chosen(body)
-        if chosen < version:
-            return False
         if chosen > version or cipher not in ciphers:  # not what was offered
             raise NotCheckedError
-        return True
+        return chosen == version
 
     def offers(self, version: int, ciphers: list[int], works: Callable[[], bool]) -> bool:
         """Like ``answers``, but sure. A site that hangs up has refused only if it does so twice and
