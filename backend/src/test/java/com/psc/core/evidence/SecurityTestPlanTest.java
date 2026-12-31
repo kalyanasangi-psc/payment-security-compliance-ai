@@ -268,6 +268,14 @@ class SecurityTestPlanTest extends SecurityTestFlow {
             block(world.manager, "SDS-T-TLS", BLOCK.replace("The site", "We are certified, it"))
                 .statusCode())
         .isEqualTo(422);
+    assertThat(
+            code(
+                block(
+                    world.manager,
+                    "SDS-T-TLS",
+                    BLOCK.replace("The site", "4111 1111 " + "1111 1111, it")),
+                422))
+        .isEqualTo("TEXT_PROHIBITED_DATA");
     JsonNode blocked = ok(block(world.manager, "SDS-T-TLS", BLOCK));
     OpenApiSchemas.assertValid("RequiredTest", blocked);
     assertThat(blocked.path("state").asString()).isEqualTo("blocked");

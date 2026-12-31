@@ -507,6 +507,37 @@ class ReportsTest extends IntegrationTest {
         .startsWith("[Name not shown");
   }
 
+  /**
+   * Written before the stricter rules (A5): stays readable, and a new report leaves the value out.
+   */
+  @Test
+  void anOldTextWithCardDataDoesNotStopANewReport() throws Exception {
+    applicable();
+    conclude("finding", "not_satisfied", read(false), "The key review is missing");
+    measure("Rotate the keys");
+    String card = "4111 1111 " + "1111 1111";
+    try (Connection c = Fixtures.superuser();
+        Statement sql = c.createStatement()) {
+      sql.execute("SET session_replication_role = replica");
+      assertThat(
+              sql.executeUpdate(
+                  "UPDATE psc.remediation SET recommendation = 'Rotate, see "
+                      + card
+                      + " soon' WHERE assessment_id = '"
+                      + assessmentId
+                      + "'"))
+          .isEqualTo(1);
+    }
+    assertThat(
+            ok(world.manager.browser().get("/api/v1/assessments/" + assessmentId + "/remediations"))
+                .toString())
+        .contains("Rotate, see");
+    String id = make(world.manager, "compliance_gap_assessment");
+    assertThat(value(finding(get(world.owner, id), REQ).path("fields"), "recommendation"))
+        .contains("Rotate, see [REDACTED:pan] soon");
+    assertThat(pdf(file(world.owner, id, "pdf"))).doesNotContain(card);
+  }
+
   // ---------- Who ----------
 
   @Test

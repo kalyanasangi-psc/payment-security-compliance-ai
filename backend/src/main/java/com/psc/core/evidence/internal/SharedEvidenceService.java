@@ -525,7 +525,7 @@ class SharedEvidenceService {
   }
 
   private static void requireStorable(String text) {
-    if (text != null && !DlpRuleset.packaged().scrub(text).equals(text)) {
+    if (text != null && DlpRuleset.packaged().prohibited(text)) {
       throw refused("PROHIBITED_CONTENT", "The text contains data that must not be stored");
     }
   }

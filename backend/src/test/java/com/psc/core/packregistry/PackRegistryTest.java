@@ -176,6 +176,35 @@ class PackRegistryTest extends IntegrationTest {
   }
 
   @Test
+  void theAuditOfARefusedPackNamesOnlyTheKindsOfItsProblems() throws Exception {
+    String card = "4111 1111 " + "1111 1111";
+    String odd = "Odd-" + suffix;
+    PackContent broken =
+        PackFixtures.edit(
+            unique("sds-1"),
+            PackContent.MANIFEST,
+            m -> {
+              m.put("Paid with " + card, "x");
+              m.put(odd, "x");
+              return m;
+            });
+    String digest = packs.stage(broken);
+    assertThatThrownBy(() ->
+            operator.install(
+                broken.packId(), broken.packVersion(), digest, "email:ops.alice@ops.example.test"))
+        .isInstanceOfSatisfying(
+            OperatorException.class,
+            // The person at the screen still sees what is wrong.
+            e -> assertThat(e.issues().toString()).contains(odd));
+    String kept =
+        Fixtures.text(
+            "SELECT details::text FROM psc.platform_audit_event WHERE details ->> 'packId' = ?",
+            broken.packId());
+    assertThat(Json.read(kept).path("issues").path("SCHEMA").asInt()).isPositive();
+    assertThat(kept).doesNotContain("4111").doesNotContain(odd);
+  }
+
+  @Test
   void invalidContentBlockedSourcesAndApproverInstallersAreRefused() throws Exception {
     PackContent blocked =
         PackFixtures.edit(

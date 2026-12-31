@@ -27,7 +27,7 @@ SBOM_DIR := build/sbom
 CLAMAV_IMAGE = $(shell sed -n 's/^ *image: *\([^ ]*clamav[^ ]*@sha256:[0-9a-f]*\) *$$/\1/p' compose.yaml)
 DEMO_CLAMD_PORT ?= 13310
 
-.PHONY: help bootstrap ocr-check lint test packs infra-check iac-check db-settings-check secrets sast sca licences sbom docs-check ci parser-image parser-image-hashes clean audit-verify provenance-verify pipeline-demo local local-stop local-reset local-check ai-eval testing-images testing-zap testing-check
+.PHONY: help bootstrap ocr-check lint test packs infra-check iac-check db-settings-check secrets sast sca licences sbom docs-check ci parser-image parser-image-hashes clean audit-verify provenance-verify pipeline-demo local local-stop local-reset local-check local-audit ai-eval testing-images testing-zap testing-check
 
 help:
 	@echo "bootstrap  install hooks and dependencies"
@@ -35,6 +35,7 @@ help:
 	@echo "           (simulated AI model; make local AI=claude uses Claude and costs money, see README)"
 	@echo "ai-eval    measure the AI with the real model (costs money, see ai-orchestrator/evals)"
 	@echo "local-stop | local-reset | local-check  stop it | delete its data (asks) | test it with throw-away data"
+	@echo "local-audit     check that nobody changed the audit of the local product (only reads)"
 	@echo "testing-zap    load ZAP for the website test: about 1.05 GB from ghcr.io, once"
 	@echo "testing-check  security tests in real containers: isolation, stop, ZAP if it is loaded (docker)"
 	@echo "packs      psc-pack test/compat and bundle every synthetic pack"
@@ -242,6 +243,10 @@ local-reset:
 
 local-check:
 	@tools/local/local.sh check
+
+# Has anybody changed the audit of the local product since it was sealed? Only reads.
+local-audit:
+	@tools/local/local.sh audit
 
 # Measures the AI with the real model on invented examples. Costs money: started by a person, never in
 # CI. SET=first (three examples, prints the cost) | tuning | held_out; ai-orchestrator/evals/README.md.

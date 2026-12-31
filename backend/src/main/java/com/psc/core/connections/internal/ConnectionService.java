@@ -139,8 +139,8 @@ class ConnectionService {
       throw Catalogue.invalid("For Jenkins enter user name, colon and API token");
     }
     // Both become part of the evidence for good, so nothing prohibited may be in them.
-    if (!DlpRuleset.packaged().scrub(address.baseUrl()).equals(address.baseUrl())
-        || !DlpRuleset.packaged().scrub(resource).equals(resource)) {
+    if (DlpRuleset.packaged().prohibited(address.baseUrl())
+        || DlpRuleset.packaged().prohibited(resource)) {
       throw Catalogue.invalid("The address or name holds a number or key that must not be stored");
     }
     UUID id = UUID.randomUUID();
@@ -149,7 +149,7 @@ class ConnectionService {
             id,
             product,
             environmentId,
-            DlpRuleset.packaged().scrub(name),
+            DlpRuleset.packaged().storable(name),
             provider,
             address.baseUrl(),
             resource,

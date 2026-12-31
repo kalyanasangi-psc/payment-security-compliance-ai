@@ -20,7 +20,7 @@ public final class G13RestrictedVocabulary implements Guard {
   public static Optional<Violation> check(String text, Vocabulary vocabulary) {
     // As written and as people see it: invisible characters must not hide a word or a number.
     String visible = text == null ? null : VisibleText.of(text);
-    if (text != null && (prohibited(text) || prohibited(visible))) {
+    if (text != null && prohibited(text)) {
       return Optional.of(
           new Violation("TEXT_PROHIBITED_DATA", "The text contains data that must not be stored"));
     }
@@ -36,6 +36,6 @@ public final class G13RestrictedVocabulary implements Guard {
   }
 
   private static boolean prohibited(String text) {
-    return !DlpRuleset.packaged().scrub(text).equals(text);
+    return DlpRuleset.packaged().prohibited(text);
   }
 }

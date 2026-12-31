@@ -81,7 +81,7 @@ class AdminRequests {
 
   /** Fields an operator types freely; checksums and names are checked by their own rules. */
   private static final List<String> FREE_TEXT =
-      List.of("qualification", "evidenceNote", "domainEvidence", "reason");
+      List.of("name", "qualification", "evidenceNote", "domainEvidence", "reason");
 
   private static final int MAX_QUALIFIED_YEARS = 3;
 
@@ -218,7 +218,7 @@ class AdminRequests {
   /** What operators type is stored for good, so card data and secrets are refused before. */
   private static void requireClean(Collection<?> values) {
     for (Object value : values) {
-      if (value instanceof String text && !DlpRuleset.packaged().clean(text).equals(text)) {
+      if (value instanceof String text && DlpRuleset.packaged().prohibited(text)) {
         throw refused("PROHIBITED_CONTENT", "The text contains data that must not be stored");
       }
     }

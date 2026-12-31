@@ -37,7 +37,7 @@ class TextChecks {
           "Text must not be blank",
           List.of(Map.of("code", "TEXT_BLANK", "message", "Text must not be blank")));
     }
-    if (!DlpRuleset.packaged().scrub(text).equals(text)) {
+    if (DlpRuleset.packaged().prohibited(text)) {
       throw rejected("TEXT_PROHIBITED_DATA", "Text contains data the DLP rules prohibit");
     }
     if (LINK.matcher(text).find() || MARKUP.matcher(text).find()) {

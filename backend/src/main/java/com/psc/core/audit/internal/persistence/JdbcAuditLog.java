@@ -2,6 +2,7 @@ package com.psc.core.audit.internal.persistence;
 
 import com.psc.core.audit.AuditLog;
 import com.psc.core.audit.AuditOutcome;
+import com.psc.core.shared.dlp.DlpRuleset;
 import com.psc.core.shared.persistence.AdminDatabase;
 import com.psc.core.shared.persistence.TenantJdbc;
 import com.psc.core.shared.security.TenantContext;
@@ -101,12 +102,15 @@ class JdbcAuditLog implements AuditLog {
         .update();
   }
 
+  private static String bounded(String value) {
+    return value.length() <= MAX_DETAIL_LENGTH ? value : value.substring(0, MAX_DETAIL_LENGTH);
+  }
+
+  /** The last net: whatever a caller hands over, no card data and no secret enters the audit. */
   private String toJson(Map<String, String> details) {
     Map<String, String> bounded = new TreeMap<>();
     details.forEach((k, v) ->
-        bounded.put(
-            k,
-            v == null || v.length() <= MAX_DETAIL_LENGTH ? v : v.substring(0, MAX_DETAIL_LENGTH)));
+        bounded.put(k, v == null ? null : bounded(DlpRuleset.packaged().storableDetail(v))));
     return json.writeValueAsString(bounded);
   }
 }

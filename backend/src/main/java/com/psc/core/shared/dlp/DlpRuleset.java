@@ -1,10 +1,13 @@
 package com.psc.core.shared.dlp;
 
+import com.psc.core.shared.text.VisibleText;
 import java.io.IOException;
 import java.io.InputStream;
 import java.text.Normalizer;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
+import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.regex.PatternSyntaxException;
@@ -23,7 +26,17 @@ public final class DlpRuleset {
   public static final String RESOURCE = "dlp/dlp-rules.json";
 
   private record ScrubRule(
-      String category, Pattern pattern, int[] groups, String validator, boolean logs) {
+      String category,
+      Pattern pattern,
+      int[] groups,
+      String validator,
+      boolean logs,
+      List<String> context,
+      int contextWindow) {
+
+    ScrubRule(String category, Pattern pattern, int group) {
+      this(category, pattern, new int[] {group}, "", false, List.of(), 0);
+    }
 
     boolean luhn() {
       return "pan".equals(validator);
@@ -48,18 +61,58 @@ public final class DlpRuleset {
               Pattern.compile(
                   "(?i)\\bpins?\\b[ \\t:=]{0,4}(?:(?!iso\\b)[a-z]{1,16}[ \\t:=]{1,4}){0,6}"
                       + "([0-9]{4,12})(?![0-9])"),
-              new int[] {1},
-              "",
-              false),
+              1),
           new ScrubRule(
               "password",
               Pattern.compile(
                   "(?i)\\b(?:password|passphrase|passcode|passwort|secret)\\b[ \\t]{1,4}"
                       + "(?:(?:is|was|now|still)[ \\t:=]{1,4}){1,3}[\"']?"
                       + "(?=[^\\s]{0,255}[0-9!@#$%^&*+=])([^\\s\"',;<>]{4,256})"),
-              new int[] {1},
-              "",
-              false));
+              1));
+
+  /**
+   * The same for text that is refused as a whole, such as a reason: only a PIN or password that is
+   * given as one ("the PIN of the test card is ..."), not a number or a method that merely follows
+   * the word ("the PIN policy of 2026", "the password is SHA-256 hashed").
+   */
+  private static final List<ScrubRule> STATEMENTS =
+      List.of(
+          new ScrubRule(
+              "pin",
+              Pattern.compile(
+                  "(?i)\\bpin(?:s(?=[ \\t]{1,4}(?:are|were)\\b))?[ \\t]{1,4}"
+                      + "(?:(?:of|for|on|to)[ \\t]{1,4}(?:[a-z]{1,16}[ \\t]{1,4}){1,5}?)?"
+                      + "(?:(?:is|was|are|were|now|still)[ \\t:=]{1,4}){1,3}[\"']?"
+                      + "([0-9]{4,12})(?![0-9])"),
+              1),
+          new ScrubRule(
+              "password",
+              Pattern.compile(
+                  "(?i)\\b(?:password|passphrase|passcode|passwort|secret)\\b[ \\t]{1,4}"
+                      + "(?:(?:is|was|now|still)[ \\t:=]{1,4}){1,3}[\"']?"
+                      + "(?!(?:aes|sha|rsa|hmac|pbkdf|bcrypt|scrypt|argon|md|tls|des|3des|base)"
+                      + "(?:[-_/]?[0-9]{1,4}){0,2}(?:-[a-z]{2,12})?(?:[\\s.,;:)\"']|$))"
+                      + "(?=[^\\s]{0,255}[0-9!@#$%^&*+=])([^\\s\"',;<>]{4,256})"),
+              1));
+
+  /** The marks this class leaves behind; what is inside one was removed already. */
+  private static final Pattern MARKER = Pattern.compile("\\[REDACTED:[a-z0-9_]{1,40}]");
+
+  /** An identifier (UUID) or a SHA-256 value as the platform writes them. */
+  private static final Pattern IDENTIFIER =
+      Pattern.compile(
+          "(?<![0-9A-Za-z])(?:[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}"
+              + "|[0-9a-f]{64})(?![0-9A-Za-z])");
+
+  /** The tests that look at digits only, so that an identifier can pass them by chance. */
+  private static final Set<String> NUMBERS = Set.of("pan", "track_pan", "iso8583", "emv_tlv");
+
+  private static final int MAX_PASSES = 4;
+
+  /** A rejected run of chip data is searched again this far before its end (Python engine). */
+  private static final int CHIP_DATA_OVERLAP = 96;
+
+  private static final int CHIP_DATA_PAIRS = 4096;
 
   private static final int MIN_HEX = 20;
   private static final double MIN_ENTROPY = 3.5;
@@ -132,13 +185,17 @@ public final class DlpRuleset {
           throw new IllegalStateException("DLP rule group: " + rule.path("id").asString());
         }
       }
+      List<String> context = new ArrayList<>();
+      rule.path("context").forEach(keyword -> context.add(keyword.asString()));
       rules.add(
           new ScrubRule(
               rule.path("category").asString(),
               pattern,
               groups,
               validator,
-              rule.path("logScrub").asBoolean(false)));
+              rule.path("logScrub").asBoolean(false),
+              context,
+              rule.path("contextWindow").asInt(0)));
     }
     if (rules.stream().noneMatch(ScrubRule::logs)) {
       throw new IllegalStateException("DLP rule set has no log-scrubbing rules");
@@ -157,11 +214,195 @@ public final class DlpRuleset {
   }
 
   /**
-   * Like {@link #scrub} with every rule of the set, also those too eager for logs: for text a
-   * person typed, before it is stored.
+   * Like {@link #scrub} with every rule of the set and with {@link #SENTENCES}: only for the chat,
+   * where a word too many is cut out and the writer sees it. Everything else that is stored goes
+   * through {@link #prohibited} or {@link #storable}.
    */
   public String clean(String text) {
     return replaced(text, true);
+  }
+
+  /**
+   * Whether a text must not be stored (FR-ING-04): every rule of the set, with the same tests as
+   * the evidence service, and PINs and passwords given in a sentence. Reads the text as written, as
+   * people see it, and with URL escapes and character references resolved.
+   */
+  public boolean prohibited(String text) {
+    if (found(normalise(text))) {
+      return true;
+    }
+    String visible = VisibleText.of(text);
+    if (!visible.equals(text) && found(normalise(visible))) {
+      return true;
+    }
+    String decoded = EncodedText.decoded(visible);
+    return !decoded.equals(visible) && found(normalise(decoded));
+  }
+
+  /**
+   * The text itself, or, if it is {@link #prohibited}, what may be stored of it: every such value
+   * replaced by {@code [REDACTED:<category>]}. For names nobody can be asked to change.
+   */
+  public String storable(String text) {
+    String current = text;
+    for (int pass = 0; pass < MAX_PASSES; pass++) {
+      if (!prohibited(current)) {
+        return current;
+      }
+      String visible = normalise(VisibleText.of(current));
+      current = withoutFound(found(visible) ? visible : normalise(EncodedText.decoded(visible)));
+    }
+    return prohibited(current) ? "[REDACTED:secret]" : current;
+  }
+
+  /**
+   * For the details of the audit, which hold many identifiers and fingerprints: about one in 500 of
+   * them contains, by chance, digits that look like a card number. Those stay; labelled secrets and
+   * everything beside an identifier are replaced as in {@link #storable}.
+   */
+  public String storableDetail(String text) {
+    String kept = withoutFound(normalise(VisibleText.of(text)), true);
+    return kept.equals(normalise(VisibleText.of(text))) ? text : kept;
+  }
+
+  private boolean found(String text) {
+    return !withoutFound(text).equals(text);
+  }
+
+  private String withoutFound(String text) {
+    return withoutFound(text, false);
+  }
+
+  private String withoutFound(String text, boolean keepIdentifiers) {
+    String current = text;
+    for (ScrubRule rule : scrubRules) {
+      current = applyExactly(rule, current, keepIdentifiers && NUMBERS.contains(rule.validator()));
+    }
+    for (ScrubRule rule : STATEMENTS) {
+      current = applyExactly(rule, current, false);
+    }
+    return current;
+  }
+
+  /** One rule as the Python engine applies it: confirmed, in its context, outside of a mark. */
+  private static String applyExactly(ScrubRule rule, String text, boolean keepIdentifiers) {
+    boolean chipData = "emv_tlv".equals(rule.validator());
+    Matcher m = rule.pattern().matcher(text);
+    Matcher marks = MARKER.matcher(text);
+    Matcher identifiers = keepIdentifiers ? IDENTIFIER.matcher(text) : null;
+    StringBuilder out = null;
+    int position = 0;
+    int from = 0;
+    while (from <= text.length()) {
+      int[] match =
+          chipData ? hexRun(text, from) : m.find(from) ? new int[] {m.start(), m.end()} : null;
+      if (match == null) {
+        break;
+      }
+      int[] value;
+      if (rule.luhn()) {
+        value = panSpan(text, match[0], match[1]);
+      } else if ("entropy".equals(rule.validator())) {
+        // As in the Python engine: the whole match, with the name in front of the value.
+        value = looksRandom(text.substring(match[0], match[1])) ? match : null;
+      } else {
+        int end = DlpValidators.confirmed(rule.validator(), text, match[0], match[1]);
+        value = end < 0 ? null : new int[] {match[0], end};
+      }
+      if (value != null && identifiers != null && touches(identifiers, value)) {
+        from = match[0] + 1;
+        continue;
+      }
+      if (value == null) {
+        from = Math.max(match[0] + 1, resume(rule.validator(), match));
+        continue;
+      }
+      from = Math.max(match[0] + 1, value[1]);
+      if (!inContext(rule, text, value)) {
+        continue;
+      }
+      int[] span = chipData || rule.groups()[0] == 0 ? value : actSpan(rule, m);
+      if (span == null || span[0] < position || insideMark(marks, span)) {
+        continue;
+      }
+      if (out == null) {
+        out = new StringBuilder(text.length());
+      }
+      out.append(text, position, span[0]).append("[REDACTED:").append(rule.category()).append(']');
+      position = span[1];
+    }
+    return out == null ? text : out.append(text, position, text.length()).toString();
+  }
+
+  private static int resume(String validator, int[] match) {
+    return switch (validator) {
+      case "pan", "track_pan", "iso8583" -> match[0] + 1; // a real one may start inside
+      case "emv_tlv" -> match[1] - CHIP_DATA_OVERLAP;
+      default -> match[1];
+    };
+  }
+
+  private static boolean inContext(ScrubRule rule, String text, int[] value) {
+    if (rule.context().isEmpty()) {
+      return true;
+    }
+    String window =
+        text.substring(
+                Math.max(0, value[0] - rule.contextWindow()),
+                Math.min(text.length(), value[1] + rule.contextWindow()))
+            .toLowerCase(Locale.ROOT);
+    return rule.context().stream().anyMatch(window::contains);
+  }
+
+  private static boolean touches(Matcher identifiers, int[] span) {
+    identifiers.reset();
+    while (identifiers.find() && identifiers.start() < span[1]) {
+      if (identifiers.end() > span[0]) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  private static boolean insideMark(Matcher marks, int[] span) {
+    marks.reset();
+    while (marks.find() && marks.start() <= span[0]) {
+      if (span[1] <= marks.end()) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /**
+   * The next run of at least eight pairs of hexadecimal digits, each with one blank after it or
+   * none: the pattern of the rule, without the recursion of {@link Pattern} for so many repeats.
+   */
+  private static int[] hexRun(String text, int from) {
+    int start = from;
+    while (start < text.length()) {
+      int at = start;
+      int pairs = 0;
+      while (pairs < CHIP_DATA_PAIRS
+          && at + 1 < text.length()
+          && hexDigit(text.charAt(at))
+          && hexDigit(text.charAt(at + 1))) {
+        at += 2;
+        pairs++;
+        if (at < text.length() && text.charAt(at) == ' ') {
+          at++;
+        }
+      }
+      if (pairs >= 8) {
+        return new int[] {start, at};
+      }
+      start++;
+    }
+    return null;
+  }
+
+  private static boolean hexDigit(char c) {
+    return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F');
   }
 
   private String replaced(String text, boolean every) {

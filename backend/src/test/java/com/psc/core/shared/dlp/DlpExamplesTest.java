@@ -1,0 +1,73 @@
+package com.psc.core.shared.dlp;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
+import org.junit.jupiter.api.Test;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.json.JsonMapper;
+
+/** The examples shared with the evidence service: both must come to the same answer (FR-ING-04). */
+class DlpExamplesTest {
+
+  private static final Path FILE = Path.of("../libs/psc-dlp/tests/dlp/examples.json");
+  private final DlpRuleset rules = DlpRuleset.packaged();
+
+  @Test
+  void prohibitedTextsAreFoundAndCutOut() throws Exception {
+    List<String> texts = examples("prohibited");
+    texts.addAll(examples("onlyCore"));
+    assertThat(texts).hasSizeGreaterThan(25);
+    for (String text : texts) {
+      assertThat(rules.prohibited(text)).as(text).isTrue();
+      String kept = rules.storable(text);
+      assertThat(kept).as(text).contains("[REDACTED:");
+      assertThat(rules.prohibited(kept)).as(kept).isFalse();
+      assertThat(kept).doesNotContain("1111 1111", "11111111", "Summer", "4821", "q9Xv");
+    }
+  }
+
+  @Test
+  void harmlessTextsStayAsTheyAre() throws Exception {
+    List<String> texts = examples("harmless");
+    assertThat(texts).hasSizeGreaterThan(15);
+    for (String text : texts) {
+      assertThat(rules.prohibited(text)).as(text).isFalse();
+      assertThat(rules.storable(text)).isEqualTo(text);
+    }
+  }
+
+  @Test
+  void charactersNobodySeesHideNothing() {
+    assertThat(rules.prohibited("4111\u200b1111\u00001111\u00011111")).isTrue();
+    assertThat(rules.prohibited("PIN\u2063 is 48\u200d21")).isTrue();
+  }
+
+  @Test
+  void longTextsAreCheckedQuickly() {
+    long started = System.nanoTime();
+    for (String part :
+        List.of("ab ", "a", "pin is ", "password is ", "5A ", "5A08", "1", "%25", "&#37;", "4 ")) {
+      rules.storable(part.repeat(8000 / part.length()));
+    }
+    assertThat(System.nanoTime() - started).isLessThan(8_000_000_000L);
+  }
+
+  private static List<String> examples(String list) throws Exception {
+    JsonNode file = JsonMapper.builder().build().readTree(Files.readString(FILE));
+    List<String> texts = new ArrayList<>();
+    for (JsonNode example : file.path(list)) {
+      String text = example.asString();
+      for (var value : file.path("values").properties()) {
+        StringBuilder whole = new StringBuilder();
+        value.getValue().forEach(part -> whole.append(part.asString()));
+        text = text.replace("{" + value.getKey() + "}", whole);
+      }
+      texts.add(text);
+    }
+    return texts;
+  }
+}

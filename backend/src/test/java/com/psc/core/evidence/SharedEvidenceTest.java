@@ -312,6 +312,19 @@ class SharedEvidenceTest extends IntegrationTest {
     JsonNode accepted = ok(decide(w.world.assessor, offered(evidence, 1), true, true, null));
     created(record(w.world.assessor, evidence, w.other, TODAY));
     assertThat(judge(evidence)).isEqualTo("sufficient");
+    String card = "4111 1111 " + "1111 1111";
+    assertThat(
+            code(
+                w.world
+                    .manager
+                    .browser()
+                    .post(
+                        "/api/v1/shared-evidence/"
+                            + accepted.path("sharedEvidenceId").asString()
+                            + "/withdrawal",
+                        "{\"reason\":\"It shows " + card + "\"}",
+                        java.util.Map.of("If-Match", accepted.path("etag").asString()))))
+        .isEqualTo("PROHIBITED_CONTENT");
     JsonNode withdrawn = ok(withdraw(w.world.manager, accepted));
     assertThat(withdrawn.path("status").asString()).isEqualTo("withdrawn");
     assertThat(evidenceOf(w.other, "SDS2-LG-1")).isEmpty();

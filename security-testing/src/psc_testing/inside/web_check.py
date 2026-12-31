@@ -19,7 +19,7 @@ from collections.abc import Callable
 from datetime import UTC, datetime
 from typing import Any
 
-VERSION = "psc-web-check-1.0.0"
+VERSION = "psc-web-check-1.1.0"
 # Clearly shorter than the time after which the gateway hangs up, so that silence is never read as a refusal.
 SECONDS = 5.0
 REFUSED_WITHIN = 8.0
@@ -32,6 +32,9 @@ _WEAK = [0x0001, 0x0002, 0x0004, 0x0005, 0x0009, 0x000A, 0x0015, 0x0016, 0x002F,
 _STRONG = [0xC02B, 0xC02F, 0xC02C, 0xC030, 0xCCA9, 0xCCA8]
 _OLDER = [0xC009, 0xC013, 0xC00A, 0xC014, 0x002F, 0x0035]
 _TLS13 = [0x1301, 0x1302, 0x1303]
+# What a site says when it wants none of what was offered (RFC 8446, section 6): handshake failure, protocol
+# version, insufficient security. Older ones close the connection properly instead: close notify.
+_REFUSALS = {0, 40, 70, 71}
 ONE_YEAR = 31_536_000
 
 
@@ -63,8 +66,9 @@ class Site:
             raise NotCheckedError
         return out
 
-    def answers(self, version: int, ciphers: list[int]) -> bool:
-        """Whether the site goes on with exactly this version and one of these ciphers."""
+    def answers(self, version: int, ciphers: list[int]) -> bool | None:
+        """Whether the site goes on with exactly this version and one of these ciphers. None: it hung up
+        without a word, which can be its way to refuse, or a connection that broke."""
         with self.connect() as out:
             began = time.monotonic()
             try:
@@ -73,13 +77,27 @@ class Site:
             except (ConnectionError, EOFError):
                 if time.monotonic() - began > REFUSED_WITHIN:
                     raise NotCheckedError from None
-                return False  # it hung up: refused
+                return None
             except OSError:
                 raise NotCheckedError from None
+        if kind == 21 and len(body) == 2 and body[1] in _REFUSALS:
+            return False  # it says no
         if kind != 22 or len(body) < 40 or body[0] != 2:
-            return False
+            return None
         chosen = _chosen(body)
         return chosen[0] == version and chosen[1] in ciphers
+
+    def offers(self, version: int, ciphers: list[int], works: Callable[[], bool]) -> bool:
+        """Like ``answers``, but sure. A site that hangs up has refused only if it does so twice and
+        ``works`` right after: a connection that broke says nothing about the site."""
+        found = self.answers(version, ciphers)
+        if found is None:
+            found = self.answers(version, ciphers)
+            if found is None and works():
+                return False
+        if found is None:
+            raise NotCheckedError
+        return found
 
     def certificate(self, trusted: str) -> tuple[bytes, str | None]:
         """The certificate, and why it is not trusted for this name (None: it is)."""
@@ -218,16 +236,24 @@ def encryption(site: Site, report: Report) -> None:
     current = {}
     for version, name in _CURRENT.items():
         current[name] = site.answers(version, _TLS13 if version == 0x0304 else _STRONG)
-    if not any(current.values()):
-        raise NotCheckedError  # nothing answered: no statement about what is refused either
-    for version, name in _OLD.items():
+    # Something must work, or a silent end says nothing about what is refused.
+    working = next((version for version, name in _CURRENT.items() if current[name]), None)
+    if working is None:
+        raise NotCheckedError
+
+    def works() -> bool:
+        return site.answers(working, _TLS13 if working == 0x0304 else _STRONG) is True
+
+    accepted = {name: site.offers(version, _OLDER + _WEAK, works) for version, name in _OLD.items()}
+    weak = site.offers(0x0303, _WEAK, works)
+    newest = current["TLS 1.3"]
+    if newest is None:
+        newest = site.offers(0x0304, _TLS13, works)
+    for name, found in accepted.items():
         rule = "psc-tls-old-" + name.lower().replace(" ", "-").replace(".", "")
-        report.say(
-            not site.answers(version, _OLDER + _WEAK), rule, "high", f"The outdated {name} is accepted"
-        )
-    weak = site.answers(0x0303, _WEAK)
+        report.say(not found, rule, "high", f"The outdated {name} is accepted")
     report.say(not weak, "psc-tls-weak-cipher", "medium", "TLS 1.2 accepts a weak cipher")
-    report.say(current["TLS 1.3"], "psc-tls-13-missing", "low", "TLS 1.3 is not offered")
+    report.say(newest, "psc-tls-13-missing", "low", "TLS 1.3 is not offered")
 
 
 def certificate(site: Site, report: Report, trusted: str) -> None:
@@ -237,11 +263,62 @@ def certificate(site: Site, report: Report, trusted: str) -> None:
     report.say(days >= 14, "psc-certificate-expiry", "medium", "The certificate ends within 14 days")
 
 
+def _items(values: list[str]) -> list[str]:
+    """The parts of a header that may be a list or be sent several times, in small letters."""
+    return [part.strip().lower() for value in values for part in value.split(",")]
+
+
+def _policies(values: list[str]) -> list[dict[str, list[str]]]:
+    """Every policy with its directives. All of them apply; a directive counts the first time only."""
+    policies = []
+    for text in _items(values):
+        policy: dict[str, list[str]] = {}
+        for directive in text.split(";"):
+            words = directive.split()
+            if words:
+                policy.setdefault(words[0], words[1:])
+        policies.append(policy)
+    return policies
+
+
+# Sources that let in scripts, or pages with a frame, of nearly everybody.
+_ANYBODY = {"*", "http:", "https:", "data:", "blob:", "http://*", "https://*", "*:*"}
+
+
+def _limits_scripts(policy: dict[str, list[str]]) -> bool:
+    sources = policy.get("script-src", policy.get("default-src"))
+    if sources is None or "'unsafe-eval'" in sources:
+        return False
+    # With a nonce or a hash browsers ignore 'unsafe-inline', and with 'strict-dynamic' the addresses as well:
+    # both are then there for older browsers.
+    named = any(s.startswith(("'nonce-", "'sha256-", "'sha384-", "'sha512-")) for s in sources)
+    if _ANYBODY & set(sources) and not (named and "'strict-dynamic'" in sources):
+        return False
+    return "'unsafe-inline'" not in sources or named
+
+
+def _limits_frames(policies: list[dict[str, list[str]]], options: list[str]) -> bool:
+    ancestors = [p["frame-ancestors"] for p in policies if "frame-ancestors" in p]
+    if ancestors:  # browsers then ignore X-Frame-Options
+        return any(not _ANYBODY & set(sources) for sources in ancestors)
+    found = set(_items(options))
+    # Several different values, or one browsers do not know (ALLOWALL, ALLOW-FROM), protect nothing.
+    return found in ({"deny"}, {"sameorigin"})
+
+
 def headers(site: Site, report: Report) -> None:
     found = site.start_page()
-    values = {name: value for name, value in found if name != "set-cookie"}
-    lasting = re.search(r"max-age=\"?(\d{1,12})", values.get("strict-transport-security", ""), re.IGNORECASE)
-    policy = values.get("content-security-policy", "")
+    values: dict[str, list[str]] = {}
+    for name, value in found:
+        if name != "set-cookie":
+            values.setdefault(name, []).append(value)
+    # Browsers follow the first of several HSTS headers only (RFC 6797, section 8.1).
+    lasting = re.search(
+        r"(?:^|;)\s*max-age\s*=\s*\"?(\d{1,12})",
+        values.get("strict-transport-security", [""])[0],
+        re.IGNORECASE,
+    )
+    policies = _policies(values.get("content-security-policy", []))
     report.say(
         lasting is not None and int(lasting[1]) >= ONE_YEAR // 2,
         "psc-header-hsts",
@@ -249,26 +326,31 @@ def headers(site: Site, report: Report) -> None:
         "Strict-Transport-Security is missing or lasts less than half a year",
     )
     report.say(
-        bool(policy) and "'unsafe-inline'" not in policy and "'unsafe-eval'" not in policy,
+        any(_limits_scripts(policy) for policy in policies),
         "psc-header-csp",
         "medium",
-        "Content-Security-Policy is missing or allows inline scripts",
+        "Content-Security-Policy is missing or allows inline scripts or scripts from anywhere",
     )
     report.say(
-        values.get("x-content-type-options", "").lower() == "nosniff",
+        _items(values.get("x-content-type-options", []))[:1] == ["nosniff"],
         "psc-header-nosniff",
         "low",
         "X-Content-Type-Options is missing",
     )
     report.say(
-        "frame-ancestors" in policy or "x-frame-options" in values,
+        _limits_frames(policies, values.get("x-frame-options", [])),
         "psc-header-framing",
         "medium",
         "Other websites may show this one in a frame",
     )
-    report.say("referrer-policy" in values, "psc-header-referrer", "low", "Referrer-Policy is missing")
     report.say(
-        not re.search(r"\d", values.get("server", "")),
+        any(_items(values.get("referrer-policy", []))),
+        "psc-header-referrer",
+        "low",
+        "Referrer-Policy is missing",
+    )
+    report.say(
+        not re.search(r"\d", " ".join(values.get("server", []))),
         "psc-header-version",
         "info",
         "The server tells its version",

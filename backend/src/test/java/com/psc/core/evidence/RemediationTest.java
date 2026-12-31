@@ -638,6 +638,31 @@ class RemediationTest extends IntegrationTest {
   }
 
   @Test
+  void changesAndReportsAreCheckedLikeTheFirstPlan() throws Exception {
+    failed();
+    String id = created(contributor);
+    UUID proof = evidence(REQ);
+    String password = "Winter" + "2027!";
+    for (String text : List.of("Rotate 4111 1111 " + "1111 1111", "The password is " + password)) {
+      for (String field : List.of("recommendation", "securityImpact")) {
+        assertThat(code(change(world.manager, id, Map.of(field, text))))
+            .isEqualTo("TEXT_PROHIBITED_DATA");
+      }
+      assertThat(code(change(world.manager, id, Map.of("affectedComponents", List.of(text)))))
+          .isEqualTo("TEXT_PROHIBITED_DATA");
+      HttpResponse<String> reported =
+          contributor
+              .browser()
+              .post(
+                  "/api/v1/remediations/" + id + "/closure",
+                  json(Map.of("closureEvidenceIds", List.of(proof), "comment", text)),
+                  Map.of("If-Match", etag(contributor, id)));
+      assertThat(code(reported)).isEqualTo("TEXT_PROHIBITED_DATA");
+      assertThat(reported.body()).doesNotContain(password).doesNotContain("4111");
+    }
+  }
+
+  @Test
   void aCriticalRequirementSaysThatFilesAreNotEnough() throws Exception {
     ok(propose(world.manager, assessmentId, "SDS-1.1", "applicability", "applicable", "In scope"));
     ok(propose(world.assessor, assessmentId, "SDS-1.1", "finding", "missing_evidence", "None yet"));

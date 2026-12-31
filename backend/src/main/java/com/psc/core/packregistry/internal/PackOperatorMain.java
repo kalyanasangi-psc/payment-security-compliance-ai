@@ -1,5 +1,6 @@
 package com.psc.core.packregistry.internal;
 
+import com.psc.core.shared.dlp.DlpRuleset;
 import com.psc.pack.bundle.PackSignatures;
 import java.io.PrintStream;
 import java.nio.file.Files;
@@ -109,6 +110,8 @@ public final class PackOperatorMain {
     } catch (OperatorException e) {
       out.println(
           "{\"tool\":\"pack-operator\",\"status\":\"refused\",\"code\":\"" + e.code() + "\"}");
+      // What the operator needs to repair the pack; the output may end in a log, so also cleaned.
+      e.issues().forEach(issue -> out.println(DlpRuleset.packaged().storable(issue)));
       return 1;
     } catch (GeneralSecurityException | java.io.IOException | IllegalArgumentException e) {
       out.println(

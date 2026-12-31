@@ -14,6 +14,7 @@ import com.psc.core.shared.security.OperatorContextHolder;
 import com.psc.core.shared.web.ApiException;
 import com.psc.core.shared.web.Bodies;
 import com.psc.core.shared.web.Cursors;
+import com.psc.core.shared.web.StoredText;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
@@ -220,6 +221,7 @@ class AdminController {
       @RequestHeader(value = "X-Step-Up-Assertion", required = false) String assertion,
       @RequestBody JsonNode raw) {
     Advisory body = bodies.bind(raw, Advisory.class);
+    StoredText.require(body.description());
     requirePackRef(packId, packVersion);
     return failureAudited(() ->
         idempotency.execute(

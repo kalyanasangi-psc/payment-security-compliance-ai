@@ -3,7 +3,9 @@ from __future__ import annotations
 import socket
 import threading
 import time
+from collections.abc import Callable
 
+import pytest
 from conftest import HOST, Open, Practice
 
 from psc_testing.inside import web_check
@@ -65,3 +67,156 @@ def test_a_website_that_says_nothing_is_not_checked(gateway: Open, practice: Pra
     finally:
         web_check.SECONDS = before
     assert found["passed"] == [] and found["findings"] == []
+
+
+class Page(web_check.Site):
+    """A site of which only the headers of the start page matter."""
+
+    def __init__(self, *found: tuple[str, str]) -> None:
+        super().__init__(("127.0.0.1", 1), HOST, 443)
+        self.found = [(name.lower(), value) for name, value in found]
+
+    def start_page(self) -> list[tuple[str, str]]:
+        return self.found
+
+
+def header_findings(*found: tuple[str, str]) -> set[str]:
+    report = web_check.Report()
+    web_check.headers(Page(*found), report)
+    return {f["rule"] for f in report.findings}
+
+
+CSP, XFO = "Content-Security-Policy", "X-Frame-Options"
+
+
+@pytest.mark.parametrize(
+    ("found", "limited"),
+    [
+        ([(XFO, "DENY")], True),
+        ([(XFO, "sameorigin")], True),
+        ([(XFO, "SAMEORIGIN"), (XFO, "SAMEORIGIN")], True),
+        ([(XFO, "SAMEORIGIN, SAMEORIGIN")], True),
+        ([(XFO, "DENY"), (XFO, "SAMEORIGIN")], False),
+        ([(XFO, "ALLOWALL")], False),
+        ([(XFO, "ALLOW-FROM https://a.example.test")], False),
+        ([(XFO, "")], False),
+        ([], False),
+        ([(CSP, "frame-ancestors 'none'")], True),
+        ([(CSP, "frame-ancestors 'self' https://a.example.test")], True),
+        ([(CSP, "frame-ancestors *")], False),
+        ([(CSP, "frame-ancestors https:")], False),
+        ([(CSP, "frame-ancestors *"), (XFO, "DENY")], False),  # browsers ignore the older header then
+        ([(CSP, "frame-ancestors 'none'"), (CSP, "default-src 'self'")], True),
+        ([(CSP, "default-src 'self'"), (CSP, "frame-ancestors 'none'")], True),
+        ([(CSP, "default-src 'self'; report-uri /frame-ancestors")], False),
+        ([(CSP, "frame-ancestors *; frame-ancestors 'none'")], False),  # the first one counts
+    ],
+)
+def test_only_a_value_that_protects_counts_for_frames(found: list[tuple[str, str]], limited: bool) -> None:
+    assert ("psc-header-framing" not in header_findings(*found)) == limited
+
+
+@pytest.mark.parametrize(
+    ("found", "limited"),
+    [
+        (["default-src 'self'"], True),
+        (["script-src 'self' https://a.example.test"], True),
+        (["default-src *; script-src 'self'"], True),
+        (["script-src 'nonce-abc' 'unsafe-inline'"], True),
+        (["script-src 'nonce-abc' 'strict-dynamic' https: 'unsafe-inline'"], True),
+        (["script-src 'none'", "script-src *"], True),  # all policies apply
+        (["script-src *", "script-src 'none'"], True),
+        (["script-src *, default-src 'self'"], True),
+        (["script-src *"], False),
+        (["script-src 'self' https:"], False),
+        (["script-src 'self' data:"], False),
+        (["default-src 'self' 'unsafe-inline'"], False),
+        (["script-src 'self' 'unsafe-eval'"], False),
+        (["img-src 'self'"], False),  # says nothing about scripts
+        (["frame-ancestors 'none'"], False),
+        ([""], False),
+        ([], False),
+    ],
+)
+def test_only_rules_that_limit_scripts_count(found: list[str], limited: bool) -> None:
+    assert ("psc-header-csp" not in header_findings(*[(CSP, value) for value in found])) == limited
+
+
+def test_browsers_follow_the_first_of_several_hsts_headers() -> None:
+    long, short = (
+        ("Strict-Transport-Security", "max-age=31536000"),
+        ("Strict-Transport-Security", "max-age=0"),
+    )
+    assert "psc-header-hsts" not in header_findings(long, short)
+    assert "psc-header-hsts" in header_findings(short, long)
+    assert "psc-header-hsts" in header_findings(("Strict-Transport-Security", "x-max-age=31536000"))
+
+
+class Answers(web_check.Site):
+    """A site that answers each hello from a list, then always with the last entry of the list."""
+
+    def __init__(self, answer: Callable[[int, list[int], int], bool | None]) -> None:
+        super().__init__(("127.0.0.1", 1), HOST, 443)
+        self.answer, self.asked = answer, dict[tuple[int, int], int]()
+
+    def answers(self, version: int, ciphers: list[int]) -> bool | None:
+        key = (version, ciphers[0])
+        self.asked[key] = self.asked.get(key, 0) + 1
+        return self.answer(version, ciphers, self.asked[key])
+
+
+def test_a_connection_that_breaks_once_is_asked_again() -> None:
+    # TLS 1.0 is accepted, but the first connection breaks: it must not count as refused.
+    report = web_check.Report()
+    site = Answers(lambda version, _, time: None if version == 0x0301 and time == 1 else True)
+    web_check.encryption(site, report)
+    assert "psc-tls-old-tls-10" in {f["rule"] for f in report.findings}
+
+
+def test_a_site_that_hangs_up_on_old_versions_only_has_refused_them() -> None:
+    report = web_check.Report()
+    site = Answers(lambda version, ciphers, _: version >= 0x0303 and ciphers != web_check._WEAK or None)
+    web_check.encryption(site, report)
+    assert report.findings == [] and len(report.passed) == 5
+
+
+def test_a_connection_that_stays_broken_says_nothing() -> None:
+    # The first two questions are answered; then the line is dead.
+    asked = 0
+
+    def answer(version: int, ciphers: list[int], time: int) -> bool | None:
+        nonlocal asked
+        asked += 1
+        return True if asked <= 2 else None
+
+    report = web_check.Report()
+    with pytest.raises(web_check.NotCheckedError):
+        web_check.encryption(Answers(answer), report)
+    assert report.passed == [] and report.findings == []
+
+
+@pytest.mark.parametrize(
+    ("sent", "expected"),
+    [
+        (b"\x15\x03\x01\x00\x02\x02\x46", False),  # protocol version: a clear no
+        (b"\x15\x03\x01\x00\x02\x02\x50", None),  # internal error: says nothing
+        (b"", None),
+        (b"\x16\x03\x01", None),
+    ],
+)
+def test_what_a_site_sends_back(
+    gateway: Open, practice: Practice, sent: bytes, expected: bool | None
+) -> None:
+    server = socket.create_server(("127.0.0.1", 0))
+
+    def once() -> None:
+        with server.accept()[0] as peer:
+            peer.recv(4096)
+            peer.sendall(sent)
+
+    threading.Thread(target=once, daemon=True).start()
+    one, port = gateway()
+    one.settings.address, one.settings.port = "127.0.0.1", server.getsockname()[1]
+    site = web_check.Site(("127.0.0.1", port), HOST, server.getsockname()[1])
+    assert site.answers(0x0301, web_check._OLDER) is expected
+    server.close()

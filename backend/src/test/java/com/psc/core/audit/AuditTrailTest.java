@@ -3,6 +3,7 @@ package com.psc.core.audit;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import com.psc.core.shared.security.TenantContextHolder;
 import com.psc.core.support.Fixtures;
 import com.psc.core.support.Fixtures.Tenant;
 import com.psc.core.support.IntegrationTest;
@@ -12,8 +13,10 @@ import com.psc.core.support.Users;
 import java.sql.Connection;
 import java.sql.SQLException;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import tools.jackson.databind.JsonNode;
 
@@ -22,6 +25,8 @@ class AuditTrailTest extends IntegrationTest {
 
   @Value("${local.server.port}")
   private int port;
+
+  @Autowired private AuditLog log;
 
   @Test
   void actionsAndRefusalsAreAudited() {
@@ -119,6 +124,39 @@ class AuditTrailTest extends IntegrationTest {
       assertThatThrownBy(() ->
               superuser.createStatement().executeUpdate("UPDATE psc.audit_event SET action = 'x'"))
           .hasMessageContaining("insert-only");
+    }
+  }
+
+  @Test
+  void theAuditIsTheLastNetForCardDataAndSecrets() {
+    Tenant tenant = Fixtures.tenant("audn");
+    String password = "Winter" + "2027!";
+    String hash = "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08";
+    // By chance the digits of this identifier look like a card number; it stays readable.
+    String id = "41111111-1111-4111-8111-111111111111";
+    Map<String, String> details =
+        Map.of(
+            "note", "Paid with 4111 1111 " + "1111 1111, password=" + password,
+            "sha256", hash,
+            "record", id);
+    TenantContextHolder.callInTenant(
+        tenant.id(),
+        () -> {
+          log.recordIndependently("net", AuditOutcome.DENIED, "x", id, details);
+          return null;
+        });
+    log.recordPlatform("net-" + tenant.id(), AuditOutcome.DENIED, details);
+    for (String kept :
+        List.of(
+            Fixtures.text(
+                "SELECT details::text FROM psc.audit_event WHERE tenant_id = ? AND action = 'net'",
+                tenant.id()),
+            Fixtures.text(
+                "SELECT details::text FROM psc.platform_audit_event WHERE action = ?",
+                "net-" + tenant.id()))) {
+      assertThat(kept)
+          .contains("[REDACTED:pan]", "[REDACTED:password]", hash, id)
+          .doesNotContain("4111 1111", password);
     }
   }
 

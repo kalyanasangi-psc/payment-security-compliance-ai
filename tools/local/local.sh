@@ -5,6 +5,7 @@
 #   local.sh start   start all, load the sample data, wait; Ctrl+C stops Core and the portal
 #   local.sh stop    stop the containers; the data stays
 #   local.sh reset   delete the local database, uploaded files and keys, after asking
+#   local.sh audit   check that nobody changed the audit since it was sealed; only reads
 #   local.sh check   the same start with a throw-away database, then check.py; only the logs of a
 #                    failure stay
 #
@@ -62,7 +63,7 @@ wipe() {
   # The key goes last: a database without its key cannot be used.
   [[ -z $(docker volume ls -q --filter "name=^$NAME-db\$") ]] || die "the volume $NAME-db could not be deleted"
   rm -rf "$STATE/keys" "$STATE/packs" "$STATE/evidence" "$STATE/tls" "$STATE/upload.key" "$STATE/ai" "$STATE/emails" \
-    "$STATE/testing"
+    "$STATE/testing" "$STATE/audit"
 }
 
 stop_programs() {
@@ -161,6 +162,40 @@ start_containers() {
     pg_isready -h 127.0.0.1 -U postgres -d psc
   wait_for "the sign-in" 60 /dev/null \
     curl -fsS http://localhost:8090/local/.well-known/openid-configuration
+}
+
+# The seals of the audit belong to exactly one database: the server gives each a number of its own when
+# it is made. So a new database never meets the seals of an old one, whatever happened to the files.
+seal_folder() {
+  local id
+  id=$(sql -At -c "SELECT system_identifier FROM pg_control_system()")
+  [[ $id =~ ^[0-9]{10,20}$ ]] || die "the database has no identifier"
+  printf '%s/audit/%s' "$STATE" "$id"
+}
+
+verify_audit() { # the folder of the seals
+  (cd backend && PSC_DB_URL=jdbc:postgresql://127.0.0.1:5432/psc \
+    PSC_DB_AUDIT_VERIFIER_PASSWORD=psc_audit_verifier_local_only PSC_AUDIT_ANCHOR_DIR=$1 \
+    ./gradlew --quiet auditVerify)
+}
+
+# The throw-away database only: the seals must exist, hold, and show a change made past the product.
+check_audit() {
+  local seals
+  seals=$(seal_folder)
+  wait_for "the first seal of the audit" 150 "$STATE/core.log" \
+    bash -c "find '$seals/chains' -name '*.json' | grep -q ."
+  verify_audit "$seals" || die "the audit does not match its seals"
+  # The folder of another database: none of these seals is in it.
+  mkdir -p "$STATE/audit/1"
+  if verify_audit "$STATE/audit/1" >"$STATE/audit.log" 2>&1; then die "the seals of another database were accepted"; fi
+  grep -q '"status":"mismatch"' "$STATE/audit.log" || die "the check with another folder did not finish"
+  sql -c "SET session_replication_role = replica;
+    UPDATE psc.platform_audit_event SET action = 'changed' WHERE seq =
+      (SELECT min(seq) FROM psc.platform_audit_event)"
+  if verify_audit "$seals" >"$STATE/audit.log" 2>&1; then die "a changed audit entry was not noticed"; fi
+  grep -q '"status":"mismatch"' "$STATE/audit.log" || die "the check of the changed audit did not finish"
+  echo "ok   the audit is sealed, and a changed entry is noticed"
 }
 
 load_settings() {
@@ -420,6 +455,9 @@ start() {
   load_settings
   say "Starting the database, the sign-in and the virus scanner"
   start_containers
+  PSC_AUDIT_ANCHOR_DIR=$(seal_folder)
+  export PSC_AUDIT_ANCHOR_DIR
+  mkdir -p "$PSC_AUDIT_ANCHOR_DIR"
   say "Starting Core"
   # Only Core gets the keys that sign the runs' tokens and the test jobs.
   PSC_OBO_PRIVATE_KEY=$OBO_PRIVATE_KEY PSC_TESTING_JOB_PRIVATE_KEY=$JOB_PRIVATE_KEY "$JAVA_HOME/bin/java" -jar backend/build/libs/core-0.1.0-SNAPSHOT.jar >"$STATE/core.log" 2>&1 &
@@ -475,6 +513,18 @@ case $CMD in
     else
       die "Google Chrome is needed for the browser check"
     fi
+    check_audit
+    ;;
+  audit)
+    need_docker
+    running "$NAME-db" || die "start make local first; the check needs its database"
+    [[ -d $(seal_folder) ]] || die "nothing is sealed yet; the first seal comes a minute after make local"
+    if verify_audit "$(seal_folder)"; then
+      echo "The audit is unchanged since it was sealed."
+    else
+      die "the audit does not match its seals, see above (UNBATCHED_BACKLOG alone: entries wait for their
+seal; start make local, wait two minutes and check again)"
+    fi
     ;;
   stop)
     need_docker
@@ -492,5 +542,5 @@ and every file uploaded here? [y/N] " answer
     wipe
     echo "Deleted. make local starts anew."
     ;;
-  *) die "usage: local.sh start|stop|reset|check" ;;
+  *) die "usage: local.sh start|stop|reset|audit|check" ;;
 esac

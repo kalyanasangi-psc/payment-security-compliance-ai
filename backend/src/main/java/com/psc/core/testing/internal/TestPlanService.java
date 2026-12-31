@@ -11,7 +11,6 @@ import com.psc.core.packregistry.PackCatalogue.TestProfile;
 import com.psc.core.review.ReviewKind;
 import com.psc.core.review.ReviewOutcomes;
 import com.psc.core.review.ReviewTasks;
-import com.psc.core.shared.dlp.DlpRuleset;
 import com.psc.core.shared.security.Role;
 import com.psc.core.shared.security.TenantContext;
 import com.psc.core.shared.security.TenantContextHolder;
@@ -274,7 +273,7 @@ class TestPlanService {
           testId,
           need.test().definition().requirementIds(),
           code,
-          DlpRuleset.packaged().clean(reason.strip()),
+          reason.strip(),
           me());
       // Whoever permitted the plan did so with this test in it.
       store

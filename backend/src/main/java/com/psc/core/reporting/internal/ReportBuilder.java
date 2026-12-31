@@ -18,6 +18,7 @@ import com.psc.core.reporting.internal.ReportContent.Item;
 import com.psc.core.reporting.internal.ReportContent.Section;
 import com.psc.core.reporting.internal.ReportContent.Table;
 import com.psc.core.reporting.internal.ReportTemplate.Part;
+import com.psc.core.shared.dlp.DlpRuleset;
 import com.psc.core.shared.security.TenantContextHolder;
 import com.psc.core.shared.text.VisibleText;
 import com.psc.core.shared.web.ApiException;
@@ -140,19 +141,20 @@ class ReportBuilder {
 
   ReportContent build(VersionContext version, ReportTemplate template, OffsetDateTime now) {
     Data d = read(version);
-    ReportContent content =
-        visible(
-            new ReportContent(
-                "1.0",
-                template.type().code(),
-                template.type().title(),
-                template.templateId(),
-                now.toInstant().toString(),
-                about(d, now),
-                template.parts().stream().map(p -> section(p, d)).toList(),
-                limitations(d)));
-    requireWording(
-        content, d.fixed().stream().map(ReportBuilder::visible).collect(Collectors.toSet()));
+    ReportContent made =
+        new ReportContent(
+            "1.0",
+            template.type().code(),
+            template.type().title(),
+            template.templateId(),
+            now.toInstant().toString(),
+            about(d, now),
+            template.parts().stream().map(p -> section(p, d)).toList(),
+            limitations(d));
+    // The fixed texts are known only now: the parts above add to them.
+    Set<String> fixed = d.fixed().stream().map(ReportBuilder::visible).collect(Collectors.toSet());
+    ReportContent content = shown(made, fixed);
+    requireWording(content, fixed);
     return content;
   }
 
@@ -807,39 +809,49 @@ class ReportBuilder {
     return VisibleText.of(text).replaceAll("\n(?: *\n){2,}", "\n\n");
   }
 
-  private static List<String> visible(List<String> all) {
-    return all.stream().map(ReportBuilder::visible).toList();
+  /**
+   * Also without data that must not be stored: a text from before the stricter rules (A5) loses
+   * that part here, instead of making every new report impossible. Fixed texts, such as
+   * fingerprints, stay.
+   */
+  private static String shown(String text, Set<String> fixed) {
+    String visible = visible(text);
+    return fixed.contains(visible) ? visible : DlpRuleset.packaged().storable(visible);
   }
 
-  private static List<Field> visibleFields(List<Field> all) {
-    return all.stream().map(f -> new Field(f.name(), f.label(), visible(f.value()))).toList();
+  private static List<String> shown(List<String> all, Set<String> fixed) {
+    return all.stream().map(t -> shown(t, fixed)).toList();
   }
 
-  private static ReportContent visible(ReportContent c) {
+  private static List<Field> shownFields(List<Field> all, Set<String> fixed) {
+    return all.stream().map(f -> new Field(f.name(), f.label(), shown(f.value(), fixed))).toList();
+  }
+
+  private static ReportContent shown(ReportContent c, Set<String> fixed) {
     return new ReportContent(
         c.schemaVersion(),
         c.reportType(),
-        visible(c.title()),
+        shown(c.title(), fixed),
         c.templateId(),
         c.createdAt(),
-        visibleFields(c.about()),
+        shownFields(c.about(), fixed),
         c.sections().stream()
             .map(s ->
                 new Section(
                     s.sectionId(),
-                    visible(s.title()),
-                    visible(s.notes()),
-                    visibleFields(s.fields()),
+                    shown(s.title(), fixed),
+                    shown(s.notes(), fixed),
+                    shownFields(s.fields(), fixed),
                     s.table() == null
                         ? null
                         : new Table(
                             s.table().columns(),
-                            s.table().rows().stream().map(ReportBuilder::visible).toList()),
+                            s.table().rows().stream().map(row -> shown(row, fixed)).toList()),
                     s.items().stream()
-                        .map(i -> new Item(visible(i.title()), visibleFields(i.fields())))
+                        .map(i -> new Item(shown(i.title(), fixed), shownFields(i.fields(), fixed)))
                         .toList()))
             .toList(),
-        visible(c.limitations()));
+        shown(c.limitations(), fixed));
   }
 
   private static List<String> texts(ReportContent content) {
