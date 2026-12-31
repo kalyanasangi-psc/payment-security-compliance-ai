@@ -622,6 +622,7 @@ Approved with the plan for A5. Until then Core checked many texts only with the 
 - **PINs.** Rules for whole files also find a number that merely follows the word "PIN". For texts people type, a PIN is refused when it is given as one ("PIN is …", "PIN: …"). "The PIN policy of 2026" passes.
 - **The chat** stays as strict as before (`DlpRuleset.clean`), and log lines keep their reduced rules.
 - **Names and keys of things** (identity providers, domains, e-mail addresses, the subject of a passkey approval, file types) are checked, too, but a UUID or SHA-256 fingerprint in them passes.
+- **Withheld completely.** Where a value is replaced instead of refused (file names, reports, audit), a text with data whose rule rejects, such as track data or a private key, is replaced as a whole, because the rule may match only a part of it.
 - **No checksum** of a text with prohibited data is kept, because a card number can be found from its checksum by trying.
 - **Audit as the last net.** Both writers of audit details replace what the rules find. Identifiers (UUID) and SHA-256 fingerprints keep their form, because about one in 500 contains digits that pass as a card number by chance.
 - **Refused packs.** The operator audit keeps the kind and number of the problems. The full messages appear only on the operator's screen, without what the rules find.

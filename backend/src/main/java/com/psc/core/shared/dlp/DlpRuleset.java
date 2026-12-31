@@ -33,11 +33,12 @@ public final class DlpRuleset {
       int[] groups,
       String validator,
       boolean logs,
+      boolean withholds,
       List<String> context,
       int contextWindow) {
 
     ScrubRule(String category, Pattern pattern, int group) {
-      this(category, pattern, new int[] {group}, "", false, List.of(), 0);
+      this(category, pattern, new int[] {group}, "", false, false, List.of(), 0);
     }
 
     boolean luhn() {
@@ -209,6 +210,7 @@ public final class DlpRuleset {
               groups,
               validator,
               rule.path("logScrub").asBoolean(false),
+              "reject".equals(rule.path("action").asString()),
               context,
               rule.path("contextWindow").asInt(0)));
     }
@@ -265,7 +267,9 @@ public final class DlpRuleset {
 
   /**
    * The text itself, or, if it is {@link #prohibited}, what may be stored of it: every such value
-   * replaced by {@code [REDACTED:<category>]}. For names nobody can be asked to change.
+   * replaced by {@code [REDACTED:<category>]}. Of a text with data whose rule rejects, such as a
+   * private key or a card's track, nothing stays: the rule may match only a part of it. For names
+   * nobody can be asked to change.
    */
   public String storable(String text) {
     return storable(text, false);
@@ -278,6 +282,10 @@ public final class DlpRuleset {
         return current;
       }
       String visible = normalise(VisibleText.of(current));
+      String withheld = withheld(current, visible, keepIdentifiers);
+      if (withheld != null) {
+        return withheld;
+      }
       current =
           withoutFound(
               found(visible, keepIdentifiers) ? visible : normalise(decoded(visible)),
@@ -293,6 +301,18 @@ public final class DlpRuleset {
    */
   public String storableDetail(String text) {
     return storable(text, true);
+  }
+
+  private String withheld(String text, String visible, boolean keepIdentifiers) {
+    for (String form : List.of(normalise(text), visible, normalise(decoded(visible)))) {
+      for (ScrubRule rule : scrubRules) {
+        boolean keep = keepIdentifiers && NUMBERS.contains(rule.validator());
+        if (rule.withholds() && !applyExactly(rule, form, keep).equals(form)) {
+          return "[REDACTED:" + rule.category() + "]";
+        }
+      }
+    }
+    return null;
   }
 
   /** What an escape stands for can be invisible, too. */

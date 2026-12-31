@@ -32,6 +32,7 @@
 | Security review | No critical, two high: a made-up redaction mark hid a card number, and several fields listed as harmless were stored unchecked. Both fixed, as were the seven medium findings except one, which needs a decision: the chat does not resolve URL and HTML escapes. Of the eight low ones seven fixed; Core does not clean the findings of a scanner a second time |
 | Codex, first round | Three findings, all fixed: encoded values in the audit, errors read as refusals, separate rules for script elements and attributes |
 | Second round, both reviews | Nothing critical or high. Fixed: values between encoded control characters or with "+" for blanks, all character names of HTML 5, empty nonces, TLS answers in pieces, a claim or number spread over several list entries, values of SameSite |
+| Codex, third round | Three findings, all fixed: a text with track data or a private key is now withheld completely instead of losing only the part the rule matches; an answer that breaks off is no refusal |
 | Known limit | The web check does not know endings of two parts: `*.co.uk` counts as one website |
 | No change of | Database, stored texts, finished reports, rights, dependencies |
 | Known | The signed order for a test still names web check 1.0.0, because that name is in the database (V38). The result, the evidence and the report name the version that ran, 1.1.0. To correct with the next migration |

@@ -48,6 +48,24 @@ class DlpExamplesTest {
     assertThat(rules.prohibited("PIN\u2063 is 48\u200d21")).isTrue();
   }
 
+  /** Such a value is more than what its rule matches, so nothing beside it stays either. */
+  @Test
+  void aTrackOrAPrivateKeyLeavesNothingBehind() {
+    String track = "41111111" + "11111111";
+    for (String text :
+        List.of(
+            "scan %B" + track + "^HOLDER/ANNA^2912101000000000000? .txt",
+            "scan ;" + track + "=29121010000012345678? .txt",
+            "scan " + track + "%3D29121010000012345678 .txt")) {
+      assertThat(rules.storable(text)).isEqualTo("[REDACTED:track_data]");
+      assertThat(rules.storableDetail(text)).isEqualTo("[REDACTED:track_data]");
+    }
+    String key =
+        "-----BEGIN OPENSSH PRIVATE " + "KEY-----\nb3BlbnNzaC1rZXktdjEAAAAA\nAAAABG5vbmU\n";
+    assertThat(rules.storable("Notes\n" + key)).isEqualTo("[REDACTED:private_key]");
+    assertThat(rules.storableDetail(key)).isEqualTo("[REDACTED:private_key]");
+  }
+
   /** The audit's net reads encoded text, too, and leaves only whole identifiers alone. */
   @Test
   void aDetailKeepsIdentifiersOnly() {

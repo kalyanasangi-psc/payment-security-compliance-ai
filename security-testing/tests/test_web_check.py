@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import socket
+import struct
 import threading
 import time
 from collections.abc import Callable
@@ -208,6 +209,11 @@ def test_an_answer_in_pieces_is_read_as_a_whole(gateway: Open, practice: Practic
     assert answer_to(gateway, server_hello(0x0303, 0xC013, size)) is False
 
 
+def test_an_answer_cut_off_by_a_reset_is_no_refusal(gateway: Open, practice: Practice) -> None:
+    with pytest.raises(web_check.NotCheckedError):
+        answer_to(gateway, server_hello(0x0301, 0xC013)[:20], reset=True)
+
+
 def test_an_answer_nobody_can_read_is_no_refusal(gateway: Open, practice: Practice) -> None:
     unfinished = server_hello(0x0301, 0xC013, 64)[:69]
     for sent in (server_hello(0x0301, 0x1301), server_hello(0x9999, 0xC013), unfinished):
@@ -307,13 +313,16 @@ def test_an_error_of_the_site_is_no_refusal(gateway: Open, practice: Practice, s
         answer_to(gateway, sent)
 
 
-def answer_to(gateway: Open, sent: bytes) -> bool | None:
+def answer_to(gateway: Open, sent: bytes, reset: bool = False) -> bool | None:
     server = socket.create_server(("127.0.0.1", 0))
 
     def once() -> None:
         with server.accept()[0] as peer:
             peer.recv(4096)
             peer.sendall(sent)
+            if reset:
+                time.sleep(0.2)
+                peer.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("ii", 1, 0))
 
     threading.Thread(target=once, daemon=True).start()
     one, port = gateway()

@@ -88,14 +88,18 @@ class Site:
             began = time.monotonic()
             try:
                 out.sendall(hello(self.host, version, ciphers))
-                if not out.recv(1, socket.MSG_PEEK):
-                    raise ConnectionError  # not a word
-                kind, body = _message(out)
+                silent = not out.recv(1, socket.MSG_PEEK)
             except ConnectionError:
+                silent = True
+            except OSError:
+                raise NotCheckedError from None
+            if silent:
                 if time.monotonic() - began > REFUSED_WITHIN:
                     raise NotCheckedError from None
                 return None
-            except (OSError, EOFError):
+            try:
+                kind, body = _message(out)
+            except (OSError, EOFError):  # broken off in the middle of an answer
                 raise NotCheckedError from None
         if kind == 21 and len(body) == 2 and body[1] in _REFUSALS:
             return False  # it says no
