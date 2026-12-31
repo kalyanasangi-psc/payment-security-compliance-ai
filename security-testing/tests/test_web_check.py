@@ -230,6 +230,14 @@ def test_an_answer_in_pieces_is_read_as_a_whole(gateway: Open, practice: Practic
     assert answer_to(gateway, server_hello(0x0300, 0xC013, size)) is False
 
 
+def test_a_question_that_was_not_delivered_is_no_refusal(monkeypatch: pytest.MonkeyPatch) -> None:
+    ours, theirs = socket.socketpair()
+    ours.shutdown(socket.SHUT_WR)
+    monkeypatch.setattr(web_check.Site, "connect", lambda _: ours)
+    with theirs, pytest.raises(web_check.NotCheckedError):
+        web_check.Site(("127.0.0.1", 1), HOST, 443).answers(0x0301, web_check._OLDER)
+
+
 def test_an_answer_cut_off_by_a_reset_is_no_refusal(gateway: Open, practice: Practice) -> None:
     with pytest.raises(web_check.NotCheckedError):
         answer_to(gateway, server_hello(0x0301, 0xC013)[:20], reset=True)

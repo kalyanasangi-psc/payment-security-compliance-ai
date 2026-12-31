@@ -63,6 +63,17 @@ class DlpExamplesTest {
   }
 
   @Test
+  void aChangedPinIsGivenAsOneToo() {
+    for (String text :
+        List.of("PIN changed to 4821", "The PIN of the test card has been reset to 4821")) {
+      assertThat(rules.storable(text)).endsWith("to [REDACTED:pin]");
+    }
+    for (String text : List.of("The PIN policy changed to 2026 rules", "PIN reset in 2026")) {
+      assertThat(rules.prohibited(text)).as(text).isFalse();
+    }
+  }
+
+  @Test
   void aVeryLongPasswordGoesAsAWhole() {
     String text = "db password=" + "Ab1x".repeat(150) + " end\nnext line";
     assertThat(rules.storable(text)).isEqualTo("db password=[REDACTED:password]\nnext line");

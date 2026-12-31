@@ -85,9 +85,12 @@ class Site:
         without a word, which can be its way to refuse, or a connection that broke. Any other answer, such as
         an internal error, says nothing about the version: not checked."""
         with self.connect() as out:
-            began = time.monotonic()
             try:
                 out.sendall(hello(self.host, version, ciphers))
+            except OSError:  # it never got the question
+                raise NotCheckedError from None
+            began = time.monotonic()
+            try:
                 silent = not out.recv(1, socket.MSG_PEEK)
             except ConnectionError:
                 silent = True

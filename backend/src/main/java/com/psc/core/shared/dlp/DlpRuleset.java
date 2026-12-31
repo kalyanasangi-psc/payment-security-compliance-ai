@@ -88,7 +88,9 @@ public final class DlpRuleset {
               Pattern.compile(
                   "(?i)\\bpin(?:s(?=[ \\t]{1,4}(?:are|were)\\b))?[ \\t]{1,4}"
                       + "(?:(?:of|for|on|to)[ \\t]{1,4}(?:[a-z]{1,16}[ \\t]{1,4}){1,5}?)?"
-                      + "(?:(?:is|was|are|were|now|still)[ \\t:=]{1,4}){1,3}[\"']?"
+                      + "(?:(?:(?:is|was|are|were|now|still)[ \\t:=]{1,4}){1,3}"
+                      + "|(?:(?:is|was|has|had|been|now)[ \\t]{1,4}){0,3}"
+                      + "(?:changed|set|reset|updated)[ \\t]{1,4}to[ \\t:=]{1,4})[\"']?"
                       + "([0-9]{4,12})(?![0-9])"),
               1),
           new ScrubRule(
