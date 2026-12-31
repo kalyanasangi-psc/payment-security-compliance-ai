@@ -112,6 +112,38 @@ class DlpExamplesTest {
     assertThat(rules.storableDetail(key)).isEqualTo("[REDACTED:private_key]");
   }
 
+  /** The chat's looser rules must not remove just the part by which a value is known. */
+  @Test
+  void theChatLeavesNoPieceOfAValue() {
+    String card = "41111111" + "11111111";
+    Map<String, List<String>> texts = new LinkedHashMap<>();
+    texts.put("password=Hunter&amp;Rest2xyz", List.of("Hunter", "Rest2"));
+    texts.put("Authorization: Bearer Ab3dEf6hIj9kLm2nOp%2Fq5Rs8Tu", List.of("Ab3d", "Rs8T"));
+    texts.put("%B" + card + "^DOE/JOHN^28121010000000000?", List.of("4111", "DOE", "2812"));
+    texts.put(
+        "-----BEGIN PRIVATE " + "KEY-----\nMIGHAgEAMBMGByqGSM49AgEGCCqGSM49\nAwEHBG0wawIBAQQg",
+        List.of("MIGH", "AwEH"));
+    texts.put("Use PIN%204821 at the terminal", List.of("4821"));
+    texts.put("Use PIN&#32;4821 at the terminal", List.of("4821"));
+    texts.put("Use PIN+4821 at the terminal", List.of("4821"));
+    texts.put("ZMK part 0123456789ABCDEF%200123456789ABCDEF", List.of("0123", "CDEF"));
+    texts.forEach((text, pieces) ->
+        assertThat(rules.chat("Hello. " + text))
+            .as(text)
+            .contains("[REDACTED:")
+            .doesNotContain(pieces.toArray(String[]::new)));
+
+    // Of a PIN in a sentence only the digits go, as ever.
+    for (String said : List.of("my PIN is ", "PIN: ", "use PIN ")) {
+      assertThat(rules.chat("Hello, " + said + "4821, thanks."))
+          .isEqualTo("Hello, " + said + "[REDACTED:pin], thanks.");
+    }
+    for (String text :
+        List.of("See /docs/key%20rotation?page=2&amp;lang=en", "100% covered", "Q&A + notes")) {
+      assertThat(rules.chat(text)).isEqualTo(text);
+    }
+  }
+
   /** Every kind beside every other: replacing one must not hide a piece of the next. */
   @Test
   void noTwoSecretsProtectEachOther() {
@@ -136,7 +168,8 @@ class DlpExamplesTest {
           String encoded = URLEncoder.encode(text, StandardCharsets.UTF_8);
           for (String form :
               List.of(text, encoded, URLEncoder.encode(encoded, StandardCharsets.UTF_8))) {
-            for (String kept : List.of(rules.storable(form), rules.storableDetail(form))) {
+            for (String kept :
+                List.of(rules.storable(form), rules.storableDetail(form), rules.chat(form))) {
               Stream.concat(one.getValue().stream(), two.getValue().stream())
                   .filter(kept::contains)
                   .forEach(piece -> left.add(piece + " of <" + form + "> in <" + kept + ">"));
@@ -170,6 +203,7 @@ class DlpExamplesTest {
     for (String part :
         List.of("ab ", "a", "pin is ", "password is ", "5A ", "5A08", "1", "%25", "&#37;", "4 ")) {
       rules.storable(part.repeat(8000 / part.length()));
+      rules.chat(part.repeat(8000 / part.length()));
     }
     assertThat(System.nanoTime() - started).isLessThan(8_000_000_000L);
   }

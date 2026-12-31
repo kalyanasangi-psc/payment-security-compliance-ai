@@ -241,9 +241,21 @@ public final class DlpRuleset {
   }
 
   /**
-   * Like {@link #scrub} with every rule of the set and with {@link #SENTENCES}: only for the chat,
-   * where a word too many is cut out and the writer sees it. Everything else that is stored goes
-   * through {@link #prohibited} or {@link #storable}.
+   * What the chat keeps of a message. First {@link #storable} on the text as written: were the
+   * looser rules first, they could remove just the part by which a longer value is known. Then the
+   * looser rules, also on what escapes stand for. Of a PIN only the digits go, not the message.
+   */
+  public String chat(String text) {
+    String kept = clean(storable(text, false, true));
+    boolean hidden =
+        decoded(normalise(VisibleText.of(kept))).anyMatch(layer -> !clean(layer).equals(layer));
+    return hidden ? "[REDACTED:secret]" : storable(kept, false, true);
+  }
+
+  /**
+   * Like {@link #scrub} with every rule of the set and with {@link #SENTENCES}: where a word too
+   * many is cut out and the writer sees it. What is stored goes through {@link #chat}, {@link
+   * #prohibited} or {@link #storable}.
    */
   public String clean(String text) {
     return replaced(text, true);
@@ -281,10 +293,10 @@ public final class DlpRuleset {
    * that shows its value only when decoded. For names nobody can be asked to change.
    */
   public String storable(String text) {
-    return storable(text, false);
+    return storable(text, false, false);
   }
 
-  private String storable(String text, boolean keepIdentifiers) {
+  private String storable(String text, boolean keepIdentifiers, boolean cutPins) {
     String current = text;
     for (int pass = 0; pass < MAX_PASSES; pass++) {
       if (!prohibited(current, keepIdentifiers)) {
@@ -295,7 +307,7 @@ public final class DlpRuleset {
       List<String> decoded = decoded(visible).toList();
       Optional<String> rejected =
           Stream.concat(forms.stream(), decoded.stream())
-              .flatMap(form -> rejected(form, keepIdentifiers).stream())
+              .flatMap(form -> rejected(form, keepIdentifiers, cutPins).stream())
               .findFirst();
       if (rejected.isPresent()) {
         return "[REDACTED:" + rejected.get() + "]";
@@ -315,13 +327,14 @@ public final class DlpRuleset {
    * everything beside an identifier are replaced as in {@link #storable}.
    */
   public String storableDetail(String text) {
-    return storable(text, true);
+    return storable(text, true, false);
   }
 
   /** The category of the first rule that finds something and rejects. */
-  private Optional<String> rejected(String text, boolean keepIdentifiers) {
+  private Optional<String> rejected(String text, boolean keepIdentifiers, boolean cutPins) {
     return scrubRules.stream()
         .filter(ScrubRule::withholds)
+        .filter(rule -> !cutPins || !"pin".equals(rule.category()))
         .filter(rule ->
             !hits(rule, text, keepIdentifiers && NUMBERS.contains(rule.validator())).isEmpty())
         .map(ScrubRule::category)

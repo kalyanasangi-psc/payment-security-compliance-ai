@@ -15,6 +15,7 @@ import com.psc.core.agentrun.internal.RecordingAgentRuntime;
 import com.psc.core.evidence.AgentEvidence;
 import com.psc.core.evidence.EvidenceIntake;
 import com.psc.core.identityaccess.internal.listener.ToolListener;
+import com.psc.core.shared.security.EnvelopeEncryptor;
 import com.psc.core.support.AssessmentWorld;
 import com.psc.core.support.AssessmentWorld.Actor;
 import com.psc.core.support.Fixtures;
@@ -58,6 +59,7 @@ class CustomerChatTest extends ToolListenerIntegrationTest {
   @Autowired private ToolListener listener;
   @Autowired private RecordingAgentRuntime runtime;
   @Autowired private EvidenceIntake intake;
+  @Autowired private EnvelopeEncryptor encryptor;
 
   private AssessmentWorld world;
   private ToolClient ai;
@@ -184,6 +186,68 @@ class CustomerChatTest extends ToolListenerIntegrationTest {
     }
     assertThat(say(world.owner, "   ").statusCode()).isEqualTo(400);
     assertThat(say(world.owner, "x".repeat(8001)).statusCode()).isEqualTo(400);
+  }
+
+  @Test
+  void anEncodedCardNumberIsNotKeptEither() {
+    for (String encoded :
+        List.of(
+            "4111%201111%201111%201111",
+            "4111%25201111%25201111%25201111",
+            "4111&#32;1111&#x20;1111&nbsp;1111",
+            "%34111111111111111",
+            "password%3DHunter2%21xyz")) {
+      JsonNode posted = created(say(world.owner, "Our shop uses this link: /pay?c=" + encoded));
+      assertThat(posted.path("dlpOutcome").asString()).as(encoded).isEqualTo("redacted");
+      JsonNode all = chat(world.manager);
+      assertThat(all.get(all.size() - 1).path("text").asString())
+          .as(encoded)
+          .contains("[REDACTED:")
+          .doesNotContain("1111")
+          .doesNotContain("Hunter2");
+    }
+    // Harmless escapes, links and identifiers stay as they were written.
+    for (String text :
+        List.of(
+            "See /docs/key%20rotation?page=2&amp;lang=en for our 100% coverage",
+            "Ticket 0f8fad5b-d9cb-469f-a165-70867728950e, version 2.10.4",
+            "The PIN policy: see chapter 3%2E2")) {
+      JsonNode posted = created(say(world.owner, text));
+      assertThat(posted.path("dlpOutcome").asString()).as(text).isEqualTo("clean");
+      JsonNode all = chat(world.manager);
+      assertThat(all.get(all.size() - 1).path("text").asString()).isEqualTo(text);
+    }
+  }
+
+  /** Messages from before stay as they are, but such a value goes neither to the AI nor back. */
+  @Test
+  void theAiGetsNoEncodedValueOfAnOldMessage() {
+    String encoded = "4111%201111%201111%201111";
+    UUID id = UUID.randomUUID();
+    byte[] body =
+        encryptor.encrypt(
+            ("We store demo data, see /pay?c=" + encoded)
+                .getBytes(java.nio.charset.StandardCharsets.UTF_8),
+            "chat:" + world.tenant.id() + ":" + id);
+    Fixtures.exec(
+        "WITH who AS MATERIALIZED (SELECT set_config('app.user_id', ?, true) AS id)"
+            + " INSERT INTO psc.chat_message (id, tenant_id, version_id, role, body, dlp_outcome,"
+            + " author_id) SELECT ?, v.tenant_id, v.id, 'person', ?, 'clean', who.id::uuid"
+            + " FROM who, psc.assessment_version v WHERE v.assessment_id = ?::uuid",
+        world.owner.userId().toString(),
+        id,
+        body,
+        assessment);
+
+    StartedRun run = start("discovery");
+    JsonNode read = data(run, "get_chat_messages", map());
+    assertThat(read.path("messages")).hasSize(1);
+    assertThat(read.toString()).contains("[REDACTED:").doesNotContain("1111");
+    HttpResponse<String> quoted =
+        call(run, "save_customer_facts", read(STORES, true, id.toString(), "c=" + encoded));
+    assertThat(quoted.statusCode()).isEqualTo(422);
+    assertThat(code(quoted)).isEqualTo("GUARDRAIL_REJECTED");
+    assertThat(quoted.body()).doesNotContain("1111");
   }
 
   @Test
