@@ -198,8 +198,12 @@ class DiscoveryService implements Discovery {
     if (visible.isEmpty() || visible.length() > MAX_TEXT) {
       throw ApiException.badRequest("INVALID_REQUEST", "Write between 1 and 8000 characters");
     }
-    String kept = DlpRuleset.packaged().clean(visible);
+    String kept = withoutSecrets(visible);
     return new Kept(kept, kept.equals(visible) ? "clean" : "redacted");
+  }
+
+  private static String withoutSecrets(String text) {
+    return DlpRuleset.packaged().chat(text);
   }
 
   Posted write(UUID assessmentId, Kept message) {
@@ -348,11 +352,13 @@ class DiscoveryService implements Discovery {
       if (text.isEmpty()) {
         continue;
       }
-      characters += text.get().length();
+      // Messages from before a rule are not rewritten, so the AI gets them without such values.
+      String cleaned = withoutSecrets(text.get());
+      characters += Math.max(text.get().length(), cleaned.length()); // both the work and the answer
       if (latest.size() == FOR_AGENT || (characters > AGENT_CHARACTERS && !latest.isEmpty())) {
         return new Messages(latest.reversed(), true);
       }
-      latest.add(new Message(row.id(), row.role(), text.get(), row.fact(), row.component()));
+      latest.add(new Message(row.id(), row.role(), cleaned, row.fact(), row.component()));
     }
     return new Messages(latest.reversed(), false);
   }
@@ -373,8 +379,7 @@ class DiscoveryService implements Discovery {
               .orElseThrow(ApiException::notFound);
       words = texts.open(source.id(), source.body()).orElseThrow(ApiException::notFound);
       String quote = inference.quote();
-      if (!VisibleText.of(quote).equals(quote)
-          || !DlpRuleset.packaged().clean(quote).equals(quote)) {
+      if (!VisibleText.of(quote).equals(quote) || !withoutSecrets(quote).equals(quote)) {
         throw refused("QUOTE_NOT_ALLOWED", "The quote contains data that is not allowed");
       }
       if (!Quotes.holds(words, quote)) {

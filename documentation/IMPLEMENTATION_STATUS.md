@@ -19,6 +19,17 @@
 | 6 | LLD, OpenAPI skeleton, internal tool contracts, security architecture, threat model (`architecture/LLD.md`, `api/openapi-core.yaml` 58 operations, `api/agent-tools.json` + `INTERNAL_TOOL_CONTRACTS.md` 41 tools, `SECURITY_ARCHITECTURE.md`, `THREAT_MODEL.md` 50 threats) | Done (draft, pending independent security review and Checkpoint B). OpenAPI valid against OAS 3.1 meta-schema (Ajv; `$dynamicRef` neutralised, schema objects compiled strictly: 127/127); 222 refs resolve; no tenant parameters; 82 tool schemas compile; all 28 P12-S60 tools covered. |
 | 7 | RTM, roadmap, estimates, risk register, release gates, dev subagent specs, approval decisions (`requirements/REQUIREMENT_TRACEABILITY_MATRIX.csv` + `.md` 2,490/2,490 statements; `planning/` ROADMAP, ESTIMATES, RISK_REGISTER, RELEASE_GATES, TEST_STRATEGY, CUSTOMER_RESPONSIBILITY_MATRIX, DEV_SUBAGENTS, APPROVAL_DECISIONS) | Done (draft). **Checkpoint B package ready. Independent security review done 2026-11-30: 27 findings (1 Critical, 8 High) all resolved in design (`review/SECURITY_REVIEW.md`): ADR-0028…0030 added, 10 ADRs revised, OpenAPI v0.2 (74 operations), 44 agent tools, FRS v0.3 (193), threat model v0.2 (58 threats); re-validated; the five verify items confirmed against AWS docs and LangGraph source (ADR revisions applied). Ready for Checkpoint B decisions.** |
 
+### Chat: values in URL or HTML encoding
+
+| Item | Result |
+|---|---|
+| Decided by | The product owner, 2026-12-31: close the gap the A5 security review found, in a pull request of its own |
+| Change | A message that shows a card number, PIN or secret only when decoded is withheld completely before it is stored; such a quote of the AI is refused. The same now holds for messages with track data, private keys, clear keys or chip data, of which only a part was removed before. Older messages are not rewritten, but the AI gets them cleaned the same way |
+| Tests | `CustomerChatTest`: five encoded values, harmless escapes and identifiers, and a message stored before the change. `DlpExamplesTest`: pieces of values, and every pair of secrets |
+| Security review | `security-reviewer`: no critical, one high, one medium, three low. Fixed: the looser rules ran first and left pieces of keys, tracks and tokens (high); they did not read decoded text (medium); wording here. Open, both low and older: a loose PIN in texts of the assistant, and the checksum kept of a refused AI tool call |
+| Codex, first round | Three findings, all fixed: a PIN of which only a part is encoded; a test that could fail by chance; the matrix row GR-03 |
+| Codex, second round | One finding, fixed: the limit on what the AI reads counts the cleaned text, too. Row GR-03 agreed |
+
 ### A5 — gaps in data protection closed
 
 | Item | Result |
@@ -29,7 +40,7 @@
 | Audit | Its two writers replace what callers overlook. The entry about a refused pack holds kinds and numbers only |
 | Local seals | `make local` seals the audit every five minutes; `make local-audit` checks it (ADR-0017 amendment 7) |
 | Web check 1.1.0 | Several headers of one name; only values that protect; the complete list of weak ciphers; a broken connection or an error is "not checked", never "refused"; no statement about cookies if none is set. Earlier results keep their version |
-| Security review | No critical, two high: a made-up redaction mark hid a card number, and several fields listed as harmless were stored unchecked. Both fixed, as were the seven medium findings except one, which needs a decision: the chat does not resolve URL and HTML escapes. Of the eight low ones seven fixed; Core does not clean the findings of a scanner a second time |
+| Security review | No critical, two high: a made-up redaction mark hid a card number, and several fields listed as harmless were stored unchecked. Both fixed, as were the seven medium findings except one, closed separately (see above): the chat did not resolve URL and HTML escapes. Of the eight low ones seven fixed; Core does not clean the findings of a scanner a second time |
 | Codex, first round | Three findings, all fixed: encoded values in the audit, errors read as refusals, separate rules for script elements and attributes |
 | Second round, both reviews | Nothing critical or high. Fixed: values between encoded control characters or with "+" for blanks, all character names of HTML 5, empty nonces, TLS answers in pieces, a claim or number spread over several list entries, values of SameSite |
 | Codex, third round | Three findings, all fixed: a text with track data or a private key is now withheld completely instead of losing only the part the rule matches; an answer that breaks off is no refusal |
