@@ -184,8 +184,9 @@ def hello(host: str, version: int, ciphers: list[int]) -> bytes:
     extensions += _extension(11, b"\x01\x00")
     if version >= 0x0303:
         # The last five are old, among them SHA-1 and DSA: a site that knows only those must be found, too.
-        good = (0x0403, 0x0804, 0x0401, 0x0503, 0x0805, 0x0501, 0x0806, 0x0601)
-        schemes = struct.pack("!13H", *good, 0x0603, 0x0201, 0x0203, 0x0202, 0x0402)
+        good = [0x0403, 0x0804, 0x0401, 0x0503, 0x0805, 0x0501, 0x0806, 0x0601]
+        good += [0x0807, 0x0808, 0x0809, 0x080A, 0x080B]  # Ed25519, Ed448, RSA-PSS keys
+        schemes = struct.pack("!18H", *good, 0x0603, 0x0201, 0x0203, 0x0202, 0x0402)
         extensions += _extension(13, struct.pack("!H", len(schemes)) + schemes)
     if version == 0x0304:
         extensions += _extension(43, b"\x02\x03\x04")
