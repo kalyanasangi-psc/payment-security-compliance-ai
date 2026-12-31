@@ -27,6 +27,7 @@
 | Change | A message that shows a card number, PIN or secret only when decoded is withheld completely before it is stored; such a quote of the AI is refused. The same now holds for messages with track data, private keys, clear keys or chip data, of which only a part was removed before. Older messages are not rewritten, but the AI gets them cleaned the same way |
 | Tests | `CustomerChatTest`: five encoded values, harmless escapes and identifiers, and a message stored before the change. `DlpExamplesTest`: pieces of values, and every pair of secrets |
 | Security review | `security-reviewer`: no critical, one high, one medium, three low. Fixed: the looser rules ran first and left pieces of keys, tracks and tokens (high); they did not read decoded text (medium); wording here. Open, both low and older: a loose PIN in texts of the assistant, and the checksum kept of a refused AI tool call |
+| Codex, first round | Three findings, all fixed: a PIN of which only a part is encoded; a test that could fail by chance; the matrix row GR-03 |
 
 ### A5 — gaps in data protection closed
 

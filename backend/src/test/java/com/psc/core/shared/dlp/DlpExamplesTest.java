@@ -126,6 +126,11 @@ class DlpExamplesTest {
     texts.put("Use PIN%204821 at the terminal", List.of("4821"));
     texts.put("Use PIN&#32;4821 at the terminal", List.of("4821"));
     texts.put("Use PIN+4821 at the terminal", List.of("4821"));
+    texts.put("use PIN 4821%35%36", List.of("4821", "%35", "56"));
+    texts.put("use PIN 4821&#53;&#54;", List.of("4821", "53", "56"));
+    texts.put("use PIN 4821%2535%2536", List.of("4821", "35", "56"));
+    texts.put("use PIN %34821", List.of("821"));
+    texts.put("key 0123456789ABCDEF0123%34567", List.of("0123", "567"));
     texts.put("ZMK part 0123456789ABCDEF%200123456789ABCDEF", List.of("0123", "CDEF"));
     texts.forEach((text, pieces) ->
         assertThat(rules.chat("Hello. " + text))
@@ -138,6 +143,8 @@ class DlpExamplesTest {
       assertThat(rules.chat("Hello, " + said + "4821, thanks."))
           .isEqualTo("Hello, " + said + "[REDACTED:pin], thanks.");
     }
+    assertThat(rules.chat("PIN 4821, see a%20b &amp; c+d"))
+        .isEqualTo("PIN [REDACTED:pin], see a%20b &amp; c+d");
     for (String text :
         List.of("See /docs/key%20rotation?page=2&amp;lang=en", "100% covered", "Q&A + notes")) {
       assertThat(rules.chat(text)).isEqualTo(text);

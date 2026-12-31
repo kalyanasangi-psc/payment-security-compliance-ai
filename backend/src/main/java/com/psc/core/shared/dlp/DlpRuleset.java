@@ -246,10 +246,28 @@ public final class DlpRuleset {
    * looser rules, also on what escapes stand for. Of a PIN only the digits go, not the message.
    */
   public String chat(String text) {
-    String kept = clean(storable(text, false, true));
-    boolean hidden =
-        decoded(normalise(VisibleText.of(kept))).anyMatch(layer -> !clean(layer).equals(layer));
-    return hidden ? "[REDACTED:secret]" : storable(kept, false, true);
+    String checked = storable(text, false, true);
+    String kept = clean(checked);
+    return escapesHide(checked, kept) ? "[REDACTED:secret]" : storable(kept, false, true);
+  }
+
+  /**
+   * Whether the looser rules find more, or a longer value, once escapes are resolved: then to clean
+   * and decode gives another text than to decode and clean.
+   */
+  private boolean escapesHide(String text, String cleaned) {
+    String before = normalise(VisibleText.of(text));
+    String after = normalise(VisibleText.of(cleaned));
+    List<String> layersBefore = decoded(before).toList();
+    List<String> layersAfter = decoded(after).toList();
+    for (int i = 0; i < Math.max(layersBefore.size(), layersAfter.size()); i++) {
+      before = i < layersBefore.size() ? layersBefore.get(i) : before;
+      after = i < layersAfter.size() ? layersAfter.get(i) : after;
+      if (!clean(before).equals(after) || !clean(after).equals(after)) {
+        return true;
+      }
+    }
+    return false;
   }
 
   /**

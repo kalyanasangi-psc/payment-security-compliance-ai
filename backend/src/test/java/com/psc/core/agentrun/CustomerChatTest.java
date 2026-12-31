@@ -242,12 +242,14 @@ class CustomerChatTest extends ToolListenerIntegrationTest {
     StartedRun run = start("discovery");
     JsonNode read = data(run, "get_chat_messages", map());
     assertThat(read.path("messages")).hasSize(1);
-    assertThat(read.toString()).contains("[REDACTED:").doesNotContain("1111");
+    assertThat(read.path("messages").get(0).path("text").asString())
+        .contains("[REDACTED:")
+        .doesNotContain("1111");
     HttpResponse<String> quoted =
         call(run, "save_customer_facts", read(STORES, true, id.toString(), "c=" + encoded));
     assertThat(quoted.statusCode()).isEqualTo(422);
     assertThat(code(quoted)).isEqualTo("GUARDRAIL_REJECTED");
-    assertThat(quoted.body()).doesNotContain("1111");
+    assertThat(quoted.body()).doesNotContain("%201111");
   }
 
   @Test
