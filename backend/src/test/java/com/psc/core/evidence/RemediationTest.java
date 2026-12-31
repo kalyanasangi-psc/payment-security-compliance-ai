@@ -624,6 +624,8 @@ class RemediationTest extends IntegrationTest {
     // Nor in pieces over several entries; addresses are no pieces of a number.
     body.put("affectedComponents", List.of("4111 1111", "1111 1111"));
     assertThat(code(create(world.manager, body))).isEqualTo("TEXT_PROHIBITED_DATA");
+    body.put("affectedComponents", List.of("db 41111111", "11111111"));
+    assertThat(code(create(world.manager, body))).isEqualTo("TEXT_PROHIBITED_DATA");
     body.put("affectedComponents", List.of("PCI", "certified"));
     assertThat(code(create(world.manager, body))).isEqualTo("GUARDRAIL_G13_RESTRICTED_VOCABULARY");
     body.put("affectedComponents", List.of());

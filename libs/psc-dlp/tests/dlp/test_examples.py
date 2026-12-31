@@ -62,3 +62,8 @@ def test_a_token_that_goes_on_in_escapes_goes_as_a_whole() -> None:
 def test_a_label_inside_a_value_still_counts() -> None:
     found = scan_text('password=Qw7rTz&x=password="Vn4x Bm5y" end')
     assert "Vn4x" not in str(found.content) and "Bm5y" not in str(found.content)
+
+
+def test_what_follows_a_complete_long_secret_stays() -> None:
+    found = scan_text("ftp://u:" + "Hj5k" * 50 + "@host.example/path and more")
+    assert found.content == "ftp://u:[REDACTED:password]@host.example/path and more"

@@ -138,8 +138,8 @@ class RequirementStatusService implements RequirementStatuses, Guardrails {
   }
 
   @Override
-  public List<Map<String, String>> wording(String text) {
-    return G13RestrictedVocabulary.wording(text, transitions.vocabulary()).stream()
+  public List<Map<String, String>> entries(List<String> entries) {
+    return G13RestrictedVocabulary.entries(entries, transitions.vocabulary()).stream()
         .map(Violation::asMap)
         .toList();
   }

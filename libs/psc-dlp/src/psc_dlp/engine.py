@@ -103,7 +103,8 @@ def _find(text: str, ruleset: Ruleset, limits: Limits) -> list[Finding]:
                 if act is None:
                     continue
                 if rule.validator not in _NUMBERS:
-                    act = _secret_span(target, act)
+                    if act[1] >= match.end():  # else the rule itself saw the end, such as a quote
+                        act = _secret_span(target, act)
                     # A value can hold the label of the next one: "password=a&x=password=...".
                     position = max(match.start() + 1, act[0])
                 start, end = normalised.span(*act)

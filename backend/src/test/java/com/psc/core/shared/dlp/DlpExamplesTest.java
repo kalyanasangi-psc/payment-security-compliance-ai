@@ -66,6 +66,9 @@ class DlpExamplesTest {
   void aVeryLongPasswordGoesAsAWhole() {
     String text = "db password=" + "Ab1x".repeat(150) + " end\nnext line";
     assertThat(rules.storable(text)).isEqualTo("db password=[REDACTED:password]\nnext line");
+    // Where the rule itself saw the end, what follows stays.
+    assertThat(rules.storable("ftp://u:" + "Hj5k".repeat(50) + "@host.example/path and more"))
+        .isEqualTo("ftp://u:[REDACTED:password]@host.example/path and more");
     for (int size : new int[] {100, 130, 300}) {
       String two = "password=" + "a".repeat(size) + ",password= " + "Zx9w".repeat(3);
       assertThat(rules.storable(two)).doesNotContain("Zx9w", "aa");

@@ -541,6 +541,10 @@ class ReportsTest extends IntegrationTest {
     id = make(world.manager, "compliance_gap_assessment");
     assertThat(value(finding(get(world.owner, id), REQ).path("fields"), "affected_components"))
         .doesNotContain("certified");
+    overwrite("affected_components = ARRAY['db 41111111', '11111111']");
+    id = make(world.manager, "compliance_gap_assessment");
+    assertThat(value(finding(get(world.owner, id), REQ).path("fields"), "affected_components"))
+        .doesNotContain("1111");
   }
 
   /**

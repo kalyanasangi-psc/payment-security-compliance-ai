@@ -804,13 +804,7 @@ class RemediationService implements Remediations {
     requireText(plan.recommendation());
     requireText(plan.securityImpact());
     plan.affectedComponents().forEach(this::requireText);
-    // Nothing spread over several entries either: a claim, or a number in pieces. Addresses are no
-    // such pieces, although their digits together can look like a card number.
-    refuse(guardrails.wording(String.join("\n", plan.affectedComponents())));
-    requireText(
-        plan.affectedComponents().stream()
-            .filter(c -> c.matches("[0-9 -]+"))
-            .collect(Collectors.joining(" ")));
+    refuse(guardrails.entries(plan.affectedComponents()));
   }
 
   private void requireText(String text) {

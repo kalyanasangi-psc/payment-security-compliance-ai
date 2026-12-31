@@ -15,8 +15,12 @@ public interface Guardrails {
 
   List<Map<String, String>> freeText(String text);
 
-  /** Only the claims of G13, for a list whose entries passed {@link #freeText} one by one. */
-  List<Map<String, String>> wording(String text);
+  /**
+   * A list whose entries passed {@link #freeText} one by one, as people read it: a claim or a
+   * number can be spread over several entries. Network addresses are no pieces of a number,
+   * although together their digits can look like a card number.
+   */
+  List<Map<String, String>> entries(List<String> entries);
 
   /** G12 over the version's statuses, its live review tasks and its pinned pack version. */
   List<Map<String, String>> completionBlockers(

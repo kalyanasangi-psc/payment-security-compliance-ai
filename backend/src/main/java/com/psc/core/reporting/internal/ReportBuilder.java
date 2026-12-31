@@ -783,15 +783,16 @@ class ReportBuilder {
   // ---------- Wording (FR-REP-06) ----------
 
   /**
-   * One entry per line. Each was checked by itself ({@link #name}) or is an identifier; together,
-   * the numbers of two lines could look like one card number, so the whole is not checked for those
-   * again. Words that together make a claim are withheld.
+   * One entry per line. Each was checked by itself ({@link #name}) or is an identifier, and here
+   * all of them together. The usual check of a whole text would find a card number in the digits of
+   * several network addresses, so the result is not checked again.
    */
-  private Collector<CharSequence, ?, String> joined(Data d) {
+  private Collector<String, ?, String> joined(Data d) {
     return Collectors.collectingAndThen(
-        Collectors.joining("\n"),
-        text -> {
-          String safe = guardrails.wording(text).isEmpty() ? text : NAME_WITHHELD;
+        Collectors.toList(),
+        entries -> {
+          String safe =
+              guardrails.entries(entries).isEmpty() ? String.join("\n", entries) : NAME_WITHHELD;
           d.fixed().add(safe);
           return safe;
         });

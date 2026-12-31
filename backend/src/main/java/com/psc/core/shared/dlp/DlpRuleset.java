@@ -440,7 +440,9 @@ public final class DlpRuleset {
       }
       int[] span = chipData || rule.groups()[0] == 0 ? value : actSpan(rule, m);
       if (span != null && !NUMBERS.contains(rule.validator())) {
-        span = new int[] {span[0], secretEnd(text, span)};
+        if (chipData || span[1] >= match[1]) { // else the rule itself saw the end, such as a quote
+          span = new int[] {span[0], secretEnd(text, span)};
+        }
         // A value can hold the label of the next one: "password=a&x=password=...".
         from = Math.max(match[0] + 1, span[0]);
       }
