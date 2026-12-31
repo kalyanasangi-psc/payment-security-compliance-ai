@@ -10,6 +10,8 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import tools.jackson.databind.JsonNode;
 
 /**
@@ -76,8 +78,76 @@ public final class PackValidator {
     }
     checkSource(manifest, register, issues);
     checkApproval(PackContent.MANIFEST, "pack", manifest.path("approval"), issues);
+    checkScopeCategories(manifest, issues);
     crossReferences(pack, manifest, kinds, issues);
     return issues;
+  }
+
+  /** A range whose lower bound is written out; bounded numbers, so parsing cannot fail. */
+  private static final Pattern RANGE_PART =
+      Pattern.compile("(>=|<=|>|<|=)?(\\d{1,4})\\.(\\d{1,4})\\.\\d{1,4}");
+
+  /**
+   * One id and one name, one default per decision, and a default only for the decision its category
+   * allows. The messages give positions, never values of the pack: an operator's refusal is audited
+   * with them, and nobody has checked those values for prohibited data yet.
+   */
+  private static void checkScopeCategories(JsonNode manifest, List<Issue> issues) {
+    Set<String> ids = new HashSet<>();
+    Set<String> names = new HashSet<>();
+    Set<String> defaults = new HashSet<>();
+    int position = 0;
+    for (JsonNode c : manifest.path("contents").path("scopeCategories")) {
+      position++;
+      if (!ids.add(c.path("categoryId").asString(""))) {
+        issues.add(scopeCategory(position, "is listed twice"));
+      } else {
+        String label = c.path("label").path("en").asString("");
+        if (!ScopeCategories.plain(label)) {
+          issues.add(scopeCategory(position, "needs a name of plain characters and single spaces"));
+        } else if (!names.add(ScopeCategories.name(label))) {
+          issues.add(scopeCategory(position, "has the name of another one"));
+        }
+      }
+      String decision = c.path("defaultFor").asString("");
+      if (decision.isEmpty()) {
+        continue;
+      }
+      if (!defaults.add(decision)) {
+        issues.add(scopeCategory(position, "is a second default for its decision"));
+      }
+      if (!decision.equals(ScopeCategories.decision(c.path("inScope").asString("")))) {
+        issues.add(scopeCategory(position, "cannot be the default for that decision"));
+      }
+    }
+    if (!defaults.isEmpty()
+        && !startsAt11(manifest.path("compatibility").path("platformApi").asString(""))) {
+      issues.add(
+          Issue.of(
+              "SCOPE_CATEGORY",
+              PackContent.MANIFEST,
+              "defaultFor needs compatibility.platformApi to start at 1.1.0 or later"));
+    }
+  }
+
+  /** Interface 1.0 does not know {@code defaultFor}, so no 1.0 release may be claimed. */
+  private static boolean startsAt11(String range) {
+    boolean bounded = false;
+    for (String part : range.strip().split("\\s+")) {
+      Matcher m = RANGE_PART.matcher(part);
+      if (!m.matches()) {
+        return false;
+      }
+      int major = Integer.parseInt(m.group(2));
+      boolean late = major > 1 || (major == 1 && Integer.parseInt(m.group(3)) >= 1);
+      bounded |= late && !(m.group(1) != null && m.group(1).startsWith("<"));
+    }
+    return bounded;
+  }
+
+  private static Issue scopeCategory(int position, String problem) {
+    return Issue.of(
+        "SCOPE_CATEGORY", PackContent.MANIFEST, "scope category no. " + position + " " + problem);
   }
 
   /** Pack-relative path → schema name for every file listed in the manifest. */

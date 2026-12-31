@@ -34,7 +34,6 @@ class AgentScopeProposals implements ScopeProposals {
   public Map<String, Object> propose(
       UUID assessmentId,
       String componentRef,
-      String category,
       String decision,
       String justification,
       UUID agentRunId,
@@ -42,7 +41,7 @@ class AgentScopeProposals implements ScopeProposals {
     return assessments.proposeScope(
         assessmentId,
         componentRef,
-        category,
+        null,
         decision,
         justification,
         Objects.requireNonNull(agentRunId, "agentRunId"),

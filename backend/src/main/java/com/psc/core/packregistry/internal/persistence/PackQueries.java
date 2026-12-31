@@ -3,11 +3,13 @@ package com.psc.core.packregistry.internal.persistence;
 import com.psc.core.packregistry.PackCatalogue;
 import com.psc.core.shared.persistence.TenantJdbc;
 import com.psc.pack.json.Json;
+import com.psc.pack.validate.ScopeCategories;
 import java.time.OffsetDateTime;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import org.springframework.stereotype.Component;
 
@@ -254,6 +256,46 @@ public class PackQueries {
         .list()
         .stream()
         .map(Json::parse)
+        .toList();
+  }
+
+  public List<PackCatalogue.ScopeCategory> scopeCategories(UUID packVersionId) {
+    return named(
+        artefacts(packVersionId, "pack-manifest")
+            .getFirst()
+            .path("contents")
+            .path("scopeCategories")
+            .valueStream()
+            .map(c -> {
+              String inScope = c.path("inScope").asString("");
+              return new PackCatalogue.ScopeCategory(
+                  c.path("categoryId").asString(),
+                  c.path("label").path("en").asString(c.path("categoryId").asString()),
+                  ScopeCategories.decision(inScope),
+                  Set.of("yes", "no").contains(inScope),
+                  c.has("defaultFor"));
+            })
+            .toList());
+  }
+
+  /**
+   * For a pack from before the SDK checked names: if one is not plain or repeated, all show their
+   * identifier, so that no two can look the same.
+   */
+  static List<PackCatalogue.ScopeCategory> named(List<PackCatalogue.ScopeCategory> declared) {
+    List<String> names = declared.stream().map(c -> ScopeCategories.name(c.label())).toList();
+    if (declared.stream().allMatch(c -> ScopeCategories.plain(c.label()))
+        && names.stream().distinct().count() == names.size()) {
+      return declared;
+    }
+    return declared.stream()
+        .map(c ->
+            new PackCatalogue.ScopeCategory(
+                c.categoryId(),
+                c.label() + " (" + c.categoryId() + ")",
+                c.decision(),
+                c.exact(),
+                c.byDefault()))
         .toList();
   }
 

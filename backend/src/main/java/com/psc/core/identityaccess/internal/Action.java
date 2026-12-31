@@ -122,6 +122,7 @@ public enum Action {
       Set.of(ORG_ADMIN, COMPLIANCE_MANAGER, INTERNAL_ASSESSOR),
       false),
   LIST_SCOPE_DECISIONS("listScopeDecisions", Access.ROLES, Roles.TENANT, false),
+  LIST_SCOPE_CATEGORIES("listScopeCategories", Access.ROLES, Roles.TENANT, false),
   PROPOSE_SCOPE_DECISION(
       "proposeScopeDecision",
       Access.ROLES,
@@ -420,6 +421,7 @@ public enum Action {
           "proposeRequirementStatus",
           "acceptRequirementConclusion",
           "listScopeDecisions",
+          "listScopeCategories",
           "listMyReviewTasks",
           "getReview",
           "assignReviewTask",

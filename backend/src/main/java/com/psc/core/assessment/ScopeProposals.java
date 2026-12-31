@@ -11,7 +11,8 @@ import java.util.UUID;
  * G13, an approval task for every exclusion), recorded with source {@code ai}, the run id and the
  * citations. The proposer is the bound principal (the run's initiator). A live decision by a
  * person, or an accepted one, is never replaced (409 SCOPE_DECISION_HUMAN_OWNED). Only the
- * agent-run module calls this (ArchUnit).
+ * agent-run module calls this (ArchUnit). The category is Core's choice from the pinned pack, never
+ * the caller's; where the pack leaves it open, the proposal is refused (ADR-0033 amendment 6).
  */
 public interface ScopeProposals {
 
@@ -22,7 +23,6 @@ public interface ScopeProposals {
   Map<String, Object> propose(
       UUID assessmentId,
       String componentRef,
-      String category,
       String decision,
       String justification,
       UUID agentRunId,

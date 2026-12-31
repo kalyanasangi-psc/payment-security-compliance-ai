@@ -3,6 +3,7 @@ package com.psc.core.assessment.internal;
 import com.psc.core.assessment.AssessmentFacts;
 import com.psc.core.assessment.internal.persistence.AssessmentStore;
 import com.psc.core.identityaccess.AssessmentDirectory;
+import com.psc.core.packregistry.PackCatalogue;
 import com.psc.core.tenancy.ProductDirectory;
 import java.util.Optional;
 import java.util.Set;
@@ -16,10 +17,12 @@ class AssessmentFactsService implements AssessmentFacts, AssessmentDirectory {
 
   private final AssessmentStore store;
   private final ProductDirectory products;
+  private final PackCatalogue packs;
 
-  AssessmentFactsService(AssessmentStore store, ProductDirectory products) {
+  AssessmentFactsService(AssessmentStore store, ProductDirectory products, PackCatalogue packs) {
     this.store = store;
     this.products = products;
+    this.packs = packs;
   }
 
   @Override
@@ -28,6 +31,7 @@ class AssessmentFactsService implements AssessmentFacts, AssessmentDirectory {
     return store
         .byVersionId(versionId)
         .map(row -> {
+          var labels = packs.scopeCategoryLabels(row.packVersionId());
           var names = products.names(row.environmentId()).orElseThrow();
           return new Facts(
               row.name(),
@@ -40,6 +44,8 @@ class AssessmentFactsService implements AssessmentFacts, AssessmentDirectory {
                       new ScopeDecision(
                           s.componentRef(),
                           s.category(),
+                          s.categoryOfPack(),
+                          ScopeCategoryLabels.of(s, labels),
                           s.decision(),
                           s.justification(),
                           s.approvalState(),

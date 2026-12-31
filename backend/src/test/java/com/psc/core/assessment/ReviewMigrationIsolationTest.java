@@ -183,10 +183,10 @@ class ReviewMigrationIsolationTest extends IntegrationTest {
     JsonNode before = ok(m.browser().get("/api/v1/assessments/" + id + "/versions/1"));
     OpenApiSchemas.assertValidResponse("getAssessmentVersion", "200", before);
 
-    // Install 1.2.0 of the same pack (the operator supersedes 1.1.0).
-    PackContent v2 = PackFixtures.withVersion(world.pack, "1.2.0");
+    // Install 1.3.0 of the same pack (the operator supersedes 1.2.0).
+    PackContent v2 = PackFixtures.withVersion(world.pack, "1.3.0");
     world.operator.install(
-        v2.packId(), "1.2.0", world.packs.stage(v2), "email:ops.alice@ops.example.test");
+        v2.packId(), "1.3.0", world.packs.stage(v2), "email:ops.alice@ops.example.test");
     // Publishing a new pack version never changes an existing assessment (FR-ASM-02).
     assertThat(
             ok(m.browser().get("/api/v1/assessments/" + id))
@@ -194,12 +194,12 @@ class ReviewMigrationIsolationTest extends IntegrationTest {
                 .get(0)
                 .path("packVersion")
                 .asString())
-        .isEqualTo("1.1.0");
+        .isEqualTo("1.2.0");
 
     String body =
         "{\"reason\":\"Adopt the corrected pack\",\"migrateTo\":[{\"packId\":\""
             + world.packId
-            + "\",\"packVersion\":\"1.2.0\"}]}";
+            + "\",\"packVersion\":\"1.3.0\"}]}";
     HttpResponse<String> requested =
         m.browser().post("/api/v1/assessments/" + id + "/versions", body);
     assertThat(status(requested)).as(requested.body()).isEqualTo(202);
@@ -214,7 +214,7 @@ class ReviewMigrationIsolationTest extends IntegrationTest {
 
     JsonNode summary = ok(m.browser().get("/api/v1/assessments/" + id));
     assertThat(summary.path("currentVersionNo").asInt()).isEqualTo(2);
-    assertThat(summary.path("packs").get(0).path("packVersion").asString()).isEqualTo("1.2.0");
+    assertThat(summary.path("packs").get(0).path("packVersion").asString()).isEqualTo("1.3.0");
     assertThat(requirement(m, id, "SDS2-AC-1").path("applicability").asString())
         .as("statuses are re-enumerated, never carried over silently")
         .isEqualTo("undetermined");
@@ -244,7 +244,7 @@ class ReviewMigrationIsolationTest extends IntegrationTest {
     String id = world.createAssessment(m);
     world.operator.raiseAdvisory(
         world.packId,
-        "1.1.0",
+        "1.2.0",
         "high",
         "Synthetic defect in a sufficiency rule",
         List.of(),

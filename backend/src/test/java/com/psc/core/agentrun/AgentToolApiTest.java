@@ -216,13 +216,15 @@ class AgentToolApiTest extends ToolListenerIntegrationTest {
                 run,
                 "propose_scope_decision",
                 map(
-                    "componentRef", "marketing-site",
-                    "category", "out_of_scope_candidate",
-                    "decision", "out",
+                    "componentRef",
+                    "marketing-site",
+                    "decision",
+                    "out",
                     "justification",
-                        "The site does not store, process or transmit account data and cannot"
-                            + " affect its security",
-                    "citations", List.of(map("kind", "catalogue", "ref", "SDS-1.1")))),
+                    "The site does not store, process or transmit account data and cannot"
+                        + " affect its security",
+                    "citations",
+                    List.of(map("kind", "catalogue", "ref", "SDS-1.1")))),
             "platform");
     AgentToolSupport.assertOutput("propose_scope_decision", scope);
     assertThat(scope.path("approvalState").asString()).isEqualTo("pending");

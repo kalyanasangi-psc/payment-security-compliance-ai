@@ -1029,10 +1029,10 @@ paths:
           application/json:
             schema:
               type: object
-              required: [componentRef, category, decision, justification]
+              required: [componentRef, decision, justification]
               properties:
                 componentRef: { type: string, minLength: 1, maxLength: 200 }
-                category: { enum: [cde, connected_to, security_impacting, out_of_scope_candidate, other] }
+                category: { type: string, pattern: '^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$', description: 'A category of listScopeCategories with this decision; required when there is one, otherwise left out (422 SCOPE_CATEGORY_UNKNOWN, SCOPE_CATEGORY_DECISION, SCOPE_CATEGORY_REQUIRED)' }
                 decision: { enum: [in, out] }
                 justification: { type: string, minLength: 1, maxLength: 4000 }
               additionalProperties: false
@@ -1044,6 +1044,21 @@ paths:
               schema: { $ref: '#/components/schemas/ScopeDecision' }
         '409': { $ref: '#/components/responses/Conflict' }
         '422': { $ref: '#/components/responses/GuardrailRejected' }
+  /assessments/{assessmentId}/scope-categories:
+    parameters: [ { $ref: '#/components/parameters/AssessmentId' } ]
+    get:
+      tags: [assessments]
+      operationId: listScopeCategories
+      x-authz: { action: listScopeCategories, resource: assessments, listener: customer, scope: active-tenant + membership scope, stepUp: false, sod: 'none' }
+      description: The kinds of components that the pinned compliance pack version declares (FR-SCOPE-04, ADR-0033 amendment 6). Empty when it declares none.
+      responses:
+        '200':
+          description: In the order of the pack
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/ScopeCategory' }
   /ai-status:
     get:
       tags: [assessments]
@@ -1174,7 +1189,7 @@ paths:
       tags: [assessments]
       operationId: resumeAgentRun
       x-authz: { action: resumeAgentRun, resource: assessments, listener: customer, scope: active-tenant + membership scope, stepUp: false, sod: 'only the run initiator resumes (403 RUN_NOT_INITIATOR); the token stays attributed to them' }
-      description: Resumes an interrupted run in a new 30-minute segment with a fresh token (409 RUN_NOT_INTERRUPTED otherwise; 409 STOP_PENDING while a lost segment's stop is unconfirmed; 409 PREVIOUS_SEGMENT_ACTIVE when the AI service still runs the lost segment, the run stays resumable; ADR-0003 amendment 2).
+      description: Resumes an interrupted run in a new 30-minute segment with a fresh token (409 RUN_NOT_INTERRUPTED otherwise; 409 STOP_PENDING while a lost segment's stop is unconfirmed; 409 PREVIOUS_SEGMENT_ACTIVE when the AI service still runs the lost segment, the run stays resumable; 409 GRAPH_VERSION_CHANGED when the run was started with an earlier graph version, which ends it as failed, its proposals stay and a new run can start, ADR-0033 amendment 6; ADR-0003 amendment 2).
       parameters: [ { $ref: '#/components/parameters/IdempotencyKey' } , { $ref: '#/components/parameters/CsrfToken' } ]
       requestBody:
         required: true
@@ -4087,6 +4102,14 @@ components:
               createdAt: { type: string, format: date-time }
             additionalProperties: false
       additionalProperties: false
+    ScopeCategory:
+      type: object
+      required: [categoryId, label, decision]
+      properties:
+        categoryId: { type: string }
+        label: { type: string }
+        decision: { type: string, enum: [in, out], description: The only decision it goes with }
+      additionalProperties: false
     ScopeDecision:
       type: object
       required: [scopeDecisionId, componentRef, category, decision, justification, source, approvalState]
@@ -4095,7 +4118,8 @@ components:
         decision: { enum: [in, out] }
         reviewId: { type: [string, 'null'], format: uuid }
         componentRef: { type: string }
-        category: { type: string }
+        category: { type: [string, 'null'], description: Null when the pinned pack has none for the decision }
+        categoryLabel: { type: [string, 'null'], description: 'The category as the pinned pack names it. Decisions from before the packs named them keep their words. Absent only when a repeated request gets its stored answer from before this field existed' }
         justification: { type: string }
         source: { enum: [human, ai], description: Who wrote it. An AI decision follows from the scope rules on confirmed facts }
         evidenceIds: { type: array, items: { type: string, format: uuid } }

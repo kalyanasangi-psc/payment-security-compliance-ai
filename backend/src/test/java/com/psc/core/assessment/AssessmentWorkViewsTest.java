@@ -211,7 +211,7 @@ class AssessmentWorkViewsTest extends IntegrationTest {
         .isEqualTo(
             Map.of(
                 "category",
-                "out_of_scope_candidate",
+                "Outside the demo service",
                 "decision",
                 "out",
                 "source",

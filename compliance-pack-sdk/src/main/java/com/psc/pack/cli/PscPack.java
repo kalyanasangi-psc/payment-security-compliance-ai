@@ -38,7 +38,7 @@ import tools.jackson.databind.node.ObjectNode;
 public final class PscPack {
 
   /** Platform API version this SDK targets (pack {@code compatibility.platformApi}). */
-  public static final String PLATFORM_API = "1.0.0";
+  public static final String PLATFORM_API = "1.1.0";
 
   static final int PASS = 0;
   static final int FAIL = 1;

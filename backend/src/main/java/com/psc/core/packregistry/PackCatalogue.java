@@ -203,6 +203,25 @@ public interface PackCatalogue {
   /** True when the active tenant is entitled to the pack. */
   boolean entitled(String packId);
 
+  /**
+   * A kind of component as the pack declares it.
+   *
+   * @param decision the only scope decision it goes with, {@code in} or {@code out}
+   * @param exact whether the pack says so itself; false for a component that needs investigation
+   * @param byDefault whether a proposal of the AI with this decision gets it
+   */
+  record ScopeCategory(
+      String categoryId, String label, String decision, boolean exact, boolean byDefault) {}
+
+  /** The kinds of components of a verified pack version, in the pack's order; often none. */
+  List<ScopeCategory> scopeCategories(UUID packVersionId);
+
+  /**
+   * Their labels by id, for display. Empty when the version fails verification, so that an
+   * assessment pinned to it can still be read (ADR-0033 amendment 3).
+   */
+  Map<String, String> scopeCategoryLabels(UUID packVersionId);
+
   /** The single published version of a pack, if any. */
   Optional<PackVersion> published(String packId);
 

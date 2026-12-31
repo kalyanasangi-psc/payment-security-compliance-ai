@@ -117,7 +117,7 @@ class ReportBuilder {
         .facts(versionId)
         .orElseThrow()
         .scope()
-        .forEach(s -> all.append('\n').append(s.toString()));
+        .forEach(s -> all.append('\n').append(s.fingerprint()));
     evidence.accepted(versionId).stream()
         .map(e -> e.requirementId() + ":" + e.evidenceId() + ":" + e.evidenceVersion() + e.read())
         .sorted()
@@ -466,7 +466,7 @@ class ReportBuilder {
       rows.add(
           List.of(
               name(s.componentRef()),
-              Words.of(s.category()),
+              s.categoryLabel() == null ? "Not stated" : name(s.categoryLabel()),
               Words.of(s.decision()),
               switch (s.approvalState()) {
                 case "pending" -> "Waiting for approval";

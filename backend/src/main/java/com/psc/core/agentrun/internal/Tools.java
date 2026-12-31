@@ -585,7 +585,6 @@ class Tools {
         scopes.propose(
             c.run().assessmentId(),
             in.path("componentRef").asString(),
-            in.path("category").asString(),
             in.path("decision").asString(),
             in.path("justification").asString(),
             c.run().id(),

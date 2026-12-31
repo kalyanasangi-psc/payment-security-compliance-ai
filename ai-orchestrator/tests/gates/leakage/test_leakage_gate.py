@@ -25,7 +25,7 @@ from typing import Any
 
 import pytest
 from psc_dlp import scan_text
-from support.harness import Harness, LogCapture
+from support.harness import Harness, LogCapture, version_of
 from support.postgres import Postgres, plaintext_dump, plant_control, table_dump
 from support.synthetic import dlp_corpus
 from support.world import Tenant, World, build_world, canary
@@ -118,7 +118,12 @@ def _run_all(world: World, harness: Harness, tenant: Tenant, extra: list[tuple[A
         if subject:
             values["requirementId"] = subject
         harness.manager.start(
-            run.thread_id, graph, "0.3.0", version.version_id, values, core.mint(run, lifetime=TOKEN_LIFETIME)
+            run.thread_id,
+            graph,
+            version_of(graph),
+            version.version_id,
+            values,
+            core.mint(run, lifetime=TOKEN_LIFETIME),
         )
         handle = harness.manager.wait(run.thread_id, timeout=120)
         if handle.status == "interrupted":

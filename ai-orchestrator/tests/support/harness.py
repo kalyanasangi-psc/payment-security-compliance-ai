@@ -17,12 +17,18 @@ from psc_ai_orchestrator.gateway.audit import AuditedPayload, TraceSink
 from psc_ai_orchestrator.gateway.budget import BudgetLedger, Budgets
 from psc_ai_orchestrator.gateway.gateway import Gateway
 from psc_ai_orchestrator.gateway.prompts import PromptRegistry
+from psc_ai_orchestrator.graphs import GRAPHS
 from psc_ai_orchestrator.graphs.common import Limits
 from psc_ai_orchestrator.runtime.runs import RunHandle, RunManager
 from psc_ai_orchestrator.tokens import TokenStore
 
 from .fake_core import Run
 from .world import Tenant, World
+
+
+def version_of(graph: str) -> str:
+    """The version Core pins on a new run: the only one the service has."""
+    return next(version for name, version in GRAPHS if name == graph)
 
 
 def token_guard(tokens: TokenStore) -> Callable[[str, bytes], bool]:
@@ -101,7 +107,7 @@ class Harness:
             values["requirementId"] = subject
             # As Core does: the evidence of the subject.
             values.setdefault("evidenceIds", ",".join(sorted(core._own_evidence(tenant.version, subject))))
-        self.manager.start(run.thread_id, graph, "0.3.0", tenant.version.version_id, values, token)
+        self.manager.start(run.thread_id, graph, version_of(graph), tenant.version.version_id, values, token)
         return run, self.manager.wait(run.thread_id)
 
     def resume(self, run: Run, decision: dict[str, str] | None = None) -> RunHandle:

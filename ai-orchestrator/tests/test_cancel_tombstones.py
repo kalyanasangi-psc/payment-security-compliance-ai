@@ -92,6 +92,21 @@ def test_a_cancel_of_an_unknown_thread_drops_a_token_held_for_it(world: World) -
         harness.close()
 
 
+def test_a_cancel_closes_a_thread_of_an_earlier_graph_version(world: World) -> None:
+    harness = Harness(world)
+    try:
+        run = world.core.create_run(world.a.version, "scoping_applicability", world.a.manager, None)
+        harness.saver.register_thread(
+            run.thread_id, world.a.tenant_id, "scoping_applicability", "0.3.0", world.a.version.version_id
+        )
+        assert harness.manager.cancel(run.thread_id).status == "cancelled"
+        info = harness.saver.thread(run.thread_id)
+        assert info is not None and info.closed
+        assert harness.manager.cancel(run.thread_id).status == "cancelled"  # again: no-op
+    finally:
+        harness.close()
+
+
 def test_tombstones_lapse_after_the_token_lifetime(world: World) -> None:
     harness = Harness(world)
     clock = Clock(time.time() - runs.TOMBSTONE_SECONDS - 1)

@@ -12,13 +12,13 @@
 
 - **The product works from start to end on one computer, with invented standards.** `make local-check` passed on this version with 233 checks.
 - **It cannot be sold yet.** Three things are missing: real standards, a hosted installation, and several functions a pilot customer needs.
-- **Of the 193 functional requirements, 80 are met locally, 90 partly, 21 not at all.** One needs AWS and one is blocked by usage rights.
+- **Of the 193 functional requirements, 81 are met locally, 89 partly, 21 not at all.** One needs AWS and one is blocked by usage rights.
 - **The real AI judged 45 of 45 invented examples correctly** and followed none of 6 hidden instructions. The examples are short and our own. Qualified reviewers have not checked them, so this does not release the AI.
 - **What is left is about 92–146 pull requests.** That is about 270–440 hours at the pace so far, without waiting times. Licences, reviewers, AWS and independent tests set the calendar, not the programming.
 
 | | Met locally | Partly | Not built | Not measured | Needs AWS | Blocked outside | Total |
 |---|---|---|---|---|---|---|---|
-| Functional requirements | 80 | 90 | 21 | — | 1 | 1 | 193 |
+| Functional requirements | 81 | 89 | 21 | — | 1 | 1 | 193 |
 | Non-functional requirements | 9 | 33 | 7 | 17 | 3 | 4 | 73 |
 | Release gates | 5 | 11 | 1 | 1 | 1 | 9 | 28 |
 
@@ -29,7 +29,7 @@
 | Part | Met locally | Partly | Not built or blocked |
 |---|---|---|---|
 | 1 Vision, 2 Standard packs, 3 Architecture | 13 | 8 | 0 |
-| 4 Core engines | 13 | 21 | 7 |
+| 4 Core engines | 14 | 20 | 7 |
 | 5 AI workflow | 13 | 12 | 1 |
 | 6 Knowledge and rules | 14 | 8 | 0 |
 | 7 Evidence collection | 3 | 6 | 5 |
@@ -48,7 +48,7 @@ Eleven of the 29 are met locally, 14 partly, three not, one is blocked.
 | State | Criteria |
 |---|---|
 | **Met locally** | 02 choose standards · 07 applicability · 16 test coverage · 18 missing evidence is not a failure · 20 repairs · 21 traceable reports (5 of 20 types) · 22 assessors review · 23 evidence for several standards · 25 old assessments keep their versions · 27 no unauthorized tools · 28 unsupported conclusions are stopped |
-| **Partly** | 01 onboarding: products yes, a new company only through an interface without screens · 03 the AI reads chat and documents, but builds no architecture · 06 scope: decided and approved, but without data flows · 08 every requirement is counted, not every testing procedure · 09 evidence requirements come from the standard, not yet per customer · 10 test planning lacks fields and ignores existing reports · 11 GitHub and Jenkins only, tried on our imitations · 13 import of SARIF, Trivy and CycloneDX, and ZAP · 14, 15 tests run isolated, but only against our practice website · 17 contradictions only within one question · 19 second opinion is started by hand · 24 a new pack works, except for its scope categories · 26 isolation is tested by us, not independently |
+| **Partly** | 01 onboarding: products yes, a new company only through an interface without screens · 03 the AI reads chat and documents, but builds no architecture · 06 scope: decided and approved, but without data flows · 08 every requirement is counted, not every testing procedure · 09 evidence requirements come from the standard, not yet per customer · 10 test planning lacks fields and ignores existing reports · 11 GitHub and Jenkins only, tried on our imitations · 13 import of SARIF, Trivy and CycloneDX, and ZAP · 14, 15 tests run isolated, but only against our practice website · 17 contradictions only within one question · 19 second opinion is started by hand · 24 a new pack works, shown with invented standards only · 26 isolation is tested by us, not independently |
 | **Not met** | 04 customer environment profile · 05 editable architecture and data flow diagrams · 12 analysis of cloud settings |
 | **Blocked** | 29 expert-reviewed regression tests (B-01, B-02) |
 
@@ -62,10 +62,10 @@ Eleven of the 29 are met locally, 14 partly, three not, one is blocked.
 - **Data lifecycle.** There is no signed export, no closing of a company account and no deletion of evidence after its retention period.
 - **Operators.** All operator functions work only through the interface, without screens. Support access and the list of sub-processors do not exist.
 - **Reports.** 5 of 20 types. No Word. Official result terms are in the packs but are not used.
-- **Contract.** 12 of 175 described operations have no program behind them: support access (3), signed export (2), architecture and profile (4), chat stream (2), intrusive tests (1).
+- **Contract.** 12 of 176 described operations have no program behind them: support access (3), signed export (2), architecture and profile (4), chat stream (2), intrusive tests (1).
 
 **Defects found on the way**
-- **Scope categories are fixed in the screen, the interface and the database.** They follow PCI DSS. This breaks our rule that the common platform knows no single standard (FR-SCOPE-04). It does not disturb the acceptance test. → A1
+- ~~Scope categories of PCI DSS are fixed in the screen, the interface and the database.~~ Closed with A1: they come from the standard.
 - ~~Three step checks never stop anything: plans saved, collection attempted, verifications recorded.~~ Closed with A2.
 - ~~A rejection without a reason is accepted by the server.~~ Closed with A2, also for judgements whose reason was only blanks.
 
@@ -120,11 +120,11 @@ The virus scanner, text recognition, the PDF and Office reader, the search, Post
 
 | ID | Work | Pull requests | Needs | Requirements |
 |---|---|---|---|---|
-| **A1** | Scope categories come from the standard, not from the code | 1 | Your OK: changes the shared API and one database rule | SCOPE-04 |
+| **A1** | **Done.** Scope categories come from the standard, not from the code | 1 | — | SCOPE-04 |
 | **A2** | **Done.** Close small gaps: a rejection needs a reason on the server too; three placeholder step checks; missing address parameter answers 400; all outcomes selectable; test for both "revise scope" loops | 1 | — | REV-04, VAL-02, SCOPE-05 |
 | **A3** | Real AI model: judgement and second opinion are **measured, targets reached**. Left: chat, scope and applicability suggestions, long documents, answer times, cost of a whole assessment | 1 | Your OK for the cost; one run of the present examples costs about $2.50 | NFR-AIQ-02, NFR-AIQ-04, NFR-AIQ-06, NFR-AIQ-09, NFR-AIQ-13, NFR-PERF-04 |
 | **A4** | Fix what the acceptance test finds | 1–2 | Your acceptance test | — |
-| **A5** | Full data protection rules for file names, AI texts and reasons in Core; regular anchoring of the audit in the local product; the web check must look at the values of the script and frame headers, and at broken connections | 1 | — | ING-04 |
+| **A5** | Full data protection rules for file names, AI texts and reasons in Core; regular anchoring of the audit in the local product; the web check must look at the values of the script and frame headers, and at broken connections; the older messages about a refused pack repeat values of the pack in the operator audit (those of the scope categories no longer do) | 1 | — | ING-04 |
 
 ### B. Before a pilot, no AWS needed — 25–37 pull requests, about 75–111 h
 
@@ -189,7 +189,7 @@ The virus scanner, text recognition, the PDF and Office reader, the search, Post
 
 **Suggested order**
 1. A4 as soon as you have tried the product, then the rest of A3. Both show what really matters.
-2. A1 (A2 is done), then A5.
+2. A5 (A1 and A2 are done).
 3. B1 and B2: they close the three acceptance criteria that are furthest away, except the cloud analysis.
 4. B4, B5 and B6: without them nobody can run the product for a customer.
 5. B3 and B10, which the AI measurement now allows, then B7–B9 and B11.
@@ -205,7 +205,7 @@ The virus scanner, text recognition, the PDF and Office reader, the search, Post
 | Z1 | FR-PROV-03 wants the original file kept. We delete it after cleaning and keep its fingerprint, because it may contain card data (ADR-0010) | Keep deleting; add this exception to the requirement |
 | Z2 | FR-IAM-03 also names access by organisation and by environment. We have whole company, products and single assessments | Enough for a pilot |
 | Z3 | Our limits for archives are stricter than NFR-SCL-03 (100 MB unpacked instead of 1 GB) | Keep ours until a customer needs more |
-| Z4 | A1 changes the shared API and a database rule | Approve |
+| Z4 | A1 changes the shared API and a database rule | **Approved** 2026-12-30 with six conditions; done |
 | Z5 | The HLD plans the testing service in Java; it is written in Python | Correct the HLD |
 | Z6 | FRS, NFRS, PRD and HLD still say "draft", although their approval was recorded on 2026-11-30 | Correct the headers |
 | Z7 | Changes of the lifecycle and of the scope have their own checks and do not go through the transition service, as ADR-0025 and FR-GRD-06 say (found by Codex) | Move them (1 pull request) or approve the separate path in the ADR |

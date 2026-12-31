@@ -106,15 +106,17 @@ class AgentRunController {
       @RequestHeader("Idempotency-Key") UUID key,
       @RequestBody JsonNode raw) {
     bodies.bind(raw, NoFields.class);
-    return commitThenDispatch(pending ->
-        runs.current(
-            assessmentId,
-            idempotency.execute(
-                "resumeAgentRun:" + runId,
-                key,
-                raw,
-                HttpStatus.OK,
-                () -> pending(pending, runs.resume(assessmentId, runId)))));
+    return AgentRunService.refuseOutdated(
+        commitThenDispatch(pending ->
+            runs.resumed(
+                assessmentId,
+                runId,
+                idempotency.execute(
+                    "resumeAgentRun:" + runId,
+                    key,
+                    raw,
+                    HttpStatus.OK,
+                    () -> pending(pending, runs.resume(assessmentId, runId))))));
   }
 
   @PostMapping("/{runId}/cancel")

@@ -144,7 +144,7 @@ class LookAgainTest extends IntegrationTest {
 
   @Test
   void aBrokenNewVersionOfTheStandardHidesNoOtherCause() throws Exception {
-    PackContent broken = PackFixtures.withVersion(w.second, "1.2.0");
+    PackContent broken = PackFixtures.withVersion(w.second, "1.3.0");
     w.world.operator.install(
         broken.packId(), broken.packVersion(), w.world.packs.stage(broken), OPERATOR);
     try (var c = Fixtures.superuser();
@@ -154,7 +154,7 @@ class LookAgainTest extends IntegrationTest {
           "UPDATE psc.requirement SET short_title = 'Altered' WHERE pack_version_id ="
               + " (SELECT id FROM psc.pack_version WHERE pack_id = '"
               + broken.packId()
-              + "' AND pack_version = '1.2.0')");
+              + "' AND pack_version = '1.3.0')");
     }
     UUID evidence = w.evidence(intake);
     accepted(evidence);
@@ -178,7 +178,7 @@ class LookAgainTest extends IntegrationTest {
   void aNewVersionOfTheStandardNamesWhatItChanges() throws Exception {
     PackContent changed =
         PackFixtures.edit(
-            PackFixtures.withVersion(w.second, "1.2.0"),
+            PackFixtures.withVersion(w.second, "1.3.0"),
             "evidence-definitions.json",
             d -> {
               for (JsonNode definition : d.path("definitions")) {
@@ -193,7 +193,7 @@ class LookAgainTest extends IntegrationTest {
     runs.aDayLater();
     JsonNode hint = hints(w.world.assessor, w.other).get(0);
     assertThat(hint.path("cause").asString()).isEqualTo("standard_changed");
-    assertThat(hint.path("detail").asString()).isEqualTo("1.2.0");
+    assertThat(hint.path("detail").asString()).isEqualTo("1.3.0");
     assertThat(hint.path("requirementIds").valueStream().map(JsonNode::asString))
         .containsExactly("SDS2-LG-1");
     assertThat(causes(w.one)).isEmpty();

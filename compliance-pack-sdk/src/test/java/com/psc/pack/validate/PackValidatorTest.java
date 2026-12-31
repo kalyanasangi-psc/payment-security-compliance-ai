@@ -9,6 +9,7 @@ import java.util.HashMap;
 import java.util.List;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
+import tools.jackson.databind.node.ArrayNode;
 import tools.jackson.databind.node.ObjectNode;
 
 /**
@@ -548,5 +549,147 @@ class PackValidatorTest {
     java.nio.file.Files.write(dir.resolve("bad.json"), new byte[] {'"', (byte) 0xC3, '"'});
     org.assertj.core.api.Assertions.assertThatThrownBy(() -> PackContent.fromDirectory(dir))
         .hasMessageContaining("UTF-8");
+  }
+
+  private static List<Issue> withCategories(java.util.function.Consumer<ArrayNode> change)
+      throws Exception {
+    return validator.validate(
+        TestPacks.edit(
+            sds1,
+            "manifest.json",
+            m -> {
+              change.accept((ArrayNode) m.path("contents").path("scopeCategories"));
+              return m;
+            }),
+        TestPacks.register());
+  }
+
+  private static ObjectNode category(ArrayNode all, int i) {
+    return (ObjectNode) all.get(i);
+  }
+
+  @Test
+  void aRefusedCategoryIsNamedByItsPlaceAndNotByItsValue() throws Exception {
+    String card = "41111111" + "11111111";
+    assertThat(
+            withCategories(all -> {
+              category(all, 0).put("categoryId", card).put("defaultFor", card);
+              category(all, 1).put("categoryId", card);
+            }))
+        .filteredOn(i -> i.code().equals("SCOPE_CATEGORY"))
+        .isNotEmpty()
+        .noneSatisfy(i -> assertThat(i.message()).contains(card))
+        .anySatisfy(i -> assertThat(i.message()).contains("no. 2"));
+  }
+
+  @Test
+  void aDefaultNeedsTheInterfaceThatKnowsIt() throws Exception {
+    for (String range :
+        List.of(
+            ">=1.0.0 <2.0.0",
+            ">=1.0.1 <2.0.0",
+            ">1.0.5",
+            "1.0.0",
+            "<2.0.0",
+            "any",
+            "^1.1.0",
+            ">=1.1.0 || 1.0.0")) {
+      assertThat(withPlatform(range, false))
+          .as(range)
+          .anySatisfy(i -> assertThat(i.message()).contains("start at 1.1.0"));
+    }
+    for (String range : List.of(">=1.1.0 <2.0.0", "1.1.0", "=1.2.3", ">=2.0.0")) {
+      assertThat(withPlatform(range, false)).as(range).isEmpty();
+    }
+    assertThat(withPlatform(">=1.0.0 <2.0.0", true)).isEmpty();
+  }
+
+  private static List<Issue> withPlatform(String range, boolean withoutDefaults) throws Exception {
+    return validator.validate(
+        TestPacks.edit(
+            sds1,
+            "manifest.json",
+            m -> {
+              ((ObjectNode) m.path("compatibility")).put("platformApi", range);
+              if (withoutDefaults) {
+                m.path("contents")
+                    .path("scopeCategories")
+                    .forEach(c -> ((ObjectNode) c).remove("defaultFor"));
+              }
+              return m;
+            }),
+        TestPacks.register());
+  }
+
+  @Test
+  void aScopeCategoryIsListedOnceAndHasOneFittingDefault() throws Exception {
+    assertThat(withCategories(all -> all.add(category(all, 0).deepCopy().without("defaultFor"))))
+        .singleElement()
+        .satisfies(i -> {
+          assertThat(i.code()).isEqualTo("SCOPE_CATEGORY");
+          assertThat(i.message()).contains("listed twice");
+        });
+    assertThat(withCategories(all -> category(all, 1).putObject("label").put("en", "CORE system")))
+        .singleElement()
+        .satisfies(i -> assertThat(i.message()).contains("name of another one"));
+    for (String odd :
+        List.of(
+            "  ",
+            "Core  system",
+            "Core system ",
+            "Co\u200bre system",
+            "Core system\ufe0f",
+            "C\u043ere system",
+            "Core\u00a0system",
+            "Core\nsystem")) {
+      assertThat(withCategories(all -> category(all, 1).putObject("label").put("en", odd)))
+          .as(odd)
+          .singleElement()
+          .satisfies(i -> assertThat(i.message()).contains("plain characters"));
+    }
+    assertThat(withCategories(all -> category(all, 1).put("defaultFor", "in")))
+        .singleElement()
+        .satisfies(i -> assertThat(i.message()).contains("second default for its decision"));
+    assertThat(withCategories(all -> category(all, 0).put("defaultFor", "neither")))
+        .anySatisfy(i -> assertThat(i.code()).isEqualTo("SCHEMA"));
+    // What still needs investigation, and what the pack leaves open, never stands for "out".
+    for (String undecided : new String[] {"investigate", "yes", ""}) {
+      assertThat(
+              withCategories(all -> {
+                category(all, 2).remove("defaultFor");
+                ObjectNode c = category(all, 1);
+                c.put("defaultFor", "out");
+                if (undecided.isEmpty()) {
+                  c.remove("inScope");
+                } else {
+                  c.put("inScope", undecided);
+                }
+              }))
+          .as(undecided)
+          .singleElement()
+          .satisfies(
+              i -> assertThat(i.message()).contains("cannot be the default for that decision"));
+    }
+  }
+
+  @Test
+  void packsWithoutDefaultsOrWithoutCategoriesStayValid() throws Exception {
+    assertThat(
+            withCategories(all -> {
+              all.remove(2);
+              category(all, 0).remove("defaultFor");
+            }))
+        .isEmpty();
+    assertThat(
+            validator.validate(
+                TestPacks.edit(
+                    sds1,
+                    "manifest.json",
+                    m -> {
+                      ((ObjectNode) m.path("contents")).remove("scopeCategories");
+                      return m;
+                    }),
+                TestPacks.register()))
+        .isEmpty();
   }
 }

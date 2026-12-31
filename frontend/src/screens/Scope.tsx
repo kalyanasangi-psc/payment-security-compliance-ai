@@ -8,8 +8,8 @@ import { Failure, Load, ScreenTitle, SelectField, TextArea, TextField } from "..
 import { encodeId } from "./ids";
 
 type Decision = Schemas["ScopeDecision"];
+type Category = Schemas["ScopeCategory"];
 type Summary = Schemas["AssessmentSummary"];
-const CATEGORIES = ["cde", "connected_to", "security_impacting", "out_of_scope_candidate", "other"];
 const options = (codes: string[]) => codes.map((value) => ({ value, text: label(value) }));
 
 function approval(d: Decision): string {
@@ -63,7 +63,7 @@ export function Scope() {
                       <tr key={d.scopeDecisionId}>
                         <th scope="row">
                           {d.componentRef}
-                          <p className="hint">{label(d.category)}</p>
+                          {d.categoryLabel && <p className="hint">{d.categoryLabel}</p>}
                         </th>
                         <td>{label(d.decision)}</td>
                         <td>
@@ -105,7 +105,6 @@ export function Scope() {
             <div ref={form}>
               {proposes && (
                 <Propose
-                  key={again?.scopeDecisionId ?? "new"}
                   id={id}
                   before={again}
                   done={(text) => {
@@ -123,11 +122,24 @@ export function Scope() {
   );
 }
 
-function Propose({ id, before, done }: { id: string; before: Decision | undefined; done: (text: string) => void }) {
+type ProposeProps = { id: string; before: Decision | undefined; done: (text: string) => void };
+
+/** The kinds of components come from the standard of this assessment. */
+function Propose(props: ProposeProps) {
+  const categories = useLoad<Category[]>(`/assessments/${props.id}/scope-categories`);
+  return <Load of={categories}>{(all) => <ProposeForm key={props.before?.scopeDecisionId ?? "new"} {...props} categories={all} />}</Load>;
+}
+
+function ProposeForm({ id, before, done, categories }: ProposeProps & { categories: Category[] }) {
   const [component, setComponent] = useState(before?.componentRef ?? "");
-  const [category, setCategory] = useState(before?.category ?? "");
+  // An earlier kind stays chosen only if it still means the same: a standard can reuse its identifier.
+  const same = categories.find((c) => c.categoryId === before?.category && c.label === before.categoryLabel);
+  const [category, setCategory] = useState(same?.categoryId ?? "");
   const [decision, setDecision] = useState<string>(before?.decision ?? "");
   const [why, setWhy] = useState(before?.justification ?? "");
+  const kinds = categories.filter((c) => c.decision === decision);
+  // One that is kept from an earlier decision counts only if the standard still has it for this one.
+  const kind = kinds.some((c) => c.categoryId === category) ? category : "";
   const { submit, busy, error } = useSubmit<Decision>(`/assessments/${id}/scope-decisions`, (made) => {
     setComponent("");
     setCategory("");
@@ -147,13 +159,25 @@ function Propose({ id, before, done }: { id: string; before: Decision | undefine
         onSubmit={(e) => {
           e.preventDefault();
           if (busy) return;
-          void submit({ componentRef: component.trim(), category, decision, justification: why.trim() });
+          void submit({
+            componentRef: component.trim(),
+            ...(kind && { category: kind }),
+            decision,
+            justification: why.trim(),
+          });
         }}
       >
         <h2 id="propose-scope">Decide on a component</h2>
         <TextField label="Component" value={component} onChange={setComponent} />
-        <SelectField label="Kind" value={category} options={options(CATEGORIES)} onChange={setCategory} />
         <SelectField label="Decision" value={decision} options={options(["in", "out"])} onChange={setDecision} />
+        {kinds.length > 0 && (
+          <SelectField
+            label="Kind"
+            value={kind}
+            options={kinds.map((c) => ({ value: c.categoryId, text: c.label }))}
+            onChange={setCategory}
+          />
+        )}
         <TextArea label="Reason" value={why} onChange={setWhy} />
         {error && <Failure error={error} />}
         <button type="submit" className="primary" aria-disabled={busy}>

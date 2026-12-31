@@ -118,3 +118,23 @@ Under amendment 2, an assessment whose pinned version failed verification could 
 2. Without `licensing.fullTextPermitted` the validator refuses a pack with such documents, and so does a trigger in the database. No PCI text is included (B-01).
 3. Guidance explains a requirement. It is never evidence, and it never decides which requirements are covered.
 4. Guidance is shown to the simulated model only. It is kept back from an outside model provider until the product owner agrees that it may leave.
+
+## Amendment 6 — Kinds of components come from the pack (approved 2026-12-30)
+
+| Status | **Approved** 2026-12-30 by the product owner with six conditions (backlog item A1, FR-SCOPE-04) |
+|---|---|
+
+The common platform had five fixed kinds of components, taken from PCI DSS. Now `manifest.contents.scopeCategories` of the pinned pack version says which exist.
+
+1. **Which decision a category allows.** `inScope: no` goes only with "out". Everything else (`yes`, `investigate`, no value) goes only with "in": what still has to be investigated stays in scope and can never be the category of an exclusion.
+2. **One place decides.** `AssessmentService.proposeScope` is the only writer of scope decisions, for people and for the AI. It checks the category against the pinned, verified pack before it writes anything. A refusal is audited: `SCOPE_CATEGORY_UNKNOWN`, `SCOPE_CATEGORY_DECISION`, `SCOPE_CATEGORY_REQUIRED`, `SCOPE_CATEGORY_NO_DEFAULT`.
+3. **People** choose a category of the pack that fits the decision. If the pack has none that fits, they decide without one.
+4. **The AI names no category.** Core takes, in this order: none if the pack declares none; the pack's default for the decision (new optional field `defaultFor`); the only category with the exact value (`yes` for "in", `no` for "out"). Otherwise the proposal is refused, nothing is stored and a person decides. The first of several is never taken.
+5. **A category justifies nothing.** The reason, the guard against exclusions by encryption alone (G9), the agreement with the pack's rules, the second person (G15) and the approval stay as they were. A *rule* may still give the result `investigate`. It then lets the AI only propose an exclusion, as before; a second person decides.
+6. **History.** V41 rewrites no row. A new column, `category_of_pack`, marks the values that come from a pack; for all others the database keeps the list of five. An earlier decision keeps its earlier word (`ScopeCategoryLabels`), even if the pack uses the same identifier for something else. Finished reports are fixed copies. Their fingerprint keeps its form, so an update alone makes none outdated. An assessment keeps the categories of its pinned version.
+7. **Interrupted AI runs.** The scoping graph is version 0.4.0. Resuming a run of an earlier graph version ends it as failed (409 `GRAPH_VERSION_CHANGED`), tells the AI service to forget its thread and keeps its proposals and their reviews. A new run skips what is decided. A call in the old form, with `category`, is refused by its schema before anything is written.
+8. **Pack interface 1.1.** Packs without `defaultFor` stay valid. The SDK refuses a category listed twice, two with the same name, a name that is not made of plain printable characters, `defaultFor` in a pack that also claims interface 1.0, two defaults for one decision and a default that its category does not allow. In a pack from before this check, a category listed twice is neither offered nor stored, and if two names are the same or one is not plain, all kinds of that pack show their identifier.
+
+**Consequence.** For a pack version that has no category for exclusions, such as `sds-1` 0.7.0, the AI can no longer propose an exclusion. A person can.
+
+**Rollback.** Going back is safe only before the first decision with a category of a pack, or without one, is stored. See [`SCOPE_CATEGORIES_ROLLBACK.md`](../operations/SCOPE_CATEGORIES_ROLLBACK.md).

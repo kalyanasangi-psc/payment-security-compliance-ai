@@ -272,7 +272,7 @@ All these tables are tenant tables (FORCE RLS, `tenant_isolation`). "Evidence Re
 |---|---|
 | `agent_run` | One AI run (thread) per assessment version, graph and subject while active: graph and version, initiator, membership, status (running, interrupted, completed, cancelled, failed), segment number and times (database clock), counters |
 | `agent_tool_call` | Append-only record of every tool call: tool, idempotency key and body hash (per tenant, run, tool and key), outcome, response metadata; re-run reads are recorded without a key so their bytes count against the segment budget |
-| `scope_decision` | Adds `source` and `agent_run_id` (AI proposals) and `citations` |
+| `scope_decision` | Adds `source` and `agent_run_id` (AI proposals) and `citations`. Since V41 `category` is an identifier of the pinned pack (`scopeCategories`), or null if the pack has none for the decision; `category_of_pack` tells it from the five values of before; it never changes, also not from or to null (ADR-0033 amendment 6) |
 | `verification_result` | AI verification results; recorded only, they do not satisfy G5 |
 | `review_task.kind` | Adds `ai_review_request`; deciding it changes no status |
 

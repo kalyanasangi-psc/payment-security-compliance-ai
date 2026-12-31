@@ -370,8 +370,20 @@ class AssessmentService {
   @Transactional(propagation = Propagation.MANDATORY)
   List<Map<String, Object>> scopeDecisions(UUID assessmentId) {
     VersionRow row = visible(assessmentId);
+    Map<String, String> labels = packs.scopeCategoryLabels(row.packVersionId());
     return store.liveScopeDecisions(row.versionId()).stream()
-        .map(AssessmentService::scopeView)
+        .map(s -> scopeView(s, labels))
+        .toList();
+  }
+
+  /** What a person chooses from: the categories of the pinned pack version. */
+  @Transactional(propagation = Propagation.MANDATORY)
+  List<Map<String, Object>> scopeCategories(UUID assessmentId) {
+    VersionRow row = visible(assessmentId);
+    return ScopeCategoryChoice.usable(packs.scopeCategories(row.packVersionId())).stream()
+        .map(c ->
+            Map.<String, Object>of(
+                "categoryId", c.categoryId(), "label", c.label(), "decision", c.decision()))
         .toList();
   }
 
@@ -631,13 +643,15 @@ class AssessmentService {
    * Proposes a scope decision; {@code agentRunId} is set for AI proposals (source {@code ai},
    * proposer = the run's initiating principal, who then may not approve the exclusion). An AI
    * proposal never supersedes a human decision or an accepted one, and so never cancels a review a
-   * person raised (security review 1.6a H1); {@code citationsJson} keeps its lineage (L5).
+   * person raised (security review 1.6a H1); {@code citationsJson} keeps its lineage (L5). The only
+   * place that writes scope decisions: whatever proposes one is checked here. {@code chosen} is the
+   * person's category; for the AI the pinned pack decides (ADR-0033 amendment 6).
    */
   @Transactional(propagation = Propagation.MANDATORY)
   Map<String, Object> proposeScope(
       UUID assessmentId,
       String named,
-      String category,
+      String chosen,
       String decision,
       String justification,
       UUID agentRunId,
@@ -696,6 +710,7 @@ class AssessmentService {
       }
       requireScopeRuleResult(row, componentRef, decision);
     }
+    String category = scopeCategory(row, componentRef, chosen, decision, agentRunId != null);
     store
         .supersedeScopeDecision(row.versionId(), componentRef)
         .ifPresent(
@@ -737,24 +752,55 @@ class AssessmentService {
         AuditOutcome.SUCCESS,
         "scope_decision",
         id.toString(),
-        agentRunId == null
-            ? Map.of("componentRef", componentRef, "decision", decision, "category", category)
-            : Map.of(
-                "componentRef",
-                componentRef,
-                "decision",
-                decision,
-                "category",
-                category,
-                "source",
-                "ai",
-                "agentRunId",
-                agentRunId.toString()));
+        scopeDetails(componentRef, decision, category, agentRunId));
     return scopeView(
         store.liveScopeDecisions(row.versionId()).stream()
             .filter(s -> s.id().equals(id))
             .findFirst()
-            .orElseThrow());
+            .orElseThrow(),
+        packs.scopeCategoryLabels(row.packVersionId()));
+  }
+
+  /** The category from the pinned pack, or a refusal before anything is written. */
+  private String scopeCategory(
+      VersionRow row, String component, String chosen, String decision, boolean ai) {
+    List<PackCatalogue.ScopeCategory> declared = packs.scopeCategories(row.packVersionId());
+    ScopeCategoryChoice choice =
+        ai
+            ? ScopeCategoryChoice.ofAi(declared, decision)
+            : ScopeCategoryChoice.ofPerson(declared, chosen, decision);
+    if (choice.refusal() == null) {
+      if (choice.category() != null) {
+        // It is stored and audited, so it is checked like every other text, though a pack names it.
+        requireText(choice.category());
+      }
+      return choice.category();
+    }
+    audit.recordIndependently(
+        "proposeScopeDecision",
+        AuditOutcome.DENIED,
+        "assessment_version",
+        row.versionId().toString(),
+        Map.of("componentRef", component, "reasons", choice.refusal()));
+    throw ApiException.rejected(
+        "Rejected by compliance guardrails",
+        List.of(Map.of("code", choice.refusal(), "message", choice.message())));
+  }
+
+  /** For the audit trail; what a decision does not have is left out. */
+  private static Map<String, String> scopeDetails(
+      String component, String decision, String category, UUID agentRunId) {
+    Map<String, String> details = new LinkedHashMap<>();
+    details.put("componentRef", component);
+    details.put("decision", decision);
+    if (category != null) {
+      details.put("category", category);
+    }
+    if (agentRunId != null) {
+      details.put("source", "ai");
+      details.put("agentRunId", agentRunId.toString());
+    }
+    return details;
   }
 
   /** The AI explains what the pack's scope rules say of confirmed facts; it never chooses. */
@@ -828,7 +874,12 @@ class AssessmentService {
           store
               .scopeDecision(UUID.fromString(task.subjectRef()))
               .orElseThrow(ApiException::notFound);
-      details.add(new ReviewOutcomes.Detail("category", scope.category()));
+      if (scope.category() != null) {
+        details.add(
+            new ReviewOutcomes.Detail(
+                "category",
+                ScopeCategoryLabels.of(scope, packs.scopeCategoryLabels(row.packVersionId()))));
+      }
       details.add(new ReviewOutcomes.Detail("decision", scope.decision()));
       details.add(new ReviewOutcomes.Detail("source", scope.source()));
       details.add(new ReviewOutcomes.Detail("reason", scope.justification()));
@@ -1114,11 +1165,12 @@ class AssessmentService {
         HttpStatus.PRECONDITION_FAILED, "PRECONDITION_FAILED", "The assessment has changed");
   }
 
-  private static Map<String, Object> scopeView(ScopeRow s) {
+  private static Map<String, Object> scopeView(ScopeRow s, Map<String, String> labels) {
     Map<String, Object> view = new LinkedHashMap<>();
     view.put("scopeDecisionId", s.id().toString());
     view.put("componentRef", s.componentRef());
     view.put("category", s.category());
+    view.put("categoryLabel", ScopeCategoryLabels.of(s, labels));
     view.put("decision", s.decision());
     view.put("justification", s.justification());
     view.put("source", s.source());

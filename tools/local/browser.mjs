@@ -116,8 +116,8 @@ async function moveTo(page, state) {
 
 async function decideComponent(page, component, kind, decision, reason) {
   await page.getByLabel("Component", { exact: true }).fill(component);
-  await page.getByLabel("Kind").selectOption({ label: kind });
   await page.getByLabel("Decision", { exact: true }).selectOption({ label: decision });
+  await page.getByLabel("Kind").selectOption({ label: kind });
   await page.getByLabel("Reason").fill(reason);
   await button(page, "Save").click();
   await page.getByRole("rowheader", { name: component }).waitFor();
@@ -187,7 +187,7 @@ async function assessmentWork(browser, manager, contributor) {
   await manager.reload();
   await moveTo(manager, "Scoping");
   await proposes(manager);
-  await decideComponent(manager, "office-network", "Connected to it", "In scope", "It reaches the data");
+  await decideComponent(manager, "office-network", "Needs investigation", "In scope", "It reaches the data");
   await accessible(manager, "scope");
   await moveTo(manager, "Scope review");
   await manager.getByRole("heading", { name: /^Missing for/ }).first().waitFor();
