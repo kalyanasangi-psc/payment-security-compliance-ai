@@ -28,6 +28,7 @@
 | Tests | `CustomerChatTest`: five encoded values, harmless escapes and identifiers, and a message stored before the change. `DlpExamplesTest`: pieces of values, and every pair of secrets |
 | Security review | `security-reviewer`: no critical, one high, one medium, three low. Fixed: the looser rules ran first and left pieces of keys, tracks and tokens (high); they did not read decoded text (medium); wording here. Open, both low and older: a loose PIN in texts of the assistant, and the checksum kept of a refused AI tool call |
 | Codex, first round | Three findings, all fixed: a PIN of which only a part is encoded; a test that could fail by chance; the matrix row GR-03 |
+| Codex, second round | One finding, fixed: the limit on what the AI reads counts the cleaned text, too. Row GR-03 agreed |
 
 ### A5 — gaps in data protection closed
 
