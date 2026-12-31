@@ -51,7 +51,14 @@ def held(text: str, value: str = PIN) -> bool:
 @pytest.mark.parametrize("identifier", generated(PIN))
 def test_a_pin_inside_a_generated_identifier_is_chance(identifier: str) -> None:
     assert PIN in identifier  # what the gate looked for before, and why it failed
-    assert not held(f'{{"id": "{identifier}"}}')
+    for text in (
+        f'{{"id": "{identifier}"}}',
+        f"ended {identifier}.",
+        f"({identifier}), next",
+        f"{identifier}:",
+    ):
+        assert not held(text), text
+        assert held(f"{text} {PIN}"), text
 
 
 @pytest.mark.parametrize("identifier", generated(PIN))

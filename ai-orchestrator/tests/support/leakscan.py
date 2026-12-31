@@ -23,7 +23,7 @@ GENERATED = {
     # LangGraph's channel versions: a counter of 32 digits and a random number below one. In a
     # state each follows the digit of its own length ("3" of 0x33), so only what comes after is
     # checked. The random number has no fixed length: see ``_fraction``.
-    "channel version": re.compile(r"0{24}[0-9]{8}\.([0-9.e-]{16,24})" + _NOT_AFTER),
+    "channel version": re.compile(r"0{24}[0-9]{8}\.([0-9]+(?:\.[0-9]+)?(?:e-[0-9]{2})?)" + _NOT_AFTER),
     # Also LangGraph's task ids, which are digests in this form. One without any letter is not
     # taken for one, here and below.
     "uuid": re.compile(
