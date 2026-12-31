@@ -210,11 +210,14 @@ def _record(source: socket.socket) -> tuple[int, bytes]:
 
 
 def _message(source: socket.socket) -> tuple[int, bytes]:
-    """A record; of a handshake the whole first message, which may be spread over several records."""
+    """A record; of a handshake exactly its first message, which may be spread over several records."""
     kind, body = _record(source)
     for _ in range(64):
-        if kind != 22 or (len(body) >= 4 and len(body) >= 4 + int.from_bytes(body[1:4], "big")):
+        if kind != 22:
             return kind, body
+        ends = 4 + int.from_bytes(body[1:4], "big")
+        if len(body) >= 4 and len(body) >= ends:
+            return kind, body[:ends]
         more, part = _record(source)
         if more != 22:
             break
@@ -233,21 +236,32 @@ def _exactly(source: socket.socket, count: int) -> bytes:
 
 
 def _chosen(body: bytes) -> tuple[int, int]:
-    """Version and cipher of a ServerHello."""
-    try:
-        version = int.from_bytes(body[4:6], "big")
-        at = 38 + 1 + body[38]
-        cipher = int.from_bytes(body[at : at + 2], "big")
-        at += 3
-        ends = at + 2 + int.from_bytes(body[at : at + 2], "big")
-        at += 2
-        while at + 4 <= min(ends, len(body)):
-            number, length = struct.unpack("!HH", body[at : at + 4])
-            if number == 43 and length == 2:
-                version = int.from_bytes(body[at + 4 : at + 6], "big")
-            at += 4 + length
-    except (IndexError, struct.error):
-        raise NotCheckedError from None
+    """Version and cipher of a ServerHello. Every part must fit, or nobody knows what was said."""
+    rest = body[4:]
+
+    def take(count: int) -> bytes:
+        nonlocal rest
+        if len(rest) < count:
+            raise NotCheckedError
+        part, rest = rest[:count], rest[count:]
+        return part
+
+    def number(size: int) -> int:
+        return int.from_bytes(take(size), "big")
+
+    version = number(2)
+    take(32)
+    take(number(1))
+    cipher = number(2)
+    take(1)
+    if rest:  # old versions may have no extensions at all
+        if number(2) != len(rest):
+            raise NotCheckedError
+        while rest:
+            kind = number(2)
+            value = take(number(2))
+            if kind == 43:
+                version = int.from_bytes(value, "big")
     if version not in (0x0300, *_OLD, *_CURRENT):
         raise NotCheckedError
     return version, cipher
@@ -466,8 +480,7 @@ def headers(site: Site, report: Report) -> None:
         if n == "set-cookie"
     ]
     if not flags:
-        report.not_checked.append("cookies: the start page sets none")
-        return
+        return  # no cookie, no statement: not passed, and nothing is missing either
     good = all(given.get("samesite") in ("lax", "strict") for given in flags)
     report.say(good, "psc-cookie-samesite", "low", "A cookie also goes along with calls from other websites")
     for flag, severity in (("secure", "medium"), ("httponly", "medium")):

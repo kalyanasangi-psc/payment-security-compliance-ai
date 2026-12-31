@@ -784,6 +784,19 @@ class SecurityTestRunTest extends SecurityTestFlow {
         + "'";
   }
 
+  /** The test service refuses a result of any version but the one in the signed order. */
+  @Test
+  void theCatalogueNamesTheVersionOfOurWebCheck() throws Exception {
+    String program =
+        Files.readString(Path.of("../security-testing/src/psc_testing/inside/web_check.py"));
+    assertThat(program)
+        .contains(
+            "VERSION = \""
+                + Fixtures.text(
+                    "SELECT version FROM psc.security_tool WHERE tool_id = 'psc-web-check'")
+                + "\"");
+  }
+
   @Test
   void theDatabaseRefusesATestThatNobodyPermitted() throws Exception {
     JsonNode plan = permitted();

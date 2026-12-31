@@ -60,7 +60,7 @@ Work = Callable[[Job, Callable[[], bool]], tuple[Outcome, dict[str, Any]]]
 
 
 def done(_job: Job, _may: Callable[[], bool]) -> tuple[Outcome, dict[str, Any]]:
-    return Outcome("psc-web-check-1.0.0", [FINDING], ["psc-tls-13"], []), {"requests": 9, "refused": 0}
+    return Outcome("psc-web-check-1.1.0", [FINDING], ["psc-tls-13"], []), {"requests": 9, "refused": 0}
 
 
 def until_stopped(_job: Job, may_go_on: Callable[[], bool]) -> tuple[Outcome, dict[str, Any]]:

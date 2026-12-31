@@ -234,8 +234,20 @@ def test_an_answer_cut_off_by_a_reset_is_no_refusal(gateway: Open, practice: Pra
 
 
 def test_an_answer_nobody_can_read_is_no_refusal(gateway: Open, practice: Practice) -> None:
+    whole = server_hello(0x0301, 0xC013)
     unfinished = server_hello(0x0301, 0xC013, 64)[:69]
-    for sent in (server_hello(0x0301, 0x1301), server_hello(0x9999, 0xC013), unfinished):
+    # Too short by its own words, although the next message follows; and extensions longer than the rest.
+    borrowed = whole[:8] + b"\x24" + whole[9:]
+    size = len(whole) - 9 + 2
+    beyond = b"\x16\x03\x01" + (size + 4).to_bytes(2, "big") + b"\x02" + size.to_bytes(3, "big")
+    beyond += whole[9:] + b"\x00\x09"
+    for sent in (
+        server_hello(0x0301, 0x1301),
+        server_hello(0x9999, 0xC013),
+        unfinished,
+        borrowed,
+        beyond,
+    ):
         with pytest.raises(web_check.NotCheckedError):
             answer_to(gateway, sent)
 
@@ -244,7 +256,7 @@ def test_without_a_cookie_nothing_is_said_about_cookies() -> None:
     report = web_check.Report()
     web_check.headers(Page(("X-Powered-By", "Shop/2.1")), report)
     assert not [p for p in report.passed if "cookie" in p]
-    assert report.not_checked == ["cookies: the start page sets none"]
+    assert report.not_checked == []  # it would block the result of every site without cookies
     assert "psc-header-version" in {f["rule"] for f in report.findings}
 
 
