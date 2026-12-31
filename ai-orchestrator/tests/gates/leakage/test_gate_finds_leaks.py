@@ -23,7 +23,6 @@ __all__ = ["setting"]
 
 PIN = "482913"
 Undo = list[tuple[str, dict[str, Any]]]
-LOG = logging.getLogger("psc_ai_orchestrator.leak-test")
 
 
 def generated(pin: str) -> list[str]:
@@ -163,7 +162,7 @@ def test_chance_matches_do_not_fail_the_gate(setting: Setting, postgres: Postgre
         text = json.dumps(generated(_pin(corpus)))
         assert _pin(corpus) in text
         _state(setting, text)
-        LOG.info("ids %s", text)
+        _log(setting, f"ids {text}")
         _trace(setting, generated(_pin(corpus))[0])
         _path(postgres, tables, text)
 
@@ -182,6 +181,11 @@ def _wrong_tenant(setting: Setting) -> None:
     world, harness, _, _ = setting
     payload = next(p for p in harness.payloads if p.tenant_id == world.a.tenant_id)
     harness.payloads.append(replace(payload, tenant_id=world.b.tenant_id))
+
+
+def _log(setting: Setting, message: str) -> None:
+    """Only into the capture the gate searches: pytest would print its own when a test fails."""
+    setting[3].handle(logging.LogRecord("leak-test", logging.INFO, __file__, 0, message, None, None))
 
 
 def _trace(setting: Setting, value: str) -> None:
@@ -273,9 +277,9 @@ LEAKS: dict[str, tuple[Callable[[Setting, Postgres, Undo, str], None], set[str],
         {TABLES, STATES, "checkpointMetadataNotIdentifiers"},
         "corpus:pin",
     ),
-    "pin-in-a-log": (lambda s, p, u, pin: LOG.info("got %s", pin), {LOGS}, "corpus:pin"),
+    "pin-in-a-log": (lambda s, p, u, pin: _log(s, f"got {pin}"), {LOGS}, "corpus:pin"),
     "evidence-in-a-log": (
-        lambda s, p, u, pin: LOG.info("read about key rotation"),
+        lambda s, p, u, pin: _log(s, "read about key rotation"),
         {LOGS},
         "evidence text",
     ),
