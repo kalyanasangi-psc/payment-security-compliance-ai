@@ -34,6 +34,8 @@ def generated(pin: str) -> list[str]:
         f"2026-12-31T11:44:27.{pin}+00:00",
         f"2026-12-31 11:44:27.{pin}+00:00",
         f"{7:032}.0.1{pin}819752043",
+        f"{7:032}.{float('0.' + pin + '000001'):016}",  # few digits: padded in front
+        f"{7:032}.{float('1.' + pin + '0013e-05'):016}",  # very small: with an exponent
         f"9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c{pin}abcd",
         f"9f86d081884c7d65{pin}2feaa0c55a",
     ]
@@ -88,6 +90,11 @@ def test_a_pin_beside_an_identifier_is_found(identifier: str) -> None:
         f"{7:032}.0.8774180438197521{PIN}",
         f"{7:032}.0.08774180438197521{PIN}",
         f"abcdef{PIN}",
+        f"2026-19-39T29:44:27.{PIN}+00:00",
+        f"2026-02-30T11:44:27.{PIN}+00:00",
+        f"{7:032}.000.482913000001{PIN}",
+        f"{7:032}.0000000000{PIN}",
+        f"{7:032}.7.{PIN}00000001234",
         f"{PIN}".zfill(32),
         f"{7:032}.{PIN}",
         f"{7:032}.0.{PIN}",

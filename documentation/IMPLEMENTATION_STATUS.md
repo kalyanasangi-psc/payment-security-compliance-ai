@@ -29,6 +29,7 @@
 | Tests | `test_gate_finds_leaks.py`: a PIN placed inside such identifiers in every place passes, and fails with the old search; 14 planted leaks, one at a time through the whole gate, each fail it. Six deliberate faults in the search each turn tests red |
 | Codex, first round | Two findings, both real and fixed: a PIN directly behind a channel version, and one in an all-digit UUID followed by text, were not searched. Of 300,000 real versions with a PIN behind them none hides it now |
 | Codex, second round | One finding, fixed: planted log lines go only to the gate's own capture, not to the output of the test run |
+| Codex, third round | Two findings, both fixed: channel versions with few digits or an exponent were not recognised; impossible dates counted as times |
 | A5 | **Closed.** What is left, all low, is backlog item A6 |
 
 ### Chat: values in URL or HTML encoding

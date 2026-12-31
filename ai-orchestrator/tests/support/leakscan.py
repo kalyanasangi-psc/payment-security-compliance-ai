@@ -10,7 +10,9 @@ touches such an identifier, or is not exactly of its format, is searched like ev
 from __future__ import annotations
 
 import re
+from collections.abc import Callable
 from dataclasses import dataclass, field
+from datetime import datetime
 from functools import cached_property
 
 SHORT_DIGITS = 8  # longer values do not occur by chance
@@ -18,10 +20,10 @@ SHORT_DIGITS = 8  # longer values do not occur by chance
 _NOT_BEFORE = r"(?<![0-9A-Za-z])"
 _NOT_AFTER = r"(?![0-9A-Za-z])"
 GENERATED = {
-    # LangGraph's channel versions: a counter of 32 digits and a random fraction. In a state each
-    # follows the digit of its own length ("3" of 0x33), so only what comes after is checked. The
-    # fraction has no fixed length: see ``_as_written``.
-    "channel version": re.compile(r"0{24}[0-9]{8}\.(0\.[0-9]{14,20})" + _NOT_AFTER),
+    # LangGraph's channel versions: a counter of 32 digits and a random number below one. In a
+    # state each follows the digit of its own length ("3" of 0x33), so only what comes after is
+    # checked. The random number has no fixed length: see ``_fraction``.
+    "channel version": re.compile(r"0{24}[0-9]{8}\.([0-9.e-]{16,24})" + _NOT_AFTER),
     # Also LangGraph's task ids, which are digests in this form. One without any letter is not
     # taken for one, here and below.
     "uuid": re.compile(
@@ -31,7 +33,7 @@ GENERATED = {
     ),
     "time": re.compile(
         _NOT_BEFORE
-        + r"20[0-9]{2}-[01][0-9]-[0-3][0-9][T ][0-2][0-9]:[0-5][0-9]:[0-5][0-9]\.[0-9]{6}\+00:00"
+        + r"(20[0-9]{2}-[0-9]{2}-[0-9]{2}[T ][0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]{6}\+00:00)"
         + _NOT_AFTER
     ),
     # Hexadecimal digests.
@@ -41,17 +43,34 @@ GENERATED = {
 }
 
 
-def _as_written(fraction: str) -> bool:
-    """Whether LangGraph wrote exactly this fraction. Python writes a number with as few digits as
-    tell it apart, 17 at most, so digits that touch it from behind make another text of it."""
-    return f"{float(fraction):016}" == fraction
+def _fraction(text: str) -> bool:
+    """Whether the checkpoint saver writes exactly this. Python writes a number with as few digits
+    as tell it apart, 17 at most, so digits that touch it from behind make another text of it."""
+    try:
+        return 0 <= float(text) < 1 and f"{float(text):016}" == text
+    except ValueError:
+        return False
+
+
+def _time(text: str) -> bool:
+    try:
+        datetime.fromisoformat(text)
+    except ValueError:
+        return False
+    return True
+
+
+_EXACT = {"channel version": _fraction, "time": _time}  # what a pattern alone cannot tell
 
 
 def without_generated(text: str) -> str:
     for name, pattern in GENERATED.items():
+        exact = _EXACT.get(name)
 
-        def mark(found: re.Match[str], mark: str = f"<{name}>") -> str:
-            return mark if not found.lastindex or _as_written(found.group(1)) else found.group()
+        def mark(
+            found: re.Match[str], mark: str = f"<{name}>", exact: Callable[[str], bool] | None = exact
+        ) -> str:
+            return mark if exact is None or exact(found.group(1)) else found.group()
 
         text = pattern.sub(mark, text)
     return text
