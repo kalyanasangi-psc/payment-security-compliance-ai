@@ -19,13 +19,14 @@ _NOT_BEFORE = r"(?<![0-9A-Za-z])"
 _NOT_AFTER = r"(?![0-9A-Za-z])"
 GENERATED = {
     # LangGraph's channel versions: a counter of 32 digits and a random fraction. In a state each
-    # follows the digit of its own length ("3" of 0x33), so only what comes after is checked.
-    "channel version": re.compile(r"0{24}[0-9]{8}\.0\.[0-9]{14,20}" + _NOT_AFTER),
+    # follows the digit of its own length ("3" of 0x33), so only what comes after is checked. The
+    # fraction has no fixed length: see ``_as_written``.
+    "channel version": re.compile(r"0{24}[0-9]{8}\.(0\.[0-9]{14,20})" + _NOT_AFTER),
     # Also LangGraph's task ids, which are digests in this form. One without any letter is not
     # taken for one, here and below.
     "uuid": re.compile(
         _NOT_BEFORE
-        + r"(?=[0-9-]*[a-f])[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"
+        + r"(?=[0-9-]{0,35}[a-f])[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"
         + _NOT_AFTER
     ),
     "time": re.compile(
@@ -40,9 +41,19 @@ GENERATED = {
 }
 
 
+def _as_written(fraction: str) -> bool:
+    """Whether LangGraph wrote exactly this fraction. Python writes a number with as few digits as
+    tell it apart, 17 at most, so digits that touch it from behind make another text of it."""
+    return f"{float(fraction):016}" == fraction
+
+
 def without_generated(text: str) -> str:
     for name, pattern in GENERATED.items():
-        text = pattern.sub(f"<{name}>", text)
+
+        def mark(found: re.Match[str], mark: str = f"<{name}>") -> str:
+            return mark if not found.lastindex or _as_written(found.group(1)) else found.group()
+
+        text = pattern.sub(mark, text)
     return text
 
 

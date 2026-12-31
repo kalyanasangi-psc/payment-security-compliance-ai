@@ -80,7 +80,14 @@ def test_a_pin_beside_an_identifier_is_found(identifier: str) -> None:
         f"2026-12-31T11:44:27.{PIN}",
         f"card-{PIN}-1234-1234-1234-123456789012",
         f"{PIN}78-1234-1234-1234-123456789012",
+        f"{PIN}78-1234-1234-1234-123456789012-abc",
+        f"abc {PIN}78-1234-1234-1234-123456789012 abc",
         f"{PIN}7a-3c1e-4b52-9f0d-1c2b3a4d5e",
+        # Behind channel versions of every usual length: Python never writes such a fraction.
+        f"{7:032}.0.87741804381975{PIN}",
+        f"{7:032}.0.877418043819752{PIN}",
+        f"{7:032}.0.8774180438197521{PIN}",
+        f"{7:032}.0.08774180438197521{PIN}",
         f"abcdef{PIN}",
         f"{PIN}".zfill(32),
         f"{7:032}.{PIN}",
@@ -100,13 +107,21 @@ def test_every_other_value_is_found_even_inside_an_identifier(value: str) -> Non
     assert held(f"id {value} x", value)
 
 
-def test_neighbours_in_a_state_do_not_run_together() -> None:
-    """A PIN stored right behind a channel version: only the byte between them tells them apart."""
-    version = f"{7:032}.0.87741804381975"
-    raw = b"\xd9\x30" + version.encode() + b"\xa6" + PIN.encode()
-    ignored, framed = raw.decode("utf-8", "ignore"), raw.decode("utf-8", "replace")
-    assert PIN not in without_generated(ignored)
-    assert Sink("state", ignored, framed).holds(Forbidden("corpus:pin", PIN))
+def test_neighbours_in_a_state_are_told_apart() -> None:
+    """In a state only bytes that are no text stand between two values. Kept as a mark, they show
+    where an identifier ends; without them two channel versions run together."""
+    version = f"{7:032}.0.8{PIN}4381975"
+    ids = b"\xd93" + version.encode() + b"\xd93" + version.encode()
+    pin = b"\xa6" + PIN.encode()
+
+    def found(raw: bytes) -> bool:
+        ignored, framed = raw.decode("utf-8", "ignore"), raw.decode("utf-8", "replace")
+        return Sink("state", ignored, framed).holds(Forbidden("corpus:pin", PIN))
+
+    assert not found(ids)
+    assert PIN in without_generated(ids.decode("utf-8", "ignore"))
+    assert found(ids + pin)
+    assert found(pin + ids)
 
 
 def test_only_these_corpus_values_are_searched_differently() -> None:

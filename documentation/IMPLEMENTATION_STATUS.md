@@ -27,6 +27,7 @@
 | Cause | Four of the 88 corpus values are PINs of six digits. The state of the runs holds about 1,230 different sequences of six digits, all from random identifiers, times, digests and LangGraph's channel versions: a chance match in about one of 200 runs. The failed run itself can no longer prove which value it was, because the gate only counted |
 | Change | Test code only. For numbers of up to eight digits, complete identifiers of four exact formats are left out before the search; what touches one is still found. All other values, places, counts and the limit of zero are as before. The report names kind and place of a finding, never the value. In a real run 0 sequences are left in the states (before: 1,227) and 1 in the tables (199) |
 | Tests | `test_gate_finds_leaks.py`: a PIN placed inside such identifiers in every place passes, and fails with the old search; 14 planted leaks, one at a time through the whole gate, each fail it. Six deliberate faults in the search each turn tests red |
+| Codex, first round | Two findings, both real and fixed: a PIN directly behind a channel version, and one in an all-digit UUID followed by text, were not searched. Of 300,000 real versions with a PIN behind them none hides it now |
 | A5 | **Closed.** What is left, all low, is backlog item A6 |
 
 ### Chat: values in URL or HTML encoding
