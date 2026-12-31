@@ -147,17 +147,20 @@ def thread_ids(db: Postgres) -> list[str]:
         admin.close()
 
 
-def plaintext_dump(db: Postgres, saver: object, threads: list[str]) -> dict[str, str]:
+def plaintext_dump(
+    db: Postgres, saver: object, threads: list[str], *, errors: str = "ignore"
+) -> dict[str, str]:
     """Every checkpoint, its metadata and every pending write of the given threads (those whose
     keys this saver holds; the session database is shared), decrypted through the saver and
-    serialised: the at-rest scan must look at plaintext, not only at ciphertext."""
+    serialised: the at-rest scan must look at plaintext, not only at ciphertext. ``errors`` as for
+    ``bytes.decode``: with "replace", what separates two values stays visible."""
     out: dict[str, str] = {}
     present = set(thread_ids(db))
     for thread in threads:
         if thread not in present:
             continue
         blobs = saver.plaintexts(thread)  # type: ignore[attr-defined]
-        out[thread] = "\n".join(b.decode("utf-8", "ignore") for b in blobs)
+        out[thread] = "\n".join(b.decode("utf-8", errors) for b in blobs)
     return out
 
 

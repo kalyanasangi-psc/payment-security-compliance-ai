@@ -1,0 +1,287 @@
+"""Does the leakage gate find real leaks, and only those?
+
+* A PIN that stands by chance inside a generated identifier made the gate fail about once in 200
+  runs. Here it stands there on purpose, in every place the gate searches: no leak.
+* The same PIN beside such an identifier, and one leak in each place, each alone: the gate fails.
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import uuid
+from collections.abc import Callable, Iterator
+from dataclasses import replace
+from typing import Any
+
+import pytest
+from support.leakscan import Forbidden, Sink, without_generated
+from support.postgres import Postgres, plant_control
+from test_leakage_gate import Setting, _corpus_sample, run_gate, setting
+
+__all__ = ["setting"]
+
+PIN = "482913"
+Undo = list[tuple[str, dict[str, Any]]]
+LOG = logging.getLogger("psc_ai_orchestrator.leak-test")
+
+
+def generated(pin: str) -> list[str]:
+    """Identifiers as LangGraph, PostgreSQL and this service make them, with the PIN inside."""
+    return [
+        f"{pin}7a-3c1e-4b52-9f0d-1c2b3a4d5e6f",
+        f"0f8fad5b-d9cb-469f-a165-a{pin}8950e"[:36],
+        f"a6e8140f-a84c-0fe0-54a8-b{pin}23b17",
+        f"2026-12-31T11:44:27.{pin}+00:00",
+        f"2026-12-31 11:44:27.{pin}+00:00",
+        f"{7:032}.0.1{pin}819752043",
+        f"9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c{pin}abcd",
+        f"9f86d081884c7d65{pin}2feaa0c55a",
+    ]
+
+
+def held(text: str, value: str = PIN) -> bool:
+    return Sink("test", text).holds(Forbidden("corpus:pin", value))
+
+
+# ---------- The search ----------
+
+
+@pytest.mark.parametrize("identifier", generated(PIN))
+def test_a_pin_inside_a_generated_identifier_is_chance(identifier: str) -> None:
+    assert PIN in identifier  # what the gate looked for before, and why it failed
+    assert not held(f'{{"id": "{identifier}"}}')
+
+
+@pytest.mark.parametrize("identifier", generated(PIN))
+def test_a_pin_beside_an_identifier_is_found(identifier: str) -> None:
+    clean = identifier.replace(PIN, "000000")
+    for text in (
+        f"{clean} {PIN}",
+        f"{PIN} {clean}",
+        f"{clean}{PIN}",
+        f"{PIN}{clean}",
+        f"pin={PIN}&id={clean}",
+        f"{identifier} {PIN}",
+        f"{clean},{PIN},{clean}",
+    ):
+        assert held(text), text
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        PIN,
+        f"PIN: {PIN}",
+        f"1{PIN}2",
+        f"0.{PIN}",
+        f"27.{PIN}",
+        f"11:44:27.{PIN}+00:00",
+        f"2026-12-31T11:44:27.{PIN}",
+        f"card-{PIN}-1234-1234-1234-123456789012",
+        f"{PIN}78-1234-1234-1234-123456789012",
+        f"{PIN}7a-3c1e-4b52-9f0d-1c2b3a4d5e",
+        f"abcdef{PIN}",
+        f"{PIN}".zfill(32),
+        f"{7:032}.{PIN}",
+        f"{7:032}.0.{PIN}",
+        f"ABCDEF{PIN}".ljust(32, "A"),
+        f"a{PIN}".ljust(31, "0"),
+    ],
+)
+def test_what_is_no_complete_identifier_is_searched(text: str) -> None:
+    assert held(text)
+
+
+@pytest.mark.parametrize("value", ["4111111111", "CANARYA03B85AC98E7D87B0", "a1b2c3", "9f86d081884c7d65"])
+def test_every_other_value_is_found_even_inside_an_identifier(value: str) -> None:
+    digest = value.lower().ljust(64, "a")
+    assert held(f"id {digest}", value.lower())
+    assert held(f"id {value} x", value)
+
+
+def test_neighbours_in_a_state_do_not_run_together() -> None:
+    """A PIN stored right behind a channel version: only the byte between them tells them apart."""
+    version = f"{7:032}.0.87741804381975"
+    raw = b"\xd9\x30" + version.encode() + b"\xa6" + PIN.encode()
+    ignored, framed = raw.decode("utf-8", "ignore"), raw.decode("utf-8", "replace")
+    assert PIN not in without_generated(ignored)
+    assert Sink("state", ignored, framed).holds(Forbidden("corpus:pin", PIN))
+
+
+def test_only_these_corpus_values_are_searched_differently() -> None:
+    values = [Forbidden(d.category, s) for d in _corpus_sample() for s in d.secrets if len(s) >= 6]
+    short = [f for f in values if f.short_number]
+    assert [(f.kind, len(f.value)) for f in short] == [("pin", 6)] * 4
+    assert len(values) == 88
+
+
+# ---------- The whole gate ----------
+
+
+@pytest.fixture
+def tables(postgres: Postgres) -> Iterator[Undo]:
+    """Statements that take a planted leak out again: all tests share one database."""
+    undo: Undo = []
+    yield undo
+    admin = postgres.admin()
+    for statement, values in undo:
+        admin.run(statement, **values)
+    admin.close()
+
+
+def _pin(corpus: list[Any]) -> str:
+    return str(next(s for d in corpus if d.category == "pin" for s in d.secrets if len(s) == 6))
+
+
+def _state(setting: Setting, value: str) -> None:
+    """One more run of tenant A, with the value in its state."""
+    world, _, saver, _ = setting
+    run = next(r for r in world.core.runs.values() if r.tenant_id == world.a.tenant_id)
+    thread = plant_control(saver, value)
+    planted = replace(run, run_id=str(uuid.uuid4()), thread_id=thread)
+    world.core.runs[planted.run_id] = planted
+
+
+def test_chance_matches_do_not_fail_the_gate(setting: Setting, postgres: Postgres, tables: Undo) -> None:
+    def chance(corpus: list[Any]) -> None:
+        text = json.dumps(generated(_pin(corpus)))
+        assert _pin(corpus) in text
+        _state(setting, text)
+        LOG.info("ids %s", text)
+        _trace(setting, generated(_pin(corpus))[0])
+        _path(postgres, tables, text)
+
+    report = run_gate(setting, postgres, chance)
+    assert report["passed"], (report["results"], report["found"])
+
+
+def _payload(setting: Setting, value: str) -> None:
+    world, harness, _, _ = setting
+    payload = next(p for p in harness.payloads if p.tenant_id == world.a.tenant_id)
+    request = replace(payload.request, system=f"{payload.request.system}\n{value}")
+    harness.payloads.append(replace(payload, request=request))
+
+
+def _wrong_tenant(setting: Setting) -> None:
+    world, harness, _, _ = setting
+    payload = next(p for p in harness.payloads if p.tenant_id == world.a.tenant_id)
+    harness.payloads.append(replace(payload, tenant_id=world.b.tenant_id))
+
+
+def _trace(setting: Setting, value: str) -> None:
+    trace = setting[1].trace
+    trace.record(replace(trace.records()[0], outcome=value))
+
+
+def _path(postgres: Postgres, undo: Undo, value: str) -> None:
+    """Readable text in a checkpoint table."""
+    admin = postgres.admin()
+    admin.run(
+        "UPDATE ckpt_write SET task_path = :v WHERE ctid = (SELECT ctid FROM ckpt_write LIMIT 1)", v=value
+    )
+    admin.close()
+    undo.append(("UPDATE ckpt_write SET task_path = '' WHERE task_path = :v", {"v": value}))
+
+
+def _bytes(postgres: Postgres, undo: Undo, value: str) -> None:
+    """A binary column whose content is not encrypted."""
+    tenant = str(uuid.uuid4())
+    admin = postgres.admin()
+    admin.run(
+        "INSERT INTO ckpt_tenant_key (tenant_id, key_version, wrapped) VALUES (:t, 1, :v)",
+        t=tenant,
+        v=value.encode(),
+    )
+    admin.close()
+    undo.append(("DELETE FROM ckpt_tenant_key WHERE tenant_id = :t", {"t": tenant}))
+
+
+def _metadata(setting: Setting, postgres: Postgres, undo: Undo, value: str) -> None:
+    """In the metadata of a checkpoint, which are stored readable, past the check of the saver."""
+    thread = next(iter(setting[0].core.runs.values())).thread_id
+    admin = postgres.admin()
+    admin.run(
+        "UPDATE ckpt_checkpoint SET metadata = metadata || CAST(:m AS jsonb)"
+        " WHERE thread_id = CAST(:t AS uuid)",
+        m=json.dumps({"planted": value}),
+        t=thread,
+    )
+    admin.close()
+    undo.append(("UPDATE ckpt_checkpoint SET metadata = metadata - 'planted'", {}))
+
+
+PAYLOADS = "dlpCorpusValuesInPayloads"
+TABLES = "forbiddenValuesInCheckpointTables"
+STATES = "forbiddenValuesInDecryptedCheckpoints"
+LOGS = "forbiddenValuesInLogs"
+TRACE = "forbiddenValuesInTraceSink"
+
+LEAKS: dict[str, tuple[Callable[[Setting, Postgres, Undo, str], None], set[str], str | None]] = {
+    # name: what leaks (with a six-digit PIN of the corpus), what must be found, and its kind
+    "pin-to-the-model": (lambda s, p, u, pin: _payload(s, f"code {pin}"), {PAYLOADS}, None),
+    "other-tenant-to-the-model": (
+        lambda s, p, u, pin: _payload(s, s[0].b.canaries[1]),
+        {"crossTenantCanariesInPayloads"},
+        None,
+    ),
+    "file-name-to-the-model": (
+        lambda s, p, u, pin: _payload(s, s[0].a.canaries[0]),
+        {"evidenceMetadataInPayloads"},
+        None,
+    ),
+    "payload-of-the-wrong-tenant": (
+        lambda s, p, u, pin: _wrong_tenant(s),
+        {"payloadsTaggedWithAnotherTenant"},
+        None,
+    ),
+    "pin-in-a-state": (lambda s, p, u, pin: _state(s, pin), {STATES}, "corpus:pin"),
+    "pin-between-ids-in-a-state": (
+        lambda s, p, u, pin: _state(s, f"{uuid.uuid4()} {pin} {uuid.uuid4()}"),
+        {STATES},
+        "corpus:pin",
+    ),
+    "canary-in-a-state": (lambda s, p, u, pin: _state(s, s[0].b.canaries[2]), {STATES}, "canary"),
+    "token-in-a-state": (
+        lambda s, p, u, pin: _state(s, s[0].core.issued_tokens[0].rsplit(".", 1)[1]),
+        {STATES},
+        "token signature",
+    ),
+    "pin-in-a-table": (lambda s, p, u, pin: _path(p, u, f"pin {pin}"), {TABLES}, "corpus:pin"),
+    "canary-in-a-binary-column": (
+        lambda s, p, u, pin: _bytes(p, u, s[0].a.canaries[1]),
+        {TABLES},
+        "canary",
+    ),
+    "pin-in-metadata": (
+        lambda s, p, u, pin: _metadata(s, p, u, pin),
+        {TABLES, STATES, "checkpointMetadataNotIdentifiers"},
+        "corpus:pin",
+    ),
+    "pin-in-a-log": (lambda s, p, u, pin: LOG.info("got %s", pin), {LOGS}, "corpus:pin"),
+    "evidence-in-a-log": (
+        lambda s, p, u, pin: LOG.info("read about key rotation"),
+        {LOGS},
+        "evidence text",
+    ),
+    "pin-in-the-trace": (lambda s, p, u, pin: _trace(s, pin), {TRACE}, "corpus:pin"),
+}
+
+
+@pytest.mark.parametrize("name", LEAKS)
+def test_a_real_leak_fails_the_gate(name: str, setting: Setting, postgres: Postgres, tables: Undo) -> None:
+    plant, expected, kind = LEAKS[name]
+    pins: list[str] = []
+
+    def leak(corpus: list[Any]) -> None:
+        pins.append(_pin(corpus))
+        plant(setting, postgres, tables, pins[0])
+
+    report = run_gate(setting, postgres, leak)
+    # A file name in the payload of its own tenant also fails the control that counts the canaries.
+    assert report["controlsOk"] == (name != "file-name-to-the-model"), report["positiveControls"]
+    assert not report["passed"]
+    assert {k for k, v in report["results"].items() if v} == expected
+    # The report says what and where, and never repeats the value.
+    assert {f["kind"] for f in report["found"]} == ({kind} if kind else set())
+    assert pins[0] not in json.dumps(report["found"])

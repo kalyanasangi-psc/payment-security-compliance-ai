@@ -19,6 +19,16 @@
 | 6 | LLD, OpenAPI skeleton, internal tool contracts, security architecture, threat model (`architecture/LLD.md`, `api/openapi-core.yaml` 58 operations, `api/agent-tools.json` + `INTERNAL_TOOL_CONTRACTS.md` 41 tools, `SECURITY_ARCHITECTURE.md`, `THREAT_MODEL.md` 50 threats) | Done (draft, pending independent security review and Checkpoint B). OpenAPI valid against OAS 3.1 meta-schema (Ajv; `$dynamicRef` neutralised, schema objects compiled strictly: 127/127); 222 refs resolve; no tenant parameters; 82 tool schemas compile; all 28 P12-S60 tools covered. |
 | 7 | RTM, roadmap, estimates, risk register, release gates, dev subagent specs, approval decisions (`requirements/REQUIREMENT_TRACEABILITY_MATRIX.csv` + `.md` 2,490/2,490 statements; `planning/` ROADMAP, ESTIMATES, RISK_REGISTER, RELEASE_GATES, TEST_STRATEGY, CUSTOMER_RESPONSIBILITY_MATRIX, DEV_SUBAGENTS, APPROVAL_DECISIONS) | Done (draft). **Checkpoint B package ready. Independent security review done 2026-11-30: 27 findings (1 Critical, 8 High) all resolved in design (`review/SECURITY_REVIEW.md`): ADR-0028…0030 added, 10 ADRs revised, OpenAPI v0.2 (74 operations), 44 agent tools, FRS v0.3 (193), threat model v0.2 (58 threats); re-validated; the five verify items confirmed against AWS docs and LangGraph source (ADR revisions applied). Ready for Checkpoint B decisions.** |
 
+### Leakage gate: chance matches of short numbers
+
+| Item | Result |
+|---|---|
+| Approved by | The product owner, 2026-12-31, after one failed CI run of A5 |
+| Cause | Four of the 88 corpus values are PINs of six digits. The state of the runs holds about 1,230 different sequences of six digits, all from random identifiers, times, digests and LangGraph's channel versions: a chance match in about one of 200 runs. The failed run itself can no longer prove which value it was, because the gate only counted |
+| Change | Test code only. For numbers of up to eight digits, complete identifiers of four exact formats are left out before the search; what touches one is still found. All other values, places, counts and the limit of zero are as before. The report names kind and place of a finding, never the value. In a real run 0 sequences are left in the states (before: 1,227) and 1 in the tables (199) |
+| Tests | `test_gate_finds_leaks.py`: a PIN placed inside such identifiers in every place passes, and fails with the old search; 14 planted leaks, one at a time through the whole gate, each fail it. Six deliberate faults in the search each turn tests red |
+| A5 | **Closed.** What is left, all low, is backlog item A6 |
+
 ### Chat: values in URL or HTML encoding
 
 | Item | Result |

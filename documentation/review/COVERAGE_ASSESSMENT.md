@@ -116,7 +116,7 @@ The virus scanner, text recognition, the PDF and Office reader, the search, Post
 
 **How the effort is estimated.** M1 to M9 took 17 pull requests in 47 hours, so about 3 hours each, including planning, reviews and waiting for checks. Hours below are pull requests × 3 and mean Claude Code's working time. Groups A, B and E are similar to past work. C, D and F are less certain: nothing has ever run on AWS or been checked by a qualified assessor. Your time, reviewers, licences and outside firms are not included. The older figure of 375–580 person-months in `ESTIMATES.md` describes a human team and stays as it is.
 
-### A. Now: acceptance test, AI measurement, findings of Codex — 5–6 pull requests, about 15–18 h
+### A. Now: acceptance test, AI measurement, findings of Codex — 6–7 pull requests, about 18–21 h
 
 | ID | Work | Pull requests | Needs | Requirements |
 |---|---|---|---|---|
@@ -125,6 +125,7 @@ The virus scanner, text recognition, the PDF and Office reader, the search, Post
 | **A3** | Real AI model: judgement and second opinion are **measured, targets reached**. Left: chat, scope and applicability suggestions, long documents, answer times, cost of a whole assessment | 1 | Your OK for the cost; one run of the present examples costs about $2.50 | NFR-AIQ-02, NFR-AIQ-04, NFR-AIQ-06, NFR-AIQ-09, NFR-AIQ-13, NFR-PERF-04 |
 | **A4** | Fix what the acceptance test finds | 1–2 | Your acceptance test | — |
 | **A5** | **Done.** Full data protection rules for file names, AI texts and reasons in Core; regular anchoring of the audit in the local product; the web check must look at the values of the script and frame headers, and at broken connections; the older messages about a refused pack repeat values of the pack in the operator audit (those of the scope categories no longer do) | 1 | — | ING-04 |
+| **A6** | Left from A5, none of it blocking (all low): a loosely worded PIN in the assistant's own messages; no checksum of an AI tool call refused for prohibited data; findings of a scanner cleaned a second time in Core; a security test that ends incomplete keeps the findings it already has; the web check knows endings of two parts such as `co.uk`; the unreliable `SchedulerSeparationTest` | 1 | — | ING-04, TEST-12 |
 
 ### B. Before a pilot, no AWS needed — 25–37 pull requests, about 75–111 h
 
