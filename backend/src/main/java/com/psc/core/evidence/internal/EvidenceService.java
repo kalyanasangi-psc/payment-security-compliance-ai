@@ -118,7 +118,9 @@ class EvidenceService {
                 "code",
                 "UNKNOWN_REQUIREMENT",
                 "message",
-                "Requirement " + requirementId + " is not assessed in this assessment version"));
+                "Requirement "
+                    + DlpRuleset.packaged().storable(requirementId)
+                    + " is not assessed in this assessment version"));
       }
     }
     if (!unknown.isEmpty()) {
@@ -425,11 +427,11 @@ class EvidenceService {
   }
 
   /**
-   * The display name stored before any content check: log-scrubbing DLP rules applied (a name may
-   * itself carry a PAN or token; DLP before persistence), bounded to the column length.
+   * The display name stored before any content check: all DLP rules applied (a name may itself
+   * carry a PAN or token; DLP before persistence), bounded to the column length.
    */
   static String displayName(String fileName) {
-    String scrubbed = DlpRuleset.packaged().scrub(fileName);
+    String scrubbed = DlpRuleset.packaged().storable(fileName);
     return scrubbed.length() > 255 ? scrubbed.substring(0, 255) : scrubbed;
   }
 

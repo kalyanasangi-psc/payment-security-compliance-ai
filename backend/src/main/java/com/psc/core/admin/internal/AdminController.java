@@ -14,6 +14,7 @@ import com.psc.core.shared.security.OperatorContextHolder;
 import com.psc.core.shared.web.ApiException;
 import com.psc.core.shared.web.Bodies;
 import com.psc.core.shared.web.Cursors;
+import com.psc.core.shared.web.StoredText;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
@@ -163,6 +164,7 @@ class AdminController {
       @RequestHeader(value = "X-Step-Up-Assertion", required = false) String assertion,
       @RequestBody JsonNode raw) {
     Decision body = bodies.bind(raw, Decision.class);
+    StoredText.require(body.rationale()); // before a checksum of it is kept
     return idempotency.execute(
         operator(),
         "adminDecideRequest:" + requestId,
@@ -220,6 +222,10 @@ class AdminController {
       @RequestHeader(value = "X-Step-Up-Assertion", required = false) String assertion,
       @RequestBody JsonNode raw) {
     Advisory body = bodies.bind(raw, Advisory.class);
+    StoredText.require(body.description());
+    if (body.affectedRequirementIds() != null) {
+      body.affectedRequirementIds().forEach(StoredText::require);
+    }
     requirePackRef(packId, packVersion);
     return failureAudited(() ->
         idempotency.execute(

@@ -596,6 +596,10 @@ Compliance managers, security managers, product owners and assessors may open th
 
 The rules `pin.clear` and `cvv.keyword` also find values in sentences ("my PIN is …"), because people now type into a chat. Core applies every rule, not only those for logs, to text a person typed before it is stored (`DlpRuleset.clean`); there a run of 20 or more hexadecimal digits is removed whole. It also looks there for PINs and passwords in looser sentences; these patterns find too much to decide about whole files.
 
+## Note — Rule set and engine 1.2.0 (2026-12-31)
+
+Quoted passwords, passwords in XML and in addresses are found up to 8,192 and 1,024 characters instead of 256 and 128. After a hit the search goes on inside the value, because it can hold the label of the next secret. A secret that goes on in URL escapes, or beyond the longest length of its rule, is replaced to its end. Found by Codex during the review of A5. The version is only recorded with a new assessment and changes no earlier one.
+
 ## Amendment 19 — Origin and versions of evidence (approved 2026-12-29)
 
 Approved with the M6 plan.
@@ -612,3 +616,21 @@ Approved with the M7 plan. Adds to amendment 19.
 - **Origin.** A third way in, besides a person and a collection: a test job. Trust level is always `T3_automated_scanner`. Core announces the file only for a running, still permitted job, and the scanner's checksum has to be the announced one.
 - **Way.** The same scan, parser and DLP as an upload. The report holds findings with place, never the bodies of requests or answers. DLP applies to it as to every file; a report with something prohibited is rejected.
 - **Versions.** The same test on the same target makes the next version of the same evidence. Neither a file nor a collection replaces it.
+
+## Amendment 21 — The same exact rules in Core (approved 2026-12-31)
+
+Approved with the plan for A5. Until then Core checked many texts only with the reduced rules meant for log lines, and some not at all.
+
+- **One check for every stored text.** `DlpRuleset.prohibited` applies every rule with the same exact tests as the evidence service (check digits, card chip data, ISO 8583, tokens, the word "basic" only beside a login), to the text as written, as people see it, and without URL and HTML escapes. One list of examples runs in Java and in Python (`libs/psc-dlp/tests/dlp/examples.json`).
+- **Refused:** reasons, comments, names, texts of the AI and of operators (422, the value is never repeated). **Replaced:** file names and names of connections.
+- **PINs.** Rules for whole files also find a number that merely follows the word "PIN". For texts people type, a PIN is refused when it is given as one ("PIN is …", "PIN: …"). "The PIN policy of 2026" passes.
+- **The chat** stays as strict as before (`DlpRuleset.clean`), and log lines keep their reduced rules.
+- **Names and keys of things** (identity providers, domains, e-mail addresses, the subject of a passkey approval, file types) are checked, too, but a UUID or SHA-256 fingerprint in them passes.
+- **Withheld completely.** Where a value is replaced instead of refused (file names, reports, audit), a text with data whose rule rejects, such as track data or a private key, is replaced as a whole, because the rule may match only a part of it.
+- **No checksum** of a text with prohibited data is kept, because a card number can be found from its checksum by trying.
+- **Audit as the last net.** Both writers of audit details replace what the rules find. Identifiers (UUID) and SHA-256 fingerprints keep their form, because about one in 500 contains digits that pass as a card number by chance.
+- **Refused packs.** The operator audit keeps the kind and number of the problems. The full messages appear only on the operator's screen, without what the rules find.
+- **Texts from before** are not rewritten. A new report shows the replacement instead of the value.
+- **New text fields.** `TextFieldsTest` fails for every field of the contract that could hold a card number and has neither a test with prohibited data nor a stated reason why it needs none.
+
+**Residual.** Rules find what they know. The chat does not resolve URL and HTML escapes, so an encoded card number is stored there (encrypted) until the product owner decides about it. Findings that a scanner reports are cleaned by the DLP stage only, not again by Core. The approval of a new connection keeps, for its short life, the checksum the browser computed over the request, including the name. A PIN in a loose sentence ("I use 4711 as my PIN") passes in reasons and names. A card number inside an identifier in the audit stays; the calls that take texts refuse it before.

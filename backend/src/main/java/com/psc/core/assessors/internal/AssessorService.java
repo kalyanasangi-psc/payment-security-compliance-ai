@@ -257,7 +257,7 @@ class AssessorService implements AssessorStanding {
     if (!statuses.tracks(version.versionId(), requirementId)) {
       throw ApiException.notFound();
     }
-    if (!DlpRuleset.packaged().clean(text).equals(text)) {
+    if (DlpRuleset.packaged().prohibited(text)) {
       throw new ApiException(
           HttpStatus.UNPROCESSABLE_CONTENT,
           "PROHIBITED_CONTENT",

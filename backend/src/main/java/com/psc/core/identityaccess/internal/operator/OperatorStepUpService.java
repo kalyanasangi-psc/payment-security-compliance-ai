@@ -50,6 +50,10 @@ import tools.jackson.databind.json.JsonMapper;
 @Service
 class OperatorStepUpService implements OperatorStepUp {
 
+  /** The names of the standard (WebAuthn, AuthenticatorTransport); a browser could send others. */
+  private static final Set<String> TRANSPORTS =
+      Set.of("usb", "nfc", "ble", "smart-card", "hybrid", "internal");
+
   static final String REGISTER = "adminRegisterWebAuthnCredential";
   private static final int MAX_OPEN = 20;
   private static final Duration TTL = Duration.ofSeconds(120);
@@ -395,7 +399,10 @@ class OperatorStepUpService implements OperatorStepUp {
           authenticator.isFlagBE(),
           authenticator.isFlagBS(),
           attested.getAaguid() == null ? null : attested.getAaguid().getValue(),
-          transports.stream().map(AuthenticatorTransport::getValue).toList(),
+          transports.stream()
+              .map(AuthenticatorTransport::getValue)
+              .filter(TRANSPORTS::contains)
+              .toList(),
           label);
       if (!hasActive) {
         details.put("operatorStatus", firstKey(operator));

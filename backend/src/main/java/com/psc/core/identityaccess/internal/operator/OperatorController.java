@@ -7,6 +7,7 @@ import com.psc.core.shared.security.OperatorContextHolder;
 import com.psc.core.shared.security.OperatorRole;
 import com.psc.core.shared.web.ApiException;
 import com.psc.core.shared.web.Bodies;
+import com.psc.core.shared.web.StoredText;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
@@ -88,6 +89,8 @@ class OperatorController {
   public ResponseEntity<Object> adminCreateStepUpChallenge(
       @RequestHeader("Idempotency-Key") UUID key, @RequestBody JsonNode raw) {
     ChallengeRequest body = bodies.bind(raw, ChallengeRequest.class);
+    StoredText.requireDetail(body.resourceType());
+    StoredText.requireDetail(body.resourceId());
     return idempotency.execute(
         operatorId(),
         "adminCreateStepUpChallenge",
@@ -119,6 +122,7 @@ class OperatorController {
       @RequestBody JsonNode raw,
       @RequestHeader(value = "X-Step-Up-Assertion", required = false) String assertion) {
     Registration body = bodies.bind(raw, Registration.class);
+    StoredText.require(body.label());
     return idempotency.execute(
         operatorId(),
         "adminRegisterWebAuthnCredential",

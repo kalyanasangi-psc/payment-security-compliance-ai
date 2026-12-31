@@ -498,6 +498,236 @@ class AdminOperationsTest extends IntegrationTest {
   }
 
   @Test
+  void nothingOperatorsTypeKeepsCardDataOrSecrets() throws Exception {
+    Operator all =
+        Operators.signIn(
+            adminPort(),
+            Operators.PACK_OPERATORS,
+            Operators.TENANT_OPERATORS,
+            Operators.PLATFORM_ADMINS);
+    Operator pending =
+        Operators.signInPending(adminPort(), "pending-" + suffix, Operators.PACK_OPERATORS);
+    String card = "4111 1111 " + "1111 1111";
+    String password = "Winter" + suffix + "2027!";
+    for (String text : List.of("Seen " + card, "The password is " + password)) {
+      Map<String, Object> tenant = new java.util.LinkedHashMap<>();
+      tenant.put("name", "Company");
+      tenant.put("geography", "eu");
+      tenant.put("idp", Map.of("issuer", Containers.issuer(), "idpKey", "text-" + suffix));
+      tenant.put("verifiedDomains", List.of("text-" + suffix + ".test"));
+      tenant.put("domainEvidence", "DNS TXT record");
+      tenant.put("firstAdminEmail", "first@text-" + suffix + ".test");
+      for (String field : List.of("name", "domainEvidence")) {
+        Map<String, Object> changed = new java.util.LinkedHashMap<>(tenant);
+        changed.put(field, text);
+        notKept(
+            stepUpPost(
+                all,
+                "/api/v1/admin/tenants",
+                "adminProvisionTenant",
+                "admin_request",
+                "new",
+                json(changed)));
+      }
+      String id = UUID.randomUUID().toString();
+      notKept(
+          stepUpPost(
+              all,
+              "/api/v1/admin/tenants/" + id + "/idp-domains",
+              "adminRequestIdpDomainsChange",
+              "tenant",
+              id,
+              json(
+                  Map.of(
+                      "idpKey",
+                      "x",
+                      "verifiedDomains",
+                      List.of("new-" + suffix + ".test"),
+                      "domainEvidence",
+                      text))));
+      notKept(
+          stepUpPost(
+              all,
+              "/api/v1/admin/operators/" + pending.id() + "/credential-resets",
+              "adminRequestOperatorCredentialReset",
+              "platform_operator",
+              pending.id().toString(),
+              json(Map.of("reason", text))));
+      notKept(
+          stepUpPost(
+              pending,
+              "/api/v1/admin/me/activation-requests",
+              "adminRequestActivation",
+              "platform_operator",
+              pending.id().toString(),
+              json(Map.of("reason", text))));
+      notKept(
+          stepUpPost(
+              all,
+              "/api/v1/admin/requests/" + id + "/decision",
+              "adminDecideRequest",
+              "admin_request",
+              id,
+              json(Map.of("decision", "reject", "rationale", text))));
+      for (String action : List.of("withdraw-requests", "advisories")) {
+        notKept(
+            stepUpPost(
+                all,
+                "/api/v1/admin/packs/some-pack/versions/1.0.0/" + action,
+                "advisories".equals(action)
+                    ? "adminRaisePackAdvisory"
+                    : "adminRequestPackWithdrawal",
+                "pack_version",
+                "some-pack@1.0.0",
+                "advisories".equals(action)
+                    ? json(Map.of("severity", "high", "description", text))
+                    : json(Map.of("reason", text))));
+      }
+      String person = UUID.randomUUID().toString();
+      for (String field : List.of("qualification", "evidenceNote")) {
+        Map<String, Object> changed = new java.util.LinkedHashMap<>();
+        changed.put("userId", person);
+        changed.put("packId", "some-pack");
+        changed.put("qualification", "Sample qualified assessor");
+        changed.put("sample", true);
+        changed.put("verifiedUntil", java.time.LocalDate.now().plusDays(90).toString());
+        changed.put("evidenceNote", "Invented for this test");
+        changed.put(field, text);
+        notKept(
+            stepUpPost(
+                all,
+                "/api/v1/admin/assessor-verifications",
+                "adminRecordAssessorVerification",
+                "app_user",
+                person,
+                json(changed)));
+      }
+      notKept(
+          stepUpPost(
+              all,
+              "/api/v1/admin/assessor-verifications/" + id + "/withdrawal",
+              "adminWithdrawAssessorVerification",
+              "assessor_qualification",
+              id,
+              json(Map.of("reason", text))));
+      notKept(
+          all.browser()
+              .post(
+                  "/api/v1/admin/me/webauthn/credentials",
+                  json(
+                      Map.of("registrationId", id, "label", text, "credential", Map.of("id", "x"))),
+                  Map.of()));
+    }
+    String number = "41111111" + "11111111";
+    Map<String, Object> company = new java.util.LinkedHashMap<>();
+    company.put("name", "Company");
+    company.put("geography", "eu");
+    company.put("idp", Map.of("issuer", Containers.issuer(), "idpKey", "form-" + suffix));
+    company.put("verifiedDomains", List.of("form-" + suffix + ".test"));
+    company.put("domainEvidence", "DNS TXT record");
+    company.put("firstAdminEmail", "first@form-" + suffix + ".test");
+    Map<String, Object> wrong = new java.util.LinkedHashMap<>();
+    wrong.put("verifiedDomains", List.of(number + ".example.com"));
+    wrong.put("firstAdminEmail", number + "@form-" + suffix + ".test");
+    for (var one : wrong.entrySet()) {
+      Map<String, Object> changed = new java.util.LinkedHashMap<>(company);
+      changed.put(one.getKey(), one.getValue());
+      notKept(provision(all, changed));
+    }
+    for (Map<String, String> idp :
+        List.of(
+            Map.of("issuer", Containers.issuer(), "idpKey", number),
+            Map.of("issuer", "https://idp.example.test/" + number, "idpKey", "x"))) {
+      Map<String, Object> changed = new java.util.LinkedHashMap<>(company);
+      changed.put("idp", idp);
+      notKept(provision(all, changed));
+    }
+    String tenantId = UUID.randomUUID().toString();
+    for (Map<String, Object> change :
+        List.<Map<String, Object>>of(
+            Map.of(
+                "idpKey",
+                number,
+                "verifiedDomains",
+                List.of("a.test"),
+                "domainEvidence",
+                "DNS record"),
+            Map.of(
+                "idpKey",
+                "x",
+                "verifiedDomains",
+                List.of(number + ".test"),
+                "domainEvidence",
+                "DNS record"))) {
+      notKept(
+          stepUpPost(
+              all,
+              "/api/v1/admin/tenants/" + tenantId + "/idp-domains",
+              "adminRequestIdpDomainsChange",
+              "tenant",
+              tenantId,
+              json(change)));
+    }
+    notKept(
+        stepUpPost(
+            all,
+            "/api/v1/admin/packs/some-pack/versions/1.0.0/advisories",
+            "adminRaisePackAdvisory",
+            "pack_version",
+            "some-pack@1.0.0",
+            json(
+                Map.of(
+                    "severity",
+                    "high",
+                    "description",
+                    "Wrong rule",
+                    "affectedRequirementIds",
+                    List.of("SDS-1.1", number)))));
+    for (List<String> subject : List.of(List.of("tenant", number), List.of(number, "new"))) {
+      notKept(
+          all.browser()
+              .post(
+                  "/api/v1/admin/me/step-up-challenges",
+                  json(
+                      Map.of(
+                          "action",
+                          "adminProvisionTenant",
+                          "resourceType",
+                          subject.get(0),
+                          "resourceId",
+                          subject.get(1),
+                          "resourceDigest",
+                          "0".repeat(64))),
+                  Map.of()));
+    }
+    for (String table : List.of("platform_audit_event", "admin_request", "pack_advisory")) {
+      assertThat(
+              Fixtures.count(
+                  "SELECT count(*) FROM psc."
+                      + table
+                      + " t WHERE t::text LIKE '%Seen 4111%' OR t::text LIKE '%4111111111111111%' OR t::text LIKE ?",
+                  "%" + password + "%"))
+          .as(table)
+          .isZero();
+    }
+  }
+
+  private HttpResponse<String> provision(Operator by, Map<String, Object> company) {
+    return stepUpPost(
+        by, "/api/v1/admin/tenants", "adminProvisionTenant", "admin_request", "new", json(company));
+  }
+
+  private static String json(Map<String, ?> body) {
+    return Passkey.json().writeValueAsString(body);
+  }
+
+  private static void notKept(HttpResponse<String> response) {
+    assertThat(response.statusCode()).as(response.body()).isEqualTo(422);
+    assertThat(code(response)).isIn("PROHIBITED_CONTENT", "TEXT_PROHIBITED_DATA");
+    assertThat(response.body()).doesNotContain("4111").doesNotContain("Winter");
+  }
+
+  @Test
   void anOperatorsKeysAreResetOnlyByTwoOtherPlatformAdmins() {
     Operator target = Operators.signIn(adminPort(), Operators.PACK_OPERATORS);
     Operator p1 = Operators.signIn(adminPort(), Operators.PLATFORM_ADMINS);

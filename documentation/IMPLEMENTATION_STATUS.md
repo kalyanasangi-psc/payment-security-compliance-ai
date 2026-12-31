@@ -19,6 +19,35 @@
 | 6 | LLD, OpenAPI skeleton, internal tool contracts, security architecture, threat model (`architecture/LLD.md`, `api/openapi-core.yaml` 58 operations, `api/agent-tools.json` + `INTERNAL_TOOL_CONTRACTS.md` 41 tools, `SECURITY_ARCHITECTURE.md`, `THREAT_MODEL.md` 50 threats) | Done (draft, pending independent security review and Checkpoint B). OpenAPI valid against OAS 3.1 meta-schema (Ajv; `$dynamicRef` neutralised, schema objects compiled strictly: 127/127); 222 refs resolve; no tenant parameters; 82 tool schemas compile; all 28 P12-S60 tools covered. |
 | 7 | RTM, roadmap, estimates, risk register, release gates, dev subagent specs, approval decisions (`requirements/REQUIREMENT_TRACEABILITY_MATRIX.csv` + `.md` 2,490/2,490 statements; `planning/` ROADMAP, ESTIMATES, RISK_REGISTER, RELEASE_GATES, TEST_STRATEGY, CUSTOMER_RESPONSIBILITY_MATRIX, DEV_SUBAGENTS, APPROVAL_DECISIONS) | Done (draft). **Checkpoint B package ready. Independent security review done 2026-11-30: 27 findings (1 Critical, 8 High) all resolved in design (`review/SECURITY_REVIEW.md`): ADR-0028…0030 added, 10 ADRs revised, OpenAPI v0.2 (74 operations), 44 agent tools, FRS v0.3 (193), threat model v0.2 (58 threats); re-validated; the five verify items confirmed against AWS docs and LangGraph source (ADR revisions applied). Ready for Checkpoint B decisions.** |
 
+### A5 — gaps in data protection closed
+
+| Item | Result |
+|---|---|
+| Approved by | The product owner, 2026-12-31 (plan). FR-ING-04 is now met locally |
+| Texts | Core checks every stored text with the same exact rules as the evidence service (ADR-0010 amendment 21). Unchecked until now, found on the way: names of companies' organisations, products and environments, of new companies and of operators' passkeys; reasons and references when a passkey is reset; the text of a warning about a pack |
+| Interface | 15 calls name the refusal 422, which the contract did not say before. `TextFieldsTest` fails for a new text field without a check |
+| Audit | Its two writers replace what callers overlook. The entry about a refused pack holds kinds and numbers only |
+| Local seals | `make local` seals the audit every five minutes; `make local-audit` checks it (ADR-0017 amendment 7) |
+| Web check 1.1.0 | Several headers of one name; only values that protect; the complete list of weak ciphers; a broken connection or an error is "not checked", never "refused"; no statement about cookies if none is set. Earlier results keep their version |
+| Security review | No critical, two high: a made-up redaction mark hid a card number, and several fields listed as harmless were stored unchecked. Both fixed, as were the seven medium findings except one, which needs a decision: the chat does not resolve URL and HTML escapes. Of the eight low ones seven fixed; Core does not clean the findings of a scanner a second time |
+| Codex, first round | Three findings, all fixed: encoded values in the audit, errors read as refusals, separate rules for script elements and attributes |
+| Second round, both reviews | Nothing critical or high. Fixed: values between encoded control characters or with "+" for blanks, all character names of HTML 5, empty nonces, TLS answers in pieces, a claim or number spread over several list entries, values of SameSite |
+| Codex, third round | Three findings, all fixed: a text with track data or a private key is now withheld completely instead of losing only the part the rule matches; an answer that breaks off is no refusal |
+| Codex, fourth round | Three findings, all fixed: a secret longer than its pattern goes as a whole, in both programs; a TLS finding stays when a later question has no answer; an invalid HSTS header does not count |
+| Codex, fifth round | Two findings, both fixed: the version above, and TLS answers whose parts do not fit |
+| Codex, sixth round | Three findings. Fixed: a secret visible only when decoded withholds the whole text; several content policies count together. Not changed: "PIN 2026" stays allowed in reasons, as approved in the plan |
+| Codex, seventh round | Three findings, all fixed. Core now looks for everything in the same text and replaces overlapping hits together, as the evidence service does |
+| Codex, eighth round | Three findings, all fixed: a token that goes on in escapes; quoted secrets over 256 characters (rule set and engine 1.2.0); an old TLS version with a cipher nobody offered |
+| Codex, ninth round | Two findings, both fixed: a card number spread over the lines of a list in a report; text behind a complete long secret stays |
+| Codex, tenth round | Two findings, both fixed: "PIN changed to ..." counts as given; a question that was not delivered is no refusal |
+| Codex, eleventh round | Two findings. Fixed: the web check also offers Ed25519 and other modern signatures. Not changed, again: "PIN 2026" in reasons (see sixth round) |
+| Found by CI | An e-mail address with a random identifier was refused if its digits looked like a card number by chance (1 in 570). Fixed: identifiers pass there, too, and a test holds one such case |
+| Known limit | The web check does not know endings of two parts: `*.co.uk` counts as one website |
+| No change of | Database structure, stored texts, finished reports, rights, dependencies |
+| Database | V42 changes one row of the tool catalogue: the version of the web check. The approved plan said "no database change"; without this row the test service would refuse every result of 1.1.0. For the product owner to confirm with the merge |
+| Known | A test that is not complete is blocked as a whole, so its findings are not kept (as before A5; backlog) |
+| Before | PR #110 (documents) merged as `0145c49`; CI on `main` green |
+
 ### A1 — scope categories come from the standard
 
 | Item | Result |
@@ -35,7 +64,7 @@
 | Checked and merged | `make ci` locally and on GitHub; `make local-check` with a temporary database (236 checks, none failed), both on the merged commit `3122ed2`. The local product's own data were the same before and after. Merged as `b3edab0` (PR #109) on 2026-12-31 with the owner's authorization |
 | CI after the merge | Stopped at two vulnerabilities published that day in `ws`, part of the diagram tool and not of the product. PR #111 updated it; CI on `main` is green again (`0c40cf8`) |
 | Limits | Shown with invented standards only. For a pack version without a category for exclusions (`sds-1` 0.7.0) the AI proposes none; people can |
-| **Next** | A5, or what the acceptance test finds (A4). M8 (AWS) stays paused |
+| **Next** | What the acceptance test finds (A4), or B1. M8 (AWS) stays paused |
 
 ### Architecture conformance matrix (AITM)
 

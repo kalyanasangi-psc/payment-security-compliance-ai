@@ -268,6 +268,14 @@ class SecurityTestPlanTest extends SecurityTestFlow {
             block(world.manager, "SDS-T-TLS", BLOCK.replace("The site", "We are certified, it"))
                 .statusCode())
         .isEqualTo(422);
+    assertThat(
+            code(
+                block(
+                    world.manager,
+                    "SDS-T-TLS",
+                    BLOCK.replace("The site", "4111 1111 " + "1111 1111, it")),
+                422))
+        .isEqualTo("TEXT_PROHIBITED_DATA");
     JsonNode blocked = ok(block(world.manager, "SDS-T-TLS", BLOCK));
     OpenApiSchemas.assertValid("RequiredTest", blocked);
     assertThat(blocked.path("state").asString()).isEqualTo("blocked");
@@ -533,6 +541,21 @@ class SecurityTestPlanTest extends SecurityTestFlow {
                 .asInt())
         .isEqualTo(1);
     assertThat(state(held)).isEqualTo("revoked");
+  }
+
+  @Test
+  void theReasonOfAnEmergencyStopLeavesNoChecksumOfACardNumber() {
+    ok(
+        security
+            .browser()
+            .post("/api/v1/testing/emergency-stop", "{\"reason\":\"41111111" + "11111111\"}"));
+    assertThat(
+            Fixtures.text(
+                "SELECT details::text FROM psc.audit_event WHERE tenant_id = ?"
+                    + " AND action = 'emergencyStopTenantTesting'",
+                world.tenant.id()))
+        .contains("withheld")
+        .doesNotContain("reasonSha256", "reasonLength", "4111");
   }
 
   @Test

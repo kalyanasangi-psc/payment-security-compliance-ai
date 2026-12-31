@@ -16,6 +16,7 @@ import com.psc.core.shared.security.TenantContext;
 import com.psc.core.shared.security.TenantContextHolder;
 import com.psc.core.shared.web.ApiException;
 import com.psc.core.shared.web.Bodies;
+import com.psc.core.shared.web.StoredText;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
@@ -98,6 +99,7 @@ class RecoveryController {
   @Authz("requestStepUpRecovery")
   @Transactional
   public ResponseEntity<RecoveryView> request(@Valid @RequestBody RecoveryRequestBody body) {
+    StoredText.require(body.reason());
     TenantContext context = TenantContextHolder.require();
     UUID userId = context.userId().orElseThrow(ApiException::unauthorized);
     boolean home =
@@ -154,6 +156,7 @@ class RecoveryController {
       @RequestHeader(value = "X-Step-Up-Assertion", required = false) String stepUp) {
     Scopes.requireTenantWide();
     Decision decision = bodies.bind(raw, Decision.class);
+    StoredText.require(decision.outOfBandVerification().reference());
     UUID admin = TenantContextHolder.require().userId().orElseThrow(ApiException::unauthorized);
     Request request = recoveries.byId(recoveryRequestId).orElseThrow(ApiException::notFound);
     if (request.userId().equals(admin)) {

@@ -16,6 +16,7 @@ import com.psc.core.shared.security.Scopes;
 import com.psc.core.shared.security.TenantContextHolder;
 import com.psc.core.shared.web.ApiException;
 import com.psc.core.shared.web.CorrelationId;
+import com.psc.core.shared.web.StoredText;
 import com.psc.core.tenancy.ProductDirectory;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Email;
@@ -125,6 +126,7 @@ class MembershipGrants {
   Map<String, Object> grant(Grant grant, JsonNode raw, String stepUp) {
     Scopes.requireTenantWide();
     UUID admin = currentUser();
+    StoredText.requireDetail(grant.email());
     String email = grant.email().toLowerCase(Locale.ROOT);
     if (identities.currentUserEmail(admin).map(email::equals).orElse(false)) {
       throw ApiException.forbidden("SELF_GRANT", "You cannot grant a membership to yourself");

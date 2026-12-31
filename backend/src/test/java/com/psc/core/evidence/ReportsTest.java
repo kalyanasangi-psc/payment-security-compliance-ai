@@ -9,6 +9,7 @@ import static com.psc.core.support.AssessmentWorld.requirement;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import com.psc.core.shared.dlp.DlpRuleset;
 import com.psc.core.support.AssessmentWorld;
 import com.psc.core.support.AssessmentWorld.Actor;
 import com.psc.core.support.Fixtures;
@@ -505,6 +506,65 @@ class ReportsTest extends IntegrationTest {
     JsonNode detail = get(world.owner, make(world.manager, "scope_assessment"));
     assertThat(value(detail.path("content").path("about"), "assessment"))
         .startsWith("[Name not shown");
+  }
+
+  /** Past the triggers, which keep a measure from being rewritten like this. */
+  private void overwrite(String assignment) throws SQLException {
+    try (Connection c = Fixtures.superuser();
+        Statement sql = c.createStatement()) {
+      sql.execute("SET session_replication_role = replica");
+      assertThat(
+              sql.executeUpdate(
+                  "UPDATE psc.remediation SET "
+                      + assignment
+                      + " WHERE assessment_id = '"
+                      + assessmentId
+                      + "'"))
+          .isEqualTo(1);
+    }
+  }
+
+  @Test
+  void theLinesOfAListAreNotReadAsOneNumber() throws Exception {
+    applicable();
+    conclude("finding", "not_satisfied", read(false), "The key review is missing");
+    // Together their digits pass the test of a card number; each is an ordinary address.
+    List<String> parts = List.of("192.168.10.21", "192.168.10.22", "192.168.10.23");
+    assertThat(DlpRuleset.packaged().prohibited(String.join("\n", parts))).isTrue();
+    measure("Rotate the keys");
+    overwrite("affected_components = string_to_array('" + String.join(",", parts) + "', ',')");
+    String id = make(world.manager, "compliance_gap_assessment");
+    assertThat(value(finding(get(world.owner, id), REQ).path("fields"), "affected_components"))
+        .isEqualTo(String.join("\n", parts));
+    // A claim spread over the lines of an old list is still none the report may make.
+    overwrite("affected_components = ARRAY['PCI', 'certified']");
+    id = make(world.manager, "compliance_gap_assessment");
+    assertThat(value(finding(get(world.owner, id), REQ).path("fields"), "affected_components"))
+        .doesNotContain("certified");
+    overwrite("affected_components = ARRAY['db 41111111', '11111111']");
+    id = make(world.manager, "compliance_gap_assessment");
+    assertThat(value(finding(get(world.owner, id), REQ).path("fields"), "affected_components"))
+        .doesNotContain("1111");
+  }
+
+  /**
+   * Written before the stricter rules (A5): stays readable, and a new report leaves the value out.
+   */
+  @Test
+  void anOldTextWithCardDataDoesNotStopANewReport() throws Exception {
+    applicable();
+    conclude("finding", "not_satisfied", read(false), "The key review is missing");
+    measure("Rotate the keys");
+    String card = "4111 1111 " + "1111 1111";
+    overwrite("recommendation = 'Rotate, see " + card + " soon'");
+    assertThat(
+            ok(world.manager.browser().get("/api/v1/assessments/" + assessmentId + "/remediations"))
+                .toString())
+        .contains("Rotate, see");
+    String id = make(world.manager, "compliance_gap_assessment");
+    assertThat(value(finding(get(world.owner, id), REQ).path("fields"), "recommendation"))
+        .contains("Rotate, see [REDACTED:pan] soon");
+    assertThat(pdf(file(world.owner, id, "pdf"))).doesNotContain(card);
   }
 
   // ---------- Who ----------

@@ -29,7 +29,6 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
-import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.TreeSet;
@@ -81,7 +80,7 @@ class AdminRequests {
 
   /** Fields an operator types freely; checksums and names are checked by their own rules. */
   private static final List<String> FREE_TEXT =
-      List.of("qualification", "evidenceNote", "domainEvidence", "reason");
+      List.of("name", "qualification", "evidenceNote", "domainEvidence", "reason");
 
   private static final int MAX_QUALIFIED_YEARS = 3;
 
@@ -128,7 +127,7 @@ class AdminRequests {
     // Any pending operator may ask for its own activation; other kinds need the kind's role.
     OperatorContext op =
         kind == Kind.OPERATOR_ACTIVATION ? OperatorContextHolder.require() : requireRole(kind);
-    requireClean(FREE_TEXT.stream().map(fields::get).filter(Objects::nonNull).toList());
+    fields.forEach(AdminRequests::requireClean);
     validate(kind, fields, op);
     Map<String, Object> payload = new LinkedHashMap<>(fields);
     payload.put(REQUESTER_IDS, new ArrayList<>(new TreeSet<>(op.identities())));
@@ -215,10 +214,25 @@ class AdminRequests {
     return identities.stream().anyMatch(i -> i.startsWith("email:"));
   }
 
+  /** Every text of a request, however deep; identifiers and checksums may be in the others. */
+  private static void requireClean(String field, Object value) {
+    switch (value) {
+      case Map<?, ?> many -> many.forEach((name, one) -> requireClean(name.toString(), one));
+      case Collection<?> many -> many.forEach(one -> requireClean(field, one));
+      case String text when !FREE_TEXT.contains(field) -> {
+        if (DlpRuleset.packaged().prohibitedDetail(text)) {
+          throw refused("PROHIBITED_CONTENT", "The text contains data that must not be stored");
+        }
+      }
+      case String text -> requireClean(List.of(text));
+      case null, default -> {}
+    }
+  }
+
   /** What operators type is stored for good, so card data and secrets are refused before. */
   private static void requireClean(Collection<?> values) {
     for (Object value : values) {
-      if (value instanceof String text && !DlpRuleset.packaged().clean(text).equals(text)) {
+      if (value instanceof String text && DlpRuleset.packaged().prohibited(text)) {
         throw refused("PROHIBITED_CONTENT", "The text contains data that must not be stored");
       }
     }

@@ -26,7 +26,7 @@ _LOG = logging.getLogger(__name__)
 _MAX_PASSES = 3
 # The engine's own version (the rule set is versioned separately). 1.1.0 (increment 1.5d): seam
 # scanning across ordered parts (``scan_seams``) and the CSV row pass in ``scan_structured``.
-ENGINE_VERSION = "1.1.0"
+ENGINE_VERSION = "1.2.0"
 # Characters taken from each side of a seam: longer than the longest PAN the rule set accepts
 # (19 digits with up to 4 separators between each, 19 + 18 * 4 = 91 characters).
 SEAM_CHARS = 96
@@ -102,6 +102,11 @@ def _find(text: str, ruleset: Ruleset, limits: Limits) -> list[Finding]:
                 act = _act_span(rule, match, span)
                 if act is None:
                     continue
+                if rule.validator not in _NUMBERS:
+                    if act[1] >= match.end():  # else the rule itself saw the end, such as a quote
+                        act = _secret_span(target, act)
+                    # A value can hold the label of the next one: "password=a&x=password=...".
+                    position = max(match.start() + 1, act[0])
                 start, end = normalised.span(*act)
                 findings.append(Finding(rule.id, rule.category, rule.action, start, end))
                 if len(findings) > limits.max_findings:
@@ -134,9 +139,33 @@ def _act_span(rule: Rule, match: re.Match[str], validated: Span) -> Span | None:
     return None
 
 
+_CONTROL = re.compile(r"[\x00-\x08\x0e-\x1f\x7f-\x84\x86-\x9f]")
+
+
+# The patterns have a longest length. Where a secret at least this long goes on behind it, nobody knows its
+# end: the rest of the line goes, too. At a sign that ends a secret, such as a comma, it is complete.
+_LONG_SECRET = 128
+_SECRET_ENDS = frozenset(" \t\r\n\"',;&<>()[]{}")
+_NUMBERS = frozenset({"pan", "track_pan", "iso8583", "emv_tlv"})
+
+
+_ESCAPE = re.compile(r"%[0-9A-Fa-f]{2}")
+
+
+def _secret_span(text: str, span: Span) -> Span:
+    start, end = span
+    if _ESCAPE.match(text, end):  # the secret goes on in URL escapes, which its pattern does not know
+        while end < len(text) and text[end] not in _SECRET_ENDS:
+            end += 1
+    if end - start < _LONG_SECRET or end == len(text) or text[end] in _SECRET_ENDS:
+        return start, end
+    line = text.find("\n", end)
+    return start, len(text) if line < 0 else line
+
+
 def _decoded(text: str) -> str | None:
     """The text with URL escapes and HTML character references decoded, if that changes it."""
-    if "%" not in text and "&" not in text:
+    if not any(sign in text for sign in "%&+"):
         return None
     decoded = text
     for _ in range(3):  # nested encodings (%2520, &#37;34) up to three layers
@@ -144,6 +173,7 @@ def _decoded(text: str) -> str | None:
         if step == decoded:
             break
         decoded = step
+    decoded = _CONTROL.sub("", decoded)  # what an escape stands for can be invisible
     return decoded if decoded != text else None
 
 

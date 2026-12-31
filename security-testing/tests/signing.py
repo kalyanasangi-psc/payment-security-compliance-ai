@@ -57,7 +57,7 @@ def job_claims(**change: Any) -> dict[str, Any]:  # noqa: ANN401
         "authzDocSha256": "b" * 64,
         "testId": "SDS-T-TLS",
         "toolId": "psc-web-check",
-        "toolVersion": "psc-web-check-1.0.0",
+        "toolVersion": "psc-web-check-1.1.0",
         "imageDigest": "sha256:" + "c" * 64,
         "profileId": "tls-default",
         "targets": [{"kind": "l7_host", "host": "practice.psc.test", "ports": [8443], "proofId": OTHER}],

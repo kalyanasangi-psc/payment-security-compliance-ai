@@ -548,6 +548,14 @@ class CollectionTest extends CollectionHttpTest {
     body.put("resource", "folder");
     body.put("baseUrl", "https://jenkins.example.test/4111111111111111");
     assertThat(code(connect(security, body.toString()), 400)).isEqualTo("INVALID_REQUEST");
+    // The name is only for people: it is kept without the value.
+    ObjectNode named = (ObjectNode) Passkey.json().readTree(connectionBody());
+    named.put("name", "Build 4111 1111 1111 1111 password=Winter" + "2027!");
+    HttpResponse<String> kept = connect(security, named.toString());
+    assertThat(kept.statusCode()).as(kept.body()).isEqualTo(201);
+    assertThat(kept.body())
+        .contains("[REDACTED:pan]", "[REDACTED:password]")
+        .doesNotContain("4111", "Winter");
   }
 
   /** Results of an earlier version of the assessment keep the evidence they rest on. */

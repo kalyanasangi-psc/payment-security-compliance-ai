@@ -1,6 +1,6 @@
 {
   "schema": "psc-dlp-ruleset/1",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "description": "Versioned DLP recogniser set (ADR-0010 amendment 1). One definition for every unit: the Python engine applies all rules; Core log scrubbing applies the rules marked logScrub. Patterns use the subset shared by Python re and java.util.regex, with bounded quantifiers only.",
   "rules": [
     {
@@ -147,7 +147,7 @@
       "id": "secret.password-field",
       "category": "password",
       "action": "redact",
-      "pattern": "(?i)(?<![A-Za-z0-9_.-])[A-Za-z0-9_.-]{0,128}?(?:password|passwd|pwd|passphrase|pass|secret|credentials?)(?:[_.-][A-Za-z0-9_.-]{0,40}|(?-i:[A-Z])[A-Za-z0-9_.-]{0,40})?[\"']?[ \\t]{0,4}[:=][ \\t]{0,4}(?:\"([^\"\\r\\n]{1,256})\"|'([^'\\r\\n]{1,256})'|([^\\s\"',;<>]{1,256}))",
+      "pattern": "(?i)(?<![A-Za-z0-9_.-])[A-Za-z0-9_.-]{0,128}?(?:password|passwd|pwd|passphrase|pass|secret|credentials?)(?:[_.-][A-Za-z0-9_.-]{0,40}|(?-i:[A-Z])[A-Za-z0-9_.-]{0,40})?[\"']?[ \\t]{0,4}[:=][ \\t]{0,4}(?:\"([^\"\\r\\n]{1,8192})\"|'([^'\\r\\n]{1,8192})'|([^\\s\"',;<>]{1,256}))",
       "group": [
         1,
         2,
@@ -159,7 +159,7 @@
       "id": "secret.password-xml",
       "category": "password",
       "action": "redact",
-      "pattern": "(?i)<(?:[A-Za-z0-9_.-]{0,128}?)(?:password|passwd|pwd|passphrase|secret)>([^<]{1,256})</",
+      "pattern": "(?i)<(?:[A-Za-z0-9_.-]{0,128}?)(?:password|passwd|pwd|passphrase|secret)>([^<]{1,8192})</",
       "group": 1,
       "logScrub": true
     },
@@ -167,7 +167,7 @@
       "id": "secret.url-credentials",
       "category": "password",
       "action": "redact",
-      "pattern": "(?i)\\b[a-z][a-z0-9+.-]{1,15}://[^\\s:/@]{1,64}:([^\\s@/]{1,128})@",
+      "pattern": "(?i)\\b[a-z][a-z0-9+.-]{1,15}://[^\\s:/@]{1,64}:([^\\s@/]{1,1024})@",
       "group": 1,
       "logScrub": true
     },

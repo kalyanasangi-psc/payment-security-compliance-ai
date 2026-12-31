@@ -2,6 +2,7 @@ package com.psc.core.identityaccess.internal.stepup;
 
 import com.psc.core.shared.persistence.Idempotency;
 import com.psc.core.shared.security.Authz;
+import com.psc.core.shared.web.StoredText;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Pattern;
@@ -39,6 +40,8 @@ class StepUpController {
   @Transactional
   public ResponseEntity<Object> create(
       @RequestHeader("Idempotency-Key") UUID key, @Valid @RequestBody ChallengeRequest body) {
+    StoredText.requireDetail(body.resourceType());
+    StoredText.requireDetail(body.resourceId());
     return idempotency.execute(
         "createStepUpChallenge",
         key,

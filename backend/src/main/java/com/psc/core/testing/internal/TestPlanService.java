@@ -274,7 +274,7 @@ class TestPlanService {
           testId,
           need.test().definition().requirementIds(),
           code,
-          DlpRuleset.packaged().clean(reason.strip()),
+          reason.strip(),
           me());
       // Whoever permitted the plan did so with this test in it.
       store
@@ -779,7 +779,10 @@ class TestPlanService {
     Map<String, String> details = new HashMap<>();
     details.put("ended", Integer.toString(ended));
     details.put("left", Integer.toString(left));
-    if (reason != null && !reason.isBlank()) {
+    // The checksum of a card number is as good as the number: everybody can try them all.
+    if (reason != null && DlpRuleset.packaged().prohibited(reason)) {
+      details.put("reason", "withheld");
+    } else if (reason != null && !reason.isBlank()) {
       details.put("reasonSha256", sha256(reason));
       details.put("reasonLength", Integer.toString(reason.length()));
     }

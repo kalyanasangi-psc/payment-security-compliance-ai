@@ -621,6 +621,13 @@ class RemediationTest extends IntegrationTest {
     Map<String, Object> body = plan(contributor);
     body.put("affectedComponents", List.of("db " + card));
     assertThat(code(create(world.manager, body))).isEqualTo("TEXT_PROHIBITED_DATA");
+    // Nor in pieces over several entries; addresses are no pieces of a number.
+    body.put("affectedComponents", List.of("4111 1111", "1111 1111"));
+    assertThat(code(create(world.manager, body))).isEqualTo("TEXT_PROHIBITED_DATA");
+    body.put("affectedComponents", List.of("db 41111111", "11111111"));
+    assertThat(code(create(world.manager, body))).isEqualTo("TEXT_PROHIBITED_DATA");
+    body.put("affectedComponents", List.of("PCI", "certified"));
+    assertThat(code(create(world.manager, body))).isEqualTo("GUARDRAIL_G13_RESTRICTED_VOCABULARY");
     body.put("affectedComponents", List.of());
     assertThat(create(world.manager, body).statusCode()).isEqualTo(400);
     body = plan(contributor);
@@ -635,6 +642,31 @@ class RemediationTest extends IntegrationTest {
                     + " LIKE '%4111%'",
                 world.tenant.id()))
         .isZero();
+  }
+
+  @Test
+  void changesAndReportsAreCheckedLikeTheFirstPlan() throws Exception {
+    failed();
+    String id = created(contributor);
+    UUID proof = evidence(REQ);
+    String password = "Winter" + "2027!";
+    for (String text : List.of("Rotate 4111 1111 " + "1111 1111", "The password is " + password)) {
+      for (String field : List.of("recommendation", "securityImpact")) {
+        assertThat(code(change(world.manager, id, Map.of(field, text))))
+            .isEqualTo("TEXT_PROHIBITED_DATA");
+      }
+      assertThat(code(change(world.manager, id, Map.of("affectedComponents", List.of(text)))))
+          .isEqualTo("TEXT_PROHIBITED_DATA");
+      HttpResponse<String> reported =
+          contributor
+              .browser()
+              .post(
+                  "/api/v1/remediations/" + id + "/closure",
+                  json(Map.of("closureEvidenceIds", List.of(proof), "comment", text)),
+                  Map.of("If-Match", etag(contributor, id)));
+      assertThat(code(reported)).isEqualTo("TEXT_PROHIBITED_DATA");
+      assertThat(reported.body()).doesNotContain(password).doesNotContain("4111");
+    }
   }
 
   @Test

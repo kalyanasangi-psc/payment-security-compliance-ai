@@ -804,10 +804,14 @@ class RemediationService implements Remediations {
     requireText(plan.recommendation());
     requireText(plan.securityImpact());
     plan.affectedComponents().forEach(this::requireText);
+    refuse(guardrails.entries(plan.affectedComponents()));
   }
 
   private void requireText(String text) {
-    List<Map<String, String>> violations = guardrails.freeText(text);
+    refuse(guardrails.freeText(text));
+  }
+
+  private static void refuse(List<Map<String, String>> violations) {
     if (!violations.isEmpty()) {
       throw ApiException.rejected("Rejected by compliance guardrails", violations);
     }

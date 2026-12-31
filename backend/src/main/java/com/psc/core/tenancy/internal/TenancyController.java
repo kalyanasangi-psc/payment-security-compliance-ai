@@ -10,6 +10,7 @@ import com.psc.core.shared.security.TenantContextHolder;
 import com.psc.core.shared.web.ApiException;
 import com.psc.core.shared.web.Cursors;
 import com.psc.core.shared.web.Page;
+import com.psc.core.shared.web.StoredText;
 import com.psc.core.tenancy.internal.persistence.TenancyRepository;
 import com.psc.core.tenancy.internal.persistence.TenancyRepository.Environment;
 import com.psc.core.tenancy.internal.persistence.TenancyRepository.Organization;
@@ -90,6 +91,7 @@ class TenancyController {
   public ResponseEntity<Object> createOrganization(
       @RequestHeader("Idempotency-Key") UUID key, @Valid @RequestBody NamedResource body) {
     Scopes.requireTenantWide();
+    StoredText.require(body.name());
     return idempotency.execute(
         "createOrganization",
         key,
@@ -139,6 +141,7 @@ class TenancyController {
     if (!repository.organizationExists(organizationId)) {
       throw ApiException.notFound();
     }
+    StoredText.require(body.name());
     return idempotency.execute(
         "createProduct:" + organizationId,
         key,
@@ -175,6 +178,7 @@ class TenancyController {
       @RequestHeader("Idempotency-Key") UUID key,
       @Valid @RequestBody NewEnvironment body) {
     requireVisibleProduct(productId);
+    StoredText.require(body.name());
     return idempotency.execute(
         "createEnvironment:" + productId,
         key,

@@ -308,7 +308,7 @@ class EvidenceRequestService {
       if (reason == null || reason.isBlank()) {
         throw refused("REASON_REQUIRED", "Say why the evidence cannot be collected");
       }
-      if (!DlpRuleset.packaged().scrub(reason).equals(reason)) {
+      if (DlpRuleset.packaged().prohibited(reason)) {
         throw refused("PROHIBITED_CONTENT", "The reason contains data that must not be stored");
       }
     } else if (changes.blockedReason() != null) {

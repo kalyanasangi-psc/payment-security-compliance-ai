@@ -900,7 +900,7 @@ class Tools {
     for (String quote : quotes) {
       if (CONTROL.matcher(quote).find()
           || !VisibleText.of(quote).equals(quote)
-          || !DlpRuleset.packaged().scrub(quote).equals(quote)) {
+          || DlpRuleset.packaged().prohibited(quote)) {
         throw TextChecks.rejected("QUOTE_NOT_ALLOWED", "A quote contains data that is not allowed");
       }
     }

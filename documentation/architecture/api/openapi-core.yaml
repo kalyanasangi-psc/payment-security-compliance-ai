@@ -147,6 +147,7 @@ paths:
                   expiresAt: { type: string, format: date-time }
                   summary: { type: string, description: Human-readable description of the action shown before signing }
         '400': { $ref: '#/components/responses/BadRequest' }
+        '422': { $ref: '#/components/responses/Unprocessable' }
   /me/webauthn/registration-options:
     post:
       tags: [session]
@@ -198,6 +199,7 @@ paths:
               schema: { $ref: '#/components/schemas/WebAuthnCredential' }
         '400': { $ref: '#/components/responses/BadRequest' }
         '403': { $ref: '#/components/responses/Forbidden' }
+        '422': { $ref: '#/components/responses/Unprocessable' }
   /me/webauthn/credentials/{credentialId}:
     delete:
       tags: [session]
@@ -263,6 +265,7 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/StepUpRecoveryRequest' }
         '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/Unprocessable' }
   /step-up-recovery-requests:
     get:
       tags: [tenancy]
@@ -305,6 +308,7 @@ paths:
         '201': { $ref: '#/components/responses/DecisionRecorded' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
+        '422': { $ref: '#/components/responses/Unprocessable' }
   /me/memberships:
     get:
       tags: [session]
@@ -362,6 +366,7 @@ paths:
         '400': { $ref: '#/components/responses/BadRequest' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/Unprocessable' }
   /invitations:
     get:
       tags: [tenancy]
@@ -477,6 +482,7 @@ paths:
         '201': { $ref: '#/components/responses/OrganizationCreated' }
         '400': { $ref: '#/components/responses/BadRequest' }
         '403': { $ref: '#/components/responses/Forbidden' }
+        '422': { $ref: '#/components/responses/Unprocessable' }
   /organizations/{organizationId}/products:
     parameters: [ { $ref: '#/components/parameters/OrganizationId' } ]
     get:
@@ -503,6 +509,7 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/Product' }
         '400': { $ref: '#/components/responses/BadRequest' }
+        '422': { $ref: '#/components/responses/Unprocessable' }
   /products/{productId}/environments:
     parameters: [ { $ref: '#/components/parameters/ProductId' } ]
     get:
@@ -540,6 +547,7 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/Environment' }
         '400': { $ref: '#/components/responses/BadRequest' }
+        '422': { $ref: '#/components/responses/Unprocessable' }
   /assessments:
     get:
       tags: [assessments]
@@ -580,6 +588,7 @@ paths:
               schema: { $ref: '#/components/schemas/AssessmentSummary' }
         '400': { $ref: '#/components/responses/BadRequest' }
         '403': { $ref: '#/components/responses/Forbidden' }
+        '422': { $ref: '#/components/responses/Unprocessable' }
         '429': { $ref: '#/components/responses/TooManyRequests' }
   /assessments/{assessmentId}:
     parameters: [ { $ref: '#/components/parameters/AssessmentId' } ]
@@ -625,6 +634,7 @@ paths:
       responses:
         '202': { $ref: '#/components/responses/AcceptedForReview' }
         '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/Unprocessable' }
   /assessments/{assessmentId}/versions/{versionNo}:
     parameters: [ { $ref: '#/components/parameters/AssessmentId' }, { $ref: '#/components/parameters/VersionNo' } ]
     get:
@@ -1881,6 +1891,7 @@ paths:
               schema: { $ref: '#/components/schemas/Connection' }
         '400': { $ref: '#/components/responses/BadRequest' }
         '404': { $ref: '#/components/responses/NotFound' }
+        '422': { $ref: '#/components/responses/Unprocessable' }
   /connections/{connectionId}:
     parameters: [ { $ref: '#/components/parameters/ConnectionId' } ]
     delete:
@@ -3023,6 +3034,7 @@ paths:
           content:
             application/json:
               schema: { type: object }
+        '422': { $ref: '#/components/responses/Unprocessable' }
   /admin/me/webauthn/registration-options:
     post:
       tags: [admin]
@@ -3060,6 +3072,7 @@ paths:
       responses:
         '201': { description: 'Registered. The body has credentialId, status and operatorStatus: a first key leaves the operator pending until activation (adminRequestActivation), except the one-time bootstrap.' }
         '403': { $ref: '#/components/responses/Forbidden' }
+        '422': { $ref: '#/components/responses/Unprocessable' }
   /admin/requests:
     get:
       tags: [admin]
@@ -3183,6 +3196,7 @@ paths:
       responses:
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
+        '422': { $ref: '#/components/responses/Unprocessable' }
         '201': { description: Advisory raised; pinned assessments flagged (FR-PACK-10) }
   /admin/packs/{packId}/entitlements:
     parameters: [ { name: packId, in: path, required: true, schema: { type: string, maxLength: 64 } } ]
@@ -3453,6 +3467,7 @@ paths:
         '204': { description: Withdrawn }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
+        '422': { $ref: '#/components/responses/Unprocessable' }
   /admin/plans:
     get:
       tags: [admin]
@@ -3643,7 +3658,7 @@ components:
     Unauthorized: { description: Not authenticated, content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
     Forbidden: { description: Not authorized or SoD violation, content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
     NotFound: { description: Not found in caller scope, content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
-    Unprocessable: { description: 'Well-formed but refused; `code` says why', content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+    Unprocessable: { description: 'Well-formed but refused; `code` says why. TEXT_PROHIBITED_DATA or PROHIBITED_CONTENT: a text holds card data or a secret; the answer does not repeat it', content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
     Conflict: { description: Conflict (e.g. immutable version), content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
     PreconditionFailed: { description: ETag mismatch, content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
     GuardrailRejected: { description: Rejected by compliance guardrails; violations listed, content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }

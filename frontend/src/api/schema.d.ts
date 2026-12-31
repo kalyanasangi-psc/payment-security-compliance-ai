@@ -4884,7 +4884,7 @@ export interface components {
                 "application/problem+json": components["schemas"]["Problem"];
             };
         };
-        /** @description Well-formed but refused; `code` says why */
+        /** @description Well-formed but refused; `code` says why. TEXT_PROHIBITED_DATA or PROHIBITED_CONTENT: a text holds card data or a secret; the answer does not repeat it */
         Unprocessable: {
             headers: {
                 [name: string]: unknown;
@@ -5243,6 +5243,7 @@ export interface operations {
                 };
             };
             400: components["responses"]["BadRequest"];
+            422: components["responses"]["Unprocessable"];
         };
     };
     createWebAuthnRegistrationOptions: {
@@ -5322,6 +5323,7 @@ export interface operations {
             };
             400: components["responses"]["BadRequest"];
             403: components["responses"]["Forbidden"];
+            422: components["responses"]["Unprocessable"];
         };
     };
     revokeWebAuthnCredential: {
@@ -5424,6 +5426,7 @@ export interface operations {
                 };
             };
             409: components["responses"]["Conflict"];
+            422: components["responses"]["Unprocessable"];
         };
     };
     listStepUpRecoveryRequests: {
@@ -5476,6 +5479,7 @@ export interface operations {
             201: components["responses"]["DecisionRecorded"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
+            422: components["responses"]["Unprocessable"];
         };
     };
     listMyMemberships: {
@@ -5574,6 +5578,7 @@ export interface operations {
             400: components["responses"]["BadRequest"];
             403: components["responses"]["Forbidden"];
             409: components["responses"]["Conflict"];
+            422: components["responses"]["Unprocessable"];
         };
     };
     listInvitations: {
@@ -5791,6 +5796,7 @@ export interface operations {
             201: components["responses"]["OrganizationCreated"];
             400: components["responses"]["BadRequest"];
             403: components["responses"]["Forbidden"];
+            422: components["responses"]["Unprocessable"];
         };
     };
     listProducts: {
@@ -5840,6 +5846,7 @@ export interface operations {
                 };
             };
             400: components["responses"]["BadRequest"];
+            422: components["responses"]["Unprocessable"];
         };
     };
     listEnvironments: {
@@ -5896,6 +5903,7 @@ export interface operations {
                 };
             };
             400: components["responses"]["BadRequest"];
+            422: components["responses"]["Unprocessable"];
         };
     };
     listAssessments: {
@@ -5955,6 +5963,7 @@ export interface operations {
             };
             400: components["responses"]["BadRequest"];
             403: components["responses"]["Forbidden"];
+            422: components["responses"]["Unprocessable"];
             429: components["responses"]["TooManyRequests"];
         };
     };
@@ -6008,6 +6017,7 @@ export interface operations {
         responses: {
             202: components["responses"]["AcceptedForReview"];
             409: components["responses"]["Conflict"];
+            422: components["responses"]["Unprocessable"];
         };
     };
     getAssessmentVersion: {
@@ -7763,6 +7773,7 @@ export interface operations {
             };
             400: components["responses"]["BadRequest"];
             404: components["responses"]["NotFound"];
+            422: components["responses"]["Unprocessable"];
         };
     };
     deleteConnection: {
@@ -9531,6 +9542,7 @@ export interface operations {
                     "application/json": Record<string, never>;
                 };
             };
+            422: components["responses"]["Unprocessable"];
         };
     };
     adminCreateWebAuthnRegistrationOptions: {
@@ -9587,6 +9599,7 @@ export interface operations {
                 content?: never;
             };
             403: components["responses"]["Forbidden"];
+            422: components["responses"]["Unprocessable"];
         };
     };
     adminListRequests: {
@@ -9744,6 +9757,7 @@ export interface operations {
             };
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
+            422: components["responses"]["Unprocessable"];
         };
     };
     adminEntitlePack: {
@@ -10098,6 +10112,7 @@ export interface operations {
             };
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
+            422: components["responses"]["Unprocessable"];
         };
     };
     adminListPlans: {

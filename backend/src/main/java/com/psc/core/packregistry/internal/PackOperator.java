@@ -1,6 +1,7 @@
 package com.psc.core.packregistry.internal;
 
 import com.psc.core.packregistry.internal.persistence.OperatorStore;
+import com.psc.core.shared.dlp.DlpRuleset;
 import com.psc.pack.bundle.Bundle;
 import com.psc.pack.bundle.PackSignature;
 import com.psc.pack.bundle.PackVerifier;
@@ -30,6 +31,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.TreeMap;
 import java.util.UUID;
 import java.util.regex.Pattern;
 import org.slf4j.Logger;
@@ -272,13 +274,17 @@ public final class PackOperator {
           issues.addAll(compat(pack, runtime));
         }
         if (!issues.isEmpty()) {
-          details.put(
-              "issues",
+          // Messages and file names can repeat values of the pack: the audit gets the kinds only.
+          Map<String, Integer> kinds = new TreeMap<>();
+          issues.forEach(i -> kinds.merge(i.code(), 1, Integer::sum));
+          details.put("issues", kinds);
+          throw new OperatorException(
+              "VALIDATION_FAILED",
+              issues.size() + " validation issue(s)",
               issues.stream()
                   .map(i -> i.code() + " " + i.file() + " " + i.message())
                   .limit(50)
                   .toList());
-          throw new OperatorException("VALIDATION_FAILED", issues.size() + " validation issue(s)");
         }
         requireSeparation(approvers(pack), operators);
         if (dryRun) {
@@ -287,7 +293,7 @@ public final class PackOperator {
         }
         tx.openGate(store);
         UUID versionId = store(store, pack, digest, signature, runtime, installedBy);
-        store.audit("installPack", "success", Json.MAPPER.writeValueAsString(details));
+        store.audit("installPack", "success", auditJson(details));
         tx.commit();
         recorded[0] = true;
         return new Installed(versionId, packId, packVersion, digest);
@@ -508,6 +514,11 @@ public final class PackOperator {
               !description.isBlank() && description.length() <= 4000,
               "INVALID_INPUT",
               "invalid description");
+          require(
+              !DlpRuleset.packaged().prohibited(description)
+                  && affectedRequirementIds.stream().noneMatch(DlpRuleset.packaged()::prohibited),
+              "INVALID_INPUT",
+              "a text contains data that must not be stored");
           var version =
               store
                   .version(packId, packVersion)
@@ -765,7 +776,7 @@ public final class PackOperator {
       OperatorStore store = tx.store();
       tx.openGate(store);
       work.run(store);
-      store.audit(action, "success", Json.MAPPER.writeValueAsString(details));
+      store.audit(action, "success", auditJson(details));
       tx.commit();
       recorded = true;
     } catch (OperatorException e) {
@@ -801,10 +812,10 @@ public final class PackOperator {
     try {
       if (joined != null) {
         // The change was rolled back to its savepoint; the refusal commits with the caller.
-        new OperatorStore(joined).audit(action, "denied", Json.MAPPER.writeValueAsString(d));
+        new OperatorStore(joined).audit(action, "denied", auditJson(d));
       } else {
         try (Connection c = connections.open()) {
-          new OperatorStore(c).audit(action, "denied", Json.MAPPER.writeValueAsString(d));
+          new OperatorStore(c).audit(action, "denied", auditJson(d));
         }
       }
     } catch (SQLException | JacksonException auditFailure) {
@@ -812,6 +823,16 @@ public final class PackOperator {
       // logged.
       LOG.error("Could not audit refused {} ({})", action, e.code(), auditFailure);
     }
+  }
+
+  /** The last net, as in the audit of the application: no card data and no secret. */
+  static String auditJson(Map<String, Object> details) {
+    Map<String, Object> kept = new LinkedHashMap<>();
+    details.forEach((name, value) ->
+        kept.put(
+            name,
+            value instanceof String text ? DlpRuleset.packaged().storableDetail(text) : value));
+    return Json.MAPPER.writeValueAsString(kept);
   }
 
   private SourceRegister register(OperatorStore store) throws SQLException {

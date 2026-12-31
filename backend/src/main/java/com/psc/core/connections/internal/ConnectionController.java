@@ -4,6 +4,7 @@ import com.psc.core.connections.internal.ConnectionService.ConnectionView;
 import com.psc.core.connections.internal.ConnectionService.JobView;
 import com.psc.core.connections.internal.ConnectionService.PlanView;
 import com.psc.core.identityaccess.StepUp;
+import com.psc.core.shared.dlp.DlpRuleset;
 import com.psc.core.shared.persistence.Idempotency;
 import com.psc.core.shared.security.Authz;
 import com.psc.core.shared.web.Bodies;
@@ -121,10 +122,13 @@ class ConnectionController {
     // guessed from one, so the credential is left out (ADR-0023 amendment 2).
     ObjectNode request = (ObjectNode) raw.deepCopy();
     request.remove("credential");
+    // A name is stored without card data and secrets; no checksum of them stays either.
+    ObjectNode kept = request.deepCopy();
+    kept.put("name", DlpRuleset.packaged().storable(body.name()));
     return idempotency.execute(
         "createConnection",
         key,
-        request,
+        kept,
         HttpStatus.CREATED,
         () -> {
           stepUp.verify("createConnection", "connection", "new", request, assertion);

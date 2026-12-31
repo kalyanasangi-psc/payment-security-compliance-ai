@@ -12,10 +12,10 @@ import com.psc.core.identityaccess.internal.stepup.StepUpChallenges;
 import com.psc.core.identityaccess.internal.stepup.StepUpVerifier;
 import com.psc.core.identityaccess.internal.stepup.WebAuthnChecks;
 import com.psc.core.identityaccess.internal.stepup.WebAuthnSettings;
-import com.psc.core.shared.dlp.DlpRuleset;
 import com.psc.core.shared.persistence.Outbox;
 import com.psc.core.shared.security.TenantContextHolder;
 import com.psc.core.shared.web.ApiException;
+import com.psc.core.shared.web.StoredText;
 import com.webauthn4j.data.AuthenticatorTransport;
 import com.webauthn4j.data.RegistrationData;
 import com.webauthn4j.data.attestation.authenticator.AttestedCredentialData;
@@ -48,6 +48,10 @@ import tools.jackson.databind.json.JsonMapper;
  */
 @Service
 public class CredentialService {
+
+  /** The names of the standard (WebAuthn, AuthenticatorTransport); a browser could send others. */
+  private static final Set<String> TRANSPORTS =
+      Set.of("usb", "nfc", "ble", "smart-card", "hybrid", "internal");
 
   /** How a registration is allowed. */
   public enum Path {
@@ -123,16 +127,7 @@ public class CredentialService {
       JsonNode rawBody,
       String stepUpHeader) {
     requireHome();
-    if (label != null && !DlpRuleset.packaged().scrub(label).equals(label)) {
-      throw ApiException.rejected(
-          "The name of the passkey cannot be stored",
-          List.of(
-              Map.of(
-                  "code",
-                  "TEXT_PROHIBITED_DATA",
-                  "message",
-                  "The text contains data that must not be stored")));
-    }
+    StoredText.require(label);
     store.lockUser();
     Path path = path(authenticatedAt);
     Map<String, String> details = new java.util.HashMap<>(Map.of("path", path.name()));
@@ -179,7 +174,10 @@ public class CredentialService {
         authenticator.isFlagBE(),
         authenticator.isFlagBS(),
         attested.getAaguid() == null ? null : attested.getAaguid().getValue(),
-        transports.stream().map(AuthenticatorTransport::getValue).toList(),
+        transports.stream()
+            .map(AuthenticatorTransport::getValue)
+            .filter(TRANSPORTS::contains)
+            .toList(),
         label);
     if (path == Path.RECOVERY) {
       recoveries

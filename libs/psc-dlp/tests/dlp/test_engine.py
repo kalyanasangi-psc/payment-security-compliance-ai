@@ -33,6 +33,7 @@ def test_the_packaged_rule_set_is_valid_versioned_and_bounded() -> None:
 RELEASED = {
     "1.0.0": "05755b0d114f8fff58f24c2895c59ef8a034645d303def9ee8c231052d6be1f9",
     "1.1.0": "e098350400865076f5a4cff5f3b0052d79601a4fdfd1ecec07e03d161a9a18da",
+    "1.2.0": "f3a4bd0eb07b37328e8e512d0de6648bee57beff6888e178ee38ba1bef12ad52",
 }
 
 
