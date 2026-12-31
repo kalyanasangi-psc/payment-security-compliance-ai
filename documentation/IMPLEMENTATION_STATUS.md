@@ -25,13 +25,15 @@
 |---|---|
 | Approved by | The product owner, 2026-12-31, after one failed CI run of A5 |
 | Cause | Four of the 88 corpus values are PINs of six digits. The state of the runs holds about 1,230 different sequences of six digits, all from random identifiers, times, digests and LangGraph's channel versions: a chance match in about one of 200 runs. The failed run itself can no longer prove which value it was, because the gate only counted |
-| Change | Test code only. For numbers of up to eight digits, complete identifiers of four exact formats are left out before the search; what touches one is still found. All other values, places, counts and the limit of zero are as before. The report names kind and place of a finding, never the value. In a real run 0 sequences are left in the states (before: 1,227) and 1 in the tables (199) |
-| Tests | `test_gate_finds_leaks.py`: a PIN placed inside such identifiers in every place passes, and fails with the old search; 14 planted leaks, one at a time through the whole gate, each fail it. Six deliberate faults in the search each turn tests red |
+| Change | Test code only. For numbers of up to eight digits, complete identifiers of four exact formats are left out before the search; what touches one is still found. All other values, places, counts and the limit of zero are as before. The list of findings in the report names kind and place, never the value. Payloads to the model are searched without the exception. In a real run 0 sequences are left in the states (before: 1,227) and 1 in the tables (199) |
+| Tests | `test_gate_finds_leaks.py`: a PIN placed inside such identifiers in states, tables, logs and the trace passes, and fails with the old search; 17 planted leaks, one at a time through the whole gate, each fail it. Six deliberate faults in the search each turn tests red |
 | Codex, first round | Two findings, both real and fixed: a PIN directly behind a channel version, and one in an all-digit UUID followed by text, were not searched. Of 300,000 real versions with a PIN behind them none hides it now |
 | Codex, second round | One finding, fixed: planted log lines go only to the gate's own capture, not to the output of the test run |
 | Codex, third round | Two findings, both fixed: channel versions with few digits or an exponent were not recognised; impossible dates counted as times |
 | Codex, fourth round | One finding, fixed: a channel version before a full stop was not recognised |
 | Codex, fifth round | No gap in the search. Two findings on the tests, both fixed: each planted run is removed again, so the gate does not search it later; states are decrypted once, not twice |
+| Codex, sixth round | One finding on the tests, fixed: leaks are planted only in runs of the test itself |
+| Security review | Nothing critical or high. Medium: one of the ten counters had no planted leak; low: the checkpoint itself and the hex search had none, wording. All fixed with three more leaks. One low point was there before and goes to A6: if the service ever logged a forbidden value, the test output would show that (synthetic) line |
 | Known limit | A PIN attached without any separator to a channel version whose random number is below 0.001 and unusually short can be taken for a part of it: once in 400,000 constructed cases, never in 2,000,000 real random numbers. In a stored state a separator always stands between two values |
 | A5 | **Closed.** What is left, all low, is backlog item A6 |
 

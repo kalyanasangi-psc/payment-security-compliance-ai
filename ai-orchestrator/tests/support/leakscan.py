@@ -4,7 +4,9 @@ Every value counts wherever it stands, with one exception. A number of up to eig
 also occurs by chance in identifiers a machine generated: a run's state holds some 1,200 different
 sequences of six digits, so one of four such PINs is found in about one of 200 runs. For these
 values only, complete identifiers of four exact formats are left out of the text first. What
-touches such an identifier, or is not exactly of its format, is searched like everything else.
+touches such an identifier, or is not exactly of its format, is searched like everything else. One
+rare exception: digits directly behind a channel version whose random number is below 0.001 and
+unusually short can make another valid one. In a decrypted state a separator prevents that.
 """
 
 from __future__ import annotations

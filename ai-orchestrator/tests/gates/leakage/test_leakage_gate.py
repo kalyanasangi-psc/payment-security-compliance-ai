@@ -10,7 +10,7 @@ short-lived tokens so that ``refresh_obo`` runs too. Checks:
 
 Checkpoints are on a real PostgreSQL (Docker; never skipped). Positive controls prove the checks
 can fail: each tenant's own canary must reach its own payloads. The report is written to
-``build/leakage-gate-report.json``; it names the kind and place of what was found, never the value.
+``build/leakage-gate-report.json``; ``found`` names kind and place of a finding, never the value.
 Whether the gate finds real leaks, and nothing else, is tested in ``test_gate_finds_leaks.py``.
 """
 
