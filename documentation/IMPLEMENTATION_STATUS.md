@@ -19,6 +19,20 @@
 | 6 | LLD, OpenAPI skeleton, internal tool contracts, security architecture, threat model (`architecture/LLD.md`, `api/openapi-core.yaml` 58 operations, `api/agent-tools.json` + `INTERNAL_TOOL_CONTRACTS.md` 41 tools, `SECURITY_ARCHITECTURE.md`, `THREAT_MODEL.md` 50 threats) | Done (draft, pending independent security review and Checkpoint B). OpenAPI valid against OAS 3.1 meta-schema (Ajv; `$dynamicRef` neutralised, schema objects compiled strictly: 127/127); 222 refs resolve; no tenant parameters; 82 tool schemas compile; all 28 P12-S60 tools covered. |
 | 7 | RTM, roadmap, estimates, risk register, release gates, dev subagent specs, approval decisions (`requirements/REQUIREMENT_TRACEABILITY_MATRIX.csv` + `.md` 2,490/2,490 statements; `planning/` ROADMAP, ESTIMATES, RISK_REGISTER, RELEASE_GATES, TEST_STRATEGY, CUSTOMER_RESPONSIBILITY_MATRIX, DEV_SUBAGENTS, APPROVAL_DECISIONS) | Done (draft). **Checkpoint B package ready. Independent security review done 2026-11-30: 27 findings (1 Critical, 8 High) all resolved in design (`review/SECURITY_REVIEW.md`): ADR-0028…0030 added, 10 ADRs revised, OpenAPI v0.2 (74 operations), 44 agent tools, FRS v0.3 (193), threat model v0.2 (58 threats); re-validated; the five verify items confirmed against AWS docs and LangGraph source (ADR revisions applied). Ready for Checkpoint B decisions.** |
 
+### A5 — gaps in data protection closed
+
+| Item | Result |
+|---|---|
+| Approved by | The product owner, 2026-12-31 (plan). FR-ING-04 is now met locally |
+| Texts | Core checks every stored text with the same exact rules as the evidence service (ADR-0010 amendment 21). Unchecked until now, found on the way: names of companies' organisations, products and environments, of new companies and of operators' passkeys; reasons and references when a passkey is reset; the text of a warning about a pack |
+| Interface | 12 calls name the refusal 422, which the contract did not say before. `TextFieldsTest` fails for a new text field without a check |
+| Audit | Its two writers replace what callers overlook. The entry about a refused pack holds kinds and numbers only |
+| Local seals | `make local` seals the audit every five minutes; `make local-audit` checks it (ADR-0017 amendment 7) |
+| Web check 1.1.0 | Several headers of one name; only values that protect; a broken connection is "not checked", never "refused". Earlier results keep their version |
+| No change of | Database, stored texts, finished reports, rights, dependencies |
+| Known | The signed order for a test still names web check 1.0.0, because that name is in the database (V38). The result, the evidence and the report name the version that ran, 1.1.0. To correct with the next migration |
+| Before | PR #110 (documents) merged as `0145c49`; CI on `main` green |
+
 ### A1 — scope categories come from the standard
 
 | Item | Result |
@@ -35,7 +49,7 @@
 | Checked and merged | `make ci` locally and on GitHub; `make local-check` with a temporary database (236 checks, none failed), both on the merged commit `3122ed2`. The local product's own data were the same before and after. Merged as `b3edab0` (PR #109) on 2026-12-31 with the owner's authorization |
 | CI after the merge | Stopped at two vulnerabilities published that day in `ws`, part of the diagram tool and not of the product. PR #111 updated it; CI on `main` is green again (`0c40cf8`) |
 | Limits | Shown with invented standards only. For a pack version without a category for exclusions (`sds-1` 0.7.0) the AI proposes none; people can |
-| **Next** | A5, or what the acceptance test finds (A4). M8 (AWS) stays paused |
+| **Next** | What the acceptance test finds (A4), or B1. M8 (AWS) stays paused |
 
 ### Architecture conformance matrix (AITM)
 

@@ -4,7 +4,7 @@
 |---|---|
 | Status | For the product owner. An assessment only: no requirement, decision or program was changed |
 | Date and version | 2026-12-30, `main` at `0490835` (after M9) |
-| Updated | 2026-12-30 with the first measurement of the real AI model ([method and results](../../ai-orchestrator/evals/README.md)): NFR-AIQ-02, 06, 09 and 13 went from "not measured" to "partly". Updated the same day with A2: FR-REV-04, FR-VAL-02 and FR-SCOPE-05 went from "partly" to "met locally". The [architecture matrix](ARCHITECTURE_CONFORMANCE_MATRIX.md) and its check by Codex moved FR-IAM-05, FR-ING-04 and FR-GRD-06 back to "partly" and added A5 and Z7. Updated 2026-12-31 with A1: FR-SCOPE-04 is "met locally" |
+| Updated | 2026-12-30 with the first measurement of the real AI model ([method and results](../../ai-orchestrator/evals/README.md)): NFR-AIQ-02, 06, 09 and 13 went from "not measured" to "partly". Updated the same day with A2: FR-REV-04, FR-VAL-02 and FR-SCOPE-05 went from "partly" to "met locally". The [architecture matrix](ARCHITECTURE_CONFORMANCE_MATRIX.md) and its check by Codex moved FR-IAM-05, FR-ING-04 and FR-GRD-06 back to "partly" and added A5 and Z7. Updated 2026-12-31 with A1: FR-SCOPE-04 is "met locally"; and with A5: so is FR-ING-04 |
 | Compared with | Master requirements v1.2 through the 193 functional requirements (FRS), 73 non-functional requirements (NFRS), the 28 release gates and the 29 product acceptance criteria |
 | Every requirement | [`COVERAGE_MATRIX.csv`](COVERAGE_MATRIX.csv): state, what exists with file or test, what is missing, backlog item |
 
@@ -12,13 +12,13 @@
 
 - **The product works from start to end on one computer, with invented standards.** `make local-check` passed on this version with 233 checks.
 - **It cannot be sold yet.** Three things are missing: real standards, a hosted installation, and several functions a pilot customer needs.
-- **Of the 193 functional requirements, 81 are met locally, 89 partly, 21 not at all.** One needs AWS and one is blocked by usage rights.
+- **Of the 193 functional requirements, 82 are met locally, 88 partly, 21 not at all.** One needs AWS and one is blocked by usage rights.
 - **The real AI judged 45 of 45 invented examples correctly** and followed none of 6 hidden instructions. The examples are short and our own. Qualified reviewers have not checked them, so this does not release the AI.
 - **What is left is about 92–146 pull requests.** That is about 270–440 hours at the pace so far, without waiting times. Licences, reviewers, AWS and independent tests set the calendar, not the programming.
 
 | | Met locally | Partly | Not built | Not measured | Needs AWS | Blocked outside | Total |
 |---|---|---|---|---|---|---|---|
-| Functional requirements | 81 | 89 | 21 | — | 1 | 1 | 193 |
+| Functional requirements | 82 | 88 | 21 | — | 1 | 1 | 193 |
 | Non-functional requirements | 9 | 33 | 7 | 17 | 3 | 4 | 73 |
 | Release gates | 5 | 11 | 1 | 1 | 1 | 9 | 28 |
 
@@ -34,7 +34,7 @@
 | 6 Knowledge and rules | 14 | 8 | 0 |
 | 7 Evidence collection | 3 | 6 | 5 |
 | 8 Security testing | 5 | 12 | 2 |
-| 9 Security and guardrails | 19 | 19 | 1 |
+| 9 Security and guardrails | 20 | 18 | 1 |
 | 10 Portals and commerce | 7 | 9 | 1 |
 | 11 Reports and continuous compliance | 4 | 5 | 1 |
 | 12 Data and APIs, 15 Release gates | 4 | 2 | 0 |
@@ -124,7 +124,7 @@ The virus scanner, text recognition, the PDF and Office reader, the search, Post
 | **A2** | **Done.** Close small gaps: a rejection needs a reason on the server too; three placeholder step checks; missing address parameter answers 400; all outcomes selectable; test for both "revise scope" loops | 1 | — | REV-04, VAL-02, SCOPE-05 |
 | **A3** | Real AI model: judgement and second opinion are **measured, targets reached**. Left: chat, scope and applicability suggestions, long documents, answer times, cost of a whole assessment | 1 | Your OK for the cost; one run of the present examples costs about $2.50 | NFR-AIQ-02, NFR-AIQ-04, NFR-AIQ-06, NFR-AIQ-09, NFR-AIQ-13, NFR-PERF-04 |
 | **A4** | Fix what the acceptance test finds | 1–2 | Your acceptance test | — |
-| **A5** | Full data protection rules for file names, AI texts and reasons in Core; regular anchoring of the audit in the local product; the web check must look at the values of the script and frame headers, and at broken connections; the older messages about a refused pack repeat values of the pack in the operator audit (those of the scope categories no longer do) | 1 | — | ING-04 |
+| **A5** | **Done.** Full data protection rules for file names, AI texts and reasons in Core; regular anchoring of the audit in the local product; the web check must look at the values of the script and frame headers, and at broken connections; the older messages about a refused pack repeat values of the pack in the operator audit (those of the scope categories no longer do) | 1 | — | ING-04 |
 
 ### B. Before a pilot, no AWS needed — 25–37 pull requests, about 75–111 h
 
@@ -189,11 +189,11 @@ The virus scanner, text recognition, the PDF and Office reader, the search, Post
 
 **Suggested order**
 1. A4 as soon as you have tried the product, then the rest of A3. Both show what really matters.
-2. A5 (A1 and A2 are done).
-3. B1 and B2: they close the three acceptance criteria that are furthest away, except the cloud analysis.
-4. B4, B5 and B6: without them nobody can run the product for a customer.
-5. B3 and B10, which the AI measurement now allows, then B7–B9 and B11.
-6. C when you lift the pause. C1 can start earlier, because it needs no AWS account.
+2. B1 and B2 (A1, A2 and A5 are done).
+   They close the three acceptance criteria that are furthest away, except the cloud analysis.
+3. B4, B5 and B6: without them nobody can run the product for a customer.
+4. B3 and B10, which the AI measurement now allows, then B7–B9 and B11.
+5. C when you lift the pause. C1 can start earlier, because it needs no AWS account.
 7. F1 as soon as rights and reviewers exist. **Start B-01 and B-02 now**; they take longest and nobody can program around them.
 
 **Not in the backlog on purpose:** a public API for customers, other clouds, software in the customer's network, TSP and 3DS. The requirements defer them or leave them out.

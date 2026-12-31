@@ -806,3 +806,13 @@ Approved by the product owner with the plan (D-29). It replaces the check of `ps
 **Not in this amendment:** how Core and the AI service log in, the batcher's image and manifest, and its way to the third region.
 
 **Cost.** None by itself. AWS asks for 300 to 1000 MiB of spare memory on the database.
+
+## Amendment 7 — The local product seals its audit (approved 2026-12-31)
+
+Approved with the plan for A5. `make local` switches the batcher of amendment 1 on, every five minutes, with a folder as the store.
+
+- **One folder for one database.** The folder is named after the number PostgreSQL gives a server when it is made (`system_identifier`). A new database starts without seals, and the seals of another database are never used. `make local-reset` deletes the database and the folder together.
+- **`make local-audit`** runs the existing verifier and only reads.
+- The first start of this version seals the entries that already exist and changes none of them.
+
+**Residual.** Database and seals are on the same computer. A change to the database shows, but there is no protection against somebody who controls the computer. Only locked storage (amendment 5, on AWS) gives that. If a volume is copied, the copy has the same number and expects the same folder.

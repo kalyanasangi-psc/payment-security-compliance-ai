@@ -612,3 +612,18 @@ Approved with the M7 plan. Adds to amendment 19.
 - **Origin.** A third way in, besides a person and a collection: a test job. Trust level is always `T3_automated_scanner`. Core announces the file only for a running, still permitted job, and the scanner's checksum has to be the announced one.
 - **Way.** The same scan, parser and DLP as an upload. The report holds findings with place, never the bodies of requests or answers. DLP applies to it as to every file; a report with something prohibited is rejected.
 - **Versions.** The same test on the same target makes the next version of the same evidence. Neither a file nor a collection replaces it.
+
+## Amendment 21 — The same exact rules in Core (approved 2026-12-31)
+
+Approved with the plan for A5. Until then Core checked many texts only with the reduced rules meant for log lines, and some not at all.
+
+- **One check for every stored text.** `DlpRuleset.prohibited` applies every rule with the same exact tests as the evidence service (check digits, card chip data, ISO 8583, tokens, the word "basic" only beside a login), to the text as written, as people see it, and without URL and HTML escapes. One list of examples runs in Java and in Python (`libs/psc-dlp/tests/dlp/examples.json`).
+- **Refused:** reasons, comments, names, texts of the AI and of operators (422, the value is never repeated). **Replaced:** file names and names of connections.
+- **PINs.** Rules for whole files also find a number that merely follows the word "PIN". For texts people type, a PIN is refused when it is given as one ("PIN is …", "PIN: …"). "The PIN policy of 2026" passes.
+- **The chat** stays as strict as before (`DlpRuleset.clean`), and log lines keep their reduced rules.
+- **Audit as the last net.** Both writers of audit details replace what the rules find. Identifiers (UUID) and SHA-256 fingerprints keep their form, because about one in 500 contains digits that pass as a card number by chance.
+- **Refused packs.** The operator audit keeps the kind and number of the problems. The full messages appear only on the operator's screen, without what the rules find.
+- **Texts from before** are not rewritten. A new report shows the replacement instead of the value.
+- **New text fields.** `TextFieldsTest` fails for every text field of the contract that has neither a test with prohibited data nor a stated reason why it needs none.
+
+**Residual.** Rules find what they know. A PIN in a loose sentence ("I use 4711 as my PIN") passes in reasons and names. A card number inside an identifier in the audit stays; the calls that take texts refuse it before.
