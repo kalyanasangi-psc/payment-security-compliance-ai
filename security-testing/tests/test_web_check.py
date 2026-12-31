@@ -227,7 +227,7 @@ def server_hello(version: int, cipher: int, size: int = 65535) -> bytes:
 @pytest.mark.parametrize("size", [65535, 64, 3])
 def test_an_answer_in_pieces_is_read_as_a_whole(gateway: Open, practice: Practice, size: int) -> None:
     assert answer_to(gateway, server_hello(0x0301, 0xC013, size)) is True
-    assert answer_to(gateway, server_hello(0x0303, 0xC013, size)) is False
+    assert answer_to(gateway, server_hello(0x0300, 0xC013, size)) is False
 
 
 def test_an_answer_cut_off_by_a_reset_is_no_refusal(gateway: Open, practice: Practice) -> None:
@@ -246,6 +246,7 @@ def test_an_answer_nobody_can_read_is_no_refusal(gateway: Open, practice: Practi
     for sent in (
         server_hello(0x0301, 0x1301),
         server_hello(0x9999, 0xC013),
+        server_hello(0x0303, 0xC013),  # newer than what was offered
         unfinished,
         borrowed,
         beyond,

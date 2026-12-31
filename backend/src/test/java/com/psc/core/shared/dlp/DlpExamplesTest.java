@@ -2,10 +2,15 @@ package com.psc.core.shared.dlp;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import java.net.URLEncoder;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
+import java.util.stream.Stream;
 import org.junit.jupiter.api.Test;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
@@ -59,8 +64,20 @@ class DlpExamplesTest {
 
   @Test
   void aVeryLongPasswordGoesAsAWhole() {
-    String text = "db password=" + "Ab1x".repeat(150) + " end";
-    assertThat(rules.storable(text)).isEqualTo("db password=[REDACTED:password] end");
+    String text = "db password=" + "Ab1x".repeat(150) + " end\nnext line";
+    assertThat(rules.storable(text)).isEqualTo("db password=[REDACTED:password]\nnext line");
+    for (int size : new int[] {100, 130, 300}) {
+      String two = "password=" + "a".repeat(size) + ",password= " + "Zx9w".repeat(3);
+      assertThat(rules.storable(two)).doesNotContain("Zx9w", "aa");
+      assertThat(rules.storableDetail(two)).doesNotContain("Zx9w", "aa");
+    }
+  }
+
+  /** The number inside is replaced together with the token around it. */
+  @Test
+  void aTokenWithACardNumberInsideGoesAsAWhole() {
+    String text = "Bearer " + "41111111" + "11111111" + "abcdefXYZqrstuv end";
+    assertThat(rules.storable(text)).doesNotContain("4111", "abcdef", "qrstuv").endsWith(" end");
   }
 
   /** Such a value is more than what its rule matches, so nothing beside it stays either. */
@@ -79,6 +96,39 @@ class DlpExamplesTest {
         "-----BEGIN OPENSSH PRIVATE " + "KEY-----\nb3BlbnNzaC1rZXktdjEAAAAA\nAAAABG5vbmU\n";
     assertThat(rules.storable("Notes\n" + key)).isEqualTo("[REDACTED:private_key]");
     assertThat(rules.storableDetail(key)).isEqualTo("[REDACTED:private_key]");
+  }
+
+  /** Every kind beside every other: replacing one must not hide a piece of the next. */
+  @Test
+  void noTwoSecretsProtectEachOther() {
+    String card = "41111111" + "11111111";
+    // The text, and the pieces that must not stay.
+    Map<String, List<String>> secrets = new LinkedHashMap<>();
+    secrets.put(card, List.of("4111", "1111"));
+    secrets.put("password=Qw7rTz" + card + "mNb8vC", List.of("Qw7r", "4111", "8vC"));
+    secrets.put("password=" + "Hj5k".repeat(80), List.of("Hj5k"));
+    secrets.put("Bearer " + "Kd3f" + card + "Lp6sGh2jWe9r", List.of("Kd3f", "4111", "We9r"));
+    secrets.put(card + "=29121010000098765432", List.of("4111", "2912", "9876"));
+    secrets.put("AKIA" + "Z7Y6X5W4V3U2T1S0", List.of("Z7Y6", "T1S0"));
+    secrets.put("PIN: 4821", List.of("4821"));
+    List<String> left = new ArrayList<>();
+    for (var one : secrets.entrySet()) {
+      for (var two : secrets.entrySet()) {
+        for (String between : List.of(" ", ",", ";", "\n", " | ", "&x=")) {
+          String text = "a " + one.getKey() + between + two.getKey() + " b";
+          String encoded = URLEncoder.encode(text, StandardCharsets.UTF_8);
+          for (String form :
+              List.of(text, encoded, URLEncoder.encode(encoded, StandardCharsets.UTF_8))) {
+            for (String kept : List.of(rules.storable(form), rules.storableDetail(form))) {
+              Stream.concat(one.getValue().stream(), two.getValue().stream())
+                  .filter(kept::contains)
+                  .forEach(piece -> left.add(piece + " of <" + form + "> in <" + kept + ">"));
+            }
+          }
+        }
+      }
+    }
+    assertThat(left).isEmpty();
   }
 
   /** The audit's net reads encoded text, too, and leaves only whole identifiers alone. */

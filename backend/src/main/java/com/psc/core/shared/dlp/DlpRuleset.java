@@ -5,10 +5,13 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.text.Normalizer;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.TreeMap;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.regex.PatternSyntaxException;
@@ -289,19 +292,14 @@ public final class DlpRuleset {
       List<String> decoded = decoded(visible).toList();
       Optional<String> rejected =
           Stream.concat(forms.stream(), decoded.stream())
-              .flatMap(form -> category(form, keepIdentifiers, true).stream())
+              .flatMap(form -> rejected(form, keepIdentifiers).stream())
               .findFirst();
       if (rejected.isPresent()) {
         return "[REDACTED:" + rejected.get() + "]";
       }
-      if (!found(visible, keepIdentifiers)) {
-        // Only encoded: where the value ends in the text as written is not known.
-        return "[REDACTED:"
-            + decoded.stream()
-                .flatMap(form -> category(form, keepIdentifiers, false).stream())
-                .findFirst()
-                .orElse("secret")
-            + "]";
+      Optional<String> encoded = revealed(visible, decoded, keepIdentifiers);
+      if (encoded.isPresent()) { // where such a value ends in the text as written is not known
+        return "[REDACTED:" + encoded.get() + "]";
       }
       current = withoutFound(visible, keepIdentifiers);
     }
@@ -317,16 +315,29 @@ public final class DlpRuleset {
     return storable(text, true);
   }
 
-  /** The category of the first rule that finds something; if wanted, of those that reject only. */
-  private Optional<String> category(String text, boolean keepIdentifiers, boolean rejecting) {
-    return Stream.concat(scrubRules.stream(), STATEMENTS.stream())
-        .filter(rule -> rule.withholds() || !rejecting)
-        .filter(rule -> {
-          boolean keep = keepIdentifiers && NUMBERS.contains(rule.validator());
-          return !applyExactly(rule, text, keep).equals(text);
-        })
+  /** The category of the first rule that finds something and rejects. */
+  private Optional<String> rejected(String text, boolean keepIdentifiers) {
+    return scrubRules.stream()
+        .filter(ScrubRule::withholds)
+        .filter(rule ->
+            !hits(rule, text, keepIdentifiers && NUMBERS.contains(rule.validator())).isEmpty())
         .map(ScrubRule::category)
         .findFirst();
+  }
+
+  /** A category that decoding shows more often than the text as written. */
+  private Optional<String> revealed(String visible, List<String> decoded, boolean keep) {
+    Map<String, Long> shown = byCategory(visible, keep);
+    return decoded.stream()
+        .flatMap(layer -> byCategory(layer, keep).entrySet().stream())
+        .filter(e -> e.getValue() > shown.getOrDefault(e.getKey(), 0L))
+        .map(Map.Entry::getKey)
+        .findFirst();
+  }
+
+  private Map<String, Long> byCategory(String text, boolean keepIdentifiers) {
+    return hits(text, keepIdentifiers).stream()
+        .collect(Collectors.groupingBy(Hit::category, TreeMap::new, Collectors.counting()));
   }
 
   /** What an escape stands for can be invisible, too. */
@@ -335,28 +346,54 @@ public final class DlpRuleset {
   }
 
   private boolean found(String text, boolean keepIdentifiers) {
-    return !withoutFound(text, keepIdentifiers).equals(text);
+    return !hits(text, keepIdentifiers).isEmpty();
   }
 
+  private record Hit(int start, int end, String category) {}
+
+  private List<Hit> hits(String text, boolean keepIdentifiers) {
+    return Stream.concat(scrubRules.stream(), STATEMENTS.stream())
+        .flatMap(rule ->
+            hits(rule, text, keepIdentifiers && NUMBERS.contains(rule.validator())).stream())
+        .sorted(Comparator.comparingInt(Hit::start).thenComparingInt(Hit::end))
+        .toList();
+  }
+
+  /**
+   * Everything is looked for in the same text, and hits that overlap are replaced together: were
+   * one replaced first, a rule for the longer value around it would not find that any more.
+   */
   private String withoutFound(String text, boolean keepIdentifiers) {
-    String current = text;
-    for (ScrubRule rule : scrubRules) {
-      current = applyExactly(rule, current, keepIdentifiers && NUMBERS.contains(rule.validator()));
+    StringBuilder out = new StringBuilder(text.length());
+    int position = 0;
+    Hit open = null;
+    for (Hit hit : hits(text, keepIdentifiers)) {
+      if (open != null && hit.start() <= open.end()) {
+        open = new Hit(open.start(), Math.max(open.end(), hit.end()), open.category());
+        continue;
+      }
+      position = replace(out, text, position, open);
+      open = hit;
     }
-    for (ScrubRule rule : STATEMENTS) {
-      current = applyExactly(rule, current, false);
+    position = replace(out, text, position, open);
+    return out.append(text, position, text.length()).toString();
+  }
+
+  private static int replace(StringBuilder out, String text, int position, Hit hit) {
+    if (hit == null) {
+      return position;
     }
-    return current;
+    out.append(text, position, hit.start()).append("[REDACTED:").append(hit.category()).append(']');
+    return hit.end();
   }
 
   /** One rule as the Python engine applies it: confirmed, in its context, outside of a mark. */
-  private String applyExactly(ScrubRule rule, String text, boolean keepIdentifiers) {
+  private List<Hit> hits(ScrubRule rule, String text, boolean keepIdentifiers) {
     boolean chipData = "emv_tlv".equals(rule.validator());
     Matcher m = rule.pattern().matcher(text);
     Matcher marks = marker.matcher(text);
     Matcher identifiers = keepIdentifiers ? IDENTIFIER.matcher(text) : null;
-    StringBuilder out = null;
-    int position = 0;
+    List<Hit> hits = new ArrayList<>();
     int from = 0;
     while (from <= text.length()) {
       int[] match =
@@ -401,27 +438,27 @@ public final class DlpRuleset {
         span = new int[] {span[0], secretEnd(text, span)};
         from = Math.max(from, span[1]);
       }
-      if (span == null || span[0] < position || insideMark(marks, span)) {
-        continue;
+      if (span != null && !insideMark(marks, span)) {
+        hits.add(new Hit(span[0], span[1], rule.category()));
       }
-      if (out == null) {
-        out = new StringBuilder(text.length());
-      }
-      out.append(text, position, span[0]).append("[REDACTED:").append(rule.category()).append(']');
-      position = span[1];
     }
-    return out == null ? text : out.append(text, position, text.length()).toString();
+    return hits;
   }
 
-  /** The patterns have a longest length. A secret this long goes on to the next blank or quote. */
+  /**
+   * The patterns have a longest length. Where a long secret goes on behind it, nobody knows its
+   * end: the rest of the line goes, too. At a sign that ends a secret, such as a comma, it is
+   * complete.
+   */
   private static int secretEnd(String text, int[] span) {
     int end = span[1];
-    if (end - span[0] >= LONG_SECRET) {
-      while (end < text.length() && " \t\r\n\"'<>".indexOf(text.charAt(end)) < 0) {
-        end++;
-      }
+    if (end - span[0] < LONG_SECRET
+        || end == text.length()
+        || " \t\r\n\"',;&<>()[]{}".indexOf(text.charAt(end)) >= 0) {
+      return end;
     }
-    return end;
+    int line = text.indexOf('\n', end);
+    return line < 0 ? text.length() : line;
   }
 
   private static int resume(String validator, int[] match) {

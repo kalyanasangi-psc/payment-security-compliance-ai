@@ -36,5 +36,11 @@ def test_core_knows_the_same_character_names() -> None:
 
 
 def test_a_very_long_password_goes_as_a_whole() -> None:
-    found = scan_text("db password=" + "Ab1x" * 150 + " end")
-    assert found.content == "db password=[REDACTED:password] end"
+    found = scan_text("db password=" + "Ab1x" * 150 + " end\nnext line")
+    assert found.content == "db password=[REDACTED:password]\nnext line"
+
+
+@pytest.mark.parametrize("size", [100, 130, 300])
+def test_the_secret_after_a_long_one_goes_too(size: int) -> None:
+    found = scan_text("password=" + "a" * size + ",password= " + "Zx9w" * 3)
+    assert "Zx9w" not in str(found.content) and "aa" not in str(found.content)

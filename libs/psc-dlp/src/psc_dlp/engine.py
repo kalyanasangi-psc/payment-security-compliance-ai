@@ -140,17 +140,19 @@ def _act_span(rule: Rule, match: re.Match[str], validated: Span) -> Span | None:
 _CONTROL = re.compile(r"[\x00-\x08\x0e-\x1f\x7f-\x84\x86-\x9f]")
 
 
-# The patterns have a longest length. A secret at least this long goes on to the next blank or quote.
+# The patterns have a longest length. Where a secret at least this long goes on behind it, nobody knows its
+# end: the rest of the line goes, too. At a sign that ends a secret, such as a comma, it is complete.
 _LONG_SECRET = 128
+_SECRET_ENDS = frozenset(" \t\r\n\"',;&<>()[]{}")
 _NUMBERS = frozenset({"pan", "track_pan", "iso8583", "emv_tlv"})
 
 
 def _secret_span(text: str, span: Span) -> Span:
     start, end = span
-    if end - start >= _LONG_SECRET:
-        while end < len(text) and text[end] not in " \t\r\n\"'<>":
-            end += 1
-    return start, end
+    if end - start < _LONG_SECRET or end == len(text) or text[end] in _SECRET_ENDS:
+        return span
+    line = text.find("\n", end)
+    return start, len(text) if line < 0 else line
 
 
 def _decoded(text: str) -> str | None:

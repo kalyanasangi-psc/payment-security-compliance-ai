@@ -106,9 +106,9 @@ class Site:
         if kind != 22 or body[:1] != b"\x02":
             raise NotCheckedError
         chosen, cipher = _chosen(body)
-        if chosen != version:
+        if chosen < version:
             return False
-        if cipher not in ciphers:  # not what was offered
+        if chosen > version or cipher not in ciphers:  # not what was offered
             raise NotCheckedError
         return True
 
