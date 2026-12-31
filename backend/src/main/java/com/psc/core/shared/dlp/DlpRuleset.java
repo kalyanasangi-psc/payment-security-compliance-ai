@@ -114,6 +114,9 @@ public final class DlpRuleset {
   /** A rejected run of chip data is searched again this far before its end (Python engine). */
   private static final int CHIP_DATA_OVERLAP = 96;
 
+  /** The shortest longest length of a pattern for a secret. */
+  private static final int LONG_SECRET = 128;
+
   private static final int CHIP_DATA_PAIRS = 4096;
 
   private static final int MIN_HEX = 20;
@@ -383,6 +386,10 @@ public final class DlpRuleset {
         continue;
       }
       int[] span = chipData || rule.groups()[0] == 0 ? value : actSpan(rule, m);
+      if (span != null && !NUMBERS.contains(rule.validator())) {
+        span = new int[] {span[0], secretEnd(text, span)};
+        from = Math.max(from, span[1]);
+      }
       if (span == null || span[0] < position || insideMark(marks, span)) {
         continue;
       }
@@ -393,6 +400,17 @@ public final class DlpRuleset {
       position = span[1];
     }
     return out == null ? text : out.append(text, position, text.length()).toString();
+  }
+
+  /** The patterns have a longest length. A secret this long goes on to the next blank or quote. */
+  private static int secretEnd(String text, int[] span) {
+    int end = span[1];
+    if (end - span[0] >= LONG_SECRET) {
+      while (end < text.length() && " \t\r\n\"'<>".indexOf(text.charAt(end)) < 0) {
+        end++;
+      }
+    }
+    return end;
   }
 
   private static int resume(String validator, int[] match) {

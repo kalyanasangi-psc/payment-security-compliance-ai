@@ -277,27 +277,46 @@ class Report:
 
 
 def encryption(site: Site, report: Report) -> None:
-    current = {}
-    for version, name in _CURRENT.items():
-        current[name] = site.answers(version, _TLS13 if version == 0x0304 else _STRONG)
+    def tried(name: str, probe: Callable[[], bool | None]) -> bool | None:
+        """What is found counts at once: a later question without an answer takes nothing of it back."""
+        try:
+            return probe()
+        except NotCheckedError:
+            missing.append(name)
+            return None
+
+    missing: list[str] = []
+
+    current: dict[int, bool | None] = {}
+    for version in _CURRENT:
+        try:
+            current[version] = site.answers(version, _TLS13 if version == 0x0304 else _STRONG)
+        except NotCheckedError:
+            current[version] = None
     # Something must work, or a silent end says nothing about what is refused.
-    working = next((version for version, name in _CURRENT.items() if current[name]), None)
+    working = next((version for version in _CURRENT if current[version]), None)
     if working is None:
         raise NotCheckedError
 
     def works() -> bool:
         return site.answers(working, _TLS13 if working == 0x0304 else _STRONG) is True
 
-    accepted = {name: site.offers(version, _OLDER + _WEAK, works) for version, name in _OLD.items()}
-    weak = site.offers(0x0303, _WEAK, works)
-    newest = current["TLS 1.3"]
+    for version, name in _OLD.items():
+        found = tried(name, lambda version=version: site.offers(version, _OLDER + _WEAK, works))  # type: ignore[misc]
+        if found is not None:
+            rule = "psc-tls-old-" + name.lower().replace(" ", "-").replace(".", "")
+            report.say(not found, rule, "high", f"The outdated {name} is accepted")
+    weak = tried("weak ciphers", lambda: site.offers(0x0303, _WEAK, works))
+    if weak is not None:
+        report.say(not weak, "psc-tls-weak-cipher", "medium", "TLS 1.2 accepts a weak cipher")
+    newest = current[0x0304]
     if newest is None:
-        newest = site.offers(0x0304, _TLS13, works)
-    for name, found in accepted.items():
-        rule = "psc-tls-old-" + name.lower().replace(" ", "-").replace(".", "")
-        report.say(not found, rule, "high", f"The outdated {name} is accepted")
-    report.say(not weak, "psc-tls-weak-cipher", "medium", "TLS 1.2 accepts a weak cipher")
-    report.say(newest, "psc-tls-13-missing", "low", "TLS 1.3 is not offered")
+        newest = tried("TLS 1.3", lambda: site.offers(0x0304, _TLS13, works))
+    if newest is not None:
+        report.say(newest, "psc-tls-13-missing", "low", "TLS 1.3 is not offered")
+    if len(missing) == len(_OLD) + 2:
+        raise NotCheckedError  # not one answer: the whole point is missing
+    report.not_checked += missing
 
 
 def certificate(site: Site, report: Report, trusted: str) -> None:
@@ -373,12 +392,23 @@ _REFERRER = {
 }  # fmt: skip
 
 
+_DIRECTIVE = re.compile(r"""\s*([!#$%&'*+.^_`|~0-9a-z-]+)\s*(?:=\s*([!#$%&'*+.^_`|~0-9a-z-]+|"[^"]*")\s*)?""")
+
+
 def _lasting(value: str) -> int:
-    """The seconds of an HSTS header. One that names a directive twice is not valid (RFC 6797, 6.1)."""
-    pairs = [part.partition("=") for part in value.lower().split(";") if part.strip()]
-    directives = {name.strip(): given.strip() for name, _, given in pairs}
-    found = re.fullmatch(r"(\d{1,12})|\"(\d{1,12})\"", directives.get("max-age", ""))
-    return int(found[1] or found[2]) if found and len(directives) == len(pairs) else 0
+    """The seconds of an HSTS header; 0 if browsers ignore it as not valid (RFC 6797, 6.1)."""
+    directives: dict[str, str | None] = {}
+    for part in value.lower().split(";"):
+        if not part.strip():
+            continue
+        found = _DIRECTIVE.fullmatch(part)
+        if not found or found[1] in directives:
+            return 0
+        directives[found[1]] = found[2]
+    lasting = (directives.get("max-age") or "").strip('"')
+    if directives.get("includesubdomains") is not None or not re.fullmatch(r"[0-9]{1,12}", lasting):
+        return 0
+    return int(lasting)
 
 
 def headers(site: Site, report: Report) -> None:

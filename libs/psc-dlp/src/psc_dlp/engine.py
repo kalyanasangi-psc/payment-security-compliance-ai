@@ -102,6 +102,9 @@ def _find(text: str, ruleset: Ruleset, limits: Limits) -> list[Finding]:
                 act = _act_span(rule, match, span)
                 if act is None:
                     continue
+                if rule.validator not in _NUMBERS:
+                    act = _secret_span(target, act)
+                    position = max(position, act[1])
                 start, end = normalised.span(*act)
                 findings.append(Finding(rule.id, rule.category, rule.action, start, end))
                 if len(findings) > limits.max_findings:
@@ -135,6 +138,19 @@ def _act_span(rule: Rule, match: re.Match[str], validated: Span) -> Span | None:
 
 
 _CONTROL = re.compile(r"[\x00-\x08\x0e-\x1f\x7f-\x84\x86-\x9f]")
+
+
+# The patterns have a longest length. A secret at least this long goes on to the next blank or quote.
+_LONG_SECRET = 128
+_NUMBERS = frozenset({"pan", "track_pan", "iso8583", "emv_tlv"})
+
+
+def _secret_span(text: str, span: Span) -> Span:
+    start, end = span
+    if end - start >= _LONG_SECRET:
+        while end < len(text) and text[end] not in " \t\r\n\"'<>":
+            end += 1
+    return start, end
 
 
 def _decoded(text: str) -> str | None:

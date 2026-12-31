@@ -33,3 +33,8 @@ def test_core_knows_the_same_character_names() -> None:
     names = Path(__file__).parents[4] / "backend/src/main/resources/dlp/character-names.txt"
     lines = [line.split() for line in names.read_text().splitlines() if not line.startswith("#")]
     assert {name: "".join(chr(int(c, 16)) for c in codes) for name, *codes in lines} == html.entities.html5
+
+
+def test_a_very_long_password_goes_as_a_whole() -> None:
+    found = scan_text("db password=" + "Ab1x" * 150 + " end")
+    assert found.content == "db password=[REDACTED:password] end"

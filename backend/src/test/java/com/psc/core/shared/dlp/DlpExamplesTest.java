@@ -48,6 +48,12 @@ class DlpExamplesTest {
     assertThat(rules.prohibited("PIN\u2063 is 48\u200d21")).isTrue();
   }
 
+  @Test
+  void aVeryLongPasswordGoesAsAWhole() {
+    String text = "db password=" + "Ab1x".repeat(150) + " end";
+    assertThat(rules.storable(text)).isEqualTo("db password=[REDACTED:password] end");
+  }
+
   /** Such a value is more than what its rule matches, so nothing beside it stays either. */
   @Test
   void aTrackOrAPrivateKeyLeavesNothingBehind() {

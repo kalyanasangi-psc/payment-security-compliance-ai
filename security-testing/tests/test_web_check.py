@@ -163,6 +163,8 @@ def test_browsers_follow_the_first_of_several_hsts_headers() -> None:
         "x-max-age=31536000",
         "max-age=31536000abc",
         "max-age=31536000; max-age=0",
+        "max-age=31536000; includeSubDomains=false",
+        "max-age=31536000; a b",
         'max-age="31536000',
     ):
         assert "psc-header-hsts" in header_findings(("Strict-Transport-Security", broken))
@@ -193,6 +195,23 @@ def test_only_a_referrer_rule_that_protects_counts(value: str, good: bool) -> No
 def test_same_site_needs_a_value_that_protects(end: str, good: bool) -> None:
     found = header_findings(("Set-Cookie", f"a=b; Secure; HttpOnly; {end}"))
     assert ("psc-cookie-samesite" not in found) == good
+
+
+def test_a_later_question_without_an_answer_takes_no_finding_back() -> None:
+    class Partly:
+        def answers(self, version: int, ciphers: list[int]) -> bool:
+            return True
+
+        def offers(self, version: int, ciphers: list[int], works: Callable[[], bool]) -> bool:
+            if version == 0x0301:
+                return True
+            raise web_check.NotCheckedError
+
+    report = web_check.Report()
+    web_check.encryption(Partly(), report)  # type: ignore[arg-type]
+    assert [f["rule"] for f in report.findings] == ["psc-tls-old-tls-10"]
+    assert report.passed == ["psc-tls-13-missing"]
+    assert report.not_checked == [*(n for n in web_check._OLD.values() if n != "TLS 1.0"), "weak ciphers"]
 
 
 def server_hello(version: int, cipher: int, size: int = 65535) -> bytes:
@@ -281,9 +300,10 @@ def test_a_connection_that_stays_broken_says_nothing() -> None:
         return True if asked <= 2 else None
 
     report = web_check.Report()
-    with pytest.raises(web_check.NotCheckedError):
-        web_check.encryption(Answers(answer), report)
-    assert report.passed == [] and report.findings == []
+    web_check.encryption(Answers(answer), report)
+    # Only what was answered while it lived: TLS 1.3 works. Nothing counts as refused.
+    assert report.passed == ["psc-tls-13-missing"] and report.findings == []
+    assert report.not_checked == [*web_check._OLD.values(), "weak ciphers"]
 
 
 @pytest.mark.parametrize(
