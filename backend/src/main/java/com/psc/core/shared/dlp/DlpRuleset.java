@@ -429,8 +429,9 @@ public final class DlpRuleset {
   private List<Hit> hits(ScrubRule rule, String text, boolean keepIdentifiers) {
     boolean chipData = "emv_tlv".equals(rule.validator());
     Matcher m = rule.pattern().matcher(text);
-    Matcher marks = marker.matcher(text);
-    Matcher identifiers = keepIdentifiers ? IDENTIFIER.matcher(text) : null;
+    // Looked up once: a text can hold a hit at nearly every character.
+    Spans marks = Spans.of(marker, text);
+    Spans identifiers = keepIdentifiers ? Spans.of(IDENTIFIER, text) : null;
     List<Hit> hits = new ArrayList<>();
     int from = 0;
     while (from <= text.length()) {
@@ -440,7 +441,7 @@ public final class DlpRuleset {
         break;
       }
       if (chipData && identifiers != null) { // up to an identifier, and again after it
-        int[] next = firstTouching(identifiers, match);
+        int[] next = identifiers.firstTouching(match);
         if (next != null && next[0] <= match[0]) {
           from = next[1];
           continue;
@@ -459,7 +460,7 @@ public final class DlpRuleset {
         int end = DlpValidators.confirmed(rule.validator(), text, match[0], match[1]);
         value = end < 0 ? null : new int[] {match[0], end};
       }
-      if (value != null && identifiers != null && touches(identifiers, value)) {
+      if (value != null && identifiers != null && identifiers.firstTouching(value) != null) {
         from = match[0] + 1;
         continue;
       }
@@ -479,7 +480,7 @@ public final class DlpRuleset {
         // A value can hold the label of the next one: "password=a&x=password=...".
         from = Math.max(match[0] + 1, span[0]);
       }
-      if (span != null && !insideMark(marks, span)) {
+      if (span != null && !marks.contain(span)) {
         hits.add(new Hit(span[0], span[1], rule.category()));
       }
     }
@@ -531,28 +532,38 @@ public final class DlpRuleset {
     return rule.context().stream().anyMatch(window::contains);
   }
 
-  private static boolean touches(Matcher identifiers, int[] span) {
-    return firstTouching(identifiers, span) != null;
-  }
+  /** Where a pattern matches in a text, in order; the matches do not overlap. */
+  private record Spans(List<int[]> all) {
 
-  private static int[] firstTouching(Matcher identifiers, int[] span) {
-    identifiers.reset();
-    while (identifiers.find() && identifiers.start() < span[1]) {
-      if (identifiers.end() > span[0]) {
-        return new int[] {identifiers.start(), identifiers.end()};
-      }
+    static Spans of(Pattern pattern, String text) {
+      return new Spans(
+          pattern.matcher(text).results().map(r -> new int[] {r.start(), r.end()}).toList());
     }
-    return null;
-  }
 
-  private static boolean insideMark(Matcher marks, int[] span) {
-    marks.reset();
-    while (marks.find() && marks.start() <= span[0]) {
-      if (span[1] <= marks.end()) {
-        return true;
+    /** The first one that ends behind this place, or null. */
+    private int[] endingAfter(int position) {
+      int low = 0;
+      int high = all.size();
+      while (low < high) {
+        int middle = (low + high) >>> 1;
+        if (all.get(middle)[1] > position) {
+          high = middle;
+        } else {
+          low = middle + 1;
+        }
       }
+      return low < all.size() ? all.get(low) : null;
     }
-    return false;
+
+    int[] firstTouching(int[] span) {
+      int[] first = endingAfter(span[0]);
+      return first != null && first[0] < span[1] ? first.clone() : null;
+    }
+
+    boolean contain(int[] span) {
+      int[] first = endingAfter(span[0]);
+      return first != null && first[0] <= span[0] && span[1] <= first[1];
+    }
   }
 
   /**
