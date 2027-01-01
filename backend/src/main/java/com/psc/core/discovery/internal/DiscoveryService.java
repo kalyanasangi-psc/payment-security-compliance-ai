@@ -372,19 +372,8 @@ class DiscoveryService implements Discovery {
     MessageRow source = null;
     String words = null;
     if (inference.messageId() != null) {
-      source =
-          store
-              .message(version.versionId(), inference.messageId())
-              .filter(m -> "person".equals(m.role()))
-              .orElseThrow(ApiException::notFound);
-      words = texts.open(source.id(), source.body()).orElseThrow(ApiException::notFound);
-      String quote = inference.quote();
-      if (!VisibleText.of(quote).equals(quote) || !withoutSecrets(quote).equals(quote)) {
-        throw refused("QUOTE_NOT_ALLOWED", "The quote contains data that is not allowed");
-      }
-      if (!Quotes.holds(words, quote)) {
-        throw refused("QUOTE_NOT_FOUND", "The quoted words are not in the message");
-      }
+      source = written(version, inference.messageId());
+      words = words(source, inference.quote());
     }
     // A component is new only if a person named it in the chat.
     String wanted = inference.component();
@@ -425,6 +414,40 @@ class DiscoveryService implements Discovery {
             inference.page(),
             texts.seal(id, inference.quote())));
     return true;
+  }
+
+  private MessageRow written(VersionContext version, UUID messageId) {
+    return store
+        .message(version.versionId(), messageId)
+        .filter(m -> "person".equals(m.role()))
+        .orElseThrow(ApiException::notFound);
+  }
+
+  /** The text of the message, in which the quote stands. */
+  private String words(MessageRow source, String quote) {
+    String words = opened(source);
+    requireQuote(words, quote);
+    return words;
+  }
+
+  private String opened(MessageRow source) {
+    return texts.open(source.id(), source.body()).orElseThrow(ApiException::notFound);
+  }
+
+  private static void requireQuote(String words, String quote) {
+    if (!VisibleText.of(quote).equals(quote) || !withoutSecrets(quote).equals(quote)) {
+      throw refused("QUOTE_NOT_ALLOWED", "The quote contains data that is not allowed");
+    }
+    if (!Quotes.holds(words, quote)) {
+      throw refused("QUOTE_NOT_FOUND", "The quoted words are not in the message");
+    }
+  }
+
+  @Override
+  public void requireWritten(VersionContext version, UUID messageId, List<String> quotes) {
+    MessageRow source = written(version, messageId);
+    String words = opened(source);
+    quotes.forEach(quote -> requireQuote(words, quote));
   }
 
   @Override

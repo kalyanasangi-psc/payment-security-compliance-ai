@@ -360,6 +360,7 @@ class Version:
     messages: list[Message] = field(default_factory=list)
     facts: list[CustomerFact] = field(default_factory=list)
     guidance: list[dict[str, Any]] = field(default_factory=list)
+    architecture: dict[str, Any] | None = None  # proposed by the AI, waits for a person
 
 
 @dataclass
@@ -1049,6 +1050,26 @@ class FakeCore:
             self.stored_texts.append(a["text"])
             version.messages.append(Message(readable_id(), "assistant", a["text"]))
             return PLATFORM, {"messageId": version.messages[-1].message_id}
+        if tool == "propose_architecture_version":
+            for part in [p for k in a for p in a[k]]:
+                source = part["source"]
+                if "name" in part and not _in_words(source["quote"], part["name"]):
+                    raise _rejected("NAME_NOT_FOUND", "not named")
+                if source["kind"] == "evidence":
+                    e = self.evidence.get(source["ref"])
+                    if e is None or e.assessment_id != version.assessment_id or e.tenant_id != run.tenant_id:
+                        raise FakeCoreError(404, "NOT_FOUND", "not_found")
+                    self._located(source["ref"], source["quote"])
+                    continue
+                said = next((m for m in version.messages if m.message_id == source["ref"]), None)
+                if said is None or said.role != "person":
+                    raise FakeCoreError(404, "NOT_FOUND", "not_found")
+                if not _in_words(said.text, " ".join(source["quote"].split())):
+                    raise _rejected("QUOTE_NOT_FOUND", "not in the message")
+            if version.architecture is not None:  # waits for a person
+                return PLATFORM, {"architectureVersionId": None}
+            version.architecture = copy.deepcopy(a)
+            return PLATFORM, {"architectureVersionId": readable_id()}
         question = next((q for q in self.questions() if q[0] == a["fact"]), None)
         component = a.get("component")
         invalid = FakeCoreError(400, "INVALID_INPUT", "invalid_request")
@@ -1199,6 +1220,7 @@ class FakeCore:
             "get_chat_messages",
             "get_customer_facts",
             "save_customer_facts",
+            "propose_architecture_version",
             "ask_clarification",
             "post_assistant_message",
         ):
@@ -1497,6 +1519,9 @@ class FakeCore:
                     v.version_id: [vars(m).copy() for m in v.messages] + [vars(f).copy() for f in v.facts]
                     for v in self.versions.values()
                     if v.tenant_id == tenant_id
+                },
+                "architecture": {
+                    v.version_id: v.architecture for v in self.versions.values() if v.tenant_id == tenant_id
                 },
                 "reviews": [vars(r).copy() for r in self.reviews if r.tenant_id == tenant_id],
                 "evidence": {

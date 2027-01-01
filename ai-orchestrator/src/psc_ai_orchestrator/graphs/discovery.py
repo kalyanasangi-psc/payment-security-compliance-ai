@@ -1,18 +1,19 @@
-"""Discovery graph (HLD §4.2, FR-DISC-01 to 03), version 0.3.0.
+"""Discovery graph (HLD §4.2, FR-DISC-01 to 03, FR-ARCH-02), version 0.4.0.
 
-read (chat, known facts, accepted evidence -> model -> save_customer_facts, post_assistant_message) ->
+read (chat, known facts, accepted evidence -> model -> save_customer_facts, propose_architecture_version,
+post_assistant_message) ->
 ask (what is still missing, in the pack's words) -> finish.
 
-The model only finds passages that answer the pack's questions. Core labels every value as inferred, and it
-counts for nothing until a person confirms it. Which question is still open is decided here from Core's
-list of facts, never by the model. Chat, evidence and answers live in one node: nothing of them is
-checkpointed.
+The model only finds passages that answer the pack's questions or name systems. Core labels all of it as
+inferred, and it counts for nothing until a person confirms it. Which question is still open is decided here
+from Core's list of facts, never by the model. Chat, evidence and answers live in one node: nothing of them
+is checkpointed.
 """
 
 from __future__ import annotations
 
 import hashlib
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from typing import Any
 
 from langgraph.graph import END, START, StateGraph
@@ -20,6 +21,7 @@ from langgraph.runtime import Runtime
 
 from psc_ai_orchestrator.core.client import ToolRefusedError
 from psc_ai_orchestrator.core.models import (
+    ArchitectureProposed,
     AskClarificationInput,
     ChatMessage,
     ChatMessages,
@@ -32,6 +34,7 @@ from psc_ai_orchestrator.core.models import (
     KnownFact,
     MessagePosted,
     PostAssistantMessageInput,
+    ProposeArchitectureVersionInput,
     QuestionAsked,
     RunCompleted,
     SaveCustomerFactsInput,
@@ -52,12 +55,13 @@ from psc_ai_orchestrator.graphs.reading import (
     IncompleteEvidenceError,
     Reading,
     holds,
+    names,
     read_evidence,
 )
 from psc_ai_orchestrator.guard import text as text_guard
 
 NAME = "discovery"
-VERSION = "0.3.0"
+VERSION = "0.4.0"
 
 MAX_NEW_QUESTIONS = 5  # per run: a person answers a few questions, not a form
 MAX_NUMBER = 999_999_999
@@ -168,6 +172,69 @@ def _input(
     return SaveCustomerFactsInput(fact=found.fact, component=found.component, value=value, source=source)
 
 
+class _Sources:
+    """Turns what the model read into a source, or None when the words or names do not stand there."""
+
+    def __init__(self, people: Mapping[str, str], readings: Mapping[str, Reading]) -> None:
+        self._people = people
+        self._readings = readings
+
+    def of(self, ref: str, quote: str, named: Iterable[str] = ()) -> FactSource | None:
+        if not all(names(quote, name) for name in named):
+            return None
+        reading, said = self._readings.get(ref), self._people.get(ref)
+        if reading is not None:
+            return FactSource(kind="evidence", ref=ref, quote=quote) if reading.holds(quote) else None
+        if said is not None and holds(said, quote):
+            return FactSource(kind="chat_message", ref=ref, quote=quote)
+        return None
+
+
+def _architecture(notes: DiscoveryNotes, sources: _Sources) -> ProposeArchitectureVersionInput | None:
+    """The systems as one tool call, without what does not hold; None when nothing is left. Core checks
+    the words and names again and leaves out what is known."""
+    parts: dict[str, list[dict[str, Any]]] = {
+        "components": [],
+        "relationships": [],
+        "dataFlows": [],
+        "trustBoundaries": [],
+    }
+    for c in notes.components:
+        if (source := sources.of(c.source, c.quote, filter(None, (c.name, c.componentVersion)))) is not None:
+            part = c.model_dump(exclude={"source", "quote"}, exclude_none=True)
+            parts["components"].append({**part, "source": source})
+    for r in notes.connections:
+        if (source := sources.of(r.source, r.quote, (r.fromComponent, r.toComponent))) is not None:
+            parts["relationships"].append(
+                {"from": r.fromComponent, "to": r.toComponent, "type": r.type, "source": source}
+            )
+    for f in notes.dataFlows:
+        if (source := sources.of(f.source, f.quote, f.path)) is not None:
+            parts["dataFlows"].append({**f.model_dump(exclude={"source", "quote"}), "source": source})
+    for b in notes.trustBoundaries:
+        if (source := sources.of(b.source, b.quote, (b.name, *b.members))) is not None:
+            parts["trustBoundaries"].append({**b.model_dump(exclude={"source", "quote"}), "source": source})
+    return ProposeArchitectureVersionInput.model_validate(parts) if any(parts.values()) else None
+
+
+def _propose(ctx: RunContext, step: str, proposal: ProposeArchitectureVersionInput) -> bool:
+    try:
+        return (
+            ctx.tools.call(
+                ctx.thread_id,
+                "propose_architecture_version",
+                proposal,
+                ArchitectureProposed,
+                step=step,
+                log=ctx.log,
+            ).data.architectureVersionId
+            is not None
+        )
+    except ToolRefusedError as e:
+        stop_on_run_refusal(e)
+        return False
+
+
 def _save(ctx: RunContext, step: str, note: SaveCustomerFactsInput) -> bool:
     try:
         return ctx.tools.call(
@@ -200,7 +267,7 @@ def read(state: GraphState, runtime: Runtime[RunContext]) -> dict[str, Any]:
     boundary(ctx)
     step = f"read|{ctx.segment}"
     last_error = None
-    saved = noted = skipped = 0
+    saved = noted = skipped = proposed = 0
     try:
         facts = get_facts(ctx, f"{step}|facts")
         messages = _messages(ctx, f"{step}|chat")
@@ -231,6 +298,9 @@ def read(state: GraphState, runtime: Runtime[RunContext]) -> dict[str, Any]:
                 note = _input(found, types, people, by_id)
                 if note is not None and _save(ctx, f"{step}|save|{i}", note):
                     saved += 1
+            systems = _architecture(notes, _Sources(people, by_id))
+            if systems is not None and _propose(ctx, f"{step}|architecture", systems):
+                proposed = 1
             reply = notes.reply or REPLY["read"]
             if text_guard.problem(reply) is not None:
                 reply = REPLY["read"]
@@ -244,7 +314,7 @@ def read(state: GraphState, runtime: Runtime[RunContext]) -> dict[str, Any]:
                 "assessmentVersionId": ctx.assessment_version_id,
                 "graphVersion": ctx.graph_version,
                 "cursor": {"phase": "ask"},
-                "totals": {"noted": noted, "saved": saved, "skipped": skipped},
+                "totals": {"noted": noted, "saved": saved, "skipped": skipped, "proposed": proposed},
                 "counters": counters(state, ctx),
                 "lastError": last_error,
             }

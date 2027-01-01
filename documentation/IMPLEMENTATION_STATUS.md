@@ -20,6 +20,18 @@
 | 6 | LLD, OpenAPI skeleton, internal tool contracts, security architecture, threat model (`architecture/LLD.md`, `api/openapi-core.yaml` 58 operations, `api/agent-tools.json` + `INTERNAL_TOOL_CONTRACTS.md` 41 tools, `SECURITY_ARCHITECTURE.md`, `THREAT_MODEL.md` 50 threats) | Done (draft, pending independent security review and Checkpoint B). OpenAPI valid against OAS 3.1 meta-schema (Ajv; `$dynamicRef` neutralised, schema objects compiled strictly: 127/127); 222 refs resolve; no tenant parameters; 82 tool schemas compile; all 28 P12-S60 tools covered. |
 | 7 | RTM, roadmap, estimates, risk register, release gates, dev subagent specs, approval decisions (`requirements/REQUIREMENT_TRACEABILITY_MATRIX.csv` + `.md` 2,490/2,490 statements; `planning/` ROADMAP, ESTIMATES, RISK_REGISTER, RELEASE_GATES, TEST_STRATEGY, CUSTOMER_RESPONSIBILITY_MATRIX, DEV_SUBAGENTS, APPROVAL_DECISIONS) | Done (draft). **Checkpoint B package ready. Independent security review done 2026-11-30: 27 findings (1 Critical, 8 High) all resolved in design (`review/SECURITY_REVIEW.md`): ADR-0028…0030 added, 10 ADRs revised, OpenAPI v0.2 (74 operations), 44 agent tools, FRS v0.3 (193), threat model v0.2 (58 threats); re-validated; the five verify items confirmed against AWS docs and LangGraph source (ADR revisions applied). Ready for Checkpoint B decisions.** |
 
+### P1, part 5: the AI proposes systems
+
+| Item | Result |
+|---|---|
+| Change | The discovery run also reads which systems, connections, data flows and boundaries people name in the chat or in evidence, and adds them to the architecture as a version nobody has confirmed. The screen lists what the AI read; a person confirms, changes or rejects it. What was rejected or taken out is not proposed again |
+| Limits | The quoted words must stand in the source and name the system. The AI only adds; one proposal at a time; five calls a run. Database (V47): a version comes from a person or from a running discovery run, and the AI's parts carry the label `ai_inference` with run and source |
+| Not measured | Prompts `discovery` and `discovery_task` 1.1.0 ran with the simulated model only. Paid runs are paused; the measured values of 1.0.0 do not hold for them |
+| Security review | `security-reviewer`: 0 critical, 0 high, 4 medium, 8 low. All medium and most low findings fixed; five small points stand in backlog item A6 |
+| Browser walk | 2027-01-01, on a throw-away copy with its own database and ports: from what the AI read in the chat to a confirmed, corrected and exported architecture, and a later change that stopped the assessment until the exclusion was confirmed again. Found and fixed: links whose spoken name lacked their visible words; the scope screen asked for a list of files that an outside assessor may not read (Core refused it). Both steps are now part of `make local-check` |
+| Codex review of the finished P1 | 7 of 9 criteria found fulfilled. 2 findings, both fixed: a component the AI put in scope ended the scope review without a person's word (now each needs a confirmation, checked by the program and the database); an administrator saw names of the architecture in the question about the profile. The third criterion is fulfilled in two places, see PILOT_PLAN |
+| Going live | The earlier program runs with V47, but cannot end the scope review of an assessment: the database then asks for the confirmation it does not know |
+
 ### P1, part 4: architecture on the screen
 
 | Item | Result |

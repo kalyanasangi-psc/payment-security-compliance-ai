@@ -36,15 +36,15 @@ About 3 hours of Claude Code's time per pull request. At most two streams at a t
 
 | # | P1 is finished when | State |
 |---|---|---|
-| 1 | All element types, relations, data flows and boundaries can be recorded, each with its source | In Core; screen missing |
+| 1 | All element types, relations, data flows and boundaries can be recorded, each with its source | Done |
 | 2 | A confirmed version and its profile never change; an edit makes a new version | Done |
-| 3 | Two versions can be compared; the comparison names the affected scope decisions and requirements | Done |
+| 3 | Two versions can be compared; the comparison names the affected scope decisions and requirements | Done. Any two versions are compared by their parts. Decisions and requirements belong to an assessment, so its scope screen names them, for the version it rests on against the newest |
 | 4 | After a change, affected decisions must be confirmed again before the assessment goes on | Done |
 | 5 | The diagram is drawn from the model, can be edited, and exports as SVG, PNG and Mermaid | Done |
 | 6 | Scope review cannot end while a component has no decision | Done |
 | 7 | An exclusion without evidence or approval cannot become final | Done |
 | 8 | Lifecycle and scope changes go only through the transition service (Z7) | Done |
-| 9 | What the AI proposes counts only after a person confirmed it | Open |
+| 9 | What the AI proposes counts only after a person confirmed it | Done. Whether a requirement applies is calculated by the rules of the standard from confirmed facts, and is not asked again; "not applicable" needs an approval |
 
 | # | P2 is finished when | State |
 |---|---|---|

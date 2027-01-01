@@ -95,6 +95,12 @@ class AgentEvidenceRecords implements EvidenceRecords, EvidenceTexts {
 
   @Override
   @Transactional(propagation = Propagation.MANDATORY)
+  public boolean maps(UUID evidenceId, UUID versionId) {
+    return store.maps(evidenceId, versionId);
+  }
+
+  @Override
+  @Transactional(propagation = Propagation.MANDATORY)
   public UUID currentVersion(UUID evidenceId, UUID assessmentId) {
     return readings.currentVersion(evidenceId, assessmentId);
   }

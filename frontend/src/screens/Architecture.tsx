@@ -31,6 +31,41 @@ function modelOf(stored: Stored): Model {
 const stateOf = (v: Version) =>
   v.decision ? label(v.decision.decision === "confirm" ? "confirmed" : "rejected") : "Not confirmed yet";
 
+interface Read {
+  text: string;
+  facts: { label: string; sources: { kind: string; ref: string }[] }[] | undefined;
+}
+
+/** What the AI read in the chat or in evidence, by name. */
+function proposedParts(s: Stored): Read[] {
+  const name = (id: string) => s.elements.find((e) => e.elementId === id)?.name ?? id;
+  const inferred = (p: { facts?: { label: string }[] }) => p.facts?.some((f) => f.label === "ai_inference");
+  return [
+    ...s.elements.filter(inferred).map((e) => ({ text: `${e.name} (${label(e.type)}${e.componentVersion ? `, version ${e.componentVersion}` : ""})`, facts: e.facts })),
+    ...s.relationships.filter(inferred).map((r) => ({ text: `${name(r.from)} ${CONNECTIONS[r.type]} ${name(r.to)}`, facts: r.facts })),
+    ...s.dataFlows.filter(inferred).map((f) => ({ text: `${f.path.map(name).join(" → ")}: ${f.dataTypes.map(label).join(", ")}`, facts: f.facts })),
+    ...s.trustBoundaries.filter(inferred).map((b) => ({ text: `${b.name}: ${b.members.map(name).join(", ")}`, facts: b.facts })),
+  ];
+}
+
+/** Where the AI read a part. Only for what this version proposed: an earlier run may be of another assessment. */
+function Where({ of, version }: { of: Read; version: Version }) {
+  const organization = encodeId(useParams().organizationId);
+  const sources = of.facts?.flatMap((f) => f.sources) ?? [];
+  const source = sources.find((s) => s.kind === "chat_message" || s.kind === "evidence_record");
+  if (!source || !version.proposal || !sources.some((s) => s.ref === version.proposal?.agentRunId)) return null;
+  const assessment = `/organizations/${organization}/assessments/${encodeId(version.proposal.assessmentId)}`;
+  return source.kind === "chat_message" ? (
+    <Link to={`${assessment}/facts`} aria-label={`read in the chat: ${of.text}`}>
+      read in the chat
+    </Link>
+  ) : (
+    <Link to={`${assessment}/evidence/${encodeId(source.ref)}`} aria-label={`read in this evidence: ${of.text}`}>
+      read in this evidence
+    </Link>
+  );
+}
+
 /** The systems of an environment: every version, as diagrams and as lists that can be changed. */
 export function Architecture() {
   const params = useParams();
@@ -75,7 +110,10 @@ export function Architecture() {
               <One
                 key={shown.architectureVersionId}
                 version={shown}
-                before={all.find((v) => v.versionNo === shown.versionNo - 1)}
+                before={all.find(
+                  (v) => v.versionNo < shown.versionNo && !(v.proposedByAi && v.decision?.decision === "reject"),
+                )}
+                standing={all.find((v) => !(v.proposedByAi && v.decision?.decision === "reject"))}
                 newest={shown === newest}
                 path={path}
                 done={done}
@@ -91,13 +129,17 @@ export function Architecture() {
 interface OneProps {
   version: Version;
   before: Version | undefined;
+  /** The newest version that is not a rejected proposal of the AI: changes start from it. */
+  standing: Version | undefined;
   newest: boolean;
   path: string;
   done: (text: string) => void;
 }
 
-function One({ version: v, before, newest, path, done }: OneProps) {
-  const stored = useLoad<Stored>(`/architecture-versions/${v.architectureVersionId}`);
+function One({ version: v, before, standing, newest, path, done }: OneProps) {
+  const refused = newest && v.proposedByAi && v.decision?.decision === "reject";
+  const shown = refused ? standing : v;
+  const stored = useLoad<Stored>(`/architecture-versions/${(shown ?? v).architectureVersionId}`);
   const [draft, setDraft] = useState(false);
   return (
     <>
@@ -106,22 +148,55 @@ function One({ version: v, before, newest, path, done }: OneProps) {
       </h2>
       {v.decision?.corrections && <p className="written">To correct: {v.decision.corrections}</p>}
       {!newest && <p className="hint">This is an earlier version. Only the newest one can be changed.</p>}
+      {v.proposedByAi && !v.decision && (
+        <p>The AI added to this version what it read in the chat or in evidence. It counts for nothing until you confirm it.</p>
+      )}
+      {refused && (
+        <p>
+          You rejected what the AI proposed here; it will not propose it again.{" "}
+          {shown ? `Below is version ${String(shown.versionNo)}, as it was before.` : "Describe your systems yourself:"}
+        </p>
+      )}
       {before && <Difference version={v} before={before} />}
-      <Load of={stored}>
-        {(s) => (
-          <>
-            {newest && !v.decision && <Decide version={v} draft={draft} done={done} />}
-            <Editor
-              path={path}
-              basedOn={newest ? v.architectureVersionId : undefined}
-              start={modelOf(s)}
-              versionNo={v.versionNo}
-              onDraft={setDraft}
-              done={done}
-            />
-          </>
-        )}
-      </Load>
+      {!shown && <Editor path={path} basedOn={v.architectureVersionId} start={EMPTY} versionNo={v.versionNo} done={done} />}
+      {shown && (
+        <Load of={stored}>
+          {(s) => {
+            const proposed = proposedParts(s);
+            return (
+              <>
+                {newest && !v.decision && <Decide version={v} draft={draft} done={done} />}
+                {proposed.length > 0 && (
+                  <details open={!v.decision}>
+                    <summary>Read by the AI ({proposed.length})</summary>
+                    {!v.decision && (
+                      <p>
+                        The names stand where the AI read them. The kind of each connection and of the data is its own
+                        reading: compare it before you confirm.
+                      </p>
+                    )}
+                    <ul>
+                      {proposed.map((part, i) => (
+                        <li key={i}>
+                          {part.text} <Where of={part} version={shown} />
+                        </li>
+                      ))}
+                    </ul>
+                  </details>
+                )}
+                <Editor
+                  path={path}
+                  basedOn={newest ? v.architectureVersionId : undefined}
+                  start={modelOf(s)}
+                  versionNo={v.versionNo}
+                  onDraft={setDraft}
+                  done={done}
+                />
+              </>
+            );
+          }}
+        </Load>
+      )}
     </>
   );
 }
@@ -131,7 +206,7 @@ function Decide({ version, draft, done }: { version: Version; draft: boolean; do
   const [wrong, setWrong] = useState(false);
   const [corrections, setCorrections] = useState("");
   const { submit, busy, error } = useSubmit(`/architecture-versions/${version.architectureVersionId}/confirmation`, () => {
-    done(wrong ? "Rejected. Save a corrected version next." : `Version ${String(version.versionNo)} is confirmed.`);
+    done(wrong ? (version.proposedByAi ? "Rejected." : "Rejected. Save a corrected version next.") : `Version ${String(version.versionNo)} is confirmed.`);
   }, { etag: version.etag });
   if (!may(useMembership(), "confirmProfile")) {
     return <p className="hint">A compliance manager or product owner confirms this version.</p>;

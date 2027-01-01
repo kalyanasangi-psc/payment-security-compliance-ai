@@ -26,21 +26,27 @@ import tools.jackson.databind.json.JsonMapper;
 @Component
 public class ArchitectureStore {
 
-  /** A version with what was decided about it ({@code decision} null: nothing yet). */
+  /**
+   * A version with what was decided about it ({@code decision} null: nothing yet); {@code runId} is
+   * the AI run that proposed it and {@code assessmentId} its assessment, null for a person's.
+   */
   public record VersionRow(
       UUID id,
       UUID environmentId,
       int versionNo,
       UUID previousId,
       OffsetDateTime createdAt,
+      UUID runId,
+      UUID assessmentId,
       String decision,
       String corrections,
       UUID decidedBy,
       OffsetDateTime decidedAt) {}
 
   private static final String VERSIONS =
-      "SELECT v.id, v.environment_id, v.version_no, v.previous_id, v.created_at, d.decision,"
-          + " d.corrections, d.decided_by, d.decided_at FROM architecture_version v"
+      "SELECT v.id, v.environment_id, v.version_no, v.previous_id, v.created_at, v.run_id,"
+          + " r.assessment_id, d.decision, d.corrections, d.decided_by, d.decided_at FROM architecture_version v"
+          + " LEFT JOIN agent_run r ON r.tenant_id = v.tenant_id AND r.id = v.run_id"
           + " LEFT JOIN architecture_decision d ON d.tenant_id = v.tenant_id"
           + " AND d.architecture_id = v.id";
 
@@ -166,19 +172,36 @@ public class ArchitectureStore {
             .list());
   }
 
-  /** Writes a whole version; whoever comes second with the same number is refused. */
-  public void insert(UUID id, UUID environmentId, int versionNo, UUID previousId, Model model) {
+  /** The environment that a run of the AI is about. */
+  public UUID environmentOfRun(UUID runId) {
+    return jdbc.sql(
+            "SELECT a.environment_id FROM agent_run r JOIN assessment a"
+                + " ON a.tenant_id = r.tenant_id AND a.id = r.assessment_id WHERE r.id = :r")
+        .param("r", runId)
+        .query(UUID.class)
+        .optional()
+        .orElseThrow(ApiException::notFound);
+  }
+
+  /**
+   * Writes a whole version; whoever comes second with the same number is refused.
+   *
+   * @param runId the run of the AI that proposes it, null for the person who is signed in
+   */
+  public void insert(
+      UUID id, UUID environmentId, int versionNo, UUID previousId, UUID runId, Model model) {
     UUID tenant = tenant();
     try {
       jdbc.sql(
               "INSERT INTO architecture_version (id, tenant_id, environment_id, version_no,"
-                  + " previous_id, created_by) VALUES (:id, :t, :e, :n, :p, :by)")
+                  + " previous_id, created_by, run_id) VALUES (:id, :t, :e, :n, :p, :by, :r)")
           .param("id", id)
           .param("t", tenant)
           .param("e", environmentId)
           .param("n", versionNo)
           .param("p", previousId)
-          .param("by", user())
+          .param("by", runId == null ? user() : null, java.sql.Types.OTHER)
+          .param("r", runId, java.sql.Types.OTHER)
           .update();
     } catch (DuplicateKeyException e) {
       throw outdated();
@@ -282,6 +305,8 @@ public class ArchitectureStore {
         rs.getInt("version_no"),
         rs.getObject("previous_id", UUID.class),
         rs.getObject("created_at", OffsetDateTime.class),
+        rs.getObject("run_id", UUID.class),
+        rs.getObject("assessment_id", UUID.class),
         rs.getString("decision"),
         rs.getString("corrections"),
         rs.getObject("decided_by", UUID.class),

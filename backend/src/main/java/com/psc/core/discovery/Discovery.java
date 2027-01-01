@@ -83,6 +83,9 @@ public interface Discovery {
   /** False when this brings nothing new, for example what a person has already decided. */
   boolean infer(VersionContext version, UUID runId, Inference inference);
 
+  /** Refuses unless a person wrote all these words in this message of the version. */
+  void requireWritten(VersionContext version, UUID messageId, List<String> quotes);
+
   /** Asks in the words of the pack, once; returns the first question if it was asked before. */
   UUID ask(VersionContext version, UUID runId, String fact, String component);
 

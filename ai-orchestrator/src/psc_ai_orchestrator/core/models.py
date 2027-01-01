@@ -20,6 +20,8 @@ from pydantic import (
     model_serializer,
 )
 
+from psc_ai_orchestrator.core.architecture import ConnectionType, DataType, ElementType, FlowKind
+
 Identifier = Annotated[
     str, StringConstraints(pattern=r"^(?![Aa][Rr][Nn]:)[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$")
 ]
@@ -215,6 +217,47 @@ class SaveCustomerFactsInput(_Strict):
     @model_serializer(mode="wrap")
     def _with_value(self, default: SerializerFunctionWrapHandler) -> dict[str, object]:
         return {**default(self), "value": self.value}  # sent even when it is null
+
+
+ComponentVersion = Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9][A-Za-z0-9._+ -]{0,63}$")]
+
+
+class ProposedComponent(_Strict):
+    type: ElementType
+    name: ComponentName
+    componentVersion: ComponentVersion | None = None
+    source: FactSource
+
+
+class ProposedConnection(_Strict):
+    from_: ComponentName = Field(alias="from")
+    to: ComponentName
+    type: ConnectionType
+    source: FactSource
+
+    @model_serializer(mode="wrap")
+    def _from(self, default: SerializerFunctionWrapHandler) -> dict[str, object]:
+        return {("from" if k == "from_" else k): v for k, v in default(self).items()}
+
+
+class ProposedFlow(_Strict):
+    kind: FlowKind
+    dataTypes: list[DataType] = Field(min_length=1, max_length=9)
+    path: list[ComponentName] = Field(min_length=2, max_length=50)
+    source: FactSource
+
+
+class ProposedBoundary(_Strict):
+    name: ComponentName
+    members: list[ComponentName] = Field(min_length=1, max_length=50)
+    source: FactSource
+
+
+class ProposeArchitectureVersionInput(_Strict):
+    components: list[ProposedComponent] = Field(max_length=50)
+    relationships: list[ProposedConnection] = Field(max_length=100)
+    dataFlows: list[ProposedFlow] = Field(max_length=50)
+    trustBoundaries: list[ProposedBoundary] = Field(max_length=20)
 
 
 class AskClarificationInput(_Strict):
@@ -426,6 +469,10 @@ class CustomerFacts(_Strict):
 
 class FactSaved(_Strict):
     saved: bool
+
+
+class ArchitectureProposed(_Strict):
+    architectureVersionId: Uuid | None  # None: nothing new, or a person has to decide first
 
 
 class QuestionAsked(_Strict):

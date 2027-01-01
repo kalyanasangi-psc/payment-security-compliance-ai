@@ -1,6 +1,7 @@
 package com.psc.core.architecture.internal;
 
 import com.fasterxml.jackson.annotation.JsonInclude;
+import com.psc.core.architecture.ArchitectureProposals;
 import com.psc.core.architecture.internal.Model.DataFlow;
 import com.psc.core.architecture.internal.Model.Element;
 import com.psc.core.architecture.internal.Model.Fact;
@@ -38,8 +39,13 @@ class ArchitectureService {
       int versionNo,
       String createdAt,
       boolean confirmed,
+      boolean proposedByAi,
+      ProposalView proposal,
       DecisionView decision,
       String etag) {}
+
+  /** The run that proposed a version, and the assessment in which it read its sources. */
+  record ProposalView(String agentRunId, String assessmentId) {}
 
   /** Who confirmed a version. */
   record Confirmation(String confirmedBy, String confirmedAt) {}
@@ -90,29 +96,26 @@ class ArchitectureService {
     requireEnvironment(environmentId);
     ModelChecks.require(wanted);
     requireTexts(wanted);
-    VersionRow latest = store.latest(environmentId).orElse(null);
+    List<VersionRow> versions = store.versions(environmentId);
+    VersionRow latest = versions.isEmpty() ? null : versions.getFirst();
     UUID latestId = latest == null ? null : latest.id();
     if (!java.util.Objects.equals(latestId, basedOn)) {
       throw ArchitectureStore.outdated();
     }
-    Model model;
-    if (latest == null) {
-      model = sourced(wanted, new Model(List.of(), List.of(), List.of(), List.of()));
-    } else {
-      if (store.savedToday(environmentId) >= MAX_VERSIONS_A_DAY) {
-        throw ApiException.conflict(
-            "TOO_MANY_VERSIONS",
-            "At most " + MAX_VERSIONS_A_DAY + " versions can be saved in 24 hours; go on later");
-      }
-      Model before = store.model(latest.id());
-      if (ModelDiff.of(before, wanted).changes().isEmpty()) {
-        throw ApiException.conflict("ARCHITECTURE_UNCHANGED", "Nothing was changed");
-      }
-      model = sourced(wanted, before);
+    if (latest != null && store.savedToday(environmentId) >= MAX_VERSIONS_A_DAY) {
+      throw ApiException.conflict(
+          "TOO_MANY_VERSIONS",
+          "At most " + MAX_VERSIONS_A_DAY + " versions can be saved in 24 hours; go on later");
     }
+    // What a person records after rejecting it from the AI is their own word, not the AI's.
+    Model before = modelOf(standing(versions));
+    if (ModelDiff.of(before, wanted).changes().isEmpty()) {
+      throw ApiException.conflict("ARCHITECTURE_UNCHANGED", "Nothing was changed");
+    }
+    Model model = sourced(wanted, before);
     UUID id = UUID.randomUUID();
     int versionNo = latest == null ? 1 : latest.versionNo() + 1;
-    store.insert(id, environmentId, versionNo, latestId, model);
+    store.insert(id, environmentId, versionNo, latestId, null, model);
     audit.record(
         "createArchitectureVersion",
         AuditOutcome.SUCCESS,
@@ -120,6 +123,65 @@ class ArchitectureService {
         id.toString(),
         Map.of("environmentId", environmentId.toString(), "versionNo", String.valueOf(versionNo)));
     return summary(store.version(id).orElseThrow());
+  }
+
+  /**
+   * Adds what the AI read to the newest version people stand behind, as a version that counts for
+   * nothing until a person confirms it. It changes and removes nothing.
+   *
+   * @return null when there is nothing new, or when a person has to decide first
+   */
+  UUID propose(UUID runId, ArchitectureProposals.Proposal proposal) {
+    UUID environmentId = store.environmentOfRun(runId);
+    List<VersionRow> versions = store.versions(environmentId);
+    VersionRow latest = versions.isEmpty() ? null : versions.getFirst();
+    if (latest != null
+        && (latest.decision() == null || store.savedToday(environmentId) >= MAX_VERSIONS_A_DAY)) {
+      return null;
+    }
+    // What the AI proposed once and a person rejected or took out is not proposed again.
+    List<Model> proposedBefore =
+        versions.stream().filter(v -> v.runId() != null).map(v -> store.model(v.id())).toList();
+    VersionRow base = standing(versions);
+    if (base != null && !"confirm".equals(base.decision())) {
+      return null;
+    }
+    Model before = modelOf(base);
+    Model model =
+        ModelAdditions.to(
+            before, proposal, proposedBefore, runId, text -> guardrails.freeText(text).isEmpty());
+    if (ModelDiff.of(before, model).changes().isEmpty()) {
+      return null;
+    }
+    ModelChecks.require(model);
+    requireTexts(model);
+    UUID id = UUID.randomUUID();
+    int versionNo = latest == null ? 1 : latest.versionNo() + 1;
+    store.insert(id, environmentId, versionNo, latest == null ? null : latest.id(), runId, model);
+    audit.record(
+        "proposeArchitectureVersion",
+        AuditOutcome.SUCCESS,
+        "architecture_version",
+        id.toString(),
+        Map.of(
+            "environmentId", environmentId.toString(),
+            "versionNo", String.valueOf(versionNo),
+            "agentRunId", runId.toString()));
+    return id;
+  }
+
+  /** The newest version that is not a rejected proposal of the AI; null if there is none. */
+  private static VersionRow standing(List<VersionRow> newestFirst) {
+    return newestFirst.stream()
+        .filter(v -> v.runId() == null || !"reject".equals(v.decision()))
+        .findFirst()
+        .orElse(null);
+  }
+
+  private Model modelOf(VersionRow version) {
+    return version == null
+        ? new Model(List.of(), List.of(), List.of(), List.of())
+        : store.model(version.id());
   }
 
   /** Confirms or rejects the latest version; what was decided stays. */
@@ -261,6 +323,10 @@ class ArchitectureService {
         v.versionNo(),
         v.createdAt().toInstant().toString(),
         "confirm".equals(v.decision()),
+        v.runId() != null,
+        v.runId() == null
+            ? null
+            : new ProposalView(v.runId().toString(), v.assessmentId().toString()),
         v.decision() == null
             ? null
             : new DecisionView(v.decision(), v.corrections(), v.decidedAt().toInstant().toString()),

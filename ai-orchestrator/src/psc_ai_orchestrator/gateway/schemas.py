@@ -6,9 +6,11 @@ from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt, StringConstraints
 
+from psc_ai_orchestrator.core.architecture import ConnectionType, DataType, ElementType, FlowKind
 from psc_ai_orchestrator.core.models import (
     Citation,
     ComponentName,
+    ComponentVersion,
     CustomerFactName,
     Fact,
     FindingStatus,
@@ -87,9 +89,44 @@ class FactFound(BaseModel):
     quote: str = Field(min_length=1, max_length=500)
 
 
+class _Read(BaseModel):
+    """Something about the customer's systems, in the words of one message or piece of evidence."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True, regex_engine="python-re")
+    source: Uuid
+    quote: str = Field(min_length=1, max_length=500)
+
+
+class ComponentRead(_Read):
+    type: ElementType
+    name: ComponentName
+    componentVersion: ComponentVersion | None = None
+
+
+class ConnectionRead(_Read):
+    fromComponent: ComponentName
+    toComponent: ComponentName
+    type: ConnectionType
+
+
+class FlowRead(_Read):
+    kind: FlowKind
+    dataTypes: list[DataType] = Field(min_length=1, max_length=9)
+    path: list[ComponentName] = Field(min_length=2, max_length=50)
+
+
+class BoundaryRead(_Read):
+    name: ComponentName
+    members: list[ComponentName] = Field(min_length=1, max_length=50)
+
+
 class DiscoveryNotes(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True, regex_engine="python-re")
     facts: list[FactFound] = Field(default_factory=list, max_length=50)
+    components: list[ComponentRead] = Field(default_factory=list, max_length=50)
+    connections: list[ConnectionRead] = Field(default_factory=list, max_length=100)
+    dataFlows: list[FlowRead] = Field(default_factory=list, max_length=50)
+    trustBoundaries: list[BoundaryRead] = Field(default_factory=list, max_length=20)
     reply: str | None = Field(default=None, max_length=2000)
     toolRequests: list[ToolRequest] = Field(default_factory=list, max_length=3)
 

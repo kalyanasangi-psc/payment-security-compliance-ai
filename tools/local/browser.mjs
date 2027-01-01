@@ -123,11 +123,19 @@ async function decideComponent(page, component, kind, decision, reason) {
   await page.getByRole("rowheader", { name: component }).waitFor();
 }
 
+/** What the simulated AI reads as parts of the architecture. */
+const SYSTEMS = [
+  "The api is called payment-api",
+  "The application is called marketing-site",
+  "marketing-site communicates with payment-api",
+  "Personal data flows from marketing-site to payment-api",
+];
+
 /** The person describes the environment, the simulated AI notes it, and the person confirms each note. */
 async function describes(manager) {
   await press(manager, link(manager, "Facts"));
   await reach(manager, manager.getByLabel("Your message"));
-  for (const line of ["Manages keys: yes", "Changes software: yes", "Public website: yes", "payment-api stores demo data: yes", "marketing-site stores demo data: no"]) {
+  for (const line of ["Manages keys: yes", "Changes software: yes", "Public website: yes", "payment-api stores demo data: yes", "marketing-site stores demo data: no", ...SYSTEMS]) {
     await manager.keyboard.type(line);
     await manager.keyboard.press("Enter");
   }
@@ -152,14 +160,73 @@ async function describes(manager) {
   expect((await manager.getByText(/^Confirmed: /).count()) === 5, "and the manager confirms them with the keyboard only");
 }
 
+async function openArchitecture(page) {
+  await link(page, "Compliance AI Platform").click();
+  await link(page, "Blue River Europe").click();
+  await press(page, link(page, "Products and environments"));
+  await press(page, page.getByRole("link", { name: "Architecture of Production" }).first());
+  await page.getByRole("heading", { level: 1, name: "Architecture" }).waitFor();
+}
+
+/** The AI's reading counts only once it is confirmed; a correction makes a new version. */
+async function drawn(manager) {
+  await openArchitecture(manager);
+  await manager.getByText("Read by the AI (4)").waitFor();
+  await manager.getByRole("heading", { name: "Version 1: Not confirmed yet" }).waitFor();
+  await accessible(manager, "architecture read by the AI");
+  await press(manager, button(manager, "Add a component"));
+  await manager.getByLabel("Name", { exact: true }).waitFor();
+  await manager.keyboard.type("office-network");
+  await choose(manager, manager.getByLabel("Kind of component"), "Network component");
+  await press(manager, button(manager, "Take over"));
+  await press(manager, button(manager, "Save as a new version"));
+  await manager.getByRole("heading", { name: "Version 2: Not confirmed yet" }).waitFor();
+  await press(manager, manager.getByText("What changed since version 1"));
+  await manager.getByText("Components concerned: office-network").waitFor();
+  await press(manager, button(manager, "Confirm this version"));
+  await manager.getByRole("heading", { name: "Version 2: Confirmed" }).waitFor();
+  await accessible(manager, "confirmed architecture");
+  for (const [name, start] of [["SVG", "<svg"], ["PNG", "\x89PNG"], ["Mermaid", "flowchart"]]) {
+    const arrives = manager.waitForEvent("download");
+    await press(manager, button(manager, `Save as ${name}`));
+    const bytes = await readFile(await (await arrives).path());
+    expect(bytes.toString("latin1").includes(start), `the diagram is saved as ${name}`);
+  }
+  expect(true, "what the AI read of the systems is corrected and confirmed by a person, with the keyboard only");
+}
+
+/** A later change stops the assessment until the decisions it concerns are confirmed again. */
+async function changes(manager, assessor) {
+  await openArchitecture(manager);
+  await press(manager, button(manager, "Change marketing-site"));
+  await manager.getByLabel("Its version, if known").fill("2.0");
+  await press(manager, button(manager, "Take over"));
+  await press(manager, button(manager, "Save as a new version"));
+  await manager.getByRole("heading", { name: "Version 3: Not confirmed yet" }).waitFor();
+  await press(manager, button(manager, "Confirm this version"));
+  await manager.getByRole("heading", { name: "Version 3: Confirmed" }).waitFor();
+  await openAssessment(manager);
+  await press(manager, link(manager, "Scope"));
+  const changed = manager.getByRole("region", { name: "Something changed" });
+  await changed.waitFor();
+  expect((await changed.innerText()).includes("marketing-site"), "a change of the architecture names the scope decision it concerns");
+  await accessible(manager, "changed architecture");
+  await press(manager, button(manager, "Take the change over"));
+  await manager.getByText("This assessment rests on version 3 of the architecture.").waitFor();
+  await link(manager, "Overview").click();
+  await manager.getByRole("heading", { name: /^Missing for/ }).first().waitFor();
+  await approve(assessor, /marketing-site/);
+  expect(true, "and the assessment goes on only after that decision is confirmed again");
+}
+
 /** The rules decide on the confirmed answers, the AI writes the reasons. */
 async function proposes(manager) {
   await press(manager, link(manager, "Facts"));
   await press(manager, button(manager, "Let the AI propose scope and applicability"));
   await manager.getByText("The AI has started.").waitFor();
   await press(manager, link(manager, "Scope"));
-  const row = manager.getByRole("row", { name: /marketing-site/ });
-  const other = manager.getByRole("row", { name: /payment-api/ });
+  const row = manager.getByRole("row", { name: /^marketing-site/ });
+  const other = manager.getByRole("row", { name: /^payment-api/ });
   // One is written after the other.
   for (let i = 0; i < 30 && ((await row.count()) === 0 || (await other.count()) === 0); i++) {
     await manager.waitForTimeout(1000);
@@ -169,6 +236,9 @@ async function proposes(manager) {
   const [inside, outside] = [await other.innerText(), await row.innerText()];
   expect(inside.includes("In scope") && inside.includes("Written by the AI"), "the AI proposes a component in scope");
   expect(outside.includes("Waiting for approval"), "and an exclusion, which waits for a person");
+  await press(manager, button(manager, "Confirm that payment-api is in scope"));
+  await manager.getByText("You confirmed that “payment-api” is in scope.").waitFor();
+  expect(true, "a person confirms the component the AI put in scope");
 }
 
 /** From the new assessment to applicability; every approval is given by a second person. */
@@ -177,6 +247,8 @@ async function assessmentWork(browser, manager, contributor) {
   await accessible(manager, "overview");
   await moveTo(manager, "Discovery");
   await describes(manager);
+  await drawn(manager);
+  await openAssessment(manager);
   await moveTo(manager, "Profile confirmation");
   const owner = await signIn(browser, "blue-river", "owner");
   await addPasskey(owner);
@@ -188,6 +260,11 @@ async function assessmentWork(browser, manager, contributor) {
   await moveTo(manager, "Scoping");
   await proposes(manager);
   await decideComponent(manager, "office-network", "Needs investigation", "In scope", "It reaches the data");
+  // Nobody can approve an exclusion without evidence.
+  await press(manager, button(manager, "Attach evidence to marketing-site"));
+  await press(manager, manager.getByLabel("key-review.csv"), "Space");
+  await press(manager, button(manager, "Attach"));
+  await manager.getByText("Attached to “marketing-site”.").waitFor();
   await accessible(manager, "scope");
   await moveTo(manager, "Scope review");
   await manager.getByRole("heading", { name: /^Missing for/ }).first().waitFor();
@@ -195,6 +272,7 @@ async function assessmentWork(browser, manager, contributor) {
   await addPasskey(assessor);
   await approve(assessor, /marketing-site/);
   expect(true, "an assessor approves the exclusion");
+  await changes(manager, assessor);
 
   await manager.reload();
   await moveTo(manager, "Applicability");

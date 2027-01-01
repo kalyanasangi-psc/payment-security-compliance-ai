@@ -232,13 +232,24 @@ describe("the scope", () => {
     });
   });
 
-  it("says which decisions the AI wrote", async () => {
+  it("says which decisions the AI wrote, and a person confirms one", async () => {
     const ai = { ...OUT, scopeDecisionId: "s-2", componentRef: "vault", decision: "in", source: "ai" };
-    core("compliance_manager", { ...inState("scoping"), [KINDS]: DECLARED, [`GET ${PROPOSE}`]: { json: [OUT, ai] } });
+    const calls = core("compliance_manager", {
+      ...inState("scoping"), [KINDS]: DECLARED, [`GET ${PROPOSE}`]: { json: [OUT, ai] },
+      [`POST ${PROPOSE}`]: { status: 201, json: { ...ai, source: "human" } },
+    });
     open(`${BASE}/scope`);
     const row = async (name: RegExp) => (await screen.findByRole("rowheader", { name })).closest("tr") as HTMLElement;
     expect(within(await row(/vault/)).getByText(/Written by the AI/)).toBeTruthy();
     expect(within(await row(/marketing-site/)).queryByText(/Written by the AI/)).toBeNull();
+    expect(within(await row(/vault/)).getByText("A person has to confirm this")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Confirm that marketing-site is in scope" })).toBeNull();
+    await accessible();
+    click("Confirm that vault is in scope");
+    await screen.findByText("You confirmed that “vault” is in scope.");
+    expect(calls.posts(PROPOSE)[0]?.body).toMatchObject({
+      componentRef: "vault", decision: "in", justification: ai.justification,
+    });
   });
 
   it("explains a refusal and keeps what was typed", async () => {

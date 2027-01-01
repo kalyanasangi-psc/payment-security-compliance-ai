@@ -4,6 +4,7 @@ import com.psc.core.agentrun.internal.persistence.AgentRunStore;
 import com.psc.core.agentrun.internal.persistence.AgentRunStore.Run;
 import com.psc.core.agentrun.internal.persistence.AiRecordStore;
 import com.psc.core.agentrun.internal.persistence.AiRecordStore.NewSuggestion;
+import com.psc.core.architecture.ArchitectureProposals;
 import com.psc.core.assessment.ScopeProposals;
 import com.psc.core.discovery.Discovery;
 import com.psc.core.evidence.EvidenceRecords;
@@ -13,6 +14,7 @@ import com.psc.core.retrieval.Retrieval;
 import com.psc.core.review.ReviewKind;
 import com.psc.core.review.ReviewTasks;
 import com.psc.core.shared.dlp.DlpRuleset;
+import com.psc.core.shared.text.Quotes;
 import com.psc.core.shared.text.VisibleText;
 import com.psc.core.shared.web.ApiException;
 import com.psc.core.transition.AiProposals;
@@ -30,6 +32,7 @@ import java.util.Base64;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
@@ -97,6 +100,7 @@ class Tools {
   private final ScopeProposals scopes;
   private final ReviewTasks reviews;
   private final Discovery discovery;
+  private final ArchitectureProposals architectures;
   private final AgentRunStore store;
   private final AiRecordStore suggestions;
   private final TextChecks text;
@@ -114,6 +118,7 @@ class Tools {
       ScopeProposals scopes,
       ReviewTasks reviews,
       Discovery discovery,
+      ArchitectureProposals architectures,
       AgentRunStore store,
       AiRecordStore suggestions,
       TextChecks text,
@@ -129,6 +134,7 @@ class Tools {
     this.scopes = scopes;
     this.reviews = reviews;
     this.discovery = discovery;
+    this.architectures = architectures;
     this.store = store;
     this.suggestions = suggestions;
     this.text = text;
@@ -153,6 +159,7 @@ class Tools {
       case "get_chat_messages" -> chatMessages(call);
       case "get_customer_facts" -> customerFacts(call);
       case "save_customer_facts" -> saveFact(call);
+      case "propose_architecture_version" -> proposeArchitecture(call);
       case "ask_clarification" -> ask(call);
       case "post_assistant_message" -> postMessage(call);
       case "complete_run" -> completeRun(call);
@@ -743,6 +750,102 @@ class Tools {
                 page,
                 quote));
     return new Result(PLATFORM, Map.of("saved", saved), in.path("fact").asString());
+  }
+
+  private Result proposeArchitecture(Call c) {
+    requireCurrentVersion(c);
+    JsonNode in = c.input();
+    requireRead(c, in);
+    UUID id =
+        architectures.propose(
+            c.run().id(),
+            new ArchitectureProposals.Proposal(
+                in.path("components")
+                    .valueStream()
+                    .map(p ->
+                        new ArchitectureProposals.Component(
+                            p.path("type").asString(),
+                            named(p, p.path("name")),
+                            p.has("componentVersion") ? named(p, p.path("componentVersion")) : null,
+                            readIn(p)))
+                    .toList(),
+                in.path("relationships")
+                    .valueStream()
+                    .map(p ->
+                        new ArchitectureProposals.Connection(
+                            named(p, p.path("from")),
+                            named(p, p.path("to")),
+                            p.path("type").asString(),
+                            readIn(p)))
+                    .toList(),
+                in.path("dataFlows")
+                    .valueStream()
+                    .map(p ->
+                        new ArchitectureProposals.Flow(
+                            p.path("kind").asString(),
+                            texts(p.path("dataTypes")),
+                            allNamed(p, p.path("path")),
+                            readIn(p)))
+                    .toList(),
+                in.path("trustBoundaries")
+                    .valueStream()
+                    .map(p ->
+                        new ArchitectureProposals.Boundary(
+                            named(p, p.path("name")), allNamed(p, p.path("members")), readIn(p)))
+                    .toList()));
+    Map<String, Object> data = new LinkedHashMap<>();
+    data.put("architectureVersionId", id == null ? null : id.toString());
+    return new Result(PLATFORM, data, id == null ? "nothing_new" : id.toString());
+  }
+
+  /** The quoted words of every part have to stand in its source; each source is read once. */
+  private void requireRead(Call c, JsonNode proposal) {
+    Map<UUID, List<String>> inMessages = new LinkedHashMap<>();
+    Map<UUID, List<String>> inEvidence = new LinkedHashMap<>();
+    proposal
+        .valueStream()
+        .flatMap(JsonNode::valueStream)
+        .map(part -> part.path("source"))
+        .forEach(source ->
+            (isEvidence(source) ? inEvidence : inMessages)
+                .computeIfAbsent(
+                    UUID.fromString(source.path("ref").asString()), ref -> new ArrayList<>())
+                .add(source.path("quote").asString()));
+    inMessages.forEach((ref, quotes) -> discovery.requireWritten(c.version(), ref, quotes));
+    inEvidence.forEach((ref, quotes) -> {
+      if (records.staysHere(ref) || !records.maps(ref, c.version().versionId())) {
+        throw ApiException.notFound();
+      }
+      located(c, ref, quotes);
+    });
+  }
+
+  private static boolean isEvidence(JsonNode source) {
+    return "evidence".equals(source.path("kind").asString());
+  }
+
+  private static ArchitectureProposals.ReadIn readIn(JsonNode part) {
+    JsonNode source = part.path("source");
+    return new ArchitectureProposals.ReadIn(
+        isEvidence(source), UUID.fromString(source.path("ref").asString()));
+  }
+
+  /** Names and versions are only what the quoted words of the part say. */
+  private static String named(JsonNode part, JsonNode wanted) {
+    String name = wanted.asString();
+    String quote = Quotes.oneLine(part.path("source").path("quote").asString());
+    if (!Quotes.inWords(quote.toLowerCase(Locale.ROOT), name.toLowerCase(Locale.ROOT))) {
+      throw TextChecks.rejected("NAME_NOT_FOUND", "The quoted words do not name it");
+    }
+    return name;
+  }
+
+  private static List<String> allNamed(JsonNode part, JsonNode wanted) {
+    return wanted.valueStream().map(name -> named(part, name)).toList();
+  }
+
+  private static List<String> texts(JsonNode array) {
+    return array.valueStream().map(JsonNode::asString).toList();
   }
 
   private Result ask(Call c) {

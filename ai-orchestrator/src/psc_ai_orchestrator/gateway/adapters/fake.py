@@ -48,6 +48,21 @@ _MEASURE = {
     "priority": "medium",
 }
 _SAID = re.compile(r"(.{3,200}?)\s*:\s*(yes|no|unknown|[0-9]{1,9})[.!]?", re.I)
+_PART = r"([A-Za-z0-9][A-Za-z0-9 _:-]{0,127}?)"
+_CALLED = re.compile(
+    r"The (application|service|api|database|mobile application|sdk|cloud resource|network component|hsm"
+    rf"|external system|deployment environment) is called {_PART}[.!]?",
+    re.I,
+)
+_TALKS = re.compile(
+    rf"{_PART} (communicates with|depends on|authenticates to|hosted on|managed by) {_PART}[.!]?", re.I
+)
+_FLOW_DATA = {
+    "personal data": ("sensitive", "personal_data"),
+    "payment tokens": ("payment", "token"),
+    "credentials": ("sensitive", "credentials"),
+}
+_FLOWS = re.compile(rf"({'|'.join(_FLOW_DATA)}) flows? from ({_PART[1:-1]}(?: to {_PART[1:-1]})+)[.!]?", re.I)
 _VALUES = {"yes": True, "no": False, "unknown": None}
 _REPLY = "Thank you. I noted what you wrote. Please confirm or correct it in the list of facts."
 _JUSTIFICATION = (
@@ -76,6 +91,35 @@ def _strings(value: object) -> list[str]:
     if isinstance(value, list):
         return [s for v in value for s in _strings(v)]
     return []
+
+
+def _systems(sources: list[tuple[str, str]]) -> dict[str, list[dict[str, Any]]]:
+    """Reads sentences such as "The database is called orders", "shop communicates with orders" and
+    "Personal data flows from shop to orders"."""
+    found: dict[str, list[dict[str, Any]]] = {"components": [], "connections": [], "dataFlows": []}
+    for source, text in sources:
+        for line in (x.strip() for part in text.splitlines() for x in part.split(". ")):
+            said = {"source": source, "quote": line}
+            if not 0 < len(line) <= 500:
+                continue
+            if m := _CALLED.fullmatch(line):
+                kind = m.group(1).lower().replace(" ", "_")
+                found["components"].append({"type": kind, "name": m.group(2), **said})
+            elif m := _TALKS.fullmatch(line):
+                found["connections"].append(
+                    {
+                        "fromComponent": m.group(1),
+                        "toComponent": m.group(3),
+                        "type": m.group(2).lower().replace(" ", "_"),
+                        **said,
+                    }
+                )
+            elif m := _FLOWS.fullmatch(line):
+                kind, data = _FLOW_DATA[m.group(1).lower()]
+                found["dataFlows"].append(
+                    {"kind": kind, "dataTypes": [data], "path": re.split(r" to ", m.group(2)), **said}
+                )
+    return {k: v[:50] for k, v in found.items()}
 
 
 class FakeLlm:
@@ -287,7 +331,11 @@ class FakeLlm:
                             "quote": line,
                         }
                     )
-        return {"facts": facts[:50], "reply": _REPLY if any(b[0] == "chat_message" for b in blocks) else None}
+        return {
+            "facts": facts[:50],
+            **_systems(sources),
+            "reply": _REPLY if any(b[0] == "chat_message" for b in blocks) else None,
+        }
 
     @staticmethod
     def _justification(blocks: list[tuple[str, str, object]]) -> dict[str, Any]:

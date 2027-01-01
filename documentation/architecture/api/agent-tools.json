@@ -2204,36 +2204,34 @@
       "name": "propose_architecture_version",
       "mapsTo": "propose_architecture_version",
       "category": "propose",
-      "description": "Propose a new architecture version. Structure only; facts are referenced by id and keep the labels Core assigned",
+      "description": "Propose parts to add to the newest confirmed architecture of the run's environment, by the names of the components, each with the words it was read from. Core checks that the words stand in the source and name every component, name and version of the part (not the kind of connection or data, which a person judges), sets the label ai_inference and the ids, and leaves out what is known or was rejected. Nothing existing changes, and the new version counts for nothing until a person confirms it",
       "permissions": [
         "architecture:propose"
       ],
-      "sideEffects": "creates unconfirmed architecture version",
+      "sideEffects": "creates one unconfirmed architecture version, or none when nothing is new or a version waits for a person",
       "idempotent": true,
       "humanApprovalRequired": false,
       "timeoutMs": 10000,
       "inputSchema": {
         "type": "object",
         "required": [
-          "elements",
-          "relationships"
+          "components",
+          "relationships",
+          "dataFlows",
+          "trustBoundaries"
         ],
         "properties": {
-          "elements": {
+          "components": {
             "type": "array",
-            "maxItems": 2000,
+            "maxItems": 50,
             "items": {
               "type": "object",
               "required": [
-                "elementId",
                 "type",
-                "name"
+                "name",
+                "source"
               ],
               "properties": {
-                "elementId": {
-                  "type": "string",
-                  "maxLength": 128
-                },
                 "type": {
                   "enum": [
                     "business_function",
@@ -2256,14 +2254,37 @@
                 },
                 "name": {
                   "type": "string",
-                  "maxLength": 200
+                  "pattern": "^(?![Aa][Rr][Nn]:)[A-Za-z0-9][A-Za-z0-9 ._:-]{0,127}$"
                 },
-                "factRefs": {
-                  "type": "array",
-                  "items": {
-                    "type": "string",
-                    "format": "uuid"
-                  }
+                "componentVersion": {
+                  "type": "string",
+                  "pattern": "^[A-Za-z0-9][A-Za-z0-9._+ -]{0,63}$"
+                },
+                "source": {
+                  "type": "object",
+                  "required": [
+                    "kind",
+                    "ref",
+                    "quote"
+                  ],
+                  "properties": {
+                    "kind": {
+                      "enum": [
+                        "chat_message",
+                        "evidence"
+                      ]
+                    },
+                    "ref": {
+                      "type": "string",
+                      "format": "uuid"
+                    },
+                    "quote": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 500
+                    }
+                  },
+                  "additionalProperties": false
                 }
               },
               "additionalProperties": false
@@ -2271,22 +2292,23 @@
           },
           "relationships": {
             "type": "array",
-            "maxItems": 5000,
+            "maxItems": 100,
             "items": {
               "type": "object",
               "required": [
                 "from",
                 "to",
-                "type"
+                "type",
+                "source"
               ],
               "properties": {
                 "from": {
                   "type": "string",
-                  "maxLength": 128
+                  "pattern": "^(?![Aa][Rr][Nn]:)[A-Za-z0-9][A-Za-z0-9 ._:-]{0,127}$"
                 },
                 "to": {
                   "type": "string",
-                  "maxLength": 128
+                  "pattern": "^(?![Aa][Rr][Nn]:)[A-Za-z0-9][A-Za-z0-9 ._:-]{0,127}$"
                 },
                 "type": {
                   "enum": [
@@ -2299,12 +2321,31 @@
                     "managed_by"
                   ]
                 },
-                "factRefs": {
-                  "type": "array",
-                  "items": {
-                    "type": "string",
-                    "format": "uuid"
-                  }
+                "source": {
+                  "type": "object",
+                  "required": [
+                    "kind",
+                    "ref",
+                    "quote"
+                  ],
+                  "properties": {
+                    "kind": {
+                      "enum": [
+                        "chat_message",
+                        "evidence"
+                      ]
+                    },
+                    "ref": {
+                      "type": "string",
+                      "format": "uuid"
+                    },
+                    "quote": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 500
+                    }
+                  },
+                  "additionalProperties": false
                 }
               },
               "additionalProperties": false
@@ -2312,14 +2353,131 @@
           },
           "dataFlows": {
             "type": "array",
+            "maxItems": 50,
             "items": {
-              "type": "object"
+              "type": "object",
+              "required": [
+                "kind",
+                "dataTypes",
+                "path",
+                "source"
+              ],
+              "properties": {
+                "kind": {
+                  "enum": [
+                    "payment",
+                    "sensitive"
+                  ]
+                },
+                "dataTypes": {
+                  "type": "array",
+                  "minItems": 1,
+                  "maxItems": 9,
+                  "items": {
+                    "enum": [
+                      "pan",
+                      "truncated_pan",
+                      "sad",
+                      "pin_block",
+                      "cryptographic_key",
+                      "token",
+                      "personal_data",
+                      "credentials",
+                      "other"
+                    ]
+                  }
+                },
+                "path": {
+                  "type": "array",
+                  "minItems": 2,
+                  "maxItems": 50,
+                  "items": {
+                    "type": "string",
+                    "pattern": "^(?![Aa][Rr][Nn]:)[A-Za-z0-9][A-Za-z0-9 ._:-]{0,127}$"
+                  }
+                },
+                "source": {
+                  "type": "object",
+                  "required": [
+                    "kind",
+                    "ref",
+                    "quote"
+                  ],
+                  "properties": {
+                    "kind": {
+                      "enum": [
+                        "chat_message",
+                        "evidence"
+                      ]
+                    },
+                    "ref": {
+                      "type": "string",
+                      "format": "uuid"
+                    },
+                    "quote": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 500
+                    }
+                  },
+                  "additionalProperties": false
+                }
+              },
+              "additionalProperties": false
             }
           },
           "trustBoundaries": {
             "type": "array",
+            "maxItems": 20,
             "items": {
-              "type": "object"
+              "type": "object",
+              "required": [
+                "name",
+                "members",
+                "source"
+              ],
+              "properties": {
+                "name": {
+                  "type": "string",
+                  "pattern": "^(?![Aa][Rr][Nn]:)[A-Za-z0-9][A-Za-z0-9 ._:-]{0,127}$"
+                },
+                "members": {
+                  "type": "array",
+                  "minItems": 1,
+                  "maxItems": 50,
+                  "items": {
+                    "type": "string",
+                    "pattern": "^(?![Aa][Rr][Nn]:)[A-Za-z0-9][A-Za-z0-9 ._:-]{0,127}$"
+                  }
+                },
+                "source": {
+                  "type": "object",
+                  "required": [
+                    "kind",
+                    "ref",
+                    "quote"
+                  ],
+                  "properties": {
+                    "kind": {
+                      "enum": [
+                        "chat_message",
+                        "evidence"
+                      ]
+                    },
+                    "ref": {
+                      "type": "string",
+                      "format": "uuid"
+                    },
+                    "quote": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 500
+                    }
+                  },
+                  "additionalProperties": false
+                }
+              },
+              "additionalProperties": false
             }
           }
         },
@@ -2332,7 +2490,10 @@
         ],
         "properties": {
           "architectureVersionId": {
-            "type": "string",
+            "type": [
+              "string",
+              "null"
+            ],
             "format": "uuid"
           }
         },
@@ -2342,13 +2503,14 @@
         "NOT_FOUND",
         "FORBIDDEN",
         "INVALID_INPUT",
+        "GUARDRAIL_REJECTED",
+        "VERSION_IMMUTABLE",
         "QUOTA_EXCEEDED",
-        "CONFLICT",
-        "TOOL_NOT_AVAILABLE"
+        "CONFLICT"
       ],
       "aiCallable": true,
-      "perRunLimit": null,
-      "availability": "not_available"
+      "perRunLimit": 5,
+      "availability": "implemented"
     },
     {
       "name": "propose_profile",

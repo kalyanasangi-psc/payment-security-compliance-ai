@@ -21,10 +21,12 @@ import com.psc.core.support.AssessmentWorld.Actor;
 import com.psc.core.support.Fixtures;
 import com.psc.core.support.Json;
 import com.psc.core.support.OpenApiSchemas;
+import com.psc.core.support.Passkey;
 import com.psc.core.support.ReleaseGate;
 import java.net.http.HttpResponse;
 import java.nio.file.Files;
 import java.sql.Connection;
+import java.sql.PreparedStatement;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -76,6 +78,31 @@ class CustomerChatTest extends ToolListenerIntegrationTest {
   @BeforeEach
   void anAssessment() {
     assessment = world.createAssessment(world.manager);
+    // The tests share the environment: each starts with the one component, and nothing proposed.
+    JsonNode newest = versions().get(0);
+    String id = newest.path("architectureVersionId").asString();
+    if (newest.path("decision").isNull()) {
+      decide(id, "{\"decision\":\"reject\",\"corrections\":\"Left over\"}");
+    }
+    JsonNode standing =
+        ok(world.manager.browser().get("/api/v1/architecture-versions/" + standing()));
+    if (standing.path("elements").size() != 1
+        || !standing.path("relationships").isEmpty()
+        || !standing.path("dataFlows").isEmpty()
+        || !standing.path("trustBoundaries").isEmpty()) {
+      world.architecture(true, AssessmentWorld.COMPONENT);
+    }
+  }
+
+  /** The newest version that a person confirmed. */
+  private String standing() {
+    return versions()
+        .valueStream()
+        .filter(v -> v.path("confirmed").asBoolean())
+        .findFirst()
+        .orElseThrow()
+        .path("architectureVersionId")
+        .asString();
   }
 
   @AfterEach
@@ -556,7 +583,22 @@ class CustomerChatTest extends ToolListenerIntegrationTest {
             world.assessor, assessment, "vault", "in", "It stores data after all"));
     decideComponent();
     created(fact(world.manager, assessment, KEYS, null, false)); // as the profile says
+    created(fact(world.manager, assessment, PART, "ledger", true));
+    HttpResponse<String> ledger = scope(run, "ledger", "in");
+    assertThat(ledger.statusCode()).as(ledger.body()).isEqualTo(200);
     AssessmentWorld.move(world.manager, assessment, "scope_review");
+    // What the AI put in scope counts only after a person confirmed it.
+    HttpResponse<String> alone =
+        AssessmentWorld.transition(world.manager, assessment, "applicability");
+    assertThat(alone.statusCode()).as(alone.body()).isBetween(409, 422);
+    assertThat(alone.body()).contains("LIFECYCLE_AI_SCOPE_UNCONFIRMED", "ledger");
+    assertThat(
+            Fixtures.text(
+                "SELECT psc.lifecycle_condition_holds(tenant_id, id, 'ai_scope_confirmed')::text"
+                    + " FROM psc.assessment_version WHERE assessment_id = ?::uuid",
+                assessment))
+        .isEqualTo("false");
+    created(AssessmentWorld.scope(world.manager, assessment, "ledger", "in", "It stores the data"));
     created(fact(world.manager, assessment, PART, "site", true));
     HttpResponse<String> stopped =
         AssessmentWorld.transition(world.manager, assessment, "applicability");
@@ -752,5 +794,368 @@ class CustomerChatTest extends ToolListenerIntegrationTest {
     assertThat(closed.statusCode()).as(closed.body()).isEqualTo(409);
     assertThat(code(closed)).isEqualTo("VERSION_IMMUTABLE");
     assertThat(fact(world.owner, assessment, STORES, null, true).statusCode()).isEqualTo(409);
+  }
+
+  // ---------- The customer's systems (FR-ARCH-02, FR-ARCH-04) ----------
+
+  private static Map<String, Object> systems(List<?> components, List<?> connections) {
+    return map(
+        "components",
+        components,
+        "relationships",
+        connections,
+        "dataFlows",
+        List.of(),
+        "trustBoundaries",
+        List.of());
+  }
+
+  private static Map<String, Object> component(String name, Map<String, Object> source) {
+    return map("type", "database", "name", name, "source", source);
+  }
+
+  private static Map<String, Object> quoted(String ref, String quote) {
+    return map("kind", "chat_message", "ref", ref, "quote", quote);
+  }
+
+  private JsonNode versions() {
+    return ok(
+        world
+            .manager
+            .browser()
+            .get("/api/v1/environments/" + world.environmentId + "/architecture-versions"));
+  }
+
+  private void decide(String id, String body) {
+    ok(world.decideArchitecture(world.owner, id, body));
+  }
+
+  private String proposed(StartedRun run, Object body) {
+    return data(run, "propose_architecture_version", body)
+        .path("architectureVersionId")
+        .asString(null);
+  }
+
+  @Test
+  void whatTheAiReadsAboutSystemsCountsOnlyAfterAPersonConfirmedIt() {
+    String said =
+        said(
+            world.owner,
+            "The database is called ledger. payment-api communicates with ledger, not ledger and vault");
+    StartedRun run = start("discovery");
+    Map<String, Object> ledger = component("ledger", quoted(said, "The database is called ledger"));
+    Map<String, Object> link =
+        map(
+            "from",
+            "Payment-API",
+            "to",
+            "ledger",
+            "type",
+            "communicates_with",
+            "source",
+            quoted(said, "payment-api communicates with ledger"));
+    Map<String, Object> nobody =
+        map(
+            "from",
+            "ledger",
+            "to",
+            "vault",
+            "type",
+            "depends_on",
+            "source",
+            quoted(said, "ledger and vault"));
+    Map<String, Object> unnamed = new java.util.LinkedHashMap<>(nobody);
+    unnamed.put("source", quoted(said, "The database is called ledger"));
+    int before = versions().size();
+    Map<String, Object> versioned = new java.util.LinkedHashMap<>(ledger);
+    versioned.put("componentVersion", "9.9");
+    for (Map<String, Object> wrong :
+        List.of(
+            systems(List.of(ledger), List.of(unnamed)),
+            systems(List.of(versioned), List.of()),
+            more(List.of(flow(said, "The database is called ledger")), List.of()),
+            more(List.of(), List.of(zone(said, "The database is called ledger"))))) {
+      HttpResponse<String> refused = call(run, "propose_architecture_version", wrong);
+      assertThat(code(refused)).isEqualTo("GUARDRAIL_REJECTED");
+      assertThat(refused.body()).contains("NAME_NOT_FOUND");
+    }
+    String id = proposed(run, systems(List.of(ledger), List.of(link, nobody)));
+    assertThat(id).isNotNull();
+    JsonNode newest = versions().get(0);
+    OpenApiSchemas.assertValid("ArchitectureVersionSummary", newest);
+    assertThat(newest.path("proposedByAi").asBoolean()).isTrue();
+    assertThat(newest.path("confirmed").asBoolean()).isFalse();
+    assertThat(newest.path("proposal").path("agentRunId").asString())
+        .isEqualTo(run.runId().toString());
+    assertThat(newest.path("proposal").path("assessmentId").asString()).isEqualTo(assessment);
+    JsonNode model = ok(world.manager.browser().get("/api/v1/architecture-versions/" + id));
+    OpenApiSchemas.assertValidResponse("getArchitectureVersion", "200", model);
+    assertThat(model.path("relationships")).hasSize(1); // the vault is no component
+    JsonNode fact = model.path("elements").get(0).path("facts").get(0); // by name
+    assertThat(fact.path("label").asString()).isEqualTo("ai_inference");
+    assertThat(fact.path("sources").get(0).path("ref").asString())
+        .isEqualTo(run.runId().toString());
+    assertThat(fact.path("sources").get(1).path("ref").asString()).isEqualTo(said);
+    assertThat(model.path("elements").get(1).path("facts").get(0).path("label").asString())
+        .isEqualTo("customer_declaration");
+
+    // One proposal at a time, and never again what a person rejected.
+    Map<String, Object> zone =
+        component("ledger two", quoted(said, "The database is called ledger"));
+    assertThat(proposed(run, systems(List.of(ledger), List.of()))).isNull();
+    assertThat(call(run, "propose_architecture_version", systems(List.of(zone), List.of())).body())
+        .contains("NAME_NOT_FOUND");
+    decide(id, "{\"decision\":\"reject\",\"corrections\":\"There is no ledger\"}");
+    assertThat(proposed(run, systems(List.of(ledger), List.of(link)))).isNull();
+    assertThat(versions()).hasSize(before + 1);
+
+    String second = said(world.owner, "The database is called orders");
+    Map<String, Object> orders =
+        component("orders", quoted(second, "The database is called orders"));
+    String next = proposed(run, systems(List.of(orders, ledger), List.of()));
+    JsonNode after = ok(world.manager.browser().get("/api/v1/architecture-versions/" + next));
+    assertThat(after.path("elements").valueStream().map(e -> e.path("name").asString()))
+        .containsExactly("orders", AssessmentWorld.COMPONENT); // without the rejected one
+
+    // A person takes it out without rejecting: that is an answer, too.
+    world.architecture(true, AssessmentWorld.COMPONENT);
+    assertThat(proposed(run, systems(List.of(orders), List.of()))).isNull();
+  }
+
+  private static Map<String, Object> more(List<?> flows, List<?> boundaries) {
+    return map(
+        "components",
+        List.of(),
+        "relationships",
+        List.of(),
+        "dataFlows",
+        flows,
+        "trustBoundaries",
+        boundaries);
+  }
+
+  private static Map<String, Object> flow(String ref, String quote) {
+    return map(
+        "kind",
+        "sensitive",
+        "dataTypes",
+        List.of("token", "personal_data"),
+        "path",
+        List.of("ledger", AssessmentWorld.COMPONENT),
+        "source",
+        quoted(ref, quote));
+  }
+
+  private static Map<String, Object> zone(String ref, String quote) {
+    return map(
+        "name",
+        "core zone",
+        "members",
+        List.of("ledger", AssessmentWorld.COMPONENT),
+        "source",
+        quoted(ref, quote));
+  }
+
+  /** As the editor sends a stored version, with one more component. */
+  private HttpResponse<String> saves(String basedOn, JsonNode stored, Map<String, Object> added) {
+    Map<String, Object> body = new java.util.LinkedHashMap<>();
+    body.put("basedOn", basedOn);
+    for (String part : List.of("elements", "relationships", "dataFlows", "trustBoundaries")) {
+      List<Object> parts = new java.util.ArrayList<>();
+      for (JsonNode p : stored.path(part)) {
+        tools.jackson.databind.node.ObjectNode plain =
+            (tools.jackson.databind.node.ObjectNode) p.deepCopy();
+        plain.remove("facts");
+        parts.add(plain);
+      }
+      if ("elements".equals(part)) {
+        parts.add(added);
+      }
+      body.put(part, parts);
+    }
+    return world
+        .owner
+        .browser()
+        .post(
+            "/api/v1/environments/" + world.environmentId + "/architecture-versions",
+            Passkey.json().writeValueAsString(body));
+  }
+
+  private JsonNode stored(String id) {
+    return ok(world.manager.browser().get("/api/v1/architecture-versions/" + id));
+  }
+
+  private static String labelOf(JsonNode parts, int index) {
+    return parts.get(index).path("facts").get(0).path("label").asString();
+  }
+
+  @Test
+  void whoSaysItStaysRightWhenPeopleAndTheAiTakeTurns() {
+    String standing = standing();
+    String words =
+        "The database is called ledger. Tokens go from ledger to payment-api. The core zone holds"
+            + " payment-api and ledger.";
+    String said = said(world.owner, words);
+    StartedRun run = start("discovery");
+    Map<String, Object> ledger = component("ledger", quoted(said, "The database is called ledger"));
+    Map<String, Object> all =
+        more(
+            List.of(flow(said, "Tokens go from ledger to payment-api")),
+            List.of(zone(said, "The core zone holds payment-api and ledger")));
+    // One name that cannot be stored does not take the others with it.
+    all.put(
+        "components",
+        List.of(ledger, component("is called ledger.", quoted(said, "is called ledger."))));
+    String rejected = proposed(run, all);
+    decide(rejected, "{\"decision\":\"reject\",\"corrections\":\"Too early\"}");
+
+    // The same component from a person, with the id the AI had given it, is the person's word.
+    Map<String, Object> own = map("elementId", "c-2", "type", "database", "name", "ledger");
+    JsonNode mine = created(saves(rejected, stored(standing), own));
+    String saved = mine.path("architectureVersionId").asString();
+    assertThat(labelOf(stored(saved).path("elements"), 0)).isEqualTo("customer_declaration");
+    decide(saved, "{\"decision\":\"confirm\"}");
+
+    // The flow and the zone were rejected; another way is new, and stays the AI's reading after
+    // somebody changed something else.
+    String later =
+        said(
+            world.owner,
+            "Tokens go from payment-api to ledger. The outer zone holds ledger and"
+                + " payment-api.");
+    Map<String, Object> back = flow(later, "Tokens go from payment-api to ledger");
+    back.put("path", List.of(AssessmentWorld.COMPONENT, "ledger"));
+    Map<String, Object> outer = zone(later, "The outer zone holds ledger and payment-api");
+    outer.put("name", "outer zone");
+    String next = proposed(run, more(List.of(back), List.of(outer)));
+    decide(next, "{\"decision\":\"confirm\"}");
+    Map<String, Object> wiki = map("elementId", "c-9", "type", "service", "name", "wiki");
+    String after =
+        created(saves(next, stored(next), wiki)).path("architectureVersionId").asString();
+    assertThat(labelOf(stored(after).path("dataFlows"), 0)).isEqualTo("ai_inference");
+    assertThat(labelOf(stored(after).path("trustBoundaries"), 0)).isEqualTo("ai_inference");
+    JsonNode changes =
+        ok(
+            world
+                .manager
+                .browser()
+                .get("/api/v1/architecture-versions/" + after + "/diff?against=" + next));
+    assertThat(changes.path("changes")).hasSize(1);
+  }
+
+  @Test
+  void systemsNeedTheWordsOfAPersonInThisAssessment() {
+    String said = said(world.owner, "The database is called archive");
+    String mine = assessment;
+    assessment = world.createAssessment(world.manager);
+    String elsewhere = said(world.owner, "The database is called archive");
+    assessment = mine;
+    StartedRun run = start("discovery");
+    int before = versions().size();
+    for (Map<String, Object> source :
+        List.of(
+            quoted(said, "The database is named archive"),
+            quoted(elsewhere, "The database is called archive"),
+            quoted(UUID.randomUUID().toString(), "The database is called archive"))) {
+      assertThat(
+              call(
+                      run,
+                      "propose_architecture_version",
+                      systems(List.of(component("archive", source)), List.of()))
+                  .statusCode())
+          .isIn(404, 422);
+    }
+    Map<String, Object> labelled =
+        component("archive", quoted(said, "The database is called archive"));
+    labelled.put("label", "verified_fact");
+    assertThat(
+            call(run, "propose_architecture_version", systems(List.of(labelled), List.of()))
+                .statusCode())
+        .isEqualTo(400);
+    StartedRun other = start("validation_gaps");
+    assertThat(
+            call(
+                    other,
+                    "propose_architecture_version",
+                    systems(
+                        List.of(
+                            component("archive", quoted(said, "The database is called archive"))),
+                        List.of()))
+                .statusCode())
+        .isEqualTo(403);
+    assertThat(versions()).hasSize(before);
+  }
+
+  @Test
+  void theDatabaseHoldsTheAiToAddingWhatItRead() throws Exception {
+    String said = said(world.owner, "The database is called cellar");
+    StartedRun run = start("discovery");
+    String previous = versions().get(0).path("architectureVersionId").asString();
+    int next = versions().get(0).path("versionNo").asInt() + 1;
+    String good = inferred(run.runId().toString(), said);
+    for (String[] wrong :
+        new String[][] {
+          {
+            "c-77",
+            inferred(run.runId().toString(), UUID.randomUUID().toString()),
+            "psc:architecture_source"
+          },
+          {"c-77", inferred(UUID.randomUUID().toString(), said), "psc:architecture_source"},
+          {"c-77", good.replace("ai_inference\",", "verified_fact\","), "psc:architecture_source"},
+          {"c-1", good, "psc:architecture_source"}, // would change what is there
+        }) {
+      assertThatThrownBy(() -> addAsAi(run.runId().toString(), previous, next, wrong[0], wrong[1]))
+          .hasStackTraceContaining(wrong[2]);
+    }
+    addAsAi(run.runId().toString(), previous, next, "c-77", good);
+    AgentToolSupport.cancelIfActive(world.manager, assessment, run.runId());
+    assertThatThrownBy(() -> addAsAi(run.runId().toString(), previous, next, "c-77", good))
+        .hasStackTraceContaining("psc:ai_record_run");
+  }
+
+  private static String inferred(String run, String message) {
+    return "[{\"key\":\"recorded\",\"value\":true,\"label\":\"ai_inference\",\"sources\":["
+        + "{\"kind\":\"ai_inference_run\",\"ref\":\""
+        + run
+        + "\"},{\"kind\":\"chat_message\",\"ref\":\""
+        + message
+        + "\"}]}]";
+  }
+
+  /** Writes a version as the program's role without a user, and takes it back. */
+  private void addAsAi(String run, String previous, int versionNo, String part, String facts)
+      throws Exception {
+    try (Connection c = Fixtures.asApp()) {
+      c.setAutoCommit(false);
+      try (PreparedStatement p =
+          c.prepareStatement("SELECT set_config('app.tenant_id', ?, true)")) {
+        p.setString(1, world.tenant.id().toString());
+        p.execute();
+      }
+      UUID id = UUID.randomUUID();
+      try (PreparedStatement p =
+          c.prepareStatement(
+              "INSERT INTO psc.architecture_version (id, tenant_id, environment_id, version_no,"
+                  + " previous_id, run_id) VALUES (?, ?, ?, ?, ?::uuid, ?::uuid)")) {
+        p.setObject(1, id);
+        p.setObject(2, world.tenant.id());
+        p.setObject(3, UUID.fromString(world.environmentId));
+        p.setInt(4, versionNo);
+        p.setString(5, previous);
+        p.setString(6, run);
+        p.execute();
+      }
+      try (PreparedStatement p =
+          c.prepareStatement(
+              "INSERT INTO psc.architecture_component (tenant_id, architecture_id, element_id, type,"
+                  + " name, facts) VALUES (?, ?, ?, 'database', 'cellar', ?::jsonb)")) {
+        p.setObject(1, world.tenant.id());
+        p.setObject(2, id);
+        p.setString(3, part);
+        p.setString(4, facts);
+        p.execute();
+      }
+      c.rollback();
+    }
   }
 }

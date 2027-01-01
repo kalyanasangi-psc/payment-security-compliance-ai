@@ -188,6 +188,9 @@ class AssessmentProfileTest extends IntegrationTest {
     String asked = open("profile_confirmation");
     JsonNode shown = ok(world.owner.browser().get("/api/v1/reviews/" + asked));
     assertThat(shown.toString()).contains("architecture_version", "orders, shop, wiki");
+    // An administrator may open the question, but reads no architecture elsewhere either.
+    JsonNode counted = ok(world.admin.browser().get("/api/v1/reviews/" + asked));
+    assertThat(counted.toString()).contains("\"components\"").doesNotContain("orders", "wiki");
     created(fact(manager, id, "environment.manages_keys", null, true));
     blocked(decide(world.owner, asked, "approve"), "PROFILE_CHANGED");
     ok(decide(world.owner, asked, "reject"));

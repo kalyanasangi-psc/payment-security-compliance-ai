@@ -124,7 +124,7 @@ describe("the architecture screen", () => {
   const AT = `/organizations/${ORG}/environments/e-1/architecture`;
   const facts = [{ key: "a", value: 1, label: "customer_declaration", sources: [{ kind: "customer_confirmation", ref: "p" }] }];
   const version = (no: number, decision: object | null) => ({
-    architectureVersionId: `av-${String(no)}`, versionNo: no, createdAt: "2027-01-01T00:00:00Z", confirmed: decision !== null, decision, etag: `"av-${String(no)}-open"`,
+    architectureVersionId: `av-${String(no)}`, versionNo: no, createdAt: "2027-01-01T00:00:00Z", confirmed: decision !== null, proposedByAi: false, decision, etag: `"av-${String(no)}-open"`,
   });
   const CONFIRMED = { decision: "confirm", corrections: null, decidedAt: "2027-01-01T00:00:00Z" };
   const stored = {
@@ -262,6 +262,60 @@ describe("the architecture screen", () => {
     open(AT);
     await screen.findByText(/A compliance manager or product owner confirms/);
     expect(screen.queryByRole("button", { name: "Confirm this version" })).toBeNull();
+  });
+
+  const REJECTED = { ...CONFIRMED, decision: "reject", corrections: "No such thing" };
+  const READ = [
+    {
+      key: "recorded", value: true, label: "ai_inference",
+      sources: [{ kind: "ai_inference_run", ref: "run-1" }, { kind: "evidence_record", ref: "ev-1" }],
+    },
+  ];
+  const byAi = (decision: object | null, ...earlier: object[]) => ({
+    [`GET ${VERSIONS}`]: { json: [{ ...version(2, decision), proposedByAi: true, proposal: { agentRunId: "run-1", assessmentId: "a-1" } }, ...earlier] },
+    "GET /architecture-versions/av-2": {
+      json: {
+        ...stored.json,
+        elements: stored.json.elements.map((e) =>
+          e.name === "wiki" ? { ...e, facts: READ } : e),
+      },
+    },
+    "GET /architecture-versions/av-1": stored,
+  });
+
+  it("says what the AI read and that it does not count yet", async () => {
+    core("product_owner", byAi(null, version(1, CONFIRMED)));
+    open(AT);
+    await screen.findByText(/It counts for nothing until you confirm it/);
+    const read = (await screen.findByText("Read by the AI (1)")).closest("details") as HTMLElement;
+    expect(within(read).getAllByRole("listitem").map((li) => li.textContent)).toEqual(["wiki (Service) read in this evidence"]);
+    expect(within(read).getByRole("link").getAttribute("href")).toMatch(/\/assessments\/a-1\/evidence\/ev-1$/);
+    await accessible();
+  });
+
+  it("compares with the version people stand behind, not with a rejected proposal", async () => {
+    core("product_owner", {
+      ...byAi(REJECTED, version(1, CONFIRMED)),
+      [`GET ${VERSIONS}`]: {
+        json: [version(3, null), { ...version(2, REJECTED), proposedByAi: true }, version(1, CONFIRMED)],
+      },
+      "GET /architecture-versions/av-3": stored,
+    });
+    open(AT);
+    await screen.findByText("What changed since version 1");
+  });
+
+  it("goes on from the version before after a rejected proposal of the AI", async () => {
+    const calls = core("product_owner", byAi(REJECTED, version(1, CONFIRMED)));
+    open(AT);
+    await screen.findByText(/Below is version 1, as it was before/);
+    await screen.findByRole("img");
+    expect(screen.queryByText(/Read by the AI/)).toBeNull();
+    expect(calls.calls.some((c) => c.path === "/architecture-versions/av-2")).toBe(false);
+    cleanup();
+    core("product_owner", byAi(REJECTED));
+    open(AT);
+    await screen.findByText(/Describe your systems yourself/);
   });
 
   it("shows an earlier version without letting anybody change it, and what came after", async () => {

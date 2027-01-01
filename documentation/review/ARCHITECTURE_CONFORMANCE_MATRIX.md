@@ -19,7 +19,7 @@
 | Edge and core | 0 | 3 | 3 | 0 | 1 | 0 | 7 |
 | Deployment units | 0 | 5 | 1 | 0 | 0 | 0 | 6 |
 | Product engines | 0 | 11 | 1 | 0 | 1 | 0 | 13 |
-| Runtime agents | 0 | 8 | 0 | 0 | 7 | 0 | 15 |
+| Runtime agents | 0 | 9 | 0 | 0 | 6 | 0 | 15 |
 | Compliance packs | 0 | 0 | 1 | 0 | 0 | 5 | 6 |
 | Pack framework | 0 | 4 | 1 | 0 | 0 | 0 | 5 |
 | Knowledge and models | 1 | 3 | 0 | 0 | 0 | 0 | 4 |
@@ -30,7 +30,7 @@
 | Trust boundaries | 1 | 4 | 2 | 0 | 0 | 0 | 7 |
 | Security controls | 2 | 9 | 1 | 2 | 0 | 0 | 14 |
 | AWS infrastructure (paused) | 0 | 0 | 0 | 7 | 0 | 0 | 7 |
-| **All** | 5 | 66 | 16 | 9 | 12 | 5 | 113 |
+| **All** | 5 | 67 | 16 | 9 | 11 | 5 | 113 |
 
 | State | Meaning |
 |---|---|
@@ -92,6 +92,7 @@ These changes only carry over what was already decided.
 - **Codex checked all 113 rows against the code on 2026-12-30.** In the first round it agreed with 65 and disputed 48. Most disputes were right: "verified" fell from 13 to 5 elements, three requirements went back to "partly", and backlog item A5 was added. In the second round it agreed with 42 of these 48 and disputed 6, which were corrected too; in the third it agreed with those, so that it now agrees with every row. The column `codex_review` holds its last word on each row; "not reviewed" there means changed since.
 - **A1 changed four rows** (EN-02, AG-03, PK-06, PF-02): the deviation about scope categories is closed. Codex checked these rows again on 2026-12-31 and agreed.
 - **A5 changed three rows** (GR-02, GR-03, SC-12). Codex checked them against the code of `3d6a044` on 2026-12-31 and agreed. The change to the chat afterwards touched GR-03 again; Codex agreed on the same day.
+- **P1 changed five rows** (UI-01, EN-01, EN-02, AG-02, FL-01). Codex has not checked them yet.
 - One dispute was not taken over: that the AI looks at applicability before scope (FL-01). LLD §5.3 describes this order.
 - No tests were run for the first version. The last full run, with the browser check, was the one for A1 (PR #109).
 - Rows describe elements, not every class. Finer rows are added when somebody works on them.
