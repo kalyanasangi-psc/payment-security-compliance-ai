@@ -52,8 +52,8 @@ describe("evidence plan", () => {
     expect(entry.getAllByText("Unknown").length).toBe(3);
     expect(entry.getByText(/SDS-E-1/)).toBeTruthy();
     await accessible();
-    click("Name owner or component of SDS-1.1, procedure SDS-1.1.a");
-    expect(document.activeElement?.textContent).toBe("SDS-1.1, procedure SDS-1.1.a");
+    click("Name owner or component of SDS-1.1, procedure SDS-1.1.a, SDS-E-1");
+    expect(document.activeElement?.textContent).toBe("SDS-1.1, procedure SDS-1.1.a, SDS-E-1");
     fill("Owner", "u-7");
     fill("Component", " shop ");
     await accessible();
