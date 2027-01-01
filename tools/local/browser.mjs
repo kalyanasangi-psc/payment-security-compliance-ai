@@ -229,7 +229,7 @@ async function planned(manager) {
   expect(["SDS-1.2", "SDS-2.1", "SDS-2.2", "SDS-2.3"].every((r) => text.includes(r)), "the plan lists every requirement that applies");
   expect(!text.includes("SDS-1.1"), "and not the one that does not apply");
   await press(manager, entries.getByRole("button", { name: /^Name owner or component of SDS-1\.2/ }).first());
-  await choose(manager, manager.getByLabel("Owner"), "contributor@blue-river.example.test");
+  await choose(manager, manager.getByLabel("Owner", { exact: true }), "contributor@blue-river.example.test");
   await press(manager, button(manager, "Save"));
   await entries.getByText(/Owner: contributor@/).first().waitFor();
   await entries.getByText(/^All attributes/).first().click();
@@ -244,7 +244,7 @@ async function askedAndDrafted(manager, assessor) {
   await choose(assessor, assessor.getByLabel("What it was"), "Interview");
   await type(assessor, assessor.getByLabel("Date", { exact: true }), 0);
   await assessor.getByLabel("Role of the person spoken to").fill("Key custodian");
-  await assessor.getByLabel("What was said or seen").fill("The keys are reviewed every year in March.");
+  await assessor.getByLabel("What was said or seen", { exact: true }).fill("The keys are reviewed every year in March.");
   await choose(assessor, assessor.getByLabel("Requirement", { exact: true }), "SDS-1.2");
   await press(assessor, assessor.getByLabel("SDS-1.2.a"), "Space");
   await accessible(assessor, "record an interview");
@@ -263,7 +263,7 @@ async function askedAndDrafted(manager, assessor) {
   await press(manager, link(manager, "Drafts"));
   await press(manager, link(manager, "Write a draft"));
   await choose(manager, manager.getByLabel("Kind of document"), "Policy");
-  await manager.getByLabel("Title").fill("Key policy");
+  await manager.getByLabel("Title", { exact: true }).fill("Key policy");
   await press(manager, button(manager, "Start from what is recorded"));
   await manager.waitForFunction(() => document.querySelector("textarea")?.value.includes("To be completed"));
   await press(manager, button(manager, "Save the draft"));
