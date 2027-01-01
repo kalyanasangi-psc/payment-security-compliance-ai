@@ -98,6 +98,7 @@ def test_a_label_spread_over_neighbouring_texts_is_found() -> None:
     assert is_labelled(_document([["Draft \u2014", "not evidence"], ["Keys", "yearly"]], "csv"))
     assert is_labelled(_document([["Draft"], ["\u2014"], ["not evidence"]], "csv"))
     assert is_labelled(_document({"Draft \u2014": "not evidence"}, "json"))
+    assert is_labelled(_document({"first": "Draft \u2014", "second": "not evidence"}, "json"))
     pages = [
         {"name": f"page {i}", "format": "text", "content": c}
         for i, c in enumerate(["Draft -", "not evidence"])

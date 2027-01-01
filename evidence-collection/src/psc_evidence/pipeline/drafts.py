@@ -28,17 +28,18 @@ def is_labelled(document: dict[str, object]) -> bool:
     """
     units = document["units"]
     contents = [u["content"] for u in units if isinstance(u, dict)] if isinstance(units, list) else []
-    return any(_LABELLED.search("\n".join(_texts(part))) for part in (contents, units))
+    readings = (_texts(contents), _texts(contents, names=False), _texts(units))
+    return any(_LABELLED.search("\n".join(reading)) for reading in readings)
 
 
-def _texts(document: object) -> Iterator[str]:
-    """All texts in the order of the document."""
+def _texts(document: object, *, names: bool = True) -> Iterator[str]:
+    """All texts in the order of the document, with or without the names of fields."""
     waiting = [document]
     while waiting:
         value = waiting.pop()
         if isinstance(value, str):
             yield value
         elif isinstance(value, dict):
-            waiting.extend(part for item in reversed(value.items()) for part in reversed(item))
+            waiting.extend(part for k, v in reversed(value.items()) for part in ((v, k) if names else (v,)))
         elif isinstance(value, list):
             waiting.extend(reversed(value))

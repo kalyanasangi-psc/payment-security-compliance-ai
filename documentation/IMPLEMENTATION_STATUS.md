@@ -29,7 +29,7 @@
 | Tests | `FieldworkTest`, `DraftsTest`, `CoverageTest`, `test_drafts.py`, `EvidencePlan.test.tsx` |
 | Security review | No critical, high or medium finding left |
 | Browser walk | 2027-01-01, same throw-away copy: plan, named owner, interview counted, draft counted for nothing. Found and fixed: two kinds of evidence of one procedure looked the same in the plan |
-| Codex review of P2 | 5 of 6 criteria found fulfilled; the second is fulfilled in another form, see PILOT_PLAN. 5 findings in the code, all fixed: answers counted on after one of two shares was withdrawn; a closed assessment lost a count when the lender replaced its evidence later; the checksum of a file told of drafts the caller may not read; a label spread over neighbouring cells was not recognised; an outline arriving late replaced what was written meanwhile |
+| Codex review of P2 | 5 of 6 criteria found fulfilled; the second is fulfilled in another form, see PILOT_PLAN. After the fixes it found all 6 fulfilled as described there. Findings in the code, all fixed but one left in A6 (two changes in the same moment): answers counted on after one of two shares was withdrawn; a closed assessment lost a count when the lender replaced its evidence later; the checksum of a file told of drafts the caller may not read; a label spread over neighbouring cells was not recognised; an outline arriving late replaced what was written meanwhile |
 | Going live | The earlier program runs with V48, which only adds tables |
 
 ### P1, part 5: the AI proposes systems
