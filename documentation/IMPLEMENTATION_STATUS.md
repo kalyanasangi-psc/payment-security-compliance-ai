@@ -26,8 +26,8 @@
 |---|---|
 | Change | Every step of an assessment and every scope decision goes through `AssessmentTransitions` in the module `transition` (ADR-0025 amendment 8). States, conditions, messages and the interface stay as they were |
 | Database | V45: the program's user can no longer write the state, its history, a scope decision or a later version. Four functions do. They require exactly the conditions of a step and check in the stored rows whether they hold; a next version needs its own approved request, which counts once |
-| Tests | `GuardedLifecycleTest` (10): steps and conditions agree between program and database; claimed conditions that do not hold, direct writes, a foreign person, an undecided, foreign or used review and another company are refused; a closed version stays as it was. `LifecycleUpgradeTest`: assessments from before V45 do not change and go on |
-| Review | Codex said first "not resolved": the database believed the conditions it was told, and a later version could be made without a request. Both corrected |
+| Tests | `GuardedLifecycleTest` (14): steps and conditions agree between program and database; claimed conditions that do not hold, direct writes, a foreign person, an undecided, foreign or used review and another company are refused; an approved profile counts only for its own round; a closed version, its results and its history stay as they were. `LifecycleUpgradeTest`: assessments from before V45 do not change, nobody can change the closed ones, and the open ones go on |
+| Review | Codex said first "not resolved": the database believed the conditions it was told, and a later version could be made without a request. Second time: an earlier approval of the profile counted again after going back, a missing evidence plan was taken for a complete one, and an old exclusion could rest on a review about something else. All corrected |
 | Going live | Start the new program right after V45; the earlier one can then read but not change these |
 
 ### P2, part 1: the evidence plan

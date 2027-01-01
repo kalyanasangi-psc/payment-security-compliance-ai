@@ -33,22 +33,45 @@ END $$;
 CREATE TRIGGER assessment_change BEFORE UPDATE ON assessment
   FOR EACH ROW EXECUTE FUNCTION check_assessment_change();
 
--- The functions below trust decided reviews. So a review starts undecided, and a person decides in their own name.
+-- The functions below trust decided reviews. So a review starts undecided, and a person asks and decides in their own
+-- name: with the CHECK that both differ, two people took part. The database sets the times, which order the rounds.
 CREATE FUNCTION check_review_task_decision() RETURNS trigger LANGUAGE plpgsql
 SET search_path = psc, pg_temp AS $$
+DECLARE v_user uuid := nullif(current_setting('app.user_id', true), '')::uuid;
 BEGIN
   IF TG_OP = 'INSERT' THEN
     IF NEW.status <> 'open' OR num_nonnulls(NEW.decision, NEW.decided_by, NEW.decided_at) > 0 THEN
       RAISE EXCEPTION 'psc:review_starts_open';
     END IF;
-  ELSIF NEW.status = 'decided'
-      AND NEW.decided_by IS DISTINCT FROM nullif(current_setting('app.user_id', true), '')::uuid THEN
-    RAISE EXCEPTION 'psc:actor_mismatch';
+    IF NEW.kind IN ('profile_confirmation', 'scope_approval', 'migration_approval')
+       AND (NEW.requested_by IS NULL OR NEW.requested_by IS DISTINCT FROM v_user) THEN
+      RAISE EXCEPTION 'psc:actor_mismatch';
+    END IF;
+    NEW.created_at := now();
+  ELSIF NEW.status = 'decided' AND OLD.status <> 'decided' THEN
+    IF NEW.decided_by IS DISTINCT FROM v_user THEN
+      RAISE EXCEPTION 'psc:actor_mismatch';
+    END IF;
+    NEW.decided_at := now();
   END IF;
   RETURN NEW;
 END $$;
 CREATE TRIGGER review_task_decision BEFORE INSERT OR UPDATE ON review_task
   FOR EACH ROW EXECUTE FUNCTION check_review_task_decision();
+
+-- What a person said about a requirement, such as "missing", is recorded in their own name as well.
+CREATE FUNCTION check_status_proposal_author() RETURNS trigger LANGUAGE plpgsql
+SET search_path = psc, pg_temp AS $$
+BEGIN
+  IF NEW.source IN ('human', 'review')
+     AND NEW.author_id IS DISTINCT FROM nullif(current_setting('app.user_id', true), '')::uuid THEN
+    RAISE EXCEPTION 'psc:actor_mismatch';
+  END IF;
+  NEW.created_at := now();
+  RETURN NEW;
+END $$;
+CREATE TRIGGER status_proposal_author BEFORE INSERT ON status_proposal
+  FOR EACH ROW EXECUTE FUNCTION check_status_proposal_author();
 
 -- The edges of the state machine; a test compares them with the program's.
 CREATE FUNCTION lifecycle_edge(p_from text, p_to text) RETURNS boolean LANGUAGE sql IMMUTABLE
@@ -105,7 +128,12 @@ BEGIN
     WHEN p_condition IN ('profile_confirmed', 'profile_rejected') THEN
       RETURN NOT 'profile_confirmation' = ANY (v_open) AND coalesce((SELECT r.decision FROM review_task r
         WHERE r.tenant_id = p_tenant AND r.version_id = p_version AND r.kind = 'profile_confirmation'
-          AND r.subject_ref = p_version::text AND r.status = 'decided' ORDER BY r.decided_at DESC, r.id LIMIT 1)
+          AND r.subject_ref = p_version::text AND r.status = 'decided'
+          AND r.decided_by <> r.requested_by
+          -- Asked since the version came to this step, not in an earlier round.
+          AND r.created_at >= (SELECT max(h.created_at) FROM lifecycle_history h WHERE h.tenant_id = p_tenant
+            AND h.version_id = p_version AND h.to_state = 'profile_confirmation')
+        ORDER BY r.decided_at DESC, r.id LIMIT 1)
         = CASE p_condition WHEN 'profile_confirmed' THEN 'approve' ELSE 'reject' END, false);
     WHEN p_condition = 'scope_decisions_proposed' THEN
       RETURN EXISTS (SELECT 1 FROM scope_decision s WHERE s.tenant_id = p_tenant AND s.version_id = p_version
@@ -118,9 +146,9 @@ BEGIN
       RETURN coalesce((SELECT bool_and(s.applicability <> 'undetermined') FROM requirement_status s
         WHERE s.tenant_id = p_tenant AND s.version_id = p_version), false);
     WHEN p_condition = 'evidence_plan_complete' THEN
-      -- An assessment from before V44 may have no plan at all; the program makes one before it asks.
-      RETURN NOT EXISTS (SELECT 1 FROM evidence_plan e WHERE e.tenant_id = p_tenant AND e.version_id = p_version)
-        OR NOT EXISTS (SELECT 1 FROM requirement_status s
+      -- For an assessment from before V44 the program makes the plan before it asks.
+      RETURN EXISTS (SELECT 1 FROM evidence_plan e WHERE e.tenant_id = p_tenant AND e.version_id = p_version)
+        AND NOT EXISTS (SELECT 1 FROM requirement_status s
           LEFT JOIN testing_procedure p
             ON p.pack_version_id = s.pack_version_id AND p.requirement_id = s.requirement_id
           WHERE s.tenant_id = p_tenant AND s.version_id = p_version AND s.applicability <> 'not_applicable'
@@ -337,6 +365,7 @@ BEGIN
     RAISE EXCEPTION 'psc:sod_violation';
   END IF;
   IF NOT EXISTS (SELECT 1 FROM review_task r WHERE r.tenant_id = v_tenant AND r.id = p_review AND r.status = 'decided'
+      AND r.kind = 'scope_approval' AND r.version_id = v_row.version_id AND r.subject_ref = p_id::text
       AND r.decision = CASE WHEN p_approve THEN 'approve' ELSE 'reject' END AND r.decided_by = v_actor) THEN
     RAISE EXCEPTION 'psc:scope_review_required';
   END IF;

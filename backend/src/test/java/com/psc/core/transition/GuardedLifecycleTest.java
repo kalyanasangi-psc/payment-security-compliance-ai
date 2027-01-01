@@ -348,39 +348,28 @@ class GuardedLifecycleTest extends IntegrationTest {
   @Test
   void aClaimedConditionThatDoesNotHoldIsRefused() throws Exception {
     UUID me = world.manager.userId();
+    // From, to, and the first condition that the database finds not to hold.
     String[][] edges = {
       {"profile_confirmation", "scoping", "profile_confirmed"},
       {"profile_confirmation", "discovery", "profile_rejected"},
       {"scoping", "scope_review", "scope_decisions_proposed"},
-      {"scope_review", "applicability", "scope_approved,exclusions_supported"},
-      {"applicability", "planning", "applicability_resolved,not_applicable_supported"},
-      {"planning", "collection", "evidence_plan_complete,plans_saved"},
+      {"scope_review", "applicability", "scope_approved"},
+      {"applicability", "planning", "applicability_resolved"},
+      {"planning", "collection", "evidence_plan_complete"},
       {"collection", "testing_authorization", "tests_planned"},
-      {
-        "collection",
-        "validation",
-        "collection_attempted,tests_authorized_or_blocked,test_jobs_terminal"
-      },
-      {
-        "pending_test_results",
-        "validation",
-        "collection_attempted,tests_authorized_or_blocked,test_jobs_terminal"
-      },
+      {"collection", "validation", "collection_attempted"},
+      {"pending_test_results", "validation", "collection_attempted"},
       {"remediation", "validation", "collection_attempted"},
       {"reporting", "final_review", "draft_report"},
-      {
-        "final_review",
-        "approved_readiness",
-        "G12,exclusions_supported,not_applicable_supported,evidence_plan_complete"
-      }
+      {"final_review", "approved_readiness", "G12"}
     };
     for (String[] edge : edges) {
       Fixtures.exec(
           "UPDATE psc.assessment_version SET lifecycle_state = ? WHERE id = ?::uuid",
           edge[0],
           version);
-      String[] names = edge[2].split(",");
-      refused(me, step(edge[1], me, met(names)), "psc:lifecycle_condition_false");
+      String[] names = needed(edge[0], edge[1]);
+      refused(me, step(edge[1], me, met(names)), "Detail: " + edge[2]);
       // And none of them may be left out, renamed or said twice.
       refused(me, step(edge[1], me, met("p")), "psc:lifecycle_conditions");
       refused(
@@ -389,7 +378,7 @@ class GuardedLifecycleTest extends IntegrationTest {
           "psc:lifecycle_conditions");
       refused(
           me,
-          step(edge[1], me, met((edge[2] + "," + names[0]).split(","))),
+          step(edge[1], me, met((String.join(",", names) + "," + names[0]).split(","))),
           "psc:lifecycle_conditions");
     }
     assertThat(
@@ -406,7 +395,11 @@ class GuardedLifecycleTest extends IntegrationTest {
     UUID me = world.manager.userId();
     String state = "UPDATE psc.assessment_version SET lifecycle_state = ? WHERE id = ?::uuid";
     Fixtures.exec(state, "testing_authorization", version);
-    String toResults = step("pending_test_results", me, met("tests_authorized_or_blocked"));
+    String toResults =
+        step(
+            "pending_test_results",
+            me,
+            met(needed("testing_authorization", "pending_test_results")));
     passes(me, toResults);
     Fixtures.exec(
         "UPDATE psc.requirement_status SET testing = 'planned' WHERE version_id = ?::uuid"
@@ -414,10 +407,10 @@ class GuardedLifecycleTest extends IntegrationTest {
             + " WHERE version_id = ?::uuid)",
         version,
         version);
-    refused(me, toResults, "psc:lifecycle_condition_false");
+    refused(me, toResults, "Detail: tests_authorized_or_blocked");
 
     Fixtures.exec(state, "verification", version);
-    String toGaps = step("gap_analysis", me, met("verifications_recorded"));
+    String toGaps = step("gap_analysis", me, met(needed("verification", "gap_analysis")));
     passes(me, toGaps);
     Fixtures.exec(
         TASK.formatted(
@@ -426,20 +419,127 @@ class GuardedLifecycleTest extends IntegrationTest {
             "'x'",
             version,
             "'open', NULL," + " NULL, NULL"));
-    refused(me, toGaps, "psc:lifecycle_condition_false");
+    refused(me, toGaps, "Detail: verifications_recorded");
 
     Fixtures.exec(state, "planning", version);
     Fixtures.exec(
         "UPDATE psc.requirement_status SET evidence_collection = 'requested'"
             + " WHERE version_id = ?::uuid",
         version);
-    String toCollection = step("collection", me, met("evidence_plan_complete", "plans_saved"));
-    passes(me, toCollection);
+    String toCollection = step("collection", me, met(needed("planning", "collection")));
+    // No plan at all, an empty one, and one that leaves out a testing procedure.
+    refused(me, toCollection, "Detail: evidence_plan_complete");
     Fixtures.exec(
         "INSERT INTO psc.evidence_plan (tenant_id, version_id) VALUES (?, ?::uuid)",
         world.tenant.id(),
         version);
-    refused(me, toCollection, "psc:lifecycle_condition_false");
+    refused(me, toCollection, "Detail: evidence_plan_complete");
+    String entries =
+        "INSERT INTO psc.evidence_plan_entry (tenant_id, version_id, ordinal, requirement_id,"
+            + " procedure_id, sources, target_component_types, methods) SELECT s.tenant_id,"
+            + " s.version_id, s.ordinal, s.requirement_id, p.procedure_id, '{}', '{}', '{}'"
+            + " FROM psc.requirement_status s LEFT JOIN psc.testing_procedure p ON"
+            + " p.pack_version_id = s.pack_version_id AND p.requirement_id = s.requirement_id"
+            + " WHERE s.version_id = ?::uuid AND (p.procedure_id = (SELECT max(q.procedure_id)"
+            + " FROM psc.testing_procedure q WHERE q.pack_version_id = s.pack_version_id))"
+            + " IS %s TRUE";
+    Fixtures.exec(entries.formatted("NOT"), version);
+    refused(me, toCollection, "Detail: evidence_plan_complete");
+    Fixtures.exec(entries.formatted(""), version);
+    passes(me, toCollection);
+  }
+
+  /** Going back asks for the profile once more: what was approved before does not count again. */
+  @Test
+  void anApprovedProfileCountsOnlyForItsOwnRound() throws Exception {
+    move(world.manager, assessment, "discovery", "profile_confirmation");
+    String first = openProfile();
+    assertThat(decide(world.owner, first, "approve").statusCode()).isEqualTo(200);
+    UUID me = world.manager.userId();
+    String on =
+        step("scoping", me, met("profile_confirmed"))
+            .replace(
+                ", 1,",
+                ", (SELECT row_version FROM psc.assessment_version WHERE id = '" + version + "'),");
+    passes(me, on);
+    // Into the step again, as a program would that forgets to ask.
+    Fixtures.exec(
+        "INSERT INTO psc.lifecycle_history (id, tenant_id, version_id, from_state, to_state,"
+            + " actor_id, created_at) SELECT gen_random_uuid(), tenant_id, version_id, 'discovery',"
+            + " 'profile_confirmation', actor_id, clock_timestamp() FROM psc.lifecycle_history"
+            + " WHERE version_id = ?::uuid AND to_state = 'profile_confirmation'",
+        version);
+    refused(me, on, "Detail: profile_confirmed");
+  }
+
+  /** Two people take part, whoever the program says asked; and a review is as old as it is. */
+  @Test
+  void aReviewNamesWhoeverAsksForIt() throws Exception {
+    UUID me = world.manager.userId();
+    for (String kind : List.of("profile_confirmation", "scope_approval", "migration_approval")) {
+      String task =
+          TASK.formatted(
+              kind, "assessment_version", "v.id::text", version, "'open', NULL, NULL, NULL");
+      for (String somebody : List.of("NULL", "'" + world.owner.userId() + "'")) {
+        refused(me, task.replace("v.created_by", somebody), "psc:actor_mismatch");
+      }
+      passes(me, task);
+    }
+    try (Connection c = app(world.tenant.id().toString(), me);
+        ResultSet rs =
+            c.createStatement()
+                .executeQuery(
+                    TASK.formatted(
+                                "migration_approval",
+                                "assessment_version",
+                                "v.id::text",
+                                version,
+                                "'open', NULL, NULL, NULL")
+                            .replace("payload,", "payload, created_at,")
+                            .replace("'{}',", "'{}', now() + interval '9 days',")
+                        + " RETURNING created_at = now()")) {
+      rs.next();
+      assertThat(rs.getBoolean(1)).isTrue();
+      c.rollback();
+    }
+    String said =
+        "INSERT INTO psc.status_proposal (id, tenant_id, version_id, requirement_id, dimension,"
+            + " proposed_value, rationale, source, author_id, verdict, resulting_value) SELECT"
+            + " gen_random_uuid(), tenant_id, version_id, requirement_id, 'evidence_validation',"
+            + " 'missing', 'It is missing', 'human', '%s', 'allowed', 'missing'"
+            + " FROM psc.requirement_status WHERE version_id = '"
+            + version
+            + "' LIMIT 1";
+    refused(me, said.formatted(world.owner.userId()), "psc:actor_mismatch");
+    passes(me, said.formatted(me));
+  }
+
+  /** Data from before V45 could name any review: only the one about this exclusion counts. */
+  @Test
+  void anExclusionDoesNotRestOnAReviewAboutSomethingElse() throws Exception {
+    move(world.manager, assessment, "discovery", "profile_confirmation");
+    String profile = openProfile();
+    assertThat(decide(world.owner, profile, "approve").statusCode()).isEqualTo(200);
+    String id = UUID.randomUUID().toString();
+    Fixtures.exec(
+        "INSERT INTO psc.scope_decision (id, tenant_id, version_id, component_ref, category,"
+            + " decision, justification, approval_state, review_id, proposed_by) SELECT ?::uuid,"
+            + " tenant_id, id, 'old', 'other', 'out', 'Not in use', 'pending', ?::uuid, created_by"
+            + " FROM psc.assessment_version WHERE id = ?::uuid",
+        id,
+        profile,
+        version);
+    refused(
+        world.owner.userId(),
+        "SELECT psc.decide_scope_decision('%s', '%s', true)".formatted(id, profile),
+        "psc:scope_review_required");
+  }
+
+  private String openProfile() {
+    return Fixtures.text(
+        "SELECT id::text FROM psc.review_task WHERE version_id = ?::uuid AND status = 'open'"
+            + " AND kind = 'profile_confirmation'",
+        version);
   }
 
   /** The next version comes from one approved request and from nothing else. */
@@ -521,8 +621,9 @@ class GuardedLifecycleTest extends IntegrationTest {
           + " now() + interval '1 day', '%s', '%s', %s, %5$s FROM psc.assessment_version v JOIN"
           + " psc.assessment a ON a.id = v.assessment_id WHERE v.id = '%4$s'";
 
-  private String request(String pack) {
-    return Fixtures.text(
+  /** Asked by the manager in their own name, as the program does. */
+  private String request(String pack) throws Exception {
+    String sql =
         TASK.formatted(
                     "migration_approval",
                     "assessment_version",
@@ -530,7 +631,14 @@ class GuardedLifecycleTest extends IntegrationTest {
                     version,
                     "'open', NULL, NULL, NULL")
                 .replace("'{}'", "'{\"targetPackVersionId\":\"" + pack + "\"}'")
-            + " RETURNING id::text");
+            + " RETURNING id::text";
+    try (Connection c = app(world.tenant.id().toString(), world.manager.userId());
+        ResultSet rs = c.createStatement().executeQuery(sql)) {
+      rs.next();
+      String id = rs.getString(1);
+      c.commit();
+      return id;
+    }
   }
 
   private void decideAs(UUID who, String review, String decision) throws Exception {
@@ -562,6 +670,19 @@ class GuardedLifecycleTest extends IntegrationTest {
     return java.util.Arrays.stream(names)
         .map(n -> "{\"predicate\":\"" + n + "\",\"result\":\"met\"}")
         .collect(Collectors.joining(",", "'[", "]'"));
+  }
+
+  /** What the database asks for; the test above compares it with what the program checks. */
+  private static String[] needed(String from, String to) throws Exception {
+    try (Connection c = Fixtures.asOwner();
+        ResultSet rs =
+            c.createStatement()
+                .executeQuery(
+                    "SELECT array_to_string(psc.lifecycle_conditions('%s', '%s'), ',')"
+                        .formatted(from, to))) {
+      rs.next();
+      return rs.getString(1).split(",");
+    }
   }
 
   private static List<String> states() {
@@ -640,6 +761,8 @@ class GuardedLifecycleTest extends IntegrationTest {
               "UPDATE psc.scope_decision SET approval_state = 'accepted' WHERE version_id = '%s'",
               "UPDATE psc.lifecycle_history SET to_state = 'cancelled' WHERE version_id = '%s'",
               "DELETE FROM psc.lifecycle_history WHERE version_id = '%s'",
+              "UPDATE psc.requirement_status SET testing = 'completed' WHERE version_id = '%s'",
+              "DELETE FROM psc.requirement_status WHERE version_id = '%s'",
               "DELETE FROM psc.scope_decision WHERE version_id = '%s'")) {
         assertThatThrownBy(() -> c.createStatement().executeUpdate(sql.formatted(version)))
             .as(sql)
@@ -649,13 +772,17 @@ class GuardedLifecycleTest extends IntegrationTest {
     assertThat(everythingOfTheVersion()).isEqualTo(before);
   }
 
-  /** State, steps and scope of the version, every column. */
+  /** State, steps, scope and results of the version, every column. */
   private String everythingOfTheVersion() {
     return Fixtures.text(
         "SELECT to_jsonb(v)::text || (SELECT jsonb_agg(to_jsonb(h) ORDER BY h.id)::text"
             + " FROM psc.lifecycle_history h WHERE h.version_id = v.id)"
             + " || (SELECT jsonb_agg(to_jsonb(d) ORDER BY d.id)::text"
             + " FROM psc.scope_decision d WHERE d.version_id = v.id)"
+            + " || (SELECT jsonb_agg(to_jsonb(r) ORDER BY r.requirement_id)::text"
+            + " FROM psc.requirement_status r WHERE r.version_id = v.id)"
+            + " || (SELECT coalesce(jsonb_agg(to_jsonb(q) ORDER BY q.id)::text, '')"
+            + " FROM psc.requirement_status_history q WHERE q.version_id = v.id)"
             + " FROM psc.assessment_version v WHERE v.id = ?::uuid",
         version);
   }
