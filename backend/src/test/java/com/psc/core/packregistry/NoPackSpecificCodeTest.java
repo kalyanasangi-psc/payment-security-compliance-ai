@@ -72,14 +72,17 @@ class NoPackSpecificCodeTest {
         .isEmpty();
   }
 
+  private static final Pattern WRITES_LIFECYCLE_AND_SCOPE =
+      Pattern.compile(
+          "(?i)insert\\s+into\\s+(psc\\.)?(scope_decision|lifecycle_history)\\b"
+              + "|update\\s+(psc\\.)?(scope_decision|lifecycle_history|assessment_version)\\b");
+
   /** Lifecycle and scope change only in the functions that the transition module calls (V45). */
   @Test
   void onePlaceWritesLifecycleAndScope() throws IOException {
     assertThat(
             hits(
-                Pattern.compile(
-                    "(?i)(insert\\s+into|\"update)\\s+(psc\\.)?"
-                        + "(scope_decision|lifecycle_history)\\b|update\\s+(psc\\.)?assessment_version\\b"),
+                WRITES_LIFECYCLE_AND_SCOPE,
                 f -> f.toString().endsWith(".java"),
                 Path.of("src/main")))
         .isEmpty();
@@ -92,6 +95,21 @@ class NoPackSpecificCodeTest {
                 Path.of("src/main")))
         .hasSize(4)
         .allMatch(h -> h.contains("transition/internal/persistence/AssessmentStateStore.java"));
+    // A migration that writes them has to be looked at and named here.
+    assertThat(
+            hits(
+                WRITES_LIFECYCLE_AND_SCOPE,
+                f -> !f.toString().matches(".*/V(5|45)__.*"),
+                Path.of("src/main/resources/db")))
+        .isEmpty();
+    // Who completes needs the passkey and has to have seen the results: checked by that caller.
+    assertThat(
+            hits(
+                Pattern.compile("ransitions\\.take\\("),
+                f -> f.toString().endsWith(".java"),
+                Path.of("src/main")))
+        .hasSize(2)
+        .allMatch(h -> h.contains("assessment/internal/AssessmentService.java"));
   }
 
   @Test

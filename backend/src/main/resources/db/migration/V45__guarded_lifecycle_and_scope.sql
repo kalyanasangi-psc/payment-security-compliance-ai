@@ -18,6 +18,23 @@ REVOKE UPDATE (approval_state, review_id, row_version) ON scope_decision FROM ps
 -- Row locks (FOR SHARE, FOR UPDATE) need the right to update one column. Triggers refuse any change of the id.
 GRANT UPDATE (id) ON assessment_version, scope_decision TO psc_app;
 
+-- The functions below trust decided reviews. So a review starts undecided, and a person decides in their own name.
+CREATE FUNCTION check_review_task_decision() RETURNS trigger LANGUAGE plpgsql
+SET search_path = psc, pg_temp AS $$
+BEGIN
+  IF TG_OP = 'INSERT' THEN
+    IF NEW.status <> 'open' OR num_nonnulls(NEW.decision, NEW.decided_by, NEW.decided_at) > 0 THEN
+      RAISE EXCEPTION 'psc:review_starts_open';
+    END IF;
+  ELSIF NEW.status = 'decided'
+      AND NEW.decided_by IS DISTINCT FROM nullif(current_setting('app.user_id', true), '')::uuid THEN
+    RAISE EXCEPTION 'psc:actor_mismatch';
+  END IF;
+  RETURN NEW;
+END $$;
+CREATE TRIGGER review_task_decision BEFORE INSERT OR UPDATE ON review_task
+  FOR EACH ROW EXECUTE FUNCTION check_review_task_decision();
+
 -- The edges of the state machine; a test compares them with the program's.
 CREATE FUNCTION lifecycle_edge(p_from text, p_to text) RETURNS boolean LANGUAGE sql IMMUTABLE
 SET search_path = psc, pg_temp AS $$
@@ -52,7 +69,7 @@ BEGIN
   IF NOT FOUND THEN
     RAISE EXCEPTION 'psc:not_found';
   END IF;
-  IF v_row.row_version <> p_expected_row_version THEN
+  IF v_row.row_version IS DISTINCT FROM p_expected_row_version THEN
     RAISE EXCEPTION 'psc:stale_row_version';
   END IF;
   IF NOT lifecycle_edge(v_row.lifecycle_state, p_to) THEN
@@ -80,7 +97,8 @@ DECLARE
 BEGIN
   -- Only for a next version that was asked for and approved.
   IF NOT EXISTS (SELECT 1 FROM review_task r WHERE r.tenant_id = v_tenant AND r.version_id = p_version
-      AND r.kind = 'migration_approval' AND r.status = 'decided' AND r.decision = 'approve') THEN
+      AND r.kind = 'migration_approval' AND r.status = 'decided' AND r.decision = 'approve'
+      AND r.decided_by = nullif(current_setting('app.user_id', true), '')::uuid) THEN
     RAISE EXCEPTION 'psc:supersede_without_request';
   END IF;
   UPDATE assessment_version SET immutable_at = now(), closed_reason = 'superseded', row_version = row_version + 1

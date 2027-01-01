@@ -150,6 +150,7 @@ class GuardedLifecycleTest extends IntegrationTest {
       refused(me, step("discovery", me, conditions), "psc:lifecycle_conditions");
     }
     refused(me, step("discovery", me, MET).replace(", 1,", ", 7,"), "psc:stale_row_version");
+    refused(me, step("discovery", me, MET).replace(", 1,", ", NULL,"), "psc:stale_row_version");
     refused(
         me,
         "SELECT psc.supersede_assessment_version('" + version + "')",
@@ -210,5 +211,61 @@ class GuardedLifecycleTest extends IntegrationTest {
     assertThat(
             Fixtures.text("SELECT approval_state FROM psc.scope_decision WHERE id = ?::uuid", id))
         .isEqualTo("accepted");
+  }
+
+  @Test
+  void nobodyWritesADecidedReview() throws Exception {
+    UUID me = world.manager.userId();
+    String task =
+        "INSERT INTO psc.review_task (id, tenant_id, version_id, assessment_id, product_id, kind,"
+            + " subject_type, subject_ref, payload, due_at, expires_at, status, decision,"
+            + " decided_by, decided_at) SELECT gen_random_uuid(), v.tenant_id, v.id,"
+            + " v.assessment_id, a.product_id, 'migration_approval', 'assessment_version',"
+            + " v.id::text, '{}', now(), now(), %s FROM psc.assessment_version v JOIN"
+            + " psc.assessment a ON a.id = v.assessment_id WHERE v.id = '"
+            + version
+            + "'";
+    refused(
+        me, task.formatted("'decided', 'approve', '" + me + "', now()"), "psc:review_starts_open");
+    move(world.manager, assessment, "discovery", "profile_confirmation");
+    refused(
+        me,
+        "UPDATE psc.review_task SET status = 'decided', decision = 'approve', decided_at = now(),"
+            + " decided_by = '"
+            + world.owner.userId()
+            + "'",
+        "psc:actor_mismatch");
+  }
+
+  /** Two people decide on one component at once: no review stays open that nobody can close. */
+  @Test
+  void decisionsAtTheSameTimeLeaveOneOpenReview() throws Exception {
+    move(world.manager, assessment, "discovery", "profile_confirmation");
+    String profile =
+        Fixtures.text(
+            "SELECT id::text FROM psc.review_task WHERE version_id = ?::uuid AND status = 'open'",
+            version);
+    assertThat(decide(world.owner, profile, "approve").statusCode()).isEqualTo(200);
+    move(world.manager, assessment, "scoping");
+    String why = "The component handles marketing content only and is outside the boundary.";
+    for (int round = 0; round < 5; round++) {
+      var first =
+          java.util.concurrent.CompletableFuture.supplyAsync(
+              () -> scope(world.manager, assessment, "marketing-site", "out", why).statusCode());
+      var second =
+          java.util.concurrent.CompletableFuture.supplyAsync(
+              () -> scope(world.manager2, assessment, "marketing-site", "out", why).statusCode());
+      assertThat(List.of(first.join(), second.join())).isSubsetOf(201, 409).contains(201);
+      assertThat(
+              Fixtures.text(
+                  "SELECT string_agg(d.review_id::text, ',') FROM psc.scope_decision d"
+                      + " WHERE d.version_id = ?::uuid AND d.approval_state = 'pending'",
+                  version))
+          .isEqualTo(
+              Fixtures.text(
+                  "SELECT string_agg(id::text, ',') FROM psc.review_task WHERE version_id = ?::uuid"
+                      + " AND kind = 'scope_approval' AND status IN ('open', 'assigned')",
+                  version));
+    }
   }
 }

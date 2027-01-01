@@ -84,7 +84,8 @@ public class AssessmentStateStore {
         .optional();
   }
 
-  public void recordScope(
+  /** Returns the decision that this one took the place of. */
+  public Optional<UUID> recordScope(
       UUID id,
       UUID versionId,
       String component,
@@ -95,7 +96,7 @@ public class AssessmentStateStore {
       UUID agentRunId,
       String citationsJson,
       UUID reviewId) {
-    guarded(() ->
+    return guarded(() ->
         jdbc.sql(
                 "SELECT record_scope_decision(:id, :v, :c, CAST(:cat AS text), :d, :j, :a,"
                     + " CAST(:run AS uuid), CAST(:cit AS jsonb), CAST(:r AS uuid))")
@@ -109,7 +110,7 @@ public class AssessmentStateStore {
             .param("run", agentRunId)
             .param("cit", citationsJson)
             .param("r", reviewId)
-            .query((rs, n) -> true)
+            .query((rs, n) -> Optional.ofNullable(rs.getObject(1, UUID.class)))
             .single());
   }
 
@@ -137,6 +138,12 @@ public class AssessmentStateStore {
                 HttpStatus.PRECONDITION_FAILED,
                 "PRECONDITION_FAILED",
                 "The assessment has changed");
+        case "lifecycle_state" ->
+            ApiException.conflict("LIFECYCLE_STATE", "The assessment is at another step by now");
+        case "scope_decision_human_owned" ->
+            ApiException.conflict(
+                "SCOPE_DECISION_HUMAN_OWNED",
+                "A person's or an accepted decision for this component is not replaced by the AI");
         case "scope_decision_decided" ->
             ApiException.conflict("SCOPE_DECISION_DECIDED", "The scope decision is decided");
         case "scope_decision_granted" ->

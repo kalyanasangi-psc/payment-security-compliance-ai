@@ -191,17 +191,23 @@ class AssessmentTransitionService implements AssessmentTransitions {
                     me,
                     Map.of("componentRef", component)))
             : null;
-    store.recordScope(
-        id,
-        versionId,
-        component,
-        category,
-        decision,
-        proposal.justification(),
-        me,
-        proposal.agentRunId(),
-        proposal.citationsJson(),
-        review);
+    Optional<UUID> replaced =
+        store.recordScope(
+            id,
+            versionId,
+            component,
+            category,
+            decision,
+            proposal.justification(),
+            me,
+            proposal.agentRunId(),
+            proposal.citationsJson(),
+            review);
+    // Somebody else decided in between: their review would stay open with nobody able to close it.
+    if (!replaced.equals(prior.map(ScopeRow::id))) {
+      throw ApiException.conflict(
+          "SCOPE_DECISION_CHANGED", "Somebody has just decided on this component; look again");
+    }
     outbox.append(
         "scope_decision.proposed",
         "scope_decision",
