@@ -43,7 +43,7 @@ About 3 hours of Claude Code's time per pull request. At most two streams at a t
 | 5 | The diagram is drawn from the model, can be edited, and exports as SVG, PNG and Mermaid | Open |
 | 6 | Scope review cannot end while a component has no decision | Open |
 | 7 | An exclusion without evidence or approval cannot become final | Open |
-| 8 | Lifecycle and scope changes go only through the transition service (Z7) | Open |
+| 8 | Lifecycle and scope changes go only through the transition service (Z7) | Done |
 | 9 | What the AI proposes counts only after a person confirmed it | Open |
 
 | # | P2 is finished when | State |

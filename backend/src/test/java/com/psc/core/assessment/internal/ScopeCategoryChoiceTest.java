@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import com.psc.core.assessment.AssessmentFacts;
 import com.psc.core.packregistry.PackCatalogue.ScopeCategory;
+import com.psc.core.transition.ScopeCategoryChoice;
 import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.Test;

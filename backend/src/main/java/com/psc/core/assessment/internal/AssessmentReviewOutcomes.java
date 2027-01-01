@@ -10,6 +10,7 @@ import com.psc.core.review.ReviewKind;
 import com.psc.core.review.ReviewOutcomes;
 import com.psc.core.review.ReviewTasks;
 import com.psc.core.shared.security.Role;
+import com.psc.core.transition.AssessmentTransitions;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
@@ -35,9 +36,11 @@ class AssessmentReviewOutcomes implements ReviewOutcomes {
           Set.of(COMPLIANCE_MANAGER, ORG_ADMIN));
 
   private final AssessmentService assessments;
+  private final AssessmentTransitions transitions;
 
-  AssessmentReviewOutcomes(AssessmentService assessments) {
+  AssessmentReviewOutcomes(AssessmentService assessments, AssessmentTransitions transitions) {
     this.assessments = assessments;
+    this.transitions = transitions;
   }
 
   @Override
@@ -68,10 +71,12 @@ class AssessmentReviewOutcomes implements ReviewOutcomes {
   @Override
   public void apply(ReviewTasks.Task task, boolean approve, String rationale, UUID decidedBy) {
     switch (task.kind()) {
-      case SCOPE_APPROVAL -> assessments.decideScope(task, approve);
+      case SCOPE_APPROVAL ->
+          transitions.decide(
+              task.versionId(), UUID.fromString(task.subjectRef()), task.reviewId(), approve);
       case MIGRATION_APPROVAL -> {
         if (approve) {
-          assessments.createApprovedVersion(task, decidedBy);
+          assessments.createApprovedVersion(task);
         }
       }
       case PROFILE_CONFIRMATION, PACK_ADVISORY_REVIEW -> {

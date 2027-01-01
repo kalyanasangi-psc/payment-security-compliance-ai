@@ -816,7 +816,12 @@ class GuardSuiteTest {
     void aTestNotDoneYetPreventsSatisfied() {
       for (String testing :
           List.of(
-              "planned", "awaiting_authorization", "authorized", "running", "pending_results")) {
+              "planned",
+              "awaiting_authorization",
+              "authorized",
+              "running",
+              "pending_results",
+              "cancelled")) {
         assertThat(
                 codes(
                     ok().current(

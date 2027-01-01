@@ -60,6 +60,12 @@ public interface ReviewTasks {
   /** Cancels the live tasks of a version (for example when the version is cancelled). */
   int cancelLive(UUID versionId);
 
+  /**
+   * Locks the live tasks of a kind until the transaction ends. Whoever decides a task locks it
+   * before its subject, so whoever replaces a subject does the same.
+   */
+  void lockLive(UUID versionId, ReviewKind kind);
+
   /** Cancels the live task on a subject, if any (for example a superseded scope decision). */
   int cancel(UUID versionId, ReviewKind kind, String subjectRef);
 }

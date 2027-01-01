@@ -13,7 +13,13 @@ import java.util.Set;
 public final class G14CoreRecordedTesting implements Guard {
 
   private static final Set<String> NOT_DONE =
-      Set.of("planned", "awaiting_authorization", "authorized", "running", "pending_results");
+      Set.of(
+          "planned",
+          "awaiting_authorization",
+          "authorized",
+          "running",
+          "pending_results",
+          "cancelled");
 
   @Override
   public Optional<GuardResult> check(GuardContext c) {

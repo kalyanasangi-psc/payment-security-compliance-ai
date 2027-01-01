@@ -18,7 +18,7 @@
 
 | | Met locally | Partly | Not built | Not measured | Needs AWS | Blocked outside | Total |
 |---|---|---|---|---|---|---|---|
-| Functional requirements | 84 | 89 | 18 | — | 1 | 1 | 193 |
+| Functional requirements | 85 | 88 | 18 | — | 1 | 1 | 193 |
 | Non-functional requirements | 9 | 34 | 6 | 17 | 3 | 4 | 73 |
 | Release gates | 5 | 11 | 1 | 1 | 1 | 9 | 28 |
 
@@ -34,7 +34,7 @@
 | 6 Knowledge and rules | 14 | 8 | 0 |
 | 7 Evidence collection | 3 | 6 | 5 |
 | 8 Security testing | 5 | 12 | 2 |
-| 9 Security and guardrails | 20 | 18 | 1 |
+| 9 Security and guardrails | 21 | 17 | 1 |
 | 10 Portals and commerce | 7 | 9 | 1 |
 | 11 Reports and continuous compliance | 4 | 5 | 1 |
 | 12 Data and APIs, 15 Release gates | 4 | 2 | 0 |
@@ -125,7 +125,7 @@ The virus scanner, text recognition, the PDF and Office reader, the search, Post
 | **A3** | Real AI model: judgement and second opinion are **measured, targets reached**. Left: chat, scope and applicability suggestions, long documents, answer times, cost of a whole assessment | 1 | Your OK for the cost; one run of the present examples costs about $2.50 | NFR-AIQ-02, NFR-AIQ-04, NFR-AIQ-06, NFR-AIQ-09, NFR-AIQ-13, NFR-PERF-04 |
 | **A4** | Fix what the acceptance test finds | 1–2 | Your acceptance test | — |
 | **A5** | **Done.** Full data protection rules for file names, AI texts and reasons in Core; regular anchoring of the audit in the local product; the web check must look at the values of the script and frame headers, and at broken connections; the older messages about a refused pack repeat values of the pack in the operator audit (those of the scope categories no longer do) | 1 | — | ING-04 |
-| **A6** | Left from A5, none of it blocking (all low): a loosely worded PIN in the assistant's own messages; no checksum of an AI tool call refused for prohibited data; findings of a scanner cleaned a second time in Core; a security test that ends incomplete keeps the findings it already has; the web check knows endings of two parts such as `co.uk`; the unreliable `SchedulerSeparationTest`; the output of a failed leakage gate shows log lines (synthetic values only); a port clash in the Core tests (62 tests of four classes met another program on the port of our pipeline listener in one overloaded local run on 2026-12-31, green on repeat; `CollectionTest` failed that way once before); no limit on the size of a JSON request on the customer listener, and architecture versions are in no storage quota (at most 100 a day per environment); a part that a person entered has the source `customer_confirmation`, because the published format has no kind for "entered" (a change of the format needs approval) | 1 | — | ING-04, TEST-12 |
+| **A6** | Left from A5, none of it blocking (all low): a loosely worded PIN in the assistant's own messages; no checksum of an AI tool call refused for prohibited data; findings of a scanner cleaned a second time in Core; a security test that ends incomplete keeps the findings it already has; the web check knows endings of two parts such as `co.uk`; the unreliable `SchedulerSeparationTest`; the output of a failed leakage gate shows log lines (synthetic values only); a port clash in the Core tests (62 tests of four classes met another program on the port of our pipeline listener in one overloaded local run on 2026-12-31, green on repeat; `CollectionTest` failed that way once before); no limit on the size of a JSON request on the customer listener, and architecture versions are in no storage quota (at most 100 a day per environment); a part that a person entered has the source `customer_confirmation`, because the published format has no kind for "entered" (a change of the format needs approval); the database believes the program that a requirement is "not applicable", also without its approved review (ADR-0025 amendment 8) | 1 | — | ING-04, TEST-12 |
 
 ### B. Before a pilot, no AWS needed — 26–38 pull requests, about 78–114 h
 
@@ -203,7 +203,7 @@ The virus scanner, text recognition, the PDF and Office reader, the search, Post
 | Z4 | A1 changes the shared API and a database rule | **Approved** 2026-12-30 with six conditions; done |
 | Z5 | The HLD plans the testing service in Java; it is written in Python | Correct the HLD |
 | Z6 | FRS, NFRS, PRD and HLD still say "draft", although their approval was recorded on 2026-11-30 | Correct the headers |
-| Z7 | Changes of the lifecycle and of the scope have their own checks and do not go through the transition service, as ADR-0025 and FR-GRD-06 say (found by Codex) | **Decided 2027-01-01:** resolve before any step starts by itself; they are moved in P1 |
+| Z7 | Changes of the lifecycle and of the scope have their own checks and do not go through the transition service, as ADR-0025 and FR-GRD-06 say (found by Codex) | **Resolved 2027-01-01** in P1 (V45, ADR-0025 amendment 8) |
 
 ## 9. Ready for the acceptance test
 

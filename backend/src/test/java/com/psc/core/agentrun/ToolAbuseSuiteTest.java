@@ -187,13 +187,17 @@ class ToolAbuseSuiteTest extends ToolListenerIntegrationTest {
     String humanReview = world.createAssessment(world.manager);
     Fixtures.exec(
         "INSERT INTO psc.review_task (id, tenant_id, version_id, assessment_id, product_id, kind,"
-            + " subject_type, subject_ref, requested_by, payload, status, assignee_id, due_at,"
-            + " expires_at) SELECT ?, a.tenant_id, v.id, a.id, a.product_id,"
-            + " 'finding_acceptance', 'requirement', 'SDS-1.1', ?, '{}', 'assigned', ?,"
+            + " subject_type, subject_ref, requested_by, payload, status, due_at, expires_at)"
+            + " SELECT ?, a.tenant_id, v.id, a.id, a.product_id,"
+            + " 'finding_acceptance', 'requirement', 'SDS-1.1', ?, '{}', 'open',"
             + " now() + interval '1 day', now() + interval '7 days' FROM psc.assessment a"
             + " JOIN psc.assessment_version v ON v.assessment_id = a.id WHERE a.id = ?::uuid",
         UUID.randomUUID(),
         world.manager.userId(),
+        humanReview);
+    Fixtures.exec(
+        "UPDATE psc.review_task SET status = 'assigned', assignee_id = ?"
+            + " WHERE assessment_id = ?::uuid",
         world.assessor.userId(),
         humanReview);
     assessments.put("human_review", humanReview);
