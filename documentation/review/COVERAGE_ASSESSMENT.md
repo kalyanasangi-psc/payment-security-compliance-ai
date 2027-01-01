@@ -12,13 +12,13 @@
 
 - **The product works from start to end on one computer, with invented standards.** `make local-check` passed on this version with 233 checks.
 - **It cannot be sold yet.** Three things are missing: real standards, a hosted installation, and several functions a pilot customer needs.
-- **Of the 193 functional requirements, 82 are met locally, 88 partly, 21 not at all.** One needs AWS and one is blocked by usage rights.
+- **Of the 193 functional requirements, 83 are met locally, 90 partly, 18 not at all.** One needs AWS and one is blocked by usage rights.
 - **The real AI judged 45 of 45 invented examples correctly** and followed none of 6 hidden instructions. The examples are short and our own. Qualified reviewers have not checked them, so this does not release the AI.
 - **What is left is about 92–146 pull requests.** That is about 270–440 hours at the pace so far, without waiting times. Licences, reviewers, AWS and independent tests set the calendar, not the programming.
 
 | | Met locally | Partly | Not built | Not measured | Needs AWS | Blocked outside | Total |
 |---|---|---|---|---|---|---|---|
-| Functional requirements | 82 | 88 | 21 | — | 1 | 1 | 193 |
+| Functional requirements | 83 | 90 | 18 | — | 1 | 1 | 193 |
 | Non-functional requirements | 9 | 33 | 7 | 17 | 3 | 4 | 73 |
 | Release gates | 5 | 11 | 1 | 1 | 1 | 9 | 28 |
 
@@ -29,7 +29,7 @@
 | Part | Met locally | Partly | Not built or blocked |
 |---|---|---|---|
 | 1 Vision, 2 Standard packs, 3 Architecture | 13 | 8 | 0 |
-| 4 Core engines | 14 | 20 | 7 |
+| 4 Core engines | 15 | 22 | 4 |
 | 5 AI workflow | 13 | 12 | 1 |
 | 6 Knowledge and rules | 14 | 8 | 0 |
 | 7 Evidence collection | 3 | 6 | 5 |
