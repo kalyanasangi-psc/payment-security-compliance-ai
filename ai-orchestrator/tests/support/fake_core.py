@@ -996,11 +996,19 @@ class FakeCore:
             state = "unknown"
         return {"fact": fact, "state": state, "value": value}
 
+    # What the pack says: one fixed synthetic pack here; ``evals/pack_core.py`` answers from a real one.
+
+    def questions(self) -> list[tuple[str, str, str]]:
+        return QUESTIONS
+
+    def procedures(self, requirement_id: str) -> list[dict[str, Any]]:
+        return [{"procedureId": f"{requirement_id}.a", "procedureTypes": ["examine"]}]
+
     def scope_result(self, version: Version, component: str) -> str:
         value = self.known(version, "component.stores_demo_data", component)["value"]
         return "undetermined" if value is None else "in_scope" if value else "investigate"
 
-    def applicability_of(self, version: Version) -> str:
+    def applicability_of(self, version: Version, requirement_id: str) -> str:
         value = self.known(version, "environment.stores_demo_data")["value"]
         return "not_evaluable" if value is None else "applicable" if value else "investigate"
 
@@ -1019,12 +1027,12 @@ class FakeCore:
             ]
             return UNTRUSTED, {"messages": messages, "more": len(version.messages) > 100}
         if tool == "get_customer_facts":
-            part = [q[0] for q in QUESTIONS if q[0].startswith("component.")]
+            part = [q[0] for q in self.questions() if q[0].startswith("component.")]
             return UNTRUSTED, {
-                "questions": [dict(zip(("fact", "type", "text"), q, strict=True)) for q in QUESTIONS],
+                "questions": [dict(zip(("fact", "type", "text"), q, strict=True)) for q in self.questions()],
                 "componentsQuestion": COMPONENTS_QUESTION,
                 "environment": [
-                    self.known(version, q[0]) for q in QUESTIONS if q[0].startswith("environment.")
+                    self.known(version, q[0]) for q in self.questions() if q[0].startswith("environment.")
                 ],
                 "components": [
                     {
@@ -1041,7 +1049,7 @@ class FakeCore:
             self.stored_texts.append(a["text"])
             version.messages.append(Message(readable_id(), "assistant", a["text"]))
             return PLATFORM, {"messageId": version.messages[-1].message_id}
-        question = next((q for q in QUESTIONS if q[0] == a["fact"]), None)
+        question = next((q for q in self.questions() if q[0] == a["fact"]), None)
         component = a.get("component")
         invalid = FakeCoreError(400, "INVALID_INPUT", "invalid_request")
         if tool == "ask_clarification":
@@ -1208,9 +1216,7 @@ class FakeCore:
                 "shortTitle": entry["shortTitle"],
                 "critical": entry["critical"],
                 "assessable": True,
-                "testingProcedures": [
-                    {"procedureId": f"{a['requirementId']}.a", "procedureTypes": ["examine"]}
-                ],
+                "testingProcedures": self.procedures(a["requirementId"]),
                 "text": entry["text"],
                 "evidenceDefinitions": copy.deepcopy(entry["evidenceDefinitions"]),
             }
@@ -1321,7 +1327,7 @@ class FakeCore:
                 "ruleId": f"{rid}-APP",
                 "ruleVersion": "1.0.0",
                 "ruleType": "applicability",
-                "result": self.applicability_of(version),
+                "result": self.applicability_of(version, rid),
                 "rationale": self.applicability_rationale,
             }
             return PLATFORM, {
@@ -1337,8 +1343,8 @@ class FakeCore:
             rid = self._tracked(version, a["requirementId"])
             self._citations(version, rid, a["citations"], "applicability")
             if not self._human_owned(version, rid):
-                follows = {"applicable": "applicable", "not_applicable": "investigate"}
-                if follows.get(a["status"]) != self.applicability_of(version):
+                follows = {"applicable": ("applicable",), "not_applicable": ("investigate", "not_applicable")}
+                if self.applicability_of(version, rid) not in follows.get(a["status"], ()):
                     raise _not_from_rules()
             out = self._propose(version, rid, "applicability", a["status"])
             self.stored_texts.append(a["justification"])

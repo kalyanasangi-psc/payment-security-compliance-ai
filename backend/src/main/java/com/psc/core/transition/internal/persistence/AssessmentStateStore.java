@@ -4,6 +4,7 @@ import com.psc.core.shared.persistence.DatabaseRefusals;
 import com.psc.core.shared.persistence.TenantJdbc;
 import com.psc.core.shared.web.ApiException;
 import com.psc.core.transition.AssessmentTransitions;
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -71,15 +72,36 @@ public class AssessmentStateStore {
         .list();
   }
 
-  /** The decision in force for a component, locked until the transaction ends. */
-  public Optional<ScopeRow> lockLive(UUID versionId, String component) {
+  /** One proposal at a time per version; the database function takes the same lock. */
+  public void lockScope(UUID versionId) {
+    jdbc.sql("SELECT pg_advisory_xact_lock(hashtextextended('psc:scope:' || :v, 0))")
+        .param("v", versionId.toString())
+        .query(rs -> {});
+  }
+
+  /**
+   * The decisions in force for a component, locked until the transaction ends: one, or several
+   * whose names differ in capitals only (possible before V45), the one of exactly this name first.
+   */
+  public List<ScopeRow> lockLive(UUID versionId, String component) {
     return jdbc.sql(
             SCOPE
-                + " WHERE version_id = :v AND component_ref = :c AND approval_state <> 'superseded'"
-                + " FOR UPDATE")
+                + " WHERE version_id = :v AND lower(component_ref) = lower(:c)"
+                + " AND approval_state <> 'superseded' ORDER BY component_ref <> :c, id FOR UPDATE")
         .param("v", versionId)
         .param("c", component)
         .query(ScopeRow.class)
+        .list();
+  }
+
+  /** The one of these names that is this component, by the rule of {@link #lockLive}. */
+  public Optional<String> sameName(String component, Collection<String> names) {
+    return jdbc.sql(
+            "SELECT n FROM unnest(CAST(:names AS text[])) n WHERE lower(n) = lower(:c)"
+                + " ORDER BY n <> :c, n LIMIT 1")
+        .param("names", names.toArray(String[]::new))
+        .param("c", component)
+        .query(String.class)
         .optional();
   }
 
@@ -161,6 +183,10 @@ public class AssessmentStateStore {
         case "pack_version_not_usable" ->
             ApiException.conflict(
                 "PACK_VERSION_NOT_USABLE", "The target pack version is no longer usable");
+        case "scope_review_open" ->
+            ApiException.conflict(
+                "SCOPE_REVIEW_OPEN",
+                "The review of the earlier decision is still open; look again");
         case "scope_decision_human_owned" ->
             ApiException.conflict(
                 "SCOPE_DECISION_HUMAN_OWNED",

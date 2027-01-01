@@ -219,6 +219,39 @@ public class AssessmentStore {
         .list();
   }
 
+  /** What a second person said about the profile since it was last put up for confirmation. */
+  public Optional<String> profileAnswer(UUID versionId) {
+    return jdbc.sql(
+            "SELECT a FROM (SELECT profile_answer(tenant_id, id) AS a FROM assessment_version"
+                + " WHERE id = :v) q WHERE a IS NOT NULL")
+        .param("v", versionId)
+        .query(String.class)
+        .optional();
+  }
+
+  /** Components with two decisions in force, under names that differ in capitals only. */
+  public List<String> decidedTwice(UUID versionId) {
+    return jdbc.sql(
+            "SELECT lower(component_ref) FROM scope_decision WHERE version_id = :v"
+                + " AND approval_state <> 'superseded' GROUP BY 1 HAVING count(*) > 1 ORDER BY 1")
+        .param("v", versionId)
+        .query(String.class)
+        .list();
+  }
+
+  /** Exclusions that no second person approved, whatever their state says. */
+  public long exclusionsWithoutApproval(UUID versionId, boolean onlyThoseSaidToBeApproved) {
+    return jdbc.sql(
+            "SELECT count(*) FROM scope_decision s WHERE s.version_id = :v"
+                + " AND s.approval_state <> 'superseded' AND s.decision = 'out'"
+                + " AND (NOT :only OR s.approval_state NOT IN ('pending', 'rejected'))"
+                + " AND NOT scope_approval_stands(s.tenant_id, s.id)")
+        .param("v", versionId)
+        .param("only", onlyThoseSaidToBeApproved)
+        .query(Long.class)
+        .single();
+  }
+
   /** A decision by id, also a superseded one. */
   public Optional<ScopeRow> scopeDecision(UUID id) {
     return jdbc.sql(

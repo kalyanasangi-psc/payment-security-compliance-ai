@@ -47,9 +47,20 @@
 |---|---|
 | Change | Every step of an assessment and every scope decision goes through `AssessmentTransitions` in the module `transition` (ADR-0025 amendment 8). States, conditions, messages and the interface stay as they were |
 | Database | V45: the program's user can no longer write the state, its history, a scope decision or a later version. Four functions do. They require exactly the conditions of a step and check in the stored rows whether they hold; a next version needs its own approved request, which counts once |
-| Tests | `GuardedLifecycleTest` (14): steps and conditions agree between program and database; claimed conditions that do not hold, direct writes, a foreign person, an undecided, foreign or used review and another company are refused; an approved profile counts only for its own round; a closed version, its results and its history stay as they were. `LifecycleUpgradeTest`: assessments from before V45 do not change, nobody can change the closed ones, and the open ones go on |
-| Review | Codex said first "not resolved": the database believed the conditions it was told, and a later version could be made without a request. Second time: an earlier approval of the profile counted again after going back, a missing evidence plan was taken for a complete one, and an old exclusion could rest on a review about something else. All corrected |
+| Tests | `GuardedLifecycleTest` (17): steps and conditions agree between program and database; claimed conditions that do not hold, direct writes, a foreign person, an undecided, foreign or used review and another company are refused; an approved profile counts only for its own round; a closed version, its results and its history stay as they were. `LifecycleUpgradeTest`: assessments from before V45 do not change, nobody can change the closed ones, and the open ones go on |
+| Review | Codex said "not resolved" eight times, each time with real gaps, all corrected: the database believed the conditions it was told; a next version, an exclusion or a later round of the profile could rest on no approval or on an old one; a missing evidence plan counted as complete; closed versions could take a step by direct access |
 | Going live | Start the new program right after V45; the earlier one can then read but not change these |
+
+### P1: a large invented standard, and all AI thresholds
+
+| Item | Result |
+|---|---|
+| Change | `compliance-packs/large-sample/generate.py` writes an invented standard with 300 requirements and 500 testing procedures (pack `sds-large`, made for tests). `make ai-eval-simulated` measures every threshold of NFR-AIQ-01 to 12 on three invented customers, without cost |
+| Size | On it, creating an assessment took 0.33 s, the coverage 0.02 s and the list of evidence definitions 0.79 s on this computer |
+| AI thresholds | With the simulated model 10 are met by every group on its own (hand-written examples, generated evidence, each customer). 01 is met for requirements only, because the AI does not see the testing procedures yet (B3). 11 (no data of other companies) is covered by the leakage gate instead. This shows that the measurement works, not how good the real AI is |
+| Found | One AI validation run ends after 57 of 230 applicable requirements, because it may make 500 calls; a run that used them all stays "running" for up to 30 minutes. Both are needed for B3 |
+| Security review | No critical or high finding, 5 medium and 4 low. Fixed, except one that needs your approval: nothing technical stops an invented standard from being installed in production (B12) |
+| Not run | The real model: refused for this set until its cost is approved |
 
 ### P2, part 1: the evidence plan
 
@@ -1296,6 +1307,8 @@ Gate 22 also needs B-03, HLD-O7 and question 9.
 | Security review | Independent read-only review: no high or medium. L1 (role guard), L2 (liveness), L3 (Boot properties do not apply: documented), L4 (test-profile guard is a no-op: documented), I1–I4 fixed. I5 (move to a `shared.scheduling` package) not done |
 
 **Known debt:** ~~no statement or lock timeout for `psc_app` or the admin role~~ (closed by 1.7 L1, below); no alarm on `psc.security.role_guard.last_success` yet (alert when it is older than 2 × `psc.db.role-check-interval`). Both are for 1.7 IaC/CloudWatch. `SchedulerSeparationTest` reads Spring's package-private `ScheduledTask.future` by reflection.
+
+**Flaky test fixed (2027-01-01, test code only):** `SchedulerSeparationTest` failed in CI run 52890357727 because its map lacked `AdminSessionStore.purgeExpired`. A running job is in no queue, and the test looked only there, for at most 5 seconds per job. Reproduced by holding a lock the purge waits for. The test now also asks each scheduler whether one of its own threads runs this very job, so the length of a run does not matter and a job of another cached test context, whose threads have the same names, is not taken for it (own test), and a job found nowhere is in the map as "not found" instead of being left out (a new cron job or a cancelled job passed unseen before). Why the purge ran for over 5 seconds in that run is not proven, but probable: in a full local run the database had no free connection at this point ("remaining connection slots are reserved"), and the admin pool keeps none idle and waits up to 10 seconds for one.
 
 ### Increment 1.5c-2 (local) — PDF, Office and OCR parsing; runtime dispatch off the database connection: **Implemented (2026-12-10)**
 

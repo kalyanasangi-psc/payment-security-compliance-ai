@@ -27,13 +27,14 @@ SBOM_DIR := build/sbom
 CLAMAV_IMAGE = $(shell sed -n 's/^ *image: *\([^ ]*clamav[^ ]*@sha256:[0-9a-f]*\) *$$/\1/p' compose.yaml)
 DEMO_CLAMD_PORT ?= 13310
 
-.PHONY: help bootstrap ocr-check lint test packs infra-check iac-check db-settings-check secrets sast sca licences sbom docs-check ci parser-image parser-image-hashes clean audit-verify provenance-verify pipeline-demo local local-stop local-reset local-check local-audit ai-eval testing-images testing-zap testing-check
+.PHONY: help bootstrap ocr-check lint test packs infra-check iac-check db-settings-check secrets sast sca licences sbom docs-check ci parser-image parser-image-hashes clean audit-verify provenance-verify pipeline-demo local local-stop local-reset local-check local-audit ai-eval ai-eval-simulated testing-images testing-zap testing-check
 
 help:
 	@echo "bootstrap  install hooks and dependencies"
 	@echo "local      run the product on this machine with sample data: http://localhost:5173"
 	@echo "           (simulated AI model; make local AI=claude uses Claude and costs money, see README)"
 	@echo "ai-eval    measure the AI with the real model (costs money, see ai-orchestrator/evals)"
+	@echo "ai-eval-simulated  check the quality test itself with a made-up model (free)"
 	@echo "local-stop | local-reset | local-check  stop it | delete its data (asks) | test it with throw-away data"
 	@echo "local-audit     check that nobody changed the audit of the local product (only reads)"
 	@echo "testing-zap    load ZAP for the website test: about 1.05 GB from ghcr.io, once"
@@ -80,7 +81,7 @@ lint:
 	for s in $(PY_SERVICES); do (cd $$s && $(UV) run ruff check . && $(UV) run ruff format --check . && $(UV) run mypy src) || exit 1; done
 	cd tools/api-types && $(NPM) run --silent check
 	cd frontend && $(NPM) run --silent typecheck && $(NPM) run --silent lint && $(NPM) run --silent build -- --logLevel warn
-	$(UV) tool run ruff check ci-cd/scripts && $(UV) tool run ruff format --check ci-cd/scripts
+	$(UV) tool run ruff check ci-cd/scripts compliance-packs && $(UV) tool run ruff format --check ci-cd/scripts compliance-packs
 
 test:
 	$(SDK_GRADLE) test
@@ -255,6 +256,11 @@ ai-eval:
 	cd ai-orchestrator && $(UV) run --frozen python evals/run.py $(SET) \
 	  --key-file "$(HOME)/.config/psc-local/anthropic.key" \
 	  --spend-file "$(HOME)/.local/state/psc-ai-spend.json" --out "$(CURDIR)/build/ai-eval"
+
+# The whole quality test with a made-up model: free, no key. Every threshold of NFR-AIQ-01 to 12 is checked,
+# but the numbers say nothing about the real model.
+ai-eval-simulated:
+	cd ai-orchestrator && $(UV) run --frozen python evals/run.py all --simulated --out "$(CURDIR)/build/ai-eval"
 
 clean:
 	rm -rf build backend/build compliance-pack-sdk/build frontend/dist

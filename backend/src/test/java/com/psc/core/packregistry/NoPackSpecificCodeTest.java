@@ -20,7 +20,8 @@ import org.junit.jupiter.api.Test;
 class NoPackSpecificCodeTest {
 
   private static final Pattern SPECIFIC =
-      Pattern.compile("(?i)\\bsds-?\\d|\\bsds2\\b|\\bpci\\b|pci[-_ ]?dss|src-(sds|pci)");
+      Pattern.compile(
+          "(?i)\\bsds-?\\d|\\bsds-large\\b|\\bsdl-|\\bsds2\\b|\\bpci\\b|pci[-_ ]?dss|src-(sds|pci)");
 
   // The architecture model has a relationship (not a component) of the name security_impacting.
   private static final Pattern KINDS =

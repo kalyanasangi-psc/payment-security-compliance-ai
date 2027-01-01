@@ -288,3 +288,10 @@ psc:
   search:
     sweep-initial-delay: PT24H
     sweep-interval: PT24H
+  # These write an event into every company; a test that compares everything would see it.
+  look-again:
+    initial-delay: PT24H
+    interval: PT24H
+  statements:
+    initial-delay: PT24H
+    interval: PT24H

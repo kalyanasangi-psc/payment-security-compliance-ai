@@ -189,6 +189,21 @@ public final class Fixtures {
     }
   }
 
+  /** A row as an earlier program left it: today's triggers do not look at it. */
+  public static void asBefore(String sql, Object... args) {
+    try (Connection c = superuser()) {
+      c.setAutoCommit(false);
+      c.createStatement().execute("SET LOCAL session_replication_role = replica");
+      try (PreparedStatement s = c.prepareStatement(sql)) {
+        bind(c, s, args);
+        s.executeUpdate();
+      }
+      c.commit();
+    } catch (SQLException e) {
+      throw new IllegalStateException(e);
+    }
+  }
+
   public static void exec(String sql, Object... args) {
     try (Connection c = superuser();
         PreparedStatement s = c.prepareStatement(sql)) {

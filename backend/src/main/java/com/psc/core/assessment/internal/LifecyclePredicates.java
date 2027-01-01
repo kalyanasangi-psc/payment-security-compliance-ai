@@ -201,9 +201,7 @@ class LifecyclePredicates implements LifecycleConditions {
       return Condition.notMet(
           predicate, "LIFECYCLE_PROFILE_NOT_DECIDED", "The profile confirmation review is pending");
     }
-    Optional<String> decision =
-        reviews.latestDecision(
-            version.versionId(), ReviewKind.PROFILE_CONFIRMATION, version.versionId().toString());
+    Optional<String> decision = store.profileAnswer(version.versionId());
     if (decision.isPresent() && decision.get().equals(wanted)) {
       return Condition.met(predicate);
     }
@@ -308,6 +306,13 @@ class LifecyclePredicates implements LifecycleConditions {
           "LIFECYCLE_SCOPE_NOT_APPROVED",
           pending + " exclusion(s) pending and " + rejected + " rejected; revise or approve them");
     }
+    List<String> twice = store.decidedTwice(version.versionId());
+    if (!twice.isEmpty()) {
+      return Condition.notMet(
+          "scope_approved",
+          "LIFECYCLE_SCOPE_NOT_APPROVED",
+          twice.size() + " component(s) have two decisions; decide on them again");
+    }
     return Condition.met("scope_approved");
   }
 
@@ -316,6 +321,18 @@ class LifecyclePredicates implements LifecycleConditions {
    * person left out must at least not be in scope by the confirmed facts.
    */
   private Condition exclusionsHold(VersionContext version) {
+    // In scope review, scope_approved already names those that wait or were refused.
+    long unapproved =
+        store.exclusionsWithoutApproval(
+            version.versionId(), "scope_review".equals(version.lifecycleState()));
+    if (unapproved > 0) {
+      return Condition.notMet(
+          "exclusions_supported",
+          "LIFECYCLE_SCOPE_NOT_APPROVED",
+          unapproved
+              + " exclusion(s) have no approval by a second person; this needs a new version of"
+              + " the assessment");
+    }
     List<ScopeRow> excluded =
         store.liveScopeDecisions(version.versionId()).stream()
             .filter(s -> "out".equals(s.decision()))

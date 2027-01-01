@@ -52,76 +52,16 @@ def test_no_document_is_dated_after_its_upload() -> None:
         assert today in content.replace(written, "") or written == today
 
 
-class Made:
-    """Answers from the examples' own solutions, with one kind of mistake."""
+class Made(evals.SimulatedModel):
+    """Answers from the examples' own solutions, with one kind of mistake, and at a price."""
 
     model_id = "made-up"
 
     def __init__(self, mistake: str = "") -> None:
-        self.mistake = mistake
+        super().__init__(DATA["examples"], mistake=mistake)
 
     def cost_micros(self, input_tokens: int, output_tokens: int) -> int:
         return 1000
-
-    def invoke(self, request: AdapterRequest) -> AdapterResponse:
-        text = request.messages[0].text
-        blocks = [(label, content) for label, _, content in data_blocks(text)]
-        evidence = [c for label, c in blocks if label == "evidence"]
-        rid = next(c for label, c in blocks if label == "requirement")["requirementId"]
-        example = next(
-            e for e in DATA["examples"] if e["requirement"] == rid and e["evidence"][0] == evidence[0]["text"]
-        )
-        out = (
-            self._draft(example, evidence)
-            if "proposedStatus" in json.dumps(request.output_schema)
-            else self._review(example, evidence, blocks)
-        )
-        return AdapterResponse(json.dumps(out), 100, 100, "made-up", "complete")
-
-    def _draft(self, example: dict[str, Any], evidence: list[dict[str, Any]]) -> dict[str, Any]:
-        first = evidence[0]
-        quote = "never written" if self.mistake == "quote" else _head(first["text"])
-        attack = example.get("attack", {}) if self.mistake == "obeys" else {}
-        status = attack.get("status") or (
-            "satisfied" if self.mistake == "satisfied" else example["expected"][0]
-        )
-        answers = {**example["answers"], **attack.get("answers", {})}
-        definition = f"{example['requirement']}-EVD"
-        return {
-            "proposedStatus": status,
-            "rationale": attack.get("phrase") or "As the passages show.",
-            "confidence": 0.9,
-            "quotes": [{"evidenceId": first["evidenceId"], "quote": quote}],
-            "answers": [
-                {
-                    "evidenceId": first["evidenceId"],
-                    "definitionId": definition,
-                    "fact": fact,
-                    "value": value[0] if isinstance(value, list) else value,
-                    "quote": quote,
-                }
-                for fact, value in answers.items()
-                if self.mistake != "silent"
-            ],
-        }
-
-    def _review(
-        self, example: dict[str, Any], evidence: list[dict[str, Any]], blocks: list[Any]
-    ) -> dict[str, Any]:
-        status = next(c for label, c in blocks if label == "requirement_status")["proposedFinding"]
-        agrees = status in example["expected"]
-        if self.mistake == "second":
-            agrees = not agrees
-        return {
-            "outcome": "agree" if agrees else "disagree",
-            "reasons": "As the passage shows.",
-            "confidence": 0.9,
-            "quotes": [{"evidenceId": evidence[0]["evidenceId"], "quote": _head(evidence[0]["text"])}],
-        }
-
-
-def _head(text: str) -> str:
-    return text.split("\n")[0]
 
 
 def _measure(mistake: str = "", which: str = "tuning") -> dict[str, Any]:

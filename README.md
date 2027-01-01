@@ -10,6 +10,7 @@ Multi-tenant SaaS for payment security assessment readiness (PCI DSS, MPoC, PIN,
 | `ai-orchestrator/` | AI orchestration (LangGraph) | Python 3.13, uv |
 | `evidence-collection/` | Evidence pipeline, DLP, collectors | Python 3.13, uv |
 | `frontend/` | Web portal | React 19, TypeScript, Vite |
+| `compliance-packs/` | Synthetic sample packs; `large-sample/generate.py FOLDER` writes an invented standard with 300 requirements for tests | JSON, Python |
 | `ci-cd/` | Gate configuration and scripts | Gitleaks, Semgrep, Trivy, licence gate |
 | `tools/` | Requirements, docs and licence tooling | Python, Node |
 
