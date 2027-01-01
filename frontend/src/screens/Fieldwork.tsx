@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { Link, useParams } from "react-router";
 import type { Schemas } from "../api/client";
-import { useAll, usePages, useSubmit } from "../api/hooks";
+import { useAll, useLoad, usePages, useSubmit } from "../api/hooks";
 import { may, useMembership } from "../session";
 import { label } from "../ui/labels";
 import { Choices, DateField, Failure, Load, PagedList, ScreenTitle, SelectField, TextArea, TextField } from "../ui/parts";
@@ -24,17 +24,28 @@ export function Fieldwork() {
   const records = may(useMembership(), "recordFieldwork");
   const [corrected, setCorrected] = useState<Item>();
   const [saved, setSaved] = useState(0);
+  const [message, setMessage] = useState("");
   return (
     <>
       <ScreenTitle>Interviews and observations</ScreenTitle>
       <p>
         What assessors asked and watched for the testing procedures of the evidence plan. A record changes no result and
-        cannot be removed; a correction takes its place.
+        is never deleted. Its author can correct or withdraw it.
       </p>
       <PagedList pages={pages} empty="No interview or observation has been recorded.">
-        {(items) => <List items={items} onCorrect={records ? setCorrected : undefined} />}
+        {(items) => (
+          <List
+            items={items}
+            onCorrect={records ? setCorrected : undefined}
+            onWithdrawn={() => {
+              setCorrected(undefined);
+              setMessage("The record is withdrawn.");
+              pages.first.reload();
+            }}
+          />
+        )}
       </PagedList>
-      <p role="status">{saved > 0 ? "The record is saved." : ""}</p>
+      <p role="status">{message}</p>
       {records && (
         <NewRecord
           key={`${corrected?.fieldworkId ?? "new"} ${String(saved)}`}
@@ -46,6 +57,7 @@ export function Fieldwork() {
           done={() => {
             setCorrected(undefined);
             setSaved((n) => n + 1);
+            setMessage("The record is saved.");
             pages.first.reload();
           }}
         />
@@ -54,7 +66,9 @@ export function Fieldwork() {
   );
 }
 
-function List({ items, onCorrect }: { items: Item[]; onCorrect?: ((item: Item) => void) | undefined }) {
+type ListProps = { items: Item[]; onCorrect: ((item: Item) => void) | undefined; onWithdrawn: () => void };
+
+function List({ items, onCorrect, onWithdrawn }: ListProps) {
   return (
     <ul className="entries" aria-label="Records, newest first">
       {items.map((f) => (
@@ -62,6 +76,7 @@ function List({ items, onCorrect }: { items: Item[]; onCorrect?: ((item: Item) =
           <p>
             <strong>{label(f.method)}</strong> on {shown(f.heldOn)}: {f.role}
             {f.replacedBy !== null && " (replaced by a correction, does not count)"}
+            {f.withdrawnAt !== null && " (withdrawn, does not count)"}
           </p>
           <p>
             For{" "}
@@ -73,19 +88,23 @@ function List({ items, onCorrect }: { items: Item[]; onCorrect?: ((item: Item) =
             ))}
           </p>
           <p className="written">{f.summary}</p>
+          {f.withdrawalReason !== null && <p className="written">Why it was withdrawn: {f.withdrawalReason}</p>}
           <p className="hint">
             {f.mine ? "You" : (f.recordedBy ?? "Somebody who is no longer known")}, {new Date(f.createdAt).toLocaleString()}
           </p>
-          {onCorrect && f.replacedBy === null && (
-            <button
-              type="button"
-              aria-label={`Correct the ${f.method} of ${shown(f.heldOn)}: ${f.role}`}
-              onClick={() => {
-                onCorrect(f);
-              }}
-            >
-              Correct
-            </button>
+          {onCorrect && f.mine && f.replacedBy === null && f.withdrawnAt === null && (
+            <>
+              <button
+                type="button"
+                aria-label={`Correct the ${f.method} of ${shown(f.heldOn)}: ${f.role}`}
+                onClick={() => {
+                  onCorrect(f);
+                }}
+              >
+                Correct
+              </button>{" "}
+              <Withdraw item={f} done={onWithdrawn} />
+            </>
           )}
         </li>
       ))}
@@ -93,24 +112,128 @@ function List({ items, onCorrect }: { items: Item[]; onCorrect?: ((item: Item) =
   );
 }
 
+function Withdraw({ item, done }: { item: Item; done: () => void }) {
+  const [open, setOpen] = useState(false);
+  const [reason, setReason] = useState("");
+  const { submit, busy, error } = useSubmit(`/fieldwork/${encodeId(item.fieldworkId)}/withdrawal`, done);
+  const name = `the ${item.method} of ${shown(item.heldOn)}: ${item.role}`;
+  if (!open) {
+    return (
+      <button
+        type="button"
+        aria-label={`Withdraw ${name}`}
+        onClick={() => {
+          setOpen(true);
+        }}
+      >
+        Withdraw
+      </button>
+    );
+  }
+  return (
+    <form
+      aria-label={`Withdraw ${name}`}
+      onSubmit={(e) => {
+        e.preventDefault();
+        if (!busy) void submit({ reason: reason.trim() });
+      }}
+    >
+      <p className="hint">The record stays in the list with your reason and no longer counts. This cannot be undone.</p>
+      <TextArea label="Why it is withdrawn" value={reason} maxLength={1000} onChange={setReason} />
+      {error && <Failure error={error} />}
+      <button type="submit" aria-disabled={busy}>
+        Withdraw the record
+      </button>{" "}
+      <button
+        type="button"
+        onClick={() => {
+          setOpen(false);
+        }}
+      >
+        Keep it
+      </button>
+    </form>
+  );
+}
+
 type NewProps = { assessmentId: string; corrects: Item | undefined; cancel: () => void; done: () => void };
 
 function NewRecord(props: NewProps) {
-  const plan = useAll<Entry>(`/assessments/${props.assessmentId}/evidence-plan?state=planned`);
+  // The plan is not open to members limited to single assessments; the requirements are.
+  return useMembership().singleAssessments ? <FromRequirements {...props} /> : <FromPlan {...props} />;
+}
+
+function FromRequirements(props: NewProps) {
+  const all = useAll<Schemas["requirementStatus"]>(`/assessments/${props.assessmentId}/requirements`);
   return (
-    <Load of={plan}>
-      {(entries) =>
-        entries.some((e) => e.procedureId !== null) ? (
-          <Form {...props} entries={entries} />
-        ) : (
-          <p className="hint">A record names testing procedures of the evidence plan. There are none yet.</p>
-        )
-      }
+    <Load of={all}>
+      {(list) => (
+        <Form
+          {...props}
+          requirements={list.filter((r) => r.applicability !== "not_applicable").map((r) => r.requirementId)}
+        />
+      )}
     </Load>
   );
 }
 
-function Form({ assessmentId, corrects, cancel, done, entries }: NewProps & { entries: Entry[] }) {
+function FromPlan(props: NewProps) {
+  const plan = useAll<Entry>(`/assessments/${props.assessmentId}/evidence-plan?state=planned`);
+  return (
+    <Load of={plan}>
+      {(entries) => {
+        // An entry exists per kind of evidence, so a procedure can be there more than once.
+        const planned = new Map<string, Procedure>();
+        for (const e of entries) {
+          if (e.procedureId !== null) {
+            const p = { requirementId: e.requirementId, procedureId: e.procedureId };
+            planned.set(keyOf(p), p);
+          }
+        }
+        const procedures = [...planned.values()];
+        return procedures.length > 0 ? (
+          <Form {...props} requirements={[...new Set(procedures.map((p) => p.requirementId))]} planned={procedures} />
+        ) : (
+          <p className="hint">A record names testing procedures of the evidence plan. There are none yet.</p>
+        );
+      }}
+    </Load>
+  );
+}
+
+type OfferProps = { requirement: string; offered: Procedure[]; chosen: Procedure[]; choose: (all: Procedure[]) => void };
+
+function Offer({ requirement, offered, chosen, choose }: OfferProps) {
+  if (offered.length === 0) return <p className="hint">This requirement has no testing procedure.</p>;
+  return (
+    <Choices
+      legend={`Testing procedures of ${requirement}`}
+      options={offered.map((p) => ({ value: keyOf(p), text: p.procedureId }))}
+      chosen={chosen.map(keyOf)}
+      onChange={(keys) => {
+        const others = chosen.filter((p) => p.requirementId !== requirement);
+        choose([...others, ...offered.filter((p) => keys.includes(keyOf(p)))]);
+      }}
+    />
+  );
+}
+
+function OfferOf({ assessmentId, ...props }: Omit<OfferProps, "offered"> & { assessmentId: string }) {
+  const { requirement } = props;
+  const detail = useLoad<Schemas["RequirementDetail"]>(`/assessments/${assessmentId}/requirements/${encodeId(requirement)}`);
+  return (
+    <Load of={detail}>
+      {(d) => (
+        <Offer {...props} offered={d.procedures.map((p) => ({ requirementId: requirement, procedureId: p.procedureId }))} />
+      )}
+    </Load>
+  );
+}
+
+/** `planned` is undefined for whoever does not read the plan: Core then says if one is not in it. */
+type FormProps = NewProps & { requirements: string[]; planned?: Procedure[] };
+
+function Form({ assessmentId, corrects, cancel, done, requirements, planned }: FormProps) {
   const [method, setMethod] = useState<string>(corrects?.method ?? "");
   const [heldOn, setHeldOn] = useState(corrects?.heldOn ?? "");
   const [role, setRole] = useState(corrects?.role ?? "");
@@ -118,16 +241,6 @@ function Form({ assessmentId, corrects, cancel, done, entries }: NewProps & { en
   const [requirement, setRequirement] = useState("");
   const [chosen, setChosen] = useState<Procedure[]>(corrects?.procedures ?? []);
   const { submit, busy, error } = useSubmit(`/assessments/${assessmentId}/fieldwork`, done);
-  // An entry exists per kind of evidence, so a procedure can be there more than once.
-  const procedures = new Map<string, Procedure>();
-  for (const e of entries) {
-    if (e.procedureId !== null) {
-      const p = { requirementId: e.requirementId, procedureId: e.procedureId };
-      procedures.set(keyOf(p), p);
-    }
-  }
-  const requirements = [...new Set([...procedures.values()].map((p) => p.requirementId))];
-  const offered = [...procedures.values()].filter((p) => p.requirementId === requirement);
   return (
     <form
       className="panel"
@@ -163,17 +276,17 @@ function Form({ assessmentId, corrects, cancel, done, entries }: NewProps & { en
         empty="Choose to see its procedures"
         onChange={setRequirement}
       />
-      {offered.length > 0 && (
-        <Choices
-          legend={`Testing procedures of ${requirement}`}
-          options={offered.map((p) => ({ value: keyOf(p), text: p.procedureId }))}
-          chosen={chosen.map(keyOf)}
-          onChange={(keys) => {
-            const others = chosen.filter((p) => p.requirementId !== requirement);
-            setChosen([...others, ...offered.filter((p) => keys.includes(keyOf(p)))]);
-          }}
-        />
-      )}
+      {requirement !== "" &&
+        (planned ? (
+          <Offer
+            requirement={requirement}
+            offered={planned.filter((p) => p.requirementId === requirement)}
+            chosen={chosen}
+            choose={setChosen}
+          />
+        ) : (
+          <OfferOf assessmentId={assessmentId} requirement={requirement} chosen={chosen} choose={setChosen} />
+        ))}
       <p>
         {chosen.length === 0
           ? "Choose at least one testing procedure."

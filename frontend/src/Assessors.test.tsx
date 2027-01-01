@@ -78,6 +78,39 @@ afterEach(() => {
 });
 
 describe("access to single assessments", () => {
+  it("records an interview without reading the evidence plan", async () => {
+    const calls = core("external_assessor", {
+      ...ASSIGNED,
+      "GET /assessments/a-1/fieldwork": { json: { items: [], nextCursor: null } },
+      "GET /assessments/a-1/requirements?limit=200": {
+        json: {
+          items: [REQUIREMENT, { ...REQUIREMENT, requirementId: "SDS-9", applicability: "not_applicable" }],
+          nextCursor: null,
+        },
+      },
+      [`GET /assessments/a-1/requirements/${REQUIREMENT.requirementId}`]: {
+        json: { ...requirement(), procedures: [{ procedureId: "P.a", procedureTypes: ["interview"] }] },
+      },
+      "POST /assessments/a-1/fieldwork": { status: 201, json: { fieldworkId: "f-1" } },
+    });
+    open(`${BASE}/fieldwork`);
+    await screen.findByRole("heading", { name: "Record an interview or observation" });
+    expect(screen.queryByRole("option", { name: "SDS-9" })).toBeNull();
+    fill("What it was", "interview");
+    fill("Date", "2026-12-20");
+    fill("Role of the person spoken to", "Developer");
+    fill("What was said or seen", "Keys change yearly.");
+    fill("Requirement", REQUIREMENT.requirementId);
+    fireEvent.click(await screen.findByLabelText("P.a"));
+    await accessible();
+    click("Save the record");
+    await screen.findByText("The record is saved.");
+    expect(calls.posts("/assessments/a-1/fieldwork")[0]?.body).toMatchObject({
+      procedures: [{ requirementId: REQUIREMENT.requirementId, procedureId: "P.a" }],
+    });
+    expect(calls.calls.some((c) => c.path.includes("evidence-plan"))).toBe(false);
+  });
+
   it("shows only what is open to the assessor and asks for nothing else", async () => {
     const calls = core("external_assessor", ASSIGNED);
     open(BASE);
@@ -89,10 +122,8 @@ describe("access to single assessments", () => {
       "Scope",
       "Requirements",
       "Notes",
-      "Evidence plan",
       "Evidence requests",
       "Interviews",
-      "Drafts",
       "Shared evidence",
       "Search",
       "Gaps",

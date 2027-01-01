@@ -20,8 +20,8 @@ const OWNERS = {
 };
 const RECORD = {
   fieldworkId: "f-1", method: "interview", heldOn: "2026-12-20", role: "Head of operations", summary: "Keys change yearly.",
-  procedures: [{ requirementId: "SDS-1.1", procedureId: "SDS-1.1.a" }], recordedBy: "assessor@one.example.test", mine: false,
-  createdAt: "2026-12-21T10:00:00Z", replaces: null, replacedBy: null,
+  procedures: [{ requirementId: "SDS-1.1", procedureId: "SDS-1.1.a" }], recordedBy: "assessor@one.example.test", mine: true,
+  createdAt: "2026-12-21T10:00:00Z", replaces: null, replacedBy: null, withdrawnAt: null, withdrawalReason: null,
 };
 const DRAFT = {
   draftId: "d-1", assessmentId: "a-1", label: "Draft — not evidence", kind: "policy", title: "Key policy",
@@ -139,7 +139,38 @@ describe("interviews and observations", () => {
   });
 });
 
+describe("withdrawing a record", () => {
+  it("needs a reason, and only its author sees the button", async () => {
+    const calls = core("internal_assessor", {
+      "GET /assessments/a-1/fieldwork": page(
+        RECORD,
+        { ...RECORD, fieldworkId: "f-2", role: "Developer", mine: false },
+        { ...RECORD, fieldworkId: "f-3", role: "Driver", withdrawnAt: "2026-12-22T10:00:00Z", withdrawalReason: "Wrong company" },
+      ),
+      [`GET ${PLAN}&limit=200`]: list(ENTRY),
+      "POST /fieldwork/f-1/withdrawal": { json: { fieldworkId: "f-1" } },
+    });
+    open(`${BASE}/fieldwork`);
+    expect(await screen.findByText("Why it was withdrawn: Wrong company")).toBeTruthy();
+    expect(screen.getByText(/withdrawn, does not count/)).toBeTruthy();
+    expect(screen.getAllByRole("button", { name: /^(Correct|Withdraw) the/ }).length).toBe(2);
+    click(/^Withdraw the interview/);
+    fill("Why it is withdrawn", " Wrong day ");
+    await accessible();
+    click("Withdraw the record");
+    expect(await screen.findByText("The record is withdrawn.")).toBeTruthy();
+    expect(calls.posts("/fieldwork/f-1/withdrawal")[0]?.body).toEqual({ reason: "Wrong day" });
+  });
+});
+
 describe("drafts", () => {
+  it("are written by those who read them", async () => {
+    core("org_admin", {});
+    open(BASE);
+    await screen.findByRole("link", { name: "Evidence plan" });
+    expect(screen.queryByRole("link", { name: "Drafts" })).toBeNull();
+  });
+
   it("are marked everywhere and shown as plain text", async () => {
     core("compliance_manager", { "GET /assessments/a-1/drafts": page(DRAFT), "GET /drafts/d-1": { json: DRAFT } });
     open(`${BASE}/drafts`);
