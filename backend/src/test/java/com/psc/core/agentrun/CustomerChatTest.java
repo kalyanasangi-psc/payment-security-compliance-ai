@@ -78,6 +78,31 @@ class CustomerChatTest extends ToolListenerIntegrationTest {
   @BeforeEach
   void anAssessment() {
     assessment = world.createAssessment(world.manager);
+    // The tests share the environment: each starts with the one component, and nothing proposed.
+    JsonNode newest = versions().get(0);
+    String id = newest.path("architectureVersionId").asString();
+    if (newest.path("decision").isNull()) {
+      decide(id, "{\"decision\":\"reject\",\"corrections\":\"Left over\"}");
+    }
+    for (JsonNode version : versions()) {
+      if (version.path("confirmed").asBoolean()) {
+        JsonNode standing =
+            ok(
+                world
+                    .manager
+                    .browser()
+                    .get(
+                        "/api/v1/architecture-versions/"
+                            + version.path("architectureVersionId").asString()));
+        if (standing.path("elements").size() != 1
+            || !standing.path("relationships").isEmpty()
+            || !standing.path("dataFlows").isEmpty()
+            || !standing.path("trustBoundaries").isEmpty()) {
+          world.architecture(true, AssessmentWorld.COMPONENT);
+        }
+        break;
+      }
+    }
   }
 
   @AfterEach
@@ -835,8 +860,9 @@ class CustomerChatTest extends ToolListenerIntegrationTest {
             systems(List.of(versioned), List.of()),
             more(List.of(flow(said, "The database is called ledger")), List.of()),
             more(List.of(), List.of(zone(said, "The database is called ledger"))))) {
-      assertThat(code(call(run, "propose_architecture_version", wrong)))
-          .isEqualTo("NAME_NOT_FOUND");
+      HttpResponse<String> refused = call(run, "propose_architecture_version", wrong);
+      assertThat(code(refused)).isEqualTo("GUARDRAIL_REJECTED");
+      assertThat(refused.body()).contains("NAME_NOT_FOUND");
     }
     String id = proposed(run, systems(List.of(ledger), List.of(link, nobody)));
     assertThat(id).isNotNull();
