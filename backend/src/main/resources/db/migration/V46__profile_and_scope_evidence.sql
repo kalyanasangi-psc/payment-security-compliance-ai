@@ -136,7 +136,7 @@ BEGIN
     RAISE EXCEPTION 'psc:sod_violation';
   END IF;
   IF NOT EXISTS (SELECT 1 FROM review_task r WHERE r.tenant_id = v_tenant AND r.id = p_review AND r.status = 'decided'
-      AND scope_review_fits(v_tenant, v_row.version_id, p_id, r.id)
+      AND scope_review_fits(v_tenant, v_row.version_id, p_id, r.id) AND r.decided_txid = pg_current_xact_id()
       AND r.decision = CASE WHEN p_approve THEN 'approve' ELSE 'reject' END AND r.decided_by = v_actor) THEN
     RAISE EXCEPTION 'psc:scope_review_required';
   END IF;
@@ -146,6 +146,7 @@ BEGIN
     RAISE EXCEPTION 'psc:scope_evidence_missing';
   END IF;
   UPDATE scope_decision SET approval_state = CASE WHEN p_approve THEN 'accepted' ELSE 'rejected' END,
+      approved_txid = CASE WHEN p_approve THEN pg_current_xact_id() END,
       row_version = row_version + 1
     WHERE tenant_id = v_tenant AND id = p_id;
 END $$;
@@ -209,7 +210,7 @@ BEGIN
         WHERE c.tenant_id = p_tenant AND c.architecture_id = v_profile
           AND NOT EXISTS (SELECT 1 FROM scope_decision s WHERE s.tenant_id = p_tenant AND s.version_id = p_version
             AND s.approval_state <> 'superseded'
-            AND (lower(s.component_ref) = lower(c.name) OR upper(s.component_ref) = upper(c.name))));
+            AND component_key(s.component_ref) = component_key(c.name)));
     WHEN 'exclusions_evidenced' THEN
       RETURN NOT EXISTS (SELECT 1 FROM scope_decision s WHERE s.tenant_id = p_tenant AND s.version_id = p_version
         AND s.approval_state <> 'superseded' AND s.decision = 'out'

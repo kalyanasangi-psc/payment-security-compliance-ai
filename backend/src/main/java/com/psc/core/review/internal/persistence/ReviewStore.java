@@ -292,6 +292,15 @@ public class ReviewStore {
         .update();
   }
 
+  public void lockLive(UUID versionId, ReviewKind kind) {
+    jdbc.sql(
+            "SELECT id FROM review_task WHERE version_id = :v AND kind = :k"
+                + " AND status IN ('open', 'assigned') ORDER BY id FOR UPDATE")
+        .param("v", versionId)
+        .param("k", kind.code())
+        .query(rs -> {});
+  }
+
   public int cancel(UUID versionId, ReviewKind kind, String subjectRef) {
     return jdbc.sql(
             "UPDATE review_task SET status = 'cancelled', row_version = row_version + 1"

@@ -80,7 +80,7 @@ DECLARE v_version uuid := CASE TG_TABLE_NAME WHEN 'assessment_version' THEN to_j
   ELSE to_jsonb(NEW) ->> 'version_id' END;
 BEGIN
   IF NOT EXISTS (SELECT 1 FROM assessment_version v JOIN lifecycle_history h ON h.tenant_id = v.tenant_id
-      AND h.version_id = v.id AND h.to_state = v.lifecycle_state
+      AND h.version_id = v.id AND h.to_state = v.lifecycle_state AND h.txid = pg_current_xact_id()
     WHERE v.tenant_id = NEW.tenant_id AND v.id = v_version AND v.lifecycle_state = 'monitoring') THEN
     RAISE EXCEPTION 'psc:version_immutable';
   END IF;
@@ -97,28 +97,65 @@ CREATE CONSTRAINT TRIGGER lifecycle_history_monitoring AFTER INSERT ON lifecycle
 -- name: with the CHECK that both differ, two people took part. The database sets the times. It also counts how often the
 -- version had come to the confirmation of its profile when that was asked for; no one else can write this number.
 ALTER TABLE review_task ADD COLUMN profile_round integer;
+-- The transaction that decided it. An approval and what it allows are one act; a time cannot show that.
+ALTER TABLE review_task ADD COLUMN decided_txid xid8;
+ALTER TABLE scope_decision ADD COLUMN approved_txid xid8;
+-- A person had decided on this one before it was asked about again below: the AI does not replace it.
+ALTER TABLE scope_decision ADD COLUMN person_decided boolean NOT NULL DEFAULT false;
 CREATE FUNCTION profile_round(p_tenant uuid, p_version uuid) RETURNS integer LANGUAGE sql STABLE
 SET search_path = psc, pg_temp AS $$
   SELECT count(*)::integer FROM lifecycle_history h
     WHERE h.tenant_id = p_tenant AND h.version_id = p_version AND h.to_state = 'profile_confirmation'
 $$;
--- Answers from before do not say which round they were given in, and nothing is guessed: they get no number and do not
--- count. Where a version waits at this step and no question is open, it is asked anew, in the name of whoever asked last.
-INSERT INTO review_task (id, tenant_id, version_id, assessment_id, product_id, kind, subject_type, subject_ref,
-    requested_by, payload, status, due_at, expires_at)
-  SELECT gen_random_uuid(), v.tenant_id, v.id, v.assessment_id, a.product_id, 'profile_confirmation',
-      'assessment_version', v.id::text, coalesce((SELECT r.requested_by FROM review_task r
-        WHERE r.tenant_id = v.tenant_id AND r.version_id = v.id AND r.kind = 'profile_confirmation'
-          AND r.requested_by IS NOT NULL ORDER BY r.created_at DESC, r.id LIMIT 1), v.created_by),
-      '{}', 'open', now() + interval '14 days', now() + interval '14 days'
-    FROM assessment_version v JOIN assessment a ON a.tenant_id = v.tenant_id AND a.id = v.assessment_id
-    WHERE v.lifecycle_state = 'profile_confirmation' AND v.immutable_at IS NULL
-      AND NOT EXISTS (SELECT 1 FROM review_task r WHERE r.tenant_id = v.tenant_id AND r.version_id = v.id
-        AND r.kind = 'profile_confirmation' AND r.status IN ('open', 'assigned'));
+-- Questions and answers from before do not say which round they belong to, and nothing is guessed: they get no number and
+-- do not count. Every version that waits at this step is asked anew, in the name of whoever took the step last.
+UPDATE review_task r SET status = 'cancelled', row_version = r.row_version + 1
+  FROM assessment_version v WHERE v.tenant_id = r.tenant_id AND v.id = r.version_id AND v.immutable_at IS NULL
+    AND r.kind = 'profile_confirmation' AND r.status IN ('open', 'assigned');
 ALTER TABLE lifecycle_history NO FORCE ROW LEVEL SECURITY;
-UPDATE review_task r SET profile_round = profile_round(r.tenant_id, r.version_id)
-  WHERE r.kind = 'profile_confirmation' AND r.status IN ('open', 'assigned');
+INSERT INTO review_task (id, tenant_id, version_id, assessment_id, product_id, kind, subject_type, subject_ref,
+    requested_by, payload, status, due_at, expires_at, profile_round)
+  SELECT gen_random_uuid(), v.tenant_id, v.id, v.assessment_id, a.product_id, 'profile_confirmation',
+      'assessment_version', v.id::text, coalesce((SELECT h.actor_id FROM lifecycle_history h
+        WHERE h.tenant_id = v.tenant_id AND h.version_id = v.id AND h.to_state = 'profile_confirmation'
+        ORDER BY h.created_at DESC, h.txid DESC LIMIT 1), v.created_by),
+      '{}', 'open', now() + interval '14 days', now() + interval '14 days', profile_round(v.tenant_id, v.id)
+    FROM assessment_version v JOIN assessment a ON a.tenant_id = v.tenant_id AND a.id = v.assessment_id
+    WHERE v.lifecycle_state = 'profile_confirmation' AND v.immutable_at IS NULL;
 ALTER TABLE lifecycle_history FORCE ROW LEVEL SECURITY;
+
+-- The same for approved exclusions in versions that go on: nothing in an old record proves that a second person approved
+-- just this. The old decision and its review stay as they are, replaced by the same proposal, which waits for approval.
+ALTER TABLE scope_decision NO FORCE ROW LEVEL SECURITY;
+ALTER TABLE scope_decision DISABLE TRIGGER scope_decision_change;
+DO $$
+DECLARE
+  v_old scope_decision%ROWTYPE;
+  v_id uuid;
+  v_review uuid;
+BEGIN
+  FOR v_old IN SELECT s.* FROM scope_decision s JOIN assessment_version v ON v.tenant_id = s.tenant_id
+        AND v.id = s.version_id AND v.immutable_at IS NULL WHERE s.approval_state = 'accepted' LOOP
+    v_id := gen_random_uuid();
+    v_review := gen_random_uuid();
+    UPDATE scope_decision SET approval_state = 'superseded', row_version = row_version + 1
+      WHERE tenant_id = v_old.tenant_id AND id = v_old.id;
+    UPDATE review_task SET status = 'cancelled', row_version = row_version + 1
+      WHERE tenant_id = v_old.tenant_id AND version_id = v_old.version_id AND kind = 'scope_approval'
+        AND subject_ref = v_old.id::text AND status IN ('open', 'assigned');
+    INSERT INTO review_task (id, tenant_id, version_id, assessment_id, product_id, kind, subject_type, subject_ref,
+        requested_by, payload, status, due_at, expires_at)
+      SELECT v_review, v.tenant_id, v.id, v.assessment_id, a.product_id, 'scope_approval', 'scope_decision', v_id::text,
+          v_old.proposed_by, jsonb_build_object('componentRef', v_old.component_ref), 'open',
+          now() + interval '14 days', now() + interval '14 days'
+        FROM assessment_version v JOIN assessment a ON a.tenant_id = v.tenant_id AND a.id = v.assessment_id
+        WHERE v.tenant_id = v_old.tenant_id AND v.id = v_old.version_id;
+    INSERT INTO scope_decision SELECT (jsonb_populate_record(v_old, jsonb_build_object('id', v_id, 'review_id', v_review,
+      'approval_state', 'pending', 'created_at', now(), 'row_version', 1, 'person_decided', true))).*;
+  END LOOP;
+END $$;
+ALTER TABLE scope_decision ENABLE TRIGGER scope_decision_change;
+ALTER TABLE scope_decision FORCE ROW LEVEL SECURITY;
 
 -- A review is about one version, its assessment and its product: who may decide it follows from the last two.
 CREATE FUNCTION review_fits(p_tenant uuid, p_version uuid, p_assessment uuid, p_product uuid) RETURNS boolean
@@ -181,7 +218,15 @@ BEGIN
     IF NEW.decided_by IS DISTINCT FROM v_user THEN
       RAISE EXCEPTION 'psc:actor_mismatch';
     END IF;
+    IF NEW.decided_by <> OLD.assignee_id THEN
+      RAISE EXCEPTION 'psc:review_assigned_to_other';
+    END IF;
+    -- Whose time has run out takes the task again first, if nobody else has.
+    IF OLD.status = 'assigned' AND OLD.expires_at <= clock_timestamp() THEN
+      RAISE EXCEPTION 'psc:review_assignment_expired';
+    END IF;
     NEW.decided_at := now();
+    NEW.decided_txid := pg_current_xact_id();
   END IF;
   RETURN NEW;
 END $$;
@@ -243,14 +288,20 @@ SET search_path = psc, pg_temp AS $$
     ELSE ARRAY['edge_allowed'] END END
 $$;
 
--- Whether a second person approved exactly this exclusion. Before V45 the state
--- alone could say so.
+-- Names that differ in capitals only are one component. The same rule as the program's (String.CASE_INSENSITIVE_ORDER),
+-- character by character; a test compares both.
+CREATE FUNCTION component_key(p_name text) RETURNS text LANGUAGE sql IMMUTABLE SET search_path = psc, pg_temp AS $$
+  SELECT lower(upper(p_name COLLATE "pg_c_utf8") COLLATE "pg_c_utf8") COLLATE "C"
+$$;
+
+-- Whether a second person approved exactly this exclusion, since V45.
 CREATE FUNCTION scope_approval_stands(p_tenant uuid, p_decision uuid) RETURNS boolean LANGUAGE sql STABLE
 SET search_path = psc, pg_temp AS $$
   SELECT EXISTS (SELECT 1 FROM scope_decision s JOIN review_task r ON r.tenant_id = s.tenant_id AND r.id = s.review_id
     WHERE s.tenant_id = p_tenant AND s.id = p_decision AND s.approval_state = 'accepted'
       AND scope_review_fits(p_tenant, s.version_id, s.id, r.id)
-      AND r.status = 'decided' AND r.decision = 'approve' AND r.decided_by <> s.proposed_by)
+      AND r.status = 'decided' AND r.decision = 'approve' AND r.decided_by <> s.proposed_by
+      AND r.decided_txid = s.approved_txid)
 $$;
 
 -- Whether a condition holds, from the stored rows and not from what the program says. NULL for the conditions, or parts
@@ -279,7 +330,7 @@ BEGIN
         AND s.approval_state <> 'superseded' AND s.decision = 'out' AND NOT scope_approval_stands(p_tenant, s.id))
         -- Names that differ in capitals only are one component, with one decision.
         OR EXISTS (SELECT 1 FROM scope_decision s WHERE s.tenant_id = p_tenant AND s.version_id = p_version
-          AND s.approval_state <> 'superseded' GROUP BY lower(s.component_ref) HAVING count(*) > 1) THEN false END;
+          AND s.approval_state <> 'superseded' GROUP BY component_key(s.component_ref) HAVING count(*) > 1) THEN false END;
     WHEN p_condition = 'applicability_resolved' THEN
       RETURN coalesce((SELECT bool_and(s.applicability <> 'undetermined') FROM requirement_status s
         WHERE s.tenant_id = p_tenant AND s.version_id = p_version), false);
@@ -329,7 +380,7 @@ BEGIN
         AND coalesce((SELECT bool_and(s.applicability IN ('applicable', 'not_applicable')
             AND s.finding NOT IN ('not_assessed', 'assessment_in_progress')
             AND NOT (s.finding = 'satisfied' AND s.testing IN ('blocked', 'planned', 'awaiting_authorization',
-              'authorized', 'running', 'pending_results'))) FROM requirement_status s
+              'authorized', 'running', 'pending_results', 'cancelled'))) FROM requirement_status s
           WHERE s.tenant_id = p_tenant AND s.version_id = p_version), false)
         AND NOT EXISTS (SELECT 1 FROM assessment_pack a JOIN pack_version p ON p.id = a.pack_version_id
           WHERE a.tenant_id = p_tenant AND a.version_id = p_version AND p.state IN ('advisory', 'withdrawn'));
@@ -413,7 +464,7 @@ BEGIN
   IF v_actor IS NULL OR v_review.kind <> 'migration_approval' OR v_review.status <> 'decided'
      OR v_review.decision IS DISTINCT FROM 'approve' OR v_review.decided_by IS DISTINCT FROM v_actor
      -- The approval and the version are one act, so none waits to be used later.
-     OR v_review.decided_at IS DISTINCT FROM now()
+     OR v_review.decided_txid IS DISTINCT FROM pg_current_xact_id()
      OR NOT review_fits(v_tenant, v_review.version_id, v_review.assessment_id, v_review.product_id)
      OR v_review.requested_by IS NULL OR v_review.requested_by = v_actor
      OR v_review.subject_type <> 'assessment_version' OR v_review.subject_ref <> v_review.version_id::text THEN
@@ -449,7 +500,7 @@ BEGIN
 END $$;
 
 -- Records a scope decision in place of the one in force. An exclusion waits for the review it names; the AI never
--- replaces what a person said or approved. Capitals make no other component (by lower(), as the program asks it, too), and a decision is not replaced while its
+-- replaces what a person said or approved. Capitals make no other component (see component_key), and a decision is not replaced while its
 -- review is open. Returns the decision it replaces, if there is one.
 CREATE FUNCTION record_scope_decision(
     p_id uuid, p_version uuid, p_component text, p_category text, p_decision text, p_justification text,
@@ -480,9 +531,10 @@ BEGIN
   -- One at a time, so that two first decisions for "Shop" and "shop" see each other. The program takes it first, too.
   PERFORM pg_advisory_xact_lock(hashtextextended('psc:scope:' || p_version, 0));
   FOR v_prior IN SELECT * FROM scope_decision WHERE tenant_id = v_tenant AND version_id = p_version
-      AND lower(component_ref) = lower(p_component)
+      AND component_key(component_ref) = component_key(p_component)
       AND approval_state <> 'superseded' ORDER BY id FOR UPDATE LOOP
-    IF p_run IS NOT NULL AND (v_prior.source <> 'ai' OR v_prior.approval_state IN ('accepted', 'rejected')) THEN
+    IF p_run IS NOT NULL AND (v_prior.source <> 'ai' OR v_prior.person_decided
+        OR v_prior.approval_state IN ('accepted', 'rejected')) THEN
       RAISE EXCEPTION 'psc:scope_decision_human_owned';
     END IF;
     IF EXISTS (SELECT 1 FROM review_task r WHERE r.tenant_id = v_tenant AND r.version_id = p_version
@@ -523,11 +575,12 @@ BEGIN
     RAISE EXCEPTION 'psc:sod_violation';
   END IF;
   IF NOT EXISTS (SELECT 1 FROM review_task r WHERE r.tenant_id = v_tenant AND r.id = p_review AND r.status = 'decided'
-      AND scope_review_fits(v_tenant, v_row.version_id, p_id, r.id)
+      AND scope_review_fits(v_tenant, v_row.version_id, p_id, r.id) AND r.decided_txid = pg_current_xact_id()
       AND r.decision = CASE WHEN p_approve THEN 'approve' ELSE 'reject' END AND r.decided_by = v_actor) THEN
     RAISE EXCEPTION 'psc:scope_review_required';
   END IF;
   UPDATE scope_decision SET approval_state = CASE WHEN p_approve THEN 'accepted' ELSE 'rejected' END,
+      approved_txid = CASE WHEN p_approve THEN pg_current_xact_id() END,
       row_version = row_version + 1
     WHERE tenant_id = v_tenant AND id = p_id;
 END $$;
@@ -537,6 +590,7 @@ REVOKE ALL ON FUNCTION profile_answer(uuid, uuid) FROM PUBLIC;
 REVOKE ALL ON FUNCTION review_fits(uuid, uuid, uuid, uuid) FROM PUBLIC;
 REVOKE ALL ON FUNCTION scope_review_fits(uuid, uuid, uuid, uuid) FROM PUBLIC;
 REVOKE ALL ON FUNCTION reason_visible(text) FROM PUBLIC;
+REVOKE ALL ON FUNCTION component_key(text) FROM PUBLIC;
 REVOKE ALL ON FUNCTION profile_round(uuid, uuid) FROM PUBLIC;
 REVOKE ALL ON FUNCTION may_go_to_monitoring(uuid, uuid) FROM PUBLIC;
 REVOKE ALL ON FUNCTION scope_approval_stands(uuid, uuid) FROM PUBLIC;
@@ -546,7 +600,7 @@ REVOKE ALL ON FUNCTION lifecycle_condition_holds(uuid, uuid, text) FROM PUBLIC;
 REVOKE ALL ON FUNCTION create_next_assessment_version(uuid, uuid, text, jsonb, text) FROM PUBLIC;
 REVOKE ALL ON FUNCTION record_scope_decision(uuid, uuid, text, text, text, text, uuid, uuid, jsonb, uuid) FROM PUBLIC;
 REVOKE ALL ON FUNCTION decide_scope_decision(uuid, uuid, boolean) FROM PUBLIC;
-GRANT EXECUTE ON FUNCTION profile_answer(uuid, uuid), profile_round(uuid, uuid),
+GRANT EXECUTE ON FUNCTION component_key(text), profile_answer(uuid, uuid), profile_round(uuid, uuid),
   review_fits(uuid, uuid, uuid, uuid), scope_review_fits(uuid, uuid, uuid, uuid), scope_approval_stands(uuid, uuid) TO psc_app;
 GRANT EXECUTE ON FUNCTION apply_lifecycle_transition(uuid, bigint, text, uuid, text, jsonb),
   create_next_assessment_version(uuid, uuid, text, jsonb, text),

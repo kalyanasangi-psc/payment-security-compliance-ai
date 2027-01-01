@@ -162,6 +162,7 @@ class AssessmentTransitionService implements AssessmentTransitions {
     // The name goes into the audit trail, so it is checked before anything is recorded.
     requireText(proposal.component());
     store.lockScope(versionId);
+    reviews.lockLive(versionId, ReviewKind.SCOPE_APPROVAL);
     String component = knownName(versionId, proposal.component());
     String decision = proposal.decision();
     List<Map<String, String>> violations =
@@ -256,13 +257,7 @@ class AssessmentTransitionService implements AssessmentTransitions {
    */
   private void requireNotHuman(
       VersionContext version, String component, UUID agentRunId, Optional<ScopeRow> prior) {
-    boolean owned =
-        prior
-            .filter(p ->
-                !"ai".equals(p.source())
-                    || Set.of("accepted", "rejected").contains(p.approvalState()))
-            .isPresent();
-    if (owned) {
+    if (prior.filter(ScopeRow::humanOwned).isPresent()) {
       refused(
           PROPOSE,
           version.versionId(),

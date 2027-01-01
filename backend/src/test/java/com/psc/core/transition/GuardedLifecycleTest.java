@@ -214,6 +214,14 @@ class GuardedLifecycleTest extends IntegrationTest {
     // Nobody has decided the review yet.
     refused(world.assessor.userId(), approve.formatted(id, review), "psc:scope_review_required");
     refused(world.assessor.userId(), approve.formatted(id, profile), "psc:not_found");
+    // Decided earlier, the decision does not follow later.
+    String asItWas =
+        "UPDATE psc.review_task SET status = ?, decision = ?, decided_by = ?::uuid, decided_at ="
+            + " ?::timestamptz, decided_txid = NULL WHERE id = ?::uuid";
+    String assessor = world.assessor.userId().toString();
+    Fixtures.asBefore(asItWas, "decided", "approve", assessor, "2026-12-01", review);
+    refused(world.assessor.userId(), approve.formatted(id, review), "psc:scope_review_required");
+    Fixtures.asBefore(asItWas, "open", null, null, null, review);
     assertThat(decide(world.assessor, review, "approve").statusCode()).isEqualTo(200);
     assertThat(
             Fixtures.text("SELECT approval_state FROM psc.scope_decision WHERE id = ?::uuid", id))
@@ -250,12 +258,13 @@ class GuardedLifecycleTest extends IntegrationTest {
     for (String wrong :
         List.of(
             "review_id = NULL",
+            "approved_txid = NULL",
             "review_id = '" + profile + "'",
             "proposed_by = '" + world.assessor.userId() + "'")) {
       String undo =
           Fixtures.text(
-              "SELECT format('review_id = %L, proposed_by = %L, approval_state = %L', review_id,"
-                  + " proposed_by, approval_state)"
+              "SELECT format('review_id = %L, proposed_by = %L, approval_state = %L, approved_txid = %L', review_id,"
+                  + " proposed_by, approval_state, approved_txid)"
                   + " FROM psc.scope_decision WHERE id = ?::uuid",
               id);
       Fixtures.asBefore("UPDATE psc.scope_decision SET " + wrong + " WHERE id = ?::uuid", id);
@@ -557,7 +566,10 @@ class GuardedLifecycleTest extends IntegrationTest {
     // A requirement that is not there at all is missing just the same.
     String first =
         " WHERE version_id = ?::uuid AND requirement_id = (SELECT min(requirement_id)"
-            + " FROM psc.requirement WHERE assessable)";
+            + " FROM psc.requirement WHERE assessable AND pack_version_id ="
+            + " (SELECT pack_version_id FROM psc.assessment_pack WHERE version_id = '"
+            + version
+            + "'))";
     Fixtures.asBefore("DELETE FROM psc.evidence_plan_entry" + first, version);
     Fixtures.asBefore("DELETE FROM psc.requirement_status" + first, version);
     refused(me, toCollection, "Detail: evidence_plan_complete");
@@ -687,6 +699,27 @@ class GuardedLifecycleTest extends IntegrationTest {
         world.owner.userId(),
         "SELECT psc.decide_scope_decision('%s', '%s', true)".formatted(id, profile),
         "psc:scope_review_required");
+  }
+
+  /** One rule for which names are the same component. */
+  @Test
+  void theProgramAndTheDatabaseSeeTheSameComponents() throws Exception {
+    List<String> different = new java.util.ArrayList<>();
+    try (Connection c = Fixtures.superuser();
+        ResultSet rs =
+            c.createStatement()
+                .executeQuery(
+                    "SELECT n, psc.component_key(chr(n)) FROM generate_series(1, 65535) n"
+                        + " WHERE n NOT BETWEEN 55296 AND 57343")) {
+      while (rs.next()) {
+        char name = (char) rs.getInt(1);
+        String key = String.valueOf(Character.toLowerCase(Character.toUpperCase(name)));
+        if (!key.equals(rs.getString(2))) {
+          different.add("U+%04X".formatted((int) name));
+        }
+      }
+    }
+    assertThat(different).isEmpty();
   }
 
   /** What the database takes for an empty reason, the program does as well. */

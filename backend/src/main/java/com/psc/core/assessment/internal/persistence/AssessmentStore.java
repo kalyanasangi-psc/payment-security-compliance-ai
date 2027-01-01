@@ -232,7 +232,7 @@ public class AssessmentStore {
   /** Components with two decisions in force, under names that differ in capitals only. */
   public List<String> decidedTwice(UUID versionId) {
     return jdbc.sql(
-            "SELECT lower(component_ref) FROM scope_decision WHERE version_id = :v"
+            "SELECT component_key(component_ref) FROM scope_decision WHERE version_id = :v"
                 + " AND approval_state <> 'superseded' GROUP BY 1 HAVING count(*) > 1 ORDER BY 1")
         .param("v", versionId)
         .query(String.class)

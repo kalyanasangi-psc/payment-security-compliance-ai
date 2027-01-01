@@ -185,6 +185,23 @@ class LifecycleUpgradeTest {
                   .formatted(id(30)));
     }
 
+    // An entry from before that the state never followed.
+    try (Connection c = superuser(DB);
+        Statement s = c.createStatement()) {
+      s.execute("SET search_path = psc");
+      assessment(s, 118);
+      version(s, 118, 128, 1);
+      s.execute(
+          "UPDATE assessment_version SET lifecycle_state = 'approved_readiness',"
+              + " immutable_at = now(), closed_reason = 'completed' WHERE id = '%s'"
+                  .formatted(id(128)));
+      s.execute(
+          "INSERT INTO lifecycle_history (id, tenant_id, version_id, from_state, to_state, actor_id,"
+              + " predicates) VALUES (gen_random_uuid(), '%s', '%s', 'approved_readiness',"
+                  .formatted(TENANT, id(128))
+              + " 'monitoring', '%s', '[]')".formatted(id(2)));
+    }
+
     flyway().load().migrate();
 
     String step =
@@ -210,6 +227,8 @@ class LifecycleUpgradeTest {
                         + " WHERE version_id = '%s'".formatted(closed.getKey())))
             .hasMessageContaining("psc:version_immutable");
       }
+      assertThatThrownBy(() -> s.execute(step.formatted(id(128))))
+          .hasMessageContaining("psc:version_immutable");
       for (String half : List.of(step, entry)) {
         assertThatThrownBy(() -> s.execute(half.formatted(id(30))))
             .as(half)
@@ -236,31 +255,28 @@ class LifecycleUpgradeTest {
         assessment(s, assessment);
       }
       // Approved; approved, then asked again and cancelled; asked in the first round only; approved
-      // in the second round; and one of which the question is still open.
+      // in the second round; and one of which the first round's question is still open.
       profile(s, 14, 24, new int[] {1}, "1 approve");
       profile(s, 15, 25, new int[] {1, 5}, "1 approve", "5 cancel");
       profile(s, 16, 26, new int[] {1, 5}, "1 approve", "2 approve");
       profile(s, 17, 27, new int[] {1, 5}, "1 approve", "5 approve");
-      profile(s, 13, 20, new int[] {1, 5}, "1 approve", "5 open");
+      profile(s, 13, 20, new int[] {1, 5}, "1 open");
     }
 
     flyway().load().migrate();
 
     for (int version : new int[] {20, 24, 25, 26, 27}) {
+      // User 2 took the step the first time and user 3 the second time: the other one answers.
+      int other = version == 24 ? 3 : 2;
       String answer = "SELECT psc.profile_answer('%s', '%s')".formatted(TENANT, id(version));
-      try (Connection c = app(3);
+      refused(5 - other, confirm(version, 5 - other), "review_task_check2");
+      try (Connection c = app(other);
           Statement s = c.createStatement()) {
         try (ResultSet rs = s.executeQuery(answer)) {
           rs.next();
           assertThat(rs.getString(1)).as(id(version)).isNull();
         }
-        assertThat(
-                s.executeUpdate(
-                    "UPDATE psc.review_task SET status = 'decided', decision = 'approve',"
-                        + " decided_by = '%s', decided_at = now()".formatted(id(3))
-                        + " WHERE version_id = '%s' AND status = 'open'".formatted(id(version))))
-            .as(id(version))
-            .isEqualTo(1);
+        assertThat(s.executeUpdate(confirm(version, other))).as(id(version)).isEqualTo(1);
         try (ResultSet rs = s.executeQuery(answer)) {
           rs.next();
           assertThat(rs.getString(1)).as(id(version)).isEqualTo("approve");
@@ -268,6 +284,116 @@ class LifecycleUpgradeTest {
         c.commit();
       }
     }
+  }
+
+  /** Nothing old proves who approved what, so an approved exclusion is asked about again. */
+  @Test
+  void anOldExclusionIsApprovedAnew() throws Exception {
+    databaseBefore();
+    String approved = "'decided', 'approve', '%s', timestamptz '2026-12-02'".formatted(id(3));
+    try (Connection c = superuser(DB);
+        Statement s = c.createStatement()) {
+      s.execute("SET search_path = psc");
+      assessment(s, 13);
+      version(s, 13, 20, 1);
+      assessment(s, 114);
+      version(s, 114, 121, 1);
+      s.execute("SET session_replication_role = replica");
+      exclusion(s, 71, 20, approved);
+      exclusion(s, 72, 20, "'open', NULL, NULL, NULL");
+      // What is over stays as it is, even if it names the review of another version.
+      exclusion(s, 73, 121, approved);
+      s.execute(
+          "UPDATE scope_decision SET review_id = '%s' WHERE id = '%s'".formatted(id(171), id(73)));
+      s.execute(
+          "INSERT INTO review_task (id, tenant_id, version_id, assessment_id, product_id, kind,"
+              + " subject_type, subject_ref, requested_by, payload, status, due_at, expires_at)"
+              + " VALUES ('%s', '%s', '%s', '%s', '%s', 'profile_confirmation',"
+                  .formatted(id(174), TENANT, id(121), id(114), id(6))
+              + " 'assessment_version', '%s', '%s', '{}', 'open', now(), now())"
+                  .formatted(id(121), id(2)));
+      s.execute(
+          "UPDATE assessment_version SET immutable_at = now(), closed_reason = 'completed',"
+              + " lifecycle_state = 'approved_readiness' WHERE id = '%s'".formatted(id(121)));
+    }
+
+    flyway().load().migrate();
+
+    try (Connection c = app(3);
+        Statement s = c.createStatement()) {
+      assertThat(scope(s, 121)).containsExactly("c73 accepted decided");
+      try (ResultSet rs =
+          s.executeQuery(
+              "SELECT status, row_version FROM psc.review_task WHERE id = '%s'"
+                  .formatted(id(174)))) {
+        rs.next();
+        assertThat(rs.getString(1)).isEqualTo("open");
+        assertThat(rs.getLong(2)).isEqualTo(1);
+      }
+      assertThat(scope(s, 20))
+          .containsExactly(
+              "c71 pending open",
+              "c71 superseded decided",
+              "c72 pending open",
+              "c72 superseded cancelled");
+      s.execute(
+          "UPDATE psc.review_task SET status = 'decided', decision = 'approve', decided_at = now(),"
+              + " decided_by = '%s' WHERE version_id = '%s' AND status = 'open'"
+                  .formatted(id(3), id(20)));
+      s.execute(
+          "SELECT psc.decide_scope_decision(id, review_id, true) FROM psc.scope_decision"
+              + " WHERE version_id = '%s' AND approval_state = 'pending'".formatted(id(20)));
+      try (ResultSet rs =
+          s.executeQuery(
+              "SELECT count(*) FILTER (WHERE psc.scope_approval_stands(tenant_id, id)),"
+                  + " count(*) FILTER (WHERE person_decided)"
+                  + " FROM psc.scope_decision WHERE version_id IN ('%s', '%s')"
+                      .formatted(id(20), id(121)))) {
+        rs.next();
+        assertThat(rs.getInt(1)).isEqualTo(2);
+        // A person had decided on them, so the AI replaces none.
+        assertThat(rs.getInt(2)).isEqualTo(2);
+      }
+      c.rollback();
+    }
+  }
+
+  private static List<String> scope(Statement s, int version) throws SQLException {
+    List<String> found = new java.util.ArrayList<>();
+    try (ResultSet rs =
+        s.executeQuery(
+            "SELECT concat_ws(' ', d.component_ref, d.approval_state, r.status)"
+                + " FROM psc.scope_decision d JOIN psc.review_task r ON r.id = d.review_id"
+                + " WHERE d.version_id = '%s' ORDER BY 1".formatted(id(version)))) {
+      while (rs.next()) {
+        found.add(rs.getString(1));
+      }
+    }
+    return found;
+  }
+
+  private static void exclusion(Statement s, int decision, int version, String review)
+      throws SQLException {
+    s.execute(
+        "INSERT INTO scope_decision (id, tenant_id, version_id, component_ref, category, decision,"
+            + " justification, approval_state, proposed_by, review_id, created_at) VALUES ('%s',"
+                .formatted(id(decision))
+            + " '%s', '%s', 'c%d', 'other', 'out', 'Not in use', 'accepted', '%s', '%s',"
+                .formatted(TENANT, id(version), decision, id(2), id(decision + 100))
+            + " '2026-12-01')");
+    s.execute(
+        "INSERT INTO review_task (id, tenant_id, version_id, assessment_id, product_id, kind,"
+            + " subject_type, subject_ref, requested_by, payload, due_at, expires_at, status,"
+            + " decision, decided_by, decided_at) VALUES ('%s', '%s', '%s', '%s', '%s',"
+                .formatted(id(decision + 100), TENANT, id(version), id(version - 7), id(6))
+            + " 'scope_approval', 'scope_decision', '%s', '%s', '{}', now(), now(), %s)"
+                .formatted(id(decision), id(2), review));
+  }
+
+  private static String confirm(int version, int user) {
+    return "UPDATE psc.review_task SET status = 'decided', decision = 'approve', decided_at = now(),"
+        + " decided_by = '%s' WHERE version_id = '%s' AND status = 'open'"
+            .formatted(id(user), id(version));
   }
 
   /** A database of its own with the past in it, at the last version before this change. */
@@ -419,7 +545,7 @@ class LifecycleUpgradeTest {
               + " actor_id, predicates, created_at) VALUES (gen_random_uuid(), '%s', '%s',"
                   .formatted(TENANT, id(version))
               + " 'discovery', 'profile_confirmation', '%s', '[]', %s)"
-                  .formatted(id(2), at.formatted(hour)));
+                  .formatted(id(hour == 1 ? 2 : 3), at.formatted(hour)));
     }
     for (String one : asked) {
       String[] part = one.split(" ");
