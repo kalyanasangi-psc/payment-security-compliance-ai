@@ -9,13 +9,18 @@ import java.io.UncheckedIOException;
 import java.lang.reflect.Field;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.sql.Connection;
+import java.sql.Statement;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.HashMap;
 import java.util.Map;
+import java.util.Set;
+import java.util.TreeSet;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
+import javax.sql.DataSource;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -45,6 +50,9 @@ class SchedulerSeparationTest {
   private static final String AUDIT_BATCH = "auditBatchScheduler";
   private static final String ROLE_GUARD_SCHEDULER = "roleGuardScheduler";
   private static final String EVENTS = "eventScheduler";
+
+  /** In place of a scheduler, for a job that is on none. */
+  private static final String NOT_FOUND = "not found";
 
   private static final String HOUSEKEEPING = "com.psc.core.shared.persistence.Housekeeping.purge";
   private static final String REVIEW_EXPIRY = "com.psc.core.review.internal.ReviewExpiry.requeue";
@@ -161,6 +169,8 @@ class SchedulerSeparationTest {
       registry.add("psc.audit.batch.initial-delay", () -> "PT1H");
       registry.add("psc.housekeeping.interval", INTERVAL::toString);
       registry.add("psc.db.role-check-interval", INTERVAL::toString);
+      // A job held up by a lock stays held up for longer than routing() searches (5 s a job).
+      registry.add("psc.db.lock-timeout", () -> "30s");
     }
 
     private static Path anchors() {
@@ -180,6 +190,42 @@ class SchedulerSeparationTest {
       Map<String, String> expected = new HashMap<>(DEFAULT_JOBS);
       expected.put(AUDIT_BATCH_JOB, AUDIT_BATCH);
       assertThat(routing(context)).isEqualTo(expected);
+    }
+
+    /**
+     * A job that is running sits in no queue. One that runs for longer than the search (a purge
+     * waiting for a lock or a connection) is still found, on the scheduler whose thread runs it.
+     */
+    @Test
+    void aJobThatRunsForLongIsStillFoundOnItsScheduler() throws Exception {
+      Map<String, String> expected = new HashMap<>(DEFAULT_JOBS);
+      expected.put(AUDIT_BATCH_JOB, AUDIT_BATCH);
+      ScheduledFuture<?> purge = future(tasks(context).get(HOUSEKEEPING));
+      // A connection of the application's pool, not a new one: late in a full test run the cached
+      // contexts can hold every connection the database gives out.
+      try (Connection holder = context.getBean(DataSource.class).getConnection();
+          Statement s = holder.createStatement()) {
+        holder.setAutoCommit(false);
+        // Holds up the purge's DELETE until the rollback.
+        s.execute("LOCK TABLE psc.oauth_login_request IN SHARE MODE");
+        assertThat(staysOutOfTheQueues(purge)).isTrue();
+
+        assertThat(routing(context)).isEqualTo(expected);
+        holder.rollback();
+      }
+    }
+
+    /** True once the job has been in no queue for half a second: it is held up in its run. */
+    private boolean staysOutOfTheQueues(ScheduledFuture<?> job) throws InterruptedException {
+      Map<String, ThreadPoolTaskScheduler> schedulers =
+          context.getBeansOfType(ThreadPoolTaskScheduler.class);
+      long deadline = System.nanoTime() + Duration.ofSeconds(10).toNanos();
+      int misses = 0;
+      while (misses < 25 && System.nanoTime() < deadline) {
+        misses = queuedOn(job, schedulers).isEmpty() ? misses + 1 : 0;
+        Thread.sleep(20);
+      }
+      return misses == 25;
     }
 
     @Test
@@ -293,8 +339,11 @@ class SchedulerSeparationTest {
   }
 
   /**
-   * The scheduler bean each job is queued on at runtime: its periodic future sits in exactly one
-   * scheduler's queue between runs (retried while a run is in progress).
+   * The scheduler bean each job is on at runtime. Between runs its periodic future sits in exactly
+   * one scheduler's queue; during a run it is in none, and one of the scheduler's threads runs it.
+   * Both places are looked at, so the length of a run does not matter: the repeats only cover the
+   * moment a job moves from one to the other. A job in neither place is in the map as {@link
+   * #NOT_FOUND}, so that no job is passed over in silence.
    */
   private static Map<String, String> routing(ApplicationContext context)
       throws ReflectiveOperationException, InterruptedException {
@@ -304,16 +353,70 @@ class SchedulerSeparationTest {
     for (Map.Entry<String, ScheduledTask> task : tasks(context).entrySet()) {
       ScheduledFuture<?> f = future(task.getValue());
       for (int attempt = 0; attempt < 100 && !routing.containsKey(task.getKey()); attempt++) {
-        for (Map.Entry<String, ThreadPoolTaskScheduler> s : schedulers.entrySet()) {
-          if (s.getValue().getScheduledThreadPoolExecutor().getQueue().contains(f)) {
-            routing.put(task.getKey(), s.getKey());
-          }
+        if (f.isDone()) {
+          break; // cancelled or ended: a cancelled job can stay in the queue until it is due
         }
-        if (!routing.containsKey(task.getKey())) {
+        Set<String> found = queuedOn(f, schedulers);
+        if (found.isEmpty()) {
+          found = runningOn(task.getKey(), schedulers);
+        }
+        if (found.size() == 1) {
+          routing.put(task.getKey(), found.iterator().next());
+        } else {
           Thread.sleep(50);
         }
       }
+      routing.putIfAbsent(task.getKey(), NOT_FOUND);
     }
     return routing;
+  }
+
+  /** The schedulers with this future in their queue. */
+  private static Set<String> queuedOn(
+      ScheduledFuture<?> job, Map<String, ThreadPoolTaskScheduler> schedulers) {
+    Set<String> found = new TreeSet<>();
+    schedulers.forEach((name, scheduler) -> {
+      if (scheduler.getScheduledThreadPoolExecutor().getQueue().contains(job)) {
+        found.add(name);
+      }
+    });
+    return found;
+  }
+
+  /**
+   * The busy schedulers with a thread that runs this job now. Threads are told apart by the
+   * scheduler's name prefix. Another cached test context has threads of the same names, but they
+   * run the same classes with the same {@code @Scheduled} schedulers.
+   */
+  private static Set<String> runningOn(
+      String job, Map<String, ThreadPoolTaskScheduler> schedulers) {
+    Set<String> found = new TreeSet<>();
+    Thread.getAllStackTraces()
+        .forEach((thread, stack) -> {
+          if (job.equals(jobOf(stack))) {
+            schedulers.forEach((name, scheduler) -> {
+              if (scheduler.getActiveCount() > 0
+                  && thread.getName().startsWith(scheduler.getThreadNamePrefix())) {
+                found.add(name);
+              }
+            });
+          }
+        });
+    return found;
+  }
+
+  /**
+   * The job a thread runs, named as Spring names its task: the outermost method of ours on the
+   * stack (not one it calls), without the suffix of a Spring proxy class. Null when there is none.
+   */
+  private static String jobOf(StackTraceElement[] stack) {
+    for (int i = stack.length - 1; i >= 0; i--) {
+      String type = stack[i].getClassName();
+      if (type.startsWith("com.psc.")) {
+        int proxy = type.indexOf("$$");
+        return (proxy < 0 ? type : type.substring(0, proxy)) + "." + stack[i].getMethodName();
+      }
+    }
+    return null;
   }
 }
