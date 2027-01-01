@@ -220,12 +220,14 @@ class GuardedLifecycleTest extends IntegrationTest {
         .isEqualTo("accepted");
 
     // Data from before V45 could say "accepted" without an approval: the step is refused.
+    created(
+        scope(world.manager, assessment, AssessmentWorld.COMPONENT, "in", "It takes the orders"));
     move(world.manager, assessment, "scope_review");
     String on = "UPDATE psc.assessment_version SET row_version = 1 WHERE id = ?::uuid";
     Fixtures.exec(on, version);
-    String step = step("applicability", me, met("scope_approved", "exclusions_supported"));
+    String step = step("applicability", me, met(needed("scope_review", "applicability")));
     passes(me, step);
-    // Somebody asks about it once more: until that is settled, the approval does not count.
+    // A second question about the same decision: whatever became of it, the first answer is none.
     try (Connection c = app(world.tenant.id().toString(), me)) {
       c.createStatement()
           .execute(
@@ -241,6 +243,9 @@ class GuardedLifecycleTest extends IntegrationTest {
     Fixtures.exec(
         "UPDATE psc.review_task SET status = 'cancelled' WHERE status = 'open' AND subject_ref = ?",
         id);
+    refused(me, step, "Detail: exclusions_supported");
+    Fixtures.asBefore(
+        "DELETE FROM psc.review_task WHERE status = 'cancelled' AND subject_ref = ?", id);
     passes(me, step);
     for (String wrong :
         List.of(
@@ -333,6 +338,16 @@ class GuardedLifecycleTest extends IntegrationTest {
             + world.owner.userId()
             + "'",
         "psc:actor_mismatch");
+    // One that expired is over as well.
+    String late = request("migration_approval", "x");
+    Fixtures.asBefore("UPDATE psc.review_task SET status = 'expired' WHERE id = ?::uuid", late);
+    for (String status : List.of("decided", "open")) {
+      refused(
+          world.owner.userId(),
+          decided(world.owner.userId(), late, "approve")
+              .replaceFirst("'decided'", "'" + status + "'"),
+          "psc:review_closed");
+    }
   }
 
   /** Two people decide on one component at once: no review stays open that nobody can close. */
@@ -539,6 +554,13 @@ class GuardedLifecycleTest extends IntegrationTest {
     refused(me, toCollection, "Detail: evidence_plan_complete");
     Fixtures.exec(entries.formatted(""), version);
     passes(me, toCollection);
+    // A requirement that is not there at all is missing just the same.
+    String first =
+        " WHERE version_id = ?::uuid AND requirement_id = (SELECT min(requirement_id)"
+            + " FROM psc.requirement WHERE assessable)";
+    Fixtures.asBefore("DELETE FROM psc.evidence_plan_entry" + first, version);
+    Fixtures.asBefore("DELETE FROM psc.requirement_status" + first, version);
+    refused(me, toCollection, "Detail: evidence_plan_complete");
   }
 
   /** Going back asks for the profile once more: what was approved before does not count again. */
@@ -607,7 +629,11 @@ class GuardedLifecycleTest extends IntegrationTest {
     for (String kind : List.of("profile_confirmation", "scope_approval", "migration_approval")) {
       String task =
           TASK.formatted(
-              kind, "assessment_version", "v.id::text", version, "'open', NULL, NULL, NULL");
+              kind,
+              "scope_approval".equals(kind) ? "scope_decision" : "assessment_version",
+              "v.id::text",
+              version,
+              "'open', NULL, NULL, NULL");
       for (String somebody : List.of("NULL", "'" + world.owner.userId() + "'")) {
         refused(me, task.replace("v.created_by", somebody), "psc:actor_mismatch");
       }
@@ -663,6 +689,33 @@ class GuardedLifecycleTest extends IntegrationTest {
         "psc:scope_review_required");
   }
 
+  /** What the database takes for an empty reason, the program does as well. */
+  @Test
+  void theProgramAndTheDatabaseSeeTheSameEmptyReasons() throws Exception {
+    var empty = new java.util.TreeSet<Integer>();
+    try (Connection c = Fixtures.superuser();
+        ResultSet rs =
+            c.createStatement()
+                .executeQuery(
+                    "SELECT n FROM generate_series(1, 1114111) n WHERE n NOT BETWEEN 55296 AND 57343"
+                        + " AND NOT psc.reason_visible(chr(n))")) {
+      while (rs.next()) {
+        empty.add(rs.getInt(1));
+      }
+    }
+    for (int n = 1; n <= Character.MAX_CODE_POINT; n++) {
+      int type = Character.getType(n);
+      boolean program = !com.psc.core.shared.web.Reasons.visible(Character.toString(n));
+      if (empty.contains(n)) {
+        assertThat(program).as("U+%X", n).isTrue();
+      } else if (type != Character.NON_SPACING_MARK
+          && type != Character.UNASSIGNED
+          && type != Character.SURROGATE) {
+        assertThat(program).as("U+%X", n).isFalse();
+      }
+    }
+  }
+
   /** Who may decide follows from the assessment and the product, so these belong to the version. */
   @Test
   void aReviewIsAboutOneVersionAndItsProduct() throws Exception {
@@ -678,6 +731,7 @@ class GuardedLifecycleTest extends IntegrationTest {
       assertThat(task).contains(column + ",");
       refused(me, task.replace(column + ",", "gen_random_uuid(),"), "psc:review_mismatch");
     }
+    refused(me, task.replace("'assessment_version'", "'requirement'"), "psc:review_mismatch");
     // One from before V45 does not count, nor does an answer about which somebody asked again.
     move(world.manager, assessment, "discovery", "profile_confirmation");
     String review = openProfile();
@@ -727,6 +781,17 @@ class GuardedLifecycleTest extends IntegrationTest {
             + " created_by, true FROM psc.assessment_version WHERE id = ?::uuid",
         version);
     passes(me, step);
+    Fixtures.asBefore(
+        TASK.formatted(
+            "scope_approval",
+            "scope_decision",
+            "(SELECT id::text FROM psc.scope_decision WHERE version_id = v.id AND decision = 'out')",
+            version,
+            "'decided', 'approve', '" + world.assessor.userId() + "', now()"));
+    Fixtures.asBefore(
+        "UPDATE psc.scope_decision s SET review_id = (SELECT r.id FROM psc.review_task r WHERE"
+            + " r.subject_ref = s.id::text) WHERE s.version_id = ?::uuid AND s.decision = 'out'",
+        version);
     Fixtures.exec(state, "scope_review", version);
     refused(
         me,

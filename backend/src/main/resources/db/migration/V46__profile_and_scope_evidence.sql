@@ -136,8 +136,7 @@ BEGIN
     RAISE EXCEPTION 'psc:sod_violation';
   END IF;
   IF NOT EXISTS (SELECT 1 FROM review_task r WHERE r.tenant_id = v_tenant AND r.id = p_review AND r.status = 'decided'
-      AND r.kind = 'scope_approval' AND r.version_id = v_row.version_id AND r.subject_type = 'scope_decision'
-      AND r.subject_ref = p_id::text AND review_fits(v_tenant, r.version_id, r.assessment_id, r.product_id)
+      AND scope_review_fits(v_tenant, v_row.version_id, p_id, r.id)
       AND r.decision = CASE WHEN p_approve THEN 'approve' ELSE 'reject' END AND r.decided_by = v_actor) THEN
     RAISE EXCEPTION 'psc:scope_review_required';
   END IF;

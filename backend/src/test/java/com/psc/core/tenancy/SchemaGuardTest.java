@@ -887,8 +887,9 @@ class SchemaGuardTest extends IntegrationTest {
     // is_outside_assessor, undecided_requirements (V40): the same. lifecycle_edge and
     // lifecycle_conditions (V45, V46) read no table; words in them have the name of one.
     // lifecycle_condition_holds (V45, V46) is limited to the tenant its one caller gives it.
-    // may_go_to_monitoring, profile_answer, profile_round, review_fits, scope_approval_stands
-    // (V45), scope_evidence_counts (V46): limited to the tenant they are given, which a definer, a
+    // may_go_to_monitoring, profile_answer, profile_round, review_fits, scope_approval_stands,
+    // scope_review_fits (V45), scope_evidence_counts (V46): limited to the tenant they are given,
+    // which a definer, a
     // trigger and Core take from the row they work on.
     List<String> approved =
         List.of(
@@ -911,6 +912,7 @@ class SchemaGuardTest extends IntegrationTest {
             "review_fits",
             "scope_approval_stands",
             "scope_evidence_counts",
+            "scope_review_fits",
             "took_part_in_test",
             "undecided_requirements");
     List<String> found = new ArrayList<>();
