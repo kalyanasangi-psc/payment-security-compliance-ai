@@ -102,16 +102,22 @@ SET search_path = psc, pg_temp AS $$
   SELECT count(*)::integer FROM lifecycle_history h
     WHERE h.tenant_id = p_tenant AND h.version_id = p_version AND h.to_state = 'profile_confirmation'
 $$;
--- Reviews from before: one that is still open belongs to the present round, as there is only one open at a time. One that
--- was decided gets a number only if its version came to this step once and asked once. Times prove nothing. Where no
--- number is given the review does not count, and the assessment is cancelled and begun anew.
+-- Answers from before do not say which round they were given in, and nothing is guessed: they get no number and do not
+-- count. Where a version waits at this step and no question is open, it is asked anew, in the name of whoever asked last.
+INSERT INTO review_task (id, tenant_id, version_id, assessment_id, product_id, kind, subject_type, subject_ref,
+    requested_by, payload, status, due_at, expires_at)
+  SELECT gen_random_uuid(), v.tenant_id, v.id, v.assessment_id, a.product_id, 'profile_confirmation',
+      'assessment_version', v.id::text, coalesce((SELECT r.requested_by FROM review_task r
+        WHERE r.tenant_id = v.tenant_id AND r.version_id = v.id AND r.kind = 'profile_confirmation'
+          AND r.requested_by IS NOT NULL ORDER BY r.created_at DESC, r.id LIMIT 1), v.created_by),
+      '{}', 'open', now() + interval '14 days', now() + interval '14 days'
+    FROM assessment_version v JOIN assessment a ON a.tenant_id = v.tenant_id AND a.id = v.assessment_id
+    WHERE v.lifecycle_state = 'profile_confirmation' AND v.immutable_at IS NULL
+      AND NOT EXISTS (SELECT 1 FROM review_task r WHERE r.tenant_id = v.tenant_id AND r.version_id = v.id
+        AND r.kind = 'profile_confirmation' AND r.status IN ('open', 'assigned'));
 ALTER TABLE lifecycle_history NO FORCE ROW LEVEL SECURITY;
-ALTER TABLE review_task DISABLE TRIGGER review_task_change;
 UPDATE review_task r SET profile_round = profile_round(r.tenant_id, r.version_id)
-  WHERE r.kind = 'profile_confirmation' AND (r.status IN ('open', 'assigned')
-    OR profile_round(r.tenant_id, r.version_id) = 1 AND NOT EXISTS (SELECT 1 FROM review_task q
-      WHERE q.tenant_id = r.tenant_id AND q.version_id = r.version_id AND q.kind = r.kind AND q.id <> r.id));
-ALTER TABLE review_task ENABLE TRIGGER review_task_change;
+  WHERE r.kind = 'profile_confirmation' AND r.status IN ('open', 'assigned');
 ALTER TABLE lifecycle_history FORCE ROW LEVEL SECURITY;
 
 -- A review is about one version, its assessment and its product: who may decide it follows from the last two.
