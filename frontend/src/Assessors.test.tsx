@@ -106,6 +106,16 @@ describe("access to single assessments", () => {
     expect(calls.calls.some((c) => c.path === "/assessments/a-1/links")).toBe(false);
   });
 
+  it("does not ask for the list of files on the scope screen", async () => {
+    const calls = core("external_assessor", ASSIGNED);
+    open(`${BASE}/scope`);
+    await screen.findByRole("heading", { level: 1, name: "Scope" });
+    await waitFor(() => {
+      expect(calls.calls.some((c) => c.path === "/assessments/a-1/scope-decisions")).toBe(true);
+    });
+    expect(calls.calls.filter((c) => c.path.startsWith("/assessments/a-1/evidence-uploads"))).toEqual([]);
+  });
+
   it("shows the text of shared evidence without its record", async () => {
     core("external_assessor", {
       ...ASSIGNED,

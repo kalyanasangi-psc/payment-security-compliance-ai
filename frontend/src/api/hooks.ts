@@ -59,9 +59,11 @@ async function everyPage(path: string, signal: AbortSignal): Promise<unknown[]> 
   return items;
 }
 
-/** All items of a list, for looking something up in it. */
-export function useAll<T>(path: string): Loaded<T[]> {
-  return useLoad(path, everyPage) as Loaded<T[]>;
+const noItems = () => Promise.resolve<unknown[]>([]);
+
+/** All items of a list, for looking something up in it; none, and no request, for whoever may not read it. */
+export function useAll<T>(path: string, allowed = true): Loaded<T[]> {
+  return useLoad(path, allowed ? everyPage : noItems) as Loaded<T[]>;
 }
 
 export interface Pages<T> {
