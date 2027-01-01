@@ -56,11 +56,11 @@ function Where({ of, version }: { of: Read; version: Version }) {
   if (!source || !version.proposal || !sources.some((s) => s.ref === version.proposal?.agentRunId)) return null;
   const assessment = `/organizations/${organization}/assessments/${encodeId(version.proposal.assessmentId)}`;
   return source.kind === "chat_message" ? (
-    <Link to={`${assessment}/facts`} aria-label={`The chat where the AI read ${of.text}`}>
+    <Link to={`${assessment}/facts`} aria-label={`read in the chat: ${of.text}`}>
       read in the chat
     </Link>
   ) : (
-    <Link to={`${assessment}/evidence/${encodeId(source.ref)}`} aria-label={`The evidence where the AI read ${of.text}`}>
+    <Link to={`${assessment}/evidence/${encodeId(source.ref)}`} aria-label={`read in this evidence: ${of.text}`}>
       read in this evidence
     </Link>
   );
