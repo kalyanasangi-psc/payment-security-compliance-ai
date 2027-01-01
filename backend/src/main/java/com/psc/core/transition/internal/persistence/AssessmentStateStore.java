@@ -78,16 +78,19 @@ public class AssessmentStateStore {
         .query(rs -> {});
   }
 
-  /** The decision in force for a component, locked until the transaction ends. */
-  public Optional<ScopeRow> lockLive(UUID versionId, String component) {
+  /**
+   * The decisions in force for a component, locked until the transaction ends: one, or several
+   * whose names differ in capitals only (possible before V45), the one of exactly this name first.
+   */
+  public List<ScopeRow> lockLive(UUID versionId, String component) {
     return jdbc.sql(
             SCOPE
-                + " WHERE version_id = :v AND component_ref = :c AND approval_state <> 'superseded'"
-                + " FOR UPDATE")
+                + " WHERE version_id = :v AND lower(component_ref) = lower(:c)"
+                + " AND approval_state <> 'superseded' ORDER BY component_ref <> :c, id FOR UPDATE")
         .param("v", versionId)
         .param("c", component)
         .query(ScopeRow.class)
-        .optional();
+        .list();
   }
 
   public Optional<ScopeRow> lock(UUID id) {

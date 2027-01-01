@@ -27,7 +27,6 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.stream.Collectors;
-import java.util.stream.Stream;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
@@ -170,17 +169,15 @@ class AssessmentTransitionService implements AssessmentTransitions {
     if (!violations.isEmpty()) {
       throw refusedScope(version, component, violations);
     }
-    Optional<ScopeRow> prior = store.lockLive(versionId, component);
+    List<ScopeRow> inForce = store.lockLive(versionId, component);
+    Optional<ScopeRow> prior = inForce.stream().findFirst();
     boolean ai = proposal.agentRunId() != null;
     if (ai) {
       requireNotHuman(version, component, proposal.agentRunId(), prior);
       requireRuleResult(version, component, decision);
     }
     String category = category(version, component, proposal.category(), decision, ai);
-    store.live(versionId).stream()
-        .filter(live -> component.equalsIgnoreCase(live.component()))
-        .forEach(
-            live -> reviews.cancel(versionId, ReviewKind.SCOPE_APPROVAL, live.id().toString()));
+    inForce.forEach(d -> reviews.cancel(versionId, ReviewKind.SCOPE_APPROVAL, d.id().toString()));
     UUID id = UUID.randomUUID();
     UUID review =
         "out".equals(decision)
@@ -322,11 +319,13 @@ class AssessmentTransitionService implements AssessmentTransitions {
 
   /** The component as it is already known here, whatever the capitals, so that it is one thing. */
   private String knownName(UUID versionId, String component) {
-    return Stream.concat(
-            store.live(versionId).stream().map(ScopeRow::component),
-            customer.components(versionId).keySet().stream())
-        .filter(component::equalsIgnoreCase)
+    return store.lockLive(versionId, component).stream()
+        .map(ScopeRow::component)
         .findFirst()
+        .or(() ->
+            customer.components(versionId).keySet().stream()
+                .filter(component::equalsIgnoreCase)
+                .findFirst())
         .orElse(component);
   }
 

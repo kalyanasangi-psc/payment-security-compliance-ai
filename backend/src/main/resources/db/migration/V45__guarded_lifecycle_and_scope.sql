@@ -72,18 +72,19 @@ SET search_path = psc, pg_temp AS $$
   SELECT count(*)::integer FROM lifecycle_history h
     WHERE h.tenant_id = p_tenant AND h.version_id = p_version AND h.to_state = 'profile_confirmation'
 $$;
--- Reviews from before: the program asked once per round, so they have the numbers in the order they were asked. Where
--- that does not add up they get none, and do not count; the assessment asks again or is cancelled.
+-- Reviews from before: the program took the step and asked in one transaction, so both have the same time. Only the
+-- review of the very last step of its version gets the number, and only if nothing else has that time. Any other does
+-- not count.
 ALTER TABLE lifecycle_history NO FORCE ROW LEVEL SECURITY;
 ALTER TABLE review_task DISABLE TRIGGER review_task_change;
-UPDATE review_task r SET profile_round = n.round
-  FROM (SELECT id, tenant_id, version_id,
-      row_number() OVER (PARTITION BY tenant_id, version_id ORDER BY created_at, id) AS round
-    FROM review_task WHERE kind = 'profile_confirmation') n
-  WHERE n.tenant_id = r.tenant_id AND n.id = r.id
-    AND (SELECT count(DISTINCT q.created_at) = count(*) AND count(*) = profile_round(r.tenant_id, r.version_id)
-      FROM review_task q WHERE q.tenant_id = r.tenant_id AND q.version_id = r.version_id
-        AND q.kind = 'profile_confirmation');
+UPDATE review_task r SET profile_round = profile_round(r.tenant_id, r.version_id)
+  WHERE r.kind = 'profile_confirmation'
+    AND (SELECT count(*) = 1 AND bool_and(h.to_state = 'profile_confirmation') FROM lifecycle_history h
+      WHERE h.tenant_id = r.tenant_id AND h.version_id = r.version_id AND h.created_at >= r.created_at)
+    AND EXISTS (SELECT 1 FROM lifecycle_history h WHERE h.tenant_id = r.tenant_id AND h.version_id = r.version_id
+      AND h.created_at = r.created_at)
+    AND NOT EXISTS (SELECT 1 FROM review_task q WHERE q.tenant_id = r.tenant_id AND q.version_id = r.version_id
+      AND q.kind = r.kind AND q.id <> r.id AND q.created_at >= r.created_at);
 ALTER TABLE review_task ENABLE TRIGGER review_task_change;
 ALTER TABLE lifecycle_history FORCE ROW LEVEL SECURITY;
 
@@ -367,7 +368,7 @@ BEGIN
 END $$;
 
 -- Records a scope decision in place of the one in force. An exclusion waits for the review it names; the AI never
--- replaces what a person said or approved. Capitals make no other component, and a decision is not replaced while its
+-- replaces what a person said or approved. Capitals make no other component (by lower(), as the program asks it, too), and a decision is not replaced while its
 -- review is open. Returns the decision it replaces, if there is one.
 CREATE FUNCTION record_scope_decision(
     p_id uuid, p_version uuid, p_component text, p_category text, p_decision text, p_justification text,
@@ -398,7 +399,7 @@ BEGIN
   -- One at a time, so that two first decisions for "Shop" and "shop" see each other. The program takes it first, too.
   PERFORM pg_advisory_xact_lock(hashtextextended('psc:scope:' || p_version, 0));
   FOR v_prior IN SELECT * FROM scope_decision WHERE tenant_id = v_tenant AND version_id = p_version
-      AND (lower(component_ref) = lower(p_component) OR upper(component_ref) = upper(p_component))
+      AND lower(component_ref) = lower(p_component)
       AND approval_state <> 'superseded' ORDER BY id FOR UPDATE LOOP
     IF p_run IS NOT NULL AND (v_prior.source <> 'ai' OR v_prior.approval_state IN ('accepted', 'rejected')) THEN
       RAISE EXCEPTION 'psc:scope_decision_human_owned';

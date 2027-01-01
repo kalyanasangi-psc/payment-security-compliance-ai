@@ -18,7 +18,7 @@
 
 | | Met locally | Partly | Not built | Not measured | Needs AWS | Blocked outside | Total |
 |---|---|---|---|---|---|---|---|
-| Functional requirements | 84 | 89 | 18 | — | 1 | 1 | 193 |
+| Functional requirements | 85 | 88 | 18 | — | 1 | 1 | 193 |
 | Non-functional requirements | 9 | 34 | 6 | 17 | 3 | 4 | 73 |
 | Release gates | 5 | 11 | 1 | 1 | 1 | 9 | 28 |
 
