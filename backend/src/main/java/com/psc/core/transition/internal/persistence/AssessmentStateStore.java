@@ -3,6 +3,7 @@ package com.psc.core.transition.internal.persistence;
 import com.psc.core.shared.persistence.DatabaseRefusals;
 import com.psc.core.shared.persistence.TenantJdbc;
 import com.psc.core.shared.web.ApiException;
+import com.psc.core.transition.AssessmentTransitions;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -50,11 +51,15 @@ public class AssessmentStateStore {
             .single());
   }
 
-  public void supersede(UUID versionId) {
-    guarded(() ->
-        jdbc.sql("SELECT supersede_assessment_version(:v)")
-            .param("v", versionId)
-            .query((rs, n) -> true)
+  public int createNext(AssessmentTransitions.NextVersion next) {
+    return guarded(() ->
+        jdbc.sql("SELECT create_next_assessment_version(:r, :id, :rt, CAST(:p AS jsonb), :why)")
+            .param("r", next.reviewId())
+            .param("id", next.newVersionId())
+            .param("rt", next.rulesRuntime())
+            .param("p", next.pinsJson())
+            .param("why", next.reason())
+            .query(Integer.class)
             .single());
   }
 
@@ -147,6 +152,15 @@ public class AssessmentStateStore {
                 "The assessment has changed");
         case "lifecycle_state" ->
             ApiException.conflict("LIFECYCLE_STATE", "The assessment is at another step by now");
+        case "lifecycle_condition_false" ->
+            ApiException.conflict(
+                "LIFECYCLE_CONDITION_CHANGED",
+                "A condition of this step does not hold any more; look again");
+        case "version_request_stale" ->
+            ApiException.conflict("VERSION_REQUEST_STALE", "A newer version already exists");
+        case "pack_version_not_usable" ->
+            ApiException.conflict(
+                "PACK_VERSION_NOT_USABLE", "The target pack version is no longer usable");
         case "scope_decision_human_owned" ->
             ApiException.conflict(
                 "SCOPE_DECISION_HUMAN_OWNED",

@@ -4,19 +4,34 @@
 -- Until now the program checked these changes itself and wrote the rows directly. From here on psc_app cannot: it calls
 -- the functions below, which check the change again and write its history with it.
 -- The earlier program can read after this migration, but not change a lifecycle or a scope decision; start the new one
--- right after it. Going back: grant INSERT and UPDATE again as in V5.
+-- right after it. Going back: grant INSERT and UPDATE again as in V5. No existing row changes.
 
--- A new version always starts at the beginning and open.
-ALTER TABLE assessment_version ALTER COLUMN lifecycle_state SET DEFAULT 'created';
-REVOKE INSERT ON assessment_version FROM psc_app;
-GRANT INSERT (id, tenant_id, assessment_id, version_no, supersedes_version_no, rules_runtime_version, pins, reason,
-  created_by) ON assessment_version TO psc_app;
+-- The program makes only the first version of an assessment, and it starts at the beginning and open. Every later one
+-- comes from create_next_assessment_version, which alone says which version is the current one.
+ALTER TABLE assessment_version ALTER COLUMN lifecycle_state SET DEFAULT 'created',
+  ALTER COLUMN version_no SET DEFAULT 1;
+ALTER TABLE assessment ALTER COLUMN current_version_no SET DEFAULT 1;
+REVOKE INSERT ON assessment, assessment_version FROM psc_app;
+REVOKE UPDATE (current_version_no) ON assessment FROM psc_app;
+GRANT INSERT (id, tenant_id, product_id, environment_id, name, created_by) ON assessment TO psc_app;
+GRANT INSERT (id, tenant_id, assessment_id, rules_runtime_version, pins, reason, created_by)
+  ON assessment_version TO psc_app;
 REVOKE UPDATE (lifecycle_state, row_version, immutable_at, closed_reason) ON assessment_version FROM psc_app;
 REVOKE INSERT ON lifecycle_history FROM psc_app;
 REVOKE INSERT ON scope_decision FROM psc_app;
 REVOKE UPDATE (approval_state, review_id, row_version) ON scope_decision FROM psc_app;
 -- Row locks (FOR SHARE, FOR UPDATE) need the right to update one column. Triggers refuse any change of the id.
-GRANT UPDATE (id) ON assessment_version, scope_decision TO psc_app;
+GRANT UPDATE (id) ON assessment, assessment_version, scope_decision TO psc_app;
+CREATE FUNCTION check_assessment_change() RETURNS trigger LANGUAGE plpgsql SET search_path = psc, pg_temp AS $$
+BEGIN
+  IF to_jsonb(NEW) - ARRAY['name', 'current_version_no'] <> to_jsonb(OLD) - ARRAY['name', 'current_version_no']
+     OR NEW.current_version_no NOT IN (OLD.current_version_no, OLD.current_version_no + 1) THEN
+    RAISE EXCEPTION 'psc:assessment_identity_immutable';
+  END IF;
+  RETURN NEW;
+END $$;
+CREATE TRIGGER assessment_change BEFORE UPDATE ON assessment
+  FOR EACH ROW EXECUTE FUNCTION check_assessment_change();
 
 -- The functions below trust decided reviews. So a review starts undecided, and a person decides in their own name.
 CREATE FUNCTION check_review_task_decision() RETURNS trigger LANGUAGE plpgsql
@@ -52,6 +67,106 @@ SET search_path = psc, pg_temp AS $$
       ('final_review', 'approved_readiness'), ('approved_readiness', 'monitoring')) END, false)
 $$;
 
+-- What the program has to have checked for an edge: exactly these, no more and no fewer.
+CREATE FUNCTION lifecycle_conditions(p_from text, p_to text) RETURNS text[] LANGUAGE sql IMMUTABLE
+SET search_path = psc, pg_temp AS $$
+  SELECT CASE WHEN p_to = 'cancelled' THEN ARRAY['cancellation'] ELSE CASE p_from || '->' || p_to
+    WHEN 'profile_confirmation->scoping' THEN ARRAY['profile_confirmed']
+    WHEN 'profile_confirmation->discovery' THEN ARRAY['profile_rejected']
+    WHEN 'scoping->scope_review' THEN ARRAY['scope_decisions_proposed']
+    WHEN 'scope_review->applicability' THEN ARRAY['scope_approved', 'exclusions_supported']
+    WHEN 'applicability->planning' THEN ARRAY['applicability_resolved', 'not_applicable_supported']
+    WHEN 'planning->collection' THEN ARRAY['evidence_plan_complete', 'plans_saved']
+    WHEN 'collection->testing_authorization' THEN ARRAY['tests_planned']
+    WHEN 'collection->validation' THEN
+      ARRAY['collection_attempted', 'tests_authorized_or_blocked', 'test_jobs_terminal']
+    WHEN 'testing_authorization->pending_test_results' THEN ARRAY['tests_authorized_or_blocked']
+    WHEN 'pending_test_results->validation' THEN
+      ARRAY['collection_attempted', 'tests_authorized_or_blocked', 'test_jobs_terminal']
+    WHEN 'remediation->validation' THEN ARRAY['collection_attempted']
+    WHEN 'verification->gap_analysis' THEN ARRAY['verifications_recorded']
+    WHEN 'reporting->final_review' THEN ARRAY['draft_report']
+    WHEN 'final_review->approved_readiness' THEN
+      ARRAY['G12', 'exclusions_supported', 'not_applicable_supported', 'evidence_plan_complete']
+    ELSE ARRAY['edge_allowed'] END END
+$$;
+
+-- Whether a condition holds, from the stored rows and not from what the program says. NULL for the conditions, or parts
+-- of them, that only the program can check, because they need the rules engine or the whole text of the pack:
+-- exclusions_supported, not_applicable_supported; that an entry of the plan says what the pack says; that the report is
+-- of the present results; that evidence behind a result is still sufficient; that a reason has visible characters.
+CREATE FUNCTION lifecycle_condition_holds(p_tenant uuid, p_version uuid, p_condition text) RETURNS boolean
+LANGUAGE plpgsql STABLE SET search_path = psc, pg_temp AS $$
+DECLARE
+  v_open text[] := ARRAY(SELECT r.kind FROM review_task r
+    WHERE r.tenant_id = p_tenant AND r.version_id = p_version AND r.status IN ('open', 'assigned'));
+BEGIN
+  CASE
+    WHEN p_condition IN ('profile_confirmed', 'profile_rejected') THEN
+      RETURN NOT 'profile_confirmation' = ANY (v_open) AND coalesce((SELECT r.decision FROM review_task r
+        WHERE r.tenant_id = p_tenant AND r.version_id = p_version AND r.kind = 'profile_confirmation'
+          AND r.subject_ref = p_version::text AND r.status = 'decided' ORDER BY r.decided_at DESC, r.id LIMIT 1)
+        = CASE p_condition WHEN 'profile_confirmed' THEN 'approve' ELSE 'reject' END, false);
+    WHEN p_condition = 'scope_decisions_proposed' THEN
+      RETURN EXISTS (SELECT 1 FROM scope_decision s WHERE s.tenant_id = p_tenant AND s.version_id = p_version
+        AND s.approval_state <> 'superseded');
+    WHEN p_condition = 'scope_approved' THEN
+      RETURN coalesce((SELECT bool_and(s.approval_state = CASE s.decision WHEN 'out' THEN 'accepted'
+          ELSE 'not_required' END) FROM scope_decision s
+        WHERE s.tenant_id = p_tenant AND s.version_id = p_version AND s.approval_state <> 'superseded'), false);
+    WHEN p_condition = 'applicability_resolved' THEN
+      RETURN coalesce((SELECT bool_and(s.applicability <> 'undetermined') FROM requirement_status s
+        WHERE s.tenant_id = p_tenant AND s.version_id = p_version), false);
+    WHEN p_condition = 'evidence_plan_complete' THEN
+      -- An assessment from before V44 may have no plan at all; the program makes one before it asks.
+      RETURN NOT EXISTS (SELECT 1 FROM evidence_plan e WHERE e.tenant_id = p_tenant AND e.version_id = p_version)
+        OR NOT EXISTS (SELECT 1 FROM requirement_status s
+          LEFT JOIN testing_procedure p
+            ON p.pack_version_id = s.pack_version_id AND p.requirement_id = s.requirement_id
+          WHERE s.tenant_id = p_tenant AND s.version_id = p_version AND s.applicability <> 'not_applicable'
+            AND NOT EXISTS (SELECT 1 FROM evidence_plan_entry e WHERE e.tenant_id = p_tenant
+              AND e.version_id = p_version AND e.requirement_id = s.requirement_id AND e.state = 'planned'
+              AND (p.procedure_id IS NULL OR e.procedure_id = p.procedure_id)));
+    WHEN p_condition IN ('plans_saved', 'collection_attempted') THEN
+      RETURN (p_condition = 'plans_saved' AND EXISTS (SELECT 1 FROM requirement_status s
+          WHERE s.tenant_id = p_tenant AND s.version_id = p_version AND s.applicability <> 'not_applicable'
+            AND s.evidence_collection <> 'not_requested'))
+        OR NOT EXISTS (SELECT 1 FROM requirement_status s
+          WHERE s.tenant_id = p_tenant AND s.version_id = p_version AND s.applicability <> 'not_applicable'
+            AND s.evidence_collection = 'not_requested'
+            -- Unless a person said last, with a reason, that it is missing.
+            AND NOT (s.evidence_validation = 'missing' AND coalesce((SELECT x.source = 'human'
+                AND x.proposed_value = 'missing' AND btrim(x.rationale) <> '' FROM status_proposal x
+              WHERE x.tenant_id = p_tenant AND x.version_id = p_version AND x.requirement_id = s.requirement_id
+                AND x.dimension = 'evidence_validation' ORDER BY x.created_at DESC, x.id LIMIT 1), false)));
+    WHEN p_condition = 'tests_planned' THEN
+      RETURN EXISTS (SELECT 1 FROM requirement_status s WHERE s.tenant_id = p_tenant AND s.version_id = p_version
+        AND s.testing NOT IN ('not_required', 'blocked'));
+    WHEN p_condition = 'tests_authorized_or_blocked' THEN
+      RETURN NOT EXISTS (SELECT 1 FROM requirement_status s WHERE s.tenant_id = p_tenant AND s.version_id = p_version
+        AND s.testing IN ('planned', 'awaiting_authorization'));
+    WHEN p_condition = 'test_jobs_terminal' THEN
+      RETURN NOT EXISTS (SELECT 1 FROM requirement_status s WHERE s.tenant_id = p_tenant AND s.version_id = p_version
+        AND s.testing IN ('authorized', 'running', 'pending_results'));
+    WHEN p_condition = 'verifications_recorded' THEN
+      RETURN NOT 'verification_escalation' = ANY (v_open);
+    WHEN p_condition = 'draft_report' THEN
+      RETURN EXISTS (SELECT 1 FROM report r WHERE r.tenant_id = p_tenant AND r.version_id = p_version
+        AND r.report_type = 'compliance_gap_assessment');
+    WHEN p_condition = 'G12' THEN
+      RETURN cardinality(v_open) = 0
+        AND coalesce((SELECT bool_and(s.applicability IN ('applicable', 'not_applicable')
+            AND s.finding NOT IN ('not_assessed', 'assessment_in_progress')
+            AND NOT (s.finding = 'satisfied' AND s.testing IN ('blocked', 'planned', 'awaiting_authorization',
+              'authorized', 'running', 'pending_results'))) FROM requirement_status s
+          WHERE s.tenant_id = p_tenant AND s.version_id = p_version), false)
+        AND NOT EXISTS (SELECT 1 FROM assessment_pack a JOIN pack_version p ON p.id = a.pack_version_id
+          WHERE a.tenant_id = p_tenant AND a.version_id = p_version AND p.state IN ('advisory', 'withdrawn'));
+    ELSE
+      RETURN NULL;
+  END CASE;
+END $$;
+
 -- One step of the lifecycle with the conditions that were checked. Returns the new row version.
 CREATE FUNCTION apply_lifecycle_transition(
     p_version uuid, p_expected_row_version bigint, p_to text, p_actor uuid, p_rationale text, p_conditions jsonb)
@@ -61,6 +176,8 @@ DECLARE
   v_tenant uuid := nullif(current_setting('app.tenant_id', true), '')::uuid;
   v_row assessment_version%ROWTYPE;
   v_closed text := CASE p_to WHEN 'approved_readiness' THEN 'completed' WHEN 'cancelled' THEN 'cancelled' END;
+  v_needed text[];
+  v_condition text;
 BEGIN
   IF p_actor IS NULL OR p_actor IS DISTINCT FROM nullif(current_setting('app.user_id', true), '')::uuid THEN
     RAISE EXCEPTION 'psc:actor_mismatch';
@@ -72,14 +189,30 @@ BEGIN
   IF v_row.row_version IS DISTINCT FROM p_expected_row_version THEN
     RAISE EXCEPTION 'psc:stale_row_version';
   END IF;
+  -- A closed version stays as it is; only the current one may still go from approved to monitoring.
+  IF v_row.immutable_at IS NOT NULL AND (v_row.closed_reason <> 'completed' OR NOT EXISTS (SELECT 1 FROM assessment a
+      WHERE a.tenant_id = v_tenant AND a.id = v_row.assessment_id AND a.current_version_no = v_row.version_no)) THEN
+    RAISE EXCEPTION 'psc:version_immutable';
+  END IF;
   IF NOT lifecycle_edge(v_row.lifecycle_state, p_to) THEN
     RAISE EXCEPTION 'psc:lifecycle_edge';
   END IF;
-  -- At least one condition, and every one met.
-  IF jsonb_typeof(p_conditions) IS DISTINCT FROM 'array' OR jsonb_array_length(p_conditions) = 0
+  -- Exactly the conditions of this edge, each once and met.
+  v_needed := lifecycle_conditions(v_row.lifecycle_state, p_to);
+  IF jsonb_typeof(p_conditions) IS DISTINCT FROM 'array' THEN
+    RAISE EXCEPTION 'psc:lifecycle_conditions';
+  END IF;
+  IF ARRAY(SELECT c ->> 'predicate' FROM jsonb_array_elements(p_conditions) c ORDER BY 1)
+       IS DISTINCT FROM ARRAY(SELECT n FROM unnest(v_needed) n ORDER BY 1)
      OR EXISTS (SELECT 1 FROM jsonb_array_elements(p_conditions) c WHERE c ->> 'result' IS DISTINCT FROM 'met') THEN
     RAISE EXCEPTION 'psc:lifecycle_conditions';
   END IF;
+  -- And each one true, whatever the program says.
+  FOREACH v_condition IN ARRAY v_needed LOOP
+    IF NOT coalesce(lifecycle_condition_holds(v_tenant, p_version, v_condition), true) THEN
+      RAISE EXCEPTION 'psc:lifecycle_condition_false' USING DETAIL = v_condition;
+    END IF;
+  END LOOP;
   UPDATE assessment_version SET lifecycle_state = p_to, row_version = row_version + 1,
       immutable_at = CASE WHEN v_closed IS NULL THEN immutable_at ELSE now() END,
       closed_reason = coalesce(v_closed, closed_reason)
@@ -89,20 +222,56 @@ BEGIN
   RETURN v_row.row_version + 1;
 END $$;
 
--- Closes an open version because a new one takes its place; its state is kept.
-CREATE FUNCTION supersede_assessment_version(p_version uuid) RETURNS void
+-- The next version of an assessment, from the one request that a second person approved: closes the version the request
+-- names, if it is still open, and makes the new one the current one. A request counts once: afterwards its version is
+-- no longer the current one. Returns the number of the new version.
+CREATE FUNCTION create_next_assessment_version(
+    p_review uuid, p_id uuid, p_runtime text, p_pins jsonb, p_reason text) RETURNS integer
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = psc, pg_temp AS $$
 DECLARE
   v_tenant uuid := nullif(current_setting('app.tenant_id', true), '')::uuid;
+  v_actor uuid := nullif(current_setting('app.user_id', true), '')::uuid;
+  v_review review_task%ROWTYPE;
+  v_old assessment_version%ROWTYPE;
+  v_target uuid;
 BEGIN
-  -- Only for a next version that was asked for and approved.
-  IF NOT EXISTS (SELECT 1 FROM review_task r WHERE r.tenant_id = v_tenant AND r.version_id = p_version
-      AND r.kind = 'migration_approval' AND r.status = 'decided' AND r.decision = 'approve'
-      AND r.decided_by = nullif(current_setting('app.user_id', true), '')::uuid) THEN
-    RAISE EXCEPTION 'psc:supersede_without_request';
+  SELECT * INTO v_review FROM review_task WHERE tenant_id = v_tenant AND id = p_review FOR SHARE;
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'psc:not_found';
+  END IF;
+  IF v_actor IS NULL OR v_review.kind <> 'migration_approval' OR v_review.status <> 'decided'
+     OR v_review.decision IS DISTINCT FROM 'approve' OR v_review.decided_by IS DISTINCT FROM v_actor
+     OR v_review.requested_by IS NULL OR v_review.requested_by = v_actor
+     OR v_review.subject_type <> 'assessment_version' OR v_review.subject_ref <> v_review.version_id::text THEN
+    RAISE EXCEPTION 'psc:version_without_request';
+  END IF;
+  -- The assessment first, as the program does: one next version at a time.
+  PERFORM 1 FROM assessment WHERE tenant_id = v_tenant AND id = v_review.assessment_id FOR UPDATE;
+  SELECT v.* INTO v_old FROM assessment_version v
+    JOIN assessment a ON a.tenant_id = v.tenant_id AND a.id = v.assessment_id AND a.current_version_no = v.version_no
+    WHERE v.tenant_id = v_tenant AND v.id = v_review.version_id AND v.assessment_id = v_review.assessment_id
+    FOR UPDATE OF v;
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'psc:version_request_stale';
+  END IF;
+  -- The pack version that was approved, of the same pack.
+  SELECT t.id INTO v_target FROM pack_version t
+    JOIN assessment_pack a ON a.tenant_id = v_tenant AND a.version_id = v_old.id
+    JOIN pack_version o ON o.id = a.pack_version_id AND o.pack_id = t.pack_id
+    WHERE t.id::text = v_review.payload ->> 'targetPackVersionId' AND t.state = 'published';
+  IF v_target IS NULL THEN
+    RAISE EXCEPTION 'psc:pack_version_not_usable';
   END IF;
   UPDATE assessment_version SET immutable_at = now(), closed_reason = 'superseded', row_version = row_version + 1
-    WHERE tenant_id = v_tenant AND id = p_version AND immutable_at IS NULL;
+    WHERE tenant_id = v_tenant AND id = v_old.id AND immutable_at IS NULL;
+  INSERT INTO assessment_version (id, tenant_id, assessment_id, version_no, supersedes_version_no,
+      rules_runtime_version, pins, reason, created_by)
+    VALUES (p_id, v_tenant, v_old.assessment_id, v_old.version_no + 1, v_old.version_no, p_runtime, p_pins, p_reason,
+      v_actor);
+  INSERT INTO assessment_pack (tenant_id, version_id, pack_version_id) VALUES (v_tenant, p_id, v_target);
+  UPDATE assessment SET current_version_no = v_old.version_no + 1
+    WHERE tenant_id = v_tenant AND id = v_old.assessment_id;
+  RETURN v_old.version_no + 1;
 END $$;
 
 -- Records a scope decision in place of the one in force. An exclusion waits for the review it names; the AI never
@@ -178,10 +347,12 @@ END $$;
 
 REVOKE ALL ON FUNCTION lifecycle_edge(text, text) FROM PUBLIC;
 REVOKE ALL ON FUNCTION apply_lifecycle_transition(uuid, bigint, text, uuid, text, jsonb) FROM PUBLIC;
-REVOKE ALL ON FUNCTION supersede_assessment_version(uuid) FROM PUBLIC;
+REVOKE ALL ON FUNCTION lifecycle_conditions(text, text) FROM PUBLIC;
+REVOKE ALL ON FUNCTION lifecycle_condition_holds(uuid, uuid, text) FROM PUBLIC;
+REVOKE ALL ON FUNCTION create_next_assessment_version(uuid, uuid, text, jsonb, text) FROM PUBLIC;
 REVOKE ALL ON FUNCTION record_scope_decision(uuid, uuid, text, text, text, text, uuid, uuid, jsonb, uuid) FROM PUBLIC;
 REVOKE ALL ON FUNCTION decide_scope_decision(uuid, uuid, boolean) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION apply_lifecycle_transition(uuid, bigint, text, uuid, text, jsonb),
-  supersede_assessment_version(uuid),
+  create_next_assessment_version(uuid, uuid, text, jsonb, text),
   record_scope_decision(uuid, uuid, text, text, text, text, uuid, uuid, jsonb, uuid),
   decide_scope_decision(uuid, uuid, boolean) TO psc_app;

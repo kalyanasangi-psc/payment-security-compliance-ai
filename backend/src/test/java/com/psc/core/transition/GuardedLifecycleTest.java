@@ -7,29 +7,43 @@ import static com.psc.core.support.AssessmentWorld.scope;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import com.psc.core.shared.security.TenantContext;
+import com.psc.core.shared.security.TenantContextHolder;
 import com.psc.core.support.AssessmentWorld;
 import com.psc.core.support.Fixtures;
 import com.psc.core.support.IntegrationTest;
+import com.psc.core.transition.VersionLookup.VersionContext;
 import java.nio.file.Path;
 import java.sql.Connection;
 import java.sql.ResultSet;
+import java.util.ArrayList;
 import java.util.List;
+import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
+import java.util.stream.Collectors;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 import tools.jackson.databind.JsonNode;
 
 /** Lifecycle and scope change only through the functions of V45, also for the program itself. */
 class GuardedLifecycleTest extends IntegrationTest {
 
-  private static final String MET = "'[{\"predicate\":\"p\",\"result\":\"met\"}]'";
+  private static final String MET = met("edge_allowed");
 
   @Value("${local.server.port}")
   private int port;
 
   @TempDir Path artifacts;
+
+  @Autowired private LifecycleConditions conditions;
+  @Autowired private VersionLookup versions;
+  @Autowired private PlatformTransactionManager transactions;
 
   private AssessmentWorld world;
   private String assessment;
@@ -78,12 +92,7 @@ class GuardedLifecycleTest extends IntegrationTest {
 
   @Test
   void theProgramAndTheDatabaseKnowTheSameSteps() throws Exception {
-    List<String> states =
-        Fixtures.text(
-                "SELECT string_agg(m[1], ',') FROM pg_constraint c, regexp_matches("
-                    + "pg_get_constraintdef(c.oid), '''([a-z_]+)''', 'g') m"
-                    + " WHERE c.conname = 'assessment_version_lifecycle_state_check'")
-            .transform(s -> List.of(s.split(",")));
+    List<String> states = states();
     assertThat(states).hasSize(19).allMatch(Lifecycle::known);
     try (Connection c = Fixtures.asOwner();
         ResultSet rs =
@@ -145,16 +154,14 @@ class GuardedLifecycleTest extends IntegrationTest {
             "'[]'",
             "'{}'",
             "NULL",
-            "'[{\"predicate\":\"p\"}]'",
-            "'[{\"result\":\"met\"},{\"result\":\"not_met\"}]'")) {
+            "'[{\"predicate\":\"edge_allowed\"}]'",
+            "'[{\"predicate\":\"edge_allowed\",\"result\":\"not_met\"}]'",
+            met("p"),
+            met("edge_allowed", "edge_allowed"))) {
       refused(me, step("discovery", me, conditions), "psc:lifecycle_conditions");
     }
     refused(me, step("discovery", me, MET).replace(", 1,", ", 7,"), "psc:stale_row_version");
     refused(me, step("discovery", me, MET).replace(", 1,", ", NULL,"), "psc:stale_row_version");
-    refused(
-        me,
-        "SELECT psc.supersede_assessment_version('" + version + "')",
-        "psc:supersede_without_request");
     refused(me, record("in", me, "NULL"), "psc:lifecycle_state");
     // Another company does not find it.
     try (Connection c = app(UUID.randomUUID().toString(), me)) {
@@ -269,5 +276,387 @@ class GuardedLifecycleTest extends IntegrationTest {
                       + " AND kind = 'scope_approval' AND status IN ('open', 'assigned')",
                   version));
     }
+  }
+
+  /** The names the program records are the ones the database asks for, for every edge. */
+  @Test
+  void theProgramAndTheDatabaseKnowTheSameConditions() throws Exception {
+    TenantContext context =
+        new TenantContext(
+            world.tenant.id(),
+            Optional.of(world.manager.userId()),
+            Optional.empty(),
+            Set.of(),
+            false,
+            Set.of());
+    TransactionTemplate inTransaction = new TransactionTemplate(transactions);
+    int seen = 0;
+    try (Connection c = Fixtures.asOwner();
+        var ask =
+            c.prepareStatement(
+                "SELECT string_agg(DISTINCT n, ',' ORDER BY n) FROM unnest(psc.lifecycle_conditions(?, ?)) n")) {
+      for (String from : states()) {
+        List<String> next = new ArrayList<>(Lifecycle.next(from));
+        if (Lifecycle.COMPLETED_FROM.equals(from)) {
+          next.add(Lifecycle.APPROVED);
+        }
+        for (String to : next) {
+          String names =
+              TenantContextHolder.callAs(
+                  context,
+                  () ->
+                      inTransaction.execute(t -> {
+                        VersionContext v = versions.byId(UUID.fromString(version)).orElseThrow();
+                        return conditions
+                            .evaluate(
+                                new VersionContext(
+                                    v.assessmentId(),
+                                    v.versionId(),
+                                    v.versionNo(),
+                                    v.productId(),
+                                    from,
+                                    false,
+                                    v.packVersionId(),
+                                    v.rulesRuntime(),
+                                    v.rowVersion()),
+                                to)
+                            .stream()
+                            .map(LifecycleConditions.Condition::predicate)
+                            .distinct()
+                            .sorted(String.CASE_INSENSITIVE_ORDER)
+                            .collect(Collectors.joining(","));
+                      }));
+          ask.setString(1, from);
+          ask.setString(2, to);
+          try (ResultSet rs = ask.executeQuery()) {
+            rs.next();
+            assertThat(Set.of(rs.getString(1).split(",")))
+                .as(from + " -> " + to)
+                .isEqualTo(Set.of(names.split(",")));
+          }
+          seen++;
+        }
+      }
+    }
+    assertThat(seen).isEqualTo(25);
+  }
+
+  /**
+   * Conditions the program claims but that do not hold: the database looks itself, for every edge
+   * that has one it can check.
+   */
+  @Test
+  void aClaimedConditionThatDoesNotHoldIsRefused() throws Exception {
+    UUID me = world.manager.userId();
+    String[][] edges = {
+      {"profile_confirmation", "scoping", "profile_confirmed"},
+      {"profile_confirmation", "discovery", "profile_rejected"},
+      {"scoping", "scope_review", "scope_decisions_proposed"},
+      {"scope_review", "applicability", "scope_approved,exclusions_supported"},
+      {"applicability", "planning", "applicability_resolved,not_applicable_supported"},
+      {"planning", "collection", "evidence_plan_complete,plans_saved"},
+      {"collection", "testing_authorization", "tests_planned"},
+      {
+        "collection",
+        "validation",
+        "collection_attempted,tests_authorized_or_blocked,test_jobs_terminal"
+      },
+      {
+        "pending_test_results",
+        "validation",
+        "collection_attempted,tests_authorized_or_blocked,test_jobs_terminal"
+      },
+      {"remediation", "validation", "collection_attempted"},
+      {"reporting", "final_review", "draft_report"},
+      {
+        "final_review",
+        "approved_readiness",
+        "G12,exclusions_supported,not_applicable_supported,evidence_plan_complete"
+      }
+    };
+    for (String[] edge : edges) {
+      Fixtures.exec(
+          "UPDATE psc.assessment_version SET lifecycle_state = ? WHERE id = ?::uuid",
+          edge[0],
+          version);
+      String[] names = edge[2].split(",");
+      refused(me, step(edge[1], me, met(names)), "psc:lifecycle_condition_false");
+      // And none of them may be left out, renamed or said twice.
+      refused(me, step(edge[1], me, met("p")), "psc:lifecycle_conditions");
+      refused(
+          me,
+          step(edge[1], me, met(java.util.Arrays.copyOf(names, names.length - 1))),
+          "psc:lifecycle_conditions");
+      refused(
+          me,
+          step(edge[1], me, met((edge[2] + "," + names[0]).split(","))),
+          "psc:lifecycle_conditions");
+    }
+    assertThat(
+            Fixtures.count(
+                "SELECT count(*) FROM psc.lifecycle_history WHERE version_id = ?::uuid", version))
+        .isZero();
+  }
+
+  /**
+   * Waiting tests, a waiting confirmation and a hole in the plan each stop the step they concern.
+   */
+  @Test
+  void theDatabaseSeesTestsConfirmationsAndThePlan() throws Exception {
+    UUID me = world.manager.userId();
+    String state = "UPDATE psc.assessment_version SET lifecycle_state = ? WHERE id = ?::uuid";
+    Fixtures.exec(state, "testing_authorization", version);
+    String toResults = step("pending_test_results", me, met("tests_authorized_or_blocked"));
+    passes(me, toResults);
+    Fixtures.exec(
+        "UPDATE psc.requirement_status SET testing = 'planned' WHERE version_id = ?::uuid"
+            + " AND requirement_id = (SELECT min(requirement_id) FROM psc.requirement_status"
+            + " WHERE version_id = ?::uuid)",
+        version,
+        version);
+    refused(me, toResults, "psc:lifecycle_condition_false");
+
+    Fixtures.exec(state, "verification", version);
+    String toGaps = step("gap_analysis", me, met("verifications_recorded"));
+    passes(me, toGaps);
+    Fixtures.exec(
+        TASK.formatted(
+            "verification_escalation",
+            "requirement",
+            "'x'",
+            version,
+            "'open', NULL," + " NULL, NULL"));
+    refused(me, toGaps, "psc:lifecycle_condition_false");
+
+    Fixtures.exec(state, "planning", version);
+    Fixtures.exec(
+        "UPDATE psc.requirement_status SET evidence_collection = 'requested'"
+            + " WHERE version_id = ?::uuid",
+        version);
+    String toCollection = step("collection", me, met("evidence_plan_complete", "plans_saved"));
+    passes(me, toCollection);
+    Fixtures.exec(
+        "INSERT INTO psc.evidence_plan (tenant_id, version_id) VALUES (?, ?::uuid)",
+        world.tenant.id(),
+        version);
+    refused(me, toCollection, "psc:lifecycle_condition_false");
+  }
+
+  /** The next version comes from one approved request and from nothing else. */
+  @Test
+  void aNextVersionNeedsItsOwnApprovedRequest() throws Exception {
+    UUID me = world.manager.userId();
+    String pack =
+        Fixtures.text(
+            "SELECT pack_version_id::text FROM psc.assessment_pack WHERE version_id = ?::uuid",
+            version);
+    String open = request(pack);
+    refused(me, nextVersion(open), "psc:version_without_request");
+    for (String sql :
+        List.of(
+            "UPDATE psc.assessment SET current_version_no = 2",
+            "INSERT INTO psc.assessment_version (id, tenant_id, assessment_id, version_no,"
+                + " rules_runtime_version, pins, created_by) SELECT gen_random_uuid(), tenant_id,"
+                + " assessment_id, 2, rules_runtime_version, pins, created_by FROM"
+                + " psc.assessment_version")) {
+      refused(me, sql, "permission denied");
+    }
+    // Without a number it would be a first version once more.
+    refused(
+        me,
+        "INSERT INTO psc.assessment_version (id, tenant_id, assessment_id, rules_runtime_version,"
+            + " pins, created_by) SELECT gen_random_uuid(), tenant_id, assessment_id,"
+            + " rules_runtime_version, pins, created_by FROM psc.assessment_version",
+        "duplicate key");
+    refused(
+        me, "UPDATE psc.assessment SET id = gen_random_uuid()", "assessment_identity_immutable");
+
+    UUID other = world.manager2.userId();
+    decideAs(other, open, "reject");
+    refused(other, nextVersion(open), "psc:version_without_request");
+    // For a pack version that does not exist, and used by somebody who did not decide it.
+    String wrong = request(UUID.randomUUID().toString());
+    decideAs(other, wrong, "approve");
+    refused(other, nextVersion(wrong), "psc:pack_version_not_usable");
+    refused(me, nextVersion(wrong), "psc:version_without_request");
+    // Whoever asks cannot approve it.
+    String good = request(pack);
+    refused(me, decided(me, good, "approve"), "review_task_check2");
+    // An approved review of another kind.
+    String profile =
+        Fixtures.text(
+            TASK.formatted(
+                    "profile_confirmation",
+                    "assessment_version",
+                    "v.id::text",
+                    version,
+                    "'open'," + " NULL, NULL, NULL")
+                + " RETURNING id::text");
+    decideAs(other, profile, "approve");
+    refused(other, nextVersion(profile), "psc:version_without_request");
+
+    decideAs(other, good, "approve");
+    try (Connection c = app(world.tenant.id().toString(), other)) {
+      c.createStatement().execute(nextVersion(good));
+      c.commit();
+    }
+    assertThat(
+            Fixtures.text(
+                "SELECT string_agg(v.version_no || ':' || v.lifecycle_state || ':'"
+                    + " || coalesce(v.closed_reason, 'open'), ',' ORDER BY v.version_no) || '/'"
+                    + " || a.current_version_no FROM psc.assessment_version v JOIN psc.assessment a"
+                    + " ON a.id = v.assessment_id WHERE a.id = ?::uuid GROUP BY a.id",
+                assessment))
+        .isEqualTo("1:created:superseded,2:created:open/2");
+    // Once, and no other approval for the old version counts either.
+    refused(other, nextVersion(good), "psc:version_request_stale");
+    refused(other, nextVersion(wrong), "psc:version_request_stale");
+  }
+
+  private static final String TASK =
+      "INSERT INTO psc.review_task (id, tenant_id, version_id, assessment_id, product_id,"
+          + " requested_by, payload, due_at, expires_at, kind, subject_type, subject_ref, status,"
+          + " decision, decided_by, decided_at) SELECT gen_random_uuid(), v.tenant_id, v.id,"
+          + " v.assessment_id, a.product_id, v.created_by, '{}', now() + interval '1 day',"
+          + " now() + interval '1 day', '%s', '%s', %s, %5$s FROM psc.assessment_version v JOIN"
+          + " psc.assessment a ON a.id = v.assessment_id WHERE v.id = '%4$s'";
+
+  private String request(String pack) {
+    return Fixtures.text(
+        TASK.formatted(
+                    "migration_approval",
+                    "assessment_version",
+                    "v.id::text",
+                    version,
+                    "'open', NULL, NULL, NULL")
+                .replace("'{}'", "'{\"targetPackVersionId\":\"" + pack + "\"}'")
+            + " RETURNING id::text");
+  }
+
+  private void decideAs(UUID who, String review, String decision) throws Exception {
+    try (Connection c = app(world.tenant.id().toString(), who)) {
+      c.createStatement().execute(decided(who, review, decision));
+      c.commit();
+    }
+  }
+
+  private static String decided(UUID who, String review, String decision) {
+    return ("UPDATE psc.review_task SET status = 'decided', decision = '%s', decided_at = now(),"
+            + " decided_by = '%s' WHERE id = '%s'")
+        .formatted(decision, who, review);
+  }
+
+  private static String nextVersion(String review) {
+    return "SELECT psc.create_next_assessment_version('%s', gen_random_uuid(), %s, '{}', 'Again')"
+        .formatted(review, "(SELECT max(version) FROM psc.rules_runtime_version)");
+  }
+
+  private void passes(UUID user, String sql) throws Exception {
+    try (Connection c = app(world.tenant.id().toString(), user)) {
+      c.createStatement().execute(sql);
+      c.rollback();
+    }
+  }
+
+  private static String met(String... names) {
+    return java.util.Arrays.stream(names)
+        .map(n -> "{\"predicate\":\"" + n + "\",\"result\":\"met\"}")
+        .collect(Collectors.joining(",", "'[", "]'"));
+  }
+
+  private static List<String> states() {
+    return Fixtures.text(
+            "SELECT string_agg(m[1], ',') FROM pg_constraint c, regexp_matches("
+                + "pg_get_constraintdef(c.oid), '''([a-z_]+)''', 'g') m"
+                + " WHERE c.conname = 'assessment_version_lifecycle_state_check'")
+        .transform(s -> List.of(s.split(",")));
+  }
+
+  /** Closed in the middle: neither the functions nor an open review change what is there. */
+  @Test
+  void aClosedVersionStaysAsItWas() throws Exception {
+    move(world.manager, assessment, "discovery", "profile_confirmation");
+    String profile =
+        Fixtures.text(
+            "SELECT id::text FROM psc.review_task WHERE version_id = ?::uuid AND status = 'open'",
+            version);
+    assertThat(decide(world.owner, profile, "approve").statusCode()).isEqualTo(200);
+    move(world.manager, assessment, "scoping");
+    created(scope(world.manager, assessment, "shop", "in", "It takes the orders"));
+    JsonNode exclusion =
+        created(
+            scope(
+                world.manager,
+                assessment,
+                "marketing-site",
+                "out",
+                "The component handles marketing content only and is outside the boundary."));
+    String id = exclusion.path("scopeDecisionId").asString();
+    String review = exclusion.path("reviewId").asString();
+
+    // A next version is asked for and approved: this one is closed while it is being scoped.
+    assertThat(
+            world
+                .manager
+                .browser()
+                .post("/api/v1/assessments/" + assessment + "/versions", "{\"reason\":\"Again\"}")
+                .statusCode())
+        .isEqualTo(202);
+    String next =
+        Fixtures.text(
+            "SELECT id::text FROM psc.review_task WHERE version_id = ?::uuid"
+                + " AND kind = 'migration_approval' AND status = 'open'",
+            version);
+    assertThat(decide(world.manager2, next, "approve").statusCode()).isEqualTo(200);
+    String before = everythingOfTheVersion();
+    assertThat(before).contains("superseded", "marketing-site", "pending");
+
+    UUID me = world.manager.userId();
+    String row =
+        Fixtures.text(
+            "SELECT row_version::text FROM psc.assessment_version WHERE id = ?::uuid", version);
+    for (String to : List.of("scope_review", "cancelled")) {
+      refused(
+          me,
+          step(to, me, met("edge_allowed")).replace(", 1,", ", " + row + ","),
+          "psc:version_immutable");
+    }
+    refused(me, record("in", me, "NULL"), "psc:version_immutable");
+    // The review was open when the version closed. Deciding it changes nothing.
+    decide(world.assessor, review, "approve");
+    refused(
+        world.assessor.userId(),
+        "SELECT psc.decide_scope_decision('%s', '%s', true)".formatted(id, review),
+        "psc:");
+    // The approval is used up: it closes nothing again and makes no second new version.
+    refused(world.manager2.userId(), nextVersion(next), "psc:version_request_stale");
+    assertThat(everythingOfTheVersion()).isEqualTo(before);
+
+    // Not even the administrator of the database rewrites it.
+    try (Connection c = Fixtures.superuser()) {
+      for (String sql :
+          List.of(
+              "UPDATE psc.assessment_version SET lifecycle_state = 'scope_review' WHERE id = '%s'",
+              "UPDATE psc.scope_decision SET approval_state = 'accepted' WHERE version_id = '%s'",
+              "UPDATE psc.lifecycle_history SET to_state = 'cancelled' WHERE version_id = '%s'",
+              "DELETE FROM psc.lifecycle_history WHERE version_id = '%s'",
+              "DELETE FROM psc.scope_decision WHERE version_id = '%s'")) {
+        assertThatThrownBy(() -> c.createStatement().executeUpdate(sql.formatted(version)))
+            .as(sql)
+            .hasMessageContaining("psc:");
+      }
+    }
+    assertThat(everythingOfTheVersion()).isEqualTo(before);
+  }
+
+  /** State, steps and scope of the version, every column. */
+  private String everythingOfTheVersion() {
+    return Fixtures.text(
+        "SELECT to_jsonb(v)::text || (SELECT jsonb_agg(to_jsonb(h) ORDER BY h.id)::text"
+            + " FROM psc.lifecycle_history h WHERE h.version_id = v.id)"
+            + " || (SELECT jsonb_agg(to_jsonb(d) ORDER BY d.id)::text"
+            + " FROM psc.scope_decision d WHERE d.version_id = v.id)"
+            + " FROM psc.assessment_version v WHERE v.id = ?::uuid",
+        version);
   }
 }

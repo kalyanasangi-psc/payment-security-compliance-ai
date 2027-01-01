@@ -1,0 +1,266 @@
+package com.psc.core.transition;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+import com.psc.core.support.Containers;
+import com.psc.core.support.IntegrationTest;
+import java.sql.Connection;
+import java.sql.DriverManager;
+import java.sql.ResultSet;
+import java.sql.SQLException;
+import java.sql.Statement;
+import java.util.List;
+import java.util.Map;
+import java.util.TreeMap;
+import org.flywaydb.core.Flyway;
+import org.flywaydb.core.api.configuration.FluentConfiguration;
+import org.junit.jupiter.api.Test;
+
+/**
+ * Assessments from before V45, written directly into tables as that program did, stay as they are
+ * through the upgrade, and the open ones go on by the new way.
+ */
+class LifecycleUpgradeTest {
+
+  private static final String DB = "psc_lifecycle_upgrade_test";
+  private static final String TENANT = id(1);
+  private static final String FIRST = id(21);
+  private static final String SECOND = id(22);
+
+  /** Every table V45 touches or that a past assessment consists of. */
+  private static final List<String> TABLES =
+      List.of(
+          "assessment",
+          "assessment_version",
+          "assessment_pack",
+          "requirement_status",
+          "lifecycle_history",
+          "scope_decision",
+          "review_task");
+
+  private static String id(int n) {
+    return "00000000-0000-4000-8000-%012d".formatted(n);
+  }
+
+  @Test
+  void assessmentsFromBeforeStayAsTheyAreAndGoOn() throws Exception {
+    try (Connection c = superuser("psc");
+        Statement s = c.createStatement()) {
+      s.execute("DROP DATABASE IF EXISTS " + DB);
+      s.execute("CREATE DATABASE " + DB + " OWNER psc_owner");
+    }
+    try (Connection c = superuser(DB);
+        Statement s = c.createStatement()) {
+      s.execute("REVOKE ALL ON SCHEMA public FROM PUBLIC");
+      s.execute("CREATE SCHEMA psc AUTHORIZATION psc_owner");
+      s.execute(
+          "GRANT USAGE ON SCHEMA psc TO psc_app, psc_pack_admin, psc_audit, psc_audit_verifier,"
+              + " psc_audit_restore, psc_admin");
+    }
+    flyway().target("44").load().migrate();
+    past();
+    final Map<String, String> before = rows();
+    assertThat(before).hasSizeGreaterThan(12);
+
+    flyway().load().migrate();
+
+    try (Connection c = superuser(DB);
+        Statement s = c.createStatement()) {
+      for (Map.Entry<String, String> row : rows().entrySet()) {
+        // A later file may add columns; what was there is the same, and nothing is new.
+        assertThat(before).containsKey(row.getKey());
+        try (ResultSet rs =
+            s.executeQuery(
+                "SELECT '%s'::jsonb @> '%s'::jsonb"
+                    .formatted(row.getValue(), before.get(row.getKey())))) {
+          rs.next();
+          assertThat(rs.getBoolean(1)).as(row.getKey()).isTrue();
+        }
+      }
+    }
+    assertThat(rows()).hasSameSizeAs(before);
+
+    // The approval that made the second version does not count again, nor does the past change.
+    refused(
+        3,
+        "SELECT psc.create_next_assessment_version('%s', gen_random_uuid(), '1', '{}', 'Again')"
+            .formatted(id(31)),
+        "psc:version_request_stale");
+    refused(
+        2,
+        "SELECT psc.apply_lifecycle_transition('%s', 9, 'monitoring', '%s', NULL, '%s')"
+            .formatted(FIRST, id(2), met("edge_allowed")),
+        "psc:version_immutable");
+    // The open one takes its next step as usual.
+    try (Connection c = app(2);
+        Statement s = c.createStatement()) {
+      s.execute(
+          "SELECT psc.apply_lifecycle_transition('%s', 3, 'scope_review', '%s', NULL, '%s')"
+              .formatted(SECOND, id(2), met("scope_decisions_proposed")));
+      c.commit();
+    }
+    assertThat(rows()).hasSize(before.size() + 1);
+  }
+
+  /** A completed version, the open one that followed it in scoping, and a cancelled assessment. */
+  private static void past() throws SQLException {
+    try (Connection c = superuser(DB);
+        Statement s = c.createStatement()) {
+      s.execute("SET search_path = psc");
+      s.execute("INSERT INTO tenant (id, name, geography) VALUES ('" + TENANT + "', 't', 'test')");
+      s.execute(
+          "INSERT INTO identity_provider (id, tenant_id, issuer) VALUES ('%s', '%s', 'https://i')"
+              .formatted(id(4), TENANT));
+      for (int user : new int[] {2, 3}) {
+        s.execute(
+            "INSERT INTO app_user (id, identity_provider_id, subject) VALUES ('%s', '%s', 'u%d')"
+                .formatted(id(user), id(4), user));
+      }
+      s.execute(
+          "INSERT INTO organization (id, tenant_id, name) VALUES ('%s', '%s', 'o')"
+              .formatted(id(5), TENANT));
+      s.execute(
+          "INSERT INTO product (id, tenant_id, organization_id, name) VALUES ('%s', '%s', '%s', 'p')"
+              .formatted(id(6), TENANT, id(5)));
+      s.execute(
+          "INSERT INTO environment (id, tenant_id, product_id, name, kind)"
+              + " VALUES ('%s', '%s', '%s', 'e', 'test')".formatted(id(7), TENANT, id(6)));
+      s.execute("INSERT INTO compliance_pack (pack_id, standard_id, name) VALUES ('p', 's', 'n')");
+      String digest = "a".repeat(64);
+      s.execute(
+          "INSERT INTO rules_runtime_version VALUES ('1', '" + digest + "', '" + digest + "')");
+      s.execute(
+          "INSERT INTO pack_version (id, pack_id, pack_version, state, standard_version,"
+              + " bundle_sha256, signing_key_id, signature, manifest, platform_api_range,"
+              + " rules_runtime_range, installed_by) VALUES ('%s', 'p', '1.0.0', 'published', '1',"
+                  .formatted(id(8))
+              + " '"
+              + digest
+              + "', 'k', 's', '{}', '*', '*', 'o')");
+      s.execute(
+          "INSERT INTO requirement (pack_version_id, requirement_id, level, short_title, critical,"
+              + " assessable, ordinal) VALUES ('%s', 'R-1', 1, 'One', false, true, 1)"
+                  .formatted(id(8)));
+      for (int assessment : new int[] {11, 12}) {
+        s.execute(
+            "INSERT INTO assessment (id, tenant_id, product_id, environment_id, name,"
+                + " current_version_no, created_by) VALUES ('%s', '%s', '%s', '%s', 'a', 1, '%s')"
+                    .formatted(id(assessment), TENANT, id(6), id(7), id(2)));
+      }
+      version(s, 11, 21, 1);
+      version(s, 12, 23, 1);
+      s.execute(
+          "INSERT INTO review_task (id, tenant_id, version_id, assessment_id, product_id, kind,"
+              + " subject_type, subject_ref, requested_by, payload, status, due_at, expires_at,"
+              + " decision, decided_by, decided_at) VALUES ('%s', '%s', '%s', '%s', '%s',"
+                  .formatted(id(31), TENANT, FIRST, id(11), id(6))
+              + " 'migration_approval', 'assessment_version', '%s', '%s',".formatted(FIRST, id(2))
+              + " '{\"targetPackVersionId\":\"%s\"}', 'decided', now(), now(), 'approve', '%s',"
+                  .formatted(id(8), id(3))
+              + " now())");
+      s.execute(
+          "UPDATE assessment_version SET lifecycle_state = 'approved_readiness', row_version = 9,"
+              + " immutable_at = now(), closed_reason = 'completed' WHERE id = '"
+              + FIRST
+              + "'");
+      s.execute(
+          "UPDATE assessment_version SET lifecycle_state = 'cancelled', immutable_at = now(),"
+              + " closed_reason = 'cancelled' WHERE id = '"
+              + id(23)
+              + "'");
+      version(s, 11, 22, 2);
+      s.execute("UPDATE assessment SET current_version_no = 2 WHERE id = '" + id(11) + "'");
+      s.execute("UPDATE assessment_version SET row_version = 3 WHERE id = '" + SECOND + "'");
+    }
+  }
+
+  private static void version(Statement s, int assessment, int version, int no)
+      throws SQLException {
+    s.execute(
+        "INSERT INTO assessment_version (id, tenant_id, assessment_id, version_no,"
+            + " supersedes_version_no, lifecycle_state, rules_runtime_version, pins, created_by)"
+            + " VALUES ('%s', '%s', '%s', %d, %s, 'scoping', '1', '{}', '%s')"
+                .formatted(
+                    id(version), TENANT, id(assessment), no, no == 1 ? "NULL" : no - 1, id(2)));
+    s.execute(
+        "INSERT INTO assessment_pack VALUES ('%s', '%s', '%s')"
+            .formatted(TENANT, id(version), id(8)));
+    s.execute(
+        "INSERT INTO requirement_status (tenant_id, version_id, requirement_id, pack_version_id,"
+            + " critical, ordinal, applicability, evidence_collection, evidence_validation,"
+            + " testing, finding, remediation, approval) VALUES ('%s', '%s', 'R-1', '%s', false, 1,"
+                .formatted(TENANT, id(version), id(8))
+            + " 'applicable', 'collected', 'sufficient', 'not_required', 'not_satisfied', 'none',"
+            + " 'not_required')");
+    // A step with a condition that the database would not take today.
+    s.execute(
+        "INSERT INTO lifecycle_history (id, tenant_id, version_id, from_state, to_state, actor_id,"
+            + " predicates) VALUES ('%s', '%s', '%s', 'profile_confirmation', 'scoping', '%s',"
+                .formatted(id(version + 20), TENANT, id(version), id(2))
+            + " '[{\"predicate\":\"old\",\"result\":\"met\"}]')");
+    s.execute(
+        "INSERT INTO scope_decision (id, tenant_id, version_id, component_ref, category, decision,"
+            + " justification, approval_state, proposed_by) VALUES ('%s', '%s', '%s', 'shop',"
+                .formatted(id(version + 30), TENANT, id(version))
+            + " 'other', 'in', 'It takes the orders', 'not_required', '%s')".formatted(id(2)));
+  }
+
+  private static Map<String, String> rows() throws SQLException {
+    Map<String, String> rows = new TreeMap<>();
+    try (Connection c = superuser(DB);
+        Statement s = c.createStatement()) {
+      for (String table : TABLES) {
+        try (ResultSet rs =
+            s.executeQuery("SELECT to_jsonb(t)::text FROM psc." + table + " t ORDER BY 1")) {
+          int n = 0;
+          while (rs.next()) {
+            rows.put(table + " " + n++, rs.getString(1));
+          }
+        }
+      }
+    }
+    return rows;
+  }
+
+  private static String met(String name) {
+    return "[{\"predicate\":\"" + name + "\",\"result\":\"met\"}]";
+  }
+
+  private static void refused(int user, String sql, String reason) throws SQLException {
+    try (Connection c = app(user);
+        Statement s = c.createStatement()) {
+      assertThatThrownBy(() -> s.execute(sql)).as(sql).hasMessageContaining(reason);
+      c.rollback();
+    }
+  }
+
+  private static Connection app(int user) throws SQLException {
+    Connection c = DriverManager.getConnection(url(DB), "psc_app", IntegrationTest.APP_PASSWORD);
+    c.setAutoCommit(false);
+    try (Statement s = c.createStatement()) {
+      s.execute(
+          "SELECT set_config('app.tenant_id', '%s', true), set_config('app.user_id', '%s', true)"
+              .formatted(TENANT, id(user)));
+    }
+    return c;
+  }
+
+  private static FluentConfiguration flyway() {
+    return Flyway.configure()
+        .dataSource(url(DB), "psc_owner", IntegrationTest.OWNER_PASSWORD)
+        .schemas("psc")
+        .defaultSchema("psc")
+        .createSchemas(false)
+        .locations("classpath:db/migration");
+  }
+
+  private static String url(String db) {
+    return Containers.jdbcUrl().replaceAll("/psc$", "/" + db);
+  }
+
+  private static Connection superuser(String db) throws SQLException {
+    return DriverManager.getConnection(
+        url(db), Containers.POSTGRES.getUsername(), Containers.POSTGRES.getPassword());
+  }
+}

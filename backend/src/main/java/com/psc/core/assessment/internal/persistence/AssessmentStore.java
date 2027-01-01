@@ -79,7 +79,7 @@ public class AssessmentStore {
       UUID id, UUID productId, UUID environmentId, String name, UUID createdBy) {
     jdbc.sql(
             "INSERT INTO assessment (id, tenant_id, product_id, environment_id, name,"
-                + " current_version_no, created_by) VALUES (:id, :t, :p, :e, :n, 1, :u)")
+                + " created_by) VALUES (:id, :t, :p, :e, :n, :u)")
         .param("id", id)
         .param("t", tenant())
         .param("p", productId)
@@ -89,29 +89,22 @@ public class AssessmentStore {
         .update();
   }
 
-  public void insertVersion(
+  /** Version 1. Every later one comes from the transition service. */
+  public void insertFirstVersion(
       UUID versionId,
       UUID assessmentId,
-      int versionNo,
-      Integer supersedes,
       String rulesRuntime,
       String pinsJson,
-      String reason,
       UUID createdBy,
       UUID packVersionId) {
     jdbc.sql(
-            "INSERT INTO assessment_version (id, tenant_id, assessment_id, version_no,"
-                + " supersedes_version_no, rules_runtime_version, pins, reason,"
-                + " created_by) VALUES (:id, :t, :a, :n, :s, :r, CAST(:p AS jsonb), :why,"
-                + " :u)")
+            "INSERT INTO assessment_version (id, tenant_id, assessment_id, rules_runtime_version,"
+                + " pins, created_by) VALUES (:id, :t, :a, :r, CAST(:p AS jsonb), :u)")
         .param("id", versionId)
         .param("t", tenant())
         .param("a", assessmentId)
-        .param("n", versionNo)
-        .param("s", supersedes)
         .param("r", rulesRuntime)
         .param("p", pinsJson)
-        .param("why", reason)
         .param("u", createdBy)
         .update();
     jdbc.sql(
@@ -120,13 +113,6 @@ public class AssessmentStore {
         .param("t", tenant())
         .param("v", versionId)
         .param("p", packVersionId)
-        .update();
-  }
-
-  public void setCurrentVersion(UUID assessmentId, int versionNo) {
-    jdbc.sql("UPDATE assessment SET current_version_no = :n WHERE id = :a")
-        .param("n", versionNo)
-        .param("a", assessmentId)
         .update();
   }
 

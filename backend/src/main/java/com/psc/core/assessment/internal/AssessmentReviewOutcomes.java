@@ -76,7 +76,7 @@ class AssessmentReviewOutcomes implements ReviewOutcomes {
               task.versionId(), UUID.fromString(task.subjectRef()), task.reviewId(), approve);
       case MIGRATION_APPROVAL -> {
         if (approve) {
-          assessments.createApprovedVersion(task, decidedBy);
+          assessments.createApprovedVersion(task);
         }
       }
       case PROFILE_CONFIRMATION, PACK_ADVISORY_REVIEW -> {
