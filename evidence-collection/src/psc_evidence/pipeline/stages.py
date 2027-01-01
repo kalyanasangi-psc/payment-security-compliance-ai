@@ -27,8 +27,8 @@ from uuid import UUID, uuid4
 
 from psc_dlp import DlpResult, Ruleset, load, scan_seams, scan_structured, scan_text
 
+from psc_evidence.pipeline import drafts, scans
 from psc_evidence.pipeline import limits as codes
-from psc_evidence.pipeline import scans
 from psc_evidence.pipeline.clamav import ScanTooLargeError
 from psc_evidence.pipeline.limits import SCAN_MAX_BYTES, ParserLimits
 from psc_evidence.pipeline.local import validate_key
@@ -604,6 +604,9 @@ def _dlp_body(p: Pipeline, u: _Upload, intake: CoreIntake, cleanup: _Cleanup) ->
     verdict = _apply_dlp(p.dlp, document)
     if verdict.reason == codes.DLP_OUT_OF_MEMORY:
         raise MemoryError  # not a verdict on the content
+    if verdict.reason is None and verdict.document is not None and drafts.is_labelled(document):
+        # Here every text is there, also what OCR read, for uploaded and for collected files.
+        verdict = _DlpVerdict(reason=codes.IS_A_DRAFT)
     if verdict.reason is not None or verdict.document is None:
         reason = verdict.reason or codes.DLP_INPUT_INVALID
         intake.rejected(u.upload_id, RejectionStage.DLP, reason, original_sha256)

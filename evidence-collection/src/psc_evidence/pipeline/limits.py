@@ -139,6 +139,7 @@ PARSE_OUTPUT_INVALID = "parse_output_invalid"
 # DLP stage (engine reasons are mapped to "dlp_<reason>").
 DLP_LINE_TOO_LONG = "dlp_line_too_long"
 DLP_INPUT_INVALID = "dlp_input_invalid"
+IS_A_DRAFT = "is_a_draft"  # Core's word for it too (FR-EVP-05)
 
 # Processing failures (reported with "failed", not as a content verdict).
 OBJECT_MISSING = "object_missing"
