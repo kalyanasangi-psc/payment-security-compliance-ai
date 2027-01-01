@@ -184,18 +184,21 @@ class LifecyclePredicates implements LifecycleConditions {
           "LIFECYCLE_SCOPE_NOT_APPROVED",
           pending + " exclusion(s) pending and " + rejected + " rejected; revise or approve them");
     }
-    List<String> twice = store.decidedTwice(version.versionId());
-    if (!twice.isEmpty()) {
-      return Condition.notMet(
-          "scope_approved",
-          "LIFECYCLE_SCOPE_NOT_APPROVED",
-          twice.size() + " component(s) have two decisions; decide on them again");
-    }
     return Condition.met("scope_approved");
   }
 
   /** Exclusions the AI proposed rest on facts; if those changed since, they have no basis. */
   private Condition exclusionsHold(VersionContext version) {
+    int twice = store.decidedTwice(version.versionId()).size();
+    if (twice > 0) {
+      return Condition.notMet(
+          "exclusions_supported",
+          "LIFECYCLE_SCOPE_NOT_APPROVED",
+          twice
+              + " component(s) have two decisions under names that differ in capitals only. Decide"
+              + " on them again in scoping; where an exclusion is approved already, this needs a new"
+              + " version of the assessment");
+    }
     // In scope review, scope_approved already names those that wait or were refused.
     long unapproved =
         store.exclusionsWithoutApproval(

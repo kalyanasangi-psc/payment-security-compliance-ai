@@ -295,11 +295,11 @@ class GuardedLifecycleTest extends IntegrationTest {
             + " FROM psc.assessment_version WHERE id = ?::uuid",
         version);
     String look =
-        "SELECT psc.lifecycle_condition_holds('%s', '%s', 'scope_approved')"
+        "SELECT psc.lifecycle_condition_holds('%s', '%s', 'exclusions_supported')"
             .formatted(tenant, version);
     assertThat(Fixtures.text(look)).isEqualTo("f");
     created(scope(world.manager, assessment, "SHOP", "in", "It is in use after all, both of it."));
-    assertThat(Fixtures.text(look)).isEqualTo("t");
+    assertThat(Fixtures.text(look)).isNull(); // the rest is for the rules engine
     assertThat(
             Fixtures.count(
                 "SELECT count(*) FROM psc.scope_decision WHERE version_id = ?::uuid"
@@ -729,8 +729,13 @@ class GuardedLifecycleTest extends IntegrationTest {
     refused(other, nextVersion(open), "psc:version_without_request");
     // For a pack version that does not exist, and used by somebody who did not decide it.
     String wrong = request("migration_approval", UUID.randomUUID().toString());
+    refused(
+        other,
+        decided(other, wrong, "approve") + "; " + nextVersion(wrong),
+        "psc:pack_version_not_usable");
+    // An approval that was left over cannot be used later.
     decideAs(other, wrong, "approve");
-    refused(other, nextVersion(wrong), "psc:pack_version_not_usable");
+    refused(other, nextVersion(wrong), "psc:version_without_request");
     refused(me, nextVersion(wrong), "psc:version_without_request");
     // Whoever asks cannot approve it.
     String good = request("migration_approval", pack);
@@ -740,9 +745,8 @@ class GuardedLifecycleTest extends IntegrationTest {
     decideAs(other, profile, "approve");
     refused(other, nextVersion(profile), "psc:version_without_request");
 
-    decideAs(other, good, "approve");
     try (Connection c = app(world.tenant.id().toString(), other)) {
-      c.createStatement().execute(nextVersion(good));
+      c.createStatement().execute(decided(other, good, "approve") + "; " + nextVersion(good));
       c.commit();
     }
     assertThat(
@@ -754,8 +758,12 @@ class GuardedLifecycleTest extends IntegrationTest {
                 assessment))
         .isEqualTo("1:created:superseded,2:created:open/2");
     // Once, and no other approval for the old version counts either.
-    refused(other, nextVersion(good), "psc:version_request_stale");
-    refused(other, nextVersion(wrong), "psc:version_request_stale");
+    refused(other, nextVersion(good), "psc:version_without_request");
+    String late = request("migration_approval", pack);
+    refused(
+        other,
+        decided(other, late, "approve") + "; " + nextVersion(late),
+        "psc:version_request_stale");
   }
 
   private static final String TASK =
