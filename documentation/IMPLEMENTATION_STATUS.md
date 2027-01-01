@@ -27,6 +27,8 @@
 | Change | The discovery run also reads which systems, connections, data flows and boundaries people name in the chat or in evidence, and adds them to the architecture as a version nobody has confirmed. The screen lists what the AI read; a person confirms, changes or rejects it. What was rejected or taken out is not proposed again |
 | Limits | The quoted words must stand in the source and name the system. The AI only adds; one proposal at a time; five calls a run. Database (V47): a version comes from a person or from a running discovery run, and the AI's parts carry the label `ai_inference` with run and source |
 | Not measured | Prompts `discovery` and `discovery_task` 1.1.0 ran with the simulated model only. Paid runs are paused; the measured values of 1.0.0 do not hold for them |
+| Security review | `security-reviewer`: 0 critical, 0 high, 4 medium, 8 low. All medium and most low findings fixed; five small points stand in backlog item A6 |
+| Browser walk | 2027-01-01, on a throw-away copy with its own database and ports: from what the AI read in the chat to a confirmed, corrected and exported architecture, and a later change that stopped the assessment until the exclusion was confirmed again. Found and fixed: links whose spoken name lacked their visible words; the scope screen asked for a list of files that an outside assessor may not read (Core refused it). Both steps are now part of `make local-check` |
 | Going live | The earlier program runs with V47 |
 
 ### P1, part 4: architecture on the screen
