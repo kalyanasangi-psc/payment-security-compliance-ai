@@ -432,6 +432,7 @@ public final class DlpRuleset {
     // Looked up once: a text can hold a hit at nearly every character.
     Spans marks = Spans.of(marker, text);
     Spans identifiers = keepIdentifiers ? Spans.of(IDENTIFIER, text) : null;
+    SecretEnds ends = new SecretEnds(text);
     List<Hit> hits = new ArrayList<>();
     int from = 0;
     while (from <= text.length()) {
@@ -475,7 +476,7 @@ public final class DlpRuleset {
       int[] span = chipData || rule.groups()[0] == 0 ? value : actSpan(rule, m);
       if (span != null && !NUMBERS.contains(rule.validator())) {
         if (chipData || span[1] >= match[1]) { // else the rule itself saw the end, such as a quote
-          span = new int[] {span[0], secretEnd(text, span)};
+          span = new int[] {span[0], ends.of(span)};
         }
         // A value can hold the label of the next one: "password=a&x=password=...".
         from = Math.max(match[0] + 1, span[0]);
@@ -490,26 +491,58 @@ public final class DlpRuleset {
   /**
    * The patterns have a longest length. Where a long secret goes on behind it, nobody knows its
    * end: the rest of the line goes, too. At a sign that ends a secret, such as a comma, it is
-   * complete.
+   * complete. What was looked up is kept: a text can hold a hit at every few characters, and each
+   * would otherwise read to the same far end.
    */
-  private static int secretEnd(String text, int[] span) {
-    int end = span[1];
-    if (end + 2 < text.length()
-        && text.charAt(end) == '%'
-        && Character.digit(text.charAt(end + 1), 16) >= 0
-        && Character.digit(text.charAt(end + 2), 16) >= 0) {
-      // It goes on in URL escapes, which its pattern does not know.
-      while (end < text.length() && SECRET_ENDS.indexOf(text.charAt(end)) < 0) {
-        end++;
+  private static final class SecretEnds {
+    private final String text;
+    // From every position in [from, end] the next sign, or line end, is at "end".
+    private int signFrom = 0;
+    private int signEnd = -1;
+    private int lineFrom = 0;
+    private int lineEnd = -1;
+
+    SecretEnds(String text) {
+      this.text = text;
+    }
+
+    int of(int[] span) {
+      int end = span[1];
+      if (end + 2 < text.length()
+          && text.charAt(end) == '%'
+          && Character.digit(text.charAt(end + 1), 16) >= 0
+          && Character.digit(text.charAt(end + 2), 16) >= 0) {
+        // It goes on in URL escapes, which its pattern does not know.
+        end = nextSign(end);
       }
+      if (end - span[0] < LONG_SECRET
+          || end == text.length()
+          || SECRET_ENDS.indexOf(text.charAt(end)) >= 0) {
+        return end;
+      }
+      return nextLine(end);
     }
-    if (end - span[0] < LONG_SECRET
-        || end == text.length()
-        || SECRET_ENDS.indexOf(text.charAt(end)) >= 0) {
-      return end;
+
+    private int nextSign(int position) {
+      if (position < signFrom || position > signEnd) {
+        int end = position;
+        while (end < text.length() && SECRET_ENDS.indexOf(text.charAt(end)) < 0) {
+          end++;
+        }
+        signFrom = position;
+        signEnd = end;
+      }
+      return signEnd;
     }
-    int line = text.indexOf('\n', end);
-    return line < 0 ? text.length() : line;
+
+    private int nextLine(int position) {
+      if (position < lineFrom || position > lineEnd) {
+        int line = text.indexOf('\n', position);
+        lineFrom = position;
+        lineEnd = line < 0 ? text.length() : line;
+      }
+      return lineEnd;
+    }
   }
 
   private static int resume(String validator, int[] match) {

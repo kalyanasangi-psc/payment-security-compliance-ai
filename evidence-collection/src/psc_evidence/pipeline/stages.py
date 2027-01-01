@@ -439,6 +439,13 @@ def _scan_body(p: Pipeline, u: _Upload, intake: CoreIntake, cleanup: _Cleanup) -
         _delete_upload_objects(p, Stage.SCAN, u)
         return StageOutcome(Stage.SCAN, u.upload_id, "rejected", reason)
     scanned = cleanup.report(lambda: intake.scanned(u.upload_id, version, Verdict.CLEAN, None))
+    if scanned.stage == "rejected":
+        # Clean, but Core knows these bytes as a draft of the platform; or a repeated message for an
+        # upload that was rejected later on. Either way no copy stays.
+        _delete_upload_objects(p, Stage.SCAN, u)
+        if scanned.changed:
+            return StageOutcome(Stage.SCAN, u.upload_id, "rejected", codes.IS_A_DRAFT)
+        return StageOutcome(Stage.SCAN, u.upload_id, "dropped", "duplicate")
     return _forward(p, Stage.SCAN, Stage.PARSE, u, scanned, u.message(sha256=sha256), cleanup)
 
 

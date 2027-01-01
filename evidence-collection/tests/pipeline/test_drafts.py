@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import time
 from pathlib import Path
@@ -55,6 +56,14 @@ def test_a_changed_draft_is_rejected(world: World, data: bytes, content_type: st
         RejectionStage.DLP,
         "is_a_draft",
     )
+    assert world.leftovers() == []
+
+
+def test_a_file_that_core_knows_as_a_draft_leaves_nothing_behind(world: World) -> None:
+    data = b"A text without the label\n"
+    world.core.drafts.add(hashlib.sha256(data).hexdigest())
+    outcomes = world.run(data, "text/plain")
+    assert [(o.stage, o.status, o.reason) for o in outcomes] == [(Stage.SCAN, "rejected", "is_a_draft")]
     assert world.leftovers() == []
 
 
