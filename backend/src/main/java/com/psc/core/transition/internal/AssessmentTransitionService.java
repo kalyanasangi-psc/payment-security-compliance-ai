@@ -137,8 +137,8 @@ class AssessmentTransitionService implements AssessmentTransitions {
 
   @Override
   @Transactional(propagation = Propagation.MANDATORY)
-  public void supersede(UUID versionId) {
-    store.supersede(versionId);
+  public int createNext(NextVersion next) {
+    return store.createNext(next);
   }
 
   // ---------- Scope ----------

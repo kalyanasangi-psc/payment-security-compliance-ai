@@ -46,8 +46,9 @@
 | Item | Result |
 |---|---|
 | Change | Every step of an assessment and every scope decision goes through `AssessmentTransitions` in the module `transition` (ADR-0025 amendment 8). States, conditions, messages and the interface stay as they were |
-| Database | V45: the program's user can no longer write the state, its history or a scope decision. Four functions do, and check the step, its conditions, the person and the review once more |
-| Tests | `GuardedLifecycleTest` (4): all 361 pairs of states agree between program and database; direct writes, missing conditions, a foreign person, an undecided review and another company are refused |
+| Database | V45: the program's user can no longer write the state, its history, a scope decision or a later version. Four functions do. They require exactly the conditions of a step and check in the stored rows whether they hold; a next version needs its own approved request, which counts once |
+| Tests | `GuardedLifecycleTest` (10): steps and conditions agree between program and database; claimed conditions that do not hold, direct writes, a foreign person, an undecided, foreign or used review and another company are refused; a closed version stays as it was. `LifecycleUpgradeTest`: assessments from before V45 do not change and go on |
+| Review | Codex said first "not resolved": the database believed the conditions it was told, and a later version could be made without a request. Both corrected |
 | Going live | Start the new program right after V45; the earlier one can then read but not change these |
 
 ### P2, part 1: the evidence plan

@@ -82,7 +82,8 @@ class NoPackSpecificCodeTest {
   private static final Pattern WRITES_LIFECYCLE_AND_SCOPE =
       Pattern.compile(
           "(?i)insert\\s+into\\s+(psc\\.)?(scope_decision|lifecycle_history)\\b"
-              + "|update\\s+(psc\\.)?(scope_decision|lifecycle_history|assessment_version)\\b");
+              + "|update\\s+(psc\\.)?(scope_decision|lifecycle_history|assessment_version"
+              + "|assessment)\\b");
 
   /** Lifecycle and scope change only in the functions that the transition module calls (V45). */
   @Test
@@ -97,7 +98,7 @@ class NoPackSpecificCodeTest {
             hits(
                 Pattern.compile(
                     "\\b(record_scope_decision|decide_scope_decision|apply_lifecycle_transition"
-                        + "|supersede_assessment_version)\\("),
+                        + "|create_next_assessment_version)\\("),
                 f -> f.toString().endsWith(".java"),
                 Path.of("src/main")))
         .hasSize(4)

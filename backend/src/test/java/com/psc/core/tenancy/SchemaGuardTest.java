@@ -216,6 +216,43 @@ class SchemaGuardTest extends IntegrationTest {
     }
   }
 
+  /** Lifecycle, versions and scope (V45): the program makes a first version, and no more. */
+  @Test
+  void appRoleWritesNoStateOfAnAssessment() throws Exception {
+    String columns =
+        "SELECT coalesce(string_agg(attname, ',' ORDER BY attname), '') FROM pg_attribute"
+            + " WHERE attrelid = ?::regclass AND attnum > 0 AND NOT attisdropped"
+            + " AND has_column_privilege('psc_app', attrelid, attname, ?)";
+    assertThat(Fixtures.text(columns, "psc.assessment", "INSERT"))
+        .isEqualTo("created_by,environment_id,id,name,product_id,tenant_id");
+    assertThat(Fixtures.text(columns, "psc.assessment_version", "INSERT"))
+        .isEqualTo("assessment_id,created_by,id,pins,reason,rules_runtime_version,tenant_id");
+    // Only for row locks; triggers refuse every change of an id.
+    for (String table : List.of("psc.assessment", "psc.assessment_version", "psc.scope_decision")) {
+      assertThat(Fixtures.text(columns, table, "UPDATE")).as(table).isEqualTo("id");
+    }
+    for (String table : List.of("psc.lifecycle_history", "psc.assessment_pack")) {
+      assertThat(Fixtures.text(columns, table, "UPDATE")).as(table).isEmpty();
+    }
+    for (String table : List.of("psc.lifecycle_history", "psc.scope_decision")) {
+      assertThat(Fixtures.text(columns, table, "INSERT")).as(table).isEmpty();
+    }
+    for (String table :
+        List.of(
+            "psc.assessment",
+            "psc.assessment_version",
+            "psc.assessment_pack",
+            "psc.lifecycle_history",
+            "psc.scope_decision",
+            "psc.review_task")) {
+      assertThat(
+              Fixtures.text(
+                  "SELECT has_table_privilege('psc_app', ?, 'DELETE, TRUNCATE')::text", table))
+          .as(table)
+          .isEqualTo("false");
+    }
+  }
+
   /** The evidence plan (V44): what the pack says is written once; nobody deletes an entry. */
   @Test
   void appRoleChangesOnlyWhatPeopleAndApplicabilitySayOfThePlan() throws Exception {
@@ -398,7 +435,7 @@ class SchemaGuardTest extends IntegrationTest {
             "return_agent_run_to_lost",
             // V45 (ADR-0025 amendment 8): lifecycle and scope of the caller's own assessment.
             "apply_lifecycle_transition",
-            "supersede_assessment_version",
+            "create_next_assessment_version",
             "record_scope_decision",
             "decide_scope_decision");
     List<String> failures = new ArrayList<>();
@@ -847,9 +884,11 @@ class SchemaGuardTest extends IntegrationTest {
     // took_part_in_test (V38): the same, for the tenant of the row its triggers work on.
     // assessments_linked, contributed_evidence, controls_connect, evidence_counts_for (V39): the
     // same; no definer calls them. contributed_to_version, finding_stated_by_person,
-    // is_outside_assessor, undecided_requirements (V40): the same. lifecycle_edge (V45) reads no
-    // table; one of its states has the name of one. scope_evidence_counts (V46): limited to the
-    // tenant it is given, which a definer, a trigger and Core take from the row they work on.
+    // is_outside_assessor, undecided_requirements (V40): the same. lifecycle_edge and
+    // lifecycle_conditions (V45, V46) read no table; words in them have the name of one.
+    // lifecycle_condition_holds (V45, V46) is limited to the tenant its one caller gives it.
+    // scope_evidence_counts (V46): limited to the tenant it is given, which a definer, a trigger
+    // and Core take from the row they work on.
     List<String> approved =
         List.of(
             "assessments_linked",
@@ -860,6 +899,10 @@ class SchemaGuardTest extends IntegrationTest {
             "evidence_counts_for",
             "finding_stated_by_person",
             "is_outside_assessor",
+            "lifecycle_condition_holds",
+            "lifecycle_condition_holds_v45",
+            "lifecycle_conditions",
+            "lifecycle_conditions_v45",
             "lifecycle_edge",
             "scope_evidence_counts",
             "took_part_in_test",

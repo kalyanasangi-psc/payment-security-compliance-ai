@@ -20,8 +20,15 @@ public interface AssessmentTransitions {
    */
   void take(Step step, Runnable before);
 
-  /** Closes a version because an approved new one takes its place. */
-  void supersede(UUID versionId);
+  /**
+   * Makes the next version from an approved request and closes the one it takes the place of.
+   * Returns its number.
+   */
+  int createNext(NextVersion next);
+
+  /** {@code reviewId} is the approved request; it says which version and which pack version. */
+  record NextVersion(
+      UUID reviewId, UUID newVersionId, String rulesRuntime, String pinsJson, String reason) {}
 
   /** A scope decision for one component; {@code agentRunId} is set for a proposal of the AI. */
   record ScopeProposal(

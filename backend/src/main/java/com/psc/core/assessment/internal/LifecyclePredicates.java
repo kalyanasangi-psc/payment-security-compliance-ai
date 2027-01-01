@@ -98,7 +98,7 @@ class LifecyclePredicates implements LifecycleConditions {
       results.add(profileCurrent(version));
       results.add(changesConfirmed(version));
       // A component that a later architecture adds needs a decision too.
-      if (!DECIDING.contains(from) && profiles.architecture(version.versionId()).isPresent()) {
+      if (!DECIDING.contains(from)) {
         results.add(componentsDecided(version));
       }
     }
