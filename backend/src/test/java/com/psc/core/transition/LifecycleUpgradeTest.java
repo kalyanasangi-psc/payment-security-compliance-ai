@@ -202,31 +202,28 @@ class LifecycleUpgradeTest {
         assessment(s, assessment);
       }
       // Approved; approved, then asked again and cancelled; asked in the first round only; approved
-      // in the second round; and one of which the question is still open.
+      // in the second round; and one of which the first round's question is still open.
       profile(s, 14, 24, new int[] {1}, "1 approve");
       profile(s, 15, 25, new int[] {1, 5}, "1 approve", "5 cancel");
       profile(s, 16, 26, new int[] {1, 5}, "1 approve", "2 approve");
       profile(s, 17, 27, new int[] {1, 5}, "1 approve", "5 approve");
-      profile(s, 13, 20, new int[] {1, 5}, "1 approve", "5 open");
+      profile(s, 13, 20, new int[] {1, 5}, "1 open");
     }
 
     flyway().load().migrate();
 
     for (int version : new int[] {20, 24, 25, 26, 27}) {
+      // User 2 took the step the first time and user 3 the second time: the other one answers.
+      int other = version == 24 ? 3 : 2;
       String answer = "SELECT psc.profile_answer('%s', '%s')".formatted(TENANT, id(version));
-      try (Connection c = app(3);
+      refused(5 - other, confirm(version, 5 - other), "review_task_check2");
+      try (Connection c = app(other);
           Statement s = c.createStatement()) {
         try (ResultSet rs = s.executeQuery(answer)) {
           rs.next();
           assertThat(rs.getString(1)).as(id(version)).isNull();
         }
-        assertThat(
-                s.executeUpdate(
-                    "UPDATE psc.review_task SET status = 'decided', decision = 'approve',"
-                        + " decided_by = '%s', decided_at = now()".formatted(id(3))
-                        + " WHERE version_id = '%s' AND status = 'open'".formatted(id(version))))
-            .as(id(version))
-            .isEqualTo(1);
+        assertThat(s.executeUpdate(confirm(version, other))).as(id(version)).isEqualTo(1);
         try (ResultSet rs = s.executeQuery(answer)) {
           rs.next();
           assertThat(rs.getString(1)).as(id(version)).isEqualTo("approve");
@@ -234,6 +231,12 @@ class LifecycleUpgradeTest {
         c.commit();
       }
     }
+  }
+
+  private static String confirm(int version, int user) {
+    return "UPDATE psc.review_task SET status = 'decided', decision = 'approve', decided_at = now(),"
+        + " decided_by = '%s' WHERE version_id = '%s' AND status = 'open'"
+            .formatted(id(user), id(version));
   }
 
   /** A database of its own with the past in it, at the last version before this change. */
@@ -385,7 +388,7 @@ class LifecycleUpgradeTest {
               + " actor_id, predicates, created_at) VALUES (gen_random_uuid(), '%s', '%s',"
                   .formatted(TENANT, id(version))
               + " 'discovery', 'profile_confirmation', '%s', '[]', %s)"
-                  .formatted(id(2), at.formatted(hour)));
+                  .formatted(id(hour == 1 ? 2 : 3), at.formatted(hour)));
     }
     for (String one : asked) {
       String[] part = one.split(" ");

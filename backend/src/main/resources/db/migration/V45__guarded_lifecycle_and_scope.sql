@@ -102,22 +102,20 @@ SET search_path = psc, pg_temp AS $$
   SELECT count(*)::integer FROM lifecycle_history h
     WHERE h.tenant_id = p_tenant AND h.version_id = p_version AND h.to_state = 'profile_confirmation'
 $$;
--- Answers from before do not say which round they were given in, and nothing is guessed: they get no number and do not
--- count. Where a version waits at this step and no question is open, it is asked anew, in the name of whoever asked last.
-INSERT INTO review_task (id, tenant_id, version_id, assessment_id, product_id, kind, subject_type, subject_ref,
-    requested_by, payload, status, due_at, expires_at)
-  SELECT gen_random_uuid(), v.tenant_id, v.id, v.assessment_id, a.product_id, 'profile_confirmation',
-      'assessment_version', v.id::text, coalesce((SELECT r.requested_by FROM review_task r
-        WHERE r.tenant_id = v.tenant_id AND r.version_id = v.id AND r.kind = 'profile_confirmation'
-          AND r.requested_by IS NOT NULL ORDER BY r.created_at DESC, r.id LIMIT 1), v.created_by),
-      '{}', 'open', now() + interval '14 days', now() + interval '14 days'
-    FROM assessment_version v JOIN assessment a ON a.tenant_id = v.tenant_id AND a.id = v.assessment_id
-    WHERE v.lifecycle_state = 'profile_confirmation' AND v.immutable_at IS NULL
-      AND NOT EXISTS (SELECT 1 FROM review_task r WHERE r.tenant_id = v.tenant_id AND r.version_id = v.id
-        AND r.kind = 'profile_confirmation' AND r.status IN ('open', 'assigned'));
+-- Questions and answers from before do not say which round they belong to, and nothing is guessed: they get no number and
+-- do not count. Every version that waits at this step is asked anew, in the name of whoever took the step last.
+UPDATE review_task SET status = 'cancelled', row_version = row_version + 1
+  WHERE kind = 'profile_confirmation' AND status IN ('open', 'assigned');
 ALTER TABLE lifecycle_history NO FORCE ROW LEVEL SECURITY;
-UPDATE review_task r SET profile_round = profile_round(r.tenant_id, r.version_id)
-  WHERE r.kind = 'profile_confirmation' AND r.status IN ('open', 'assigned');
+INSERT INTO review_task (id, tenant_id, version_id, assessment_id, product_id, kind, subject_type, subject_ref,
+    requested_by, payload, status, due_at, expires_at, profile_round)
+  SELECT gen_random_uuid(), v.tenant_id, v.id, v.assessment_id, a.product_id, 'profile_confirmation',
+      'assessment_version', v.id::text, coalesce((SELECT h.actor_id FROM lifecycle_history h
+        WHERE h.tenant_id = v.tenant_id AND h.version_id = v.id AND h.to_state = 'profile_confirmation'
+        ORDER BY h.created_at DESC, h.txid DESC LIMIT 1), v.created_by),
+      '{}', 'open', now() + interval '14 days', now() + interval '14 days', profile_round(v.tenant_id, v.id)
+    FROM assessment_version v JOIN assessment a ON a.tenant_id = v.tenant_id AND a.id = v.assessment_id
+    WHERE v.lifecycle_state = 'profile_confirmation' AND v.immutable_at IS NULL;
 ALTER TABLE lifecycle_history FORCE ROW LEVEL SECURITY;
 
 -- A review is about one version, its assessment and its product: who may decide it follows from the last two.
@@ -250,7 +248,8 @@ SET search_path = psc, pg_temp AS $$
   SELECT EXISTS (SELECT 1 FROM scope_decision s JOIN review_task r ON r.tenant_id = s.tenant_id AND r.id = s.review_id
     WHERE s.tenant_id = p_tenant AND s.id = p_decision AND s.approval_state = 'accepted'
       AND scope_review_fits(p_tenant, s.version_id, s.id, r.id)
-      AND r.status = 'decided' AND r.decision = 'approve' AND r.decided_by <> s.proposed_by)
+      AND r.status = 'decided' AND r.decision = 'approve' AND r.decided_by <> s.proposed_by
+      AND r.decided_at >= s.created_at)
 $$;
 
 -- Whether a condition holds, from the stored rows and not from what the program says. NULL for the conditions, or parts

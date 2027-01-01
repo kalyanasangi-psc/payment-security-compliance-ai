@@ -249,11 +249,12 @@ class GuardedLifecycleTest extends IntegrationTest {
         List.of(
             "review_id = NULL",
             "review_id = '" + profile + "'",
+            "created_at = now() + interval '1 hour'",
             "proposed_by = '" + world.assessor.userId() + "'")) {
       String undo =
           Fixtures.text(
-              "SELECT format('review_id = %L, proposed_by = %L, approval_state = %L', review_id,"
-                  + " proposed_by, approval_state)"
+              "SELECT format('review_id = %L, proposed_by = %L, approval_state = %L, created_at = %L', review_id,"
+                  + " proposed_by, approval_state, created_at)"
                   + " FROM psc.scope_decision WHERE id = ?::uuid",
               id);
       Fixtures.asBefore("UPDATE psc.scope_decision SET " + wrong + " WHERE id = ?::uuid", id);
