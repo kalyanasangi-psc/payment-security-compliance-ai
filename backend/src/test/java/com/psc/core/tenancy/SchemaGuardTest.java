@@ -888,12 +888,14 @@ class SchemaGuardTest extends IntegrationTest {
     // lifecycle_conditions (V45, V46) read no table; words in them have the name of one.
     // lifecycle_condition_holds (V45, V46) is limited to the tenant its one caller gives it.
     // may_go_to_monitoring, profile_answer, profile_round, review_fits, scope_approval_stands,
-    // scope_review_fits (V45), scope_evidence_counts (V46): limited to the tenant they are given,
-    // which a definer, a
-    // trigger and Core take from the row they work on.
+    // scope_review_fits, concluded_on_replaced_evidence, confirmations_outdated,
+    // rests_on_lost_evidence (V45), scope_evidence_counts (V46): limited to the tenant they are
+    // given, which a definer, a trigger and Core take from the row they work on.
     List<String> approved =
         List.of(
             "assessments_linked",
+            "concluded_on_replaced_evidence",
+            "confirmations_outdated",
             "contributed_evidence",
             "contributed_to_version",
             "controls_connect",
@@ -909,6 +911,7 @@ class SchemaGuardTest extends IntegrationTest {
             "may_go_to_monitoring",
             "profile_answer",
             "profile_round",
+            "rests_on_lost_evidence",
             "review_fits",
             "scope_approval_stands",
             "scope_evidence_counts",

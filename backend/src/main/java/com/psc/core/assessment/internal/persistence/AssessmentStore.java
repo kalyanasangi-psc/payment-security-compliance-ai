@@ -239,15 +239,14 @@ public class AssessmentStore {
         .list();
   }
 
-  /** Exclusions that no second person approved, whatever their state says. */
-  public long exclusionsWithoutApproval(UUID versionId, boolean onlyThoseSaidToBeApproved) {
+  /** Exclusions whose state says "accepted", but that no second person approved. */
+  public long exclusionsWithoutApproval(UUID versionId) {
     return jdbc.sql(
             "SELECT count(*) FROM scope_decision s WHERE s.version_id = :v"
-                + " AND s.approval_state <> 'superseded' AND s.decision = 'out'"
-                + " AND (NOT :only OR s.approval_state NOT IN ('pending', 'rejected'))"
+                + " AND s.approval_state NOT IN ('superseded', 'pending', 'rejected')"
+                + " AND s.decision = 'out'"
                 + " AND NOT scope_approval_stands(s.tenant_id, s.id)")
         .param("v", versionId)
-        .param("only", onlyThoseSaidToBeApproved)
         .query(Long.class)
         .single();
   }

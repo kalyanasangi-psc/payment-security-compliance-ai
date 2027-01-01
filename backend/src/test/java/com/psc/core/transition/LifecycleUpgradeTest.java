@@ -191,6 +191,8 @@ class LifecycleUpgradeTest {
       s.execute("SET search_path = psc");
       assessment(s, 118);
       version(s, 118, 128, 1);
+      // One that never became the current version.
+      version(s, 118, 129, 2);
       s.execute(
           "UPDATE assessment_version SET lifecycle_state = 'approved_readiness',"
               + " immutable_at = now(), closed_reason = 'completed' WHERE id = '%s'"
@@ -213,7 +215,8 @@ class LifecycleUpgradeTest {
             + " FROM psc.assessment_version WHERE id = '%s'";
     try (Connection c = superuser(DB);
         Statement s = c.createStatement()) {
-      for (var closed : Map.of(id(28), "cancelled", id(29), "superseded").entrySet()) {
+      for (var closed :
+          Map.of(id(28), "cancelled", id(29), "superseded", id(129), "superseded").entrySet()) {
         try (ResultSet rs =
             s.executeQuery(
                 "SELECT closed_reason FROM psc.assessment_version WHERE immutable_at IS NOT NULL"
@@ -317,8 +320,29 @@ class LifecycleUpgradeTest {
               + " lifecycle_state = 'approved_readiness' WHERE id = '%s'".formatted(id(121)));
     }
 
-    flyway().load().migrate();
+    // From V46 on it needs evidence as well.
+    flyway().target("45").load().migrate();
 
+    try (Connection c = superuser(DB);
+        Statement s = c.createStatement()) {
+      // The company's audit trail says what the upgrade did, and reviewers are told.
+      try (ResultSet rs =
+          s.executeQuery(
+              "SELECT (SELECT count(*) FROM psc.audit_event WHERE action = 'supersedeScopeDecision'"
+                  + " AND subject_id IN ('%s', '%s')), (SELECT count(*) FROM psc.audit_event"
+                      .formatted(id(71), id(72))
+                  + " WHERE action = 'cancelReviewTask' AND subject_id = '%s')".formatted(id(172))
+                  + ", (SELECT count(*) FROM psc.review_task r JOIN psc.audit_event a ON"
+                  + " a.subject_id = r.id::text AND a.action = 'raiseReviewTask' AND a.details ->>"
+                  + " 'raisedBy' = 'upgrade_V45' JOIN psc.outbox_event o ON o.subject_id = r.id::text"
+                  + " AND o.event_type = 'review.created' WHERE r.version_id = '%s')"
+                      .formatted(id(20)))) {
+        rs.next();
+        assertThat(rs.getInt(1)).isEqualTo(2);
+        assertThat(rs.getInt(2)).isEqualTo(1);
+        assertThat(rs.getInt(3)).isGreaterThanOrEqualTo(2);
+      }
+    }
     try (Connection c = app(3);
         Statement s = c.createStatement()) {
       assertThat(scope(s, 121)).containsExactly("c73 accepted decided");

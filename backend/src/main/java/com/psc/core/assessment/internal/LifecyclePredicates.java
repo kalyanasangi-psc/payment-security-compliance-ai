@@ -325,9 +325,19 @@ class LifecyclePredicates implements LifecycleConditions {
               + " version of the assessment");
     }
     // In scope review, scope_approved already names those that wait or were refused.
-    long unapproved =
-        store.exclusionsWithoutApproval(
-            version.versionId(), "scope_review".equals(version.lifecycleState()));
+    long waiting =
+        store.liveScopeDecisions(version.versionId()).stream()
+            .filter(s -> Set.of("pending", "rejected").contains(s.approvalState()))
+            .count();
+    if (waiting > 0 && !"scope_review".equals(version.lifecycleState())) {
+      return Condition.notMet(
+          "exclusions_supported",
+          "LIFECYCLE_SCOPE_NOT_APPROVED",
+          waiting
+              + " exclusion(s) wait for a second person or were refused; decide the open reviews,"
+              + " or revise the exclusions in scoping");
+    }
+    long unapproved = store.exclusionsWithoutApproval(version.versionId());
     if (unapproved > 0) {
       return Condition.notMet(
           "exclusions_supported",

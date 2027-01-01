@@ -823,7 +823,11 @@ class GuardedLifecycleTest extends IntegrationTest {
             "'decided', 'approve', '" + world.assessor.userId() + "', now()"));
     Fixtures.asBefore(
         "UPDATE psc.scope_decision s SET review_id = (SELECT r.id FROM psc.review_task r WHERE"
-            + " r.subject_ref = s.id::text) WHERE s.version_id = ?::uuid AND s.decision = 'out'",
+            + " r.subject_ref = s.id::text), approved_txid = '3' WHERE s.version_id = ?::uuid AND s.decision = 'out'",
+        version);
+    Fixtures.asBefore(
+        "UPDATE psc.review_task SET decided_txid = '3' WHERE version_id = ?::uuid"
+            + " AND kind = 'scope_approval'",
         version);
     Fixtures.exec(state, "scope_review", version);
     refused(

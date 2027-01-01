@@ -4,7 +4,16 @@
 -- Until now the program checked these changes itself and wrote the rows directly. From here on psc_app cannot: it calls
 -- the functions below, which check the change again and write its history with it.
 -- The earlier program can read after this migration, but not change a lifecycle or a scope decision; start the new one
--- right after it. Going back: grant INSERT and UPDATE again as in V5. No existing row changes.
+-- right after it. Going back: grant INSERT and UPDATE again as in V5.
+--
+-- Existing rows: what is over stays as it is, except that an unclosed version that is not the current one is closed. In
+-- versions that go on, a profile that waits for its confirmation and every approved exclusion are put to a person again;
+-- each company's audit trail says so. Going back does not bring these approvals back, and what the earlier program
+-- approves afterwards does not count once the functions are used again. How many there will be, as a superuser before:
+--   SELECT s.tenant_id, count(*) FROM psc.scope_decision s JOIN psc.assessment_version v ON v.id = s.version_id
+--     WHERE s.approval_state = 'accepted' AND v.immutable_at IS NULL GROUP BY 1;
+--   SELECT tenant_id, count(*) FROM psc.assessment_version
+--     WHERE lifecycle_state = 'profile_confirmation' AND immutable_at IS NULL GROUP BY 1;
 
 -- The program makes only the first version of an assessment, and it starts at the beginning and open. Every later one
 -- comes from create_next_assessment_version, which alone says which version is the current one.
@@ -33,13 +42,13 @@ END $$;
 CREATE TRIGGER assessment_change BEFORE UPDATE ON assessment
   FOR EACH ROW EXECUTE FUNCTION check_assessment_change();
 
--- Cancelled versions and those that another one followed are closed. The program always closed them; should one not be,
+-- Cancelled versions and those that are not the current one are closed. The program always closed them; should one not be,
 -- it is closed now, because all protection of the past rests on it.
 ALTER TABLE assessment_version NO FORCE ROW LEVEL SECURITY;
 UPDATE assessment_version v SET immutable_at = now(),
     closed_reason = CASE v.lifecycle_state WHEN 'cancelled' THEN 'cancelled' ELSE 'superseded' END
   WHERE v.immutable_at IS NULL AND (v.lifecycle_state = 'cancelled' OR EXISTS (SELECT 1 FROM assessment a
-    WHERE a.tenant_id = v.tenant_id AND a.id = v.assessment_id AND a.current_version_no > v.version_no));
+    WHERE a.tenant_id = v.tenant_id AND a.id = v.assessment_id AND a.current_version_no <> v.version_no));
 ALTER TABLE assessment_version FORCE ROW LEVEL SECURITY;
 ALTER TABLE assessment_version ADD CONSTRAINT assessment_version_cancelled_closed
   CHECK (lifecycle_state <> 'cancelled' OR closed_reason IS NOT NULL);
@@ -109,9 +118,36 @@ SET search_path = psc, pg_temp AS $$
 $$;
 -- Questions and answers from before do not say which round they belong to, and nothing is guessed: they get no number and
 -- do not count. Every version that waits at this step is asked anew, in the name of whoever took the step last.
-UPDATE review_task r SET status = 'cancelled', row_version = r.row_version + 1
-  FROM assessment_version v WHERE v.tenant_id = r.tenant_id AND v.id = r.version_id AND v.immutable_at IS NULL
-    AND r.kind = 'profile_confirmation' AND r.status IN ('open', 'assigned');
+CREATE FUNCTION audit_upgrade(p_tenant uuid, p_action text, p_type text, p_subject uuid, p_details jsonb) RETURNS void
+LANGUAGE sql SET search_path = psc, pg_temp AS $$
+  INSERT INTO audit_event (tenant_id, actor_user_id, action, outcome, subject_type, subject_id, details)
+    VALUES (p_tenant, NULL, p_action, 'success', p_type, p_subject::text, p_details || '{"raisedBy": "upgrade_V45"}')
+$$;
+-- A question the upgrade asks is audited and announced like any other.
+CREATE FUNCTION announce_upgrade_review() RETURNS trigger LANGUAGE plpgsql SET search_path = psc, pg_temp AS $$
+DECLARE v_event uuid := gen_random_uuid();
+BEGIN
+  PERFORM audit_upgrade(NEW.tenant_id, 'raiseReviewTask', 'review_task', NEW.id, jsonb_build_object('kind', NEW.kind,
+    'subjectType', NEW.subject_type, 'subjectRef', NEW.subject_ref, 'versionId', NEW.version_id::text));
+  INSERT INTO outbox_event (id, tenant_id, event_type, subject_kind, subject_id, envelope)
+    VALUES (v_event, NEW.tenant_id, 'review.created', 'review_task', NEW.id::text,
+      jsonb_build_object('schemaVersion', '1.0', 'eventId', v_event::text, 'eventType', 'review.created',
+        'tenantId', NEW.tenant_id::text,
+        'occurredAt', to_char(now() AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),
+        'source', 'psc-core', 'subject', jsonb_build_object('kind', 'review_task', 'id', NEW.id::text),
+        'relatedIds', jsonb_build_array(NEW.assessment_id::text, NEW.version_id::text),
+        'correlationId', 'none', 'idempotencyKey', v_event::text, 'orderingKey', NEW.tenant_id::text));
+  RETURN NULL;
+END $$;
+CREATE TRIGGER announce_upgrade_review AFTER INSERT ON review_task
+  FOR EACH ROW EXECUTE FUNCTION announce_upgrade_review();
+WITH gone AS (
+  UPDATE review_task r SET status = 'cancelled', row_version = r.row_version + 1
+    FROM assessment_version v WHERE v.tenant_id = r.tenant_id AND v.id = r.version_id AND v.immutable_at IS NULL
+      AND r.kind = 'profile_confirmation' AND r.status IN ('open', 'assigned')
+    RETURNING r.tenant_id, r.id, r.version_id)
+SELECT audit_upgrade(tenant_id, 'cancelReviewTask', 'review_task', id,
+  jsonb_build_object('kind', 'profile_confirmation', 'versionId', version_id::text)) FROM gone;
 ALTER TABLE lifecycle_history NO FORCE ROW LEVEL SECURITY;
 INSERT INTO review_task (id, tenant_id, version_id, assessment_id, product_id, kind, subject_type, subject_ref,
     requested_by, payload, status, due_at, expires_at, profile_round)
@@ -140,9 +176,16 @@ BEGIN
     v_review := gen_random_uuid();
     UPDATE scope_decision SET approval_state = 'superseded', row_version = row_version + 1
       WHERE tenant_id = v_old.tenant_id AND id = v_old.id;
-    UPDATE review_task SET status = 'cancelled', row_version = row_version + 1
-      WHERE tenant_id = v_old.tenant_id AND version_id = v_old.version_id AND kind = 'scope_approval'
-        AND subject_ref = v_old.id::text AND status IN ('open', 'assigned');
+    WITH gone AS (
+      UPDATE review_task SET status = 'cancelled', row_version = row_version + 1
+        WHERE tenant_id = v_old.tenant_id AND version_id = v_old.version_id AND kind = 'scope_approval'
+          AND subject_ref = v_old.id::text AND status IN ('open', 'assigned') RETURNING id)
+    INSERT INTO audit_event (tenant_id, action, outcome, subject_type, subject_id, details)
+      SELECT v_old.tenant_id, 'cancelReviewTask', 'success', 'review_task', id::text, jsonb_build_object(
+        'kind', 'scope_approval', 'subjectRef', v_old.id::text, 'raisedBy', 'upgrade_V45') FROM gone;
+    PERFORM audit_upgrade(v_old.tenant_id, 'supersedeScopeDecision', 'scope_decision', v_old.id, jsonb_build_object(
+      'componentRef', v_old.component_ref, 'previousState', 'accepted', 'replacedBy', v_id::text,
+      'reviewId', v_review::text, 'versionId', v_old.version_id::text));
     INSERT INTO review_task (id, tenant_id, version_id, assessment_id, product_id, kind, subject_type, subject_ref,
         requested_by, payload, status, due_at, expires_at)
       SELECT v_review, v.tenant_id, v.id, v.assessment_id, a.product_id, 'scope_approval', 'scope_decision', v_id::text,
@@ -155,6 +198,9 @@ BEGIN
   END LOOP;
 END $$;
 ALTER TABLE scope_decision ENABLE TRIGGER scope_decision_change;
+DROP TRIGGER announce_upgrade_review ON review_task;
+DROP FUNCTION announce_upgrade_review();
+DROP FUNCTION audit_upgrade(uuid, text, text, uuid, jsonb);
 ALTER TABLE scope_decision FORCE ROW LEVEL SECURITY;
 
 -- A review is about one version, its assessment and its product: who may decide it follows from the last two.
@@ -304,6 +350,46 @@ SET search_path = psc, pg_temp AS $$
       AND r.decided_txid = s.approved_txid)
 $$;
 
+-- Results whose evidence or confirmation is not what it was. The program asks the same functions.
+-- Whether the latest conclusion was made on evidence that was withdrawn since.
+CREATE FUNCTION rests_on_lost_evidence(p_tenant uuid, p_version uuid, p_requirement text) RETURNS boolean LANGUAGE sql STABLE
+SET search_path = psc, pg_temp AS $$
+  SELECT EXISTS (SELECT 1 FROM (SELECT q.evidence_versions, q.created_at FROM status_proposal q
+      WHERE q.tenant_id = p_tenant AND q.version_id = p_version AND q.requirement_id = p_requirement
+        AND q.dimension = 'finding' ORDER BY q.created_at DESC, q.id LIMIT 1) p, unnest(p.evidence_versions) AS u (id)
+    WHERE NOT EXISTS (SELECT 1 FROM evidence_mapping m WHERE m.tenant_id = p_tenant AND m.version_id = p_version
+        AND m.requirement_id = p_requirement AND m.evidence_version_id = u.id)
+      -- It may still belong to the requirement through another accepted offer.
+      OR EXISTS (SELECT 1 FROM evidence_share h WHERE h.tenant_id = p_tenant AND h.version_id = p_version
+        AND h.evidence_version_id = u.id AND p_requirement = ANY (h.requirement_ids) AND h.status = 'withdrawn'
+        AND h.decided_by IS NOT NULL AND h.withdrawn_at > p.created_at AND NOT h.after_closure))
+$$;
+-- Concluded requirements whose conclusion was made on evidence that was replaced or withdrawn since.
+CREATE FUNCTION concluded_on_replaced_evidence(p_tenant uuid, p_version uuid) RETURNS text[] LANGUAGE sql STABLE
+SET search_path = psc, pg_temp AS $$
+  SELECT ARRAY(SELECT s.requirement_id FROM requirement_status s JOIN LATERAL (SELECT q.evidence_versions
+      FROM status_proposal q WHERE q.tenant_id = s.tenant_id AND q.version_id = s.version_id
+        AND q.requirement_id = s.requirement_id AND q.dimension = 'finding' ORDER BY q.created_at DESC, q.id LIMIT 1) p ON true
+    WHERE s.tenant_id = p_tenant AND s.version_id = p_version AND s.finding IN ('satisfied', 'not_satisfied')
+      AND (EXISTS (SELECT 1 FROM evidence_mapping m
+          JOIN evidence_version e ON e.tenant_id = m.tenant_id AND e.id = m.evidence_version_id
+          JOIN evidence_record r ON r.tenant_id = e.tenant_id AND r.id = e.evidence_id AND r.current_version_no > e.version_no
+          WHERE m.tenant_id = s.tenant_id AND m.version_id = s.version_id AND m.requirement_id = s.requirement_id
+            AND (p.evidence_versions IS NULL OR e.id = ANY (p.evidence_versions)))
+        OR rests_on_lost_evidence(s.tenant_id, s.version_id, s.requirement_id))
+    ORDER BY s.ordinal, s.requirement_id)
+$$;
+-- Satisfied critical requirements whose confirmation by a second person was about other evidence or answers.
+CREATE FUNCTION confirmations_outdated(p_tenant uuid, p_version uuid) RETURNS text[] LANGUAGE sql STABLE
+SET search_path = psc, pg_temp AS $$
+  SELECT ARRAY(SELECT s.requirement_id FROM requirement_status s JOIN verification_record c ON c.tenant_id = s.tenant_id
+      AND c.id = s.verification_id
+    WHERE s.tenant_id = p_tenant AND s.version_id = p_version AND s.critical AND s.finding = 'satisfied'
+      AND NOT EXISTS (SELECT 1 FROM evidence_basis(c.tenant_id, c.version_id, c.requirement_id) b
+        WHERE b.evidence_versions = c.evidence_versions AND b.readings = c.readings)
+    ORDER BY s.ordinal, s.requirement_id)
+$$;
+
 -- Whether a condition holds, from the stored rows and not from what the program says. NULL for the conditions, or parts
 -- of them, that only the program can check, because they need the rules engine or the whole text of the pack: that
 -- exclusions and "not applicable" follow from the facts; that an entry of the plan says what the pack says; that the report is
@@ -382,6 +468,8 @@ BEGIN
             AND NOT (s.finding = 'satisfied' AND s.testing IN ('blocked', 'planned', 'awaiting_authorization',
               'authorized', 'running', 'pending_results', 'cancelled'))) FROM requirement_status s
           WHERE s.tenant_id = p_tenant AND s.version_id = p_version), false)
+        AND cardinality(concluded_on_replaced_evidence(p_tenant, p_version)) = 0
+        AND cardinality(confirmations_outdated(p_tenant, p_version)) = 0
         AND NOT EXISTS (SELECT 1 FROM assessment_pack a JOIN pack_version p ON p.id = a.pack_version_id
           WHERE a.tenant_id = p_tenant AND a.version_id = p_version AND p.state IN ('advisory', 'withdrawn'));
     ELSE
@@ -591,6 +679,11 @@ REVOKE ALL ON FUNCTION review_fits(uuid, uuid, uuid, uuid) FROM PUBLIC;
 REVOKE ALL ON FUNCTION scope_review_fits(uuid, uuid, uuid, uuid) FROM PUBLIC;
 REVOKE ALL ON FUNCTION reason_visible(text) FROM PUBLIC;
 REVOKE ALL ON FUNCTION component_key(text) FROM PUBLIC;
+REVOKE ALL ON FUNCTION rests_on_lost_evidence(uuid, uuid, text) FROM PUBLIC;
+REVOKE ALL ON FUNCTION concluded_on_replaced_evidence(uuid, uuid) FROM PUBLIC;
+REVOKE ALL ON FUNCTION confirmations_outdated(uuid, uuid) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION rests_on_lost_evidence(uuid, uuid, text), concluded_on_replaced_evidence(uuid, uuid),
+  confirmations_outdated(uuid, uuid) TO psc_app;
 REVOKE ALL ON FUNCTION profile_round(uuid, uuid) FROM PUBLIC;
 REVOKE ALL ON FUNCTION may_go_to_monitoring(uuid, uuid) FROM PUBLIC;
 REVOKE ALL ON FUNCTION scope_approval_stands(uuid, uuid) FROM PUBLIC;
