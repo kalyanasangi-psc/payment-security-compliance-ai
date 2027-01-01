@@ -88,6 +88,7 @@ export function TextField(props: {
   type?: "text" | "email" | "url" | "password";
   maxLength?: number;
   hint?: string;
+  optional?: boolean;
   onChange: (value: string) => void;
 }) {
   const id = useId();
@@ -97,7 +98,7 @@ export function TextField(props: {
       <input
         id={id}
         type={props.type ?? "text"}
-        required
+        required={!props.optional}
         maxLength={props.maxLength ?? 200}
         autoComplete={props.type === "password" ? "new-password" : "off"}
         aria-describedby={props.hint === undefined ? undefined : `${id}-hint`}

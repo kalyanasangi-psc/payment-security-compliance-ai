@@ -5,6 +5,7 @@ import { useLoad } from "./api/hooks";
 import { ActivityLog } from "./screens/ActivityLog";
 import { Administration, AdministrationStart } from "./screens/Administration";
 import { AiHelp } from "./screens/AiHelp";
+import { Architecture } from "./screens/Architecture";
 import { Assessment } from "./screens/Assessment";
 import { AssessmentLayout } from "./screens/AssessmentLayout";
 import { Assessments } from "./screens/Assessments";
@@ -132,6 +133,7 @@ function SignedIn({ onSignedOut }: { onSignedOut: () => void }) {
             <Route index element={<Assessments />} />
             <Route path="products" element={<Products />} />
             <Route path="products/:productId/connections" element={<Connections />} />
+            <Route path="environments/:environmentId/architecture" element={<Architecture />} />
             <Route path="assessments/new" element={<NewAssessment />} />
             <Route path="assessments/:assessmentId" element={<AssessmentLayout />}>
               <Route index element={<Assessment />} />

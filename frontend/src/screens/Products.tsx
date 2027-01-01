@@ -72,6 +72,7 @@ function Standards({ assessments }: { assessments: Summary[] }) {
 }
 
 function ProductPanel({ product, assessments }: { product: Product; assessments: Summary[] }) {
+  const organizationId = encodeId(useParams().organizationId);
   const membership = useMembership();
   const path = `/products/${product.productId}/environments`;
   const environments = useLoad<Environment[]>(path);
@@ -90,6 +91,17 @@ function ProductPanel({ product, assessments }: { product: Product; assessments:
               {items.map((e) => (
                 <li key={e.environmentId}>
                   {e.name} <span className="hint">({label(e.kind)})</span>
+                  {may(membership, "listArchitectureVersions") && (
+                    <>
+                      {" "}
+                      <Link
+                        to={`/organizations/${organizationId}/environments/${encodeId(e.environmentId)}/architecture`}
+                        aria-label={`Architecture of ${e.name}`}
+                      >
+                        Architecture
+                      </Link>
+                    </>
+                  )}
                   <Standards assessments={assessments.filter((a) => a.environmentId === e.environmentId)} />
                 </li>
               ))}
