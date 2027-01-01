@@ -100,6 +100,13 @@ class PackCatalogueService implements PackCatalogue {
 
   @Override
   @Transactional(propagation = Propagation.MANDATORY)
+  public List<Requirement> requirements(UUID packVersionId) {
+    integrity.require(packVersionId);
+    return queries.requirements(packVersionId);
+  }
+
+  @Override
+  @Transactional(propagation = Propagation.MANDATORY)
   public Optional<Requirement> requirement(UUID packVersionId, String requirementId) {
     integrity.require(packVersionId);
     return queries.requirement(packVersionId, requirementId);

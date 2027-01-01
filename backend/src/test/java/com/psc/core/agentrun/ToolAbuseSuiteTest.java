@@ -583,6 +583,8 @@ class ToolAbuseSuiteTest extends ToolListenerIntegrationTest {
             "scope_decision",
             "chat_message",
             "customer_fact",
+            "evidence_plan",
+            "evidence_plan_entry",
             "review_task",
             "verification_result",
             "evidence_upload",

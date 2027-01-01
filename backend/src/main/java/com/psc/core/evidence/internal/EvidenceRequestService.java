@@ -19,6 +19,7 @@ import com.psc.core.shared.web.ApiException;
 import com.psc.core.shared.web.Cursors;
 import com.psc.core.shared.web.Page;
 import com.psc.core.transition.CoreTransitions;
+import com.psc.core.transition.EvidencePlans;
 import com.psc.core.transition.VersionLookup;
 import com.psc.core.transition.VersionLookup.VersionContext;
 import java.time.LocalDate;
@@ -32,6 +33,7 @@ import java.util.TreeSet;
 import java.util.UUID;
 import java.util.function.Function;
 import java.util.stream.Collectors;
+import java.util.stream.Stream;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
@@ -109,6 +111,7 @@ class EvidenceRequestService {
   private final Members members;
   private final AuditLog audit;
   private final Outbox outbox;
+  private final EvidencePlans plans;
 
   EvidenceRequestService(
       EvidenceRequestStore store,
@@ -118,7 +121,8 @@ class EvidenceRequestService {
       CoreTransitions transitions,
       Members members,
       AuditLog audit,
-      Outbox outbox) {
+      Outbox outbox,
+      EvidencePlans plans) {
     this.store = store;
     this.shared = shared;
     this.versions = versions;
@@ -127,6 +131,7 @@ class EvidenceRequestService {
     this.members = members;
     this.audit = audit;
     this.outbox = outbox;
+    this.plans = plans;
   }
 
   List<DefinitionView> definitions(UUID assessmentId) {
@@ -162,10 +167,16 @@ class EvidenceRequestService {
   /** Whom {@link #requireOwner} accepts for this assessment. */
   List<OwnerView> owners(UUID assessmentId) {
     VersionContext version = EvidenceService.visible(versions.current(assessmentId).orElse(null));
+    return eligible(version).map(c -> new OwnerView(c.member().userId(), c.email())).toList();
+  }
+
+  Set<UUID> mayDeliver(VersionContext version) {
+    return eligible(version).map(c -> c.member().userId()).collect(Collectors.toSet());
+  }
+
+  private Stream<Members.Contact> eligible(VersionContext version) {
     return members.activeContacts(version.productId(), MAY_OWN).stream()
-        .filter(c -> mayOwn(c.member(), version))
-        .map(c -> new OwnerView(c.member().userId(), c.email()))
-        .toList();
+        .filter(c -> mayOwn(c.member(), version));
   }
 
   /** Asks a member for evidence. Returns the request's id, all the idempotency record keeps. */
@@ -181,6 +192,8 @@ class EvidenceRequestService {
     if (versions.lockShared(version.versionId())) {
       throw ApiException.conflict("VERSION_IMMUTABLE", "The assessment version is closed");
     }
+    // Before any requirement is locked, like the transitions do.
+    plans.prepare(version.versionId());
     EvidenceDefinition definition =
         requestable(version).stream()
             .filter(d -> d.definitionId().equals(definitionId))
@@ -403,20 +416,11 @@ class EvidenceRequestService {
         // Nobody is asked to upload what only counts if the product reads it itself.
         .filter(d -> d.accepts(null))
         .map(d ->
-            new EvidenceDefinition(
-                d.definitionId(),
-                d.factKey(),
-                d.title(),
+            d.withRequirements(
                 d.requirementIds().stream()
                     .distinct()
                     .filter(r -> transitions.expectsEvidence(version.versionId(), r))
-                    .toList(),
-                d.evidenceType(),
-                d.frequency(),
-                d.validityDays(),
-                d.questions(),
-                d.acceptableSources(),
-                d.mappings()))
+                    .toList()))
         .filter(d -> !d.requirementIds().isEmpty())
         .toList();
   }
@@ -426,7 +430,8 @@ class EvidenceRequestService {
         && m.roles().stream().anyMatch(MAY_OWN::contains);
   }
 
-  private void requireOwner(UUID ownerUserId, VersionContext version) {
+  /** Also for whom the plan names: the one who will be asked. */
+  void requireOwner(UUID ownerUserId, VersionContext version) {
     members
         .activeMember(ownerUserId)
         .filter(m -> mayOwn(m, version))

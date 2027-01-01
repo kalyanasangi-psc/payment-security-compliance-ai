@@ -216,6 +216,31 @@ class SchemaGuardTest extends IntegrationTest {
     }
   }
 
+  /** The evidence plan (V44): what the pack says is written once; nobody deletes an entry. */
+  @Test
+  void appRoleChangesOnlyWhatPeopleAndApplicabilitySayOfThePlan() throws Exception {
+    String columns =
+        "SELECT coalesce(string_agg(attname, ',' ORDER BY attname), '') FROM pg_attribute"
+            + " WHERE attrelid = ?::regclass AND attnum > 0 AND NOT attisdropped"
+            + " AND has_column_privilege('psc_app', attrelid, attname, ?)";
+    assertThat(Fixtures.text(columns, "psc.evidence_plan_entry", "UPDATE"))
+        .isEqualTo("owner_user_id,row_version,state,target_component,updated_at");
+    assertThat(Fixtures.text(columns, "psc.evidence_plan_entry", "INSERT"))
+        .isEqualTo(
+            "coverage,definition_id,evidence_type,frequency,methods,ordinal,procedure_id,"
+                + "requirement_id,review_required,reviewer_role,sources,standard,"
+                + "target_component_types,tenant_id,validity_days,version_id");
+    assertThat(Fixtures.text(columns, "psc.evidence_plan", "UPDATE")).isEmpty();
+    assertThat(Fixtures.text(columns, "psc.evidence_plan", "INSERT"))
+        .isEqualTo("tenant_id,version_id");
+    for (String table : List.of("psc.evidence_plan", "psc.evidence_plan_entry")) {
+      assertThat(
+              Fixtures.text(
+                  "SELECT has_table_privilege('psc_app', ?, 'DELETE, TRUNCATE')::text", table))
+          .isEqualTo("false");
+    }
+  }
+
   /** The owner policies on agent_run (V15, widened by V20) are pinned to their exact text. */
   @Test
   void ownerPoliciesOnAgentRunsAreTheReviewedOnes() throws Exception {
