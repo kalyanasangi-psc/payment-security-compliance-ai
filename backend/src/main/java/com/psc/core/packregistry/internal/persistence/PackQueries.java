@@ -155,7 +155,15 @@ public class PackQueries {
                             q.path("text").asString()))
                     .toList(),
                 strings(d.path("acceptableSources")),
-                d.path("collectorMappings").valueStream().map(PackQueries::mapping).toList()))
+                d.path("collectorMappings").valueStream().map(PackQueries::mapping).toList(),
+                strings(d.path("testingProcedureIds")),
+                strings(d.path("targetComponentTypes")),
+                strings(d.path("collectionMethods")),
+                d.path("coverage").asString(null),
+                d.path("humanReview").path("required").isBoolean()
+                    ? d.path("humanReview").path("required").booleanValue()
+                    : null,
+                d.path("humanReview").path("reviewerRole").asString(null)))
         .toList();
   }
 
@@ -218,19 +226,35 @@ public class PackQueries {
   }
 
   public Optional<PackCatalogue.Requirement> requirement(UUID packVersionId, String requirementId) {
-    List<PackCatalogue.Procedure> procedures =
-        jdbc.sql(
-                "SELECT procedure_id, procedure_types FROM testing_procedure"
-                    + " WHERE pack_version_id = :v AND requirement_id = :r ORDER BY procedure_id")
-            .param("v", packVersionId)
-            .param("r", requirementId)
-            .query((rs, n) ->
-                new PackCatalogue.Procedure(
-                    rs.getString(1), List.of((String[]) rs.getArray(2).getArray())))
-            .list();
+    return requirementRows(packVersionId, requirementId).stream().findFirst();
+  }
+
+  public List<PackCatalogue.Requirement> requirements(UUID packVersionId) {
+    return requirementRows(packVersionId, null);
+  }
+
+  /** One requirement, or all when the id is null. */
+  private List<PackCatalogue.Requirement> requirementRows(
+      UUID packVersionId, String requirementId) {
+    Map<String, List<PackCatalogue.Procedure>> procedures = new HashMap<>();
+    jdbc.sql(
+            "SELECT requirement_id, procedure_id, procedure_types FROM testing_procedure"
+                + " WHERE pack_version_id = :v"
+                + " AND (CAST(:r AS text) IS NULL OR requirement_id = :r) ORDER BY procedure_id")
+        .param("v", packVersionId)
+        .param("r", requirementId)
+        .query((rs, n) ->
+            procedures
+                .computeIfAbsent(rs.getString(1), k -> new java.util.ArrayList<>())
+                .add(
+                    new PackCatalogue.Procedure(
+                        rs.getString(2), List.of((String[]) rs.getArray(3).getArray()))))
+        .list();
     return jdbc.sql(
             "SELECT requirement_id, parent_id, level, short_title, critical, assessable"
-                + " FROM requirement WHERE pack_version_id = :v AND requirement_id = :r")
+                + " FROM requirement WHERE pack_version_id = :v"
+                + " AND (CAST(:r AS text) IS NULL OR requirement_id = :r)"
+                + " ORDER BY ordinal, requirement_id")
         .param("v", packVersionId)
         .param("r", requirementId)
         .query((rs, n) ->
@@ -241,8 +265,8 @@ public class PackQueries {
                 rs.getString(4),
                 rs.getBoolean(5),
                 rs.getBoolean(6),
-                procedures))
-        .optional();
+                procedures.getOrDefault(rs.getString(1), List.of())))
+        .list();
   }
 
   private List<tools.jackson.databind.JsonNode> artefacts(UUID packVersionId, String kind) {

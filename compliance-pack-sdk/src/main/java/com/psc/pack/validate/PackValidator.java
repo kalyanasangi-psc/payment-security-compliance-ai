@@ -580,9 +580,33 @@ public final class PackValidator {
                     "unknown testing procedure " + p.asString("")));
           }
         }
+        // Else nothing would ever ask for it, and nobody would be told.
+        if (!reachesAssessable(d, requirements)) {
+          issues.add(
+              Issue.of(
+                  "EVIDENCE_WITHOUT_USE",
+                  e.getKey(),
+                  "no assessable requirement needs evidence definition "
+                      + d.path("definitionId").asString("")));
+        }
         checkCollectedAnswers(e.getKey(), d, issues);
       }
     }
+  }
+
+  private static boolean reachesAssessable(
+      JsonNode definition, Map<String, JsonNode> requirements) {
+    Set<String> named = new HashSet<>();
+    definition.path("requirementIds").forEach(r -> named.add(r.asString("")));
+    definition.path("testingProcedureIds").forEach(p -> named.add(p.asString("")));
+    return requirements.entrySet().stream()
+        .filter(r -> r.getValue().path("assessable").asBoolean(true))
+        .anyMatch(r ->
+            named.contains(r.getKey())
+                || r.getValue()
+                    .path("testingProcedures")
+                    .valueStream()
+                    .anyMatch(p -> named.contains(p.path("procedureId").asString(""))));
   }
 
   /** What a collected value answers: a question of the definition, from a source it accepts. */

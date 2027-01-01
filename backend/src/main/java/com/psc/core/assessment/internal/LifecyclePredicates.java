@@ -6,6 +6,7 @@ import com.psc.core.assessment.internal.persistence.AssessmentStore.ScopeRow;
 import com.psc.core.assessment.internal.persistence.AssessmentStore.VersionRow;
 import com.psc.core.review.ReviewKind;
 import com.psc.core.review.ReviewTasks;
+import com.psc.core.transition.EvidencePlans;
 import com.psc.core.transition.RequirementStatuses;
 import com.psc.core.transition.RequirementStatuses.Counts;
 import com.psc.core.transition.RulePreviews;
@@ -55,18 +56,21 @@ class LifecyclePredicates {
   private final ReviewTasks reviews;
   private final DraftReports draftReports;
   private final RulePreviews rules;
+  private final EvidencePlans plans;
 
   LifecyclePredicates(
       AssessmentStore store,
       RequirementStatuses statuses,
       ReviewTasks reviews,
       DraftReports draftReports,
-      RulePreviews rules) {
+      RulePreviews rules,
+      EvidencePlans plans) {
     this.store = store;
     this.statuses = statuses;
     this.reviews = reviews;
     this.draftReports = draftReports;
     this.rules = rules;
+    this.plans = plans;
   }
 
   List<Evaluation> evaluate(VersionRow version, String to) {
@@ -102,7 +106,10 @@ class LifecyclePredicates {
                     counts.undetermined() + " requirement(s) have undetermined applicability"));
         results.add(notApplicableHolds(version));
       }
-      case "planning->collection" -> results.add(evidenceAskedFor(version));
+      case "planning->collection" -> {
+        results.add(planComplete(version));
+        results.add(evidenceAskedFor(version));
+      }
       case "collection->testing_authorization" -> {
         Counts counts = statuses.counts(version.versionId());
         results.add(
@@ -211,7 +218,26 @@ class LifecyclePredicates {
                 + REMEDY);
   }
 
-  /** The plan is what was asked for; a plan per testing procedure comes later (ADR-0025 am. 7). */
+  /** Nothing the pinned catalogue asks for is missing in the plan (FR-COV-03). */
+  Evaluation planComplete(VersionRow version) {
+    List<String> missing = plans.missing(version.versionId());
+    return missing.isEmpty()
+        ? Evaluation.met("evidence_plan_complete")
+        : Evaluation.notMet(
+            "evidence_plan_complete",
+            "LIFECYCLE_EVIDENCE_PLAN_INCOMPLETE",
+            missing.size()
+                + " requirement(s) or testing procedure(s) are missing in the evidence plan: "
+                + named(missing)
+                + ". Nothing may be left out, so this has to be repaired first");
+  }
+
+  private static String named(List<String> ids) {
+    return String.join(", ", ids.subList(0, Math.min(NAMED, ids.size())))
+        + (ids.size() > NAMED ? " and more" : "");
+  }
+
+  /** Somebody asked for evidence, or there is nothing to ask for (ADR-0025 am. 7). */
   private Evaluation evidenceAskedFor(VersionRow version) {
     return statuses.counts(version.versionId()).evidenceRequested() > 0
             || statuses.evidenceNotRequested(version.versionId()).isEmpty()
@@ -232,8 +258,7 @@ class LifecyclePredicates {
         "LIFECYCLE_EVIDENCE_NOT_REQUESTED",
         left.size()
             + " requirement(s) without requested or received evidence: "
-            + String.join(", ", left.subList(0, Math.min(NAMED, left.size())))
-            + (left.size() > NAMED ? " and more" : "")
+            + named(left)
             + ". Ask for it, collect it from a connected system, or record under the requirement"
             + " that it is missing");
   }

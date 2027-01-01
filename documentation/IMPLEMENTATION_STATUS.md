@@ -20,6 +20,19 @@
 | 6 | LLD, OpenAPI skeleton, internal tool contracts, security architecture, threat model (`architecture/LLD.md`, `api/openapi-core.yaml` 58 operations, `api/agent-tools.json` + `INTERNAL_TOOL_CONTRACTS.md` 41 tools, `SECURITY_ARCHITECTURE.md`, `THREAT_MODEL.md` 50 threats) | Done (draft, pending independent security review and Checkpoint B). OpenAPI valid against OAS 3.1 meta-schema (Ajv; `$dynamicRef` neutralised, schema objects compiled strictly: 127/127); 222 refs resolve; no tenant parameters; 82 tool schemas compile; all 28 P12-S60 tools covered. |
 | 7 | RTM, roadmap, estimates, risk register, release gates, dev subagent specs, approval decisions (`requirements/REQUIREMENT_TRACEABILITY_MATRIX.csv` + `.md` 2,490/2,490 statements; `planning/` ROADMAP, ESTIMATES, RISK_REGISTER, RELEASE_GATES, TEST_STRATEGY, CUSTOMER_RESPONSIBILITY_MATRIX, DEV_SUBAGENTS, APPROVAL_DECISIONS) | Done (draft). **Checkpoint B package ready. Independent security review done 2026-11-30: 27 findings (1 Critical, 8 High) all resolved in design (`review/SECURITY_REVIEW.md`): ADR-0028…0030 added, 10 ADRs revised, OpenAPI v0.2 (74 operations), 44 agent tools, FRS v0.3 (193), threat model v0.2 (58 threats); re-validated; the five verify items confirmed against AWS docs and LangGraph source (ADR revisions applied). Ready for Checkpoint B decisions.** |
 
+### P2, part 1: the evidence plan
+
+| Item | Result |
+|---|---|
+| Change | When planning begins, Core makes one entry per requirement, testing procedure and evidence definition of the pinned standard, by fixed rules and without the AI: 12 attributes, and what the standard does not say is "unknown". A person names owner and component |
+| Applicability | Conditional and undetermined requirements are planned too. Approving "not applicable" cancels the entries in the same step |
+| Missing | A missing or changed entry, or a requirement without a record, is named and blocks collection and completion |
+| Database | V44: two tables; what the standard says never changes, and entries are cancelled only while the requirement does not apply |
+| Security review | No finding above low; 7 low and 2 notes fixed |
+| Limits | No screen yet. Members limited to single assessments cannot read the plan. Headings of the catalogue have no entries |
+| Tests | `EvidencePlanTest`, `SchemaGuardTest`, `PackValidatorTest` |
+| Going live | The earlier program runs with V44 but does not keep the plan; an older assessment gets its plan with its next step |
+
 ### P1, part 1: the model of a customer's environment
 
 | Item | Result |

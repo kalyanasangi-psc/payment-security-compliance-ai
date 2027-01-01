@@ -26,6 +26,7 @@ import com.psc.core.shared.security.TenantContextHolder;
 import com.psc.core.shared.web.ApiException;
 import com.psc.core.tenancy.ProductDirectory;
 import com.psc.core.transition.CustomerFacts;
+import com.psc.core.transition.EvidencePlans;
 import com.psc.core.transition.Guardrails;
 import com.psc.core.transition.RequirementStatuses;
 import com.psc.core.transition.RequirementStatuses.Counts;
@@ -105,6 +106,7 @@ class AssessmentService {
   private final CustomerFacts customer;
   private final Quotas quotas;
   private final TestPreparation tests;
+  private final EvidencePlans plans;
 
   AssessmentService(
       AssessmentStore store,
@@ -124,7 +126,8 @@ class AssessmentService {
       RulePreviews rules,
       CustomerFacts customer,
       Quotas quotas,
-      TestPreparation tests) {
+      TestPreparation tests,
+      EvidencePlans plans) {
     this.store = store;
     this.packs = packs;
     this.products = products;
@@ -143,6 +146,7 @@ class AssessmentService {
     this.customer = customer;
     this.quotas = quotas;
     this.tests = tests;
+    this.plans = plans;
   }
 
   // ---------- Reads ----------
@@ -356,7 +360,11 @@ class AssessmentService {
             guardrails.completionBlockers(
                 row.versionId(), reviews.live(row.versionId()).size(), pack.defective()));
     blockers.addAll(
-        blocking(List.of(predicates.exclusionsHold(row), predicates.notApplicableHolds(row))));
+        blocking(
+            List.of(
+                predicates.exclusionsHold(row),
+                predicates.notApplicableHolds(row),
+                predicates.planComplete(row))));
     return blockers;
   }
 
@@ -476,6 +484,7 @@ class AssessmentService {
       if (!Lifecycle.edge(from, to)) {
         throw edgeRefused(from, to);
       }
+      plans.prepare(row.versionId());
       if (WITH_TESTS.contains(from)) {
         tests.refresh(row.versionId());
       }
@@ -512,6 +521,7 @@ class AssessmentService {
         rationale,
         json.writeValueAsString(evaluations.stream().map(Evaluation::asMap).toList()));
     if ("planning".equals(to)) {
+      plans.reconcile(row.versionId());
       tests.refresh(row.versionId());
     }
     if ("profile_confirmation".equals(to)) {
@@ -576,6 +586,7 @@ class AssessmentService {
     }
     details.put("resultsFingerprint", fingerprint);
     PackVersion pack = packs.version(row.packVersionId()).orElseThrow();
+    plans.prepare(row.versionId());
     List<Map<String, String>> blockers = completionBlockers(row, pack);
     if (!blockers.isEmpty()) {
       audit.recordIndependently(

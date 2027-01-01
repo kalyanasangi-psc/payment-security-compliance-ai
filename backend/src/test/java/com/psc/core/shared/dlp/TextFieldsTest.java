@@ -109,6 +109,10 @@ class TextFieldsTest {
         "changesNeedTheCurrentVersionAndAReasonWithoutForbiddenData",
         "updateEvidenceRequest.blockedReason");
     tested(
+        "evidence.EvidencePlanTest",
+        "aNameWithProhibitedDataIsRefusedAndNotStored",
+        "assignEvidencePlanEntry.targetComponent");
+    tested(
         "evidence.SharedEvidenceTest",
         "refusingNeedsAReasonAndNobodyDecidesAboutTheirOwn",
         "decideSharedEvidence.comment");
