@@ -11,7 +11,7 @@
 
 - **The structure follows the approved architecture.** The deployment units, the central rules and the separation of companies are built as designed.
 - **The product is not complete.** Of 13 engines, 11 work in part, one works against our practice website only, and one does not exist. Of 15 agents, 7 have an AI step of their own; an eighth works in part inside validation. No real standard and nothing on AWS exists.
-- **Five deviations have no approval yet** (section 4).
+- **Four deviations have no approval yet** (section 4).
 
 | Group | verified | partial | simulated | scaffold | missing | blocked | Total |
 |---|---|---|---|---|---|---|---|
@@ -74,7 +74,6 @@ These changes only carry over what was already decided.
 | Element | Deviation | Decision |
 |---|---|---|
 | SC-06 | Archives may unpack to 100 MiB, NFR-SCL-03 says 1 GB | Z3 |
-| CO-04, GR-01 | Changes of the lifecycle and of the scope do not go through the transition service | Z7 |
 | DU-05 | The testing service is written in Python, not in Java | Z5 |
 | EN-09 | The original of an upload is deleted, but FR-PROV-03 wants it kept | Z1 |
 | SC-02, KM-02 | No access or search by organisation or environment, which FR-IAM-03 and ADR-0005 name | Z2 |

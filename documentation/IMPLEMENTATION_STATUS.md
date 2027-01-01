@@ -20,6 +20,15 @@
 | 6 | LLD, OpenAPI skeleton, internal tool contracts, security architecture, threat model (`architecture/LLD.md`, `api/openapi-core.yaml` 58 operations, `api/agent-tools.json` + `INTERNAL_TOOL_CONTRACTS.md` 41 tools, `SECURITY_ARCHITECTURE.md`, `THREAT_MODEL.md` 50 threats) | Done (draft, pending independent security review and Checkpoint B). OpenAPI valid against OAS 3.1 meta-schema (Ajv; `$dynamicRef` neutralised, schema objects compiled strictly: 127/127); 222 refs resolve; no tenant parameters; 82 tool schemas compile; all 28 P12-S60 tools covered. |
 | 7 | RTM, roadmap, estimates, risk register, release gates, dev subagent specs, approval decisions (`requirements/REQUIREMENT_TRACEABILITY_MATRIX.csv` + `.md` 2,490/2,490 statements; `planning/` ROADMAP, ESTIMATES, RISK_REGISTER, RELEASE_GATES, TEST_STRATEGY, CUSTOMER_RESPONSIBILITY_MATRIX, DEV_SUBAGENTS, APPROVAL_DECISIONS) | Done (draft). **Checkpoint B package ready. Independent security review done 2026-11-30: 27 findings (1 Critical, 8 High) all resolved in design (`review/SECURITY_REVIEW.md`): ADR-0028…0030 added, 10 ADRs revised, OpenAPI v0.2 (74 operations), 44 agent tools, FRS v0.3 (193), threat model v0.2 (58 threats); re-validated; the five verify items confirmed against AWS docs and LangGraph source (ADR revisions applied). Ready for Checkpoint B decisions.** |
 
+### P1, part 2: lifecycle and scope through the transition service (Z7)
+
+| Item | Result |
+|---|---|
+| Change | Every step of an assessment and every scope decision goes through `AssessmentTransitions` in the module `transition` (ADR-0025 amendment 8). States, conditions, messages and the interface stay as they were |
+| Database | V45: the program's user can no longer write the state, its history or a scope decision. Four functions do, and check the step, its conditions, the person and the review once more |
+| Tests | `GuardedLifecycleTest` (4): all 361 pairs of states agree between program and database; direct writes, missing conditions, a foreign person, an undecided review and another company are refused |
+| Going live | Start the new program right after V45; the earlier one can then read but not change these |
+
 ### P1, part 1: the model of a customer's environment
 
 | Item | Result |
@@ -115,7 +124,7 @@
 | Result | Target diagram reconciled with the approved decisions (`architecture/TARGET_ARCHITECTURE.svg`, original kept); 113 elements in `review/ARCHITECTURE_CONFORMANCE_MATRIX.csv`; `make docs-check` compares them with files, requirements and backlog |
 | Review | Codex checked every row; its disputes were corrected (5 elements verified instead of 13; backlog item A5) |
 | Merged | PR #108, 2026-12-30, merge `129ab32` |
-| Open | Approval of the reconciled diagram; five deviations without approval: Z1, Z2, Z3, Z5, Z7 (A1 closed the sixth) |
+| Open | Approval of the reconciled diagram; four deviations without approval: Z1, Z2, Z3, Z5 (A1 and P1 closed two) |
 
 ### A2 — small gaps found by the coverage assessment
 

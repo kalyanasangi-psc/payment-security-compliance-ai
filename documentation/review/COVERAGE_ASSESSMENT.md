@@ -12,13 +12,13 @@
 
 - **The product works from start to end on one computer, with invented standards.** `make local-check` passed on this version with 233 checks.
 - **It cannot be sold yet.** Three things are missing: real standards, a hosted installation, and several functions a pilot customer needs.
-- **Of the 193 functional requirements, 83 are met locally, 90 partly, 18 not at all.** One needs AWS and one is blocked by usage rights.
+- **Of the 193 functional requirements, 84 are met locally, 89 partly, 18 not at all.** One needs AWS and one is blocked by usage rights.
 - **The real AI judged 45 of 45 invented examples correctly** and followed none of 6 hidden instructions. The examples are short and our own. Qualified reviewers have not checked them, so this does not release the AI.
 - **What is left is about 92–146 pull requests.** That is about 270–440 hours at the pace so far, without waiting times. Licences, reviewers, AWS and independent tests set the calendar, not the programming.
 
 | | Met locally | Partly | Not built | Not measured | Needs AWS | Blocked outside | Total |
 |---|---|---|---|---|---|---|---|
-| Functional requirements | 83 | 90 | 18 | — | 1 | 1 | 193 |
+| Functional requirements | 84 | 89 | 18 | — | 1 | 1 | 193 |
 | Non-functional requirements | 9 | 33 | 7 | 17 | 3 | 4 | 73 |
 | Release gates | 5 | 11 | 1 | 1 | 1 | 9 | 28 |
 
@@ -34,7 +34,7 @@
 | 6 Knowledge and rules | 14 | 8 | 0 |
 | 7 Evidence collection | 3 | 6 | 5 |
 | 8 Security testing | 5 | 12 | 2 |
-| 9 Security and guardrails | 20 | 18 | 1 |
+| 9 Security and guardrails | 21 | 17 | 1 |
 | 10 Portals and commerce | 7 | 9 | 1 |
 | 11 Reports and continuous compliance | 4 | 5 | 1 |
 | 12 Data and APIs, 15 Release gates | 4 | 2 | 0 |
@@ -202,7 +202,7 @@ The virus scanner, text recognition, the PDF and Office reader, the search, Post
 | Z4 | A1 changes the shared API and a database rule | **Approved** 2026-12-30 with six conditions; done |
 | Z5 | The HLD plans the testing service in Java; it is written in Python | Correct the HLD |
 | Z6 | FRS, NFRS, PRD and HLD still say "draft", although their approval was recorded on 2026-11-30 | Correct the headers |
-| Z7 | Changes of the lifecycle and of the scope have their own checks and do not go through the transition service, as ADR-0025 and FR-GRD-06 say (found by Codex) | **Decided 2027-01-01:** resolve before any step starts by itself; they are moved in P1 |
+| Z7 | Changes of the lifecycle and of the scope have their own checks and do not go through the transition service, as ADR-0025 and FR-GRD-06 say (found by Codex) | **Resolved 2027-01-01** in P1 (V45, ADR-0025 amendment 8) |
 
 ## 9. Ready for the acceptance test
 
