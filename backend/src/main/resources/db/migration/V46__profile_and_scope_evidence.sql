@@ -130,7 +130,9 @@ BEGIN
   END IF;
   IF v_actor IS NULL OR (p_approve AND (v_actor = v_row.proposed_by OR EXISTS (SELECT 1 FROM scope_decision_evidence x
       WHERE x.tenant_id = v_tenant AND x.scope_decision_id = p_id
-        AND (x.added_by = v_actor OR contributed_evidence(v_tenant, x.evidence_version_id, v_actor))))) THEN
+        AND (x.added_by = v_actor OR contributed_evidence(v_tenant, x.evidence_version_id, v_actor)
+          OR EXISTS (SELECT 1 FROM evidence_share s WHERE s.tenant_id = v_tenant AND s.version_id = x.version_id
+            AND s.evidence_version_id = x.evidence_version_id AND v_actor IN (s.offered_by, s.decided_by)))))) THEN
     RAISE EXCEPTION 'psc:sod_violation';
   END IF;
   IF NOT EXISTS (SELECT 1 FROM review_task r WHERE r.tenant_id = v_tenant AND r.id = p_review AND r.status = 'decided'

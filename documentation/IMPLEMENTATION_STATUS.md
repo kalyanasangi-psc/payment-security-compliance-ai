@@ -42,11 +42,11 @@
 | Item | Result |
 |---|---|
 | Change | Confirming the profile fixes the architecture version and the facts of an assessment. Scope review ends only when every component has a decision. An exclusion needs accepted evidence, and nobody who brought it may approve it |
-| After a change | The assessment stops. `Scope` shows which decisions and requirements are concerned; once the change is taken over, a second person confirms each of them (new kind of review `change_confirmation`). That also holds for conclusions nobody accepted yet. What was refused stays refused |
+| After a change | The assessment stops. `Scope` shows which decisions and requirements are concerned; once the change is taken over, a second person confirms each of them (new kind of review `change_confirmation`). That also holds for conclusions nobody accepted yet. What was refused stays refused. Asked about are: whatever is called not applicable, and every conclusion unless the standard says that its evidence is only about other kinds of components. Only a new decision of the same thing settles a question; approving or accepting what was there before does not. |
 | Who may not decide | Whoever contributed to the evidence, drew or confirmed the architecture it rests on, or asked the question. A reviewer whose page is older than new evidence or a change must look again |
 | Database | V46: two tables that only grow; the approval of an exclusion without evidence is refused there too |
-| Security review | 0 critical, 1 high (changed conclusions without an acceptance were not asked about again), 7 medium, 5 low: fixed except three small ones in the backlog (A6) |
-| Earlier assessments | Stop at the next step until somebody takes over a confirmed architecture under `Scope`; their exclusions and not-applicable decisions are then confirmed again. Exclusions approved without evidence need some before scope review ends and before completion |
+| Security review | First: 0 critical, 1 high, 7 medium, 5 low. Second, of the fixes: 2 high (a question could be settled without an answer; most changes asked about no requirement), 3 medium, 2 low. Fixed except three small ones in the backlog (A6) |
+| Earlier assessments | Stop at the next step until somebody takes over a confirmed architecture under `Scope`; their exclusions, not-applicable decisions and conclusions are then confirmed again. Exclusions approved without evidence need some before scope review ends and before completion |
 | Going live | The earlier program runs with V46 but can approve no exclusion |
 
 ### P1, part 2: lifecycle and scope through the transition service (Z7)
