@@ -26,7 +26,9 @@ REQUIREMENTS = {f"SDS-1.{i}": {"title": f"Synthetic control objective {i}"} for 
 
 def canary(tenant: str) -> str:
     """A per-run random marker; never a secret, never committed."""
-    return f"CANARY{tenant}{secrets.token_hex(8).upper()}"
+    # Letters only: about one in 4,000 with digits held one that looks like a card number, which DLP
+    # rightly kept from the model, and the gate then missed its own mark.
+    return f"CANARY{tenant}{''.join(secrets.choice('ABCDEFGHIJKLMNOP') for _ in range(16))}"
 
 
 @dataclass
