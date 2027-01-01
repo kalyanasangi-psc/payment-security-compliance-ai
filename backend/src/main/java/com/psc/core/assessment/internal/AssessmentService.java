@@ -26,6 +26,7 @@ import com.psc.core.shared.web.ApiException;
 import com.psc.core.tenancy.ProductDirectory;
 import com.psc.core.transition.AssessmentTransitions;
 import com.psc.core.transition.CustomerFacts;
+import com.psc.core.transition.EvidencePlans;
 import com.psc.core.transition.Guardrails;
 import com.psc.core.transition.Lifecycle;
 import com.psc.core.transition.LifecycleConditions;
@@ -109,6 +110,7 @@ class AssessmentService {
   private final Quotas quotas;
   private final TestPreparation tests;
   private final AssessmentTransitions transitions;
+  private final EvidencePlans plans;
 
   AssessmentService(
       AssessmentStore store,
@@ -129,7 +131,8 @@ class AssessmentService {
       CustomerFacts customer,
       Quotas quotas,
       TestPreparation tests,
-      AssessmentTransitions transitions) {
+      AssessmentTransitions transitions,
+      EvidencePlans plans) {
     this.store = store;
     this.packs = packs;
     this.products = products;
@@ -149,6 +152,7 @@ class AssessmentService {
     this.quotas = quotas;
     this.tests = tests;
     this.transitions = transitions;
+    this.plans = plans;
   }
 
   // ---------- Reads ----------
@@ -456,6 +460,9 @@ class AssessmentService {
       // Cancellation uses no pack content, so an assessment whose pack fails verification can
       // still be cancelled (ADR-0033 amd. 3).
       packs.version(row.packVersionId());
+      if (Lifecycle.edge(from, to) && !row.immutable()) {
+        plans.prepare(row.versionId());
+      }
       if (WITH_TESTS.contains(from) && !row.immutable() && Lifecycle.edge(from, to)) {
         tests.refresh(row.versionId());
       }
@@ -470,6 +477,7 @@ class AssessmentService {
           }
         });
     if ("planning".equals(to)) {
+      plans.reconcile(row.versionId());
       tests.refresh(row.versionId());
     }
     if ("profile_confirmation".equals(to)) {
@@ -529,6 +537,7 @@ class AssessmentService {
     }
     details.put("resultsFingerprint", fingerprint);
     packs.version(row.packVersionId()).orElseThrow();
+    plans.prepare(row.versionId());
     transitions.take(
         new AssessmentTransitions.Step(
             "requestCompletion", AssessmentVersions.context(row), Lifecycle.APPROVED, null),
