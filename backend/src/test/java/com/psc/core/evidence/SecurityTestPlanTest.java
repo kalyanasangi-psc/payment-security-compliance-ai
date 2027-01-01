@@ -311,6 +311,8 @@ class SecurityTestPlanTest extends SecurityTestFlow {
             AssessmentWorld.scope(world.manager, assessment, "marketing-site", "out", why));
     move(world.manager, assessment, "scope_review");
     ok(decide(world.assessor, out.path("reviewId").asString(), "approve"));
+    AssessmentWorld.created(
+        AssessmentWorld.scope(world.manager, assessment, "payment-api", "in", why));
     move(world.manager, assessment, "applicability");
     ok(propose(world.manager, assessment, "SDS-1.1", "applicability", "applicable", why));
     JsonNode na =
@@ -584,6 +586,14 @@ class SecurityTestPlanTest extends SecurityTestFlow {
   void completingLooksAtTheTestsAgainAndEndsThePermission() {
     JsonNode plan = approved();
     String unread = "{\"despiteUnreadEvidence\":true}";
+    withoutTriggers(
+        "assessment_version",
+        "UPDATE psc.assessment_version SET lifecycle_state = 'scoping' WHERE assessment_id ="
+            + " ?::uuid",
+        assessment);
+    AssessmentWorld.created(
+        AssessmentWorld.scope(
+            world.manager, assessment, "payment-api", "in", "It stores the demo data"));
     inFinalReview("not_required");
     world.updateProfile(assessment);
     assertThat(code(AssessmentWorld.complete(world.manager, assessment, unread), 409))

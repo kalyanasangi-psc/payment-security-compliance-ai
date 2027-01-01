@@ -230,6 +230,7 @@ class AssessmentWorkViewsTest extends IntegrationTest {
     assertThat(decided.path("comment").asString()).isEqualTo("Reviewed");
     assertThat(decided.path("decidedBy").asString()).isEqualTo(email(world.assessor));
 
+    created(scope(world.manager, id, "payment-api", "in", "It stores the demo data"));
     move(world.manager, id, "applicability");
     String pending =
         ok(propose(world.manager, id, "SDS-1.2", "applicability", "not_applicable", REASON))
@@ -431,6 +432,7 @@ class AssessmentWorkViewsTest extends IntegrationTest {
                             exclusion,
                             bound(etag, body)))));
     assertThat(decide(world.assessor, exclusion, "approve").statusCode()).isEqualTo(200);
+    created(scope(world.manager, id, "payment-api", "in", "It stores the demo data"));
     move(world.manager, id, "applicability");
     refused(propose(world.manager, id, "SDS-1.1", "applicability", "applicable", card));
     for (String table :

@@ -871,7 +871,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** @description Attach accepted evidence to a decision that leaves a component out of scope (FR-SCOPE-02). Without evidence that counts an exclusion cannot be approved (422 SCOPE_EVIDENCE_MISSING on decideReview). On an approved exclusion a second person confirms the decision again. */
+        /** @description Attach accepted evidence to a decision that leaves a component out of scope (FR-SCOPE-02). Without evidence that counts an exclusion cannot be approved (422 SCOPE_EVIDENCE_MISSING on decideReview). On an approved exclusion a second person confirms the decision again; evidence that is attached already changes nothing. 409 SCOPE_EXCLUSION_REFUSED if a second person said that the exclusion no longer holds. */
         post: operations["addScopeEvidence"];
         delete?: never;
         options?: never;
@@ -3360,9 +3360,9 @@ export interface components {
              * @enum {unknown}
              */
             source: "human" | "ai";
-            /** @description Components in scope that this one is connected with in the architecture of the assessment */
+            /** @description Components in scope that this one is connected with in the architecture of the assessment; empty for roles that may not read the architecture */
             connectedInScope?: string[];
-            /** @description Kinds of data that flow through it there */
+            /** @description Kinds of data that flow through it there; likewise */
             dataTypes?: string[];
             evidenceIds?: string[];
             approvalState: components["schemas"]["approvalStatus"];

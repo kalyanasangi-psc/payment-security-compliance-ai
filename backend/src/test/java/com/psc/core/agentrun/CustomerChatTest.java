@@ -505,6 +505,10 @@ class CustomerChatTest extends ToolListenerIntegrationTest {
 
     // An approved "not applicable" without its facts stops the assessment as well.
     decideComponent();
+    for (String component : List.of("card-db", "queue")) {
+      created(
+          AssessmentWorld.scope(world.manager, assessment, component, "in", "It stores the data"));
+    }
     AssessmentWorld.move(world.manager, assessment, "scope_review", "applicability");
     created(fact(world.manager, assessment, KEYS, null, true));
     HttpResponse<String> stopped =

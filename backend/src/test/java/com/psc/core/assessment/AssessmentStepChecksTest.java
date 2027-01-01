@@ -311,6 +311,7 @@ class AssessmentStepChecksTest extends IntegrationTest {
   @Test
   void missingFactsLeadBackToTheDiscoveryAndASecondConfirmation() {
     toScoping();
+    created(scope(world.manager, id, "payment-api", "in", "It stores the demo data"));
     String first = exclusion(REASON);
     move(world.manager, id, "scope_review");
     ok(decide(world.assessor, first, "reject", "Nobody said where the site is hosted"));
@@ -326,6 +327,6 @@ class AssessmentStepChecksTest extends IntegrationTest {
     ok(decide(world.assessor, second, "approve"));
     move(world.manager, id, "applicability");
     assertThat(visits("discovery")).isEqualTo(2);
-    assertThat(List.of(scopeHistory().split("\\|"))).hasSize(2);
+    assertThat(List.of(scopeHistory().split("\\|"))).hasSize(3);
   }
 }
