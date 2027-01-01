@@ -35,6 +35,7 @@ class LifecycleUpgradeTest {
           "assessment_version",
           "assessment_pack",
           "requirement_status",
+          "requirement_status_history",
           "lifecycle_history",
           "scope_decision",
           "review_task");
@@ -92,6 +93,26 @@ class LifecycleUpgradeTest {
         "SELECT psc.apply_lifecycle_transition('%s', 9, 'monitoring', '%s', NULL, '%s')"
             .formatted(FIRST, id(2), met("edge_allowed")),
         "psc:version_immutable");
+    // Nobody rewrites the closed ones, not even the administrator of the database.
+    try (Connection c = superuser(DB);
+        Statement s = c.createStatement()) {
+      for (String closed : List.of(FIRST, id(23))) {
+        for (String sql :
+            List.of(
+                "UPDATE psc.assessment_version SET lifecycle_state = 'scoping' WHERE id = '%s'",
+                "UPDATE psc.scope_decision SET approval_state = 'superseded' WHERE version_id = '%s'",
+                "UPDATE psc.requirement_status SET testing = 'completed' WHERE version_id = '%s'",
+                "UPDATE psc.requirement_status_history SET to_value = 'x' WHERE version_id = '%s'",
+                "UPDATE psc.lifecycle_history SET to_state = 'x' WHERE version_id = '%s'",
+                "DELETE FROM psc.lifecycle_history WHERE version_id = '%s'")) {
+          assertThatThrownBy(() -> s.execute(sql.formatted(closed)))
+              .as(sql)
+              .hasMessageContaining("psc:");
+        }
+      }
+    }
+    assertThat(rows()).hasSameSizeAs(before);
+
     // The open one names the systems it rests on (V46), and then takes its next step.
     String step =
         "SELECT psc.apply_lifecycle_transition('%s', 3, 'scope_review', '%s', NULL, '%s')"
@@ -227,6 +248,12 @@ class LifecycleUpgradeTest {
                 .formatted(TENANT, id(version), id(8))
             + " 'applicable', 'collected', 'sufficient', 'not_required', 'not_satisfied', 'none',"
             + " 'not_required')");
+    s.execute(
+        "INSERT INTO requirement_status_history (id, tenant_id, version_id, requirement_id,"
+            + " dimension, from_value, to_value, proposed_value, verdict, source, row_version)"
+            + " VALUES ('%s', '%s', '%s', 'R-1', 'finding', 'not_assessed', 'not_satisfied',"
+                .formatted(id(version + 40), TENANT, id(version))
+            + " 'not_satisfied', 'allowed', 'core', 1)");
     // A step with a condition that the database would not take today.
     s.execute(
         "INSERT INTO lifecycle_history (id, tenant_id, version_id, from_state, to_state, actor_id,"
