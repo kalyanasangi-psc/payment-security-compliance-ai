@@ -32,12 +32,39 @@ class NoPackSpecificCodeTest {
   private static final Pattern EARLIER =
       Pattern.compile("ScopeCategoryLabels\\.java$|V([1-9]|[1-3]\\d|4[01])__\\w+\\.sql$");
 
+  /** The approved architecture model (ADR-0019) lists that relationship once in each of these. */
+  private static final Pattern MODEL =
+      Pattern.compile("architecture/internal/Model\\.java$|V43__architecture_versions\\.sql$");
+
+  @Test
+  void theArchitectureModelNamesOnlyTheRelationship() throws IOException {
+    assertThat(hits(KINDS, f -> MODEL.matcher(f.toString()).find(), Path.of("src/main")))
+        .hasSize(2);
+    assertThat(
+            hits(
+                Pattern.compile("['\"]security_impacting['\"]"),
+                f -> MODEL.matcher(f.toString()).find(),
+                Path.of("src/main")))
+        .hasSize(2);
+  }
+
+  @Test
+  void theArchitectureModelNamesNoOtherKind() throws IOException {
+    assertThat(
+            hits(
+                Pattern.compile(
+                    "(?i)\\bcde\\b|cardholder|\\bconnected_to\\b|out_of_scope_candidate"),
+                f -> MODEL.matcher(f.toString()).find(),
+                Path.of("src/main")))
+        .isEmpty();
+  }
+
   @Test
   void theCommonPlatformKnowsNoKindOfComponent() throws IOException {
     assertThat(
             hits(
                 KINDS,
-                f -> !EARLIER.matcher(f.toString()).find(),
+                f -> !EARLIER.matcher(f.toString()).find() && !MODEL.matcher(f.toString()).find(),
                 Path.of("src/main"),
                 Path.of("../compliance-pack-sdk/src/main"),
                 Path.of("../frontend/src"),

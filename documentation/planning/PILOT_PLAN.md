@@ -1,0 +1,68 @@
+# Pilot-first plan
+
+| Field | Value |
+|---|---|
+| Status | **Approved 2027-01-01** by the product owner with five conditions (§2). P1 and P2 are released for implementation |
+| Backlog items | [`COVERAGE_ASSESSMENT.md`](../review/COVERAGE_ASSESSMENT.md) §7 |
+| Paused | AWS; paid AI calls |
+
+## 1. Stages and milestones
+
+**Stage 1** is a demonstration with invented data on one computer. It contains no PCI DSS content: that is blocked until usage rights (B-01) and reviewers (B-02) exist, and nothing invented is called "PCI DSS". **Stage 2** is a PCI DSS pilot with real data.
+
+| # | Milestone | Backlog | Pull requests |
+|---|---|---|---|
+| P1 | Architecture, data flows, profile, scope | B1, Z7 | 6–7 |
+| P2 | Evidence plan and coverage | B2 | 3–4 |
+| P3 | AI-led assessment | B3, A3, part of B10 | 7–9 |
+| P4 | Guided demonstration ready | A4, A6, parts of B7, B8 | 4–5 |
+| P5 | Running it for customers | B4–B6, B9, B11, rest of B7, B8 | 13–19 |
+| P6 | PCI DSS pack | F1 | 5–9 |
+| P7 | Hosting, independent tests | C, G | 21–32 |
+
+About 3 hours of Claude Code's time per pull request. At most two streams at a time: Core and portal; AI and measurement. Database changes, contract changes and full test runs happen one after another.
+
+## 2. Conditions of the approval
+
+| Condition | Where |
+|---|---|
+| An exclusion from scope rests on evidence, not only on a reason (FR-SCOPE-02) | P1 |
+| A new architecture version shows what it affects, and the affected decisions are validated again (FR-ARCH-06, FR-CONT-03) | P1 |
+| Z7 is resolved before any step starts by itself: changes of lifecycle and scope go through the transition service (ADR-0025 §2) | P1, before P3 |
+| The evidence plan follows applicability: applicable, conditional, undetermined and pending requirements are planned; an approved "not applicable" cancels its entries, a later change brings them back (ADR-0025 §7) | P2 |
+| All AI thresholds of NFR-AIQ-01 to 12 apply, and NFR-AIQ-13 is measured | P3; paid runs only after a separate approval |
+
+## 3. Exit criteria
+
+| # | P1 is finished when | State |
+|---|---|---|
+| 1 | All element types, relations, data flows and boundaries can be recorded, each with its source | In Core; screen missing |
+| 2 | A confirmed version and its profile never change; an edit makes a new version | Versions yes; profile missing |
+| 3 | Two versions can be compared; the comparison names the affected scope decisions and requirements | Comparison yes; scope decisions and requirements missing |
+| 4 | After a change, affected decisions must be confirmed again before the assessment goes on | Open |
+| 5 | The diagram is drawn from the model, can be edited, and exports as SVG, PNG and Mermaid | Open |
+| 6 | Scope review cannot end while a component has no decision | Open |
+| 7 | An exclusion without evidence or approval cannot become final | Open |
+| 8 | Lifecycle and scope changes go only through the transition service (Z7) | Open |
+| 9 | What the AI proposes counts only after a person confirmed it | Open |
+
+| # | P2 is finished when | State |
+|---|---|---|
+| 1 | Every requirement and testing procedure that is not finally excluded has plan entries with all 12 attributes, or "unknown" | Open |
+| 2 | Approving or reopening "not applicable" cancels or restores the entries | Open |
+| 3 | Interviews and observations can be recorded; the seven ways of collecting are told apart | Open |
+| 4 | Drafts are marked and never count as evidence | Open |
+| 5 | All 16 counters are shown and agree with the catalogue | Open |
+| 6 | A missing requirement or procedure is an error and blocks completion | Open |
+
+Each milestone also needs: CI green, no open critical or high finding, an independent Codex review, and a walk through the new screens.
+
+## 4. Release gates
+
+| Gate | Allows | Needs |
+|---|---|---|
+| R1 | Demonstration with invented data | P1–P4; automated parts of gates 1, 2, 3, 7, 15–21 and 28 |
+| R2 | PCI DSS pilot with real data | R1, P5–P7; all gates that apply (ADR-0027); the platform's own PCI scope; approval per pilot |
+| R3 | General sale | R2; prices and payment provider; all gates of the released scope |
+
+**Only the product owner can start:** B-01, B-02, the firms for the penetration test and the platform's PCI scope, the local acceptance test, lifting the AWS pause.

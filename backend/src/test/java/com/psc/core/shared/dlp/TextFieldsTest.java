@@ -33,7 +33,6 @@ class TextFieldsTest {
       Set.of(
           "adminApproveIntrusiveProfiles",
           "adminRequestSupportAccess",
-          "confirmProfile",
           "createSignedExport",
           "decideSupportAccess");
 
@@ -76,6 +75,13 @@ class TextFieldsTest {
         "proposeScopeDecision.componentRef",
         "proposeScopeDecision.justification",
         "decideReview.rationale");
+    tested(
+        "architecture.ArchitectureTest",
+        "textWithProhibitedDataIsRefusedAndNotStored",
+        "createArchitectureVersion.elements[].name",
+        "createArchitectureVersion.elements[].componentVersion",
+        "createArchitectureVersion.trustBoundaries[].name",
+        "confirmProfile.corrections");
     tested("evidence.StoredTextTest", "aFileNameIsKeptWithoutTheValue", "createUpload.fileName");
     tested(
         "evidence.CollectionTest",
@@ -296,7 +302,7 @@ class TextFieldsTest {
 
   /** Forms without room for a card number. Any other pattern counts as a text. */
   private static final Set<String> SAFE_FORMS =
-      Set.of("^[a-f0-9]{64}$", "^[0-9]{4}-[0-9]{2}$", "^[a-z]{2,8}$");
+      Set.of("^[a-f0-9]{64}$", "^[0-9]{4}-[0-9]{2}$", "^[a-z]{2,8}$", "^[a-z]{1,4}-[0-9]{1,5}$");
 
   private static boolean canHoldACardNumber(JsonNode s) {
     return !SAFE_FORMS.contains(s.path("pattern").asString(""));

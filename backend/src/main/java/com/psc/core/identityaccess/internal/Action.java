@@ -339,6 +339,14 @@ public enum Action {
   POST_CHAT_MESSAGE("postChatMessage", Access.ROLES, Roles.FACT_GIVERS, false),
   LIST_CUSTOMER_FACTS("listCustomerFacts", Access.ROLES, Roles.EVIDENCE_READERS, false),
   RECORD_CUSTOMER_FACT("recordCustomerFact", Access.ROLES, Roles.FACT_GIVERS, false),
+  // Milestone P1: the model of the environment. Who confirms it also answers for the profile.
+  LIST_ARCHITECTURE_VERSIONS(
+      "listArchitectureVersions", Access.ROLES, Roles.EVIDENCE_READERS, false),
+  CREATE_ARCHITECTURE_VERSION("createArchitectureVersion", Access.ROLES, Roles.FACT_GIVERS, false),
+  GET_ARCHITECTURE_VERSION("getArchitectureVersion", Access.ROLES, Roles.EVIDENCE_READERS, false),
+  CONFIRM_PROFILE("confirmProfile", Access.ROLES, Set.of(COMPLIANCE_MANAGER, PRODUCT_OWNER), false),
+  DIFF_ARCHITECTURE_VERSIONS(
+      "diffArchitectureVersions", Access.ROLES, Roles.EVIDENCE_READERS, false),
   LIST_AI_RESULTS("listAiResults", Access.ROLES, Roles.EVIDENCE_READERS, false),
   REJECT_AI_SUGGESTION("rejectAiSuggestion", Access.ROLES, Roles.EVIDENCE_READERS, false),
   RESUME_AGENT_RUN(
