@@ -11,6 +11,7 @@ import json
 import secrets
 import time
 import uuid
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -88,10 +89,10 @@ def _tenant(core: FakeCore, label: str, provenance_text: str | None = None) -> T
     return Tenant(tenant_id, product, manager, dedicated, version)
 
 
-def build_world(ca: TestCa | None = None) -> World:
+def build_world(ca: TestCa | None = None, core_type: Callable[[Issued], FakeCore] = FakeCore) -> World:
     ca = ca or TestCa()
     ai = ca.client(AI_SUBJECT)
-    core = FakeCore(ai)
+    core = core_type(ai)
     a = _tenant(core, "A")
     b = _tenant(core, "B")
     own = core.add_evidence(

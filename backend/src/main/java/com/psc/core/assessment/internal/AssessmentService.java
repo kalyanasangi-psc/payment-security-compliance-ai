@@ -93,7 +93,7 @@ class AssessmentService {
           "final_review");
 
   /** As {@code getArchitectureVersion}. */
-  private static final Set<Role> READS_ARCHITECTURE =
+  static final Set<Role> READS_ARCHITECTURE =
       Set.of(
           Role.COMPLIANCE_MANAGER,
           Role.SECURITY_MANAGER,
@@ -634,8 +634,7 @@ class AssessmentService {
     UUID assessmentId = UUID.randomUUID();
     UUID versionId = UUID.randomUUID();
     store.insertAssessment(assessmentId, productId, environmentId, name, me);
-    store.insertVersion(
-        versionId, assessmentId, 1, null, runtime, pins(runtime), null, me, pack.versionId());
+    store.insertFirstVersion(versionId, assessmentId, runtime, pins(runtime), me, pack.versionId());
     int enumerated = statuses.enumerate(versionId);
     outbox.append(
         "assessment.created", "assessment", assessmentId.toString(), List.of(versionId.toString()));
@@ -1018,8 +1017,13 @@ class AssessmentService {
 
   /** What changed since the decision, for the person who confirms it again. */
   private static void changed(ReviewTasks.Task task, List<ReviewOutcomes.Detail> details) {
-    addList(details, "changed_components", texts(task, "components"));
-    addList(details, "changed_facts", texts(task, "facts"));
+    for (String cause : List.of("components", "facts")) {
+      List<String> names = texts(task, cause);
+      if (!names.isEmpty() && !TenantContextHolder.require().hasAnyRole(READS_ARCHITECTURE)) {
+        names = List.of(Integer.toString(names.size())); // how many, not which
+      }
+      addList(details, "changed_" + cause, names);
+    }
     if (task.payload().path("evidence").asBoolean(false)) {
       details.add(new ReviewOutcomes.Detail("changed_evidence", "new_evidence"));
     }
@@ -1121,7 +1125,7 @@ class AssessmentService {
    * version and its history stay unchanged (gate 19).
    */
   @Transactional(propagation = Propagation.MANDATORY)
-  void createApprovedVersion(ReviewTasks.Task task, UUID decidedBy) {
+  void createApprovedVersion(ReviewTasks.Task task) {
     VersionRow row = store.lockCurrent(task.assessmentId()).orElseThrow(ApiException::notFound);
     if (!row.versionId().equals(task.versionId())) {
       throw ApiException.conflict("VERSION_REQUEST_STALE", "A newer version already exists");
@@ -1142,20 +1146,15 @@ class AssessmentService {
     }
     tests.close(row.versionId());
     reviews.cancelLive(row.versionId());
-    transitions.supersede(row.versionId());
     UUID versionId = UUID.randomUUID();
-    int next = row.versionNo() + 1;
-    store.insertVersion(
-        versionId,
-        row.assessmentId(),
-        next,
-        row.versionNo(),
-        runtime,
-        pins(runtime),
-        "Approved new version (review " + task.reviewId() + ")",
-        decidedBy,
-        target.versionId());
-    store.setCurrentVersion(row.assessmentId(), next);
+    int next =
+        transitions.createNext(
+            new AssessmentTransitions.NextVersion(
+                task.reviewId(),
+                versionId,
+                runtime,
+                pins(runtime),
+                "Approved new version (review " + task.reviewId() + ")"));
     statuses.enumerate(versionId);
     Remediations.Carried carried =
         remediations.carryOver(

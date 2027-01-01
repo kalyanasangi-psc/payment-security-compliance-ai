@@ -78,6 +78,31 @@ class CustomerChatTest extends ToolListenerIntegrationTest {
   @BeforeEach
   void anAssessment() {
     assessment = world.createAssessment(world.manager);
+    // The tests share the environment: each starts with the one component, and nothing proposed.
+    JsonNode newest = versions().get(0);
+    String id = newest.path("architectureVersionId").asString();
+    if (newest.path("decision").isNull()) {
+      decide(id, "{\"decision\":\"reject\",\"corrections\":\"Left over\"}");
+    }
+    JsonNode standing =
+        ok(world.manager.browser().get("/api/v1/architecture-versions/" + standing()));
+    if (standing.path("elements").size() != 1
+        || !standing.path("relationships").isEmpty()
+        || !standing.path("dataFlows").isEmpty()
+        || !standing.path("trustBoundaries").isEmpty()) {
+      world.architecture(true, AssessmentWorld.COMPONENT);
+    }
+  }
+
+  /** The newest version that a person confirmed. */
+  private String standing() {
+    return versions()
+        .valueStream()
+        .filter(v -> v.path("confirmed").asBoolean())
+        .findFirst()
+        .orElseThrow()
+        .path("architectureVersionId")
+        .asString();
   }
 
   @AfterEach
@@ -787,7 +812,7 @@ class CustomerChatTest extends ToolListenerIntegrationTest {
   }
 
   private void decide(String id, String body) {
-    ok(world.owner.browser().post("/api/v1/architecture-versions/" + id + "/confirmation", body));
+    ok(world.decideArchitecture(world.owner, id, body));
   }
 
   private String proposed(StartedRun run, Object body) {
@@ -835,8 +860,9 @@ class CustomerChatTest extends ToolListenerIntegrationTest {
             systems(List.of(versioned), List.of()),
             more(List.of(flow(said, "The database is called ledger")), List.of()),
             more(List.of(), List.of(zone(said, "The database is called ledger"))))) {
-      assertThat(code(call(run, "propose_architecture_version", wrong)))
-          .isEqualTo("NAME_NOT_FOUND");
+      HttpResponse<String> refused = call(run, "propose_architecture_version", wrong);
+      assertThat(code(refused)).isEqualTo("GUARDRAIL_REJECTED");
+      assertThat(refused.body()).contains("NAME_NOT_FOUND");
     }
     String id = proposed(run, systems(List.of(ledger), List.of(link, nobody)));
     assertThat(id).isNotNull();
@@ -850,20 +876,20 @@ class CustomerChatTest extends ToolListenerIntegrationTest {
     JsonNode model = ok(world.manager.browser().get("/api/v1/architecture-versions/" + id));
     OpenApiSchemas.assertValidResponse("getArchitectureVersion", "200", model);
     assertThat(model.path("relationships")).hasSize(1); // the vault is no component
-    JsonNode fact = model.path("elements").get(1).path("facts").get(0);
+    JsonNode fact = model.path("elements").get(0).path("facts").get(0); // by name
     assertThat(fact.path("label").asString()).isEqualTo("ai_inference");
     assertThat(fact.path("sources").get(0).path("ref").asString())
         .isEqualTo(run.runId().toString());
     assertThat(fact.path("sources").get(1).path("ref").asString()).isEqualTo(said);
-    assertThat(model.path("elements").get(0).path("facts").get(0).path("label").asString())
+    assertThat(model.path("elements").get(1).path("facts").get(0).path("label").asString())
         .isEqualTo("customer_declaration");
 
     // One proposal at a time, and never again what a person rejected.
     Map<String, Object> zone =
         component("ledger two", quoted(said, "The database is called ledger"));
     assertThat(proposed(run, systems(List.of(ledger), List.of()))).isNull();
-    assertThat(code(call(run, "propose_architecture_version", systems(List.of(zone), List.of()))))
-        .isEqualTo("NAME_NOT_FOUND");
+    assertThat(call(run, "propose_architecture_version", systems(List.of(zone), List.of())).body())
+        .contains("NAME_NOT_FOUND");
     decide(id, "{\"decision\":\"reject\",\"corrections\":\"There is no ledger\"}");
     assertThat(proposed(run, systems(List.of(ledger), List.of(link)))).isNull();
     assertThat(versions()).hasSize(before + 1);
@@ -874,7 +900,7 @@ class CustomerChatTest extends ToolListenerIntegrationTest {
     String next = proposed(run, systems(List.of(orders, ledger), List.of()));
     JsonNode after = ok(world.manager.browser().get("/api/v1/architecture-versions/" + next));
     assertThat(after.path("elements").valueStream().map(e -> e.path("name").asString()))
-        .containsExactly(AssessmentWorld.COMPONENT, "orders"); // without the rejected one
+        .containsExactly("orders", AssessmentWorld.COMPONENT); // without the rejected one
 
     // A person takes it out without rejecting: that is an answer, too.
     world.architecture(true, AssessmentWorld.COMPONENT);
@@ -950,7 +976,7 @@ class CustomerChatTest extends ToolListenerIntegrationTest {
 
   @Test
   void whoSaysItStaysRightWhenPeopleAndTheAiTakeTurns() {
-    String standing = versions().get(0).path("architectureVersionId").asString();
+    String standing = standing();
     String words =
         "The database is called ledger. Tokens go from ledger to payment-api. The core zone holds"
             + " payment-api and ledger.";
@@ -1055,20 +1081,20 @@ class CustomerChatTest extends ToolListenerIntegrationTest {
     for (String[] wrong :
         new String[][] {
           {
-            "c-2",
+            "c-77",
             inferred(run.runId().toString(), UUID.randomUUID().toString()),
             "psc:architecture_source"
           },
-          {"c-2", inferred(UUID.randomUUID().toString(), said), "psc:architecture_source"},
-          {"c-2", good.replace("ai_inference\",", "verified_fact\","), "psc:architecture_source"},
+          {"c-77", inferred(UUID.randomUUID().toString(), said), "psc:architecture_source"},
+          {"c-77", good.replace("ai_inference\",", "verified_fact\","), "psc:architecture_source"},
           {"c-1", good, "psc:architecture_source"}, // would change what is there
         }) {
       assertThatThrownBy(() -> addAsAi(run.runId().toString(), previous, next, wrong[0], wrong[1]))
           .hasStackTraceContaining(wrong[2]);
     }
-    addAsAi(run.runId().toString(), previous, next, "c-2", good);
+    addAsAi(run.runId().toString(), previous, next, "c-77", good);
     AgentToolSupport.cancelIfActive(world.manager, assessment, run.runId());
-    assertThatThrownBy(() -> addAsAi(run.runId().toString(), previous, next, "c-2", good))
+    assertThatThrownBy(() -> addAsAi(run.runId().toString(), previous, next, "c-77", good))
         .hasStackTraceContaining("psc:ai_record_run");
   }
 

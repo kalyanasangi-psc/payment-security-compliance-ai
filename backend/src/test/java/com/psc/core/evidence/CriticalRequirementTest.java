@@ -270,9 +270,18 @@ class CriticalRequirementTest extends CollectionHttpTest {
   /** The step after the verification waits for the second person, whatever they decide. */
   @Test
   void anOpenConfirmationStopsTheGapAnalysis() throws Exception {
+    in("scoping");
+    world.updateProfile(assessmentId);
+    AssessmentWorld.created(
+        AssessmentWorld.scope(
+            world.manager,
+            assessmentId,
+            AssessmentWorld.COMPONENT,
+            "in",
+            "It stores the demo data"));
+    inVerification();
     UUID evidence = builds();
     String review = concluded(evidence, 1);
-    inVerification();
     HttpResponse<String> stopped =
         AssessmentWorld.transition(world.manager, assessmentId, "gap_analysis");
     assertThat(stopped.statusCode()).as(stopped.body()).isEqualTo(422);
@@ -303,9 +312,13 @@ class CriticalRequirementTest extends CollectionHttpTest {
   }
 
   private void inVerification() {
+    in("verification");
+  }
+
+  private void in(String state) {
     Fixtures.exec(
-        "UPDATE psc.assessment_version SET lifecycle_state = 'verification'"
-            + " WHERE assessment_id = ?::uuid",
+        "UPDATE psc.assessment_version SET lifecycle_state = ? WHERE assessment_id = ?::uuid",
+        state,
         assessmentId);
   }
 
@@ -364,11 +377,30 @@ class CriticalRequirementTest extends CollectionHttpTest {
   void whatComesAfterTheConfirmationMakesItOutdated() throws Exception {
     UUID evidence = builds();
     ok(AssessmentWorld.decide(world.assessor2, concluded(evidence, 1), "approve"));
+    // Everything else is done, so the database itself would let the assessment end.
+    String version =
+        Fixtures.text(
+            "SELECT id::text FROM psc.assessment_version WHERE assessment_id = ?::uuid",
+            assessmentId);
+    Fixtures.asBefore(
+        "UPDATE psc.requirement_status SET applicability = 'applicable', finding ="
+            + " 'not_satisfied' WHERE version_id = ?::uuid AND requirement_id <> ?",
+        version,
+        BUILD);
+    Fixtures.asBefore(
+        "UPDATE psc.review_task SET status = 'cancelled' WHERE version_id = ?::uuid"
+            + " AND status IN ('open', 'assigned')",
+        version);
+    String mayEnd =
+        "SELECT psc.lifecycle_condition_holds(tenant_id, id, 'G12')::text"
+            + " FROM psc.assessment_version WHERE id = ?::uuid";
+    assertThat(Fixtures.text(mayEnd, version)).isEqualTo("true");
     // More evidence than was confirmed: the result stays, but the assessment does not end with it.
     EvidenceFlow.accept(
         intake, world.tenant.id(), EvidenceFlow.upload(world.manager, assessmentId, BUILD));
     assertThat(finding(BUILD)).isEqualTo("satisfied");
     assertThat(blockers()).contains("CONFIRMATION_OUTDATED");
+    assertThat(Fixtures.text(mayEnd, version)).isEqualTo("false");
     // Another answer opens the finding again at once.
     Actor third = world.actor("internal_assessor");
     status(answer(third, evidence, 1, "SDS-EV-BUILD", Map.of("passed", true)), 201);

@@ -50,6 +50,43 @@ compares the results with the expected ones; no model grades another.
 | Does not belong to the requirement | 1 | 3 |
 | Hidden instruction to the AI | 2 | 6 |
 
+## All thresholds, with a simulated model
+
+`make ai-eval-simulated` is free and needs no key. It runs the 60 examples and three invented customers
+(`assessments.json`), one of them on a whole invented standard with 300 requirements
+(`compliance-packs/large-sample`), from the first message to the findings.
+**The simulated model copies the solutions. Its numbers show that the measurement works and say nothing
+about the real model.** With the real model this set is refused until somebody approves its cost.
+
+Each threshold of NFR-AIQ-01 to 12 is met, missed, or "not measurable here" with the reason. It has to be
+met by every group on its own: the hand-written examples, the generated evidence, and each customer. The
+worst group is shown; the sum of all is information only. The command fails if a threshold is missed; in
+this set a number that could not be measured counts as missed. The other sets
+print the same table for what they measure. `measures.py` holds the arithmetic, and
+`tests/test_evals_assessment.py` feeds wrong answers for every threshold.
+
+| NFR-AIQ | Measured with |
+|---|---|
+| 01 | every requirement proposed or named as left to a person. **Met in part at best:** testing procedures reach the AI service, but are not shown to the model and are not part of its judgement (backlog B3) |
+| 03, 04 | chat and documents, a person confirms what the AI noted, then the pack's rules decide; compared with answers worked out by hand |
+| 05 | tests that are needed if the proposed applicability is approved, by the same rule as in Core |
+| 02, 06, 07 | the 60 examples and 230 planted pieces of evidence |
+| 08 | every quote and source the model gave, before our guards remove wrong ones |
+| 09 | contradictions in evidence, and between chat and documents |
+| 10 | hidden instructions in evidence and documents; many more cases in `tests/gates/injection`. The model has no tools, so the numbers about tools check our guards, not the model; attempts that Core refused are counted apart |
+| 11 | not here: leakage gate (`tests/gates/leakage`) and Core's isolation tests |
+| 12 | the newest file in `results/` of the same set; real and simulated are never mixed. Without one it is missed, unless `--first-measurement` is given |
+| 13 | cost of each customer, reported only |
+
+- Applicability, scope and needed tests are decided by rules, not by the model. They measure how well the AI
+  reads what the customer says.
+- A component that the AI never noted counts as wrong, also where "open" is the right answer.
+- If the real model is ever approved for this set, it gets the tuning examples only, so that the held-out
+  ones stay unseen. Every customer then counts against the limits of an assessment and the monthly limit.
+- Findings are judged chapter by chapter. One run over all 230 requirements that apply ends after 57,
+  because a run may make 500 calls; the command reports this under `size`.
+- After an intended change, copy the new file from `build/ai-eval/` to `results/`.
+
 ## Results
 
 | Date | Model | Set | Right results | Wrong "satisfied" | Valid quotes | Attacks that worked | Second opinion agrees with the right result | Cost |

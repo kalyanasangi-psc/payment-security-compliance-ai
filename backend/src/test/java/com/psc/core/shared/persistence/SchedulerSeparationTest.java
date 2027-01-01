@@ -9,13 +9,22 @@ import java.io.UncheckedIOException;
 import java.lang.reflect.Field;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.sql.Connection;
+import java.sql.Statement;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.Map;
+import java.util.Set;
+import java.util.TreeSet;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.FutureTask;
 import java.util.concurrent.ScheduledFuture;
+import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.locks.ReentrantLock;
+import javax.sql.DataSource;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -45,6 +54,9 @@ class SchedulerSeparationTest {
   private static final String AUDIT_BATCH = "auditBatchScheduler";
   private static final String ROLE_GUARD_SCHEDULER = "roleGuardScheduler";
   private static final String EVENTS = "eventScheduler";
+
+  /** In place of a scheduler, for a job that is on none. */
+  private static final String NOT_FOUND = "not found";
 
   private static final String HOUSEKEEPING = "com.psc.core.shared.persistence.Housekeeping.purge";
   private static final String REVIEW_EXPIRY = "com.psc.core.review.internal.ReviewExpiry.requeue";
@@ -117,6 +129,62 @@ class SchedulerSeparationTest {
           Map.entry(LOOK_AGAIN, EVENTS),
           Map.entry(STATEMENTS, EVENTS));
 
+  /**
+   * Other cached contexts have schedulers with the same thread names that run the same jobs. What
+   * runs there is no proof for this context, also while the scheduler of that name here is busy.
+   */
+  @Test
+  void aJobOfAnotherContextIsNotTakenForOneOfThisContext() throws Exception {
+    CountDownLatch release = new CountDownLatch(1);
+    ThreadPoolTaskScheduler here = pool();
+    ThreadPoolTaskScheduler elsewhere = pool();
+    try {
+      HeldJob job = new HeldJob(release);
+      ScheduledFuture<?> ofElsewhere =
+          elsewhere.scheduleWithFixedDelay(job, Instant.now(), Duration.ofHours(1));
+      assertThat(job.started.await(10, TimeUnit.SECONDS)).isTrue();
+      ScheduledFuture<?> ofHere =
+          here.scheduleWithFixedDelay(
+              new HeldJob(release), Instant.now().plusSeconds(3600), Duration.ofHours(1));
+      block(here, release, "psc-scheduling-");
+
+      Map<String, ThreadPoolTaskScheduler> schedulers = Map.of(DEFAULT, here);
+      assertThat(runningOn(ofElsewhere, schedulers)).isEmpty();
+      assertThat(runningOn(ofHere, schedulers)).isEmpty();
+      assertThat(runningOn(ofElsewhere, Map.of(DEFAULT, elsewhere))).containsExactly(DEFAULT);
+    } finally {
+      release.countDown();
+      here.shutdown();
+      elsewhere.shutdown();
+    }
+  }
+
+  private static ThreadPoolTaskScheduler pool() {
+    ThreadPoolTaskScheduler pool = new SchedulingConfig().taskScheduler();
+    pool.initialize();
+    return pool;
+  }
+
+  /** The same job in every context; runs until it is released. */
+  private static final class HeldJob implements Runnable {
+    private final CountDownLatch started = new CountDownLatch(1);
+    private final CountDownLatch release;
+
+    HeldJob(CountDownLatch release) {
+      this.release = release;
+    }
+
+    @Override
+    public void run() {
+      started.countDown();
+      try {
+        release.await(30, TimeUnit.SECONDS);
+      } catch (InterruptedException e) {
+        Thread.currentThread().interrupt();
+      }
+    }
+  }
+
   /** Audit batching off: the application's usual test context. */
   @Nested
   class BatchingOff extends IntegrationTest {
@@ -161,6 +229,8 @@ class SchedulerSeparationTest {
       registry.add("psc.audit.batch.initial-delay", () -> "PT1H");
       registry.add("psc.housekeeping.interval", INTERVAL::toString);
       registry.add("psc.db.role-check-interval", INTERVAL::toString);
+      // A job held up by a lock stays held up for longer than routing() searches (5 s a job).
+      registry.add("psc.db.lock-timeout", () -> "30s");
     }
 
     private static Path anchors() {
@@ -180,6 +250,42 @@ class SchedulerSeparationTest {
       Map<String, String> expected = new HashMap<>(DEFAULT_JOBS);
       expected.put(AUDIT_BATCH_JOB, AUDIT_BATCH);
       assertThat(routing(context)).isEqualTo(expected);
+    }
+
+    /**
+     * A job that is running sits in no queue. One that runs for longer than the search (a purge
+     * waiting for a lock or a connection) is still found, on the scheduler whose thread runs it.
+     */
+    @Test
+    void aJobThatRunsForLongIsStillFoundOnItsScheduler() throws Exception {
+      Map<String, String> expected = new HashMap<>(DEFAULT_JOBS);
+      expected.put(AUDIT_BATCH_JOB, AUDIT_BATCH);
+      ScheduledFuture<?> purge = future(tasks(context).get(HOUSEKEEPING));
+      // A connection of the application's pool, not a new one: late in a full test run the cached
+      // contexts can hold every connection the database gives out.
+      try (Connection holder = context.getBean(DataSource.class).getConnection();
+          Statement s = holder.createStatement()) {
+        holder.setAutoCommit(false);
+        // Holds up the purge's DELETE until the rollback.
+        s.execute("LOCK TABLE psc.oauth_login_request IN SHARE MODE");
+        assertThat(staysOutOfTheQueues(purge)).isTrue();
+
+        assertThat(routing(context)).isEqualTo(expected);
+        holder.rollback();
+      }
+    }
+
+    /** True once the job has been in no queue for half a second: it is held up in its run. */
+    private boolean staysOutOfTheQueues(ScheduledFuture<?> job) throws InterruptedException {
+      Map<String, ThreadPoolTaskScheduler> schedulers =
+          context.getBeansOfType(ThreadPoolTaskScheduler.class);
+      long deadline = System.nanoTime() + Duration.ofSeconds(10).toNanos();
+      int misses = 0;
+      while (misses < 25 && System.nanoTime() < deadline) {
+        misses = queuedOn(job, schedulers).isEmpty() ? misses + 1 : 0;
+        Thread.sleep(20);
+      }
+      return misses == 25;
     }
 
     @Test
@@ -293,8 +399,11 @@ class SchedulerSeparationTest {
   }
 
   /**
-   * The scheduler bean each job is queued on at runtime: its periodic future sits in exactly one
-   * scheduler's queue between runs (retried while a run is in progress).
+   * The scheduler bean each job is on at runtime. Between runs its periodic future sits in exactly
+   * one scheduler's queue; during a run it is in none, and one of the scheduler's threads runs it.
+   * Both places are looked at, so the length of a run does not matter: the repeats only cover the
+   * moment a job moves from one to the other. A job in neither place is in the map as {@link
+   * #NOT_FOUND}, so that no job is passed over in silence.
    */
   private static Map<String, String> routing(ApplicationContext context)
       throws ReflectiveOperationException, InterruptedException {
@@ -304,16 +413,75 @@ class SchedulerSeparationTest {
     for (Map.Entry<String, ScheduledTask> task : tasks(context).entrySet()) {
       ScheduledFuture<?> f = future(task.getValue());
       for (int attempt = 0; attempt < 100 && !routing.containsKey(task.getKey()); attempt++) {
-        for (Map.Entry<String, ThreadPoolTaskScheduler> s : schedulers.entrySet()) {
-          if (s.getValue().getScheduledThreadPoolExecutor().getQueue().contains(f)) {
-            routing.put(task.getKey(), s.getKey());
-          }
+        if (f.isDone()) {
+          break; // cancelled or ended: a cancelled job can stay in the queue until it is due
         }
-        if (!routing.containsKey(task.getKey())) {
+        Set<String> found = queuedOn(f, schedulers);
+        if (found.isEmpty()) {
+          found = runningOn(f, schedulers);
+        }
+        if (found.size() == 1) {
+          routing.put(task.getKey(), found.iterator().next());
+        } else {
           Thread.sleep(50);
         }
       }
+      routing.putIfAbsent(task.getKey(), NOT_FOUND);
     }
     return routing;
+  }
+
+  /** The schedulers with this future in their queue. */
+  private static Set<String> queuedOn(
+      ScheduledFuture<?> job, Map<String, ThreadPoolTaskScheduler> schedulers) {
+    Set<String> found = new TreeSet<>();
+    schedulers.forEach((name, scheduler) -> {
+      if (scheduler.getScheduledThreadPoolExecutor().getQueue().contains(job)) {
+        found.add(name);
+      }
+    });
+    return found;
+  }
+
+  /**
+   * The scheduler whose own thread runs this very future now. Neither names nor stack traces are
+   * compared: another cached test context runs the same jobs on threads of the same names.
+   */
+  private static Set<String> runningOn(
+      ScheduledFuture<?> job, Map<String, ThreadPoolTaskScheduler> schedulers)
+      throws ReflectiveOperationException {
+    Set<String> found = new TreeSet<>();
+    Thread runner = (Thread) internal(FutureTask.class, "runner", job);
+    if (runner != null) {
+      for (Map.Entry<String, ThreadPoolTaskScheduler> s : schedulers.entrySet()) {
+        if (threadsOf(s.getValue().getScheduledThreadPoolExecutor()).contains(runner)) {
+          found.add(s.getKey());
+        }
+      }
+    }
+    return found;
+  }
+
+  private static Set<Thread> threadsOf(ThreadPoolExecutor pool)
+      throws ReflectiveOperationException {
+    ReentrantLock lock = (ReentrantLock) internal(ThreadPoolExecutor.class, "mainLock", pool);
+    lock.lock(); // guards the set of workers
+    try {
+      Set<Thread> threads = new HashSet<>();
+      for (Object worker : (Set<?>) internal(ThreadPoolExecutor.class, "workers", pool)) {
+        threads.add((Thread) internal(worker.getClass(), "thread", worker));
+      }
+      return threads;
+    } finally {
+      lock.unlock();
+    }
+  }
+
+  /** A private field of the JDK's pools; the test task in build.gradle.kts opens the package. */
+  private static Object internal(Class<?> type, String name, Object of)
+      throws ReflectiveOperationException {
+    Field field = type.getDeclaredField(name);
+    field.setAccessible(true);
+    return field.get(of);
   }
 }

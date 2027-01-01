@@ -6,6 +6,7 @@ import static com.psc.core.support.AssessmentWorld.propose;
 import static com.psc.core.support.AssessmentWorld.requirement;
 import static com.psc.core.support.AssessmentWorld.task;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.psc.core.support.AssessmentWorld;
 import com.psc.core.support.AssessmentWorld.Actor;
@@ -160,10 +161,31 @@ class ReviewMigrationIsolationTest extends IntegrationTest {
             "/api/v1/reviews/" + review + "/assignment",
             "{\"assigneeUserId\":\"" + a.userId() + "\"}",
             Map.of("If-Match", t.path("etag").asString()));
+    assertThatThrownBy(() ->
+            Fixtures.exec(
+                "SELECT set_config('app.user_id', ?, false); UPDATE psc.review_task SET status ="
+                    + " 'decided', decision = 'approve', decided_by = ?::uuid, decided_at = now()"
+                    + " WHERE id = ?::uuid",
+                world.assessor2.userId().toString(),
+                world.assessor2.userId().toString(),
+                review))
+        .hasStackTraceContaining("psc:review_assigned_to_other");
     Fixtures.exec(
         "UPDATE psc.review_task SET expires_at = now() - interval '1 minute',"
             + " due_at = now() - interval '1 minute' WHERE id = ?::uuid",
         review);
+    // Even before the task is back in the queue, nobody decides it on an assignment that ran out.
+    HttpResponse<String> late = decide(a, review, "approve");
+    assertThat(status(late)).isEqualTo(409);
+    assertThat(late.body()).contains("REVIEW_ASSIGNMENT_EXPIRED");
+    assertThatThrownBy(() ->
+            Fixtures.exec(
+                "SELECT set_config('app.user_id', ?, false); UPDATE psc.review_task SET status ="
+                    + " 'decided', decision = 'approve', decided_by = assignee_id, decided_at ="
+                    + " now() WHERE id = ?::uuid",
+                a.userId().toString(),
+                review))
+        .hasStackTraceContaining("psc:review_assignment_expired");
     assertThat(Fixtures.count("SELECT psc.requeue_expired_review_tasks(100)")).isPositive();
     JsonNode requeued = task(world.assessor2, review);
     assertThat(requeued).isNotNull();

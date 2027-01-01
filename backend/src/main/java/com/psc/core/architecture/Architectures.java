@@ -50,6 +50,9 @@ public interface Architectures {
 
   Difference difference(UUID before, UUID after);
 
+  /** All kinds of components an architecture can have. */
+  Set<String> componentTypes();
+
   /**
    * Who answers for what a version says of a component: whoever recorded it, its connections, flows
    * and boundaries, and whoever saved or confirmed the version.

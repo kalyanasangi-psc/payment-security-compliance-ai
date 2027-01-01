@@ -3,6 +3,8 @@ package com.psc.core.transition.internal.persistence;
 import com.psc.core.shared.persistence.DatabaseRefusals;
 import com.psc.core.shared.persistence.TenantJdbc;
 import com.psc.core.shared.web.ApiException;
+import com.psc.core.transition.AssessmentTransitions;
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -16,12 +18,19 @@ import org.springframework.stereotype.Component;
 @Component
 public class AssessmentStateStore {
 
-  /** A scope decision in force. */
+  /** A scope decision in force. The AI replaces none that a person made or decided on. */
   public record ScopeRow(
-      UUID id, UUID versionId, String component, String source, String approvalState) {}
+      UUID id,
+      UUID versionId,
+      String component,
+      String source,
+      String approvalState,
+      boolean humanOwned) {}
 
   private static final String SCOPE =
-      "SELECT id, version_id, component_ref AS component, source, approval_state FROM scope_decision";
+      "SELECT id, version_id, component_ref AS component, source, approval_state, (source <> 'ai'"
+          + " OR person_decided OR approval_state IN ('accepted', 'rejected')) AS human_owned"
+          + " FROM scope_decision";
 
   private final TenantJdbc jdbc;
 
@@ -50,11 +59,15 @@ public class AssessmentStateStore {
             .single());
   }
 
-  public void supersede(UUID versionId) {
-    guarded(() ->
-        jdbc.sql("SELECT supersede_assessment_version(:v)")
-            .param("v", versionId)
-            .query((rs, n) -> true)
+  public int createNext(AssessmentTransitions.NextVersion next) {
+    return guarded(() ->
+        jdbc.sql("SELECT create_next_assessment_version(:r, :id, :rt, CAST(:p AS jsonb), :why)")
+            .param("r", next.reviewId())
+            .param("id", next.newVersionId())
+            .param("rt", next.rulesRuntime())
+            .param("p", next.pinsJson())
+            .param("why", next.reason())
+            .query(Integer.class)
             .single());
   }
 
@@ -66,15 +79,36 @@ public class AssessmentStateStore {
         .list();
   }
 
-  /** The decision in force for a component, locked until the transaction ends. */
-  public Optional<ScopeRow> lockLive(UUID versionId, String component) {
+  /** One proposal at a time per version; the database function takes the same lock. */
+  public void lockScope(UUID versionId) {
+    jdbc.sql("SELECT pg_advisory_xact_lock(hashtextextended('psc:scope:' || :v, 0))")
+        .param("v", versionId.toString())
+        .query(rs -> {});
+  }
+
+  /**
+   * The decisions in force for a component, locked until the transaction ends: one, or several
+   * whose names differ in capitals only (possible before V45), the one of exactly this name first.
+   */
+  public List<ScopeRow> lockLive(UUID versionId, String component) {
     return jdbc.sql(
             SCOPE
-                + " WHERE version_id = :v AND component_ref = :c AND approval_state <> 'superseded'"
-                + " FOR UPDATE")
+                + " WHERE version_id = :v AND component_key(component_ref) = component_key(:c)"
+                + " AND approval_state <> 'superseded' ORDER BY component_ref <> :c, id FOR UPDATE")
         .param("v", versionId)
         .param("c", component)
         .query(ScopeRow.class)
+        .list();
+  }
+
+  /** The one of these names that is this component, by the rule of {@link #lockLive}. */
+  public Optional<String> sameName(String component, Collection<String> names) {
+    return jdbc.sql(
+            "SELECT n FROM unnest(CAST(:names AS text[])) n WHERE component_key(n) = component_key(:c)"
+                + " ORDER BY n <> :c, n LIMIT 1")
+        .param("names", names.toArray(String[]::new))
+        .param("c", component)
+        .query(String.class)
         .optional();
   }
 
@@ -147,6 +181,19 @@ public class AssessmentStateStore {
                 "The assessment has changed");
         case "lifecycle_state" ->
             ApiException.conflict("LIFECYCLE_STATE", "The assessment is at another step by now");
+        case "lifecycle_condition_false" ->
+            ApiException.conflict(
+                "LIFECYCLE_CONDITION_CHANGED",
+                "A condition of this step does not hold any more; look again");
+        case "version_request_stale" ->
+            ApiException.conflict("VERSION_REQUEST_STALE", "A newer version already exists");
+        case "pack_version_not_usable" ->
+            ApiException.conflict(
+                "PACK_VERSION_NOT_USABLE", "The target pack version is no longer usable");
+        case "scope_review_open" ->
+            ApiException.conflict(
+                "SCOPE_REVIEW_OPEN",
+                "The review of the earlier decision is still open; look again");
         case "scope_decision_human_owned" ->
             ApiException.conflict(
                 "SCOPE_DECISION_HUMAN_OWNED",

@@ -7,6 +7,7 @@ import com.psc.core.assessment.internal.persistence.AssessmentStore.VersionRow;
 import com.psc.core.packregistry.PackCatalogue;
 import com.psc.core.review.ReviewKind;
 import com.psc.core.review.ReviewTasks;
+import com.psc.core.shared.security.TenantContextHolder;
 import com.psc.core.transition.EvidencePlans;
 import com.psc.core.transition.Guardrails;
 import com.psc.core.transition.Lifecycle;
@@ -97,7 +98,7 @@ class LifecyclePredicates implements LifecycleConditions {
       results.add(profileCurrent(version));
       results.add(changesConfirmed(version));
       // A component that a later architecture adds needs a decision too.
-      if (!DECIDING.contains(from) && profiles.architecture(version.versionId()).isPresent()) {
+      if (!DECIDING.contains(from)) {
         results.add(componentsDecided(version));
       }
     }
@@ -200,9 +201,7 @@ class LifecyclePredicates implements LifecycleConditions {
       return Condition.notMet(
           predicate, "LIFECYCLE_PROFILE_NOT_DECIDED", "The profile confirmation review is pending");
     }
-    Optional<String> decision =
-        reviews.latestDecision(
-            version.versionId(), ReviewKind.PROFILE_CONFIRMATION, version.versionId().toString());
+    Optional<String> decision = store.profileAnswer(version.versionId());
     if (decision.isPresent() && decision.get().equals(wanted)) {
       return Condition.met(predicate);
     }
@@ -272,8 +271,10 @@ class LifecyclePredicates implements LifecycleConditions {
             "components_decided",
             "LIFECYCLE_COMPONENTS_UNDECIDED",
             left.size()
-                + " component(s) without a scope decision: "
-                + named(left)
+                + " component(s) without a scope decision"
+                + (TenantContextHolder.require().hasAnyRole(AssessmentService.READS_ARCHITECTURE)
+                    ? ": " + named(left)
+                    : "")
                 + ". After scope review that needs a new version of the assessment");
   }
 
@@ -313,6 +314,38 @@ class LifecyclePredicates implements LifecycleConditions {
    * person left out must at least not be in scope by the confirmed facts.
    */
   private Condition exclusionsHold(VersionContext version) {
+    int twice = store.decidedTwice(version.versionId()).size();
+    if (twice > 0) {
+      return Condition.notMet(
+          "exclusions_supported",
+          "LIFECYCLE_SCOPE_NOT_APPROVED",
+          twice
+              + " component(s) have two decisions under names that differ in capitals only. Decide"
+              + " on them again in scoping; where an exclusion is approved already, this needs a new"
+              + " version of the assessment");
+    }
+    // In scope review, scope_approved already names those that wait or were refused.
+    long waiting =
+        store.liveScopeDecisions(version.versionId()).stream()
+            .filter(s -> Set.of("pending", "rejected").contains(s.approvalState()))
+            .count();
+    if (waiting > 0 && !"scope_review".equals(version.lifecycleState())) {
+      return Condition.notMet(
+          "exclusions_supported",
+          "LIFECYCLE_SCOPE_NOT_APPROVED",
+          waiting
+              + " exclusion(s) wait for a second person or were refused; decide the open reviews,"
+              + " or revise the exclusions in scoping");
+    }
+    long unapproved = store.exclusionsWithoutApproval(version.versionId());
+    if (unapproved > 0) {
+      return Condition.notMet(
+          "exclusions_supported",
+          "LIFECYCLE_SCOPE_NOT_APPROVED",
+          unapproved
+              + " exclusion(s) have no approval by a second person; this needs a new version of"
+              + " the assessment");
+    }
     List<ScopeRow> excluded =
         store.liveScopeDecisions(version.versionId()).stream()
             .filter(s -> "out".equals(s.decision()))
