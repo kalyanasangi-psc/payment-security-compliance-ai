@@ -18,7 +18,7 @@
 
 | | Met locally | Partly | Not built | Not measured | Needs AWS | Blocked outside | Total |
 |---|---|---|---|---|---|---|---|
-| Functional requirements | 90 | 83 | 18 | — | 1 | 1 | 193 |
+| Functional requirements | 93 | 81 | 17 | — | 1 | 1 | 193 |
 | Non-functional requirements | 9 | 34 | 6 | 17 | 3 | 4 | 73 |
 | Release gates | 5 | 11 | 1 | 1 | 1 | 9 | 28 |
 
@@ -29,8 +29,8 @@
 | Part | Met locally | Partly | Not built or blocked |
 |---|---|---|---|
 | 1 Vision, 2 Standard packs, 3 Architecture | 13 | 8 | 0 |
-| 4 Core engines | 20 | 17 | 4 |
-| 5 AI workflow | 13 | 12 | 1 |
+| 4 Core engines | 23 | 14 | 4 |
+| 5 AI workflow | 13 | 13 | 0 |
 | 6 Knowledge and rules | 14 | 8 | 0 |
 | 7 Evidence collection | 3 | 6 | 5 |
 | 8 Security testing | 5 | 12 | 2 |
@@ -43,26 +43,26 @@ Parts 13, 14 and 16–18 describe how the product is developed and have no funct
 
 ## 2. Acceptance criteria of the product
 
-Thirteen of the 29 are met locally, 14 partly, one not, one is blocked.
+Fifteen of the 29 are met locally, 12 partly, one not, one is blocked.
 
 | State | Criteria |
 |---|---|
-| **Met locally** | 02 choose standards · 05 editable architecture and data flow diagrams · 06 scope: decided per component with its data flows, exclusions with evidence and approval · 07 applicability · 16 test coverage · 18 missing evidence is not a failure · 20 repairs · 21 traceable reports (5 of 20 types) · 22 assessors review · 23 evidence for several standards · 25 old assessments keep their versions · 27 no unauthorized tools · 28 unsupported conclusions are stopped |
-| **Partly** | 01 onboarding: products yes, a new company only through an interface without screens · 03 the AI reads chat and documents and proposes the architecture, not yet measured with the real model · 04 environment profile: fixed per assessment, with the facts the standard asks for only · 08 every requirement and testing procedure is planned, but not all 16 counters are shown · 09 evidence requirements: planned per assessment with owner and component, without a screen · 10 test planning lacks fields and ignores existing reports · 11 GitHub and Jenkins only, tried on our imitations · 13 import of SARIF, Trivy and CycloneDX, and ZAP · 14, 15 tests run isolated, but only against our practice website · 17 contradictions only within one question · 19 second opinion is started by hand · 24 a new pack works, shown with invented standards only · 26 isolation is tested by us, not independently |
+| **Met locally** | 02 choose standards · 05 editable architecture and data flow diagrams · 06 scope: decided per component with its data flows, exclusions with evidence and approval · 07 applicability · 08 every requirement and testing procedure is planned and counted · 09 evidence requirements with owner and component · 16 test coverage · 18 missing evidence is not a failure · 20 repairs · 21 traceable reports (5 of 20 types) · 22 assessors review · 23 evidence for several standards · 25 old assessments keep their versions · 27 no unauthorized tools · 28 unsupported conclusions are stopped |
+| **Partly** | 01 onboarding: products yes, a new company only through an interface without screens · 03 the AI reads chat and documents and proposes the architecture, not yet measured with the real model · 04 environment profile: fixed per assessment, with the facts the standard asks for only · 10 test planning lacks fields and ignores existing reports · 11 GitHub and Jenkins only, tried on our imitations · 13 import of SARIF, Trivy and CycloneDX, and ZAP · 14, 15 tests run isolated, but only against our practice website · 17 contradictions only within one question · 19 second opinion is started by hand · 24 a new pack works, shown with invented standards only · 26 isolation is tested by us, not independently |
 | **Not met** | 12 analysis of cloud settings |
 | **Blocked** | 29 expert-reviewed regression tests (B-01, B-02) |
 
 ## 3. What is incomplete
 
 **Largest gaps in functions**
-- **Architecture.** There is no model of the customer's systems, no diagram and no fixed profile. Facts exist only as answers to questions.
+- **Architecture.** No model reads pictures of diagrams, and a change finds only the requirements whose link the pack names.
 - **AI.** 7 of the 15 planned agents have an AI step: discovery, scope, applicability, validation, verification, gaps and repairs. The last two share one step with validation. Planning, collection, cross-checking, documents, reporting and continuous compliance have none. A person starts each AI step.
 - **Payment analyzers.** None of the 16 exist.
-- **Evidence planning.** Interviews and observations cannot be recorded as such. 8 of 16 coverage counters are shown.
+- **Evidence planning.** The AI does not suggest anything for the plan and writes no drafts.
 - **Data lifecycle.** There is no signed export, no closing of a company account and no deletion of evidence after its retention period.
 - **Operators.** All operator functions work only through the interface, without screens. Support access and the list of sub-processors do not exist.
 - **Reports.** 5 of 20 types. No Word. Official result terms are in the packs but are not used.
-- **Contract.** 12 of 176 described operations have no program behind them: support access (3), signed export (2), architecture and profile (4), chat stream (2), intrusive tests (1).
+- **Contract.** 8 of 190 described operations have no program behind them: support access (3), signed export (2), chat stream (2), intrusive tests (1).
 
 **Defects found on the way**
 - ~~Scope categories of PCI DSS are fixed in the screen, the interface and the database.~~ Closed with A1: they come from the standard.
