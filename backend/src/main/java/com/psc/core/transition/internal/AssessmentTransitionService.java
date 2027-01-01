@@ -174,7 +174,7 @@ class AssessmentTransitionService implements AssessmentTransitions {
     Optional<ScopeRow> prior = inForce.stream().findFirst();
     boolean ai = proposal.agentRunId() != null;
     if (ai) {
-      requireNotHuman(version, component, proposal.agentRunId(), prior);
+      requireNotHuman(version, component, proposal.agentRunId(), inForce);
       requireRuleResult(version, component, decision);
     }
     String category = category(version, component, proposal.category(), decision, ai);
@@ -253,8 +253,8 @@ class AssessmentTransitionService implements AssessmentTransitions {
    * cancels a review a person raised (security review 1.6a H1).
    */
   private void requireNotHuman(
-      VersionContext version, String component, UUID agentRunId, Optional<ScopeRow> prior) {
-    if (prior.filter(ScopeRow::humanOwned).isPresent()) {
+      VersionContext version, String component, UUID agentRunId, List<ScopeRow> inForce) {
+    if (inForce.stream().anyMatch(ScopeRow::humanOwned)) {
       refused(
           PROPOSE,
           version.versionId(),

@@ -4,7 +4,16 @@
 -- Until now the program checked these changes itself and wrote the rows directly. From here on psc_app cannot: it calls
 -- the functions below, which check the change again and write its history with it.
 -- The earlier program can read after this migration, but not change a lifecycle or a scope decision; start the new one
--- right after it. Going back: grant INSERT and UPDATE again as in V5. No existing row changes.
+-- right after it. Going back: grant INSERT and UPDATE again as in V5.
+--
+-- Existing rows: what is over stays as it is, except that an unclosed version that is not the current one is closed. In
+-- versions that go on, a profile that waits for its confirmation and every approved exclusion are put to a person again;
+-- each company's audit trail says so. Going back does not bring these approvals back, and what the earlier program
+-- approves afterwards does not count once the functions are used again. How many there will be, as a superuser before:
+--   SELECT s.tenant_id, count(*) FROM psc.scope_decision s JOIN psc.assessment_version v ON v.id = s.version_id
+--     WHERE s.approval_state = 'accepted' AND v.immutable_at IS NULL GROUP BY 1;
+--   SELECT tenant_id, count(*) FROM psc.assessment_version
+--     WHERE lifecycle_state = 'profile_confirmation' AND immutable_at IS NULL GROUP BY 1;
 
 -- The program makes only the first version of an assessment, and it starts at the beginning and open. Every later one
 -- comes from create_next_assessment_version, which alone says which version is the current one.
@@ -33,13 +42,13 @@ END $$;
 CREATE TRIGGER assessment_change BEFORE UPDATE ON assessment
   FOR EACH ROW EXECUTE FUNCTION check_assessment_change();
 
--- Cancelled versions and those that another one followed are closed. The program always closed them; should one not be,
+-- Cancelled versions and those that are not the current one are closed. The program always closed them; should one not be,
 -- it is closed now, because all protection of the past rests on it.
 ALTER TABLE assessment_version NO FORCE ROW LEVEL SECURITY;
 UPDATE assessment_version v SET immutable_at = now(),
     closed_reason = CASE v.lifecycle_state WHEN 'cancelled' THEN 'cancelled' ELSE 'superseded' END
   WHERE v.immutable_at IS NULL AND (v.lifecycle_state = 'cancelled' OR EXISTS (SELECT 1 FROM assessment a
-    WHERE a.tenant_id = v.tenant_id AND a.id = v.assessment_id AND a.current_version_no > v.version_no));
+    WHERE a.tenant_id = v.tenant_id AND a.id = v.assessment_id AND a.current_version_no <> v.version_no));
 ALTER TABLE assessment_version FORCE ROW LEVEL SECURITY;
 ALTER TABLE assessment_version ADD CONSTRAINT assessment_version_cancelled_closed
   CHECK (lifecycle_state <> 'cancelled' OR closed_reason IS NOT NULL);
@@ -109,9 +118,36 @@ SET search_path = psc, pg_temp AS $$
 $$;
 -- Questions and answers from before do not say which round they belong to, and nothing is guessed: they get no number and
 -- do not count. Every version that waits at this step is asked anew, in the name of whoever took the step last.
-UPDATE review_task r SET status = 'cancelled', row_version = r.row_version + 1
-  FROM assessment_version v WHERE v.tenant_id = r.tenant_id AND v.id = r.version_id AND v.immutable_at IS NULL
-    AND r.kind = 'profile_confirmation' AND r.status IN ('open', 'assigned');
+CREATE FUNCTION audit_upgrade(p_tenant uuid, p_action text, p_type text, p_subject uuid, p_details jsonb) RETURNS void
+LANGUAGE sql SET search_path = psc, pg_temp AS $$
+  INSERT INTO audit_event (tenant_id, actor_user_id, action, outcome, subject_type, subject_id, details)
+    VALUES (p_tenant, NULL, p_action, 'success', p_type, p_subject::text, p_details || '{"raisedBy": "upgrade_V45"}')
+$$;
+-- A question the upgrade asks is audited and announced like any other.
+CREATE FUNCTION announce_upgrade_review() RETURNS trigger LANGUAGE plpgsql SET search_path = psc, pg_temp AS $$
+DECLARE v_event uuid := gen_random_uuid();
+BEGIN
+  PERFORM audit_upgrade(NEW.tenant_id, 'raiseReviewTask', 'review_task', NEW.id, jsonb_build_object('kind', NEW.kind,
+    'subjectType', NEW.subject_type, 'subjectRef', NEW.subject_ref, 'versionId', NEW.version_id::text));
+  INSERT INTO outbox_event (id, tenant_id, event_type, subject_kind, subject_id, envelope)
+    VALUES (v_event, NEW.tenant_id, 'review.created', 'review_task', NEW.id::text,
+      jsonb_build_object('schemaVersion', '1.0', 'eventId', v_event::text, 'eventType', 'review.created',
+        'tenantId', NEW.tenant_id::text,
+        'occurredAt', to_char(now() AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),
+        'source', 'psc-core', 'subject', jsonb_build_object('kind', 'review_task', 'id', NEW.id::text),
+        'relatedIds', jsonb_build_array(NEW.assessment_id::text, NEW.version_id::text),
+        'correlationId', 'none', 'idempotencyKey', v_event::text, 'orderingKey', NEW.tenant_id::text));
+  RETURN NULL;
+END $$;
+CREATE TRIGGER announce_upgrade_review AFTER INSERT ON review_task
+  FOR EACH ROW EXECUTE FUNCTION announce_upgrade_review();
+WITH gone AS (
+  UPDATE review_task r SET status = 'cancelled', row_version = r.row_version + 1
+    FROM assessment_version v WHERE v.tenant_id = r.tenant_id AND v.id = r.version_id AND v.immutable_at IS NULL
+      AND r.kind = 'profile_confirmation' AND r.status IN ('open', 'assigned')
+    RETURNING r.tenant_id, r.id, r.version_id)
+SELECT audit_upgrade(tenant_id, 'cancelReviewTask', 'review_task', id,
+  jsonb_build_object('kind', 'profile_confirmation', 'versionId', version_id::text)) FROM gone;
 ALTER TABLE lifecycle_history NO FORCE ROW LEVEL SECURITY;
 INSERT INTO review_task (id, tenant_id, version_id, assessment_id, product_id, kind, subject_type, subject_ref,
     requested_by, payload, status, due_at, expires_at, profile_round)
@@ -140,9 +176,16 @@ BEGIN
     v_review := gen_random_uuid();
     UPDATE scope_decision SET approval_state = 'superseded', row_version = row_version + 1
       WHERE tenant_id = v_old.tenant_id AND id = v_old.id;
-    UPDATE review_task SET status = 'cancelled', row_version = row_version + 1
-      WHERE tenant_id = v_old.tenant_id AND version_id = v_old.version_id AND kind = 'scope_approval'
-        AND subject_ref = v_old.id::text AND status IN ('open', 'assigned');
+    WITH gone AS (
+      UPDATE review_task SET status = 'cancelled', row_version = row_version + 1
+        WHERE tenant_id = v_old.tenant_id AND version_id = v_old.version_id AND kind = 'scope_approval'
+          AND subject_ref = v_old.id::text AND status IN ('open', 'assigned') RETURNING id)
+    INSERT INTO audit_event (tenant_id, action, outcome, subject_type, subject_id, details)
+      SELECT v_old.tenant_id, 'cancelReviewTask', 'success', 'review_task', id::text, jsonb_build_object(
+        'kind', 'scope_approval', 'subjectRef', v_old.id::text, 'raisedBy', 'upgrade_V45') FROM gone;
+    PERFORM audit_upgrade(v_old.tenant_id, 'supersedeScopeDecision', 'scope_decision', v_old.id, jsonb_build_object(
+      'componentRef', v_old.component_ref, 'previousState', 'accepted', 'replacedBy', v_id::text,
+      'reviewId', v_review::text, 'versionId', v_old.version_id::text));
     INSERT INTO review_task (id, tenant_id, version_id, assessment_id, product_id, kind, subject_type, subject_ref,
         requested_by, payload, status, due_at, expires_at)
       SELECT v_review, v.tenant_id, v.id, v.assessment_id, a.product_id, 'scope_approval', 'scope_decision', v_id::text,
@@ -155,6 +198,9 @@ BEGIN
   END LOOP;
 END $$;
 ALTER TABLE scope_decision ENABLE TRIGGER scope_decision_change;
+DROP TRIGGER announce_upgrade_review ON review_task;
+DROP FUNCTION announce_upgrade_review();
+DROP FUNCTION audit_upgrade(uuid, text, text, uuid, jsonb);
 ALTER TABLE scope_decision FORCE ROW LEVEL SECURITY;
 
 -- A review is about one version, its assessment and its product: who may decide it follows from the last two.

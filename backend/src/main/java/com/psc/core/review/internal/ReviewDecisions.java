@@ -10,6 +10,7 @@ import com.psc.core.review.ReviewOutcomes;
 import com.psc.core.review.ReviewTasks;
 import com.psc.core.review.internal.persistence.ReviewStore;
 import com.psc.core.review.internal.persistence.ReviewStore.Row;
+import com.psc.core.shared.persistence.DatabaseRefusals;
 import com.psc.core.shared.persistence.Outbox;
 import com.psc.core.shared.security.Role;
 import com.psc.core.shared.security.TenantContextHolder;
@@ -29,6 +30,7 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.dao.DataAccessException;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
@@ -268,13 +270,10 @@ class ReviewDecisions {
     requireEtag(row, ifMatch);
     requireLive(row);
     if (row.assigneeId() != null && !row.assigneeId().equals(me.userId())) {
-      throw ApiException.conflict(
-          "REVIEW_ASSIGNED_TO_OTHER", "The task is assigned to another reviewer");
+      throw assignedToOther();
     }
     if (row.assigneeId() != null && !row.expiresAt().isAfter(java.time.OffsetDateTime.now())) {
-      throw ApiException.conflict(
-          "REVIEW_ASSIGNMENT_EXPIRED",
-          "The time for this task has run out; take the task again to decide it");
+      throw assignmentExpired();
     }
     requireEligible(me, row, "decideReview");
     if (!"approve".equals(decision)) {
@@ -307,8 +306,20 @@ class ReviewDecisions {
       store.addComment(row.id(), rationale, me.userId());
     } else {
       boolean approve = "approve".equals(decision);
-      if (!store.decide(
-          row.id(), row.rowVersion(), approve ? "approve" : "reject", rationale, me.userId())) {
+      boolean done;
+      try {
+        done =
+            store.decide(
+                row.id(), row.rowVersion(), approve ? "approve" : "reject", rationale, me.userId());
+      } catch (DataAccessException e) {
+        // The database looks again, by its own clock.
+        throw switch (DatabaseRefusals.reason(e).orElseThrow(() -> e)) {
+          case "review_assignment_expired" -> assignmentExpired();
+          case "review_assigned_to_other" -> assignedToOther();
+          default -> e;
+        };
+      }
+      if (!done) {
         throw preconditionFailed();
       }
       outcomes.get(row.kind()).apply(task(row), approve, rationale, me.userId());
@@ -422,6 +433,17 @@ class ReviewDecisions {
     if (ifMatch == null || !ifMatch.equals(etag(row))) {
       throw preconditionFailed();
     }
+  }
+
+  private static ApiException assignedToOther() {
+    return ApiException.conflict(
+        "REVIEW_ASSIGNED_TO_OTHER", "The task is assigned to another reviewer");
+  }
+
+  private static ApiException assignmentExpired() {
+    return ApiException.conflict(
+        "REVIEW_ASSIGNMENT_EXPIRED",
+        "The time for this task has run out; take the task again to decide it");
   }
 
   private static void requireLive(Row row) {
