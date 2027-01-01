@@ -272,6 +272,13 @@ class LifecycleUpgradeTest {
       s.execute(
           "UPDATE scope_decision SET review_id = '%s' WHERE id = '%s'".formatted(id(171), id(73)));
       s.execute(
+          "INSERT INTO review_task (id, tenant_id, version_id, assessment_id, product_id, kind,"
+              + " subject_type, subject_ref, requested_by, payload, status, due_at, expires_at)"
+              + " VALUES ('%s', '%s', '%s', '%s', '%s', 'profile_confirmation',"
+                  .formatted(id(174), TENANT, id(121), id(114), id(6))
+              + " 'assessment_version', '%s', '%s', '{}', 'open', now(), now())"
+                  .formatted(id(121), id(2)));
+      s.execute(
           "UPDATE assessment_version SET immutable_at = now(), closed_reason = 'completed',"
               + " lifecycle_state = 'approved_readiness' WHERE id = '%s'".formatted(id(121)));
     }
@@ -281,6 +288,14 @@ class LifecycleUpgradeTest {
     try (Connection c = app(3);
         Statement s = c.createStatement()) {
       assertThat(scope(s, 121)).containsExactly("c73 accepted decided");
+      try (ResultSet rs =
+          s.executeQuery(
+              "SELECT status, row_version FROM psc.review_task WHERE id = '%s'"
+                  .formatted(id(174)))) {
+        rs.next();
+        assertThat(rs.getString(1)).isEqualTo("open");
+        assertThat(rs.getLong(2)).isEqualTo(1);
+      }
       assertThat(scope(s, 20))
           .containsExactly(
               "c71 pending open",

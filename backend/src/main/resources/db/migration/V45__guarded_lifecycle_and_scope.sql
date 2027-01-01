@@ -109,8 +109,9 @@ SET search_path = psc, pg_temp AS $$
 $$;
 -- Questions and answers from before do not say which round they belong to, and nothing is guessed: they get no number and
 -- do not count. Every version that waits at this step is asked anew, in the name of whoever took the step last.
-UPDATE review_task SET status = 'cancelled', row_version = row_version + 1
-  WHERE kind = 'profile_confirmation' AND status IN ('open', 'assigned');
+UPDATE review_task r SET status = 'cancelled', row_version = r.row_version + 1
+  FROM assessment_version v WHERE v.tenant_id = r.tenant_id AND v.id = r.version_id AND v.immutable_at IS NULL
+    AND r.kind = 'profile_confirmation' AND r.status IN ('open', 'assigned');
 ALTER TABLE lifecycle_history NO FORCE ROW LEVEL SECURITY;
 INSERT INTO review_task (id, tenant_id, version_id, assessment_id, product_id, kind, subject_type, subject_ref,
     requested_by, payload, status, due_at, expires_at, profile_round)
