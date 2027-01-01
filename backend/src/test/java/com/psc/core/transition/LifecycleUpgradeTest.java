@@ -151,6 +151,23 @@ class LifecycleUpgradeTest {
                   .formatted(id(30)));
     }
 
+    // An entry from before that the state never followed.
+    try (Connection c = superuser(DB);
+        Statement s = c.createStatement()) {
+      s.execute("SET search_path = psc");
+      assessment(s, 118);
+      version(s, 118, 128, 1);
+      s.execute(
+          "UPDATE assessment_version SET lifecycle_state = 'approved_readiness',"
+              + " immutable_at = now(), closed_reason = 'completed' WHERE id = '%s'"
+                  .formatted(id(128)));
+      s.execute(
+          "INSERT INTO lifecycle_history (id, tenant_id, version_id, from_state, to_state, actor_id,"
+              + " predicates) VALUES (gen_random_uuid(), '%s', '%s', 'approved_readiness',"
+                  .formatted(TENANT, id(128))
+              + " 'monitoring', '%s', '[]')".formatted(id(2)));
+    }
+
     flyway().load().migrate();
 
     String step =
@@ -176,6 +193,8 @@ class LifecycleUpgradeTest {
                         + " WHERE version_id = '%s'".formatted(closed.getKey())))
             .hasMessageContaining("psc:version_immutable");
       }
+      assertThatThrownBy(() -> s.execute(step.formatted(id(128))))
+          .hasMessageContaining("psc:version_immutable");
       for (String half : List.of(step, entry)) {
         assertThatThrownBy(() -> s.execute(half.formatted(id(30))))
             .as(half)

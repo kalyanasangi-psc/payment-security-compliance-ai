@@ -629,7 +629,7 @@ public class StatusStore {
                 + " count(*) FILTER (WHERE testing IN ('planned', 'awaiting_authorization')),"
                 + " count(*) FILTER (WHERE testing IN ('authorized', 'running', 'pending_results')),"
                 + " count(*) FILTER (WHERE finding = 'satisfied' AND testing IN ('planned',"
-                + "   'awaiting_authorization', 'authorized', 'running', 'pending_results')),"
+                + "   'awaiting_authorization', 'authorized', 'running', 'pending_results', 'cancelled')),"
                 + " count(*) FILTER (WHERE "
                 + APPLIES
                 + " AND s.evidence_collection <> 'not_requested')"

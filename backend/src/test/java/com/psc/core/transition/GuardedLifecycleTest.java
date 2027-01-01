@@ -214,6 +214,14 @@ class GuardedLifecycleTest extends IntegrationTest {
     // Nobody has decided the review yet.
     refused(world.assessor.userId(), approve.formatted(id, review), "psc:scope_review_required");
     refused(world.assessor.userId(), approve.formatted(id, profile), "psc:not_found");
+    // Decided earlier, the decision does not follow later.
+    String asItWas =
+        "UPDATE psc.review_task SET status = ?, decision = ?, decided_by = ?::uuid, decided_at ="
+            + " ?::timestamptz, decided_txid = NULL WHERE id = ?::uuid";
+    String assessor = world.assessor.userId().toString();
+    Fixtures.asBefore(asItWas, "decided", "approve", assessor, "2026-12-01", review);
+    refused(world.assessor.userId(), approve.formatted(id, review), "psc:scope_review_required");
+    Fixtures.asBefore(asItWas, "open", null, null, null, review);
     assertThat(decide(world.assessor, review, "approve").statusCode()).isEqualTo(200);
     assertThat(
             Fixtures.text("SELECT approval_state FROM psc.scope_decision WHERE id = ?::uuid", id))
@@ -245,11 +253,20 @@ class GuardedLifecycleTest extends IntegrationTest {
     Fixtures.asBefore(
         "DELETE FROM psc.review_task WHERE status = 'cancelled' AND subject_ref = ?", id);
     passes(me, step);
+    // From before V45, and decided before the exclusion was even written down.
+    Fixtures.asBefore(
+        "UPDATE psc.review_task SET decided_txid = NULL, decided_at = decided_at - interval '1 day'"
+            + " WHERE id = ?::uuid",
+        review);
+    refused(me, step, "Detail: exclusions_supported");
+    Fixtures.asBefore(
+        "UPDATE psc.review_task SET decided_at = decided_at + interval '1 day' WHERE id = ?::uuid",
+        review);
+    passes(me, step);
     for (String wrong :
         List.of(
             "review_id = NULL",
             "review_id = '" + profile + "'",
-            "created_at = now() + interval '1 hour'",
             "proposed_by = '" + world.assessor.userId() + "'")) {
       String undo =
           Fixtures.text(

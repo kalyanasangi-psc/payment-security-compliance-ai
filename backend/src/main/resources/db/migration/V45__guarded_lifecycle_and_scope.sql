@@ -80,7 +80,7 @@ DECLARE v_version uuid := CASE TG_TABLE_NAME WHEN 'assessment_version' THEN to_j
   ELSE to_jsonb(NEW) ->> 'version_id' END;
 BEGIN
   IF NOT EXISTS (SELECT 1 FROM assessment_version v JOIN lifecycle_history h ON h.tenant_id = v.tenant_id
-      AND h.version_id = v.id AND h.to_state = v.lifecycle_state
+      AND h.version_id = v.id AND h.to_state = v.lifecycle_state AND h.txid = pg_current_xact_id()
     WHERE v.tenant_id = NEW.tenant_id AND v.id = v_version AND v.lifecycle_state = 'monitoring') THEN
     RAISE EXCEPTION 'psc:version_immutable';
   END IF;
@@ -97,6 +97,8 @@ CREATE CONSTRAINT TRIGGER lifecycle_history_monitoring AFTER INSERT ON lifecycle
 -- name: with the CHECK that both differ, two people took part. The database sets the times. It also counts how often the
 -- version had come to the confirmation of its profile when that was asked for; no one else can write this number.
 ALTER TABLE review_task ADD COLUMN profile_round integer;
+-- The transaction that decided it. An approval and what it allows are one act; a time cannot show that.
+ALTER TABLE review_task ADD COLUMN decided_txid xid8;
 CREATE FUNCTION profile_round(p_tenant uuid, p_version uuid) RETURNS integer LANGUAGE sql STABLE
 SET search_path = psc, pg_temp AS $$
   SELECT count(*)::integer FROM lifecycle_history h
@@ -180,6 +182,7 @@ BEGIN
       RAISE EXCEPTION 'psc:actor_mismatch';
     END IF;
     NEW.decided_at := now();
+    NEW.decided_txid := pg_current_xact_id();
   END IF;
   RETURN NEW;
 END $$;
@@ -249,7 +252,8 @@ SET search_path = psc, pg_temp AS $$
     WHERE s.tenant_id = p_tenant AND s.id = p_decision AND s.approval_state = 'accepted'
       AND scope_review_fits(p_tenant, s.version_id, s.id, r.id)
       AND r.status = 'decided' AND r.decision = 'approve' AND r.decided_by <> s.proposed_by
-      AND r.decided_at >= s.created_at)
+      -- Since V45 no state says "accepted" without the decision of the same moment. Before, it must at least be later.
+      AND (r.decided_txid IS NOT NULL OR r.decided_at >= s.created_at))
 $$;
 
 -- Whether a condition holds, from the stored rows and not from what the program says. NULL for the conditions, or parts
@@ -328,7 +332,7 @@ BEGIN
         AND coalesce((SELECT bool_and(s.applicability IN ('applicable', 'not_applicable')
             AND s.finding NOT IN ('not_assessed', 'assessment_in_progress')
             AND NOT (s.finding = 'satisfied' AND s.testing IN ('blocked', 'planned', 'awaiting_authorization',
-              'authorized', 'running', 'pending_results'))) FROM requirement_status s
+              'authorized', 'running', 'pending_results', 'cancelled'))) FROM requirement_status s
           WHERE s.tenant_id = p_tenant AND s.version_id = p_version), false)
         AND NOT EXISTS (SELECT 1 FROM assessment_pack a JOIN pack_version p ON p.id = a.pack_version_id
           WHERE a.tenant_id = p_tenant AND a.version_id = p_version AND p.state IN ('advisory', 'withdrawn'));
@@ -412,7 +416,7 @@ BEGIN
   IF v_actor IS NULL OR v_review.kind <> 'migration_approval' OR v_review.status <> 'decided'
      OR v_review.decision IS DISTINCT FROM 'approve' OR v_review.decided_by IS DISTINCT FROM v_actor
      -- The approval and the version are one act, so none waits to be used later.
-     OR v_review.decided_at IS DISTINCT FROM now()
+     OR v_review.decided_txid IS DISTINCT FROM pg_current_xact_id()
      OR NOT review_fits(v_tenant, v_review.version_id, v_review.assessment_id, v_review.product_id)
      OR v_review.requested_by IS NULL OR v_review.requested_by = v_actor
      OR v_review.subject_type <> 'assessment_version' OR v_review.subject_ref <> v_review.version_id::text THEN
@@ -522,7 +526,7 @@ BEGIN
     RAISE EXCEPTION 'psc:sod_violation';
   END IF;
   IF NOT EXISTS (SELECT 1 FROM review_task r WHERE r.tenant_id = v_tenant AND r.id = p_review AND r.status = 'decided'
-      AND scope_review_fits(v_tenant, v_row.version_id, p_id, r.id)
+      AND scope_review_fits(v_tenant, v_row.version_id, p_id, r.id) AND r.decided_txid = pg_current_xact_id()
       AND r.decision = CASE WHEN p_approve THEN 'approve' ELSE 'reject' END AND r.decided_by = v_actor) THEN
     RAISE EXCEPTION 'psc:scope_review_required';
   END IF;
