@@ -92,15 +92,49 @@ class LifecycleUpgradeTest {
         "SELECT psc.apply_lifecycle_transition('%s', 9, 'monitoring', '%s', NULL, '%s')"
             .formatted(FIRST, id(2), met("edge_allowed")),
         "psc:version_immutable");
-    // The open one takes its next step as usual.
+    // The open one names the systems it rests on (V46), and then takes its next step.
+    String step =
+        "SELECT psc.apply_lifecycle_transition('%s', 3, 'scope_review', '%s', NULL, '%s')"
+            .formatted(
+                SECOND,
+                id(2),
+                met(
+                    "scope_decisions_proposed",
+                    "profile_fixed",
+                    "profile_current",
+                    "changes_confirmed"));
     try (Connection c = app(2);
         Statement s = c.createStatement()) {
-      s.execute(
-          "SELECT psc.apply_lifecycle_transition('%s', 3, 'scope_review', '%s', NULL, '%s')"
-              .formatted(SECOND, id(2), met("scope_decisions_proposed")));
+      assertThatThrownBy(() -> s.execute(step)).hasMessageContaining("Detail: profile_fixed");
+    }
+    describe();
+    try (Connection c = app(2);
+        Statement s = c.createStatement()) {
+      s.execute(step);
       c.commit();
     }
     assertThat(rows()).hasSize(before.size() + 1);
+  }
+
+  /** A confirmed architecture of the environment, and the profile that fixes it. */
+  private static void describe() throws SQLException {
+    try (Connection c = superuser(DB);
+        Statement s = c.createStatement()) {
+      c.setAutoCommit(false);
+      s.execute("SET LOCAL session_replication_role = replica");
+      s.execute(
+          "INSERT INTO psc.architecture_version (id, tenant_id, environment_id, version_no,"
+              + " created_by) VALUES ('%s', '%s', '%s', 1, '%s')"
+                  .formatted(id(61), TENANT, id(7), id(2)));
+      s.execute(
+          "INSERT INTO psc.architecture_decision (architecture_id, tenant_id, decision, decided_by)"
+              + " VALUES ('%s', '%s', 'confirm', '%s')".formatted(id(61), TENANT, id(3)));
+      s.execute(
+          "INSERT INTO psc.assessment_profile (id, tenant_id, version_id, architecture_id, facts,"
+              + " recorded_by) VALUES ('%s', '%s', '%s', '%s', '{}', '%s')"
+                  .formatted(id(62), TENANT, SECOND, id(61), id(2)));
+      c.commit();
+    }
   }
 
   /** A completed version, the open one that followed it in scoping, and a cancelled assessment. */
@@ -223,8 +257,10 @@ class LifecycleUpgradeTest {
     return rows;
   }
 
-  private static String met(String name) {
-    return "[{\"predicate\":\"" + name + "\",\"result\":\"met\"}]";
+  private static String met(String... names) {
+    return List.of(names).stream()
+        .map(n -> "{\"predicate\":\"" + n + "\",\"result\":\"met\"}")
+        .collect(java.util.stream.Collectors.joining(",", "[", "]"));
   }
 
   private static void refused(int user, String sql, String reason) throws SQLException {

@@ -170,7 +170,7 @@ SET search_path = psc, pg_temp AS $$
     ELSE lifecycle_conditions_v45(p_from, p_to)
       || ARRAY['profile_fixed', 'profile_current', 'changes_confirmed']
       || CASE WHEN p_from <> 'scoping' THEN ARRAY['components_decided'] ELSE '{}' END
-      || CASE WHEN p_from IN ('scope_review', 'final_review') THEN ARRAY['exclusions_evidenced'] ELSE '{}' END
+      || CASE WHEN p_to IN ('applicability', 'approved_readiness') THEN ARRAY['exclusions_evidenced'] ELSE '{}' END
   END
 $$;
 
