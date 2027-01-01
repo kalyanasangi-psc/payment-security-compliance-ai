@@ -92,6 +92,10 @@ public interface PackCatalogue {
    * Evidence a pack asks for; {@code requirementIds} are requirements of its catalogue. {@code
    * factKey} names it in rules and is null without {@code questions}. Only evidence from one of the
    * {@code acceptableSources} answers its questions.
+   *
+   * @param testingProcedureIds the procedures it serves, of any requirement of the catalogue
+   * @param collectionMethods some of the seven ways of FR-EVP-02
+   * @param reviewRequired whether a person has to review it; null when the pack does not say
    */
   record EvidenceDefinition(
       String definitionId,
@@ -103,7 +107,13 @@ public interface PackCatalogue {
       int validityDays,
       List<Question> questions,
       List<String> acceptableSources,
-      List<CollectorMapping> mappings) {
+      List<CollectorMapping> mappings,
+      List<String> testingProcedureIds,
+      List<String> targetComponentTypes,
+      List<String> collectionMethods,
+      String coverage,
+      Boolean reviewRequired,
+      String reviewerRole) {
 
     /** The source of a file that a person uploads. */
     public static final String UPLOAD = "manual_export";
@@ -116,6 +126,30 @@ public interface PackCatalogue {
       requirementIds = List.copyOf(requirementIds);
       acceptableSources = List.copyOf(acceptableSources);
       mappings = List.copyOf(mappings);
+      testingProcedureIds = List.copyOf(testingProcedureIds);
+      targetComponentTypes = List.copyOf(targetComponentTypes);
+      collectionMethods = List.copyOf(collectionMethods);
+    }
+
+    /** The same for these requirements only. */
+    public EvidenceDefinition withRequirements(List<String> ids) {
+      return new EvidenceDefinition(
+          definitionId,
+          factKey,
+          title,
+          ids,
+          evidenceType,
+          frequency,
+          validityDays,
+          questions,
+          acceptableSources,
+          mappings,
+          testingProcedureIds,
+          targetComponentTypes,
+          collectionMethods,
+          coverage,
+          reviewRequired,
+          reviewerRole);
     }
 
     /** Whether evidence read from the provider, or uploaded if it is null, is accepted. */
@@ -246,6 +280,9 @@ public interface PackCatalogue {
 
   /** Every rule of a pack version that covers {@code requirementId}, in rule id order. */
   List<Rule> rules(UUID packVersionId, String requirementId);
+
+  /** Every requirement of a verified pack version, headings too, in the order of the catalogue. */
+  List<Requirement> requirements(UUID packVersionId);
 
   /** A requirement of a verified pack version, if it is in the catalogue. */
   Optional<Requirement> requirement(UUID packVersionId, String requirementId);

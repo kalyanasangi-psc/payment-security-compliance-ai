@@ -14,6 +14,7 @@ import com.psc.core.transition.CustomerFacts;
 import com.psc.core.transition.Dimension;
 import com.psc.core.transition.EvidenceFacts;
 import com.psc.core.transition.EvidenceFacts.EvidenceBasis;
+import com.psc.core.transition.EvidencePlans;
 import com.psc.core.transition.RulePreviews;
 import com.psc.core.transition.TestRecords;
 import com.psc.core.transition.Verifications;
@@ -124,6 +125,7 @@ public class TransitionService implements RulePreviews {
   private final AuditLog audit;
   private final JsonMapper json;
   private final Clock clock;
+  private final EvidencePlans plans;
   private final GuardrailEngine engine = GuardrailEngine.standard();
   private final Vocabulary vocabulary;
 
@@ -140,7 +142,8 @@ public class TransitionService implements RulePreviews {
       Outbox outbox,
       AuditLog audit,
       JsonMapper json,
-      Clock clock) {
+      Clock clock,
+      EvidencePlans plans) {
     this.store = store;
     this.catalogue = catalogue;
     this.evaluations = evaluations;
@@ -154,6 +157,7 @@ public class TransitionService implements RulePreviews {
     this.audit = audit;
     this.json = json;
     this.clock = clock;
+    this.plans = plans;
     this.vocabulary = Vocabulary.load(json);
   }
 
@@ -201,6 +205,9 @@ public class TransitionService implements RulePreviews {
     // version
     // that fails, for example after its key was removed from the trust store, stops all changes.
     catalogue.version(version.packVersionId());
+    if (proposal.dimension() == Dimension.APPLICABILITY) {
+      plans.prepare(version.versionId());
+    }
     if (claimsSufficiency(proposal) || closes(proposal) || proposal.approvedByReview()) {
       // Answers are recorded under the same lock: none can arrive between the check and the write.
       store.lockRow(version.versionId(), requirementId);
@@ -358,6 +365,10 @@ public class TransitionService implements RulePreviews {
                 "satisfied".equals(verdict.resultingValue())
                     ? context.verification().orElse(null)
                     : null));
+    if (dimension == Dimension.APPLICABILITY) {
+      // The plan follows in the same transaction (ADR-0025 section 7).
+      plans.reconcile(version.versionId());
+    }
     if (raised != null && dimension == Dimension.APPLICABILITY) {
       rowVersion = approval(version, requirementId, rowVersion, "pending", proposal, raised);
     }

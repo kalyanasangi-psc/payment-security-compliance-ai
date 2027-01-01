@@ -1810,6 +1810,63 @@ paths:
         '409': { $ref: '#/components/responses/Conflict' }
         '412': { $ref: '#/components/responses/PreconditionFailed' }
         '422': { $ref: '#/components/responses/Unprocessable' }
+  /assessments/{assessmentId}/evidence-plan:
+    parameters: [ { $ref: '#/components/parameters/AssessmentId' } ]
+    get:
+      tags: [evidence]
+      operationId: listEvidencePlan
+      x-authz: { action: listEvidencePlan, resource: assessments, listener: customer, scope: active-tenant + membership scope, stepUp: false, sod: 'none' }
+      description: >-
+        The evidence plan of the current version in the order of the catalogue (FR-EVP-01/02): one entry per requirement,
+        testing procedure and evidence definition of the pinned pack version, made by fixed rules when the planning begins.
+        It follows applicability: approving "not applicable" cancels entries, a later change restores them. A member whose
+        only role is evidence contributor gets the entries they own.
+      parameters:
+        - { $ref: '#/components/parameters/Limit' }
+        - { $ref: '#/components/parameters/Cursor' }
+        - { name: requirementId, in: query, required: false, schema: { type: string, maxLength: 128 } }
+        - { name: state, in: query, required: false, schema: { enum: [planned, cancelled] } }
+      responses:
+        '200':
+          description: Entries of the plan
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/EvidencePlanPage' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /evidence-plan-entries/{evidencePlanEntryId}/assignment:
+    parameters: [ { $ref: '#/components/parameters/EvidencePlanEntryId' } ]
+    post:
+      tags: [evidence]
+      operationId: assignEvidencePlanEntry
+      x-authz: { action: assignEvidencePlanEntry, resource: evidence-plan-entries, listener: customer, scope: active-tenant + membership scope, stepUp: false, sod: 'none' }
+      description: >-
+        Says who provides the evidence of an entry or which component it is about; what is not sent stays. If-Match carries
+        the entry's `etag`. The owner is an active member who may upload and has access to the product (422
+        OWNER_NOT_ELIGIBLE). A component that is known here already keeps its spelling. A cancelled entry does not change
+        (409 PLAN_ENTRY_CANCELLED).
+      parameters: [ { $ref: '#/components/parameters/IdempotencyKey' }, { $ref: '#/components/parameters/IfMatch' } , { $ref: '#/components/parameters/CsrfToken' } ]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              minProperties: 1
+              properties:
+                ownerUserId: { type: string, format: uuid }
+                targetComponent: { type: string, minLength: 1, maxLength: 128 }
+              additionalProperties: false
+      responses:
+        '200':
+          description: The entry as it is now
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/EvidencePlanEntry' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '412': { $ref: '#/components/responses/PreconditionFailed' }
+        '422': { $ref: '#/components/responses/Unprocessable' }
   /assessments/{assessmentId}/exports:
     parameters: [ { $ref: '#/components/parameters/AssessmentId' } ]
     post:
@@ -3593,6 +3650,7 @@ components:
     EvidenceId: { name: evidenceId, in: path, required: true, schema: { type: string, format: uuid } }
     LinkedAssessmentId: { name: linkedAssessmentId, in: path, required: true, schema: { type: string, format: uuid } }
     SharedEvidenceId: { name: sharedEvidenceId, in: path, required: true, schema: { type: string, format: uuid } }
+    EvidencePlanEntryId: { name: evidencePlanEntryId, in: path, required: true, schema: { type: string, format: uuid } }
     EvidenceRequestId: { name: evidenceRequestId, in: path, required: true, schema: { type: string, format: uuid } }
     ConnectionId: { name: connectionId, in: path, required: true, schema: { type: string, format: uuid } }
     TestPlanId: { name: testPlanId, in: path, required: true, schema: { type: string, format: uuid } }
@@ -4319,6 +4377,41 @@ components:
       required: [items]
       properties:
         items: { type: array, items: { $ref: '#/components/schemas/SharedEvidence' } }
+      additionalProperties: false
+    EvidencePlanPage:
+      type: object
+      required: [planned, items, nextCursor]
+      properties:
+        planned: { type: boolean, description: False while the version has no plan yet. An assessment that was past planning before plans existed gets one with its next step }
+        items: { type: array, items: { $ref: '#/components/schemas/EvidencePlanEntry' } }
+        nextCursor: { type: [string, 'null'] }
+      additionalProperties: false
+    EvidencePlanEntry:
+      type: object
+      description: The attributes of FR-EVP-01. What nobody and nothing says is null or an empty list, and named in `unknown`.
+      required: [evidencePlanEntryId, standard, requirementId, procedureId, definitionId, evidenceType, sources, targetComponentTypes, targetComponent, ownerUserId, methods, frequency, coverage, validityDays, reviewRequired, reviewerRole, unknown, state, etag]
+      properties:
+        evidencePlanEntryId: { type: string, format: uuid }
+        standard: { type: [string, 'null'], description: Name and version }
+        requirementId: { type: string }
+        procedureId: { type: [string, 'null'], description: Null for evidence that serves no testing procedure of the requirement }
+        definitionId: { type: [string, 'null'], description: Null when the pack defines no evidence for the procedure }
+        evidenceType: { type: [string, 'null'] }
+        sources: { type: array, items: { type: string } }
+        targetComponentTypes: { type: array, items: { type: string }, description: Kinds of components the pack names }
+        targetComponent: { type: [string, 'null'], description: The component a person named }
+        ownerUserId: { type: [string, 'null'], format: uuid }
+        methods: { type: array, items: { $ref: '../schemas/common.schema.json#/$defs/collectionMethod' }, description: Every way the pack permits }
+        frequency: { type: [string, 'null'] }
+        coverage: { type: [string, 'null'] }
+        validityDays: { type: [integer, 'null'], minimum: 1 }
+        reviewRequired: { type: [boolean, 'null'] }
+        reviewerRole: { type: [string, 'null'] }
+        unknown:
+          type: array
+          items: { enum: [standard, procedure, evidence_type, source, target_component, owner, method, frequency, coverage, validity, review_need] }
+        state: { enum: [planned, cancelled] }
+        etag: { type: string }
       additionalProperties: false
     EvidenceRequestPage:
       type: object
