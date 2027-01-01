@@ -28,21 +28,16 @@ record ModelDiff(List<Change> changes, List<String> affectedComponents) {
   static ModelDiff of(Model before, Model after) {
     List<Change> changes = new ArrayList<>();
     Set<String> names = new TreeSet<>(String.CASE_INSENSITIVE_ORDER);
-    compare("element", before, before.elements(), after, after.elements(), changes, names);
-    compare(
-        "relationship",
-        before,
-        before.relationships(),
-        after,
-        after.relationships(),
-        changes,
-        names);
-    compare("data_flow", before, before.dataFlows(), after, after.dataFlows(), changes, names);
+    Map<String, String> was = names(before);
+    Map<String, String> is = names(after);
+    compare("element", was, before.elements(), is, after.elements(), changes, names);
+    compare("relationship", was, before.relationships(), is, after.relationships(), changes, names);
+    compare("data_flow", was, before.dataFlows(), is, after.dataFlows(), changes, names);
     compare(
         "trust_boundary",
-        before,
+        was,
         before.trustBoundaries(),
-        after,
+        is,
         after.trustBoundaries(),
         changes,
         names);
@@ -51,9 +46,9 @@ record ModelDiff(List<Change> changes, List<String> affectedComponents) {
 
   private static <T extends Part> void compare(
       String part,
-      Model before,
+      Map<String, String> before,
       List<T> old,
-      Model after,
+      Map<String, String> after,
       List<T> now,
       List<Change> changes,
       Set<String> names) {
@@ -85,7 +80,7 @@ record ModelDiff(List<Change> changes, List<String> affectedComponents) {
   }
 
   /** The components a change is about, by the names they have in that version. */
-  private static void touched(Model model, Part part, Set<String> names) {
+  private static void touched(Map<String, String> model, Part part, Set<String> names) {
     List<String> ids =
         switch (part) {
           case Element e -> List.of(e.elementId());
@@ -93,10 +88,13 @@ record ModelDiff(List<Change> changes, List<String> affectedComponents) {
           case DataFlow f -> f.path();
           case TrustBoundary b -> b.members();
         };
-    model.elements().stream()
-        .filter(e -> ids.contains(e.elementId()))
-        .map(Element::name)
-        .forEach(names::add);
+    ids.stream().map(model::get).filter(java.util.Objects::nonNull).forEach(names::add);
+  }
+
+  /** The name of each component by its id. */
+  private static Map<String, String> names(Model model) {
+    return model.elements().stream()
+        .collect(Collectors.toMap(Element::elementId, Element::name, (a, b) -> a));
   }
 
   private static <T extends Part> Map<String, T> byId(List<T> parts) {

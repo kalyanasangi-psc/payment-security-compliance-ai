@@ -5,18 +5,19 @@
 --   * A version and its parts never change and are never deleted; an edit is a new version.
 --   * A version is written in one transaction; nothing can be added to it later.
 --   * Versions of an environment follow each other without a gap, each naming the one before it.
---   * Every part carries at least one fact with its source.
+--   * Every part names who recorded it: the person who saves it, or nobody new if it stayed as it was.
 --   * Relations, flows and boundaries only name components of the same version.
---   * A person writes and decides only in their own name; each version is decided once.
+--   * A person writes and decides only in their own name; only the newest version is decided, and once.
 
 CREATE TABLE architecture_version (
   id              uuid PRIMARY KEY,
   tenant_id       uuid NOT NULL REFERENCES tenant (id),
   environment_id  uuid NOT NULL,
-  version_no      integer NOT NULL CHECK (version_no BETWEEN 1 AND 1000),
+  version_no      integer NOT NULL CHECK (version_no >= 1),
   previous_id     uuid,
   created_by      uuid NOT NULL REFERENCES app_user (id),
   created_at      timestamptz NOT NULL DEFAULT now(),
+  txid            xid8 NOT NULL DEFAULT pg_current_xact_id(),
   UNIQUE (tenant_id, id),
   UNIQUE (tenant_id, environment_id, version_no),
   CHECK ((version_no = 1) = (previous_id IS NULL)),
@@ -103,6 +104,8 @@ BEGIN
   IF NEW.created_by IS DISTINCT FROM nullif(current_setting('app.user_id', true), '')::uuid THEN
     RAISE EXCEPTION 'psc:actor_mismatch';
   END IF;
+  -- One after the other with decisions, so that no version is confirmed while a newer one is saved.
+  PERFORM pg_advisory_xact_lock(hashtextextended('architecture:' || NEW.environment_id, 0));
   IF NEW.previous_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM architecture_version p
       WHERE p.tenant_id = NEW.tenant_id AND p.id = NEW.previous_id
         AND p.environment_id = NEW.environment_id AND p.version_no = NEW.version_no - 1) THEN
@@ -113,14 +116,29 @@ END $$;
 CREATE TRIGGER architecture_version_insert BEFORE INSERT ON architecture_version
   FOR EACH ROW EXECUTE FUNCTION check_architecture_version_insert();
 
--- created_at is the start of the transaction that wrote the version, and the program cannot set it.
+-- The program cannot set txid or created_at.
 CREATE FUNCTION check_architecture_part_insert() RETURNS trigger LANGUAGE plpgsql
 SET search_path = psc, pg_temp AS $$
-DECLARE named text[];
+DECLARE
+  named text[];
+  v_previous uuid;
+  v_same boolean;
 BEGIN
-  IF NOT EXISTS (SELECT 1 FROM architecture_version v WHERE v.tenant_id = NEW.tenant_id
-      AND v.id = NEW.architecture_id AND v.created_at = transaction_timestamp()) THEN
+  SELECT v.previous_id INTO v_previous FROM architecture_version v WHERE v.tenant_id = NEW.tenant_id
+    AND v.id = NEW.architecture_id AND v.txid = pg_current_xact_id() AND v.created_at = transaction_timestamp();
+  IF NOT FOUND THEN
     RAISE EXCEPTION 'psc:architecture_complete';
+  END IF;
+  -- Nobody can be named as the source of what somebody else records.
+  IF NEW.facts IS DISTINCT FROM jsonb_build_array(jsonb_build_object('key', 'recorded', 'value', true,
+      'label', 'customer_declaration', 'sources', jsonb_build_array(jsonb_build_object(
+        'kind', 'customer_confirmation', 'ref', current_setting('app.user_id', true))))) THEN
+    EXECUTE format('SELECT EXISTS (SELECT 1 FROM %I p WHERE p.tenant_id = $1 AND p.architecture_id = $2
+      AND to_jsonb(p) - ''architecture_id'' = $3)', TG_TABLE_NAME)
+      INTO v_same USING NEW.tenant_id, v_previous, to_jsonb(NEW) - 'architecture_id';
+    IF NOT v_same THEN
+      RAISE EXCEPTION 'psc:architecture_source';
+    END IF;
   END IF;
   IF TG_TABLE_NAME = 'architecture_flow' THEN
     named := NEW.path;
@@ -137,9 +155,16 @@ END $$;
 
 CREATE FUNCTION check_architecture_decision_insert() RETURNS trigger LANGUAGE plpgsql
 SET search_path = psc, pg_temp AS $$
+DECLARE v_version architecture_version%ROWTYPE;
 BEGIN
   IF NEW.decided_by IS DISTINCT FROM nullif(current_setting('app.user_id', true), '')::uuid THEN
     RAISE EXCEPTION 'psc:actor_mismatch';
+  END IF;
+  SELECT * INTO v_version FROM architecture_version WHERE tenant_id = NEW.tenant_id AND id = NEW.architecture_id;
+  PERFORM pg_advisory_xact_lock(hashtextextended('architecture:' || v_version.environment_id, 0));
+  IF EXISTS (SELECT 1 FROM architecture_version v WHERE v.tenant_id = NEW.tenant_id
+      AND v.environment_id = v_version.environment_id AND v.version_no > v_version.version_no) THEN
+    RAISE EXCEPTION 'psc:architecture_newer';
   END IF;
   RETURN NEW;
 END $$;
