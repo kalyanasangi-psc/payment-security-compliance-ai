@@ -6,6 +6,7 @@ import com.psc.core.assessment.internal.persistence.AssessmentStore.ScopeRow;
 import com.psc.core.packregistry.PackCatalogue;
 import com.psc.core.review.ReviewKind;
 import com.psc.core.review.ReviewTasks;
+import com.psc.core.transition.EvidencePlans;
 import com.psc.core.transition.Guardrails;
 import com.psc.core.transition.Lifecycle;
 import com.psc.core.transition.LifecycleConditions;
@@ -38,6 +39,7 @@ class LifecyclePredicates implements LifecycleConditions {
   private final RulePreviews rules;
   private final Guardrails guardrails;
   private final PackCatalogue packs;
+  private final EvidencePlans plans;
 
   LifecyclePredicates(
       AssessmentStore store,
@@ -46,7 +48,8 @@ class LifecyclePredicates implements LifecycleConditions {
       DraftReports draftReports,
       RulePreviews rules,
       Guardrails guardrails,
-      PackCatalogue packs) {
+      PackCatalogue packs,
+      EvidencePlans plans) {
     this.store = store;
     this.statuses = statuses;
     this.reviews = reviews;
@@ -54,6 +57,7 @@ class LifecyclePredicates implements LifecycleConditions {
     this.rules = rules;
     this.guardrails = guardrails;
     this.packs = packs;
+    this.plans = plans;
   }
 
   @Override
@@ -90,7 +94,10 @@ class LifecyclePredicates implements LifecycleConditions {
                     counts.undetermined() + " requirement(s) have undetermined applicability"));
         results.add(notApplicableHolds(version));
       }
-      case "planning->collection" -> results.add(evidenceAskedFor(version));
+      case "planning->collection" -> {
+        results.add(planComplete(version));
+        results.add(evidenceAskedFor(version));
+      }
       case "collection->testing_authorization" -> {
         Counts counts = statuses.counts(version.versionId());
         results.add(
@@ -137,6 +144,7 @@ class LifecyclePredicates implements LifecycleConditions {
         }
         results.add(exclusionsHold(version));
         results.add(notApplicableHolds(version));
+        results.add(planComplete(version));
       }
       default -> results.add(Condition.met("edge_allowed"));
     }
@@ -212,7 +220,26 @@ class LifecyclePredicates implements LifecycleConditions {
                 + REMEDY);
   }
 
-  /** The plan is what was asked for; a plan per testing procedure comes later (ADR-0025 am. 7). */
+  /** Nothing the pinned catalogue asks for is missing in the plan (FR-COV-03). */
+  private Condition planComplete(VersionContext version) {
+    List<String> missing = plans.missing(version.versionId());
+    return missing.isEmpty()
+        ? Condition.met("evidence_plan_complete")
+        : Condition.notMet(
+            "evidence_plan_complete",
+            "LIFECYCLE_EVIDENCE_PLAN_INCOMPLETE",
+            missing.size()
+                + " requirement(s) or testing procedure(s) are missing in the evidence plan: "
+                + named(missing)
+                + ". Nothing may be left out, so this has to be repaired first");
+  }
+
+  private static String named(List<String> ids) {
+    return String.join(", ", ids.subList(0, Math.min(NAMED, ids.size())))
+        + (ids.size() > NAMED ? " and more" : "");
+  }
+
+  /** Somebody asked for evidence, or there is nothing to ask for (ADR-0025 am. 7). */
   private Condition evidenceAskedFor(VersionContext version) {
     return statuses.counts(version.versionId()).evidenceRequested() > 0
             || statuses.evidenceNotRequested(version.versionId()).isEmpty()
@@ -233,8 +260,7 @@ class LifecyclePredicates implements LifecycleConditions {
         "LIFECYCLE_EVIDENCE_NOT_REQUESTED",
         left.size()
             + " requirement(s) without requested or received evidence: "
-            + String.join(", ", left.subList(0, Math.min(NAMED, left.size())))
-            + (left.size() > NAMED ? " and more" : "")
+            + named(left)
             + ". Ask for it, collect it from a connected system, or record under the requirement"
             + " that it is missing");
   }

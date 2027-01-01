@@ -1414,6 +1414,44 @@ export interface paths {
         patch: operations["updateEvidenceRequest"];
         trace?: never;
     };
+    "/assessments/{assessmentId}/evidence-plan": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                assessmentId: components["parameters"]["AssessmentId"];
+            };
+            cookie?: never;
+        };
+        /** @description The evidence plan of the current version in the order of the catalogue (FR-EVP-01/02): one entry per requirement, testing procedure and evidence definition of the pinned pack version, made by fixed rules when the planning begins. It follows applicability: approving "not applicable" cancels entries, a later change restores them. A member whose only role is evidence contributor gets the entries they own. */
+        get: operations["listEvidencePlan"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/evidence-plan-entries/{evidencePlanEntryId}/assignment": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                evidencePlanEntryId: components["parameters"]["EvidencePlanEntryId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Says who provides the evidence of an entry or which component it is about; what is not sent stays. If-Match carries the entry's `etag`. The owner is an active member who may upload and has access to the product (422 OWNER_NOT_ELIGIBLE). A component that is known here already keeps its spelling. A cancelled entry does not change (409 PLAN_ENTRY_CANCELLED). */
+        post: operations["assignEvidencePlanEntry"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/assessments/{assessmentId}/exports": {
         parameters: {
             query?: never;
@@ -3457,6 +3495,43 @@ export interface components {
         SharedEvidenceList: {
             items: components["schemas"]["SharedEvidence"][];
         };
+        EvidencePlanPage: {
+            /** @description False while the version has no plan yet. An assessment that was past planning before plans existed gets one with its next step */
+            planned: boolean;
+            items: components["schemas"]["EvidencePlanEntry"][];
+            nextCursor: string | null;
+        };
+        /** @description The attributes of FR-EVP-01. What nobody and nothing says is null or an empty list, and named in `unknown`. */
+        EvidencePlanEntry: {
+            /** Format: uuid */
+            evidencePlanEntryId: string;
+            /** @description Name and version */
+            standard: string | null;
+            requirementId: string;
+            /** @description Null for evidence that serves no testing procedure of the requirement */
+            procedureId: string | null;
+            /** @description Null when the pack defines no evidence for the procedure */
+            definitionId: string | null;
+            evidenceType: string | null;
+            sources: string[];
+            /** @description Kinds of components the pack names */
+            targetComponentTypes: string[];
+            /** @description The component a person named */
+            targetComponent: string | null;
+            /** Format: uuid */
+            ownerUserId: string | null;
+            /** @description Every way the pack permits */
+            methods: components["schemas"]["collectionMethod"][];
+            frequency: string | null;
+            coverage: string | null;
+            validityDays: number | null;
+            reviewRequired: boolean | null;
+            reviewerRole: string | null;
+            unknown: ("standard" | "procedure" | "evidence_type" | "source" | "target_component" | "owner" | "method" | "frequency" | "coverage" | "validity" | "review_need")[];
+            /** @enum {unknown} */
+            state: "planned" | "cancelled";
+            etag: string;
+        };
         EvidenceRequestPage: {
             items: components["schemas"]["EvidenceRequest"][];
             nextCursor: string | null;
@@ -5069,6 +5144,7 @@ export interface components {
         EvidenceId: string;
         LinkedAssessmentId: string;
         SharedEvidenceId: string;
+        EvidencePlanEntryId: string;
         EvidenceRequestId: string;
         ConnectionId: string;
         TestPlanId: string;
@@ -7739,6 +7815,73 @@ export interface operations {
                     "application/json": components["schemas"]["EvidenceRequest"];
                 };
             };
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            412: components["responses"]["PreconditionFailed"];
+            422: components["responses"]["Unprocessable"];
+        };
+    };
+    listEvidencePlan: {
+        parameters: {
+            query?: {
+                limit?: components["parameters"]["Limit"];
+                cursor?: components["parameters"]["Cursor"];
+                requirementId?: string;
+                state?: "planned" | "cancelled";
+            };
+            header?: never;
+            path: {
+                assessmentId: components["parameters"]["AssessmentId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Entries of the plan */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EvidencePlanPage"];
+                };
+            };
+            404: components["responses"]["NotFound"];
+        };
+    };
+    assignEvidencePlanEntry: {
+        parameters: {
+            query?: never;
+            header: {
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+                "If-Match": components["parameters"]["IfMatch"];
+                "X-CSRF-Token": components["parameters"]["CsrfToken"];
+            };
+            path: {
+                evidencePlanEntryId: components["parameters"]["EvidencePlanEntryId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** Format: uuid */
+                    ownerUserId?: string;
+                    targetComponent?: string;
+                };
+            };
+        };
+        responses: {
+            /** @description The entry as it is now */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EvidencePlanEntry"];
+                };
+            };
+            403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
             409: components["responses"]["Conflict"];
             412: components["responses"]["PreconditionFailed"];

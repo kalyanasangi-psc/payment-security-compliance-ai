@@ -78,6 +78,11 @@ class HistoricalPreservationGateTest extends IntegrationTest {
         "lifecycle_history",
         "SELECT to_jsonb(t)::text FROM psc.lifecycle_history t WHERE version_id = ?");
     TABLES.put(
+        "evidence_plan", "SELECT to_jsonb(t)::text FROM psc.evidence_plan t WHERE version_id = ?");
+    TABLES.put(
+        "evidence_plan_entry",
+        "SELECT to_jsonb(t)::text FROM psc.evidence_plan_entry t WHERE version_id = ?");
+    TABLES.put(
         "scope_decision",
         "SELECT to_jsonb(t)::text FROM psc.scope_decision t WHERE version_id = ?");
     TABLES.put(
