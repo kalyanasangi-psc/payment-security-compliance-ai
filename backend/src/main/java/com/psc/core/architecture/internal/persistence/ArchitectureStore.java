@@ -67,6 +67,17 @@ public class ArchitectureStore {
         .optional();
   }
 
+  /** The newest version that a person confirmed. */
+  public Optional<VersionRow> latestConfirmed(UUID environmentId) {
+    return jdbc.sql(
+            VERSIONS
+                + " WHERE v.environment_id = :e AND d.decision = 'confirm'"
+                + " ORDER BY v.version_no DESC LIMIT 1")
+        .param("e", environmentId)
+        .query((rs, n) -> version(rs))
+        .optional();
+  }
+
   /** How many versions of an environment were saved in the last 24 hours. */
   public int savedToday(UUID environmentId) {
     return jdbc.sql(

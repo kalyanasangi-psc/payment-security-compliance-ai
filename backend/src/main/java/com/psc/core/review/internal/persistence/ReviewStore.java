@@ -182,6 +182,17 @@ public class ReviewStore {
         .optional();
   }
 
+  public List<ReviewTasks.Decided> latestDecisions(UUID versionId, ReviewKind kind) {
+    return jdbc.sql(
+            "SELECT DISTINCT ON (subject_type, subject_ref) subject_type, subject_ref, decision,"
+                + " decided_at FROM review_task WHERE version_id = :v AND kind = :k"
+                + " AND status = 'decided' ORDER BY subject_type, subject_ref, decided_at DESC, id")
+        .param("v", versionId)
+        .param("k", kind.code())
+        .query(ReviewTasks.Decided.class)
+        .list();
+  }
+
   public boolean assign(UUID id, long rowVersion, UUID assignee, Duration lease) {
     return jdbc.sql(
                 "UPDATE review_task SET status = 'assigned', assignee_id = :u,"

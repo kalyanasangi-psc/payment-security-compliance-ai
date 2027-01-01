@@ -78,6 +78,12 @@ class ReviewService implements ReviewTasks {
 
   @Override
   @Transactional(propagation = Propagation.MANDATORY)
+  public List<Decided> latestDecisions(UUID versionId, ReviewKind kind) {
+    return store.latestDecisions(versionId, kind);
+  }
+
+  @Override
+  @Transactional(propagation = Propagation.MANDATORY)
   public int cancelLive(UUID versionId) {
     return store.cancelLive(versionId);
   }

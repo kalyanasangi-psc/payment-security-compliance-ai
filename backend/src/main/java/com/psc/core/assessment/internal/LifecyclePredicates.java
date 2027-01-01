@@ -3,6 +3,7 @@ package com.psc.core.assessment.internal;
 import com.psc.core.assessment.DraftReports;
 import com.psc.core.assessment.internal.persistence.AssessmentStore;
 import com.psc.core.assessment.internal.persistence.AssessmentStore.ScopeRow;
+import com.psc.core.assessment.internal.persistence.AssessmentStore.VersionRow;
 import com.psc.core.packregistry.PackCatalogue;
 import com.psc.core.review.ReviewKind;
 import com.psc.core.review.ReviewTasks;
@@ -17,6 +18,7 @@ import com.psc.core.transition.VersionLookup.VersionContext;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 import org.springframework.stereotype.Component;
 
 /**
@@ -26,6 +28,28 @@ import org.springframework.stereotype.Component;
  */
 @Component
 class LifecyclePredicates implements LifecycleConditions {
+
+  /** From scoping on, every step forward needs the profile as it is now and nothing in doubt. */
+  private static final Set<String> RESTS_ON_PROFILE =
+      Set.of(
+          "scoping",
+          "scope_review",
+          "applicability",
+          "planning",
+          "collection",
+          "testing_authorization",
+          "pending_test_results",
+          "validation",
+          "verification",
+          "gap_analysis",
+          "remediation",
+          "reporting",
+          "final_review");
+
+  /** Here components are still being decided; at the end of scope_review all must be. */
+  private static final Set<String> DECIDING = Set.of("scoping", "scope_review");
+
+  private static final Set<String> BACK = Set.of("discovery", "scoping", Lifecycle.CANCELLED);
 
   /** How many requirements a message names. */
   private static final int NAMED = 10;
@@ -40,6 +64,7 @@ class LifecyclePredicates implements LifecycleConditions {
   private final Guardrails guardrails;
   private final PackCatalogue packs;
   private final EvidencePlans plans;
+  private final Profiles profiles;
 
   LifecyclePredicates(
       AssessmentStore store,
@@ -49,7 +74,8 @@ class LifecyclePredicates implements LifecycleConditions {
       RulePreviews rules,
       Guardrails guardrails,
       PackCatalogue packs,
-      EvidencePlans plans) {
+      EvidencePlans plans,
+      Profiles profiles) {
     this.store = store;
     this.statuses = statuses;
     this.reviews = reviews;
@@ -58,13 +84,23 @@ class LifecyclePredicates implements LifecycleConditions {
     this.guardrails = guardrails;
     this.packs = packs;
     this.plans = plans;
+    this.profiles = profiles;
   }
 
   @Override
   public List<Condition> evaluate(VersionContext version, String to) {
     String from = version.lifecycleState();
     List<Condition> results = new ArrayList<>();
+    if (RESTS_ON_PROFILE.contains(from) && !BACK.contains(to)) {
+      results.add(profileCurrent(version));
+      results.add(changesConfirmed(version));
+      // A component that a later architecture adds needs a decision too.
+      if (!DECIDING.contains(from) && profiles.architecture(version.versionId()).isPresent()) {
+        results.add(componentsDecided(version));
+      }
+    }
     switch (from + "->" + to) {
+      case "discovery->profile_confirmation" -> results.add(architectureConfirmed(version));
       case "profile_confirmation->scoping" ->
           results.add(profileDecision(version, "approve", "profile_confirmed"));
       case "profile_confirmation->discovery" ->
@@ -80,8 +116,10 @@ class LifecyclePredicates implements LifecycleConditions {
                     "Propose at least one scope decision first"));
       }
       case "scope_review->applicability" -> {
+        results.add(componentsDecided(version));
         results.add(scopeApproved(version));
         results.add(exclusionsHold(version));
+        results.add(exclusionsEvidenced(version));
       }
       case "applicability->planning" -> {
         Counts counts = statuses.counts(version.versionId());
@@ -139,10 +177,11 @@ class LifecyclePredicates implements LifecycleConditions {
                 reviews.live(version.versionId()).size(),
                 packs.pinned(version.packVersionId()).orElseThrow().version().defective())
             .forEach(b -> results.add(Condition.notMet("G12", b.get("code"), b.get("message"))));
-        if (results.isEmpty()) {
+        if (results.stream().noneMatch(Condition::blocks)) {
           results.add(Condition.met("G12"));
         }
         results.add(exclusionsHold(version));
+        results.add(exclusionsEvidenced(version));
         results.add(notApplicableHolds(version));
         results.add(planComplete(version));
       }
@@ -170,6 +209,73 @@ class LifecyclePredicates implements LifecycleConditions {
         "LIFECYCLE_PROFILE_NOT_DECIDED",
         "The profile confirmation review must be "
             + ("approve".equals(wanted) ? "approved" : "rejected"));
+  }
+
+  private Condition architectureConfirmed(VersionContext version) {
+    return profiles.latestArchitecture(row(version).environmentId()).isPresent()
+        ? Condition.met("architecture_confirmed")
+        : Condition.notMet(
+            "architecture_confirmed",
+            "LIFECYCLE_NO_ARCHITECTURE",
+            "Record the systems of this environment and confirm them first");
+  }
+
+  private Condition profileCurrent(VersionContext version) {
+    return profiles.impact(row(version)).current()
+        ? Condition.met("profile_current")
+        : Condition.notMet(
+            "profile_current",
+            "LIFECYCLE_PROFILE_CHANGED",
+            "The architecture or the facts about the environment changed; look at what the change"
+                + " concerns and bring the profile up to date");
+  }
+
+  /** Nothing goes on while a change leaves a decision in doubt (FR-CONT-03). */
+  private Condition changesConfirmed(VersionContext version) {
+    long open =
+        reviews.live(version.versionId()).stream()
+            .filter(t -> t.kind() == ReviewKind.CHANGE_CONFIRMATION)
+            .count();
+    List<String> refused = profiles.refused(version.versionId());
+    if (open == 0 && refused.isEmpty()) {
+      return Condition.met("changes_confirmed");
+    }
+    return Condition.notMet(
+        "changes_confirmed",
+        "LIFECYCLE_CHANGES_NOT_CONFIRMED",
+        open > 0
+            ? open + " decision(s) have to be confirmed again after a change"
+            : "No longer valid after a change: "
+                + named(refused)
+                + ". Decide again; what was approved as out of scope or not applicable changes only"
+                + " in a new version of the assessment");
+  }
+
+  private Condition componentsDecided(VersionContext version) {
+    List<String> left = profiles.undecided(version.versionId());
+    return left.isEmpty()
+        ? Condition.met("components_decided")
+        : Condition.notMet(
+            "components_decided",
+            "LIFECYCLE_COMPONENTS_UNDECIDED",
+            left.size()
+                + " component(s) without a scope decision: "
+                + named(left)
+                + ". After scope review that needs a new version of the assessment");
+  }
+
+  private Condition exclusionsEvidenced(VersionContext version) {
+    List<String> without = profiles.withoutEvidence(version.versionId());
+    return without.isEmpty()
+        ? Condition.met("exclusions_evidenced")
+        : Condition.notMet(
+            "exclusions_evidenced",
+            "LIFECYCLE_EXCLUSION_WITHOUT_EVIDENCE",
+            "Out of scope without accepted, current evidence: " + named(without));
+  }
+
+  private VersionRow row(VersionContext version) {
+    return store.byVersionId(version.versionId()).orElseThrow();
   }
 
   private Condition scopeApproved(VersionContext version) {

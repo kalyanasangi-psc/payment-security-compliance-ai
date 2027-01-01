@@ -99,7 +99,7 @@ class NoPackSpecificCodeTest {
     assertThat(
             hits(
                 WRITES_LIFECYCLE_AND_SCOPE,
-                f -> !f.toString().matches(".*/V(5|45)__.*"),
+                f -> !f.toString().matches(".*/V(5|45|46)__.*"),
                 Path.of("src/main/resources/db")))
         .isEmpty();
     // Who completes needs the passkey and has to have seen the results: checked by that caller.

@@ -30,6 +30,8 @@ class AssessmentReviewOutcomes implements ReviewOutcomes {
           Set.of(PRODUCT_OWNER, COMPLIANCE_MANAGER, ORG_ADMIN),
           ReviewKind.SCOPE_APPROVAL,
           Set.of(COMPLIANCE_MANAGER, INTERNAL_ASSESSOR, EXTERNAL_ASSESSOR),
+          ReviewKind.CHANGE_CONFIRMATION,
+          Set.of(COMPLIANCE_MANAGER, INTERNAL_ASSESSOR, EXTERNAL_ASSESSOR),
           ReviewKind.PACK_ADVISORY_REVIEW,
           Set.of(COMPLIANCE_MANAGER, ORG_ADMIN),
           ReviewKind.MIGRATION_APPROVAL,
@@ -60,7 +62,7 @@ class AssessmentReviewOutcomes implements ReviewOutcomes {
 
   @Override
   public Set<UUID> conflicted(ReviewTasks.Task task) {
-    return task.kind() == ReviewKind.SCOPE_APPROVAL ? assessments.scopeDeclarants(task) : Set.of();
+    return assessments.conflicted(task);
   }
 
   @Override
@@ -79,7 +81,17 @@ class AssessmentReviewOutcomes implements ReviewOutcomes {
           assessments.createApprovedVersion(task, decidedBy);
         }
       }
-      case PROFILE_CONFIRMATION, PACK_ADVISORY_REVIEW -> {
+      case PROFILE_CONFIRMATION -> {
+        if (approve) {
+          assessments.fixProfile(task, decidedBy);
+        }
+      }
+      case CHANGE_CONFIRMATION -> {
+        if (approve) {
+          assessments.requireStillSupported(task);
+        }
+      }
+      case PACK_ADVISORY_REVIEW -> {
         // The decision itself is the record; lifecycle predicates and completion read it.
       }
       default -> throw new IllegalStateException("not an assessment review kind: " + task.kind());

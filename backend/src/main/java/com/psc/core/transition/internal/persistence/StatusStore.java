@@ -572,6 +572,23 @@ public class StatusStore {
         .list();
   }
 
+  /** What people decided: not applicable, or an accepted conclusion. */
+  public List<com.psc.core.transition.RequirementStatuses.Decided> decided(UUID versionId) {
+    return jdbc.sql(
+            "SELECT requirement_id, CASE WHEN applicability = 'not_applicable' THEN 'applicability'"
+                + " ELSE 'finding' END AS dimension, CASE WHEN applicability = 'not_applicable'"
+                + " THEN applicability ELSE finding END AS value, greatest(accepted_at, (SELECT"
+                + " max(p.created_at) FROM status_proposal p WHERE p.version_id = s.version_id"
+                + " AND p.requirement_id = s.requirement_id AND p.dimension = CASE WHEN"
+                + " applicability = 'not_applicable' THEN 'applicability' ELSE 'finding' END))"
+                + " AS changed_at FROM requirement_status s WHERE version_id = :v"
+                + " AND (applicability = 'not_applicable' OR accepted_by IS NOT NULL)"
+                + " ORDER BY ordinal")
+        .param("v", versionId)
+        .query(com.psc.core.transition.RequirementStatuses.Decided.class)
+        .list();
+  }
+
   /** Who wrote a proposal: a code of {@code Source}. */
   public Optional<String> proposalSource(UUID proposalId) {
     return jdbc.sql("SELECT source FROM status_proposal WHERE id = :id")

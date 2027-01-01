@@ -485,6 +485,7 @@ class CustomerChatTest extends ToolListenerIntegrationTest {
     // Who declared the facts, and who started the run, may not approve what rests on them (G15).
     assertThat(AssessmentWorld.decide(world.assessor, review, "approve").statusCode())
         .isIn(403, 404);
+    world.support(assessment, review);
     assertThat(AssessmentWorld.decide(world.assessor2, review, "approve").statusCode())
         .isEqualTo(200);
     String na =
@@ -535,6 +536,7 @@ class CustomerChatTest extends ToolListenerIntegrationTest {
     assertThat(scope(run, "vault", "out").statusCode()).isEqualTo(409);
 
     // An approved exclusion loses its basis: the assessment does not go on with it.
+    world.support(assessment, site);
     assertThat(AssessmentWorld.decide(world.assessor2, site, "approve").statusCode())
         .isEqualTo(200);
     created(

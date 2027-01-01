@@ -146,13 +146,19 @@ public class AssessmentStateStore {
                 "A person's or an accepted decision for this component is not replaced by the AI");
         case "scope_decision_decided" ->
             ApiException.conflict("SCOPE_DECISION_DECIDED", "The scope decision is decided");
+        case "scope_evidence_missing" ->
+            new ApiException(
+                HttpStatus.UNPROCESSABLE_CONTENT,
+                "SCOPE_EVIDENCE_MISSING",
+                "An exclusion needs accepted evidence before it can be approved; attach some first");
         case "scope_decision_granted" ->
             ApiException.conflict(
                 "SCOPE_DECISION_GRANTED",
                 "An approved scope decision changes only in a new assessment version");
         case "sod_violation" ->
             ApiException.forbidden(
-                "SOD_VIOLATION", "Whoever proposed an exclusion cannot approve it");
+                "SOD_VIOLATION",
+                "Whoever proposed an exclusion or attached its evidence cannot approve it");
         default -> e;
       };
     }

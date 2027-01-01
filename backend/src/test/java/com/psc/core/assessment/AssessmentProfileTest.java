@@ -1,0 +1,394 @@
+package com.psc.core.assessment;
+
+import static com.psc.core.support.AssessmentWorld.created;
+import static com.psc.core.support.AssessmentWorld.decide;
+import static com.psc.core.support.AssessmentWorld.evidence;
+import static com.psc.core.support.AssessmentWorld.fact;
+import static com.psc.core.support.AssessmentWorld.move;
+import static com.psc.core.support.AssessmentWorld.ok;
+import static com.psc.core.support.AssessmentWorld.propose;
+import static com.psc.core.support.AssessmentWorld.scope;
+import static com.psc.core.support.AssessmentWorld.transition;
+import static org.assertj.core.api.Assertions.assertThat;
+
+import com.psc.core.support.AssessmentWorld;
+import com.psc.core.support.AssessmentWorld.Actor;
+import com.psc.core.support.Fixtures;
+import com.psc.core.support.IntegrationTest;
+import com.psc.core.support.Json;
+import com.psc.core.support.OpenApiSchemas;
+import com.psc.core.support.Passkey;
+import java.net.http.HttpResponse;
+import java.nio.file.Path;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+import org.springframework.beans.factory.annotation.Value;
+import tools.jackson.databind.JsonNode;
+
+/**
+ * What an assessment rests on (FR-ARCH-05), what a change concerns (FR-ARCH-06, FR-CONT-03) and
+ * evidence for what is out of scope (FR-SCOPE-01, FR-SCOPE-02).
+ */
+class AssessmentProfileTest extends IntegrationTest {
+
+  private static final String WHY =
+      "The component handles marketing content only and is outside the documented boundary.";
+
+  @Value("${local.server.port}")
+  private int port;
+
+  @TempDir Path artifacts;
+
+  private AssessmentWorld world;
+  private Actor manager;
+  private String id;
+
+  @BeforeEach
+  void setUp() throws Exception {
+    world = new AssessmentWorld(port, artifacts, "sds-1");
+    manager = world.manager;
+    id = world.createAssessment(manager);
+  }
+
+  private static Map<String, Object> element(int no, String type, String name) {
+    return Map.of("elementId", "c-" + no, "type", type, "name", name);
+  }
+
+  /** A shop with its database, connected by a data flow, and a wiki that stands alone. */
+  private String shop(String databaseType, boolean confirm, String... more) {
+    JsonNode versions =
+        ok(
+            manager
+                .browser()
+                .get("/api/v1/environments/" + world.environmentId + "/architecture-versions"));
+    Map<String, Object> body = new LinkedHashMap<>();
+    body.put("basedOn", versions.get(0).path("architectureVersionId").asString());
+    List<Map<String, Object>> elements = new java.util.ArrayList<>();
+    elements.add(element(1, "application", "shop"));
+    elements.add(element(2, databaseType, "orders"));
+    elements.add(element(3, "service", "wiki"));
+    for (String name : more) {
+      elements.add(element(elements.size() + 1, "service", name));
+    }
+    body.put("elements", elements);
+    body.put("relationships", List.of());
+    body.put(
+        "dataFlows",
+        List.of(
+            Map.of(
+                "flowId",
+                "f-1",
+                "kind",
+                "sensitive",
+                "dataTypes",
+                List.of("personal_data"),
+                "path",
+                List.of("c-1", "c-2"))));
+    body.put("trustBoundaries", List.of());
+    return world.saveArchitecture(body, confirm);
+  }
+
+  private String open(String kind) {
+    return Fixtures.text(
+        "SELECT string_agg(id::text, ',' ORDER BY subject_ref) FROM psc.review_task"
+            + " WHERE assessment_id = ?::uuid AND kind = ? AND status IN ('open', 'assigned')",
+        id,
+        kind);
+  }
+
+  private void toScoping() {
+    move(manager, id, "discovery", "profile_confirmation");
+    assertThat(decide(world.owner, open("profile_confirmation"), "approve").statusCode())
+        .isEqualTo(200);
+    move(manager, id, "scoping");
+  }
+
+  private JsonNode profile() {
+    JsonNode view = ok(manager.browser().get("/api/v1/assessments/" + id + "/profile"));
+    OpenApiSchemas.assertValid("AssessmentProfile", view);
+    return view;
+  }
+
+  private HttpResponse<String> update(Actor by, String architecture) {
+    return by.browser()
+        .post(
+            "/api/v1/assessments/" + id + "/profile",
+            "{\"architectureVersionId\":\"" + architecture + "\"}");
+  }
+
+  private static List<String> texts(JsonNode list) {
+    return list.valueStream().map(JsonNode::asString).toList();
+  }
+
+  private static void blocked(HttpResponse<String> response, String code) {
+    assertThat(response.statusCode()).as(response.body()).isEqualTo(422);
+    assertThat(response.body()).contains(code);
+  }
+
+  /** Proposes an exclusion, without evidence if there are no ids. */
+  private JsonNode exclude(String component, List<String> evidenceIds) {
+    Map<String, Object> body = new LinkedHashMap<>();
+    body.put("componentRef", component);
+    body.put("decision", "out");
+    body.put("justification", WHY);
+    String category = AssessmentWorld.category(manager, id, "out");
+    if (category != null) {
+      body.put("category", category);
+    }
+    body.put("evidenceIds", evidenceIds);
+    return created(
+        manager
+            .browser()
+            .post(
+                "/api/v1/assessments/" + id + "/scope-decisions",
+                Passkey.json().writeValueAsString(body)));
+  }
+
+  private HttpResponse<String> attach(Actor by, String decision, String evidence) {
+    return by.browser()
+        .post(
+            "/api/v1/assessments/" + id + "/scope-decisions/" + decision + "/evidence",
+            "{\"evidenceIds\":[\"" + evidence + "\"]}");
+  }
+
+  @Test
+  void theProfileIsFixedWhenItIsConfirmed() {
+    final String first = shop("database", true);
+    assertThat(profile().path("architecture").isNull()).isTrue();
+    toScoping();
+    JsonNode fixed = profile();
+    assertThat(fixed.path("architecture").path("architectureVersionId").asString())
+        .isEqualTo(first);
+    assertThat(fixed.path("current").asBoolean()).isTrue();
+    JsonNode exported = ok(manager.browser().get("/api/v1/assessments/" + id + "/versions/1"));
+    assertThat(exported.path("architectureVersionId").asString()).isEqualTo(first);
+
+    // A version that nobody confirmed changes nothing; a confirmed one is named, not taken over.
+    shop("cloud_resource", false);
+    assertThat(profile().path("current").asBoolean()).isTrue();
+    String second = shop("application", true);
+    JsonNode changed = profile();
+    assertThat(changed.path("architecture").path("architectureVersionId").asString())
+        .isEqualTo(first);
+    assertThat(changed.path("latestArchitecture").path("architectureVersionId").asString())
+        .isEqualTo(second);
+    assertThat(changed.path("current").asBoolean()).isFalse();
+    assertThat(texts(changed.path("affectedComponents"))).containsExactly("orders");
+  }
+
+  @Test
+  void whatChangedAfterTheQuestionIsAskedAgain() {
+    shop("database", true);
+    move(manager, id, "discovery", "profile_confirmation");
+    String asked = open("profile_confirmation");
+    JsonNode shown = ok(world.owner.browser().get("/api/v1/reviews/" + asked));
+    assertThat(shown.toString()).contains("architecture_version", "orders, shop, wiki");
+    created(fact(manager, id, "environment.manages_keys", null, true));
+    blocked(decide(world.owner, asked, "approve"), "PROFILE_CHANGED");
+    move(manager, id, "discovery", "profile_confirmation");
+    asked = open("profile_confirmation");
+    assertThat(asked).doesNotContain(",");
+    shop("cloud_resource", true);
+    blocked(decide(world.owner, asked, "approve"), "PROFILE_CHANGED");
+    assertThat(profile().path("architecture").isNull()).isTrue();
+  }
+
+  @Test
+  void aComponentThatComesLaterNeedsADecisionToo() {
+    shop("database", true);
+    toScoping();
+    for (String component : List.of("shop", "orders", "wiki")) {
+      created(scope(manager, id, component, "in", "It handles orders"));
+    }
+    move(manager, id, "scope_review", "applicability");
+    ok(update(manager, shop("database", true, "mailer")));
+    HttpResponse<String> stopped = transition(manager, id, "planning");
+    blocked(stopped, "LIFECYCLE_COMPONENTS_UNDECIDED");
+    assertThat(stopped.body()).contains("mailer");
+  }
+
+  @Test
+  void withoutAConfirmedArchitectureNobodyIsAskedToConfirmTheProfile() {
+    Fixtures.exec("ALTER TABLE psc.architecture_decision DISABLE TRIGGER USER");
+    Fixtures.exec("DELETE FROM psc.architecture_decision WHERE tenant_id = ?", world.tenant.id());
+    Fixtures.exec("ALTER TABLE psc.architecture_decision ENABLE TRIGGER USER");
+    move(manager, id, "discovery");
+    blocked(transition(manager, id, "profile_confirmation"), "LIFECYCLE_NO_ARCHITECTURE");
+  }
+
+  @Test
+  void everyComponentNeedsADecisionBeforeScopeReviewEnds() {
+    shop("database", true);
+    toScoping();
+    created(scope(manager, id, "SHOP", "in", "It takes the orders"));
+    move(manager, id, "scope_review");
+    HttpResponse<String> left = transition(manager, id, "applicability");
+    blocked(left, "LIFECYCLE_COMPONENTS_UNDECIDED");
+    assertThat(left.body()).contains("orders, wiki");
+    assertThat(texts(profile().path("undecidedComponents"))).containsExactly("orders", "wiki");
+    JsonNode orders = created(scope(manager, id, "orders", "in", "It keeps the orders"));
+    // What the architecture says of it: connected with the shop, and which kind of data.
+    assertThat(texts(orders.path("connectedInScope"))).containsExactly("shop");
+    assertThat(texts(orders.path("dataTypes"))).containsExactly("personal_data");
+    created(scope(manager, id, "wiki", "in", "It describes the shop"));
+    move(manager, id, "applicability");
+  }
+
+  @Test
+  void anExclusionNeedsEvidenceAndAPersonWhoBroughtNone() {
+    shop("database", true);
+    toScoping();
+    JsonNode wiki = exclude("wiki", List.of());
+    final String decision = wiki.path("scopeDecisionId").asString();
+    String review = wiki.path("reviewId").asString();
+    HttpResponse<String> refused = decide(world.assessor, review, "approve");
+    blocked(refused, "SCOPE_EVIDENCE_MISSING");
+
+    // Evidence of another assessment, or none at all, does not count.
+    String other = world.createAssessment(manager);
+    for (String foreign :
+        List.of(evidence(other, manager.userId()), UUID.randomUUID().toString())) {
+      blocked(attach(manager, decision, foreign), "SCOPE_EVIDENCE_NOT_USABLE");
+    }
+    String file = evidence(id, world.assessor.userId());
+    JsonNode supported = ok(attach(manager, decision, file));
+    OpenApiSchemas.assertValid("ScopeDecision", supported);
+    assertThat(texts(supported.path("evidenceIds"))).containsExactly(file);
+    // Who contributed the file does not approve what rests on it.
+    assertThat(decide(world.assessor, review, "approve").statusCode()).isEqualTo(403);
+    assertThat(decide(world.assessor2, review, "approve").statusCode()).isEqualTo(200);
+    // What is in scope takes no evidence, and neither does what somebody else owns.
+    String shop =
+        created(scope(manager, id, "shop", "in", "It takes the orders"))
+            .path("scopeDecisionId")
+            .asString();
+    assertThat(attach(manager, shop, file).statusCode()).isEqualTo(409);
+    assertThat(attach(manager, UUID.randomUUID().toString(), file).statusCode()).isEqualTo(404);
+  }
+
+  @Test
+  void anExclusionThatLosesItsEvidenceStopsTheAssessment() {
+    shop("database", true);
+    toScoping();
+    JsonNode wiki = created(scope(manager, id, "wiki", "out", WHY));
+    assertThat(decide(world.assessor, wiki.path("reviewId").asString(), "approve").statusCode())
+        .isEqualTo(200);
+    for (String component : List.of("shop", "orders")) {
+      created(scope(manager, id, component, "in", "It handles orders"));
+    }
+    move(manager, id, "scope_review");
+    // A newer file took its place.
+    world.replaceEvidence();
+    blocked(transition(manager, id, "applicability"), "LIFECYCLE_EXCLUSION_WITHOUT_EVIDENCE");
+
+    // New evidence for an approved exclusion: a second person looks at it again.
+    String decision = wiki.path("scopeDecisionId").asString();
+    ok(attach(manager, decision, evidence(id, manager.userId())));
+    blocked(transition(manager, id, "applicability"), "LIFECYCLE_CHANGES_NOT_CONFIRMED");
+    assertThat(decide(world.assessor, open("change_confirmation"), "approve").statusCode())
+        .isEqualTo(200);
+    move(manager, id, "applicability");
+  }
+
+  @Test
+  void afterAChangeTheAffectedDecisionsAreConfirmedAgain() {
+    shop("database", true);
+    toScoping();
+    for (String component : List.of("shop", "orders", "wiki")) {
+      created(scope(manager, id, component, "in", "It handles orders"));
+    }
+    move(manager, id, "scope_review", "applicability");
+    ok(propose(manager, id, "SDS-1.1", "applicability", "applicable", "It stores the data"));
+    JsonNode na = ok(propose(manager, id, "SDS-1.2", "applicability", "not_applicable", WHY));
+    assertThat(decide(world.assessor, na.path("reviewId").asString(), "approve").statusCode())
+        .isEqualTo(200);
+
+    String next = shop("cloud_resource", true);
+    blocked(transition(manager, id, "planning"), "LIFECYCLE_PROFILE_CHANGED");
+    JsonNode impact = profile();
+    assertThat(texts(impact.path("affectedComponents"))).containsExactly("orders");
+    assertThat(
+            impact
+                .path("affectedScopeDecisions")
+                .valueStream()
+                .map(d -> d.path("componentRef").asString())
+                .toList())
+        .containsExactly("orders");
+    assertThat(texts(impact.path("affectedRequirements"))).contains("SDS-1.1");
+
+    // Only for the version whose consequences were shown, and only by who confirms profiles.
+    assertThat(update(manager, UUID.randomUUID().toString()).statusCode()).isEqualTo(409);
+    assertThat(update(world.assessor, next).statusCode()).isEqualTo(403);
+    JsonNode updated = ok(update(manager, next));
+    assertThat(updated.path("current").asBoolean()).isTrue();
+    assertThat(updated.path("architecture").path("architectureVersionId").asString())
+        .isEqualTo(next);
+    blocked(transition(manager, id, "planning"), "LIFECYCLE_CHANGES_NOT_CONFIRMED");
+
+    String review =
+        Fixtures.text(
+            "SELECT id::text FROM psc.review_task WHERE assessment_id = ?::uuid AND kind ="
+                + " 'change_confirmation' AND subject_type = 'scope_decision'",
+            id);
+    JsonNode shown = ok(world.assessor.browser().get("/api/v1/reviews/" + review));
+    assertThat(shown.path("title").asString()).isEqualTo("orders");
+    assertThat(shown.toString()).contains("changed_components", "connected_in_scope");
+    // Whoever took the change over, or made the decision, does not confirm it.
+    assertThat(decide(manager, review, "approve").statusCode()).isEqualTo(403);
+    for (String task : open("change_confirmation").split(",")) {
+      assertThat(decide(world.assessor2, task, "approve").statusCode()).isEqualTo(200);
+    }
+    move(manager, id, "planning");
+  }
+
+  @Test
+  void aChangedFactConcernsWhatItsRulesDecide() {
+    shop("database", true);
+    created(fact(manager, id, "environment.manages_keys", null, false));
+    toScoping();
+    created(fact(manager, id, "environment.manages_keys", null, true));
+    JsonNode impact = profile();
+    assertThat(impact.path("current").asBoolean()).isFalse();
+    assertThat(texts(impact.path("changedFacts"))).containsExactly("manages_keys");
+    assertThat(texts(impact.path("affectedComponents"))).isEmpty();
+    assertThat(texts(impact.path("affectedRequirements"))).isNotEmpty();
+    // Saying the same as before ends the difference.
+    created(fact(manager, id, "environment.manages_keys", null, false));
+    assertThat(profile().path("current").asBoolean()).isTrue();
+  }
+
+  @Test
+  void whatNoLongerHoldsIsDecidedAgain() {
+    shop("database", true);
+    toScoping();
+    for (String component : List.of("shop", "orders", "wiki")) {
+      created(scope(manager, id, component, "in", "It handles orders"));
+    }
+    ok(update(manager, shop("cloud_resource", true)));
+    assertThat(decide(world.assessor, open("change_confirmation"), "reject").statusCode())
+        .isEqualTo(200);
+    HttpResponse<String> stopped = transition(manager, id, "scope_review");
+    blocked(stopped, "LIFECYCLE_CHANGES_NOT_CONFIRMED");
+    assertThat(stopped.body()).contains("orders");
+    created(scope(manager, id, "orders", "in", "It now runs in the cloud"));
+    move(manager, id, "scope_review");
+  }
+
+  @Test
+  void anotherCompanyFindsNothing() throws Exception {
+    AssessmentWorld other = new AssessmentWorld(port, artifacts.resolve("o"), "sds-1");
+    String path = "/api/v1/assessments/" + id + "/profile";
+    assertThat(other.manager.browser().get(path).statusCode()).isEqualTo(404);
+    assertThat(update(other.manager, UUID.randomUUID().toString()).statusCode()).isEqualTo(404);
+    assertThat(
+            attach(other.manager, UUID.randomUUID().toString(), UUID.randomUUID().toString())
+                .statusCode())
+        .isEqualTo(404);
+    assertThat(Json.read(manager.browser().get(path).body()).isObject()).isTrue();
+  }
+}

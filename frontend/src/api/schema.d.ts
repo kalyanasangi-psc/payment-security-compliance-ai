@@ -859,6 +859,46 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/assessments/{assessmentId}/scope-decisions/{scopeDecisionId}/evidence": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                assessmentId: components["parameters"]["AssessmentId"];
+                scopeDecisionId: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Attach accepted evidence to a decision that leaves a component out of scope (FR-SCOPE-02). Without evidence that counts an exclusion cannot be approved (422 SCOPE_EVIDENCE_MISSING on decideReview). On an approved exclusion a second person confirms the decision again. */
+        post: operations["addScopeEvidence"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/assessments/{assessmentId}/profile": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                assessmentId: components["parameters"]["AssessmentId"];
+            };
+            cookie?: never;
+        };
+        /** @description The architecture version and facts an assessment rests on (FR-ARCH-05), and what a later change concerns (FR-ARCH-06, FR-CONT-03). */
+        get: operations["getAssessmentProfile"];
+        put?: never;
+        /** @description Let the assessment rest on the newest confirmed architecture version and the present facts. Every decision that the change concerns becomes a review of the kind change_confirmation; the assessment goes on once a second person confirmed them. */
+        post: operations["updateAssessmentProfile"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/assessments/{assessmentId}/scope-categories": {
         parameters: {
             query?: never;
@@ -3320,6 +3360,10 @@ export interface components {
              * @enum {unknown}
              */
             source: "human" | "ai";
+            /** @description Components in scope that this one is connected with in the architecture of the assessment */
+            connectedInScope?: string[];
+            /** @description Kinds of data that flow through it there */
+            dataTypes?: string[];
             evidenceIds?: string[];
             approvalState: components["schemas"]["approvalStatus"];
         };
@@ -3365,6 +3409,29 @@ export interface components {
             evidenceVersion?: number | null;
             /** @description There is a newer version; this one no longer counts. */
             replaced: boolean;
+        };
+        ProfileArchitecture: {
+            /** Format: uuid */
+            architectureVersionId: string;
+            versionNo: number;
+        } | null;
+        AssessmentProfile: {
+            architecture: components["schemas"]["ProfileArchitecture"];
+            latestArchitecture: components["schemas"]["ProfileArchitecture"];
+            /** @description False while a newer confirmed architecture or changed facts are not taken over; the assessment does not go on then */
+            current: boolean;
+            changedFacts: string[];
+            affectedComponents: string[];
+            affectedScopeDecisions: {
+                /** Format: uuid */
+                scopeDecisionId: string;
+                componentRef: string;
+                /** @enum {unknown} */
+                decision: "in" | "out";
+            }[];
+            affectedRequirements: string[];
+            /** @description Components of the architecture, and others with facts, that have no scope decision */
+            undecidedComponents: string[];
         };
         EvidenceVersionList: {
             items: {
@@ -4148,7 +4215,7 @@ export interface components {
             /** Format: uuid */
             reviewId: string;
             /** @enum {unknown} */
-            kind: "profile_confirmation" | "scope_approval" | "not_applicable_approval" | "finding_acceptance" | "verification_escalation" | "test_plan_approval" | "remediation_closure" | "report_approval" | "migration_approval" | "pack_advisory_review" | "ai_review_request";
+            kind: "profile_confirmation" | "scope_approval" | "not_applicable_approval" | "finding_acceptance" | "verification_escalation" | "test_plan_approval" | "remediation_closure" | "report_approval" | "migration_approval" | "pack_advisory_review" | "ai_review_request" | "change_confirmation";
             subjectRef: string;
             /** @enum {unknown} */
             status: "open" | "assigned" | "decided" | "expired" | "cancelled";
@@ -6789,6 +6856,8 @@ export interface operations {
                     /** @enum {unknown} */
                     decision: "in" | "out";
                     justification: string;
+                    /** @description Accepted evidence of this assessment that supports leaving the component out (as in addScopeEvidence) */
+                    evidenceIds?: string[];
                 };
             };
         };
@@ -6804,6 +6873,101 @@ export interface operations {
             };
             409: components["responses"]["Conflict"];
             422: components["responses"]["GuardrailRejected"];
+        };
+    };
+    addScopeEvidence: {
+        parameters: {
+            query?: never;
+            header: {
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+                "X-CSRF-Token": components["parameters"]["CsrfToken"];
+            };
+            path: {
+                assessmentId: components["parameters"]["AssessmentId"];
+                scopeDecisionId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    evidenceIds: string[];
+                };
+            };
+        };
+        responses: {
+            /** @description The decision with its evidence */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ScopeDecision"];
+                };
+            };
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["GuardrailRejected"];
+        };
+    };
+    getAssessmentProfile: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                assessmentId: components["parameters"]["AssessmentId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Profile with the impact of changes since it was fixed */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AssessmentProfile"];
+                };
+            };
+            404: components["responses"]["NotFound"];
+        };
+    };
+    updateAssessmentProfile: {
+        parameters: {
+            query?: never;
+            header: {
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+                "X-CSRF-Token": components["parameters"]["CsrfToken"];
+            };
+            path: {
+                assessmentId: components["parameters"]["AssessmentId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /**
+                     * Format: uuid
+                     * @description latestArchitecture as shown by getAssessmentProfile (409 ARCHITECTURE_OUTDATED if it is not the newest any more)
+                     */
+                    architectureVersionId: string;
+                };
+            };
+        };
+        responses: {
+            /** @description The profile as it is now */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AssessmentProfile"];
+                };
+            };
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
         };
     };
     listScopeCategories: {

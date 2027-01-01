@@ -85,6 +85,21 @@ public interface RequirementStatuses {
   /** The latest conclusion per requirement id; requirements without one are left out. */
   java.util.Map<String, Conclusion> conclusions(UUID versionId);
 
+  /**
+   * A requirement with a decision of people: approved as not applicable, or its conclusion
+   * accepted.
+   *
+   * @param dimension {@code applicability} or {@code finding}
+   */
+  record Decided(
+      String requirementId, String dimension, String value, java.time.OffsetDateTime changedAt) {}
+
+  /** In catalogue order; {@code changedAt} is when somebody last concluded on it. */
+  List<Decided> decided(UUID versionId);
+
+  /** Who may not confirm that such a decision still holds (G15). */
+  java.util.Set<UUID> conflicted(UUID versionId, String requirementId, String dimension);
+
   /** The reasons given for the present applicability per requirement id, where there are any. */
   java.util.Map<String, String> applicabilityReasons(UUID versionId);
 

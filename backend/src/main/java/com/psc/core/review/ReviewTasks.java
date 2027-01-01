@@ -57,6 +57,13 @@ public interface ReviewTasks {
   /** The latest decision ("approve" or "reject") on a subject, if any. */
   Optional<String> latestDecision(UUID versionId, ReviewKind kind, String subjectRef);
 
+  /** What was decided last on a subject. */
+  record Decided(
+      String subjectType, String subjectRef, String decision, java.time.OffsetDateTime decidedAt) {}
+
+  /** The latest decision on every subject of this kind that has one. */
+  List<Decided> latestDecisions(UUID versionId, ReviewKind kind);
+
   /** Cancels the live tasks of a version (for example when the version is cancelled). */
   int cancelLive(UUID versionId);
 

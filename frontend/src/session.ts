@@ -64,6 +64,17 @@ const ALLOWED = {
   updateEvidenceRequest: ["org_admin", "compliance_manager"],
   transitionAssessmentLifecycle: ["org_admin", "compliance_manager", "internal_assessor"],
   requestCompletion: ["org_admin", "compliance_manager"],
+  listArchitectureVersions: [
+    "compliance_manager",
+    "security_manager",
+    "product_owner",
+    "internal_assessor",
+    "external_assessor",
+  ],
+  createArchitectureVersion: ["compliance_manager", "security_manager", "product_owner", "internal_assessor"],
+  confirmProfile: ["compliance_manager", "product_owner"],
+  updateAssessmentProfile: ["compliance_manager", "product_owner"],
+  addScopeEvidence: ["compliance_manager", "security_manager", "product_owner", "internal_assessor"],
   proposeScopeDecision: ["compliance_manager", "security_manager", "product_owner", "internal_assessor"],
   proposeRequirementStatus: [
     "compliance_manager",

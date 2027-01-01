@@ -176,7 +176,10 @@ class AssessmentTransitionService implements AssessmentTransitions {
       requireRuleResult(version, component, decision);
     }
     String category = category(version, component, proposal.category(), decision, ai);
-    prior.ifPresent(p -> reviews.cancel(versionId, ReviewKind.SCOPE_APPROVAL, p.id().toString()));
+    prior.ifPresent(p -> {
+      reviews.cancel(versionId, ReviewKind.SCOPE_APPROVAL, p.id().toString());
+      reviews.cancel(versionId, ReviewKind.CHANGE_CONFIRMATION, p.id().toString());
+    });
     UUID id = UUID.randomUUID();
     UUID review =
         "out".equals(decision)

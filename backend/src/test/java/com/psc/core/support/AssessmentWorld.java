@@ -10,6 +10,7 @@ import java.nio.file.Path;
 import java.time.LocalDate;
 import java.time.ZoneOffset;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.function.UnaryOperator;
@@ -34,6 +35,11 @@ public final class AssessmentWorld {
   public final String environmentId;
   public final Actor admin;
   public final Actor manager;
+
+  /** The only component of the environment, until a test describes it in its own way. */
+  public static final String COMPONENT = "payment-api";
+
+  private boolean described;
   public final Actor manager2;
   public final Actor assessor;
   public final Actor assessor2;
@@ -108,8 +114,54 @@ public final class AssessmentWorld {
     return Json.read(response.body());
   }
 
+  /** Saves the next architecture version with these components and, if asked, confirms it. */
+  public String architecture(boolean confirm, String... components) {
+    String path = "/api/v1/environments/" + environmentId + "/architecture-versions";
+    JsonNode versions = ok(manager.browser().get(path));
+    List<Map<String, Object>> elements = new java.util.ArrayList<>();
+    for (String name : components) {
+      elements.add(
+          Map.of("elementId", "c-" + (elements.size() + 1), "type", "application", "name", name));
+    }
+    Map<String, Object> body = new LinkedHashMap<>();
+    if (!versions.isEmpty()) {
+      body.put("basedOn", versions.get(0).path("architectureVersionId").asString());
+    }
+    body.put("elements", elements);
+    body.put("relationships", List.of());
+    body.put("dataFlows", List.of());
+    body.put("trustBoundaries", List.of());
+    return saveArchitecture(body, confirm);
+  }
+
+  /** As above with this request. */
+  public String saveArchitecture(Map<String, Object> body, boolean confirm) {
+    String id =
+        created(
+                manager
+                    .browser()
+                    .post(
+                        "/api/v1/environments/" + environmentId + "/architecture-versions",
+                        Passkey.json().writeValueAsString(body)))
+            .path("architectureVersionId")
+            .asString();
+    if (confirm) {
+      ok(
+          owner
+              .browser()
+              .post(
+                  "/api/v1/architecture-versions/" + id + "/confirmation",
+                  "{\"decision\":\"confirm\"}"));
+    }
+    return id;
+  }
+
   /** Creates an assessment on the world's pack; returns its id. */
   public String createAssessment(Actor by) {
+    if (!described) {
+      described = true;
+      architecture(true, COMPONENT);
+    }
     HttpResponse<String> response =
         by.browser()
             .post(
@@ -392,7 +444,83 @@ public final class AssessmentWorld {
         by, assessmentId, component, category(by, assessmentId, decision), decision, justification);
   }
 
-  /** With this category; none is sent when it is null. */
+  /**
+   * Accepted evidence of an assessment as the pipeline leaves it, without running the pipeline; for
+   * the last requirement, so that it stays out of the way.
+   */
+  public static String evidence(String assessmentId, UUID contributor) {
+    UUID upload = UUID.randomUUID();
+    UUID record = UUID.randomUUID();
+    String hash = "'" + "a".repeat(64) + "'";
+    String sql =
+        """
+        SET LOCAL session_replication_role = replica;
+        INSERT INTO psc.evidence_upload (id, tenant_id, assessment_id, version_id, requirement_ids, uploaded_by,
+            file_name, content_type, size_bytes, object_key, stage, received_at, received_sha256,
+            received_size_bytes, scanned_at, scanner_version, parsed_at, parser_version, accepted_at,
+            dlp_ruleset_version, evidence_id)
+          SELECT '%1$s', v.tenant_id, v.assessment_id, v.id, ARRAY[r.requirement_id], '%3$s', 'network-plan.pdf',
+              'application/pdf', 10, v.tenant_id || '/%1$s/k', 'accepted', now(), %4$s, 10, now(), '1', now(),
+              '1', now(), '1.0.0', '%2$s'
+            FROM psc.assessment_version v JOIN psc.assessment a ON a.id = v.assessment_id
+              AND a.current_version_no = v.version_no
+            JOIN LATERAL (SELECT requirement_id FROM psc.requirement_status s WHERE s.version_id = v.id
+              ORDER BY ordinal DESC LIMIT 1) r ON true WHERE a.id = '%5$s';
+        INSERT INTO psc.evidence_record (id, tenant_id, assessment_id, current_version_no)
+          SELECT '%2$s', tenant_id, assessment_id, 1 FROM psc.evidence_upload WHERE id = '%1$s';
+        INSERT INTO psc.evidence_version (id, tenant_id, evidence_id, version_no, upload_id, object_key,
+            integrity_sha256, classification, trust_level, collection_method, collected_by, provenance)
+          SELECT '%1$s', tenant_id, '%2$s', 1, id, object_key, %4$s, 'internal', 'T2_manual_upload',
+              'manual_upload', '%3$s', '{}' FROM psc.evidence_upload WHERE id = '%1$s';
+        INSERT INTO psc.evidence_mapping (id, tenant_id, evidence_version_id, version_id, requirement_id)
+          SELECT gen_random_uuid(), tenant_id, '%1$s', version_id, requirement_ids[1]
+            FROM psc.evidence_upload WHERE id = '%1$s'
+        """
+            .formatted(upload, record, contributor, hash, assessmentId);
+    try (var c = Fixtures.superuser()) {
+      c.setAutoCommit(false);
+      c.createStatement().execute(sql);
+      c.commit();
+    } catch (java.sql.SQLException e) {
+      throw new IllegalStateException(e);
+    }
+    return record.toString();
+  }
+
+  /** A newer version took the place of all evidence of this company. */
+  public void replaceEvidence() {
+    try (var c = Fixtures.superuser()) {
+      c.setAutoCommit(false);
+      c.createStatement()
+          .execute(
+              "SET LOCAL session_replication_role = replica; UPDATE psc.evidence_record"
+                  + " SET current_version_no = 2 WHERE tenant_id = '"
+                  + tenant.id()
+                  + "'");
+      c.commit();
+    } catch (java.sql.SQLException e) {
+      throw new IllegalStateException(e);
+    }
+  }
+
+  /** Attaches new evidence to an exclusion that the AI proposed: it brings none itself. */
+  public void support(String assessmentId, String reviewId) {
+    String decision =
+        Fixtures.text(
+            "SELECT id::text FROM psc.scope_decision WHERE review_id = ?::uuid", reviewId);
+    ok(
+        manager
+            .browser()
+            .post(
+                "/api/v1/assessments/"
+                    + assessmentId
+                    + "/scope-decisions/"
+                    + decision
+                    + "/evidence",
+                "{\"evidenceIds\":[\"" + evidence(assessmentId, manager.userId()) + "\"]}"));
+  }
+
+  /** With this category; none is sent when it is null. An exclusion comes with evidence. */
   public static HttpResponse<String> scope(
       Actor by,
       String assessmentId,
@@ -407,6 +535,9 @@ public final class AssessmentWorld {
     }
     body.put("decision", decision);
     body.put("justification", justification);
+    if ("out".equals(decision)) {
+      body.put("evidenceIds", List.of(evidence(assessmentId, by.userId())));
+    }
     return by.browser()
         .post(
             "/api/v1/assessments/" + assessmentId + "/scope-decisions",

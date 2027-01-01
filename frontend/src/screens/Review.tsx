@@ -13,7 +13,7 @@ import { encodeId } from "./ids";
 type Detail = Schemas["ReviewDetail"];
 
 // Values of these are codes of the API; all others are names or text and stay as they are written.
-const CODES = ["ai_opinion", "cause", "evidence_state", "rules_state", "trust_level", "source", "decision", "dimension", "environment_kind", "facts_state", "previous_value", "proposed_value", "proof_state", "retest_required", "report_type", "results_since", "plan_since", "tests_again"];
+const CODES = ["applicability", "finding", "changed_evidence", "ai_opinion", "cause", "evidence_state", "rules_state", "trust_level", "source", "decision", "dimension", "environment_kind", "facts_state", "previous_value", "proposed_value", "proof_state", "retest_required", "report_type", "results_since", "plan_since", "tests_again"];
 
 /** Shown in another way, or not worth showing. */
 const HIDDEN = ["measure"];
@@ -67,6 +67,17 @@ export function Review() {
               {["not_applicable_approval", "remediation_closure", "finding_acceptance", "verification_escalation", "ai_review_request"].includes(task.kind) && r.details[0] && (
                 <p>
                   <Link to={`${base}/requirements/${encodeId(r.details[0].value)}`}>See the requirement</Link>
+                </p>
+              )}
+              {task.kind === "change_confirmation" && r.details.some((d) => ["applicability", "finding"].includes(d.name)) && r.title !== null && (
+                <p>
+                  <Link to={`${base}/requirements/${encodeId(r.title)}`}>See the requirement</Link>
+                </p>
+              )}
+              {task.kind === "change_confirmation" && task.status !== "decided" && (
+                <p>
+                  By approving you confirm that this decision still holds. If you reject it, it has to be decided again
+                  before the assessment goes on.
                 </p>
               )}
               {task.kind === "verification_escalation" && task.status !== "decided" && (
