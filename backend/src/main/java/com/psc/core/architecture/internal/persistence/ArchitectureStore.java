@@ -28,7 +28,7 @@ public class ArchitectureStore {
 
   /**
    * A version with what was decided about it ({@code decision} null: nothing yet); {@code runId} is
-   * the AI run that proposed it, null for a person's.
+   * the AI run that proposed it and {@code assessmentId} its assessment, null for a person's.
    */
   public record VersionRow(
       UUID id,
@@ -37,6 +37,7 @@ public class ArchitectureStore {
       UUID previousId,
       OffsetDateTime createdAt,
       UUID runId,
+      UUID assessmentId,
       String decision,
       String corrections,
       UUID decidedBy,
@@ -44,7 +45,8 @@ public class ArchitectureStore {
 
   private static final String VERSIONS =
       "SELECT v.id, v.environment_id, v.version_no, v.previous_id, v.created_at, v.run_id,"
-          + " d.decision, d.corrections, d.decided_by, d.decided_at FROM architecture_version v"
+          + " r.assessment_id, d.decision, d.corrections, d.decided_by, d.decided_at FROM architecture_version v"
+          + " LEFT JOIN agent_run r ON r.tenant_id = v.tenant_id AND r.id = v.run_id"
           + " LEFT JOIN architecture_decision d ON d.tenant_id = v.tenant_id"
           + " AND d.architecture_id = v.id";
 
@@ -286,6 +288,7 @@ public class ArchitectureStore {
         rs.getObject("previous_id", UUID.class),
         rs.getObject("created_at", OffsetDateTime.class),
         rs.getObject("run_id", UUID.class),
+        rs.getObject("assessment_id", UUID.class),
         rs.getString("decision"),
         rs.getString("corrections"),
         rs.getObject("decided_by", UUID.class),

@@ -234,13 +234,19 @@ describe("the architecture screen", () => {
   });
 
   const REJECTED = { ...CONFIRMED, decision: "reject", corrections: "No such thing" };
+  const READ = [
+    {
+      key: "recorded", value: true, label: "ai_inference",
+      sources: [{ kind: "ai_inference_run", ref: "run-1" }, { kind: "evidence_record", ref: "ev-1" }],
+    },
+  ];
   const byAi = (decision: object | null, ...earlier: object[]) => ({
-    [`GET ${VERSIONS}`]: { json: [{ ...version(2, decision), proposedByAi: true }, ...earlier] },
+    [`GET ${VERSIONS}`]: { json: [{ ...version(2, decision), proposedByAi: true, proposal: { agentRunId: "run-1", assessmentId: "a-1" } }, ...earlier] },
     "GET /architecture-versions/av-2": {
       json: {
         ...stored.json,
         elements: stored.json.elements.map((e) =>
-          e.name === "wiki" ? { ...e, facts: [{ ...facts[0], label: "ai_inference" }] } : e),
+          e.name === "wiki" ? { ...e, facts: READ } : e),
       },
     },
     "GET /architecture-versions/av-1": stored,
@@ -251,8 +257,21 @@ describe("the architecture screen", () => {
     open(AT);
     await screen.findByText(/It counts for nothing until you confirm it/);
     const read = (await screen.findByText("Read by the AI (1)")).closest("details") as HTMLElement;
-    expect(within(read).getAllByRole("listitem").map((li) => li.textContent)).toEqual(["wiki (Service)"]);
+    expect(within(read).getAllByRole("listitem").map((li) => li.textContent)).toEqual(["wiki (Service) read in this evidence"]);
+    expect(within(read).getByRole("link").getAttribute("href")).toMatch(/\/assessments\/a-1\/evidence\/ev-1$/);
     await accessible();
+  });
+
+  it("compares with the version people stand behind, not with a rejected proposal", async () => {
+    core("product_owner", {
+      ...byAi(REJECTED, version(1, CONFIRMED)),
+      [`GET ${VERSIONS}`]: {
+        json: [version(3, null), { ...version(2, REJECTED), proposedByAi: true }, version(1, CONFIRMED)],
+      },
+      "GET /architecture-versions/av-3": stored,
+    });
+    open(AT);
+    await screen.findByText("What changed since version 1");
   });
 
   it("goes on from the version before after a rejected proposal of the AI", async () => {

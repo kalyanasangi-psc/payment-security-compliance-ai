@@ -164,6 +164,21 @@ final class ModelChecks {
     }
   }
 
+  /** Whether a name, and a version if there is one, have the form that is asked for here. */
+  static boolean fits(String name, String version) {
+    return NAME.matcher(name).matches() && (version == null || VERSION.matcher(version).matches());
+  }
+
+  /** Whether a path names known components and goes from one to another. */
+  static boolean leads(List<String> path) {
+    for (int i = 0; i < path.size(); i++) {
+      if (path.get(i) == null || (i > 0 && path.get(i).equals(path.get(i - 1)))) {
+        return false;
+      }
+    }
+    return path.size() >= 2 && path.size() <= MAX_PATH;
+  }
+
   private static String text(String value) {
     return value == null ? "" : value;
   }

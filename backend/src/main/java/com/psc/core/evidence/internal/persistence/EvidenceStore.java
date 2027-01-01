@@ -697,6 +697,18 @@ public class EvidenceStore {
         .list();
   }
 
+  /** Whether a version of the record serves a requirement of the assessment version. */
+  public boolean maps(UUID evidenceId, UUID versionId) {
+    return jdbc.sql(
+            "SELECT EXISTS (SELECT 1 FROM evidence_mapping m JOIN evidence_version e"
+                + " ON e.tenant_id = m.tenant_id AND e.id = m.evidence_version_id"
+                + " WHERE m.version_id = :v AND e.evidence_id = :e)")
+        .param("v", versionId)
+        .param("e", evidenceId)
+        .query(Boolean.class)
+        .single();
+  }
+
   /** Records among these that another assessment owns. */
   public Set<UUID> fromElsewhere(UUID assessmentId, Set<UUID> evidenceIds) {
     if (evidenceIds.isEmpty()) {

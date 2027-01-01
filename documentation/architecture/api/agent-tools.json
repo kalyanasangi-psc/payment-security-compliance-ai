@@ -2204,7 +2204,7 @@
       "name": "propose_architecture_version",
       "mapsTo": "propose_architecture_version",
       "category": "propose",
-      "description": "Propose parts to add to the newest confirmed architecture of the run's environment, by the names of the components, each with the words it was read from. Core checks that the words stand in the source, sets the label ai_inference and the ids, and leaves out what is known or was rejected. Nothing existing changes, and the new version counts for nothing until a person confirms it",
+      "description": "Propose parts to add to the newest confirmed architecture of the run's environment, by the names of the components, each with the words it was read from. Core checks that the words stand in the source and name every component, name and version of the part (not the kind of connection or data, which a person judges), sets the label ai_inference and the ids, and leaves out what is known or was rejected. Nothing existing changes, and the new version counts for nothing until a person confirms it",
       "permissions": [
         "architecture:propose"
       ],

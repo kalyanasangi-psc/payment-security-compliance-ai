@@ -13,7 +13,7 @@ is checkpointed.
 from __future__ import annotations
 
 import hashlib
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from typing import Any
 
 from langgraph.graph import END, START, StateGraph
@@ -179,8 +179,8 @@ class _Sources:
         self._people = people
         self._readings = readings
 
-    def of(self, ref: str, quote: str, name: str | None = None) -> FactSource | None:
-        if name is not None and not names(quote, name):
+    def of(self, ref: str, quote: str, named: Iterable[str] = ()) -> FactSource | None:
+        if not all(names(quote, name) for name in named):
             return None
         reading, said = self._readings.get(ref), self._people.get(ref)
         if reading is not None:
@@ -200,19 +200,19 @@ def _architecture(notes: DiscoveryNotes, sources: _Sources) -> ProposeArchitectu
         "trustBoundaries": [],
     }
     for c in notes.components:
-        if (source := sources.of(c.source, c.quote, c.name)) is not None:
+        if (source := sources.of(c.source, c.quote, filter(None, (c.name, c.componentVersion)))) is not None:
             part = c.model_dump(exclude={"source", "quote"}, exclude_none=True)
             parts["components"].append({**part, "source": source})
     for r in notes.connections:
-        if (source := sources.of(r.source, r.quote)) is not None:
+        if (source := sources.of(r.source, r.quote, (r.fromComponent, r.toComponent))) is not None:
             parts["relationships"].append(
                 {"from": r.fromComponent, "to": r.toComponent, "type": r.type, "source": source}
             )
     for f in notes.dataFlows:
-        if (source := sources.of(f.source, f.quote)) is not None:
+        if (source := sources.of(f.source, f.quote, f.path)) is not None:
             parts["dataFlows"].append({**f.model_dump(exclude={"source", "quote"}), "source": source})
     for b in notes.trustBoundaries:
-        if (source := sources.of(b.source, b.quote, b.name)) is not None:
+        if (source := sources.of(b.source, b.quote, (b.name, *b.members))) is not None:
             parts["trustBoundaries"].append({**b.model_dump(exclude={"source", "quote"}), "source": source})
     return ProposeArchitectureVersionInput.model_validate(parts) if any(parts.values()) else None
 

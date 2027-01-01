@@ -6,9 +6,11 @@
 --     environment.
 --   * The AI proposes only on top of what a person decided about, one proposal at a time.
 --   * Each part the AI adds is labelled as its inference and names the run and the message or the evidence it was read
---     from. Everything else is exactly as in the version before; the AI changes no part. That it leaves none out
---     is the work of Core (ArchitectureService.propose), and a person sees the difference before confirming.
---   * Nobody but a person decides (V43): without a user there is no decision.
+--     from. Everything else is exactly as in the version before; the AI changes no part.
+--
+-- Not enforced here but by Core (ArchitectureService.propose, AiArchitectureProposals): that the version before is
+-- the newest one people stand behind, that the AI leaves no part out, and that a call of the AI, which runs with the
+-- rights of the person who started the run, decides nothing. A person sees the difference before confirming.
 
 ALTER TABLE architecture_version
   ALTER COLUMN created_by DROP NOT NULL,

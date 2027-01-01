@@ -3157,6 +3157,13 @@ export interface components {
             confirmed: boolean;
             /** @description The AI added parts to an earlier version; counts for nothing until a person confirms it */
             proposedByAi: boolean;
+            /** @description The AI run that proposed the version and the assessment whose chat or evidence it read; null for a person's version */
+            proposal?: {
+                /** Format: uuid */
+                agentRunId: string;
+                /** Format: uuid */
+                assessmentId: string;
+            } | null;
             /** @description What a person decided about this version; null while nobody has */
             decision?: {
                 /** @enum {unknown} */
