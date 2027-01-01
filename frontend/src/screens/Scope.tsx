@@ -25,7 +25,8 @@ export function Scope() {
   const membership = useMembership();
   const decisions = useLoad<Decision[]>(`/assessments/${id}/scope-decisions`);
   const assessment = useLoad<Summary>(`/assessments/${id}`);
-  const uploads = useAll<Upload>(`/assessments/${id}/evidence-uploads`);
+  // Members limited to single assessments may not list the files, so nothing is asked for.
+  const uploads = useAll<Upload>(`/assessments/${id}/evidence-uploads`, !membership.singleAssessments);
   const [again, setAgain] = useState<Decision>();
   const [supporting, setSupporting] = useState<Decision>();
   // Kept here: the list and the form start afresh after every decision.
