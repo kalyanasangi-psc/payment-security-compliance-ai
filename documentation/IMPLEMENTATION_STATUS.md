@@ -20,6 +20,16 @@
 | 6 | LLD, OpenAPI skeleton, internal tool contracts, security architecture, threat model (`architecture/LLD.md`, `api/openapi-core.yaml` 58 operations, `api/agent-tools.json` + `INTERNAL_TOOL_CONTRACTS.md` 41 tools, `SECURITY_ARCHITECTURE.md`, `THREAT_MODEL.md` 50 threats) | Done (draft, pending independent security review and Checkpoint B). OpenAPI valid against OAS 3.1 meta-schema (Ajv; `$dynamicRef` neutralised, schema objects compiled strictly: 127/127); 222 refs resolve; no tenant parameters; 82 tool schemas compile; all 28 P12-S60 tools covered. |
 | 7 | RTM, roadmap, estimates, risk register, release gates, dev subagent specs, approval decisions (`requirements/REQUIREMENT_TRACEABILITY_MATRIX.csv` + `.md` 2,490/2,490 statements; `planning/` ROADMAP, ESTIMATES, RISK_REGISTER, RELEASE_GATES, TEST_STRATEGY, CUSTOMER_RESPONSIBILITY_MATRIX, DEV_SUBAGENTS, APPROVAL_DECISIONS) | Done (draft). **Checkpoint B package ready. Independent security review done 2026-11-30: 27 findings (1 Critical, 8 High) all resolved in design (`review/SECURITY_REVIEW.md`): ADR-0028…0030 added, 10 ADRs revised, OpenAPI v0.2 (74 operations), 44 agent tools, FRS v0.3 (193), threat model v0.2 (58 threats); re-validated; the five verify items confirmed against AWS docs and LangGraph source (ADR revisions applied). Ready for Checkpoint B decisions.** |
 
+### P1: a large invented standard, and all AI thresholds
+
+| Item | Result |
+|---|---|
+| Change | `compliance-packs/large-sample/generate.py` writes an invented standard with 300 requirements and 500 testing procedures (pack `sds-large`, only for tests). `make ai-eval-simulated` measures every threshold of NFR-AIQ-01 to 12 on three invented customers, without cost |
+| Size | On it, creating an assessment took 0.33 s, the coverage 0.02 s and the list of evidence definitions 0.79 s on this computer |
+| AI thresholds | With the simulated model 11 are met; 11 (no data of other companies) is covered by the leakage gate instead. This shows that the measurement works, not how good the real AI is |
+| Found | One AI validation run ends after 57 of 230 applicable requirements, because it may make 500 calls; a run that used them all stays "running" for up to 30 minutes. Both are needed for B3 |
+| Not run | The real model: refused for this set until its cost is approved |
+
 ### P1, part 1: the model of a customer's environment
 
 | Item | Result |

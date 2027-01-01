@@ -19,7 +19,7 @@
 | | Met locally | Partly | Not built | Not measured | Needs AWS | Blocked outside | Total |
 |---|---|---|---|---|---|---|---|
 | Functional requirements | 83 | 90 | 18 | — | 1 | 1 | 193 |
-| Non-functional requirements | 9 | 33 | 7 | 17 | 3 | 4 | 73 |
+| Non-functional requirements | 9 | 34 | 6 | 17 | 3 | 4 | 73 |
 | Release gates | 5 | 11 | 1 | 1 | 1 | 9 | 28 |
 
 "Met locally" means that the code exists and an automated test or a screen shows it on invented data. "Partly" is meant strictly: often most of it works and one part is missing. Do not turn these counts into one percentage, because the requirements differ widely in size.
@@ -133,7 +133,7 @@ The virus scanner, text recognition, the PDF and Office reader, the search, Post
 |---|---|---|---|---|
 | **B1** | Architecture model: components, data flows, boundaries; confirmed profile as a fixed version; diagrams with export; comparison; input for scope | 4–6 | — | 11 (see matrix) |
 | **B2** | Evidence plan per requirement and testing procedure; interviews, observations, declarations; drafts that never count; all 16 coverage counters | 2–3 | — | 8 (see matrix) |
-| **B3** | Whole assessment led by the AI: planning and report steps, cross-checking of evidence, automatic second opinion, one view of how a result came about | 4–6 | A3 first | 12 (see matrix) |
+| **B3** | Whole assessment led by the AI: planning and report steps, cross-checking of evidence, automatic second opinion, one view of how a result came about; a large standard: one run stops after 57 of 230 requirements (500 calls), and then stays "running" for up to 30 minutes | 4–6 | A3 first | 12 (see matrix) |
 | **B4** | Operator portal: companies, standards, plans, qualifications, two-person requests, health and cost | 2–3 | — | ADM-01, ADM-04, NFR-COST-01, IAM-02 |
 | **B5** | Signed export, retention rules, closing a company account with proof of deletion | 3–4 | Retention periods confirmed by legal | 7 (see matrix) |
 | **B6** | Support access only with the company's approval and for a limited time; list of sub-processors with notice of changes | 1–2 | — | ADM-02, ADM-03, NFR-SEC-08 |
