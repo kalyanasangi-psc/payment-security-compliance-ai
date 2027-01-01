@@ -18,12 +18,19 @@ import org.springframework.stereotype.Component;
 @Component
 public class AssessmentStateStore {
 
-  /** A scope decision in force. */
+  /** A scope decision in force. The AI replaces none that a person made or decided on. */
   public record ScopeRow(
-      UUID id, UUID versionId, String component, String source, String approvalState) {}
+      UUID id,
+      UUID versionId,
+      String component,
+      String source,
+      String approvalState,
+      boolean humanOwned) {}
 
   private static final String SCOPE =
-      "SELECT id, version_id, component_ref AS component, source, approval_state FROM scope_decision";
+      "SELECT id, version_id, component_ref AS component, source, approval_state, (source <> 'ai'"
+          + " OR person_decided OR approval_state IN ('accepted', 'rejected')) AS human_owned"
+          + " FROM scope_decision";
 
   private final TenantJdbc jdbc;
 

@@ -161,6 +161,15 @@ class ReviewMigrationIsolationTest extends IntegrationTest {
             "/api/v1/reviews/" + review + "/assignment",
             "{\"assigneeUserId\":\"" + a.userId() + "\"}",
             Map.of("If-Match", t.path("etag").asString()));
+    assertThatThrownBy(() ->
+            Fixtures.exec(
+                "SELECT set_config('app.user_id', ?, false); UPDATE psc.review_task SET status ="
+                    + " 'decided', decision = 'approve', decided_by = ?::uuid, decided_at = now()"
+                    + " WHERE id = ?::uuid",
+                world.assessor2.userId().toString(),
+                world.assessor2.userId().toString(),
+                review))
+        .hasStackTraceContaining("psc:review_assigned_to_other");
     Fixtures.exec(
         "UPDATE psc.review_task SET expires_at = now() - interval '1 minute',"
             + " due_at = now() - interval '1 minute' WHERE id = ?::uuid",

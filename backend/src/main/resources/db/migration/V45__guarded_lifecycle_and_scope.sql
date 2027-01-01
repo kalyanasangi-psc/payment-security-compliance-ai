@@ -100,6 +100,8 @@ ALTER TABLE review_task ADD COLUMN profile_round integer;
 -- The transaction that decided it. An approval and what it allows are one act; a time cannot show that.
 ALTER TABLE review_task ADD COLUMN decided_txid xid8;
 ALTER TABLE scope_decision ADD COLUMN approved_txid xid8;
+-- A person had decided on this one before it was asked about again below: the AI does not replace it.
+ALTER TABLE scope_decision ADD COLUMN person_decided boolean NOT NULL DEFAULT false;
 CREATE FUNCTION profile_round(p_tenant uuid, p_version uuid) RETURNS integer LANGUAGE sql STABLE
 SET search_path = psc, pg_temp AS $$
   SELECT count(*)::integer FROM lifecycle_history h
@@ -148,7 +150,7 @@ BEGIN
         FROM assessment_version v JOIN assessment a ON a.tenant_id = v.tenant_id AND a.id = v.assessment_id
         WHERE v.tenant_id = v_old.tenant_id AND v.id = v_old.version_id;
     INSERT INTO scope_decision SELECT (jsonb_populate_record(v_old, jsonb_build_object('id', v_id, 'review_id', v_review,
-      'approval_state', 'pending', 'created_at', now(), 'row_version', 1))).*;
+      'approval_state', 'pending', 'created_at', now(), 'row_version', 1, 'person_decided', true))).*;
   END LOOP;
 END $$;
 ALTER TABLE scope_decision ENABLE TRIGGER scope_decision_change;
@@ -214,6 +216,9 @@ BEGIN
   ELSIF NEW.status = 'decided' AND OLD.status <> 'decided' THEN
     IF NEW.decided_by IS DISTINCT FROM v_user THEN
       RAISE EXCEPTION 'psc:actor_mismatch';
+    END IF;
+    IF NEW.decided_by <> OLD.assignee_id THEN
+      RAISE EXCEPTION 'psc:review_assigned_to_other';
     END IF;
     -- Whose time has run out takes the task again first, if nobody else has.
     IF OLD.status = 'assigned' AND OLD.expires_at <= clock_timestamp() THEN
@@ -527,7 +532,8 @@ BEGIN
   FOR v_prior IN SELECT * FROM scope_decision WHERE tenant_id = v_tenant AND version_id = p_version
       AND component_key(component_ref) = component_key(p_component)
       AND approval_state <> 'superseded' ORDER BY id FOR UPDATE LOOP
-    IF p_run IS NOT NULL AND (v_prior.source <> 'ai' OR v_prior.approval_state IN ('accepted', 'rejected')) THEN
+    IF p_run IS NOT NULL AND (v_prior.source <> 'ai' OR v_prior.person_decided
+        OR v_prior.approval_state IN ('accepted', 'rejected')) THEN
       RAISE EXCEPTION 'psc:scope_decision_human_owned';
     END IF;
     IF EXISTS (SELECT 1 FROM review_task r WHERE r.tenant_id = v_tenant AND r.version_id = p_version

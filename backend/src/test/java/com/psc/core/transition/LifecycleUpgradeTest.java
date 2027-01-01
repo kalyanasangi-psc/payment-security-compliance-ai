@@ -296,12 +296,14 @@ class LifecycleUpgradeTest {
               + " WHERE version_id = '%s' AND approval_state = 'pending'".formatted(id(20)));
       try (ResultSet rs =
           s.executeQuery(
-              "SELECT count(*) FILTER (WHERE psc.scope_approval_stands(tenant_id, id)), count(*)"
+              "SELECT count(*) FILTER (WHERE psc.scope_approval_stands(tenant_id, id)),"
+                  + " count(*) FILTER (WHERE person_decided)"
                   + " FROM psc.scope_decision WHERE version_id IN ('%s', '%s')"
                       .formatted(id(20), id(121)))) {
         rs.next();
         assertThat(rs.getInt(1)).isEqualTo(2);
-        assertThat(rs.getInt(2)).isEqualTo(5);
+        // A person had decided on them, so the AI replaces none.
+        assertThat(rs.getInt(2)).isEqualTo(2);
       }
       c.rollback();
     }
