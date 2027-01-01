@@ -97,6 +97,18 @@ public class DraftStore {
         .single();
   }
 
+  /** The same for the drafts of one assessment. */
+  public boolean isFileOfDraft(String sha256, UUID assessmentId) {
+    return jdbc.sql(
+            "SELECT EXISTS (SELECT 1 FROM draft_document d JOIN assessment_version v"
+                + " ON v.tenant_id = d.tenant_id AND v.id = d.version_id"
+                + " WHERE d.file_sha256 = :h AND v.assessment_id = :a)")
+        .param("h", sha256)
+        .param("a", assessmentId)
+        .query(Boolean.class)
+        .single();
+  }
+
   public void requireRoom(UUID versionId, UUID by) {
     LIMITS.require(
         jdbc,

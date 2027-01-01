@@ -8,6 +8,7 @@ format, is recognised by the label it carries. Somebody who removes the label on
 from __future__ import annotations
 
 import re
+from collections.abc import Iterator
 
 LABEL = "Draft \u2014 not evidence"  # as Core writes it (DraftFile.LABEL)
 
@@ -20,16 +21,24 @@ _LABELLED = re.compile(rf"(?<![^\W_])draft{_GAP}(?:{_DASH}{_GAP})+not{_GAP}evide
 
 
 def is_labelled(document: dict[str, object]) -> bool:
-    """Whether a text of the parser's document holds the label, in whatever format it was sent."""
-    waiting: list[object] = [document["units"]]
+    """Whether the parser's document holds the label, in whatever format it was sent.
+
+    The texts are read one after the other as they stand in the document, so a label that is spread over
+    neighbouring cells, fields or pages is found as well.
+    """
+    units = document["units"]
+    contents = [u["content"] for u in units if isinstance(u, dict)] if isinstance(units, list) else []
+    return any(_LABELLED.search("\n".join(_texts(part))) for part in (contents, units))
+
+
+def _texts(document: object) -> Iterator[str]:
+    """All texts in the order of the document."""
+    waiting = [document]
     while waiting:
         value = waiting.pop()
         if isinstance(value, str):
-            if _LABELLED.search(value):
-                return True
+            yield value
         elif isinstance(value, dict):
-            waiting.extend(value.keys())
-            waiting.extend(value.values())
+            waiting.extend(part for item in reversed(value.items()) for part in reversed(item))
         elif isinstance(value, list):
-            waiting.extend(value)
-    return False
+            waiting.extend(reversed(value))

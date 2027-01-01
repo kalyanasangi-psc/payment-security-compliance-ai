@@ -184,6 +184,31 @@ describe("drafts", () => {
     await accessible();
   });
 
+  it("keep what is written while the outline is on its way", async () => {
+    core("compliance_manager", {
+      "GET /assessments/a-1/draft-outline?kind=policy": { json: { label: DRAFT.label, kind: "policy", content: "# Outline" } },
+    });
+    const answer = globalThis.fetch;
+    let arrives: (() => void) | undefined;
+    vi.stubGlobal("fetch", async (...args: Parameters<typeof fetch>) => {
+      const response = await answer(...args);
+      if (JSON.stringify(args[0]).includes("draft-outline")) await new Promise<void>((done) => { arrives = done; });
+      return response;
+    });
+    open(`${BASE}/drafts/new`);
+    await screen.findByRole("heading", { level: 1, name: "New draft" });
+    fill("Kind of document", "policy");
+    click("Start from what is recorded");
+    fill("Text", "My own words");
+    await waitFor(() => {
+      expect(arrives).toBeDefined();
+    });
+    arrives?.();
+    await new Promise((done) => setTimeout(done, 50));
+    expect(screen.queryByDisplayValue("# Outline")).toBeNull();
+    expect(screen.getByDisplayValue("My own words")).toBeTruthy();
+  });
+
   it("start from what is recorded, and a newer one replaces the last", async () => {
     const calls = core("compliance_manager", {
       "GET /assessments/a-1/draft-outline?kind=policy": { json: { label: DRAFT.label, kind: "policy", content: "# Outline" } },

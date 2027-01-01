@@ -94,6 +94,18 @@ def test_spacing_dashes_and_case_do_not_matter(text: str) -> None:
     assert is_labelled(_document([["a", text]], "csv"))
 
 
+def test_a_label_spread_over_neighbouring_texts_is_found() -> None:
+    assert is_labelled(_document([["Draft \u2014", "not evidence"], ["Keys", "yearly"]], "csv"))
+    assert is_labelled(_document([["Draft"], ["\u2014"], ["not evidence"]], "csv"))
+    assert is_labelled(_document({"Draft \u2014": "not evidence"}, "json"))
+    pages = [
+        {"name": f"page {i}", "format": "text", "content": c}
+        for i, c in enumerate(["Draft -", "not evidence"])
+    ]
+    assert is_labelled({"format": "pdf", "units": pages})
+    assert not is_labelled(_document([["not evidence", "Draft \u2014"]], "csv"))
+
+
 @pytest.mark.parametrize(
     "text",
     [

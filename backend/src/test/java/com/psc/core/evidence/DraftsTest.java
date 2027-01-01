@@ -238,6 +238,24 @@ class DraftsTest extends IntegrationTest {
   }
 
   @Test
+  void aChecksumTellsNobodyOfADraftTheyMayNotRead() {
+    String sha256 = EvidenceFlow.sha256(file(world.manager, stored(world.manager, policy())));
+    // An administrator may upload, but not list drafts.
+    ObjectNode body =
+        (ObjectNode)
+            Passkey.json().readTree(EvidenceFlow.body(id, List.of("SDS-1.1"), EvidenceFlow.SIZE));
+    body.put("sha256", sha256);
+    created(world.admin.browser().post("/api/v1/evidence/uploads", body.toString()));
+    // Nor does anybody hear of it in another assessment; the file itself is refused there.
+    String another = world.createAssessment(world.manager);
+    JsonNode upload = created(announce(world, another, sha256));
+    UUID uploadId = UUID.fromString(upload.path("uploadId").asString());
+    intake.received(uploadId, sha256, EvidenceFlow.SIZE);
+    assertThat(intake.scanned(uploadId, "scanner-1.0.0", Verdict.CLEAN, null).stage())
+        .isEqualTo("rejected");
+  }
+
+  @Test
   void theFileOfADraftIsNoUpload() throws Exception {
     String sha256 = EvidenceFlow.sha256(file(world.manager, stored(world.manager, policy())));
     refused(announce(world, id, sha256), 409, "IS_A_DRAFT");

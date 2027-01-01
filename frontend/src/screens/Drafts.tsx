@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router";
 import { get, type ApiError, type Schemas } from "../api/client";
 import { asApiError, useLoad, usePages, useSubmit } from "../api/hooks";
@@ -127,16 +127,23 @@ function Form({ before }: { before?: Full }) {
   const [title, setTitle] = useState(before?.title ?? "");
   const [content, setContent] = useState(before?.content ?? "");
   const [loading, setLoading] = useState(false);
+  const chosen = useRef(kind); // the kind now, also for an outline that arrives late
   const [failed, setFailed] = useState<ApiError>();
   const { submit, busy, error } = useSubmit<{ draftId: string }>(`/assessments/${id}/drafts`, (d) => {
     void navigate(`../drafts/${encodeId(d.draftId)}`);
   });
+  const choose = (next: string) => {
+    chosen.current = next;
+    setKind(next);
+  };
   const outline = async () => {
+    const asked = kind;
     setLoading(true);
     setFailed(undefined);
     try {
-      const o = await get<Schemas["DraftOutline"]>(`/assessments/${id}/draft-outline?kind=${kind}`);
-      setContent(o.content);
+      const o = await get<Schemas["DraftOutline"]>(`/assessments/${id}/draft-outline?kind=${asked}`);
+      // Nothing that was written meanwhile is lost, and no outline of another kind comes in.
+      if (chosen.current === asked) setContent((now) => (now.trim() === "" ? o.content : now));
     } catch (failure) {
       setFailed(asApiError(failure));
     }
@@ -158,7 +165,7 @@ function Form({ before }: { before?: Full }) {
       {before ? (
         <p>{label(before.kind)}</p>
       ) : (
-        <SelectField label="Kind of document" value={kind} options={KINDS} onChange={setKind} />
+        <SelectField label="Kind of document" value={kind} options={KINDS} onChange={choose} />
       )}
       <TextField label="Title" value={title} onChange={setTitle} />
       {!before && outlines && kind !== "" && content.trim() === "" && (

@@ -351,27 +351,93 @@ class CoverageTest extends IntegrationTest {
   void evidenceOfALinkedAssessmentCountsWhileItIsAccepted() {
     PlannedAssessment.toPlanning(world, id);
     UUID shared = evidence("SDS-2.1", null);
+    share(shared, "SDS-EV-RULES");
+    counts("collectedEvidence", 1);
+    mine(WITHDRAWN);
+    counts("collectedEvidence", 0);
+  }
+
+  private static final String WITHDRAWN =
+      "evidence_share SET status = 'withdrawn', withdrawn_by = offered_by, withdrawn_at = now(),"
+          + " withdrawal_reason = 'x'";
+
+  /** The evidence belongs to another assessment of the company, which lent it. */
+  private void lentByAnother(UUID evidence) {
+    String source = world.createAssessment(world.manager);
+    mine("evidence_record SET assessment_id = '" + source + "' WHERE id = '" + evidence + "'");
+  }
+
+  @Test
+  void aWithdrawnShareTakesItsAnswersAlong() {
+    PlannedAssessment.toPlanning(world, id);
+    UUID shared = evidence("SDS-2.1", null);
+    lentByAnother(shared);
+    share(shared, "SDS-EV-RULES");
+    share(shared, "SDS-EV-CHANGES");
+    answers(shared, "SDS-2.1", "SDS-EV-RULES", 0);
+    answers(shared, "SDS-2.1", "SDS-EV-CHANGES", 0);
+    counts("collectedEvidence", 2);
+    mine(WITHDRAWN + " WHERE definition_id = 'SDS-EV-RULES'");
+    counts("collectedEvidence", 1);
+  }
+
+  @Test
+  void aClosedAssessmentKeepsWhatItCountedWhenTheLenderReplacesIt() {
+    PlannedAssessment.toPlanning(world, id);
+    UUID shared = evidence("SDS-2.1", null);
+    lentByAnother(shared);
+    share(shared, "SDS-EV-RULES");
+    mine("evidence_version SET created_at = now() - interval '2 days'");
+    mine(
+        "assessment_version SET closed_reason = 'cancelled', immutable_at = now() - interval '1 day'"
+            + " WHERE assessment_id = '"
+            + id
+            + "'");
+    counts("collectedEvidence", 1);
+    world.replaceEvidence();
+    PlannedAssessment.past(
+        "INSERT INTO psc.evidence_version SELECT (jsonb_populate_record(v, jsonb_build_object('id',"
+            + " gen_random_uuid(), 'version_no', 2, 'upload_id', n.id, 'object_key', v.tenant_id"
+            + " || '/' || n.id || '/x', 'created_at', now()))).*"
+            + " FROM (SELECT gen_random_uuid() AS id) n, psc.evidence_version v WHERE v.evidence_id = '"
+            + shared
+            + "'");
+    counts("collectedEvidence", 1);
+    // Replaced before the assessment closed, it did not count.
+    mine(
+        "evidence_version SET created_at = now() - interval '30 hours' WHERE version_no = 2"
+            + " AND evidence_id = '"
+            + shared
+            + "'");
+    counts("collectedEvidence", 0);
+    mine("evidence_version SET created_at = now() WHERE version_no = 2");
+    counts("collectedEvidence", 1);
+    // While it is open, only the current one counts.
+    mine(
+        "assessment_version SET closed_reason = NULL, immutable_at = NULL WHERE assessment_id = '"
+            + id
+            + "'");
+    counts("collectedEvidence", 0);
+  }
+
+  private void share(UUID shared, String definition) {
     PlannedAssessment.past(
         """
         INSERT INTO psc.evidence_share (id, tenant_id, evidence_id, evidence_version_id, source_assessment_id,
             assessment_id, version_id, definition_id, requirement_ids, library_version_id, control_ids,
             status, offered_by, scope_fits, age_fits, method_fits, coverage_fits, decided_by, decided_at)
           SELECT gen_random_uuid(), v.tenant_id, v.evidence_id, v.id, gen_random_uuid(), '%s', '%s',
-              'SDS-EV-RULES', '{SDS-2.1}', gen_random_uuid(), '{c}', 'accepted', '%s', true, true, true,
+              '%s', '{SDS-2.1}', gen_random_uuid(), '{c}', 'accepted', '%s', true, true, true,
               true, '%s', now()
             FROM psc.evidence_version v WHERE v.evidence_id = '%s'
         """
             .formatted(
                 id,
                 PlannedAssessment.versionId(id),
+                definition,
                 world.manager.userId(),
                 world.assessor.userId(),
                 shared));
-    counts("collectedEvidence", 1);
-    mine(
-        "evidence_share SET status = 'withdrawn', withdrawn_by = offered_by, withdrawn_at = now(),"
-            + " withdrawal_reason = 'x'");
-    counts("collectedEvidence", 0);
   }
 
   @Test

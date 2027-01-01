@@ -134,7 +134,12 @@ class EvidenceService {
     if (evidenceRequestId != null) {
       requests.requireUsableFor(evidenceRequestId, version, requirements);
     }
-    if (sha256 != null && drafts.isFileOfDraft(sha256)) {
+    // Only whoever may read these drafts is told so at once. Every other file of a draft is refused
+    // when it is here (IntakeSteps), so that nobody finds out by a checksum which drafts there are.
+    if (sha256 != null
+        && context.hasAnyRole(READS_DRAFTS)
+        && !context.limitedToAssessments()
+        && drafts.isFileOfDraft(sha256, assessmentId)) {
       throw ApiException.conflict(
           "IS_A_DRAFT", "This file is a draft that was prepared here; a draft is no evidence");
     }
@@ -372,6 +377,15 @@ class EvidenceService {
               .withProperty("assessmentId", known.assessmentId().toString());
         });
   }
+
+  /** As {@code listDrafts}. */
+  private static final Set<Role> READS_DRAFTS =
+      Set.of(
+          Role.COMPLIANCE_MANAGER,
+          Role.SECURITY_MANAGER,
+          Role.PRODUCT_OWNER,
+          Role.INTERNAL_ASSESSOR,
+          Role.EXTERNAL_ASSESSOR);
 
   /** Whether the member has no other role than evidence contributor. */
   static boolean onlyContributes(TenantContext context) {

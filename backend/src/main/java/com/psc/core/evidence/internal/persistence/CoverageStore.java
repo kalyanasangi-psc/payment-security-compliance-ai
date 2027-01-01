@@ -15,7 +15,7 @@ class CoverageStore implements EvidenceCoverage {
       """
       WITH version AS (
         -- A closed version keeps its counters: nothing expires there any more.
-        SELECT (coalesce(immutable_at, now()) AT TIME ZONE 'UTC')::date AS today
+        SELECT (coalesce(immutable_at, now()) AT TIME ZONE 'UTC')::date AS today, immutable_at
           FROM assessment_version WHERE id = :v),
       entries AS (
         SELECT e.requirement_id, e.procedure_id, e.review_required, e.validity_days,
@@ -23,7 +23,6 @@ class CoverageStore implements EvidenceCoverage {
             EXISTS (SELECT 1 FROM evidence_mapping m
               JOIN evidence_version v ON v.tenant_id = m.tenant_id AND v.id = m.evidence_version_id
               JOIN evidence_record r ON r.tenant_id = v.tenant_id AND r.id = v.evidence_id
-                AND r.current_version_no = v.version_no
               JOIN evidence_upload u ON u.tenant_id = v.tenant_id AND u.id = v.upload_id
               LEFT JOIN evidence_request q ON q.tenant_id = u.tenant_id
                 AND q.id = u.evidence_request_id AND q.version_id = e.version_id
@@ -37,6 +36,15 @@ class CoverageStore implements EvidenceCoverage {
               WHERE m.tenant_id = e.tenant_id AND m.version_id = e.version_id
                 AND m.requirement_id = e.requirement_id
                 AND v.trust_level <> 'T0_ai_generated_draft'
+                -- The newest one, or the newest of the day it closed: an assessment that lent the
+                -- evidence may replace it afterwards.
+                AND CASE WHEN version.immutable_at IS NULL THEN r.current_version_no = v.version_no
+                  ELSE NOT EXISTS (SELECT 1 FROM evidence_version n WHERE n.tenant_id = v.tenant_id
+                    AND n.evidence_id = v.evidence_id AND n.version_no > v.version_no
+                    AND n.created_at <= version.immutable_at) END
+                -- Evidence of a linked assessment counts per definition, and only while accepted.
+                AND evidence_counts_for(m.tenant_id, v.id, e.version_id, e.definition_id,
+                  e.requirement_id)
                 AND (q.id IS NOT NULL OR answers.evidence_date IS NOT NULL
                   OR EXISTS (SELECT 1 FROM evidence_share o WHERE o.tenant_id = e.tenant_id
                     AND o.evidence_version_id = v.id AND o.version_id = e.version_id
