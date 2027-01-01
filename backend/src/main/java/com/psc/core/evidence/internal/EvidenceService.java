@@ -6,6 +6,7 @@ import com.psc.core.commercial.Quota;
 import com.psc.core.commercial.Quotas;
 import com.psc.core.evidence.UploadTarget;
 import com.psc.core.evidence.UploadTarget.PresignedUpload;
+import com.psc.core.evidence.internal.persistence.DraftStore;
 import com.psc.core.evidence.internal.persistence.EvidenceStore;
 import com.psc.core.evidence.internal.persistence.EvidenceStore.CurrentVersion;
 import com.psc.core.evidence.internal.persistence.EvidenceStore.ListedUpload;
@@ -58,6 +59,7 @@ class EvidenceService {
   private final UploadTarget target;
   private final EvidenceRequestService requests;
   private final SharedEvidenceStore shared;
+  private final DraftStore drafts;
   private final Quotas quotas;
   private final AuditLog audit;
   private final JsonMapper json;
@@ -70,6 +72,7 @@ class EvidenceService {
       UploadTarget target,
       EvidenceRequestService requests,
       SharedEvidenceStore shared,
+      DraftStore drafts,
       Quotas quotas,
       AuditLog audit,
       JsonMapper json) {
@@ -80,6 +83,7 @@ class EvidenceService {
     this.target = target;
     this.requests = requests;
     this.shared = shared;
+    this.drafts = drafts;
     this.quotas = quotas;
     this.audit = audit;
     this.json = json;
@@ -99,7 +103,8 @@ class EvidenceService {
       long sizeBytes,
       UUID evidenceRequestId,
       UUID replacesEvidenceId,
-      String sha256) {
+      String sha256,
+      boolean despiteKnownFile) {
     TenantContext context = TenantContextHolder.require();
     UUID me = context.userId().orElseThrow(ApiException::unauthorized);
     VersionContext version = visible(versions.current(assessmentId).orElse(null));
@@ -129,7 +134,11 @@ class EvidenceService {
     if (evidenceRequestId != null) {
       requests.requireUsableFor(evidenceRequestId, version, requirements);
     }
-    if (sha256 != null) {
+    if (sha256 != null && drafts.isFileOfDraft(sha256)) {
+      throw ApiException.conflict(
+          "IS_A_DRAFT", "This file is a draft that was prepared here; a draft is no evidence");
+    }
+    if (sha256 != null && !despiteKnownFile) {
       requireUnknown(assessmentId, sha256, onlyContributes(context) ? me : null);
     }
     quotas.require(Quota.STORAGE, sizeBytes);
