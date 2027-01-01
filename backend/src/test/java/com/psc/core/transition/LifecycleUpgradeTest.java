@@ -104,7 +104,11 @@ class LifecycleUpgradeTest {
                 "UPDATE psc.requirement_status SET testing = 'completed' WHERE version_id = '%s'",
                 "UPDATE psc.requirement_status_history SET to_value = 'x' WHERE version_id = '%s'",
                 "UPDATE psc.lifecycle_history SET to_state = 'x' WHERE version_id = '%s'",
-                "DELETE FROM psc.lifecycle_history WHERE version_id = '%s'")) {
+                "DELETE FROM psc.lifecycle_history WHERE version_id = '%s'",
+                "INSERT INTO psc.lifecycle_history (id, tenant_id, version_id, from_state,"
+                    + " to_state, actor_id, predicates) SELECT gen_random_uuid(), tenant_id, id,"
+                    + " 'cancelled', 'scoping', created_by, '[]' FROM psc.assessment_version"
+                    + " WHERE id = '%s'")) {
           assertThatThrownBy(() -> s.execute(sql.formatted(closed)))
               .as(sql)
               .hasMessageContaining("psc:");

@@ -228,11 +228,13 @@ class GuardedLifecycleTest extends IntegrationTest {
     for (String wrong :
         List.of(
             "review_id = NULL",
+            "approval_state = 'not_required', review_id = NULL",
             "review_id = '" + profile + "'",
             "proposed_by = '" + world.assessor.userId() + "'")) {
       String undo =
           Fixtures.text(
-              "SELECT format('review_id = %L, proposed_by = %L', review_id, proposed_by)"
+              "SELECT format('review_id = %L, proposed_by = %L, approval_state = %L', review_id,"
+                  + " proposed_by, approval_state)"
                   + " FROM psc.scope_decision WHERE id = ?::uuid",
               id);
       Fixtures.asBefore("UPDATE psc.scope_decision SET " + wrong + " WHERE id = ?::uuid", id);
@@ -268,6 +270,21 @@ class GuardedLifecycleTest extends IntegrationTest {
                     + " WHERE version_id = ?::uuid AND approval_state <> 'superseded'",
                 version))
         .isEqualTo("shop");
+
+    // Two of them, as they could come about before V45: both are replaced together.
+    Fixtures.asBefore(
+        "INSERT INTO psc.scope_decision (id, tenant_id, version_id, component_ref, category,"
+            + " decision, justification, approval_state, proposed_by) SELECT gen_random_uuid(),"
+            + " tenant_id, id, 'sHop', 'other', 'in', 'In use', 'not_required', created_by"
+            + " FROM psc.assessment_version WHERE id = ?::uuid",
+        version);
+    created(scope(world.manager, assessment, "SHOP", "in", "It is in use after all, both of it."));
+    assertThat(
+            Fixtures.count(
+                "SELECT count(*) FROM psc.scope_decision WHERE version_id = ?::uuid"
+                    + " AND approval_state <> 'superseded'",
+                version))
+        .isEqualTo(1);
 
     created(scope(world.manager, assessment, "SHOP", "out", "It is not in use any more at all."));
     refused(me, record("in", me, "NULL"), "psc:scope_review_open");
@@ -523,6 +540,39 @@ class GuardedLifecycleTest extends IntegrationTest {
             + " WHERE version_id = ?::uuid AND to_state = 'profile_confirmation'",
         version);
     refused(me, on, "Detail: profile_confirmed");
+
+    // Asked before V45, so without a number: one question for two rounds is not enough either.
+    String old = "UPDATE psc.review_task SET profile_round = NULL WHERE id = ?::uuid";
+    Fixtures.asBefore(old, first);
+    refused(me, on, "Detail: profile_confirmed");
+    Fixtures.asBefore(
+        "DELETE FROM psc.lifecycle_history WHERE version_id = ?::uuid AND id = (SELECT id FROM"
+            + " psc.lifecycle_history WHERE to_state = 'profile_confirmation' AND version_id ="
+            + " ?::uuid ORDER BY created_at DESC LIMIT 1)",
+        version,
+        version);
+    passes(me, on);
+  }
+
+  /** A completion looks at the exclusions once more, also at those no step would take today. */
+  @Test
+  void noCompletionWithAnExclusionNobodyApproved() throws Exception {
+    String look =
+        "SELECT psc.lifecycle_condition_holds('%s', '%s', 'exclusions_supported')"
+            .formatted(world.tenant.id(), version);
+    for (String state : List.of("rejected", "pending", "accepted", "not_required")) {
+      Fixtures.asBefore(
+          "INSERT INTO psc.scope_decision (id, tenant_id, version_id, component_ref, category,"
+              + " decision, justification, approval_state, proposed_by) SELECT gen_random_uuid(),"
+              + " tenant_id, id, 'old', 'other', 'out', 'Not in use', ?, created_by"
+              + " FROM psc.assessment_version WHERE id = ?::uuid",
+          state,
+          version);
+      assertThat(Fixtures.text(look)).as(state).isEqualTo("f");
+      Fixtures.asBefore("DELETE FROM psc.scope_decision WHERE version_id = ?::uuid", version);
+    }
+    assertThat(Fixtures.text(look)).isNull(); // the rest is for the rules engine
+    assertThat(needed("final_review", "approved_readiness")).contains("exclusions_supported");
   }
 
   /** Two people take part, whoever the program says asked; and a review is as old as it is. */

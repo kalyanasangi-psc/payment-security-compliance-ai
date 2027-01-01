@@ -30,6 +30,19 @@ BEGIN
   END IF;
   RETURN NEW;
 END $$;
+-- No step is added to the history of a closed version, except that a completed one goes on to monitoring.
+CREATE FUNCTION check_lifecycle_history_insert() RETURNS trigger LANGUAGE plpgsql
+SET search_path = psc, pg_temp AS $$
+BEGIN
+  IF EXISTS (SELECT 1 FROM assessment_version v WHERE v.tenant_id = NEW.tenant_id AND v.id = NEW.version_id
+      AND v.immutable_at IS NOT NULL AND NOT (v.closed_reason = 'completed' AND NEW.to_state = 'monitoring'
+        AND v.lifecycle_state = 'approved_readiness' AND NEW.from_state = v.lifecycle_state)) THEN
+    RAISE EXCEPTION 'psc:version_immutable';
+  END IF;
+  RETURN NEW;
+END $$;
+CREATE TRIGGER lifecycle_history_insert BEFORE INSERT ON lifecycle_history
+  FOR EACH ROW EXECUTE FUNCTION check_lifecycle_history_insert();
 CREATE TRIGGER assessment_change BEFORE UPDATE ON assessment
   FOR EACH ROW EXECUTE FUNCTION check_assessment_change();
 
@@ -147,10 +160,11 @@ BEGIN
         WHERE r.tenant_id = p_tenant AND r.version_id = p_version AND r.kind = 'profile_confirmation'
           AND r.subject_ref = p_version::text AND r.status = 'decided'
           AND r.decided_by <> r.requested_by
-          -- Asked since the version came to this step, not in an earlier round. Reviews from before have no number.
+          -- Asked since the version came to this step, not in an earlier round. Reviews from before have no number:
+          -- they count if every round had its own, which is how the program asked. Times do not matter.
           AND CASE WHEN r.profile_round IS NOT NULL THEN r.profile_round = profile_round(p_tenant, p_version)
-            ELSE r.created_at >= (SELECT max(h.created_at) FROM lifecycle_history h WHERE h.tenant_id = p_tenant
-              AND h.version_id = p_version AND h.to_state = 'profile_confirmation') END
+            ELSE (SELECT count(*) FROM review_task q WHERE q.tenant_id = p_tenant AND q.version_id = p_version
+              AND q.kind = 'profile_confirmation') >= profile_round(p_tenant, p_version) END
         ORDER BY r.decided_at DESC, r.id LIMIT 1)
         = CASE p_condition WHEN 'profile_confirmed' THEN 'approve' ELSE 'reject' END, false);
     WHEN p_condition = 'scope_decisions_proposed' THEN
@@ -162,7 +176,7 @@ BEGIN
         WHERE s.tenant_id = p_tenant AND s.version_id = p_version AND s.approval_state <> 'superseded'), false);
     WHEN p_condition = 'exclusions_supported' THEN
       RETURN CASE WHEN EXISTS (SELECT 1 FROM scope_decision s WHERE s.tenant_id = p_tenant AND s.version_id = p_version
-        AND s.approval_state = 'accepted' AND NOT scope_approval_stands(p_tenant, s.id)) THEN false END;
+        AND s.approval_state <> 'superseded' AND s.decision = 'out' AND NOT scope_approval_stands(p_tenant, s.id)) THEN false END;
     WHEN p_condition = 'applicability_resolved' THEN
       RETURN coalesce((SELECT bool_and(s.applicability <> 'undetermined') FROM requirement_status s
         WHERE s.tenant_id = p_tenant AND s.version_id = p_version), false);
@@ -262,12 +276,12 @@ BEGIN
       RAISE EXCEPTION 'psc:lifecycle_condition_false' USING DETAIL = v_condition;
     END IF;
   END LOOP;
+  INSERT INTO lifecycle_history (id, tenant_id, version_id, from_state, to_state, actor_id, rationale, predicates)
+    VALUES (gen_random_uuid(), v_tenant, p_version, v_row.lifecycle_state, p_to, p_actor, p_rationale, p_conditions);
   UPDATE assessment_version SET lifecycle_state = p_to, row_version = row_version + 1,
       immutable_at = CASE WHEN v_closed IS NULL THEN immutable_at ELSE now() END,
       closed_reason = coalesce(v_closed, closed_reason)
     WHERE tenant_id = v_tenant AND id = p_version;
-  INSERT INTO lifecycle_history (id, tenant_id, version_id, from_state, to_state, actor_id, rationale, predicates)
-    VALUES (gen_random_uuid(), v_tenant, p_version, v_row.lifecycle_state, p_to, p_actor, p_rationale, p_conditions);
   RETURN v_row.row_version + 1;
 END $$;
 
@@ -366,7 +380,10 @@ BEGIN
     END IF;
     UPDATE scope_decision SET approval_state = 'superseded', row_version = row_version + 1
       WHERE tenant_id = v_tenant AND id = v_prior.id;
-    v_replaced := v_prior.id;
+    -- The one of exactly this name, if capitals once made two of them.
+    IF v_replaced IS NULL OR v_prior.component_ref = p_component THEN
+      v_replaced := v_prior.id;
+    END IF;
   END LOOP;
   INSERT INTO scope_decision (id, tenant_id, version_id, component_ref, category, decision, justification,
       approval_state, review_id, proposed_by, source, agent_run_id, citations, category_of_pack)

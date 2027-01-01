@@ -219,11 +219,11 @@ public class AssessmentStore {
         .list();
   }
 
-  /** Accepted exclusions, from earlier versions of the program, that no second person approved. */
+  /** Exclusions that no second person approved, whatever their state says. */
   public long exclusionsWithoutApproval(UUID versionId) {
     return jdbc.sql(
             "SELECT count(*) FROM scope_decision s WHERE s.version_id = :v"
-                + " AND s.approval_state = 'accepted'"
+                + " AND s.approval_state <> 'superseded' AND s.decision = 'out'"
                 + " AND NOT scope_approval_stands(s.tenant_id, s.id)")
         .param("v", versionId)
         .query(Long.class)
