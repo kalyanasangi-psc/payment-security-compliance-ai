@@ -31,6 +31,19 @@
 | Security review | No critical or high finding, 5 medium and 4 low. Fixed, except one that needs your approval: nothing technical stops an invented standard from being installed in production (B12) |
 | Not run | The real model: refused for this set until its cost is approved |
 
+### P2, part 1: the evidence plan
+
+| Item | Result |
+|---|---|
+| Change | When planning begins, Core makes one entry per requirement, testing procedure and evidence definition of the pinned standard, by fixed rules and without the AI: 12 attributes, and what the standard does not say is "unknown". A person names owner and component |
+| Applicability | Conditional and undetermined requirements are planned too. Approving "not applicable" cancels the entries in the same step |
+| Missing | A missing or changed entry, or a requirement without a record, is named and blocks collection and completion |
+| Database | V44: two tables; what the standard says never changes, and entries are cancelled only while the requirement does not apply |
+| Security review | No finding above low; 7 low and 2 notes fixed |
+| Limits | No screen yet. Members limited to single assessments cannot read the plan. Headings of the catalogue have no entries |
+| Tests | `EvidencePlanTest`, `SchemaGuardTest`, `PackValidatorTest` |
+| Going live | The earlier program runs with V44 but does not keep the plan; an older assessment gets its plan with its next step |
+
 ### P1, part 1: the model of a customer's environment
 
 | Item | Result |
@@ -1263,6 +1276,8 @@ Gate 22 also needs B-03, HLD-O7 and question 9.
 | Security review | Independent read-only review: no high or medium. L1 (role guard), L2 (liveness), L3 (Boot properties do not apply: documented), L4 (test-profile guard is a no-op: documented), I1–I4 fixed. I5 (move to a `shared.scheduling` package) not done |
 
 **Known debt:** ~~no statement or lock timeout for `psc_app` or the admin role~~ (closed by 1.7 L1, below); no alarm on `psc.security.role_guard.last_success` yet (alert when it is older than 2 × `psc.db.role-check-interval`). Both are for 1.7 IaC/CloudWatch. `SchedulerSeparationTest` reads Spring's package-private `ScheduledTask.future` by reflection.
+
+**Flaky test fixed (2027-01-01, test code only):** `SchedulerSeparationTest` failed in CI run 52890357727 because its map lacked `AdminSessionStore.purgeExpired`. A running job is in no queue, and the test looked only there, for at most 5 seconds per job. Reproduced by holding a lock the purge waits for. The test now also asks each scheduler whether one of its own threads runs this very job, so the length of a run does not matter and a job of another cached test context, whose threads have the same names, is not taken for it (own test), and a job found nowhere is in the map as "not found" instead of being left out (a new cron job or a cancelled job passed unseen before). Why the purge ran for over 5 seconds in that run is not proven, but probable: in a full local run the database had no free connection at this point ("remaining connection slots are reserved"), and the admin pool keeps none idle and waits up to 10 seconds for one.
 
 ### Increment 1.5c-2 (local) — PDF, Office and OCR parsing; runtime dispatch off the database connection: **Implemented (2026-12-10)**
 
