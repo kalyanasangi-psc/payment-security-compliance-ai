@@ -54,6 +54,17 @@ public interface ReviewTasks {
   /** Open and assigned tasks of a version. */
   List<LiveTask> live(UUID versionId);
 
+  /** The live task on a subject with what it asks. */
+  Optional<Task> liveTask(UUID versionId, ReviewKind kind, String subjectRef);
+
+  /**
+   * What the live tasks of this kind rest on changed: whoever has one open must look again, because
+   * their decision names the state they saw ({@code If-Match}).
+   *
+   * @param subjectRef only the task on this subject; null for all
+   */
+  void renew(UUID versionId, ReviewKind kind, String subjectRef);
+
   /** The latest decision ("approve" or "reject") on a subject, if any. */
   Optional<String> latestDecision(UUID versionId, ReviewKind kind, String subjectRef);
 

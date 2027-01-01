@@ -33,6 +33,7 @@ CREATE TABLE scope_decision_evidence (
   added_by             uuid NOT NULL REFERENCES app_user (id),
   created_at           timestamptz NOT NULL DEFAULT now(),
   PRIMARY KEY (tenant_id, scope_decision_id, evidence_version_id),
+  FOREIGN KEY (tenant_id, scope_decision_id) REFERENCES scope_decision (tenant_id, id),
   FOREIGN KEY (tenant_id, version_id) REFERENCES assessment_version (tenant_id, id),
   FOREIGN KEY (tenant_id, evidence_version_id) REFERENCES evidence_version (tenant_id, id)
 );
@@ -53,18 +54,24 @@ BEGIN
   END LOOP;
 END $$;
 
--- Only a confirmed architecture version of the assessment's own environment, in the name of the person who acts.
+-- Only the newest confirmed architecture version of the assessment's own environment, in the name of the person who acts.
 CREATE FUNCTION check_assessment_profile_insert() RETURNS trigger LANGUAGE plpgsql
 SET search_path = psc, pg_temp AS $$
+DECLARE
+  v_environment uuid;
 BEGIN
   IF NEW.recorded_by IS DISTINCT FROM nullif(current_setting('app.user_id', true), '')::uuid THEN
     RAISE EXCEPTION 'psc:actor_mismatch';
   END IF;
-  IF NOT EXISTS (SELECT 1 FROM architecture_version a
+  SELECT s.environment_id INTO v_environment FROM assessment s
+    JOIN assessment_version v ON v.tenant_id = s.tenant_id AND v.assessment_id = s.id
+    WHERE s.tenant_id = NEW.tenant_id AND v.id = NEW.version_id;
+  -- One after the other with saving and confirming (V43): no newer one is confirmed meanwhile.
+  PERFORM pg_advisory_xact_lock(hashtextextended('architecture:' || v_environment, 0));
+  IF NEW.architecture_id IS DISTINCT FROM (SELECT a.id FROM architecture_version a
       JOIN architecture_decision d ON d.tenant_id = a.tenant_id AND d.architecture_id = a.id AND d.decision = 'confirm'
-      JOIN assessment s ON s.tenant_id = a.tenant_id AND s.environment_id = a.environment_id
-      JOIN assessment_version v ON v.tenant_id = s.tenant_id AND v.assessment_id = s.id
-      WHERE a.tenant_id = NEW.tenant_id AND a.id = NEW.architecture_id AND v.id = NEW.version_id) THEN
+      WHERE a.tenant_id = NEW.tenant_id AND a.environment_id = v_environment
+      ORDER BY a.version_no DESC LIMIT 1) THEN
     RAISE EXCEPTION 'psc:profile_architecture';
   END IF;
   RETURN NEW;
@@ -105,7 +112,8 @@ GRANT INSERT (id, tenant_id, version_id, architecture_id, facts, recorded_by) ON
 GRANT INSERT (tenant_id, scope_decision_id, evidence_version_id, version_id, added_by)
   ON scope_decision_evidence TO psc_app;
 
--- As in V45, and: no approval without evidence that counts, nor by whoever attached it (FR-SCOPE-02, FR-IAM-05).
+-- As in V45, and: no approval without evidence that counts, nor by whoever attached it or had a part in it
+-- (FR-SCOPE-02, FR-IAM-05).
 CREATE OR REPLACE FUNCTION decide_scope_decision(p_id uuid, p_review uuid, p_approve boolean) RETURNS void
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = psc, pg_temp AS $$
 DECLARE
@@ -121,7 +129,8 @@ BEGIN
     RAISE EXCEPTION 'psc:scope_decision_decided';
   END IF;
   IF v_actor IS NULL OR (p_approve AND (v_actor = v_row.proposed_by OR EXISTS (SELECT 1 FROM scope_decision_evidence x
-      WHERE x.tenant_id = v_tenant AND x.scope_decision_id = p_id AND x.added_by = v_actor))) THEN
+      WHERE x.tenant_id = v_tenant AND x.scope_decision_id = p_id
+        AND (x.added_by = v_actor OR contributed_evidence(v_tenant, x.evidence_version_id, v_actor))))) THEN
     RAISE EXCEPTION 'psc:sod_violation';
   END IF;
   IF NOT EXISTS (SELECT 1 FROM review_task r WHERE r.tenant_id = v_tenant AND r.id = p_review AND r.status = 'decided'

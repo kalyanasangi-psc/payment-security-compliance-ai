@@ -64,6 +64,34 @@ class PackValidatorTest {
         .anySatisfy(i -> assertThat(i.message()).contains("duplicate evidence definition"));
   }
 
+  @Test
+  void evidenceThatOnlyAHeadingNeedsIsAnError() throws Exception {
+    PackContent heading =
+        TestPacks.edit(
+            sds1,
+            "evidence-definitions.json",
+            r -> {
+              ObjectNode first = (ObjectNode) r.path("definitions").get(0);
+              first.putArray("requirementIds").add("HEADING");
+              first.putArray("testingProcedureIds");
+              return r;
+            });
+    heading =
+        TestPacks.edit(
+            heading,
+            "catalogue.json",
+            r -> {
+              ((tools.jackson.databind.node.ArrayNode) r.path("requirements"))
+                  .add(
+                      ((ObjectNode) r.path("requirements").get(0).deepCopy())
+                          .put("requirementId", "HEADING")
+                          .put("assessable", false));
+              return r;
+            });
+    assertThat(validator.validate(heading, TestPacks.register()))
+        .anySatisfy(i -> assertThat(i.code()).isEqualTo("EVIDENCE_WITHOUT_USE"));
+  }
+
   private static final String GUIDE = "knowledge/encryption-guide.json";
 
   private static List<Issue> withGuide(java.util.function.Consumer<ObjectNode> change)

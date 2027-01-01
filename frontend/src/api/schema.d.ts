@@ -871,7 +871,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** @description Attach accepted evidence to a decision that leaves a component out of scope (FR-SCOPE-02). Without evidence that counts an exclusion cannot be approved (422 SCOPE_EVIDENCE_MISSING on decideReview). On an approved exclusion a second person confirms the decision again. */
+        /** @description Attach accepted evidence to a decision that leaves a component out of scope (FR-SCOPE-02). Without evidence that counts an exclusion cannot be approved (422 SCOPE_EVIDENCE_MISSING on decideReview). On an approved exclusion a second person confirms the decision again; evidence that is attached already changes nothing. 409 SCOPE_EXCLUSION_REFUSED if a second person said that the exclusion no longer holds. */
         post: operations["addScopeEvidence"];
         delete?: never;
         options?: never;
@@ -1484,7 +1484,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** @description Says who provides the evidence of an entry or which component it is about; what is not sent stays. If-Match carries the entry's `etag`. The owner is an active member who may upload and has access to the product (422 OWNER_NOT_ELIGIBLE). A component that is known here already keeps its spelling. A cancelled entry does not change (409 PLAN_ENTRY_CANCELLED). */
+        /** @description Says who provides the evidence of an entry or which component it is about; what is not sent stays. If-Match carries the entry's `etag`. The owner is an active member who may upload and has access to the product (422 OWNER_NOT_ELIGIBLE). A component that is known here already keeps its spelling. A cancelled entry does not change (409 PLAN_ENTRY_CANCELLED). An owner who may no longer deliver is listed under `unknown`. */
         post: operations["assignEvidencePlanEntry"];
         delete?: never;
         options?: never;
@@ -3369,9 +3369,9 @@ export interface components {
              * @enum {unknown}
              */
             source: "human" | "ai";
-            /** @description Components in scope that this one is connected with in the architecture of the assessment */
+            /** @description Components in scope that this one is connected with in the architecture of the assessment; empty for roles that may not read the architecture */
             connectedInScope?: string[];
-            /** @description Kinds of data that flow through it there */
+            /** @description Kinds of data that flow through it there; likewise */
             dataTypes?: string[];
             evidenceIds?: string[];
             approvalState: components["schemas"]["approvalStatus"];

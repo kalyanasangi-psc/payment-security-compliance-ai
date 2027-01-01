@@ -7,12 +7,14 @@ import com.psc.core.architecture.internal.Model.Relationship;
 import com.psc.core.architecture.internal.persistence.ArchitectureStore;
 import com.psc.core.architecture.internal.persistence.ArchitectureStore.VersionRow;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.TreeSet;
 import java.util.UUID;
+import java.util.stream.Collectors;
 import java.util.stream.Stream;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Propagation;
@@ -86,6 +88,30 @@ class ConfirmedArchitectures implements Architectures {
             .distinct()
             .sorted()
             .toList());
+  }
+
+  @Override
+  public Set<UUID> authors(UUID architectureVersionId, UUID since, String component) {
+    Model model = store.model(architectureVersionId);
+    Set<UUID> people = new HashSet<>(store.people(architectureVersionId, since));
+    Set<String> ids =
+        model.elements().stream()
+            .filter(e -> e.name().equalsIgnoreCase(component))
+            .map(Element::elementId)
+            .collect(Collectors.toSet());
+    Stream.<Stream<? extends Model.Part>>of(
+            model.elements().stream().filter(e -> ids.contains(e.elementId())),
+            model.relationships().stream()
+                .filter(r -> ids.contains(r.from()) || ids.contains(r.to())),
+            model.dataFlows().stream().filter(f -> f.path().stream().anyMatch(ids::contains)),
+            model.trustBoundaries().stream()
+                .filter(b -> b.members().stream().anyMatch(ids::contains)))
+        .flatMap(parts -> parts)
+        .flatMap(p -> p.facts().stream())
+        .flatMap(f -> f.sources().stream())
+        .filter(s -> "customer_confirmation".equals(s.kind()))
+        .forEach(s -> people.add(UUID.fromString(s.ref())));
+    return people;
   }
 
   private static void connect(

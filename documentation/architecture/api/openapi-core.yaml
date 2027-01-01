@@ -1095,7 +1095,7 @@ paths:
       tags: [assessments]
       operationId: addScopeEvidence
       x-authz: { action: addScopeEvidence, resource: assessments, listener: customer, scope: active-tenant + membership scope, stepUp: false, sod: 'none' }
-      description: Attach accepted evidence to a decision that leaves a component out of scope (FR-SCOPE-02). Without evidence that counts an exclusion cannot be approved (422 SCOPE_EVIDENCE_MISSING on decideReview). On an approved exclusion a second person confirms the decision again.
+      description: Attach accepted evidence to a decision that leaves a component out of scope (FR-SCOPE-02). Without evidence that counts an exclusion cannot be approved (422 SCOPE_EVIDENCE_MISSING on decideReview). On an approved exclusion a second person confirms the decision again; evidence that is attached already changes nothing. 409 SCOPE_EXCLUSION_REFUSED if a second person said that the exclusion no longer holds.
       parameters: [ { $ref: '#/components/parameters/IdempotencyKey' } , { $ref: '#/components/parameters/CsrfToken' } ]
       requestBody:
         required: true
@@ -1943,7 +1943,7 @@ paths:
         Says who provides the evidence of an entry or which component it is about; what is not sent stays. If-Match carries
         the entry's `etag`. The owner is an active member who may upload and has access to the product (422
         OWNER_NOT_ELIGIBLE). A component that is known here already keeps its spelling. A cancelled entry does not change
-        (409 PLAN_ENTRY_CANCELLED).
+        (409 PLAN_ENTRY_CANCELLED). An owner who may no longer deliver is listed under `unknown`.
       parameters: [ { $ref: '#/components/parameters/IdempotencyKey' }, { $ref: '#/components/parameters/IfMatch' } , { $ref: '#/components/parameters/CsrfToken' } ]
       requestBody:
         required: true
@@ -4397,8 +4397,8 @@ components:
         categoryLabel: { type: [string, 'null'], description: 'The category as the pinned pack names it. Decisions from before the packs named them keep their words. Absent only when a repeated request gets its stored answer from before this field existed' }
         justification: { type: string }
         source: { enum: [human, ai], description: Who wrote it. An AI decision follows from the scope rules on confirmed facts }
-        connectedInScope: { type: array, items: { type: string }, description: 'Components in scope that this one is connected with in the architecture of the assessment' }
-        dataTypes: { type: array, items: { type: string }, description: 'Kinds of data that flow through it there' }
+        connectedInScope: { type: array, items: { type: string }, description: 'Components in scope that this one is connected with in the architecture of the assessment; empty for roles that may not read the architecture' }
+        dataTypes: { type: array, items: { type: string }, description: 'Kinds of data that flow through it there; likewise' }
         evidenceIds: { type: array, items: { type: string, format: uuid } }
         approvalState: { $ref: '../schemas/assessment.schema.json#/$defs/approvalStatus' }
     PresignedUpload:

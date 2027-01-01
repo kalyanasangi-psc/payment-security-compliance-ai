@@ -2,6 +2,7 @@ package com.psc.core.architecture;
 
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 
 /**
@@ -48,4 +49,13 @@ public interface Architectures {
   List<Component> components(UUID architectureVersionId);
 
   Difference difference(UUID before, UUID after);
+
+  /**
+   * Who answers for what a version says of a component: whoever recorded it, its connections, flows
+   * and boundaries, and whoever saved or confirmed the version.
+   *
+   * @param since also who saved or confirmed a version after this one, for what was taken out; null
+   *     for none
+   */
+  Set<UUID> authors(UUID architectureVersionId, UUID since, String component);
 }

@@ -33,6 +33,7 @@ import java.util.TreeSet;
 import java.util.UUID;
 import java.util.function.Function;
 import java.util.stream.Collectors;
+import java.util.stream.Stream;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
@@ -166,10 +167,16 @@ class EvidenceRequestService {
   /** Whom {@link #requireOwner} accepts for this assessment. */
   List<OwnerView> owners(UUID assessmentId) {
     VersionContext version = EvidenceService.visible(versions.current(assessmentId).orElse(null));
+    return eligible(version).map(c -> new OwnerView(c.member().userId(), c.email())).toList();
+  }
+
+  Set<UUID> mayDeliver(VersionContext version) {
+    return eligible(version).map(c -> c.member().userId()).collect(Collectors.toSet());
+  }
+
+  private Stream<Members.Contact> eligible(VersionContext version) {
     return members.activeContacts(version.productId(), MAY_OWN).stream()
-        .filter(c -> mayOwn(c.member(), version))
-        .map(c -> new OwnerView(c.member().userId(), c.email()))
-        .toList();
+        .filter(c -> mayOwn(c.member(), version));
   }
 
   /** Asks a member for evidence. Returns the request's id, all the idempotency record keeps. */

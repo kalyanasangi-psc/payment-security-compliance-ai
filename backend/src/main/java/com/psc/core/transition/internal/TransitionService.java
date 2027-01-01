@@ -292,6 +292,10 @@ public class TransitionService implements RulePreviews {
                   proposal.author(),
                   payload));
     }
+    if (dimension == Dimension.FINDING || dimension == Dimension.APPLICABILITY) {
+      // Who decides now knows what changed: the question about the earlier decision is settled.
+      reviews.cancel(version.versionId(), ReviewKind.CHANGE_CONFIRMATION, requirementId);
+    }
     if (proposal.source() != Source.REVIEW) {
       // A newer conclusion supersedes an escalation still waiting for review (review M2).
       for (ReviewKind kind : ESCALATION_KINDS.getOrDefault(dimension, List.of())) {

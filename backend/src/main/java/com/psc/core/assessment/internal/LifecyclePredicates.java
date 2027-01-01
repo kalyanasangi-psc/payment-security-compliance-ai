@@ -17,6 +17,7 @@ import com.psc.core.transition.RulePreviews;
 import com.psc.core.transition.VersionLookup.VersionContext;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import org.springframework.stereotype.Component;
@@ -92,6 +93,7 @@ class LifecyclePredicates implements LifecycleConditions {
     String from = version.lifecycleState();
     List<Condition> results = new ArrayList<>();
     if (RESTS_ON_PROFILE.contains(from) && !BACK.contains(to)) {
+      results.add(profileFixed(version));
       results.add(profileCurrent(version));
       results.add(changesConfirmed(version));
       // A component that a later architecture adds needs a decision too.
@@ -220,6 +222,17 @@ class LifecyclePredicates implements LifecycleConditions {
             "Record the systems of this environment and confirm them first");
   }
 
+  /** Also for an assessment from before there were profiles: it gets its first one (V46). */
+  private Condition profileFixed(VersionContext version) {
+    return profiles.fixed(version.versionId())
+        ? Condition.met("profile_fixed")
+        : Condition.notMet(
+            "profile_fixed",
+            "LIFECYCLE_PROFILE_MISSING",
+            "This assessment rests on no architecture yet. Record and confirm the architecture of"
+                + " the environment, then take it over under Scope");
+  }
+
   private Condition profileCurrent(VersionContext version) {
     return profiles.impact(row(version)).current()
         ? Condition.met("profile_current")
@@ -295,16 +308,25 @@ class LifecyclePredicates implements LifecycleConditions {
     return Condition.met("scope_approved");
   }
 
-  /** Exclusions the AI proposed rest on facts; if those changed since, they have no basis. */
+  /**
+   * An exclusion the AI proposed rests on facts: if those changed since, it has no basis. What a
+   * person left out must at least not be in scope by the confirmed facts.
+   */
   private Condition exclusionsHold(VersionContext version) {
-    List<String> excluded =
+    List<ScopeRow> excluded =
         store.liveScopeDecisions(version.versionId()).stream()
-            .filter(s -> "ai".equals(s.source()) && "out".equals(s.decision()))
-            .map(ScopeRow::componentRef)
+            .filter(s -> "out".equals(s.decision()))
             .toList();
+    Map<String, String> results =
+        rules.scopeOf(version, excluded.stream().map(ScopeRow::componentRef).toList());
     long changed =
-        rules.scopeOf(version, excluded).values().stream()
-            .filter(result -> !"investigate".equals(result))
+        excluded.stream()
+            .filter(s -> {
+              String result = results.getOrDefault(s.componentRef(), "investigate");
+              return "ai".equals(s.source())
+                  ? !"investigate".equals(result)
+                  : "in_scope".equals(result);
+            })
             .count();
     return changed == 0
         ? Condition.met("exclusions_supported")

@@ -190,6 +190,7 @@ class AssessmentProfileTest extends IntegrationTest {
     assertThat(shown.toString()).contains("architecture_version", "orders, shop, wiki");
     created(fact(manager, id, "environment.manages_keys", null, true));
     blocked(decide(world.owner, asked, "approve"), "PROFILE_CHANGED");
+    ok(decide(world.owner, asked, "reject"));
     move(manager, id, "discovery", "profile_confirmation");
     asked = open("profile_confirmation");
     assertThat(asked).doesNotContain(",");
@@ -377,6 +378,173 @@ class AssessmentProfileTest extends IntegrationTest {
     assertThat(stopped.body()).contains("orders");
     created(scope(manager, id, "orders", "in", "It now runs in the cloud"));
     move(manager, id, "scope_review");
+  }
+
+  private void applicability(String excluded) {
+    for (String component : List.of("shop", "orders", "wiki")) {
+      if (!component.equals(excluded)) {
+        created(scope(manager, id, component, "in", "It handles orders"));
+      }
+    }
+    move(manager, id, "scope_review", "applicability");
+  }
+
+  private String task(String kind, String subject) {
+    return Fixtures.text(
+        "SELECT max(id::text) FROM psc.review_task WHERE assessment_id = ?::uuid AND kind = ?"
+            + " AND subject_ref = ? AND status IN ('open', 'assigned')",
+        id,
+        kind,
+        subject);
+  }
+
+  @Test
+  void aConclusionNobodyAcceptedIsAlsoConfirmedAgain() {
+    shop("database", true);
+    toScoping();
+    applicability(null);
+    ok(propose(manager, id, "SDS-1.1", "applicability", "applicable", "It stores the data"));
+    ok(propose(world.assessor, id, "SDS-1.1", "finding", "missing_evidence", "Nothing yet"));
+    ok(update(manager, shop("cloud_resource", true)));
+    String question = task("change_confirmation", "SDS-1.1");
+    assertThat(question).isNotNull();
+    assertThat(decide(world.assessor, question, "approve").statusCode()).isEqualTo(403);
+    // A new conclusion answers the question, too.
+    ok(propose(world.assessor, id, "SDS-1.1", "finding", "insufficient_evidence", "Too old"));
+    assertThat(task("change_confirmation", "SDS-1.1")).isNull();
+  }
+
+  @Test
+  void aRefusedExclusionStaysRefused() {
+    shop("database", true);
+    toScoping();
+    JsonNode wiki = created(scope(manager, id, "wiki", "out", WHY));
+    String decision = wiki.path("scopeDecisionId").asString();
+    assertThat(decide(world.assessor, wiki.path("reviewId").asString(), "approve").statusCode())
+        .isEqualTo(200);
+    String attached =
+        ok(manager.browser().get("/api/v1/assessments/" + id + "/scope-decisions"))
+            .get(0)
+            .path("evidenceIds")
+            .get(0)
+            .asString();
+    // The same file again is nothing new to ask about.
+    ok(attach(manager, decision, attached));
+    assertThat(open("change_confirmation")).isNull();
+
+    // Two causes before anybody answered: the reviewer sees both, and who asked does not answer.
+    ok(update(world.owner, moved()));
+    ok(attach(manager, decision, evidence(id, manager.userId())));
+    String question = task("change_confirmation", decision);
+    assertThat(ok(world.assessor.browser().get("/api/v1/reviews/" + question)).toString())
+        .contains("changed_components", "changed_evidence");
+    assertThat(
+            Fixtures.text("SELECT payload::text FROM psc.review_task WHERE id = ?::uuid", question))
+        .contains(world.owner.userId().toString(), manager.userId().toString());
+    ok(decide(world.assessor, question, "reject"));
+    HttpResponse<String> late = attach(manager, decision, evidence(id, manager.userId()));
+    assertThat(late.statusCode()).as(late.body()).isEqualTo(409);
+    assertThat(late.body()).contains("SCOPE_EXCLUSION_REFUSED");
+    ok(update(manager, shop("database", true)));
+    assertThat(task("change_confirmation", decision)).isNull();
+    blocked(transition(manager, id, "scope_review"), "LIFECYCLE_CHANGES_NOT_CONFIRMED");
+  }
+
+  /** The wiki is a database by now. */
+  private String moved() {
+    Map<String, Object> body = new LinkedHashMap<>();
+    JsonNode versions =
+        ok(
+            manager
+                .browser()
+                .get("/api/v1/environments/" + world.environmentId + "/architecture-versions"));
+    body.put("basedOn", versions.get(0).path("architectureVersionId").asString());
+    body.put(
+        "elements",
+        List.of(
+            element(1, "application", "shop"),
+            element(2, "database", "orders"),
+            element(3, "database", "wiki")));
+    body.put("relationships", List.of());
+    body.put("dataFlows", List.of());
+    body.put("trustBoundaries", List.of());
+    return world.saveArchitecture(body, true);
+  }
+
+  @Test
+  void anApprovalIsAboutWhatTheReviewerSaw() {
+    shop("database", true);
+    toScoping();
+    JsonNode wiki = created(scope(manager, id, "wiki", "out", WHY));
+    String review = wiki.path("reviewId").asString();
+    String seen = AssessmentWorld.task(world.assessor, review).path("etag").asString();
+    ok(attach(manager, wiki.path("scopeDecisionId").asString(), evidence(id, manager.userId())));
+    String now = AssessmentWorld.task(world.assessor, review).path("etag").asString();
+    assertThat(now).isNotEqualTo(seen);
+    ok(update(manager, shop("cloud_resource", true)));
+    assertThat(AssessmentWorld.task(world.assessor, review).path("etag").asString())
+        .isNotEqualTo(now);
+  }
+
+  @Test
+  void whoDrewOrConfirmedTheArchitectureDoesNotApproveWhatRestsOnIt() {
+    shop("database", true);
+    toScoping();
+    String review = created(scope(manager, id, "wiki", "out", WHY)).path("reviewId").asString();
+    // The assessor saved the version the assessment rests on.
+    Fixtures.exec("ALTER TABLE psc.architecture_version DISABLE TRIGGER USER");
+    Fixtures.exec(
+        "UPDATE psc.architecture_version SET created_by = ? WHERE tenant_id = ?",
+        world.assessor.userId(),
+        world.tenant.id());
+    Fixtures.exec("ALTER TABLE psc.architecture_version ENABLE TRIGGER USER");
+    assertThat(decide(world.assessor, review, "approve").statusCode()).isEqualTo(403);
+    assertThat(decide(world.assessor2, review, "approve").statusCode()).isEqualTo(200);
+  }
+
+  @Test
+  void factsThatSpeakAgainstAnExclusionStopTheAssessment() {
+    shop("database", true);
+    toScoping();
+    String review = created(scope(manager, id, "wiki", "out", WHY)).path("reviewId").asString();
+    assertThat(decide(world.assessor, review, "approve").statusCode()).isEqualTo(200);
+    for (String component : List.of("shop", "orders")) {
+      created(scope(manager, id, component, "in", "It handles orders"));
+    }
+    move(manager, id, "scope_review");
+    created(fact(manager, id, "component.stores_demo_data", "wiki", true));
+    blocked(transition(manager, id, "applicability"), "LIFECYCLE_FACTS_CHANGED");
+  }
+
+  @Test
+  void anAssessmentFromBeforeThereWereProfilesGetsOne() {
+    shop("database", true);
+    toScoping();
+    String review = created(scope(manager, id, "wiki", "out", WHY)).path("reviewId").asString();
+    assertThat(decide(world.assessor, review, "approve").statusCode()).isEqualTo(200);
+    Fixtures.exec("ALTER TABLE psc.assessment_profile DISABLE TRIGGER USER");
+    Fixtures.exec("DELETE FROM psc.assessment_profile WHERE tenant_id = ?", world.tenant.id());
+    Fixtures.exec("ALTER TABLE psc.assessment_profile ENABLE TRIGGER USER");
+    blocked(transition(manager, id, "scope_review"), "LIFECYCLE_PROFILE_MISSING");
+    world.updateProfile(id);
+    // What was left out before is looked at again on the first architecture.
+    blocked(transition(manager, id, "scope_review"), "LIFECYCLE_CHANGES_NOT_CONFIRMED");
+    assertThat(decide(world.assessor2, open("change_confirmation"), "approve").statusCode())
+        .isEqualTo(200);
+    move(manager, id, "scope_review");
+  }
+
+  @Test
+  void whoMayNotReadTheArchitectureDoesNotLearnFromItHere() {
+    shop("database", true);
+    toScoping();
+    created(scope(manager, id, "shop", "in", "It takes the orders"));
+    created(scope(manager, id, "orders", "in", "It keeps the orders"));
+    String path = "/api/v1/assessments/" + id;
+    assertThat(world.admin.browser().get(path + "/profile").statusCode()).isEqualTo(403);
+    JsonNode shown = ok(world.admin.browser().get(path + "/scope-decisions"));
+    assertThat(shown.get(0).path("connectedInScope")).isEmpty();
+    assertThat(shown.get(0).path("dataTypes")).isEmpty();
   }
 
   @Test
