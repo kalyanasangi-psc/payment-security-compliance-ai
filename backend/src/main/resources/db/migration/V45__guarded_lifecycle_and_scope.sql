@@ -350,6 +350,46 @@ SET search_path = psc, pg_temp AS $$
       AND r.decided_txid = s.approved_txid)
 $$;
 
+-- Results whose evidence or confirmation is not what it was. The program asks the same functions.
+-- Whether the latest conclusion was made on evidence that was withdrawn since.
+CREATE FUNCTION rests_on_lost_evidence(p_tenant uuid, p_version uuid, p_requirement text) RETURNS boolean LANGUAGE sql STABLE
+SET search_path = psc, pg_temp AS $$
+  SELECT EXISTS (SELECT 1 FROM (SELECT q.evidence_versions, q.created_at FROM status_proposal q
+      WHERE q.tenant_id = p_tenant AND q.version_id = p_version AND q.requirement_id = p_requirement
+        AND q.dimension = 'finding' ORDER BY q.created_at DESC, q.id LIMIT 1) p, unnest(p.evidence_versions) AS u (id)
+    WHERE NOT EXISTS (SELECT 1 FROM evidence_mapping m WHERE m.tenant_id = p_tenant AND m.version_id = p_version
+        AND m.requirement_id = p_requirement AND m.evidence_version_id = u.id)
+      -- It may still belong to the requirement through another accepted offer.
+      OR EXISTS (SELECT 1 FROM evidence_share h WHERE h.tenant_id = p_tenant AND h.version_id = p_version
+        AND h.evidence_version_id = u.id AND p_requirement = ANY (h.requirement_ids) AND h.status = 'withdrawn'
+        AND h.decided_by IS NOT NULL AND h.withdrawn_at > p.created_at AND NOT h.after_closure))
+$$;
+-- Concluded requirements whose conclusion was made on evidence that was replaced or withdrawn since.
+CREATE FUNCTION concluded_on_replaced_evidence(p_tenant uuid, p_version uuid) RETURNS text[] LANGUAGE sql STABLE
+SET search_path = psc, pg_temp AS $$
+  SELECT ARRAY(SELECT s.requirement_id FROM requirement_status s JOIN LATERAL (SELECT q.evidence_versions
+      FROM status_proposal q WHERE q.tenant_id = s.tenant_id AND q.version_id = s.version_id
+        AND q.requirement_id = s.requirement_id AND q.dimension = 'finding' ORDER BY q.created_at DESC, q.id LIMIT 1) p ON true
+    WHERE s.tenant_id = p_tenant AND s.version_id = p_version AND s.finding IN ('satisfied', 'not_satisfied')
+      AND (EXISTS (SELECT 1 FROM evidence_mapping m
+          JOIN evidence_version e ON e.tenant_id = m.tenant_id AND e.id = m.evidence_version_id
+          JOIN evidence_record r ON r.tenant_id = e.tenant_id AND r.id = e.evidence_id AND r.current_version_no > e.version_no
+          WHERE m.tenant_id = s.tenant_id AND m.version_id = s.version_id AND m.requirement_id = s.requirement_id
+            AND (p.evidence_versions IS NULL OR e.id = ANY (p.evidence_versions)))
+        OR rests_on_lost_evidence(s.tenant_id, s.version_id, s.requirement_id))
+    ORDER BY s.ordinal, s.requirement_id)
+$$;
+-- Satisfied critical requirements whose confirmation by a second person was about other evidence or answers.
+CREATE FUNCTION confirmations_outdated(p_tenant uuid, p_version uuid) RETURNS text[] LANGUAGE sql STABLE
+SET search_path = psc, pg_temp AS $$
+  SELECT ARRAY(SELECT s.requirement_id FROM requirement_status s JOIN verification_record c ON c.tenant_id = s.tenant_id
+      AND c.id = s.verification_id
+    WHERE s.tenant_id = p_tenant AND s.version_id = p_version AND s.critical AND s.finding = 'satisfied'
+      AND NOT EXISTS (SELECT 1 FROM evidence_basis(c.tenant_id, c.version_id, c.requirement_id) b
+        WHERE b.evidence_versions = c.evidence_versions AND b.readings = c.readings)
+    ORDER BY s.ordinal, s.requirement_id)
+$$;
+
 -- Whether a condition holds, from the stored rows and not from what the program says. NULL for the conditions, or parts
 -- of them, that only the program can check, because they need the rules engine or the whole text of the pack: that
 -- exclusions and "not applicable" follow from the facts; that an entry of the plan says what the pack says; that the report is
@@ -428,6 +468,8 @@ BEGIN
             AND NOT (s.finding = 'satisfied' AND s.testing IN ('blocked', 'planned', 'awaiting_authorization',
               'authorized', 'running', 'pending_results', 'cancelled'))) FROM requirement_status s
           WHERE s.tenant_id = p_tenant AND s.version_id = p_version), false)
+        AND cardinality(concluded_on_replaced_evidence(p_tenant, p_version)) = 0
+        AND cardinality(confirmations_outdated(p_tenant, p_version)) = 0
         AND NOT EXISTS (SELECT 1 FROM assessment_pack a JOIN pack_version p ON p.id = a.pack_version_id
           WHERE a.tenant_id = p_tenant AND a.version_id = p_version AND p.state IN ('advisory', 'withdrawn'));
     ELSE
@@ -637,6 +679,11 @@ REVOKE ALL ON FUNCTION review_fits(uuid, uuid, uuid, uuid) FROM PUBLIC;
 REVOKE ALL ON FUNCTION scope_review_fits(uuid, uuid, uuid, uuid) FROM PUBLIC;
 REVOKE ALL ON FUNCTION reason_visible(text) FROM PUBLIC;
 REVOKE ALL ON FUNCTION component_key(text) FROM PUBLIC;
+REVOKE ALL ON FUNCTION rests_on_lost_evidence(uuid, uuid, text) FROM PUBLIC;
+REVOKE ALL ON FUNCTION concluded_on_replaced_evidence(uuid, uuid) FROM PUBLIC;
+REVOKE ALL ON FUNCTION confirmations_outdated(uuid, uuid) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION rests_on_lost_evidence(uuid, uuid, text), concluded_on_replaced_evidence(uuid, uuid),
+  confirmations_outdated(uuid, uuid) TO psc_app;
 REVOKE ALL ON FUNCTION profile_round(uuid, uuid) FROM PUBLIC;
 REVOKE ALL ON FUNCTION may_go_to_monitoring(uuid, uuid) FROM PUBLIC;
 REVOKE ALL ON FUNCTION scope_approval_stands(uuid, uuid) FROM PUBLIC;
