@@ -60,6 +60,7 @@ class EvidencePlanController {
       @RequestHeader("If-Match") String ifMatch,
       @RequestBody JsonNode raw) {
     Assignment body = bodies.bind(raw, Assignment.class);
+    plans.requireVisible(evidencePlanEntryId);
     return idempotency.execute(
         "assignEvidencePlanEntry:" + evidencePlanEntryId,
         key,

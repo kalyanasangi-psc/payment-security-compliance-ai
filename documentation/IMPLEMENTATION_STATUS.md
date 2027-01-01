@@ -49,6 +49,19 @@
 | Tests | `GuardedLifecycleTest` (4): all 361 pairs of states agree between program and database; direct writes, missing conditions, a foreign person, an undecided review and another company are refused |
 | Going live | Start the new program right after V45; the earlier one can then read but not change these |
 
+### P2, part 1: the evidence plan
+
+| Item | Result |
+|---|---|
+| Change | When planning begins, Core makes one entry per requirement, testing procedure and evidence definition of the pinned standard, by fixed rules and without the AI: 12 attributes, and what the standard does not say is "unknown". A person names owner and component |
+| Applicability | Conditional and undetermined requirements are planned too. Approving "not applicable" cancels the entries in the same step |
+| Missing | A missing or changed entry, or a requirement without a record, is named and blocks collection and completion |
+| Database | V44: two tables; what the standard says never changes, and entries are cancelled only while the requirement does not apply |
+| Security review | No finding above low; 7 low and 2 notes fixed |
+| Limits | No screen yet. Members limited to single assessments cannot read the plan. Headings of the catalogue have no entries |
+| Tests | `EvidencePlanTest`, `SchemaGuardTest`, `PackValidatorTest` |
+| Going live | The earlier program runs with V44 but does not keep the plan; an older assessment gets its plan with its next step |
+
 ### P1, part 1: the model of a customer's environment
 
 | Item | Result |
