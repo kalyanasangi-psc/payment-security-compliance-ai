@@ -899,7 +899,7 @@ class GuardedLifecycleTest extends IntegrationTest {
         "SELECT psc.decide_scope_decision('%s', '%s', true)".formatted(id, review),
         "psc:");
     // The approval is used up: it closes nothing again and makes no second new version.
-    refused(world.manager2.userId(), nextVersion(next), "psc:version_request_stale");
+    refused(world.manager2.userId(), nextVersion(next), "psc:version_without_request");
     assertThat(everythingOfTheVersion()).isEqualTo(before);
 
     // Not even the administrator of the database rewrites it.
