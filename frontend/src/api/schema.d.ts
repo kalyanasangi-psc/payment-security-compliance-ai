@@ -3155,6 +3155,8 @@ export interface components {
             /** Format: date-time */
             createdAt: string;
             confirmed: boolean;
+            /** @description The AI added parts to an earlier version; counts for nothing until a person confirms it */
+            proposedByAi: boolean;
             /** @description What a person decided about this version; null while nobody has */
             decision?: {
                 /** @enum {unknown} */

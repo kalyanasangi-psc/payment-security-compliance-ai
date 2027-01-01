@@ -75,10 +75,11 @@ enum Graph {
 
   /**
    * The version Core starts, pinned on every run; the AI service refuses any other. It changes with
-   * the calls a graph makes: scoping 0.4.0 no longer names a scope category (ADR-0033 amendment 6).
+   * the calls a graph makes: scoping 0.4.0 no longer names a scope category (ADR-0033 amendment 6),
+   * discovery 0.4.0 also proposes parts of the architecture.
    */
   String version() {
-    return this == SCOPING_APPLICABILITY ? "0.4.0" : "0.3.0";
+    return this == SCOPING_APPLICABILITY || this == DISCOVERY ? "0.4.0" : "0.3.0";
   }
 
   /** API and token name, for example {@code scoping_applicability}. */

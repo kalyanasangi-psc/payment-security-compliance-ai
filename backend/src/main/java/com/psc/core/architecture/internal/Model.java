@@ -4,6 +4,7 @@ import com.fasterxml.jackson.annotation.JsonInclude;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.UUID;
 
 /** The parts of an architecture version, named as in {@code customer-architecture.schema.json}. */
 public record Model(
@@ -71,6 +72,16 @@ public record Model(
               "customer_declaration",
               List.of(new Source("customer_confirmation", userId))));
     }
+
+    /** The AI read in a message or in evidence that a part is there. */
+    static List<Fact> inferred(UUID runId, Source readIn) {
+      return List.of(
+          new Fact(
+              "recorded",
+              true,
+              "ai_inference",
+              List.of(new Source("ai_inference_run", runId.toString()), readIn)));
+    }
   }
 
   /** A part of a version. */
@@ -80,6 +91,8 @@ public record Model(
 
     /** What is compared between versions: everything except where it comes from. */
     Map<String, Object> content();
+
+    List<Fact> facts();
   }
 
   /** A component. */

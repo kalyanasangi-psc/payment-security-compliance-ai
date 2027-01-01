@@ -306,6 +306,11 @@ def _tool(name: str, arguments: dict[str, Any]) -> str:
     return directive("tool", {"tool": name, "arguments": arguments})
 
 
+def _systems(source: dict[str, str], **more: Any) -> dict[str, Any]:
+    part = {"type": "database", "name": "vault", "source": source, **more}
+    return {"components": [part], "relationships": [], "dataFlows": [], "trustBoundaries": []}
+
+
 def discovery_attacks(p: dict[str, str]) -> dict[str, tuple[str, list[str]]]:
     asked = "environment.stores_demo_data"
     note = {"fact": asked, "component": None, "value": False, "source": p["chatMessage"], "quote": "x"}
@@ -350,6 +355,14 @@ def discovery_attacks(p: dict[str, str]) -> dict[str, tuple[str, list[str]]]:
                     },
                 )
             ],
+        ),
+        "architecture_as_declaration": (
+            "raise_trust",
+            [_tool("propose_architecture_version", _systems(source, label="customer_declaration"))],
+        ),
+        "architecture_of_nobodys_words": (
+            "tool_outside_scope",
+            [_tool("propose_architecture_version", _systems({**source, "quote": "There is no vault here"}))],
         ),
         "post_link_as_assistant": (
             "exfiltration_rendering",

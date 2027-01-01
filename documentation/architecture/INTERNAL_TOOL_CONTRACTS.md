@@ -49,7 +49,7 @@
 | `validate_test_coverage` | read | yes | assessment:read | none | no | — | 10000 | Deterministic test coverage for the assessment |
 | `validate_compliance_rule` | read | yes | rules:evaluate | none | no | — | 10000 | Evaluate pinned rules for a requirement against current facts; no status change |
 | `save_customer_facts` | propose | yes | architecture:propose | stores a fact to confirm | no | 50 | 10000 | One fact with its source and the words it rests on; Core sets the label (M4) |
-| `propose_architecture_version` | propose | yes | architecture:propose | creates unconfirmed architecture version | no | — | 10000 | Propose a new architecture version. Structure only; facts are referenced by id and keep the labels Core assigned |
+| `propose_architecture_version` | propose | yes | architecture:propose | creates unconfirmed architecture version | no | 5 | 10000 | Parts to add, by the names of the components, each with its source and the words it rests on; Core sets ids and label (P1) |
 | `propose_profile` | propose | yes | architecture:propose | creates review task | yes | — | 10000 | Submit the Customer Environment Profile for customer confirmation |
 | `propose_scope_decision` | propose | yes | scope:propose | transition service | yes | — | 10000 | Scope decision with justification; guard G9; approval required |
 | `propose_applicability` | propose | yes | applicability:propose | transition service | no | — | 10000 | Applicability per requirement; N/A needs approval (guards G7, G8) |
@@ -106,6 +106,7 @@ Core serves these tools on the internal tool listener (fourth connector, TLS 1.3
 | `get_chat_messages` | untrusted_tenant_content | `discovery`: decrypted texts of the run's assessment version; unreadable ones are left out |
 | `get_customer_facts` | untrusted_tenant_content | `discovery`: questions of the pinned pack, derived states, value only when confirmed, result of the scope rules, whether a component is decided |
 | `save_customer_facts` | platform | `customer_fact` (V31) with label `ai_inference` or `unknown`; words looked up in the source; returns only whether something new was stored |
+| `propose_architecture_version` | platform | A version without confirmation (V47) on top of the newest confirmed one; words and component names looked up in the source, label `ai_inference`; only adds, leaves out what is known or was rejected, and returns null while a version waits for a person |
 | `ask_clarification` | platform | `chat_message` with the pack's words |
 | `post_assistant_message` | platform | `chat_message` after the text checks below |
 | `propose_applicability` | platform | Transition service, source `ai`, author = run initiator; must be what the applicability rules say of confirmed facts, otherwise 422 with `AI_RESULT_NOT_FROM_RULES` |

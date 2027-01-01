@@ -217,6 +217,86 @@ class SaveCustomerFactsInput(_Strict):
         return {**default(self), "value": self.value}  # sent even when it is null
 
 
+ElementType = Literal[
+    "business_function",
+    "payment_function",
+    "application",
+    "service",
+    "api",
+    "database",
+    "mobile_application",
+    "sdk",
+    "cloud_resource",
+    "network_component",
+    "hsm",
+    "secure_element",
+    "cryptographic_component",
+    "external_system",
+    "third_party_service_provider",
+    "deployment_environment",
+]
+ConnectionType = Literal[
+    "depends_on",
+    "communicates_with",
+    "authenticates_to",
+    "cryptographic_dependency",
+    "security_impacting",
+    "hosted_on",
+    "managed_by",
+]
+FlowKind = Literal["payment", "sensitive"]
+DataType = Literal[
+    "pan",
+    "truncated_pan",
+    "sad",
+    "pin_block",
+    "cryptographic_key",
+    "token",
+    "personal_data",
+    "credentials",
+    "other",
+]
+ComponentVersion = Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9][A-Za-z0-9._+ -]{0,63}$")]
+
+
+class ProposedComponent(_Strict):
+    type: ElementType
+    name: ComponentName
+    componentVersion: ComponentVersion | None = None
+    source: FactSource
+
+
+class ProposedConnection(_Strict):
+    from_: ComponentName = Field(alias="from")
+    to: ComponentName
+    type: ConnectionType
+    source: FactSource
+
+    @model_serializer(mode="wrap")
+    def _from(self, default: SerializerFunctionWrapHandler) -> dict[str, object]:
+        return {("from" if k == "from_" else k): v for k, v in default(self).items()}
+
+
+class ProposedFlow(_Strict):
+    kind: FlowKind
+    dataTypes: list[DataType] = Field(min_length=1, max_length=9)
+    path: list[ComponentName] = Field(min_length=2, max_length=50)
+    source: FactSource
+
+
+class ProposedBoundary(_Strict):
+    name: ComponentName
+    members: list[ComponentName] = Field(min_length=1, max_length=50)
+    source: FactSource
+
+
+class ProposeArchitectureVersionInput(_Strict):
+    components: list[ProposedComponent] = Field(max_length=50)
+    relationships: list[ProposedConnection] = Field(max_length=100)
+    dataFlows: list[ProposedFlow] = Field(max_length=50)
+    trustBoundaries: list[ProposedBoundary] = Field(max_length=20)
+
+
 class AskClarificationInput(_Strict):
     fact: Annotated[
         str, StringConstraints(pattern=r"^(components|(environment|component)\.[a-z][a-z0-9_]{0,63})$")
@@ -426,6 +506,10 @@ class CustomerFacts(_Strict):
 
 class FactSaved(_Strict):
     saved: bool
+
+
+class ArchitectureProposed(_Strict):
+    architectureVersionId: Uuid | None  # None: nothing new, or a person has to decide first
 
 
 class QuestionAsked(_Strict):

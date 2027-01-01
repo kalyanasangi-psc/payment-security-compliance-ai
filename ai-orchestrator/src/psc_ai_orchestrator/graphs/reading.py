@@ -85,6 +85,11 @@ def holds(text: str, quote: str) -> bool:
     return _stands(_one_line(text), wanted)
 
 
+def names(quote: str, name: str) -> bool:
+    """Whether the quote names it, in whole words and whatever the capitals."""
+    return _stands(_one_line(quote).lower(), name.lower())
+
+
 def _stands(text: str, wanted: str) -> bool:
     at = text.find(wanted)
     while at >= 0:

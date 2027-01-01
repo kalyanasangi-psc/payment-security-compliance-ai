@@ -4,6 +4,7 @@ import com.psc.core.agentrun.internal.persistence.AgentRunStore;
 import com.psc.core.agentrun.internal.persistence.AgentRunStore.Run;
 import com.psc.core.agentrun.internal.persistence.AiRecordStore;
 import com.psc.core.agentrun.internal.persistence.AiRecordStore.NewSuggestion;
+import com.psc.core.architecture.ArchitectureProposals;
 import com.psc.core.assessment.ScopeProposals;
 import com.psc.core.discovery.Discovery;
 import com.psc.core.evidence.EvidenceRecords;
@@ -13,6 +14,7 @@ import com.psc.core.retrieval.Retrieval;
 import com.psc.core.review.ReviewKind;
 import com.psc.core.review.ReviewTasks;
 import com.psc.core.shared.dlp.DlpRuleset;
+import com.psc.core.shared.text.Quotes;
 import com.psc.core.shared.text.VisibleText;
 import com.psc.core.shared.web.ApiException;
 import com.psc.core.transition.AiProposals;
@@ -30,6 +32,7 @@ import java.util.Base64;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
@@ -97,6 +100,7 @@ class Tools {
   private final ScopeProposals scopes;
   private final ReviewTasks reviews;
   private final Discovery discovery;
+  private final ArchitectureProposals architectures;
   private final AgentRunStore store;
   private final AiRecordStore suggestions;
   private final TextChecks text;
@@ -114,6 +118,7 @@ class Tools {
       ScopeProposals scopes,
       ReviewTasks reviews,
       Discovery discovery,
+      ArchitectureProposals architectures,
       AgentRunStore store,
       AiRecordStore suggestions,
       TextChecks text,
@@ -129,6 +134,7 @@ class Tools {
     this.scopes = scopes;
     this.reviews = reviews;
     this.discovery = discovery;
+    this.architectures = architectures;
     this.store = store;
     this.suggestions = suggestions;
     this.text = text;
@@ -153,6 +159,7 @@ class Tools {
       case "get_chat_messages" -> chatMessages(call);
       case "get_customer_facts" -> customerFacts(call);
       case "save_customer_facts" -> saveFact(call);
+      case "propose_architecture_version" -> proposeArchitecture(call);
       case "ask_clarification" -> ask(call);
       case "post_assistant_message" -> postMessage(call);
       case "complete_run" -> completeRun(call);
@@ -743,6 +750,79 @@ class Tools {
                 page,
                 quote));
     return new Result(PLATFORM, Map.of("saved", saved), in.path("fact").asString());
+  }
+
+  private Result proposeArchitecture(Call c) {
+    requireCurrentVersion(c);
+    JsonNode in = c.input();
+    UUID id =
+        architectures.propose(
+            c.run().id(),
+            new ArchitectureProposals.Proposal(
+                in.path("components")
+                    .valueStream()
+                    .map(p ->
+                        new ArchitectureProposals.Component(
+                            p.path("type").asString(),
+                            named(p),
+                            p.path("componentVersion").asString(null),
+                            readIn(c, p)))
+                    .toList(),
+                in.path("relationships")
+                    .valueStream()
+                    .map(p ->
+                        new ArchitectureProposals.Connection(
+                            p.path("from").asString(),
+                            p.path("to").asString(),
+                            p.path("type").asString(),
+                            readIn(c, p)))
+                    .toList(),
+                in.path("dataFlows")
+                    .valueStream()
+                    .map(p ->
+                        new ArchitectureProposals.Flow(
+                            p.path("kind").asString(),
+                            texts(p.path("dataTypes")),
+                            texts(p.path("path")),
+                            readIn(c, p)))
+                    .toList(),
+                in.path("trustBoundaries")
+                    .valueStream()
+                    .map(p ->
+                        new ArchitectureProposals.Boundary(
+                            named(p), texts(p.path("members")), readIn(c, p)))
+                    .toList()));
+    Map<String, Object> data = new LinkedHashMap<>();
+    data.put("architectureVersionId", id == null ? null : id.toString());
+    return new Result(PLATFORM, data, id == null ? "nothing_new" : id.toString());
+  }
+
+  /** Where a part was read; the quoted words have to stand there. */
+  private ArchitectureProposals.ReadIn readIn(Call c, JsonNode part) {
+    JsonNode source = part.path("source");
+    UUID ref = UUID.fromString(source.path("ref").asString());
+    String quote = source.path("quote").asString();
+    boolean isEvidence = "evidence".equals(source.path("kind").asString());
+    if (isEvidence) {
+      located(c, ref, List.of(quote));
+    } else {
+      discovery.requireWritten(c.version(), ref, quote);
+    }
+    return new ArchitectureProposals.ReadIn(isEvidence, ref);
+  }
+
+  /** A component or boundary is only what the quoted words name. */
+  private static String named(JsonNode part) {
+    String name = part.path("name").asString();
+    String quote = Quotes.oneLine(part.path("source").path("quote").asString());
+    if (!Quotes.inWords(quote.toLowerCase(Locale.ROOT), name.toLowerCase(Locale.ROOT))) {
+      throw TextChecks.rejected("NAME_NOT_FOUND", "The quoted words do not name it");
+    }
+    return name;
+  }
+
+  private static List<String> texts(JsonNode array) {
+    return array.valueStream().map(JsonNode::asString).toList();
   }
 
   private Result ask(Call c) {

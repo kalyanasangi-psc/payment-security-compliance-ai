@@ -1,6 +1,7 @@
 package com.psc.core.architecture.internal;
 
 import com.fasterxml.jackson.annotation.JsonInclude;
+import com.psc.core.architecture.ArchitectureProposals;
 import com.psc.core.architecture.internal.Model.DataFlow;
 import com.psc.core.architecture.internal.Model.Element;
 import com.psc.core.architecture.internal.Model.Fact;
@@ -37,6 +38,7 @@ class ArchitectureService {
       int versionNo,
       String createdAt,
       boolean confirmed,
+      boolean proposedByAi,
       DecisionView decision) {}
 
   /** Who confirmed a version. */
@@ -110,7 +112,7 @@ class ArchitectureService {
     }
     UUID id = UUID.randomUUID();
     int versionNo = latest == null ? 1 : latest.versionNo() + 1;
-    store.insert(id, environmentId, versionNo, latestId, model);
+    store.insert(id, environmentId, versionNo, latestId, null, model);
     audit.record(
         "createArchitectureVersion",
         AuditOutcome.SUCCESS,
@@ -118,6 +120,59 @@ class ArchitectureService {
         id.toString(),
         Map.of("environmentId", environmentId.toString(), "versionNo", String.valueOf(versionNo)));
     return summary(store.version(id).orElseThrow());
+  }
+
+  /**
+   * Adds what the AI read to the newest version people stand behind, as a version that counts for
+   * nothing until a person confirms it. It changes and removes nothing.
+   *
+   * @return null when there is nothing new, or when a person has to decide first
+   */
+  UUID propose(UUID runId, ArchitectureProposals.Proposal proposal) {
+    UUID environmentId = store.environmentOfRun(runId);
+    List<VersionRow> versions = store.versions(environmentId);
+    VersionRow latest = versions.isEmpty() ? null : versions.getFirst();
+    if (latest != null
+        && (latest.decision() == null || store.savedToday(environmentId) >= MAX_VERSIONS_A_DAY)) {
+      return null;
+    }
+    // What the AI proposed once and a person rejected or took out is not proposed again.
+    List<Model> proposedBefore = new ArrayList<>();
+    VersionRow base = null;
+    for (VersionRow v : versions) {
+      if (v.runId() != null) {
+        proposedBefore.add(store.model(v.id()));
+      }
+      if (base == null && (v.runId() == null || !"reject".equals(v.decision()))) {
+        base = v;
+      }
+    }
+    if (base != null && !"confirm".equals(base.decision())) {
+      return null;
+    }
+    Model before =
+        base == null
+            ? new Model(List.of(), List.of(), List.of(), List.of())
+            : store.model(base.id());
+    Model model = ModelAdditions.to(before, proposal, proposedBefore, runId);
+    if (ModelDiff.of(before, model).changes().isEmpty()) {
+      return null;
+    }
+    ModelChecks.require(model);
+    requireTexts(model);
+    UUID id = UUID.randomUUID();
+    int versionNo = latest == null ? 1 : latest.versionNo() + 1;
+    store.insert(id, environmentId, versionNo, latest == null ? null : latest.id(), runId, model);
+    audit.record(
+        "proposeArchitectureVersion",
+        AuditOutcome.SUCCESS,
+        "architecture_version",
+        id.toString(),
+        Map.of(
+            "environmentId", environmentId.toString(),
+            "versionNo", String.valueOf(versionNo),
+            "agentRunId", runId.toString()));
+    return id;
   }
 
   /** Confirms or rejects the latest version; what was decided stays. */
@@ -248,6 +303,7 @@ class ArchitectureService {
         v.versionNo(),
         v.createdAt().toInstant().toString(),
         "confirm".equals(v.decision()),
+        v.runId() != null,
         v.decision() == null
             ? null
             : new DecisionView(

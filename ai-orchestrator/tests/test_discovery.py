@@ -180,3 +180,74 @@ def test_card_data_in_the_chat_never_reaches_the_model(world: World) -> None:
     harness = _discover(world)
     assert harness.payloads
     assert not any(pan in m.text for p in harness.payloads for m in p.request.messages)
+
+
+# ---------- The customer's systems (FR-ARCH-02) ----------
+
+SYSTEMS = (
+    "The mobile application is called Shop App. The database is called orders\n"
+    "Shop App communicates with orders\n"
+    "Personal data flows from Shop App to orders"
+)
+
+
+def _systems(world: World) -> dict[str, Any] | None:
+    return world.a.version.architecture
+
+
+def test_systems_people_name_are_proposed_once_with_their_words(world: World) -> None:
+    said = world.core.say(world.a.version, SYSTEMS)
+    _discover(world)
+    proposed = _systems(world)
+    assert proposed is not None
+    quoted = {"kind": "chat_message", "ref": said}
+    assert proposed["components"] == [
+        {
+            "type": "mobile_application",
+            "name": "Shop App",
+            "source": {**quoted, "quote": "The mobile application is called Shop App"},
+        },
+        {
+            "type": "database",
+            "name": "orders",
+            "source": {**quoted, "quote": "The database is called orders"},
+        },
+    ]
+    assert [(r["from"], r["type"], r["to"]) for r in proposed["relationships"]] == [
+        ("Shop App", "communicates_with", "orders")
+    ]
+    assert [(f["kind"], f["dataTypes"], f["path"]) for f in proposed["dataFlows"]] == [
+        ("sensitive", ["personal_data"], ["Shop App", "orders"])
+    ]
+    _discover(world)  # a person has to decide first
+    assert _systems(world) == proposed
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"quote": "The database is called vault"},  # not what the message says
+        {"name": "vault"},  # a name nobody wrote
+        {"source": "00000000-0000-4000-8000-000000000000"},
+    ],
+)
+def test_a_system_nobody_named_is_not_proposed(world: World, change: dict[str, Any]) -> None:
+    said = world.core.say(world.a.version, SYSTEMS)
+    part = {"type": "database", "name": "orders", "source": said, "quote": "The database is called orders"}
+    script = {
+        "discovery": {
+            "components": [{**part, **change}],
+            "connections": [],
+            "dataFlows": [],
+            "reply": "Noted.",
+        }
+    }
+    _discover(world, script=script)
+    assert _systems(world) is None
+    assert not any(c.tool == "propose_architecture_version" for c in world.core.calls)
+
+
+def test_nothing_is_proposed_where_nobody_names_a_system(world: World) -> None:
+    world.core.say(world.a.version, "Stores demo data: yes")
+    _discover(world)
+    assert _systems(world) is None

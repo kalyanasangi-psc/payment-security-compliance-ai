@@ -103,6 +103,7 @@ GRAPH_TOOLS = {
         "get_evidence",
         "record_ai_call",
         "save_customer_facts",
+        "propose_architecture_version",
         "post_assistant_message",
         "ask_clarification",
         "complete_run",

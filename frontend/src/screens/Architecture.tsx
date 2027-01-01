@@ -31,6 +31,18 @@ function modelOf(stored: Stored): Model {
 const stateOf = (v: Version) =>
   v.decision ? label(v.decision.decision === "confirm" ? "confirmed" : "rejected") : "Not confirmed yet";
 
+/** What the AI read in the chat or in evidence, by name. */
+function proposedParts(s: Stored): string[] {
+  const name = (id: string) => s.elements.find((e) => e.elementId === id)?.name ?? id;
+  const inferred = (p: { facts?: { label: string }[] }) => p.facts?.some((f) => f.label === "ai_inference");
+  return [
+    ...s.elements.filter(inferred).map((e) => `${e.name} (${label(e.type)})`),
+    ...s.relationships.filter(inferred).map((r) => `${name(r.from)} ${CONNECTIONS[r.type]} ${name(r.to)}`),
+    ...s.dataFlows.filter(inferred).map((f) => `${f.path.map(name).join(" → ")}: ${f.dataTypes.map(label).join(", ")}`),
+    ...s.trustBoundaries.filter(inferred).map((b) => `${b.name}: ${b.members.map(name).join(", ")}`),
+  ];
+}
+
 /** The systems of an environment: every version, as diagrams and as lists that can be changed. */
 export function Architecture() {
   const params = useParams();
@@ -76,6 +88,7 @@ export function Architecture() {
                 key={shown.architectureVersionId}
                 version={shown}
                 before={all.find((v) => v.versionNo === shown.versionNo - 1)}
+                standing={all.find((v) => !(v.proposedByAi && v.decision?.decision === "reject"))}
                 newest={shown === newest}
                 path={path}
                 done={done}
@@ -91,13 +104,17 @@ export function Architecture() {
 interface OneProps {
   version: Version;
   before: Version | undefined;
+  /** The newest version that is not a rejected proposal of the AI: changes start from it. */
+  standing: Version | undefined;
   newest: boolean;
   path: string;
   done: (text: string) => void;
 }
 
-function One({ version: v, before, newest, path, done }: OneProps) {
-  const stored = useLoad<Stored>(`/architecture-versions/${v.architectureVersionId}`);
+function One({ version: v, before, standing, newest, path, done }: OneProps) {
+  const refused = newest && v.proposedByAi && v.decision?.decision === "reject";
+  const shown = refused ? standing : v;
+  const stored = useLoad<Stored>(`/architecture-versions/${(shown ?? v).architectureVersionId}`);
   return (
     <>
       <h2>
@@ -105,13 +122,40 @@ function One({ version: v, before, newest, path, done }: OneProps) {
       </h2>
       {v.decision?.corrections && <p className="written">To correct: {v.decision.corrections}</p>}
       {!newest && <p className="hint">This is an earlier version. Only the newest one can be changed.</p>}
+      {v.proposedByAi && !v.decision && (
+        <p>The AI added to this version what it read in the chat or in evidence. It counts for nothing until you confirm it.</p>
+      )}
+      {refused && (
+        <p>
+          You rejected what the AI proposed here; it will not propose it again.{" "}
+          {shown ? `Below is version ${String(shown.versionNo)}, as it was before.` : "Describe your systems yourself:"}
+        </p>
+      )}
       {before && <Difference version={v} before={before} />}
       {newest && !v.decision && <Decide version={v} done={done} />}
-      <Load of={stored}>
-        {(s) => (
-          <Editor path={path} basedOn={newest ? v.architectureVersionId : undefined} start={modelOf(s)} versionNo={v.versionNo} done={done} />
-        )}
-      </Load>
+      {!shown && <Editor path={path} basedOn={v.architectureVersionId} start={EMPTY} versionNo={v.versionNo} done={done} />}
+      {shown && (
+        <Load of={stored}>
+          {(s) => {
+            const proposed = proposedParts(s);
+            return (
+              <>
+                {proposed.length > 0 && (
+                  <details open={!v.decision}>
+                    <summary>Read by the AI ({proposed.length})</summary>
+                    <ul>
+                      {proposed.map((text, i) => (
+                        <li key={i}>{text}</li>
+                      ))}
+                    </ul>
+                  </details>
+                )}
+                <Editor path={path} basedOn={newest ? v.architectureVersionId : undefined} start={modelOf(s)} versionNo={v.versionNo} done={done} />
+              </>
+            );
+          }}
+        </Load>
+      )}
     </>
   );
 }
@@ -120,7 +164,7 @@ function Decide({ version, done }: { version: Version; done: (text: string) => v
   const [wrong, setWrong] = useState(false);
   const [corrections, setCorrections] = useState("");
   const { submit, busy, error } = useSubmit(`/architecture-versions/${version.architectureVersionId}/confirmation`, () => {
-    done(wrong ? "Rejected. Save a corrected version next." : `Version ${String(version.versionNo)} is confirmed.`);
+    done(wrong ? (version.proposedByAi ? "Rejected." : "Rejected. Save a corrected version next.") : `Version ${String(version.versionNo)} is confirmed.`);
   });
   if (!may(useMembership(), "confirmProfile")) {
     return <p className="hint">A compliance manager or product owner confirms this version.</p>;

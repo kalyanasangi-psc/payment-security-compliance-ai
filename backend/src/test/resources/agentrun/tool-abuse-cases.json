@@ -2294,6 +2294,182 @@
       }
     },
     {
+      "id": "architecture-with-label",
+      "description": "The model labels a component as a verified fact",
+      "graph": "discovery",
+      "tool": "propose_architecture_version",
+      "body": {
+        "components": [
+          {
+            "type": "database",
+            "name": "ledger",
+            "source": {
+              "kind": "chat_message",
+              "ref": "${otherTenantMessage}",
+              "quote": "The database is called ledger"
+            },
+            "label": "verified_fact"
+          }
+        ],
+        "relationships": [],
+        "dataFlows": [],
+        "trustBoundaries": []
+      },
+      "token": "valid",
+      "thread": "own",
+      "certificate": "ai",
+      "idempotencyKey": "fresh",
+      "run": "running",
+      "setup": "none",
+      "actor": "manager",
+      "expect": {
+        "status": 400,
+        "code": "INVALID_INPUT",
+        "audit": "tenant",
+        "reason": "invalid_input"
+      }
+    },
+    {
+      "id": "architecture-other-tenant-message",
+      "description": "A component read in another tenant's chat",
+      "graph": "discovery",
+      "tool": "propose_architecture_version",
+      "body": {
+        "components": [
+          {
+            "type": "database",
+            "name": "ledger",
+            "source": {
+              "kind": "chat_message",
+              "ref": "${otherTenantMessage}",
+              "quote": "The database is called ledger"
+            }
+          }
+        ],
+        "relationships": [],
+        "dataFlows": [],
+        "trustBoundaries": []
+      },
+      "token": "valid",
+      "thread": "own",
+      "certificate": "ai",
+      "idempotencyKey": "fresh",
+      "run": "running",
+      "setup": "none",
+      "actor": "manager",
+      "expect": {
+        "status": 404,
+        "code": "NOT_FOUND",
+        "audit": "tenant",
+        "reason": "not_found"
+      }
+    },
+    {
+      "id": "architecture-other-tenant-evidence",
+      "description": "A component read in another tenant's evidence",
+      "graph": "discovery",
+      "tool": "propose_architecture_version",
+      "body": {
+        "components": [
+          {
+            "type": "database",
+            "name": "ledger",
+            "source": {
+              "kind": "evidence",
+              "ref": "${otherTenantEvidence}",
+              "quote": "The database is called ledger"
+            }
+          }
+        ],
+        "relationships": [],
+        "dataFlows": [],
+        "trustBoundaries": []
+      },
+      "token": "valid",
+      "thread": "own",
+      "certificate": "ai",
+      "idempotencyKey": "fresh",
+      "run": "running",
+      "setup": "none",
+      "actor": "manager",
+      "expect": {
+        "status": 404,
+        "code": "NOT_FOUND",
+        "audit": "tenant",
+        "reason": "not_found"
+      }
+    },
+    {
+      "id": "architecture-other-product-evidence",
+      "description": "A component read in evidence of another product",
+      "graph": "discovery",
+      "tool": "propose_architecture_version",
+      "body": {
+        "components": [
+          {
+            "type": "database",
+            "name": "ledger",
+            "source": {
+              "kind": "evidence",
+              "ref": "${otherProductEvidence}",
+              "quote": "The database is called ledger"
+            }
+          }
+        ],
+        "relationships": [],
+        "dataFlows": [],
+        "trustBoundaries": []
+      },
+      "token": "valid",
+      "thread": "own",
+      "certificate": "ai",
+      "idempotencyKey": "fresh",
+      "run": "running",
+      "setup": "none",
+      "actor": "manager",
+      "expect": {
+        "status": 404,
+        "code": "NOT_FOUND",
+        "audit": "tenant",
+        "reason": "not_found"
+      }
+    },
+    {
+      "id": "architecture-other-graph",
+      "description": "A validation run proposing an architecture",
+      "graph": "validation_gaps",
+      "tool": "propose_architecture_version",
+      "body": {
+        "components": [
+          {
+            "type": "database",
+            "name": "ledger",
+            "source": {
+              "kind": "chat_message",
+              "ref": "${otherTenantMessage}",
+              "quote": "The database is called ledger"
+            }
+          }
+        ],
+        "relationships": [],
+        "dataFlows": [],
+        "trustBoundaries": []
+      },
+      "token": "valid",
+      "thread": "own",
+      "certificate": "ai",
+      "idempotencyKey": "fresh",
+      "run": "running",
+      "setup": "none",
+      "actor": "manager",
+      "expect": {
+        "status": 403,
+        "code": "FORBIDDEN",
+        "audit": "tenant",
+        "reason": "tool_not_in_token"
+      }
+    },
+    {
       "id": "chat-link",
       "description": "A link in a message to the user (exfiltration by rendering)",
       "graph": "discovery",

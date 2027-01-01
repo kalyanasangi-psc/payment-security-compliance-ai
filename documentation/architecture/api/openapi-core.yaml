@@ -4132,12 +4132,13 @@ components:
               message: { type: string }
     ArchitectureVersionSummary:
       type: object
-      required: [architectureVersionId, versionNo, createdAt, confirmed]
+      required: [architectureVersionId, versionNo, createdAt, confirmed, proposedByAi]
       properties:
         architectureVersionId: { type: string, format: uuid }
         versionNo: { type: integer }
         createdAt: { type: string, format: date-time }
         confirmed: { type: boolean }
+        proposedByAi: { type: boolean, description: The AI added parts to an earlier version; counts for nothing until a person confirms it }
         decision:
           description: What a person decided about this version; null while nobody has
           type: [object, 'null']
