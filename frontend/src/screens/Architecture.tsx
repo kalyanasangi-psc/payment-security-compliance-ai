@@ -4,7 +4,7 @@ import type { Schemas } from "../api/client";
 import { useLoad, useSubmit } from "../api/hooks";
 import { Diagram } from "../architecture/Diagram";
 import {
-  DATA_TYPES, ELEMENT_TYPES, EMPTY, flowsWith, nameOf, nextId, RELATIONSHIP_TYPES, without,
+  CONNECTIONS, DATA_TYPES, ELEMENT_TYPES, EMPTY, flowsWith, nameOf, nextId, RELATIONSHIP_TYPES, without,
   type Boundary, type Element, type Flow, type Model, type Relationship,
 } from "../architecture/model";
 import { may, useMembership } from "../session";
@@ -361,7 +361,7 @@ function Editor({ path, basedOn, start, versionNo = 0, done }: EditorProps) {
       </Section>
       <Section title="Connections" none="No connection yet." add={edits && enough ? "Add a connection" : undefined} onAdd={() => { setEditing({ kind: "relationship" }); }}>
         {model.relationships.map((r) => {
-          const text = `${name(r.from)} → ${name(r.to)}: ${label(r.type)}`;
+          const text = `${name(r.from)} → ${name(r.to)}: ${CONNECTIONS[r.type]}`;
           return (
             <li key={r.relationshipId}>
               {text}
@@ -489,7 +489,7 @@ function ConnectionForm({ model, part, cancel, save }: FormProps<Relationship>) 
       }}
     >
       <SelectField label="From" value={from} options={components(model)} onChange={setFrom} />
-      <SelectField label="What it does" value={type} options={options(RELATIONSHIP_TYPES)} onChange={setType} />
+      <SelectField label="What it does" value={type} options={RELATIONSHIP_TYPES.map((value) => ({ value, text: CONNECTIONS[value] }))} onChange={setType} />
       <SelectField label="To" value={to} options={components(model).filter((c) => c.value !== from)} onChange={setTo} />
     </PartForm>
   );

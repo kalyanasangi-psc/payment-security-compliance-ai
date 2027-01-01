@@ -31,8 +31,6 @@ const NAMES: Record<string, string> = {
   relationship: "Connection",
   third_party_service_provider: "Service provider",
   deployment_environment: "Place it runs in",
-  security_impacting: "Can affect the security of",
-  cryptographic_dependency: "Uses keys of",
   scope_approval: "Component out of scope",
   change_confirmation: "Does this still hold after a change?",
   architecture_version: "Version of the architecture",

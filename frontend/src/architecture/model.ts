@@ -21,10 +21,17 @@ export const ELEMENT_TYPES: Element["type"][] = [
   "cloud_resource", "network_component", "hsm", "secure_element", "cryptographic_component", "external_system",
   "third_party_service_provider", "deployment_environment",
 ];
-export const RELATIONSHIP_TYPES: Relationship["type"][] = [
-  "communicates_with", "depends_on", "authenticates_to", "cryptographic_dependency", "security_impacting", "hosted_on",
-  "managed_by",
-];
+/** The kinds of connection and how they read between two components. */
+export const CONNECTIONS: Record<Relationship["type"], string> = {
+  communicates_with: "Communicates with",
+  depends_on: "Depends on",
+  authenticates_to: "Authenticates to",
+  cryptographic_dependency: "Uses keys of",
+  security_impacting: "Can affect the security of",
+  hosted_on: "Hosted on",
+  managed_by: "Managed by",
+};
+export const RELATIONSHIP_TYPES = Object.keys(CONNECTIONS) as Relationship["type"][];
 export const DATA_TYPES: Flow["dataTypes"] = [
   "pan", "truncated_pan", "sad", "pin_block", "cryptographic_key", "token", "personal_data", "credentials", "other",
 ];

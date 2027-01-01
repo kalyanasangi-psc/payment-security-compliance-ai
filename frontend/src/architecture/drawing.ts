@@ -1,5 +1,5 @@
 import { label } from "../ui/labels";
-import { nameOf, type Model } from "./model";
+import { CONNECTIONS, nameOf, type Model } from "./model";
 
 /** The six diagrams of the requirements (FR-ARCH-03), all drawn from the one model. */
 export const VIEWS = {
@@ -41,7 +41,7 @@ export function graph(model: Model, view: View): Graph {
   const links = (types?: string[]): Edge[] =>
     model.relationships
       .filter((r) => !types || types.includes(r.type))
-      .map((r) => ({ from: r.from, to: r.to, text: label(r.type) }));
+      .map((r) => ({ from: r.from, to: r.to, text: CONNECTIONS[r.type] }));
   const flows = (kind?: string): Edge[] =>
     model.dataFlows
       .filter((f) => !kind || f.kind === kind)
