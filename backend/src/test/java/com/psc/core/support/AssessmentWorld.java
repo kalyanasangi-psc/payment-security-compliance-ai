@@ -177,6 +177,17 @@ public final class AssessmentWorld {
     return body.path("assessmentId").asString();
   }
 
+  /** Takes over the newest confirmed architecture, as after a change of it. */
+  public void updateProfile(String assessmentId) {
+    String path = "/api/v1/assessments/" + assessmentId + "/profile";
+    String latest =
+        ok(manager.browser().get(path))
+            .path("latestArchitecture")
+            .path("architectureVersionId")
+            .asString();
+    ok(manager.browser().post(path, "{\"architectureVersionId\":\"" + latest + "\"}"));
+  }
+
   public static String etag(Actor by, String assessmentId) {
     HttpResponse<String> response = by.browser().get("/api/v1/assessments/" + assessmentId);
     assertThat(response.statusCode()).as(response.body()).isEqualTo(200);
@@ -327,6 +338,7 @@ public final class AssessmentWorld {
             id);
     assertThat(decide(owner, profile, "approve").statusCode()).isEqualTo(200);
     move(manager, id, "scoping");
+    created(scope(manager, id, COMPONENT, "in", "It stores the demo data"));
     JsonNode exclusion = created(scope(manager, id, "marketing-site", "out", justification));
     move(manager, id, "scope_review");
     assertThat(decide(assessor, exclusion.path("reviewId").asString(), "approve").statusCode())

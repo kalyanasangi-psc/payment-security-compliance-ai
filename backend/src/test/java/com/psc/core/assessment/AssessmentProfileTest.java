@@ -190,6 +190,7 @@ class AssessmentProfileTest extends IntegrationTest {
     assertThat(shown.toString()).contains("architecture_version", "orders, shop, wiki");
     created(fact(manager, id, "environment.manages_keys", null, true));
     blocked(decide(world.owner, asked, "approve"), "PROFILE_CHANGED");
+    ok(decide(world.owner, asked, "reject"));
     move(manager, id, "discovery", "profile_confirmation");
     asked = open("profile_confirmation");
     assertThat(asked).doesNotContain(",");

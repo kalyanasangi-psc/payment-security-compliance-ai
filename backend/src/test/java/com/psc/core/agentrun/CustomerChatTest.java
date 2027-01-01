@@ -444,11 +444,18 @@ class CustomerChatTest extends ToolListenerIntegrationTest {
 
   // ---------- Rules decide ----------
 
+  /** The component of the recorded architecture needs a decision as well. */
+  private void decideComponent() {
+    created(
+        AssessmentWorld.scope(
+            world.manager, assessment, AssessmentWorld.COMPONENT, "in", "It stores the demo data"));
+  }
+
   @Test
   void theAiProposesOnlyWhatTheRulesSayOfConfirmedFacts() {
-    AgentToolSupport.toScoping(world, assessment);
     created(fact(world.owner, assessment, STORES, null, true));
     created(fact(world.assessor, assessment, KEYS, null, false));
+    AgentToolSupport.toScoping(world, assessment);
     created(fact(world.assessor, assessment, PART, "marketing-site", false));
     created(fact(world.owner, assessment, PART, "card-db", true));
     created(fact(world.owner, assessment, PART, "queue", null));
@@ -497,6 +504,7 @@ class CustomerChatTest extends ToolListenerIntegrationTest {
     assertThat(AssessmentWorld.decide(world.assessor2, na, "approve").statusCode()).isEqualTo(200);
 
     // An approved "not applicable" without its facts stops the assessment as well.
+    decideComponent();
     AssessmentWorld.move(world.manager, assessment, "scope_review", "applicability");
     created(fact(world.manager, assessment, KEYS, null, true));
     HttpResponse<String> stopped =
@@ -509,8 +517,8 @@ class CustomerChatTest extends ToolListenerIntegrationTest {
 
   @Test
   void anApprovalNeedsTheFactsTheProposalWasMadeOf() {
-    AgentToolSupport.toScoping(world, assessment);
     created(fact(world.owner, assessment, KEYS, null, false));
+    AgentToolSupport.toScoping(world, assessment);
     created(fact(world.owner, assessment, PART, "vault", false));
     created(fact(world.owner, assessment, PART, "site", false));
     StartedRun run = start("scoping_applicability");
@@ -542,6 +550,8 @@ class CustomerChatTest extends ToolListenerIntegrationTest {
     created(
         AssessmentWorld.scope(
             world.assessor, assessment, "vault", "in", "It stores data after all"));
+    decideComponent();
+    created(fact(world.manager, assessment, KEYS, null, false)); // as the profile says
     AssessmentWorld.move(world.manager, assessment, "scope_review");
     created(fact(world.manager, assessment, PART, "site", true));
     HttpResponse<String> stopped =

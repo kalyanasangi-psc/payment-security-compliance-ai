@@ -286,6 +286,7 @@ class AssessmentStepChecksTest extends IntegrationTest {
   @Test
   void aRejectedExclusionIsJustifiedAnewWithoutAnotherDiscovery() {
     toScoping();
+    created(scope(world.manager, id, "payment-api", "in", "It stores the demo data"));
     String first = exclusion(REASON);
     move(world.manager, id, "scope_review");
     ok(decide(world.assessor, first, "reject", "Does it send anything to the payment page?"));

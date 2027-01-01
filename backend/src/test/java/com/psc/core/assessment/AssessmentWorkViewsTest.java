@@ -217,7 +217,9 @@ class AssessmentWorkViewsTest extends IntegrationTest {
                 "source",
                 "human",
                 "reason",
-                REASON));
+                REASON,
+                "scope_evidence",
+                "network-plan.pdf"));
     JsonNode queued = task(world.assessor, exclusion);
     assertThat(queued.path("subject").asString()).isEqualTo("marketing-site");
     assertThat(queued.path("assessmentName").asString()).isEqualTo("Readiness");

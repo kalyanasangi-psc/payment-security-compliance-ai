@@ -585,6 +585,7 @@ class SecurityTestPlanTest extends SecurityTestFlow {
     JsonNode plan = approved();
     String unread = "{\"despiteUnreadEvidence\":true}";
     inFinalReview("not_required");
+    world.updateProfile(assessment);
     assertThat(code(AssessmentWorld.complete(world.manager, assessment, unread), 409))
         .isEqualTo("TESTS_CHANGED");
     assertThat(state(plan)).isEqualTo("approved");
