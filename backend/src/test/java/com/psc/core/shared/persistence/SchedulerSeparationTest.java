@@ -14,12 +14,16 @@ import java.sql.Statement;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeSet;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.FutureTask;
 import java.util.concurrent.ScheduledFuture;
+import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.locks.ReentrantLock;
 import javax.sql.DataSource;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
@@ -124,6 +128,62 @@ class SchedulerSeparationTest {
           Map.entry(INDEX_SWEEP, EVENTS),
           Map.entry(LOOK_AGAIN, EVENTS),
           Map.entry(STATEMENTS, EVENTS));
+
+  /**
+   * Other cached contexts have schedulers with the same thread names that run the same jobs. What
+   * runs there is no proof for this context, also while the scheduler of that name here is busy.
+   */
+  @Test
+  void aJobOfAnotherContextIsNotTakenForOneOfThisContext() throws Exception {
+    CountDownLatch release = new CountDownLatch(1);
+    ThreadPoolTaskScheduler here = pool();
+    ThreadPoolTaskScheduler elsewhere = pool();
+    try {
+      HeldJob job = new HeldJob(release);
+      ScheduledFuture<?> ofElsewhere =
+          elsewhere.scheduleWithFixedDelay(job, Instant.now(), Duration.ofHours(1));
+      assertThat(job.started.await(10, TimeUnit.SECONDS)).isTrue();
+      ScheduledFuture<?> ofHere =
+          here.scheduleWithFixedDelay(
+              new HeldJob(release), Instant.now().plusSeconds(3600), Duration.ofHours(1));
+      block(here, release, "psc-scheduling-");
+
+      Map<String, ThreadPoolTaskScheduler> schedulers = Map.of(DEFAULT, here);
+      assertThat(runningOn(ofElsewhere, schedulers)).isEmpty();
+      assertThat(runningOn(ofHere, schedulers)).isEmpty();
+      assertThat(runningOn(ofElsewhere, Map.of(DEFAULT, elsewhere))).containsExactly(DEFAULT);
+    } finally {
+      release.countDown();
+      here.shutdown();
+      elsewhere.shutdown();
+    }
+  }
+
+  private static ThreadPoolTaskScheduler pool() {
+    ThreadPoolTaskScheduler pool = new SchedulingConfig().taskScheduler();
+    pool.initialize();
+    return pool;
+  }
+
+  /** The same job in every context; runs until it is released. */
+  private static final class HeldJob implements Runnable {
+    private final CountDownLatch started = new CountDownLatch(1);
+    private final CountDownLatch release;
+
+    HeldJob(CountDownLatch release) {
+      this.release = release;
+    }
+
+    @Override
+    public void run() {
+      started.countDown();
+      try {
+        release.await(30, TimeUnit.SECONDS);
+      } catch (InterruptedException e) {
+        Thread.currentThread().interrupt();
+      }
+    }
+  }
 
   /** Audit batching off: the application's usual test context. */
   @Nested
@@ -358,7 +418,7 @@ class SchedulerSeparationTest {
         }
         Set<String> found = queuedOn(f, schedulers);
         if (found.isEmpty()) {
-          found = runningOn(task.getKey(), schedulers);
+          found = runningOn(f, schedulers);
         }
         if (found.size() == 1) {
           routing.put(task.getKey(), found.iterator().next());
@@ -384,39 +444,44 @@ class SchedulerSeparationTest {
   }
 
   /**
-   * The busy schedulers with a thread that runs this job now. Threads are told apart by the
-   * scheduler's name prefix. Another cached test context has threads of the same names, but they
-   * run the same classes with the same {@code @Scheduled} schedulers.
+   * The scheduler whose own thread runs this very future now. Neither names nor stack traces are
+   * compared: another cached test context runs the same jobs on threads of the same names.
    */
   private static Set<String> runningOn(
-      String job, Map<String, ThreadPoolTaskScheduler> schedulers) {
+      ScheduledFuture<?> job, Map<String, ThreadPoolTaskScheduler> schedulers)
+      throws ReflectiveOperationException {
     Set<String> found = new TreeSet<>();
-    Thread.getAllStackTraces()
-        .forEach((thread, stack) -> {
-          if (job.equals(jobOf(stack))) {
-            schedulers.forEach((name, scheduler) -> {
-              if (scheduler.getActiveCount() > 0
-                  && thread.getName().startsWith(scheduler.getThreadNamePrefix())) {
-                found.add(name);
-              }
-            });
-          }
-        });
+    Thread runner = (Thread) internal(FutureTask.class, "runner", job);
+    if (runner != null) {
+      for (Map.Entry<String, ThreadPoolTaskScheduler> s : schedulers.entrySet()) {
+        if (threadsOf(s.getValue().getScheduledThreadPoolExecutor()).contains(runner)) {
+          found.add(s.getKey());
+        }
+      }
+    }
     return found;
   }
 
-  /**
-   * The job a thread runs, named as Spring names its task: the outermost method of ours on the
-   * stack (not one it calls), without the suffix of a Spring proxy class. Null when there is none.
-   */
-  private static String jobOf(StackTraceElement[] stack) {
-    for (int i = stack.length - 1; i >= 0; i--) {
-      String type = stack[i].getClassName();
-      if (type.startsWith("com.psc.")) {
-        int proxy = type.indexOf("$$");
-        return (proxy < 0 ? type : type.substring(0, proxy)) + "." + stack[i].getMethodName();
+  private static Set<Thread> threadsOf(ThreadPoolExecutor pool)
+      throws ReflectiveOperationException {
+    ReentrantLock lock = (ReentrantLock) internal(ThreadPoolExecutor.class, "mainLock", pool);
+    lock.lock(); // guards the set of workers
+    try {
+      Set<Thread> threads = new HashSet<>();
+      for (Object worker : (Set<?>) internal(ThreadPoolExecutor.class, "workers", pool)) {
+        threads.add((Thread) internal(worker.getClass(), "thread", worker));
       }
+      return threads;
+    } finally {
+      lock.unlock();
     }
-    return null;
+  }
+
+  /** A private field of the JDK's pools; the test task in build.gradle.kts opens the package. */
+  private static Object internal(Class<?> type, String name, Object of)
+      throws ReflectiveOperationException {
+    Field field = type.getDeclaredField(name);
+    field.setAccessible(true);
+    return field.get(of);
   }
 }

@@ -183,6 +183,8 @@ tasks.register<JavaExec>("provenanceVerify") {
 
 tasks.withType<Test> {
     useJUnitPlatform()
+    // Tests only: SchedulerSeparationTest asks the JDK which thread of which pool runs a job.
+    jvmArgs("--add-opens", "java.base/java.util.concurrent=ALL-UNNAMED")
     // Release-gate reports say whether the whole suite ran or a --tests selection (GateReport).
     systemProperty(
         "psc.gate-report.filtered",
