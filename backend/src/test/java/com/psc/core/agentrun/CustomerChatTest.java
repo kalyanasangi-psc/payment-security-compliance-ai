@@ -784,7 +784,6 @@ class CustomerChatTest extends ToolListenerIntegrationTest {
 
   @Test
   void whatTheAiReadsAboutSystemsCountsOnlyAfterAPersonConfirmedIt() {
-    world.architecture(true, AssessmentWorld.COMPONENT);
     String said =
         said(
             world.owner,
@@ -937,7 +936,6 @@ class CustomerChatTest extends ToolListenerIntegrationTest {
 
   @Test
   void whoSaysItStaysRightWhenPeopleAndTheAiTakeTurns() {
-    world.architecture(true, AssessmentWorld.COMPONENT);
     String standing = versions().get(0).path("architectureVersionId").asString();
     String words =
         "The database is called ledger. Tokens go from ledger to payment-api. The core zone holds"
@@ -992,7 +990,6 @@ class CustomerChatTest extends ToolListenerIntegrationTest {
 
   @Test
   void systemsNeedTheWordsOfAPersonInThisAssessment() {
-    world.architecture(true, AssessmentWorld.COMPONENT);
     String said = said(world.owner, "The database is called archive");
     String mine = assessment;
     assessment = world.createAssessment(world.manager);
@@ -1036,7 +1033,6 @@ class CustomerChatTest extends ToolListenerIntegrationTest {
 
   @Test
   void theDatabaseHoldsTheAiToAddingWhatItRead() throws Exception {
-    world.architecture(true, AssessmentWorld.COMPONENT);
     String said = said(world.owner, "The database is called cellar");
     StartedRun run = start("discovery");
     String previous = versions().get(0).path("architectureVersionId").asString();
