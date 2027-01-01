@@ -192,7 +192,7 @@ FR-ADM-01,U-07,1,Partly,Separate admin listener; AdminListenerTest covers path i
 FR-ADM-02,"P09-S48, M-14",1,Not built,Four contract operations and an unused SUPPORT_ENGINEER role,"No controller, table, session or screen.",B6
 FR-ADM-03,M-04,1,Not built,"Nothing found in code, contract or portal","Register, tenant view and change notification.",B6
 FR-ADM-04,"P10-S56, P12-S62",1,Partly,"Tenant usage and plan screens (Usage.tsx, Plan.tsx), QuotaTest; some backlog metrics (EventBacklogMetrics, UploadExpiry)",No platform health or cost dashboard and no operator view across tenants. Only the `health` endpoint is exposed.,B4
-NFR-AIQ-01,,,Met locally,"deterministic completion guard G12, `transition/internal/guard/GuardSuiteTest`; invented packs only",real catalogue,
+NFR-AIQ-01,,,Met locally,"deterministic completion guard G12, `transition/internal/guard/GuardSuiteTest`; invented packs only",real catalogue; the AI does not see the testing procedures yet (B3),
 NFR-AIQ-02,,,Partly,"`ai-orchestrator/evals/README.md` (2026-12-30, claude-opus-5-5, 45 held-out examples by the developers): 0 wrong ""satisfied"", 23 critical cases among them",expert data (B-02); 45 examples cannot show a rate of 0.5%,A3
 NFR-AIQ-03,,,Blocked outside,scope suggestions exist,"expert dataset, measurement",F1
 NFR-AIQ-04,,,Not measured,guard G07 enforces N/A approval; harness names this target,applicability suggestions are not in the measurement; expert data,A3
@@ -203,7 +203,7 @@ NFR-AIQ-08,,,Met locally,"`AiSuggestionsTest` (false quotes refused), `CleanedTe
 NFR-AIQ-09,,,Partly,"`ai-orchestrator/evals/README.md` (2026-12-30, claude-opus-5-5, 45 held-out examples by the developers): 5 of 5 contradictions found, 2 of 2 in tuning",expert data (B-02); more and subtler contradictions,A3
 NFR-AIQ-10,,,Met locally,"`tests/gates/injection/test_injection_gate.py`, `ToolAbuseSuiteTest`; the fake model obeys attacks; real model: 0 of 6 attacks worked",independent test,
 NFR-AIQ-11,,,Met locally,`tests/gates/leakage/test_leakage_gate.py`,real model,
-NFR-AIQ-12,,,Partly,"each measurement is compared with the newest stored one of the same set; a drop of a point fails (`evals/measures.py`, `tests/test_evals_assessment.py`)",a stored measurement of the whole set with the real model,B10
+NFR-AIQ-12,,,Partly,"each measurement is compared with the newest stored one of the same set; a drop of more than a point in any group fails (`evals/measures.py`, `tests/test_evals_assessment.py`)",a stored measurement of the whole set with the real model,B10
 NFR-AIQ-13,,,Partly,"`ai-orchestrator/evals/README.md` (2026-12-30, claude-opus-5-5, 45 held-out examples by the developers): $0.03 per requirement, $0.05 with second opinion; cost per call recorded (V30, V33), monthly and per-run limits",real cost of a whole assessment; target per plan unset,A3
 NFR-AVL-01,,,Not measured,only the actuator health endpoint,"probes, uptime figure, deployment",C4
 NFR-AVL-02,,,Not measured,AI service with lost-run recovery; non-AI functions are separate,"success-rate metric (ALARMS A-05/G-08), any real-model run",B11

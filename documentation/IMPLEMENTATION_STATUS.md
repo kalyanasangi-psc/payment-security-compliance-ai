@@ -24,10 +24,11 @@
 
 | Item | Result |
 |---|---|
-| Change | `compliance-packs/large-sample/generate.py` writes an invented standard with 300 requirements and 500 testing procedures (pack `sds-large`, only for tests). `make ai-eval-simulated` measures every threshold of NFR-AIQ-01 to 12 on three invented customers, without cost |
+| Change | `compliance-packs/large-sample/generate.py` writes an invented standard with 300 requirements and 500 testing procedures (pack `sds-large`, made for tests). `make ai-eval-simulated` measures every threshold of NFR-AIQ-01 to 12 on three invented customers, without cost |
 | Size | On it, creating an assessment took 0.33 s, the coverage 0.02 s and the list of evidence definitions 0.79 s on this computer |
-| AI thresholds | With the simulated model 11 are met; 11 (no data of other companies) is covered by the leakage gate instead. This shows that the measurement works, not how good the real AI is |
+| AI thresholds | With the simulated model 10 are met by every group on its own (hand-written examples, generated evidence, each customer). 01 is met for requirements only, because the AI does not see the testing procedures yet (B3). 11 (no data of other companies) is covered by the leakage gate instead. This shows that the measurement works, not how good the real AI is |
 | Found | One AI validation run ends after 57 of 230 applicable requirements, because it may make 500 calls; a run that used them all stays "running" for up to 30 minutes. Both are needed for B3 |
+| Security review | No critical or high finding, 5 medium and 4 low. Fixed, except one that needs your approval: nothing technical stops an invented standard from being installed in production (B12) |
 | Not run | The real model: refused for this set until its cost is approved |
 
 ### P1, part 1: the model of a customer's environment
