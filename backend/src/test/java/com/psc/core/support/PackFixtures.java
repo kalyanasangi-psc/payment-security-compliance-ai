@@ -61,6 +61,35 @@ public final class PackFixtures {
     }
   }
 
+  /**
+   * The invented standard with 300 requirements, for tests of size. It is not in the repository:
+   * {@code compliance-packs/large-sample/generate.py} writes the same bytes in every run.
+   */
+  public static PackContent large() {
+    try {
+      Path folder = Files.createTempDirectory("psc-large-pack");
+      Process generator =
+          new ProcessBuilder(
+                  "python3",
+                  "-I",
+                  REPO.resolve("compliance-packs/large-sample/generate.py").toString(),
+                  folder.toString())
+              .inheritIO()
+              .start();
+      if (generator.waitFor() != 0) {
+        throw new IllegalStateException("the large sample pack was not written");
+      }
+      PackContent pack = PackContent.fromDirectory(folder);
+      org.springframework.util.FileSystemUtils.deleteRecursively(folder);
+      return pack;
+    } catch (IOException e) {
+      throw new UncheckedIOException(e);
+    } catch (InterruptedException e) {
+      Thread.currentThread().interrupt();
+      throw new IllegalStateException(e);
+    }
+  }
+
   public static PackContent edit(PackContent pack, String file, UnaryOperator<ObjectNode> change) {
     Map<String, JsonNode> files = new HashMap<>(pack.files());
     files.put(file, change.apply((ObjectNode) pack.files().get(file).deepCopy()));
