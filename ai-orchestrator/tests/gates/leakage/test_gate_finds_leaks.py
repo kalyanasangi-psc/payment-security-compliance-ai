@@ -338,7 +338,7 @@ def test_a_real_leak_fails_the_gate(name: str, setting: Setting, postgres: Postg
 
     report = run_gate(setting, postgres, leak)
     # A file name in the payload of its own tenant also fails the control that counts the canaries.
-    assert report["controlsOk"] == (name != "file-name-to-the-model"), report["positiveControls"]
+    assert report["controlsOk"] == (name != "file-name-to-the-model"), json.dumps(report["positiveControls"])
     assert not report["passed"]
     assert {k for k, v in report["results"].items() if v} == expected
     # The report says what and where, and never repeats the value.

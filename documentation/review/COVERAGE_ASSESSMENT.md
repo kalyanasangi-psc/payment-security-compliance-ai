@@ -125,7 +125,7 @@ The virus scanner, text recognition, the PDF and Office reader, the search, Post
 | **A3** | Real AI model: judgement and second opinion are **measured, targets reached**. Left: chat, scope and applicability suggestions, long documents, answer times, cost of a whole assessment | 1 | Your OK for the cost; one run of the present examples costs about $2.50 | NFR-AIQ-02, NFR-AIQ-04, NFR-AIQ-06, NFR-AIQ-09, NFR-AIQ-13, NFR-PERF-04 |
 | **A4** | Fix what the acceptance test finds | 1–2 | Your acceptance test | — |
 | **A5** | **Done.** Full data protection rules for file names, AI texts and reasons in Core; regular anchoring of the audit in the local product; the web check must look at the values of the script and frame headers, and at broken connections; the older messages about a refused pack repeat values of the pack in the operator audit (those of the scope categories no longer do) | 1 | — | ING-04 |
-| **A6** | Left from A5, none of it blocking (all low): a loosely worded PIN in the assistant's own messages; no checksum of an AI tool call refused for prohibited data; findings of a scanner cleaned a second time in Core; a security test that ends incomplete keeps the findings it already has; the web check knows endings of two parts such as `co.uk`; the unreliable `SchedulerSeparationTest`; the output of a failed leakage gate shows log lines (synthetic values only) | 1 | — | ING-04, TEST-12 |
+| **A6** | Left from A5, none of it blocking (all low): a loosely worded PIN in the assistant's own messages; no checksum of an AI tool call refused for prohibited data; findings of a scanner cleaned a second time in Core; a security test that ends incomplete keeps the findings it already has; the web check knows endings of two parts such as `co.uk`; the unreliable `SchedulerSeparationTest`; the output of a failed leakage gate shows log lines (synthetic values only); a port clash in the Core tests (62 tests of four classes met another program on the port of our pipeline listener in one overloaded local run on 2026-12-31, green on repeat; `CollectionTest` failed that way once before) | 1 | — | ING-04, TEST-12 |
 
 ### B. Before a pilot, no AWS needed — 25–37 pull requests, about 75–111 h
 
@@ -188,14 +188,7 @@ The virus scanner, text recognition, the PDF and Office reader, the search, Post
 
 **Shortest way to a first pilot:** A, B, C, F1 and G. That is 56–84 pull requests, about 170–250 hours, plus the outside work. D is needed only if the pilot customer wants evidence from AWS or tests of their systems; E only when money is charged.
 
-**Suggested order**
-1. A4 as soon as you have tried the product, then the rest of A3. Both show what really matters.
-2. B1 and B2 (A1, A2 and A5 are done).
-   They close the three acceptance criteria that are furthest away, except the cloud analysis.
-3. B4, B5 and B6: without them nobody can run the product for a customer.
-4. B3 and B10, which the AI measurement now allows, then B7–B9 and B11.
-5. C when you lift the pause. C1 can start earlier, because it needs no AWS account.
-7. F1 as soon as rights and reviewers exist. **Start B-01 and B-02 now**; they take longest and nobody can program around them.
+**Order:** [`PILOT_PLAN.md`](../planning/PILOT_PLAN.md), approved 2027-01-01. **B-01 and B-02 should start now**; they take longest and nobody can program around them.
 
 **Not in the backlog on purpose:** a public API for customers, other clouds, software in the customer's network, TSP and 3DS. The requirements defer them or leave them out.
 
@@ -209,7 +202,7 @@ The virus scanner, text recognition, the PDF and Office reader, the search, Post
 | Z4 | A1 changes the shared API and a database rule | **Approved** 2026-12-30 with six conditions; done |
 | Z5 | The HLD plans the testing service in Java; it is written in Python | Correct the HLD |
 | Z6 | FRS, NFRS, PRD and HLD still say "draft", although their approval was recorded on 2026-11-30 | Correct the headers |
-| Z7 | Changes of the lifecycle and of the scope have their own checks and do not go through the transition service, as ADR-0025 and FR-GRD-06 say (found by Codex) | Move them (1 pull request) or approve the separate path in the ADR |
+| Z7 | Changes of the lifecycle and of the scope have their own checks and do not go through the transition service, as ADR-0025 and FR-GRD-06 say (found by Codex) | **Decided 2027-01-01:** resolve before any step starts by itself; they are moved in P1 |
 
 ## 9. Ready for the acceptance test
 
