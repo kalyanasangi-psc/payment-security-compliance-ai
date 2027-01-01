@@ -16,6 +16,7 @@ import com.psc.core.transition.CustomerFacts;
 import com.psc.core.transition.RequirementStatuses;
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -43,6 +44,12 @@ class Profiles {
 
   static final String SCOPE_DECISION = "scope_decision";
   static final String REQUIREMENT = "requirement";
+
+  private static final Set<ReviewKind> REQUIREMENT_APPROVALS =
+      Set.of(
+          ReviewKind.NOT_APPLICABLE_APPROVAL,
+          ReviewKind.VERIFICATION_ESCALATION,
+          ReviewKind.FINDING_ACCEPTANCE);
 
   /**
    * What would change if the profile were brought up to date.
@@ -111,7 +118,7 @@ class Profiles {
 
   /**
    * Without a profile (an assessment from before V46) nothing can be compared: whatever was left
-   * out or called not applicable is to be confirmed on the first one.
+   * out, called not applicable or concluded is to be confirmed on the first one.
    */
   Impact impact(VersionRow version) {
     Confirmed latest = latestArchitecture(version.environmentId()).orElse(null);
@@ -126,7 +133,6 @@ class Profiles {
               .filter(s -> "out".equals(s.decision()) && "accepted".equals(s.approvalState()))
               .toList(),
           statuses.decided(version.versionId()).stream()
-              .filter(d -> "not_applicable".equals(d.value()))
               .map(RequirementStatuses.Decided::requirementId)
               .toList());
     }
@@ -142,7 +148,7 @@ class Profiles {
         facts,
         difference.components(),
         decisions(version, facts, difference.components()),
-        requirements(version.packVersionId(), facts, difference.types()));
+        requirements(version, facts, difference));
   }
 
   /** What a second person is asked to confirm: the newest architecture and the present facts. */
@@ -211,6 +217,11 @@ class Profiles {
       confirmAgain(version, SCOPE_DECISION, d.id().toString(), payload, by);
     }
     Set<String> concerned = Set.copyOf(impact.requirements());
+    for (ReviewTasks.LiveTask open : reviews.live(version.versionId())) {
+      if (REQUIREMENT_APPROVALS.contains(open.kind()) && concerned.contains(open.subjectRef())) {
+        reviews.renew(version.versionId(), open.kind(), open.subjectRef());
+      }
+    }
     for (RequirementStatuses.Decided d : statuses.decided(version.versionId())) {
       if (concerned.contains(d.requirementId()) && !refused.contains(d.requirementId())) {
         Map<String, Object> payload = new HashMap<>(cause);
@@ -294,7 +305,7 @@ class Profiles {
             .ifPresent(s -> found.accept(d.subjectRef(), s.componentRef()));
       } else {
         Optional.ofNullable(decided.get(d.subjectRef()))
-            .filter(r -> !r.changedAt().isAfter(d.decidedAt()))
+            .filter(r -> !r.decidedAfter(d.decidedAt()))
             .ifPresent(r -> found.accept(d.subjectRef(), r.requirementId()));
       }
     }
@@ -383,21 +394,42 @@ class Profiles {
         .toList();
   }
 
-  /** Those whose applicability rules use a changed fact, or whose evidence is about these kinds. */
-  private List<String> requirements(
-      UUID packVersionId, List<String> facts, Collection<String> types) {
+  /**
+   * Those whose applicability rules use a changed fact. After a change of the architecture also
+   * whatever is called not applicable, for that rests on what the environment does not have, and
+   * all requirements but those whose evidence is only about other kinds of components. When the
+   * standard does not say which kinds, or names kinds the architecture does not know, a person
+   * looks.
+   */
+  private List<String> requirements(VersionRow version, List<String> facts, Difference difference) {
+    UUID packVersionId = version.packVersionId();
     Set<String> concerned = new HashSet<>();
     packs.rulesOfType(packVersionId, "applicability").stream()
         .filter(r -> uses(r, facts))
         .flatMap(r -> r.definition().path("requirementIds").valueStream())
         .forEach(id -> concerned.add(id.asString()));
-    packs.evidenceDefinitions(packVersionId).stream()
-        .filter(d -> d.targetComponentTypes().stream().anyMatch(types::contains))
-        .forEach(d -> concerned.addAll(d.requirementIds()));
+    Set<String> unconcerned = new HashSet<>();
+    if (!difference.components().isEmpty()) {
+      Set<String> known = architectures.componentTypes();
+      packs
+          .evidenceDefinitions(packVersionId)
+          .forEach(d -> {
+            List<String> targets = d.targetComponentTypes();
+            boolean other =
+                !targets.isEmpty()
+                    && known.containsAll(targets)
+                    && Collections.disjoint(targets, difference.types());
+            (other ? unconcerned : concerned).addAll(d.requirementIds());
+          });
+      statuses.decided(version.versionId()).stream()
+          .filter(d -> "applicability".equals(d.dimension()))
+          .forEach(d -> concerned.add(d.requirementId()));
+    }
+    boolean architectureChanged = !difference.components().isEmpty();
     return packs.requirements(packVersionId).stream()
         .filter(PackCatalogue.Requirement::assessable)
         .map(PackCatalogue.Requirement::requirementId)
-        .filter(concerned::contains)
+        .filter(id -> concerned.contains(id) || architectureChanged && !unconcerned.contains(id))
         .toList();
   }
 

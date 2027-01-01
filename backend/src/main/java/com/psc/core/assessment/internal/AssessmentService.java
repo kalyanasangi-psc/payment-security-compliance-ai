@@ -92,7 +92,7 @@ class AssessmentService {
           "final_review");
 
   /** As {@code getArchitectureVersion}. */
-  private static final Set<Role> READS_ARCHITECTURE =
+  static final Set<Role> READS_ARCHITECTURE =
       Set.of(
           Role.COMPLIANCE_MANAGER,
           Role.SECURITY_MANAGER,
@@ -1002,8 +1002,13 @@ class AssessmentService {
 
   /** What changed since the decision, for the person who confirms it again. */
   private static void changed(ReviewTasks.Task task, List<ReviewOutcomes.Detail> details) {
-    addList(details, "changed_components", texts(task, "components"));
-    addList(details, "changed_facts", texts(task, "facts"));
+    for (String cause : List.of("components", "facts")) {
+      List<String> names = texts(task, cause);
+      if (!names.isEmpty() && !TenantContextHolder.require().hasAnyRole(READS_ARCHITECTURE)) {
+        names = List.of(Integer.toString(names.size())); // how many, not which
+      }
+      addList(details, "changed_" + cause, names);
+    }
     if (task.payload().path("evidence").asBoolean(false)) {
       details.add(new ReviewOutcomes.Detail("changed_evidence", "new_evidence"));
     }

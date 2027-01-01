@@ -7,6 +7,7 @@ import com.psc.core.assessment.internal.persistence.AssessmentStore.VersionRow;
 import com.psc.core.packregistry.PackCatalogue;
 import com.psc.core.review.ReviewKind;
 import com.psc.core.review.ReviewTasks;
+import com.psc.core.shared.security.TenantContextHolder;
 import com.psc.core.transition.EvidencePlans;
 import com.psc.core.transition.Guardrails;
 import com.psc.core.transition.Lifecycle;
@@ -272,8 +273,10 @@ class LifecyclePredicates implements LifecycleConditions {
             "components_decided",
             "LIFECYCLE_COMPONENTS_UNDECIDED",
             left.size()
-                + " component(s) without a scope decision: "
-                + named(left)
+                + " component(s) without a scope decision"
+                + (TenantContextHolder.require().hasAnyRole(AssessmentService.READS_ARCHITECTURE)
+                    ? ": " + named(left)
+                    : "")
                 + ". After scope review that needs a new version of the assessment");
   }
 

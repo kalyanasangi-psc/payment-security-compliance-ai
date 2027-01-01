@@ -91,6 +91,11 @@ class ConfirmedArchitectures implements Architectures {
   }
 
   @Override
+  public Set<String> componentTypes() {
+    return Model.ELEMENT_TYPES;
+  }
+
+  @Override
   public Set<UUID> authors(UUID architectureVersionId, UUID since, String component) {
     Model model = store.model(architectureVersionId);
     Set<UUID> people = new HashSet<>(store.people(architectureVersionId, since));

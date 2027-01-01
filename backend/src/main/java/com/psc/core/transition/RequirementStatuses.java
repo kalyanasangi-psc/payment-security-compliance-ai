@@ -86,13 +86,19 @@ public interface RequirementStatuses {
   java.util.Map<String, Conclusion> conclusions(UUID versionId);
 
   /**
-   * A requirement with a decision of people: approved as not applicable, or its conclusion
-   * accepted.
+   * A requirement with a result that stands: called not applicable, or concluded, whether or not a
+   * second person approved it.
    *
    * @param dimension {@code applicability} or {@code finding}
    */
   record Decided(
-      String requirementId, String dimension, String value, java.time.OffsetDateTime changedAt) {}
+      String requirementId, String dimension, String value, java.time.OffsetDateTime changedAt) {
+
+    /** True if it was decided anew after this moment. */
+    public boolean decidedAfter(java.time.OffsetDateTime moment) {
+      return changedAt != null && changedAt.isAfter(moment);
+    }
+  }
 
   /** In catalogue order; {@code changedAt} is when somebody last concluded on it. */
   List<Decided> decided(UUID versionId);

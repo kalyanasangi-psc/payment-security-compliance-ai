@@ -450,6 +450,87 @@ class AssessmentProfileTest extends IntegrationTest {
     blocked(transition(manager, id, "scope_review"), "LIFECYCLE_CHANGES_NOT_CONFIRMED");
   }
 
+  @Test
+  void onlyANewDecisionOfTheSameThingSettlesTheQuestion() {
+    shop("database", true);
+    toScoping();
+    applicability(null);
+    ok(propose(manager, id, "SDS-1.1", "applicability", "applicable", "It stores the data"));
+    ok(propose(world.assessor, id, "SDS-1.1", "finding", "missing_evidence", "Nothing yet"));
+    JsonNode na = ok(propose(manager, id, "SDS-1.2", "applicability", "not_applicable", WHY));
+    String waiting = na.path("reviewId").asString();
+    String seen = AssessmentWorld.task(world.assessor, waiting).path("etag").asString();
+
+    // Nothing says that SDS-1.2 is about this kind, but it was left out for want of something.
+    ok(update(manager, added("hsm", "vault")));
+    String leftOut = task("change_confirmation", "SDS-1.2");
+    final String concluded = task("change_confirmation", "SDS-1.1");
+    assertThat(leftOut).isNotNull();
+    assertThat(concluded).isNotNull();
+    // Who had the approval open before the change looks at it again; it settles nothing.
+    assertThat(AssessmentWorld.task(world.assessor, waiting).path("etag").asString())
+        .isNotEqualTo(seen);
+    ok(decide(world.assessor, waiting, "approve"));
+    assertThat(task("change_confirmation", "SDS-1.2")).isEqualTo(leftOut);
+    propose(manager, id, "SDS-1.2", "finding", "assessment_in_progress", "Looking again");
+    assertThat(task("change_confirmation", "SDS-1.2")).isEqualTo(leftOut);
+    ok(propose(manager, id, "SDS-1.1", "applicability", "conditionally_applicable", "In part"));
+    assertThat(task("change_confirmation", "SDS-1.1")).isEqualTo(concluded);
+
+    // Accepting is no way around the question, nor around a "no".
+    HttpResponse<String> early = AssessmentWorld.accept(world.assessor2, id, "SDS-1.1");
+    assertThat(early.statusCode()).as(early.body()).isEqualTo(409);
+    assertThat(early.body()).contains("CHANGE_NOT_CONFIRMED");
+    ok(decide(world.assessor2, concluded, "reject"));
+    assertThat(AssessmentWorld.accept(world.assessor2, id, "SDS-1.1").statusCode()).isEqualTo(409);
+    ok(propose(world.assessor, id, "SDS-1.1", "finding", "insufficient_evidence", "Too old"));
+    ok(AssessmentWorld.accept(world.assessor2, id, "SDS-1.1"));
+  }
+
+  @Test
+  void whoOfferedSharedEvidenceDoesNotApproveWhatRestsOnIt() {
+    shop("database", true);
+    toScoping();
+    JsonNode wiki = created(scope(manager, id, "wiki", "out", WHY));
+    Fixtures.exec("ALTER TABLE psc.evidence_share DISABLE TRIGGER ALL");
+    Fixtures.exec(
+        "INSERT INTO psc.evidence_share (id, tenant_id, version_id, evidence_version_id,"
+            + " offered_by, evidence_id, source_assessment_id, assessment_id, definition_id,"
+            + " requirement_ids, library_version_id, control_ids)"
+            + " SELECT gen_random_uuid(), x.tenant_id, x.version_id, x.evidence_version_id, ?,"
+            + " gen_random_uuid(), gen_random_uuid(), gen_random_uuid(), 'D', ARRAY['SDS-1.1'],"
+            + " gen_random_uuid(), ARRAY['C'] FROM psc.scope_decision_evidence x"
+            + " WHERE x.scope_decision_id = ?::uuid",
+        world.assessor.userId(),
+        wiki.path("scopeDecisionId").asString());
+    Fixtures.exec("ALTER TABLE psc.evidence_share ENABLE TRIGGER ALL");
+    String review = wiki.path("reviewId").asString();
+    assertThat(decide(world.assessor, review, "approve").statusCode()).isEqualTo(403);
+    assertThat(decide(world.assessor2, review, "approve").statusCode()).isEqualTo(200);
+  }
+
+  /** The shop with one more component. */
+  private String added(String type, String name) {
+    Map<String, Object> body = new LinkedHashMap<>();
+    JsonNode versions =
+        ok(
+            manager
+                .browser()
+                .get("/api/v1/environments/" + world.environmentId + "/architecture-versions"));
+    body.put("basedOn", versions.get(0).path("architectureVersionId").asString());
+    body.put(
+        "elements",
+        List.of(
+            element(1, "application", "shop"),
+            element(2, "database", "orders"),
+            element(3, "service", "wiki"),
+            element(4, type, name)));
+    body.put("relationships", List.of());
+    body.put("dataFlows", List.of());
+    body.put("trustBoundaries", List.of());
+    return world.saveArchitecture(body, true);
+  }
+
   /** The wiki is a database by now. */
   private String moved() {
     Map<String, Object> body = new LinkedHashMap<>();
@@ -545,6 +626,9 @@ class AssessmentProfileTest extends IntegrationTest {
     JsonNode shown = ok(world.admin.browser().get(path + "/scope-decisions"));
     assertThat(shown.get(0).path("connectedInScope")).isEmpty();
     assertThat(shown.get(0).path("dataTypes")).isEmpty();
+    // How many components are left, but not which.
+    String progress = world.admin.browser().get(path + "/progress").body();
+    assertThat(progress).contains("1 component(s)").doesNotContain("wiki");
   }
 
   @Test
