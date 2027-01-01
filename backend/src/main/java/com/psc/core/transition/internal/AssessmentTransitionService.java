@@ -169,6 +169,7 @@ class AssessmentTransitionService implements AssessmentTransitions {
     if (!violations.isEmpty()) {
       throw refusedScope(version, component, violations);
     }
+    reviews.lockLive(versionId, ReviewKind.SCOPE_APPROVAL);
     List<ScopeRow> inForce = store.lockLive(versionId, component);
     Optional<ScopeRow> prior = inForce.stream().findFirst();
     boolean ai = proposal.agentRunId() != null;

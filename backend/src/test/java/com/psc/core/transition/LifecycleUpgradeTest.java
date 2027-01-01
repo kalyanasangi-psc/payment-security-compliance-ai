@@ -252,55 +252,89 @@ class LifecycleUpgradeTest {
     }
   }
 
-  /** An approval counts if it was given to the exclusion as it is written down. */
+  /** Nothing old proves who approved what, so an approved exclusion is asked about again. */
   @Test
-  void anOldExclusionNeedsAnApprovalOfItsOwn() throws Exception {
+  void anOldExclusionIsApprovedAnew() throws Exception {
     databaseBefore();
+    String approved = "'decided', 'approve', '%s', timestamptz '2026-12-02'".formatted(id(3));
     try (Connection c = superuser(DB);
         Statement s = c.createStatement()) {
       s.execute("SET search_path = psc");
       assessment(s, 13);
       version(s, 13, 20, 1);
+      assessment(s, 114);
+      version(s, 114, 121, 1);
       s.execute("SET session_replication_role = replica");
-      // Approved later, in the same moment, and not at all although it says so.
-      exclusion(s, 71, "'decided', 'approve', '%s', timestamptz '2026-12-02'".formatted(id(3)));
-      exclusion(s, 72, "'decided', 'approve', '%s', timestamptz '2026-12-01'".formatted(id(3)));
-      exclusion(s, 73, "'open', NULL, NULL, NULL");
+      exclusion(s, 71, 20, approved);
+      exclusion(s, 72, 20, "'open', NULL, NULL, NULL");
+      // What is over stays as it is, even if it names the review of another version.
+      exclusion(s, 73, 121, approved);
+      s.execute(
+          "UPDATE scope_decision SET review_id = '%s' WHERE id = '%s'".formatted(id(171), id(73)));
+      s.execute(
+          "UPDATE assessment_version SET immutable_at = now(), closed_reason = 'completed',"
+              + " lifecycle_state = 'approved_readiness' WHERE id = '%s'".formatted(id(121)));
     }
 
     flyway().load().migrate();
 
     try (Connection c = app(3);
         Statement s = c.createStatement()) {
+      assertThat(scope(s, 121)).containsExactly("c73 accepted decided");
+      assertThat(scope(s, 20))
+          .containsExactly(
+              "c71 pending open",
+              "c71 superseded decided",
+              "c72 pending open",
+              "c72 superseded cancelled");
       s.execute(
           "UPDATE psc.review_task SET status = 'decided', decision = 'approve', decided_at = now(),"
-              + " decided_by = '%s' WHERE id = '%s'".formatted(id(3), id(173)));
-      for (var expected : Map.of(71, true, 72, false, 73, false).entrySet()) {
-        try (ResultSet rs =
-            s.executeQuery(
-                "SELECT psc.scope_approval_stands('%s', '%s')"
-                    .formatted(TENANT, id(expected.getKey())))) {
-          rs.next();
-          assertThat(rs.getBoolean(1)).as("" + expected.getKey()).isEqualTo(expected.getValue());
-        }
+              + " decided_by = '%s' WHERE version_id = '%s' AND status = 'open'"
+                  .formatted(id(3), id(20)));
+      s.execute(
+          "SELECT psc.decide_scope_decision(id, review_id, true) FROM psc.scope_decision"
+              + " WHERE version_id = '%s' AND approval_state = 'pending'".formatted(id(20)));
+      try (ResultSet rs =
+          s.executeQuery(
+              "SELECT count(*) FILTER (WHERE psc.scope_approval_stands(tenant_id, id)), count(*)"
+                  + " FROM psc.scope_decision WHERE version_id IN ('%s', '%s')"
+                      .formatted(id(20), id(121)))) {
+        rs.next();
+        assertThat(rs.getInt(1)).isEqualTo(2);
+        assertThat(rs.getInt(2)).isEqualTo(5);
       }
       c.rollback();
     }
   }
 
-  private static void exclusion(Statement s, int decision, String review) throws SQLException {
+  private static List<String> scope(Statement s, int version) throws SQLException {
+    List<String> found = new java.util.ArrayList<>();
+    try (ResultSet rs =
+        s.executeQuery(
+            "SELECT concat_ws(' ', d.component_ref, d.approval_state, r.status)"
+                + " FROM psc.scope_decision d JOIN psc.review_task r ON r.id = d.review_id"
+                + " WHERE d.version_id = '%s' ORDER BY 1".formatted(id(version)))) {
+      while (rs.next()) {
+        found.add(rs.getString(1));
+      }
+    }
+    return found;
+  }
+
+  private static void exclusion(Statement s, int decision, int version, String review)
+      throws SQLException {
     s.execute(
         "INSERT INTO scope_decision (id, tenant_id, version_id, component_ref, category, decision,"
             + " justification, approval_state, proposed_by, review_id, created_at) VALUES ('%s',"
                 .formatted(id(decision))
             + " '%s', '%s', 'c%d', 'other', 'out', 'Not in use', 'accepted', '%s', '%s',"
-                .formatted(TENANT, id(20), decision, id(2), id(decision + 100))
+                .formatted(TENANT, id(version), decision, id(2), id(decision + 100))
             + " '2026-12-01')");
     s.execute(
         "INSERT INTO review_task (id, tenant_id, version_id, assessment_id, product_id, kind,"
             + " subject_type, subject_ref, requested_by, payload, due_at, expires_at, status,"
             + " decision, decided_by, decided_at) VALUES ('%s', '%s', '%s', '%s', '%s',"
-                .formatted(id(decision + 100), TENANT, id(20), id(13), id(6))
+                .formatted(id(decision + 100), TENANT, id(version), id(version - 7), id(6))
             + " 'scope_approval', 'scope_decision', '%s', '%s', '{}', now(), now(), %s)"
                 .formatted(id(decision), id(2), review));
   }

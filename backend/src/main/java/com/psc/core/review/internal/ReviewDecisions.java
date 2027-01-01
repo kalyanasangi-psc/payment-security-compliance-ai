@@ -271,6 +271,11 @@ class ReviewDecisions {
       throw ApiException.conflict(
           "REVIEW_ASSIGNED_TO_OTHER", "The task is assigned to another reviewer");
     }
+    if (row.assigneeId() != null && !row.expiresAt().isAfter(java.time.OffsetDateTime.now())) {
+      throw ApiException.conflict(
+          "REVIEW_ASSIGNMENT_EXPIRED",
+          "The time for this task has run out; take the task again to decide it");
+    }
     requireEligible(me, row, "decideReview");
     if (!"approve".equals(decision)) {
       Reasons.require(rationale); // before the passkey approval is used up (FR-REV-04)

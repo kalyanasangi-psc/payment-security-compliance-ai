@@ -121,6 +121,39 @@ INSERT INTO review_task (id, tenant_id, version_id, assessment_id, product_id, k
     WHERE v.lifecycle_state = 'profile_confirmation' AND v.immutable_at IS NULL;
 ALTER TABLE lifecycle_history FORCE ROW LEVEL SECURITY;
 
+-- The same for approved exclusions in versions that go on: nothing in an old record proves that a second person approved
+-- just this. The old decision and its review stay as they are, replaced by the same proposal, which waits for approval.
+ALTER TABLE scope_decision NO FORCE ROW LEVEL SECURITY;
+ALTER TABLE scope_decision DISABLE TRIGGER scope_decision_change;
+DO $$
+DECLARE
+  v_old scope_decision%ROWTYPE;
+  v_id uuid;
+  v_review uuid;
+BEGIN
+  FOR v_old IN SELECT s.* FROM scope_decision s JOIN assessment_version v ON v.tenant_id = s.tenant_id
+        AND v.id = s.version_id AND v.immutable_at IS NULL WHERE s.approval_state = 'accepted' LOOP
+    v_id := gen_random_uuid();
+    v_review := gen_random_uuid();
+    UPDATE scope_decision SET approval_state = 'superseded', row_version = row_version + 1
+      WHERE tenant_id = v_old.tenant_id AND id = v_old.id;
+    UPDATE review_task SET status = 'cancelled', row_version = row_version + 1
+      WHERE tenant_id = v_old.tenant_id AND version_id = v_old.version_id AND kind = 'scope_approval'
+        AND subject_ref = v_old.id::text AND status IN ('open', 'assigned');
+    INSERT INTO review_task (id, tenant_id, version_id, assessment_id, product_id, kind, subject_type, subject_ref,
+        requested_by, payload, status, due_at, expires_at)
+      SELECT v_review, v.tenant_id, v.id, v.assessment_id, a.product_id, 'scope_approval', 'scope_decision', v_id::text,
+          v_old.proposed_by, jsonb_build_object('componentRef', v_old.component_ref), 'open',
+          now() + interval '14 days', now() + interval '14 days'
+        FROM assessment_version v JOIN assessment a ON a.tenant_id = v.tenant_id AND a.id = v.assessment_id
+        WHERE v.tenant_id = v_old.tenant_id AND v.id = v_old.version_id;
+    INSERT INTO scope_decision SELECT (jsonb_populate_record(v_old, jsonb_build_object('id', v_id, 'review_id', v_review,
+      'approval_state', 'pending', 'created_at', now(), 'row_version', 1))).*;
+  END LOOP;
+END $$;
+ALTER TABLE scope_decision ENABLE TRIGGER scope_decision_change;
+ALTER TABLE scope_decision FORCE ROW LEVEL SECURITY;
+
 -- A review is about one version, its assessment and its product: who may decide it follows from the last two.
 CREATE FUNCTION review_fits(p_tenant uuid, p_version uuid, p_assessment uuid, p_product uuid) RETURNS boolean
 LANGUAGE sql STABLE SET search_path = psc, pg_temp AS $$
@@ -181,6 +214,10 @@ BEGIN
   ELSIF NEW.status = 'decided' AND OLD.status <> 'decided' THEN
     IF NEW.decided_by IS DISTINCT FROM v_user THEN
       RAISE EXCEPTION 'psc:actor_mismatch';
+    END IF;
+    -- Whose time has run out takes the task again first, if nobody else has.
+    IF OLD.status = 'assigned' AND OLD.expires_at <= clock_timestamp() THEN
+      RAISE EXCEPTION 'psc:review_assignment_expired';
     END IF;
     NEW.decided_at := now();
     NEW.decided_txid := pg_current_xact_id();
@@ -251,24 +288,7 @@ CREATE FUNCTION component_key(p_name text) RETURNS text LANGUAGE sql IMMUTABLE S
   SELECT lower(upper(p_name COLLATE "pg_c_utf8") COLLATE "pg_c_utf8") COLLATE "C"
 $$;
 
--- Approvals from before, in versions that go on: one that was given after the exclusion was written down, by a second
--- person in the one review about it, was applied by the program and stands. Any other does not.
-ALTER TABLE scope_decision NO FORCE ROW LEVEL SECURITY;
-ALTER TABLE scope_decision DISABLE TRIGGER scope_decision_change;
-ALTER TABLE review_task DISABLE TRIGGER review_task_change;
-UPDATE review_task r SET decided_txid = pg_current_xact_id()
-  FROM scope_decision s JOIN assessment_version v ON v.tenant_id = s.tenant_id AND v.id = s.version_id
-  WHERE r.tenant_id = s.tenant_id AND r.id = s.review_id AND v.immutable_at IS NULL
-    AND s.approval_state = 'accepted' AND scope_review_fits(s.tenant_id, s.version_id, s.id, r.id)
-    AND r.status = 'decided' AND r.decision = 'approve' AND r.decided_by <> s.proposed_by AND r.decided_at > s.created_at;
-UPDATE scope_decision s SET approved_txid = r.decided_txid FROM review_task r
-  WHERE r.tenant_id = s.tenant_id AND r.id = s.review_id AND r.decided_txid IS NOT NULL;
-ALTER TABLE review_task ENABLE TRIGGER review_task_change;
-ALTER TABLE scope_decision ENABLE TRIGGER scope_decision_change;
-ALTER TABLE scope_decision FORCE ROW LEVEL SECURITY;
-
--- Whether a second person approved exactly this exclusion. Before V45 the state
--- alone could say so.
+-- Whether a second person approved exactly this exclusion, since V45.
 CREATE FUNCTION scope_approval_stands(p_tenant uuid, p_decision uuid) RETURNS boolean LANGUAGE sql STABLE
 SET search_path = psc, pg_temp AS $$
   SELECT EXISTS (SELECT 1 FROM scope_decision s JOIN review_task r ON r.tenant_id = s.tenant_id AND r.id = s.review_id

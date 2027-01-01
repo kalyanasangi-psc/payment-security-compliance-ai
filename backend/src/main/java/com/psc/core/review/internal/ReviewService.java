@@ -84,6 +84,12 @@ class ReviewService implements ReviewTasks {
 
   @Override
   @Transactional(propagation = Propagation.MANDATORY)
+  public void lockLive(UUID versionId, ReviewKind kind) {
+    store.lockLive(versionId, kind);
+  }
+
+  @Override
+  @Transactional(propagation = Propagation.MANDATORY)
   public int cancel(UUID versionId, ReviewKind kind, String subjectRef) {
     return store.cancel(versionId, kind, subjectRef);
   }
