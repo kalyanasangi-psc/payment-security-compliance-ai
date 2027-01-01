@@ -15,7 +15,7 @@ type Upload = Schemas["EvidenceUpload"];
 const options = (codes: string[]) => codes.map((value) => ({ value, text: label(value) }));
 
 function approval(d: Decision): string {
-  if (d.decision === "in") return "No approval needed";
+  if (d.decision === "in") return d.source === "ai" ? "A person has to confirm this" : "No approval needed";
   if (d.approvalState === "pending") return "Waiting for approval";
   return label(d.approvalState);
 }
@@ -128,6 +128,9 @@ export function Scope() {
                           )}
                         </td>
                         <td>
+                          {proposes && d.decision === "in" && d.source === "ai" && (
+                            <Confirm id={id} decision={d} done={reload} />
+                          )}
                           {proposes && (
                             <button
                               type="button"
@@ -174,6 +177,35 @@ export function Scope() {
           </>
         )}
       </Load>
+    </>
+  );
+}
+
+/** The person records the same decision as their own; the AI's stays in the history. */
+function Confirm({ id, decision: d, done }: { id: string; decision: Decision; done: (text: string) => void }) {
+  const { submit, busy, error } = useSubmit<Decision>(`/assessments/${id}/scope-decisions`, () => {
+    done(`You confirmed that “${d.componentRef}” is in scope.`);
+  });
+  return (
+    <>
+      {error && <Failure error={error} />}
+      <button
+        type="button"
+        aria-disabled={busy}
+        aria-label={`Confirm that ${d.componentRef} is in scope`}
+        onClick={() => {
+          if (!busy) {
+            void submit({
+              componentRef: d.componentRef,
+              ...(d.category && { category: d.category }),
+              decision: d.decision,
+              justification: d.justification,
+            });
+          }
+        }}
+      >
+        Confirm
+      </button>
     </>
   );
 }

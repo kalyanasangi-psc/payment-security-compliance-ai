@@ -29,7 +29,8 @@
 | Not measured | Prompts `discovery` and `discovery_task` 1.1.0 ran with the simulated model only. Paid runs are paused; the measured values of 1.0.0 do not hold for them |
 | Security review | `security-reviewer`: 0 critical, 0 high, 4 medium, 8 low. All medium and most low findings fixed; five small points stand in backlog item A6 |
 | Browser walk | 2027-01-01, on a throw-away copy with its own database and ports: from what the AI read in the chat to a confirmed, corrected and exported architecture, and a later change that stopped the assessment until the exclusion was confirmed again. Found and fixed: links whose spoken name lacked their visible words; the scope screen asked for a list of files that an outside assessor may not read (Core refused it). Both steps are now part of `make local-check` |
-| Going live | The earlier program runs with V47 |
+| Codex review of the finished P1 | 7 of 9 criteria found fulfilled. 2 findings, both fixed: a component the AI put in scope ended the scope review without a person's word (now each needs a confirmation, checked by the program and the database); an administrator saw names of the architecture in the question about the profile. The third criterion is fulfilled in two places, see PILOT_PLAN |
+| Going live | The earlier program runs with V47, but cannot end the scope review of an assessment: the database then asks for the confirmation it does not know |
 
 ### P1, part 4: architecture on the screen
 

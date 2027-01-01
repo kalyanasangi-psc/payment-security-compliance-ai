@@ -321,6 +321,14 @@ class Profiles {
     return List.copyOf(names);
   }
 
+  /** Components in scope only because the AI said so; no person confirmed it. */
+  List<String> onlyByAi(UUID versionId) {
+    return assessments.liveScopeDecisions(versionId).stream()
+        .filter(s -> "in".equals(s.decision()) && "ai".equals(s.source()))
+        .map(ScopeRow::componentRef)
+        .toList();
+  }
+
   /** Exclusions in force that no accepted, current evidence supports (FR-SCOPE-02). */
   List<String> withoutEvidence(UUID versionId) {
     Set<UUID> supported = new HashSet<>();
