@@ -6,17 +6,14 @@ from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt, StringConstraints
 
+from psc_ai_orchestrator.core.architecture import ConnectionType, DataType, ElementType, FlowKind
 from psc_ai_orchestrator.core.models import (
     Citation,
     ComponentName,
     ComponentVersion,
-    ConnectionType,
     CustomerFactName,
-    DataType,
-    ElementType,
     Fact,
     FindingStatus,
-    FlowKind,
     Identifier,
     Quote,
     Uuid,

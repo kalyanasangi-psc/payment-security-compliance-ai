@@ -35,7 +35,7 @@ class NoPackSpecificCodeTest {
   /** The approved architecture model (ADR-0019) lists that relationship once in each of these. */
   private static final Pattern MODEL =
       Pattern.compile(
-          "architecture/(internal/Model\\.java|model\\.ts)$|V43__architecture_versions\\.sql$");
+          "architecture/(internal/Model\\.java|model\\.ts)$|core/architecture\\.py$|V43__architecture_versions\\.sql$");
 
   @Test
   void theArchitectureModelNamesOnlyTheRelationship() throws IOException {
@@ -44,8 +44,9 @@ class NoPackSpecificCodeTest {
                 KINDS,
                 f -> MODEL.matcher(f.toString()).find(),
                 Path.of("src/main"),
-                Path.of("../frontend/src")))
-        .hasSize(3);
+                Path.of("../frontend/src"),
+                Path.of("../ai-orchestrator/src")))
+        .hasSize(4);
     assertThat(
             hits(
                 Pattern.compile("['\"]security_impacting['\"]"),
@@ -62,7 +63,8 @@ class NoPackSpecificCodeTest {
                     "(?i)\\bcde\\b|cardholder|\\bconnected_to\\b|out_of_scope_candidate"),
                 f -> MODEL.matcher(f.toString()).find(),
                 Path.of("src/main"),
-                Path.of("../frontend/src")))
+                Path.of("../frontend/src"),
+                Path.of("../ai-orchestrator/src")))
         .isEmpty();
   }
 

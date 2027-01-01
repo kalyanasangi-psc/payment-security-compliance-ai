@@ -20,6 +20,8 @@ from pydantic import (
     model_serializer,
 )
 
+from psc_ai_orchestrator.core.architecture import ConnectionType, DataType, ElementType, FlowKind
+
 Identifier = Annotated[
     str, StringConstraints(pattern=r"^(?![Aa][Rr][Nn]:)[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$")
 ]
@@ -217,45 +219,6 @@ class SaveCustomerFactsInput(_Strict):
         return {**default(self), "value": self.value}  # sent even when it is null
 
 
-ElementType = Literal[
-    "business_function",
-    "payment_function",
-    "application",
-    "service",
-    "api",
-    "database",
-    "mobile_application",
-    "sdk",
-    "cloud_resource",
-    "network_component",
-    "hsm",
-    "secure_element",
-    "cryptographic_component",
-    "external_system",
-    "third_party_service_provider",
-    "deployment_environment",
-]
-ConnectionType = Literal[
-    "depends_on",
-    "communicates_with",
-    "authenticates_to",
-    "cryptographic_dependency",
-    "security_impacting",
-    "hosted_on",
-    "managed_by",
-]
-FlowKind = Literal["payment", "sensitive"]
-DataType = Literal[
-    "pan",
-    "truncated_pan",
-    "sad",
-    "pin_block",
-    "cryptographic_key",
-    "token",
-    "personal_data",
-    "credentials",
-    "other",
-]
 ComponentVersion = Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9][A-Za-z0-9._+ -]{0,63}$")]
 
 

@@ -43,6 +43,7 @@ class ToolCatalog {
           "get_chat_messages",
           "get_customer_facts",
           "save_customer_facts",
+          "propose_architecture_version",
           "ask_clarification",
           "post_assistant_message",
           "complete_run");
