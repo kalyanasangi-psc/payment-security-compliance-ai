@@ -18,6 +18,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.UUID;
 import java.util.regex.Pattern;
 import java.util.stream.Stream;
@@ -31,7 +32,10 @@ import org.springframework.transaction.annotation.Transactional;
 @Transactional(propagation = Propagation.MANDATORY)
 class EvidencePlanService {
 
-  /** {@code unknown} names the attributes of FR-EVP-01 that nobody and nothing says. */
+  /**
+   * {@code unknown} names the attributes of FR-EVP-01 that nobody and nothing says. An owner who
+   * may no longer deliver counts as unknown.
+   */
   record EntryView(
       UUID evidencePlanEntryId,
       String standard,
@@ -117,10 +121,17 @@ class EvidencePlanService {
       Entry last = rows.get(size - 1);
       next = Cursors.encode(last.planned().ordinal() + "|" + last.id());
     }
+    Set<UUID> mayDeliver = mayDeliver(rows, version);
     return new PlanPage(
         store.planned(version.versionId()),
-        rows.stream().map(EvidencePlanService::view).toList(),
+        rows.stream().map(e -> view(e, mayDeliver)).toList(),
         next);
+  }
+
+  /** Before a repeated request is answered: who no longer sees the entry gets 404 then too. */
+  void requireVisible(UUID id) {
+    Entry entry = store.find(id).orElseThrow(ApiException::notFound);
+    EvidenceService.visible(versions.byId(entry.versionId()).orElse(null));
   }
 
   /** Null leaves a value as it is. */
@@ -154,7 +165,7 @@ class EvidencePlanService {
             : component(version.versionId(), targetComponent);
     if (Objects.equals(owner, entry.ownerUserId())
         && Objects.equals(component, entry.targetComponent())) {
-      return view(entry);
+      return view(entry, mayDeliver(List.of(entry), version));
     }
     store.assign(id, owner, component);
     Map<String, String> details = new LinkedHashMap<>();
@@ -174,7 +185,14 @@ class EvidencePlanService {
         "evidence_plan_entry",
         id.toString(),
         details);
-    return view(store.find(id).orElseThrow());
+    Entry now = store.find(id).orElseThrow();
+    return view(now, mayDeliver(List.of(now), version));
+  }
+
+  private Set<UUID> mayDeliver(List<Entry> entries, VersionContext version) {
+    return entries.stream().allMatch(e -> e.ownerUserId() == null)
+        ? Set.of()
+        : requests.mayDeliver(version);
   }
 
   /** The component as it is already known here, whatever the capitals, so that it is one thing. */
@@ -212,7 +230,7 @@ class EvidencePlanService {
         .orElse(null);
   }
 
-  private static EntryView view(Entry e) {
+  private static EntryView view(Entry e, Set<UUID> mayDeliver) {
     NewEntry p = e.planned();
     return new EntryView(
         e.id(),
@@ -231,13 +249,13 @@ class EvidencePlanService {
         p.validityDays(),
         p.reviewRequired(),
         p.reviewerRole(),
-        unknown(e),
+        unknown(e, mayDeliver),
         e.state(),
         etag(e));
   }
 
   /** The requirement is always known: there is no entry without one. */
-  private static List<String> unknown(Entry e) {
+  private static List<String> unknown(Entry e, Set<UUID> mayDeliver) {
     NewEntry p = e.planned();
     List<String> unknown = new ArrayList<>();
     unless(p.standard() != null, "standard", unknown);
@@ -249,7 +267,7 @@ class EvidencePlanService {
         e.targetComponent() != null || !p.targetComponentTypes().isEmpty(),
         "target_component",
         unknown);
-    unless(e.ownerUserId() != null, "owner", unknown);
+    unless(e.ownerUserId() != null && mayDeliver.contains(e.ownerUserId()), "owner", unknown);
     unless(!p.methods().isEmpty(), "method", unknown);
     unless(p.frequency() != null, "frequency", unknown);
     unless(p.coverage() != null, "coverage", unknown);

@@ -421,6 +421,43 @@ class EvidencePlanTest extends IntegrationTest {
     applicability("SDS-1.2", "conditionally_applicable");
     move(world.manager, id, "collection");
     assertThat(entries("")).hasSize(4);
+    assertThat(
+            Fixtures.text(
+                "SELECT details ->> 'addedFor' FROM psc.audit_event WHERE tenant_id = ?"
+                    + " AND action = 'reconcileEvidencePlan' ORDER BY seq DESC LIMIT 1",
+                world.tenant.id()))
+        .isEqualTo(BARE);
+  }
+
+  @Test
+  void anEntryThatSaysSomethingElseThanThePackBlocks() {
+    toPlanning();
+    world.askForEvidence(id, "SDS-EV-ENC");
+    past(
+        "UPDATE psc.evidence_plan_entry SET methods = '{interview}' WHERE {v}"
+            + " AND procedure_id = 'SDS-1.1.a'");
+    incomplete(transition(world.manager, id, "collection"), "SDS-1.1.a");
+    past(
+        "DELETE FROM psc.evidence_plan_entry WHERE {v} AND procedure_id = 'SDS-1.1.a'",
+        "UPDATE psc.evidence_plan_entry SET definition_id = 'INVENTED' WHERE {v}"
+            + " AND definition_id = 'SDS-EV-GENERAL'");
+    applicability("SDS-1.2", "conditionally_applicable");
+    incomplete(transition(world.manager, id, "collection"), "SDS-1.2");
+  }
+
+  /** Members limited to single assessments do not read the plan. */
+  @Test
+  void whoSeesSingleAssessmentsOnlyDoesNotReadThePlan() {
+    toPlanning();
+    Actor guest = world.actor("external_assessor");
+    Fixtures.exec(
+        "UPDATE psc.membership SET kind = 'external_assessor', valid_to = now() + interval '1 day',"
+            + " scope = jsonb_build_object('type', 'assessments',"
+            + " 'assessmentIds', jsonb_build_array(?::text)) WHERE user_id = ?",
+        id,
+        guest.userId());
+    assertThat(guest.browser().get("/api/v1/assessments/" + id + "/evidence-plan").statusCode())
+        .isEqualTo(403);
   }
 
   @Test
@@ -523,13 +560,14 @@ class EvidencePlanTest extends IntegrationTest {
     toPlanning();
     JsonNode before = entry(BARE);
     Actor contributor = world.actor("evidence_contributor");
+    Actor admin = world.actor("org_admin");
     Map<String, Object> body = new LinkedHashMap<>();
     body.put("ownerUserId", contributor.userId().toString());
     body.put("targetComponent", "Payment-API");
     UUID key = UUID.randomUUID();
     String entryId = before.path("evidencePlanEntryId").asString();
     String etag = before.path("etag").asString();
-    HttpResponse<String> first = assign(world.owner, entryId, body, etag, key);
+    HttpResponse<String> first = assign(admin, entryId, body, etag, key);
     JsonNode after = ok(first);
     OpenApiSchemas.assertValidResponse("assignEvidencePlanEntry", "200", after);
     assertThat(after.path("ownerUserId").asString()).isEqualTo(contributor.userId().toString());
@@ -538,10 +576,9 @@ class EvidencePlanTest extends IntegrationTest {
     assertThat(after.path("etag").asString()).isNotEqualTo(etag);
     assertThat(entry(BARE)).isEqualTo(after);
     // Sent twice, it happens once.
-    assertThat(ok(assign(world.owner, entryId, body, etag, key))).isEqualTo(after);
+    assertThat(ok(assign(admin, entryId, body, etag, key))).isEqualTo(after);
     assertThat(audited("assignEvidencePlanEntry")).isEqualTo(1);
-    refused(
-        assign(world.owner, entryId, body, etag, UUID.randomUUID()), 412, "PRECONDITION_FAILED");
+    refused(assign(admin, entryId, body, etag, UUID.randomUUID()), 412, "PRECONDITION_FAILED");
 
     // The same component is one thing, whatever the capitals; the owner stays.
     ok(assign(world.manager, entry("SDS-1.1.a"), Map.of("targetComponent", "payment-api")));
@@ -552,13 +589,22 @@ class EvidencePlanTest extends IntegrationTest {
     // Who only contributes sees what is theirs.
     assertThat(keys(page(contributor, "").path("items").valueStream().toList()))
         .containsExactly("SDS-1.1/" + BARE + "/-");
+
+    // An owner who left delivers nothing any more, so the owner counts as unknown.
+    Fixtures.exec(
+        "UPDATE psc.membership SET valid_to = now() WHERE user_id = ?", contributor.userId());
+    assertThat(entry(BARE).path("unknown").toString()).contains("owner");
+    // Who no longer sees the product gets no answer either, not even to what was asked before.
+    Fixtures.scopeToProducts(admin.userId(), UUID.randomUUID().toString());
+    assertThat(assign(admin, entryId, body, etag, key).statusCode()).isEqualTo(404);
   }
 
   @Test
   void onlySomeMayAssignAndOnlyToSomebodyWhoMayDeliver() throws Exception {
     toPlanning();
     JsonNode entry = entry(BARE);
-    for (String role : List.of("internal_assessor", "evidence_contributor", "readonly_auditor")) {
+    for (String role :
+        List.of("product_owner", "internal_assessor", "evidence_contributor", "readonly_auditor")) {
       assertThat(
               assign(world.actor(role), entry, Map.of("targetComponent", "database")).statusCode())
           .as(role)
