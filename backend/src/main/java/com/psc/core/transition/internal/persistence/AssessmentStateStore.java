@@ -4,6 +4,7 @@ import com.psc.core.shared.persistence.DatabaseRefusals;
 import com.psc.core.shared.persistence.TenantJdbc;
 import com.psc.core.shared.web.ApiException;
 import com.psc.core.transition.AssessmentTransitions;
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -91,6 +92,17 @@ public class AssessmentStateStore {
         .param("c", component)
         .query(ScopeRow.class)
         .list();
+  }
+
+  /** The one of these names that is this component, by the rule of {@link #lockLive}. */
+  public Optional<String> sameName(String component, Collection<String> names) {
+    return jdbc.sql(
+            "SELECT n FROM unnest(CAST(:names AS text[])) n WHERE lower(n) = lower(:c)"
+                + " ORDER BY n <> :c, n LIMIT 1")
+        .param("names", names.toArray(String[]::new))
+        .param("c", component)
+        .query(String.class)
+        .optional();
   }
 
   public Optional<ScopeRow> lock(UUID id) {

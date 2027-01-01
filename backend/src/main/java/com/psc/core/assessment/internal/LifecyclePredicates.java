@@ -184,6 +184,13 @@ class LifecyclePredicates implements LifecycleConditions {
           "LIFECYCLE_SCOPE_NOT_APPROVED",
           pending + " exclusion(s) pending and " + rejected + " rejected; revise or approve them");
     }
+    List<String> twice = store.decidedTwice(version.versionId());
+    if (!twice.isEmpty()) {
+      return Condition.notMet(
+          "scope_approved",
+          "LIFECYCLE_SCOPE_NOT_APPROVED",
+          twice.size() + " component(s) have two decisions; decide on them again");
+    }
     return Condition.met("scope_approved");
   }
 

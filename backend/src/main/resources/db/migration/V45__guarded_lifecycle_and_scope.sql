@@ -118,13 +118,22 @@ UPDATE review_task r SET profile_round = profile_round(r.tenant_id, r.version_id
 ALTER TABLE review_task ENABLE TRIGGER review_task_change;
 ALTER TABLE lifecycle_history FORCE ROW LEVEL SECURITY;
 
+-- A review is about one version, its assessment and its product: who may decide it follows from the last two.
+CREATE FUNCTION review_fits(p_tenant uuid, p_version uuid, p_assessment uuid, p_product uuid) RETURNS boolean
+LANGUAGE sql STABLE SET search_path = psc, pg_temp AS $$
+  SELECT EXISTS (SELECT 1 FROM assessment_version v JOIN assessment a ON a.tenant_id = v.tenant_id
+      AND a.id = v.assessment_id
+    WHERE v.tenant_id = p_tenant AND v.id = p_version AND a.id = p_assessment AND a.product_id = p_product)
+$$;
 -- What a second person said about the profile in the present round. Only the last question of the round counts: if that
 -- one is open or was cancelled, there is no answer. The program asks this function, too.
 CREATE FUNCTION profile_answer(p_tenant uuid, p_version uuid) RETURNS text LANGUAGE sql STABLE
 SET search_path = psc, pg_temp AS $$
   SELECT CASE WHEN r.status = 'decided' AND r.decided_by <> r.requested_by THEN r.decision END FROM review_task r
     WHERE r.tenant_id = p_tenant AND r.version_id = p_version AND r.kind = 'profile_confirmation'
-      AND r.subject_ref = p_version::text AND r.profile_round = profile_round(p_tenant, p_version)
+      AND r.subject_type = 'assessment_version' AND r.subject_ref = p_version::text
+      AND r.profile_round = profile_round(p_tenant, p_version)
+      AND review_fits(p_tenant, p_version, r.assessment_id, r.product_id)
     ORDER BY r.created_at DESC, r.status = 'decided', r.id LIMIT 1
 $$;
 
@@ -139,6 +148,9 @@ BEGIN
     IF NEW.kind IN ('profile_confirmation', 'scope_approval', 'migration_approval')
        AND (NEW.requested_by IS NULL OR NEW.requested_by IS DISTINCT FROM v_user) THEN
       RAISE EXCEPTION 'psc:actor_mismatch';
+    END IF;
+    IF NOT review_fits(NEW.tenant_id, NEW.version_id, NEW.assessment_id, NEW.product_id) THEN
+      RAISE EXCEPTION 'psc:review_mismatch';
     END IF;
     NEW.created_at := now();
     NEW.profile_round := CASE NEW.kind WHEN 'profile_confirmation' THEN profile_round(NEW.tenant_id, NEW.version_id) END;
@@ -208,13 +220,17 @@ SET search_path = psc, pg_temp AS $$
     ELSE ARRAY['edge_allowed'] END END
 $$;
 
--- Whether a second person approved exactly this exclusion. Before V45 the state alone could say so.
+-- Whether a second person approved exactly this exclusion, and nobody has asked about it again. Before V45 the state
+-- alone could say so.
 CREATE FUNCTION scope_approval_stands(p_tenant uuid, p_decision uuid) RETURNS boolean LANGUAGE sql STABLE
 SET search_path = psc, pg_temp AS $$
   SELECT EXISTS (SELECT 1 FROM scope_decision s JOIN review_task r ON r.tenant_id = s.tenant_id AND r.id = s.review_id
     WHERE s.tenant_id = p_tenant AND s.id = p_decision AND s.approval_state = 'accepted'
-      AND r.kind = 'scope_approval' AND r.version_id = s.version_id AND r.subject_ref = s.id::text
-      AND r.status = 'decided' AND r.decision = 'approve' AND r.decided_by <> s.proposed_by)
+      AND r.kind = 'scope_approval' AND r.version_id = s.version_id AND r.subject_type = 'scope_decision'
+      AND r.subject_ref = s.id::text AND review_fits(p_tenant, s.version_id, r.assessment_id, r.product_id)
+      AND r.status = 'decided' AND r.decision = 'approve' AND r.decided_by <> s.proposed_by
+      AND NOT EXISTS (SELECT 1 FROM review_task q WHERE q.tenant_id = s.tenant_id AND q.version_id = s.version_id
+        AND q.kind = r.kind AND q.subject_ref = r.subject_ref AND q.status IN ('open', 'assigned')))
 $$;
 
 -- Whether a condition holds, from the stored rows and not from what the program says. NULL for the conditions, or parts
@@ -237,7 +253,10 @@ BEGIN
     WHEN p_condition = 'scope_approved' THEN
       RETURN coalesce((SELECT bool_and(s.approval_state = CASE s.decision WHEN 'out' THEN 'accepted'
           ELSE 'not_required' END) FROM scope_decision s
-        WHERE s.tenant_id = p_tenant AND s.version_id = p_version AND s.approval_state <> 'superseded'), false);
+        WHERE s.tenant_id = p_tenant AND s.version_id = p_version AND s.approval_state <> 'superseded'), false)
+        -- Names that differ in capitals only are one component, with one decision.
+        AND NOT EXISTS (SELECT 1 FROM scope_decision s WHERE s.tenant_id = p_tenant AND s.version_id = p_version
+          AND s.approval_state <> 'superseded' GROUP BY lower(s.component_ref) HAVING count(*) > 1);
     WHEN p_condition = 'exclusions_supported' THEN
       RETURN CASE WHEN EXISTS (SELECT 1 FROM scope_decision s WHERE s.tenant_id = p_tenant AND s.version_id = p_version
         AND s.approval_state <> 'superseded' AND s.decision = 'out' AND NOT scope_approval_stands(p_tenant, s.id)) THEN false END;
@@ -476,7 +495,8 @@ BEGIN
     RAISE EXCEPTION 'psc:sod_violation';
   END IF;
   IF NOT EXISTS (SELECT 1 FROM review_task r WHERE r.tenant_id = v_tenant AND r.id = p_review AND r.status = 'decided'
-      AND r.kind = 'scope_approval' AND r.version_id = v_row.version_id AND r.subject_ref = p_id::text
+      AND r.kind = 'scope_approval' AND r.version_id = v_row.version_id AND r.subject_type = 'scope_decision'
+      AND r.subject_ref = p_id::text AND review_fits(v_tenant, r.version_id, r.assessment_id, r.product_id)
       AND r.decision = CASE WHEN p_approve THEN 'approve' ELSE 'reject' END AND r.decided_by = v_actor) THEN
     RAISE EXCEPTION 'psc:scope_review_required';
   END IF;
@@ -487,6 +507,7 @@ END $$;
 
 REVOKE ALL ON FUNCTION lifecycle_edge(text, text) FROM PUBLIC;
 REVOKE ALL ON FUNCTION profile_answer(uuid, uuid) FROM PUBLIC;
+REVOKE ALL ON FUNCTION review_fits(uuid, uuid, uuid, uuid) FROM PUBLIC;
 REVOKE ALL ON FUNCTION profile_round(uuid, uuid) FROM PUBLIC;
 REVOKE ALL ON FUNCTION may_go_to_monitoring(uuid, uuid) FROM PUBLIC;
 REVOKE ALL ON FUNCTION scope_approval_stands(uuid, uuid) FROM PUBLIC;
@@ -496,7 +517,8 @@ REVOKE ALL ON FUNCTION lifecycle_condition_holds(uuid, uuid, text) FROM PUBLIC;
 REVOKE ALL ON FUNCTION create_next_assessment_version(uuid, uuid, text, jsonb, text) FROM PUBLIC;
 REVOKE ALL ON FUNCTION record_scope_decision(uuid, uuid, text, text, text, text, uuid, uuid, jsonb, uuid) FROM PUBLIC;
 REVOKE ALL ON FUNCTION decide_scope_decision(uuid, uuid, boolean) FROM PUBLIC;
-GRANT EXECUTE ON FUNCTION profile_answer(uuid, uuid), profile_round(uuid, uuid), scope_approval_stands(uuid, uuid) TO psc_app;
+GRANT EXECUTE ON FUNCTION profile_answer(uuid, uuid), profile_round(uuid, uuid),
+  review_fits(uuid, uuid, uuid, uuid), scope_approval_stands(uuid, uuid) TO psc_app;
 GRANT EXECUTE ON FUNCTION apply_lifecycle_transition(uuid, bigint, text, uuid, text, jsonb),
   create_next_assessment_version(uuid, uuid, text, jsonb, text),
   record_scope_decision(uuid, uuid, text, text, text, text, uuid, uuid, jsonb, uuid),

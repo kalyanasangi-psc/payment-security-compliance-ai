@@ -322,10 +322,7 @@ class AssessmentTransitionService implements AssessmentTransitions {
     return store.lockLive(versionId, component).stream()
         .map(ScopeRow::component)
         .findFirst()
-        .or(() ->
-            customer.components(versionId).keySet().stream()
-                .filter(component::equalsIgnoreCase)
-                .findFirst())
+        .or(() -> store.sameName(component, customer.components(versionId).keySet()))
         .orElse(component);
   }
 

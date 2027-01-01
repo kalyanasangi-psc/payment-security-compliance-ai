@@ -225,6 +225,23 @@ class GuardedLifecycleTest extends IntegrationTest {
     Fixtures.exec(on, version);
     String step = step("applicability", me, met("scope_approved", "exclusions_supported"));
     passes(me, step);
+    // Somebody asks about it once more: until that is settled, the approval does not count.
+    try (Connection c = app(world.tenant.id().toString(), me)) {
+      c.createStatement()
+          .execute(
+              TASK.formatted(
+                  "scope_approval",
+                  "scope_decision",
+                  "'" + id + "'",
+                  version,
+                  "'open', NULL, NULL, NULL"));
+      c.commit();
+    }
+    refused(me, step, "Detail: exclusions_supported");
+    Fixtures.exec(
+        "UPDATE psc.review_task SET status = 'cancelled' WHERE status = 'open' AND subject_ref = ?",
+        id);
+    passes(me, step);
     for (String wrong :
         List.of(
             "review_id = NULL",
@@ -277,7 +294,12 @@ class GuardedLifecycleTest extends IntegrationTest {
             + " tenant_id, id, 'sHop', 'other', 'in', 'In use', 'not_required', created_by"
             + " FROM psc.assessment_version WHERE id = ?::uuid",
         version);
+    String look =
+        "SELECT psc.lifecycle_condition_holds('%s', '%s', 'scope_approved')"
+            .formatted(tenant, version);
+    assertThat(Fixtures.text(look)).isEqualTo("f");
     created(scope(world.manager, assessment, "SHOP", "in", "It is in use after all, both of it."));
+    assertThat(Fixtures.text(look)).isEqualTo("t");
     assertThat(
             Fixtures.count(
                 "SELECT count(*) FROM psc.scope_decision WHERE version_id = ?::uuid"
@@ -638,6 +660,32 @@ class GuardedLifecycleTest extends IntegrationTest {
         world.owner.userId(),
         "SELECT psc.decide_scope_decision('%s', '%s', true)".formatted(id, profile),
         "psc:scope_review_required");
+  }
+
+  /** Who may decide follows from the assessment and the product, so these belong to the version. */
+  @Test
+  void aReviewIsAboutOneVersionAndItsProduct() throws Exception {
+    UUID me = world.manager.userId();
+    String task =
+        TASK.formatted(
+            "profile_confirmation",
+            "assessment_version",
+            "v.id::text",
+            version,
+            "'open', NULL, NULL, NULL");
+    for (String column : List.of("a.product_id", "v.assessment_id")) {
+      assertThat(task).contains(column + ",");
+      refused(me, task.replace(column + ",", "gen_random_uuid(),"), "psc:review_mismatch");
+    }
+    // One from before V45 does not count, nor does an answer about which somebody asked again.
+    move(world.manager, assessment, "discovery", "profile_confirmation");
+    String review = openProfile();
+    decideAs(world.owner.userId(), review, "approve");
+    String look = "SELECT psc.profile_answer('%s', '%s')".formatted(world.tenant.id(), version);
+    assertThat(Fixtures.text(look)).isEqualTo("approve");
+    Fixtures.asBefore(
+        "UPDATE psc.review_task SET product_id = gen_random_uuid() WHERE id = ?::uuid", review);
+    assertThat(Fixtures.text(look)).isNull();
   }
 
   private String openProfile() {
