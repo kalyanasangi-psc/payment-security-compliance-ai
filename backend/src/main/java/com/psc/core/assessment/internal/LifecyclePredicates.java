@@ -191,6 +191,15 @@ class LifecyclePredicates implements LifecycleConditions {
 
   /** Exclusions the AI proposed rest on facts; if those changed since, they have no basis. */
   private Condition exclusionsHold(VersionContext version) {
+    long unapproved = store.exclusionsWithoutApproval(version.versionId());
+    if (unapproved > 0) {
+      return Condition.notMet(
+          "exclusions_supported",
+          "LIFECYCLE_SCOPE_NOT_APPROVED",
+          unapproved
+              + " exclusion(s) have no approval by a second person; this needs a new version of"
+              + " the assessment");
+    }
     List<String> excluded =
         store.liveScopeDecisions(version.versionId()).stream()
             .filter(s -> "ai".equals(s.source()) && "out".equals(s.decision()))

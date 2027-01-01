@@ -34,7 +34,14 @@ CREATE TRIGGER assessment_change BEFORE UPDATE ON assessment
   FOR EACH ROW EXECUTE FUNCTION check_assessment_change();
 
 -- The functions below trust decided reviews. So a review starts undecided, and a person asks and decides in their own
--- name: with the CHECK that both differ, two people took part. The database sets the times, which order the rounds.
+-- name: with the CHECK that both differ, two people took part. The database sets the times. It also counts how often the
+-- version had come to the confirmation of its profile when that was asked for; no one else can write this number.
+ALTER TABLE review_task ADD COLUMN profile_round integer;
+CREATE FUNCTION profile_round(p_tenant uuid, p_version uuid) RETURNS integer LANGUAGE sql STABLE
+SET search_path = psc, pg_temp AS $$
+  SELECT count(*)::integer FROM lifecycle_history h
+    WHERE h.tenant_id = p_tenant AND h.version_id = p_version AND h.to_state = 'profile_confirmation'
+$$;
 CREATE FUNCTION check_review_task_decision() RETURNS trigger LANGUAGE plpgsql
 SET search_path = psc, pg_temp AS $$
 DECLARE v_user uuid := nullif(current_setting('app.user_id', true), '')::uuid;
@@ -48,6 +55,7 @@ BEGIN
       RAISE EXCEPTION 'psc:actor_mismatch';
     END IF;
     NEW.created_at := now();
+    NEW.profile_round := CASE NEW.kind WHEN 'profile_confirmation' THEN profile_round(NEW.tenant_id, NEW.version_id) END;
   ELSIF NEW.status = 'decided' AND OLD.status <> 'decided' THEN
     IF NEW.decided_by IS DISTINCT FROM v_user THEN
       RAISE EXCEPTION 'psc:actor_mismatch';
@@ -114,9 +122,18 @@ SET search_path = psc, pg_temp AS $$
     ELSE ARRAY['edge_allowed'] END END
 $$;
 
+-- Whether a second person approved exactly this exclusion. Before V45 the state alone could say so.
+CREATE FUNCTION scope_approval_stands(p_tenant uuid, p_decision uuid) RETURNS boolean LANGUAGE sql STABLE
+SET search_path = psc, pg_temp AS $$
+  SELECT EXISTS (SELECT 1 FROM scope_decision s JOIN review_task r ON r.tenant_id = s.tenant_id AND r.id = s.review_id
+    WHERE s.tenant_id = p_tenant AND s.id = p_decision AND s.approval_state = 'accepted'
+      AND r.kind = 'scope_approval' AND r.version_id = s.version_id AND r.subject_ref = s.id::text
+      AND r.status = 'decided' AND r.decision = 'approve' AND r.decided_by <> s.proposed_by)
+$$;
+
 -- Whether a condition holds, from the stored rows and not from what the program says. NULL for the conditions, or parts
--- of them, that only the program can check, because they need the rules engine or the whole text of the pack:
--- exclusions_supported, not_applicable_supported; that an entry of the plan says what the pack says; that the report is
+-- of them, that only the program can check, because they need the rules engine or the whole text of the pack: that
+-- exclusions and "not applicable" follow from the facts; that an entry of the plan says what the pack says; that the report is
 -- of the present results; that evidence behind a result is still sufficient; that a reason has visible characters.
 CREATE FUNCTION lifecycle_condition_holds(p_tenant uuid, p_version uuid, p_condition text) RETURNS boolean
 LANGUAGE plpgsql STABLE SET search_path = psc, pg_temp AS $$
@@ -130,9 +147,10 @@ BEGIN
         WHERE r.tenant_id = p_tenant AND r.version_id = p_version AND r.kind = 'profile_confirmation'
           AND r.subject_ref = p_version::text AND r.status = 'decided'
           AND r.decided_by <> r.requested_by
-          -- Asked since the version came to this step, not in an earlier round.
-          AND r.created_at >= (SELECT max(h.created_at) FROM lifecycle_history h WHERE h.tenant_id = p_tenant
-            AND h.version_id = p_version AND h.to_state = 'profile_confirmation')
+          -- Asked since the version came to this step, not in an earlier round. Reviews from before have no number.
+          AND CASE WHEN r.profile_round IS NOT NULL THEN r.profile_round = profile_round(p_tenant, p_version)
+            ELSE r.created_at >= (SELECT max(h.created_at) FROM lifecycle_history h WHERE h.tenant_id = p_tenant
+              AND h.version_id = p_version AND h.to_state = 'profile_confirmation') END
         ORDER BY r.decided_at DESC, r.id LIMIT 1)
         = CASE p_condition WHEN 'profile_confirmed' THEN 'approve' ELSE 'reject' END, false);
     WHEN p_condition = 'scope_decisions_proposed' THEN
@@ -142,6 +160,9 @@ BEGIN
       RETURN coalesce((SELECT bool_and(s.approval_state = CASE s.decision WHEN 'out' THEN 'accepted'
           ELSE 'not_required' END) FROM scope_decision s
         WHERE s.tenant_id = p_tenant AND s.version_id = p_version AND s.approval_state <> 'superseded'), false);
+    WHEN p_condition = 'exclusions_supported' THEN
+      RETURN CASE WHEN EXISTS (SELECT 1 FROM scope_decision s WHERE s.tenant_id = p_tenant AND s.version_id = p_version
+        AND s.approval_state = 'accepted' AND NOT scope_approval_stands(p_tenant, s.id)) THEN false END;
     WHEN p_condition = 'applicability_resolved' THEN
       RETURN coalesce((SELECT bool_and(s.applicability <> 'undetermined') FROM requirement_status s
         WHERE s.tenant_id = p_tenant AND s.version_id = p_version), false);
@@ -303,7 +324,8 @@ BEGIN
 END $$;
 
 -- Records a scope decision in place of the one in force. An exclusion waits for the review it names; the AI never
--- replaces what a person said or approved. Returns the decision it replaces, if there is one.
+-- replaces what a person said or approved. Capitals make no other component, and a decision is not replaced while its
+-- review is open. Returns the decision it replaces, if there is one.
 CREATE FUNCTION record_scope_decision(
     p_id uuid, p_version uuid, p_component text, p_category text, p_decision text, p_justification text,
     p_actor uuid, p_run uuid, p_citations jsonb, p_review uuid) RETURNS uuid
@@ -312,6 +334,7 @@ DECLARE
   v_tenant uuid := nullif(current_setting('app.tenant_id', true), '')::uuid;
   v_state text;
   v_prior scope_decision%ROWTYPE;
+  v_replaced uuid;
 BEGIN
   IF p_actor IS NULL OR p_actor IS DISTINCT FROM nullif(current_setting('app.user_id', true), '')::uuid THEN
     RAISE EXCEPTION 'psc:actor_mismatch';
@@ -329,21 +352,28 @@ BEGIN
         AND r.kind = 'scope_approval' AND r.subject_ref = p_id::text AND r.status IN ('open', 'assigned'))) THEN
     RAISE EXCEPTION 'psc:scope_review_required';
   END IF;
-  SELECT * INTO v_prior FROM scope_decision WHERE tenant_id = v_tenant AND version_id = p_version
-    AND component_ref = p_component AND approval_state <> 'superseded' FOR UPDATE;
-  IF FOUND THEN
+  -- One at a time, so that two first decisions for "Shop" and "shop" see each other. The program takes it first, too.
+  PERFORM pg_advisory_xact_lock(hashtextextended('psc:scope:' || p_version, 0));
+  FOR v_prior IN SELECT * FROM scope_decision WHERE tenant_id = v_tenant AND version_id = p_version
+      AND (lower(component_ref) = lower(p_component) OR upper(component_ref) = upper(p_component))
+      AND approval_state <> 'superseded' ORDER BY id FOR UPDATE LOOP
     IF p_run IS NOT NULL AND (v_prior.source <> 'ai' OR v_prior.approval_state IN ('accepted', 'rejected')) THEN
       RAISE EXCEPTION 'psc:scope_decision_human_owned';
     END IF;
+    IF EXISTS (SELECT 1 FROM review_task r WHERE r.tenant_id = v_tenant AND r.version_id = p_version
+        AND r.kind = 'scope_approval' AND r.subject_ref = v_prior.id::text AND r.status IN ('open', 'assigned')) THEN
+      RAISE EXCEPTION 'psc:scope_review_open';
+    END IF;
     UPDATE scope_decision SET approval_state = 'superseded', row_version = row_version + 1
       WHERE tenant_id = v_tenant AND id = v_prior.id;
-  END IF;
+    v_replaced := v_prior.id;
+  END LOOP;
   INSERT INTO scope_decision (id, tenant_id, version_id, component_ref, category, decision, justification,
       approval_state, review_id, proposed_by, source, agent_run_id, citations, category_of_pack)
     VALUES (p_id, v_tenant, p_version, p_component, p_category, p_decision, p_justification,
       CASE p_decision WHEN 'out' THEN 'pending' ELSE 'not_required' END, p_review, p_actor,
       CASE WHEN p_run IS NULL THEN 'human' ELSE 'ai' END, p_run, p_citations, true);
-  RETURN v_prior.id;
+  RETURN v_replaced;
 END $$;
 
 -- A second person decides an exclusion; whoever proposed it cannot approve it.
@@ -375,12 +405,15 @@ BEGIN
 END $$;
 
 REVOKE ALL ON FUNCTION lifecycle_edge(text, text) FROM PUBLIC;
+REVOKE ALL ON FUNCTION profile_round(uuid, uuid) FROM PUBLIC;
+REVOKE ALL ON FUNCTION scope_approval_stands(uuid, uuid) FROM PUBLIC;
 REVOKE ALL ON FUNCTION apply_lifecycle_transition(uuid, bigint, text, uuid, text, jsonb) FROM PUBLIC;
 REVOKE ALL ON FUNCTION lifecycle_conditions(text, text) FROM PUBLIC;
 REVOKE ALL ON FUNCTION lifecycle_condition_holds(uuid, uuid, text) FROM PUBLIC;
 REVOKE ALL ON FUNCTION create_next_assessment_version(uuid, uuid, text, jsonb, text) FROM PUBLIC;
 REVOKE ALL ON FUNCTION record_scope_decision(uuid, uuid, text, text, text, text, uuid, uuid, jsonb, uuid) FROM PUBLIC;
 REVOKE ALL ON FUNCTION decide_scope_decision(uuid, uuid, boolean) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION profile_round(uuid, uuid), scope_approval_stands(uuid, uuid) TO psc_app;
 GRANT EXECUTE ON FUNCTION apply_lifecycle_transition(uuid, bigint, text, uuid, text, jsonb),
   create_next_assessment_version(uuid, uuid, text, jsonb, text),
   record_scope_decision(uuid, uuid, text, text, text, text, uuid, uuid, jsonb, uuid),

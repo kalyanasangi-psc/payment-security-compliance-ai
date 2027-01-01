@@ -218,6 +218,59 @@ class GuardedLifecycleTest extends IntegrationTest {
     assertThat(
             Fixtures.text("SELECT approval_state FROM psc.scope_decision WHERE id = ?::uuid", id))
         .isEqualTo("accepted");
+
+    // Data from before V45 could say "accepted" without an approval: the step is refused.
+    move(world.manager, assessment, "scope_review");
+    String on = "UPDATE psc.assessment_version SET row_version = 1 WHERE id = ?::uuid";
+    Fixtures.exec(on, version);
+    String step = step("applicability", me, met("scope_approved", "exclusions_supported"));
+    passes(me, step);
+    for (String wrong :
+        List.of(
+            "review_id = NULL",
+            "review_id = '" + profile + "'",
+            "proposed_by = '" + world.assessor.userId() + "'")) {
+      String undo =
+          Fixtures.text(
+              "SELECT format('review_id = %L, proposed_by = %L', review_id, proposed_by)"
+                  + " FROM psc.scope_decision WHERE id = ?::uuid",
+              id);
+      Fixtures.asBefore("UPDATE psc.scope_decision SET " + wrong + " WHERE id = ?::uuid", id);
+      refused(me, step, "Detail: exclusions_supported");
+      assertThat(AssessmentWorld.transition(world.manager, assessment, "applicability").body())
+          .contains("LIFECYCLE_SCOPE_NOT_APPROVED");
+      Fixtures.asBefore("UPDATE psc.scope_decision SET " + undo + " WHERE id = ?::uuid", id);
+    }
+  }
+
+  /** Capitals make no other component, and no review stays behind without its decision. */
+  @Test
+  void oneDecisionPerComponentWhateverTheCapitals() throws Exception {
+    move(world.manager, assessment, "discovery", "profile_confirmation");
+    assertThat(decide(world.owner, openProfile(), "approve").statusCode()).isEqualTo(200);
+    move(world.manager, assessment, "scoping");
+    final UUID me = world.manager.userId();
+    String tenant = world.tenant.id().toString();
+    try (Connection first = app(tenant, me);
+        Connection second = app(tenant, me);
+        var pool = java.util.concurrent.Executors.newSingleThreadExecutor()) {
+      first.createStatement().execute(record("in", me, "NULL").replace("'shop'", "'Shop'"));
+      var waiting = pool.submit(() -> second.createStatement().execute(record("in", me, "NULL")));
+      Thread.sleep(300);
+      assertThat(waiting.isDone()).isFalse();
+      first.commit();
+      waiting.get(20, java.util.concurrent.TimeUnit.SECONDS);
+      second.commit();
+    }
+    assertThat(
+            Fixtures.text(
+                "SELECT string_agg(component_ref, ',') FROM psc.scope_decision"
+                    + " WHERE version_id = ?::uuid AND approval_state <> 'superseded'",
+                version))
+        .isEqualTo("shop");
+
+    created(scope(world.manager, assessment, "SHOP", "out", "It is not in use any more at all."));
+    refused(me, record("in", me, "NULL"), "psc:scope_review_open");
   }
 
   @Test
@@ -462,11 +515,11 @@ class GuardedLifecycleTest extends IntegrationTest {
                 ", 1,",
                 ", (SELECT row_version FROM psc.assessment_version WHERE id = '" + version + "'),");
     passes(me, on);
-    // Into the step again, as a program would that forgets to ask.
+    // Into the step again, as a program would that forgets to ask; its time does not matter.
     Fixtures.exec(
         "INSERT INTO psc.lifecycle_history (id, tenant_id, version_id, from_state, to_state,"
             + " actor_id, created_at) SELECT gen_random_uuid(), tenant_id, version_id, 'discovery',"
-            + " 'profile_confirmation', actor_id, clock_timestamp() FROM psc.lifecycle_history"
+            + " 'profile_confirmation', actor_id, created_at - interval '1 hour' FROM psc.lifecycle_history"
             + " WHERE version_id = ?::uuid AND to_state = 'profile_confirmation'",
         version);
     refused(me, on, "Detail: profile_confirmed");
@@ -495,9 +548,9 @@ class GuardedLifecycleTest extends IntegrationTest {
                                 "v.id::text",
                                 version,
                                 "'open', NULL, NULL, NULL")
-                            .replace("payload,", "payload, created_at,")
-                            .replace("'{}',", "'{}', now() + interval '9 days',")
-                        + " RETURNING created_at = now()")) {
+                            .replace("payload,", "payload, created_at, profile_round,")
+                            .replace("'{}',", "'{}', now() + interval '9 days', 7,")
+                        + " RETURNING created_at = now() AND profile_round IS NULL")) {
       rs.next();
       assertThat(rs.getBoolean(1)).isTrue();
       c.rollback();
@@ -550,7 +603,7 @@ class GuardedLifecycleTest extends IntegrationTest {
         Fixtures.text(
             "SELECT pack_version_id::text FROM psc.assessment_pack WHERE version_id = ?::uuid",
             version);
-    String open = request(pack);
+    String open = request("migration_approval", pack);
     refused(me, nextVersion(open), "psc:version_without_request");
     for (String sql :
         List.of(
@@ -575,23 +628,15 @@ class GuardedLifecycleTest extends IntegrationTest {
     decideAs(other, open, "reject");
     refused(other, nextVersion(open), "psc:version_without_request");
     // For a pack version that does not exist, and used by somebody who did not decide it.
-    String wrong = request(UUID.randomUUID().toString());
+    String wrong = request("migration_approval", UUID.randomUUID().toString());
     decideAs(other, wrong, "approve");
     refused(other, nextVersion(wrong), "psc:pack_version_not_usable");
     refused(me, nextVersion(wrong), "psc:version_without_request");
     // Whoever asks cannot approve it.
-    String good = request(pack);
+    String good = request("migration_approval", pack);
     refused(me, decided(me, good, "approve"), "review_task_check2");
     // An approved review of another kind.
-    String profile =
-        Fixtures.text(
-            TASK.formatted(
-                    "profile_confirmation",
-                    "assessment_version",
-                    "v.id::text",
-                    version,
-                    "'open'," + " NULL, NULL, NULL")
-                + " RETURNING id::text");
+    String profile = request("profile_confirmation", pack);
     decideAs(other, profile, "approve");
     refused(other, nextVersion(profile), "psc:version_without_request");
 
@@ -622,14 +667,10 @@ class GuardedLifecycleTest extends IntegrationTest {
           + " psc.assessment a ON a.id = v.assessment_id WHERE v.id = '%4$s'";
 
   /** Asked by the manager in their own name, as the program does. */
-  private String request(String pack) throws Exception {
+  private String request(String kind, String pack) throws Exception {
     String sql =
         TASK.formatted(
-                    "migration_approval",
-                    "assessment_version",
-                    "v.id::text",
-                    version,
-                    "'open', NULL, NULL, NULL")
+                    kind, "assessment_version", "v.id::text", version, "'open', NULL, NULL, NULL")
                 .replace("'{}'", "'{\"targetPackVersionId\":\"" + pack + "\"}'")
             + " RETURNING id::text";
     try (Connection c = app(world.tenant.id().toString(), world.manager.userId());

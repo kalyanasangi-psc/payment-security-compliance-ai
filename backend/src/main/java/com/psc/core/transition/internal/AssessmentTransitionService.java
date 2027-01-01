@@ -162,6 +162,7 @@ class AssessmentTransitionService implements AssessmentTransitions {
     }
     // The name goes into the audit trail, so it is checked before anything is recorded.
     requireText(proposal.component());
+    store.lockScope(versionId);
     String component = knownName(versionId, proposal.component());
     String decision = proposal.decision();
     List<Map<String, String>> violations =

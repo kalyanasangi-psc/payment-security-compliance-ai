@@ -71,6 +71,13 @@ public class AssessmentStateStore {
         .list();
   }
 
+  /** One proposal at a time per version; the database function takes the same lock. */
+  public void lockScope(UUID versionId) {
+    jdbc.sql("SELECT pg_advisory_xact_lock(hashtextextended('psc:scope:' || :v, 0))")
+        .param("v", versionId.toString())
+        .query(rs -> {});
+  }
+
   /** The decision in force for a component, locked until the transaction ends. */
   public Optional<ScopeRow> lockLive(UUID versionId, String component) {
     return jdbc.sql(
@@ -161,6 +168,10 @@ public class AssessmentStateStore {
         case "pack_version_not_usable" ->
             ApiException.conflict(
                 "PACK_VERSION_NOT_USABLE", "The target pack version is no longer usable");
+        case "scope_review_open" ->
+            ApiException.conflict(
+                "SCOPE_REVIEW_OPEN",
+                "The review of the earlier decision is still open; look again");
         case "scope_decision_human_owned" ->
             ApiException.conflict(
                 "SCOPE_DECISION_HUMAN_OWNED",
