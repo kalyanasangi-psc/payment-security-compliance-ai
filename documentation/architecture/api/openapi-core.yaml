@@ -960,6 +960,32 @@ paths:
               schema:
                 type: array
                 items: { $ref: '#/components/schemas/ArchitectureVersionSummary' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    post:
+      tags: [architecture]
+      operationId: createArchitectureVersion
+      x-authz: { action: createArchitectureVersion, resource: environments, listener: customer, scope: active-tenant + membership scope, stepUp: false, sod: 'none' }
+      description: >-
+        Saves the whole model as the next version; earlier versions never change (FR-ARCH-03, ADR-0019). Who says something
+        is recorded by the platform: parts that stayed the same keep their source, all others come from the caller. 409
+        ARCHITECTURE_OUTDATED when basedOn is not the newest version, ARCHITECTURE_UNCHANGED when nothing was changed.
+      parameters: [ { $ref: '#/components/parameters/IdempotencyKey' } , { $ref: '#/components/parameters/CsrfToken' } ]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/NewArchitectureVersion' }
+      responses:
+        '201':
+          description: Saved
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ArchitectureVersionSummary' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/GuardrailRejected' }
   /architecture-versions/{architectureVersionId}:
     parameters: [ { $ref: '#/components/parameters/ArchitectureVersionId' } ]
     get:
@@ -979,7 +1005,9 @@ paths:
       tags: [architecture]
       operationId: confirmProfile
       x-authz: { action: confirmProfile, resource: architecture-versions, listener: customer, scope: active-tenant + membership scope, stepUp: false, sod: 'none' }
-      description: Customer confirmation of the Customer Environment Profile (FR-ARCH-05).
+      description: >-
+        Customer confirmation of the Customer Environment Profile (FR-ARCH-05). Only the newest version can be decided, and
+        once; to reject it, say in corrections what is wrong.
       parameters: [ { $ref: '#/components/parameters/IdempotencyKey' } , { $ref: '#/components/parameters/CsrfToken' } ]
       requestBody:
         required: true
@@ -990,11 +1018,14 @@ paths:
               required: [decision]
               properties:
                 decision: { enum: [confirm, reject] }
-                corrections: { type: string, maxLength: 8000 }
+                corrections: { type: string, minLength: 1, maxLength: 8000 }
               additionalProperties: false
       responses:
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/GuardrailRejected' }
         '200': { $ref: '#/components/responses/DecisionRecorded' }
   /architecture-versions/{architectureVersionId}/diff:
     parameters: [ { $ref: '#/components/parameters/ArchitectureVersionId' } ]
@@ -1009,10 +1040,11 @@ paths:
           schema: { type: string, format: uuid }
       responses:
         '200':
-          description: Element and relationship changes
+          description: What changed from the version in "against" to this one
           content:
             application/json:
-              schema: { type: object }
+              schema: { $ref: '#/components/schemas/ArchitectureDiff' }
+        '404': { $ref: '#/components/responses/NotFound' }
   /assessments/{assessmentId}/scope-decisions:
     parameters: [ { $ref: '#/components/parameters/AssessmentId' } ]
     get:
@@ -3980,6 +4012,99 @@ components:
         versionNo: { type: integer }
         createdAt: { type: string, format: date-time }
         confirmed: { type: boolean }
+        decision:
+          description: What a person decided about this version; null while nobody has
+          type: [object, 'null']
+          required: [decision, corrections, decidedAt]
+          properties:
+            decision: { enum: [confirm, reject] }
+            corrections: { type: [string, 'null'] }
+            decidedAt: { type: string, format: date-time }
+          additionalProperties: false
+    ArchitecturePartId:
+      type: string
+      pattern: '^[a-z]{1,4}-[0-9]{1,5}$'
+      description: Stays the same from version to version, so that changes can be told
+    NewArchitectureVersion:
+      type: object
+      required: [basedOn, elements, relationships, dataFlows, trustBoundaries]
+      properties:
+        basedOn: { type: [string, 'null'], format: uuid, description: The newest version; null for the first one }
+        elements:
+          type: array
+          minItems: 1
+          maxItems: 500
+          items:
+            type: object
+            required: [elementId, type, name]
+            properties:
+              elementId: { $ref: '#/components/schemas/ArchitecturePartId' }
+              type: { enum: [business_function, payment_function, application, service, api, database, mobile_application, sdk, cloud_resource, network_component, hsm, secure_element, cryptographic_component, external_system, third_party_service_provider, deployment_environment] }
+              name: { type: string, minLength: 1, maxLength: 128, pattern: '^[A-Za-z0-9][A-Za-z0-9 ._:-]*$' }
+              componentVersion: { type: string, minLength: 1, maxLength: 64, pattern: '^[A-Za-z0-9][A-Za-z0-9._+ -]*$' }
+            additionalProperties: false
+        relationships:
+          type: array
+          maxItems: 2000
+          items:
+            type: object
+            required: [relationshipId, from, to, type]
+            properties:
+              relationshipId: { $ref: '#/components/schemas/ArchitecturePartId' }
+              from: { $ref: '#/components/schemas/ArchitecturePartId' }
+              to: { $ref: '#/components/schemas/ArchitecturePartId' }
+              type: { enum: [depends_on, communicates_with, authenticates_to, cryptographic_dependency, security_impacting, hosted_on, managed_by] }
+            additionalProperties: false
+        dataFlows:
+          type: array
+          maxItems: 300
+          items:
+            type: object
+            required: [flowId, kind, dataTypes, path]
+            properties:
+              flowId: { $ref: '#/components/schemas/ArchitecturePartId' }
+              kind: { enum: [payment, sensitive] }
+              dataTypes:
+                type: array
+                minItems: 1
+                uniqueItems: true
+                description: Kinds of data, never the data itself
+                items: { enum: [pan, truncated_pan, sad, pin_block, cryptographic_key, token, personal_data, credentials, other] }
+              path: { type: array, minItems: 2, maxItems: 50, items: { $ref: '#/components/schemas/ArchitecturePartId' } }
+            additionalProperties: false
+        trustBoundaries:
+          type: array
+          maxItems: 100
+          items:
+            type: object
+            required: [boundaryId, name, members]
+            properties:
+              boundaryId: { $ref: '#/components/schemas/ArchitecturePartId' }
+              name: { type: string, minLength: 1, maxLength: 128, pattern: '^[A-Za-z0-9][A-Za-z0-9 ._:-]*$' }
+              members: { type: array, maxItems: 500, uniqueItems: true, items: { $ref: '#/components/schemas/ArchitecturePartId' } }
+            additionalProperties: false
+      additionalProperties: false
+    ArchitectureDiff:
+      type: object
+      required: [changes, affectedComponents]
+      properties:
+        changes:
+          type: array
+          items:
+            type: object
+            required: [part, id, change, before, after]
+            properties:
+              part: { enum: [element, relationship, data_flow, trust_boundary] }
+              id: { $ref: '#/components/schemas/ArchitecturePartId' }
+              change: { enum: [added, removed, changed] }
+              before: { type: [object, 'null'], description: The part as it was, without its sources }
+              after: { type: [object, 'null'] }
+            additionalProperties: false
+        affectedComponents:
+          type: array
+          description: Names of the components a change is about, also those a changed connection, flow or boundary touches
+          items: { type: string }
+      additionalProperties: false
     AgentGraph:
       enum: [discovery, scoping_applicability, planning_collection, validation_gaps, verification, reporting]
     AgentRun:

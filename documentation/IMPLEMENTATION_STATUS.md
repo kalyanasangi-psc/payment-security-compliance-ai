@@ -4,7 +4,8 @@
 |---|---|
 | Current phase | **Phase 0 complete → Phase 1 (Core Platform Foundation) authorised.** Phase 2 needs B-01/B-02; synthetic data only (CLAUDE.md §6). |
 | Architecture approval | **Granted 2026-11-30** by the product owner (Checkpoint B; `planning/APPROVAL_DECISIONS.md`) |
-| Last updated | 2026-12-31 |
+| Last updated | 2027-01-01 |
+| Work now | P1 and P2 of the [pilot-first plan](planning/PILOT_PLAN.md); progress is kept there |
 
 ## Phase 0 progress
 
@@ -18,6 +19,17 @@
 | 5 | Pack framework/SDK spec, JSON Schemas, data model/ERD (`architecture/COMPLIANCE_PACK_FRAMEWORK.md`, `COMPLIANCE_PACK_SDK.md`, `DATA_MODEL.md`, `architecture/schemas/` 14 schemas + 19 examples, `compliance-packs/pci-dss/README.md` skeleton) | Done (draft, pending Checkpoint B). Schemas validated with Ajv 8.17.1: 14/14 meta-valid and compiling; 14/14 valid examples pass, 5/5 invalid rejected. 5 new Mermaid diagrams render. PCI DSS content BLOCKED (B-01). |
 | 6 | LLD, OpenAPI skeleton, internal tool contracts, security architecture, threat model (`architecture/LLD.md`, `api/openapi-core.yaml` 58 operations, `api/agent-tools.json` + `INTERNAL_TOOL_CONTRACTS.md` 41 tools, `SECURITY_ARCHITECTURE.md`, `THREAT_MODEL.md` 50 threats) | Done (draft, pending independent security review and Checkpoint B). OpenAPI valid against OAS 3.1 meta-schema (Ajv; `$dynamicRef` neutralised, schema objects compiled strictly: 127/127); 222 refs resolve; no tenant parameters; 82 tool schemas compile; all 28 P12-S60 tools covered. |
 | 7 | RTM, roadmap, estimates, risk register, release gates, dev subagent specs, approval decisions (`requirements/REQUIREMENT_TRACEABILITY_MATRIX.csv` + `.md` 2,490/2,490 statements; `planning/` ROADMAP, ESTIMATES, RISK_REGISTER, RELEASE_GATES, TEST_STRATEGY, CUSTOMER_RESPONSIBILITY_MATRIX, DEV_SUBAGENTS, APPROVAL_DECISIONS) | Done (draft). **Checkpoint B package ready. Independent security review done 2026-11-30: 27 findings (1 Critical, 8 High) all resolved in design (`review/SECURITY_REVIEW.md`): ADR-0028…0030 added, 10 ADRs revised, OpenAPI v0.2 (74 operations), 44 agent tools, FRS v0.3 (193), threat model v0.2 (58 threats); re-validated; the five verify items confirmed against AWS docs and LangGraph source (ADR revisions applied). Ready for Checkpoint B decisions.** |
+
+### P1, part 1: the model of a customer's environment
+
+| Item | Result |
+|---|---|
+| Change | New Core module `architecture` (V43, ADR-0019): components of 16 kinds, connections, data flows and trust boundaries of an environment, in versions that never change. An edit saves the next version; whoever works on an older one is refused. A person of the customer confirms or rejects the newest version once. Two versions can be compared. The four operations of the contract work now; `createArchitectureVersion` is new |
+| Sources | The platform records who said what; a request cannot name a source. Parts that stayed the same keep theirs |
+| Security review | No critical or high finding; 3 medium fixed (a number spread over names with a version between them, limit of versions per day, source of a part enforced in the database), 4 low fixed, the rest under A6 or with the screens |
+| Tests | `ArchitectureTest` (10): every kind against the published format, source of each part, old versions unchanged, comparison, decision, 24 kinds of wrong input, card numbers also spread over two names, other company and other product, and the same rules tried directly in the database |
+| Also fixed | The leakage gate failed in CI by chance (PR 116): a random mark looked like a card number about once in 4,000 and was masked before the model. Marks now have letters only |
+| Still missing for P1 | Screens with diagram and export; link to the assessment, its scope and profile; proposals by the AI |
 
 ### Leakage gate: chance matches of short numbers
 
