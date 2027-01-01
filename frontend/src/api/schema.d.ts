@@ -777,7 +777,8 @@ export interface paths {
         };
         get: operations["listArchitectureVersions"];
         put?: never;
-        post?: never;
+        /** @description Saves the whole model as the next version; earlier versions never change (FR-ARCH-03, ADR-0019). Who says something is recorded by the platform: parts that stayed the same keep their source, all others come from the caller. 409 ARCHITECTURE_OUTDATED when basedOn is not the newest version, ARCHITECTURE_UNCHANGED when nothing was changed. */
+        post: operations["createArchitectureVersion"];
         delete?: never;
         options?: never;
         head?: never;
@@ -813,7 +814,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** @description Customer confirmation of the Customer Environment Profile (FR-ARCH-05). */
+        /** @description Customer confirmation of the Customer Environment Profile (FR-ARCH-05). Only the newest version can be decided, and once; to reject it, say in corrections what is wrong. */
         post: operations["confirmProfile"];
         delete?: never;
         options?: never;
@@ -3076,6 +3077,64 @@ export interface components {
             /** Format: date-time */
             createdAt: string;
             confirmed: boolean;
+            /** @description What a person decided about this version; null while nobody has */
+            decision?: {
+                /** @enum {unknown} */
+                decision: "confirm" | "reject";
+                corrections: string | null;
+                /** Format: date-time */
+                decidedAt: string;
+            } | null;
+        };
+        /** @description Stays the same from version to version, so that changes can be told */
+        ArchitecturePartId: string;
+        NewArchitectureVersion: {
+            /**
+             * Format: uuid
+             * @description The newest version; null for the first one
+             */
+            basedOn: string | null;
+            elements: {
+                elementId: components["schemas"]["ArchitecturePartId"];
+                /** @enum {unknown} */
+                type: "business_function" | "payment_function" | "application" | "service" | "api" | "database" | "mobile_application" | "sdk" | "cloud_resource" | "network_component" | "hsm" | "secure_element" | "cryptographic_component" | "external_system" | "third_party_service_provider" | "deployment_environment";
+                name: string;
+                componentVersion?: string;
+            }[];
+            relationships: {
+                relationshipId: components["schemas"]["ArchitecturePartId"];
+                from: components["schemas"]["ArchitecturePartId"];
+                to: components["schemas"]["ArchitecturePartId"];
+                /** @enum {unknown} */
+                type: "depends_on" | "communicates_with" | "authenticates_to" | "cryptographic_dependency" | "security_impacting" | "hosted_on" | "managed_by";
+            }[];
+            dataFlows: {
+                flowId: components["schemas"]["ArchitecturePartId"];
+                /** @enum {unknown} */
+                kind: "payment" | "sensitive";
+                /** @description Kinds of data, never the data itself */
+                dataTypes: ("pan" | "truncated_pan" | "sad" | "pin_block" | "cryptographic_key" | "token" | "personal_data" | "credentials" | "other")[];
+                path: components["schemas"]["ArchitecturePartId"][];
+            }[];
+            trustBoundaries: {
+                boundaryId: components["schemas"]["ArchitecturePartId"];
+                name: string;
+                members: components["schemas"]["ArchitecturePartId"][];
+            }[];
+        };
+        ArchitectureDiff: {
+            changes: {
+                /** @enum {unknown} */
+                part: "element" | "relationship" | "data_flow" | "trust_boundary";
+                id: components["schemas"]["ArchitecturePartId"];
+                /** @enum {unknown} */
+                change: "added" | "removed" | "changed";
+                /** @description The part as it was */
+                before: Record<string, never> | null;
+                after: Record<string, never> | null;
+            }[];
+            /** @description Names of the components a change is about, also those a changed connection, flow or boundary touches */
+            affectedComponents: string[];
         };
         /** @enum {unknown} */
         AgentGraph: "discovery" | "scoping_applicability" | "planning_collection" | "validation_gaps" | "verification" | "reporting";
@@ -6496,6 +6555,41 @@ export interface operations {
                     "application/json": components["schemas"]["ArchitectureVersionSummary"][];
                 };
             };
+            404: components["responses"]["NotFound"];
+        };
+    };
+    createArchitectureVersion: {
+        parameters: {
+            query?: never;
+            header: {
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+                "X-CSRF-Token": components["parameters"]["CsrfToken"];
+            };
+            path: {
+                environmentId: components["parameters"]["EnvironmentId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewArchitectureVersion"];
+            };
+        };
+        responses: {
+            /** @description Saved */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ArchitectureVersionSummary"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["GuardrailRejected"];
         };
     };
     getArchitectureVersion: {
@@ -6544,8 +6638,11 @@ export interface operations {
         };
         responses: {
             200: components["responses"]["DecisionRecorded"];
+            400: components["responses"]["BadRequest"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["GuardrailRejected"];
         };
     };
     diffArchitectureVersions: {
@@ -6561,15 +6658,16 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Element and relationship changes */
+            /** @description What changed from the version in "against" to this one */
             200: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": Record<string, never>;
+                    "application/json": components["schemas"]["ArchitectureDiff"];
                 };
             };
+            404: components["responses"]["NotFound"];
         };
     };
     listScopeDecisions: {

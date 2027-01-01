@@ -41,7 +41,7 @@ Spring Boot 3 / Java 21, Spring Modulith-style modules. Modules communicate thro
 | assessment-lifecycle | Assessment versions, lifecycle state machine, graph start/resume, OBO minting | `LifecycleService`, `RunCoordinator` | `assessment.state_changed` | assessment, assessment_version, chat_message |
 | transition | **Guarded status writes** for all seven dimensions (§3) | `TransitionService.propose(…)` | `requirement.status_changed` | requirement_status (+history) |
 | compliance-guardrails | Deterministic guard checks invoked by transition | `GuardrailEngine.evaluate(proposal)` | — | — |
-| architecture-model | Architecture versions, components, flows, facts, diff | `ArchitectureService` | `architecture.changed` | architecture_*, customer_fact |
+| architecture-model (code: `architecture`) | Architecture versions, components, flows, diff; facts are in `discovery` | `ArchitectureService` | — | architecture_* |
 | compliance-intelligence | Scope and applicability decisions, rule invocation | `ScopeService`, `ApplicabilityService` | — | scope_decision, applicability_decision |
 | coverage | Deterministic enumeration and coverage counters | `CoverageService.compute(assessmentVersion)` | `coverage.changed` | (projections) |
 | pack-registry | Pack install, verification, lifecycle, advisories, entitlement checks | `PackRegistry` | `pack.published`, `pack.advisory_raised` | pack_*, requirement, testing_procedure |

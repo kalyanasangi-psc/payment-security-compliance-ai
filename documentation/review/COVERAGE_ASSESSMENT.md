@@ -12,13 +12,13 @@
 
 - **The product works from start to end on one computer, with invented standards.** `make local-check` passed on this version with 233 checks.
 - **It cannot be sold yet.** Three things are missing: real standards, a hosted installation, and several functions a pilot customer needs.
-- **Of the 193 functional requirements, 82 are met locally, 88 partly, 21 not at all.** One needs AWS and one is blocked by usage rights.
+- **Of the 193 functional requirements, 83 are met locally, 90 partly, 18 not at all.** One needs AWS and one is blocked by usage rights.
 - **The real AI judged 45 of 45 invented examples correctly** and followed none of 6 hidden instructions. The examples are short and our own. Qualified reviewers have not checked them, so this does not release the AI.
 - **What is left is about 92–146 pull requests.** That is about 270–440 hours at the pace so far, without waiting times. Licences, reviewers, AWS and independent tests set the calendar, not the programming.
 
 | | Met locally | Partly | Not built | Not measured | Needs AWS | Blocked outside | Total |
 |---|---|---|---|---|---|---|---|
-| Functional requirements | 82 | 88 | 21 | — | 1 | 1 | 193 |
+| Functional requirements | 83 | 90 | 18 | — | 1 | 1 | 193 |
 | Non-functional requirements | 9 | 33 | 7 | 17 | 3 | 4 | 73 |
 | Release gates | 5 | 11 | 1 | 1 | 1 | 9 | 28 |
 
@@ -29,7 +29,7 @@
 | Part | Met locally | Partly | Not built or blocked |
 |---|---|---|---|
 | 1 Vision, 2 Standard packs, 3 Architecture | 13 | 8 | 0 |
-| 4 Core engines | 14 | 20 | 7 |
+| 4 Core engines | 15 | 22 | 4 |
 | 5 AI workflow | 13 | 12 | 1 |
 | 6 Knowledge and rules | 14 | 8 | 0 |
 | 7 Evidence collection | 3 | 6 | 5 |
@@ -125,7 +125,7 @@ The virus scanner, text recognition, the PDF and Office reader, the search, Post
 | **A3** | Real AI model: judgement and second opinion are **measured, targets reached**. Left: chat, scope and applicability suggestions, long documents, answer times, cost of a whole assessment | 1 | Your OK for the cost; one run of the present examples costs about $2.50 | NFR-AIQ-02, NFR-AIQ-04, NFR-AIQ-06, NFR-AIQ-09, NFR-AIQ-13, NFR-PERF-04 |
 | **A4** | Fix what the acceptance test finds | 1–2 | Your acceptance test | — |
 | **A5** | **Done.** Full data protection rules for file names, AI texts and reasons in Core; regular anchoring of the audit in the local product; the web check must look at the values of the script and frame headers, and at broken connections; the older messages about a refused pack repeat values of the pack in the operator audit (those of the scope categories no longer do) | 1 | — | ING-04 |
-| **A6** | Left from A5, none of it blocking (all low): a loosely worded PIN in the assistant's own messages; no checksum of an AI tool call refused for prohibited data; findings of a scanner cleaned a second time in Core; a security test that ends incomplete keeps the findings it already has; the web check knows endings of two parts such as `co.uk`; the unreliable `SchedulerSeparationTest`; the output of a failed leakage gate shows log lines (synthetic values only); a port clash in the Core tests (62 tests of four classes met another program on the port of our pipeline listener in one overloaded local run on 2026-12-31, green on repeat; `CollectionTest` failed that way once before) | 1 | — | ING-04, TEST-12 |
+| **A6** | Left from A5, none of it blocking (all low): a loosely worded PIN in the assistant's own messages; no checksum of an AI tool call refused for prohibited data; findings of a scanner cleaned a second time in Core; a security test that ends incomplete keeps the findings it already has; the web check knows endings of two parts such as `co.uk`; the unreliable `SchedulerSeparationTest`; the output of a failed leakage gate shows log lines (synthetic values only); a port clash in the Core tests (62 tests of four classes met another program on the port of our pipeline listener in one overloaded local run on 2026-12-31, green on repeat; `CollectionTest` failed that way once before); no limit on the size of a JSON request on the customer listener, and architecture versions are in no storage quota (at most 100 a day per environment); a part that a person entered has the source `customer_confirmation`, because the published format has no kind for "entered" (a change of the format needs approval) | 1 | — | ING-04, TEST-12 |
 
 ### B. Before a pilot, no AWS needed — 25–37 pull requests, about 75–111 h
 

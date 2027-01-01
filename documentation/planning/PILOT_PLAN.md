@@ -36,9 +36,9 @@ About 3 hours of Claude Code's time per pull request. At most two streams at a t
 
 | # | P1 is finished when | State |
 |---|---|---|
-| 1 | All element types, relations, data flows and boundaries can be recorded, each with its source | Open |
-| 2 | A confirmed version and its profile never change; an edit makes a new version | Open |
-| 3 | Two versions can be compared; the comparison names the affected scope decisions and requirements | Open |
+| 1 | All element types, relations, data flows and boundaries can be recorded, each with its source | In Core; screen missing |
+| 2 | A confirmed version and its profile never change; an edit makes a new version | Versions yes; profile missing |
+| 3 | Two versions can be compared; the comparison names the affected scope decisions and requirements | Comparison yes; scope decisions and requirements missing |
 | 4 | After a change, affected decisions must be confirmed again before the assessment goes on | Open |
 | 5 | The diagram is drawn from the model, can be edited, and exports as SVG, PNG and Mermaid | Open |
 | 6 | Scope review cannot end while a component has no decision | Open |
