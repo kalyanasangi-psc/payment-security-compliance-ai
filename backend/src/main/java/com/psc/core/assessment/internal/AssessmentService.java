@@ -92,6 +92,15 @@ class AssessmentService {
           "reporting",
           "final_review");
 
+  /** As {@code getArchitectureVersion}. */
+  private static final Set<Role> READS_ARCHITECTURE =
+      Set.of(
+          Role.COMPLIANCE_MANAGER,
+          Role.SECURITY_MANAGER,
+          Role.PRODUCT_OWNER,
+          Role.INTERNAL_ASSESSOR,
+          Role.EXTERNAL_ASSESSOR);
+
   private static final Set<String> BEFORE_PROFILE =
       Set.of("created", "discovery", "profile_confirmation");
 
@@ -424,7 +433,13 @@ class AssessmentService {
     live.stream()
         .filter(s -> "in".equals(s.decision()))
         .forEach(s -> inScope.add(s.componentRef()));
-    return new Surroundings(profiles.components(versionId), inScope, profiles.attached(versionId));
+    // Who may not read the architecture does not learn from it here either.
+    return new Surroundings(
+        TenantContextHolder.require().hasAnyRole(READS_ARCHITECTURE)
+            ? profiles.components(versionId)
+            : Map.of(),
+        inScope,
+        profiles.attached(versionId));
   }
 
   // ---------- Profile (FR-ARCH-05, FR-ARCH-06, FR-CONT-03) ----------
@@ -520,15 +535,37 @@ class AssessmentService {
                   "The architecture or the facts changed since this was asked. Go back to discovery"
                       + " and submit the profile again")));
     }
-    profiles.fix(row, by);
+    Profiles.Impact fixed = profiles.fix(row, by);
+    if (!fixed
+        .latest()
+        .architectureVersionId()
+        .toString()
+        .equals(task.payload().path("architecture").asString())) {
+      // Somebody confirmed a newer one in this very moment.
+      throw ApiException.conflict(
+          "ARCHITECTURE_OUTDATED", "A newer architecture version is confirmed by now");
+    }
   }
 
   /** Attaches accepted evidence to a decision that leaves a component out (FR-SCOPE-02). */
   @Transactional(propagation = Propagation.MANDATORY)
   Map<String, Object> addScopeEvidence(UUID assessmentId, UUID decisionId, List<UUID> evidenceIds) {
+    Map<String, Object> view = attachEvidence(assessmentId, decisionId, evidenceIds);
+    // Whoever has the approval open did not see this evidence.
+    store
+        .current(assessmentId)
+        .ifPresent(
+            v -> reviews.renew(v.versionId(), ReviewKind.SCOPE_APPROVAL, decisionId.toString()));
+    return view;
+  }
+
+  private Map<String, Object> attachEvidence(
+      UUID assessmentId, UUID decisionId, List<UUID> evidenceIds) {
     UUID me = TenantContextHolder.require().userId().orElseThrow(ApiException::unauthorized);
-    VersionRow row = visible(assessmentId);
-    if (store.lockVersionShared(row.versionId())) {
+    visible(assessmentId);
+    // Against decisions about the same exclusion, which take the shared lock.
+    VersionRow row = store.lockCurrent(assessmentId).orElseThrow(ApiException::notFound);
+    if (row.immutable()) {
       throw ApiException.conflict("VERSION_IMMUTABLE", "The assessment version is closed");
     }
     List<ScopeRow> live = store.liveScopeDecisions(row.versionId());
@@ -774,7 +811,7 @@ class AssessmentService {
         proposeScope(assessmentId, componentRef, category, decision, justification, null, "[]");
     return evidenceIds.isEmpty()
         ? made
-        : addScopeEvidence(
+        : attachEvidence(
             assessmentId, UUID.fromString((String) made.get("scopeDecisionId")), evidenceIds);
   }
 
@@ -826,14 +863,21 @@ class AssessmentService {
 
   /**
    * Who may not approve a scope decision or confirm it again (G15): whoever proposed it, recorded
-   * facts that scope rules can use for its component, or attached or contributed its evidence.
+   * facts that scope rules can use for its component, recorded or confirmed what the architecture
+   * says of it, or attached or contributed its evidence.
    */
   @Transactional(propagation = Propagation.MANDATORY)
   Set<UUID> conflicted(ReviewTasks.Task task) {
     if (task.kind() == ReviewKind.CHANGE_CONFIRMATION
         && Profiles.REQUIREMENT.equals(task.subjectType())) {
-      return statuses.conflicted(
-          task.versionId(), task.subjectRef(), task.payload().path("dimension").asString());
+      Set<UUID> people =
+          new java.util.HashSet<>(
+              statuses.conflicted(
+                  task.versionId(),
+                  task.subjectRef(),
+                  task.payload().path("dimension").asString()));
+      people.addAll(askers(task));
+      return people;
     }
     if (!Profiles.SCOPE_DECISION.equals(task.subjectType())) {
       return Set.of();
@@ -845,18 +889,22 @@ class AssessmentService {
               new java.util.HashSet<>(
                   customer.componentDeclarants(task.versionId(), s.componentRef()));
           people.addAll(customer.environmentDeclarants(task.versionId()));
+          people.addAll(profiles.authors(task.versionId(), task.payload(), s.componentRef()));
+          people.addAll(askers(task));
           people.add(s.proposedBy());
           for (ProfileStore.Attached a : profiles.attached(task.versionId())) {
             if (a.decisionId().equals(s.id())) {
               people.add(a.addedBy());
-              if (a.contributedBy() != null) {
-                people.add(a.contributedBy());
-              }
+              people.addAll(a.contributedBy());
             }
           }
           return people;
         })
         .orElse(Set.of());
+  }
+
+  private static List<UUID> askers(ReviewTasks.Task task) {
+    return texts(task, "askedBy").stream().map(UUID::fromString).toList();
   }
 
   /** An exclusion is confirmed again only with evidence that still counts. */

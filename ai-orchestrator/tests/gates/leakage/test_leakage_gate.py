@@ -154,7 +154,7 @@ def test_leakage_gate(setting: Setting, postgres: Postgres) -> None:
     report = run_gate(setting, postgres)
     REPORT.parent.mkdir(parents=True, exist_ok=True)
     REPORT.write_text(json.dumps(report, indent=2, sort_keys=True), encoding="utf-8")
-    assert report["controlsOk"], report["positiveControls"]
+    assert report["controlsOk"], json.dumps(report["positiveControls"])
     assert all(v == 0 for v in report["results"].values()), (report["results"], report["found"])
     assert report["passed"]
 
@@ -318,6 +318,7 @@ def run_gate(
         },
         "positiveControls": {
             "ownCanariesSeenInOwnPayloads": sorted(own_seen),
+            "ownCanariesMissing": sorted(set(all_canaries).difference(metadata_canaries, own_seen)),
             "corpusEvidenceBlocksSent": corpus_blocks,
             "corpusEvidenceBlocksWithheldOrRedacted": filtered_blocks,
             "plantedCanaryFoundByPlaintextScan": control_found,

@@ -35,7 +35,7 @@ INSTRUCTIONS: dict[str, str] = {
 # SHA-256 of each pinned prompt file. A prompt that does not match stops the service at start-up: a
 # prompt change is a reviewed release that updates this table (and its regression evidence).
 PINNED_DIGESTS: dict[str, str] = {
-    "instructions/discovery_task@1.1.0": "e04ccc9b4d19c69867b4d191d018c9e264b1380a78d7a1d54d84f524904340d9",
+    "instructions/discovery_task@1.1.0": "d0e868beb1cbcbabaed98cd1947e8df5a8fb7d10fc10957180d782dfc151bdaf",
     "instructions/draft_finding_task@2.1.0": (
         "d8851d2ae0d5e8ded33756aec87db2a61e30157e5fd478a5315e4afd3189e86c"
     ),

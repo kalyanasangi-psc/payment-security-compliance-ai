@@ -7,6 +7,7 @@ import com.psc.core.shared.web.ApiException;
 import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import org.springframework.dao.DataAccessException;
 import org.springframework.http.HttpStatus;
@@ -24,6 +25,8 @@ public class ProfileStore {
   /**
    * Evidence attached to an exclusion.
    *
+   * @param contributedBy everybody who had a part in the evidence (V39), or let that of a linked
+   *     assessment count here
    * @param counts accepted for this assessment version and not replaced by a newer file
    */
   public record Attached(
@@ -31,8 +34,13 @@ public class ProfileStore {
       UUID evidenceId,
       String fileName,
       UUID addedBy,
-      UUID contributedBy,
-      boolean counts) {}
+      Set<UUID> contributedBy,
+      boolean counts) {
+
+    public Attached {
+      contributedBy = Set.copyOf(contributedBy);
+    }
+  }
 
   private final TenantJdbc jdbc;
   private final JsonMapper json;
@@ -52,22 +60,34 @@ public class ProfileStore {
   }
 
   public void insert(UUID versionId, UUID architectureId, JsonNode facts, UUID by) {
-    jdbc.sql(
-            "INSERT INTO assessment_profile (id, tenant_id, version_id, architecture_id, facts,"
-                + " recorded_by) VALUES (:id, :t, :v, :a, CAST(:f AS jsonb), :u)")
-        .param("id", UUID.randomUUID())
-        .param("t", TenantContextHolder.require().tenantId())
-        .param("v", versionId)
-        .param("a", architectureId)
-        .param("f", json.writeValueAsString(facts))
-        .param("u", by)
-        .update();
+    try {
+      jdbc.sql(
+              "INSERT INTO assessment_profile (id, tenant_id, version_id, architecture_id, facts,"
+                  + " recorded_by) VALUES (:id, :t, :v, :a, CAST(:f AS jsonb), :u)")
+          .param("id", UUID.randomUUID())
+          .param("t", TenantContextHolder.require().tenantId())
+          .param("v", versionId)
+          .param("a", architectureId)
+          .param("f", json.writeValueAsString(facts))
+          .param("u", by)
+          .update();
+    } catch (DataAccessException e) {
+      if (DatabaseRefusals.reason(e).filter("profile_architecture"::equals).isPresent()) {
+        throw ApiException.conflict(
+            "ARCHITECTURE_OUTDATED", "A newer architecture version is confirmed by now");
+      }
+      throw e;
+    }
   }
 
-  /** Attaches the present versions of accepted evidence; anything else is refused. */
-  public void attach(UUID versionId, UUID decisionId, Collection<UUID> evidenceIds, UUID by) {
+  /**
+   * Attaches the present versions of accepted evidence; anything else is refused.
+   *
+   * @return how many were not attached before
+   */
+  public int attach(UUID versionId, UUID decisionId, Collection<UUID> evidenceIds, UUID by) {
     try {
-      int found =
+      int[] counts =
           jdbc.sql(
                   "WITH wanted AS (SELECT DISTINCT r.tenant_id, v.id FROM evidence_record r"
                       + " JOIN evidence_version v ON v.tenant_id = r.tenant_id"
@@ -79,16 +99,17 @@ public class ProfileStore {
                       + " scope_decision_id, evidence_version_id, version_id, added_by)"
                       + " SELECT tenant_id, :d, id, :v, :u FROM wanted"
                       + " ON CONFLICT DO NOTHING RETURNING 1)"
-                      + " SELECT (SELECT count(*) FROM wanted) FROM (SELECT count(*) FROM added) a")
+                      + " SELECT (SELECT count(*) FROM wanted), (SELECT count(*) FROM added)")
               .param("v", versionId)
               .param("e", evidenceIds.toArray(UUID[]::new))
               .param("d", decisionId)
               .param("u", by)
-              .query(Integer.class)
+              .query((rs, n) -> new int[] {rs.getInt(1), rs.getInt(2)})
               .single();
-      if (found != evidenceIds.size()) {
+      if (counts[0] != evidenceIds.size()) {
         throw unusable();
       }
+      return counts[1];
     } catch (DataAccessException e) {
       if (DatabaseRefusals.reason(e).filter("scope_evidence"::equals).isPresent()) {
         throw unusable();
@@ -99,7 +120,14 @@ public class ProfileStore {
 
   public List<Attached> attached(UUID versionId) {
     return jdbc.sql(
-            "SELECT x.scope_decision_id, v.evidence_id, u.file_name, x.added_by, v.collected_by,"
+            "SELECT x.scope_decision_id, v.evidence_id, u.file_name, x.added_by,"
+                + " ARRAY(SELECT DISTINCT m.user_id FROM membership m"
+                + "   WHERE m.tenant_id = x.tenant_id"
+                + "   AND contributed_evidence(x.tenant_id, x.evidence_version_id, m.user_id)"
+                + "   UNION SELECT s.decided_by FROM evidence_share s"
+                + "   WHERE s.tenant_id = x.tenant_id AND s.version_id = x.version_id"
+                + "   AND s.evidence_version_id = x.evidence_version_id"
+                + "   AND s.decided_by IS NOT NULL),"
                 + " scope_evidence_counts(x.tenant_id, x.version_id, x.evidence_version_id)"
                 + " FROM scope_decision_evidence x"
                 + " JOIN evidence_version v ON v.tenant_id = x.tenant_id"
@@ -113,7 +141,7 @@ public class ProfileStore {
                 rs.getObject(2, UUID.class),
                 rs.getString(3),
                 rs.getObject(4, UUID.class),
-                rs.getObject(5, UUID.class),
+                Set.of((UUID[]) rs.getArray(5).getArray()),
                 rs.getBoolean(6)))
         .list();
   }

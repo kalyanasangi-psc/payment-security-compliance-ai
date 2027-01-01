@@ -42,9 +42,11 @@
 | Item | Result |
 |---|---|
 | Change | Confirming the profile fixes the architecture version and the facts of an assessment. Scope review ends only when every component has a decision. An exclusion needs accepted evidence, and nobody who brought it may approve it |
-| After a change | The assessment stops. `Scope` shows which decisions and requirements are concerned; once the change is taken over, a second person confirms each of them (new kind of review `change_confirmation`) |
+| After a change | The assessment stops. `Scope` shows which decisions and requirements are concerned; once the change is taken over, a second person confirms each of them (new kind of review `change_confirmation`). That also holds for conclusions nobody accepted yet. What was refused stays refused |
+| Who may not decide | Whoever contributed to the evidence, drew or confirmed the architecture it rests on, or asked the question. A reviewer whose page is older than new evidence or a change must look again |
 | Database | V46: two tables that only grow; the approval of an exclusion without evidence is refused there too |
-| Earlier assessments | Go on without a fixed architecture until somebody confirms one. Exclusions approved without evidence need some before scope review ends and before completion |
+| Security review | 0 critical, 1 high (changed conclusions without an acceptance were not asked about again), 7 medium, 5 low: fixed except three small ones in the backlog (A6) |
+| Earlier assessments | Stop at the next step until somebody takes over a confirmed architecture under `Scope`; their exclusions and not-applicable decisions are then confirmed again. Exclusions approved without evidence need some before scope review ends and before completion |
 | Going live | The earlier program runs with V46 but can approve no exclusion |
 
 ### P1, part 2: lifecycle and scope through the transition service (Z7)
@@ -55,6 +57,19 @@
 | Database | V45: the program's user can no longer write the state, its history or a scope decision. Four functions do, and check the step, its conditions, the person and the review once more |
 | Tests | `GuardedLifecycleTest` (4): all 361 pairs of states agree between program and database; direct writes, missing conditions, a foreign person, an undecided review and another company are refused |
 | Going live | Start the new program right after V45; the earlier one can then read but not change these |
+
+### P2, part 1: the evidence plan
+
+| Item | Result |
+|---|---|
+| Change | When planning begins, Core makes one entry per requirement, testing procedure and evidence definition of the pinned standard, by fixed rules and without the AI: 12 attributes, and what the standard does not say is "unknown". A person names owner and component |
+| Applicability | Conditional and undetermined requirements are planned too. Approving "not applicable" cancels the entries in the same step |
+| Missing | A missing or changed entry, or a requirement without a record, is named and blocks collection and completion |
+| Database | V44: two tables; what the standard says never changes, and entries are cancelled only while the requirement does not apply |
+| Security review | No finding above low; 7 low and 2 notes fixed |
+| Limits | No screen yet. Members limited to single assessments cannot read the plan. Headings of the catalogue have no entries |
+| Tests | `EvidencePlanTest`, `SchemaGuardTest`, `PackValidatorTest` |
+| Going live | The earlier program runs with V44 but does not keep the plan; an older assessment gets its plan with its next step |
 
 ### P1, part 1: the model of a customer's environment
 

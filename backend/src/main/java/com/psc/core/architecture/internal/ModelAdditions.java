@@ -22,6 +22,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
+import java.util.function.Predicate;
 import java.util.stream.Stream;
 
 /** A model with the parts of a proposal that are neither known nor proposed before. */
@@ -37,12 +38,21 @@ final class ModelAdditions {
 
   private final Set<String> ids = new HashSet<>();
 
-  private ModelAdditions(UUID runId) {
+  private final Predicate<String> allowed;
+
+  private ModelAdditions(UUID runId, Predicate<String> allowed) {
     this.runId = runId;
+    this.allowed = allowed;
   }
 
-  static Model to(Model before, Proposal proposal, List<Model> proposedBefore, UUID runId) {
-    ModelAdditions additions = new ModelAdditions(runId);
+  /** Leaves out what does not fit by itself, so that one bad part does not take the others away. */
+  static Model to(
+      Model before,
+      Proposal proposal,
+      List<Model> proposedBefore,
+      UUID runId,
+      Predicate<String> allowed) {
+    ModelAdditions additions = new ModelAdditions(runId, allowed);
     for (Model model : proposedBefore) {
       additions.remember(model);
     }
@@ -54,7 +64,11 @@ final class ModelAdditions {
   private Model add(Model before, Proposal p) {
     List<Element> elements = new ArrayList<>(before.elements());
     for (Component c : p.components()) {
-      if (known.add(element(c.name()))) {
+      if (elements.size() < ModelChecks.MAX_ELEMENTS
+          && ModelChecks.fits(c.name(), c.version())
+          && allowed.test(c.name())
+          && (c.version() == null || allowed.test(c.version()))
+          && known.add(element(c.name()))) {
         String id = nextId("c");
         byName.put(lower(c.name()), id);
         elements.add(new Element(id, c.type(), c.name(), c.version(), facts(c.readIn())));
@@ -64,20 +78,27 @@ final class ModelAdditions {
     for (Connection c : p.connections()) {
       String from = byName.get(lower(c.from()));
       String to = byName.get(lower(c.to()));
-      if (from != null && to != null && !from.equals(to) && known.add(connection(c))) {
+      if (relationships.size() < ModelChecks.MAX_RELATIONSHIPS
+          && from != null
+          && to != null
+          && !from.equals(to)
+          && known.add(connection(c))) {
         relationships.add(new Relationship(nextId("r"), from, to, c.type(), facts(c.readIn())));
       }
     }
     List<DataFlow> flows = new ArrayList<>(before.dataFlows());
     for (Flow f : p.flows()) {
       List<String> path = f.path().stream().map(n -> byName.get(lower(n))).toList();
-      if (path.stream().allMatch(Objects::nonNull)
+      if (flows.size() < ModelChecks.MAX_FLOWS
+          && ModelChecks.leads(path)
           && known.add(flow(f.kind(), f.dataTypes(), f.path().stream()))) {
         flows.add(
             new DataFlow(
                 nextId("f"),
                 f.kind(),
-                f.dataTypes().stream().distinct().toList(),
+                // In the order in which a person's editor sends them, so that it stays the same
+                // part.
+                f.dataTypes().stream().distinct().sorted().toList(),
                 path,
                 facts(f.readIn())));
       }
@@ -86,8 +107,14 @@ final class ModelAdditions {
     for (Boundary b : p.boundaries()) {
       List<String> members =
           b.members().stream().map(n -> byName.get(lower(n))).distinct().toList();
-      if (members.stream().allMatch(Objects::nonNull) && known.add(boundary(b.name()))) {
-        boundaries.add(new TrustBoundary(nextId("b"), b.name(), members, facts(b.readIn())));
+      if (boundaries.size() < ModelChecks.MAX_BOUNDARIES
+          && ModelChecks.fits(b.name(), null)
+          && allowed.test(b.name())
+          && members.stream().allMatch(Objects::nonNull)
+          && known.add(boundary(b.name()))) {
+        boundaries.add(
+            new TrustBoundary(
+                nextId("b"), b.name(), members.stream().sorted().toList(), facts(b.readIn())));
       }
     }
     return new Model(elements, relationships, flows, boundaries);
@@ -134,15 +161,12 @@ final class ModelAdditions {
   }
 
   private String nextId(String prefix) {
-    int highest =
-        ids.stream()
-            .filter(id -> id.startsWith(prefix + "-"))
-            .mapToInt(id -> Integer.parseInt(id.substring(prefix.length() + 1)))
-            .max()
-            .orElse(0);
-    String id = prefix + "-" + (highest + 1);
-    ids.add(id);
-    return id;
+    // The lowest free one: the highest may be as high as an id can be.
+    int n = 1;
+    while (!ids.add(prefix + "-" + n)) {
+      n++;
+    }
+    return prefix + "-" + n;
   }
 
   private List<Fact> facts(ReadIn readIn) {

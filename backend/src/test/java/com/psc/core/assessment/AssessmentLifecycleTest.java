@@ -87,6 +87,7 @@ class AssessmentLifecycleTest extends IntegrationTest {
     assertThat(
             decide(world.assessor, exclusion.path("reviewId").asString(), "approve").statusCode())
         .isEqualTo(200);
+    AssessmentWorld.created(scope(m, id, AssessmentWorld.COMPONENT, "in", "It stores the data"));
     move(m, id, "applicability");
     return id;
   }

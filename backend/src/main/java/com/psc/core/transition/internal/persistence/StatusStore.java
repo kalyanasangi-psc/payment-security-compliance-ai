@@ -572,7 +572,7 @@ public class StatusStore {
         .list();
   }
 
-  /** What people decided: not applicable, or an accepted conclusion. */
+  /** What stands: not applicable, or a conclusion, whether or not a second person accepted it. */
   public List<com.psc.core.transition.RequirementStatuses.Decided> decided(UUID versionId) {
     return jdbc.sql(
             "SELECT requirement_id, CASE WHEN applicability = 'not_applicable' THEN 'applicability'"
@@ -582,7 +582,8 @@ public class StatusStore {
                 + " AND p.requirement_id = s.requirement_id AND p.dimension = CASE WHEN"
                 + " applicability = 'not_applicable' THEN 'applicability' ELSE 'finding' END))"
                 + " AS changed_at FROM requirement_status s WHERE version_id = :v"
-                + " AND (applicability = 'not_applicable' OR accepted_by IS NOT NULL)"
+                + " AND (applicability = 'not_applicable' OR finding NOT IN ('not_assessed',"
+                + " 'assessment_in_progress', 'not_applicable'))"
                 + " ORDER BY ordinal")
         .param("v", versionId)
         .query(com.psc.core.transition.RequirementStatuses.Decided.class)

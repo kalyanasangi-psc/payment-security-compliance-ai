@@ -43,6 +43,9 @@ public interface EvidenceRecords {
    */
   List<Integer> locate(UUID evidenceId, UUID assessmentId, List<String> quotes);
 
+  /** Whether a version of the record serves a requirement of this assessment version. */
+  boolean maps(UUID evidenceId, UUID versionId);
+
   /** The id of the current version of a record of the assessment; 404 for anything else. */
   UUID currentVersion(UUID evidenceId, UUID assessmentId);
 

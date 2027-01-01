@@ -31,16 +31,39 @@ function modelOf(stored: Stored): Model {
 const stateOf = (v: Version) =>
   v.decision ? label(v.decision.decision === "confirm" ? "confirmed" : "rejected") : "Not confirmed yet";
 
+interface Read {
+  text: string;
+  facts: { label: string; sources: { kind: string; ref: string }[] }[] | undefined;
+}
+
 /** What the AI read in the chat or in evidence, by name. */
-function proposedParts(s: Stored): string[] {
+function proposedParts(s: Stored): Read[] {
   const name = (id: string) => s.elements.find((e) => e.elementId === id)?.name ?? id;
   const inferred = (p: { facts?: { label: string }[] }) => p.facts?.some((f) => f.label === "ai_inference");
   return [
-    ...s.elements.filter(inferred).map((e) => `${e.name} (${label(e.type)})`),
-    ...s.relationships.filter(inferred).map((r) => `${name(r.from)} ${CONNECTIONS[r.type]} ${name(r.to)}`),
-    ...s.dataFlows.filter(inferred).map((f) => `${f.path.map(name).join(" → ")}: ${f.dataTypes.map(label).join(", ")}`),
-    ...s.trustBoundaries.filter(inferred).map((b) => `${b.name}: ${b.members.map(name).join(", ")}`),
+    ...s.elements.filter(inferred).map((e) => ({ text: `${e.name} (${label(e.type)}${e.componentVersion ? `, version ${e.componentVersion}` : ""})`, facts: e.facts })),
+    ...s.relationships.filter(inferred).map((r) => ({ text: `${name(r.from)} ${CONNECTIONS[r.type]} ${name(r.to)}`, facts: r.facts })),
+    ...s.dataFlows.filter(inferred).map((f) => ({ text: `${f.path.map(name).join(" → ")}: ${f.dataTypes.map(label).join(", ")}`, facts: f.facts })),
+    ...s.trustBoundaries.filter(inferred).map((b) => ({ text: `${b.name}: ${b.members.map(name).join(", ")}`, facts: b.facts })),
   ];
+}
+
+/** Where the AI read a part. Only for what this version proposed: an earlier run may be of another assessment. */
+function Where({ of, version }: { of: Read; version: Version }) {
+  const organization = encodeId(useParams().organizationId);
+  const sources = of.facts?.flatMap((f) => f.sources) ?? [];
+  const source = sources.find((s) => s.kind === "chat_message" || s.kind === "evidence_record");
+  if (!source || !version.proposal || !sources.some((s) => s.ref === version.proposal?.agentRunId)) return null;
+  const assessment = `/organizations/${organization}/assessments/${encodeId(version.proposal.assessmentId)}`;
+  return source.kind === "chat_message" ? (
+    <Link to={`${assessment}/facts`} aria-label={`The chat where the AI read ${of.text}`}>
+      read in the chat
+    </Link>
+  ) : (
+    <Link to={`${assessment}/evidence/${encodeId(source.ref)}`} aria-label={`The evidence where the AI read ${of.text}`}>
+      read in this evidence
+    </Link>
+  );
 }
 
 /** The systems of an environment: every version, as diagrams and as lists that can be changed. */
@@ -87,7 +110,9 @@ export function Architecture() {
               <One
                 key={shown.architectureVersionId}
                 version={shown}
-                before={all.find((v) => v.versionNo === shown.versionNo - 1)}
+                before={all.find(
+                  (v) => v.versionNo < shown.versionNo && !(v.proposedByAi && v.decision?.decision === "reject"),
+                )}
                 standing={all.find((v) => !(v.proposedByAi && v.decision?.decision === "reject"))}
                 newest={shown === newest}
                 path={path}
@@ -143,9 +168,17 @@ function One({ version: v, before, standing, newest, path, done }: OneProps) {
                 {proposed.length > 0 && (
                   <details open={!v.decision}>
                     <summary>Read by the AI ({proposed.length})</summary>
+                    {!v.decision && (
+                      <p>
+                        The names stand where the AI read them. The kind of each connection and of the data is its own
+                        reading: compare it before you confirm.
+                      </p>
+                    )}
                     <ul>
-                      {proposed.map((text, i) => (
-                        <li key={i}>{text}</li>
+                      {proposed.map((part, i) => (
+                        <li key={i}>
+                          {part.text} <Where of={part} version={shown} />
+                        </li>
                       ))}
                     </ul>
                   </details>

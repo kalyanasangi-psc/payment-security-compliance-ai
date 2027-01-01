@@ -25,15 +25,15 @@ export function Scope() {
   const membership = useMembership();
   const decisions = useLoad<Decision[]>(`/assessments/${id}/scope-decisions`);
   const assessment = useLoad<Summary>(`/assessments/${id}`);
-  const profile = useLoad<Profile>(`/assessments/${id}/profile`);
   const uploads = useAll<Upload>(`/assessments/${id}/evidence-uploads`);
   const [again, setAgain] = useState<Decision>();
   const [supporting, setSupporting] = useState<Decision>();
   // Kept here: the list and the form start afresh after every decision.
   const [saved, setSaved] = useState("");
+  const [round, setRound] = useState(0);
   const form = useRef<HTMLDivElement>(null);
   const open = assessment.status === "ready" && ["scoping", "scope_review"].includes(assessment.data.lifecycleState);
-  // An assessment from before architectures were recorded has passed these without one.
+  // An assessment from before architectures were recorded passed these without one; it gets one here.
   const fixed =
     assessment.status === "ready" && !["created", "discovery", "profile_confirmation"].includes(assessment.data.lifecycleState);
   const supports =
@@ -47,7 +47,7 @@ export function Scope() {
     setAgain(undefined);
     setSupporting(undefined);
     if (decisions.status === "ready") decisions.reload();
-    profile.reload();
+    setRound((n) => n + 1);
   };
   return (
     <>
@@ -61,7 +61,7 @@ export function Scope() {
       )}
       {assessment.status === "failed" && <Failure error={assessment.error} retry={assessment.reload} />}
       <p role="status">{saved}</p>
-      <Load of={profile}>{(p) => <Foundation id={id} profile={p} fixed={fixed} done={reload} />}</Load>
+      {may(membership, "getAssessmentProfile") && <Basis key={round} id={id} fixed={fixed} done={reload} />}
       <Load of={decisions}>
         {(all) => (
           <>
@@ -175,6 +175,11 @@ export function Scope() {
       </Load>
     </>
   );
+}
+
+function Basis({ id, ...rest }: Omit<FoundationProps, "profile">) {
+  const profile = useLoad<Profile>(`/assessments/${id}/profile`);
+  return <Load of={profile}>{(p) => <Foundation id={id} profile={p} {...rest} />}</Load>;
 }
 
 type FoundationProps = { id: string; profile: Profile; fixed: boolean; done: (text: string) => void };

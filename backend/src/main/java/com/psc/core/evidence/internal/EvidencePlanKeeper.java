@@ -10,12 +10,15 @@ import com.psc.core.evidence.internal.persistence.EvidencePlanStore.Planned;
 import com.psc.core.packregistry.PackCatalogue;
 import com.psc.core.packregistry.PackCatalogue.EvidenceDefinition;
 import com.psc.core.transition.EvidencePlans;
+import java.util.ArrayList;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import java.util.stream.Collectors;
+import java.util.stream.Stream;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
@@ -44,7 +47,7 @@ class EvidencePlanKeeper implements EvidencePlans {
 
   private static final String NOT_APPLICABLE = "not_applicable";
 
-  /** How many requirements the audit trail names. */
+  /** How many ids the audit trail names. */
   private static final int NAMED = 20;
 
   private final EvidencePlanStore store;
@@ -74,8 +77,11 @@ class EvidencePlanKeeper implements EvidencePlans {
       // Waits for somebody who plans the same version right now; what follows then sees their rows.
       store.start(versionId);
     }
+    // One at a time, so that nobody plans by an applicability that another is just changing.
+    store.lockPlan(versionId);
     Map<String, String> applicability = store.applicability(versionId);
-    Set<Key> stored = keys(store.entries(versionId));
+    Set<Key> stored =
+        store.entries(versionId).stream().map(e -> key(e.entry())).collect(Collectors.toSet());
     List<PlannedEvidence> missing =
         expected(version).stream()
             .filter(p -> !stored.contains(p.key()))
@@ -96,8 +102,11 @@ class EvidencePlanKeeper implements EvidencePlans {
         versionId.toString(),
         Map.of(
             "added", Integer.toString(added),
-            "cancelled", requirements(changed, "cancelled"),
-            "restored", requirements(changed, "planned")));
+            // Also what was missing by an error and is now repaired.
+            "addedFor",
+                named(added == 0 ? List.of() : missing.stream().map(p -> p.key().label()).toList()),
+            "cancelled", named(requirements(changed, "cancelled")),
+            "restored", named(requirements(changed, "planned"))));
   }
 
   @Override
@@ -106,13 +115,27 @@ class EvidencePlanKeeper implements EvidencePlans {
       return List.of();
     }
     Map<String, String> applicability = store.applicability(versionId);
-    Set<Key> planned =
-        keys(store.entries(versionId).stream().filter(e -> "planned".equals(e.state())).toList());
-    // Compared with the catalogue, so that a requirement without a status counts as missing too.
-    return expected(store.version(versionId)).stream()
-        .map(PlannedEvidence::key)
+    EvidencePlanStore.Version version = store.version(versionId);
+    String standard = standard(version);
+    // Compared with the catalogue, so that a requirement without a status counts as missing too,
+    // and as a whole, so that an entry which says something else than the pack is none.
+    Map<Key, NewEntry> expected = new LinkedHashMap<>();
+    expected(version).forEach(p -> expected.put(p.key(), entry(p, standard)));
+    Set<NewEntry> planned = new HashSet<>();
+    List<Key> wrong = new ArrayList<>();
+    for (Planned e : store.entries(versionId)) {
+      if (!e.entry().equals(expected.get(key(e.entry())))) {
+        wrong.add(key(e.entry()));
+      } else if ("planned".equals(e.state())) {
+        planned.add(e.entry());
+      }
+    }
+    return Stream.concat(
+            expected.entrySet().stream()
+                .filter(e -> !planned.contains(e.getValue()))
+                .map(Map.Entry::getKey),
+            wrong.stream())
         .filter(k -> !NOT_APPLICABLE.equals(applicability.get(k.requirementId())))
-        .filter(k -> !planned.contains(k))
         .map(Key::label)
         .distinct()
         .toList();
@@ -126,9 +149,13 @@ class EvidencePlanKeeper implements EvidencePlans {
 
   private int add(
       UUID versionId, EvidencePlanStore.Version version, List<PlannedEvidence> missing) {
-    PackCatalogue.ReportBasis basis = catalogue.reportBasis(version.packVersionId());
-    String standard = text((basis.standardName() + " " + basis.standardVersion()).strip());
+    String standard = standard(version);
     return store.insert(versionId, missing.stream().map(p -> entry(p, standard)).toList());
+  }
+
+  private String standard(EvidencePlanStore.Version version) {
+    PackCatalogue.ReportBasis basis = catalogue.reportBasis(version.packVersionId());
+    return text((basis.standardName() + " " + basis.standardVersion()).strip());
   }
 
   private static NewEntry entry(PlannedEvidence p, String standard) {
@@ -154,20 +181,19 @@ class EvidencePlanKeeper implements EvidencePlans {
     return value == null || value.isBlank() ? null : value;
   }
 
-  private static Set<Key> keys(List<Planned> entries) {
-    return entries.stream()
-        .map(e -> new Key(e.requirementId(), e.procedureId(), e.definitionId()))
-        .collect(Collectors.toCollection(HashSet::new));
+  private static Key key(NewEntry e) {
+    return new Key(e.requirementId(), e.procedureId(), e.definitionId());
   }
 
-  private static String requirements(List<Change> changes, String state) {
-    List<String> ids =
-        changes.stream()
-            .filter(c -> c.state().equals(state))
-            .map(Change::requirementId)
-            .distinct()
-            .sorted()
-            .toList();
+  private static List<String> requirements(List<Change> changes, String state) {
+    return changes.stream()
+        .filter(c -> c.state().equals(state))
+        .map(Change::requirementId)
+        .toList();
+  }
+
+  private static String named(List<String> all) {
+    List<String> ids = all.stream().distinct().sorted().toList();
     return String.join(",", ids.subList(0, Math.min(NAMED, ids.size())))
         + (ids.size() > NAMED ? " and " + (ids.size() - NAMED) + " more" : "");
   }

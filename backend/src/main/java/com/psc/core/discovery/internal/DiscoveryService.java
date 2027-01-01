@@ -425,19 +425,29 @@ class DiscoveryService implements Discovery {
 
   /** The text of the message, in which the quote stands. */
   private String words(MessageRow source, String quote) {
-    String words = texts.open(source.id(), source.body()).orElseThrow(ApiException::notFound);
+    String words = opened(source);
+    requireQuote(words, quote);
+    return words;
+  }
+
+  private String opened(MessageRow source) {
+    return texts.open(source.id(), source.body()).orElseThrow(ApiException::notFound);
+  }
+
+  private static void requireQuote(String words, String quote) {
     if (!VisibleText.of(quote).equals(quote) || !withoutSecrets(quote).equals(quote)) {
       throw refused("QUOTE_NOT_ALLOWED", "The quote contains data that is not allowed");
     }
     if (!Quotes.holds(words, quote)) {
       throw refused("QUOTE_NOT_FOUND", "The quoted words are not in the message");
     }
-    return words;
   }
 
   @Override
-  public void requireWritten(VersionContext version, UUID messageId, String quote) {
-    words(written(version, messageId), quote);
+  public void requireWritten(VersionContext version, UUID messageId, List<String> quotes) {
+    MessageRow source = written(version, messageId);
+    String words = opened(source);
+    quotes.forEach(quote -> requireQuote(words, quote));
   }
 
   @Override

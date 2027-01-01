@@ -123,7 +123,7 @@ public enum Action {
       false),
   LIST_SCOPE_DECISIONS("listScopeDecisions", Access.ROLES, Roles.TENANT, false),
   LIST_SCOPE_CATEGORIES("listScopeCategories", Access.ROLES, Roles.TENANT, false),
-  GET_ASSESSMENT_PROFILE("getAssessmentProfile", Access.ROLES, Roles.TENANT, false),
+  GET_ASSESSMENT_PROFILE("getAssessmentProfile", Access.ROLES, Roles.EVIDENCE_READERS, false),
   UPDATE_ASSESSMENT_PROFILE(
       "updateAssessmentProfile", Access.ROLES, Set.of(COMPLIANCE_MANAGER, PRODUCT_OWNER), false),
   ADD_SCOPE_EVIDENCE(
@@ -192,10 +192,11 @@ public enum Action {
       "createEvidenceRequest", Access.ROLES, Set.of(ORG_ADMIN, COMPLIANCE_MANAGER), false),
   UPDATE_EVIDENCE_REQUEST(
       "updateEvidenceRequest", Access.ROLES, Set.of(ORG_ADMIN, COMPLIANCE_MANAGER), false),
-  // The plan says what is needed for each testing procedure; people add who and which component.
+  // The plan says what is needed for each testing procedure; people add who and which component,
+  // namely those who ask for evidence and so know who can deliver it.
   LIST_EVIDENCE_PLAN("listEvidencePlan", Access.ROLES, Roles.TENANT, false),
   ASSIGN_EVIDENCE_PLAN_ENTRY(
-      "assignEvidencePlanEntry", Access.ROLES, Set.of(COMPLIANCE_MANAGER, PRODUCT_OWNER), false),
+      "assignEvidencePlanEntry", Access.ROLES, Set.of(ORG_ADMIN, COMPLIANCE_MANAGER), false),
   // Milestone P2: an interview or observation is the assessors' record, as a note of that kind is.
   LIST_FIELDWORK("listFieldwork", Access.ROLES, Roles.RESULT_READERS, false),
   RECORD_FIELDWORK(
@@ -205,7 +206,7 @@ public enum Action {
   CREATE_DRAFT(
       "createDraft",
       Access.ROLES,
-      Set.of(ORG_ADMIN, COMPLIANCE_MANAGER, PRODUCT_OWNER, SECURITY_MANAGER),
+      Set.of(COMPLIANCE_MANAGER, PRODUCT_OWNER, SECURITY_MANAGER),
       false),
   GET_DRAFT("getDraft", Access.ROLES, Roles.EVIDENCE_READERS, false),
   GET_DRAFT_FILE("getDraftFile", Access.ROLES, Roles.EVIDENCE_READERS, false),

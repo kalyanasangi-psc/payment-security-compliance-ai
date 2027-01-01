@@ -755,6 +755,7 @@ class Tools {
   private Result proposeArchitecture(Call c) {
     requireCurrentVersion(c);
     JsonNode in = c.input();
+    requireRead(c, in);
     UUID id =
         architectures.propose(
             c.run().id(),
@@ -764,18 +765,18 @@ class Tools {
                     .map(p ->
                         new ArchitectureProposals.Component(
                             p.path("type").asString(),
-                            named(p),
-                            p.path("componentVersion").asString(null),
-                            readIn(c, p)))
+                            named(p, p.path("name")),
+                            p.has("componentVersion") ? named(p, p.path("componentVersion")) : null,
+                            readIn(p)))
                     .toList(),
                 in.path("relationships")
                     .valueStream()
                     .map(p ->
                         new ArchitectureProposals.Connection(
-                            p.path("from").asString(),
-                            p.path("to").asString(),
+                            named(p, p.path("from")),
+                            named(p, p.path("to")),
                             p.path("type").asString(),
-                            readIn(c, p)))
+                            readIn(p)))
                     .toList(),
                 in.path("dataFlows")
                     .valueStream()
@@ -783,42 +784,64 @@ class Tools {
                         new ArchitectureProposals.Flow(
                             p.path("kind").asString(),
                             texts(p.path("dataTypes")),
-                            texts(p.path("path")),
-                            readIn(c, p)))
+                            allNamed(p, p.path("path")),
+                            readIn(p)))
                     .toList(),
                 in.path("trustBoundaries")
                     .valueStream()
                     .map(p ->
                         new ArchitectureProposals.Boundary(
-                            named(p), texts(p.path("members")), readIn(c, p)))
+                            named(p, p.path("name")), allNamed(p, p.path("members")), readIn(p)))
                     .toList()));
     Map<String, Object> data = new LinkedHashMap<>();
     data.put("architectureVersionId", id == null ? null : id.toString());
     return new Result(PLATFORM, data, id == null ? "nothing_new" : id.toString());
   }
 
-  /** Where a part was read; the quoted words have to stand there. */
-  private ArchitectureProposals.ReadIn readIn(Call c, JsonNode part) {
-    JsonNode source = part.path("source");
-    UUID ref = UUID.fromString(source.path("ref").asString());
-    String quote = source.path("quote").asString();
-    boolean isEvidence = "evidence".equals(source.path("kind").asString());
-    if (isEvidence) {
-      located(c, ref, List.of(quote));
-    } else {
-      discovery.requireWritten(c.version(), ref, quote);
-    }
-    return new ArchitectureProposals.ReadIn(isEvidence, ref);
+  /** The quoted words of every part have to stand in its source; each source is read once. */
+  private void requireRead(Call c, JsonNode proposal) {
+    Map<UUID, List<String>> inMessages = new LinkedHashMap<>();
+    Map<UUID, List<String>> inEvidence = new LinkedHashMap<>();
+    proposal
+        .valueStream()
+        .flatMap(JsonNode::valueStream)
+        .map(part -> part.path("source"))
+        .forEach(source ->
+            (isEvidence(source) ? inEvidence : inMessages)
+                .computeIfAbsent(
+                    UUID.fromString(source.path("ref").asString()), ref -> new ArrayList<>())
+                .add(source.path("quote").asString()));
+    inMessages.forEach((ref, quotes) -> discovery.requireWritten(c.version(), ref, quotes));
+    inEvidence.forEach((ref, quotes) -> {
+      if (records.staysHere(ref) || !records.maps(ref, c.version().versionId())) {
+        throw ApiException.notFound();
+      }
+      located(c, ref, quotes);
+    });
   }
 
-  /** A component or boundary is only what the quoted words name. */
-  private static String named(JsonNode part) {
-    String name = part.path("name").asString();
+  private static boolean isEvidence(JsonNode source) {
+    return "evidence".equals(source.path("kind").asString());
+  }
+
+  private static ArchitectureProposals.ReadIn readIn(JsonNode part) {
+    JsonNode source = part.path("source");
+    return new ArchitectureProposals.ReadIn(
+        isEvidence(source), UUID.fromString(source.path("ref").asString()));
+  }
+
+  /** Names and versions are only what the quoted words of the part say. */
+  private static String named(JsonNode part, JsonNode wanted) {
+    String name = wanted.asString();
     String quote = Quotes.oneLine(part.path("source").path("quote").asString());
     if (!Quotes.inWords(quote.toLowerCase(Locale.ROOT), name.toLowerCase(Locale.ROOT))) {
       throw TextChecks.rejected("NAME_NOT_FOUND", "The quoted words do not name it");
     }
     return name;
+  }
+
+  private static List<String> allNamed(JsonNode part, JsonNode wanted) {
+    return wanted.valueStream().map(name -> named(part, name)).toList();
   }
 
   private static List<String> texts(JsonNode array) {
