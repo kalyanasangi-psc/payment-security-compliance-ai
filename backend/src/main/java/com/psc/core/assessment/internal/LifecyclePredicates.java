@@ -159,9 +159,7 @@ class LifecyclePredicates implements LifecycleConditions {
       return Condition.notMet(
           predicate, "LIFECYCLE_PROFILE_NOT_DECIDED", "The profile confirmation review is pending");
     }
-    Optional<String> decision =
-        reviews.latestDecision(
-            version.versionId(), ReviewKind.PROFILE_CONFIRMATION, version.versionId().toString());
+    Optional<String> decision = store.profileAnswer(version.versionId());
     if (decision.isPresent() && decision.get().equals(wanted)) {
       return Condition.met(predicate);
     }

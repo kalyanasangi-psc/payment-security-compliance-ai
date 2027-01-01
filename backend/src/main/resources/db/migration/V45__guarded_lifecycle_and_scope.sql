@@ -33,6 +33,17 @@ END $$;
 CREATE TRIGGER assessment_change BEFORE UPDATE ON assessment
   FOR EACH ROW EXECUTE FUNCTION check_assessment_change();
 
+-- Cancelled versions and those that another one followed are closed. The program always closed them; should one not be,
+-- it is closed now, because all protection of the past rests on it.
+ALTER TABLE assessment_version NO FORCE ROW LEVEL SECURITY;
+UPDATE assessment_version v SET immutable_at = now(),
+    closed_reason = CASE v.lifecycle_state WHEN 'cancelled' THEN 'cancelled' ELSE 'superseded' END
+  WHERE v.immutable_at IS NULL AND (v.lifecycle_state = 'cancelled' OR EXISTS (SELECT 1 FROM assessment a
+    WHERE a.tenant_id = v.tenant_id AND a.id = v.assessment_id AND a.current_version_no > v.version_no));
+ALTER TABLE assessment_version FORCE ROW LEVEL SECURITY;
+ALTER TABLE assessment_version ADD CONSTRAINT assessment_version_cancelled_closed
+  CHECK (lifecycle_state <> 'cancelled' OR closed_reason IS NOT NULL);
+
 -- A closed version takes no further step, except that the current one goes from approved to monitoring, once.
 CREATE FUNCTION may_go_to_monitoring(p_tenant uuid, p_version uuid) RETURNS boolean LANGUAGE sql STABLE
 SET search_path = psc, pg_temp AS $$
@@ -62,6 +73,25 @@ CREATE TRIGGER assessment_version_closed BEFORE UPDATE ON assessment_version
   FOR EACH ROW EXECUTE FUNCTION check_step_of_closed_version();
 CREATE TRIGGER lifecycle_history_insert BEFORE INSERT ON lifecycle_history
   FOR EACH ROW EXECUTE FUNCTION check_step_of_closed_version();
+-- That one step changes the state and the history together, looked at when the transaction ends.
+CREATE FUNCTION check_monitoring_is_whole() RETURNS trigger LANGUAGE plpgsql
+SET search_path = psc, pg_temp AS $$
+DECLARE v_version uuid := CASE TG_TABLE_NAME WHEN 'assessment_version' THEN to_jsonb(NEW) ->> 'id'
+  ELSE to_jsonb(NEW) ->> 'version_id' END;
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM assessment_version v JOIN lifecycle_history h ON h.tenant_id = v.tenant_id
+      AND h.version_id = v.id AND h.to_state = v.lifecycle_state
+    WHERE v.tenant_id = NEW.tenant_id AND v.id = v_version AND v.lifecycle_state = 'monitoring') THEN
+    RAISE EXCEPTION 'psc:version_immutable';
+  END IF;
+  RETURN NULL;
+END $$;
+CREATE CONSTRAINT TRIGGER assessment_version_monitoring AFTER UPDATE ON assessment_version
+  DEFERRABLE INITIALLY DEFERRED FOR EACH ROW WHEN (NEW.lifecycle_state = 'monitoring')
+  EXECUTE FUNCTION check_monitoring_is_whole();
+CREATE CONSTRAINT TRIGGER lifecycle_history_monitoring AFTER INSERT ON lifecycle_history
+  DEFERRABLE INITIALLY DEFERRED FOR EACH ROW WHEN (NEW.to_state = 'monitoring')
+  EXECUTE FUNCTION check_monitoring_is_whole();
 
 -- The functions below trust decided reviews. So a review starts undecided, and a person asks and decides in their own
 -- name: with the CHECK that both differ, two people took part. The database sets the times. It also counts how often the
@@ -87,6 +117,16 @@ UPDATE review_task r SET profile_round = profile_round(r.tenant_id, r.version_id
       AND q.kind = r.kind AND q.id <> r.id AND q.created_at >= r.created_at);
 ALTER TABLE review_task ENABLE TRIGGER review_task_change;
 ALTER TABLE lifecycle_history FORCE ROW LEVEL SECURITY;
+
+-- What a second person said about the profile in the present round. Only the last question of the round counts: if that
+-- one is open or was cancelled, there is no answer. The program asks this function, too.
+CREATE FUNCTION profile_answer(p_tenant uuid, p_version uuid) RETURNS text LANGUAGE sql STABLE
+SET search_path = psc, pg_temp AS $$
+  SELECT CASE WHEN r.status = 'decided' AND r.decided_by <> r.requested_by THEN r.decision END FROM review_task r
+    WHERE r.tenant_id = p_tenant AND r.version_id = p_version AND r.kind = 'profile_confirmation'
+      AND r.subject_ref = p_version::text AND r.profile_round = profile_round(p_tenant, p_version)
+    ORDER BY r.created_at DESC, r.status = 'decided', r.id LIMIT 1
+$$;
 
 CREATE FUNCTION check_review_task_decision() RETURNS trigger LANGUAGE plpgsql
 SET search_path = psc, pg_temp AS $$
@@ -189,13 +229,7 @@ DECLARE
 BEGIN
   CASE
     WHEN p_condition IN ('profile_confirmed', 'profile_rejected') THEN
-      RETURN NOT 'profile_confirmation' = ANY (v_open) AND coalesce((SELECT r.decision FROM review_task r
-        WHERE r.tenant_id = p_tenant AND r.version_id = p_version AND r.kind = 'profile_confirmation'
-          AND r.subject_ref = p_version::text AND r.status = 'decided'
-          AND r.decided_by <> r.requested_by
-          -- Asked since the version came to this step, not in an earlier round.
-          AND r.profile_round = profile_round(p_tenant, p_version)
-        ORDER BY r.decided_at DESC, r.id LIMIT 1)
+      RETURN coalesce(NOT 'profile_confirmation' = ANY (v_open) AND profile_answer(p_tenant, p_version)
         = CASE p_condition WHEN 'profile_confirmed' THEN 'approve' ELSE 'reject' END, false);
     WHEN p_condition = 'scope_decisions_proposed' THEN
       RETURN EXISTS (SELECT 1 FROM scope_decision s WHERE s.tenant_id = p_tenant AND s.version_id = p_version
@@ -452,6 +486,7 @@ BEGIN
 END $$;
 
 REVOKE ALL ON FUNCTION lifecycle_edge(text, text) FROM PUBLIC;
+REVOKE ALL ON FUNCTION profile_answer(uuid, uuid) FROM PUBLIC;
 REVOKE ALL ON FUNCTION profile_round(uuid, uuid) FROM PUBLIC;
 REVOKE ALL ON FUNCTION may_go_to_monitoring(uuid, uuid) FROM PUBLIC;
 REVOKE ALL ON FUNCTION scope_approval_stands(uuid, uuid) FROM PUBLIC;
@@ -461,7 +496,7 @@ REVOKE ALL ON FUNCTION lifecycle_condition_holds(uuid, uuid, text) FROM PUBLIC;
 REVOKE ALL ON FUNCTION create_next_assessment_version(uuid, uuid, text, jsonb, text) FROM PUBLIC;
 REVOKE ALL ON FUNCTION record_scope_decision(uuid, uuid, text, text, text, text, uuid, uuid, jsonb, uuid) FROM PUBLIC;
 REVOKE ALL ON FUNCTION decide_scope_decision(uuid, uuid, boolean) FROM PUBLIC;
-GRANT EXECUTE ON FUNCTION profile_round(uuid, uuid), scope_approval_stands(uuid, uuid) TO psc_app;
+GRANT EXECUTE ON FUNCTION profile_answer(uuid, uuid), profile_round(uuid, uuid), scope_approval_stands(uuid, uuid) TO psc_app;
 GRANT EXECUTE ON FUNCTION apply_lifecycle_transition(uuid, bigint, text, uuid, text, jsonb),
   create_next_assessment_version(uuid, uuid, text, jsonb, text),
   record_scope_decision(uuid, uuid, text, text, text, text, uuid, uuid, jsonb, uuid),

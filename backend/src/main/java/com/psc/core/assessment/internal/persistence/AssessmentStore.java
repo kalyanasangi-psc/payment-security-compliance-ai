@@ -219,6 +219,16 @@ public class AssessmentStore {
         .list();
   }
 
+  /** What a second person said about the profile since it was last put up for confirmation. */
+  public Optional<String> profileAnswer(UUID versionId) {
+    return jdbc.sql(
+            "SELECT a FROM (SELECT profile_answer(tenant_id, id) AS a FROM assessment_version"
+                + " WHERE id = :v) q WHERE a IS NOT NULL")
+        .param("v", versionId)
+        .query(String.class)
+        .optional();
+  }
+
   /** Exclusions that no second person approved, whatever their state says. */
   public long exclusionsWithoutApproval(UUID versionId, boolean onlyThoseSaidToBeApproved) {
     return jdbc.sql(

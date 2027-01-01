@@ -46,21 +46,7 @@ class LifecycleUpgradeTest {
 
   @Test
   void assessmentsFromBeforeStayAsTheyAreAndGoOn() throws Exception {
-    try (Connection c = superuser("psc");
-        Statement s = c.createStatement()) {
-      s.execute("DROP DATABASE IF EXISTS " + DB);
-      s.execute("CREATE DATABASE " + DB + " OWNER psc_owner");
-    }
-    try (Connection c = superuser(DB);
-        Statement s = c.createStatement()) {
-      s.execute("REVOKE ALL ON SCHEMA public FROM PUBLIC");
-      s.execute("CREATE SCHEMA psc AUTHORIZATION psc_owner");
-      s.execute(
-          "GRANT USAGE ON SCHEMA psc TO psc_app, psc_pack_admin, psc_audit, psc_audit_verifier,"
-              + " psc_audit_restore, psc_admin");
-    }
-    flyway().target("44").load().migrate();
-    past();
+    databaseBefore();
     final Map<String, String> before = rows();
     assertThat(before).hasSizeGreaterThan(12);
 
@@ -156,6 +142,87 @@ class LifecycleUpgradeTest {
     assertThat(rows()).hasSize(before.size() + 1);
   }
 
+  /** Every version of the past is closed, and the one step that is left is taken as a whole. */
+  @Test
+  void whatIsOverIsClosed() throws Exception {
+    databaseBefore();
+    try (Connection c = superuser(DB);
+        Statement s = c.createStatement()) {
+      s.execute("SET search_path = psc");
+      assessment(s, 18);
+      version(s, 18, 28, 1);
+      s.execute(
+          "UPDATE assessment_version SET lifecycle_state = 'cancelled' WHERE id = '%s'"
+              .formatted(id(28)));
+      assessment(s, 19);
+      version(s, 19, 29, 1);
+      version(s, 19, 30, 2);
+      s.execute("UPDATE assessment SET current_version_no = 2 WHERE id = '" + id(19) + "'");
+      s.execute(
+          "UPDATE assessment_version SET lifecycle_state = 'approved_readiness',"
+              + " immutable_at = now(), closed_reason = 'completed' WHERE id = '%s'"
+                  .formatted(id(30)));
+    }
+
+    flyway().load().migrate();
+
+    String step =
+        "UPDATE psc.assessment_version SET lifecycle_state = 'monitoring' WHERE id = '%s'";
+    String entry =
+        "INSERT INTO psc.lifecycle_history (id, tenant_id, version_id, from_state, to_state,"
+            + " actor_id, predicates) SELECT gen_random_uuid(), tenant_id, id,"
+            + " 'approved_readiness', 'monitoring', created_by, '[]'"
+            + " FROM psc.assessment_version WHERE id = '%s'";
+    try (Connection c = superuser(DB);
+        Statement s = c.createStatement()) {
+      for (var closed : Map.of(id(28), "cancelled", id(29), "superseded").entrySet()) {
+        try (ResultSet rs =
+            s.executeQuery(
+                "SELECT closed_reason FROM psc.assessment_version WHERE immutable_at IS NOT NULL"
+                    + " AND id = '%s'".formatted(closed.getKey()))) {
+          assertThat(rs.next()).isTrue();
+          assertThat(rs.getString(1)).isEqualTo(closed.getValue());
+        }
+        assertThatThrownBy(() ->
+                s.execute(
+                    "UPDATE psc.requirement_status SET testing = 'completed'"
+                        + " WHERE version_id = '%s'".formatted(closed.getKey())))
+            .hasMessageContaining("psc:version_immutable");
+      }
+      for (String half : List.of(step, entry)) {
+        assertThatThrownBy(() -> s.execute(half.formatted(id(30))))
+            .as(half)
+            .hasMessageContaining("psc:version_immutable");
+      }
+    }
+    try (Connection c = app(2);
+        Statement s = c.createStatement()) {
+      s.execute(
+          "SELECT psc.apply_lifecycle_transition('%s', 1, 'monitoring', '%s', NULL, '%s')"
+              .formatted(id(30), id(2), met("edge_allowed")));
+      c.commit();
+    }
+  }
+
+  /** A database of its own with the past in it, at the last version before this change. */
+  private static void databaseBefore() throws SQLException {
+    try (Connection c = superuser("psc");
+        Statement s = c.createStatement()) {
+      s.execute("DROP DATABASE IF EXISTS " + DB);
+      s.execute("CREATE DATABASE " + DB + " OWNER psc_owner");
+    }
+    try (Connection c = superuser(DB);
+        Statement s = c.createStatement()) {
+      s.execute("REVOKE ALL ON SCHEMA public FROM PUBLIC");
+      s.execute("CREATE SCHEMA psc AUTHORIZATION psc_owner");
+      s.execute(
+          "GRANT USAGE ON SCHEMA psc TO psc_app, psc_pack_admin, psc_audit, psc_audit_verifier,"
+              + " psc_audit_restore, psc_admin");
+    }
+    flyway().target("44").load().migrate();
+    past();
+  }
+
   /** A completed version, the open one that followed it in scoping, and a cancelled assessment. */
   private static void past() throws SQLException {
     try (Connection c = superuser(DB);
@@ -196,10 +263,7 @@ class LifecycleUpgradeTest {
               + " assessable, ordinal) VALUES ('%s', 'R-1', 1, 'One', false, true, 1)"
                   .formatted(id(8)));
       for (int assessment : new int[] {11, 12, 14, 15, 16, 17}) {
-        s.execute(
-            "INSERT INTO assessment (id, tenant_id, product_id, environment_id, name,"
-                + " current_version_no, created_by) VALUES ('%s', '%s', '%s', '%s', 'a', 1, '%s')"
-                    .formatted(id(assessment), TENANT, id(6), id(7), id(2)));
+        assessment(s, assessment);
       }
       // Asked once and approved; approved, then asked again and cancelled; the first of two rounds
       // approved and the second never asked; the same with two approvals in the first round.
@@ -232,6 +296,13 @@ class LifecycleUpgradeTest {
       s.execute("UPDATE assessment SET current_version_no = 2 WHERE id = '" + id(11) + "'");
       s.execute("UPDATE assessment_version SET row_version = 3 WHERE id = '" + SECOND + "'");
     }
+  }
+
+  private static void assessment(Statement s, int assessment) throws SQLException {
+    s.execute(
+        "INSERT INTO assessment (id, tenant_id, product_id, environment_id, name,"
+            + " current_version_no, created_by) VALUES ('%s', '%s', '%s', '%s', 'a', 1, '%s')"
+                .formatted(id(assessment), TENANT, id(6), id(7), id(2)));
   }
 
   private static void version(Statement s, int assessment, int version, int no)

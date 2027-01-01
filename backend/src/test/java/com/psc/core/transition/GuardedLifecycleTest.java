@@ -544,6 +544,12 @@ class GuardedLifecycleTest extends IntegrationTest {
     String second = request("profile_confirmation", "x");
     Fixtures.exec("UPDATE psc.review_task SET status = 'cancelled' WHERE id = ?::uuid", second);
     refused(me, on, "Detail: profile_confirmed");
+    // Nor within one round: an answer that another question followed is no answer any more.
+    Fixtures.asBefore(
+        "UPDATE psc.review_task SET profile_round = psc.profile_round(tenant_id, version_id)"
+            + " WHERE version_id = ?::uuid",
+        version);
+    refused(me, on, "Detail: profile_confirmed");
     // A number that the upgrade could not give does not count.
     Fixtures.asBefore(
         "UPDATE psc.review_task SET profile_round = NULL WHERE version_id = ?::uuid", version);
