@@ -115,7 +115,34 @@ class LifecycleUpgradeTest {
         }
       }
     }
+    // Not even the one step of a completed version, once another has followed it.
+    for (String sql :
+        List.of(
+            "UPDATE psc.assessment_version SET lifecycle_state = 'monitoring' WHERE id = '%s'",
+            "INSERT INTO psc.lifecycle_history (id, tenant_id, version_id, from_state, to_state,"
+                + " actor_id, predicates) SELECT gen_random_uuid(), tenant_id, id,"
+                + " 'approved_readiness', 'monitoring', created_by, '[]'"
+                + " FROM psc.assessment_version WHERE id = '%s'")) {
+      try (Connection c = superuser(DB);
+          Statement s = c.createStatement()) {
+        assertThatThrownBy(() -> s.execute(sql.formatted(FIRST)))
+            .as(sql)
+            .hasMessageContaining("psc:version_immutable");
+      }
+    }
     assertThat(rows()).hasSameSizeAs(before);
+
+    // An approval of the profile counts for the round it was given in, also one from before.
+    String confirmed = "SELECT psc.lifecycle_condition_holds('%s', '%s', 'profile_confirmed')";
+    try (Connection c = superuser(DB);
+        Statement s = c.createStatement()) {
+      for (var expected : Map.of(id(24), true, id(25), false, id(26), false).entrySet()) {
+        try (ResultSet rs = s.executeQuery(confirmed.formatted(TENANT, expected.getKey()))) {
+          rs.next();
+          assertThat(rs.getBoolean(1)).as(expected.getKey()).isEqualTo(expected.getValue());
+        }
+      }
+    }
 
     // The open one takes its next step as usual.
     try (Connection c = app(2);
@@ -167,12 +194,17 @@ class LifecycleUpgradeTest {
           "INSERT INTO requirement (pack_version_id, requirement_id, level, short_title, critical,"
               + " assessable, ordinal) VALUES ('%s', 'R-1', 1, 'One', false, true, 1)"
                   .formatted(id(8)));
-      for (int assessment : new int[] {11, 12}) {
+      for (int assessment : new int[] {11, 12, 14, 15, 16}) {
         s.execute(
             "INSERT INTO assessment (id, tenant_id, product_id, environment_id, name,"
                 + " current_version_no, created_by) VALUES ('%s', '%s', '%s', '%s', 'a', 1, '%s')"
                     .formatted(id(assessment), TENANT, id(6), id(7), id(2)));
       }
+      // Asked once and approved; approved, then asked again and cancelled; asked once for two
+      // rounds.
+      profile(s, 14, 24, 1, "approve");
+      profile(s, 15, 25, 2, "approve", null);
+      profile(s, 16, 26, 2, "approve");
       version(s, 11, 21, 1);
       version(s, 12, 23, 1);
       s.execute(
@@ -235,6 +267,35 @@ class LifecycleUpgradeTest {
             + " justification, approval_state, proposed_by) VALUES ('%s', '%s', '%s', 'shop',"
                 .formatted(id(version + 30), TENANT, id(version))
             + " 'other', 'in', 'It takes the orders', 'not_required', '%s')".formatted(id(2)));
+  }
+
+  /** In the confirmation of its profile for this many rounds, with these answers in turn. */
+  private static void profile(
+      Statement s, int assessment, int version, int rounds, String... answers) throws SQLException {
+    s.execute(
+        "INSERT INTO assessment_version (id, tenant_id, assessment_id, version_no, lifecycle_state,"
+            + " rules_runtime_version, pins, created_by) VALUES ('%s', '%s', '%s', 1,"
+                .formatted(id(version), TENANT, id(assessment))
+            + " 'profile_confirmation', '1', '{}', '%s')".formatted(id(2)));
+    for (int round = 1; round <= rounds; round++) {
+      s.execute(
+          "INSERT INTO lifecycle_history (id, tenant_id, version_id, from_state, to_state,"
+              + " actor_id, predicates) VALUES (gen_random_uuid(), '%s', '%s', 'discovery',"
+                  .formatted(TENANT, id(version))
+              + " 'profile_confirmation', '%s', '[]')".formatted(id(2)));
+    }
+    for (String answer : answers) {
+      s.execute(
+          "INSERT INTO review_task (id, tenant_id, version_id, assessment_id, product_id, kind,"
+              + " subject_type, subject_ref, requested_by, payload, status, due_at, expires_at,"
+              + " decision, decided_by, decided_at) VALUES (gen_random_uuid(), '%s', '%s', '%s',"
+                  .formatted(TENANT, id(version), id(assessment))
+              + " '%s', 'profile_confirmation', 'assessment_version', '%s', '%s', '{}', "
+                  .formatted(id(6), id(version), id(2))
+              + (answer == null
+                  ? "'cancelled', now(), now(), NULL, NULL, NULL)"
+                  : "'decided', now(), now(), '%s', '%s', now())".formatted(answer, id(3))));
+    }
   }
 
   private static Map<String, String> rows() throws SQLException {

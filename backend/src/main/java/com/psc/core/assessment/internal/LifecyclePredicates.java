@@ -191,7 +191,10 @@ class LifecyclePredicates implements LifecycleConditions {
 
   /** Exclusions the AI proposed rest on facts; if those changed since, they have no basis. */
   private Condition exclusionsHold(VersionContext version) {
-    long unapproved = store.exclusionsWithoutApproval(version.versionId());
+    // In scope review, scope_approved already names those that wait or were refused.
+    long unapproved =
+        store.exclusionsWithoutApproval(
+            version.versionId(), "scope_review".equals(version.lifecycleState()));
     if (unapproved > 0) {
       return Condition.notMet(
           "exclusions_supported",

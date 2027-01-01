@@ -30,21 +30,38 @@ BEGIN
   END IF;
   RETURN NEW;
 END $$;
--- No step is added to the history of a closed version, except that a completed one goes on to monitoring.
-CREATE FUNCTION check_lifecycle_history_insert() RETURNS trigger LANGUAGE plpgsql
+CREATE TRIGGER assessment_change BEFORE UPDATE ON assessment
+  FOR EACH ROW EXECUTE FUNCTION check_assessment_change();
+
+-- A closed version takes no further step, except that the current one goes from approved to monitoring, once.
+CREATE FUNCTION may_go_to_monitoring(p_tenant uuid, p_version uuid) RETURNS boolean LANGUAGE sql STABLE
+SET search_path = psc, pg_temp AS $$
+  SELECT EXISTS (SELECT 1 FROM assessment_version v JOIN assessment a ON a.tenant_id = v.tenant_id
+      AND a.id = v.assessment_id AND a.current_version_no = v.version_no
+    WHERE v.tenant_id = p_tenant AND v.id = p_version AND v.closed_reason = 'completed'
+      AND v.lifecycle_state = 'approved_readiness')
+$$;
+CREATE FUNCTION check_step_of_closed_version() RETURNS trigger LANGUAGE plpgsql
 SET search_path = psc, pg_temp AS $$
 BEGIN
-  IF EXISTS (SELECT 1 FROM assessment_version v WHERE v.tenant_id = NEW.tenant_id AND v.id = NEW.version_id
-      AND v.immutable_at IS NOT NULL AND NOT (v.closed_reason = 'completed' AND NEW.to_state = 'monitoring'
-        AND v.lifecycle_state = 'approved_readiness' AND NEW.from_state = v.lifecycle_state)) THEN
+  IF TG_TABLE_NAME = 'assessment_version' THEN
+    IF OLD.immutable_at IS NOT NULL AND NOT may_go_to_monitoring(OLD.tenant_id, OLD.id) THEN
+      RAISE EXCEPTION 'psc:version_immutable';
+    END IF;
+  ELSIF EXISTS (SELECT 1 FROM assessment_version v WHERE v.tenant_id = NEW.tenant_id AND v.id = NEW.version_id
+        AND v.immutable_at IS NOT NULL)
+      AND (NEW.from_state <> 'approved_readiness' OR NEW.to_state <> 'monitoring'
+        OR NOT may_go_to_monitoring(NEW.tenant_id, NEW.version_id)
+        OR EXISTS (SELECT 1 FROM lifecycle_history h WHERE h.tenant_id = NEW.tenant_id
+          AND h.version_id = NEW.version_id AND h.to_state = 'monitoring')) THEN
     RAISE EXCEPTION 'psc:version_immutable';
   END IF;
   RETURN NEW;
 END $$;
+CREATE TRIGGER assessment_version_closed BEFORE UPDATE ON assessment_version
+  FOR EACH ROW EXECUTE FUNCTION check_step_of_closed_version();
 CREATE TRIGGER lifecycle_history_insert BEFORE INSERT ON lifecycle_history
-  FOR EACH ROW EXECUTE FUNCTION check_lifecycle_history_insert();
-CREATE TRIGGER assessment_change BEFORE UPDATE ON assessment
-  FOR EACH ROW EXECUTE FUNCTION check_assessment_change();
+  FOR EACH ROW EXECUTE FUNCTION check_step_of_closed_version();
 
 -- The functions below trust decided reviews. So a review starts undecided, and a person asks and decides in their own
 -- name: with the CHECK that both differ, two people took part. The database sets the times. It also counts how often the
@@ -55,6 +72,21 @@ SET search_path = psc, pg_temp AS $$
   SELECT count(*)::integer FROM lifecycle_history h
     WHERE h.tenant_id = p_tenant AND h.version_id = p_version AND h.to_state = 'profile_confirmation'
 $$;
+-- Reviews from before: the program asked once per round, so they have the numbers in the order they were asked. Where
+-- that does not add up they get none, and do not count; the assessment asks again or is cancelled.
+ALTER TABLE lifecycle_history NO FORCE ROW LEVEL SECURITY;
+ALTER TABLE review_task DISABLE TRIGGER review_task_change;
+UPDATE review_task r SET profile_round = n.round
+  FROM (SELECT id, tenant_id, version_id,
+      row_number() OVER (PARTITION BY tenant_id, version_id ORDER BY created_at, id) AS round
+    FROM review_task WHERE kind = 'profile_confirmation') n
+  WHERE n.tenant_id = r.tenant_id AND n.id = r.id
+    AND (SELECT count(DISTINCT q.created_at) = count(*) AND count(*) = profile_round(r.tenant_id, r.version_id)
+      FROM review_task q WHERE q.tenant_id = r.tenant_id AND q.version_id = r.version_id
+        AND q.kind = 'profile_confirmation');
+ALTER TABLE review_task ENABLE TRIGGER review_task_change;
+ALTER TABLE lifecycle_history FORCE ROW LEVEL SECURITY;
+
 CREATE FUNCTION check_review_task_decision() RETURNS trigger LANGUAGE plpgsql
 SET search_path = psc, pg_temp AS $$
 DECLARE v_user uuid := nullif(current_setting('app.user_id', true), '')::uuid;
@@ -160,11 +192,8 @@ BEGIN
         WHERE r.tenant_id = p_tenant AND r.version_id = p_version AND r.kind = 'profile_confirmation'
           AND r.subject_ref = p_version::text AND r.status = 'decided'
           AND r.decided_by <> r.requested_by
-          -- Asked since the version came to this step, not in an earlier round. Reviews from before have no number:
-          -- they count if every round had its own, which is how the program asked. Times do not matter.
-          AND CASE WHEN r.profile_round IS NOT NULL THEN r.profile_round = profile_round(p_tenant, p_version)
-            ELSE (SELECT count(*) FROM review_task q WHERE q.tenant_id = p_tenant AND q.version_id = p_version
-              AND q.kind = 'profile_confirmation') >= profile_round(p_tenant, p_version) END
+          -- Asked since the version came to this step, not in an earlier round.
+          AND r.profile_round = profile_round(p_tenant, p_version)
         ORDER BY r.decided_at DESC, r.id LIMIT 1)
         = CASE p_condition WHEN 'profile_confirmed' THEN 'approve' ELSE 'reject' END, false);
     WHEN p_condition = 'scope_decisions_proposed' THEN
@@ -423,6 +452,7 @@ END $$;
 
 REVOKE ALL ON FUNCTION lifecycle_edge(text, text) FROM PUBLIC;
 REVOKE ALL ON FUNCTION profile_round(uuid, uuid) FROM PUBLIC;
+REVOKE ALL ON FUNCTION may_go_to_monitoring(uuid, uuid) FROM PUBLIC;
 REVOKE ALL ON FUNCTION scope_approval_stands(uuid, uuid) FROM PUBLIC;
 REVOKE ALL ON FUNCTION apply_lifecycle_transition(uuid, bigint, text, uuid, text, jsonb) FROM PUBLIC;
 REVOKE ALL ON FUNCTION lifecycle_conditions(text, text) FROM PUBLIC;

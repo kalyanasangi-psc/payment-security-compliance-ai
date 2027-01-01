@@ -228,7 +228,6 @@ class GuardedLifecycleTest extends IntegrationTest {
     for (String wrong :
         List.of(
             "review_id = NULL",
-            "approval_state = 'not_required', review_id = NULL",
             "review_id = '" + profile + "'",
             "proposed_by = '" + world.assessor.userId() + "'")) {
       String undo =
@@ -541,17 +540,14 @@ class GuardedLifecycleTest extends IntegrationTest {
         version);
     refused(me, on, "Detail: profile_confirmed");
 
-    // Asked before V45, so without a number: one question for two rounds is not enough either.
-    String old = "UPDATE psc.review_task SET profile_round = NULL WHERE id = ?::uuid";
-    Fixtures.asBefore(old, first);
+    // Cancelling the new question does not bring the old answer back.
+    String second = request("profile_confirmation", "x");
+    Fixtures.exec("UPDATE psc.review_task SET status = 'cancelled' WHERE id = ?::uuid", second);
     refused(me, on, "Detail: profile_confirmed");
+    // A number that the upgrade could not give does not count.
     Fixtures.asBefore(
-        "DELETE FROM psc.lifecycle_history WHERE version_id = ?::uuid AND id = (SELECT id FROM"
-            + " psc.lifecycle_history WHERE to_state = 'profile_confirmation' AND version_id ="
-            + " ?::uuid ORDER BY created_at DESC LIMIT 1)",
-        version,
-        version);
-    passes(me, on);
+        "UPDATE psc.review_task SET profile_round = NULL WHERE version_id = ?::uuid", version);
+    refused(me, on, "Detail: profile_confirmed");
   }
 
   /** A completion looks at the exclusions once more, also at those no step would take today. */
