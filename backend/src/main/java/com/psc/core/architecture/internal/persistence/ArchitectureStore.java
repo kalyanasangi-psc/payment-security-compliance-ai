@@ -6,6 +6,7 @@ import com.psc.core.architecture.internal.Model.Element;
 import com.psc.core.architecture.internal.Model.Fact;
 import com.psc.core.architecture.internal.Model.Relationship;
 import com.psc.core.architecture.internal.Model.TrustBoundary;
+import com.psc.core.shared.persistence.DatabaseRefusals;
 import com.psc.core.shared.persistence.TenantJdbc;
 import com.psc.core.shared.security.TenantContextHolder;
 import com.psc.core.shared.web.ApiException;
@@ -15,6 +16,7 @@ import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
+import org.springframework.dao.DataAccessException;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Component;
 import tools.jackson.core.type.TypeReference;
@@ -63,6 +65,16 @@ public class ArchitectureStore {
         .param("e", environmentId)
         .query((rs, n) -> version(rs))
         .optional();
+  }
+
+  /** How many versions of an environment were saved in the last 24 hours. */
+  public int savedToday(UUID environmentId) {
+    return jdbc.sql(
+            "SELECT count(*) FROM architecture_version WHERE environment_id = :e"
+                + " AND created_at > now() - interval '24 hours'")
+        .param("e", environmentId)
+        .query(Integer.class)
+        .single();
   }
 
   public Optional<VersionRow> version(UUID id) {
@@ -213,6 +225,10 @@ public class ArchitectureStore {
     } catch (DuplicateKeyException e) {
       throw ApiException.conflict(
           "ARCHITECTURE_DECIDED", "This version has been confirmed or rejected already");
+    } catch (DataAccessException e) {
+      throw DatabaseRefusals.reason(e).filter("architecture_newer"::equals).isPresent()
+          ? outdated()
+          : e;
     }
   }
 

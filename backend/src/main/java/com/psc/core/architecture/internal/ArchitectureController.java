@@ -121,6 +121,7 @@ class ArchitectureController {
       @RequestHeader("Idempotency-Key") UUID key,
       @RequestBody JsonNode raw) {
     NewVersion body = bodies.bind(raw, NewVersion.class);
+    architecture.requireEnvironment(environmentId);
     return idempotency.execute(
         "createArchitectureVersion:" + environmentId,
         key,
@@ -144,6 +145,7 @@ class ArchitectureController {
       @RequestHeader("Idempotency-Key") UUID key,
       @RequestBody JsonNode raw) {
     Decision body = bodies.bind(raw, Decision.class);
+    architecture.visible(architectureVersionId);
     return idempotency.execute(
         "confirmProfile:" + architectureVersionId,
         key,

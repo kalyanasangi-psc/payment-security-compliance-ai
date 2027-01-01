@@ -25,8 +25,8 @@ import org.springframework.stereotype.Service;
 @Service
 class ArchitectureService {
 
-  /** Enough for many years of changes; keeps one environment from filling the database. */
-  static final int MAX_VERSIONS = 1000;
+  /** More than people save by hand; keeps one environment from filling the database. */
+  static final int MAX_VERSIONS_A_DAY = 100;
 
   /** What a person decided about a version. */
   record DecisionView(String decision, String corrections, String decidedAt) {}
@@ -97,9 +97,10 @@ class ArchitectureService {
     if (latest == null) {
       model = sourced(wanted, new Model(List.of(), List.of(), List.of(), List.of()));
     } else {
-      if (latest.versionNo() >= MAX_VERSIONS) {
+      if (store.savedToday(environmentId) >= MAX_VERSIONS_A_DAY) {
         throw ApiException.conflict(
-            "TOO_MANY_VERSIONS", "This environment has reached its limit of versions");
+            "TOO_MANY_VERSIONS",
+            "At most " + MAX_VERSIONS_A_DAY + " versions can be saved in 24 hours; go on later");
       }
       Model before = store.model(latest.id());
       if (ModelDiff.of(before, wanted).changes().isEmpty()) {
@@ -209,13 +210,14 @@ class ArchitectureService {
   }
 
   private void requireTexts(Model model) {
-    List<String> texts = ModelChecks.texts(model);
+    List<List<String>> lists = ModelChecks.texts(model);
     List<Map<String, String>> violations = new ArrayList<>();
-    for (String text : texts) {
-      violations.addAll(guardrails.freeText(text));
-    }
+    lists.stream()
+        .flatMap(List::stream)
+        .distinct()
+        .forEach(text -> violations.addAll(guardrails.freeText(text)));
     if (violations.isEmpty()) {
-      violations.addAll(guardrails.entries(texts));
+      lists.stream().distinct().forEach(list -> violations.addAll(guardrails.entries(list)));
     }
     refuse(violations.stream().distinct().toList());
   }
@@ -226,13 +228,14 @@ class ArchitectureService {
     }
   }
 
-  private VersionRow visible(UUID id) {
+  /** Also for a repeated request, whose stored answer would skip the checks inside. */
+  VersionRow visible(UUID id) {
     VersionRow version = store.version(id).orElseThrow(ApiException::notFound);
     requireEnvironment(version.environmentId());
     return version;
   }
 
-  private void requireEnvironment(UUID environmentId) {
+  void requireEnvironment(UUID environmentId) {
     products
         .productOfEnvironment(environmentId)
         .filter(TenantContextHolder.require()::canAccessProduct)

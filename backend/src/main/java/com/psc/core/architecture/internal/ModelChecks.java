@@ -31,6 +31,8 @@ final class ModelChecks {
 
   private static final Pattern VERSION = Pattern.compile("^[A-Za-z0-9][A-Za-z0-9._+ -]{0,63}$");
 
+  private static final Pattern ADDRESS = Pattern.compile("^(\\d{1,3}(?:\\.\\d{1,3}){3}):\\d{1,5}$");
+
   private ModelChecks() {}
 
   static void require(Model model) {
@@ -92,17 +94,39 @@ final class ModelChecks {
     }
   }
 
-  /** Every text a person chose; a number could also be spread over several of them. */
-  static List<String> texts(Model model) {
-    List<String> texts = new ArrayList<>();
+  /**
+   * The texts a person chose, in every order in which they can be read one after the other: a
+   * number could be spread over several of them. Ids are not among them: they have a fixed form
+   * without room for a number, and lists of them are not shown as text.
+   */
+  static List<List<String>> texts(Model model) {
+    List<String> names = model.elements().stream().map(Element::name).toList();
+    List<String> versions =
+        model.elements().stream()
+            .map(Element::componentVersion)
+            .filter(java.util.Objects::nonNull)
+            .toList();
+    List<String> boundaries = model.trustBoundaries().stream().map(TrustBoundary::name).toList();
+    List<String> mixed = new ArrayList<>();
     for (Element e : model.elements()) {
-      texts.add(e.name());
+      mixed.add(e.name());
       if (e.componentVersion() != null) {
-        texts.add(e.componentVersion());
+        mixed.add(e.componentVersion());
       }
     }
-    model.trustBoundaries().forEach(b -> texts.add(b.name()));
-    return texts;
+    mixed.addAll(boundaries);
+    List<List<String>> lists = new ArrayList<>();
+    for (List<String> list : List.of(mixed, names, versions, boundaries)) {
+      lists.add(list);
+      lists.add(list.stream().sorted(String.CASE_INSENSITIVE_ORDER).toList());
+      lists.add(list.stream().map(ModelChecks::spaced).toList());
+    }
+    return lists;
+  }
+
+  /** A colon can part a number too; the port of a network address is no piece of one. */
+  private static String spaced(String text) {
+    return ADDRESS.matcher(text).replaceFirst("$1").replace(':', ' ');
   }
 
   private static void atMost(List<?> parts, int most, String what) {

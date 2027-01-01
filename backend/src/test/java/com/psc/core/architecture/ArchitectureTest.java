@@ -316,24 +316,35 @@ class ArchitectureTest extends IntegrationTest {
             b -> part(b, "elements", 0).put("name", card),
             b -> part(b, "elements", 0).put("componentVersion", card),
             b -> part(b, "trustBoundaries", 0).put("name", card),
-            // Spread over two names.
+            b -> part(b, "elements", 0).put("name", "4111:1111:1111:1111"),
+            // Spread over two names, with a version between them, or next to each other in the list
+            // that people see.
             b -> {
               part(b, "elements", 0).put("name", "4111 1111");
               part(b, "elements", 1).put("name", "1111 1111");
+            },
+            b -> {
+              part(b, "elements", 0).put("name", "4111:1111");
+              part(b, "elements", 1).put("name", "1111:1111");
+            },
+            b -> {
+              part(b, "elements", 0).put("name", "4242 4242");
+              part(b, "elements", 2).put("name", "4242 42 42");
             });
     for (int i = 0; i < places.size(); i++) {
       ObjectNode body = shop();
       places.get(i).accept(body);
-      if (i == 3) {
-        part(body, "elements", 0).remove("componentVersion");
-      }
       HttpResponse<String> response = save(world.manager, body);
       assertThat(response.statusCode()).as(i + " " + response.body()).isEqualTo(422);
       assertThat(response.body()).doesNotContain("1111");
     }
     assertThat(ok(world.manager.browser().get(versions()))).isEmpty();
-
-    String id = saved(world.manager, shop());
+    // Network addresses with ports are no pieces of a number.
+    ObjectNode addresses = shop();
+    for (int i = 0; i < 3; i++) {
+      part(addresses, "elements", i).put("name", "10.20.30.4" + i + ":8443");
+    }
+    String id = saved(world.manager, addresses);
     ObjectNode reject =
         JSON.createObjectNode().put("decision", "reject").put("corrections", "See " + card);
     HttpResponse<String> response = decide(world.owner, id, reject.toString());
@@ -385,7 +396,7 @@ class ArchitectureTest extends IntegrationTest {
     ok(decide(world.owner, id, "{\"decision\":\"confirm\"}"));
     String tenant = world.tenant.id().toString();
     String me = world.manager.userId().toString();
-    String fact = "'[{\"key\":\"recorded\"}]'::jsonb";
+    String fact = fact(me);
     for (String table :
         List.of(
             "architecture_version",
@@ -428,7 +439,15 @@ class ArchitectureTest extends IntegrationTest {
         ";INSERT INTO psc.architecture_component (tenant_id, architecture_id, element_id, type,"
             + " name, facts) VALUES ('%s', '%s', 'c-1', 'api', 'A', %s)";
     refused(
-        tenant, me, good + component.formatted(tenant, next, "'[]'::jsonb"), "check constraint");
+        tenant,
+        me,
+        good + component.formatted(tenant, next, fact(world.owner.userId().toString())),
+        "psc:architecture_source");
+    refused(
+        tenant,
+        me,
+        good + component.formatted(tenant, next, fact.replace("customer_decl", "verified_f")),
+        "psc:architecture_source");
     refused(
         tenant,
         me,
@@ -449,6 +468,41 @@ class ArchitectureTest extends IntegrationTest {
       }
       c.rollback();
     }
+  }
+
+  @Test
+  void onlyTheNewestVersionIsDecidedInTheDatabaseToo() throws Exception {
+    String first = saved(world.manager, shop());
+    ObjectNode changed = basedOn(shop(), first);
+    part(changed, "elements", 0).put("name", "Shop");
+    saved(world.manager, changed);
+    String owner = world.owner.userId().toString();
+    refused(
+        world.tenant.id().toString(),
+        owner,
+        "INSERT INTO psc.architecture_decision (tenant_id, architecture_id, decision, decided_by)"
+            + " VALUES ('%s', '%s', 'confirm', '%s')".formatted(world.tenant.id(), first, owner),
+        "psc:architecture_newer");
+  }
+
+  @Test
+  void nobodyFillsAnEnvironmentWithVersions() {
+    ObjectNode body = shop();
+    String last = null;
+    for (int i = 0; i < 100; i++) {
+      part(body, "elements", 0).put("name", "Shop " + i);
+      last = saved(world.manager, body.put("basedOn", last));
+    }
+    part(body, "elements", 0).put("name", "One more");
+    HttpResponse<String> response = save(world.manager, basedOn(body, last));
+    assertThat(response.statusCode()).isEqualTo(409);
+    assertThat(code(response)).isEqualTo("TOO_MANY_VERSIONS");
+  }
+
+  private static String fact(String user) {
+    return ("'[{\"key\":\"recorded\",\"value\":true,\"label\":\"customer_declaration\",\"sources\":"
+            + "[{\"kind\":\"customer_confirmation\",\"ref\":\"%s\"}]}]'::jsonb")
+        .formatted(user);
   }
 
   private static void bind(Connection c, String tenant, String user) throws Exception {

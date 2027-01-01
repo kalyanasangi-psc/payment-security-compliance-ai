@@ -26,7 +26,8 @@
 |---|---|
 | Change | New Core module `architecture` (V43, ADR-0019): components of 16 kinds, connections, data flows and trust boundaries of an environment, in versions that never change. An edit saves the next version; whoever works on an older one is refused. A person of the customer confirms or rejects the newest version once. Two versions can be compared. The four operations of the contract work now; `createArchitectureVersion` is new |
 | Sources | The platform records who said what; a request cannot name a source. Parts that stayed the same keep theirs |
-| Tests | `ArchitectureTest` (8): every kind against the published format, source of each part, old versions unchanged, comparison, decision, 24 kinds of wrong input, card numbers also spread over two names, other company and other product, and the same rules tried directly in the database |
+| Security review | No critical or high finding; 3 medium fixed (a number spread over names with a version between them, limit of versions per day, source of a part enforced in the database), 4 low fixed, the rest under A6 or with the screens |
+| Tests | `ArchitectureTest` (10): every kind against the published format, source of each part, old versions unchanged, comparison, decision, 24 kinds of wrong input, card numbers also spread over two names, other company and other product, and the same rules tried directly in the database |
 | Still missing for P1 | Screens with diagram and export; link to the assessment, its scope and profile; proposals by the AI |
 
 ### Leakage gate: chance matches of short numbers

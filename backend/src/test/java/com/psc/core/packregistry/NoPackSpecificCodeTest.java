@@ -49,6 +49,17 @@ class NoPackSpecificCodeTest {
   }
 
   @Test
+  void theArchitectureModelNamesNoOtherKind() throws IOException {
+    assertThat(
+            hits(
+                Pattern.compile(
+                    "(?i)\\bcde\\b|cardholder|\\bconnected_to\\b|out_of_scope_candidate"),
+                f -> MODEL.matcher(f.toString()).find(),
+                Path.of("src/main")))
+        .isEmpty();
+  }
+
+  @Test
   void theCommonPlatformKnowsNoKindOfComponent() throws IOException {
     assertThat(
             hits(
