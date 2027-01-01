@@ -93,6 +93,18 @@ class RequirementStatusService implements RequirementStatuses, Guardrails {
 
   @Override
   @Transactional(propagation = Propagation.MANDATORY)
+  public List<Decided> decided(UUID versionId) {
+    return store.decided(versionId);
+  }
+
+  @Override
+  @Transactional(propagation = Propagation.MANDATORY)
+  public java.util.Set<UUID> conflicted(UUID versionId, String requirementId, String dimension) {
+    return transitions.conflicted(versionId, requirementId, dimension);
+  }
+
+  @Override
+  @Transactional(propagation = Propagation.MANDATORY)
   public Map<String, String> applicabilityReasons(UUID versionId) {
     return store.applicabilityReasons(versionId);
   }

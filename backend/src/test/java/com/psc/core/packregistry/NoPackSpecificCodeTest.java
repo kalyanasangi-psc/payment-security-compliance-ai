@@ -35,12 +35,18 @@ class NoPackSpecificCodeTest {
 
   /** The approved architecture model (ADR-0019) lists that relationship once in each of these. */
   private static final Pattern MODEL =
-      Pattern.compile("architecture/internal/Model\\.java$|V43__architecture_versions\\.sql$");
+      Pattern.compile(
+          "architecture/(internal/Model\\.java|model\\.ts)$|V43__architecture_versions\\.sql$");
 
   @Test
   void theArchitectureModelNamesOnlyTheRelationship() throws IOException {
-    assertThat(hits(KINDS, f -> MODEL.matcher(f.toString()).find(), Path.of("src/main")))
-        .hasSize(2);
+    assertThat(
+            hits(
+                KINDS,
+                f -> MODEL.matcher(f.toString()).find(),
+                Path.of("src/main"),
+                Path.of("../frontend/src")))
+        .hasSize(3);
     assertThat(
             hits(
                 Pattern.compile("['\"]security_impacting['\"]"),
@@ -56,7 +62,8 @@ class NoPackSpecificCodeTest {
                 Pattern.compile(
                     "(?i)\\bcde\\b|cardholder|\\bconnected_to\\b|out_of_scope_candidate"),
                 f -> MODEL.matcher(f.toString()).find(),
-                Path.of("src/main")))
+                Path.of("src/main"),
+                Path.of("../frontend/src")))
         .isEmpty();
   }
 
@@ -101,7 +108,7 @@ class NoPackSpecificCodeTest {
     assertThat(
             hits(
                 WRITES_LIFECYCLE_AND_SCOPE,
-                f -> !f.toString().matches(".*/V(5|45)__.*"),
+                f -> !f.toString().matches(".*/V(5|45|46)__.*"),
                 Path.of("src/main/resources/db")))
         .isEmpty();
     // Who completes needs the passkey and has to have seen the results: checked by that caller.

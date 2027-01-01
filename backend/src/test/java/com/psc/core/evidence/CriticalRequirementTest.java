@@ -270,9 +270,18 @@ class CriticalRequirementTest extends CollectionHttpTest {
   /** The step after the verification waits for the second person, whatever they decide. */
   @Test
   void anOpenConfirmationStopsTheGapAnalysis() throws Exception {
+    in("scoping");
+    world.updateProfile(assessmentId);
+    AssessmentWorld.created(
+        AssessmentWorld.scope(
+            world.manager,
+            assessmentId,
+            AssessmentWorld.COMPONENT,
+            "in",
+            "It stores the demo data"));
+    inVerification();
     UUID evidence = builds();
     String review = concluded(evidence, 1);
-    inVerification();
     HttpResponse<String> stopped =
         AssessmentWorld.transition(world.manager, assessmentId, "gap_analysis");
     assertThat(stopped.statusCode()).as(stopped.body()).isEqualTo(422);
@@ -303,9 +312,13 @@ class CriticalRequirementTest extends CollectionHttpTest {
   }
 
   private void inVerification() {
+    in("verification");
+  }
+
+  private void in(String state) {
     Fixtures.exec(
-        "UPDATE psc.assessment_version SET lifecycle_state = 'verification'"
-            + " WHERE assessment_id = ?::uuid",
+        "UPDATE psc.assessment_version SET lifecycle_state = ? WHERE assessment_id = ?::uuid",
+        state,
         assessmentId);
   }
 

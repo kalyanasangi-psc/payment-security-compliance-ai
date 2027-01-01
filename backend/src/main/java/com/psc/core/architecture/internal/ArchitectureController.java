@@ -143,6 +143,7 @@ class ArchitectureController {
   public ResponseEntity<Object> confirmProfile(
       @PathVariable UUID architectureVersionId,
       @RequestHeader("Idempotency-Key") UUID key,
+      @RequestHeader("If-Match") String ifMatch,
       @RequestBody JsonNode raw) {
     Decision body = bodies.bind(raw, Decision.class);
     architecture.visible(architectureVersionId);
@@ -151,7 +152,9 @@ class ArchitectureController {
         key,
         raw,
         HttpStatus.OK,
-        () -> architecture.decide(architectureVersionId, body.decision(), body.corrections()));
+        () ->
+            architecture.decide(
+                architectureVersionId, body.decision(), body.corrections(), ifMatch));
   }
 
   @GetMapping("/architecture-versions/{architectureVersionId}/diff")

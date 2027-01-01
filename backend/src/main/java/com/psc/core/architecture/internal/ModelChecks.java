@@ -8,8 +8,8 @@ import com.psc.core.shared.web.ApiException;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
-import java.util.Locale;
 import java.util.Set;
+import java.util.TreeSet;
 import java.util.regex.Pattern;
 
 /** Whether the parts of a model fit together. What the texts say is checked elsewhere. */
@@ -44,7 +44,7 @@ final class ModelChecks {
       throw invalid("Name at least one component");
     }
     Set<String> ids = new HashSet<>();
-    Set<String> names = new HashSet<>();
+    Set<String> names = new TreeSet<>(String.CASE_INSENSITIVE_ORDER);
     for (Element e : model.elements()) {
       id(e.elementId(), ids);
       known(e.type(), Model.ELEMENT_TYPES, "kind of component");
@@ -83,7 +83,7 @@ final class ModelChecks {
         }
       }
     }
-    Set<String> boundaries = new HashSet<>();
+    Set<String> boundaries = new TreeSet<>(String.CASE_INSENSITIVE_ORDER);
     for (TrustBoundary b : model.trustBoundaries()) {
       id(b.boundaryId(), ids);
       name(b.name(), boundaries);
@@ -145,7 +145,7 @@ final class ModelChecks {
     if (!NAME.matcher(text(name)).matches()) {
       throw invalid("Write names with letters, digits, spaces and . _ : - only");
     }
-    if (!seen.add(name.toLowerCase(Locale.ROOT))) {
+    if (!seen.add(name)) {
       throw invalid("The same name is there twice");
     }
   }

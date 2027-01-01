@@ -12,13 +12,13 @@
 
 - **The product works from start to end on one computer, with invented standards.** `make local-check` passed on this version with 233 checks.
 - **It cannot be sold yet.** Three things are missing: real standards, a hosted installation, and several functions a pilot customer needs.
-- **Of the 193 functional requirements, 84 are met locally, 89 partly, 18 not at all.** One needs AWS and one is blocked by usage rights.
+- **Of the 193 functional requirements, 89 are met locally, 84 partly, 18 not at all.** One needs AWS and one is blocked by usage rights.
 - **The real AI judged 45 of 45 invented examples correctly** and followed none of 6 hidden instructions. The examples are short and our own. Qualified reviewers have not checked them, so this does not release the AI.
 - **What is left is about 92–146 pull requests.** That is about 270–440 hours at the pace so far, without waiting times. Licences, reviewers, AWS and independent tests set the calendar, not the programming.
 
 | | Met locally | Partly | Not built | Not measured | Needs AWS | Blocked outside | Total |
 |---|---|---|---|---|---|---|---|
-| Functional requirements | 85 | 88 | 18 | — | 1 | 1 | 193 |
+| Functional requirements | 89 | 84 | 18 | — | 1 | 1 | 193 |
 | Non-functional requirements | 9 | 34 | 6 | 17 | 3 | 4 | 73 |
 | Release gates | 5 | 11 | 1 | 1 | 1 | 9 | 28 |
 
@@ -29,7 +29,7 @@
 | Part | Met locally | Partly | Not built or blocked |
 |---|---|---|---|
 | 1 Vision, 2 Standard packs, 3 Architecture | 13 | 8 | 0 |
-| 4 Core engines | 16 | 21 | 4 |
+| 4 Core engines | 19 | 18 | 4 |
 | 5 AI workflow | 13 | 12 | 1 |
 | 6 Knowledge and rules | 14 | 8 | 0 |
 | 7 Evidence collection | 3 | 6 | 5 |
@@ -43,13 +43,13 @@ Parts 13, 14 and 16–18 describe how the product is developed and have no funct
 
 ## 2. Acceptance criteria of the product
 
-Eleven of the 29 are met locally, 14 partly, three not, one is blocked.
+Thirteen of the 29 are met locally, 14 partly, one not, one is blocked.
 
 | State | Criteria |
 |---|---|
-| **Met locally** | 02 choose standards · 07 applicability · 16 test coverage · 18 missing evidence is not a failure · 20 repairs · 21 traceable reports (5 of 20 types) · 22 assessors review · 23 evidence for several standards · 25 old assessments keep their versions · 27 no unauthorized tools · 28 unsupported conclusions are stopped |
-| **Partly** | 01 onboarding: products yes, a new company only through an interface without screens · 03 the AI reads chat and documents, but builds no architecture · 06 scope: decided and approved, but without data flows · 08 every requirement and testing procedure is planned, but not all 16 counters are shown · 09 evidence requirements: planned per assessment with owner and component, without a screen · 10 test planning lacks fields and ignores existing reports · 11 GitHub and Jenkins only, tried on our imitations · 13 import of SARIF, Trivy and CycloneDX, and ZAP · 14, 15 tests run isolated, but only against our practice website · 17 contradictions only within one question · 19 second opinion is started by hand · 24 a new pack works, shown with invented standards only · 26 isolation is tested by us, not independently |
-| **Not met** | 04 customer environment profile · 05 editable architecture and data flow diagrams · 12 analysis of cloud settings |
+| **Met locally** | 02 choose standards · 05 editable architecture and data flow diagrams · 06 scope: decided per component with its data flows, exclusions with evidence and approval · 07 applicability · 16 test coverage · 18 missing evidence is not a failure · 20 repairs · 21 traceable reports (5 of 20 types) · 22 assessors review · 23 evidence for several standards · 25 old assessments keep their versions · 27 no unauthorized tools · 28 unsupported conclusions are stopped |
+| **Partly** | 01 onboarding: products yes, a new company only through an interface without screens · 03 the AI reads chat and documents, but builds no architecture · 04 environment profile: fixed per assessment, with the facts the standard asks for only · 08 every requirement and testing procedure is planned, but not all 16 counters are shown · 09 evidence requirements: planned per assessment with owner and component, without a screen · 10 test planning lacks fields and ignores existing reports · 11 GitHub and Jenkins only, tried on our imitations · 13 import of SARIF, Trivy and CycloneDX, and ZAP · 14, 15 tests run isolated, but only against our practice website · 17 contradictions only within one question · 19 second opinion is started by hand · 24 a new pack works, shown with invented standards only · 26 isolation is tested by us, not independently |
+| **Not met** | 12 analysis of cloud settings |
 | **Blocked** | 29 expert-reviewed regression tests (B-01, B-02) |
 
 ## 3. What is incomplete
@@ -125,7 +125,7 @@ The virus scanner, text recognition, the PDF and Office reader, the search, Post
 | **A3** | Real AI model: judgement and second opinion are **measured, targets reached**. Left: chat, scope and applicability suggestions, long documents, answer times, cost of a whole assessment | 1 | Your OK for the cost; one run of the present examples costs about $2.50 | NFR-AIQ-02, NFR-AIQ-04, NFR-AIQ-06, NFR-AIQ-09, NFR-AIQ-13, NFR-PERF-04 |
 | **A4** | Fix what the acceptance test finds | 1–2 | Your acceptance test | — |
 | **A5** | **Done.** Full data protection rules for file names, AI texts and reasons in Core; regular anchoring of the audit in the local product; the web check must look at the values of the script and frame headers, and at broken connections; the older messages about a refused pack repeat values of the pack in the operator audit (those of the scope categories no longer do) | 1 | — | ING-04 |
-| **A6** | Left from A5, none of it blocking (all low): a loosely worded PIN in the assistant's own messages; no checksum of an AI tool call refused for prohibited data; findings of a scanner cleaned a second time in Core; a security test that ends incomplete keeps the findings it already has; the web check knows endings of two parts such as `co.uk`; the unreliable `SchedulerSeparationTest`; the output of a failed leakage gate shows log lines (synthetic values only); a port clash in the Core tests (62 tests of four classes met another program on the port of our pipeline listener in one overloaded local run on 2026-12-31, green on repeat; `CollectionTest` failed that way once before); no limit on the size of a JSON request on the customer listener, and architecture versions are in no storage quota (at most 100 a day per environment); a part that a person entered has the source `customer_confirmation`, because the published format has no kind for "entered" (a change of the format needs approval); the database believes the program that a requirement is "not applicable", also without its approved review (ADR-0025 amendment 8) | 1 | — | ING-04, TEST-12 |
+| **A6** | Left from A5, none of it blocking (all low): a loosely worded PIN in the assistant's own messages; no checksum of an AI tool call refused for prohibited data; findings of a scanner cleaned a second time in Core; a security test that ends incomplete keeps the findings it already has; the web check knows endings of two parts such as `co.uk`; the output of a failed leakage gate shows log lines (synthetic values only); a port clash in the Core tests (62 tests of four classes met another program on the port of our pipeline listener in one overloaded local run on 2026-12-31, green on repeat; `CollectionTest` failed that way once before); no limit on the size of a JSON request on the customer listener, and architecture versions are in no storage quota (at most 100 a day per environment); a part that a person entered has the source `customer_confirmation`, because the published format has no kind for "entered" (a change of the format needs approval); the database believes the program that a requirement is "not applicable", also without its approved review (ADR-0025 amendment 8); no unique index on the name of a component without regard to capitals; a reviewer of an exclusion sees the names of the files, not their trust level, date and validity; the number of a component that was taken out in an earlier saved version can be given to a new one, which a comparison then shows as changed instead of removed and added (its decisions are asked about again either way); `test_an_outage_of_core_loses_no_upload` waits with a lease of 2 seconds and failed once on a busy computer | 1 | — | ING-04, TEST-12 |
 
 ### B. Before a pilot, no AWS needed — 26–38 pull requests, about 78–114 h
 

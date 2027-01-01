@@ -88,13 +88,14 @@ public class TransitionService implements RulePreviews {
           Dimension.REMEDIATION,
           List.of(ReviewKind.REMEDIATION_CLOSURE));
 
-  /** Requirement-level review kinds decided through this service. */
+  /** Questions to people about a requirement, which the AI must not settle. */
   private static final Set<ReviewKind> REQUIREMENT_REVIEWS =
       Set.of(
           ReviewKind.NOT_APPLICABLE_APPROVAL,
           ReviewKind.FINDING_ACCEPTANCE,
           ReviewKind.VERIFICATION_ESCALATION,
-          ReviewKind.REMEDIATION_CLOSURE);
+          ReviewKind.REMEDIATION_CLOSURE,
+          ReviewKind.CHANGE_CONFIRMATION);
 
   private static final Set<String> HUMAN_SOURCES = Set.of("human", "review");
 
@@ -292,6 +293,7 @@ public class TransitionService implements RulePreviews {
                   proposal.author(),
                   payload));
     }
+    settleChangeQuestion(version, current, proposal, verdict.resultingValue());
     if (proposal.source() != Source.REVIEW) {
       // A newer conclusion supersedes an escalation still waiting for review (review M2).
       for (ReviewKind kind : ESCALATION_KINDS.getOrDefault(dimension, List.of())) {
@@ -471,6 +473,9 @@ public class TransitionService implements RulePreviews {
       throw ApiException.conflict(
           "NOT_CONCLUDED", "Only a concluded finding can be accepted or rejected");
     }
+    if (accept) {
+      requireChangeConfirmed(version.versionId(), requirementId);
+    }
     Optional<Violation> vocabularyViolation = G13RestrictedVocabulary.check(comment, vocabulary);
     if (vocabularyViolation.isPresent()) {
       throw reject(
@@ -537,6 +542,54 @@ public class TransitionService implements RulePreviews {
         version.versionId() + "/" + requirementId,
         List.of(version.assessmentId().toString()));
     return new Outcome("allowed", resulting, null, List.of(), rowVersion);
+  }
+
+  /**
+   * The question whether a decision still holds after a change is settled only when a person
+   * decides the same thing anew, or when that decision no longer stands. Approving what was asked
+   * before the change, or deciding something else about the requirement, leaves it open.
+   */
+  private void settleChangeQuestion(
+      VersionContext version, CurrentStatus current, Proposal proposal, String result) {
+    String requirementId = current.requirementId();
+    Dimension dimension = proposal.dimension();
+    String about =
+        reviews
+            .liveTask(version.versionId(), ReviewKind.CHANGE_CONFIRMATION, requirementId)
+            .map(t -> t.payload().path("dimension").asString())
+            .orElse(null);
+    if (about == null) {
+      return;
+    }
+    boolean settled =
+        about.equals(dimension.column())
+            ? proposal.source() != Source.REVIEW || !StatusStore.stands(about, result)
+            : Dimension.FINDING.column().equals(about)
+                && (reopensSatisfiedFinding(current, dimension, result)
+                    || dimension == Dimension.APPLICABILITY && "not_applicable".equals(result));
+    if (settled) {
+      reviews.cancel(version.versionId(), ReviewKind.CHANGE_CONFIRMATION, requirementId);
+    }
+  }
+
+  /** No acceptance while it is open whether the conclusion survives a change, or after a "no". */
+  private void requireChangeConfirmed(UUID versionId, String requirementId) {
+    boolean open =
+        reviews.liveTask(versionId, ReviewKind.CHANGE_CONFIRMATION, requirementId).isPresent();
+    boolean refused =
+        reviews.latestDecisions(versionId, ReviewKind.CHANGE_CONFIRMATION).stream()
+            .filter(d -> d.subjectRef().equals(requirementId) && "reject".equals(d.decision()))
+            .anyMatch(d ->
+                store.decided(versionId).stream()
+                    .anyMatch(s ->
+                        s.requirementId().equals(requirementId) && !s.decidedAfter(d.decidedAt())));
+    if (open || refused) {
+      throw ApiException.conflict(
+          "CHANGE_NOT_CONFIRMED",
+          open
+              ? "A second person has to confirm first that this still holds after a change"
+              : "A second person said that this no longer holds after a change. Conclude again");
+    }
   }
 
   /** Users who may not accept or approve this requirement's conclusion (G15). */

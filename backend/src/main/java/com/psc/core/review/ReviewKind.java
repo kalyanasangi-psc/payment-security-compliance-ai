@@ -17,7 +17,9 @@ public enum ReviewKind {
   MIGRATION_APPROVAL,
   PACK_ADVISORY_REVIEW,
   /** An AI escalation (request_human_review, verification disagreement); increment 1.6a. */
-  AI_REVIEW_REQUEST;
+  AI_REVIEW_REQUEST,
+  /** Whether a decision still holds after the architecture, facts or evidence changed (P1). */
+  CHANGE_CONFIRMATION;
 
   public String code() {
     return name().toLowerCase(Locale.ROOT);

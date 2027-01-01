@@ -123,6 +123,14 @@ public enum Action {
       false),
   LIST_SCOPE_DECISIONS("listScopeDecisions", Access.ROLES, Roles.TENANT, false),
   LIST_SCOPE_CATEGORIES("listScopeCategories", Access.ROLES, Roles.TENANT, false),
+  GET_ASSESSMENT_PROFILE("getAssessmentProfile", Access.ROLES, Roles.EVIDENCE_READERS, false),
+  UPDATE_ASSESSMENT_PROFILE(
+      "updateAssessmentProfile", Access.ROLES, Set.of(COMPLIANCE_MANAGER, PRODUCT_OWNER), false),
+  ADD_SCOPE_EVIDENCE(
+      "addScopeEvidence",
+      Access.ROLES,
+      Set.of(COMPLIANCE_MANAGER, SECURITY_MANAGER, PRODUCT_OWNER, INTERNAL_ASSESSOR),
+      false),
   PROPOSE_SCOPE_DECISION(
       "proposeScopeDecision",
       Access.ROLES,
@@ -435,6 +443,7 @@ public enum Action {
           "acceptRequirementConclusion",
           "listScopeDecisions",
           "listScopeCategories",
+          "getAssessmentProfile",
           "listMyReviewTasks",
           "getReview",
           "assignReviewTask",

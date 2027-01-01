@@ -20,6 +20,27 @@
 | 6 | LLD, OpenAPI skeleton, internal tool contracts, security architecture, threat model (`architecture/LLD.md`, `api/openapi-core.yaml` 58 operations, `api/agent-tools.json` + `INTERNAL_TOOL_CONTRACTS.md` 41 tools, `SECURITY_ARCHITECTURE.md`, `THREAT_MODEL.md` 50 threats) | Done (draft, pending independent security review and Checkpoint B). OpenAPI valid against OAS 3.1 meta-schema (Ajv; `$dynamicRef` neutralised, schema objects compiled strictly: 127/127); 222 refs resolve; no tenant parameters; 82 tool schemas compile; all 28 P12-S60 tools covered. |
 | 7 | RTM, roadmap, estimates, risk register, release gates, dev subagent specs, approval decisions (`requirements/REQUIREMENT_TRACEABILITY_MATRIX.csv` + `.md` 2,490/2,490 statements; `planning/` ROADMAP, ESTIMATES, RISK_REGISTER, RELEASE_GATES, TEST_STRATEGY, CUSTOMER_RESPONSIBILITY_MATRIX, DEV_SUBAGENTS, APPROVAL_DECISIONS) | Done (draft). **Checkpoint B package ready. Independent security review done 2026-11-30: 27 findings (1 Critical, 8 High) all resolved in design (`review/SECURITY_REVIEW.md`): ADR-0028…0030 added, 10 ADRs revised, OpenAPI v0.2 (74 operations), 44 agent tools, FRS v0.3 (193), threat model v0.2 (58 threats); re-validated; the five verify items confirmed against AWS docs and LangGraph source (ADR revisions applied). Ready for Checkpoint B decisions.** |
 
+### P1, part 4: architecture on the screen
+
+| Item | Result |
+|---|---|
+| Change | New screen `Architecture` per environment: components, connections, data flows and trust boundaries as lists and in six diagrams (system, deployment, network, payment data, sensitive data, trust boundaries). A component chosen in a diagram can be changed. Saving makes a new version; a person confirms or rejects it, not while changes are unsaved; earlier versions and differences are shown |
+| Export | SVG, PNG and Mermaid, made in the browser from the recorded model. Drawn by our own code, without a new library and without a change of the content security policy |
+| Codex review of P1 | 3 findings, all fixed: a version could be confirmed while the screen showed unsaved changes; the decision did not name the state it was made on (now `If-Match`, 412 otherwise); a new component could get the number of one just taken out |
+| Tests | `Architecture.test.tsx` (14): what each view shows, no component on another, 500 components, names that try to be code, editing, rejection, older versions read-only, exported files |
+
+### P1, part 3: scope rests on the architecture
+
+| Item | Result |
+|---|---|
+| Change | Confirming the profile fixes the architecture version and the facts of an assessment. Scope review ends only when every component has a decision. An exclusion needs accepted evidence, and nobody who brought it may approve it |
+| After a change | The assessment stops. `Scope` shows which decisions and requirements are concerned; once the change is taken over, a second person confirms each of them (new kind of review `change_confirmation`). That also holds for conclusions nobody accepted yet. What was refused stays refused. Asked about are: whatever is called not applicable, and every conclusion unless the standard says that its evidence is only about other kinds of components. Only a new decision of the same thing settles a question; approving or accepting what was there before does not. |
+| Who may not decide | Whoever contributed to the evidence, drew or confirmed the architecture it rests on, or asked the question. A reviewer whose page is older than new evidence or a change must look again |
+| Database | V46: two tables that only grow; the approval of an exclusion without evidence is refused there too |
+| Security review | First: 0 critical, 1 high, 7 medium, 5 low. Second, of the fixes: 2 high (a question could be settled without an answer; most changes asked about no requirement), 3 medium, 2 low. Fixed except three small ones in the backlog (A6) |
+| Earlier assessments | Stop at the next step until somebody takes over a confirmed architecture under `Scope`; their exclusions, not-applicable decisions and conclusions are then confirmed again. Exclusions approved without evidence need some before scope review ends and before completion |
+| Going live | The earlier program runs with V46 but can approve no exclusion |
+
 ### P1, part 2: lifecycle and scope through the transition service (Z7)
 
 | Item | Result |

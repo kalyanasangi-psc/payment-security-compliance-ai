@@ -39,7 +39,7 @@ class ReviewService implements ReviewTasks {
   @Override
   @Transactional(propagation = Propagation.MANDATORY)
   public UUID raise(NewTask task) {
-    Optional<UUID> live = store.liveTask(task.versionId(), task.kind(), task.subjectRef());
+    Optional<Task> live = store.liveTask(task.versionId(), task.kind(), task.subjectRef());
     if (live.isPresent()) {
       // A new request on the same subject replaces the live one, so reviewers always see the
       // latest proposal (re-review N4).
@@ -60,7 +60,8 @@ class ReviewService implements ReviewTasks {
             "kind", task.kind().code(),
             "subjectType", task.subjectType(),
             "subjectRef", task.subjectRef(),
-            "versionId", task.versionId().toString()));
+            "versionId", task.versionId().toString(),
+            "replaces", live.map(t -> t.reviewId().toString()).orElse("none")));
     return id;
   }
 
@@ -72,8 +73,26 @@ class ReviewService implements ReviewTasks {
 
   @Override
   @Transactional(propagation = Propagation.MANDATORY)
+  public Optional<Task> liveTask(UUID versionId, ReviewKind kind, String subjectRef) {
+    return store.liveTask(versionId, kind, subjectRef);
+  }
+
+  @Override
+  @Transactional(propagation = Propagation.MANDATORY)
+  public void renew(UUID versionId, ReviewKind kind, String subjectRef) {
+    store.renew(versionId, kind, subjectRef);
+  }
+
+  @Override
+  @Transactional(propagation = Propagation.MANDATORY)
   public Optional<String> latestDecision(UUID versionId, ReviewKind kind, String subjectRef) {
     return store.latestDecision(versionId, kind, subjectRef);
+  }
+
+  @Override
+  @Transactional(propagation = Propagation.MANDATORY)
+  public List<Decided> latestDecisions(UUID versionId, ReviewKind kind) {
+    return store.latestDecisions(versionId, kind);
   }
 
   @Override

@@ -264,6 +264,82 @@ describe("the scope", () => {
     expect(screen.getByLabelText<HTMLTextAreaElement>("Reason").value).toBe("It stores data");
   });
 
+  const FILE = {
+    uploadId: "u-1", fileName: "network-plan.pdf", contentType: "application/pdf", sizeBytes: 1, requirementIds: ["SDS-1.1"],
+    stage: "accepted", evidenceId: "e-1", uploadedBy: "p-1", uploadedByMe: true, createdAt: "2027-01-01T00:00:00Z",
+    collected: false, replaced: false,
+  };
+  const FILES = {
+    "GET /assessments/a-1/evidence-uploads?limit=200": {
+      json: { items: [FILE, { ...FILE, uploadId: "u-2", fileName: "old.pdf", evidenceId: "e-2", replaced: true }], nextCursor: null },
+    },
+  };
+
+  it("sends the evidence of an exclusion with it, and only current files are offered", async () => {
+    const calls = core("compliance_manager", {
+      ...inState("scoping"), ...FILES, [KINDS]: { json: [] },
+      [`POST ${PROPOSE}`]: { status: 201, json: { ...OUT, approvalState: "pending" } },
+    });
+    open(`${BASE}/scope`);
+    await screen.findByRole("button", { name: "Save" });
+    fill("Component", "marketing-site");
+    fill("Decision", "out");
+    fill("Reason", "No way to the shop");
+    expect(screen.queryByLabelText("old.pdf")).toBeNull();
+    fireEvent.click(await screen.findByLabelText("network-plan.pdf"));
+    await accessible();
+    click("Save");
+    await screen.findByText(/waiting for the approval/);
+    expect(calls.posts(PROPOSE)[0]?.body).toEqual({
+      componentRef: "marketing-site", decision: "out", justification: "No way to the shop", evidenceIds: ["e-1"],
+    });
+  });
+
+  it("attaches evidence to an approved exclusion, whatever the stage", async () => {
+    const calls = core("security_manager", {
+      ...inState("collection"), ...FILES,
+      [`GET ${PROPOSE}`]: { json: [{ ...OUT, approvalState: "accepted", connectedInScope: ["shop"], dataTypes: ["personal_data"] }] },
+      [`POST ${PROPOSE}/s-1/evidence`]: { json: OUT },
+    });
+    open(`${BASE}/scope`);
+    fireEvent.click(await screen.findByRole("button", { name: "Attach evidence to marketing-site" }));
+    expect(screen.getByText("Connected with shop (in scope)")).toBeTruthy();
+    fireEvent.click(screen.getByLabelText("network-plan.pdf"));
+    await accessible();
+    click("Attach");
+    expect(await screen.findByText(/confirms again that “marketing-site”/)).toBeTruthy();
+    expect(calls.posts(`${PROPOSE}/s-1/evidence`)[0]?.body).toEqual({ evidenceIds: ["e-1"] });
+  });
+
+  it("shows what a change concerns before it is taken over", async () => {
+    const changed = {
+      json: {
+        architecture: { architectureVersionId: "av-1", versionNo: 1 },
+        latestArchitecture: { architectureVersionId: "av-2", versionNo: 2 },
+        current: false, changedFacts: ["manages_keys"], affectedComponents: ["orders"],
+        affectedScopeDecisions: [{ scopeDecisionId: "s-9", componentRef: "orders-db", decision: "in" }],
+        affectedRequirements: ["SDS-1.1"], undecidedComponents: ["wiki"],
+      },
+    };
+    const calls = core("product_owner", {
+      ...inState("planning"), "GET /assessments/a-1/profile": changed, "POST /assessments/a-1/profile": changed,
+    });
+    open(`${BASE}/scope`);
+    await screen.findByRole("heading", { name: "Something changed" });
+    for (const text of ["Version 2 instead of 1", "Manages keys", "orders-db", "SDS-1.1", "Still to decide: wiki"]) {
+      expect(screen.getByText(text)).toBeTruthy();
+    }
+    await accessible();
+    click("Take the change over");
+    await screen.findByText(/now with the reviewers/);
+    expect(calls.posts("/assessments/a-1/profile")[0]?.body).toEqual({ architectureVersionId: "av-2" });
+    cleanup();
+    core("internal_assessor", { ...inState("planning"), "GET /assessments/a-1/profile": changed });
+    open(`${BASE}/scope`);
+    await screen.findByText(/A compliance manager or product owner/);
+    expect(screen.queryByRole("button", { name: "Take the change over" })).toBeNull();
+  });
+
   it("is closed outside the scoping stages and for people without the role", async () => {
     core("compliance_manager", { [`GET ${PROPOSE}`]: { json: [OUT] } });
     open(`${BASE}/scope`);

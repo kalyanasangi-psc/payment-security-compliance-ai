@@ -325,7 +325,10 @@ class AiScopeCategoriesTest extends ToolListenerIntegrationTest {
             "SELECT id::text FROM psc.review_task WHERE assessment_id = ?::uuid"
                 + " AND kind = 'scope_approval' AND status = 'open'",
             assessment);
-    AssessmentWorld.move(world.manager, assessment, "scope_review");
+    // The AI brings no evidence, and without any nobody can approve the exclusion (FR-SCOPE-02).
+    assertThat(AssessmentWorld.decide(world.assessor, review, "approve").body())
+        .contains("SCOPE_EVIDENCE_MISSING");
+    world.support(assessment, review);
     assertThat(AssessmentWorld.decide(world.assessor, review, "approve").statusCode())
         .isEqualTo(200);
   }

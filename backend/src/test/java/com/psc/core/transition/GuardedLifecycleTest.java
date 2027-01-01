@@ -228,10 +228,12 @@ class GuardedLifecycleTest extends IntegrationTest {
         .isEqualTo("accepted");
 
     // Data from before V45 could say "accepted" without an approval: the step is refused.
+    created(
+        scope(world.manager, assessment, AssessmentWorld.COMPONENT, "in", "It takes the orders"));
     move(world.manager, assessment, "scope_review");
     String on = "UPDATE psc.assessment_version SET row_version = 1 WHERE id = ?::uuid";
     Fixtures.exec(on, version);
-    String step = step("applicability", me, met("scope_approved", "exclusions_supported"));
+    String step = step("applicability", me, met(needed("scope_review", "applicability")));
     passes(me, step);
     // A second question about the same decision: whatever became of it, the first answer is none.
     try (Connection c = app(world.tenant.id().toString(), me)) {
@@ -505,7 +507,8 @@ class GuardedLifecycleTest extends IntegrationTest {
    */
   @Test
   void theDatabaseSeesTestsConfirmationsAndThePlan() throws Exception {
-    UUID me = world.manager.userId();
+    final UUID me = world.manager.userId();
+    scoped();
     String state = "UPDATE psc.assessment_version SET lifecycle_state = ? WHERE id = ?::uuid";
     Fixtures.exec(state, "testing_authorization", version);
     String toResults =
@@ -778,6 +781,88 @@ class GuardedLifecycleTest extends IntegrationTest {
         "SELECT id::text FROM psc.review_task WHERE version_id = ?::uuid AND status = 'open'"
             + " AND kind = 'profile_confirmation'",
         version);
+  }
+
+  /** What an assessment rests on (V46): each condition is looked up, whatever the program says. */
+  @Test
+  void theDatabaseSeesWhatTheAssessmentRestsOn() throws Exception {
+    final UUID me = world.manager.userId();
+    String state = "UPDATE psc.assessment_version SET lifecycle_state = ? WHERE id = ?::uuid";
+    String step = step("verification", me, met(needed("validation", "verification")));
+    Fixtures.exec(state, "validation", version);
+    refused(me, step, "Detail: profile_fixed");
+    Fixtures.exec(state, "created", version);
+    scoped();
+    Fixtures.exec(state, "validation", version);
+    passes(me, step);
+
+    // A component that nobody decided on, in a newer architecture.
+    world.architecture(true, AssessmentWorld.COMPONENT, "ledger");
+    refused(me, step, "Detail: profile_current");
+    world.updateProfile(assessment);
+    Fixtures.exec(
+        "UPDATE psc.review_task SET status = 'cancelled' WHERE version_id = ?::uuid"
+            + " AND status = 'open'",
+        version);
+    refused(me, step, "Detail: components_decided");
+
+    // An exclusion without evidence, and one of which a second person said that it no longer holds.
+    Fixtures.exec(
+        "INSERT INTO psc.scope_decision (id, tenant_id, version_id, component_ref, decision,"
+            + " justification, approval_state, proposed_by, category_of_pack) SELECT"
+            + " gen_random_uuid(), tenant_id, id, 'LEDGER', 'out', 'Not in use', 'accepted',"
+            + " created_by, true FROM psc.assessment_version WHERE id = ?::uuid",
+        version);
+    passes(me, step);
+    Fixtures.asBefore(
+        TASK.formatted(
+            "scope_approval",
+            "scope_decision",
+            "(SELECT id::text FROM psc.scope_decision WHERE version_id = v.id AND decision = 'out')",
+            version,
+            "'decided', 'approve', '" + world.assessor.userId() + "', now()"));
+    Fixtures.asBefore(
+        "UPDATE psc.scope_decision s SET review_id = (SELECT r.id FROM psc.review_task r WHERE"
+            + " r.subject_ref = s.id::text), approved_txid = '3' WHERE s.version_id = ?::uuid AND s.decision = 'out'",
+        version);
+    Fixtures.asBefore(
+        "UPDATE psc.review_task SET decided_txid = '3' WHERE version_id = ?::uuid"
+            + " AND kind = 'scope_approval'",
+        version);
+    Fixtures.exec(state, "scope_review", version);
+    refused(
+        me,
+        step("applicability", me, met(needed("scope_review", "applicability"))),
+        "Detail: exclusions_evidenced");
+    Fixtures.exec(state, "validation", version);
+    String question =
+        Fixtures.text(
+            TASK.formatted(
+                    "change_confirmation",
+                    "scope_decision",
+                    "(SELECT id::text FROM psc.scope_decision WHERE version_id = v.id"
+                        + " AND decision = 'out')",
+                    version,
+                    "'open', NULL, NULL, NULL")
+                + " RETURNING id::text");
+    refused(me, step, "Detail: changes_confirmed");
+    decideAs(world.assessor.userId(), question, "reject");
+    refused(me, step, "Detail: changes_confirmed");
+  }
+
+  /** In scoping, with its profile and a decision for its one component. */
+  private void scoped() throws Exception {
+    move(world.manager, assessment, "discovery", "profile_confirmation");
+    String profile =
+        Fixtures.text(
+            "SELECT id::text FROM psc.review_task WHERE version_id = ?::uuid AND status = 'open'",
+            version);
+    assertThat(decide(world.owner, profile, "approve").statusCode()).isEqualTo(200);
+    move(world.manager, assessment, "scoping");
+    created(
+        scope(world.manager, assessment, AssessmentWorld.COMPONENT, "in", "It takes the orders"));
+    // The steps in these tests name the first state of the row.
+    Fixtures.exec("UPDATE psc.assessment_version SET row_version = 1 WHERE id = ?::uuid", version);
   }
 
   /** The next version comes from one approved request and from nothing else. */

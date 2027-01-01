@@ -67,6 +67,17 @@ public class ArchitectureStore {
         .optional();
   }
 
+  /** The newest version that a person confirmed. */
+  public Optional<VersionRow> latestConfirmed(UUID environmentId) {
+    return jdbc.sql(
+            VERSIONS
+                + " WHERE v.environment_id = :e AND d.decision = 'confirm'"
+                + " ORDER BY v.version_no DESC LIMIT 1")
+        .param("e", environmentId)
+        .query((rs, n) -> version(rs))
+        .optional();
+  }
+
   /** How many versions of an environment were saved in the last 24 hours. */
   public int savedToday(UUID environmentId) {
     return jdbc.sql(
@@ -75,6 +86,24 @@ public class ArchitectureStore {
         .param("e", environmentId)
         .query(Integer.class)
         .single();
+  }
+
+  /** Who saved or confirmed a version, and those after {@code since} up to it. */
+  public List<UUID> people(UUID id, UUID since) {
+    return jdbc.sql(
+            "SELECT DISTINCT p.person FROM architecture_version a JOIN architecture_version v"
+                + " ON v.tenant_id = a.tenant_id AND v.environment_id = a.environment_id"
+                + " AND (v.id = a.id OR (v.version_no < a.version_no AND v.version_no > (SELECT"
+                + "   s.version_no FROM architecture_version s WHERE s.tenant_id = a.tenant_id"
+                + "   AND s.id = CAST(:s AS uuid))))"
+                + " LEFT JOIN architecture_decision d ON d.tenant_id = v.tenant_id"
+                + " AND d.architecture_id = v.id"
+                + " CROSS JOIN LATERAL (VALUES (v.created_by), (d.decided_by)) AS p (person)"
+                + " WHERE a.id = :id AND p.person IS NOT NULL")
+        .param("id", id)
+        .param("s", since, java.sql.Types.OTHER)
+        .query(UUID.class)
+        .list();
   }
 
   public Optional<VersionRow> version(UUID id) {

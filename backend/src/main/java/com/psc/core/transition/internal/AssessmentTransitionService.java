@@ -178,7 +178,10 @@ class AssessmentTransitionService implements AssessmentTransitions {
       requireRuleResult(version, component, decision);
     }
     String category = category(version, component, proposal.category(), decision, ai);
-    inForce.forEach(d -> reviews.cancel(versionId, ReviewKind.SCOPE_APPROVAL, d.id().toString()));
+    inForce.forEach(d -> {
+      reviews.cancel(versionId, ReviewKind.SCOPE_APPROVAL, d.id().toString());
+      reviews.cancel(versionId, ReviewKind.CHANGE_CONFIRMATION, d.id().toString());
+    });
     UUID id = UUID.randomUUID();
     UUID review =
         "out".equals(decision)

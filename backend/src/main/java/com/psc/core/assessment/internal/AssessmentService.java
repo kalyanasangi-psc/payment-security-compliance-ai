@@ -1,10 +1,12 @@
 package com.psc.core.assessment.internal;
 
+import com.psc.core.architecture.Architectures;
 import com.psc.core.assessment.TestPreparation;
 import com.psc.core.assessment.internal.AssessmentController.CompletionRequest;
 import com.psc.core.assessment.internal.persistence.AssessmentStore;
 import com.psc.core.assessment.internal.persistence.AssessmentStore.ScopeRow;
 import com.psc.core.assessment.internal.persistence.AssessmentStore.VersionRow;
+import com.psc.core.assessment.internal.persistence.ProfileStore;
 import com.psc.core.audit.AuditLog;
 import com.psc.core.audit.AuditOutcome;
 import com.psc.core.commercial.Quota;
@@ -89,6 +91,18 @@ class AssessmentService {
           "reporting",
           "final_review");
 
+  /** As {@code getArchitectureVersion}. */
+  static final Set<Role> READS_ARCHITECTURE =
+      Set.of(
+          Role.COMPLIANCE_MANAGER,
+          Role.SECURITY_MANAGER,
+          Role.PRODUCT_OWNER,
+          Role.INTERNAL_ASSESSOR,
+          Role.EXTERNAL_ASSESSOR);
+
+  private static final Set<String> BEFORE_PROFILE =
+      Set.of("created", "discovery", "profile_confirmation");
+
   private static final Set<Role> CANCELLERS = Set.of(Role.ORG_ADMIN, Role.COMPLIANCE_MANAGER);
 
   private final AssessmentStore store;
@@ -111,6 +125,7 @@ class AssessmentService {
   private final TestPreparation tests;
   private final AssessmentTransitions transitions;
   private final EvidencePlans plans;
+  private final Profiles profiles;
 
   AssessmentService(
       AssessmentStore store,
@@ -132,7 +147,8 @@ class AssessmentService {
       Quotas quotas,
       TestPreparation tests,
       AssessmentTransitions transitions,
-      EvidencePlans plans) {
+      EvidencePlans plans,
+      Profiles profiles) {
     this.store = store;
     this.packs = packs;
     this.products = products;
@@ -153,6 +169,7 @@ class AssessmentService {
     this.tests = tests;
     this.transitions = transitions;
     this.plans = plans;
+    this.profiles = profiles;
   }
 
   // ---------- Reads ----------
@@ -235,7 +252,9 @@ class AssessmentService {
       view.put("supersedesVersionNo", row.supersedesVersionNo());
     }
     view.put("environmentId", row.environmentId().toString());
-    view.put("architectureVersionId", null);
+    view.put(
+        "architectureVersionId",
+        profiles.architecture(row.versionId()).map(UUID::toString).orElse(null));
     view.put(
         "packs",
         List.of(
@@ -366,9 +385,196 @@ class AssessmentService {
   List<Map<String, Object>> scopeDecisions(UUID assessmentId) {
     VersionRow row = visible(assessmentId);
     Map<String, String> labels = packs.scopeCategoryLabels(row.packVersionId());
-    return store.liveScopeDecisions(row.versionId()).stream()
-        .map(s -> scopeView(s, labels))
-        .toList();
+    List<ScopeRow> live = store.liveScopeDecisions(row.versionId());
+    Surroundings around = surroundings(row.versionId(), live);
+    return live.stream().map(s -> scopeView(s, labels, around)).toList();
+  }
+
+  /** What belongs to a scope decision but is not stored with it. */
+  private record Surroundings(
+      Map<String, Architectures.Component> components,
+      Set<String> inScope,
+      List<ProfileStore.Attached> evidence) {
+
+    /** Components in scope that this one is connected with in the fixed architecture. */
+    List<String> connectedInScope(String component) {
+      Architectures.Component c = components.get(component);
+      return c == null ? List.of() : c.connectedTo().stream().filter(inScope::contains).toList();
+    }
+
+    List<String> dataTypes(String component) {
+      Architectures.Component c = components.get(component);
+      return c == null ? List.of() : c.dataTypes();
+    }
+
+    List<ProfileStore.Attached> evidenceOf(UUID decisionId) {
+      return evidence.stream().filter(a -> a.decisionId().equals(decisionId)).toList();
+    }
+  }
+
+  private Surroundings surroundings(UUID versionId, List<ScopeRow> live) {
+    Set<String> inScope = new java.util.TreeSet<>(String.CASE_INSENSITIVE_ORDER);
+    live.stream()
+        .filter(s -> "in".equals(s.decision()))
+        .forEach(s -> inScope.add(s.componentRef()));
+    // Who may not read the architecture does not learn from it here either.
+    return new Surroundings(
+        TenantContextHolder.require().hasAnyRole(READS_ARCHITECTURE)
+            ? profiles.components(versionId)
+            : Map.of(),
+        inScope,
+        profiles.attached(versionId));
+  }
+
+  // ---------- Profile (FR-ARCH-05, FR-ARCH-06, FR-CONT-03) ----------
+
+  /** What the assessment rests on, and what a change since then concerns. */
+  @Transactional(propagation = Propagation.MANDATORY)
+  Map<String, Object> profile(UUID assessmentId) {
+    VersionRow row = visible(assessmentId);
+    return profileView(row, profiles.impact(row));
+  }
+
+  private Map<String, Object> profileView(VersionRow row, Profiles.Impact impact) {
+    Map<String, Object> view = new LinkedHashMap<>();
+    view.put("architecture", architectureView(impact.pinned()));
+    view.put("latestArchitecture", architectureView(impact.latest()));
+    view.put("current", impact.current());
+    view.put("changedFacts", impact.facts());
+    view.put("affectedComponents", impact.components());
+    view.put(
+        "affectedScopeDecisions",
+        impact.decisions().stream()
+            .map(d ->
+                Map.of(
+                    "scopeDecisionId",
+                    d.id().toString(),
+                    "componentRef",
+                    d.componentRef(),
+                    "decision",
+                    d.decision()))
+            .toList());
+    view.put("affectedRequirements", impact.requirements());
+    view.put("undecidedComponents", profiles.undecided(row.versionId()));
+    return view;
+  }
+
+  private static Map<String, Object> architectureView(Architectures.Confirmed version) {
+    return version == null
+        ? null
+        : Map.of(
+            "architectureVersionId",
+            version.architectureVersionId().toString(),
+            "versionNo",
+            version.versionNo());
+  }
+
+  /** {@code seen} is the architecture version whose consequences the person was shown. */
+  @Transactional(propagation = Propagation.MANDATORY)
+  Map<String, Object> updateProfile(UUID assessmentId, UUID seen) {
+    UUID me = TenantContextHolder.require().userId().orElseThrow(ApiException::unauthorized);
+    visible(assessmentId);
+    VersionRow row = store.lockCurrent(assessmentId).orElseThrow(ApiException::notFound);
+    if (row.immutable()) {
+      throw ApiException.conflict("VERSION_IMMUTABLE", "The assessment version is closed");
+    }
+    if (BEFORE_PROFILE.contains(row.lifecycleState())) {
+      throw ApiException.conflict(
+          "LIFECYCLE_STATE", "The profile is fixed when it is confirmed for the first time");
+    }
+    packs.version(row.packVersionId());
+    Profiles.Impact impact = profiles.fix(row, me);
+    if (!impact.latest().architectureVersionId().equals(seen)) {
+      throw ApiException.conflict(
+          "ARCHITECTURE_OUTDATED", "A newer architecture version is confirmed by now");
+    }
+    audit.record(
+        "updateAssessmentProfile",
+        AuditOutcome.SUCCESS,
+        "assessment_version",
+        row.versionId().toString(),
+        Map.of(
+            "architectureVersionId",
+            seen.toString(),
+            "changedFacts",
+            String.join(",", impact.facts()),
+            "scopeDecisions",
+            String.valueOf(impact.decisions().size()),
+            "requirements",
+            String.valueOf(impact.requirements().size())));
+    return profileView(row, profiles.impact(row));
+  }
+
+  @Transactional(propagation = Propagation.MANDATORY)
+  void fixProfile(ReviewTasks.Task task, UUID by) {
+    VersionRow row = store.byVersionId(task.versionId()).orElseThrow(ApiException::notFound);
+    if (!profiles.asProposed(row, task.payload())) {
+      throw ApiException.rejected(
+          "The profile changed since it was submitted",
+          List.of(
+              Map.of(
+                  "code",
+                  "PROFILE_CHANGED",
+                  "message",
+                  "The architecture or the facts changed since this was asked. Go back to discovery"
+                      + " and submit the profile again")));
+    }
+    Profiles.Impact fixed = profiles.fix(row, by);
+    if (!fixed
+        .latest()
+        .architectureVersionId()
+        .toString()
+        .equals(task.payload().path("architecture").asString())) {
+      // Somebody confirmed a newer one in this very moment.
+      throw ApiException.conflict(
+          "ARCHITECTURE_OUTDATED", "A newer architecture version is confirmed by now");
+    }
+  }
+
+  /** Attaches accepted evidence to a decision that leaves a component out (FR-SCOPE-02). */
+  @Transactional(propagation = Propagation.MANDATORY)
+  Map<String, Object> addScopeEvidence(UUID assessmentId, UUID decisionId, List<UUID> evidenceIds) {
+    Map<String, Object> view = attachEvidence(assessmentId, decisionId, evidenceIds);
+    // Whoever has the approval open did not see this evidence.
+    store
+        .current(assessmentId)
+        .ifPresent(
+            v -> reviews.renew(v.versionId(), ReviewKind.SCOPE_APPROVAL, decisionId.toString()));
+    return view;
+  }
+
+  private Map<String, Object> attachEvidence(
+      UUID assessmentId, UUID decisionId, List<UUID> evidenceIds) {
+    UUID me = TenantContextHolder.require().userId().orElseThrow(ApiException::unauthorized);
+    visible(assessmentId);
+    // Against decisions about the same exclusion, which take the shared lock.
+    VersionRow row = store.lockCurrent(assessmentId).orElseThrow(ApiException::notFound);
+    if (row.immutable()) {
+      throw ApiException.conflict("VERSION_IMMUTABLE", "The assessment version is closed");
+    }
+    List<ScopeRow> live = store.liveScopeDecisions(row.versionId());
+    ScopeRow decision =
+        live.stream()
+            .filter(s -> s.id().equals(decisionId))
+            .findFirst()
+            .orElseThrow(ApiException::notFound);
+    if (!"out".equals(decision.decision())
+        || !Set.of("pending", "accepted").contains(decision.approvalState())) {
+      throw ApiException.conflict(
+          "SCOPE_EVIDENCE_NOT_NEEDED",
+          "Only a component that is out of scope, and not refused, takes evidence");
+    }
+    profiles.attach(row, decision, evidenceIds, me);
+    audit.record(
+        "addScopeEvidence",
+        AuditOutcome.SUCCESS,
+        "scope_decision",
+        decisionId.toString(),
+        Map.of("evidenceIds", String.join(",", evidenceIds.stream().map(UUID::toString).toList())));
+    return scopeView(
+        decision,
+        packs.scopeCategoryLabels(row.packVersionId()),
+        surroundings(row.versionId(), live));
   }
 
   /** What a person chooses from: the categories of the pinned pack version. */
@@ -489,7 +695,7 @@ class AssessmentService {
               "assessment_version",
               row.versionId().toString(),
               me,
-              Map.of()));
+              profiles.proposal(row)));
     }
     audit.record(
         "transitionAssessmentLifecycle",
@@ -578,8 +784,18 @@ class AssessmentService {
       String componentRef,
       String category,
       String decision,
-      String justification) {
-    return proposeScope(assessmentId, componentRef, category, decision, justification, null, "[]");
+      String justification,
+      List<UUID> evidenceIds) {
+    if (!"out".equals(decision) && !evidenceIds.isEmpty()) {
+      throw ApiException.badRequest(
+          "INVALID_REQUEST", "Evidence is attached to what is out of scope only");
+    }
+    Map<String, Object> made =
+        proposeScope(assessmentId, componentRef, category, decision, justification, null, "[]");
+    return evidenceIds.isEmpty()
+        ? made
+        : attachEvidence(
+            assessmentId, UUID.fromString((String) made.get("scopeDecisionId")), evidenceIds);
   }
 
   /**
@@ -609,7 +825,9 @@ class AssessmentService {
                 agentRunId,
                 citationsJson));
     return scopeView(
-        store.scopeDecision(id).orElseThrow(), packs.scopeCategoryLabels(row.packVersionId()));
+        store.scopeDecision(id).orElseThrow(),
+        packs.scopeCategoryLabels(row.packVersionId()),
+        surroundings(row.versionId(), store.liveScopeDecisions(row.versionId())));
   }
 
   private String scopeResult(UUID versionId, String component) {
@@ -626,9 +844,27 @@ class AssessmentService {
     return decided;
   }
 
-  /** Who recorded facts that scope rules can use for the component of a scope task (G15). */
+  /**
+   * Who may not approve a scope decision or confirm it again (G15): whoever proposed it, recorded
+   * facts that scope rules can use for its component, recorded or confirmed what the architecture
+   * says of it, or attached or contributed its evidence.
+   */
   @Transactional(propagation = Propagation.MANDATORY)
-  Set<UUID> scopeDeclarants(ReviewTasks.Task task) {
+  Set<UUID> conflicted(ReviewTasks.Task task) {
+    if (task.kind() == ReviewKind.CHANGE_CONFIRMATION
+        && Profiles.REQUIREMENT.equals(task.subjectType())) {
+      Set<UUID> people =
+          new java.util.HashSet<>(
+              statuses.conflicted(
+                  task.versionId(),
+                  task.subjectRef(),
+                  task.payload().path("dimension").asString()));
+      people.addAll(askers(task));
+      return people;
+    }
+    if (!Profiles.SCOPE_DECISION.equals(task.subjectType())) {
+      return Set.of();
+    }
     return store
         .scopeDecision(UUID.fromString(task.subjectRef()))
         .map(s -> {
@@ -636,9 +872,41 @@ class AssessmentService {
               new java.util.HashSet<>(
                   customer.componentDeclarants(task.versionId(), s.componentRef()));
           people.addAll(customer.environmentDeclarants(task.versionId()));
+          people.addAll(profiles.authors(task.versionId(), task.payload(), s.componentRef()));
+          people.addAll(askers(task));
+          people.add(s.proposedBy());
+          for (ProfileStore.Attached a : profiles.attached(task.versionId())) {
+            if (a.decisionId().equals(s.id())) {
+              people.add(a.addedBy());
+              people.addAll(a.contributedBy());
+            }
+          }
           return people;
         })
         .orElse(Set.of());
+  }
+
+  private static List<UUID> askers(ReviewTasks.Task task) {
+    return texts(task, "askedBy").stream().map(UUID::fromString).toList();
+  }
+
+  /** An exclusion is confirmed again only with evidence that still counts. */
+  @Transactional(propagation = Propagation.MANDATORY)
+  void requireStillSupported(ReviewTasks.Task task) {
+    if (Profiles.SCOPE_DECISION.equals(task.subjectType())
+        && store
+            .scopeDecision(UUID.fromString(task.subjectRef()))
+            .filter(s -> profiles.withoutEvidence(task.versionId()).contains(s.componentRef()))
+            .isPresent()) {
+      throw ApiException.rejected(
+          "The exclusion has no evidence that counts",
+          List.of(
+              Map.of(
+                  "code",
+                  "SCOPE_EVIDENCE_MISSING",
+                  "message",
+                  "Attach accepted, current evidence before this is confirmed again")));
+    }
   }
 
   /** What a reviewer of one of this module's tasks decides. */
@@ -647,7 +915,34 @@ class AssessmentService {
     VersionRow row = store.byVersionId(task.versionId()).orElseThrow(ApiException::notFound);
     PackVersion pack = packs.pinned(row.packVersionId()).orElseThrow().version();
     List<ReviewOutcomes.Detail> details = new ArrayList<>();
-    if (task.kind() == ReviewKind.SCOPE_APPROVAL) {
+    if (task.kind() == ReviewKind.CHANGE_CONFIRMATION) {
+      changed(task, details);
+      if (Profiles.REQUIREMENT.equals(task.subjectType())) {
+        details.add(
+            new ReviewOutcomes.Detail(
+                task.payload().path("dimension").asString(),
+                task.payload().path("value").asString()));
+        return new ReviewOutcomes.Subject(task.subjectRef(), details);
+      }
+    }
+    if (task.kind() == ReviewKind.PROFILE_CONFIRMATION && task.payload().has("architecture")) {
+      details.add(
+          new ReviewOutcomes.Detail(
+              "architecture_version", task.payload().path("versionNo").asString()));
+      addList(
+          details,
+          "components",
+          profiles.componentNames(UUID.fromString(task.payload().path("architecture").asString())));
+      addList(
+          details,
+          "confirmed_facts",
+          task.payload()
+              .path("facts")
+              .propertyStream()
+              .map(f -> f.getKey().replace('_', ' ') + ": " + f.getValue().asString())
+              .toList());
+    }
+    if (Profiles.SCOPE_DECISION.equals(task.subjectType())) {
       ScopeRow scope =
           store
               .scopeDecision(UUID.fromString(task.subjectRef()))
@@ -661,6 +956,20 @@ class AssessmentService {
       details.add(new ReviewOutcomes.Detail("decision", scope.decision()));
       details.add(new ReviewOutcomes.Detail("source", scope.source()));
       details.add(new ReviewOutcomes.Detail("reason", scope.justification()));
+      Surroundings around =
+          surroundings(row.versionId(), store.liveScopeDecisions(row.versionId()));
+      addList(details, "connected_in_scope", around.connectedInScope(scope.componentRef()));
+      addList(details, "data_types", around.dataTypes(scope.componentRef()));
+      if ("out".equals(scope.decision())) {
+        List<String> files =
+            around.evidenceOf(scope.id()).stream()
+                .filter(ProfileStore.Attached::counts)
+                .map(ProfileStore.Attached::fileName)
+                .toList();
+        details.add(
+            new ReviewOutcomes.Detail(
+                "scope_evidence", files.isEmpty() ? "none" : String.join(", ", files)));
+      }
       if (!row.immutable()) {
         factsState(row, scope)
             .ifPresent(s -> details.add(new ReviewOutcomes.Detail("facts_state", s)));
@@ -688,6 +997,31 @@ class AssessmentService {
       }
     }
     return new ReviewOutcomes.Subject(row.name(), details);
+  }
+
+  /** What changed since the decision, for the person who confirms it again. */
+  private static void changed(ReviewTasks.Task task, List<ReviewOutcomes.Detail> details) {
+    for (String cause : List.of("components", "facts")) {
+      List<String> names = texts(task, cause);
+      if (!names.isEmpty() && !TenantContextHolder.require().hasAnyRole(READS_ARCHITECTURE)) {
+        names = List.of(Integer.toString(names.size())); // how many, not which
+      }
+      addList(details, "changed_" + cause, names);
+    }
+    if (task.payload().path("evidence").asBoolean(false)) {
+      details.add(new ReviewOutcomes.Detail("changed_evidence", "new_evidence"));
+    }
+  }
+
+  private static List<String> texts(ReviewTasks.Task task, String field) {
+    return task.payload().path(field).valueStream().map(v -> v.asString()).toList();
+  }
+
+  private static void addList(
+      List<ReviewOutcomes.Detail> details, String name, List<String> values) {
+    if (!values.isEmpty()) {
+      details.add(new ReviewOutcomes.Detail(name, String.join(", ", values)));
+    }
   }
 
   /**
@@ -904,7 +1238,8 @@ class AssessmentService {
         HttpStatus.PRECONDITION_FAILED, "PRECONDITION_FAILED", "The assessment has changed");
   }
 
-  private static Map<String, Object> scopeView(ScopeRow s, Map<String, String> labels) {
+  private static Map<String, Object> scopeView(
+      ScopeRow s, Map<String, String> labels, Surroundings around) {
     Map<String, Object> view = new LinkedHashMap<>();
     view.put("scopeDecisionId", s.id().toString());
     view.put("componentRef", s.componentRef());
@@ -913,7 +1248,14 @@ class AssessmentService {
     view.put("decision", s.decision());
     view.put("justification", s.justification());
     view.put("source", s.source());
-    view.put("evidenceIds", new ArrayList<>());
+    view.put(
+        "evidenceIds",
+        around.evidenceOf(s.id()).stream()
+            .filter(ProfileStore.Attached::counts)
+            .map(a -> a.evidenceId().toString())
+            .toList());
+    view.put("connectedInScope", around.connectedInScope(s.componentRef()));
+    view.put("dataTypes", around.dataTypes(s.componentRef()));
     view.put("approvalState", s.approvalState());
     view.put("reviewId", s.reviewId() == null ? null : s.reviewId().toString());
     return view;

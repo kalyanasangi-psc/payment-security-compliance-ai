@@ -80,6 +80,8 @@ public record Model(
 
     /** What is compared between versions: everything except where it comes from. */
     Map<String, Object> content();
+
+    List<Fact> facts();
   }
 
   /** A component. */

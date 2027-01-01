@@ -533,6 +533,42 @@ public class StatusStore {
         .list();
   }
 
+  private static final Set<String> LEFT_OUT =
+      Set.of("not_applicable", "not_applicable_pending_approval");
+
+  private static final Set<String> NO_CONCLUSION =
+      Set.of("not_assessed", "assessment_in_progress", "not_applicable");
+
+  /** True for a value that a change can make wrong: left out, or concluded. */
+  public static boolean stands(String dimension, String value) {
+    return "applicability".equals(dimension)
+        ? LEFT_OUT.contains(value)
+        : !NO_CONCLUSION.contains(value);
+  }
+
+  /**
+   * What stands: not applicable, approved or not, or a conclusion, accepted or not. It was decided
+   * when somebody last proposed it; approving or accepting it later decides nothing new.
+   */
+  public List<com.psc.core.transition.RequirementStatuses.Decided> decided(UUID versionId) {
+    return jdbc.sql(
+            "SELECT s.requirement_id, d.dimension, d.value, (SELECT max(p.created_at)"
+                + " FROM status_proposal p WHERE p.version_id = s.version_id"
+                + " AND p.requirement_id = s.requirement_id AND p.dimension = d.dimension"
+                + " AND p.source <> 'review') AS changed_at FROM requirement_status s"
+                + " CROSS JOIN LATERAL (SELECT CASE WHEN s.applicability = ANY(CAST(:out AS text[]))"
+                + " THEN 'applicability' ELSE 'finding' END AS dimension,"
+                + " CASE WHEN s.applicability = ANY(CAST(:out AS text[])) THEN s.applicability"
+                + " ELSE s.finding END AS value) d WHERE s.version_id = :v"
+                + " AND (d.dimension = 'applicability' OR d.value <> ALL(CAST(:none AS text[])))"
+                + " ORDER BY s.ordinal")
+        .param("v", versionId)
+        .param("out", LEFT_OUT.toArray(String[]::new))
+        .param("none", NO_CONCLUSION.toArray(String[]::new))
+        .query(com.psc.core.transition.RequirementStatuses.Decided.class)
+        .list();
+  }
+
   /** Who wrote a proposal: a code of {@code Source}. */
   public Optional<String> proposalSource(UUID proposalId) {
     return jdbc.sql("SELECT source FROM status_proposal WHERE id = :id")

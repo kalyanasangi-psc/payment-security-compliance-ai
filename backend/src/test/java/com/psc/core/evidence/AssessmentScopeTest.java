@@ -64,6 +64,7 @@ class AssessmentScopeTest extends IntegrationTest {
           "acceptRequirementConclusion",
           "listScopeDecisions",
           "listScopeCategories",
+          "getAssessmentProfile",
           "listMyReviewTasks",
           "getReview",
           "assignReviewTask",

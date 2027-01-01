@@ -69,15 +69,36 @@ public class ReviewStore {
     this.json = json;
   }
 
-  public Optional<UUID> liveTask(UUID versionId, ReviewKind kind, String subjectRef) {
+  public Optional<ReviewTasks.Task> liveTask(UUID versionId, ReviewKind kind, String subjectRef) {
     return jdbc.sql(
-            "SELECT id FROM review_task WHERE version_id = :v AND kind = :k AND subject_ref = :s"
+            "SELECT id, assessment_id, subject_type, requested_by, payload::text FROM review_task"
+                + " WHERE version_id = :v AND kind = :k AND subject_ref = :s"
                 + " AND status IN ('open', 'assigned')")
         .param("v", versionId)
         .param("k", kind.code())
         .param("s", subjectRef)
-        .query(UUID.class)
+        .query((rs, n) ->
+            new ReviewTasks.Task(
+                rs.getObject(1, UUID.class),
+                rs.getObject(2, UUID.class),
+                versionId,
+                kind,
+                rs.getString(3),
+                subjectRef,
+                rs.getObject(4, UUID.class),
+                json.readTree(rs.getString(5))))
         .optional();
+  }
+
+  public void renew(UUID versionId, ReviewKind kind, String subjectRef) {
+    jdbc.sql(
+            "UPDATE review_task SET row_version = row_version + 1"
+                + " WHERE version_id = :v AND kind = :k AND status IN ('open', 'assigned')"
+                + " AND (CAST(:s AS text) IS NULL OR subject_ref = :s)")
+        .param("v", versionId)
+        .param("k", kind.code())
+        .param("s", subjectRef, java.sql.Types.VARCHAR)
+        .update();
   }
 
   public UUID insert(ReviewTasks.NewTask task, Duration due) {
@@ -180,6 +201,17 @@ public class ReviewStore {
         .param("s", subjectRef)
         .query(String.class)
         .optional();
+  }
+
+  public List<ReviewTasks.Decided> latestDecisions(UUID versionId, ReviewKind kind) {
+    return jdbc.sql(
+            "SELECT DISTINCT ON (subject_type, subject_ref) subject_type, subject_ref, decision,"
+                + " decided_at FROM review_task WHERE version_id = :v AND kind = :k"
+                + " AND status = 'decided' ORDER BY subject_type, subject_ref, decided_at DESC, id")
+        .param("v", versionId)
+        .param("k", kind.code())
+        .query(ReviewTasks.Decided.class)
+        .list();
   }
 
   public boolean assign(UUID id, long rowVersion, UUID assignee, Duration lease) {

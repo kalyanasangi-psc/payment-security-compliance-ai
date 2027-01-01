@@ -74,6 +74,16 @@ class RunInputTest {
           }
 
           @Override
+          public List<Decided> decided(UUID versionId) {
+            throw new UnsupportedOperationException();
+          }
+
+          @Override
+          public Set<UUID> conflicted(UUID versionId, String requirementId, String dimension) {
+            throw new UnsupportedOperationException();
+          }
+
+          @Override
           public Map<String, String> applicabilityReasons(UUID versionId) {
             throw new UnsupportedOperationException();
           }

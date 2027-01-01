@@ -64,7 +64,14 @@ class AssessmentController {
       // One of the pinned pack's; needed when the pack has one for the decision.
       @Pattern(regexp = "[A-Za-z0-9][A-Za-z0-9._:-]{0,127}") String category,
       @NotNull @Pattern(regexp = "in|out") String decision,
-      @NotBlank @Size(max = 4000) String justification) {}
+      @NotBlank @Size(max = 4000) String justification,
+      @Size(max = 20) List<@NotNull UUID> evidenceIds) {}
+
+  /** Body of addScopeEvidence. */
+  record ScopeEvidence(@NotNull @Size(min = 1, max = 20) List<@NotNull UUID> evidenceIds) {}
+
+  /** Body of updateAssessmentProfile. */
+  record ProfileUpdate(@NotNull UUID architectureVersionId) {}
 
   /** Page of assessments. */
   record AssessmentPage(List<AssessmentService.Summary> items, String nextCursor) {}
@@ -240,6 +247,55 @@ class AssessmentController {
                 body.componentRef(),
                 body.category(),
                 body.decision(),
-                body.justification()));
+                body.justification(),
+                distinct(body.evidenceIds())));
+  }
+
+  @PostMapping("/{assessmentId}/scope-decisions/{scopeDecisionId}/evidence")
+  @Authz("addScopeEvidence")
+  @Transactional
+  public ResponseEntity<Object> addScopeEvidence(
+      @PathVariable UUID assessmentId,
+      @PathVariable UUID scopeDecisionId,
+      @RequestHeader("Idempotency-Key") UUID key,
+      @RequestBody JsonNode raw) {
+    ScopeEvidence body = bodies.bind(raw, ScopeEvidence.class);
+    assessments.visible(assessmentId);
+    return idempotency.execute(
+        "addScopeEvidence:" + scopeDecisionId,
+        key,
+        raw,
+        HttpStatus.OK,
+        () ->
+            assessments.addScopeEvidence(
+                assessmentId, scopeDecisionId, distinct(body.evidenceIds())));
+  }
+
+  @GetMapping("/{assessmentId}/profile")
+  @Authz("getAssessmentProfile")
+  @Transactional(readOnly = true)
+  public Map<String, Object> getAssessmentProfile(@PathVariable UUID assessmentId) {
+    return assessments.profile(assessmentId);
+  }
+
+  @PostMapping("/{assessmentId}/profile")
+  @Authz("updateAssessmentProfile")
+  @Transactional
+  public ResponseEntity<Object> updateAssessmentProfile(
+      @PathVariable UUID assessmentId,
+      @RequestHeader("Idempotency-Key") UUID key,
+      @RequestBody JsonNode raw) {
+    ProfileUpdate body = bodies.bind(raw, ProfileUpdate.class);
+    assessments.visible(assessmentId);
+    return idempotency.execute(
+        "updateAssessmentProfile:" + assessmentId,
+        key,
+        raw,
+        HttpStatus.OK,
+        () -> assessments.updateProfile(assessmentId, body.architectureVersionId()));
+  }
+
+  private static List<UUID> distinct(List<UUID> ids) {
+    return ids == null ? List.of() : ids.stream().distinct().toList();
   }
 }
