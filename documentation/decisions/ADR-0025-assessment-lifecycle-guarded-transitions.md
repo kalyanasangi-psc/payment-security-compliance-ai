@@ -132,3 +132,11 @@ Answers that the product read itself are suggestions as well. The pack says whic
 - A "missing" recorded before reasons were enforced counts only if its reason shows something. A person may say "missing" again to add or replace the reason; each time is kept in the history. Repeating any other evidence judgement is refused as before (409 `NO_CHANGE`).
 
 **Residual.** `plans_saved` does not yet mean a plan per requirement and testing procedure (B2). Asking for evidence is enough to go on; whether it arrives is judged in validation. `verifications_recorded` looks only at confirmations of critical results: an AI finding that waits for acceptance, or a result its author opened again, is caught at completion (G12). The passkey order for rejecting a conclusion is: reason, passkey, then segregation of duties, as before.
+
+**Amendment 8 · 2027-01-01 (milestone P1, question Z7, approved with the pilot plan). Lifecycle and scope through the transition service.** Section 2 and FR-GRD-06 name one service for every guarded change. Until now the assessment module checked and wrote the lifecycle and scope decisions itself.
+
+- **One way.** `AssessmentTransitions` in the `transition` module takes every step of the lifecycle, closes a version that a new one replaces, records scope decisions and applies what the second person decided. It asks for the conditions itself (`LifecycleConditions`, implemented by the assessment module) and runs guards G9 and G13. Callers check only who may see and ask.
+- **The database enforces it.** The program's user can no longer write the state, its history or a scope decision (V45). Four functions do: they check the edge, that conditions are recorded and met, the person who acts, the row version, that an exclusion has its open review, and that the same person decided that review who is not its author. State and history are written together.
+- **What did not change.** States, edges, conditions, messages and the interface.
+
+**Residual.** The database checks that conditions were recorded as met, not whether they are true; the transition service computes them.

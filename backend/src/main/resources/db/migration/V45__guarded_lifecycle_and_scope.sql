@@ -1,0 +1,169 @@
+-- Milestone P1, question Z7 (ADR-0025 section 2, FR-GRD-06): the lifecycle of an assessment and its scope decisions
+-- change only through the transition service, as the status of requirements does since V5.
+--
+-- Until now the program checked these changes itself and wrote the rows directly. From here on psc_app cannot: it calls
+-- the functions below, which check the change again and write its history with it.
+-- The earlier program can read after this migration, but not change a lifecycle or a scope decision; start the new one
+-- right after it. Going back: grant INSERT and UPDATE again as in V5.
+
+-- A new version always starts at the beginning and open.
+ALTER TABLE assessment_version ALTER COLUMN lifecycle_state SET DEFAULT 'created';
+REVOKE INSERT ON assessment_version FROM psc_app;
+GRANT INSERT (id, tenant_id, assessment_id, version_no, supersedes_version_no, rules_runtime_version, pins, reason,
+  created_by) ON assessment_version TO psc_app;
+REVOKE UPDATE (lifecycle_state, row_version, immutable_at, closed_reason) ON assessment_version FROM psc_app;
+REVOKE INSERT ON lifecycle_history FROM psc_app;
+REVOKE INSERT ON scope_decision FROM psc_app;
+REVOKE UPDATE (approval_state, review_id, row_version) ON scope_decision FROM psc_app;
+-- Row locks (FOR SHARE, FOR UPDATE) need the right to update one column. Triggers refuse any change of the id.
+GRANT UPDATE (id) ON assessment_version, scope_decision TO psc_app;
+
+-- The edges of the state machine; a test compares them with the program's.
+CREATE FUNCTION lifecycle_edge(p_from text, p_to text) RETURNS boolean LANGUAGE sql IMMUTABLE
+SET search_path = psc, pg_temp AS $$
+  SELECT coalesce(CASE
+    WHEN p_to = 'cancelled' THEN p_from NOT IN ('approved_readiness', 'monitoring', 'cancelled')
+    ELSE (p_from, p_to) IN (
+      ('created', 'discovery'), ('discovery', 'profile_confirmation'), ('profile_confirmation', 'scoping'),
+      ('profile_confirmation', 'discovery'), ('scoping', 'scope_review'), ('scope_review', 'applicability'),
+      ('scope_review', 'scoping'), ('scope_review', 'discovery'), ('applicability', 'planning'),
+      ('planning', 'collection'), ('collection', 'testing_authorization'), ('collection', 'validation'),
+      ('testing_authorization', 'pending_test_results'), ('pending_test_results', 'validation'),
+      ('validation', 'verification'), ('validation', 'scoping'), ('verification', 'gap_analysis'),
+      ('gap_analysis', 'reporting'), ('gap_analysis', 'remediation'), ('remediation', 'validation'),
+      ('remediation', 'reporting'), ('reporting', 'final_review'), ('final_review', 'collection'),
+      ('final_review', 'approved_readiness'), ('approved_readiness', 'monitoring')) END, false)
+$$;
+
+-- One step of the lifecycle with the conditions that were checked. Returns the new row version.
+CREATE FUNCTION apply_lifecycle_transition(
+    p_version uuid, p_expected_row_version bigint, p_to text, p_actor uuid, p_rationale text, p_conditions jsonb)
+    RETURNS bigint
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = psc, pg_temp AS $$
+DECLARE
+  v_tenant uuid := nullif(current_setting('app.tenant_id', true), '')::uuid;
+  v_row assessment_version%ROWTYPE;
+  v_closed text := CASE p_to WHEN 'approved_readiness' THEN 'completed' WHEN 'cancelled' THEN 'cancelled' END;
+BEGIN
+  IF p_actor IS NULL OR p_actor IS DISTINCT FROM nullif(current_setting('app.user_id', true), '')::uuid THEN
+    RAISE EXCEPTION 'psc:actor_mismatch';
+  END IF;
+  SELECT * INTO v_row FROM assessment_version WHERE tenant_id = v_tenant AND id = p_version FOR UPDATE;
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'psc:not_found';
+  END IF;
+  IF v_row.row_version <> p_expected_row_version THEN
+    RAISE EXCEPTION 'psc:stale_row_version';
+  END IF;
+  IF NOT lifecycle_edge(v_row.lifecycle_state, p_to) THEN
+    RAISE EXCEPTION 'psc:lifecycle_edge';
+  END IF;
+  -- At least one condition, and every one met.
+  IF jsonb_typeof(p_conditions) IS DISTINCT FROM 'array' OR jsonb_array_length(p_conditions) = 0
+     OR EXISTS (SELECT 1 FROM jsonb_array_elements(p_conditions) c WHERE c ->> 'result' IS DISTINCT FROM 'met') THEN
+    RAISE EXCEPTION 'psc:lifecycle_conditions';
+  END IF;
+  UPDATE assessment_version SET lifecycle_state = p_to, row_version = row_version + 1,
+      immutable_at = CASE WHEN v_closed IS NULL THEN immutable_at ELSE now() END,
+      closed_reason = coalesce(v_closed, closed_reason)
+    WHERE tenant_id = v_tenant AND id = p_version;
+  INSERT INTO lifecycle_history (id, tenant_id, version_id, from_state, to_state, actor_id, rationale, predicates)
+    VALUES (gen_random_uuid(), v_tenant, p_version, v_row.lifecycle_state, p_to, p_actor, p_rationale, p_conditions);
+  RETURN v_row.row_version + 1;
+END $$;
+
+-- Closes an open version because a new one takes its place; its state is kept.
+CREATE FUNCTION supersede_assessment_version(p_version uuid) RETURNS void
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = psc, pg_temp AS $$
+DECLARE
+  v_tenant uuid := nullif(current_setting('app.tenant_id', true), '')::uuid;
+BEGIN
+  -- Only for a next version that was asked for and approved.
+  IF NOT EXISTS (SELECT 1 FROM review_task r WHERE r.tenant_id = v_tenant AND r.version_id = p_version
+      AND r.kind = 'migration_approval' AND r.status = 'decided' AND r.decision = 'approve') THEN
+    RAISE EXCEPTION 'psc:supersede_without_request';
+  END IF;
+  UPDATE assessment_version SET immutable_at = now(), closed_reason = 'superseded', row_version = row_version + 1
+    WHERE tenant_id = v_tenant AND id = p_version AND immutable_at IS NULL;
+END $$;
+
+-- Records a scope decision in place of the one in force. An exclusion waits for the review it names; the AI never
+-- replaces what a person said or approved. Returns the decision it replaces, if there is one.
+CREATE FUNCTION record_scope_decision(
+    p_id uuid, p_version uuid, p_component text, p_category text, p_decision text, p_justification text,
+    p_actor uuid, p_run uuid, p_citations jsonb, p_review uuid) RETURNS uuid
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = psc, pg_temp AS $$
+DECLARE
+  v_tenant uuid := nullif(current_setting('app.tenant_id', true), '')::uuid;
+  v_state text;
+  v_prior scope_decision%ROWTYPE;
+BEGIN
+  IF p_actor IS NULL OR p_actor IS DISTINCT FROM nullif(current_setting('app.user_id', true), '')::uuid THEN
+    RAISE EXCEPTION 'psc:actor_mismatch';
+  END IF;
+  SELECT lifecycle_state INTO v_state FROM assessment_version
+    WHERE tenant_id = v_tenant AND id = p_version FOR SHARE;
+  IF v_state IS NULL THEN
+    RAISE EXCEPTION 'psc:not_found';
+  END IF;
+  IF v_state NOT IN ('scoping', 'scope_review') THEN
+    RAISE EXCEPTION 'psc:lifecycle_state';
+  END IF;
+  IF (p_decision = 'out') <> (p_review IS NOT NULL) OR (p_review IS NOT NULL AND NOT EXISTS (
+      SELECT 1 FROM review_task r WHERE r.tenant_id = v_tenant AND r.id = p_review AND r.version_id = p_version
+        AND r.kind = 'scope_approval' AND r.subject_ref = p_id::text AND r.status IN ('open', 'assigned'))) THEN
+    RAISE EXCEPTION 'psc:scope_review_required';
+  END IF;
+  SELECT * INTO v_prior FROM scope_decision WHERE tenant_id = v_tenant AND version_id = p_version
+    AND component_ref = p_component AND approval_state <> 'superseded' FOR UPDATE;
+  IF FOUND THEN
+    IF p_run IS NOT NULL AND (v_prior.source <> 'ai' OR v_prior.approval_state IN ('accepted', 'rejected')) THEN
+      RAISE EXCEPTION 'psc:scope_decision_human_owned';
+    END IF;
+    UPDATE scope_decision SET approval_state = 'superseded', row_version = row_version + 1
+      WHERE tenant_id = v_tenant AND id = v_prior.id;
+  END IF;
+  INSERT INTO scope_decision (id, tenant_id, version_id, component_ref, category, decision, justification,
+      approval_state, review_id, proposed_by, source, agent_run_id, citations, category_of_pack)
+    VALUES (p_id, v_tenant, p_version, p_component, p_category, p_decision, p_justification,
+      CASE p_decision WHEN 'out' THEN 'pending' ELSE 'not_required' END, p_review, p_actor,
+      CASE WHEN p_run IS NULL THEN 'human' ELSE 'ai' END, p_run, p_citations, true);
+  RETURN v_prior.id;
+END $$;
+
+-- A second person decides an exclusion; whoever proposed it cannot approve it.
+CREATE FUNCTION decide_scope_decision(p_id uuid, p_review uuid, p_approve boolean) RETURNS void
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = psc, pg_temp AS $$
+DECLARE
+  v_tenant uuid := nullif(current_setting('app.tenant_id', true), '')::uuid;
+  v_actor uuid := nullif(current_setting('app.user_id', true), '')::uuid;
+  v_row scope_decision%ROWTYPE;
+BEGIN
+  SELECT * INTO v_row FROM scope_decision WHERE tenant_id = v_tenant AND id = p_id FOR UPDATE;
+  IF NOT FOUND OR p_review IS NULL OR v_row.review_id IS DISTINCT FROM p_review THEN
+    RAISE EXCEPTION 'psc:not_found';
+  END IF;
+  IF v_row.approval_state <> 'pending' OR p_approve IS NULL THEN
+    RAISE EXCEPTION 'psc:scope_decision_decided';
+  END IF;
+  IF v_actor IS NULL OR (p_approve AND v_actor = v_row.proposed_by) THEN
+    RAISE EXCEPTION 'psc:sod_violation';
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM review_task r WHERE r.tenant_id = v_tenant AND r.id = p_review AND r.status = 'decided'
+      AND r.decision = CASE WHEN p_approve THEN 'approve' ELSE 'reject' END AND r.decided_by = v_actor) THEN
+    RAISE EXCEPTION 'psc:scope_review_required';
+  END IF;
+  UPDATE scope_decision SET approval_state = CASE WHEN p_approve THEN 'accepted' ELSE 'rejected' END,
+      row_version = row_version + 1
+    WHERE tenant_id = v_tenant AND id = p_id;
+END $$;
+
+REVOKE ALL ON FUNCTION lifecycle_edge(text, text) FROM PUBLIC;
+REVOKE ALL ON FUNCTION apply_lifecycle_transition(uuid, bigint, text, uuid, text, jsonb) FROM PUBLIC;
+REVOKE ALL ON FUNCTION supersede_assessment_version(uuid) FROM PUBLIC;
+REVOKE ALL ON FUNCTION record_scope_decision(uuid, uuid, text, text, text, text, uuid, uuid, jsonb, uuid) FROM PUBLIC;
+REVOKE ALL ON FUNCTION decide_scope_decision(uuid, uuid, boolean) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION apply_lifecycle_transition(uuid, bigint, text, uuid, text, jsonb),
+  supersede_assessment_version(uuid),
+  record_scope_decision(uuid, uuid, text, text, text, text, uuid, uuid, jsonb, uuid),
+  decide_scope_decision(uuid, uuid, boolean) TO psc_app;

@@ -1,4 +1,4 @@
-package com.psc.core.assessment.internal;
+package com.psc.core.transition;
 
 import com.psc.core.packregistry.PackCatalogue.ScopeCategory;
 import java.util.List;
@@ -9,7 +9,7 @@ import java.util.function.Predicate;
  * Either a category (or none), or the code of a refusal; nothing is ever guessed. A category says
  * what a component is. It is no reason for a decision and replaces none of its checks.
  */
-record ScopeCategoryChoice(String category, String refusal) {
+public record ScopeCategoryChoice(String category, String refusal) {
 
   static final String UNKNOWN = "SCOPE_CATEGORY_UNKNOWN";
   static final String DECISION = "SCOPE_CATEGORY_DECISION";
@@ -20,7 +20,7 @@ record ScopeCategoryChoice(String category, String refusal) {
    * Without those that a pack from before the SDK checked it lists twice: which one is meant is not
    * clear, so neither is offered or stored.
    */
-  static List<ScopeCategory> usable(List<ScopeCategory> declared) {
+  public static List<ScopeCategory> usable(List<ScopeCategory> declared) {
     return declared.stream()
         .filter(
             c -> declared.stream().filter(d -> d.categoryId().equals(c.categoryId())).count() == 1)
@@ -28,7 +28,8 @@ record ScopeCategoryChoice(String category, String refusal) {
   }
 
   /** What a person chose; null only where the pack has no category for the decision. */
-  static ScopeCategoryChoice ofPerson(List<ScopeCategory> all, String chosen, String decision) {
+  public static ScopeCategoryChoice ofPerson(
+      List<ScopeCategory> all, String chosen, String decision) {
     List<ScopeCategory> declared = usable(all);
     if (chosen == null) {
       return declared.stream().anyMatch(c -> c.decision().equals(decision))
@@ -49,7 +50,7 @@ record ScopeCategoryChoice(String category, String refusal) {
    * For a proposal of the AI: the pack's default, else the only category that the pack itself ties
    * to the decision, else a refusal, so that a person decides. None only if the pack has none.
    */
-  static ScopeCategoryChoice ofAi(List<ScopeCategory> declared, String decision) {
+  public static ScopeCategoryChoice ofAi(List<ScopeCategory> declared, String decision) {
     if (declared.isEmpty()) {
       return new ScopeCategoryChoice(null, null);
     }
@@ -75,7 +76,8 @@ record ScopeCategoryChoice(String category, String refusal) {
     return new ScopeCategoryChoice(null, code);
   }
 
-  String message() {
+  /** Why it was refused, for people. */
+  public String message() {
     return switch (refusal) {
       case UNKNOWN -> "The assessment's compliance pack has no such category";
       case DECISION -> "The category does not go with this decision";

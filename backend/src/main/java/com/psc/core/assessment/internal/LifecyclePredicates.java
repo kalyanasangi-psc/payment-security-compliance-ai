@@ -3,15 +3,18 @@ package com.psc.core.assessment.internal;
 import com.psc.core.assessment.DraftReports;
 import com.psc.core.assessment.internal.persistence.AssessmentStore;
 import com.psc.core.assessment.internal.persistence.AssessmentStore.ScopeRow;
-import com.psc.core.assessment.internal.persistence.AssessmentStore.VersionRow;
+import com.psc.core.packregistry.PackCatalogue;
 import com.psc.core.review.ReviewKind;
 import com.psc.core.review.ReviewTasks;
+import com.psc.core.transition.Guardrails;
+import com.psc.core.transition.Lifecycle;
+import com.psc.core.transition.LifecycleConditions;
 import com.psc.core.transition.RequirementStatuses;
 import com.psc.core.transition.RequirementStatuses.Counts;
 import com.psc.core.transition.RulePreviews;
+import com.psc.core.transition.VersionLookup.VersionContext;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Map;
 import java.util.Optional;
 import org.springframework.stereotype.Component;
 
@@ -21,29 +24,7 @@ import org.springframework.stereotype.Component;
  * blocks the transition). Older history entries also hold {@code not_yet_available}.
  */
 @Component
-class LifecyclePredicates {
-
-  /** One predicate evaluation, recorded in the lifecycle history. */
-  record Evaluation(String predicate, String result, String code, String message) {
-
-    static Evaluation met(String predicate) {
-      return new Evaluation(predicate, "met", null, null);
-    }
-
-    static Evaluation notMet(String predicate, String code, String message) {
-      return new Evaluation(predicate, "not_met", code, message);
-    }
-
-    boolean blocks() {
-      return "not_met".equals(result);
-    }
-
-    Map<String, String> asMap() {
-      return code == null
-          ? Map.of("predicate", predicate, "result", result)
-          : Map.of("predicate", predicate, "result", result, "code", code);
-    }
-  }
+class LifecyclePredicates implements LifecycleConditions {
 
   /** How many requirements a message names. */
   private static final int NAMED = 10;
@@ -55,23 +36,30 @@ class LifecyclePredicates {
   private final ReviewTasks reviews;
   private final DraftReports draftReports;
   private final RulePreviews rules;
+  private final Guardrails guardrails;
+  private final PackCatalogue packs;
 
   LifecyclePredicates(
       AssessmentStore store,
       RequirementStatuses statuses,
       ReviewTasks reviews,
       DraftReports draftReports,
-      RulePreviews rules) {
+      RulePreviews rules,
+      Guardrails guardrails,
+      PackCatalogue packs) {
     this.store = store;
     this.statuses = statuses;
     this.reviews = reviews;
     this.draftReports = draftReports;
     this.rules = rules;
+    this.guardrails = guardrails;
+    this.packs = packs;
   }
 
-  List<Evaluation> evaluate(VersionRow version, String to) {
+  @Override
+  public List<Condition> evaluate(VersionContext version, String to) {
     String from = version.lifecycleState();
-    List<Evaluation> results = new ArrayList<>();
+    List<Condition> results = new ArrayList<>();
     switch (from + "->" + to) {
       case "profile_confirmation->scoping" ->
           results.add(profileDecision(version, "approve", "profile_confirmed"));
@@ -81,8 +69,8 @@ class LifecyclePredicates {
         boolean any = !store.liveScopeDecisions(version.versionId()).isEmpty();
         results.add(
             any
-                ? Evaluation.met("scope_decisions_proposed")
-                : Evaluation.notMet(
+                ? Condition.met("scope_decisions_proposed")
+                : Condition.notMet(
                     "scope_decisions_proposed",
                     "LIFECYCLE_NO_SCOPE_DECISIONS",
                     "Propose at least one scope decision first"));
@@ -95,8 +83,8 @@ class LifecyclePredicates {
         Counts counts = statuses.counts(version.versionId());
         results.add(
             counts.undetermined() == 0
-                ? Evaluation.met("applicability_resolved")
-                : Evaluation.notMet(
+                ? Condition.met("applicability_resolved")
+                : Condition.notMet(
                     "applicability_resolved",
                     "LIFECYCLE_APPLICABILITY_UNDETERMINED",
                     counts.undetermined() + " requirement(s) have undetermined applicability"));
@@ -107,8 +95,8 @@ class LifecyclePredicates {
         Counts counts = statuses.counts(version.versionId());
         results.add(
             counts.testsRequired() > 0
-                ? Evaluation.met("tests_planned")
-                : Evaluation.notMet(
+                ? Condition.met("tests_planned")
+                : Condition.notMet(
                     "tests_planned",
                     "LIFECYCLE_NO_TESTS_PLANNED",
                     "No Core-recorded test plan needs authorization"));
@@ -132,78 +120,91 @@ class LifecyclePredicates {
       case "reporting->final_review" ->
           results.add(
               draftReports.exists(version.versionId())
-                  ? Evaluation.met("draft_report")
-                  : Evaluation.notMet(
+                  ? Condition.met("draft_report")
+                  : Condition.notMet(
                       "draft_report",
                       "LIFECYCLE_NO_DRAFT_REPORT",
                       "Create a gap assessment report of the present results first"));
-      default -> results.add(Evaluation.met("edge_allowed"));
+      case Lifecycle.COMPLETED_FROM + "->" + Lifecycle.APPROVED -> {
+        guardrails
+            .completionBlockers(
+                version.versionId(),
+                reviews.live(version.versionId()).size(),
+                packs.pinned(version.packVersionId()).orElseThrow().version().defective())
+            .forEach(b -> results.add(Condition.notMet("G12", b.get("code"), b.get("message"))));
+        if (results.isEmpty()) {
+          results.add(Condition.met("G12"));
+        }
+        results.add(exclusionsHold(version));
+        results.add(notApplicableHolds(version));
+      }
+      default -> results.add(Condition.met("edge_allowed"));
     }
     return results;
   }
 
-  private Evaluation profileDecision(VersionRow version, String wanted, String predicate) {
+  private Condition profileDecision(VersionContext version, String wanted, String predicate) {
     boolean pending =
         reviews.live(version.versionId()).stream()
             .anyMatch(t -> t.kind() == ReviewKind.PROFILE_CONFIRMATION);
     if (pending) {
-      return Evaluation.notMet(
+      return Condition.notMet(
           predicate, "LIFECYCLE_PROFILE_NOT_DECIDED", "The profile confirmation review is pending");
     }
     Optional<String> decision =
         reviews.latestDecision(
             version.versionId(), ReviewKind.PROFILE_CONFIRMATION, version.versionId().toString());
     if (decision.isPresent() && decision.get().equals(wanted)) {
-      return Evaluation.met(predicate);
+      return Condition.met(predicate);
     }
-    return Evaluation.notMet(
+    return Condition.notMet(
         predicate,
         "LIFECYCLE_PROFILE_NOT_DECIDED",
         "The profile confirmation review must be "
             + ("approve".equals(wanted) ? "approved" : "rejected"));
   }
 
-  private Evaluation scopeApproved(VersionRow version) {
+  private Condition scopeApproved(VersionContext version) {
     List<ScopeRow> live = store.liveScopeDecisions(version.versionId());
     if (live.isEmpty()) {
-      return Evaluation.notMet(
+      return Condition.notMet(
           "scope_approved", "LIFECYCLE_NO_SCOPE_DECISIONS", "No scope decision exists");
     }
     long pending = live.stream().filter(s -> "pending".equals(s.approvalState())).count();
     long rejected = live.stream().filter(s -> "rejected".equals(s.approvalState())).count();
     if (pending > 0 || rejected > 0) {
-      return Evaluation.notMet(
+      return Condition.notMet(
           "scope_approved",
           "LIFECYCLE_SCOPE_NOT_APPROVED",
           pending + " exclusion(s) pending and " + rejected + " rejected; revise or approve them");
     }
-    return Evaluation.met("scope_approved");
+    return Condition.met("scope_approved");
   }
 
   /** Exclusions the AI proposed rest on facts; if those changed since, they have no basis. */
-  Evaluation exclusionsHold(VersionRow version) {
+  private Condition exclusionsHold(VersionContext version) {
     List<String> excluded =
         store.liveScopeDecisions(version.versionId()).stream()
             .filter(s -> "ai".equals(s.source()) && "out".equals(s.decision()))
             .map(ScopeRow::componentRef)
             .toList();
     long changed =
-        rules.scopeOf(AssessmentVersions.context(version), excluded).values().stream()
+        rules.scopeOf(version, excluded).values().stream()
             .filter(result -> !"investigate".equals(result))
             .count();
     return changed == 0
-        ? Evaluation.met("exclusions_supported")
-        : Evaluation.notMet(
+        ? Condition.met("exclusions_supported")
+        : Condition.notMet(
             "exclusions_supported",
             "LIFECYCLE_FACTS_CHANGED",
             changed + " exclusion(s) no longer follow from the facts; " + REMEDY);
   }
 
-  Evaluation notApplicableHolds(VersionRow version) {
-    int changed = rules.withoutBasis(AssessmentVersions.context(version)).size();
+  private Condition notApplicableHolds(VersionContext version) {
+    int changed = rules.withoutBasis(version).size();
     return changed == 0
-        ? Evaluation.met("not_applicable_supported")
-        : Evaluation.notMet(
+        ? Condition.met("not_applicable_supported")
+        : Condition.notMet(
             "not_applicable_supported",
             "LIFECYCLE_FACTS_CHANGED",
             changed
@@ -212,22 +213,22 @@ class LifecyclePredicates {
   }
 
   /** The plan is what was asked for; a plan per testing procedure comes later (ADR-0025 am. 7). */
-  private Evaluation evidenceAskedFor(VersionRow version) {
+  private Condition evidenceAskedFor(VersionContext version) {
     return statuses.counts(version.versionId()).evidenceRequested() > 0
             || statuses.evidenceNotRequested(version.versionId()).isEmpty()
-        ? Evaluation.met("plans_saved")
-        : Evaluation.notMet(
+        ? Condition.met("plans_saved")
+        : Condition.notMet(
             "plans_saved",
             "LIFECYCLE_NO_EVIDENCE_REQUESTED",
             "Ask for evidence first: no requirement that applies has any requested or received");
   }
 
-  private Evaluation evidenceAttempted(VersionRow version) {
+  private Condition evidenceAttempted(VersionContext version) {
     List<String> left = statuses.evidenceNotRequested(version.versionId());
     if (left.isEmpty()) {
-      return Evaluation.met("collection_attempted");
+      return Condition.met("collection_attempted");
     }
-    return Evaluation.notMet(
+    return Condition.notMet(
         "collection_attempted",
         "LIFECYCLE_EVIDENCE_NOT_REQUESTED",
         left.size()
@@ -239,34 +240,34 @@ class LifecyclePredicates {
   }
 
   /** A critical result waits for the second person; approved or rejected, it is decided. */
-  private Evaluation confirmationsDecided(VersionRow version) {
+  private Condition confirmationsDecided(VersionContext version) {
     long open =
         reviews.live(version.versionId()).stream()
             .filter(t -> t.kind() == ReviewKind.VERIFICATION_ESCALATION)
             .count();
     return open == 0
-        ? Evaluation.met("verifications_recorded")
-        : Evaluation.notMet(
+        ? Condition.met("verifications_recorded")
+        : Condition.notMet(
             "verifications_recorded",
             "LIFECYCLE_CONFIRMATIONS_OPEN",
             open + " critical result(s) wait for the confirmation of a second person");
   }
 
-  private Evaluation testsDone(VersionRow version) {
+  private Condition testsDone(VersionContext version) {
     int open = statuses.counts(version.versionId()).testsInProgress();
     return open == 0
-        ? Evaluation.met("test_jobs_terminal")
-        : Evaluation.notMet(
+        ? Condition.met("test_jobs_terminal")
+        : Condition.notMet(
             "test_jobs_terminal",
             "LIFECYCLE_TESTS_IN_PROGRESS",
             open + " test(s) are permitted or running and not done yet");
   }
 
-  private Evaluation testsAuthorized(VersionRow version) {
+  private Condition testsAuthorized(VersionContext version) {
     Counts counts = statuses.counts(version.versionId());
     return counts.testsAwaitingAuthorization() == 0
-        ? Evaluation.met("tests_authorized_or_blocked")
-        : Evaluation.notMet(
+        ? Condition.met("tests_authorized_or_blocked")
+        : Condition.notMet(
             "tests_authorized_or_blocked",
             "LIFECYCLE_TESTS_AWAITING_AUTHORIZATION",
             counts.testsAwaitingAuthorization() + " test(s) await authorization");

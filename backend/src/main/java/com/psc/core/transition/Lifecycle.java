@@ -1,4 +1,4 @@
-package com.psc.core.assessment.internal;
+package com.psc.core.transition;
 
 import java.util.List;
 import java.util.Map;
@@ -6,20 +6,23 @@ import java.util.Set;
 
 /**
  * The assessment lifecycle (ADR-0025 amendment 1): allowed edges between the 19 states. Exit
- * predicates are computed by {@link LifecyclePredicates}; {@code approved_readiness} is entered
- * only through completion and {@code cancelled} from any open state.
+ * conditions come through {@link LifecycleConditions}; {@code approved_readiness} is entered only
+ * through completion and {@code cancelled} from any open state.
  */
-final class Lifecycle {
+public final class Lifecycle {
 
-  static final String CANCELLED = "cancelled";
-  static final String APPROVED = "approved_readiness";
-  static final String MONITORING = "monitoring";
+  public static final String CANCELLED = "cancelled";
+  public static final String APPROVED = "approved_readiness";
+  public static final String MONITORING = "monitoring";
+
+  /** The only state from which an assessment is completed. */
+  public static final String COMPLETED_FROM = "final_review";
 
   /** States that end the version's open life. */
-  static final Set<String> FINAL = Set.of(APPROVED, MONITORING, CANCELLED);
+  public static final Set<String> FINAL = Set.of(APPROVED, MONITORING, CANCELLED);
 
   /** Workflow version pinned to every assessment version (pins.workflowVersion). */
-  static final String WORKFLOW_VERSION = "1.0.0";
+  public static final String WORKFLOW_VERSION = "1.0.0";
 
   private static final Map<String, List<String>> EDGES =
       Map.ofEntries(
@@ -46,16 +49,16 @@ final class Lifecycle {
   private Lifecycle() {}
 
   /** The states that may follow, in the order they are offered. */
-  static List<String> next(String from) {
+  public static List<String> next(String from) {
     return EDGES.getOrDefault(from, List.of());
   }
 
-  static boolean known(String state) {
+  public static boolean known(String state) {
     return EDGES.containsKey(state);
   }
 
   /** True for an edge of the state machine (cancellation is checked separately). */
-  static boolean edge(String from, String to) {
+  public static boolean edge(String from, String to) {
     return next(from).contains(to);
   }
 }

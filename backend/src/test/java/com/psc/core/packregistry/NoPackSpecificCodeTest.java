@@ -61,23 +61,26 @@ class NoPackSpecificCodeTest {
         .isEmpty();
   }
 
-  /** Every scope decision goes through the one method that checks its category. */
+  /** Lifecycle and scope change only in the functions that the transition module calls (V45). */
   @Test
-  void onePlaceWritesScopeDecisions() throws IOException {
+  void onePlaceWritesLifecycleAndScope() throws IOException {
     assertThat(
             hits(
-                Pattern.compile("(?i)insert\\s+into\\s+(psc\\.)?scope_decision\\b"),
-                f -> true,
+                Pattern.compile(
+                    "(?i)(insert\\s+into|\"update)\\s+(psc\\.)?"
+                        + "(scope_decision|lifecycle_history)\\b|update\\s+(psc\\.)?assessment_version\\b"),
+                f -> f.toString().endsWith(".java"),
                 Path.of("src/main")))
-        .hasSize(1);
+        .isEmpty();
     assertThat(
             hits(
-                Pattern.compile("\\binsertScopeDecision\\("),
-                f -> !f.toString().endsWith("Store.java"),
+                Pattern.compile(
+                    "\\b(record_scope_decision|decide_scope_decision|apply_lifecycle_transition"
+                        + "|supersede_assessment_version)\\("),
+                f -> f.toString().endsWith(".java"),
                 Path.of("src/main")))
-        .singleElement()
-        .asString()
-        .contains("AssessmentService.java");
+        .hasSize(4)
+        .allMatch(h -> h.contains("transition/internal/persistence/AssessmentStateStore.java"));
   }
 
   @Test

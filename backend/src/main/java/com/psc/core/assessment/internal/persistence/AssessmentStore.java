@@ -1,6 +1,5 @@
 package com.psc.core.assessment.internal.persistence;
 
-import com.psc.core.shared.persistence.DatabaseRefusals;
 import com.psc.core.shared.persistence.TenantJdbc;
 import com.psc.core.shared.security.TenantContextHolder;
 import com.psc.core.shared.web.ApiException;
@@ -11,7 +10,6 @@ import java.util.List;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
-import org.springframework.dao.DataAccessException;
 import org.springframework.stereotype.Component;
 
 /** Assessments, versions, pinned packs, lifecycle history and scope decisions (RLS). */
@@ -103,8 +101,8 @@ public class AssessmentStore {
       UUID packVersionId) {
     jdbc.sql(
             "INSERT INTO assessment_version (id, tenant_id, assessment_id, version_no,"
-                + " supersedes_version_no, lifecycle_state, rules_runtime_version, pins, reason,"
-                + " created_by) VALUES (:id, :t, :a, :n, :s, 'created', :r, CAST(:p AS jsonb), :why,"
+                + " supersedes_version_no, rules_runtime_version, pins, reason,"
+                + " created_by) VALUES (:id, :t, :a, :n, :s, :r, CAST(:p AS jsonb), :why,"
                 + " :u)")
         .param("id", versionId)
         .param("t", tenant())
@@ -223,51 +221,6 @@ public class AssessmentStore {
         .list();
   }
 
-  /** Changes the lifecycle state (optimistic on row version); closing sets immutability. */
-  public boolean updateLifecycle(
-      UUID versionId, long rowVersion, String state, String closedReason) {
-    return guarded(() ->
-        jdbc.sql(
-                    "UPDATE assessment_version SET lifecycle_state = :s, row_version = row_version + 1,"
-                        + " immutable_at = CASE WHEN CAST(:c AS text) IS NULL THEN immutable_at"
-                        + "   ELSE now() END,"
-                        + " closed_reason = coalesce(CAST(:c AS text), closed_reason)"
-                        + " WHERE id = :v AND row_version = :rv")
-                .param("s", state)
-                .param("c", closedReason)
-                .param("v", versionId)
-                .param("rv", rowVersion)
-                .update()
-            == 1);
-  }
-
-  /** Closes an open version superseded by a new one (its lifecycle state is kept). */
-  public void supersede(UUID versionId) {
-    guarded(() ->
-        jdbc.sql(
-                "UPDATE assessment_version SET immutable_at = now(), closed_reason = 'superseded',"
-                    + " row_version = row_version + 1 WHERE id = :v AND immutable_at IS NULL")
-            .param("v", versionId)
-            .update());
-  }
-
-  public void insertLifecycleHistory(
-      UUID versionId, String from, String to, UUID actor, String rationale, String predicatesJson) {
-    jdbc.sql(
-            "INSERT INTO lifecycle_history (id, tenant_id, version_id, from_state, to_state,"
-                + " actor_id, rationale, predicates) VALUES (:id, :t, :v, :f, :to, :a, :r,"
-                + " CAST(:p AS jsonb))")
-        .param("id", UUID.randomUUID())
-        .param("t", tenant())
-        .param("v", versionId)
-        .param("f", from)
-        .param("to", to)
-        .param("a", actor)
-        .param("r", rationale)
-        .param("p", predicatesJson)
-        .update();
-  }
-
   // ---------- Scope decisions ----------
 
   public List<ScopeRow> liveScopeDecisions(UUID versionId) {
@@ -288,111 +241,6 @@ public class AssessmentStore {
         .param("id", id)
         .query((rs, n) -> scope(rs))
         .optional();
-  }
-
-  public Optional<ScopeRow> lockScopeDecision(UUID id) {
-    return jdbc.sql(
-            "SELECT id, component_ref, category, decision, justification, approval_state,"
-                + " review_id, proposed_by, source, category_of_pack FROM scope_decision WHERE id = :id FOR UPDATE")
-        .param("id", id)
-        .query((rs, n) -> scope(rs))
-        .optional();
-  }
-
-  /**
-   * Source ({@code human} or {@code ai}) and approval state of the live decision for a component,
-   * locked for the rest of the transaction.
-   */
-  public Optional<String[]> lockLiveScopeDecision(UUID versionId, String componentRef) {
-    return jdbc.sql(
-            "SELECT source, approval_state FROM scope_decision WHERE version_id = :v"
-                + " AND component_ref = :c AND approval_state <> 'superseded' FOR UPDATE")
-        .param("v", versionId)
-        .param("c", componentRef)
-        .query((rs, n) -> new String[] {rs.getString(1), rs.getString(2)})
-        .optional();
-  }
-
-  /** Supersedes the live decision for a component; returns its id, if there was one. */
-  public Optional<UUID> supersedeScopeDecision(UUID versionId, String componentRef) {
-    return guarded(() ->
-        jdbc.sql(
-                "UPDATE scope_decision SET approval_state = 'superseded', row_version = row_version + 1"
-                    + " WHERE version_id = :v AND component_ref = :c AND approval_state <> 'superseded'"
-                    + " RETURNING id")
-            .param("v", versionId)
-            .param("c", componentRef)
-            .query(UUID.class)
-            .optional());
-  }
-
-  public void insertScopeDecision(
-      UUID id,
-      UUID versionId,
-      String componentRef,
-      String category,
-      String decision,
-      String justification,
-      String approvalState,
-      UUID proposedBy,
-      UUID agentRunId,
-      String citationsJson) {
-    guarded(() ->
-        jdbc.sql(
-                "INSERT INTO scope_decision (id, tenant_id, version_id, component_ref, category,"
-                    + " decision, justification, approval_state, proposed_by, source, agent_run_id,"
-                    + " citations, category_of_pack) VALUES (:id, :t, :v, :c, :cat, :d, :j, :s, :u,"
-                    + " :src, :run, CAST(:cit AS jsonb), true)")
-            .param("src", agentRunId == null ? "human" : "ai")
-            .param("run", agentRunId)
-            .param("cit", citationsJson)
-            .param("id", id)
-            .param("t", tenant())
-            .param("v", versionId)
-            .param("c", componentRef)
-            .param("cat", category)
-            .param("d", decision)
-            .param("j", justification)
-            .param("s", approvalState)
-            .param("u", proposedBy)
-            .update());
-  }
-
-  public void linkScopeReview(UUID id, UUID reviewId) {
-    guarded(() ->
-        jdbc.sql("UPDATE scope_decision SET review_id = :r WHERE id = :id AND review_id IS NULL")
-            .param("r", reviewId)
-            .param("id", id)
-            .update());
-  }
-
-  public void setScopeApproval(UUID id, String state) {
-    guarded(() ->
-        jdbc.sql(
-                "UPDATE scope_decision SET approval_state = :s, row_version = row_version + 1"
-                    + " WHERE id = :id AND approval_state = 'pending'")
-            .param("s", state)
-            .param("id", id)
-            .update());
-  }
-
-  private static <T> T guarded(java.util.function.Supplier<T> write) {
-    try {
-      return write.get();
-    } catch (DataAccessException e) {
-      String reason = DatabaseRefusals.reason(e).orElseThrow(() -> e);
-      throw switch (reason) {
-        case "version_immutable" ->
-            ApiException.conflict("VERSION_IMMUTABLE", "The assessment version is closed");
-        case "scope_decision_decided" ->
-            ApiException.conflict("SCOPE_DECISION_DECIDED", "The scope decision is decided");
-        case "scope_decision_granted" ->
-            ApiException.conflict(
-                "SCOPE_DECISION_GRANTED",
-                "An approved scope decision changes only in a new assessment version");
-        default -> e;
-      };
-    }
   }
 
   private static UUID tenant() {

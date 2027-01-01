@@ -370,7 +370,12 @@ class SchemaGuardTest extends IntegrationTest {
             // V20 (ADR-0003 amendment 2): cancel upsert, stop check, back to lost after a resume.
             "queue_agent_run_cancel",
             "check_agent_run_stop",
-            "return_agent_run_to_lost");
+            "return_agent_run_to_lost",
+            // V45 (ADR-0025 amendment 8): lifecycle and scope of the caller's own assessment.
+            "apply_lifecycle_transition",
+            "supersede_assessment_version",
+            "record_scope_decision",
+            "decide_scope_decision");
     List<String> failures = new ArrayList<>();
     List<String> found = new ArrayList<>();
     try (Connection c = Fixtures.superuser();
@@ -817,7 +822,8 @@ class SchemaGuardTest extends IntegrationTest {
     // took_part_in_test (V38): the same, for the tenant of the row its triggers work on.
     // assessments_linked, contributed_evidence, controls_connect, evidence_counts_for (V39): the
     // same; no definer calls them. contributed_to_version, finding_stated_by_person,
-    // is_outside_assessor, undecided_requirements (V40): the same.
+    // is_outside_assessor, undecided_requirements (V40): the same. lifecycle_edge (V45) reads no
+    // table; one of its states has the name of one.
     List<String> approved =
         List.of(
             "assessments_linked",
@@ -828,6 +834,7 @@ class SchemaGuardTest extends IntegrationTest {
             "evidence_counts_for",
             "finding_stated_by_person",
             "is_outside_assessor",
+            "lifecycle_edge",
             "took_part_in_test",
             "undecided_requirements");
     List<String> found = new ArrayList<>();

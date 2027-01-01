@@ -2,7 +2,6 @@ package com.psc.core.assessment.internal;
 
 import com.psc.core.assessment.TestPreparation;
 import com.psc.core.assessment.internal.AssessmentController.CompletionRequest;
-import com.psc.core.assessment.internal.LifecyclePredicates.Evaluation;
 import com.psc.core.assessment.internal.persistence.AssessmentStore;
 import com.psc.core.assessment.internal.persistence.AssessmentStore.ScopeRow;
 import com.psc.core.assessment.internal.persistence.AssessmentStore.VersionRow;
@@ -25,11 +24,15 @@ import com.psc.core.shared.security.TenantContext;
 import com.psc.core.shared.security.TenantContextHolder;
 import com.psc.core.shared.web.ApiException;
 import com.psc.core.tenancy.ProductDirectory;
+import com.psc.core.transition.AssessmentTransitions;
 import com.psc.core.transition.CustomerFacts;
 import com.psc.core.transition.Guardrails;
+import com.psc.core.transition.Lifecycle;
+import com.psc.core.transition.LifecycleConditions;
 import com.psc.core.transition.RequirementStatuses;
 import com.psc.core.transition.RequirementStatuses.Counts;
 import com.psc.core.transition.RulePreviews;
+import com.psc.core.transition.ScopeCategoryChoice;
 import com.psc.core.transition.VersionLookup;
 import com.psc.pack.semver.Semver;
 import java.util.ArrayList;
@@ -93,7 +96,7 @@ class AssessmentService {
   private final RequirementStatuses statuses;
   private final Guardrails guardrails;
   private final ReviewTasks reviews;
-  private final LifecyclePredicates predicates;
+  private final LifecycleConditions conditions;
   private final StepUp stepUp;
   private final Outbox outbox;
   private final AuditLog audit;
@@ -105,6 +108,7 @@ class AssessmentService {
   private final CustomerFacts customer;
   private final Quotas quotas;
   private final TestPreparation tests;
+  private final AssessmentTransitions transitions;
 
   AssessmentService(
       AssessmentStore store,
@@ -113,7 +117,7 @@ class AssessmentService {
       RequirementStatuses statuses,
       Guardrails guardrails,
       ReviewTasks reviews,
-      LifecyclePredicates predicates,
+      LifecycleConditions conditions,
       StepUp stepUp,
       Outbox outbox,
       AuditLog audit,
@@ -124,14 +128,15 @@ class AssessmentService {
       RulePreviews rules,
       CustomerFacts customer,
       Quotas quotas,
-      TestPreparation tests) {
+      TestPreparation tests,
+      AssessmentTransitions transitions) {
     this.store = store;
     this.packs = packs;
     this.products = products;
     this.statuses = statuses;
     this.guardrails = guardrails;
     this.reviews = reviews;
-    this.predicates = predicates;
+    this.conditions = conditions;
     this.stepUp = stepUp;
     this.outbox = outbox;
     this.audit = audit;
@@ -143,6 +148,7 @@ class AssessmentService {
     this.customer = customer;
     this.quotas = quotas;
     this.tests = tests;
+    this.transitions = transitions;
   }
 
   // ---------- Reads ----------
@@ -308,15 +314,10 @@ class AssessmentService {
     List<NextStep> steps = new ArrayList<>();
     if ("final_review".equals(state)) {
       steps.add(
-          new NextStep(
-              Lifecycle.APPROVED,
-              true,
-              unusable.isEmpty() ? completionBlockers(row, pack.version()) : unusable));
+          new NextStep(Lifecycle.APPROVED, true, blockers(row, Lifecycle.APPROVED, unusable)));
     }
     for (String to : Lifecycle.next(state)) {
-      steps.add(
-          new NextStep(
-              to, false, unusable.isEmpty() ? blocking(predicates.evaluate(row, to)) : unusable));
+      steps.add(new NextStep(to, false, blockers(row, to, unusable)));
     }
     return new Progress(
         state,
@@ -324,6 +325,13 @@ class AssessmentService {
         steps,
         statuses.results(row.versionId()),
         row.immutable() || pack.integrityFailed() ? List.of() : unread(row));
+  }
+
+  private List<Map<String, String>> blockers(
+      VersionRow row, String to, List<Map<String, String>> unusable) {
+    return unusable.isEmpty()
+        ? LifecycleConditions.blocking(conditions.evaluate(AssessmentVersions.context(row), to))
+        : unusable;
   }
 
   /**
@@ -347,23 +355,6 @@ class AssessmentService {
         .map(s -> String.valueOf(s.get("requirementId")))
         .filter(files::containsKey)
         .map(id -> new Unread(id, files.get(id)))
-        .toList();
-  }
-
-  private List<Map<String, String>> completionBlockers(VersionRow row, PackVersion pack) {
-    List<Map<String, String>> blockers =
-        new ArrayList<>(
-            guardrails.completionBlockers(
-                row.versionId(), reviews.live(row.versionId()).size(), pack.defective()));
-    blockers.addAll(
-        blocking(List.of(predicates.exclusionsHold(row), predicates.notApplicableHolds(row))));
-    return blockers;
-  }
-
-  private static List<Map<String, String>> blocking(List<Evaluation> evaluations) {
-    return evaluations.stream()
-        .filter(Evaluation::blocks)
-        .map(e -> Map.of("code", e.code(), "message", e.message()))
         .toList();
   }
 
@@ -453,64 +444,31 @@ class AssessmentService {
       throw ApiException.conflict(
           "USE_COMPLETION", "approved_readiness is reached only through completion");
     }
-    if (row.immutable() && !(Lifecycle.APPROVED.equals(from) && Lifecycle.MONITORING.equals(to))) {
-      throw ApiException.conflict("VERSION_IMMUTABLE", "The assessment version is closed");
-    }
-    List<Evaluation> evaluations;
-    String closed = null;
-    if (Lifecycle.CANCELLED.equals(to)) {
-      if (Lifecycle.FINAL.contains(from)) {
-        throw edgeRefused(from, to);
-      }
-      if (!context.tenantWide() || !context.hasAnyRole(CANCELLERS)) {
+    boolean cancelled = Lifecycle.CANCELLED.equals(to);
+    if (cancelled) {
+      if (!Lifecycle.FINAL.contains(from)
+          && (!context.tenantWide() || !context.hasAnyRole(CANCELLERS))) {
         throw ApiException.forbidden(
             "NOT_ELIGIBLE", "Cancellation needs a tenant-wide administrator or compliance manager");
       }
-      evaluations = List.of(Evaluation.met("cancellation"));
-      closed = "cancelled";
     } else {
       // The pinned pack version must still verify, before anything is written (ADR-0033 amd. 2).
       // Cancellation uses no pack content, so an assessment whose pack fails verification can
       // still be cancelled (ADR-0033 amd. 3).
       packs.version(row.packVersionId());
-      if (!Lifecycle.edge(from, to)) {
-        throw edgeRefused(from, to);
-      }
-      if (WITH_TESTS.contains(from)) {
+      if (WITH_TESTS.contains(from) && !row.immutable() && Lifecycle.edge(from, to)) {
         tests.refresh(row.versionId());
       }
-      evaluations = predicates.evaluate(row, to);
     }
-    List<Map<String, String>> blocking = blocking(evaluations);
-    if (!blocking.isEmpty()) {
-      audit.recordIndependently(
-          "transitionAssessmentLifecycle",
-          AuditOutcome.DENIED,
-          "assessment_version",
-          row.versionId().toString(),
-          Map.of(
-              "from",
-              from,
-              "to",
-              to,
-              "reasons",
-              String.join(",", blocking.stream().map(b -> b.get("code")).toList())));
-      throw ApiException.rejected("Lifecycle exit conditions are not met", blocking);
-    }
-    if (closed != null) {
-      tests.close(row.versionId());
-      reviews.cancelLive(row.versionId());
-    }
-    if (!store.updateLifecycle(row.versionId(), row.rowVersion(), to, closed)) {
-      throw preconditionFailed();
-    }
-    store.insertLifecycleHistory(
-        row.versionId(),
-        from,
-        to,
-        me,
-        rationale,
-        json.writeValueAsString(evaluations.stream().map(Evaluation::asMap).toList()));
+    transitions.take(
+        new AssessmentTransitions.Step(
+            "transitionAssessmentLifecycle", AssessmentVersions.context(row), to, rationale),
+        () -> {
+          if (cancelled) {
+            tests.close(row.versionId());
+            reviews.cancelLive(row.versionId());
+          }
+        });
     if ("planning".equals(to)) {
       tests.refresh(row.versionId());
     }
@@ -526,11 +484,6 @@ class AssessmentService {
               me,
               Map.of()));
     }
-    outbox.append(
-        "assessment.lifecycle_changed",
-        "assessment_version",
-        row.versionId().toString(),
-        List.of(row.assessmentId().toString()));
     audit.record(
         "transitionAssessmentLifecycle",
         AuditOutcome.SUCCESS,
@@ -575,17 +528,24 @@ class AssessmentService {
           "RESULTS_CHANGED", "The results have changed since they were shown");
     }
     details.put("resultsFingerprint", fingerprint);
-    PackVersion pack = packs.version(row.packVersionId()).orElseThrow();
-    List<Map<String, String>> blockers = completionBlockers(row, pack);
-    if (!blockers.isEmpty()) {
-      audit.recordIndependently(
-          "requestCompletion",
-          AuditOutcome.DENIED,
-          "assessment_version",
-          row.versionId().toString(),
-          Map.of("reasons", String.join(",", blockers.stream().map(b -> b.get("code")).toList())));
-      throw ApiException.rejected("Completion is blocked", blockers);
-    }
+    packs.version(row.packVersionId()).orElseThrow();
+    transitions.take(
+        new AssessmentTransitions.Step(
+            "requestCompletion", AssessmentVersions.context(row), Lifecycle.APPROVED, null),
+        () -> details.put("unreadEvidence", finish(row, fingerprint, despiteUnread)));
+    details.put("from", row.lifecycleState());
+    details.put("to", Lifecycle.APPROVED);
+    audit.record(
+        "requestCompletion",
+        AuditOutcome.SUCCESS,
+        "assessment_version",
+        row.versionId().toString(),
+        details);
+    return summary(store.current(assessmentId).orElseThrow());
+  }
+
+  /** What a completion rests on must still be as it was shown; how many files nobody read. */
+  private String finish(VersionRow row, String fingerprint, boolean despiteUnread) {
     // Applicability or answers may have changed since the tests were last looked at.
     tests.refresh(row.versionId());
     if (!statuses.results(row.versionId()).fingerprint().equals(fingerprint)) {
@@ -598,33 +558,8 @@ class AssessmentService {
       throw ApiException.conflict(
           "UNREAD_EVIDENCE", "Nobody has read " + unread + " accepted file(s) yet");
     }
-    details.put("unreadEvidence", Integer.toString(unread));
     tests.close(row.versionId());
-    if (!store.updateLifecycle(
-        row.versionId(), row.rowVersion(), Lifecycle.APPROVED, "completed")) {
-      throw preconditionFailed();
-    }
-    store.insertLifecycleHistory(
-        row.versionId(),
-        row.lifecycleState(),
-        Lifecycle.APPROVED,
-        me,
-        null,
-        "[{\"predicate\":\"G12\",\"result\":\"met\"}]");
-    outbox.append(
-        "assessment.lifecycle_changed",
-        "assessment_version",
-        row.versionId().toString(),
-        List.of(row.assessmentId().toString()));
-    details.put("from", row.lifecycleState());
-    details.put("to", Lifecycle.APPROVED);
-    audit.record(
-        "requestCompletion",
-        AuditOutcome.SUCCESS,
-        "assessment_version",
-        row.versionId().toString(),
-        details);
-    return summary(store.current(assessmentId).orElseThrow());
+    return Integer.toString(unread);
   }
 
   // ---------- Scope decisions ----------
@@ -641,203 +576,38 @@ class AssessmentService {
 
   /**
    * Proposes a scope decision; {@code agentRunId} is set for AI proposals (source {@code ai},
-   * proposer = the run's initiating principal, who then may not approve the exclusion). An AI
-   * proposal never supersedes a human decision or an accepted one, and so never cancels a review a
-   * person raised (security review 1.6a H1); {@code citationsJson} keeps its lineage (L5). The only
-   * place that writes scope decisions: whatever proposes one is checked here. {@code chosen} is the
-   * person's category; for the AI the pinned pack decides (ADR-0033 amendment 6).
+   * proposer = the run's initiating principal, who then may not approve the exclusion). {@code
+   * citationsJson} keeps its lineage (L5); {@code category} is the person's. The transition service
+   * checks it.
    */
   @Transactional(propagation = Propagation.MANDATORY)
   Map<String, Object> proposeScope(
       UUID assessmentId,
-      String named,
-      String chosen,
+      String component,
+      String category,
       String decision,
       String justification,
       UUID agentRunId,
       String citationsJson) {
-    UUID me = TenantContextHolder.require().userId().orElseThrow(ApiException::unauthorized);
-    VersionRow visibleRow = visible(assessmentId);
-    // Share lock: serialised with lifecycle transitions and completion (review L6).
-    store.lockVersionShared(visibleRow.versionId());
-    VersionRow row = store.current(assessmentId).orElseThrow(ApiException::notFound);
-    if (row.immutable()) {
-      throw ApiException.conflict("VERSION_IMMUTABLE", "The assessment version is closed");
-    }
-    // The pinned pack version must still verify (ADR-0033 amendment 2).
-    packs.version(row.packVersionId());
-    if (!Set.of("scoping", "scope_review").contains(row.lifecycleState())) {
-      throw ApiException.conflict(
-          "LIFECYCLE_STATE", "Scope decisions are proposed during scoping or scope review");
-    }
-    // The name goes into the audit trail, so it is checked before anything is recorded.
-    requireText(named);
-    String componentRef = knownName(row.versionId(), named);
-    List<Map<String, String>> violations = guardrails.scopeDecision(decision, justification);
-    if (!violations.isEmpty()) {
-      audit.recordIndependently(
-          "proposeScopeDecision",
-          AuditOutcome.DENIED,
-          "assessment_version",
-          row.versionId().toString(),
-          Map.of(
-              "componentRef",
-              componentRef,
-              "reasons",
-              String.join(",", violations.stream().map(v -> v.get("code")).toList())));
-      throw ApiException.rejected("Rejected by compliance guardrails", violations);
-    }
-    if (agentRunId != null) {
-      Optional<String[]> live = store.lockLiveScopeDecision(row.versionId(), componentRef);
-      if (live.isPresent()
-          && (!"ai".equals(live.get()[0])
-              || Set.of("accepted", "rejected").contains(live.get()[1]))) {
-        audit.recordIndependently(
-            "proposeScopeDecision",
-            AuditOutcome.DENIED,
-            "assessment_version",
-            row.versionId().toString(),
-            Map.of(
-                "componentRef",
-                componentRef,
-                "reason",
-                "scope_decision_human_owned",
-                "agentRunId",
-                agentRunId.toString()));
-        throw ApiException.conflict(
-            "SCOPE_DECISION_HUMAN_OWNED",
-            "A person's or an accepted decision for this component is not replaced by the AI");
-      }
-      requireScopeRuleResult(row, componentRef, decision);
-    }
-    String category = scopeCategory(row, componentRef, chosen, decision, agentRunId != null);
-    store
-        .supersedeScopeDecision(row.versionId(), componentRef)
-        .ifPresent(
-            prior -> reviews.cancel(row.versionId(), ReviewKind.SCOPE_APPROVAL, prior.toString()));
-    UUID id = UUID.randomUUID();
-    boolean exclusion = "out".equals(decision);
-    store.insertScopeDecision(
-        id,
-        row.versionId(),
-        componentRef,
-        category,
-        decision,
-        justification,
-        exclusion ? "pending" : "not_required",
-        me,
-        agentRunId,
-        citationsJson);
-    if (exclusion) {
-      UUID review =
-          reviews.raise(
-              new ReviewTasks.NewTask(
-                  row.assessmentId(),
-                  row.versionId(),
-                  row.productId(),
-                  ReviewKind.SCOPE_APPROVAL,
-                  "scope_decision",
-                  id.toString(),
-                  me,
-                  Map.of("componentRef", componentRef)));
-      store.linkScopeReview(id, review);
-    }
-    outbox.append(
-        "scope_decision.proposed",
-        "scope_decision",
-        id.toString(),
-        List.of(row.assessmentId().toString()));
-    audit.record(
-        "proposeScopeDecision",
-        AuditOutcome.SUCCESS,
-        "scope_decision",
-        id.toString(),
-        scopeDetails(componentRef, decision, category, agentRunId));
+    VersionRow row = visible(assessmentId);
+    UUID id =
+        transitions.propose(
+            new AssessmentTransitions.ScopeProposal(
+                AssessmentVersions.context(row),
+                component,
+                category,
+                decision,
+                justification,
+                agentRunId,
+                citationsJson));
     return scopeView(
-        store.liveScopeDecisions(row.versionId()).stream()
-            .filter(s -> s.id().equals(id))
-            .findFirst()
-            .orElseThrow(),
-        packs.scopeCategoryLabels(row.packVersionId()));
-  }
-
-  /** The category from the pinned pack, or a refusal before anything is written. */
-  private String scopeCategory(
-      VersionRow row, String component, String chosen, String decision, boolean ai) {
-    List<PackCatalogue.ScopeCategory> declared = packs.scopeCategories(row.packVersionId());
-    ScopeCategoryChoice choice =
-        ai
-            ? ScopeCategoryChoice.ofAi(declared, decision)
-            : ScopeCategoryChoice.ofPerson(declared, chosen, decision);
-    if (choice.refusal() == null) {
-      if (choice.category() != null) {
-        // It is stored and audited, so it is checked like every other text, though a pack names it.
-        requireText(choice.category());
-      }
-      return choice.category();
-    }
-    audit.recordIndependently(
-        "proposeScopeDecision",
-        AuditOutcome.DENIED,
-        "assessment_version",
-        row.versionId().toString(),
-        Map.of("componentRef", component, "reasons", choice.refusal()));
-    throw ApiException.rejected(
-        "Rejected by compliance guardrails",
-        List.of(Map.of("code", choice.refusal(), "message", choice.message())));
-  }
-
-  /** For the audit trail; what a decision does not have is left out. */
-  private static Map<String, String> scopeDetails(
-      String component, String decision, String category, UUID agentRunId) {
-    Map<String, String> details = new LinkedHashMap<>();
-    details.put("componentRef", component);
-    details.put("decision", decision);
-    if (category != null) {
-      details.put("category", category);
-    }
-    if (agentRunId != null) {
-      details.put("source", "ai");
-      details.put("agentRunId", agentRunId.toString());
-    }
-    return details;
-  }
-
-  /** The AI explains what the pack's scope rules say of confirmed facts; it never chooses. */
-  private void requireScopeRuleResult(VersionRow row, String component, String decision) {
-    if (!("in".equals(decision) ? "in_scope" : "investigate")
-        .equals(scopeResult(row.versionId(), component))) {
-      audit.recordIndependently(
-          "proposeScopeDecision",
-          AuditOutcome.DENIED,
-          "assessment_version",
-          row.versionId().toString(),
-          Map.of("componentRef", component, "reasons", "AI_RESULT_NOT_FROM_RULES"));
-      throw ApiException.rejected(
-          "Rejected by compliance guardrails",
-          List.of(
-              Map.of(
-                  "code",
-                  "AI_RESULT_NOT_FROM_RULES",
-                  "message",
-                  "The decision does not follow from the pack's rules and the confirmed facts")));
-    }
+        store.scopeDecision(id).orElseThrow(), packs.scopeCategoryLabels(row.packVersionId()));
   }
 
   private String scopeResult(UUID versionId, String component) {
     return rules
         .scopeOf(versions.byId(versionId).orElseThrow(ApiException::notFound), List.of(component))
         .get(component);
-  }
-
-  /** The component as it is already known here, whatever the capitals, so that it is one thing. */
-  private String knownName(UUID versionId, String component) {
-    return java.util.stream.Stream.concat(
-            store.liveScopeDecisions(versionId).stream().map(ScopeRow::componentRef),
-            customer.components(versionId).keySet().stream())
-        .filter(component::equalsIgnoreCase)
-        .findFirst()
-        .orElse(component);
   }
 
   /** Components with a scope decision in force, whatever their capitals. */
@@ -924,29 +694,6 @@ class AssessmentService {
       return Optional.of("investigate".equals(result) ? "support_it" : "no_longer_support_it");
     }
     return "in_scope".equals(result) ? Optional.of("speak_against_it") : Optional.empty();
-  }
-
-  /** Applies a scope_approval decision. */
-  @Transactional(propagation = Propagation.MANDATORY)
-  void decideScope(ReviewTasks.Task task, boolean approve) {
-    if (store.lockVersionShared(task.versionId())) {
-      throw ApiException.conflict("VERSION_IMMUTABLE", "The assessment version is closed");
-    }
-    ScopeRow scope =
-        store
-            .lockScopeDecision(UUID.fromString(task.subjectRef()))
-            .orElseThrow(ApiException::notFound);
-    if (!"pending".equals(scope.approvalState())) {
-      throw ApiException.conflict("SCOPE_DECISION_DECIDED", "The scope decision is not pending");
-    }
-    if (approve
-        && "ai".equals(scope.source())
-        && !"investigate".equals(scopeResult(task.versionId(), scope.componentRef()))) {
-      throw ApiException.conflict(
-          "REVIEW_SUBJECT_CHANGED",
-          "The facts behind this proposal changed: the pack's rules no longer lead to it");
-    }
-    store.setScopeApproval(scope.id(), approve ? "accepted" : "rejected");
   }
 
   // ---------- New versions and migration ----------
@@ -1041,7 +788,7 @@ class AssessmentService {
     }
     tests.close(row.versionId());
     reviews.cancelLive(row.versionId());
-    store.supersede(row.versionId());
+    transitions.supersede(row.versionId());
     UUID versionId = UUID.randomUUID();
     int next = row.versionNo() + 1;
     store.insertVersion(
@@ -1147,17 +894,6 @@ class AssessmentService {
         || Long.parseLong(m.group(2)) != row.rowVersion()) {
       throw preconditionFailed();
     }
-  }
-
-  private static ApiException edgeRefused(String from, String to) {
-    return ApiException.rejected(
-        "The lifecycle transition is not allowed",
-        List.of(
-            Map.of(
-                "code",
-                "LIFECYCLE_EDGE_NOT_ALLOWED",
-                "message",
-                "No transition from " + from + " to " + to)));
   }
 
   static ApiException preconditionFailed() {

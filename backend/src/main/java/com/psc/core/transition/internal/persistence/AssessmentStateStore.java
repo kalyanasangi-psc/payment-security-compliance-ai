@@ -1,0 +1,153 @@
+package com.psc.core.transition.internal.persistence;
+
+import com.psc.core.shared.persistence.DatabaseRefusals;
+import com.psc.core.shared.persistence.TenantJdbc;
+import com.psc.core.shared.web.ApiException;
+import java.util.List;
+import java.util.Optional;
+import java.util.UUID;
+import java.util.function.Supplier;
+import org.springframework.dao.DataAccessException;
+import org.springframework.http.HttpStatus;
+import org.springframework.stereotype.Component;
+
+/** Lifecycle and scope through the functions of V45; nothing here writes a table itself. */
+@Component
+public class AssessmentStateStore {
+
+  /** A scope decision in force. */
+  public record ScopeRow(
+      UUID id, UUID versionId, String component, String source, String approvalState) {}
+
+  private static final String SCOPE =
+      "SELECT id, version_id, component_ref AS component, source, approval_state FROM scope_decision";
+
+  private final TenantJdbc jdbc;
+
+  AssessmentStateStore(TenantJdbc jdbc) {
+    this.jdbc = jdbc;
+  }
+
+  public void applyLifecycle(
+      UUID versionId,
+      long expectedRowVersion,
+      String to,
+      UUID actor,
+      String rationale,
+      String conditionsJson) {
+    guarded(() ->
+        jdbc.sql(
+                "SELECT apply_lifecycle_transition(:v, :rv, :to, :a, CAST(:why AS text),"
+                    + " CAST(:c AS jsonb))")
+            .param("v", versionId)
+            .param("rv", expectedRowVersion)
+            .param("to", to)
+            .param("a", actor)
+            .param("why", rationale)
+            .param("c", conditionsJson)
+            .query(Long.class)
+            .single());
+  }
+
+  public void supersede(UUID versionId) {
+    guarded(() ->
+        jdbc.sql("SELECT supersede_assessment_version(:v)")
+            .param("v", versionId)
+            .query((rs, n) -> true)
+            .single());
+  }
+
+  /** The decisions in force of a version. */
+  public List<ScopeRow> live(UUID versionId) {
+    return jdbc.sql(SCOPE + " WHERE version_id = :v AND approval_state <> 'superseded'")
+        .param("v", versionId)
+        .query(ScopeRow.class)
+        .list();
+  }
+
+  /** The decision in force for a component, locked until the transaction ends. */
+  public Optional<ScopeRow> lockLive(UUID versionId, String component) {
+    return jdbc.sql(
+            SCOPE
+                + " WHERE version_id = :v AND component_ref = :c AND approval_state <> 'superseded'"
+                + " FOR UPDATE")
+        .param("v", versionId)
+        .param("c", component)
+        .query(ScopeRow.class)
+        .optional();
+  }
+
+  public Optional<ScopeRow> lock(UUID id) {
+    return jdbc.sql(SCOPE + " WHERE id = :id FOR UPDATE")
+        .param("id", id)
+        .query(ScopeRow.class)
+        .optional();
+  }
+
+  public void recordScope(
+      UUID id,
+      UUID versionId,
+      String component,
+      String category,
+      String decision,
+      String justification,
+      UUID actor,
+      UUID agentRunId,
+      String citationsJson,
+      UUID reviewId) {
+    guarded(() ->
+        jdbc.sql(
+                "SELECT record_scope_decision(:id, :v, :c, CAST(:cat AS text), :d, :j, :a,"
+                    + " CAST(:run AS uuid), CAST(:cit AS jsonb), CAST(:r AS uuid))")
+            .param("id", id)
+            .param("v", versionId)
+            .param("c", component)
+            .param("cat", category)
+            .param("d", decision)
+            .param("j", justification)
+            .param("a", actor)
+            .param("run", agentRunId)
+            .param("cit", citationsJson)
+            .param("r", reviewId)
+            .query((rs, n) -> true)
+            .single());
+  }
+
+  public void decideScope(UUID id, UUID reviewId, boolean approve) {
+    guarded(() ->
+        jdbc.sql("SELECT decide_scope_decision(:id, :r, :ok)")
+            .param("id", id)
+            .param("r", reviewId)
+            .param("ok", approve)
+            .query((rs, n) -> true)
+            .single());
+  }
+
+  private static <T> T guarded(Supplier<T> write) {
+    try {
+      return write.get();
+    } catch (DataAccessException e) {
+      String reason = DatabaseRefusals.reason(e).orElseThrow(() -> e);
+      throw switch (reason) {
+        case "not_found" -> ApiException.notFound();
+        case "version_immutable" ->
+            ApiException.conflict("VERSION_IMMUTABLE", "The assessment version is closed");
+        case "stale_row_version" ->
+            new ApiException(
+                HttpStatus.PRECONDITION_FAILED,
+                "PRECONDITION_FAILED",
+                "The assessment has changed");
+        case "scope_decision_decided" ->
+            ApiException.conflict("SCOPE_DECISION_DECIDED", "The scope decision is decided");
+        case "scope_decision_granted" ->
+            ApiException.conflict(
+                "SCOPE_DECISION_GRANTED",
+                "An approved scope decision changes only in a new assessment version");
+        case "sod_violation" ->
+            ApiException.forbidden(
+                "SOD_VIOLATION", "Whoever proposed an exclusion cannot approve it");
+        default -> e;
+      };
+    }
+  }
+}
