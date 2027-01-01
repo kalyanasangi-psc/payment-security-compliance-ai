@@ -27,7 +27,9 @@ const WAYS: Record<Entry["methods"][number], string> = {
   laboratory_evaluation: "Evaluation by a laboratory",
 };
 
-const nameOf = (e: Entry) => (e.procedureId === null ? e.requirementId : `${e.requirementId}, procedure ${e.procedureId}`);
+/** A procedure can need several kinds of evidence, so the kind belongs to the name. */
+const nameOf = (e: Entry) =>
+  [e.requirementId, e.procedureId !== null && `procedure ${e.procedureId}`, e.definitionId].filter(Boolean).join(", ");
 
 /** What has to be collected for which requirement and testing procedure, made from the compliance pack. */
 export function EvidencePlan() {
@@ -119,7 +121,8 @@ function Table(props: { items: Entry[]; owner: (e: Entry) => string | null; onAs
             {e.state === "cancelled" && " (cancelled: does not apply)"}
           </p>
           <p>
-            {e.evidenceType === null ? <em>Kind of evidence unknown</em> : label(e.evidenceType)}. Owner:{" "}
+            {e.evidenceType === null ? <em>Kind of evidence unknown</em> : label(e.evidenceType)}
+            {e.definitionId !== null && ` (${e.definitionId})`}. Owner:{" "}
             {props.owner(e) ?? <em>Unknown</em>}
           </p>
           <details>
@@ -131,7 +134,9 @@ function Table(props: { items: Entry[]; owner: (e: Entry) => string | null; onAs
               <Fact name="Standard">{e.standard}</Fact>
               <Fact name="Testing procedure">{e.procedureId}</Fact>
               <Fact name="Source">{list(e.sources)}</Fact>
-              <Fact name="Component">{e.targetComponent}</Fact>
+              <Fact name="Component">
+                {e.targetComponent ?? (!e.unknown.includes("target_component") ? "None named; the pack names the kinds" : null)}
+              </Fact>
               <Fact name="Kinds of components the pack names">{list(e.targetComponentTypes)}</Fact>
               <Fact name="How it may be collected">{e.methods.map((m) => WAYS[m]).join(", ")}</Fact>
               <Fact name="How often">{e.frequency === null ? null : label(e.frequency)}</Fact>

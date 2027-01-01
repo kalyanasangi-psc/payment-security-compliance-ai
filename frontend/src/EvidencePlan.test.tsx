@@ -50,6 +50,7 @@ describe("evidence plan", () => {
     expect(entry.getByText("Uploaded file, Interview")).toBeTruthy();
     expect(entry.getByText("Yes: Internal assessor")).toBeTruthy();
     expect(entry.getAllByText("Unknown").length).toBe(3);
+    expect(entry.getByText(/SDS-E-1/)).toBeTruthy();
     await accessible();
     click("Name owner or component of SDS-1.1, procedure SDS-1.1.a");
     expect(document.activeElement?.textContent).toBe("SDS-1.1, procedure SDS-1.1.a");

@@ -44,6 +44,7 @@ h3 { font-size: 1rem; margin: 0.75rem 0 0.25rem; }
 .scroll { overflow-x: auto; }
 table { width: 100%; border-collapse: collapse; }
 th, td { text-align: left; padding: 0.6rem 0.75rem 0.6rem 0; border-bottom: 1px solid #c3cdd6; overflow-wrap: anywhere; }
+thead th { overflow-wrap: break-word; } /* a heading keeps its words whole */
 tbody th { font-weight: 400; }
 dl { display: grid; grid-template-columns: max-content 1fr; gap: 0.35rem 1.5rem; }
 dl .pair { display: contents; }
