@@ -1197,7 +1197,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** @description Creates an upload record that pins the tenant (from the session), the assessment and its current version server-side, and returns a presigned POST to the quarantine bucket with a size policy and a server-generated key (ADR-0010 rev 3 and amendment 2). The assessment must be visible to the caller (404 otherwise) and its current version open (409 when closed); every requirementId must be assessed in the version's pinned pack version (422 UNKNOWN_REQUIREMENT). The file name is stored after log-scrubbing DLP rules and dropped if the content is rejected. The idempotency record keeps only the upload id: a replay with the same Idempotency-Key returns a fresh presigned POST during the first 15 minutes while the upload still awaits its file, and 409 UPLOAD_NOT_AWAITING after that, or once the file has arrived or the upload has ended. 429 TOO_MANY_UPLOADS while 20 uploads of the caller await their file. */
+        /** @description Creates an upload record that pins the tenant (from the session), the assessment and its current version server-side, and returns a presigned POST to the quarantine bucket with a size policy and a server-generated key (ADR-0010 rev 3 and amendment 2). The assessment must be visible to the caller (404 otherwise) and its current version open (409 when closed); every requirementId must be assessed in the version's pinned pack version (422 UNKNOWN_REQUIREMENT). The file name is stored after log-scrubbing DLP rules and dropped if the content is rejected. The idempotency record keeps only the upload id: a replay with the same Idempotency-Key returns a fresh presigned POST during the first 15 minutes while the upload still awaits its file, and 409 UPLOAD_NOT_AWAITING after that, or once the file has arrived or the upload has ended. 429 TOO_MANY_UPLOADS while 20 uploads of the caller await their file. A draft that was prepared on the platform is no evidence: 409 IS_A_DRAFT when sha256 is that of its file, and otherwise the upload is rejected with the reason is_a_draft once the file has arrived. */
         post: operations["createUpload"];
         delete?: never;
         options?: never;
@@ -1465,6 +1465,103 @@ export interface paths {
         };
         /** @description The evidence plan of the current version in the order of the catalogue (FR-EVP-01/02): one entry per requirement, testing procedure and evidence definition of the pinned pack version, made by fixed rules when the planning begins. It follows applicability: approving "not applicable" cancels entries, a later change restores them. A member whose only role is evidence contributor gets the entries they own. */
         get: operations["listEvidencePlan"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/assessments/{assessmentId}/fieldwork": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                assessmentId: components["parameters"]["AssessmentId"];
+            };
+            cookie?: never;
+        };
+        /** @description Interviews that were held and things that were watched for the current version, newest first, with the records that were replaced. The texts are untrusted plain text. */
+        get: operations["listFieldwork"];
+        put?: never;
+        /** @description Records an interview or an observation for testing procedures of the evidence plan (FR-EVP-02). Only assessors record one. It changes no result and no status, and it is no evidence; only the coverage counts it. Records are never changed or removed: a correction is a new record that names the one it replaces, of the same version and method (404 otherwise, 409 ALREADY_REPLACED if another one took its place). */
+        post: operations["recordFieldwork"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/assessments/{assessmentId}/drafts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                assessmentId: components["parameters"]["AssessmentId"];
+            };
+            cookie?: never;
+        };
+        /** @description Drafts of documents for the current version, newest first, without their text and with those that were replaced. */
+        get: operations["listDrafts"];
+        put?: never;
+        /** @description Stores a draft of a document (FR-EVP-05). A draft is never evidence: nothing counts it, and its file is refused as an upload. Drafts are never changed or removed: a new one names the one it replaces, of the same version and kind (404 otherwise, 409 ALREADY_REPLACED if another one took its place). */
+        post: operations["createDraft"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/assessments/{assessmentId}/draft-outline": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                assessmentId: components["parameters"]["AssessmentId"];
+            };
+            cookie?: never;
+        };
+        /** @description A text to start a draft from, made by fixed rules without any AI and not stored. It names the components, connections and kinds of data of the confirmed architecture version the assessment rests on, and the confirmed facts with their questions. Everything else reads "To be completed". Not for members limited to single assessments, because the architecture belongs to the whole environment. */
+        get: operations["getDraftOutline"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/drafts/{draftId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                draftId: components["parameters"]["DraftId"];
+            };
+            cookie?: never;
+        };
+        /** @description A draft with its text, which is untrusted. */
+        get: operations["getDraft"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/drafts/{draftId}/file": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                draftId: components["parameters"]["DraftId"];
+            };
+            cookie?: never;
+        };
+        /** @description The draft as a Markdown file to download. Its first and last line are the label "Draft — not evidence". Every download is audited. An upload of this file is refused (409 IS_A_DRAFT). */
+        get: operations["getDraftFile"];
         put?: never;
         post?: never;
         delete?: never;
@@ -3104,6 +3201,7 @@ export interface components {
             items: components["schemas"]["AssessmentSummary"][];
             nextCursor?: string | null;
         };
+        /** @description The counters of FR-COV-02, counted in the database. Null means not known yet, which is not the same as 0: what is needed is determined when the planning begins. Entries cancelled by an approved "not applicable" do not count. */
         Coverage: {
             totalRequirements: number;
             applicable: number;
@@ -3111,16 +3209,30 @@ export interface components {
             conditionallyApplicable: number;
             undetermined: number;
             unassessed: number;
-            requiredEvidence?: number;
-            collectedEvidence?: number;
-            validatedEvidence?: number;
-            requiredTests?: number;
-            completedTests?: number;
-            blockedTests?: number;
-            requiredInterviews?: number;
-            requiredObservations?: number;
-            requiredSpecialistReviews?: number;
-            requiredAssessorApprovals?: number;
+            /** @description Planned entries of the evidence plan */
+            requiredEvidence: number | null;
+            /** @description Those whose requirement has accepted and current evidence that is no AI draft */
+            collectedEvidence: number | null;
+            /** @description Collected ones whose requirement has sufficient evidence */
+            validatedEvidence: number | null;
+            /** @description Requirements that need a security test */
+            requiredTests: number | null;
+            /** @description Those with every test done */
+            completedTests: number | null;
+            /** @description Those with a test that cannot be done */
+            blockedTests: number | null;
+            /** @description Planned testing procedures that the catalogue wants an interview for */
+            requiredInterviews: number | null;
+            /** @description Those with a recorded interview that was not replaced */
+            heldInterviews: number | null;
+            /** @description Planned testing procedures that the catalogue wants an observation for */
+            requiredObservations: number | null;
+            /** @description Those with a recorded observation that was not replaced */
+            madeObservations: number | null;
+            /** @description Planned entries that a person has to review */
+            requiredSpecialistReviews: number | null;
+            /** @description Open review tasks */
+            requiredAssessorApprovals: number;
             outstandingGaps: number;
             /** @constant */
             label: "internal_readiness_not_official_score";
@@ -3563,6 +3675,93 @@ export interface components {
         };
         SharedEvidenceList: {
             items: components["schemas"]["SharedEvidence"][];
+        };
+        /** @enum {unknown} */
+        FieldworkMethod: "interview" | "observation";
+        FieldworkProcedure: {
+            requirementId: components["schemas"]["identifier"];
+            procedureId: components["schemas"]["identifier"];
+        };
+        FieldworkPage: {
+            items: {
+                /** Format: uuid */
+                fieldworkId: string;
+                method: components["schemas"]["FieldworkMethod"];
+                /** Format: date */
+                heldOn: string;
+                role: string;
+                summary: string;
+                procedures: components["schemas"]["FieldworkProcedure"][];
+                recordedBy: string | null;
+                mine: boolean;
+                /** Format: date-time */
+                createdAt: string;
+                /** Format: uuid */
+                replaces: string | null;
+                /**
+                 * Format: uuid
+                 * @description Null while the record counts
+                 */
+                replacedBy: string | null;
+            }[];
+            nextCursor: string | null;
+        };
+        /** @enum {unknown} */
+        DraftKind: "policy" | "procedure" | "diagram" | "control_description" | "questionnaire";
+        DraftSummary: {
+            /** Format: uuid */
+            draftId: string;
+            /** @constant */
+            label: "Draft — not evidence";
+            kind: components["schemas"]["DraftKind"];
+            title: string;
+            requirementIds: string[];
+            createdBy: string | null;
+            mine: boolean;
+            /** Format: date-time */
+            createdAt: string;
+            /** Format: uuid */
+            replaces: string | null;
+            /**
+             * Format: uuid
+             * @description Null for the newest
+             */
+            replacedBy: string | null;
+        };
+        DraftPage: {
+            items: components["schemas"]["DraftSummary"][];
+            nextCursor: string | null;
+        };
+        Draft: {
+            /** Format: uuid */
+            draftId: string;
+            /** Format: uuid */
+            assessmentId: string;
+            /** @description Markdown text */
+            content: string;
+            /** @constant */
+            label: "Draft — not evidence";
+            kind: components["schemas"]["DraftKind"];
+            title: string;
+            requirementIds: string[];
+            createdBy: string | null;
+            mine: boolean;
+            /** Format: date-time */
+            createdAt: string;
+            /** Format: uuid */
+            replaces: string | null;
+            /**
+             * Format: uuid
+             * @description Null for the newest
+             */
+            replacedBy: string | null;
+        };
+        DraftOutline: {
+            /** @constant */
+            label: "Draft — not evidence";
+            kind: components["schemas"]["DraftKind"];
+            /** @description Markdown text */
+            content: string;
         };
         EvidencePlanPage: {
             /** @description False while the version has no plan yet. An assessment that was past planning before plans existed gets one with its next step */
@@ -5213,6 +5412,7 @@ export interface components {
         EvidenceId: string;
         LinkedAssessmentId: string;
         SharedEvidenceId: string;
+        DraftId: string;
         EvidencePlanEntryId: string;
         EvidenceRequestId: string;
         ConnectionId: string;
@@ -7513,7 +7713,10 @@ export interface operations {
                     sizeBytes: number;
                     /** @description Fingerprint of the file. If the same file was accepted for this product and environment already, 409 EVIDENCE_KNOWN names that evidence, so that it can be used instead. */
                     sha256?: string;
-                    /** @default false */
+                    /**
+                     * @description Does not help against IS_A_DRAFT
+                     * @default false
+                     */
                     despiteKnownFile?: boolean;
                     /**
                      * Format: uuid
@@ -8012,6 +8215,241 @@ export interface operations {
                     "application/json": components["schemas"]["EvidencePlanPage"];
                 };
             };
+            404: components["responses"]["NotFound"];
+        };
+    };
+    listFieldwork: {
+        parameters: {
+            query?: {
+                requirementId?: string;
+                limit?: components["parameters"]["Limit"];
+                cursor?: components["parameters"]["Cursor"];
+            };
+            header?: never;
+            path: {
+                assessmentId: components["parameters"]["AssessmentId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Records */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FieldworkPage"];
+                };
+            };
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    recordFieldwork: {
+        parameters: {
+            query?: never;
+            header: {
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+                "X-CSRF-Token": components["parameters"]["CsrfToken"];
+            };
+            path: {
+                assessmentId: components["parameters"]["AssessmentId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    method: components["schemas"]["FieldworkMethod"];
+                    /**
+                     * Format: date
+                     * @description Not in the future (one day ahead of UTC is accepted, for time zones) and not more than two years ago
+                     */
+                    heldOn: string;
+                    /** @description Of an interview, the role of the person spoken to, never a name. Of an observation, what was watched. No control characters */
+                    role: string;
+                    /** @description What was said or seen */
+                    summary: string;
+                    /** @description Testing procedures with a planned entry in the evidence plan (422 PROCEDURE_NOT_PLANNED) */
+                    procedures: components["schemas"]["FieldworkProcedure"][];
+                    /**
+                     * Format: uuid
+                     * @description The record that this one corrects
+                     */
+                    replaces?: string | null;
+                };
+            };
+        };
+        responses: {
+            /** @description Recorded */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** Format: uuid */
+                        fieldworkId: string;
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["GuardrailRejected"];
+        };
+    };
+    listDrafts: {
+        parameters: {
+            query?: {
+                limit?: components["parameters"]["Limit"];
+                cursor?: components["parameters"]["Cursor"];
+            };
+            header?: never;
+            path: {
+                assessmentId: components["parameters"]["AssessmentId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Drafts */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DraftPage"];
+                };
+            };
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    createDraft: {
+        parameters: {
+            query?: never;
+            header: {
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+                "X-CSRF-Token": components["parameters"]["CsrfToken"];
+            };
+            path: {
+                assessmentId: components["parameters"]["AssessmentId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    kind: components["schemas"]["DraftKind"];
+                    /** @description No control characters */
+                    title: string;
+                    /** @description Markdown text */
+                    content: string;
+                    /** @description Requirements of the version the document is about (422 UNKNOWN_REQUIREMENT) */
+                    requirementIds?: components["schemas"]["identifier"][];
+                    /**
+                     * Format: uuid
+                     * @description The draft that this one takes the place of
+                     */
+                    replaces?: string | null;
+                };
+            };
+        };
+        responses: {
+            /** @description Stored */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** Format: uuid */
+                        draftId: string;
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["GuardrailRejected"];
+        };
+    };
+    getDraftOutline: {
+        parameters: {
+            query: {
+                kind: components["schemas"]["DraftKind"];
+            };
+            header?: never;
+            path: {
+                assessmentId: components["parameters"]["AssessmentId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The text */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DraftOutline"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    getDraft: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                draftId: components["parameters"]["DraftId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The draft */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Draft"];
+                };
+            };
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    getDraftFile: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                draftId: components["parameters"]["DraftId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The file */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/markdown": string;
+                };
+            };
+            403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
         };
     };

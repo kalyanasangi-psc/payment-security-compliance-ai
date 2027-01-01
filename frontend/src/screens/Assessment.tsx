@@ -8,6 +8,7 @@ import { encodeId } from "./ids";
 import { NextSteps } from "./NextSteps";
 
 type Coverage = Schemas["Coverage"];
+/** FR-COV-02. What is needed is known once the planning began; until then Core says null, not 0. */
 const COUNTERS: [keyof Coverage, string][] = [
   ["totalRequirements", "Requirements in total"],
   ["applicable", "Applicable"],
@@ -15,6 +16,18 @@ const COUNTERS: [keyof Coverage, string][] = [
   ["notApplicable", "Not applicable"],
   ["undetermined", "Applicability not decided"],
   ["unassessed", "Not assessed"],
+  ["requiredEvidence", "Evidence planned"],
+  ["collectedEvidence", "Evidence collected"],
+  ["validatedEvidence", "Evidence found sufficient"],
+  ["requiredTests", "Security tests needed"],
+  ["completedTests", "Security tests done"],
+  ["blockedTests", "Security tests that cannot be done"],
+  ["requiredInterviews", "Interviews needed"],
+  ["heldInterviews", "Interviews held"],
+  ["requiredObservations", "Observations needed"],
+  ["madeObservations", "Observations made"],
+  ["requiredSpecialistReviews", "Reviews by a person needed"],
+  ["requiredAssessorApprovals", "Open reviews"],
   ["outstandingGaps", "Open gaps"],
 ];
 
@@ -129,7 +142,7 @@ function Counters({ id }: { id: string }) {
             {COUNTERS.map(([key, text]) => (
               <div key={key} className="pair">
                 <dt>{text}</dt>
-                <dd>{c[key]}</dd>
+                <dd>{c[key] ?? "Not known yet"}</dd>
               </div>
             ))}
           </dl>
