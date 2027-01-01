@@ -496,7 +496,15 @@ public final class AssessmentWorld {
         INSERT INTO psc.evidence_version (id, tenant_id, evidence_id, version_no, upload_id, object_key,
             integrity_sha256, classification, trust_level, collection_method, collected_by, provenance)
           SELECT '%1$s', tenant_id, '%2$s', 1, id, object_key, %4$s, 'internal', 'T2_manual_upload',
-              'manual_upload', '%3$s', '{}' FROM psc.evidence_upload WHERE id = '%1$s';
+              'manual_upload', '%3$s', jsonb_build_object('sourceSystem', 'manual', 'collectionMethod',
+                'manual_upload', 'collector', jsonb_build_object('identity', 'test', 'version', '1',
+                'principalId', '%3$s'), 'collectedAt', '2026-12-01T00:00:00Z', 'integrityHash', %4$s,
+                'classification', 'internal', 'trustLevel', 'T2_manual_upload', 'pipeline',
+                jsonb_build_object('malwareScan', 'clean', 'dlp', jsonb_build_object('recogniserVersion', '1.0.0',
+                'outcome', 'clean'), 'scannerVersion', '1', 'parserVersion', '1', 'uploadId', '%1$s',
+                'originalSha256', %4$s, 'intermediateSha256', %4$s), 'transformations', jsonb_build_array(
+                jsonb_build_object('step', 'parse', 'tool', 'test', 'version', '1', 'at', '2026-12-01T00:00:00Z')))
+            FROM psc.evidence_upload WHERE id = '%1$s';
         INSERT INTO psc.evidence_mapping (id, tenant_id, evidence_version_id, version_id, requirement_id)
           SELECT gen_random_uuid(), tenant_id, '%1$s', version_id, requirement_ids[1]
             FROM psc.evidence_upload WHERE id = '%1$s'
