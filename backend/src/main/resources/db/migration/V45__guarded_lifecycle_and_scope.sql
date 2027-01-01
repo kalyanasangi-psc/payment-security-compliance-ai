@@ -102,19 +102,15 @@ SET search_path = psc, pg_temp AS $$
   SELECT count(*)::integer FROM lifecycle_history h
     WHERE h.tenant_id = p_tenant AND h.version_id = p_version AND h.to_state = 'profile_confirmation'
 $$;
--- Reviews from before: the program took the step and asked in one transaction, so both have the same time. Only the
--- review of the very last step of its version gets the number, and only if nothing else has that time. Any other does
--- not count.
+-- Reviews from before: one that is still open belongs to the present round, as there is only one open at a time. One that
+-- was decided gets a number only if its version came to this step once and asked once. Times prove nothing. Where no
+-- number is given the review does not count, and the assessment is cancelled and begun anew.
 ALTER TABLE lifecycle_history NO FORCE ROW LEVEL SECURITY;
 ALTER TABLE review_task DISABLE TRIGGER review_task_change;
 UPDATE review_task r SET profile_round = profile_round(r.tenant_id, r.version_id)
-  WHERE r.kind = 'profile_confirmation'
-    AND (SELECT count(*) = 1 AND bool_and(h.to_state = 'profile_confirmation') FROM lifecycle_history h
-      WHERE h.tenant_id = r.tenant_id AND h.version_id = r.version_id AND h.created_at >= r.created_at)
-    AND EXISTS (SELECT 1 FROM lifecycle_history h WHERE h.tenant_id = r.tenant_id AND h.version_id = r.version_id
-      AND h.created_at = r.created_at)
-    AND NOT EXISTS (SELECT 1 FROM review_task q WHERE q.tenant_id = r.tenant_id AND q.version_id = r.version_id
-      AND q.kind = r.kind AND q.id <> r.id AND q.created_at >= r.created_at);
+  WHERE r.kind = 'profile_confirmation' AND (r.status IN ('open', 'assigned')
+    OR profile_round(r.tenant_id, r.version_id) = 1 AND NOT EXISTS (SELECT 1 FROM review_task q
+      WHERE q.tenant_id = r.tenant_id AND q.version_id = r.version_id AND q.kind = r.kind AND q.id <> r.id));
 ALTER TABLE review_task ENABLE TRIGGER review_task_change;
 ALTER TABLE lifecycle_history FORCE ROW LEVEL SECURITY;
 
@@ -166,13 +162,15 @@ BEGIN
       RAISE EXCEPTION 'psc:actor_mismatch';
     END IF;
     IF NOT review_fits(NEW.tenant_id, NEW.version_id, NEW.assessment_id, NEW.product_id)
-       OR NEW.subject_type <> CASE WHEN NEW.kind = 'scope_approval' THEN 'scope_decision'
+       OR NEW.subject_type <> (CASE WHEN NEW.kind = 'scope_approval' THEN 'scope_decision'
          WHEN NEW.kind IN ('profile_confirmation', 'migration_approval') THEN 'assessment_version'
-         ELSE NEW.subject_type END THEN
+         ELSE NEW.subject_type END) THEN
       RAISE EXCEPTION 'psc:review_mismatch';
     END IF;
     NEW.created_at := now();
     NEW.profile_round := CASE NEW.kind WHEN 'profile_confirmation' THEN profile_round(NEW.tenant_id, NEW.version_id) END;
+  ELSIF OLD.status = 'expired' AND NEW.status <> 'cancelled' THEN
+    RAISE EXCEPTION 'psc:review_closed';
   ELSIF NEW.status = 'decided' AND OLD.status <> 'decided' THEN
     IF NEW.decided_by IS DISTINCT FROM v_user THEN
       RAISE EXCEPTION 'psc:actor_mismatch';

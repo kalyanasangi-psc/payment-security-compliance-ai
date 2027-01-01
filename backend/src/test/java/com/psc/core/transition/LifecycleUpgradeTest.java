@@ -131,6 +131,23 @@ class LifecycleUpgradeTest {
       }
     }
 
+    // A question of the present round that was open goes on and is answered now.
+    String question = "version_id = '%s' AND status = 'open'".formatted(id(20));
+    try (Connection c = app(3);
+        Statement s = c.createStatement()) {
+      s.execute(
+          "UPDATE psc.review_task SET status = 'decided', decision = 'approve', decided_by = '%s',"
+                  .formatted(id(3))
+              + " decided_at = now() WHERE "
+              + question);
+      try (ResultSet rs =
+          s.executeQuery("SELECT psc.profile_answer('%s', '%s')".formatted(TENANT, id(20)))) {
+        rs.next();
+        assertThat(rs.getString(1)).isEqualTo("approve");
+      }
+      c.rollback();
+    }
+
     // The open one takes its next step as usual.
     try (Connection c = app(2);
         Statement s = c.createStatement()) {
@@ -262,14 +279,17 @@ class LifecycleUpgradeTest {
           "INSERT INTO requirement (pack_version_id, requirement_id, level, short_title, critical,"
               + " assessable, ordinal) VALUES ('%s', 'R-1', 1, 'One', false, true, 1)"
                   .formatted(id(8)));
-      for (int assessment : new int[] {11, 12, 14, 15, 16, 17}) {
+      for (int assessment : new int[] {11, 12, 13, 14, 15, 16, 17}) {
         assessment(s, assessment);
       }
       // Asked once and approved; approved, then asked again and cancelled; the first of two rounds
-      // approved and the second never asked; the same with two approvals in the first round.
+      // approved and the second never asked; the same with two approvals in the first round; the
+      // second
+      // round's question is open.
       profile(s, 14, 24, new int[] {1}, "1 approve");
       profile(s, 15, 25, new int[] {1, 5}, "1 approve", "5 cancel");
       profile(s, 16, 26, new int[] {1, 5}, "1 approve");
+      profile(s, 13, 20, new int[] {1, 5}, "1 approve", "5 open");
       profile(s, 17, 27, new int[] {1, 5}, "1 approve", "2 approve");
       version(s, 11, 21, 1);
       version(s, 12, 23, 1);
@@ -371,8 +391,8 @@ class LifecycleUpgradeTest {
               + " '%s', '%s', 'profile_confirmation', 'assessment_version', '%s', '%s', '{}',"
                   .formatted(id(assessment), id(6), id(version), id(2))
               + " now(), now(), %s, ".formatted(at.formatted(part[0]))
-              + ("cancel".equals(part[1])
-                  ? "'cancelled', NULL, NULL, NULL)"
+              + (!"approve".equals(part[1])
+                  ? ("cancel".equals(part[1]) ? "'cancelled'" : "'open'") + ", NULL, NULL, NULL)"
                   : "'decided', 'approve', '%s', now())".formatted(id(3))));
     }
     s.execute("SET session_replication_role = DEFAULT");

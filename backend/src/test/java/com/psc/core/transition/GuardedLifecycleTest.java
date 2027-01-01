@@ -336,6 +336,16 @@ class GuardedLifecycleTest extends IntegrationTest {
             + world.owner.userId()
             + "'",
         "psc:actor_mismatch");
+    // One that expired is over as well.
+    String late = request("migration_approval", "x");
+    Fixtures.asBefore("UPDATE psc.review_task SET status = 'expired' WHERE id = ?::uuid", late);
+    for (String status : List.of("decided", "open")) {
+      refused(
+          world.owner.userId(),
+          decided(world.owner.userId(), late, "approve")
+              .replaceFirst("'decided'", "'" + status + "'"),
+          "psc:review_closed");
+    }
   }
 
   /** Two people decide on one component at once: no review stays open that nobody can close. */
@@ -616,7 +626,11 @@ class GuardedLifecycleTest extends IntegrationTest {
     for (String kind : List.of("profile_confirmation", "scope_approval", "migration_approval")) {
       String task =
           TASK.formatted(
-              kind, "assessment_version", "v.id::text", version, "'open', NULL, NULL, NULL");
+              kind,
+              "scope_approval".equals(kind) ? "scope_decision" : "assessment_version",
+              "v.id::text",
+              version,
+              "'open', NULL, NULL, NULL");
       for (String somebody : List.of("NULL", "'" + world.owner.userId() + "'")) {
         refused(me, task.replace("v.created_by", somebody), "psc:actor_mismatch");
       }
