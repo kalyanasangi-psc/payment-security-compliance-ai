@@ -812,7 +812,7 @@ class CustomerChatTest extends ToolListenerIntegrationTest {
   }
 
   private void decide(String id, String body) {
-    ok(world.owner.browser().post("/api/v1/architecture-versions/" + id + "/confirmation", body));
+    ok(world.decideArchitecture(world.owner, id, body));
   }
 
   private String proposed(StartedRun run, Object body) {

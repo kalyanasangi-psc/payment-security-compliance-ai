@@ -814,7 +814,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** @description Customer confirmation of the Customer Environment Profile (FR-ARCH-05). Only the newest version can be decided, and once; to reject it, say in corrections what is wrong. */
+        /** @description Customer confirmation of the Customer Environment Profile (FR-ARCH-05). Only the newest version can be decided, and once; to reject it, say in corrections what is wrong. If-Match carries the etag of the version from listArchitectureVersions. */
         post: operations["confirmProfile"];
         delete?: never;
         options?: never;
@@ -3149,6 +3149,8 @@ export interface components {
             }[];
         };
         ArchitectureVersionSummary: {
+            /** @description If-Match for the decision about this version */
+            etag: string;
             /** Format: uuid */
             architectureVersionId: string;
             versionNo: number;
@@ -6772,6 +6774,7 @@ export interface operations {
             query?: never;
             header: {
                 "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+                "If-Match": components["parameters"]["IfMatch"];
                 "X-CSRF-Token": components["parameters"]["CsrfToken"];
             };
             path: {
@@ -6794,6 +6797,7 @@ export interface operations {
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
             409: components["responses"]["Conflict"];
+            412: components["responses"]["PreconditionFailed"];
             422: components["responses"]["GuardrailRejected"];
         };
     };

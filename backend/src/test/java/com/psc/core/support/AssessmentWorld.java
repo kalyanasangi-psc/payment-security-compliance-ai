@@ -146,14 +146,27 @@ public final class AssessmentWorld {
             .path("architectureVersionId")
             .asString();
     if (confirm) {
-      ok(
-          owner
-              .browser()
-              .post(
-                  "/api/v1/architecture-versions/" + id + "/confirmation",
-                  "{\"decision\":\"confirm\"}"));
+      ok(decideArchitecture(owner, id, "{\"decision\":\"confirm\"}"));
     }
     return id;
+  }
+
+  /** Decides about an architecture version in the state it has now. */
+  public HttpResponse<String> decideArchitecture(Actor by, String id, String body) {
+    String etag =
+        ok(manager
+                .browser()
+                .get("/api/v1/environments/" + environmentId + "/architecture-versions"))
+            .valueStream()
+            .filter(v -> v.path("architectureVersionId").asString().equals(id))
+            .map(v -> v.path("etag").asString())
+            .findFirst()
+            .orElse("\"av-0-open\"");
+    return by.browser()
+        .post(
+            "/api/v1/architecture-versions/" + id + "/confirmation",
+            body,
+            Map.of("If-Match", etag));
   }
 
   /** Creates an assessment on the world's pack; returns its id. */

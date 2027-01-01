@@ -591,11 +591,11 @@ class SecurityTestPlanTest extends SecurityTestFlow {
         "UPDATE psc.assessment_version SET lifecycle_state = 'scoping' WHERE assessment_id ="
             + " ?::uuid",
         assessment);
+    world.updateProfile(assessment);
     AssessmentWorld.created(
         AssessmentWorld.scope(
             world.manager, assessment, "payment-api", "in", "It stores the demo data"));
     inFinalReview("not_required");
-    world.updateProfile(assessment);
     assertThat(code(AssessmentWorld.complete(world.manager, assessment, unread), 409))
         .isEqualTo("TESTS_CHANGED");
     assertThat(state(plan)).isEqualTo("approved");

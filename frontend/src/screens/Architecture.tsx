@@ -4,7 +4,7 @@ import type { Schemas } from "../api/client";
 import { useLoad, useSubmit } from "../api/hooks";
 import { Diagram } from "../architecture/Diagram";
 import {
-  CONNECTIONS, DATA_TYPES, ELEMENT_TYPES, EMPTY, flowsWith, nameOf, nextId, RELATIONSHIP_TYPES, without,
+  CONNECTIONS, DATA_TYPES, ELEMENT_TYPES, EMPTY, flowsWith, idsOf, nameOf, nextId, RELATIONSHIP_TYPES, without,
   type Boundary, type Element, type Flow, type Model, type Relationship,
 } from "../architecture/model";
 import { may, useMembership } from "../session";
@@ -140,6 +140,7 @@ function One({ version: v, before, standing, newest, path, done }: OneProps) {
   const refused = newest && v.proposedByAi && v.decision?.decision === "reject";
   const shown = refused ? standing : v;
   const stored = useLoad<Stored>(`/architecture-versions/${(shown ?? v).architectureVersionId}`);
+  const [draft, setDraft] = useState(false);
   return (
     <>
       <h2>
@@ -157,7 +158,6 @@ function One({ version: v, before, standing, newest, path, done }: OneProps) {
         </p>
       )}
       {before && <Difference version={v} before={before} />}
-      {newest && !v.decision && <Decide version={v} done={done} />}
       {!shown && <Editor path={path} basedOn={v.architectureVersionId} start={EMPTY} versionNo={v.versionNo} done={done} />}
       {shown && (
         <Load of={stored}>
@@ -165,6 +165,7 @@ function One({ version: v, before, standing, newest, path, done }: OneProps) {
             const proposed = proposedParts(s);
             return (
               <>
+                {newest && !v.decision && <Decide version={v} draft={draft} done={done} />}
                 {proposed.length > 0 && (
                   <details open={!v.decision}>
                     <summary>Read by the AI ({proposed.length})</summary>
@@ -183,7 +184,14 @@ function One({ version: v, before, standing, newest, path, done }: OneProps) {
                     </ul>
                   </details>
                 )}
-                <Editor path={path} basedOn={newest ? v.architectureVersionId : undefined} start={modelOf(s)} versionNo={v.versionNo} done={done} />
+                <Editor
+                  path={path}
+                  basedOn={newest ? v.architectureVersionId : undefined}
+                  start={modelOf(s)}
+                  versionNo={v.versionNo}
+                  onDraft={setDraft}
+                  done={done}
+                />
               </>
             );
           }}
@@ -193,14 +201,18 @@ function One({ version: v, before, standing, newest, path, done }: OneProps) {
   );
 }
 
-function Decide({ version, done }: { version: Version; done: (text: string) => void }) {
+/** The decision is about the stored version, so there is none while the screen shows something else. */
+function Decide({ version, draft, done }: { version: Version; draft: boolean; done: (text: string) => void }) {
   const [wrong, setWrong] = useState(false);
   const [corrections, setCorrections] = useState("");
   const { submit, busy, error } = useSubmit(`/architecture-versions/${version.architectureVersionId}/confirmation`, () => {
     done(wrong ? (version.proposedByAi ? "Rejected." : "Rejected. Save a corrected version next.") : `Version ${String(version.versionNo)} is confirmed.`);
-  });
+  }, { etag: version.etag });
   if (!may(useMembership(), "confirmProfile")) {
     return <p className="hint">A compliance manager or product owner confirms this version.</p>;
+  }
+  if (draft) {
+    return <p className="hint">You are changing this version. Save or undo your changes before it is confirmed or rejected.</p>;
   }
   return (
     <form
@@ -276,6 +288,8 @@ interface EditorProps {
   basedOn: string | null | undefined;
   start: Model;
   versionNo?: number;
+  /** Told whether the screen shows something that is not stored. */
+  onDraft?: (draft: boolean) => void;
   done: (text: string) => void;
 }
 
@@ -284,9 +298,12 @@ function put<T>(all: T[], part: T, id: (of: T) => string): T[] {
   return all.some((p) => id(p) === id(part)) ? all.map((p) => (id(p) === id(part) ? part : p)) : [...all, part];
 }
 
-function Editor({ path, basedOn, start, versionNo = 0, done }: EditorProps) {
+function Editor({ path, basedOn, start: stored, versionNo = 0, onDraft, done }: EditorProps) {
   const edits = may(useMembership(), "createArchitectureVersion") && basedOn !== undefined;
+  const [start] = useState(stored);
   const [model, setModel] = useState(start);
+  // Also those taken out since: another part with the same id would pass for the old one.
+  const [ids, setIds] = useState(() => idsOf(start));
   const [editing, setEditing] = useState<Part>();
   const [said, setSaid] = useState("");
   const panel = useRef<HTMLDivElement>(null);
@@ -304,12 +321,17 @@ function Editor({ path, basedOn, start, versionNo = 0, done }: EditorProps) {
       window.removeEventListener("beforeunload", warn);
     };
   }, [changed]);
+  const draft = changed || editing !== undefined;
+  useEffect(() => {
+    onDraft?.(draft);
+  }, [onDraft, draft]);
   useEffect(() => {
     if (editing) panel.current?.querySelector<HTMLElement>("input, select")?.focus();
   }, [editing]);
   const name = (id: string) => nameOf(model, id);
   const change = (next: Model, text: string) => {
     setModel(next);
+    setIds([...new Set([...ids, ...idsOf(next)])]);
     setEditing(undefined);
     setSaid(`${text} Not saved yet.`);
   };
@@ -383,6 +405,7 @@ function Editor({ path, basedOn, start, versionNo = 0, done }: EditorProps) {
           <ElementForm
             key={editing.part?.elementId ?? "new"}
             model={model}
+            ids={ids}
             part={editing.part}
             cancel={close}
             save={(part) => {
@@ -394,6 +417,7 @@ function Editor({ path, basedOn, start, versionNo = 0, done }: EditorProps) {
           <ConnectionForm
             key={editing.part?.relationshipId ?? "new"}
             model={model}
+            ids={ids}
             part={editing.part}
             cancel={close}
             save={(part) => {
@@ -405,6 +429,7 @@ function Editor({ path, basedOn, start, versionNo = 0, done }: EditorProps) {
           <FlowForm
             key={editing.part?.flowId ?? "new"}
             model={model}
+            ids={ids}
             part={editing.part}
             cancel={close}
             save={(part) => {
@@ -416,6 +441,7 @@ function Editor({ path, basedOn, start, versionNo = 0, done }: EditorProps) {
           <BoundaryForm
             key={editing.part?.boundaryId ?? "new"}
             model={model}
+            ids={ids}
             part={editing.part}
             cancel={close}
             save={(part) => {
@@ -492,6 +518,8 @@ function Section(props: { title: string; none: string; add: string | undefined; 
 
 interface FormProps<T> {
   model: Model;
+  /** Every id in use, or in use before. */
+  ids: string[];
   part: T | undefined;
   cancel: () => void;
   save: (part: T) => void;
@@ -522,7 +550,7 @@ function PartForm(props: { title: string; ready?: boolean; cancel: () => void; s
 
 const components = (model: Model) => model.elements.map((e) => ({ value: e.elementId, text: e.name }));
 
-function ElementForm({ model, part, cancel, save }: FormProps<Element>) {
+function ElementForm({ model, ids, part, cancel, save }: FormProps<Element>) {
   const [name, setName] = useState(part?.name ?? "");
   const [type, setType] = useState<string>(part?.type ?? "");
   const [version, setVersion] = useState(part?.componentVersion ?? "");
@@ -534,7 +562,7 @@ function ElementForm({ model, part, cancel, save }: FormProps<Element>) {
       cancel={cancel}
       save={() => {
         save({
-          elementId: part?.elementId ?? nextId("c", model.elements.map((e) => e.elementId)),
+          elementId: part?.elementId ?? nextId("c", ids),
           type: type as Element["type"],
           name: name.trim(),
           ...(version.trim() && { componentVersion: version.trim() }),
@@ -549,7 +577,7 @@ function ElementForm({ model, part, cancel, save }: FormProps<Element>) {
   );
 }
 
-function ConnectionForm({ model, part, cancel, save }: FormProps<Relationship>) {
+function ConnectionForm({ model, ids, part, cancel, save }: FormProps<Relationship>) {
   const [from, setFrom] = useState(part?.from ?? "");
   const [to, setTo] = useState(part?.to ?? "");
   const [type, setType] = useState<string>(part?.type ?? "");
@@ -560,7 +588,7 @@ function ConnectionForm({ model, part, cancel, save }: FormProps<Relationship>) 
       cancel={cancel}
       save={() => {
         save({
-          relationshipId: part?.relationshipId ?? nextId("r", model.relationships.map((r) => r.relationshipId)),
+          relationshipId: part?.relationshipId ?? nextId("r", ids),
           from, to, type: type as Relationship["type"],
         });
       }}
@@ -572,7 +600,7 @@ function ConnectionForm({ model, part, cancel, save }: FormProps<Relationship>) 
   );
 }
 
-function FlowForm({ model, part, cancel, save }: FormProps<Flow>) {
+function FlowForm({ model, ids, part, cancel, save }: FormProps<Flow>) {
   const [kind, setKind] = useState<string>(part?.kind ?? "");
   const [data, setData] = useState<string[]>(part?.dataTypes ?? []);
   const [path, setPath] = useState<string[]>(part?.path ?? ["", ""]);
@@ -583,7 +611,7 @@ function FlowForm({ model, part, cancel, save }: FormProps<Flow>) {
       cancel={cancel}
       save={() => {
         save({
-          flowId: part?.flowId ?? nextId("f", model.dataFlows.map((f) => f.flowId)),
+          flowId: part?.flowId ?? nextId("f", ids),
           kind: kind as Flow["kind"], dataTypes: data as Flow["dataTypes"], path,
         });
       }}
@@ -625,7 +653,7 @@ function FlowForm({ model, part, cancel, save }: FormProps<Flow>) {
   );
 }
 
-function BoundaryForm({ model, part, cancel, save }: FormProps<Boundary>) {
+function BoundaryForm({ model, ids, part, cancel, save }: FormProps<Boundary>) {
   const [name, setName] = useState(part?.name ?? "");
   const [members, setMembers] = useState<string[]>(part?.members ?? []);
   return (
@@ -634,7 +662,7 @@ function BoundaryForm({ model, part, cancel, save }: FormProps<Boundary>) {
       cancel={cancel}
       save={() => {
         save({
-          boundaryId: part?.boundaryId ?? nextId("b", model.trustBoundaries.map((b) => b.boundaryId)),
+          boundaryId: part?.boundaryId ?? nextId("b", ids),
           name: name.trim(), members,
         });
       }}

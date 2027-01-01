@@ -18,6 +18,7 @@ import java.net.http.HttpResponse;
 import java.nio.file.Path;
 import java.sql.Connection;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -85,8 +86,8 @@ class ArchitectureTest extends IntegrationTest {
     return version.path("architectureVersionId").asString();
   }
 
-  private static HttpResponse<String> decide(Actor by, String id, String body) {
-    return by.browser().post(one(id) + "/confirmation", body);
+  private HttpResponse<String> decide(Actor by, String id, String body) {
+    return world.decideArchitecture(by, id, body);
   }
 
   private static String code(HttpResponse<String> response) {
@@ -264,6 +265,21 @@ class ArchitectureTest extends IntegrationTest {
   }
 
   @Test
+  void aDecisionNamesTheVersionThatWasShown() {
+    String id = saved(world.manager, shop());
+    String confirm = "{\"decision\":\"confirm\"}";
+    String path = one(id) + "/confirmation";
+    assertThat(world.owner.browser().post(path, confirm).statusCode()).isEqualTo(400);
+    for (String other : List.of("\"av-999-open\"", "\"av-1-decided\"", "*")) {
+      var refused = world.owner.browser().post(path, confirm, Map.of("If-Match", other));
+      assertThat(refused.statusCode()).as(refused.body()).isEqualTo(412);
+      assertThat(code(refused)).isEqualTo("PRECONDITION_FAILED");
+    }
+    assertThat(read(world.manager, id).has("confirmation")).isFalse();
+    ok(decide(world.owner, id, confirm));
+  }
+
+  @Test
   void partsThatDoNotFitTogetherAreRefused() {
     List<java.util.function.Consumer<ObjectNode>> faults =
         List.of(
@@ -380,7 +396,12 @@ class ArchitectureTest extends IntegrationTest {
       assertThat(stranger.get(one(id)).statusCode()).isEqualTo(404);
       assertThat(stranger.get(one(id) + "/diff?against=" + id).statusCode()).isEqualTo(404);
       assertThat(
-              stranger.post(one(id) + "/confirmation", "{\"decision\":\"confirm\"}").statusCode())
+              stranger
+                  .post(
+                      one(id) + "/confirmation",
+                      "{\"decision\":\"confirm\"}",
+                      Map.of("If-Match", "\"av-1-open\""))
+                  .statusCode())
           .isEqualTo(404);
     }
     assertThat(world.manager.browser().get(one(id) + "/diff?against=" + theirs).statusCode())

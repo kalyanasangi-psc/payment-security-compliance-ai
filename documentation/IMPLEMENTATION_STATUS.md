@@ -33,9 +33,10 @@
 
 | Item | Result |
 |---|---|
-| Change | New screen `Architecture` per environment: components, connections, data flows and trust boundaries as lists and in six diagrams (system, deployment, network, payment data, sensitive data, trust boundaries). A component chosen in a diagram can be changed. Saving makes a new version; a person confirms or rejects it; earlier versions and differences are shown |
+| Change | New screen `Architecture` per environment: components, connections, data flows and trust boundaries as lists and in six diagrams (system, deployment, network, payment data, sensitive data, trust boundaries). A component chosen in a diagram can be changed. Saving makes a new version; a person confirms or rejects it, not while changes are unsaved; earlier versions and differences are shown |
 | Export | SVG, PNG and Mermaid, made in the browser from the recorded model. Drawn by our own code, without a new library and without a change of the content security policy |
-| Tests | `Architecture.test.tsx` (12): what each view shows, no component on another, 500 components, names that try to be code, editing, rejection, older versions read-only, exported files |
+| Codex review of P1 | 3 findings, all fixed: a version could be confirmed while the screen showed unsaved changes; the decision did not name the state it was made on (now `If-Match`, 412 otherwise); a new component could get the number of one just taken out |
+| Tests | `Architecture.test.tsx` (14): what each view shows, no component on another, 500 components, names that try to be code, editing, rejection, older versions read-only, exported files |
 
 ### P1, part 3: scope rests on the architecture
 
