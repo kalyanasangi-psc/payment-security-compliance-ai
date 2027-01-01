@@ -28,6 +28,7 @@
 | Sources | The platform records who said what; a request cannot name a source. Parts that stayed the same keep theirs |
 | Security review | No critical or high finding; 3 medium fixed (a number spread over names with a version between them, limit of versions per day, source of a part enforced in the database), 4 low fixed, the rest under A6 or with the screens |
 | Tests | `ArchitectureTest` (10): every kind against the published format, source of each part, old versions unchanged, comparison, decision, 24 kinds of wrong input, card numbers also spread over two names, other company and other product, and the same rules tried directly in the database |
+| Also fixed | The leakage gate failed in CI by chance (PR 116): a random mark looked like a card number about once in 4,000 and was masked before the model. Marks now have letters only |
 | Still missing for P1 | Screens with diagram and export; link to the assessment, its scope and profile; proposals by the AI |
 
 ### Leakage gate: chance matches of short numbers
