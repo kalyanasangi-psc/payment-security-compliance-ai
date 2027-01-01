@@ -299,13 +299,17 @@ class AgentRuntimeEndToEndTest extends IntegrationTest {
     AgentEvidence.readable(intake, world.tenant.id(), world.owner, assessment, TEXT, "SDS-1.1");
     Fixtures.exec(
         "INSERT INTO psc.review_task (id, tenant_id, version_id, assessment_id, product_id, kind,"
-            + " subject_type, subject_ref, requested_by, payload, status, assignee_id, due_at,"
-            + " expires_at) SELECT ?, a.tenant_id, v.id, a.id, a.product_id,"
-            + " 'finding_acceptance', 'requirement', 'SDS-1.1', ?, '{}', 'assigned', ?,"
+            + " subject_type, subject_ref, requested_by, payload, due_at, expires_at)"
+            + " SELECT ?, a.tenant_id, v.id, a.id, a.product_id,"
+            + " 'finding_acceptance', 'requirement', 'SDS-1.1', ?, '{}',"
             + " now() + interval '1 day', now() + interval '7 days' FROM psc.assessment a"
             + " JOIN psc.assessment_version v ON v.assessment_id = a.id WHERE a.id = ?::uuid",
         UUID.randomUUID(),
         world.manager.userId(),
+        assessment);
+    Fixtures.exec(
+        "UPDATE psc.review_task SET status = 'assigned', assignee_id = ?"
+            + " WHERE assessment_id = ?::uuid AND kind = 'finding_acceptance'",
         world.assessor.userId(),
         assessment);
     return assessment;
