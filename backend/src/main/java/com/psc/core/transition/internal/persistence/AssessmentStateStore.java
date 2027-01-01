@@ -8,6 +8,7 @@ import java.util.Optional;
 import java.util.UUID;
 import java.util.function.Supplier;
 import org.springframework.dao.DataAccessException;
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Component;
 
@@ -96,22 +97,28 @@ public class AssessmentStateStore {
       UUID agentRunId,
       String citationsJson,
       UUID reviewId) {
-    return guarded(() ->
-        jdbc.sql(
-                "SELECT record_scope_decision(:id, :v, :c, CAST(:cat AS text), :d, :j, :a,"
-                    + " CAST(:run AS uuid), CAST(:cit AS jsonb), CAST(:r AS uuid))")
-            .param("id", id)
-            .param("v", versionId)
-            .param("c", component)
-            .param("cat", category)
-            .param("d", decision)
-            .param("j", justification)
-            .param("a", actor)
-            .param("run", agentRunId)
-            .param("cit", citationsJson)
-            .param("r", reviewId)
-            .query((rs, n) -> Optional.ofNullable(rs.getObject(1, UUID.class)))
-            .single());
+    try {
+      return guarded(() ->
+          jdbc.sql(
+                  "SELECT record_scope_decision(:id, :v, :c, CAST(:cat AS text), :d, :j, :a,"
+                      + " CAST(:run AS uuid), CAST(:cit AS jsonb), CAST(:r AS uuid))")
+              .param("id", id)
+              .param("v", versionId)
+              .param("c", component)
+              .param("cat", category)
+              .param("d", decision)
+              .param("j", justification)
+              .param("a", actor)
+              .param("run", agentRunId)
+              .param("cit", citationsJson)
+              .param("r", reviewId)
+              .query((rs, n) -> Optional.ofNullable(rs.getObject(1, UUID.class)))
+              .single());
+    } catch (DuplicateKeyException e) {
+      // Two first decisions on a component at once: there was nothing yet that either could lock.
+      throw ApiException.conflict(
+          "SCOPE_DECISION_CHANGED", "Somebody has just decided on this component; look again");
+    }
   }
 
   public void decideScope(UUID id, UUID reviewId, boolean approve) {

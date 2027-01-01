@@ -248,22 +248,24 @@ class GuardedLifecycleTest extends IntegrationTest {
     assertThat(decide(world.owner, profile, "approve").statusCode()).isEqualTo(200);
     move(world.manager, assessment, "scoping");
     String why = "The component handles marketing content only and is outside the boundary.";
-    for (int round = 0; round < 5; round++) {
+    for (int round = 0; round < 6; round++) {
+      // Every other round is the first decision on its component, the others replace one.
+      String component = "site-" + round / 2;
       var first =
           java.util.concurrent.CompletableFuture.supplyAsync(
-              () -> scope(world.manager, assessment, "marketing-site", "out", why).statusCode());
+              () -> scope(world.manager, assessment, component, "out", why).statusCode());
       var second =
           java.util.concurrent.CompletableFuture.supplyAsync(
-              () -> scope(world.manager2, assessment, "marketing-site", "out", why).statusCode());
+              () -> scope(world.manager2, assessment, component, "out", why).statusCode());
       assertThat(List.of(first.join(), second.join())).isSubsetOf(201, 409).contains(201);
       assertThat(
               Fixtures.text(
-                  "SELECT string_agg(d.review_id::text, ',') FROM psc.scope_decision d"
+                  "SELECT string_agg(d.review_id::text, ',' ORDER BY d.review_id::text) FROM psc.scope_decision d"
                       + " WHERE d.version_id = ?::uuid AND d.approval_state = 'pending'",
                   version))
           .isEqualTo(
               Fixtures.text(
-                  "SELECT string_agg(id::text, ',') FROM psc.review_task WHERE version_id = ?::uuid"
+                  "SELECT string_agg(id::text, ',' ORDER BY id::text) FROM psc.review_task WHERE version_id = ?::uuid"
                       + " AND kind = 'scope_approval' AND status IN ('open', 'assigned')",
                   version));
     }
