@@ -1538,7 +1538,8 @@ paths:
         upload id: a replay with the same Idempotency-Key returns a fresh presigned POST during the first 15
         minutes while the upload still awaits its file, and 409 UPLOAD_NOT_AWAITING after that, or once the
         file has arrived or the upload has ended. 429 TOO_MANY_UPLOADS while 20 uploads of the caller await
-        their file.
+        their file. A draft that was prepared on the platform is no evidence: 409 IS_A_DRAFT when sha256 is that of its
+        file, and otherwise the upload is rejected with the reason is_a_draft once the file has arrived.
       parameters: [ { $ref: '#/components/parameters/IdempotencyKey' } , { $ref: '#/components/parameters/CsrfToken' } ]
       requestBody:
         required: true
@@ -1563,7 +1564,7 @@ paths:
                   description: >-
                     Fingerprint of the file. If the same file was accepted for this product and environment already, 409
                     EVIDENCE_KNOWN names that evidence, so that it can be used instead.
-                despiteKnownFile: { type: boolean, default: false }
+                despiteKnownFile: { type: boolean, default: false, description: Does not help against IS_A_DRAFT }
                 evidenceRequestId:
                   type: string
                   format: uuid
@@ -1932,6 +1933,169 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/EvidencePlanPage' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /assessments/{assessmentId}/fieldwork:
+    parameters: [ { $ref: '#/components/parameters/AssessmentId' } ]
+    get:
+      tags: [evidence]
+      operationId: listFieldwork
+      x-authz: { action: listFieldwork, resource: assessments, listener: customer, scope: active-tenant + membership scope, stepUp: false, sod: 'none' }
+      description: >-
+        Interviews that were held and things that were watched for the current version, newest first, with the records
+        that were replaced. The texts are untrusted plain text.
+      parameters:
+        - { name: requirementId, in: query, required: false, schema: { type: string, maxLength: 128 } }
+        - { $ref: '#/components/parameters/Limit' }
+        - { $ref: '#/components/parameters/Cursor' }
+      responses:
+        '200': { description: Records, content: { application/json: { schema: { $ref: '#/components/schemas/FieldworkPage' } } } }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    post:
+      tags: [evidence]
+      operationId: recordFieldwork
+      x-authz: { action: recordFieldwork, resource: assessments, listener: customer, scope: active-tenant + membership scope, stepUp: false, sod: 'none' }
+      description: >-
+        Records an interview or an observation for testing procedures of the evidence plan (FR-EVP-02). Only assessors
+        record one. It changes no result and no status, and it is no evidence; only the coverage counts it. Records are
+        never changed or removed: a correction is a new record that names the one it replaces, of the same version and
+        method (404 otherwise, 409 ALREADY_REPLACED if another one took its place).
+      parameters: [ { $ref: '#/components/parameters/IdempotencyKey' }, { $ref: '#/components/parameters/CsrfToken' } ]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [method, heldOn, role, summary, procedures]
+              properties:
+                method: { $ref: '#/components/schemas/FieldworkMethod' }
+                heldOn: { type: string, format: date, description: 'Not in the future (one day ahead of UTC is accepted, for time zones) and not more than two years ago' }
+                role: { type: string, minLength: 1, maxLength: 100, description: 'Of an interview, the role of the person spoken to, never a name. Of an observation, what was watched. No control characters' }
+                summary: { type: string, minLength: 1, maxLength: 4000, description: What was said or seen }
+                procedures:
+                  type: array
+                  minItems: 1
+                  maxItems: 50
+                  description: Testing procedures with a planned entry in the evidence plan (422 PROCEDURE_NOT_PLANNED)
+                  items: { $ref: '#/components/schemas/FieldworkProcedure' }
+                replaces: { type: [string, 'null'], format: uuid, description: The record that this one corrects }
+              additionalProperties: false
+      responses:
+        '201':
+          description: Recorded
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [fieldworkId]
+                properties:
+                  fieldworkId: { type: string, format: uuid }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/GuardrailRejected' }
+  /assessments/{assessmentId}/drafts:
+    parameters: [ { $ref: '#/components/parameters/AssessmentId' } ]
+    get:
+      tags: [evidence]
+      operationId: listDrafts
+      x-authz: { action: listDrafts, resource: assessments, listener: customer, scope: active-tenant + membership scope, stepUp: false, sod: 'none' }
+      description: Drafts of documents for the current version, newest first, without their text and with those that were replaced.
+      parameters:
+        - { $ref: '#/components/parameters/Limit' }
+        - { $ref: '#/components/parameters/Cursor' }
+      responses:
+        '200': { description: Drafts, content: { application/json: { schema: { $ref: '#/components/schemas/DraftPage' } } } }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    post:
+      tags: [evidence]
+      operationId: createDraft
+      x-authz: { action: createDraft, resource: assessments, listener: customer, scope: active-tenant + membership scope, stepUp: false, sod: 'none' }
+      description: >-
+        Stores a draft of a document (FR-EVP-05). A draft is never evidence: nothing counts it, and its file is refused as
+        an upload. Drafts are never changed or removed: a new one names the one it replaces, of the same version and kind
+        (404 otherwise, 409 ALREADY_REPLACED if another one took its place).
+      parameters: [ { $ref: '#/components/parameters/IdempotencyKey' }, { $ref: '#/components/parameters/CsrfToken' } ]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [kind, title, content]
+              properties:
+                kind: { $ref: '#/components/schemas/DraftKind' }
+                title: { type: string, minLength: 1, maxLength: 200, description: No control characters }
+                content: { type: string, minLength: 1, maxLength: 50000, description: Markdown text }
+                requirementIds:
+                  type: array
+                  maxItems: 50
+                  description: Requirements of the version the document is about (422 UNKNOWN_REQUIREMENT)
+                  items: { $ref: '../schemas/common.schema.json#/$defs/identifier' }
+                replaces: { type: [string, 'null'], format: uuid, description: The draft that this one takes the place of }
+              additionalProperties: false
+      responses:
+        '201':
+          description: Stored
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [draftId]
+                properties:
+                  draftId: { type: string, format: uuid }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/GuardrailRejected' }
+  /assessments/{assessmentId}/draft-outline:
+    parameters: [ { $ref: '#/components/parameters/AssessmentId' } ]
+    get:
+      tags: [evidence]
+      operationId: getDraftOutline
+      x-authz: { action: getDraftOutline, resource: assessments, listener: customer, scope: active-tenant + membership scope, stepUp: false, sod: 'none' }
+      description: >-
+        A text to start a draft from, made by fixed rules without any AI and not stored. It names the components,
+        connections and kinds of data of the confirmed architecture version the assessment rests on, and the confirmed
+        facts with their questions. Everything else reads "To be completed". Not for members limited to single assessments,
+        because the architecture belongs to the whole environment.
+      parameters:
+        - { name: kind, in: query, required: true, schema: { $ref: '#/components/schemas/DraftKind' } }
+      responses:
+        '200': { description: The text, content: { application/json: { schema: { $ref: '#/components/schemas/DraftOutline' } } } }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /drafts/{draftId}:
+    parameters: [ { $ref: '#/components/parameters/DraftId' } ]
+    get:
+      tags: [evidence]
+      operationId: getDraft
+      x-authz: { action: getDraft, resource: drafts, listener: customer, scope: active-tenant + membership scope, stepUp: false, sod: 'none' }
+      description: A draft with its text, which is untrusted.
+      responses:
+        '200': { description: The draft, content: { application/json: { schema: { $ref: '#/components/schemas/Draft' } } } }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /drafts/{draftId}/file:
+    parameters: [ { $ref: '#/components/parameters/DraftId' } ]
+    get:
+      tags: [evidence]
+      operationId: getDraftFile
+      x-authz: { action: getDraftFile, resource: drafts, listener: customer, scope: active-tenant + membership scope, stepUp: false, sod: 'none' }
+      description: >-
+        The draft as a Markdown file to download. Its first and last line are the label "Draft — not evidence". Every
+        download is audited. An upload of this file is refused (409 IS_A_DRAFT).
+      responses:
+        '200':
+          description: The file
+          content:
+            text/markdown: { schema: { type: string } }
+        '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
   /evidence-plan-entries/{evidencePlanEntryId}/assignment:
     parameters: [ { $ref: '#/components/parameters/EvidencePlanEntryId' } ]
@@ -3750,6 +3914,7 @@ components:
     EvidenceId: { name: evidenceId, in: path, required: true, schema: { type: string, format: uuid } }
     LinkedAssessmentId: { name: linkedAssessmentId, in: path, required: true, schema: { type: string, format: uuid } }
     SharedEvidenceId: { name: sharedEvidenceId, in: path, required: true, schema: { type: string, format: uuid } }
+    DraftId: { name: draftId, in: path, required: true, schema: { type: string, format: uuid } }
     EvidencePlanEntryId: { name: evidencePlanEntryId, in: path, required: true, schema: { type: string, format: uuid } }
     EvidenceRequestId: { name: evidenceRequestId, in: path, required: true, schema: { type: string, format: uuid } }
     ConnectionId: { name: connectionId, in: path, required: true, schema: { type: string, format: uuid } }
@@ -4083,7 +4248,10 @@ components:
         nextCursor: { type: [string, 'null'] }
     Coverage:
       type: object
-      required: [totalRequirements, applicable, notApplicable, conditionallyApplicable, undetermined, unassessed, outstandingGaps, label]
+      description: >-
+        The counters of FR-COV-02, counted in the database. Null means not known yet, which is not the same as 0: what
+        is needed is determined when the planning begins. Entries cancelled by an approved "not applicable" do not count.
+      required: [totalRequirements, applicable, notApplicable, conditionallyApplicable, undetermined, unassessed, requiredEvidence, collectedEvidence, validatedEvidence, requiredTests, completedTests, blockedTests, requiredInterviews, heldInterviews, requiredObservations, madeObservations, requiredSpecialistReviews, requiredAssessorApprovals, outstandingGaps, label]
       properties:
         totalRequirements: { type: integer }
         applicable: { type: integer }
@@ -4091,16 +4259,18 @@ components:
         conditionallyApplicable: { type: integer }
         undetermined: { type: integer }
         unassessed: { type: integer }
-        requiredEvidence: { type: integer }
-        collectedEvidence: { type: integer }
-        validatedEvidence: { type: integer }
-        requiredTests: { type: integer }
-        completedTests: { type: integer }
-        blockedTests: { type: integer }
-        requiredInterviews: { type: integer }
-        requiredObservations: { type: integer }
-        requiredSpecialistReviews: { type: integer }
-        requiredAssessorApprovals: { type: integer }
+        requiredEvidence: { type: [integer, 'null'], description: Planned entries of the evidence plan }
+        collectedEvidence: { type: [integer, 'null'], description: Those whose requirement has accepted and current evidence that is no AI draft }
+        validatedEvidence: { type: [integer, 'null'], description: Collected ones whose requirement has sufficient evidence }
+        requiredTests: { type: [integer, 'null'], description: Requirements that need a security test }
+        completedTests: { type: [integer, 'null'], description: Those with every test done }
+        blockedTests: { type: [integer, 'null'], description: Those with a test that cannot be done }
+        requiredInterviews: { type: [integer, 'null'], description: Planned testing procedures that the catalogue wants an interview for }
+        heldInterviews: { type: [integer, 'null'], description: Those with a recorded interview that was not replaced }
+        requiredObservations: { type: [integer, 'null'], description: Planned testing procedures that the catalogue wants an observation for }
+        madeObservations: { type: [integer, 'null'], description: Those with a recorded observation that was not replaced }
+        requiredSpecialistReviews: { type: [integer, 'null'], description: Planned entries that a person has to review }
+        requiredAssessorApprovals: { type: integer, description: Open review tasks }
         outstandingGaps: { type: integer }
         label: { const: internal_readiness_not_official_score }
     StatusProposal:
@@ -4602,6 +4772,86 @@ components:
       required: [items]
       properties:
         items: { type: array, items: { $ref: '#/components/schemas/SharedEvidence' } }
+      additionalProperties: false
+    FieldworkMethod: { enum: [interview, observation] }
+    FieldworkProcedure:
+      type: object
+      required: [requirementId, procedureId]
+      properties:
+        requirementId: { $ref: '../schemas/common.schema.json#/$defs/identifier' }
+        procedureId: { $ref: '../schemas/common.schema.json#/$defs/identifier' }
+      additionalProperties: false
+    FieldworkPage:
+      type: object
+      required: [items, nextCursor]
+      properties:
+        items:
+          type: array
+          items:
+            type: object
+            required: [fieldworkId, method, heldOn, role, summary, procedures, recordedBy, mine, createdAt, replaces, replacedBy]
+            properties:
+              fieldworkId: { type: string, format: uuid }
+              method: { $ref: '#/components/schemas/FieldworkMethod' }
+              heldOn: { type: string, format: date }
+              role: { type: string }
+              summary: { type: string }
+              procedures: { type: array, items: { $ref: '#/components/schemas/FieldworkProcedure' } }
+              recordedBy: { type: [string, 'null'] }
+              mine: { type: boolean }
+              createdAt: { type: string, format: date-time }
+              replaces: { type: [string, 'null'], format: uuid }
+              replacedBy: { type: [string, 'null'], format: uuid, description: Null while the record counts }
+            additionalProperties: false
+        nextCursor: { type: [string, 'null'] }
+      additionalProperties: false
+    DraftKind: { enum: [policy, procedure, diagram, control_description, questionnaire] }
+    DraftSummary:
+      type: object
+      required: [draftId, label, kind, title, requirementIds, createdBy, mine, createdAt, replaces, replacedBy]
+      properties:
+        draftId: { type: string, format: uuid }
+        label: { const: Draft — not evidence }
+        kind: { $ref: '#/components/schemas/DraftKind' }
+        title: { type: string }
+        requirementIds: { type: array, items: { type: string } }
+        createdBy: { type: [string, 'null'] }
+        mine: { type: boolean }
+        createdAt: { type: string, format: date-time }
+        replaces: { type: [string, 'null'], format: uuid }
+        replacedBy: { type: [string, 'null'], format: uuid, description: Null for the newest }
+      additionalProperties: false
+    DraftPage:
+      type: object
+      required: [items, nextCursor]
+      properties:
+        items: { type: array, items: { $ref: '#/components/schemas/DraftSummary' } }
+        nextCursor: { type: [string, 'null'] }
+      additionalProperties: false
+    Draft:
+      type: object
+      required: [draftId, assessmentId, label, kind, title, content, requirementIds, createdBy, mine, createdAt, replaces, replacedBy]
+      properties:
+        draftId: { type: string, format: uuid }
+        assessmentId: { type: string, format: uuid }
+        content: { type: string, description: Markdown text }
+        label: { const: Draft — not evidence }
+        kind: { $ref: '#/components/schemas/DraftKind' }
+        title: { type: string }
+        requirementIds: { type: array, items: { type: string } }
+        createdBy: { type: [string, 'null'] }
+        mine: { type: boolean }
+        createdAt: { type: string, format: date-time }
+        replaces: { type: [string, 'null'], format: uuid }
+        replacedBy: { type: [string, 'null'], format: uuid, description: Null for the newest }
+      additionalProperties: false
+    DraftOutline:
+      type: object
+      required: [label, kind, content]
+      properties:
+        label: { const: Draft — not evidence }
+        kind: { $ref: '#/components/schemas/DraftKind' }
+        content: { type: string, description: Markdown text }
       additionalProperties: false
     EvidencePlanPage:
       type: object
