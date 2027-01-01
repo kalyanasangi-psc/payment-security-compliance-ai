@@ -418,6 +418,9 @@ class CoverageTest extends IntegrationTest {
             + id
             + "'");
     counts("collectedEvidence", 0);
+    // Made by hand and without provenance, which gate 7 looks for in everything the tests stored.
+    PlannedAssessment.past(
+        "DELETE FROM psc.evidence_version WHERE version_no = 2 AND evidence_id = '" + shared + "'");
   }
 
   private void share(UUID shared, String definition) {
