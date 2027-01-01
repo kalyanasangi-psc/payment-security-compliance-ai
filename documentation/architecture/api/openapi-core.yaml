@@ -1007,8 +1007,9 @@ paths:
       x-authz: { action: confirmProfile, resource: architecture-versions, listener: customer, scope: active-tenant + membership scope, stepUp: false, sod: 'none' }
       description: >-
         Customer confirmation of the Customer Environment Profile (FR-ARCH-05). Only the newest version can be decided, and
-        once; to reject it, say in corrections what is wrong.
-      parameters: [ { $ref: '#/components/parameters/IdempotencyKey' } , { $ref: '#/components/parameters/CsrfToken' } ]
+        once; to reject it, say in corrections what is wrong. If-Match carries the etag of the version from
+        listArchitectureVersions.
+      parameters: [ { $ref: '#/components/parameters/IdempotencyKey' } , { $ref: '#/components/parameters/IfMatch' } , { $ref: '#/components/parameters/CsrfToken' } ]
       requestBody:
         required: true
         content:
@@ -1025,6 +1026,7 @@ paths:
         '404': { $ref: '#/components/responses/NotFound' }
         '400': { $ref: '#/components/responses/BadRequest' }
         '409': { $ref: '#/components/responses/Conflict' }
+        '412': { $ref: '#/components/responses/PreconditionFailed' }
         '422': { $ref: '#/components/responses/GuardrailRejected' }
         '200': { $ref: '#/components/responses/DecisionRecorded' }
   /architecture-versions/{architectureVersionId}/diff:
@@ -4132,8 +4134,9 @@ components:
               message: { type: string }
     ArchitectureVersionSummary:
       type: object
-      required: [architectureVersionId, versionNo, createdAt, confirmed]
+      required: [architectureVersionId, versionNo, createdAt, confirmed, etag]
       properties:
+        etag: { type: string, description: If-Match for the decision about this version }
         architectureVersionId: { type: string, format: uuid }
         versionNo: { type: integer }
         createdAt: { type: string, format: date-time }

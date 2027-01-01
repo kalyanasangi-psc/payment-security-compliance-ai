@@ -124,7 +124,7 @@ describe("the architecture screen", () => {
   const AT = `/organizations/${ORG}/environments/e-1/architecture`;
   const facts = [{ key: "a", value: 1, label: "customer_declaration", sources: [{ kind: "customer_confirmation", ref: "p" }] }];
   const version = (no: number, decision: object | null) => ({
-    architectureVersionId: `av-${String(no)}`, versionNo: no, createdAt: "2027-01-01T00:00:00Z", confirmed: decision !== null, decision,
+    architectureVersionId: `av-${String(no)}`, versionNo: no, createdAt: "2027-01-01T00:00:00Z", confirmed: decision !== null, decision, etag: `"av-${String(no)}-open"`,
   });
   const CONFIRMED = { decision: "confirm", corrections: null, decidedAt: "2027-01-01T00:00:00Z" };
   const stored = {
@@ -214,10 +214,40 @@ describe("the architecture screen", () => {
     expect(screen.getByRole("button", { name: "Remove cluster" })).toBeTruthy();
   });
 
+  it("takes no decision while the screen shows something that is not stored", async () => {
+    core("compliance_manager", two());
+    open(AT);
+    await screen.findByRole("button", { name: "Confirm this version" });
+    click("Remove cluster");
+    expect(screen.queryByRole("button", { name: "Confirm this version" })).toBeNull();
+    expect(screen.getByText(/Save or undo your changes before/)).toBeTruthy();
+    click("Undo my changes");
+    expect(screen.getByRole("button", { name: "Confirm this version" })).toBeTruthy();
+    click("Add a component");
+    expect(screen.queryByRole("button", { name: "Confirm this version" })).toBeNull();
+  });
+
+  it("gives a new component no id that one taken out had", async () => {
+    const calls = core("compliance_manager", { ...two(CONFIRMED), [`POST ${VERSIONS}`]: { status: 201, json: { architectureVersionId: "av-3" } } });
+    open(AT);
+    await screen.findByRole("button", { name: "Remove wiki" });
+    click("Remove wiki");
+    click("Add a component");
+    fill("Name", "mailer");
+    fill("Kind of component", "service");
+    click("Take over");
+    click("Save as a new version");
+    await screen.findByText(/Saved as a new version/);
+    const body = calls.posts(VERSIONS)[0]?.body as { elements: { elementId: string; name: string }[] };
+    const last = SHOP.elements.map((e) => Number(e.elementId.slice(2))).reduce((a, b) => Math.max(a, b));
+    expect(body.elements.find((e) => e.name === "mailer")?.elementId).toBe(`c-${String(last + 1)}`);
+  });
+
   it("lets the newest version be confirmed or rejected with a reason", async () => {
     const calls = core("product_owner", { ...two(), "POST /architecture-versions/av-2/confirmation": { json: {} } });
     open(AT);
     await screen.findByRole("heading", { name: "Version 2: Not confirmed yet" });
+    await screen.findByRole("button", { name: "Something is wrong" });
     click("Something is wrong");
     fill("What is wrong", "The mail server is missing");
     await accessible();
@@ -226,6 +256,7 @@ describe("the architecture screen", () => {
     expect(calls.posts("/architecture-versions/av-2/confirmation")[0]?.body).toEqual({
       decision: "reject", corrections: "The mail server is missing",
     });
+    expect(calls.posts("/architecture-versions/av-2/confirmation")[0]?.headers.get("If-Match")).toBe('"av-2-open"');
     cleanup();
     core("security_manager", two());
     open(AT);

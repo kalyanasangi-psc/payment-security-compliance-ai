@@ -19,6 +19,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 
 /** Versions of the model of an environment (FR-ARCH-01 to 03, 05, 06). */
@@ -37,7 +38,8 @@ class ArchitectureService {
       int versionNo,
       String createdAt,
       boolean confirmed,
-      DecisionView decision) {}
+      DecisionView decision,
+      String etag) {}
 
   /** Who confirmed a version. */
   record Confirmation(String confirmedBy, String confirmedAt) {}
@@ -121,7 +123,7 @@ class ArchitectureService {
   }
 
   /** Confirms or rejects the latest version; what was decided stays. */
-  Map<String, String> decide(UUID id, String decision, String corrections) {
+  Map<String, String> decide(UUID id, String decision, String corrections, String ifMatch) {
     VersionRow version = visible(id);
     boolean reject = "reject".equals(decision);
     if (reject == (corrections == null)) {
@@ -139,6 +141,12 @@ class ArchitectureService {
     if (!store.latest(version.environmentId()).orElseThrow().id().equals(id)) {
       throw ArchitectureStore.outdated();
     }
+    if (!etag(version).equals(ifMatch)) {
+      throw new ApiException(
+          HttpStatus.PRECONDITION_FAILED,
+          "PRECONDITION_FAILED",
+          "This is not the version that was shown");
+    }
     String at = store.decide(id, decision, corrections).toInstant().toString();
     audit.record(
         "confirmProfile",
@@ -147,6 +155,11 @@ class ArchitectureService {
         id.toString(),
         Map.of("decision", decision, "versionNo", String.valueOf(version.versionNo())));
     return Map.of("recordedAt", at);
+  }
+
+  /** What a decision names as seen: which version, and whether it was decided. */
+  private static String etag(VersionRow version) {
+    return "\"av-" + version.versionNo() + (version.decision() == null ? "-open\"" : "-decided\"");
   }
 
   /** What changed from {@code against} to {@code id}; both belong to the same environment. */
@@ -250,8 +263,8 @@ class ArchitectureService {
         "confirm".equals(v.decision()),
         v.decision() == null
             ? null
-            : new DecisionView(
-                v.decision(), v.corrections(), v.decidedAt().toInstant().toString()));
+            : new DecisionView(v.decision(), v.corrections(), v.decidedAt().toInstant().toString()),
+        etag(v));
   }
 
   private static View view(VersionRow v, Model model) {

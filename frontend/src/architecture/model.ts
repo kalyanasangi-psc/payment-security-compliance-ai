@@ -42,6 +42,15 @@ export function nextId(prefix: string, used: string[]): string {
   return `${prefix}-${String(Math.max(0, ...numbers) + 1)}`;
 }
 
+export function idsOf(model: Model): string[] {
+  return [
+    ...model.elements.map((e) => e.elementId),
+    ...model.relationships.map((r) => r.relationshipId),
+    ...model.dataFlows.map((f) => f.flowId),
+    ...model.trustBoundaries.map((b) => b.boundaryId),
+  ];
+}
+
 export function nameOf(model: Model, id: string): string {
   return model.elements.find((e) => e.elementId === id)?.name ?? id;
 }
