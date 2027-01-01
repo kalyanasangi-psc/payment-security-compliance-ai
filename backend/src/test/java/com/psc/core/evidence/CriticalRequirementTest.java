@@ -270,9 +270,10 @@ class CriticalRequirementTest extends CollectionHttpTest {
   /** The step after the verification waits for the second person, whatever they decide. */
   @Test
   void anOpenConfirmationStopsTheGapAnalysis() throws Exception {
+    inVerification();
+    world.updateProfile(assessmentId);
     UUID evidence = builds();
     String review = concluded(evidence, 1);
-    inVerification();
     HttpResponse<String> stopped =
         AssessmentWorld.transition(world.manager, assessmentId, "gap_analysis");
     assertThat(stopped.statusCode()).as(stopped.body()).isEqualTo(422);

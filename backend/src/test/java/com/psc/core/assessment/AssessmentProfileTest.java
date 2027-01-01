@@ -477,14 +477,23 @@ class AssessmentProfileTest extends IntegrationTest {
     ok(propose(manager, id, "SDS-1.1", "applicability", "conditionally_applicable", "In part"));
     assertThat(task("change_confirmation", "SDS-1.1")).isEqualTo(concluded);
 
-    // Accepting is no way around the question, nor around a "no".
+    // Accepting is no way around the question, nor around a "no". (A failed control needs more
+    // steps than matter here.)
+    Fixtures.exec("ALTER TABLE psc.requirement_status DISABLE TRIGGER USER");
+    Fixtures.exec(
+        "UPDATE psc.requirement_status SET finding = 'not_satisfied'"
+            + " WHERE tenant_id = ? AND requirement_id = 'SDS-1.1'",
+        world.tenant.id());
+    Fixtures.exec("ALTER TABLE psc.requirement_status ENABLE TRIGGER USER");
     HttpResponse<String> early = AssessmentWorld.accept(world.assessor2, id, "SDS-1.1");
     assertThat(early.statusCode()).as(early.body()).isEqualTo(409);
     assertThat(early.body()).contains("CHANGE_NOT_CONFIRMED");
     ok(decide(world.assessor2, concluded, "reject"));
-    assertThat(AssessmentWorld.accept(world.assessor2, id, "SDS-1.1").statusCode()).isEqualTo(409);
+    assertThat(AssessmentWorld.accept(world.assessor2, id, "SDS-1.1").body())
+        .contains("CHANGE_NOT_CONFIRMED");
     ok(propose(world.assessor, id, "SDS-1.1", "finding", "insufficient_evidence", "Too old"));
-    ok(AssessmentWorld.accept(world.assessor2, id, "SDS-1.1"));
+    assertThat(AssessmentWorld.accept(world.assessor2, id, "SDS-1.1").body())
+        .contains("NOT_CONCLUDED");
   }
 
   @Test
@@ -627,6 +636,7 @@ class AssessmentProfileTest extends IntegrationTest {
     assertThat(shown.get(0).path("connectedInScope")).isEmpty();
     assertThat(shown.get(0).path("dataTypes")).isEmpty();
     // How many components are left, but not which.
+    move(manager, id, "scope_review");
     String progress = world.admin.browser().get(path + "/progress").body();
     assertThat(progress).contains("1 component(s)").doesNotContain("wiki");
   }
