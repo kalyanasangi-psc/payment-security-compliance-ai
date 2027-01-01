@@ -21,7 +21,10 @@ export function AssessmentLayout() {
         {may(membership, "listAssessorNotes") && <NavLink to={`${base}/notes`}>Notes</NavLink>}
         {/* The list of uploads is not open to them; evidence is reached through its requirement. */}
         {!membership.singleAssessments && <NavLink to={`${base}/evidence`}>Evidence</NavLink>}
+        <NavLink to={`${base}/plan`}>Evidence plan</NavLink>
         <NavLink to={`${base}/requests`}>Evidence requests</NavLink>
+        {may(membership, "listFieldwork") && <NavLink to={`${base}/fieldwork`}>Interviews</NavLink>}
+        {may(membership, "listDrafts") && <NavLink to={`${base}/drafts`}>Drafts</NavLink>}
         {may(membership, "listLinkedAssessments") ? (
           <NavLink to={`${base}/standards`}>Standards</NavLink>
         ) : (
