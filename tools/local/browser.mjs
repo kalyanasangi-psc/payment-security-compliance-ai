@@ -279,8 +279,8 @@ async function proposes(manager) {
   await press(manager, button(manager, "Let the AI propose scope and applicability"));
   await manager.getByText("The AI has started.").waitFor();
   await press(manager, link(manager, "Scope"));
-  const row = manager.getByRole("row", { name: /marketing-site/ });
-  const other = manager.getByRole("row", { name: /payment-api/ });
+  const row = manager.getByRole("row", { name: /^marketing-site/ });
+  const other = manager.getByRole("row", { name: /^payment-api/ });
   // One is written after the other.
   for (let i = 0; i < 30 && ((await row.count()) === 0 || (await other.count()) === 0); i++) {
     await manager.waitForTimeout(1000);
