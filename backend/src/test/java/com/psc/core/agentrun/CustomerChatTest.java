@@ -583,7 +583,22 @@ class CustomerChatTest extends ToolListenerIntegrationTest {
             world.assessor, assessment, "vault", "in", "It stores data after all"));
     decideComponent();
     created(fact(world.manager, assessment, KEYS, null, false)); // as the profile says
+    created(fact(world.manager, assessment, PART, "ledger", true));
+    HttpResponse<String> ledger = scope(run, "ledger", "in");
+    assertThat(ledger.statusCode()).as(ledger.body()).isEqualTo(200);
     AssessmentWorld.move(world.manager, assessment, "scope_review");
+    // What the AI put in scope counts only after a person confirmed it.
+    HttpResponse<String> alone =
+        AssessmentWorld.transition(world.manager, assessment, "applicability");
+    assertThat(alone.statusCode()).as(alone.body()).isBetween(409, 422);
+    assertThat(alone.body()).contains("LIFECYCLE_AI_SCOPE_UNCONFIRMED", "ledger");
+    assertThat(
+            Fixtures.text(
+                "SELECT psc.lifecycle_condition_holds(tenant_id, id, 'ai_scope_confirmed')::text"
+                    + " FROM psc.assessment_version WHERE assessment_id = ?::uuid",
+                assessment))
+        .isEqualTo("false");
+    created(AssessmentWorld.scope(world.manager, assessment, "ledger", "in", "It stores the data"));
     created(fact(world.manager, assessment, PART, "site", true));
     HttpResponse<String> stopped =
         AssessmentWorld.transition(world.manager, assessment, "applicability");

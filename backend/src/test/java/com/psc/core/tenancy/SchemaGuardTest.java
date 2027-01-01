@@ -933,8 +933,8 @@ class SchemaGuardTest extends IntegrationTest {
     // assessments_linked, contributed_evidence, controls_connect, evidence_counts_for (V39): the
     // same; no definer calls them. contributed_to_version, finding_stated_by_person,
     // is_outside_assessor, undecided_requirements (V40): the same. lifecycle_edge and
-    // lifecycle_conditions (V45, V46) read no table; words in them have the name of one.
-    // lifecycle_condition_holds (V45, V46) is limited to the tenant its one caller gives it.
+    // lifecycle_conditions (V45 to V47) read no table; words in them have the name of one.
+    // lifecycle_condition_holds (V45 to V47) is limited to the tenant its one caller gives it.
     // may_go_to_monitoring, profile_answer, profile_round, review_fits, scope_approval_stands,
     // scope_review_fits, concluded_on_replaced_evidence, confirmations_outdated,
     // rests_on_lost_evidence (V45), scope_evidence_counts (V46): limited to the tenant they are
@@ -953,8 +953,10 @@ class SchemaGuardTest extends IntegrationTest {
             "is_outside_assessor",
             "lifecycle_condition_holds",
             "lifecycle_condition_holds_v45",
+            "lifecycle_condition_holds_v46",
             "lifecycle_conditions",
             "lifecycle_conditions_v45",
+            "lifecycle_conditions_v46",
             "lifecycle_edge",
             "may_go_to_monitoring",
             "profile_answer",

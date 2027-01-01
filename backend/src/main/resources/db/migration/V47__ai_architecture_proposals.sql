@@ -1,5 +1,5 @@
--- Milestone P1 (FR-ARCH-02, FR-ARCH-04): a run of the AI may add a version that a person has not confirmed yet. Only
--- adds, so the earlier program runs with it.
+-- Milestone P1 (FR-ARCH-02, FR-ARCH-04): a run of the AI may add a version that a person has not confirmed yet.
+-- The earlier program runs with it but cannot end a scope review (last part of this file).
 --
 -- Enforced here, independently of the Java code:
 --   * A version names a person or a run, never both. The run is a running discovery run of an assessment of this
@@ -120,3 +120,26 @@ CREATE TRIGGER architecture_flow_insert BEFORE INSERT ON architecture_flow
   FOR EACH ROW EXECUTE FUNCTION check_architecture_part_insert('flow_id');
 CREATE TRIGGER architecture_boundary_insert BEFORE INSERT ON architecture_boundary
   FOR EACH ROW EXECUTE FUNCTION check_architecture_part_insert('boundary_id');
+
+-- Scope review ends only when a person stands behind each component the AI put in scope. What it left out needs an
+-- approval anyway. An assessment that is already past the scope review goes on as it is.
+ALTER FUNCTION lifecycle_conditions(text, text) RENAME TO lifecycle_conditions_v46;
+ALTER FUNCTION lifecycle_condition_holds(uuid, uuid, text) RENAME TO lifecycle_condition_holds_v46;
+
+CREATE FUNCTION lifecycle_conditions(p_from text, p_to text) RETURNS text[] LANGUAGE sql IMMUTABLE
+SET search_path = psc, pg_temp AS $$
+  SELECT lifecycle_conditions_v46(p_from, p_to)
+    || CASE WHEN p_from = 'scope_review' AND p_to = 'applicability' THEN ARRAY['ai_scope_confirmed'] ELSE '{}' END
+$$;
+
+CREATE FUNCTION lifecycle_condition_holds(p_tenant uuid, p_version uuid, p_condition text) RETURNS boolean
+LANGUAGE plpgsql STABLE SET search_path = psc, pg_temp AS $$
+BEGIN
+  IF p_condition = 'ai_scope_confirmed' THEN
+    RETURN NOT EXISTS (SELECT 1 FROM scope_decision s WHERE s.tenant_id = p_tenant AND s.version_id = p_version
+      AND s.approval_state <> 'superseded' AND s.decision = 'in' AND s.source = 'ai');
+  END IF;
+  RETURN lifecycle_condition_holds_v46(p_tenant, p_version, p_condition);
+END $$;
+REVOKE ALL ON FUNCTION lifecycle_conditions(text, text) FROM PUBLIC;
+REVOKE ALL ON FUNCTION lifecycle_condition_holds(uuid, uuid, text) FROM PUBLIC;

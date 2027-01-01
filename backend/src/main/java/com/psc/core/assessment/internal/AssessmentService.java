@@ -945,11 +945,11 @@ class AssessmentService {
       details.add(
           new ReviewOutcomes.Detail(
               "architecture_version", task.payload().path("versionNo").asString()));
-      addList(
+      addReadable(
           details,
           "components",
           profiles.componentNames(UUID.fromString(task.payload().path("architecture").asString())));
-      addList(
+      addReadable(
           details,
           "confirmed_facts",
           task.payload()
@@ -1018,11 +1018,7 @@ class AssessmentService {
   /** What changed since the decision, for the person who confirms it again. */
   private static void changed(ReviewTasks.Task task, List<ReviewOutcomes.Detail> details) {
     for (String cause : List.of("components", "facts")) {
-      List<String> names = texts(task, cause);
-      if (!names.isEmpty() && !TenantContextHolder.require().hasAnyRole(READS_ARCHITECTURE)) {
-        names = List.of(Integer.toString(names.size())); // how many, not which
-      }
-      addList(details, "changed_" + cause, names);
+      addReadable(details, "changed_" + cause, texts(task, cause));
     }
     if (task.payload().path("evidence").asBoolean(false)) {
       details.add(new ReviewOutcomes.Detail("changed_evidence", "new_evidence"));
@@ -1031,6 +1027,16 @@ class AssessmentService {
 
   private static List<String> texts(ReviewTasks.Task task, String field) {
     return task.payload().path(field).valueStream().map(v -> v.asString()).toList();
+  }
+
+  /** Whoever may not read the architecture learns how many there are, not which. */
+  private static void addReadable(
+      List<ReviewOutcomes.Detail> details, String name, List<String> values) {
+    boolean reads = TenantContextHolder.require().hasAnyRole(READS_ARCHITECTURE);
+    addList(
+        details,
+        name,
+        reads || values.isEmpty() ? values : List.of(Integer.toString(values.size())));
   }
 
   private static void addList(

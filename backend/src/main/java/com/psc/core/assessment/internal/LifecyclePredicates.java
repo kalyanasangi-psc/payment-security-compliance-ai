@@ -120,6 +120,7 @@ class LifecyclePredicates implements LifecycleConditions {
       }
       case "scope_review->applicability" -> {
         results.add(componentsDecided(version));
+        results.add(aiScopeConfirmed(version));
         results.add(scopeApproved(version));
         results.add(exclusionsHold(version));
         results.add(exclusionsEvidenced(version));
@@ -276,6 +277,19 @@ class LifecyclePredicates implements LifecycleConditions {
                     ? ": " + named(left)
                     : "")
                 + ". After scope review that needs a new version of the assessment");
+  }
+
+  /**
+   * What the AI left out needs an approval anyway; what it put in scope, a person stands behind.
+   */
+  private Condition aiScopeConfirmed(VersionContext version) {
+    List<String> open = profiles.onlyByAi(version.versionId());
+    return open.isEmpty()
+        ? Condition.met("ai_scope_confirmed")
+        : Condition.notMet(
+            "ai_scope_confirmed",
+            "LIFECYCLE_AI_SCOPE_UNCONFIRMED",
+            "Put in scope by the AI and not confirmed by a person: " + named(open));
   }
 
   private Condition exclusionsEvidenced(VersionContext version) {

@@ -290,6 +290,9 @@ async function proposes(manager) {
   const [inside, outside] = [await other.innerText(), await row.innerText()];
   expect(inside.includes("In scope") && inside.includes("Written by the AI"), "the AI proposes a component in scope");
   expect(outside.includes("Waiting for approval"), "and an exclusion, which waits for a person");
+  await press(manager, button(manager, "Confirm that payment-api is in scope"));
+  await manager.getByText("You confirmed that “payment-api” is in scope.").waitFor();
+  expect(true, "a person confirms the component the AI put in scope");
 }
 
 /** From the new assessment to applicability; every approval is given by a second person. */
