@@ -1443,7 +1443,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** @description Says who provides the evidence of an entry or which component it is about; what is not sent stays. If-Match carries the entry's `etag`. The owner is an active member who may upload and has access to the product (422 OWNER_NOT_ELIGIBLE). A component that is known here already keeps its spelling. A cancelled entry does not change (409 PLAN_ENTRY_CANCELLED). */
+        /** @description Says who provides the evidence of an entry or which component it is about; what is not sent stays. If-Match carries the entry's `etag`. The owner is an active member who may upload and has access to the product (422 OWNER_NOT_ELIGIBLE). A component that is known here already keeps its spelling. A cancelled entry does not change (409 PLAN_ENTRY_CANCELLED). An owner who may no longer deliver is listed under `unknown`. */
         post: operations["assignEvidencePlanEntry"];
         delete?: never;
         options?: never;

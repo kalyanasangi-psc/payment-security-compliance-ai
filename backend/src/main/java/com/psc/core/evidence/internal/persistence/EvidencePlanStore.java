@@ -23,9 +23,8 @@ public class EvidencePlanStore {
 
   public record Version(String lifecycleState, UUID packVersionId) {}
 
-  /** What identifies an entry, and its state. */
-  public record Planned(
-      String requirementId, String procedureId, String definitionId, String state) {}
+  /** What the pack says of an entry, and its state. */
+  public record Planned(NewEntry entry, String state) {}
 
   /** An entry whose state has just changed to {@code state}. */
   public record Change(String requirementId, String state) {}
@@ -108,6 +107,16 @@ public class EvidencePlanStore {
             .update());
   }
 
+  /**
+   * Until the end of the transaction, only for those who bring the plan of this version in line.
+   */
+  public void lockPlan(UUID versionId) {
+    jdbc.sql("SELECT 1 FROM pg_advisory_xact_lock(hashtextextended('evidence_plan' || :v, 0))")
+        .param("v", versionId.toString())
+        .query(Integer.class)
+        .single();
+  }
+
   /** Applicability by requirement id. */
   public Map<String, String> applicability(UUID versionId) {
     Map<String, String> values = new HashMap<>();
@@ -119,12 +128,12 @@ public class EvidencePlanStore {
   }
 
   public List<Planned> entries(UUID versionId) {
-    return jdbc.sql(
-            "SELECT requirement_id, procedure_id, definition_id, state FROM evidence_plan_entry"
-                + " WHERE version_id = :v")
+    return jdbc.sql(COLUMNS + " WHERE version_id = :v")
         .param("v", versionId)
-        .query((rs, n) ->
-            new Planned(rs.getString(1), rs.getString(2), rs.getString(3), rs.getString(4)))
+        .query((rs, n) -> {
+          Entry e = entry(rs);
+          return new Planned(e.planned(), e.state());
+        })
         .list();
   }
 

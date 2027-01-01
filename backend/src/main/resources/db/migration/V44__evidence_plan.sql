@@ -9,8 +9,9 @@
 -- Enforced here, independently of the Java code:
 --   * An entry names a requirement of the version and a testing procedure of that requirement.
 --   * What the pack says never changes; only owner, component and state do, one row version at a time.
---   * An entry is cancelled only while its requirement is approved as not applicable, and comes back only when it is
---     not. Nobody deletes one.
+--   * An entry is cancelled only while its requirement has the value "not applicable", and comes back only when it has
+--     not. That a person approved this value is the work of guard G7 in Core. Nobody deletes an entry.
+--   * That an entry says what the pack says is checked by Core at every step that needs the plan (EvidencePlanKeeper).
 --   * Its owner has a membership in the tenant (that it is active, may upload and covers the product is checked by
 --     Core only).
 --   * Nothing changes on a closed assessment version (gate 20).
