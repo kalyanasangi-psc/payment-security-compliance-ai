@@ -464,7 +464,7 @@ class ReportsTest extends IntegrationTest {
   @Test
   void anApprovedConclusionKeepsItsOrigin() {
     applicable();
-    Fixtures.exec(
+    Fixtures.asBefore(
         "INSERT INTO psc.status_proposal (id, tenant_id, version_id, requirement_id, dimension,"
             + " proposed_value, rationale, source, author_id, verdict, resulting_value, created_at)"
             + " SELECT gen_random_uuid(), s.tenant_id, s.version_id, s.requirement_id, 'finding',"

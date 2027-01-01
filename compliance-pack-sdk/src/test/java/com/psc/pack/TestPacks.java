@@ -22,6 +22,22 @@ public final class TestPacks {
     return PackContent.fromDirectory(ROOT.resolve("compliance-packs").resolve(pack));
   }
 
+  /** Writes the invented standard with 300 requirements into {@code folder}. */
+  public static PackContent large(Path folder) throws IOException, InterruptedException {
+    Process generator =
+        new ProcessBuilder(
+                "python3",
+                "-I",
+                ROOT.resolve("compliance-packs/large-sample/generate.py").toString(),
+                folder.toString())
+            .inheritIO()
+            .start();
+    if (generator.waitFor() != 0) {
+      throw new IOException("the large sample pack was not written");
+    }
+    return PackContent.fromDirectory(folder);
+  }
+
   public static SourceRegister register() throws IOException {
     return SourceRegister.load(ROOT.resolve("compliance-packs/source-register.json"));
   }

@@ -290,6 +290,7 @@ class AgentRunExpiryTest extends ToolListenerIntegrationTest {
   @Test
   void onlyTheExpiryDefinerTouchesAgentRuns() {
     // The owner policies on agent_run reach every psc_owner definer: keep the set explicit.
+    // record_scope_decision (V45) only names the column agent_run_id of a scope decision.
     assertThat(
             Fixtures.text(
                 "SELECT coalesce(string_agg(p.proname, ',' ORDER BY p.proname), '') FROM pg_proc p"
@@ -297,7 +298,8 @@ class AgentRunExpiryTest extends ToolListenerIntegrationTest {
                     + " WHERE n.nspname = 'psc' AND p.prosecdef AND p.prosrc ~ 'agent_run'"))
         .isEqualTo(
             "check_agent_run_stop,claim_agent_run_cancels,end_lost_agent_runs,expire_agent_runs,"
-                + "queue_agent_run_cancel,return_agent_run_to_lost,settle_agent_run_cancels");
+                + "queue_agent_run_cancel,record_scope_decision,return_agent_run_to_lost,"
+                + "settle_agent_run_cancels");
   }
 
   @Test

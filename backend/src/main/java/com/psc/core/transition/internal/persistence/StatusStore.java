@@ -334,23 +334,6 @@ public class StatusStore {
         .list();
   }
 
-  /** Whether the latest conclusion of {@code s} was made on evidence that was withdrawn since. */
-  private static final String ON_LOST_EVIDENCE =
-      "EXISTS (SELECT 1 FROM (SELECT q.evidence_versions, q.created_at"
-          + " FROM status_proposal q"
-          + " WHERE q.tenant_id = s.tenant_id AND q.version_id = s.version_id"
-          + " AND q.requirement_id = s.requirement_id AND q.dimension = 'finding'"
-          + " ORDER BY q.created_at DESC, q.id LIMIT 1) p, unnest(p.evidence_versions) AS u (id)"
-          + " WHERE NOT EXISTS (SELECT 1 FROM evidence_mapping m WHERE m.tenant_id = s.tenant_id"
-          + "   AND m.version_id = s.version_id AND m.requirement_id = s.requirement_id"
-          + "   AND m.evidence_version_id = u.id)"
-          // It may still belong to the requirement through another accepted offer.
-          + " OR EXISTS (SELECT 1 FROM evidence_share h WHERE h.tenant_id = s.tenant_id"
-          + "   AND h.version_id = s.version_id AND h.evidence_version_id = u.id"
-          + "   AND s.requirement_id = ANY (h.requirement_ids) AND h.status = 'withdrawn'"
-          + "   AND h.decided_by IS NOT NULL AND h.withdrawn_at > p.created_at"
-          + "   AND NOT h.after_closure))";
-
   /** Whether the finding is exactly what a person said last, on the evidence of today (V40). */
   public boolean statedByPerson(UUID versionId, String requirementId) {
     return jdbc.sql("SELECT finding_stated_by_person(:t, :v, :r)")
@@ -363,11 +346,8 @@ public class StatusStore {
 
   /** Whether the latest conclusion was made on evidence that no longer belongs to it. */
   public boolean restsOnLostEvidence(UUID versionId, String requirementId) {
-    return jdbc.sql(
-            "SELECT EXISTS (SELECT 1 FROM requirement_status s WHERE s.version_id = :v"
-                + " AND s.requirement_id = :r AND "
-                + ON_LOST_EVIDENCE
-                + ")")
+    return jdbc.sql("SELECT rests_on_lost_evidence(:t, :v, :r)")
+        .param("t", TenantContextHolder.require().tenantId())
         .param("v", versionId)
         .param("r", requirementId)
         .query(Boolean.class)
@@ -379,23 +359,8 @@ public class StatusStore {
    * since.
    */
   public List<String> concludedOnReplacedEvidence(UUID versionId) {
-    return jdbc.sql(
-            "SELECT s.requirement_id FROM requirement_status s JOIN LATERAL (SELECT"
-                + " q.evidence_versions FROM status_proposal q WHERE q.tenant_id = s.tenant_id"
-                + " AND q.version_id = s.version_id AND q.requirement_id = s.requirement_id"
-                + " AND q.dimension = 'finding' ORDER BY q.created_at DESC, q.id LIMIT 1) p ON true"
-                + " WHERE s.version_id = :v AND s.finding IN ('satisfied', 'not_satisfied')"
-                + " AND (EXISTS (SELECT 1 FROM evidence_mapping m"
-                + "   JOIN evidence_version e ON e.tenant_id = m.tenant_id"
-                + "     AND e.id = m.evidence_version_id"
-                + "   JOIN evidence_record r ON r.tenant_id = e.tenant_id AND r.id = e.evidence_id"
-                + "     AND r.current_version_no > e.version_no"
-                + "   WHERE m.tenant_id = s.tenant_id AND m.version_id = s.version_id"
-                + "     AND m.requirement_id = s.requirement_id"
-                + "     AND (p.evidence_versions IS NULL OR e.id = ANY (p.evidence_versions)))"
-                + " OR "
-                + ON_LOST_EVIDENCE
-                + ") ORDER BY s.ordinal, s.requirement_id")
+    return jdbc.sql("SELECT unnest(concluded_on_replaced_evidence(:t, :v))")
+        .param("t", TenantContextHolder.require().tenantId())
         .param("v", versionId)
         .query(String.class)
         .list();
@@ -482,12 +447,8 @@ public class StatusStore {
 
   /** Satisfied critical requirements whose confirmation no longer counts. */
   public List<String> confirmationOutdated(UUID versionId) {
-    return jdbc.sql(
-            "SELECT s.requirement_id FROM requirement_status s JOIN verification_record c"
-                + " ON c.tenant_id = s.tenant_id AND c.id = s.verification_id"
-                + " WHERE s.version_id = :v AND s.critical AND s.finding = 'satisfied' AND NOT ("
-                + STILL_VALID
-                + ") ORDER BY s.ordinal, s.requirement_id")
+    return jdbc.sql("SELECT unnest(confirmations_outdated(:t, :v))")
+        .param("t", TenantContextHolder.require().tenantId())
         .param("v", versionId)
         .query(String.class)
         .list();
@@ -665,7 +626,7 @@ public class StatusStore {
                 + " count(*) FILTER (WHERE testing IN ('planned', 'awaiting_authorization')),"
                 + " count(*) FILTER (WHERE testing IN ('authorized', 'running', 'pending_results')),"
                 + " count(*) FILTER (WHERE finding = 'satisfied' AND testing IN ('planned',"
-                + "   'awaiting_authorization', 'authorized', 'running', 'pending_results')),"
+                + "   'awaiting_authorization', 'authorized', 'running', 'pending_results', 'cancelled')),"
                 + " count(*) FILTER (WHERE "
                 + APPLIES
                 + " AND s.evidence_collection <> 'not_requested')"

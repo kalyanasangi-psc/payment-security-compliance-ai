@@ -27,7 +27,6 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.stream.Collectors;
-import java.util.stream.Stream;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
@@ -137,8 +136,8 @@ class AssessmentTransitionService implements AssessmentTransitions {
 
   @Override
   @Transactional(propagation = Propagation.MANDATORY)
-  public void supersede(UUID versionId) {
-    store.supersede(versionId);
+  public int createNext(NextVersion next) {
+    return store.createNext(next);
   }
 
   // ---------- Scope ----------
@@ -162,6 +161,8 @@ class AssessmentTransitionService implements AssessmentTransitions {
     }
     // The name goes into the audit trail, so it is checked before anything is recorded.
     requireText(proposal.component());
+    store.lockScope(versionId);
+    reviews.lockLive(versionId, ReviewKind.SCOPE_APPROVAL);
     String component = knownName(versionId, proposal.component());
     String decision = proposal.decision();
     List<Map<String, String>> violations =
@@ -169,16 +170,17 @@ class AssessmentTransitionService implements AssessmentTransitions {
     if (!violations.isEmpty()) {
       throw refusedScope(version, component, violations);
     }
-    Optional<ScopeRow> prior = store.lockLive(versionId, component);
+    List<ScopeRow> inForce = store.lockLive(versionId, component);
+    Optional<ScopeRow> prior = inForce.stream().findFirst();
     boolean ai = proposal.agentRunId() != null;
     if (ai) {
-      requireNotHuman(version, component, proposal.agentRunId(), prior);
+      requireNotHuman(version, component, proposal.agentRunId(), inForce);
       requireRuleResult(version, component, decision);
     }
     String category = category(version, component, proposal.category(), decision, ai);
-    prior.ifPresent(p -> {
-      reviews.cancel(versionId, ReviewKind.SCOPE_APPROVAL, p.id().toString());
-      reviews.cancel(versionId, ReviewKind.CHANGE_CONFIRMATION, p.id().toString());
+    inForce.forEach(d -> {
+      reviews.cancel(versionId, ReviewKind.SCOPE_APPROVAL, d.id().toString());
+      reviews.cancel(versionId, ReviewKind.CHANGE_CONFIRMATION, d.id().toString());
     });
     UUID id = UUID.randomUUID();
     UUID review =
@@ -254,14 +256,8 @@ class AssessmentTransitionService implements AssessmentTransitions {
    * cancels a review a person raised (security review 1.6a H1).
    */
   private void requireNotHuman(
-      VersionContext version, String component, UUID agentRunId, Optional<ScopeRow> prior) {
-    boolean owned =
-        prior
-            .filter(p ->
-                !"ai".equals(p.source())
-                    || Set.of("accepted", "rejected").contains(p.approvalState()))
-            .isPresent();
-    if (owned) {
+      VersionContext version, String component, UUID agentRunId, List<ScopeRow> inForce) {
+    if (inForce.stream().anyMatch(ScopeRow::humanOwned)) {
       refused(
           PROPOSE,
           version.versionId(),
@@ -321,11 +317,10 @@ class AssessmentTransitionService implements AssessmentTransitions {
 
   /** The component as it is already known here, whatever the capitals, so that it is one thing. */
   private String knownName(UUID versionId, String component) {
-    return Stream.concat(
-            store.live(versionId).stream().map(ScopeRow::component),
-            customer.components(versionId).keySet().stream())
-        .filter(component::equalsIgnoreCase)
+    return store.lockLive(versionId, component).stream()
+        .map(ScopeRow::component)
         .findFirst()
+        .or(() -> store.sameName(component, customer.components(versionId).keySet()))
         .orElse(component);
   }
 
