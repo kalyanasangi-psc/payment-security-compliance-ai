@@ -125,16 +125,15 @@ LANGUAGE sql STABLE SET search_path = psc, pg_temp AS $$
       AND a.id = v.assessment_id
     WHERE v.tenant_id = p_tenant AND v.id = p_version AND a.id = p_assessment AND a.product_id = p_product)
 $$;
--- What a second person said about the profile in the present round. Only the last question of the round counts: if that
--- one is open or was cancelled, there is no answer. The program asks this function, too.
+-- What a second person said about the profile in the present round. The program asks once per round; if there is a second
+-- question, whatever became of it, there is no answer. The program asks this function, too.
 CREATE FUNCTION profile_answer(p_tenant uuid, p_version uuid) RETURNS text LANGUAGE sql STABLE
 SET search_path = psc, pg_temp AS $$
-  SELECT CASE WHEN r.status = 'decided' AND r.decided_by <> r.requested_by THEN r.decision END FROM review_task r
-    WHERE r.tenant_id = p_tenant AND r.version_id = p_version AND r.kind = 'profile_confirmation'
-      AND r.subject_type = 'assessment_version' AND r.subject_ref = p_version::text
+  SELECT CASE WHEN count(*) = 1 THEN min(r.decision) FILTER (WHERE r.status = 'decided'
+      AND r.decided_by <> r.requested_by AND r.subject_type = 'assessment_version' AND r.subject_ref = p_version::text
+      AND review_fits(p_tenant, p_version, r.assessment_id, r.product_id)) END
+    FROM review_task r WHERE r.tenant_id = p_tenant AND r.version_id = p_version AND r.kind = 'profile_confirmation'
       AND r.profile_round = profile_round(p_tenant, p_version)
-      AND review_fits(p_tenant, p_version, r.assessment_id, r.product_id)
-    ORDER BY r.created_at DESC, r.status = 'decided', r.id LIMIT 1
 $$;
 
 CREATE FUNCTION check_review_task_decision() RETURNS trigger LANGUAGE plpgsql
@@ -253,13 +252,13 @@ BEGIN
     WHEN p_condition = 'scope_approved' THEN
       RETURN coalesce((SELECT bool_and(s.approval_state = CASE s.decision WHEN 'out' THEN 'accepted'
           ELSE 'not_required' END) FROM scope_decision s
-        WHERE s.tenant_id = p_tenant AND s.version_id = p_version AND s.approval_state <> 'superseded'), false)
-        -- Names that differ in capitals only are one component, with one decision.
-        AND NOT EXISTS (SELECT 1 FROM scope_decision s WHERE s.tenant_id = p_tenant AND s.version_id = p_version
-          AND s.approval_state <> 'superseded' GROUP BY lower(s.component_ref) HAVING count(*) > 1);
+        WHERE s.tenant_id = p_tenant AND s.version_id = p_version AND s.approval_state <> 'superseded'), false);
     WHEN p_condition = 'exclusions_supported' THEN
       RETURN CASE WHEN EXISTS (SELECT 1 FROM scope_decision s WHERE s.tenant_id = p_tenant AND s.version_id = p_version
-        AND s.approval_state <> 'superseded' AND s.decision = 'out' AND NOT scope_approval_stands(p_tenant, s.id)) THEN false END;
+        AND s.approval_state <> 'superseded' AND s.decision = 'out' AND NOT scope_approval_stands(p_tenant, s.id))
+        -- Names that differ in capitals only are one component, with one decision.
+        OR EXISTS (SELECT 1 FROM scope_decision s WHERE s.tenant_id = p_tenant AND s.version_id = p_version
+          AND s.approval_state <> 'superseded' GROUP BY lower(s.component_ref) HAVING count(*) > 1) THEN false END;
     WHEN p_condition = 'applicability_resolved' THEN
       RETURN coalesce((SELECT bool_and(s.applicability <> 'undetermined') FROM requirement_status s
         WHERE s.tenant_id = p_tenant AND s.version_id = p_version), false);
@@ -387,6 +386,9 @@ BEGIN
   END IF;
   IF v_actor IS NULL OR v_review.kind <> 'migration_approval' OR v_review.status <> 'decided'
      OR v_review.decision IS DISTINCT FROM 'approve' OR v_review.decided_by IS DISTINCT FROM v_actor
+     -- The approval and the version are one act, so none waits to be used later.
+     OR v_review.decided_at IS DISTINCT FROM now()
+     OR NOT review_fits(v_tenant, v_review.version_id, v_review.assessment_id, v_review.product_id)
      OR v_review.requested_by IS NULL OR v_review.requested_by = v_actor
      OR v_review.subject_type <> 'assessment_version' OR v_review.subject_ref <> v_review.version_id::text THEN
     RAISE EXCEPTION 'psc:version_without_request';

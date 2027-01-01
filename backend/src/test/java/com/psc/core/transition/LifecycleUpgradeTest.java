@@ -73,7 +73,7 @@ class LifecycleUpgradeTest {
         3,
         "SELECT psc.create_next_assessment_version('%s', gen_random_uuid(), '1', '{}', 'Again')"
             .formatted(id(31)),
-        "psc:version_request_stale");
+        "psc:version_without_request");
     refused(
         2,
         "SELECT psc.apply_lifecycle_transition('%s', 9, 'monitoring', '%s', NULL, '%s')"
