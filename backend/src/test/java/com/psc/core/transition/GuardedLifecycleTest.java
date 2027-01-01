@@ -225,7 +225,7 @@ class GuardedLifecycleTest extends IntegrationTest {
     Fixtures.exec(on, version);
     String step = step("applicability", me, met("scope_approved", "exclusions_supported"));
     passes(me, step);
-    // Somebody asks about it once more: until that is settled, the approval does not count.
+    // A second question about the same decision: whatever became of it, the first answer is none.
     try (Connection c = app(world.tenant.id().toString(), me)) {
       c.createStatement()
           .execute(
@@ -241,6 +241,9 @@ class GuardedLifecycleTest extends IntegrationTest {
     Fixtures.exec(
         "UPDATE psc.review_task SET status = 'cancelled' WHERE status = 'open' AND subject_ref = ?",
         id);
+    refused(me, step, "Detail: exclusions_supported");
+    Fixtures.asBefore(
+        "DELETE FROM psc.review_task WHERE status = 'cancelled' AND subject_ref = ?", id);
     passes(me, step);
     for (String wrong :
         List.of(
@@ -538,6 +541,13 @@ class GuardedLifecycleTest extends IntegrationTest {
     refused(me, toCollection, "Detail: evidence_plan_complete");
     Fixtures.exec(entries.formatted(""), version);
     passes(me, toCollection);
+    // A requirement that is not there at all is missing just the same.
+    String first =
+        " WHERE version_id = ?::uuid AND requirement_id = (SELECT min(requirement_id)"
+            + " FROM psc.requirement WHERE assessable)";
+    Fixtures.asBefore("DELETE FROM psc.evidence_plan_entry" + first, version);
+    Fixtures.asBefore("DELETE FROM psc.requirement_status" + first, version);
+    refused(me, toCollection, "Detail: evidence_plan_complete");
   }
 
   /** Going back asks for the profile once more: what was approved before does not count again. */
@@ -662,6 +672,33 @@ class GuardedLifecycleTest extends IntegrationTest {
         "psc:scope_review_required");
   }
 
+  /** What the database takes for an empty reason, the program does as well. */
+  @Test
+  void theProgramAndTheDatabaseSeeTheSameEmptyReasons() throws Exception {
+    var empty = new java.util.TreeSet<Integer>();
+    try (Connection c = Fixtures.superuser();
+        ResultSet rs =
+            c.createStatement()
+                .executeQuery(
+                    "SELECT n FROM generate_series(1, 1114111) n WHERE n NOT BETWEEN 55296 AND 57343"
+                        + " AND NOT psc.reason_visible(chr(n))")) {
+      while (rs.next()) {
+        empty.add(rs.getInt(1));
+      }
+    }
+    for (int n = 1; n <= Character.MAX_CODE_POINT; n++) {
+      int type = Character.getType(n);
+      boolean program = !com.psc.core.shared.web.Reasons.visible(Character.toString(n));
+      if (empty.contains(n)) {
+        assertThat(program).as("U+%X", n).isTrue();
+      } else if (type != Character.NON_SPACING_MARK
+          && type != Character.UNASSIGNED
+          && type != Character.SURROGATE) {
+        assertThat(program).as("U+%X", n).isFalse();
+      }
+    }
+  }
+
   /** Who may decide follows from the assessment and the product, so these belong to the version. */
   @Test
   void aReviewIsAboutOneVersionAndItsProduct() throws Exception {
@@ -677,6 +714,7 @@ class GuardedLifecycleTest extends IntegrationTest {
       assertThat(task).contains(column + ",");
       refused(me, task.replace(column + ",", "gen_random_uuid(),"), "psc:review_mismatch");
     }
+    refused(me, task.replace("'assessment_version'", "'requirement'"), "psc:review_mismatch");
     // One from before V45 does not count, nor does an answer about which somebody asked again.
     move(world.manager, assessment, "discovery", "profile_confirmation");
     String review = openProfile();

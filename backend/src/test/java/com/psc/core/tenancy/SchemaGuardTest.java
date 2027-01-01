@@ -887,7 +887,8 @@ class SchemaGuardTest extends IntegrationTest {
     // is_outside_assessor, undecided_requirements (V40): the same. lifecycle_edge and
     // lifecycle_conditions (V45) read no table; words in them have the name of one.
     // lifecycle_condition_holds (V45) is limited to the tenant its one caller gives it.
-    // may_go_to_monitoring, profile_answer, profile_round, review_fits, scope_approval_stands
+    // may_go_to_monitoring, profile_answer, profile_round, review_fits, scope_approval_stands,
+    // scope_review_fits
     // (V45): the same;
     // Core gives the
     // tenant of the row.
@@ -909,6 +910,7 @@ class SchemaGuardTest extends IntegrationTest {
             "profile_round",
             "review_fits",
             "scope_approval_stands",
+            "scope_review_fits",
             "took_part_in_test",
             "undecided_requirements");
     List<String> found = new ArrayList<>();

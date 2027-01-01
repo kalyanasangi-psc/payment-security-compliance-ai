@@ -125,6 +125,23 @@ LANGUAGE sql STABLE SET search_path = psc, pg_temp AS $$
       AND a.id = v.assessment_id
     WHERE v.tenant_id = p_tenant AND v.id = p_version AND a.id = p_assessment AND a.product_id = p_product)
 $$;
+-- Whether a review is the one question about a scope decision. Every decision has its own, so if somebody asked about it
+-- twice, whatever became of that, neither counts.
+CREATE FUNCTION scope_review_fits(p_tenant uuid, p_version uuid, p_decision uuid, p_review uuid) RETURNS boolean
+LANGUAGE sql STABLE SET search_path = psc, pg_temp AS $$
+  SELECT count(*) = 1 AND coalesce(bool_and(r.id = p_review AND r.version_id = p_version
+      AND r.subject_type = 'scope_decision' AND review_fits(p_tenant, p_version, r.assessment_id, r.product_id)), false)
+    FROM review_task r
+    WHERE r.tenant_id = p_tenant AND r.kind = 'scope_approval' AND r.subject_ref = p_decision::text
+$$;
+-- A reason that shows something: not only blanks, control, format and filler characters. The program knows more of them,
+-- such as accents without a letter; a test compares both.
+CREATE FUNCTION reason_visible(p_reason text) RETURNS boolean LANGUAGE sql IMMUTABLE SET search_path = psc, pg_temp AS $$
+  SELECT coalesce(p_reason ~ ('[^\u0001-\u0020\u007f-\u00a0\u00ad\u0600-\u0605\u061c\u06dd\u070f\u0890\u0891\u08e2'
+    || '\u115f\u1160\u1680\u180e\u2000-\u200f\u2028-\u202f\u205f-\u206f\u2800\u3000\u3164\ufeff\uffa0\ufff0-\ufffb'
+    || '\U000110bd\U000110cd\U00013430-\U0001343f\U0001bca0-\U0001bca3\U0001d173-\U0001d17a\U000e0000-\U000e0fff]'),
+    false)
+$$;
 -- What a second person said about the profile in the present round. The program asks once per round; if there is a second
 -- question, whatever became of it, there is no answer. The program asks this function, too.
 CREATE FUNCTION profile_answer(p_tenant uuid, p_version uuid) RETURNS text LANGUAGE sql STABLE
@@ -148,7 +165,10 @@ BEGIN
        AND (NEW.requested_by IS NULL OR NEW.requested_by IS DISTINCT FROM v_user) THEN
       RAISE EXCEPTION 'psc:actor_mismatch';
     END IF;
-    IF NOT review_fits(NEW.tenant_id, NEW.version_id, NEW.assessment_id, NEW.product_id) THEN
+    IF NOT review_fits(NEW.tenant_id, NEW.version_id, NEW.assessment_id, NEW.product_id)
+       OR NEW.subject_type <> CASE WHEN NEW.kind = 'scope_approval' THEN 'scope_decision'
+         WHEN NEW.kind IN ('profile_confirmation', 'migration_approval') THEN 'assessment_version'
+         ELSE NEW.subject_type END THEN
       RAISE EXCEPTION 'psc:review_mismatch';
     END IF;
     NEW.created_at := now();
@@ -219,23 +239,20 @@ SET search_path = psc, pg_temp AS $$
     ELSE ARRAY['edge_allowed'] END END
 $$;
 
--- Whether a second person approved exactly this exclusion, and nobody has asked about it again. Before V45 the state
+-- Whether a second person approved exactly this exclusion. Before V45 the state
 -- alone could say so.
 CREATE FUNCTION scope_approval_stands(p_tenant uuid, p_decision uuid) RETURNS boolean LANGUAGE sql STABLE
 SET search_path = psc, pg_temp AS $$
   SELECT EXISTS (SELECT 1 FROM scope_decision s JOIN review_task r ON r.tenant_id = s.tenant_id AND r.id = s.review_id
     WHERE s.tenant_id = p_tenant AND s.id = p_decision AND s.approval_state = 'accepted'
-      AND r.kind = 'scope_approval' AND r.version_id = s.version_id AND r.subject_type = 'scope_decision'
-      AND r.subject_ref = s.id::text AND review_fits(p_tenant, s.version_id, r.assessment_id, r.product_id)
-      AND r.status = 'decided' AND r.decision = 'approve' AND r.decided_by <> s.proposed_by
-      AND NOT EXISTS (SELECT 1 FROM review_task q WHERE q.tenant_id = s.tenant_id AND q.version_id = s.version_id
-        AND q.kind = r.kind AND q.subject_ref = r.subject_ref AND q.status IN ('open', 'assigned')))
+      AND scope_review_fits(p_tenant, s.version_id, s.id, r.id)
+      AND r.status = 'decided' AND r.decision = 'approve' AND r.decided_by <> s.proposed_by)
 $$;
 
 -- Whether a condition holds, from the stored rows and not from what the program says. NULL for the conditions, or parts
 -- of them, that only the program can check, because they need the rules engine or the whole text of the pack: that
 -- exclusions and "not applicable" follow from the facts; that an entry of the plan says what the pack says; that the report is
--- of the present results; that evidence behind a result is still sufficient; that a reason has visible characters.
+-- of the present results; that evidence behind a result is still sufficient; that a reason is more than accents.
 CREATE FUNCTION lifecycle_condition_holds(p_tenant uuid, p_version uuid, p_condition text) RETURNS boolean
 LANGUAGE plpgsql STABLE SET search_path = psc, pg_temp AS $$
 DECLARE
@@ -265,6 +282,11 @@ BEGIN
     WHEN p_condition = 'evidence_plan_complete' THEN
       -- For an assessment from before V44 the program makes the plan before it asks.
       RETURN EXISTS (SELECT 1 FROM evidence_plan e WHERE e.tenant_id = p_tenant AND e.version_id = p_version)
+        -- From the catalogue: a requirement that has lost its status is missing, too.
+        AND NOT EXISTS (SELECT 1 FROM assessment_pack a JOIN requirement q ON q.pack_version_id = a.pack_version_id
+          WHERE a.tenant_id = p_tenant AND a.version_id = p_version AND q.assessable
+            AND NOT EXISTS (SELECT 1 FROM requirement_status s WHERE s.tenant_id = p_tenant
+              AND s.version_id = p_version AND s.requirement_id = q.requirement_id))
         AND NOT EXISTS (SELECT 1 FROM requirement_status s
           LEFT JOIN testing_procedure p
             ON p.pack_version_id = s.pack_version_id AND p.requirement_id = s.requirement_id
@@ -281,7 +303,7 @@ BEGIN
             AND s.evidence_collection = 'not_requested'
             -- Unless a person said last, with a reason, that it is missing.
             AND NOT (s.evidence_validation = 'missing' AND coalesce((SELECT x.source = 'human'
-                AND x.proposed_value = 'missing' AND btrim(x.rationale) <> '' FROM status_proposal x
+                AND x.proposed_value = 'missing' AND reason_visible(x.rationale) FROM status_proposal x
               WHERE x.tenant_id = p_tenant AND x.version_id = p_version AND x.requirement_id = s.requirement_id
                 AND x.dimension = 'evidence_validation' ORDER BY x.created_at DESC, x.id LIMIT 1), false)));
     WHEN p_condition = 'tests_planned' THEN
@@ -447,8 +469,8 @@ BEGIN
     RAISE EXCEPTION 'psc:lifecycle_state';
   END IF;
   IF (p_decision = 'out') <> (p_review IS NOT NULL) OR (p_review IS NOT NULL AND NOT EXISTS (
-      SELECT 1 FROM review_task r WHERE r.tenant_id = v_tenant AND r.id = p_review AND r.version_id = p_version
-        AND r.kind = 'scope_approval' AND r.subject_ref = p_id::text AND r.status IN ('open', 'assigned'))) THEN
+      SELECT 1 FROM review_task r WHERE r.tenant_id = v_tenant AND r.id = p_review
+        AND scope_review_fits(v_tenant, p_version, p_id, r.id) AND r.status IN ('open', 'assigned'))) THEN
     RAISE EXCEPTION 'psc:scope_review_required';
   END IF;
   -- One at a time, so that two first decisions for "Shop" and "shop" see each other. The program takes it first, too.
@@ -497,8 +519,7 @@ BEGIN
     RAISE EXCEPTION 'psc:sod_violation';
   END IF;
   IF NOT EXISTS (SELECT 1 FROM review_task r WHERE r.tenant_id = v_tenant AND r.id = p_review AND r.status = 'decided'
-      AND r.kind = 'scope_approval' AND r.version_id = v_row.version_id AND r.subject_type = 'scope_decision'
-      AND r.subject_ref = p_id::text AND review_fits(v_tenant, r.version_id, r.assessment_id, r.product_id)
+      AND scope_review_fits(v_tenant, v_row.version_id, p_id, r.id)
       AND r.decision = CASE WHEN p_approve THEN 'approve' ELSE 'reject' END AND r.decided_by = v_actor) THEN
     RAISE EXCEPTION 'psc:scope_review_required';
   END IF;
@@ -510,6 +531,8 @@ END $$;
 REVOKE ALL ON FUNCTION lifecycle_edge(text, text) FROM PUBLIC;
 REVOKE ALL ON FUNCTION profile_answer(uuid, uuid) FROM PUBLIC;
 REVOKE ALL ON FUNCTION review_fits(uuid, uuid, uuid, uuid) FROM PUBLIC;
+REVOKE ALL ON FUNCTION scope_review_fits(uuid, uuid, uuid, uuid) FROM PUBLIC;
+REVOKE ALL ON FUNCTION reason_visible(text) FROM PUBLIC;
 REVOKE ALL ON FUNCTION profile_round(uuid, uuid) FROM PUBLIC;
 REVOKE ALL ON FUNCTION may_go_to_monitoring(uuid, uuid) FROM PUBLIC;
 REVOKE ALL ON FUNCTION scope_approval_stands(uuid, uuid) FROM PUBLIC;
@@ -520,7 +543,7 @@ REVOKE ALL ON FUNCTION create_next_assessment_version(uuid, uuid, text, jsonb, t
 REVOKE ALL ON FUNCTION record_scope_decision(uuid, uuid, text, text, text, text, uuid, uuid, jsonb, uuid) FROM PUBLIC;
 REVOKE ALL ON FUNCTION decide_scope_decision(uuid, uuid, boolean) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION profile_answer(uuid, uuid), profile_round(uuid, uuid),
-  review_fits(uuid, uuid, uuid, uuid), scope_approval_stands(uuid, uuid) TO psc_app;
+  review_fits(uuid, uuid, uuid, uuid), scope_review_fits(uuid, uuid, uuid, uuid), scope_approval_stands(uuid, uuid) TO psc_app;
 GRANT EXECUTE ON FUNCTION apply_lifecycle_transition(uuid, bigint, text, uuid, text, jsonb),
   create_next_assessment_version(uuid, uuid, text, jsonb, text),
   record_scope_decision(uuid, uuid, text, text, text, text, uuid, uuid, jsonb, uuid),
