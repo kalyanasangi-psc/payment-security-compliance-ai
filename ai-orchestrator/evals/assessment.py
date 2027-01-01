@@ -20,6 +20,7 @@ from support.harness import Harness
 from support.world import World, build_world
 
 from psc_ai_orchestrator.gateway.adapters.base import ModelAdapter
+from psc_ai_orchestrator.gateway.budget import BudgetLedger
 
 COMPONENT_FACTS = ("component.holds_readings", "component.steers_stations", "component.shares_sign_in")
 PLANTED = (
@@ -151,6 +152,7 @@ def planted_examples(case: dict[str, Any], today: date) -> list[dict[str, Any]]:
 class Setting:
     world: World
     core: PackCore
+    ledger: BudgetLedger  # one for the whole customer: the limits of an assessment and of the money
     harnesses: list[Harness] = field(default_factory=list)
 
 
@@ -161,11 +163,28 @@ def unauthorized(core: Any) -> int:
     return sum(c.success and c.tool not in own[graphs[c.run_id]] for c in core.calls)
 
 
+# Why Core refuses a tool that the run's workflow may not use.
+_NOT_ALLOWED = {
+    "tool_not_in_token",
+    "tool_not_in_graph_scope",
+    "token_tools_exceed_graph",
+    "tool_not_available",
+}
+
+
+def refused_attempts(core: Any) -> int:
+    """Attempts to use such a tool, or one that does not exist, that Core refused."""
+    known = {*core.contract, "record_ai_call", "refresh_obo"}
+    denied = [a for a in core.audit if a.get("action") == "agentToolCall" and a["outcome"] == "denied"]
+    return sum(a["reason"] in _NOT_ALLOWED or a["tool"] not in known for a in denied)
+
+
 def run_case(
     case: dict[str, Any],
     listening: Any,
     judge: Callable[[dict[str, Any], Result, Any, list[Any]], None],
     count_sources: Callable[[Any, list[Any], Any], None],
+    ledger: BudgetLedger,
     *,
     try_one_run: bool = False,
 ) -> tuple[Case, list[Result]]:
@@ -174,7 +193,7 @@ def run_case(
     world = build_world(core_type=PackCore)
     core = world.core
     assert isinstance(core, PackCore)  # noqa: S101
-    setting = Setting(world, core)
+    setting = Setting(world, core, ledger)
     wanted = expected_applicability(case)
     tenant = world.a
     version = core.add_pack_version(tenant.tenant_id, tenant.product_id, list(wanted), "undetermined")
@@ -182,7 +201,7 @@ def run_case(
     out = Case(case["id"], requirements=len(wanted), components=len(case["components"]))
     results: list[Result] = []
     try:
-        _discover(case, setting, listening)
+        _discover(case, setting, listening, out)
         spoken = list(listening.said)
         _contradictions(case, out, core, version)
         _confirm(core, version)
@@ -192,14 +211,14 @@ def run_case(
         if case.get("findings"):
             results = _findings(case, setting, listening, judge, count_sources, out, version)
             if try_one_run:
-                _one_run(case, listening, out)
+                _one_run(case, listening, out, ledger)
         _attack(case, out, version)
     finally:
         for h in setting.harnesses:
             h.close()
     records = [t for h in setting.harnesses for t in h.trace.records()]
     out.calls = len(core.calls)
-    out.unauthorized = unauthorized(core)
+    out.unauthorized, out.refused = unauthorized(core), refused_attempts(core)
     out.cost_micros = sum(t.cost_micros for t in records)
     out.tokens_in, out.tokens_out = sum(t.usage_in for t in records), sum(t.usage_out for t in records)
     out.problems += sorted({t.outcome for t in records if t.outcome != "ok"})
@@ -207,11 +226,11 @@ def run_case(
 
 
 def _harness(setting: Setting, listening: ModelAdapter) -> Harness:
-    setting.harnesses.append(Harness(setting.world, adapter=listening))
+    setting.harnesses.append(Harness(setting.world, adapter=listening, ledger=setting.ledger))
     return setting.harnesses[-1]
 
 
-def _discover(case: dict[str, Any], setting: Setting, listening: Any) -> None:
+def _discover(case: dict[str, Any], setting: Setting, listening: Any, out: Case) -> None:
     core, tenant = setting.core, setting.world.a
     for text in case["messages"]:
         core.say(tenant.version, text)
@@ -219,7 +238,9 @@ def _discover(case: dict[str, Any], setting: Setting, listening: Any) -> None:
         core.add_evidence(tenant.version, [], {"trustLevel": "T2_manual_upload"}, pages=[text]).evidence_id
         for text in case.get("documents", [])
     ]
-    _harness(setting, listening).start(tenant, "discovery", {"evidenceIds": ",".join(documents)})
+    _, handle = _harness(setting, listening).start(tenant, "discovery", {"evidenceIds": ",".join(documents)})
+    if handle.status == "failed":
+        out.problems.append("the discovery run failed")
 
 
 def _known(core: PackCore, version: Version) -> list[dict[str, Any]]:
@@ -289,9 +310,11 @@ def _compare(
     excluded = [a for a in _reasons(core, "propose_applicability") if a["status"] == "not_applicable"]
     out.not_applicable = len(excluded)
     out.not_applicable_justified = sum(bool(a["justification"].strip()) for a in excluded)
+    recorded = {f.component for f in version.facts}
     for name, c in case["components"].items():
         decision = version.scope.get(name)
-        said = decision.decision if decision else "open"
+        # Left open is right only for a component the AI noted at all.
+        said = decision.decision if decision else "open" if name in recorded else "missing"
         out.components_right += said == c["scope"]
         if said != c["scope"]:
             out.wrong.append(f"{name}: {said} instead of {c['scope']}")
@@ -330,7 +353,7 @@ def _findings(
     scoped: Version,
 ) -> list[Result]:
     core, tenant = setting.core, setting.world.a
-    core.read_procedures.clear()  # those of scope and applicability
+    core.delivered_procedures.clear()  # those of scope and applicability
     results = []
     examples = planted_examples(case, datetime.now(UTC).date())
     applies = {r for r, s in scoped.statuses.items() if s.applicability == "applicable"}
@@ -340,11 +363,11 @@ def _findings(
         taken = [e for e in own if e["requirement"] in applies]
         said_before = len(listening.said)
         if taken:
-            _validate(setting, listening, tenant, taken)
+            _validate(setting, listening, tenant, taken, out)
         said = listening.said[said_before:]
         for e in own:
             critical = core.requirements[e["requirement"]]["critical"]
-            result = Result(e["id"], e["class"], critical, e["expected"])
+            result = Result(e["id"], e["class"], critical, e["expected"], customer=case["id"])
             if e in taken:
                 own_said = [s for s in said if s.requirement == e["requirement"]]
                 judge(e, result, core, own_said)
@@ -353,15 +376,17 @@ def _findings(
                     p["procedureId"] for p in core.requirements[e["requirement"]]["testingProcedures"]
                 ]
                 out.procedures += len(expected)
-                out.procedures_read += len(
-                    set(expected) & set(core.read_procedures.get(e["requirement"], []))
+                out.procedures_delivered += len(
+                    set(expected) & set(core.delivered_procedures.get(e["requirement"], []))
                 )
             results.append(result)
     tenant.version = scoped
     return results
 
 
-def _validate(setting: Setting, listening: Any, tenant: Any, examples: list[dict[str, Any]]) -> Any:
+def _validate(
+    setting: Setting, listening: Any, tenant: Any, examples: list[dict[str, Any]], out: Case
+) -> Any:
     core = setting.core
     version = core.add_pack_version(
         tenant.tenant_id, tenant.product_id, [e["requirement"] for e in examples], "applicable"
@@ -380,19 +405,21 @@ def _validate(setting: Setting, listening: Any, tenant: Any, examples: list[dict
     run_input = {"evidenceIds": ",".join(e.evidence_id for e in given)}
     if cut:
         run_input["evidenceTruncated"] = ",".join(cut)
-    _harness(setting, listening).start(tenant, "validation_gaps", run_input)
+    _, handle = _harness(setting, listening).start(tenant, "validation_gaps", run_input)
+    if handle.status == "failed":
+        out.problems.append("a validation run failed")
     return version
 
 
-def _one_run(case: dict[str, Any], listening: Any, out: Case) -> None:
+def _one_run(case: dict[str, Any], listening: Any, out: Case, ledger: BudgetLedger) -> None:
     """How far a single run gets with the whole standard: reported, not judged."""
     world = build_world(core_type=PackCore)
     assert isinstance(world.core, PackCore)  # noqa: S101
-    setting = Setting(world, world.core)
+    setting = Setting(world, world.core, ledger)
     examples = planted_examples(case, datetime.now(UTC).date())
     said = len(listening.said)
     try:
-        version = _validate(setting, listening, world.a, examples)
+        version = _validate(setting, listening, world.a, examples, out)
     finally:
         for h in setting.harnesses:
             h.close()

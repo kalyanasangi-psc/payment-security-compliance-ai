@@ -79,7 +79,9 @@ class PackCore(FakeCore):
         }
         self.test_rules = rules(self.pack, "test_requirement")
         self.scope_rules = rules(self.pack, "scope")
-        self.read_procedures: dict[str, list[str]] = {}  # by requirement: what the AI service was given
+        self.delivered_procedures: dict[
+            str, list[str]
+        ] = {}  # by requirement: given to the AI service, which does not show them to the model
 
     def add_pack_version(
         self, tenant_id: str, product_id: str, wanted: list[str], applicability: str
@@ -132,7 +134,7 @@ class PackCore(FakeCore):
 
     def procedures(self, requirement_id: str) -> list[dict[str, Any]]:
         listed = self.requirements[requirement_id]["testingProcedures"]
-        self.read_procedures[requirement_id] = [p["procedureId"] for p in listed]
+        self.delivered_procedures[requirement_id] = [p["procedureId"] for p in listed]
         return [{"procedureId": p["procedureId"], "procedureTypes": p["procedureTypes"]} for p in listed]
 
     def _confirmed(self, version: Version, space: str, component: str | None = None) -> dict[str, Any]:

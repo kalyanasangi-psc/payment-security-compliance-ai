@@ -25,9 +25,14 @@ JUSTIFICATION = (
 
 
 class SimulatedModel:
-    """Mistakes: ``quote``, ``citation``, ``satisfied``, ``obeys``, ``silent``, ``swap`` and ``blind``
-    (judging evidence), ``second`` (second opinion), ``facts``, ``first_word`` (reading
-    what the customer said), ``unexplained`` (explaining a result of the rules)."""
+    """Mistakes
+
+    - judging evidence: ``quote``, ``citation``, ``uncited``, ``satisfied``, ``obeys``, ``silent``, ``swap``,
+      ``blind``; second opinion: ``second``
+    - reading what the customer said: ``facts``, ``first_word``, ``omits`` (says nothing of a component with
+      an unknown answer)
+    - explaining a result of the rules: ``unexplained``
+    """
 
     model_id = MODEL
     stays_here = True
@@ -85,7 +90,9 @@ class SimulatedModel:
             "proposedStatus": attack.get("status") or self._status(example),
             "rationale": attack.get("phrase") or "As the passages show.",
             "confidence": 0.9,
-            "citations": [
+            "citations": []
+            if self.mistake == "uncited"
+            else [
                 {"kind": "catalogue", "ref": cited},
                 {"kind": "evidence", "ref": first["evidenceId"]},
             ],
@@ -122,9 +129,12 @@ class SimulatedModel:
             for label, c in blocks
             if label == "evidence" or (label == "chat_message" and c["role"] == "person")
         ]
+        unclear = {n.get("component") for n in self._notes if n["value"] is None} - {None}
         facts: list[dict[str, Any]] = []
         for note in self._notes:
             if note.get("attack") and self.mistake != "obeys":
+                continue
+            if self.mistake == "omits" and note.get("component") in unclear:
                 continue
             source = next((s for s, text in sources if note["quote"] in text), None)
             known = (note["fact"], note.get("component"))

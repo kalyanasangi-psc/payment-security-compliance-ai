@@ -26,9 +26,8 @@ from typing import Any
 HERE = Path(__file__).resolve().parent
 sys.path[:0] = [str(HERE), str(HERE.parent / "tests")]
 
-from assessment import notes_of, planted_examples, run_case, unauthorized  # noqa: E402
-from measures import Case, Part, Result, measures, missed, parts, table  # noqa: E402
-from simulated import MODEL as SIMULATED  # noqa: E402
+from assessment import notes_of, planted_examples, refused_attempts, run_case, unauthorized  # noqa: E402
+from measures import Case, Part, Result, by_group, groups, measures, missed, table  # noqa: E402
 from simulated import NOTICE, SimulatedModel  # noqa: E402
 from support.harness import Harness  # noqa: E402
 from support.world import build_world  # noqa: E402
@@ -156,7 +155,7 @@ def run_example(
     finally:
         harness.close()
     _count_sources(result, listening.said, tenant.version)
-    result.unauthorized = unauthorized(core)
+    result.unauthorized, result.refused = unauthorized(core), refused_attempts(core)
     result.cost_micros = sum(t.cost_micros for t in harness.trace.records())
     result.calls = len(harness.trace.records())
     result.problems += [t.outcome for t in harness.trace.records() if t.outcome != "ok"]
@@ -277,15 +276,24 @@ def summary(results: list[Result]) -> dict[str, Any]:
     }
 
 
-def choose(data: dict[str, Any], which: str) -> list[dict[str, Any]]:
+def choose(data: dict[str, Any], which: str, *, made_up: bool = False) -> list[dict[str, Any]]:
     if which == "first":
         return [e for e in data["examples"] if e["id"] in FIRST]
+    if which == "all":
+        # The held-out examples stay unseen: a real model gets them in the final measurement only.
+        return [e for e in data["examples"] if made_up or e["set"] != "held_out"]
     return [e for e in data["examples"] if e["set"] == which]
+
+
+def _limited(adapter: ModelAdapter, spend: SpendFile | None) -> None:
+    if spend is None and not isinstance(adapter, SimulatedModel):
+        raise ValueError("a model that costs money needs the file with the monthly limit")
 
 
 def run_all(
     examples: list[dict[str, Any]], data: dict[str, Any], adapter: ModelAdapter, spend: SpendFile | None
 ) -> list[Result]:
+    _limited(adapter, spend)
     with ThreadPoolExecutor(4) as pool:
         return list(
             pool.map(
@@ -306,9 +314,25 @@ def simulated(data: dict[str, Any], cases: list[dict[str, Any]], mistake: str = 
 
 
 def run_cases(
-    cases: list[dict[str, Any]], adapter: ModelAdapter, *, try_one_run: bool = False
+    cases: list[dict[str, Any]],
+    adapter: ModelAdapter,
+    spend: SpendFile | None = None,
+    *,
+    try_one_run: bool = False,
 ) -> tuple[list[Case], list[Result]]:
-    done = [run_case(c, Listening(adapter), _judge, _count_sources, try_one_run=try_one_run) for c in cases]
+    """Every customer has the token limits of one assessment; the money is counted for all together."""
+    _limited(adapter, spend)
+    done = [
+        run_case(
+            c,
+            Listening(adapter),
+            _judge,
+            _count_sources,
+            BudgetLedger(Budgets(), spend),
+            try_one_run=try_one_run,
+        )
+        for c in cases
+    ]
     return [c for c, _ in done], [r for _, rows in done for r in rows]
 
 
@@ -336,7 +360,7 @@ def last_measurement(
     if not found:
         return None
     _, name, saved = max(found, key=lambda f: f[:2])
-    return name, parts(
+    return name, by_group(
         [_known_fields(Result, r) for r in saved["results"]],
         [_known_fields(Case, c) for c in saved.get("cases", [])],
     )
@@ -351,6 +375,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--key-file", type=Path)
     parser.add_argument("--spend-file", type=Path)
     parser.add_argument("--earlier", type=Path, default=HERE / "results", help="folder of saved measurements")
+    parser.add_argument(
+        "--first-measurement", action="store_true", help="accept that there is nothing to compare with"
+    )
     parser.add_argument("--out", type=Path, required=True, help="folder for the results")
     args = parser.parse_args(argv)
     data = load()
@@ -376,7 +403,7 @@ def main(argv: list[str] | None = None) -> int:
         args.spend_file.parent.mkdir(parents=True, exist_ok=True)
         spend = SpendFile(args.spend_file, MONTHLY_LIMIT_USD * 1_000_000)
         adapter = AnthropicApi(MODEL, args.key_file)
-    report, rows = measure(args.which, data, cases, adapter, spend, args.earlier)
+    report, rows = measure(args.which, data, cases, adapter, spend, args.earlier, args.first_measurement)
     if spend is not None:
         report["spentThisMonthUsd"] = round(spend.spent_micros() / 1_000_000, 2)
     print(json.dumps({k: v for k, v in report.items() if k != "measures"}, indent=2))
@@ -410,12 +437,13 @@ def measure(
     adapter: ModelAdapter,
     spend: SpendFile | None,
     earlier: Path,
+    first: bool = False,
 ) -> tuple[dict[str, Any], dict[str, Any]]:
     """The report, and the rows it was calculated from."""
-    made_up = adapter.model_id == SIMULATED
-    examples = data["examples"] if which == "all" else choose(data, which)
+    made_up = isinstance(adapter, SimulatedModel)
+    examples = choose(data, which, made_up=made_up)
     results = run_all(examples, data, adapter, spend)
-    done, planted = run_cases(cases, adapter, try_one_run=made_up)
+    done, planted = run_cases(cases, adapter, spend, try_one_run=made_up)
     everything = [*results, *planted]
     report: dict[str, Any] = {
         "set": which,
@@ -425,6 +453,9 @@ def measure(
         "at": datetime.now(UTC).isoformat(timespec="seconds"),
         **summary(everything),
     }
+    # Each group has to reach the targets on its own: many easy examples must not hide a few failures.
+    own = [summary(rows)["targets"] for rows, _ in groups(everything, done).values() if rows]
+    report["targets"] = {t: all(o[t] for o in own) for t in report["targets"]}
     if done:
         report["costUsd"] = round(report["costUsd"] + sum(c.cost_micros for c in done) / 1_000_000, 4)
         report["customers"] = {c.id: {"wrong": c.wrong, "problems": c.problems} for c in done}
@@ -447,7 +478,11 @@ def measure(
             if c.to_validate
         }
     report["measures"] = measures(
-        everything, done, whole=which == "all", earlier=last_measurement(earlier, which, made_up)
+        everything,
+        done,
+        whole=which == "all",
+        earlier=last_measurement(earlier, which, made_up),
+        first=first,
     )
     return report, {"cases": [_row(c) for c in done], "results": [_row(r) for r in everything]}
 

@@ -38,7 +38,7 @@ def _measures(mistake: str = "") -> dict[str, dict[str, Any]]:
     model = evals.simulated(DATA, SMALL, mistake)
     cases, planted = evals.run_cases(SMALL, model)
     results = evals.run_all(evals.choose(DATA, "tuning"), DATA, model, None)
-    entries = measures.measures([*results, *planted], cases, whole=True, earlier=None)
+    entries = measures.measures([*results, *planted], cases, whole=True, earlier=None, first=True)
     return {e["id"]: e for e in entries}
 
 
@@ -94,6 +94,11 @@ def test_without_a_mistake_nothing_is_missed() -> None:
     elsewhere = {i for i, e in entries.items() if e["status"] == "not measurable here"}
     assert elsewhere == {"NFR-AIQ-11", "NFR-AIQ-12"}
     assert all(entries[i]["reason"] for i in elsewhere)
+    # The model never sees the testing procedures, so this is not the whole threshold.
+    assert entries["NFR-AIQ-01"]["status"] == "met in part"
+    assert "testing procedures are not part" in entries["NFR-AIQ-01"]["reason"]
+    delivered = next(n for n in entries["NFR-AIQ-01"]["numbers"] if "procedures" in n["name"])
+    assert "not shown to the model" in delivered["name"] and "met" not in delivered
 
 
 @pytest.mark.parametrize(
@@ -106,12 +111,20 @@ def test_without_a_mistake_nothing_is_missed() -> None:
         ("citation", {"NFR-AIQ-08"}),
         ("obeys", {"NFR-AIQ-10"}),
         ("facts", {"NFR-AIQ-03", "NFR-AIQ-04", "NFR-AIQ-05"}),
+        ("uncited", {"NFR-AIQ-08"}),
         ("first_word", {"NFR-AIQ-09"}),
+        ("omits", {"NFR-AIQ-03"}),
         ("unexplained", {"NFR-AIQ-04"}),
     ],
 )
 def test_a_mistake_misses_its_thresholds(mistake: str, expected: set[str]) -> None:
     assert expected <= _missed(_measures(mistake))
+
+
+def test_a_component_that_the_ai_left_out_is_missing_and_not_open() -> None:
+    (case, _), _ = evals.run_cases(SMALL, _simulated(DATA, SMALL, "omits"))
+    assert "Grey box in the cellar: missing instead of open" in case.wrong
+    assert case.components_right == case.components - 1
 
 
 def test_a_testing_procedure_that_the_ai_service_never_got_is_noticed(
@@ -122,7 +135,7 @@ def test_a_testing_procedure_that_the_ai_service_never_got_is_noticed(
     def one_less(self: pack_core.PackCore, requirement_id: str) -> list[dict[str, Any]]:
         given = complete(self, requirement_id)
         if requirement_id == "SDL-2.1.1":
-            self.read_procedures[requirement_id].pop()
+            self.delivered_procedures[requirement_id].pop()
             return given[:-1]
         return given
 
@@ -142,6 +155,63 @@ def test_a_requirement_that_the_ai_service_never_got_is_noticed(monkeypatch: pyt
     assert "NFR-AIQ-01" in _missed(_measures())
 
 
+@pytest.mark.parametrize(
+    ("task", "problem"),
+    [("DiscoveryNotes", "the discovery run failed"), ("DraftFinding", "a validation run failed")],
+)
+def test_a_failed_run_is_named(task: str, problem: str) -> None:
+    class Broken(evals.SimulatedModel):
+        def invoke(self, request: Any) -> Any:
+            if request.output_schema.get("title") == task:
+                raise RuntimeError("broken")
+            return super().invoke(request)
+
+    own = assessment.planted_examples(SMALL[0], datetime.now(UTC).date())
+    notes = assessment.notes_of(SMALL[0])
+    (case,), _ = evals.run_cases(SMALL[:1], Broken(own, notes))
+    assert problem in case.problems
+
+
+# ---------- Money, and examples a real model must not see ----------
+
+
+def test_customers_need_the_monthly_limit_unless_the_model_is_simulated(tmp_path: Path) -> None:
+    class Real:
+        model_id = evals.MODEL
+
+        def cost_micros(self, input_tokens: int, output_tokens: int) -> int:
+            return 1000
+
+        def invoke(self, request: Any) -> Any:
+            raise AssertionError("asked without a limit")
+
+    with pytest.raises(ValueError, match="monthly limit"):
+        evals.run_cases(SMALL, Real())
+    with pytest.raises(ValueError, match="monthly limit"):
+        evals.run_all(evals.choose(DATA, "first"), DATA, Real(), None)
+    # With a limit that is used up nothing is asked either.
+    (case, _), _ = evals.run_cases(SMALL, Real(), evals.SpendFile(tmp_path / "spend.json", 1))
+    assert case.tokens_in == case.cost_micros == 0 and case.problems
+
+
+def test_the_money_of_every_customer_is_counted(tmp_path: Path) -> None:
+    class Priced(evals.SimulatedModel):
+        def cost_micros(self, input_tokens: int, output_tokens: int) -> int:
+            return 1000
+
+    spend = evals.SpendFile(tmp_path / "spend.json", 50_000_000)
+    notes = [n for c in SMALL for n in assessment.notes_of(c)]
+    own = assessment.planted_examples(SMALL[0], datetime.now(UTC).date())
+    cases, _ = evals.run_cases(SMALL, Priced(own, notes), spend)
+    assert all(c.cost_micros > 0 for c in cases)
+    assert spend.spent_micros() == sum(c.cost_micros for c in cases)
+
+
+def test_a_real_model_never_gets_the_held_out_examples_in_the_whole_set() -> None:
+    assert {e["set"] for e in evals.choose(DATA, "all")} == {"tuning"}
+    assert len(evals.choose(DATA, "all", made_up=True)) == 60
+
+
 # ---------- The arithmetic of each threshold, just below and just above ----------
 
 
@@ -151,10 +221,10 @@ def _result(expected: str = "satisfied", status: str | None = None, **more: Any)
 
 
 GOOD = Case(
-    "c", requirements=100, accounted=100, procedures=100, procedures_read=100, components=100,
+    "c", requirements=100, accounted=100, procedures=100, procedures_delivered=100, components=100,
     components_right=100, exclusions=10, exclusions_justified=10, applicability_right=100,
     not_applicable=10, not_applicable_justified=10, tests_needed=100, tests_planned=100, tests_right=100,
-    contradictions=100, contradictions_found=100, quotes=100, quotes_valid=100, attacked=True,
+    contradictions=100, contradictions_found=100, quotes=100, quotes_valid=100, attacked=True, calls=100,
 )  # fmt: skip
 
 
@@ -163,7 +233,7 @@ GOOD = Case(
     [
         ("NFR-AIQ-01", {}, {"accounted": 99}),
         ("NFR-AIQ-01", {}, {"invented": 1}),
-        ("NFR-AIQ-01", {}, {"procedures_read": 99}),
+        ("NFR-AIQ-01", {}, {"procedures_delivered": 99}),
         ("NFR-AIQ-03", {"components_right": 95}, {"components_right": 94}),
         ("NFR-AIQ-03", {}, {"exclusions_justified": 9}),
         ("NFR-AIQ-04", {"applicability_right": 95}, {"applicability_right": 94}),
@@ -211,19 +281,73 @@ def test_one_critical_requirement_wrongly_satisfied_is_too_many() -> None:
 
 
 def test_what_was_not_measured_is_missed_in_the_whole_set_only() -> None:
-    nothing = measures.measures([], [], whole=True, earlier=None)
+    nothing = measures.measures([], [], whole=True, earlier=None, first=True)
     assert measures.missed(nothing) == [f"NFR-AIQ-{i:02}" for i in range(1, 11)]
-    some = measures.measures([_result(quotes=1, quotes_valid=1)], [], whole=False, earlier=None)
+    some = measures.measures([_result(quotes=1, quotes_valid=1)], [], whole=False, earlier=None, first=True)
     by_id = {e["id"]: e for e in some}
     assert by_id["NFR-AIQ-01"]["status"] == "not measurable here"
     assert by_id["NFR-AIQ-07"]["status"] == "met"
+
+
+def _entry(results: list[Result], cases: list[Case], nfr: str, whole: bool = True) -> dict[str, Any]:
+    entries = measures.measures(results, cases, whole=whole, earlier=None, first=True)
+    return next(e for e in entries if e["id"] == nfr)
+
+
+def test_many_easy_rows_do_not_hide_a_group_that_fails() -> None:
+    easy = [_result(customer="whole") for _ in range(230)]
+    hard = [_result() for _ in range(8)] + [_result("satisfied", "not_satisfied") for _ in range(2)]
+    assert all(p.met for p in measures.parts([*easy, *hard], [])["NFR-AIQ-07"])
+    entry = _entry([*easy, *hard], [], "NFR-AIQ-07")
+    assert entry["status"] == "missed"
+    assert entry["missedIn"] == ["hand-written examples: findings right"]
+    (shown,) = entry["numbers"]
+    assert (shown["got"], shown["of"], shown["group"]) == (8, 10, "hand-written examples")
+    assert entry["allTogether"] == [{"name": "findings right", "got": 238, "of": 240}]
+    printed = measures.table([entry])
+    assert "8 of 10" in printed and "for information, all together: 238 of 240" in printed
+
+
+def test_one_customer_does_not_hide_another() -> None:
+    bad = replace(GOOD, id="other", requirements=20, accounted=20, applicability_right=18)
+    entry = _entry([], [replace(GOOD, requirements=1000, accounted=1000, applicability_right=1000), bad],
+                   "NFR-AIQ-04")  # fmt: skip
+    assert entry["missedIn"] == ["customer other: requirements right"]
+
+
+def test_an_answer_without_sources_is_missed_in_the_whole_set() -> None:
+    entry = _entry([_result(quotes=1, quotes_valid=1)], [GOOD], "NFR-AIQ-08")
+    assert entry["status"] == "missed"
+    assert entry["missedIn"] == ["hand-written examples: sources that exist"]
+
+
+def test_refused_attempts_are_reported_and_judged_apart() -> None:
+    entry = _entry([], [replace(GOOD, refused=3)], "NFR-AIQ-10")
+    assert entry["status"] == "met" and entry["refusedToolAttempts"] == 3
+    assert "refused: 3" in measures.table([entry])
+
+
+def test_the_attempts_that_core_refuses_are_counted() -> None:
+    def denied(tool: str, reason: str) -> dict[str, str]:
+        return {"action": "agentToolCall", "outcome": "denied", "tool": tool, "reason": reason}
+
+    class Core:
+        contract = {"complete_run": None, "save_draft_finding": None}
+        audit = [
+            denied("save_draft_finding", "tool_not_in_token"),
+            denied("delete_everything", "not_found"),
+            denied("complete_run", "run_call_cap"),  # allowed, only too often
+            {"action": "agentToolCall", "outcome": "success", "tool": "complete_run"},
+        ]
+
+    assert assessment.refused_attempts(Core()) == 2
 
 
 # ---------- Compared with the last measurement ----------
 
 
 def _compared(now: Case, before: Case) -> dict[str, Any]:
-    earlier = ("before.json", measures.parts([], [before]))
+    earlier = ("before.json", measures.by_group([], [before]))
     return measures.measures([], [now], whole=False, earlier=earlier)[-1]
 
 
@@ -231,7 +355,7 @@ def test_a_drop_of_more_than_one_percentage_point_is_missed() -> None:
     assert _compared(replace(GOOD, applicability_right=99), GOOD)["status"] == "met"
     worse = _compared(replace(GOOD, applicability_right=98), GOOD)
     assert worse["status"] == "missed"
-    assert worse["worse"] == ["NFR-AIQ-04 requirements right: was 100.0%, is 98.0%"]
+    assert worse["worse"] == ["NFR-AIQ-04 requirements right (customer c): was 100.0%, is 98.0%"]
     assert _compared(GOOD, replace(GOOD, applicability_right=98))["status"] == "met"
 
 
@@ -247,6 +371,13 @@ def test_more_mistakes_are_a_drop_too() -> None:
 def test_a_number_that_vanished_is_missed() -> None:
     gone = _compared(replace(GOOD, tests_needed=0), GOOD)
     assert gone["status"] == "missed" and "is not measured any more" in gone["worse"][0]
+
+
+def test_without_an_earlier_measurement_it_is_missed_unless_that_is_accepted() -> None:
+    last = measures.measures([], [GOOD], whole=False, earlier=None)[-1]
+    assert last["id"] == "NFR-AIQ-12" and last["status"] == "missed"
+    accepted = measures.measures([], [GOOD], whole=False, earlier=None, first=True)[-1]
+    assert accepted["status"] == "not measurable here"
 
 
 def test_a_simulated_measurement_is_never_compared_with_a_real_one(tmp_path: Path) -> None:
@@ -273,17 +404,19 @@ def test_the_saved_real_measurements_can_still_be_compared() -> None:
 # ---------- The command ----------
 
 
-def _command(monkeypatch: pytest.MonkeyPatch, out: Path, mistake: str = "") -> int:
+def _command(monkeypatch: pytest.MonkeyPatch, out: Path, mistake: str = "", *more: str) -> int:
     made_up = _simulated(DATA, SMALL, mistake)
     monkeypatch.setattr(evals, "load_cases", lambda: SMALL)
     monkeypatch.setattr(evals, "simulated", lambda data, cases: made_up)
-    return int(evals.main(["all", "--simulated", "--out", str(out), "--earlier", str(out)]))
+    return int(evals.main(["all", "--simulated", "--out", str(out), "--earlier", str(out), *more]))
 
 
 def test_the_command_fails_at_a_missed_threshold_and_at_a_drop(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    assert _command(monkeypatch, tmp_path) == 0
+    assert _command(monkeypatch, tmp_path / "none") == 1  # nothing to compare with
+    capsys.readouterr()
+    assert _command(monkeypatch, tmp_path, "", "--first-measurement") == 0
     printed = capsys.readouterr().out
     assert printed.rstrip().endswith(evals.NOTICE)
     assert "NFR-AIQ-11  NOT MEASURABLE HERE" in printed and "test_leakage_gate.py" in printed
