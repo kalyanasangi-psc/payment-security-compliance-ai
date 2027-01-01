@@ -56,7 +56,10 @@ class IntakeSteps {
   static final String COLLECTOR_VERSION = "1.0.0";
   static final String SOURCE_SYSTEM = "psc-portal-upload";
 
-  /** Core's own reason to reject: the file is a draft that was prepared here (FR-EVP-05). */
+  /**
+   * The file is a draft that was prepared here (FR-EVP-05). Core rejects the very file; the DLP
+   * stage rejects a changed one that still holds the label, with the same reason.
+   */
   static final String IS_A_DRAFT = "is_a_draft";
 
   /** The stages before an outcome, in order. */
@@ -164,6 +167,7 @@ class IntakeSteps {
     }
     requireStage(u, "received");
     store.markScanRejected(uploadId, scannerVersion, reason, u.receivedSha256());
+    settled(u);
     return applied(SCANNED, uploadId, "rejected", Map.of("verdict", "rejected", "reason", reason));
   }
 

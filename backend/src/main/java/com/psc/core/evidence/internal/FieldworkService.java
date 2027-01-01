@@ -6,6 +6,7 @@ import com.psc.core.evidence.internal.persistence.EvidencePlanStore;
 import com.psc.core.evidence.internal.persistence.FieldworkStore;
 import com.psc.core.evidence.internal.persistence.FieldworkStore.Procedure;
 import com.psc.core.evidence.internal.persistence.FieldworkStore.Row;
+import com.psc.core.evidence.internal.persistence.FieldworkStore.Standing;
 import com.psc.core.identityaccess.Members;
 import com.psc.core.shared.security.TenantContextHolder;
 import com.psc.core.shared.web.ApiException;
@@ -28,7 +29,8 @@ import org.springframework.transaction.annotation.Transactional;
 
 /**
  * Interviews that were held and things that were watched (FR-EVP-02). A record changes no result
- * and no status; the coverage counts it.
+ * and no status; the coverage counts it. As for notes, every assessor may record one: that they are
+ * qualified for the standard is checked when they sign a report off.
  */
 @Service
 @Transactional(propagation = Propagation.MANDATORY)
@@ -50,7 +52,7 @@ class FieldworkService {
     }
   }
 
-  /** {@code replacedBy} is null while the record counts. */
+  /** {@code replacedBy} and {@code withdrawnAt} are null while the record counts. */
   record FieldworkView(
       UUID fieldworkId,
       String method,
@@ -62,7 +64,9 @@ class FieldworkService {
       boolean mine,
       String createdAt,
       UUID replaces,
-      UUID replacedBy) {
+      UUID replacedBy,
+      String withdrawnAt,
+      String withdrawalReason) {
 
     FieldworkView {
       procedures = List.copyOf(procedures);
@@ -134,7 +138,9 @@ class FieldworkService {
                     r.recordedBy().equals(me),
                     r.createdAt().toInstant().toString(),
                     r.replaces(),
-                    r.replacedBy()))
+                    r.replacedBy(),
+                    r.withdrawnAt() == null ? null : r.withdrawnAt().toInstant().toString(),
+                    r.withdrawalReason()))
             .toList(),
         next);
   }
@@ -154,8 +160,8 @@ class FieldworkService {
     texts.require(f.role(), f.summary());
     Set<Procedure> planned =
         plans.entries(version.versionId()).stream()
-            .filter(e -> "planned".equals(e.state()) && e.procedureId() != null)
-            .map(e -> new Procedure(e.requirementId(), e.procedureId()))
+            .filter(e -> "planned".equals(e.state()) && e.entry().procedureId() != null)
+            .map(e -> new Procedure(e.entry().requirementId(), e.entry().procedureId()))
             .collect(Collectors.toSet());
     List<Map<String, String>> unplanned =
         f.procedures().stream()
@@ -171,9 +177,15 @@ class FieldworkService {
     if (!unplanned.isEmpty()) {
       throw ApiException.rejected("A testing procedure is not in the evidence plan", unplanned);
     }
-    if (f.replaces() != null && !store.exists(version.versionId(), f.method(), f.replaces())) {
-      throw ApiException.notFound();
+    UUID me = me();
+    if (f.replaces() != null) {
+      store
+          .find(f.replaces())
+          .filter(r -> r.versionId().equals(version.versionId()) && r.method().equals(f.method()))
+          .orElseThrow(ApiException::notFound)
+          .requireOpenFor(me);
     }
+    store.requireRoom(version.versionId(), me);
     UUID id = UUID.randomUUID();
     store.insert(
         id,
@@ -184,7 +196,7 @@ class FieldworkService {
         f.summary(),
         f.procedures(),
         f.replaces(),
-        me());
+        me);
     Map<String, String> details = new LinkedHashMap<>();
     details.put("assessmentId", assessmentId.toString());
     details.put("method", f.method());
@@ -196,6 +208,34 @@ class FieldworkService {
     audit.record(
         "recordFieldwork", AuditOutcome.SUCCESS, "fieldwork_record", id.toString(), details);
     return Map.of("fieldworkId", id.toString());
+  }
+
+  /** Also for a repeated request. */
+  VersionContext requireRecordVisible(UUID fieldworkId) {
+    return visible(store.find(fieldworkId).orElseThrow(ApiException::notFound));
+  }
+
+  /** The record stays in the list and no longer counts; what it replaced does not come back. */
+  Map<String, Object> withdraw(UUID fieldworkId, String reason) {
+    Standing record = store.find(fieldworkId).orElseThrow(ApiException::notFound);
+    VersionContext version = visible(record);
+    if (versions.lockShared(version.versionId())) {
+      throw ApiException.conflict("VERSION_IMMUTABLE", "The assessment version is closed");
+    }
+    record.requireOpenFor(me());
+    texts.require(reason);
+    store.withdraw(fieldworkId, version.versionId(), reason, me());
+    audit.record(
+        "withdrawFieldwork",
+        AuditOutcome.SUCCESS,
+        "fieldwork_record",
+        fieldworkId.toString(),
+        Map.of("assessmentId", version.assessmentId().toString(), "method", record.method()));
+    return Map.of("fieldworkId", fieldworkId.toString());
+  }
+
+  private VersionContext visible(Standing record) {
+    return EvidenceService.visible(versions.byId(record.versionId()).orElse(null));
   }
 
   private static UUID me() {

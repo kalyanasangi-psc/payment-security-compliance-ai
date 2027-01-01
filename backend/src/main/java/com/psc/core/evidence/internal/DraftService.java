@@ -28,7 +28,9 @@ import org.springframework.transaction.annotation.Transactional;
 
 /**
  * Drafts of documents that people prepare here (FR-EVP-05). A draft is never evidence: it has no
- * evidence record, nothing counts it, and its file is refused as an upload.
+ * evidence record, nothing counts it, and its file is refused as an upload: here by its checksum,
+ * and by the pipeline if the text of any file, uploaded or collected, still holds the label. Who
+ * removes the label on purpose is not recognised (TM-83).
  */
 @Service
 @Transactional(propagation = Propagation.MANDATORY)
@@ -176,6 +178,7 @@ class DraftService {
     if (d.replaces() != null && !store.exists(version.versionId(), d.kind(), d.replaces())) {
       throw ApiException.notFound();
     }
+    store.requireRoom(version.versionId(), me());
     UUID id = UUID.randomUUID();
     String sha256 = DraftFile.sha256(d.kind(), d.title(), d.content(), d.requirementIds());
     store.insert(

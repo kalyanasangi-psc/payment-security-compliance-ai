@@ -2,13 +2,15 @@
 -- documents. Only adds tables, so the earlier program runs with it.
 --
 -- fieldwork_record says that an interview was held or something was watched, and fieldwork_procedure for which testing
--- procedures. It changes no status and no result; the coverage counts it.
+-- procedures. It changes no status and no result; the coverage counts it. fieldwork_withdrawal says that a record should
+-- not have been made; it stays visible and no longer counts.
 -- draft_document holds texts that people prepare. A draft is no evidence: nothing but the refusal of an upload of the
 -- same file reads this table.
 --
 -- Enforced here, independently of the Java code:
 --   * Nothing is changed or deleted. A correction is a new row that names the one it replaces; each is replaced once, by
 --     one of the same version and the same method or kind.
+--   * Only its author corrects or withdraws an interview or observation, and only one of the two, once.
 --   * An interview or observation lies within the last two years, and names 1 to 50 testing procedures that the evidence
 --     plan of its version asks for. They are written together with it and never later.
 --   * The requirements of a draft belong to its version.
@@ -34,6 +36,7 @@ CREATE TABLE fieldwork_record (
     REFERENCES fieldwork_record (tenant_id, version_id, method, id)
 );
 CREATE INDEX fieldwork_record_list ON fieldwork_record (tenant_id, version_id, created_at DESC, id DESC);
+CREATE INDEX fieldwork_record_author ON fieldwork_record (tenant_id, recorded_by, created_at);
 
 CREATE TABLE fieldwork_procedure (
   tenant_id       uuid NOT NULL REFERENCES tenant (id),
@@ -47,6 +50,17 @@ CREATE TABLE fieldwork_procedure (
     REFERENCES requirement_status (tenant_id, version_id, requirement_id)
 );
 CREATE INDEX fieldwork_procedure_of ON fieldwork_procedure (tenant_id, version_id, requirement_id, procedure_id);
+
+CREATE TABLE fieldwork_withdrawal (
+  tenant_id     uuid NOT NULL REFERENCES tenant (id),
+  version_id    uuid NOT NULL,
+  record_id     uuid NOT NULL,
+  reason        text NOT NULL CHECK (length(reason) BETWEEN 1 AND 1000),
+  withdrawn_by  uuid NOT NULL REFERENCES app_user (id),
+  withdrawn_at  timestamptz NOT NULL DEFAULT now(),
+  CONSTRAINT fieldwork_withdrawal_once PRIMARY KEY (tenant_id, record_id),
+  FOREIGN KEY (tenant_id, version_id, record_id) REFERENCES fieldwork_record (tenant_id, version_id, id)
+);
 
 CREATE TABLE draft_document (
   id               uuid PRIMARY KEY,
@@ -70,12 +84,13 @@ CREATE TABLE draft_document (
     REFERENCES draft_document (tenant_id, version_id, kind, id)
 );
 CREATE INDEX draft_document_list ON draft_document (tenant_id, version_id, created_at DESC, id DESC);
+CREATE INDEX draft_document_author ON draft_document (tenant_id, created_by, created_at);
 CREATE INDEX draft_document_file ON draft_document (tenant_id, file_sha256);
 
 DO $$
 DECLARE t text;
 BEGIN
-  FOREACH t IN ARRAY ARRAY['fieldwork_record', 'fieldwork_procedure', 'draft_document'] LOOP
+  FOREACH t IN ARRAY ARRAY['fieldwork_record', 'fieldwork_procedure', 'fieldwork_withdrawal', 'draft_document'] LOOP
     EXECUTE format('ALTER TABLE %I ENABLE ROW LEVEL SECURITY', t);
     EXECUTE format('ALTER TABLE %I FORCE ROW LEVEL SECURITY', t);
     EXECUTE format($p$CREATE POLICY tenant_isolation ON %I
@@ -100,11 +115,43 @@ BEGIN
   IF NEW.held_on > v_today + 1 OR NEW.held_on < v_today - interval '2 years' THEN
     RAISE EXCEPTION 'psc:fieldwork_date';
   END IF;
+  IF NEW.replaces IS NOT NULL THEN
+    -- Waits for somebody who withdraws the same record right now.
+    PERFORM pg_advisory_xact_lock(hashtextextended('fieldwork:' || NEW.replaces, 0));
+    IF EXISTS (SELECT 1 FROM fieldwork_record r WHERE r.tenant_id = NEW.tenant_id AND r.id = NEW.replaces
+        AND r.recorded_by <> NEW.recorded_by) THEN
+      RAISE EXCEPTION 'psc:fieldwork_not_author';
+    END IF;
+    IF EXISTS (SELECT 1 FROM fieldwork_withdrawal w WHERE w.tenant_id = NEW.tenant_id
+        AND w.record_id = NEW.replaces) THEN
+      RAISE EXCEPTION 'psc:fieldwork_withdrawn';
+    END IF;
+  END IF;
   NEW.created_at := now();
   RETURN NEW;
 END $$;
 CREATE TRIGGER fieldwork_record_insert BEFORE INSERT ON fieldwork_record
   FOR EACH ROW EXECUTE FUNCTION check_fieldwork_record_insert();
+
+CREATE FUNCTION check_fieldwork_withdrawal_insert() RETURNS trigger LANGUAGE plpgsql
+SET search_path = psc, pg_temp AS $$
+BEGIN
+  IF NEW.withdrawn_by IS DISTINCT FROM nullif(current_setting('app.user_id', true), '')::uuid THEN
+    RAISE EXCEPTION 'psc:actor_mismatch';
+  END IF;
+  PERFORM pg_advisory_xact_lock(hashtextextended('fieldwork:' || NEW.record_id, 0));
+  IF EXISTS (SELECT 1 FROM fieldwork_record r WHERE r.tenant_id = NEW.tenant_id AND r.id = NEW.record_id
+      AND r.recorded_by <> NEW.withdrawn_by) THEN
+    RAISE EXCEPTION 'psc:fieldwork_not_author';
+  END IF;
+  IF EXISTS (SELECT 1 FROM fieldwork_record n WHERE n.tenant_id = NEW.tenant_id AND n.replaces = NEW.record_id) THEN
+    RAISE EXCEPTION 'psc:fieldwork_replaced';
+  END IF;
+  NEW.withdrawn_at := now();
+  RETURN NEW;
+END $$;
+CREATE TRIGGER fieldwork_withdrawal_insert BEFORE INSERT ON fieldwork_withdrawal
+  FOR EACH ROW EXECUTE FUNCTION check_fieldwork_withdrawal_insert();
 
 CREATE FUNCTION check_fieldwork_procedure_insert() RETURNS trigger LANGUAGE plpgsql
 SET search_path = psc, pg_temp AS $$
@@ -154,9 +201,10 @@ END $$;
 CREATE TRIGGER draft_document_insert BEFORE INSERT ON draft_document
   FOR EACH ROW EXECUTE FUNCTION check_draft_document_insert();
 
-GRANT SELECT ON fieldwork_record, fieldwork_procedure, draft_document TO psc_app;
+GRANT SELECT ON fieldwork_record, fieldwork_procedure, fieldwork_withdrawal, draft_document TO psc_app;
 GRANT INSERT (id, tenant_id, version_id, method, held_on, role, summary, recorded_by, replaces)
   ON fieldwork_record TO psc_app;
 GRANT INSERT (tenant_id, version_id, record_id, requirement_id, procedure_id) ON fieldwork_procedure TO psc_app;
+GRANT INSERT (tenant_id, version_id, record_id, reason, withdrawn_by) ON fieldwork_withdrawal TO psc_app;
 GRANT INSERT (id, tenant_id, version_id, kind, title, content, requirement_ids, file_sha256, created_by, replaces)
   ON draft_document TO psc_app;

@@ -17,6 +17,7 @@ import com.psc.core.support.OpenApiSchemas;
 import com.psc.core.support.OutsideAssessors;
 import com.psc.core.support.Passkey;
 import com.psc.core.support.ReleaseGate;
+import com.psc.core.transition.Guardrails;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
@@ -30,6 +31,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.stream.Stream;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.TestReporter;
 import org.junit.jupiter.api.io.TempDir;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
@@ -50,6 +52,8 @@ class DraftsTest extends IntegrationTest {
   private int port;
 
   @Autowired private EvidenceIntake intake;
+
+  @Autowired private Guardrails guardrails;
 
   @TempDir Path artifacts;
 
@@ -262,6 +266,13 @@ class DraftsTest extends IntegrationTest {
                 "SELECT count(*) FROM psc.evidence_record WHERE tenant_id = ?", world.tenant.id()))
         .isZero();
 
+    // A changed copy that still holds the label is found by the DLP stage in the text.
+    UUID changed = EvidenceFlow.upload(world.manager, id, "SDS-1.1");
+    String original = EvidenceFlow.toParsed(intake, changed);
+    intake.rejected(changed, EvidenceIntake.RejectionStage.DLP, "is_a_draft", original);
+    assertThat(EvidenceFlow.status(world.manager, changed).path("rejectionReason").asString())
+        .isEqualTo("is_a_draft");
+
     // Malware stays malware, and another file goes on.
     UUID infected = EvidenceFlow.upload(world.manager, id, "SDS-1.1");
     intake.received(infected, sha256, EvidenceFlow.SIZE);
@@ -397,13 +408,82 @@ class DraftsTest extends IntegrationTest {
     }
   }
 
+  @Test
+  void soManyArePossibleAndNotMore() {
+    earlier(world.manager, 50, "59 minutes");
+    refused(send(world.manager, policy()), 429, "DRAFT_LIMIT");
+    stored(world.owner, policy()); // counted for each person
+    PlannedAssessment.past(
+        "UPDATE psc.draft_document SET created_at = now() - interval '61 minutes'"
+            + " WHERE tenant_id = '"
+            + world.tenant.id()
+            + "'");
+    stored(world.manager, policy());
+    earlier(world.owner, 500 - 52, "2 hours");
+    refused(send(world.manager, policy()), 429, "DRAFT_LIMIT");
+  }
+
+  private void earlier(Actor by, int drafts, String ago) {
+    PlannedAssessment.past(
+        "INSERT INTO psc.draft_document (id, tenant_id, version_id, kind, title, content,"
+            + " requirement_ids, file_sha256, created_by, created_at) SELECT gen_random_uuid(), '"
+            + world.tenant.id()
+            + "', '"
+            + PlannedAssessment.versionId(id)
+            + "', 'policy', 't', 'c', '{}', repeat('a', 64), '"
+            + by.userId()
+            + "', now() - interval '"
+            + ago
+            + "' FROM generate_series(1, "
+            + drafts
+            + ")");
+  }
+
+  /** The longest text a person can send, made to keep the search for card data busy. */
+  @Test
+  void hostileTextIsCheckedQuickly(TestReporter reporter) {
+    guardrails.freeText("warm up");
+    long longest = 0;
+    for (String part :
+        List.of(
+            "4",
+            "4 ",
+            "4111-",
+            "4111 1111 1111 1112 ",
+            "a0 ",
+            "9F1A 5A08 ",
+            "aB3",
+            "pin of the ",
+            "pin ",
+            "password is ",
+            "password=",
+            "%2541",
+            "\\u0034",
+            "&#52;",
+            "-----BEGIN ",
+            ";4111111111111111=",
+            "\u0661\u200b",
+            "PCI ",
+            " ")) {
+      String text = part.repeat(50_000 / part.length());
+      long started = System.nanoTime();
+      guardrails.freeText(text);
+      guardrails.entries(List.of("t", text));
+      long took = (System.nanoTime() - started) / 1_000_000;
+      reporter.publishEntry("[" + part + "]", took + " ms");
+      longest = Math.max(longest, took);
+    }
+    reporter.publishEntry("longest", longest + " ms");
+    assertThat(longest).isLessThan(1000);
+  }
+
   // ---------- Who ----------
 
   @Test
   void theCustomerWritesAndWhoOpensEvidenceReads() {
     String draft = stored(world.manager, policy());
     Map<String, Boolean> writes = new LinkedHashMap<>();
-    writes.put("org_admin", true);
+    writes.put("org_admin", false); // reads no evidence, and so no drafts
     writes.put("compliance_manager", true);
     writes.put("security_manager", true);
     writes.put("product_owner", true);
@@ -433,17 +513,13 @@ class DraftsTest extends IntegrationTest {
   }
 
   @Test
-  void anOutsideAssessorReadsTheDraftsOfTheirAssessmentOnly() {
+  void membersLimitedToAssessmentsSeeNoDrafts() {
     String draft = stored(world.manager, policy());
-    String neighbour = world.createAssessment(world.manager);
     Actor guest = OutsideAssessors.guest(world, id);
-    Actor outside = OutsideAssessors.guest(world, neighbour);
-    for (String read : reads(draft).subList(0, 3)) {
-      assertThat(guest.browser().get(read).statusCode()).as(read).isEqualTo(200);
-      assertThat(outside.browser().get(read).statusCode()).as(read).isEqualTo(404);
+    // A draft describes the whole environment, as the outline it starts from.
+    for (String read : reads(draft)) {
+      assertThat(guest.browser().get(read).statusCode()).as(read).isEqualTo(403);
     }
-    // The architecture belongs to the whole environment.
-    assertThat(guest.browser().get(reads(draft).get(3)).statusCode()).isEqualTo(403);
     assertThat(send(guest, policy()).statusCode()).isEqualTo(403);
   }
 

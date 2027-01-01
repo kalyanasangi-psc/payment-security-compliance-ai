@@ -14,13 +14,18 @@ public interface EvidenceCoverage {
    * before the planning begins.
    *
    * @param requiredEvidence planned entries
-   * @param collectedEvidence those whose requirement has accepted, current evidence
+   * @param collectedEvidence those with accepted, current evidence for their own definition: it
+   *     answers a request for the definition, a person recorded answers of the definition about it,
+   *     or it was accepted for the definition from a linked assessment. Evidence without such a
+   *     link, and an entry without a definition, do not count. Nor does evidence older than the
+   *     validity that the entry states
    * @param validatedEvidence collected ones whose requirement has sufficient evidence
    * @param requiredTests requirements that need a security test
    * @param completedTests those with every test done
    * @param blockedTests those with a test that cannot be done
    * @param requiredInterviews planned testing procedures that the catalogue wants an interview for
-   * @param heldInterviews those with a recorded interview
+   * @param heldInterviews those with a recorded interview that was neither replaced nor withdrawn
+   *     and is not older than the validity that the plan states
    * @param requiredObservations the same for an observation
    * @param madeObservations those with a recorded observation
    * @param requiredSpecialistReviews planned entries that a person has to review

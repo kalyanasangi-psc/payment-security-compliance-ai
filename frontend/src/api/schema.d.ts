@@ -1197,7 +1197,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** @description Creates an upload record that pins the tenant (from the session), the assessment and its current version server-side, and returns a presigned POST to the quarantine bucket with a size policy and a server-generated key (ADR-0010 rev 3 and amendment 2). The assessment must be visible to the caller (404 otherwise) and its current version open (409 when closed); every requirementId must be assessed in the version's pinned pack version (422 UNKNOWN_REQUIREMENT). The file name is stored after log-scrubbing DLP rules and dropped if the content is rejected. The idempotency record keeps only the upload id: a replay with the same Idempotency-Key returns a fresh presigned POST during the first 15 minutes while the upload still awaits its file, and 409 UPLOAD_NOT_AWAITING after that, or once the file has arrived or the upload has ended. 429 TOO_MANY_UPLOADS while 20 uploads of the caller await their file. A draft that was prepared on the platform is no evidence: 409 IS_A_DRAFT when sha256 is that of its file, and otherwise the upload is rejected with the reason is_a_draft once the file has arrived. */
+        /** @description Creates an upload record that pins the tenant (from the session), the assessment and its current version server-side, and returns a presigned POST to the quarantine bucket with a size policy and a server-generated key (ADR-0010 rev 3 and amendment 2). The assessment must be visible to the caller (404 otherwise) and its current version open (409 when closed); every requirementId must be assessed in the version's pinned pack version (422 UNKNOWN_REQUIREMENT). The file name is stored after log-scrubbing DLP rules and dropped if the content is rejected. The idempotency record keeps only the upload id: a replay with the same Idempotency-Key returns a fresh presigned POST during the first 15 minutes while the upload still awaits its file, and 409 UPLOAD_NOT_AWAITING after that, or once the file has arrived or the upload has ended. 429 TOO_MANY_UPLOADS while 20 uploads of the caller await their file. A draft that was prepared on the platform is no evidence: 409 IS_A_DRAFT when sha256 is that of its file. Otherwise the upload is rejected with the reason is_a_draft once the file has arrived, also when the file was changed or saved in another format, as long as its text holds the label "Draft — not evidence". That is checked for collected files too. A draft whose label somebody removed on purpose is not recognised. */
         post: operations["createUpload"];
         delete?: never;
         options?: never;
@@ -1463,7 +1463,7 @@ export interface paths {
             };
             cookie?: never;
         };
-        /** @description The evidence plan of the current version in the order of the catalogue (FR-EVP-01/02): one entry per requirement, testing procedure and evidence definition of the pinned pack version, made by fixed rules when the planning begins. It follows applicability: approving "not applicable" cancels entries, a later change restores them. A member whose only role is evidence contributor gets the entries they own. */
+        /** @description The evidence plan of the current version in the order of the catalogue (FR-EVP-01/02): one entry per requirement, testing procedure and evidence definition of the pinned pack version, made by fixed rules when the planning begins. It follows applicability: approving "not applicable" cancels entries, a later change restores them. A member whose only role is evidence contributor gets the entries they own. Not for members limited to single assessments, because it names people and components of the company; the testing procedures are in getRequirement. */
         get: operations["listEvidencePlan"];
         put?: never;
         post?: never;
@@ -1482,11 +1482,30 @@ export interface paths {
             };
             cookie?: never;
         };
-        /** @description Interviews that were held and things that were watched for the current version, newest first, with the records that were replaced. The texts are untrusted plain text. */
+        /** @description Interviews that were held and things that were watched for the current version, newest first, with the records that were replaced or withdrawn. The texts are untrusted plain text. */
         get: operations["listFieldwork"];
         put?: never;
-        /** @description Records an interview or an observation for testing procedures of the evidence plan (FR-EVP-02). Only assessors record one. It changes no result and no status, and it is no evidence; only the coverage counts it. Records are never changed or removed: a correction is a new record that names the one it replaces, of the same version and method (404 otherwise, 409 ALREADY_REPLACED if another one took its place). */
+        /** @description Records an interview or an observation for testing procedures of the evidence plan (FR-EVP-02). Only assessors record one. As for notes, a qualification for the standard is not asked for here; it is checked at the sign-off. It changes no result and no status, and it is no evidence; only the coverage counts it. Records are never changed or removed: a correction is a new record that names the one it replaces, of the same version and method (404 otherwise). Only the author of a record corrects it (403), and once: 409 ALREADY_REPLACED, or ALREADY_WITHDRAWN. 429 FIELDWORK_LIMIT after 100 records of a person in an hour, or 2000 in an assessment version. */
         post: operations["recordFieldwork"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/fieldwork/{fieldworkId}/withdrawal": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                fieldworkId: components["parameters"]["FieldworkId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Says that an interview or observation should not have been recorded. It stays in the list with the reason and no longer counts; a record that it had replaced does not count again. Only its author withdraws a record (403), once (409 ALREADY_WITHDRAWN), not after a correction took its place (409 ALREADY_REPLACED) and not in a closed version (409 VERSION_IMMUTABLE). */
+        post: operations["withdrawFieldwork"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1502,10 +1521,10 @@ export interface paths {
             };
             cookie?: never;
         };
-        /** @description Drafts of documents for the current version, newest first, without their text and with those that were replaced. */
+        /** @description Drafts of documents for the current version, newest first, without their text and with those that were replaced. Not for members limited to single assessments, like the outline: a draft describes the whole environment. */
         get: operations["listDrafts"];
         put?: never;
-        /** @description Stores a draft of a document (FR-EVP-05). A draft is never evidence: nothing counts it, and its file is refused as an upload. Drafts are never changed or removed: a new one names the one it replaces, of the same version and kind (404 otherwise, 409 ALREADY_REPLACED if another one took its place). */
+        /** @description Stores a draft of a document (FR-EVP-05). A draft is never evidence: nothing counts it, and its file is refused as an upload, as is every file whose text still holds its label. A label removed on purpose is not recognised. Not for organisation administrators, who do not read evidence or drafts either. Drafts are never changed or removed: a new one names the one it replaces, of the same version and kind (404 otherwise, 409 ALREADY_REPLACED if another one took its place). 429 DRAFT_LIMIT after 50 drafts of a person in an hour, or 500 in an assessment version. */
         post: operations["createDraft"];
         delete?: never;
         options?: never;
@@ -1541,7 +1560,7 @@ export interface paths {
             };
             cookie?: never;
         };
-        /** @description A draft with its text, which is untrusted. */
+        /** @description A draft with its text, which is untrusted. Not for members limited to single assessments. */
         get: operations["getDraft"];
         put?: never;
         post?: never;
@@ -1560,7 +1579,7 @@ export interface paths {
             };
             cookie?: never;
         };
-        /** @description The draft as a Markdown file to download. Its first and last line are the label "Draft — not evidence". Every download is audited. An upload of this file is refused (409 IS_A_DRAFT). */
+        /** @description The draft as a Markdown file to download. Its first and last line are the label "Draft — not evidence". Every download is audited. An upload of this file is refused (409 IS_A_DRAFT), and one of a changed copy is rejected while its text holds the label. Not for members limited to single assessments. */
         get: operations["getDraftFile"];
         put?: never;
         post?: never;
@@ -3201,7 +3220,7 @@ export interface components {
             items: components["schemas"]["AssessmentSummary"][];
             nextCursor?: string | null;
         };
-        /** @description The counters of FR-COV-02, counted in the database. Null means not known yet, which is not the same as 0: what is needed is determined when the planning begins. Entries cancelled by an approved "not applicable" do not count. */
+        /** @description The counters of FR-COV-02, counted in the database. Null means not known yet, which is not the same as 0: what is needed is determined when the planning begins. Entries cancelled by an approved "not applicable" do not count. Where a planned entry states for how many days evidence is valid, older evidence, interviews and observations do not count; without that statement nothing expires. Of several entries of a procedure the shortest one decides about interviews and observations. In a closed version nothing expires any more. */
         Coverage: {
             totalRequirements: number;
             applicable: number;
@@ -3211,7 +3230,7 @@ export interface components {
             unassessed: number;
             /** @description Planned entries of the evidence plan */
             requiredEvidence: number | null;
-            /** @description Those whose requirement has accepted and current evidence that is no AI draft */
+            /** @description Those with accepted and current evidence for their own definition that is no AI draft: it answers a request for the definition, an assessor recorded answers of the definition about it, or it was accepted for the definition from a linked assessment. Evidence that is only known to belong to the requirement does not count, such as a file uploaded without a request, a collected file or the result of a security test, until such answers are recorded. An entry without a definition is never counted. The age is the recorded day of the evidence, otherwise the day its checks passed */
             collectedEvidence: number | null;
             /** @description Collected ones whose requirement has sufficient evidence */
             validatedEvidence: number | null;
@@ -3223,11 +3242,11 @@ export interface components {
             blockedTests: number | null;
             /** @description Planned testing procedures that the catalogue wants an interview for */
             requiredInterviews: number | null;
-            /** @description Those with a recorded interview that was not replaced */
+            /** @description Those with a recorded interview that was neither replaced nor withdrawn, and is not too old */
             heldInterviews: number | null;
             /** @description Planned testing procedures that the catalogue wants an observation for */
             requiredObservations: number | null;
-            /** @description Those with a recorded observation that was not replaced */
+            /** @description Those with a recorded observation that was neither replaced nor withdrawn, and is not too old */
             madeObservations: number | null;
             /** @description Planned entries that a person has to review */
             requiredSpecialistReviews: number | null;
@@ -3707,9 +3726,16 @@ export interface components {
                 replaces: string | null;
                 /**
                  * Format: uuid
-                 * @description Null while the record counts
+                 * @description A replaced record does not count
                  */
                 replacedBy: string | null;
+                /**
+                 * Format: date-time
+                 * @description A withdrawn record does not count
+                 */
+                withdrawnAt: string | null;
+                /** @description Untrusted plain text */
+                withdrawalReason: string | null;
             }[];
             nextCursor: string | null;
         };
@@ -5419,6 +5445,7 @@ export interface components {
         EvidenceId: string;
         LinkedAssessmentId: string;
         SharedEvidenceId: string;
+        FieldworkId: string;
         DraftId: string;
         EvidencePlanEntryId: string;
         EvidenceRequestId: string;
@@ -8306,6 +8333,46 @@ export interface operations {
             404: components["responses"]["NotFound"];
             409: components["responses"]["Conflict"];
             422: components["responses"]["GuardrailRejected"];
+            429: components["responses"]["TooManyRequests"];
+        };
+    };
+    withdrawFieldwork: {
+        parameters: {
+            query?: never;
+            header: {
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+                "X-CSRF-Token": components["parameters"]["CsrfToken"];
+            };
+            path: {
+                fieldworkId: components["parameters"]["FieldworkId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    reason: string;
+                };
+            };
+        };
+        responses: {
+            /** @description Withdrawn */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** Format: uuid */
+                        fieldworkId: string;
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["GuardrailRejected"];
         };
     };
     listDrafts: {
@@ -8383,6 +8450,7 @@ export interface operations {
             404: components["responses"]["NotFound"];
             409: components["responses"]["Conflict"];
             422: components["responses"]["GuardrailRejected"];
+            429: components["responses"]["TooManyRequests"];
         };
     };
     getDraftOutline: {

@@ -245,7 +245,11 @@ class SchemaGuardTest extends IntegrationTest {
   @Test
   void appRoleOnlyAddsFieldworkAndDrafts() throws Exception {
     for (String table :
-        List.of("psc.fieldwork_record", "psc.fieldwork_procedure", "psc.draft_document")) {
+        List.of(
+            "psc.fieldwork_record",
+            "psc.fieldwork_procedure",
+            "psc.fieldwork_withdrawal",
+            "psc.draft_document")) {
       assertThat(
               Fixtures.text(
                   "SELECT (has_any_column_privilege('psc_app', ?::regclass, 'UPDATE')"
@@ -264,6 +268,11 @@ class SchemaGuardTest extends IntegrationTest {
           .as(table)
           .isEqualTo("false");
     }
+    assertThat(
+            Fixtures.text(
+                "SELECT has_column_privilege('psc_app', 'psc.fieldwork_withdrawal', 'withdrawn_at',"
+                    + " 'INSERT')::text"))
+        .isEqualTo("false");
   }
 
   /** FR-EVP-05: no function, view or policy of the database reads the drafts. */

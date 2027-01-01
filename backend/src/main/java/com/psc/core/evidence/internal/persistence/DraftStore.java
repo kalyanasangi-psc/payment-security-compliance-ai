@@ -36,6 +36,9 @@ public class DraftStore {
 
   public record Draft(UUID versionId, Head head, String content) {}
 
+  /** Each has up to 50,000 characters. */
+  private static final WriteLimits LIMITS = new WriteLimits("DRAFT_LIMIT", 50, 500);
+
   private static final String HEAD =
       "SELECT d.id, d.kind, d.title, d.requirement_ids, d.created_by, d.created_at, d.replaces,"
           + " n.id AS replaced_by";
@@ -92,6 +95,16 @@ public class DraftStore {
         .param("h", sha256)
         .query(Boolean.class)
         .single();
+  }
+
+  public void requireRoom(UUID versionId, UUID by) {
+    LIMITS.require(
+        jdbc,
+        "SELECT (SELECT count(*) FROM draft_document WHERE created_by = :u"
+            + "   AND created_at > now() - interval '1 hour') AS last_hour,"
+            + " (SELECT count(*) FROM draft_document WHERE version_id = :v) AS of_version",
+        by,
+        versionId);
   }
 
   /** The architecture version the assessment version rests on (V46). */

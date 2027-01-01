@@ -1539,7 +1539,9 @@ paths:
         minutes while the upload still awaits its file, and 409 UPLOAD_NOT_AWAITING after that, or once the
         file has arrived or the upload has ended. 429 TOO_MANY_UPLOADS while 20 uploads of the caller await
         their file. A draft that was prepared on the platform is no evidence: 409 IS_A_DRAFT when sha256 is that of its
-        file, and otherwise the upload is rejected with the reason is_a_draft once the file has arrived.
+        file. Otherwise the upload is rejected with the reason is_a_draft once the file has arrived, also when the file was
+        changed or saved in another format, as long as its text holds the label "Draft — not evidence". That is checked
+        for collected files too. A draft whose label somebody removed on purpose is not recognised.
       parameters: [ { $ref: '#/components/parameters/IdempotencyKey' } , { $ref: '#/components/parameters/CsrfToken' } ]
       requestBody:
         required: true
@@ -1921,7 +1923,8 @@ paths:
         The evidence plan of the current version in the order of the catalogue (FR-EVP-01/02): one entry per requirement,
         testing procedure and evidence definition of the pinned pack version, made by fixed rules when the planning begins.
         It follows applicability: approving "not applicable" cancels entries, a later change restores them. A member whose
-        only role is evidence contributor gets the entries they own.
+        only role is evidence contributor gets the entries they own. Not for members limited to single assessments, because
+        it names people and components of the company; the testing procedures are in getRequirement.
       parameters:
         - { $ref: '#/components/parameters/Limit' }
         - { $ref: '#/components/parameters/Cursor' }
@@ -1942,7 +1945,7 @@ paths:
       x-authz: { action: listFieldwork, resource: assessments, listener: customer, scope: active-tenant + membership scope, stepUp: false, sod: 'none' }
       description: >-
         Interviews that were held and things that were watched for the current version, newest first, with the records
-        that were replaced. The texts are untrusted plain text.
+        that were replaced or withdrawn. The texts are untrusted plain text.
       parameters:
         - { name: requirementId, in: query, required: false, schema: { type: string, maxLength: 128 } }
         - { $ref: '#/components/parameters/Limit' }
@@ -1957,9 +1960,11 @@ paths:
       x-authz: { action: recordFieldwork, resource: assessments, listener: customer, scope: active-tenant + membership scope, stepUp: false, sod: 'none' }
       description: >-
         Records an interview or an observation for testing procedures of the evidence plan (FR-EVP-02). Only assessors
-        record one. It changes no result and no status, and it is no evidence; only the coverage counts it. Records are
-        never changed or removed: a correction is a new record that names the one it replaces, of the same version and
-        method (404 otherwise, 409 ALREADY_REPLACED if another one took its place).
+        record one. As for notes, a qualification for the standard is not asked for here; it is checked at the sign-off.
+        It changes no result and no status, and it is no evidence; only the coverage counts it. Records are never changed
+        or removed: a correction is a new record that names the one it replaces, of the same version and method (404
+        otherwise). Only the author of a record corrects it (403), and once: 409 ALREADY_REPLACED, or ALREADY_WITHDRAWN.
+        429 FIELDWORK_LIMIT after 100 records of a person in an hour, or 2000 in an assessment version.
       parameters: [ { $ref: '#/components/parameters/IdempotencyKey' }, { $ref: '#/components/parameters/CsrfToken' } ]
       requestBody:
         required: true
@@ -1996,13 +2001,53 @@ paths:
         '404': { $ref: '#/components/responses/NotFound' }
         '409': { $ref: '#/components/responses/Conflict' }
         '422': { $ref: '#/components/responses/GuardrailRejected' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+  /fieldwork/{fieldworkId}/withdrawal:
+    parameters: [ { $ref: '#/components/parameters/FieldworkId' } ]
+    post:
+      tags: [evidence]
+      operationId: withdrawFieldwork
+      x-authz: { action: withdrawFieldwork, resource: assessments, listener: customer, scope: active-tenant + membership scope, stepUp: false, sod: 'none' }
+      description: >-
+        Says that an interview or observation should not have been recorded. It stays in the list with the reason and no
+        longer counts; a record that it had replaced does not count again. Only its author withdraws a record (403), once
+        (409 ALREADY_WITHDRAWN), not after a correction took its place (409 ALREADY_REPLACED) and not in a closed version
+        (409 VERSION_IMMUTABLE).
+      parameters: [ { $ref: '#/components/parameters/IdempotencyKey' }, { $ref: '#/components/parameters/CsrfToken' } ]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [reason]
+              properties:
+                reason: { type: string, minLength: 1, maxLength: 1000 }
+              additionalProperties: false
+      responses:
+        '200':
+          description: Withdrawn
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [fieldworkId]
+                properties:
+                  fieldworkId: { type: string, format: uuid }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/GuardrailRejected' }
   /assessments/{assessmentId}/drafts:
     parameters: [ { $ref: '#/components/parameters/AssessmentId' } ]
     get:
       tags: [evidence]
       operationId: listDrafts
       x-authz: { action: listDrafts, resource: assessments, listener: customer, scope: active-tenant + membership scope, stepUp: false, sod: 'none' }
-      description: Drafts of documents for the current version, newest first, without their text and with those that were replaced.
+      description: >-
+        Drafts of documents for the current version, newest first, without their text and with those that were replaced.
+        Not for members limited to single assessments, like the outline: a draft describes the whole environment.
       parameters:
         - { $ref: '#/components/parameters/Limit' }
         - { $ref: '#/components/parameters/Cursor' }
@@ -2016,8 +2061,10 @@ paths:
       x-authz: { action: createDraft, resource: assessments, listener: customer, scope: active-tenant + membership scope, stepUp: false, sod: 'none' }
       description: >-
         Stores a draft of a document (FR-EVP-05). A draft is never evidence: nothing counts it, and its file is refused as
-        an upload. Drafts are never changed or removed: a new one names the one it replaces, of the same version and kind
-        (404 otherwise, 409 ALREADY_REPLACED if another one took its place).
+        an upload, as is every file whose text still holds its label. A label removed on purpose is not recognised. Not for
+        organisation administrators, who do not read evidence or drafts either. Drafts are never changed or removed: a new
+        one names the one it replaces, of the same version and kind (404 otherwise, 409 ALREADY_REPLACED if another one
+        took its place). 429 DRAFT_LIMIT after 50 drafts of a person in an hour, or 500 in an assessment version.
       parameters: [ { $ref: '#/components/parameters/IdempotencyKey' }, { $ref: '#/components/parameters/CsrfToken' } ]
       requestBody:
         required: true
@@ -2052,6 +2099,7 @@ paths:
         '404': { $ref: '#/components/responses/NotFound' }
         '409': { $ref: '#/components/responses/Conflict' }
         '422': { $ref: '#/components/responses/GuardrailRejected' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
   /assessments/{assessmentId}/draft-outline:
     parameters: [ { $ref: '#/components/parameters/AssessmentId' } ]
     get:
@@ -2076,7 +2124,7 @@ paths:
       tags: [evidence]
       operationId: getDraft
       x-authz: { action: getDraft, resource: drafts, listener: customer, scope: active-tenant + membership scope, stepUp: false, sod: 'none' }
-      description: A draft with its text, which is untrusted.
+      description: A draft with its text, which is untrusted. Not for members limited to single assessments.
       responses:
         '200': { description: The draft, content: { application/json: { schema: { $ref: '#/components/schemas/Draft' } } } }
         '403': { $ref: '#/components/responses/Forbidden' }
@@ -2089,7 +2137,8 @@ paths:
       x-authz: { action: getDraftFile, resource: drafts, listener: customer, scope: active-tenant + membership scope, stepUp: false, sod: 'none' }
       description: >-
         The draft as a Markdown file to download. Its first and last line are the label "Draft — not evidence". Every
-        download is audited. An upload of this file is refused (409 IS_A_DRAFT).
+        download is audited. An upload of this file is refused (409 IS_A_DRAFT), and one of a changed copy is rejected
+        while its text holds the label. Not for members limited to single assessments.
       responses:
         '200':
           description: The file
@@ -3914,6 +3963,7 @@ components:
     EvidenceId: { name: evidenceId, in: path, required: true, schema: { type: string, format: uuid } }
     LinkedAssessmentId: { name: linkedAssessmentId, in: path, required: true, schema: { type: string, format: uuid } }
     SharedEvidenceId: { name: sharedEvidenceId, in: path, required: true, schema: { type: string, format: uuid } }
+    FieldworkId: { name: fieldworkId, in: path, required: true, schema: { type: string, format: uuid } }
     DraftId: { name: draftId, in: path, required: true, schema: { type: string, format: uuid } }
     EvidencePlanEntryId: { name: evidencePlanEntryId, in: path, required: true, schema: { type: string, format: uuid } }
     EvidenceRequestId: { name: evidenceRequestId, in: path, required: true, schema: { type: string, format: uuid } }
@@ -4251,6 +4301,9 @@ components:
       description: >-
         The counters of FR-COV-02, counted in the database. Null means not known yet, which is not the same as 0: what
         is needed is determined when the planning begins. Entries cancelled by an approved "not applicable" do not count.
+        Where a planned entry states for how many days evidence is valid, older evidence, interviews and observations do
+        not count; without that statement nothing expires. Of several entries of a procedure the shortest one decides
+        about interviews and observations. In a closed version nothing expires any more.
       required: [totalRequirements, applicable, notApplicable, conditionallyApplicable, undetermined, unassessed, requiredEvidence, collectedEvidence, validatedEvidence, requiredTests, completedTests, blockedTests, requiredInterviews, heldInterviews, requiredObservations, madeObservations, requiredSpecialistReviews, requiredAssessorApprovals, outstandingGaps, label]
       properties:
         totalRequirements: { type: integer }
@@ -4260,15 +4313,15 @@ components:
         undetermined: { type: integer }
         unassessed: { type: integer }
         requiredEvidence: { type: [integer, 'null'], description: Planned entries of the evidence plan }
-        collectedEvidence: { type: [integer, 'null'], description: Those whose requirement has accepted and current evidence that is no AI draft }
+        collectedEvidence: { type: [integer, 'null'], description: 'Those with accepted and current evidence for their own definition that is no AI draft: it answers a request for the definition, an assessor recorded answers of the definition about it, or it was accepted for the definition from a linked assessment. Evidence that is only known to belong to the requirement does not count, such as a file uploaded without a request, a collected file or the result of a security test, until such answers are recorded. An entry without a definition is never counted. The age is the recorded day of the evidence, otherwise the day its checks passed' }
         validatedEvidence: { type: [integer, 'null'], description: Collected ones whose requirement has sufficient evidence }
         requiredTests: { type: [integer, 'null'], description: Requirements that need a security test }
         completedTests: { type: [integer, 'null'], description: Those with every test done }
         blockedTests: { type: [integer, 'null'], description: Those with a test that cannot be done }
         requiredInterviews: { type: [integer, 'null'], description: Planned testing procedures that the catalogue wants an interview for }
-        heldInterviews: { type: [integer, 'null'], description: Those with a recorded interview that was not replaced }
+        heldInterviews: { type: [integer, 'null'], description: 'Those with a recorded interview that was neither replaced nor withdrawn, and is not too old' }
         requiredObservations: { type: [integer, 'null'], description: Planned testing procedures that the catalogue wants an observation for }
-        madeObservations: { type: [integer, 'null'], description: Those with a recorded observation that was not replaced }
+        madeObservations: { type: [integer, 'null'], description: 'Those with a recorded observation that was neither replaced nor withdrawn, and is not too old' }
         requiredSpecialistReviews: { type: [integer, 'null'], description: Planned entries that a person has to review }
         requiredAssessorApprovals: { type: integer, description: Open review tasks }
         outstandingGaps: { type: integer }
@@ -4797,7 +4850,7 @@ components:
           type: array
           items:
             type: object
-            required: [fieldworkId, method, heldOn, role, summary, procedures, recordedBy, mine, createdAt, replaces, replacedBy]
+            required: [fieldworkId, method, heldOn, role, summary, procedures, recordedBy, mine, createdAt, replaces, replacedBy, withdrawnAt, withdrawalReason]
             properties:
               fieldworkId: { type: string, format: uuid }
               method: { $ref: '#/components/schemas/FieldworkMethod' }
@@ -4809,7 +4862,9 @@ components:
               mine: { type: boolean }
               createdAt: { type: string, format: date-time }
               replaces: { type: [string, 'null'], format: uuid }
-              replacedBy: { type: [string, 'null'], format: uuid, description: Null while the record counts }
+              replacedBy: { type: [string, 'null'], format: uuid, description: A replaced record does not count }
+              withdrawnAt: { type: [string, 'null'], format: date-time, description: A withdrawn record does not count }
+              withdrawalReason: { type: [string, 'null'], description: Untrusted plain text }
             additionalProperties: false
         nextCursor: { type: [string, 'null'] }
       additionalProperties: false

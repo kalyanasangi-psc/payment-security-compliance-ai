@@ -6,6 +6,7 @@ import java.sql.Types;
 import java.time.LocalDate;
 import java.time.OffsetDateTime;
 import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
 import org.springframework.stereotype.Component;
 import tools.jackson.core.type.TypeReference;
@@ -29,12 +30,37 @@ public class FieldworkStore {
       UUID recordedBy,
       OffsetDateTime createdAt,
       UUID replaces,
-      UUID replacedBy) {
+      UUID replacedBy,
+      OffsetDateTime withdrawnAt,
+      String withdrawalReason) {
 
     public Row {
       procedures = List.copyOf(procedures);
     }
   }
+
+  /** What decides whether a record may still be corrected or withdrawn. */
+  public record Standing(
+      UUID versionId, String method, UUID recordedBy, boolean replaced, boolean withdrawn) {
+
+    /** Refuses whoever did not record it, and a second correction or withdrawal. */
+    public void requireOpenFor(UUID person) {
+      if (!recordedBy.equals(person)) {
+        throw Replacements.notAuthor();
+      }
+      if (withdrawn) {
+        throw Replacements.alreadyWithdrawn();
+      }
+      if (replaced) {
+        throw Replacements.replaced();
+      }
+    }
+  }
+
+  static final String WITHDRAWN_ONCE = "fieldwork_withdrawal_once";
+
+  /** As many as notes of assessors in an hour; a version has far fewer testing procedures. */
+  private static final WriteLimits LIMITS = new WriteLimits("FIELDWORK_LIMIT", 100, 2000);
 
   private static final TypeReference<List<Procedure>> PROCEDURES = new TypeReference<>() {};
 
@@ -51,13 +77,15 @@ public class FieldworkStore {
       UUID versionId, String requirementId, OffsetDateTime beforeTime, UUID beforeId, int limit) {
     return jdbc.sql(
             "SELECT r.id, r.method, r.held_on, r.role, r.summary, r.recorded_by, r.created_at,"
-                + " r.replaces, n.id AS replaced_by,"
+                + " r.replaces, n.id AS replaced_by, w.withdrawn_at, w.reason,"
                 + " (SELECT jsonb_agg(jsonb_build_object('requirementId', p.requirement_id,"
                 + "     'procedureId', p.procedure_id) ORDER BY p.requirement_id, p.procedure_id)"
                 + "   FROM fieldwork_procedure p WHERE p.tenant_id = r.tenant_id"
                 + "   AND p.record_id = r.id)::text AS procedures"
                 + " FROM fieldwork_record r LEFT JOIN fieldwork_record n"
                 + "   ON n.tenant_id = r.tenant_id AND n.replaces = r.id"
+                + " LEFT JOIN fieldwork_withdrawal w"
+                + "   ON w.tenant_id = r.tenant_id AND w.record_id = r.id"
                 + " WHERE r.version_id = :v AND (CAST(:r AS text) IS NULL OR EXISTS (SELECT 1"
                 + "   FROM fieldwork_procedure p WHERE p.tenant_id = r.tenant_id"
                 + "   AND p.record_id = r.id AND p.requirement_id = :r))"
@@ -80,20 +108,54 @@ public class FieldworkStore {
                 rs.getObject("recorded_by", UUID.class),
                 rs.getObject("created_at", OffsetDateTime.class),
                 rs.getObject("replaces", UUID.class),
-                rs.getObject("replaced_by", UUID.class)))
+                rs.getObject("replaced_by", UUID.class),
+                rs.getObject("withdrawn_at", OffsetDateTime.class),
+                rs.getString("reason")))
         .list();
   }
 
-  /** Whether the version has such a record; that it was not replaced is checked when writing. */
-  public boolean exists(UUID versionId, String method, UUID id) {
+  public Optional<Standing> find(UUID id) {
     return jdbc.sql(
-            "SELECT EXISTS (SELECT 1 FROM fieldwork_record WHERE version_id = :v AND method = :m"
-                + " AND id = :id)")
-        .param("v", versionId)
-        .param("m", method)
+            "SELECT r.version_id, r.method, r.recorded_by,"
+                + " EXISTS (SELECT 1 FROM fieldwork_record n WHERE n.tenant_id = r.tenant_id"
+                + "   AND n.replaces = r.id) AS replaced,"
+                + " EXISTS (SELECT 1 FROM fieldwork_withdrawal w WHERE w.tenant_id = r.tenant_id"
+                + "   AND w.record_id = r.id) AS withdrawn"
+                + " FROM fieldwork_record r WHERE r.id = :id")
         .param("id", id)
-        .query(Boolean.class)
-        .single();
+        .query((rs, n) ->
+            new Standing(
+                rs.getObject("version_id", UUID.class),
+                rs.getString("method"),
+                rs.getObject("recorded_by", UUID.class),
+                rs.getBoolean("replaced"),
+                rs.getBoolean("withdrawn")))
+        .optional();
+  }
+
+  public void requireRoom(UUID versionId, UUID by) {
+    LIMITS.require(
+        jdbc,
+        "SELECT (SELECT count(*) FROM fieldwork_record WHERE recorded_by = :u"
+            + "   AND created_at > now() - interval '1 hour') AS last_hour,"
+            + " (SELECT count(*) FROM fieldwork_record WHERE version_id = :v) AS of_version",
+        by,
+        versionId);
+  }
+
+  public void withdraw(UUID id, UUID versionId, String reason, UUID by) {
+    Replacements.guarded(
+        WITHDRAWN_ONCE,
+        () ->
+            jdbc.sql(
+                    "INSERT INTO fieldwork_withdrawal (tenant_id, version_id, record_id, reason,"
+                        + " withdrawn_by) VALUES (:t, :v, :id, :r, :by)")
+                .param("t", TenantContextHolder.require().tenantId())
+                .param("v", versionId)
+                .param("id", id)
+                .param("r", reason)
+                .param("by", by)
+                .update());
   }
 
   public void insert(

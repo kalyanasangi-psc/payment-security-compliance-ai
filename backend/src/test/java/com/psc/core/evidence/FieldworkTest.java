@@ -20,6 +20,7 @@ import java.nio.file.Path;
 import java.time.LocalDate;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -91,6 +92,13 @@ class FieldworkTest extends IntegrationTest {
     return answer.path("fieldworkId").asString();
   }
 
+  private static HttpResponse<String> withdraw(Actor by, String record, String reason) {
+    return by.browser()
+        .post(
+            "/api/v1/fieldwork/" + record + "/withdrawal",
+            Passkey.json().writeValueAsString(Collections.singletonMap("reason", reason)));
+  }
+
   private JsonNode page(Actor by, String query) {
     JsonNode page = ok(by.browser().get(path() + query));
     OpenApiSchemas.assertValid("FieldworkPage", page);
@@ -135,6 +143,7 @@ class FieldworkTest extends IntegrationTest {
     assertThat(one.path("recordedBy").asString()).contains("@");
     assertThat(one.path("replaces").isNull()).isTrue();
     assertThat(one.path("replacedBy").isNull()).isTrue();
+    assertThat(one.path("withdrawnAt").isNull()).isTrue();
     JsonNode other = page.path("items").get(0);
     assertThat(other.path("mine").asBoolean()).isFalse();
     // Named twice, it is one procedure.
@@ -251,7 +260,13 @@ class FieldworkTest extends IntegrationTest {
     halves.put("summary", "1111 1111");
     refused(send(world.assessor, halves), 422, "TEXT_PROHIBITED_DATA");
     assertThat(stored()).isZero();
-    PlannedAssessment.noCardDataStored(world, "audit_event", "idempotency_key");
+    String record = recorded(world.assessor, interview());
+    HttpResponse<String> reason = withdraw(world.assessor, record, "It was " + CARD);
+    refused(reason, 422, "TEXT_PROHIBITED_DATA");
+    assertThat(reason.body()).doesNotContain("1111");
+    assertThat(page(world.assessor, "").path("items").get(0).path("withdrawnAt").isNull()).isTrue();
+    PlannedAssessment.noCardDataStored(
+        world, "audit_event", "idempotency_key", "fieldwork_withdrawal");
   }
 
   @Test
@@ -260,7 +275,9 @@ class FieldworkTest extends IntegrationTest {
     String first = recorded(world.assessor, interview());
     Map<String, Object> correction = with("summary", "The last time was in autumn.");
     correction.put("replaces", first);
-    String second = recorded(world.assessor2, correction);
+    // Nobody else rewrites what an assessor wrote.
+    refused(send(world.assessor2, correction), 403, "FORBIDDEN");
+    String second = recorded(world.assessor, correction);
     JsonNode page = page(world.assessor, "");
     assertThat(ids(page)).containsExactly(second, first);
     assertThat(page.path("items").get(0).path("replaces").asString()).isEqualTo(first);
@@ -282,7 +299,7 @@ class FieldworkTest extends IntegrationTest {
       String first = recorded(world.assessor, interview());
       Map<String, Object> correction = with("replaces", first);
       List<CompletableFuture<HttpResponse<String>>> both =
-          Stream.of(world.assessor, world.assessor2)
+          Stream.of(world.assessor, world.assessor)
               .map(a -> CompletableFuture.supplyAsync(() -> send(a, correction)))
               .toList();
       List<HttpResponse<String>> answers = both.stream().map(CompletableFuture::join).toList();
@@ -295,8 +312,88 @@ class FieldworkTest extends IntegrationTest {
   }
 
   @Test
+  void aRecordIsWithdrawnOnceByItsAuthor() {
+    PlannedAssessment.toPlanning(world, id);
+    String before = recorded(world.assessor, interview());
+    String wrong = recorded(world.assessor, with("replaces", before));
+    refused(withdraw(world.assessor, before, "Wrong day"), 409, "ALREADY_REPLACED");
+    refused(withdraw(world.assessor2, wrong, "Wrong day"), 403, "FORBIDDEN");
+    for (String reason : Arrays.asList(null, "", " ", "\u200b", "a\u0000b", "x".repeat(1001))) {
+      refused(withdraw(world.assessor, wrong, reason), 400, "INVALID_REQUEST");
+    }
+    UUID key = UUID.randomUUID();
+    String path = "/api/v1/fieldwork/" + wrong + "/withdrawal";
+    String body = "{\"reason\":\"It was another company.\"}";
+    JsonNode answer = ok(world.assessor.browser().post(path, body, key, Map.<String, String>of()));
+    OpenApiSchemas.assertValidResponse("withdrawFieldwork", "200", answer);
+    assertThat(ok(world.assessor.browser().post(path, body, key, Map.<String, String>of())))
+        .isEqualTo(answer);
+
+    JsonNode shown = page(world.manager, "").path("items").get(0);
+    assertThat(shown.path("fieldworkId").asString()).isEqualTo(wrong);
+    assertThat(shown.path("withdrawnAt").asString()).isNotBlank();
+    assertThat(shown.path("withdrawalReason").asString()).isEqualTo("It was another company.");
+    refused(withdraw(world.assessor, wrong, "Again"), 409, "ALREADY_WITHDRAWN");
+    refused(send(world.assessor, with("replaces", wrong)), 409, "ALREADY_WITHDRAWN");
+    assertThat(
+            Fixtures.text(
+                "SELECT string_agg(details::text, '|') FROM psc.audit_event WHERE tenant_id = ?"
+                    + " AND action = 'withdrawFieldwork'",
+                world.tenant.id()))
+        .contains("interview")
+        .doesNotContain("another company");
+  }
+
+  @Test
+  void ofACorrectionAndAWithdrawalAtOnceOneHappens() {
+    PlannedAssessment.toPlanning(world, id);
+    for (int round = 0; round < 3; round++) {
+      String record = recorded(world.assessor, interview());
+      var correction =
+          CompletableFuture.supplyAsync(() -> send(world.assessor, with("replaces", record)));
+      HttpResponse<String> withdrawal = withdraw(world.assessor, record, "Wrong day");
+      assertThat(withdrawal.statusCode() == 200)
+          .isNotEqualTo(correction.join().statusCode() == 201);
+      assertThat(List.of(withdrawal.statusCode(), correction.join().statusCode())).contains(409);
+    }
+  }
+
+  @Test
+  void soManyArePossibleAndNotMore() {
+    PlannedAssessment.toPlanning(world, id);
+    earlier(world.assessor, 100, "59 minutes");
+    refused(send(world.assessor, interview()), 429, "FIELDWORK_LIMIT");
+    recorded(world.assessor2, interview()); // counted for each person
+    PlannedAssessment.past(
+        "UPDATE psc.fieldwork_record SET created_at = now() - interval '61 minutes'"
+            + " WHERE tenant_id = '"
+            + world.tenant.id()
+            + "'");
+    recorded(world.assessor, interview());
+    earlier(world.assessor2, 2000 - 102, "2 hours");
+    refused(send(world.assessor, interview()), 429, "FIELDWORK_LIMIT");
+  }
+
+  private void earlier(Actor by, int records, String ago) {
+    PlannedAssessment.past(
+        "INSERT INTO psc.fieldwork_record (id, tenant_id, version_id, method, held_on, role,"
+            + " summary, recorded_by, created_at) SELECT gen_random_uuid(), '"
+            + world.tenant.id()
+            + "', '"
+            + PlannedAssessment.versionId(id)
+            + "', 'interview', current_date, 'r', 's', '"
+            + by.userId()
+            + "', now() - interval '"
+            + ago
+            + "' FROM generate_series(1, "
+            + records
+            + ")");
+  }
+
+  @Test
   void onlyAssessorsRecordAndOnlyReadersOfResultsRead() {
     PlannedAssessment.toPlanning(world, id);
+    String record = recorded(world.assessor, interview());
     for (String role :
         List.of(
             "org_admin",
@@ -308,6 +405,7 @@ class FieldworkTest extends IntegrationTest {
             "readonly_auditor")) {
       Actor actor = world.actor(role);
       assertThat(send(actor, interview()).statusCode()).as(role).isEqualTo(403);
+      assertThat(withdraw(actor, record, "Wrong").statusCode()).as(role).isEqualTo(403);
       boolean reads =
           !List.of("org_admin", "evidence_contributor", "security_tester").contains(role);
       assertThat(actor.browser().get(path()).statusCode()).as(role).isEqualTo(reads ? 200 : 403);
@@ -322,39 +420,39 @@ class FieldworkTest extends IntegrationTest {
     Actor outside = OutsideAssessors.guest(world, neighbour);
     String record = recorded(guest, interview());
     assertThat(ids(page(guest, ""))).containsExactly(record);
-    // They choose the procedures from the plan, and change nothing in it.
-    String plan = "/api/v1/assessments/" + id + "/evidence-plan";
-    JsonNode entries = ok(guest.browser().get(plan)).path("items");
-    assertThat(entries.valueStream().map(e -> e.path("procedureId").asString()))
-        .contains("SDS-1.1.a", "SDS-1.2.a");
-    assertThat(
-            guest
-                .browser()
-                .post(
-                    "/api/v1/evidence-plan-entries/"
-                        + entries.get(0).path("evidencePlanEntryId").asString()
-                        + "/assignment",
-                    "{\"targetComponent\":\"database\"}",
-                    Map.of("If-Match", entries.get(0).path("etag").asString()))
-                .statusCode())
+    // The plan names people and components of the company: they choose from the requirement
+    // instead.
+    assertThat(guest.browser().get("/api/v1/assessments/" + id + "/evidence-plan").statusCode())
         .isEqualTo(403);
-    assertThat(outside.browser().get(plan).statusCode()).isEqualTo(404);
+    String requirement = "/api/v1/assessments/" + id + "/requirements/SDS-1.2";
+    assertThat(
+            ok(guest.browser().get(requirement))
+                .path("procedures")
+                .valueStream()
+                .map(p -> p.path("procedureId").asString()))
+        .contains("SDS-1.2.a");
+    assertThat(outside.browser().get(requirement).statusCode()).isEqualTo(404);
     assertThat(outside.browser().get(path()).statusCode()).isEqualTo(404);
     assertThat(send(outside, interview()).statusCode()).isEqualTo(404);
+    assertThat(withdraw(outside, record, "Wrong").statusCode()).isEqualTo(404);
+    ok(withdraw(guest, record, "Wrong day"));
   }
 
   @Test
   void nobodyOutsideFindsARecord() throws Exception {
     PlannedAssessment.toPlanning(world, id);
-    recorded(world.assessor, interview());
+    String record = recorded(world.assessor, interview());
     AssessmentWorld other = new AssessmentWorld(port, artifacts, "sds-1");
     Actor elsewhere = world.actor("internal_assessor");
     Fixtures.scopeToProducts(elsewhere.userId(), UUID.randomUUID().toString());
     for (Actor outside : List.of(other.assessor, elsewhere)) {
       assertThat(outside.browser().get(path()).statusCode()).isEqualTo(404);
       assertThat(send(outside, interview()).statusCode()).isEqualTo(404);
+      assertThat(withdraw(outside, record, "Wrong").statusCode()).isEqualTo(404);
     }
-    for (String table : List.of("fieldwork_record", "fieldwork_procedure")) {
+    ok(withdraw(world.assessor, record, "Wrong day"));
+    for (String table :
+        List.of("fieldwork_record", "fieldwork_procedure", "fieldwork_withdrawal")) {
       assertThat(PlannedAssessment.seenBy(other.tenant.id(), table)).as(table).isZero();
       assertThat(PlannedAssessment.seenBy(world.tenant.id(), table)).as(table).isEqualTo(1);
     }
@@ -366,9 +464,25 @@ class FieldworkTest extends IntegrationTest {
     String record = recorded(world.assessor, interview());
     PlannedAssessment.close(world, id);
     refused(send(world.assessor, interview()), 409, "VERSION_IMMUTABLE");
+    refused(withdraw(world.assessor, record, "Wrong day"), 409, "VERSION_IMMUTABLE");
     assertThat(ids(page(world.assessor, ""))).containsExactly(record);
     assertThatThrownBy(() -> asApp(world, world.assessor, insert("interview", "current_date")))
         .hasMessageContaining("psc:version_immutable");
+    assertThatThrownBy(() -> asApp(world, world.assessor, withdrawal(record, world.assessor)))
+        .hasMessageContaining("psc:version_immutable");
+  }
+
+  private String withdrawal(String record, Actor by) {
+    return "INSERT INTO psc.fieldwork_withdrawal (tenant_id, version_id, record_id, reason,"
+        + " withdrawn_by) VALUES ('"
+        + world.tenant.id()
+        + "', '"
+        + PlannedAssessment.versionId(id)
+        + "', '"
+        + record
+        + "', 'x', '"
+        + by.userId()
+        + "');";
   }
 
   private String insert(String method, String day) {
@@ -414,7 +528,9 @@ class FieldworkTest extends IntegrationTest {
   void theDatabaseRefusesWhatCoreWouldNot() throws Exception {
     PlannedAssessment.toPlanning(world, id);
     String first = recorded(world.assessor, interview());
-    recorded(world.assessor, with("replaces", first));
+    String second = recorded(world.assessor, with("replaces", first));
+    String gone = recorded(world.assessor, interview());
+    ok(withdraw(world.assessor, gone, "Wrong day"));
     final UUID next = UUID.randomUUID();
     String named = naming(next.toString(), "SDS-1.2", "SDS-1.2.a");
     // The way Core writes is accepted.
@@ -424,7 +540,8 @@ class FieldworkTest extends IntegrationTest {
         insert(next, "interview", "current_date", world.assessor, "NULL") + named);
 
     Map<String, String> refusals = new LinkedHashMap<>();
-    for (String table : List.of("fieldwork_record", "fieldwork_procedure")) {
+    for (String table :
+        List.of("fieldwork_record", "fieldwork_procedure", "fieldwork_withdrawal")) {
       refusals.put("DELETE FROM psc." + table, "permission denied");
       refusals.put("UPDATE psc." + table + " SET tenant_id = tenant_id", "permission denied");
     }
@@ -444,6 +561,15 @@ class FieldworkTest extends IntegrationTest {
     refusals.put(
         insert(next, "interview", "current_date", world.assessor, "'" + next + "'") + named,
         "fieldwork_record_check");
+    refusals.put(
+        insert(next, "interview", "current_date", world.assessor2, "'" + second + "'") + named,
+        "psc:actor_mismatch");
+    refusals.put(
+        insert(next, "interview", "current_date", world.assessor, "'" + gone + "'") + named,
+        "psc:fieldwork_withdrawn");
+    refusals.put(withdrawal(first, world.assessor), "psc:fieldwork_replaced");
+    refusals.put(withdrawal(gone, world.assessor), "fieldwork_withdrawal_once");
+    refusals.put(withdrawal(second, world.assessor2), "psc:actor_mismatch");
     refusals.put(naming(first, "SDS-1.1", "SDS-1.1.a"), "psc:fieldwork_late");
     refusals.put(
         insert(next, "interview", "current_date", world.assessor, "NULL")
@@ -453,11 +579,21 @@ class FieldworkTest extends IntegrationTest {
         assertThatThrownBy(() -> asApp(world, world.assessor, sql))
             .as(sql)
             .hasMessageContaining(why));
+    for (String other :
+        List.of(
+            insert(next, "interview", "current_date", world.assessor2, "'" + second + "'") + named,
+            withdrawal(second, world.assessor2))) {
+      assertThatThrownBy(() -> asApp(world, world.assessor2, other))
+          .as(other)
+          .hasMessageContaining("psc:fieldwork_not_author");
+    }
     // Not even the owner of the tables changes or deletes a record.
     for (String bad :
         List.of(
             "UPDATE psc.fieldwork_record SET summary = 'x'",
             "DELETE FROM psc.fieldwork_record",
+            "UPDATE psc.fieldwork_withdrawal SET reason = 'x'",
+            "DELETE FROM psc.fieldwork_withdrawal",
             "UPDATE psc.fieldwork_procedure SET procedure_id = 'x'",
             "DELETE FROM psc.fieldwork_procedure")) {
       assertThatThrownBy(() -> Fixtures.exec(bad + " WHERE tenant_id = ?", world.tenant.id()))

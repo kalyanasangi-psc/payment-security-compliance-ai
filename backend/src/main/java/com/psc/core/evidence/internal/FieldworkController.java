@@ -30,7 +30,7 @@ import tools.jackson.databind.JsonNode;
 
 /** Interviews and observations of an assessment (FR-EVP-02). */
 @RestController
-@RequestMapping("/api/v1/assessments/{assessmentId}/fieldwork")
+@RequestMapping("/api/v1")
 class FieldworkController {
 
   private static final String IDENTIFIER = "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$";
@@ -49,6 +49,10 @@ class FieldworkController {
       @NotNull @Size(min = 1, max = 50) List<@NotNull @Valid Named> procedures,
       UUID replaces) {}
 
+  /** Body of withdrawFieldwork. */
+  record Withdrawal(
+      @NotBlank @Size(max = 1000) @Pattern(regexp = "^[\\P{Cntrl}\\n\\r\\t]+$") String reason) {}
+
   private final FieldworkService service;
   private final Idempotency idempotency;
   private final Bodies bodies;
@@ -59,7 +63,7 @@ class FieldworkController {
     this.bodies = bodies;
   }
 
-  @GetMapping
+  @GetMapping("/assessments/{assessmentId}/fieldwork")
   @Authz("listFieldwork")
   @Transactional(readOnly = true)
   public Page<FieldworkView> listFieldwork(
@@ -70,7 +74,7 @@ class FieldworkController {
     return service.list(assessmentId, requirementId, limit, cursor);
   }
 
-  @PostMapping
+  @PostMapping("/assessments/{assessmentId}/fieldwork")
   @Authz("recordFieldwork")
   @Transactional
   public ResponseEntity<Object> recordFieldwork(
@@ -96,5 +100,22 @@ class FieldworkController {
         raw,
         HttpStatus.CREATED,
         () -> service.record(assessmentId, fieldwork));
+  }
+
+  @PostMapping("/fieldwork/{fieldworkId}/withdrawal")
+  @Authz("withdrawFieldwork")
+  @Transactional
+  public ResponseEntity<Object> withdrawFieldwork(
+      @PathVariable UUID fieldworkId,
+      @RequestHeader("Idempotency-Key") UUID key,
+      @RequestBody JsonNode raw) {
+    Withdrawal body = bodies.bind(raw, Withdrawal.class);
+    service.requireRecordVisible(fieldworkId);
+    return idempotency.execute(
+        "withdrawFieldwork:" + fieldworkId,
+        key,
+        raw,
+        HttpStatus.OK,
+        () -> service.withdraw(fieldworkId, body.reason()));
   }
 }

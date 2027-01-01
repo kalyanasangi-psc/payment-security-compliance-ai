@@ -19,10 +19,12 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeSet;
+import java.util.UUID;
 import java.util.stream.Stream;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.node.ArrayNode;
@@ -48,11 +50,12 @@ class CoverageTest extends IntegrationTest {
           "madeObservations",
           "requiredSpecialistReviews");
 
-  /** Only its requirement has evidence, from {@link AssessmentWorld#evidence}. */
   private static final String LAST = "SDS-2.3";
 
   @Value("${local.server.port}")
   private int port;
+
+  @Autowired private EvidenceIntake intake;
 
   @TempDir Path artifacts;
 
@@ -249,34 +252,165 @@ class CoverageTest extends IntegrationTest {
     }
   }
 
+  private UUID evidence(String requirement, String request) {
+    String body = EvidenceFlow.body(id, List.of(requirement), EvidenceFlow.SIZE);
+    if (request != null) {
+      body = body.replaceFirst("\\}$", ",\"evidenceRequestId\":\"" + request + "\"}");
+    }
+    JsonNode upload = created(world.manager.browser().post("/api/v1/evidence/uploads", body));
+    return EvidenceFlow.accept(
+        intake, world.tenant.id(), UUID.fromString(upload.path("uploadId").asString()));
+  }
+
+  private String request(String definition) {
+    return created(
+            world
+                .manager
+                .browser()
+                .post(
+                    "/api/v1/assessments/" + id + "/evidence-requests",
+                    Passkey.json()
+                        .writeValueAsString(
+                            Map.of(
+                                "definitionId",
+                                definition,
+                                "ownerUserId",
+                                world.manager.userId().toString(),
+                                "dueDate",
+                                LocalDate.now(ZoneOffset.UTC).plusDays(7).toString(),
+                                "despiteExistingEvidence",
+                                true))))
+        .path("evidenceRequestId")
+        .asString();
+  }
+
+  /** As an assessor records them, of a day so many days ago. */
+  private void answers(UUID evidence, String requirement, String definition, int daysAgo) {
+    PlannedAssessment.past(
+        """
+        INSERT INTO psc.evidence_reading (id, tenant_id, evidence_version_id, version_id, definition_id,
+            fact_key, requirement_ids, answers, procedure_types, evidence_date, recorded_by)
+          SELECT gen_random_uuid(), v.tenant_id, v.id, '%s', '%s', 'x', '{%s}', '{"x": true}',
+              '{document_review}', (now() AT TIME ZONE 'UTC')::date - %d, '%s'
+            FROM psc.evidence_version v WHERE v.evidence_id = '%s'
+        """
+            .formatted(
+                PlannedAssessment.versionId(id),
+                definition,
+                requirement,
+                daysAgo,
+                world.assessor.userId(),
+                evidence));
+  }
+
+  private void mine(String update) {
+    PlannedAssessment.past(
+        "UPDATE psc."
+            + update
+            + (update.contains(" WHERE ") ? " AND" : " WHERE")
+            + " tenant_id = '"
+            + world.tenant.id()
+            + "'");
+  }
+
   @Test
-  void evidenceCountsWhileItIsCurrentAndNoDraftOfTheAi() {
+  void evidenceCountsForTheDefinitionItAnswersWhileItIsCurrent() {
     PlannedAssessment.toPlanning(world, id);
-    status(LAST, "evidence_validation = 'sufficient'");
     status("SDS-1.1", "evidence_validation = 'sufficient'");
     counts("validatedEvidence", 0); // sufficient without evidence does not count
-    AssessmentWorld.evidence(id, world.manager.userId());
+    evidence("SDS-1.1", null);
+    counts("collectedEvidence", 0); // for which definition is not known
+    evidence("SDS-1.1", request("SDS-EV-ENC"));
     counts("collectedEvidence", 1);
     counts("validatedEvidence", 1);
-    status(LAST, "evidence_validation = 'insufficient'");
+    status("SDS-1.1", "evidence_validation = 'insufficient'");
     counts("collectedEvidence", 1);
     counts("validatedEvidence", 0);
-    String trust =
-        "UPDATE psc.evidence_version SET trust_level = '%s' WHERE tenant_id = '"
-            + world.tenant.id()
-            + "'";
-    PlannedAssessment.past(trust.formatted("T0_ai_generated_draft"));
+    mine("evidence_version SET trust_level = 'T0_ai_generated_draft'");
     counts("collectedEvidence", 0);
-    PlannedAssessment.past(trust.formatted("T2_manual_upload"));
+    mine("evidence_version SET trust_level = 'T2_manual_upload'");
+    counts("collectedEvidence", 1);
     world.replaceEvidence();
     counts("collectedEvidence", 0);
+  }
+
+  @Test
+  void answersLinkEvidenceToOneDefinitionOnly() {
+    PlannedAssessment.toPlanning(world, id);
+    UUID both = evidence("SDS-2.1", null);
+    // The requirement has two definitions, and so two entries.
+    answers(both, "SDS-2.1", "SDS-EV-RULES", 0);
+    counts("collectedEvidence", 1);
+    answers(both, "SDS-2.1", "SDS-EV-CHANGES", 0);
+    counts("collectedEvidence", 2);
+    answers(both, "SDS-2.2", "SDS-EV-BUILD", 0); // no evidence of that requirement
+    counts("collectedEvidence", 2);
+  }
+
+  @Test
+  void evidenceOfALinkedAssessmentCountsWhileItIsAccepted() {
+    PlannedAssessment.toPlanning(world, id);
+    UUID shared = evidence("SDS-2.1", null);
+    PlannedAssessment.past(
+        """
+        INSERT INTO psc.evidence_share (id, tenant_id, evidence_id, evidence_version_id, source_assessment_id,
+            assessment_id, version_id, definition_id, requirement_ids, library_version_id, control_ids,
+            status, offered_by, scope_fits, age_fits, method_fits, coverage_fits, decided_by, decided_at)
+          SELECT gen_random_uuid(), v.tenant_id, v.evidence_id, v.id, gen_random_uuid(), '%s', '%s',
+              'SDS-EV-RULES', '{SDS-2.1}', gen_random_uuid(), '{c}', 'accepted', '%s', true, true, true,
+              true, '%s', now()
+            FROM psc.evidence_version v WHERE v.evidence_id = '%s'
+        """
+            .formatted(
+                id,
+                PlannedAssessment.versionId(id),
+                world.manager.userId(),
+                world.assessor.userId(),
+                shared));
+    counts("collectedEvidence", 1);
+    mine(
+        "evidence_share SET status = 'withdrawn', withdrawn_by = offered_by, withdrawn_at = now(),"
+            + " withdrawal_reason = 'x'");
+    counts("collectedEvidence", 0);
+  }
+
+  @Test
+  void whatIsOlderThanThePlanAllowsDoesNotCount() {
+    PlannedAssessment.toPlanning(world, id);
+    UUID file = evidence("SDS-1.1", request("SDS-EV-ENC")); // valid for 90 days
+    mine("evidence_version SET created_at = now() - interval '89 days'");
+    counts("collectedEvidence", 1);
+    mine("evidence_version SET created_at = now() - interval '92 days'");
+    counts("collectedEvidence", 0);
+    mine("evidence_plan_entry SET validity_days = NULL WHERE requirement_id = 'SDS-1.1'");
+    counts("collectedEvidence", 1); // nobody says how long it is valid
+    mine("evidence_plan_entry SET validity_days = 90 WHERE requirement_id = 'SDS-1.1'");
+    mine("evidence_version SET created_at = now()");
+    answers(file, "SDS-1.1", "SDS-EV-ENC", 100);
+    counts("collectedEvidence", 0); // what the assessor read there decides
+    answers(file, "SDS-1.1", "SDS-EV-ENC", 90);
+    counts("collectedEvidence", 1);
+
+    fieldwork(world.assessor, "interview", "SDS-1.2", null); // valid for 365 days
+    mine("fieldwork_record SET held_on = current_date - 364");
+    counts("heldInterviews", 1);
+    mine("fieldwork_record SET held_on = current_date - 367");
+    counts("heldInterviews", 0);
+    mine("evidence_plan_entry SET validity_days = NULL WHERE requirement_id = 'SDS-1.2'");
+    counts("heldInterviews", 1);
+    mine("evidence_plan_entry SET validity_days = 365 WHERE requirement_id = 'SDS-1.2'");
+    counts("heldInterviews", 0);
+    // A closed version keeps what it had on its last day.
+    mine(
+        "assessment_version SET closed_reason = 'cancelled', immutable_at = now() - interval '10 days'");
+    counts("heldInterviews", 1);
   }
 
   @Test
   void interviewsObservationsAndTestsCountOnce() {
     PlannedAssessment.toPlanning(world, id);
     String first = fieldwork(world.assessor, "interview", "SDS-1.2", null);
-    fieldwork(world.assessor2, "interview", "SDS-1.2", null);
+    String other = fieldwork(world.assessor2, "interview", "SDS-1.2", null);
     counts("heldInterviews", 1);
     counts("madeObservations", 0);
     // Nobody asked for an interview there.
@@ -284,6 +418,12 @@ class CoverageTest extends IntegrationTest {
     counts("heldInterviews", 1);
     fieldwork(world.assessor, "interview", "SDS-1.1", first);
     counts("heldInterviews", 1); // the other one still counts
+    ok(
+        world
+            .assessor2
+            .browser()
+            .post("/api/v1/fieldwork/" + other + "/withdrawal", "{\"reason\":\"Wrong day\"}"));
+    counts("heldInterviews", 0);
     String only = fieldwork(world.assessor, "observation", "SDS-2.1", null);
     counts("madeObservations", 1);
     fieldwork(world.assessor, "observation", "SDS-1.1", only);

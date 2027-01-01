@@ -116,7 +116,8 @@ class TextFieldsTest {
         "evidence.FieldworkTest",
         "prohibitedDataIsRefusedAndNotStored",
         "recordFieldwork.role",
-        "recordFieldwork.summary");
+        "recordFieldwork.summary",
+        "withdrawFieldwork.reason");
     tested(
         "evidence.DraftsTest",
         "prohibitedDataIsRefusedAndNotStored",
