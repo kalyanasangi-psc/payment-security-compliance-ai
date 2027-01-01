@@ -19,7 +19,7 @@
 | | Met locally | Partly | Not built | Not measured | Needs AWS | Blocked outside | Total |
 |---|---|---|---|---|---|---|---|
 | Functional requirements | 84 | 89 | 18 | — | 1 | 1 | 193 |
-| Non-functional requirements | 9 | 33 | 7 | 17 | 3 | 4 | 73 |
+| Non-functional requirements | 9 | 34 | 6 | 17 | 3 | 4 | 73 |
 | Release gates | 5 | 11 | 1 | 1 | 1 | 9 | 28 |
 
 "Met locally" means that the code exists and an automated test or a screen shows it on invented data. "Partly" is meant strictly: often most of it works and one part is missing. Do not turn these counts into one percentage, because the requirements differ widely in size.
@@ -127,13 +127,13 @@ The virus scanner, text recognition, the PDF and Office reader, the search, Post
 | **A5** | **Done.** Full data protection rules for file names, AI texts and reasons in Core; regular anchoring of the audit in the local product; the web check must look at the values of the script and frame headers, and at broken connections; the older messages about a refused pack repeat values of the pack in the operator audit (those of the scope categories no longer do) | 1 | — | ING-04 |
 | **A6** | Left from A5, none of it blocking (all low): a loosely worded PIN in the assistant's own messages; no checksum of an AI tool call refused for prohibited data; findings of a scanner cleaned a second time in Core; a security test that ends incomplete keeps the findings it already has; the web check knows endings of two parts such as `co.uk`; the unreliable `SchedulerSeparationTest`; the output of a failed leakage gate shows log lines (synthetic values only); a port clash in the Core tests (62 tests of four classes met another program on the port of our pipeline listener in one overloaded local run on 2026-12-31, green on repeat; `CollectionTest` failed that way once before); no limit on the size of a JSON request on the customer listener, and architecture versions are in no storage quota (at most 100 a day per environment); a part that a person entered has the source `customer_confirmation`, because the published format has no kind for "entered" (a change of the format needs approval) | 1 | — | ING-04, TEST-12 |
 
-### B. Before a pilot, no AWS needed — 25–37 pull requests, about 75–111 h
+### B. Before a pilot, no AWS needed — 26–38 pull requests, about 78–114 h
 
 | ID | Work | Pull requests | Needs | Requirements |
 |---|---|---|---|---|
 | **B1** | Architecture model: components, data flows, boundaries; confirmed profile as a fixed version; diagrams with export; comparison; input for scope | 4–6 | — | 11 (see matrix) |
 | **B2** | Evidence plan per requirement and testing procedure; interviews, observations, declarations; drafts that never count; all 16 coverage counters | 2–3 | — | 8 (see matrix) |
-| **B3** | Whole assessment led by the AI: planning and report steps, cross-checking of evidence, automatic second opinion, one view of how a result came about | 4–6 | A3 first | 12 (see matrix) |
+| **B3** | Whole assessment led by the AI: planning and report steps, cross-checking of evidence, automatic second opinion, one view of how a result came about; a large standard: one run stops after 57 of 230 requirements (500 calls), and then stays "running" for up to 30 minutes; the testing procedures of a requirement become part of the AI's judgement (today they reach the AI service, but not the model) | 4–6 | A3 first | 12 (see matrix) |
 | **B4** | Operator portal: companies, standards, plans, qualifications, two-person requests, health and cost | 2–3 | — | ADM-01, ADM-04, NFR-COST-01, IAM-02 |
 | **B5** | Signed export, retention rules, closing a company account with proof of deletion | 3–4 | Retention periods confirmed by legal | 7 (see matrix) |
 | **B6** | Support access only with the company's approval and for a limited time; list of sub-processors with notice of changes | 1–2 | — | ADM-02, ADM-03, NFR-SEC-08 |
@@ -142,6 +142,7 @@ The virus scanner, text recognition, the PDF and Office reader, the search, Post
 | **B9** | Review queue: assign, delegate, escalate; a declared conflict of interest stops an approval; mark other languages for a person | 1 | — | REV-01, IAM-05, DISC-04, NFR-UX-03 |
 | **B10** | AI gateway: record of approved models, pinned prompts and settings, comparison with the last measurement, answers shown while written | 1–2 | A3 first | AI-06, GRD-07, NFR-AIQ-12, NFR-PERF-03 |
 | **B11** | Quality and operations: metrics and traces, correlation ids, alerts, load tests, coverage figure, browser test and contrast in CI, API compatibility check | 3–5 | — | 28 (see matrix) |
+| **B12** | Keep invented standards out of production. Today nothing technical stops one: it passes every check if it is signed with a trusted key, its source is in the register and two people install it. Proposal: a field `testOnly` in the pack manifest, which a production installation refuses | 1 | Your approval: it changes the shared pack format | PACK-04 |
 
 ### C. Hosting on AWS (paused) — 20–29 pull requests, about 60–87 h
 
@@ -186,7 +187,7 @@ The virus scanner, text recognition, the PDF and Office reader, the search, Post
 |---|---|---|---|---|
 | **G1** | Independent tests and assessments: penetration test, isolation, the platform's own PCI scope, SOC 2 and ISO | 1–3 | Outside firms; needed before any real customer data | 7 (see matrix) |
 
-**Shortest way to a first pilot:** A, B, C, F1 and G. That is 56–84 pull requests, about 170–250 hours, plus the outside work. D is needed only if the pilot customer wants evidence from AWS or tests of their systems; E only when money is charged.
+**Shortest way to a first pilot:** A, B, C, F1 and G. That is 57–85 pull requests, about 170–255 hours, plus the outside work. D is needed only if the pilot customer wants evidence from AWS or tests of their systems; E only when money is charged.
 
 **Order:** [`PILOT_PLAN.md`](../planning/PILOT_PLAN.md), approved 2027-01-01. **B-01 and B-02 should start now**; they take longest and nobody can program around them.
 
