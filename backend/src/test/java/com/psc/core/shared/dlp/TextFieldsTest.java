@@ -113,6 +113,17 @@ class TextFieldsTest {
         "aNameWithProhibitedDataIsRefusedAndNotStored",
         "assignEvidencePlanEntry.targetComponent");
     tested(
+        "evidence.FieldworkTest",
+        "prohibitedDataIsRefusedAndNotStored",
+        "recordFieldwork.role",
+        "recordFieldwork.summary",
+        "withdrawFieldwork.reason");
+    tested(
+        "evidence.DraftsTest",
+        "prohibitedDataIsRefusedAndNotStored",
+        "createDraft.title",
+        "createDraft.content");
+    tested(
         "evidence.SharedEvidenceTest",
         "refusingNeedsAReasonAndNobodyDecidesAboutTheirOwn",
         "decideSharedEvidence.comment");
@@ -184,6 +195,9 @@ class TextFieldsTest {
         "createEvidenceRequest.alsoFor[].definitionId",
         "createEvidenceRequest.definitionId",
         "createUpload.requirementIds[]",
+        "createDraft.requirementIds[]",
+        "recordFieldwork.procedures[].procedureId",
+        "recordFieldwork.procedures[].requirementId",
         "offerEvidence.definitionId",
         "recordCustomerFact.fact",
         "recordEvidenceFacts.definitionId",

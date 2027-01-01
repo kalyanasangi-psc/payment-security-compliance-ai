@@ -48,11 +48,11 @@ About 3 hours of Claude Code's time per pull request. At most two streams at a t
 
 | # | P2 is finished when | State |
 |---|---|---|
-| 1 | Every requirement and testing procedure that is not finally excluded has plan entries with all 12 attributes, or "unknown" | In Core; screen missing |
-| 2 | Approving or reopening "not applicable" cancels or restores the entries | Approving cancels. An approved decision is never changed (FR-REV-03), so it is reopened by a new assessment version, which plans anew |
-| 3 | Interviews and observations can be recorded; the seven ways of collecting are told apart | Open |
-| 4 | Drafts are marked and never count as evidence | Open |
-| 5 | All 16 counters are shown and agree with the catalogue | Open |
+| 1 | Every requirement and testing procedure that is not finally excluded has plan entries with all 12 attributes, or "unknown" | Done |
+| 2 | Approving or reopening "not applicable" cancels or restores the entries | Approving cancels. An approved decision is never changed (FR-REV-03), so it is reopened by a new assessment version, which plans anew. Done in this form; the owner is told of the difference |
+| 3 | Interviews and observations can be recorded; the seven ways of collecting are told apart | Done |
+| 4 | Drafts are marked and never count as evidence | Done |
+| 5 | All 16 counters are shown and agree with the catalogue | Done |
 | 6 | A missing requirement or procedure is an error and blocks completion | Done |
 
 Each milestone also needs: CI green, no open critical or high finding, an independent Codex review, and a walk through the new screens.

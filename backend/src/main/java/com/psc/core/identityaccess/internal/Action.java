@@ -197,6 +197,24 @@ public enum Action {
   LIST_EVIDENCE_PLAN("listEvidencePlan", Access.ROLES, Roles.TENANT, false),
   ASSIGN_EVIDENCE_PLAN_ENTRY(
       "assignEvidencePlanEntry", Access.ROLES, Set.of(ORG_ADMIN, COMPLIANCE_MANAGER), false),
+  // Milestone P2: an interview or observation is the assessors' record, as a note of that kind is.
+  // The same rule as for notes: a qualification for the standard is checked at the sign-off.
+  LIST_FIELDWORK("listFieldwork", Access.ROLES, Roles.RESULT_READERS, false),
+  RECORD_FIELDWORK(
+      "recordFieldwork", Access.ROLES, Set.of(INTERNAL_ASSESSOR, EXTERNAL_ASSESSOR), false),
+  WITHDRAW_FIELDWORK(
+      "withdrawFieldwork", Access.ROLES, Set.of(INTERNAL_ASSESSOR, EXTERNAL_ASSESSOR), false),
+  // Drafts are written by the customer and read by whoever may open evidence (FR-EVP-05). Not by
+  // members limited to single assessments: a draft describes the whole environment, as its outline.
+  LIST_DRAFTS("listDrafts", Access.ROLES, Roles.EVIDENCE_READERS, false),
+  CREATE_DRAFT(
+      "createDraft",
+      Access.ROLES,
+      Set.of(COMPLIANCE_MANAGER, PRODUCT_OWNER, SECURITY_MANAGER),
+      false),
+  GET_DRAFT("getDraft", Access.ROLES, Roles.EVIDENCE_READERS, false),
+  GET_DRAFT_FILE("getDraftFile", Access.ROLES, Roles.EVIDENCE_READERS, false),
+  GET_DRAFT_OUTLINE("getDraftOutline", Access.ROLES, Roles.EVIDENCE_READERS, false),
   LIST_UPLOADS("listUploads", Access.ROLES, Roles.TENANT, false),
   GET_UPLOAD_STATUS("getUploadStatus", Access.ROLES, Roles.TENANT, false),
   GET_EVIDENCE_RECORD("getEvidenceRecord", Access.ROLES, Roles.TENANT, false),
@@ -477,6 +495,9 @@ public enum Action {
           "declareIndependence",
           "listAssessorNotes",
           "addAssessorNote",
+          "listFieldwork",
+          "recordFieldwork",
+          "withdrawFieldwork",
           "signOffReport");
 
   /** True for the actions somebody limited to single assessments may use. */

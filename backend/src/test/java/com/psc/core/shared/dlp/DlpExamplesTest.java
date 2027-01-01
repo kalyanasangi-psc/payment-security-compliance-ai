@@ -215,6 +215,16 @@ class DlpExamplesTest {
     assertThat(System.nanoTime() - started).isLessThan(8_000_000_000L);
   }
 
+  /** A hit every few characters, and behind each of them no end before that of the whole text. */
+  @Test
+  void theLongestDraftIsCheckedQuickly() {
+    long started = System.nanoTime();
+    for (String part : List.of("pass=%41", "password=" + "a".repeat(120) + "%41", "pass=%2541")) {
+      assertThat(rules.storable(part.repeat(50_000 / part.length()))).doesNotContain("%41");
+    }
+    assertThat(System.nanoTime() - started).isLessThan(8_000_000_000L);
+  }
+
   private static List<String> examples(String list) throws Exception {
     JsonNode file = JsonMapper.builder().build().readTree(Files.readString(FILE));
     List<String> texts = new ArrayList<>();

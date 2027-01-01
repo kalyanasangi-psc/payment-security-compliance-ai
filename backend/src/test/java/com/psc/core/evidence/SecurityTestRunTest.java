@@ -696,6 +696,20 @@ class SecurityTestRunTest extends SecurityTestFlow {
   }
 
   @Test
+  void aResultWithMalwareEndsItsTest() throws Exception {
+    JsonNode plan = permitted();
+    started(world.manager, plan, WEB);
+    JsonNode job = claim();
+    status(result(job, CLEAN), 200);
+    UUID upload = uploadOf(job);
+    intake.received(upload, EvidenceFlow.sha256(CLEAN), CLEAN.length());
+    assertThat(testing(REQ)).isEqualTo("pending_results");
+    intake.scanned(upload, "scanner-1.0.0", EvidenceIntake.Verdict.REJECTED, "malware_detected");
+    assertThat(latest(world.manager, plan).path("status").asString()).isEqualTo("failed");
+    assertThat(testing(REQ)).isEqualTo("authorized");
+  }
+
+  @Test
   void aResultHasALimitAndAForm() throws Exception {
     JsonNode plan = permitted();
     started(world.manager, plan, WEB);

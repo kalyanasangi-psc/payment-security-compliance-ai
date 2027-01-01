@@ -255,6 +255,7 @@ class InMemoryCoreIntake:
     def __init__(self, ruleset_version: str) -> None:
         self._ruleset_version = ruleset_version
         self.uploads: dict[UUID, UploadRecord] = {}
+        self.drafts: set[str] = set()  # hashes of the files of drafts, as Core knows them
         self.calls: list[IntakeCall] = []
         self.unavailable_calls = 0  # the next N calls fail as if Core were unreachable
         self.hours = 0.0  # the clock of the sweep; tests move it
@@ -319,8 +320,14 @@ class InMemoryCoreIntake:
                 _require(reason is None, "INVALID_INPUT")
                 if _reached(u, "scanned"):
                     return IntakeResult(u.stage, False)
+                if u.rejection_stage == "scan" and u.rejection_reason == "is_a_draft":
+                    return IntakeResult(u.stage, False)
                 _require(u.rejection_stage != "scan", "CONFLICTING_OUTCOME")
                 _stage(u, "received")
+                if u.received_sha256 in self.drafts:
+                    u.stage, u.rejection_stage, u.rejection_reason = "rejected", "scan", "is_a_draft"
+                    u.scanner_version = scanner_version
+                    return IntakeResult("rejected", True)
                 u.stage, u.scanner_version = "scanned", scanner_version
                 return IntakeResult("scanned", True)
             _require(reason is not None and bool(REASON.match(reason)), "INVALID_INPUT")

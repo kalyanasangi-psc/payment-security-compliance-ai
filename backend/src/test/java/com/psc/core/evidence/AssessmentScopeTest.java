@@ -98,6 +98,9 @@ class AssessmentScopeTest extends IntegrationTest {
           "declareIndependence",
           "listAssessorNotes",
           "addAssessorNote",
+          "listFieldwork",
+          "recordFieldwork",
+          "withdrawFieldwork",
           "signOffReport");
 
   @Value("${local.server.port}")

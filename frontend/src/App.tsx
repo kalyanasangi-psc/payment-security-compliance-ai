@@ -13,6 +13,9 @@ import { Companies } from "./screens/Companies";
 import { Connections, OneConnection } from "./screens/Connections";
 import { Evidence } from "./screens/Evidence";
 import { EvidenceRecord } from "./screens/EvidenceRecord";
+import { Draft, Drafts, NewDraft } from "./screens/Drafts";
+import { EvidencePlan } from "./screens/EvidencePlan";
+import { Fieldwork } from "./screens/Fieldwork";
 import { Facts } from "./screens/Facts";
 import { Gaps } from "./screens/Gaps";
 import { Invitations } from "./screens/Invitations";
@@ -145,6 +148,11 @@ function SignedIn({ onSignedOut }: { onSignedOut: () => void }) {
               <Route path="notes" element={<Notes />} />
               <Route path="evidence" element={<Evidence />} />
               <Route path="evidence/new" element={<UploadEvidence />} />
+              <Route path="plan" element={<EvidencePlan />} />
+              <Route path="fieldwork" element={<Fieldwork />} />
+              <Route path="drafts" element={<Drafts />} />
+              <Route path="drafts/new" element={<NewDraft />} />
+              <Route path="drafts/:draftId" element={<Draft />} />
               <Route path="requests" element={<Requests />} />
               <Route path="requests/new" element={<NewRequest />} />
               <Route path="evidence/:evidenceId" element={<EvidenceRecord />} />

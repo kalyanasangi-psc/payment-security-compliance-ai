@@ -11,6 +11,7 @@ import com.psc.core.audit.AuditLog;
 import com.psc.core.audit.AuditOutcome;
 import com.psc.core.commercial.Quota;
 import com.psc.core.commercial.Quotas;
+import com.psc.core.evidence.EvidenceCoverage;
 import com.psc.core.evidence.EvidenceDirectory;
 import com.psc.core.findings.Remediations;
 import com.psc.core.identityaccess.StepUp;
@@ -123,6 +124,7 @@ class AssessmentService {
   private final CustomerFacts customer;
   private final Quotas quotas;
   private final TestPreparation tests;
+  private final EvidenceCoverage evidenceCoverage;
   private final AssessmentTransitions transitions;
   private final EvidencePlans plans;
   private final Profiles profiles;
@@ -146,6 +148,7 @@ class AssessmentService {
       CustomerFacts customer,
       Quotas quotas,
       TestPreparation tests,
+      EvidenceCoverage evidenceCoverage,
       AssessmentTransitions transitions,
       EvidencePlans plans,
       Profiles profiles) {
@@ -167,6 +170,7 @@ class AssessmentService {
     this.customer = customer;
     this.quotas = quotas;
     this.tests = tests;
+    this.evidenceCoverage = evidenceCoverage;
     this.transitions = transitions;
     this.plans = plans;
     this.profiles = profiles;
@@ -268,7 +272,7 @@ class AssessmentService {
     return view;
   }
 
-  /** Deterministic counters ({@code Coverage}); evidence and test counters arrive in 1.5. */
+  /** Deterministic counters ({@code Coverage}, FR-COV-02); null is not known yet. */
   @Transactional(propagation = Propagation.MANDATORY)
   Map<String, Object> coverage(UUID assessmentId) {
     VersionRow row = visible(assessmentId);
@@ -281,6 +285,18 @@ class AssessmentService {
     // A pending not-applicable decision is not yet a conclusion: counted as undetermined.
     view.put("undetermined", c.undetermined() + c.pendingNotApplicable());
     view.put("unassessed", c.unassessed());
+    EvidenceCoverage.Counters e = evidenceCoverage.counters(row.versionId());
+    view.put("requiredEvidence", e.requiredEvidence());
+    view.put("collectedEvidence", e.collectedEvidence());
+    view.put("validatedEvidence", e.validatedEvidence());
+    view.put("requiredTests", e.requiredTests());
+    view.put("completedTests", e.completedTests());
+    view.put("blockedTests", e.blockedTests());
+    view.put("requiredInterviews", e.requiredInterviews());
+    view.put("heldInterviews", e.heldInterviews());
+    view.put("requiredObservations", e.requiredObservations());
+    view.put("madeObservations", e.madeObservations());
+    view.put("requiredSpecialistReviews", e.requiredSpecialistReviews());
     view.put("requiredAssessorApprovals", reviews.live(row.versionId()).size());
     view.put("outstandingGaps", c.outstandingGaps());
     view.put("label", "internal_readiness_not_official_score");

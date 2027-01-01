@@ -91,7 +91,8 @@ class EvidenceController {
                     body.sizeBytes(),
                     body.evidenceRequestId(),
                     body.replacesEvidenceId(),
-                    Boolean.TRUE.equals(body.despiteKnownFile()) ? null : body.sha256()));
+                    body.sha256(),
+                    Boolean.TRUE.equals(body.despiteKnownFile())));
     return ResponseEntity.status(HttpStatus.CREATED)
         .body(evidence.presigned(evidence.uploadIdOf(stored.getBody())));
   }

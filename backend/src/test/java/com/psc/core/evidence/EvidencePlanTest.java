@@ -366,6 +366,36 @@ class EvidencePlanTest extends IntegrationTest {
     assertThat(entry("SDS-1.2.a").path("targetComponent").asString()).isEqualTo("key-store");
   }
 
+  /** The way people take: what was approved stays in its version, and the next one decides anew. */
+  @Test
+  void aNewVersionPlansAgainWhatDidNotApply() {
+    toPlanning();
+    String review = applicability("SDS-1.2", "not_applicable").path("reviewId").asString();
+    ok(decide(world.assessor, review, "approve"));
+    assertThat(states(entries("?requirementId=SDS-1.2"))).containsExactly("cancelled");
+    HttpResponse<String> asked =
+        world
+            .manager
+            .browser()
+            .post(
+                "/api/v1/assessments/" + id + "/versions",
+                "{\"reason\":\"The keys are managed here after all\"}");
+    assertThat(asked.statusCode()).as(asked.body()).isEqualTo(202);
+    ok(decide(world.manager2, Json.read(asked.body()).path("reviewId").asString(), "approve"));
+    assertThat(page(world.manager, "").path("planned").asBoolean()).isFalse();
+    toPlanning();
+    assertThat(entries("")).hasSize(4);
+    assertThat(states(entries(""))).containsExactly("planned");
+    // What was approved is still what the earlier version holds.
+    assertThat(
+            Fixtures.count(
+                "SELECT count(*) FROM psc.evidence_plan_entry e JOIN psc.assessment_version v"
+                    + " ON v.id = e.version_id WHERE e.tenant_id = ? AND v.version_no = 1"
+                    + " AND e.requirement_id = 'SDS-1.2' AND e.state = 'cancelled'",
+                world.tenant.id()))
+        .isEqualTo(2);
+  }
+
   @Test
   void aRejectedNotApplicableChangesNothing() {
     toPlanning();

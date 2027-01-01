@@ -21,6 +21,7 @@ const REASONS: Record<string, string> = {
   type_mismatch: "The content does not fit the kind of file.",
   polyglot: "The content does not fit the kind of file.",
   binary_content: "The content does not fit the kind of file.",
+  is_a_draft: "This is a draft that was prepared on the platform, and a draft is no evidence. Upload the document your company has approved.",
   too_large: "The file is too large to be checked.",
   ocr_unavailable: "Text in images cannot be read on this system.",
   ocr_failed: "The text in the images could not be read.",

@@ -11,6 +11,7 @@ import com.psc.core.evidence.EvidenceIntake.Result;
 import com.psc.core.evidence.EvidenceIntake.Transformation;
 import com.psc.core.evidence.EvidenceIntake.Verdict;
 import com.psc.core.evidence.TestOrigins;
+import com.psc.core.evidence.internal.persistence.DraftStore;
 import com.psc.core.evidence.internal.persistence.EvidenceRequestStore;
 import com.psc.core.evidence.internal.persistence.EvidenceStore;
 import com.psc.core.evidence.internal.persistence.EvidenceStore.NewVersion;
@@ -55,6 +56,12 @@ class IntakeSteps {
   static final String COLLECTOR_VERSION = "1.0.0";
   static final String SOURCE_SYSTEM = "psc-portal-upload";
 
+  /**
+   * The file is a draft that was prepared here (FR-EVP-05). Core rejects the very file; the DLP
+   * stage rejects a changed one that still holds the label, with the same reason.
+   */
+  static final String IS_A_DRAFT = "is_a_draft";
+
   /** The stages before an outcome, in order. */
   private static final List<String> ORDER = List.of("created", "received", "scanned", "parsed");
 
@@ -79,6 +86,7 @@ class IntakeSteps {
   private final CollectionOrigins origins;
   private final TestOrigins tests;
   private final SharedEvidenceService shared;
+  private final DraftStore drafts;
   private final JsonMapper json;
 
   IntakeSteps(
@@ -91,6 +99,7 @@ class IntakeSteps {
       CollectionOrigins origins,
       TestOrigins tests,
       SharedEvidenceService shared,
+      DraftStore drafts,
       JsonMapper json) {
     this.store = store;
     this.requests = requests;
@@ -101,6 +110,7 @@ class IntakeSteps {
     this.origins = origins;
     this.tests = tests;
     this.shared = shared;
+    this.drafts = drafts;
     this.json = json;
   }
 
@@ -133,8 +143,18 @@ class IntakeSteps {
         // Clean again, possibly with newer signatures: the same outcome. The first version stays.
         return unchanged(u);
       }
+      if (scanRejected(u) && IS_A_DRAFT.equals(u.rejectionReason())) {
+        return unchanged(u); // the same report again: it was Core that rejected the file
+      }
       require(!scanRejected(u), "CONFLICTING_OUTCOME");
       requireStage(u, "received");
+      if (drafts.isFileOfDraft(u.receivedSha256())) {
+        // The hash of the bytes the scanner read, whatever was announced.
+        store.markScanRejected(uploadId, scannerVersion, IS_A_DRAFT, u.receivedSha256());
+        settled(u);
+        return applied(
+            SCANNED, uploadId, "rejected", Map.of("verdict", "clean", "reason", IS_A_DRAFT));
+      }
       store.markScanned(uploadId, scannerVersion);
       return applied(SCANNED, uploadId, "scanned", Map.of("verdict", "clean"));
     }
@@ -147,6 +167,7 @@ class IntakeSteps {
     }
     requireStage(u, "received");
     store.markScanRejected(uploadId, scannerVersion, reason, u.receivedSha256());
+    settled(u);
     return applied(SCANNED, uploadId, "rejected", Map.of("verdict", "rejected", "reason", reason));
   }
 

@@ -429,8 +429,10 @@ public final class DlpRuleset {
   private List<Hit> hits(ScrubRule rule, String text, boolean keepIdentifiers) {
     boolean chipData = "emv_tlv".equals(rule.validator());
     Matcher m = rule.pattern().matcher(text);
-    Matcher marks = marker.matcher(text);
-    Matcher identifiers = keepIdentifiers ? IDENTIFIER.matcher(text) : null;
+    // Looked up once: a text can hold a hit at nearly every character.
+    Spans marks = Spans.of(marker, text);
+    Spans identifiers = keepIdentifiers ? Spans.of(IDENTIFIER, text) : null;
+    SecretEnds ends = new SecretEnds(text);
     List<Hit> hits = new ArrayList<>();
     int from = 0;
     while (from <= text.length()) {
@@ -440,7 +442,7 @@ public final class DlpRuleset {
         break;
       }
       if (chipData && identifiers != null) { // up to an identifier, and again after it
-        int[] next = firstTouching(identifiers, match);
+        int[] next = identifiers.firstTouching(match);
         if (next != null && next[0] <= match[0]) {
           from = next[1];
           continue;
@@ -459,7 +461,7 @@ public final class DlpRuleset {
         int end = DlpValidators.confirmed(rule.validator(), text, match[0], match[1]);
         value = end < 0 ? null : new int[] {match[0], end};
       }
-      if (value != null && identifiers != null && touches(identifiers, value)) {
+      if (value != null && identifiers != null && identifiers.firstTouching(value) != null) {
         from = match[0] + 1;
         continue;
       }
@@ -474,12 +476,12 @@ public final class DlpRuleset {
       int[] span = chipData || rule.groups()[0] == 0 ? value : actSpan(rule, m);
       if (span != null && !NUMBERS.contains(rule.validator())) {
         if (chipData || span[1] >= match[1]) { // else the rule itself saw the end, such as a quote
-          span = new int[] {span[0], secretEnd(text, span)};
+          span = new int[] {span[0], ends.of(span)};
         }
         // A value can hold the label of the next one: "password=a&x=password=...".
         from = Math.max(match[0] + 1, span[0]);
       }
-      if (span != null && !insideMark(marks, span)) {
+      if (span != null && !marks.contain(span)) {
         hits.add(new Hit(span[0], span[1], rule.category()));
       }
     }
@@ -489,26 +491,58 @@ public final class DlpRuleset {
   /**
    * The patterns have a longest length. Where a long secret goes on behind it, nobody knows its
    * end: the rest of the line goes, too. At a sign that ends a secret, such as a comma, it is
-   * complete.
+   * complete. What was looked up is kept: a text can hold a hit at every few characters, and each
+   * would otherwise read to the same far end.
    */
-  private static int secretEnd(String text, int[] span) {
-    int end = span[1];
-    if (end + 2 < text.length()
-        && text.charAt(end) == '%'
-        && Character.digit(text.charAt(end + 1), 16) >= 0
-        && Character.digit(text.charAt(end + 2), 16) >= 0) {
-      // It goes on in URL escapes, which its pattern does not know.
-      while (end < text.length() && SECRET_ENDS.indexOf(text.charAt(end)) < 0) {
-        end++;
+  private static final class SecretEnds {
+    private final String text;
+    // From every position in [from, end] the next sign, or line end, is at "end".
+    private int signFrom = 0;
+    private int signEnd = -1;
+    private int lineFrom = 0;
+    private int lineEnd = -1;
+
+    SecretEnds(String text) {
+      this.text = text;
+    }
+
+    int of(int[] span) {
+      int end = span[1];
+      if (end + 2 < text.length()
+          && text.charAt(end) == '%'
+          && Character.digit(text.charAt(end + 1), 16) >= 0
+          && Character.digit(text.charAt(end + 2), 16) >= 0) {
+        // It goes on in URL escapes, which its pattern does not know.
+        end = nextSign(end);
       }
+      if (end - span[0] < LONG_SECRET
+          || end == text.length()
+          || SECRET_ENDS.indexOf(text.charAt(end)) >= 0) {
+        return end;
+      }
+      return nextLine(end);
     }
-    if (end - span[0] < LONG_SECRET
-        || end == text.length()
-        || SECRET_ENDS.indexOf(text.charAt(end)) >= 0) {
-      return end;
+
+    private int nextSign(int position) {
+      if (position < signFrom || position > signEnd) {
+        int end = position;
+        while (end < text.length() && SECRET_ENDS.indexOf(text.charAt(end)) < 0) {
+          end++;
+        }
+        signFrom = position;
+        signEnd = end;
+      }
+      return signEnd;
     }
-    int line = text.indexOf('\n', end);
-    return line < 0 ? text.length() : line;
+
+    private int nextLine(int position) {
+      if (position < lineFrom || position > lineEnd) {
+        int line = text.indexOf('\n', position);
+        lineFrom = position;
+        lineEnd = line < 0 ? text.length() : line;
+      }
+      return lineEnd;
+    }
   }
 
   private static int resume(String validator, int[] match) {
@@ -531,28 +565,38 @@ public final class DlpRuleset {
     return rule.context().stream().anyMatch(window::contains);
   }
 
-  private static boolean touches(Matcher identifiers, int[] span) {
-    return firstTouching(identifiers, span) != null;
-  }
+  /** Where a pattern matches in a text, in order; the matches do not overlap. */
+  private record Spans(List<int[]> all) {
 
-  private static int[] firstTouching(Matcher identifiers, int[] span) {
-    identifiers.reset();
-    while (identifiers.find() && identifiers.start() < span[1]) {
-      if (identifiers.end() > span[0]) {
-        return new int[] {identifiers.start(), identifiers.end()};
-      }
+    static Spans of(Pattern pattern, String text) {
+      return new Spans(
+          pattern.matcher(text).results().map(r -> new int[] {r.start(), r.end()}).toList());
     }
-    return null;
-  }
 
-  private static boolean insideMark(Matcher marks, int[] span) {
-    marks.reset();
-    while (marks.find() && marks.start() <= span[0]) {
-      if (span[1] <= marks.end()) {
-        return true;
+    /** The first one that ends behind this place, or null. */
+    private int[] endingAfter(int position) {
+      int low = 0;
+      int high = all.size();
+      while (low < high) {
+        int middle = (low + high) >>> 1;
+        if (all.get(middle)[1] > position) {
+          high = middle;
+        } else {
+          low = middle + 1;
+        }
       }
+      return low < all.size() ? all.get(low) : null;
     }
-    return false;
+
+    int[] firstTouching(int[] span) {
+      int[] first = endingAfter(span[0]);
+      return first != null && first[0] < span[1] ? first.clone() : null;
+    }
+
+    boolean contain(int[] span) {
+      int[] first = endingAfter(span[0]);
+      return first != null && first[0] <= span[0] && span[1] <= first[1];
+    }
   }
 
   /**
