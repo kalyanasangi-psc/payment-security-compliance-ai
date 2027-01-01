@@ -252,6 +252,59 @@ class LifecycleUpgradeTest {
     }
   }
 
+  /** An approval counts if it was given to the exclusion as it is written down. */
+  @Test
+  void anOldExclusionNeedsAnApprovalOfItsOwn() throws Exception {
+    databaseBefore();
+    try (Connection c = superuser(DB);
+        Statement s = c.createStatement()) {
+      s.execute("SET search_path = psc");
+      assessment(s, 13);
+      version(s, 13, 20, 1);
+      s.execute("SET session_replication_role = replica");
+      // Approved later, in the same moment, and not at all although it says so.
+      exclusion(s, 71, "'decided', 'approve', '%s', timestamptz '2026-12-02'".formatted(id(3)));
+      exclusion(s, 72, "'decided', 'approve', '%s', timestamptz '2026-12-01'".formatted(id(3)));
+      exclusion(s, 73, "'open', NULL, NULL, NULL");
+    }
+
+    flyway().load().migrate();
+
+    try (Connection c = app(3);
+        Statement s = c.createStatement()) {
+      s.execute(
+          "UPDATE psc.review_task SET status = 'decided', decision = 'approve', decided_at = now(),"
+              + " decided_by = '%s' WHERE id = '%s'".formatted(id(3), id(173)));
+      for (var expected : Map.of(71, true, 72, false, 73, false).entrySet()) {
+        try (ResultSet rs =
+            s.executeQuery(
+                "SELECT psc.scope_approval_stands('%s', '%s')"
+                    .formatted(TENANT, id(expected.getKey())))) {
+          rs.next();
+          assertThat(rs.getBoolean(1)).as("" + expected.getKey()).isEqualTo(expected.getValue());
+        }
+      }
+      c.rollback();
+    }
+  }
+
+  private static void exclusion(Statement s, int decision, String review) throws SQLException {
+    s.execute(
+        "INSERT INTO scope_decision (id, tenant_id, version_id, component_ref, category, decision,"
+            + " justification, approval_state, proposed_by, review_id, created_at) VALUES ('%s',"
+                .formatted(id(decision))
+            + " '%s', '%s', 'c%d', 'other', 'out', 'Not in use', 'accepted', '%s', '%s',"
+                .formatted(TENANT, id(20), decision, id(2), id(decision + 100))
+            + " '2026-12-01')");
+    s.execute(
+        "INSERT INTO review_task (id, tenant_id, version_id, assessment_id, product_id, kind,"
+            + " subject_type, subject_ref, requested_by, payload, due_at, expires_at, status,"
+            + " decision, decided_by, decided_at) VALUES ('%s', '%s', '%s', '%s', '%s',"
+                .formatted(id(decision + 100), TENANT, id(20), id(13), id(6))
+            + " 'scope_approval', 'scope_decision', '%s', '%s', '{}', now(), now(), %s)"
+                .formatted(id(decision), id(2), review));
+  }
+
   private static String confirm(int version, int user) {
     return "UPDATE psc.review_task SET status = 'decided', decision = 'approve', decided_at = now(),"
         + " decided_by = '%s' WHERE version_id = '%s' AND status = 'open'"

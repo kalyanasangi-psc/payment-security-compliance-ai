@@ -86,7 +86,7 @@ public class AssessmentStateStore {
   public List<ScopeRow> lockLive(UUID versionId, String component) {
     return jdbc.sql(
             SCOPE
-                + " WHERE version_id = :v AND lower(component_ref) = lower(:c)"
+                + " WHERE version_id = :v AND component_key(component_ref) = component_key(:c)"
                 + " AND approval_state <> 'superseded' ORDER BY component_ref <> :c, id FOR UPDATE")
         .param("v", versionId)
         .param("c", component)
@@ -97,7 +97,7 @@ public class AssessmentStateStore {
   /** The one of these names that is this component, by the rule of {@link #lockLive}. */
   public Optional<String> sameName(String component, Collection<String> names) {
     return jdbc.sql(
-            "SELECT n FROM unnest(CAST(:names AS text[])) n WHERE lower(n) = lower(:c)"
+            "SELECT n FROM unnest(CAST(:names AS text[])) n WHERE component_key(n) = component_key(:c)"
                 + " ORDER BY n <> :c, n LIMIT 1")
         .param("names", names.toArray(String[]::new))
         .param("c", component)

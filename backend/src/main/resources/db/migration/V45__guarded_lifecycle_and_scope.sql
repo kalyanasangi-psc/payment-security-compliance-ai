@@ -99,6 +99,7 @@ CREATE CONSTRAINT TRIGGER lifecycle_history_monitoring AFTER INSERT ON lifecycle
 ALTER TABLE review_task ADD COLUMN profile_round integer;
 -- The transaction that decided it. An approval and what it allows are one act; a time cannot show that.
 ALTER TABLE review_task ADD COLUMN decided_txid xid8;
+ALTER TABLE scope_decision ADD COLUMN approved_txid xid8;
 CREATE FUNCTION profile_round(p_tenant uuid, p_version uuid) RETURNS integer LANGUAGE sql STABLE
 SET search_path = psc, pg_temp AS $$
   SELECT count(*)::integer FROM lifecycle_history h
@@ -244,6 +245,28 @@ SET search_path = psc, pg_temp AS $$
     ELSE ARRAY['edge_allowed'] END END
 $$;
 
+-- Names that differ in capitals only are one component. The same rule as the program's (String.CASE_INSENSITIVE_ORDER),
+-- character by character; a test compares both.
+CREATE FUNCTION component_key(p_name text) RETURNS text LANGUAGE sql IMMUTABLE SET search_path = psc, pg_temp AS $$
+  SELECT lower(upper(p_name COLLATE "pg_c_utf8") COLLATE "pg_c_utf8") COLLATE "C"
+$$;
+
+-- Approvals from before, in versions that go on: one that was given after the exclusion was written down, by a second
+-- person in the one review about it, was applied by the program and stands. Any other does not.
+ALTER TABLE scope_decision NO FORCE ROW LEVEL SECURITY;
+ALTER TABLE scope_decision DISABLE TRIGGER scope_decision_change;
+ALTER TABLE review_task DISABLE TRIGGER review_task_change;
+UPDATE review_task r SET decided_txid = pg_current_xact_id()
+  FROM scope_decision s JOIN assessment_version v ON v.tenant_id = s.tenant_id AND v.id = s.version_id
+  WHERE r.tenant_id = s.tenant_id AND r.id = s.review_id AND v.immutable_at IS NULL
+    AND s.approval_state = 'accepted' AND scope_review_fits(s.tenant_id, s.version_id, s.id, r.id)
+    AND r.status = 'decided' AND r.decision = 'approve' AND r.decided_by <> s.proposed_by AND r.decided_at > s.created_at;
+UPDATE scope_decision s SET approved_txid = r.decided_txid FROM review_task r
+  WHERE r.tenant_id = s.tenant_id AND r.id = s.review_id AND r.decided_txid IS NOT NULL;
+ALTER TABLE review_task ENABLE TRIGGER review_task_change;
+ALTER TABLE scope_decision ENABLE TRIGGER scope_decision_change;
+ALTER TABLE scope_decision FORCE ROW LEVEL SECURITY;
+
 -- Whether a second person approved exactly this exclusion. Before V45 the state
 -- alone could say so.
 CREATE FUNCTION scope_approval_stands(p_tenant uuid, p_decision uuid) RETURNS boolean LANGUAGE sql STABLE
@@ -252,8 +275,7 @@ SET search_path = psc, pg_temp AS $$
     WHERE s.tenant_id = p_tenant AND s.id = p_decision AND s.approval_state = 'accepted'
       AND scope_review_fits(p_tenant, s.version_id, s.id, r.id)
       AND r.status = 'decided' AND r.decision = 'approve' AND r.decided_by <> s.proposed_by
-      -- Since V45 no state says "accepted" without the decision of the same moment. Before, it must at least be later.
-      AND (r.decided_txid IS NOT NULL OR r.decided_at >= s.created_at))
+      AND r.decided_txid = s.approved_txid)
 $$;
 
 -- Whether a condition holds, from the stored rows and not from what the program says. NULL for the conditions, or parts
@@ -282,7 +304,7 @@ BEGIN
         AND s.approval_state <> 'superseded' AND s.decision = 'out' AND NOT scope_approval_stands(p_tenant, s.id))
         -- Names that differ in capitals only are one component, with one decision.
         OR EXISTS (SELECT 1 FROM scope_decision s WHERE s.tenant_id = p_tenant AND s.version_id = p_version
-          AND s.approval_state <> 'superseded' GROUP BY lower(s.component_ref) HAVING count(*) > 1) THEN false END;
+          AND s.approval_state <> 'superseded' GROUP BY component_key(s.component_ref) HAVING count(*) > 1) THEN false END;
     WHEN p_condition = 'applicability_resolved' THEN
       RETURN coalesce((SELECT bool_and(s.applicability <> 'undetermined') FROM requirement_status s
         WHERE s.tenant_id = p_tenant AND s.version_id = p_version), false);
@@ -452,7 +474,7 @@ BEGIN
 END $$;
 
 -- Records a scope decision in place of the one in force. An exclusion waits for the review it names; the AI never
--- replaces what a person said or approved. Capitals make no other component (by lower(), as the program asks it, too), and a decision is not replaced while its
+-- replaces what a person said or approved. Capitals make no other component (see component_key), and a decision is not replaced while its
 -- review is open. Returns the decision it replaces, if there is one.
 CREATE FUNCTION record_scope_decision(
     p_id uuid, p_version uuid, p_component text, p_category text, p_decision text, p_justification text,
@@ -483,7 +505,7 @@ BEGIN
   -- One at a time, so that two first decisions for "Shop" and "shop" see each other. The program takes it first, too.
   PERFORM pg_advisory_xact_lock(hashtextextended('psc:scope:' || p_version, 0));
   FOR v_prior IN SELECT * FROM scope_decision WHERE tenant_id = v_tenant AND version_id = p_version
-      AND lower(component_ref) = lower(p_component)
+      AND component_key(component_ref) = component_key(p_component)
       AND approval_state <> 'superseded' ORDER BY id FOR UPDATE LOOP
     IF p_run IS NOT NULL AND (v_prior.source <> 'ai' OR v_prior.approval_state IN ('accepted', 'rejected')) THEN
       RAISE EXCEPTION 'psc:scope_decision_human_owned';
@@ -531,6 +553,7 @@ BEGIN
     RAISE EXCEPTION 'psc:scope_review_required';
   END IF;
   UPDATE scope_decision SET approval_state = CASE WHEN p_approve THEN 'accepted' ELSE 'rejected' END,
+      approved_txid = CASE WHEN p_approve THEN pg_current_xact_id() END,
       row_version = row_version + 1
     WHERE tenant_id = v_tenant AND id = p_id;
 END $$;
@@ -540,6 +563,7 @@ REVOKE ALL ON FUNCTION profile_answer(uuid, uuid) FROM PUBLIC;
 REVOKE ALL ON FUNCTION review_fits(uuid, uuid, uuid, uuid) FROM PUBLIC;
 REVOKE ALL ON FUNCTION scope_review_fits(uuid, uuid, uuid, uuid) FROM PUBLIC;
 REVOKE ALL ON FUNCTION reason_visible(text) FROM PUBLIC;
+REVOKE ALL ON FUNCTION component_key(text) FROM PUBLIC;
 REVOKE ALL ON FUNCTION profile_round(uuid, uuid) FROM PUBLIC;
 REVOKE ALL ON FUNCTION may_go_to_monitoring(uuid, uuid) FROM PUBLIC;
 REVOKE ALL ON FUNCTION scope_approval_stands(uuid, uuid) FROM PUBLIC;
@@ -549,7 +573,7 @@ REVOKE ALL ON FUNCTION lifecycle_condition_holds(uuid, uuid, text) FROM PUBLIC;
 REVOKE ALL ON FUNCTION create_next_assessment_version(uuid, uuid, text, jsonb, text) FROM PUBLIC;
 REVOKE ALL ON FUNCTION record_scope_decision(uuid, uuid, text, text, text, text, uuid, uuid, jsonb, uuid) FROM PUBLIC;
 REVOKE ALL ON FUNCTION decide_scope_decision(uuid, uuid, boolean) FROM PUBLIC;
-GRANT EXECUTE ON FUNCTION profile_answer(uuid, uuid), profile_round(uuid, uuid),
+GRANT EXECUTE ON FUNCTION component_key(text), profile_answer(uuid, uuid), profile_round(uuid, uuid),
   review_fits(uuid, uuid, uuid, uuid), scope_review_fits(uuid, uuid, uuid, uuid), scope_approval_stands(uuid, uuid) TO psc_app;
 GRANT EXECUTE ON FUNCTION apply_lifecycle_transition(uuid, bigint, text, uuid, text, jsonb),
   create_next_assessment_version(uuid, uuid, text, jsonb, text),

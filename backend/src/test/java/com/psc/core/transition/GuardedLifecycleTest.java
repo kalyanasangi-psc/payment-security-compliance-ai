@@ -253,25 +253,16 @@ class GuardedLifecycleTest extends IntegrationTest {
     Fixtures.asBefore(
         "DELETE FROM psc.review_task WHERE status = 'cancelled' AND subject_ref = ?", id);
     passes(me, step);
-    // From before V45, and decided before the exclusion was even written down.
-    Fixtures.asBefore(
-        "UPDATE psc.review_task SET decided_txid = NULL, decided_at = decided_at - interval '1 day'"
-            + " WHERE id = ?::uuid",
-        review);
-    refused(me, step, "Detail: exclusions_supported");
-    Fixtures.asBefore(
-        "UPDATE psc.review_task SET decided_at = decided_at + interval '1 day' WHERE id = ?::uuid",
-        review);
-    passes(me, step);
     for (String wrong :
         List.of(
             "review_id = NULL",
+            "approved_txid = NULL",
             "review_id = '" + profile + "'",
             "proposed_by = '" + world.assessor.userId() + "'")) {
       String undo =
           Fixtures.text(
-              "SELECT format('review_id = %L, proposed_by = %L, approval_state = %L, created_at = %L', review_id,"
-                  + " proposed_by, approval_state, created_at)"
+              "SELECT format('review_id = %L, proposed_by = %L, approval_state = %L, approved_txid = %L', review_id,"
+                  + " proposed_by, approval_state, approved_txid)"
                   + " FROM psc.scope_decision WHERE id = ?::uuid",
               id);
       Fixtures.asBefore("UPDATE psc.scope_decision SET " + wrong + " WHERE id = ?::uuid", id);
@@ -572,7 +563,10 @@ class GuardedLifecycleTest extends IntegrationTest {
     // A requirement that is not there at all is missing just the same.
     String first =
         " WHERE version_id = ?::uuid AND requirement_id = (SELECT min(requirement_id)"
-            + " FROM psc.requirement WHERE assessable)";
+            + " FROM psc.requirement WHERE assessable AND pack_version_id ="
+            + " (SELECT pack_version_id FROM psc.assessment_pack WHERE version_id = '"
+            + version
+            + "'))";
     Fixtures.asBefore("DELETE FROM psc.evidence_plan_entry" + first, version);
     Fixtures.asBefore("DELETE FROM psc.requirement_status" + first, version);
     refused(me, toCollection, "Detail: evidence_plan_complete");
@@ -702,6 +696,27 @@ class GuardedLifecycleTest extends IntegrationTest {
         world.owner.userId(),
         "SELECT psc.decide_scope_decision('%s', '%s', true)".formatted(id, profile),
         "psc:scope_review_required");
+  }
+
+  /** One rule for which names are the same component. */
+  @Test
+  void theProgramAndTheDatabaseSeeTheSameComponents() throws Exception {
+    List<String> different = new java.util.ArrayList<>();
+    try (Connection c = Fixtures.superuser();
+        ResultSet rs =
+            c.createStatement()
+                .executeQuery(
+                    "SELECT n, psc.component_key(chr(n)) FROM generate_series(1, 65535) n"
+                        + " WHERE n NOT BETWEEN 55296 AND 57343")) {
+      while (rs.next()) {
+        char name = (char) rs.getInt(1);
+        String key = String.valueOf(Character.toLowerCase(Character.toUpperCase(name)));
+        if (!key.equals(rs.getString(2))) {
+          different.add("U+%04X".formatted((int) name));
+        }
+      }
+    }
+    assertThat(different).isEmpty();
   }
 
   /** What the database takes for an empty reason, the program does as well. */
