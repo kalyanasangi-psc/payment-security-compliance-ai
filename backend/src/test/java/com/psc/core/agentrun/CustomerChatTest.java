@@ -888,8 +888,7 @@ class CustomerChatTest extends ToolListenerIntegrationTest {
     Map<String, Object> zone =
         component("ledger two", quoted(said, "The database is called ledger"));
     assertThat(proposed(run, systems(List.of(ledger), List.of()))).isNull();
-    assertThat(
-            call(run, "propose_architecture_version", systems(List.of(zone), List.of())).body())
+    assertThat(call(run, "propose_architecture_version", systems(List.of(zone), List.of())).body())
         .contains("NAME_NOT_FOUND");
     decide(id, "{\"decision\":\"reject\",\"corrections\":\"There is no ledger\"}");
     assertThat(proposed(run, systems(List.of(ledger), List.of(link)))).isNull();
