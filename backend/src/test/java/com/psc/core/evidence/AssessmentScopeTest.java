@@ -97,6 +97,12 @@ class AssessmentScopeTest extends IntegrationTest {
           "declareIndependence",
           "listAssessorNotes",
           "addAssessorNote",
+          "listEvidencePlan",
+          "listFieldwork",
+          "recordFieldwork",
+          "listDrafts",
+          "getDraft",
+          "getDraftFile",
           "signOffReport");
 
   @Value("${local.server.port}")

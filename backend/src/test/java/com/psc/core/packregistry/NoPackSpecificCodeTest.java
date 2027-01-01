@@ -121,6 +121,25 @@ class NoPackSpecificCodeTest {
         .allMatch(h -> h.contains("assessment/internal/AssessmentService.java"));
   }
 
+  /** A draft is never evidence (FR-EVP-05): what counts or judges cannot even name its table. */
+  @Test
+  void onlyTheDraftStoreNamesTheTableOfDrafts() throws IOException {
+    assertThat(
+            hits(
+                Pattern.compile("(?i)draft_document"),
+                f -> !f.toString().matches(".*/V48__\\w+\\.sql$"),
+                Path.of("src/main")))
+        .isNotEmpty()
+        .allMatch(h -> h.contains("evidence/internal/persistence/DraftStore.java:"));
+    // It is used where drafts are written and read, and where their files are refused.
+    assertThat(
+            hits(
+                Pattern.compile("\\bDraftStore\\b"),
+                f -> !f.endsWith("DraftStore.java"),
+                Path.of("src/main")))
+        .allMatch(h -> h.matches(".*/(DraftService|EvidenceService|IntakeSteps)\\.java:\\d+"));
+  }
+
   @Test
   void productionSourcesNameNoPackOrStandard() throws IOException {
     assertThat(

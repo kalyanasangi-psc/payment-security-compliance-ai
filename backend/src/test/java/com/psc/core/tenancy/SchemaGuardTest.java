@@ -241,6 +241,45 @@ class SchemaGuardTest extends IntegrationTest {
     }
   }
 
+  /** Interviews, observations and drafts (V48): written once, never changed or deleted. */
+  @Test
+  void appRoleOnlyAddsFieldworkAndDrafts() throws Exception {
+    for (String table :
+        List.of("psc.fieldwork_record", "psc.fieldwork_procedure", "psc.draft_document")) {
+      assertThat(
+              Fixtures.text(
+                  "SELECT (has_any_column_privilege('psc_app', ?::regclass, 'UPDATE')"
+                      + " OR has_table_privilege('psc_app', ?::regclass, 'DELETE, TRUNCATE'))::text",
+                  table,
+                  table))
+          .as(table)
+          .isEqualTo("false");
+    }
+    // The database stamps the time, so that it cannot be dated back.
+    for (String table : List.of("psc.fieldwork_record", "psc.draft_document")) {
+      assertThat(
+              Fixtures.text(
+                  "SELECT has_column_privilege('psc_app', ?::regclass, 'created_at', 'INSERT')::text",
+                  table))
+          .as(table)
+          .isEqualTo("false");
+    }
+  }
+
+  /** FR-EVP-05: no function, view or policy of the database reads the drafts. */
+  @Test
+  void nothingInTheDatabaseReadsDrafts() throws Exception {
+    assertThat(
+            Fixtures.text(
+                "SELECT coalesce(string_agg(name, ','), '') FROM ("
+                    + " SELECT p.proname AS name FROM pg_proc p JOIN pg_namespace n"
+                    + "   ON n.oid = p.pronamespace WHERE n.nspname = 'psc'"
+                    + "   AND p.prosrc ~* 'draft_document'"
+                    + " UNION ALL SELECT viewname FROM pg_views WHERE schemaname = 'psc'"
+                    + "   AND definition ~* 'draft_document') AS readers"))
+        .isEmpty();
+  }
+
   /** The owner policies on agent_run (V15, widened by V20) are pinned to their exact text. */
   @Test
   void ownerPoliciesOnAgentRunsAreTheReviewedOnes() throws Exception {
