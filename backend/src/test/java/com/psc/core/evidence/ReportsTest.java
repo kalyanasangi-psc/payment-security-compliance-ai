@@ -545,6 +545,16 @@ class ReportsTest extends IntegrationTest {
         .isEqualTo("internal_readiness");
   }
 
+  /** Who wrote a text decides, not what it says. */
+  @Test
+  void aPersonWhoQuotesTheAiMakesNoDraft() throws Exception {
+    applicable();
+    conclude("finding", "not_satisfied", read(false), "It said \"Written by AI: no log\".");
+    JsonNode detail = get(world.owner, make(world.manager, "compliance_gap_assessment"));
+    assertThat(detail.path("content").toString()).contains("Written by AI: no log");
+    assertThat(detail.path("report").path("label").asString()).isEqualTo("internal_readiness");
+  }
+
   /** Why something does not apply is often the AI's own text. */
   @Test
   void anApplicabilityReasonOfTheAiIsMarked() {

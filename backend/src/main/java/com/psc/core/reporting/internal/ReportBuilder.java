@@ -50,6 +50,7 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.stream.Collector;
 import java.util.stream.Collectors;
 import org.springframework.stereotype.Component;
@@ -69,8 +70,6 @@ class ReportBuilder {
 
   /** No section of a pack is called so. */
   static final String AI_SECTION = "platform.ai-text";
-
-  private static final String WRITTEN_BY_AI = "Written by AI: ";
 
   /**
    * Among the limitations of every report with a text of an AI; the database looks for it (V53).
@@ -128,7 +127,8 @@ class ReportBuilder {
       List<Reported> measures,
       List<EvidenceDirectory.Item> evidence,
       Map<UUID, String> people,
-      Set<String> fixed) {}
+      Set<String> fixed,
+      AtomicBoolean byAnAi) {}
 
   private final AssessmentFacts assessments;
   private final RequirementStatuses statuses;
@@ -214,7 +214,7 @@ class ReportBuilder {
       VersionContext version, ReportTemplate template, OffsetDateTime now, List<String> written) {
     Data d = read(version);
     List<Section> sections = new ArrayList<>();
-    byAnAi(template, written).ifPresent(sections::add);
+    byAnAi(template, written, d).ifPresent(sections::add);
     template.parts().forEach(p -> sections.add(section(p, d)));
     ReportContent made =
         new ReportContent(
@@ -225,7 +225,7 @@ class ReportBuilder {
             now.toInstant().toString(),
             about(d, now),
             sections,
-            limitations(d, sections.toString().contains(WRITTEN_BY_AI)));
+            limitations(d));
     // The fixed texts are known only now: the parts above add to them.
     Set<String> fixed = d.fixed().stream().map(ReportBuilder::visible).collect(Collectors.toSet());
     ReportContent content = shown(made, fixed);
@@ -233,7 +233,7 @@ class ReportBuilder {
     return content;
   }
 
-  private Optional<Section> byAnAi(ReportTemplate template, List<String> written) {
+  private Optional<Section> byAnAi(ReportTemplate template, List<String> written, Data d) {
     // Checked when it was written. One that the rules of today refuse stops no report.
     List<String> texts = written.stream().filter(t -> guardrails.freeText(t).isEmpty()).toList();
     boolean summary =
@@ -245,7 +245,7 @@ class ReportBuilder {
     }
     List<String> notes = new ArrayList<>();
     notes.add(AI_WROTE_IT);
-    texts.forEach(t -> notes.add(written("ai", t)));
+    texts.forEach(t -> notes.add(written(d, "ai", t)));
     return Optional.of(
         new Section(AI_SECTION, "Written by an AI", notes, List.of(), null, List.of()));
   }
@@ -336,7 +336,8 @@ class ReportBuilder {
         measures,
         evidence.accepted(version.versionId()),
         members.emails(people),
-        fixed);
+        fixed,
+        new AtomicBoolean());
   }
 
   // ---------- In every report ----------
@@ -411,9 +412,9 @@ class ReportBuilder {
         .toList();
   }
 
-  private List<String> limitations(Data d, boolean byAnAi) {
+  private List<String> limitations(Data d) {
     List<String> all = new ArrayList<>();
-    if (byAnAi) {
+    if (d.byAnAi().get()) {
       all.add(HAS_AI_TEXT);
     }
     all.add(
@@ -610,13 +611,13 @@ class ReportBuilder {
                     reference(d, id(s)),
                     Boolean.TRUE.equals(s.get("critical")) ? "Yes" : "No",
                     Words.of(String.valueOf(s.get("applicability"))),
-                    reason(d.reasons().get(id(s)))))
+                    reason(d, d.reasons().get(id(s)))))
             .toList(),
         "The assessment has no requirements.");
   }
 
-  private static String reason(Conclusion.Original reason) {
-    return reason == null ? "" : written(reason.source(), reason.rationale());
+  private static String reason(Data d, Conclusion.Original reason) {
+    return reason == null ? "" : written(d, reason.source(), reason.rationale());
   }
 
   private Section scope(Part part, Data d) {
@@ -635,7 +636,7 @@ class ReportBuilder {
                 default -> throw new IllegalStateException("scope decision " + s.approvalState());
               },
               Words.of(s.source()),
-              written(s.source(), s.justification())));
+              written(d, s.source(), s.justification())));
     }
     return table(
         part,
@@ -753,7 +754,7 @@ class ReportBuilder {
                     ? Words.NONE
                     : m.affectedComponents().stream().map(this::name).collect(joined(d))),
             new Field("evidence", "Evidence", Words.orNone(evidenceText)),
-            new Field("rationale", "Rationale", rationale(latest, conclusion)),
+            new Field("rationale", "Rationale", rationale(d, latest, conclusion)),
             new Field("status", "Result", Words.result(s) + " (" + Words.of(gap.code()) + ")"),
             new Field(
                 "security_impact", "Security impact", m == null ? Words.NONE : m.securityImpact()),
@@ -773,17 +774,17 @@ class ReportBuilder {
   }
 
   /** The reasons for the present result, who wrote them, and what was proposed but not allowed. */
-  private static String rationale(Conclusion latest, Conclusion standing) {
+  private static String rationale(Data d, Conclusion latest, Conclusion standing) {
     if (latest == null) {
       return "Nobody has recorded a conclusion yet";
     }
     if (standing == null) {
       return "The earlier conclusion no longer counts. Nobody has recorded a new one yet.";
     }
-    String text = written(standing.source(), standing.rationale());
+    String text = written(d, standing.source(), standing.rationale());
     if (standing.original() != null) {
       text =
-          written(standing.original().source(), standing.original().rationale())
+          written(d, standing.original().source(), standing.original().rationale())
               + "\nReviewer: "
               + standing.rationale();
     }
@@ -828,8 +829,13 @@ class ReportBuilder {
         items);
   }
 
-  private static String written(String source, String text) {
-    return ("ai".equals(source) ? WRITTEN_BY_AI : "") + text;
+  /** Says so where an AI wrote the text, and remembers that the report holds one. */
+  private static String written(Data d, String source, String text) {
+    if (!"ai".equals(source)) {
+      return text;
+    }
+    d.byAnAi().set(true);
+    return "Written by AI: " + text;
   }
 
   private Section measures(Part part, Data d) {
