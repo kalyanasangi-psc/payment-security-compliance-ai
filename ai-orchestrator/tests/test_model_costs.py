@@ -182,7 +182,7 @@ def test_the_limit_stops_calls_and_survives_a_restart(tmp_path: Path) -> None:
     again.reserve("version", 10, 20_000, 10**9)
     with pytest.raises(GatewayError) as e:
         gateway(provider, again)[0].complete(REQUEST, DraftFinding)
-    assert e.value.code == "BUDGET_EXCEEDED" and len(provider.requests) == 1
+    assert e.value.code == "SPENDING_LIMIT" and len(provider.requests) == 1
 
 
 def test_an_assessment_does_not_get_a_new_budget_after_a_restart(tmp_path: Path) -> None:
@@ -212,7 +212,7 @@ def test_a_damaged_file_stops_model_calls(tmp_path: Path, content: str) -> None:
     provider = Provider(answer(_valid()))
     with pytest.raises(GatewayError) as e:
         gateway(provider, spend)[0].complete(REQUEST, DraftFinding)
-    assert e.value.code == "BUDGET_EXCEEDED" and provider.requests == []
+    assert e.value.code == "SPENDING_LIMIT" and provider.requests == []
     with pytest.raises(SpendFileError):
         SpendFile(file, 1)
 
