@@ -2241,7 +2241,7 @@ export interface paths {
         };
         get: operations["listReports"];
         put?: never;
-        /** @description Makes a fixed copy of the current version's results. It never changes; later results need a new report. The sections come from the compliance pack's template, or from the platform's standard one. At most 20 an hour per assessment (429 REPORT_LIMIT), one at a time (409 REPORT_IN_PROGRESS). After 100 of one type and version only for results that no report shows yet (409 REPORT_UNCHANGED). Also possible for a closed version. Somebody limited to single assessments does not get security_test_requirement (403 REPORT_TYPE_NOT_SHOWN), nor sees such a report. */
+        /** @description Makes a fixed copy of the current version's results. It never changes; later results need a new report. The sections come from the compliance pack's template, or from the platform's standard one. At most 20 an hour per assessment (429 REPORT_LIMIT), one at a time (409 REPORT_IN_PROGRESS). After 100 of one type and version only for results that no report shows yet (409 REPORT_UNCHANGED). Also possible for a closed version. Somebody limited to single assessments does not get security_test_requirement (404), nor sees such a report or its review. */
         post: operations["generateReport"];
         delete?: never;
         options?: never;

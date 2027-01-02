@@ -387,6 +387,7 @@ class SignOffTest extends IntegrationTest {
         assessment);
     JsonNode own = matrix(guest);
     assertThat(own.path("label").asString()).isEqualTo("ai_generated_draft");
+    assertThat(own.path("maySignOff").asBoolean(true)).isFalse();
     assertThat(code(sign(guest, own))).isEqualTo("REPORT_OWN_DRAFT");
     UUID report = UUID.fromString(own.path("reportId").asString());
     assertThatThrownBy(() ->
@@ -408,6 +409,7 @@ class SignOffTest extends IntegrationTest {
         .hasStackTraceContaining("psc:report_own_draft");
     // Somebody else's is another matter.
     JsonNode theirs = matrix(world.manager);
+    assertThat(read(guest, theirs).path("report").path("maySignOff").asBoolean(false)).isTrue();
     created(sign(guest, theirs));
   }
 
