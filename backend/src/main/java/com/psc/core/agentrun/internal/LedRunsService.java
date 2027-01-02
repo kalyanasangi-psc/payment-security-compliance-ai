@@ -143,10 +143,6 @@ class LedRunsService implements LedRuns {
         return goOn(assessmentId, run);
       }
     }
-    Optional<Outcome> paused = paused(store.failedInARow(version.versionId(), graph.code()));
-    if (paused.isPresent()) {
-      return new Next(paused.get(), null);
-    }
     int atOnce = work == Work.SECOND_OPINION ? OPINIONS_AT_ONCE : 1;
     if (active.size() >= atOnce) {
       return new Next(Outcome.WORKING, null);
@@ -154,25 +150,23 @@ class LedRunsService implements LedRuns {
     return switch (work) {
       case DISCOVERY ->
           batchStore.unread(version.versionId(), RunBatches.TRIES)
-              ? start(assessmentId, graph, null, List.of())
+              ? start(version, graph, null, List.of())
               : nothing(active);
       case SCOPING, PLANNING, VALIDATION -> {
         List<String> due = batches.due(graph, version.versionId());
         // Also without an open requirement: the same run looks at the components.
         boolean components =
             work == Work.SCOPING && batchStore.unscoped(version.versionId(), RunBatches.TRIES);
-        yield due.isEmpty() && !components
-            ? nothing(active)
-            : start(assessmentId, graph, null, due);
+        yield due.isEmpty() && !components ? nothing(active) : start(version, graph, null, due);
       }
       case REPORTING ->
           drafts.described(version)
                   || batchStore.reportTries(version.versionId()) >= RunBatches.TRIES
               ? nothing(active)
-              : start(assessmentId, graph, null, List.of());
+              : start(version, graph, null, List.of());
       case SECOND_OPINION -> {
         List<String> due = batchStore.withoutOpinion(version.versionId(), RunBatches.TRIES);
-        yield due.isEmpty() ? nothing(active) : start(assessmentId, graph, due.get(0), List.of());
+        yield due.isEmpty() ? nothing(active) : start(version, graph, due.get(0), List.of());
       }
     };
   }
@@ -198,8 +192,12 @@ class LedRunsService implements LedRuns {
         : Optional.empty();
   }
 
-  private Next start(UUID assessmentId, Graph graph, String requirementId, List<String> part) {
-    return new Next(null, runs.start(assessmentId, graph.code(), requirementId, part));
+  /** Only here, where a run is due: what people finished themselves needs no further try. */
+  private Next start(VersionContext version, Graph graph, String requirementId, List<String> part) {
+    return paused(store.failedInARow(version.versionId(), graph.code()))
+        .map(why -> new Next(why, null))
+        .orElseGet(() ->
+            new Next(null, runs.start(version.assessmentId(), graph.code(), requirementId, part)));
   }
 
   private static Next nothing(List<Run> active) {

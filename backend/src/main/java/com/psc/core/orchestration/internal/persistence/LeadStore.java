@@ -42,12 +42,24 @@ public class LeadStore {
         .optional();
   }
 
-  /** Gives the lease back; nothing if it is no longer held or the lead was switched off. */
-  public void settle(Claim claim, String waiting, String step, Duration again) {
+  /**
+   * Gives the lease back, and says what it waits for unless somebody switched it since.
+   *
+   * @param since as it was before the work began
+   */
+  public void settle(
+      Claim claim, OffsetDateTime since, String waiting, String step, Duration again) {
+    String same = "led AND since = CAST(:since AS timestamptz)";
     jdbc.sql(
-            "UPDATE assessment_lead SET waiting = :w, waiting_step = :s, lease = NULL,"
-                + " lease_until = NULL, due_at = now() + make_interval(secs => :again)"
-                + " WHERE version_id = :v AND lease = :l AND led")
+            "UPDATE assessment_lead SET waiting = CASE WHEN "
+                + same
+                + " THEN :w ELSE waiting END, waiting_step = CASE WHEN "
+                + same
+                + " THEN :s ELSE waiting_step END, due_at = CASE WHEN "
+                + same
+                + " THEN now() + make_interval(secs => :again) ELSE due_at END,"
+                + " lease = NULL, lease_until = NULL WHERE version_id = :v AND lease = :l")
+        .param("since", since)
         .param("w", waiting)
         .param("s", step, Types.VARCHAR)
         .param("again", (double) again.toSeconds())
@@ -71,7 +83,10 @@ public class LeadStore {
         .optional();
   }
 
-  /** In the name of the caller, due at once. */
+  /**
+   * In the name of the caller, due at once. Whoever works on it right now ends the step first: its
+   * lease stays, so that two never work on one assessment.
+   */
   public void switchOn(UUID versionId) {
     TenantContext me = TenantContextHolder.require();
     try {
@@ -80,7 +95,7 @@ public class LeadStore {
                   + " VALUES (:t, :v, true, :u, :m) ON CONFLICT (tenant_id, version_id) DO UPDATE"
                   + " SET led = true, user_id = excluded.user_id,"
                   + " membership_id = excluded.membership_id, waiting = NULL, waiting_step = NULL,"
-                  + " due_at = now(), lease = NULL, lease_until = NULL")
+                  + " due_at = now()")
           .param("t", me.tenantId())
           .param("v", versionId)
           .param("u", me.userId().orElseThrow())
@@ -97,8 +112,8 @@ public class LeadStore {
   /** Whoever works on it right now finishes the step, and no other follows. */
   public void switchOff(UUID versionId, String why) {
     jdbc.sql(
-            "UPDATE assessment_lead SET led = false, waiting = :w, waiting_step = NULL,"
-                + " lease = NULL, lease_until = NULL WHERE version_id = :v AND led")
+            "UPDATE assessment_lead SET led = false, waiting = :w, waiting_step = NULL"
+                + " WHERE version_id = :v AND led")
         .param("w", why, Types.VARCHAR)
         .param("v", versionId)
         .update();

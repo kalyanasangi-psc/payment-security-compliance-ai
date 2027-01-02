@@ -5,6 +5,7 @@ import com.psc.core.orchestration.internal.persistence.LeadStore;
 import com.psc.core.orchestration.internal.persistence.LeadStore.Claim;
 import com.psc.core.shared.web.ApiException;
 import java.time.Duration;
+import java.time.OffsetDateTime;
 import java.util.NoSuchElementException;
 import java.util.Optional;
 import org.slf4j.Logger;
@@ -68,11 +69,12 @@ class Leader {
         claim.versionId(),
         claim.lease(),
         () -> {
-          settle(claim, look(claim));
+          OffsetDateTime since = since(claim);
+          settle(claim, since, look(claim));
           return true;
         },
         () -> {
-          settle(claim, Wait.later(Wait.RIGHTS_MISSING, null, Duration.ofMinutes(1)));
+          settle(claim, since(claim), Wait.later(Wait.RIGHTS_MISSING, null, Duration.ofMinutes(1)));
           return true;
         });
     return true;
@@ -96,12 +98,17 @@ class Leader {
     }
   }
 
-  private void settle(Claim claim, Wait wait) {
+  /** When it was switched on last: tells whether somebody did so again during the work. */
+  private OffsetDateTime since(Claim claim) {
+    return transactions.execute(s -> store.find(claim.versionId()).orElseThrow().since());
+  }
+
+  private void settle(Claim claim, OffsetDateTime since, Wait wait) {
     transactions.executeWithoutResult(s -> {
       if (Wait.ENDED.equals(wait.code())) {
         store.switchOff(claim.versionId(), Wait.ENDED);
       } else {
-        store.settle(claim, wait.code(), wait.step(), wait.again());
+        store.settle(claim, since, wait.code(), wait.step(), wait.again());
       }
     });
   }

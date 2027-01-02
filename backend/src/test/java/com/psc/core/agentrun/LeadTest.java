@@ -572,6 +572,54 @@ class LeadTest extends ToolListenerIntegrationTest {
   }
 
   @Test
+  void whatPeopleFinishedThemselvesNeedsNoFurtherTry() {
+    String assessment = world.createAssessment(world.manager);
+    allApplicable(assessment);
+    state(assessment, "verification");
+    ok(lead(world.manager, assessment, true));
+    for (int n = 0; n < 5; n++) {
+      assertThat(look(assessment)).as("run " + n).isEqualTo("ai_working");
+      end(
+          running(assessment, "validation_gaps"),
+          map("outcome", "failed", "stoppedBy", "model_unavailable"));
+      Fixtures.asBefore(
+          "UPDATE psc.agent_run SET segment_started_at = segment_started_at - interval '1 day',"
+              + " segment_ends_at = segment_ends_at - interval '1 day', ended_at = ended_at -"
+              + " interval '1 day' WHERE assessment_id = ?::uuid",
+          assessment);
+    }
+    assertThat(look(assessment)).isEqualTo("ai_keeps_failing");
+    Fixtures.asBefore(
+        "UPDATE psc.requirement_status SET applicability = 'not_applicable'"
+            + " WHERE version_id = "
+            + VERSION,
+        assessment);
+    assertThat(look(assessment)).isNotEqualTo("ai_keeps_failing");
+  }
+
+  @Test
+  void whoTakesOverWaitsUntilTheStepUnderWayHasEnded() {
+    String assessment = world.createAssessment(world.manager);
+    ok(lead(world.manager, assessment, true));
+    Fixtures.asBefore(
+        "UPDATE psc.assessment_lead SET lease = gen_random_uuid(), lease_until = now() +"
+            + " interval '5 minutes' WHERE version_id = "
+            + VERSION,
+        assessment);
+    ok(lead(world.manager, assessment, false));
+    ok(lead(world.manager, assessment, true));
+    look(assessment);
+    assertThat(LeadTicks.state(assessment)).isEqualTo("created");
+    // The step under way ended, or its Core was lost.
+    Fixtures.asBefore(
+        "UPDATE psc.assessment_lead SET lease = NULL, lease_until = NULL WHERE version_id = "
+            + VERSION,
+        assessment);
+    look(assessment);
+    assertThat(LeadTicks.state(assessment)).isEqualTo("discovery");
+  }
+
+  @Test
   void nothingUnjudgedIsPassedOverAfterTheValidation() {
     String assessment = world.createAssessment(world.manager);
     allApplicable(assessment);
@@ -752,8 +800,8 @@ class LeadTest extends ToolListenerIntegrationTest {
                 "SELECT string_agg(definition_id, ',' ORDER BY definition_id)"
                     + " FROM psc.evidence_request WHERE assessment_id = ?::uuid",
                 assessment))
-        .contains("SDS-EV-KEYREV")
-        .doesNotContain("SDS-EV-ENC");
+        // SDS-1.1 takes two kinds now, and nobody knows of which its file is.
+        .contains("SDS-EV-KEYREV", "SDS-EV-ENC");
   }
 
   @Test

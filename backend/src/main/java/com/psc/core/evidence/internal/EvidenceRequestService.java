@@ -230,14 +230,21 @@ class EvidenceRequestService {
     missing.removeAll(statuses.evidenceNotRequested(version.versionId()));
     Set<UUID> may = null;
     int count = 0;
-    for (EvidenceDefinition definition : requestable(version)) {
+    List<EvidenceDefinition> all = requestable(version);
+    // Where the standard wants several kinds, a file does not say of which it is: all are asked
+    // for.
+    Map<String, Long> kinds =
+        all.stream()
+            .flatMap(d -> d.requirementIds().stream())
+            .collect(Collectors.groupingBy(r -> r, Collectors.counting()));
+    for (EvidenceDefinition definition : all) {
       if (count == limit) {
         break;
       }
       // One kind of evidence can serve several requirements: each needs its own.
       boolean settled =
           definition.requirementIds().stream()
-              .allMatch(r -> evidenced.contains(r) || missing.contains(r));
+              .allMatch(r -> missing.contains(r) || evidenced.contains(r) && kinds.get(r) == 1);
       if (asked.contains(definition.definitionId()) || settled) {
         continue;
       }
