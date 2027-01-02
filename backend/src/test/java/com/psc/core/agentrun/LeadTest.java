@@ -15,6 +15,7 @@ import com.psc.core.orchestration.internal.LeadTicks;
 import com.psc.core.support.AssessmentWorld;
 import com.psc.core.support.AssessmentWorld.Actor;
 import com.psc.core.support.Fixtures;
+import com.psc.core.support.Json;
 import com.psc.core.support.OpenApiSchemas;
 import com.psc.core.support.PackFixtures;
 import java.net.http.HttpResponse;
@@ -376,6 +377,74 @@ class LeadTest extends ToolListenerIntegrationTest {
     assertThat(progress.path("waiting").asInt()).isZero();
     look(assessment);
     assertThat(runs(assessment, "validation_gaps")).isEqualTo(38);
+  }
+
+  @Test
+  void theDraftOfTheReportIsMadeAlsoWhenTheAiWritesNothing() {
+    String assessment = world.createAssessment(world.manager);
+    allApplicable(assessment);
+    state(assessment, "reporting");
+    ok(lead(world.manager, assessment, true));
+    for (int n = 0; n < 2; n++) {
+      assertThat(look(assessment)).isEqualTo("ai_working");
+      done(assessment, "reporting");
+    }
+    settle(assessment);
+    assertThat(LeadTicks.state(assessment)).isEqualTo("final_review");
+    assertThat(runs(assessment, "reporting")).isEqualTo(2);
+    assertThat(reports(assessment)).isOne();
+  }
+
+  @Test
+  void theTextOfTheAiIsInTheDraft() {
+    String assessment = world.createAssessment(world.manager);
+    allApplicable(assessment);
+    state(assessment, "reporting");
+    ok(lead(world.manager, assessment, true));
+    assertThat(look(assessment)).isEqualTo("ai_working");
+    StartedRun run = running(assessment, "reporting");
+    String results =
+        Json.read(
+                ai.call(
+                        "get_report_basis",
+                        run.token(),
+                        run.threadId(),
+                        UUID.randomUUID().toString(),
+                        "{}")
+                    .body())
+            .at("/data/results")
+            .asString();
+    HttpResponse<String> written =
+        ai.call(
+            "submit_report_narrative",
+            run.token(),
+            run.threadId(),
+            UUID.randomUUID().toString(),
+            json(
+                map(
+                    "results",
+                    results,
+                    "sectionId",
+                    "overview",
+                    "text",
+                    "Looked at: {requirements}.")));
+    assertThat(written.statusCode()).as(written.body()).isEqualTo(200);
+    end(run, map("outcome", "completed"));
+    settle(assessment);
+    assertThat(LeadTicks.state(assessment)).isEqualTo("final_review");
+    assertThat(runs(assessment, "reporting")).isOne();
+    assertThat(reports(assessment)).isOne();
+    assertThat(
+            Fixtures.count(
+                "SELECT count(*) FROM psc.report WHERE assessment_id = ?::uuid"
+                    + " AND content::text LIKE '%Written by an AI%'",
+                assessment))
+        .isOne();
+  }
+
+  private static long reports(String assessment) {
+    return Fixtures.count(
+        "SELECT count(*) FROM psc.report WHERE assessment_id = ?::uuid", assessment);
   }
 
   // ---------- When it cannot go on ----------

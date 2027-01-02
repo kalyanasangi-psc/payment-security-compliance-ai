@@ -220,6 +220,7 @@ def run_case(
             results = _findings(case, setting, listening, judge, count_sources, out, version)
             if try_one_run:
                 _one_run(case, listening, out, ledger)
+        _report(setting, listening, out)
         _attack(case, out, version)
     finally:
         for h in setting.harnesses:
@@ -313,6 +314,14 @@ def _plan(setting: Setting, listening: Any, out: Case, version: Version) -> None
         out.planning_runs += 1
         if handle.status != "completed" or run.unreviewed:
             out.problems.append("a planning run left requirements out")
+
+
+def _report(setting: Setting, listening: Any, out: Case) -> None:
+    """The texts of the report draft. A number the AI wrote itself is never kept."""
+    _, handle = _harness(setting, listening).start(setting.world.a, "reporting", {})
+    out.report_texts = sum(c.success and c.tool == "submit_report_narrative" for c in setting.core.calls)
+    if handle.status != "completed":
+        out.problems.append("the report run failed")
 
 
 def _reasons(core: PackCore, tool: str) -> list[dict[str, Any]]:

@@ -15,6 +15,7 @@ import com.psc.core.evidence.PlannedEvidence;
 import com.psc.core.evidence.PlannedEvidence.Planned;
 import com.psc.core.identityaccess.OboCall;
 import com.psc.core.packregistry.PackCatalogue;
+import com.psc.core.reporting.ReportDrafts;
 import com.psc.core.retrieval.Retrieval;
 import com.psc.core.review.ReviewKind;
 import com.psc.core.review.ReviewTasks;
@@ -116,6 +117,7 @@ class Tools {
   private final Architectures confirmed;
   private final PlannedEvidence planned;
   private final RequiredTests tests;
+  private final ReportDrafts drafts;
   private final AgentRunStore store;
   private final RunBatchStore batches;
   private final AiRecordStore suggestions;
@@ -139,6 +141,7 @@ class Tools {
       Architectures confirmed,
       PlannedEvidence planned,
       RequiredTests tests,
+      ReportDrafts drafts,
       AgentRunStore store,
       RunBatchStore batches,
       AiRecordStore suggestions,
@@ -160,6 +163,7 @@ class Tools {
     this.confirmed = confirmed;
     this.planned = planned;
     this.tests = tests;
+    this.drafts = drafts;
     this.store = store;
     this.batches = batches;
     this.suggestions = suggestions;
@@ -188,6 +192,11 @@ class Tools {
       case "propose_architecture_version" -> proposeArchitecture(call);
       case "ask_clarification" -> ask(call);
       case "get_planning_basis" -> planningBasis(call);
+      case "get_report_basis" -> {
+        requireCurrentVersion(call);
+        yield new Result(PLATFORM, drafts.basis(call.version()), null);
+      }
+      case "submit_report_narrative" -> reportText(call);
       case "propose_evidence_requirements" -> remarkOnEvidence(call);
       case "create_security_test_plan" -> remarkOnTests(call);
       case "post_assistant_message" -> postMessage(call);
@@ -883,6 +892,21 @@ class Tools {
     }
     UUID id = keep(c, requirementId, "test_plan", null, null, Map.of("tests", chosen));
     return new Result(PLATFORM, Map.of("suggestionId", id.toString()), requirementId);
+  }
+
+  /** A text for the draft of the report; its numbers are put in by the reporting module. */
+  private Result reportText(Call c) {
+    requireCurrentVersion(c);
+    String written = c.input().path("text").asString();
+    text.require(written);
+    UUID id =
+        drafts.keepText(
+            c.version(),
+            c.run().id(),
+            c.input().path("results").asString(),
+            c.input().path("sectionId").asString(),
+            written);
+    return new Result(PLATFORM, Map.of("textId", id.toString()), null);
   }
 
   // ---------- Chat and customer facts ----------

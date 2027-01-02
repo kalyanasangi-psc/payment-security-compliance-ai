@@ -472,6 +472,8 @@ def measure(
         report["size"] = {
             c.id: {
                 "scopingRuns": c.scoping_runs,
+                "planningRuns": c.planning_runs,
+                "reportTexts": f"{c.report_texts} of 3",
                 "findingsAfterOneRunOverAll": f"{c.first_validation_run} of {c.to_validate}",
             }
             for c in done

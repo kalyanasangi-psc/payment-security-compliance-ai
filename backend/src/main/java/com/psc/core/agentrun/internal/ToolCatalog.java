@@ -46,6 +46,8 @@ class ToolCatalog {
           "propose_architecture_version",
           "ask_clarification",
           "get_planning_basis",
+          "get_report_basis",
+          "submit_report_narrative",
           "propose_evidence_requirements",
           "create_security_test_plan",
           "post_assistant_message",

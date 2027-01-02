@@ -8,6 +8,7 @@ import com.psc.core.agentrun.internal.persistence.AgentRunStore.Ended;
 import com.psc.core.agentrun.internal.persistence.AgentRunStore.Run;
 import com.psc.core.agentrun.internal.persistence.RunBatchStore;
 import com.psc.core.commercial.Quota;
+import com.psc.core.reporting.ReportDrafts;
 import com.psc.core.shared.security.TenantContext;
 import com.psc.core.shared.security.TenantContextHolder;
 import com.psc.core.shared.web.ApiException;
@@ -58,6 +59,7 @@ class LedRunsService implements LedRuns {
   private final RunBatchStore batchStore;
   private final RunBatches batches;
   private final VersionLookup versions;
+  private final ReportDrafts drafts;
   private final TransactionTemplate transactions;
   private final AgentRuntime runtime;
   private final boolean off;
@@ -68,6 +70,7 @@ class LedRunsService implements LedRuns {
       RunBatchStore batchStore,
       RunBatches batches,
       VersionLookup versions,
+      ReportDrafts drafts,
       PlatformTransactionManager transactionManager,
       AgentRuntime runtime,
       @Value("${psc.agent-runtime.mode:}") String mode) {
@@ -76,6 +79,7 @@ class LedRunsService implements LedRuns {
     this.batchStore = batchStore;
     this.batches = batches;
     this.versions = versions;
+    this.drafts = drafts;
     this.transactions = new TransactionTemplate(transactionManager);
     this.runtime = runtime;
     this.off = "off".equals(mode);
@@ -161,6 +165,11 @@ class LedRunsService implements LedRuns {
             ? nothing(active)
             : start(assessmentId, graph, null, due);
       }
+      case REPORTING ->
+          drafts.described(version)
+                  || batchStore.reportTries(version.versionId()) >= RunBatches.TRIES
+              ? nothing(active)
+              : start(assessmentId, graph, null, List.of());
       case SECOND_OPINION -> {
         List<String> due = batchStore.withoutOpinion(version.versionId(), RunBatches.TRIES);
         yield due.isEmpty() ? nothing(active) : start(assessmentId, graph, due.get(0), List.of());
@@ -221,6 +230,7 @@ class LedRunsService implements LedRuns {
       case PLANNING -> Graph.PLANNING_COLLECTION;
       case VALIDATION -> Graph.VALIDATION_GAPS;
       case SECOND_OPINION -> Graph.VERIFICATION;
+      case REPORTING -> Graph.REPORTING;
     };
   }
 }

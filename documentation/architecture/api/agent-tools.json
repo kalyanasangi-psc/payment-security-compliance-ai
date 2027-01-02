@@ -4247,62 +4247,156 @@
       "availability": "implemented"
     },
     {
-      "name": "submit_report_narrative",
-      "mapsTo": "submit_report_narrative",
-      "category": "propose",
-      "description": "Narrative section for a draft report; Core sanitises (no images, no external references) and stores it as AI-generated draft text",
+      "name": "get_report_basis",
+      "mapsTo": "generate_compliance_report",
+      "category": "read",
+      "description": "The numbers of the results and the requirements with a gap, as the report shows them. No words of the customer",
       "permissions": [
         "report:generate"
       ],
-      "sideEffects": "stores narrative section",
+      "sideEffects": "none",
+      "idempotent": true,
+      "humanApprovalRequired": false,
+      "timeoutMs": 10000,
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "required": [
+          "results",
+          "counts",
+          "gaps",
+          "more"
+        ],
+        "properties": {
+          "results": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$",
+            "description": "Stands for exactly these results"
+          },
+          "counts": {
+            "type": "array",
+            "maxItems": 100,
+            "items": {
+              "type": "object",
+              "required": [
+                "name",
+                "label",
+                "value"
+              ],
+              "properties": {
+                "name": {
+                  "type": "string",
+                  "pattern": "^[a-z][a-z0-9_]{0,63}$"
+                },
+                "label": {
+                  "type": "string",
+                  "maxLength": 200
+                },
+                "value": {
+                  "type": "integer",
+                  "minimum": 0
+                }
+              },
+              "additionalProperties": false
+            }
+          },
+          "gaps": {
+            "type": "array",
+            "maxItems": 100,
+            "items": {
+              "type": "object",
+              "required": [
+                "requirementId",
+                "title",
+                "critical",
+                "gap",
+                "measure"
+              ],
+              "properties": {
+                "requirementId": {
+                  "type": "string",
+                  "pattern": "^(?![Aa][Rr][Nn]:)[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$"
+                },
+                "title": {
+                  "type": "string",
+                  "maxLength": 1000
+                },
+                "critical": {
+                  "type": "boolean"
+                },
+                "gap": {
+                  "type": "string",
+                  "maxLength": 200
+                },
+                "measure": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "maxLength": 200
+                }
+              },
+              "additionalProperties": false
+            }
+          },
+          "more": {
+            "type": "boolean",
+            "description": "There are gaps that are not listed"
+          }
+        },
+        "additionalProperties": false
+      },
+      "errors": [
+        "CONFLICT",
+        "FORBIDDEN",
+        "INVALID_INPUT",
+        "NOT_FOUND",
+        "QUOTA_EXCEEDED",
+        "VERSION_IMMUTABLE"
+      ],
+      "aiCallable": true,
+      "perRunLimit": null,
+      "availability": "implemented"
+    },
+    {
+      "name": "submit_report_narrative",
+      "mapsTo": "submit_report_narrative",
+      "category": "propose",
+      "description": "A short text about the results for the draft of the report, shown there as written by an AI. It states no number itself: the name of a count of get_report_basis in curly brackets stands for it, and Core puts the number in. Only requirements with a gap are named",
+      "permissions": [
+        "report:generate"
+      ],
+      "sideEffects": "stores a text; results stay as they are",
       "idempotent": true,
       "humanApprovalRequired": false,
       "timeoutMs": 10000,
       "inputSchema": {
         "type": "object",
         "required": [
-          "reportJobId",
+          "results",
           "sectionId",
-          "text",
-          "citations"
+          "text"
         ],
         "properties": {
-          "reportJobId": {
+          "results": {
             "type": "string",
-            "format": "uuid"
+            "pattern": "^[a-f0-9]{64}$"
           },
           "sectionId": {
-            "type": "string",
-            "maxLength": 128
+            "enum": [
+              "overview",
+              "gaps",
+              "next_steps"
+            ]
           },
           "text": {
             "type": "string",
-            "maxLength": 20000
-          },
-          "citations": {
-            "type": "array",
-            "items": {
-              "type": "object",
-              "required": [
-                "kind",
-                "ref"
-              ],
-              "properties": {
-                "kind": {
-                  "enum": [
-                    "evidence",
-                    "catalogue",
-                    "knowledge",
-                    "rule_evaluation"
-                  ]
-                },
-                "ref": {
-                  "type": "string",
-                  "maxLength": 256
-                }
-              },
-              "additionalProperties": false
-            }
+            "minLength": 1,
+            "maxLength": 3000
           }
         },
         "additionalProperties": false
@@ -4310,26 +4404,28 @@
       "outputSchema": {
         "type": "object",
         "required": [
-          "accepted"
+          "textId"
         ],
         "properties": {
-          "accepted": {
-            "type": "boolean"
+          "textId": {
+            "type": "string",
+            "format": "uuid"
           }
         },
         "additionalProperties": false
       },
       "errors": [
+        "GUARDRAIL_REJECTED",
+        "VERSION_IMMUTABLE",
         "NOT_FOUND",
         "FORBIDDEN",
         "INVALID_INPUT",
         "QUOTA_EXCEEDED",
-        "CONFLICT",
-        "TOOL_NOT_AVAILABLE"
+        "CONFLICT"
       ],
       "aiCallable": true,
-      "perRunLimit": 50,
-      "availability": "not_available"
+      "perRunLimit": 10,
+      "availability": "implemented"
     }
   ],
   "control": {

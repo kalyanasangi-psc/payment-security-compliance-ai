@@ -65,6 +65,7 @@ _SUMMARY = {
     r"\d+ components proposed, \d+ without a result\.",
     "planning_collection": r"\d+ of \d+ requirements that may apply looked at; \d+ tests suggested\. "
     r"The plan itself is unchanged\.",
+    "reporting": r"\d of 3 texts written for the draft of the report\. The results are unchanged\.",
 }
 _ALLOWED_FINDINGS = {
     "not_assessed",
@@ -129,6 +130,7 @@ GRAPH_TOOLS = {
         "create_security_test_plan",
         "complete_run",
     },
+    "reporting": {"get_report_basis", "record_ai_call", "submit_report_narrative", "complete_run"},
 }
 SAID = "We store demo data"
 

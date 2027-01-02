@@ -5,6 +5,7 @@ import com.psc.core.agentrun.LedRuns.Progress;
 import com.psc.core.agentrun.LedRuns.Work;
 import com.psc.core.assessment.AssessmentSteps;
 import com.psc.core.evidence.PlannedRequests;
+import com.psc.core.reporting.ReportDrafts;
 import com.psc.core.review.ReviewKind;
 import com.psc.core.review.ReviewTasks;
 import com.psc.core.shared.web.ApiException;
@@ -46,6 +47,7 @@ class LeadSteps {
   private final PlannedRequests requests;
   private final ReviewTasks reviews;
   private final RequirementStatuses statuses;
+  private final ReportDrafts drafts;
   private final TransactionTemplate transactions;
 
   LeadSteps(
@@ -56,6 +58,7 @@ class LeadSteps {
       PlannedRequests requests,
       ReviewTasks reviews,
       RequirementStatuses statuses,
+      ReportDrafts drafts,
       PlatformTransactionManager transactionManager) {
     this.versions = versions;
     this.conditions = conditions;
@@ -64,6 +67,7 @@ class LeadSteps {
     this.requests = requests;
     this.reviews = reviews;
     this.statuses = statuses;
+    this.drafts = drafts;
     this.transactions = new TransactionTemplate(transactionManager);
   }
 
@@ -91,7 +95,7 @@ class LeadSteps {
           ai(v, Work.VALIDATION, () -> ai(v, Work.SECOND_OPINION, () -> verified(v)));
       case "gap_analysis" -> gaps(v);
       case "remediation" -> Wait.person("remediation", "validation");
-      case "reporting" -> move(v, "final_review");
+      case "reporting" -> ai(v, Work.REPORTING, () -> drafted(v));
       case "final_review" -> Wait.person("final_review", null);
       default -> Wait.person(Wait.ENDED, null);
     };
@@ -156,6 +160,17 @@ class LeadSteps {
       return Wait.person("reviews", "gap_analysis");
     }
     return complete(v) ? move(v, "gap_analysis") : Wait.person("unassessed", "gap_analysis");
+  }
+
+  /** The draft is made also when the AI wrote nothing for it: it is made from the data. */
+  private Wait drafted(VersionContext v) {
+    in(() -> {
+      if (isCurrent(v)) {
+        drafts.make(v.assessmentId());
+      }
+      return true;
+    });
+    return move(v, "final_review");
   }
 
   private Wait gaps(VersionContext v) {

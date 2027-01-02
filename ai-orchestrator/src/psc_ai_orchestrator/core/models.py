@@ -405,6 +405,41 @@ class PlanningBasis(_Strict):
     components: list[SystemComponent]
 
 
+class GetReportBasisInput(_Strict):
+    pass
+
+
+class ReportCount(_Strict):
+    name: str
+    label: str
+    value: int
+
+
+class ReportGap(_Strict):
+    requirementId: str
+    title: str
+    critical: bool
+    gap: str
+    measure: str | None
+
+
+class ReportBasis(_Strict):
+    results: str
+    counts: list[ReportCount]
+    gaps: list[ReportGap]
+    more: bool
+
+
+class SubmitReportNarrativeInput(_Strict):
+    results: str  # those the text is about
+    sectionId: Literal["overview", "gaps", "next_steps"]
+    text: str = Field(min_length=1, max_length=3000)
+
+
+class TextSaved(_Strict):
+    textId: str
+
+
 class RequirementStatus(_Strict):
     requirementId: str
     packId: str

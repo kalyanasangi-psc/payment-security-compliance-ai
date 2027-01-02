@@ -1034,6 +1034,27 @@ class FakeCore:
     def procedures(self, requirement_id: str) -> list[dict[str, Any]]:
         return [{"procedureId": f"{requirement_id}.a", "procedureTypes": ["examine"]}]
 
+    @staticmethod
+    def report_basis(version: Version) -> dict[str, Any]:
+        statuses = version.statuses.items()
+        gaps = [r for r, s in statuses if s.finding not in ("satisfied", "not_assessed")]
+        counts = {
+            "requirements": len(version.statuses),
+            "apply": sum(s.applicability == "applicable" for _, s in statuses),
+            "gaps": len(gaps),
+            "open_measures": 0,
+        }
+        state = json.dumps([counts, [(r, s.finding) for r, s in statuses]])
+        return {
+            "results": hashlib.sha256(state.encode()).hexdigest(),
+            "more": len(gaps) > 100,
+            "counts": [{"name": n, "label": n, "value": v} for n, v in counts.items()],
+            "gaps": [
+                {"requirementId": r, "title": "-", "critical": False, "gap": "-", "measure": None}
+                for r in gaps[:100]
+            ],
+        }
+
     def planned_evidence(self, version: Version, requirement_id: str) -> list[dict[str, Any]]:
         return [
             {
@@ -1467,6 +1488,23 @@ class FakeCore:
             if "evidenceDate" in a:
                 self._located(a["evidenceId"], a["evidenceDate"]["quote"])
             return PLATFORM, self._keep(run, "answers", a)
+        if tool == "get_report_basis":
+            return PLATFORM, self.report_basis(version)
+        if tool == "submit_report_narrative":
+            basis = self.report_basis(version)
+            if a["results"] != basis["results"]:
+                raise FakeCoreError(409, "CONFLICT", "the results have changed")
+            rest = re.sub(r"\{([^{}]*)\}", " ", a["text"])
+            for gap in basis["gaps"]:
+                rest = rest.replace(gap["requirementId"], " ")
+            if any(c.isnumeric() or c in "{}%" for c in rest):
+                raise _rejected("TEXT_NUMBER_NOT_FROM_DATA", "a number of its own")
+            names = {c["name"] for c in basis["counts"]}
+            if not names.issuperset(re.findall(r"\{([^{}]*)\}", a["text"])):
+                raise _rejected("TEXT_COUNT_UNKNOWN", "no such count")
+            self._text(a["text"])
+            self.stored_texts.append(a["text"])
+            return PLATFORM, {"textId": str(uuid.uuid4())}
         if tool == "get_planning_basis":
             rid = self._tracked(version, a["requirementId"])
             evidence = self.planned_evidence(version, rid)

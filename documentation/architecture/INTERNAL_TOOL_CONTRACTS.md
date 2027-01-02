@@ -72,9 +72,10 @@
 | `get_planning_basis` | read | yes | evidence:plan | none | no | — | 10000 | What is planned for one requirement: evidence with its state, tests of the pack, fitting components (P3) |
 | `post_assistant_message` | propose | yes | chat:post | stores a chat message | no | 100 | 10000 | Assistant chat reply. Core refuses text that DLP would change, links, markup and restricted vocabulary (ADR-0029); no streaming yet |
 | `ask_clarification` | propose | yes | chat:post | stores a question | no | 50 | 10000 | Asks for a fact in the pack's own words, once per fact and component |
-| `submit_report_narrative` | propose | yes | report:generate | stores narrative section | no | 50 | 10000 | Narrative section for a draft report; Core sanitises (no images, no external references) and stores it as AI-generated draft text |
+| `submit_report_narrative` | propose | yes | report:generate | stores a text | no | 10 | 10000 | A short text about the results for the report draft, shown there as written by an AI. Core puts the numbers in and refuses any other number, and any requirement without a gap (P3) |
+| `get_report_basis` | read | yes | report:generate | none | no | — | 10000 | The numbers of the results and the requirements with a gap, as the report shows them (P3) |
 
-Total 48 tools: 15 propose, 26 read, 7 side_effect; 2 not callable by the AI. All 28 tools named in P12-S60 are covered.
+Total 49 tools: 15 propose, 27 read, 7 side_effect; 2 not callable by the AI. All 28 tools named in P12-S60 are covered.
 
 ## 3. Permission scopes
 

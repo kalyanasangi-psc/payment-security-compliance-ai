@@ -85,6 +85,7 @@ enum Graph {
       case SCOPING_APPLICABILITY -> "0.5.0";
       case DISCOVERY, VALIDATION_GAPS -> "0.4.0";
       case PLANNING_COLLECTION -> "0.1.0";
+      case REPORTING -> "0.1.0";
       default -> "0.3.0";
     };
   }

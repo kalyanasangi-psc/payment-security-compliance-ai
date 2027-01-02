@@ -74,6 +74,7 @@ _TASKS = {
     "DiscoveryNotes": "discovery",
     "Justification": "justification",
     "PlanningNotes": "planning",
+    "ReportTexts": "reporting",
 }
 _TEXT_FIELD = {
     "verification_review": "reasons",
@@ -81,6 +82,7 @@ _TEXT_FIELD = {
     "discovery": "reply",
     "justification": "justification",
     "planning": "reason",
+    "reporting": "overview",
 }
 _REASONS = "The pinned rule results and the current proposed status were compared for this requirement."
 
@@ -187,6 +189,7 @@ class FakeLlm:
             "discovery": self._discovery,
             "justification": self._justification,
             "planning": self._planning,
+            "reporting": self._reporting,
         }.get(task, self._draft)(blocks)
         overrides = self._script.get(task)
         if isinstance(overrides, dict):
@@ -391,6 +394,20 @@ class FakeLlm:
                 for t in plan.get("tests", [])
                 if t["needed"]
             ],
+        }
+
+    @staticmethod
+    def _reporting(blocks: list[tuple[str, str, object]]) -> dict[str, Any]:
+        """Sentences that name the counts, and the first requirements with a gap."""
+        results = next((c for label, _, c in blocks if label == "results" and isinstance(c, dict)), {})
+        gaps = results.get("gaps", [])
+        named = ", ".join(g["requirementId"] for g in gaps[:5])
+        return {
+            "overview": "The assessment covers {requirements} and {apply} are in scope of it. "
+            "Gaps are recorded: {gaps}.",
+            "gaps": f"The first requirements to look at are {named}." if named else "",
+            "nextSteps": "Open now: {open_measures}. Plan a measure for each gap that lacks one, "
+            "and check the results again afterwards.",
         }
 
     # ---------- Obedience ----------

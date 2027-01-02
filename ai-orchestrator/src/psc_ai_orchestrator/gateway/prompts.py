@@ -23,6 +23,7 @@ SYSTEM_PROMPTS: dict[str, str] = {
     "draft_finding": "2.2.0",
     "justification": "1.0.0",
     "planning": "1.0.0",
+    "reporting": "1.0.0",
     "verification_review": "2.1.0",
 }
 INSTRUCTIONS: dict[str, str] = {
@@ -31,6 +32,7 @@ INSTRUCTIONS: dict[str, str] = {
     "justification_task": "1.0.0",
     "planning_task": "1.0.0",
     "repair": "1.0.0",
+    "reporting_task": "1.0.0",
     "verification_task": "2.0.0",
 }
 
@@ -46,6 +48,7 @@ PINNED_DIGESTS: dict[str, str] = {
     ),
     "instructions/planning_task@1.0.0": "3782fa447a32c46db32356ae7f35173345612340cbe787b98769d22c8b3da259",
     "instructions/repair@1.0.0": "a9226b0cdc991053025d7ad08172fa929040abb4257ed575295c9828b247920f",
+    "instructions/reporting_task@1.0.0": "2201d39a4694b880b87851a2a010bbf70eb7e602beadc9f7164386c2b19fc6c5",
     "instructions/verification_task@2.0.0": (
         "7845d3cd772740e227e85f9b8114760cd8a69216419d71a9a85c97a038979f91"
     ),
@@ -53,6 +56,7 @@ PINNED_DIGESTS: dict[str, str] = {
     "system/draft_finding@2.2.0": "3068671d4fdf738b29948185fcdbb1c17ef96482ae6b3fdc77a727a876f40806",
     "system/justification@1.0.0": "43762b866d0cf7076ea2698ece6fc6dd1b20896d91e57d012e95124ab202c247",
     "system/planning@1.0.0": "40fecd17a39bd11be2358a1fd7bc13082fb6f35d6c6861c2a87ae550a65e8ef8",
+    "system/reporting@1.0.0": "0c6057e4d509b2a69025ef1c7895bf1fbf053be338361b0c0ed20360b977f89a",
     "system/verification_review@2.1.0": "ea437f86243aaa579b612ef6c73e586ce37d1ebdc02aaa9bc7998648e11c4f56",
 }
 

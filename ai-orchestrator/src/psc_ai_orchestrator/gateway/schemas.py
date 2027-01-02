@@ -151,10 +151,20 @@ class PlanningNotes(BaseModel):
     toolRequests: list[ToolRequest] = Field(default_factory=list, max_length=3)
 
 
+class ReportTexts(BaseModel):
+    """Texts for the draft of a report. Numbers are names of counts in curly brackets."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True, regex_engine="python-re")
+    overview: str = Field(default="", max_length=3000)
+    gaps: str = Field(default="", max_length=3000)
+    nextSteps: str = Field(default="", max_length=3000)
+
+
 TASK_SCHEMAS: dict[str, type[BaseModel]] = {
     "draft_finding": DraftFinding,
     "verification_review": VerificationReview,
     "discovery": DiscoveryNotes,
     "justification": Justification,
     "planning": PlanningNotes,
+    "reporting": ReportTexts,
 }

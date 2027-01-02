@@ -69,6 +69,14 @@ class SimulatedModel:
                     if t["needed"] != wrong
                 ]
             }
+        elif task == "ReportTexts":
+            gaps = next(c for label, c in blocks if label == "results")["gaps"]
+            number = "97 %" if self.mistake == "counts" else "{gaps}"
+            out = {
+                "overview": f"Open are {number} of {{requirements}}.",
+                "gaps": f"Start with {gaps[0]['requirementId']}." if gaps else "Gaps: {gaps}.",
+                "nextSteps": "Still open: {open_measures}.",
+            }
         else:
             evidence = [c for label, c in blocks if label == "evidence"]
             rid = next(c for label, c in blocks if label == "requirement")["requirementId"]
