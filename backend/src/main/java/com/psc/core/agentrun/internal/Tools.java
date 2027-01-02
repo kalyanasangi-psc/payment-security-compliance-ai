@@ -534,7 +534,7 @@ class Tools {
   /**
    * The judgement of every testing procedure of the pinned catalogue, in its order: none left out,
    * named twice or invented, and a conclusion only if it follows from them (FR-COV-01, ADR-0025
-   * amendment 9). Other proposals may come without.
+   * amendment 9). Without a conclusion they may be missing; then each is kept as not judged.
    */
   private List<Map<String, Object>> procedures(
       Call c, String requirementId, String proposed, Collection<UUID> cited, JsonNode given) {
@@ -544,8 +544,20 @@ class Tools {
             .requirement(c.version().packVersionId(), requirementId)
             .orElseThrow(ApiException::notFound)
             .procedures();
-    if (given.isEmpty() && (!conclusion || expected.isEmpty())) {
-      return List.of();
+    if (given.isEmpty() && !conclusion) {
+      // Accounted for, too: each is named as open.
+      return expected.stream()
+          .map(p ->
+              Map.<String, Object>of(
+                  "procedureId",
+                  p.procedureId(),
+                  "result",
+                  "not_judged",
+                  "evidenceIds",
+                  List.of(),
+                  "reason",
+                  "The AI gave no answer that can be used for this procedure"))
+          .toList();
     }
     Map<String, JsonNode> said = new LinkedHashMap<>();
     for (JsonNode p : given) {

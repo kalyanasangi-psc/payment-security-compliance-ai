@@ -40,7 +40,8 @@ class ReportDraftsService implements ReportDrafts {
               + "|couple|several|most|few|half|halves|thirds?|quarters?|twice|percent\\w*|per\\s+cent|both|majority"
               + "|all|every|everything|none|no|nothing|fully|completely|entirely"
               + "|compl(?:y|ies|ied|iant|iance)|conform\\w*|certif\\w*|satisf\\w*|fulfil\\w*"
-              + "|pass(?:es|ed)?|meets?|met|ready|complete|secure|without)\\b",
+              + "|pass(?:es|ed)?|meets?|met|ready|complete|secure|without|effective\\w*|adequate\\w*|sufficien\\w*|approved|accepted"
+              + "|resolved|achiev\\w*|success\\w*|in\\s+place|in\\s+order|flawless|perfect\\w*|each|any|only|single)\\b",
           Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE);
 
   private static final Pattern ROMAN = Pattern.compile("\\b[IVXLCDM]{2,}\\b");
@@ -158,7 +159,7 @@ class ReportDraftsService implements ReportDrafts {
   }
 
   @Override
-  public void make(UUID assessmentId) {
-    reports.makeDraft(assessmentId);
+  public void make(UUID assessmentId, UUID versionId) {
+    reports.makeDraft(assessmentId, versionId);
   }
 }

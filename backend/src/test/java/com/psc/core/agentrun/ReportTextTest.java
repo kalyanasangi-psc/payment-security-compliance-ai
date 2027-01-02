@@ -178,6 +178,8 @@ class ReportTextTest extends ToolListenerIntegrationTest {
             "{gaps} percent are open.",
             "All requirements are met.",
             "The product complies with the standard.",
+            "The controls are effective.",
+            "The controls are in place.",
             "{requirements} are satisfied.")) {
       wrong.put(judges, "TEXT_JUDGES");
     }

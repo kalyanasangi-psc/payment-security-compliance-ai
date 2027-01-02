@@ -4719,13 +4719,13 @@ components:
                   procedures:
                     type: array
                     maxItems: 50
-                    description: The judgement of every testing procedure of the requirement, in catalogue order; empty or absent where the AI reached no conclusion
+                    description: The judgement of every testing procedure of the requirement, in catalogue order; not_judged where the AI gave no usable answer, absent in older judgements
                     items:
                       type: object
                       required: [procedureId, result, evidenceIds, reason]
                       properties:
                         procedureId: { type: string }
-                        result: { enum: [met, not_met, not_shown] }
+                        result: { enum: [met, not_met, not_shown, not_judged] }
                         evidenceIds: { type: array, maxItems: 5, items: { type: string, format: uuid } }
                         reason: { type: string, maxLength: 500 }
                       additionalProperties: false

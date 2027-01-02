@@ -299,6 +299,18 @@ it("says when the AI read an earlier version of the evidence", async () => {
   open(`${BASE}/requirements/SDS-1.2`);
   await screen.findByRole("region", { name: "What the AI says" });
   expect(screen.getAllByText(/evidence was replaced after the AI read it/)).toHaveLength(1);
+  const came = await screen.findByRole("region", { name: "How the result came about" });
+  expect(came.textContent).toContain("Satisfied (about an earlier version of the evidence)");
+});
+
+it("does not say that there is nothing when it could not be loaded", async () => {
+  core("internal_assessor", { ...on(), ...EVIDENCE, ...DETAIL, [`GET ${ONE}/ai-results`]: { status: 500, json: {} } });
+  open(`${BASE}/requirements/SDS-1.2`);
+  await screen.findByRole("heading", { level: 1 });
+  await waitFor(() => {
+    expect(screen.getAllByRole("alert").length).toBeGreaterThan(0);
+  });
+  expect(screen.queryByRole("region", { name: "How the result came about" })).toBeNull();
 });
 
 describe("a suggested answer", () => {

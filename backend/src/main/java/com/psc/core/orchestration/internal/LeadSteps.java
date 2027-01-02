@@ -120,17 +120,9 @@ class LeadSteps {
 
   /** Asks for what the plan names, a few at a time, then goes on. */
   private Wait askOr(VersionContext v, Supplier<Wait> then) {
-    return in(() -> isCurrent(v) ? requests.ask(v.assessmentId()) : 0) > 0
+    return in(() -> requests.ask(v.assessmentId(), v.versionId())) > 0
         ? Wait.now(v.lifecycleState())
         : then.get();
-  }
-
-  /** Not for a version that a new one has just replaced. */
-  private boolean isCurrent(VersionContext v) {
-    return versions
-        .current(v.assessmentId())
-        .filter(c -> c.versionId().equals(v.versionId()))
-        .isPresent();
   }
 
   private Wait collected(VersionContext v) {
@@ -165,9 +157,7 @@ class LeadSteps {
   /** The draft is made also when the AI wrote nothing for it: it is made from the data. */
   private Wait drafted(VersionContext v) {
     in(() -> {
-      if (isCurrent(v)) {
-        drafts.make(v.assessmentId());
-      }
+      drafts.make(v.assessmentId(), v.versionId());
       return true;
     });
     return move(v, "final_review");

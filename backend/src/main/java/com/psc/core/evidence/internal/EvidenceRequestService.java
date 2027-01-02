@@ -212,9 +212,12 @@ class EvidenceRequestService {
    * time; for an assessment Core leads. The one the plan names is asked, otherwise whoever had Core
    * lead. Returns how many.
    */
-  int askForPlanned(UUID assessmentId, int limit, LocalDate dueDate) {
+  int askForPlanned(UUID assessmentId, UUID versionId, int limit, LocalDate dueDate) {
     UUID me = TenantContextHolder.require().userId().orElseThrow(ApiException::unauthorized);
     VersionContext version = EvidenceService.visible(versions.current(assessmentId).orElse(null));
+    if (!version.versionId().equals(versionId)) {
+      return 0;
+    }
     if (versions.lockShared(version.versionId())) {
       throw ApiException.conflict("VERSION_IMMUTABLE", "The assessment version is closed");
     }
@@ -231,9 +234,11 @@ class EvidenceRequestService {
       if (count == limit) {
         break;
       }
-      if (asked.contains(definition.definitionId())
-          || definition.requirementIds().stream().anyMatch(evidenced::contains)
-          || missing.containsAll(definition.requirementIds())) {
+      // One kind of evidence can serve several requirements: each needs its own.
+      boolean settled =
+          definition.requirementIds().stream()
+              .allMatch(r -> evidenced.contains(r) || missing.contains(r));
+      if (asked.contains(definition.definitionId()) || settled) {
         continue;
       }
       if (may == null) {
@@ -241,7 +246,7 @@ class EvidenceRequestService {
       }
       UUID planned = owners.get(definition.definitionId());
       UUID owner = planned != null && may.contains(planned) ? planned : me;
-      ask(version, definition, owner, dueDate, false, List.of(), me);
+      ask(version, definition, owner, dueDate, true, List.of(), me);
       count++;
     }
     return count;

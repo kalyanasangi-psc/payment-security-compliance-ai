@@ -70,7 +70,7 @@ function Quotes({ of, names }: { of: { evidenceId: string; quote: string; page: 
   );
 }
 
-const PROCEDURES: Record<string, string> = { met: "met", not_met: "not met", not_shown: "not shown by the evidence" };
+const PROCEDURES: Record<string, string> = { met: "met", not_met: "not met", not_shown: "not shown by the evidence", not_judged: "not judged" };
 
 function Procedures({ of, names }: {
   of: { procedureId: string; result: string; reason: string; evidenceIds: string[] }[];

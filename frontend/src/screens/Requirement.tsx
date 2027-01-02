@@ -158,7 +158,10 @@ function AiOf({ assessmentId, requirementId, detail, evidence, open }: {
     <>
       <AiOpinions of={said} names={names} />
       <AiPlan items={suggested} />
-      <CameAbout detail={detail} evidence={items} said={suggested} />
+      {/* Never "none" while it is loading or could not be loaded: that is said above. */}
+      {evidence.status === "ready" && said.status === "ready" && (
+        <CameAbout detail={detail} evidence={items} said={suggested} />
+      )}
       {waiting.length > 0 && (
         <p>
           The AI suggests answers for{" "}
@@ -199,14 +202,17 @@ function CameAbout({ detail, evidence, said }: {
   evidence: Schemas["RequirementEvidence"]["items"];
   said: Schemas["AiResultList"]["items"];
 }) {
-  const judgement = said.find((s) => s.kind === "judgement")?.content;
-  const second = said.find((s) => s.kind === "second_opinion")?.content;
+  const judged = said.find((s) => s.kind === "judgement");
+  const checked = said.find((s) => s.kind === "second_opinion");
+  const judgement = judged?.content;
+  const second = checked?.content;
+  const age = (s: typeof judged) => (s?.current === false ? " (about an earlier version of the evidence)" : "");
   const rules = detail.rules?.filter((r) => r.ruleType === "evidence_sufficiency");
   const person = detail.proposals.find((p) => p.dimension === "finding" && PEOPLE.includes(p.source));
   const read = evidence.filter((e) => e.counts && e.readings.length > 0).length;
   const steps: [string, string][] = [
     ["Evidence", evidence.length === 0 ? "None yet" : `${evidence.length} received, ${read} with answers of a person`],
-    ["The AI’s judgement", judgement ? label(judgement.proposedStatus ?? "") : "None"],
+    ["The AI’s judgement", judgement ? `${label(judgement.proposedStatus ?? "")}${age(judged)}` : "None"],
     [
       "The fixed rules today",
       rules === undefined
@@ -215,7 +221,7 @@ function CameAbout({ detail, evidence, said }: {
         ? "The standard has no such rule here"
         : rules.map((r) => `${label(r.result)}${r.reason === null ? "" : ` (${r.reason})`}`).join("; "),
     ],
-    ["The AI’s second opinion", second ? `${label(second.outcome ?? "")}: ${second.reasons ?? ""}` : "None"],
+    ["The AI’s second opinion", second ? `${label(second.outcome ?? "")}${age(checked)}: ${second.reasons ?? ""}` : "None"],
     [
       "A person’s decision",
       person ? `${label(person.resultingValue)}, ${new Date(person.createdAt).toLocaleString()}: ${person.rationale}` : "None yet",

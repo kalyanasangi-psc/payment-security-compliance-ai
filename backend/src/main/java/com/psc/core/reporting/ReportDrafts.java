@@ -52,6 +52,9 @@ public interface ReportDrafts {
   /** Whether there is such a text about the present results. */
   boolean described(VersionContext version);
 
-  /** Makes the draft the final review starts from, unless there is one of the present results. */
-  void make(UUID assessmentId);
+  /**
+   * Makes the draft the final review starts from, unless there is one of the present results or
+   * this is no longer the current version.
+   */
+  void make(UUID assessmentId, UUID versionId);
 }

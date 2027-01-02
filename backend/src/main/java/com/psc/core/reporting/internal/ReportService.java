@@ -206,17 +206,21 @@ class ReportService implements DraftReports {
   }
 
   /** The gap assessment of the present results, if there is none yet. */
-  void makeDraft(UUID assessmentId) {
+  void makeDraft(UUID assessmentId, UUID versionId) {
     VersionContext version = visible(versions.current(assessmentId).orElse(null));
-    if (!exists(version.versionId())) {
-      create(assessmentId, ReportTemplate.Type.COMPLIANCE_GAP_ASSESSMENT.code());
+    if (version.versionId().equals(versionId) && !exists(versionId)) {
+      create(version, ReportTemplate.Type.COMPLIANCE_GAP_ASSESSMENT.code());
     }
   }
 
   /** Makes a report of the current version. Returns its id. */
   Map<String, Object> create(UUID assessmentId, String reportType) {
+    return create(visible(versions.current(assessmentId).orElse(null)), reportType);
+  }
+
+  private Map<String, Object> create(VersionContext version, String reportType) {
+    UUID assessmentId = version.assessmentId();
     UUID me = TenantContextHolder.require().userId().orElseThrow(ApiException::unauthorized);
-    VersionContext version = visible(versions.current(assessmentId).orElse(null));
     ReportTemplate.Type type =
         ReportTemplate.Type.of(reportType)
             .orElseThrow(

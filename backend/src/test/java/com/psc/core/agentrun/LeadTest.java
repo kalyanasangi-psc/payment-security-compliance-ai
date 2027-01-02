@@ -35,6 +35,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.ApplicationContext;
 import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.node.ArrayNode;
 
 /**
  * Core leads an assessment (ADR-0025 amendment 9): it starts what is next after each decision of a
@@ -711,6 +712,48 @@ class LeadTest extends ToolListenerIntegrationTest {
     assertThat(runs(assessment, "verification")).isEqualTo(2);
     JsonNode missing = view(world.manager, assessment).path("progress").path("withoutOpinion");
     assertThat(missing.valueStream().map(JsonNode::asString)).containsExactly("SDS-1.1");
+  }
+
+  /** One kind of evidence serves two requirements; only one of them has some. */
+  @Test
+  void evidenceIsAskedForWhenOneOfItsRequirementsHasNone() throws Exception {
+    AssessmentWorld shared =
+        new AssessmentWorld(
+            port,
+            Files.createTempDirectory("psc-lead-shared"),
+            "sds-1",
+            pack ->
+                PackFixtures.edit(
+                    pack,
+                    "evidence-definitions.json",
+                    file -> {
+                      for (JsonNode d : file.path("definitions")) {
+                        if ("SDS-EV-KEYREV".equals(d.path("definitionId").asString())) {
+                          ((ArrayNode) d.path("requirementIds")).add("SDS-1.1");
+                        }
+                      }
+                      return file;
+                    }));
+    String assessment = shared.createAssessment(shared.manager);
+    allApplicable(assessment);
+    AgentEvidence.readable(
+        intake,
+        shared.tenant.id(),
+        shared.owner,
+        assessment,
+        "{\"format\":\"zip\",\"units\":[{\"name\":\"record.txt\",\"format\":\"text\","
+            + "\"content\":\"The data is encrypted.\"}]}",
+        "SDS-1.1");
+    state(assessment, "collection");
+    ok(lead(shared.manager, assessment, true));
+    assertThat(settle(assessment)).isEqualTo("evidence");
+    assertThat(
+            Fixtures.text(
+                "SELECT string_agg(definition_id, ',' ORDER BY definition_id)"
+                    + " FROM psc.evidence_request WHERE assessment_id = ?::uuid",
+                assessment))
+        .contains("SDS-EV-KEYREV")
+        .doesNotContain("SDS-EV-ENC");
   }
 
   @Test

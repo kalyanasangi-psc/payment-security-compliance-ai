@@ -3537,11 +3537,11 @@ export interface components {
                     }[];
                     reasons?: string;
                     quotes?: components["schemas"]["AiQuote"][];
-                    /** @description The judgement of every testing procedure of the requirement, in catalogue order; empty or absent where the AI reached no conclusion */
+                    /** @description The judgement of every testing procedure of the requirement, in catalogue order; not_judged where the AI gave no usable answer, absent in older judgements */
                     procedures?: {
                         procedureId: string;
                         /** @enum {unknown} */
-                        result: "met" | "not_met" | "not_shown";
+                        result: "met" | "not_met" | "not_shown" | "not_judged";
                         evidenceIds: string[];
                         reason: string;
                     }[];
