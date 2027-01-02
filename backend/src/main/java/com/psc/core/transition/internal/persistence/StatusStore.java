@@ -492,11 +492,12 @@ public class StatusStore {
     Map<String, Conclusion.Original> reasons = new HashMap<>();
     jdbc.sql(
             // An approval repeats the approved reason: whoever wrote that stays its author.
-            "SELECT p.requirement_id, p.rationale, CASE WHEN p.source = 'review' AND EXISTS"
-                + " (SELECT 1 FROM status_proposal q WHERE q.version_id = :v"
+            "SELECT p.requirement_id, p.rationale, CASE WHEN p.source = 'review' AND 'ai' ="
+                + " (SELECT q.source FROM status_proposal q WHERE q.version_id = :v"
                 + " AND q.requirement_id = p.requirement_id AND q.dimension = 'applicability'"
-                + " AND q.source = 'ai' AND q.rationale = p.rationale"
-                + " AND q.created_at <= p.created_at) THEN 'ai' ELSE p.source END"
+                + " AND q.source <> 'review' AND q.rationale = p.rationale"
+                + " AND q.created_at <= p.created_at ORDER BY q.created_at DESC, q.id LIMIT 1)"
+                + " THEN 'ai' ELSE p.source END"
                 + " FROM (SELECT DISTINCT ON (requirement_id) requirement_id, rationale, source,"
                 + " resulting_value, created_at FROM status_proposal"
                 + " WHERE version_id = :v AND dimension = 'applicability'"

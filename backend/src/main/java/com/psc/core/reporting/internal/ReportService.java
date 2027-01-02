@@ -254,7 +254,7 @@ class ReportService implements DraftReports {
             version,
             template,
             OffsetDateTime.now(ZoneOffset.UTC),
-            texts.about(version.versionId(), before));
+            texts.about(version.versionId(), builder.fingerprint(version)));
     if (!before.equals(builder.fingerprint(version, type.code()))) {
       throw ApiException.conflict(
           "RESULTS_CHANGED", "The results changed while the report was made; try again");

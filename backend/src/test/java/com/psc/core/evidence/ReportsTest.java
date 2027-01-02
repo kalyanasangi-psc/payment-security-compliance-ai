@@ -574,7 +574,12 @@ class ReportsTest extends IntegrationTest {
     JsonNode detail = get(world.owner, make(world.manager, "requirement_applicability_matrix"));
     assertThat(detail.path("content").toString()).contains("Written by AI: It stores data.");
     assertThat(detail.path("report").path("label").asString()).isEqualTo("ai_generated_draft");
-    reason("I looked at the systems myself.", "review", 3);
+    // Who was approved counts, not who said the same before.
+    reason("It stores data.", "human", 3);
+    reason("It stores data.", "review", 4);
+    detail = get(world.owner, make(world.manager, "requirement_applicability_matrix"));
+    assertThat(detail.path("report").path("label").asString()).isEqualTo("internal_readiness");
+    reason("I looked at the systems myself.", "review", 5);
     detail = get(world.owner, make(world.manager, "requirement_applicability_matrix"));
     assertThat(detail.path("content").toString())
         .contains("I looked at the systems myself.")
@@ -592,7 +597,7 @@ class ReportsTest extends IntegrationTest {
             + " WHERE v.assessment_id = ?::uuid AND s.requirement_id = ?",
         text,
         source,
-        "review".equals(source) ? world.assessor.userId().toString() : null,
+        !"ai".equals(source) ? world.assessor.userId().toString() : null,
         seconds,
         assessmentId,
         REQ);
