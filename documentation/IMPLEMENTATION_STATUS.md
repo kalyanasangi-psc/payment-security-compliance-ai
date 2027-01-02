@@ -27,7 +27,7 @@
 | Change | `make demo` starts an invented pilot company, Mossbridge Pay, with its own database, files and keys, always with the simulated AI. `tools/local/demo/GUIDE.md` leads the presenter in ten steps from the description to the reviewed report and names what is simulated and not proven; `FEEDBACK.md` is the form for the meeting. `make demo-check` goes through the same ten steps in Chrome on throw-away data |
 | Separation | It never opens the data of `make local` and refuses to start while that one runs, because both use the same ports |
 | Simulated AI | New option for the demonstration: it goes by the first line of a file. Its reasons and its second opinion say that they are simulated; the second opinion always agrees |
-| Three runs in a row | RUNS |
+| Three runs in a row | 2027-01-02, commit `f225e1e`, `demo-check` on a copy with other ports, fresh data each time: 21 of 21 checks in each run, 187 to 196 seconds. An earlier series stopped in its third run: the page of the AI still asked for a person when nothing was left to do. Corrected, with a test |
 | Not in the ten steps | Security tests: the one that the example needs is recorded as not permitted. The guide says so |
 | Security review | No critical or high finding; 1 medium, 4 low, all fixed (wording of the guide, how to stop and reset, the assessor reads the file before deciding) |
 
