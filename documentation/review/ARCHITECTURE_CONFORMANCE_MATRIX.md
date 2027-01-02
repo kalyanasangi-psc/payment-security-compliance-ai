@@ -19,7 +19,7 @@
 | Edge and core | 0 | 3 | 3 | 0 | 1 | 0 | 7 |
 | Deployment units | 0 | 5 | 1 | 0 | 0 | 0 | 6 |
 | Product engines | 0 | 11 | 1 | 0 | 1 | 0 | 13 |
-| Runtime agents | 0 | 9 | 0 | 0 | 6 | 0 | 15 |
+| Runtime agents | 0 | 11 | 0 | 0 | 4 | 0 | 15 |
 | Compliance packs | 0 | 0 | 1 | 0 | 0 | 5 | 6 |
 | Pack framework | 0 | 4 | 1 | 0 | 0 | 0 | 5 |
 | Knowledge and models | 1 | 3 | 0 | 0 | 0 | 0 | 4 |
@@ -30,7 +30,7 @@
 | Trust boundaries | 1 | 4 | 2 | 0 | 0 | 0 | 7 |
 | Security controls | 2 | 9 | 1 | 2 | 0 | 0 | 14 |
 | AWS infrastructure (paused) | 0 | 0 | 0 | 7 | 0 | 0 | 7 |
-| **All** | 5 | 67 | 16 | 9 | 11 | 5 | 113 |
+| **All** | 5 | 69 | 16 | 9 | 9 | 5 | 113 |
 
 | State | Meaning |
 |---|---|

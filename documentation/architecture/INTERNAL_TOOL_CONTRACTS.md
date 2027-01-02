@@ -53,10 +53,10 @@
 | `propose_profile` | propose | yes | architecture:propose | creates review task | yes | — | 10000 | Submit the Customer Environment Profile for customer confirmation |
 | `propose_scope_decision` | propose | yes | scope:propose | transition service | yes | — | 10000 | Scope decision with justification; guard G9; approval required |
 | `propose_applicability` | propose | yes | applicability:propose | transition service | no | — | 10000 | Applicability per requirement; N/A needs approval (guards G7, G8) |
-| `propose_evidence_requirements` | propose | yes | evidence:plan | creates evidence requirements | no | — | 10000 | Evidence requirements from pack definitions for gaps not covered by existing evidence |
+| `propose_evidence_requirements` | propose | yes | evidence:plan | stores a remark of the AI; the plan stays as it is | no | — | 10000 | For the planned evidence of one requirement: the components it should come from, and why (P3) |
 | `request_collection` | side_effect | yes | evidence:collect | queues collection job | no | 50 | 5000 | Request read-only collection through a verified connection of the assessment environment; capability must be one the connection advertises; Core authorizes and queues; no ARNs or URLs from the model |
 | `save_draft_document` | propose | yes | evidence:draft | creates draft evidence record | no | 20 | 10000 | Store an AI-prepared draft (trust level T0): DLP-checked, excluded from evidence retrieval by default, never implementation evidence; lineage of source evidence recorded |
-| `create_security_test_plan` | propose | yes | testing:plan | creates draft plan | no | — | 10000 | Plan using catalogue test ids and approved target ids only |
+| `create_security_test_plan` | propose | yes | testing:plan | stores a remark of the AI | no | — | 10000 | Which security tests of the pack one requirement needs, and why. No plan, no target, no start (P3) |
 | `request_test_approval` | side_effect | yes | testing:plan | creates review tasks | yes | — | 10000 | Create signatory and approver review tasks for a plan |
 | `submit_security_test` | side_effect | **no** | core-only | signed jobs queued to the testing account | yes | — | 10000 | NOT callable by the AI (SR-11). Core submits an authorized plan for signing when the lifecycle enters pending_test_results; listed for P12-S60 traceability |
 | `cancel_security_test` | side_effect | **no** | human-or-core-only | job cancelled | no | — | 10000 | NOT callable by the AI (SR-11). Humans cancel via the API (cancelTestJob); listed for P12-S60 traceability |
@@ -69,11 +69,12 @@
 | `complete_run` | side_effect | yes | run:complete | advances lifecycle if conditions are met | no | — | 10000 | Signal graph-segment completion. Advisory only: Core evaluates its own exit predicates for the lifecycle state (LLD §4) and ignores the model outcome for advancement |
 | `get_chat_messages` | read | yes | chat:read | — | no | — | 10000 | The latest 100 messages of the assessment's own chat (M4) |
 | `get_customer_facts` | read | yes | facts:read | — | no | — | 10000 | The pack's questions, what is known, and what the scope rules say of each component (M4) |
+| `get_planning_basis` | read | yes | evidence:plan | none | no | — | 10000 | What is planned for one requirement: evidence with its state, tests of the pack, fitting components (P3) |
 | `post_assistant_message` | propose | yes | chat:post | stores a chat message | no | 100 | 10000 | Assistant chat reply. Core refuses text that DLP would change, links, markup and restricted vocabulary (ADR-0029); no streaming yet |
 | `ask_clarification` | propose | yes | chat:post | stores a question | no | 50 | 10000 | Asks for a fact in the pack's own words, once per fact and component |
 | `submit_report_narrative` | propose | yes | report:generate | stores narrative section | no | 50 | 10000 | Narrative section for a draft report; Core sanitises (no images, no external references) and stores it as AI-generated draft text |
 
-Total 47 tools: 15 propose, 25 read, 7 side_effect; 2 not callable by the AI. All 28 tools named in P12-S60 are covered.
+Total 48 tools: 15 propose, 26 read, 7 side_effect; 2 not callable by the AI. All 28 tools named in P12-S60 are covered.
 
 ## 3. Permission scopes
 
@@ -103,6 +104,9 @@ Core serves these tools on the internal tool listener (fourth connector, TLS 1.3
 | `validate_compliance_rule` | platform | Pinned rules of the requirement evaluated with the pinned runtime; nothing recorded, no status change (a read) |
 | `save_answer_suggestion` | platform | `ai_suggestion` (V30): answers to the pack's questions with the words they rest on; no effect until an assessor takes them over |
 | `propose_remediation` | platform | `ai_suggestion`: a draft measure; no effect until a person plans it |
+| `get_planning_basis` | untrusted_tenant_content | The evidence plan, the tests of the pinned pack and the components of the architecture confirmed for the assessment that can give such evidence |
+| `propose_evidence_requirements` | platform | `ai_suggestion` of kind `evidence_plan` (V51): only evidence of the plan (`EVIDENCE_NOT_PLANNED`) and components that fit it (`COMPONENT_UNKNOWN`). A remark for people: it changes no plan and asks nobody |
+| `create_security_test_plan` | platform | `ai_suggestion` of kind `test_plan` (V51): only tests the pack has for the requirement (`TEST_UNKNOWN`). It creates no plan and starts nothing |
 | `get_chat_messages` | untrusted_tenant_content | `discovery`: decrypted texts of the run's assessment version; unreadable ones are left out |
 | `get_customer_facts` | untrusted_tenant_content | `discovery`: questions of the pinned pack, derived states, value only when confirmed, result of the scope rules, whether a component is decided |
 | `save_customer_facts` | platform | `customer_fact` (V31) with label `ai_inference` or `unknown`; words looked up in the source; returns only whether something new was stored |
@@ -128,7 +132,7 @@ Basis of a conclusion (M4): `save_draft_finding` and `propose_verification_resul
 
 Testing procedures (ADR-0025 amendment 9): a proposal of Satisfied or Not Satisfied judges every testing procedure of the requirement in the pinned catalogue once (`procedures`: met, not met or not shown, with the evidence and a reason). Core refuses (422 `GUARDRAIL_REJECTED`) one that is left out, doubled or unknown (`PROCEDURES_INCOMPLETE`), one that rests on evidence the finding does not cite, or a met or not met without any (`PROCEDURE_WITHOUT_EVIDENCE`), an interview or observation called met, as a person carries it out (`PROCEDURE_NEEDS_A_PERSON`), and a conclusion that does not follow: Satisfied needs all met, Not Satisfied at least one not met (`CONCLUSION_AGAINST_PROCEDURES`).
 
-Parts of a large standard (ADR-0025 amendment 9): when more than 8 requirements wait for validation, or more than 40 for scope and applicability, Core gives the run the next 8 or 40 (`requirementIds` in the run input, kept in `agent_run_requirement`, V49). Tools that propose something, or evaluate rules, for a requirement answer 404 outside the part. What no run has dealt with comes first. A smaller standard is one run without a part, as before.
+Parts of a large standard (ADR-0025 amendment 9): when more than 8 requirements wait for validation, or more than 40 for scope and applicability, Core gives the run the next 8 or 40 (planning: 40; `requirementIds` in the run input, kept in `agent_run_requirement`, V49). Tools that propose something, or evaluate rules, for a requirement answer 404 outside the part. What no run has dealt with comes first. A smaller standard is one run without a part, as before.
 
 Graph scope table: §3, version `3`, pinned on every run.
 

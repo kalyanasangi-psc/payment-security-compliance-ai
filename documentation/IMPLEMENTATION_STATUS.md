@@ -20,6 +20,16 @@
 | 6 | LLD, OpenAPI skeleton, internal tool contracts, security architecture, threat model (`architecture/LLD.md`, `api/openapi-core.yaml` 58 operations, `api/agent-tools.json` + `INTERNAL_TOOL_CONTRACTS.md` 41 tools, `SECURITY_ARCHITECTURE.md`, `THREAT_MODEL.md` 50 threats) | Done (draft, pending independent security review and Checkpoint B). OpenAPI valid against OAS 3.1 meta-schema (Ajv; `$dynamicRef` neutralised, schema objects compiled strictly: 127/127); 222 refs resolve; no tenant parameters; 82 tool schemas compile; all 28 P12-S60 tools covered. |
 | 7 | RTM, roadmap, estimates, risk register, release gates, dev subagent specs, approval decisions (`requirements/REQUIREMENT_TRACEABILITY_MATRIX.csv` + `.md` 2,490/2,490 statements; `planning/` ROADMAP, ESTIMATES, RISK_REGISTER, RELEASE_GATES, TEST_STRATEGY, CUSTOMER_RESPONSIBILITY_MATRIX, DEV_SUBAGENTS, APPROVAL_DECISIONS) | Done (draft). **Checkpoint B package ready. Independent security review done 2026-11-30: 27 findings (1 Critical, 8 High) all resolved in design (`review/SECURITY_REVIEW.md`): ADR-0028…0030 added, 10 ADRs revised, OpenAPI v0.2 (74 operations), 44 agent tools, FRS v0.3 (193), threat model v0.2 (58 threats); re-validated; the five verify items confirmed against AWS docs and LangGraph source (ADR revisions applied). Ready for Checkpoint B decisions.** |
 
+### P3, part 3: planning, differing answers, how a result came about
+
+| Item | Result |
+|---|---|
+| Change | New step of the AI (`planning_collection`): for each requirement that is not "not applicable" it says which components the planned evidence can come from and which tests of the standard it would run. The same question answered with yes and with no in different evidence is named in the overview. Each requirement shows in one place how its result came about: evidence, the AI, the fixed rules, second opinion, the person's decision (FR-VER-03) |
+| Limits | The AI's remarks change no plan, ask nobody and start no test. It can name only what the standard and the confirmed architecture contain. Only yes and no answers are compared |
+| Tests | `PlanningToolsTest`, `test_planning.py`, `LookAgainTest`, `Ai.test.tsx`, measurement of the test planning on the AI's own proposals |
+| Security review | SECURITY_REVIEW_RESULT3 |
+| Going live | The earlier program runs with V51, which only widens two lists of allowed values |
+
 ### P3, part 2: the AI leads an assessment
 
 | Item | Result |

@@ -276,6 +276,11 @@ class LeadTest extends ToolListenerIntegrationTest {
     assertThat(settle(assessment)).isEqualTo("reviews"); // not before the second person
     ok(AssessmentWorld.decide(world.assessor, na.path("reviewId").asString(), "approve"));
 
+    // The AI looks at the plan; whether it has remarks or not, the evidence is asked for.
+    assertThat(settle(assessment)).isEqualTo("ai_working");
+    assertThat(LeadTicks.state(assessment)).isEqualTo("planning");
+    done(assessment, "planning_collection");
+
     // Evidence is asked for from the plan, once, and then it waits for people.
     assertThat(settle(assessment)).isEqualTo("evidence");
     assertThat(LeadTicks.state(assessment)).isEqualTo("collection");

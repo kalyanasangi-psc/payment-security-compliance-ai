@@ -256,6 +256,44 @@ describe("what the AI says about a requirement", () => {
   });
 });
 
+it("shows in one place how the result came about, and what the AI would collect and test", async () => {
+  const detail = DETAIL[`GET ${ONE}`]?.json;
+  core("internal_assessor", {
+    ...on(),
+    ...EVIDENCE,
+    [`GET ${ONE}`]: {
+      json: {
+        ...detail,
+        rules: [
+          { ruleId: "R-1", ruleVersion: "1.0.0", ruleType: "evidence_sufficiency", result: "not_evaluable", reason: "No answer yet" },
+          { ruleId: "R-2", ruleVersion: "1.0.0", ruleType: "applicability", result: "applicable", reason: null },
+        ],
+      },
+    },
+    ...said(
+      JUDGEMENT,
+      SECOND,
+      result("evidence_plan", { items: [{ definitionId: "SDS-EV-KEYREV", components: ["Key store"], reason: HOSTILE }] }),
+      result("test_plan", { tests: [{ testId: "SDS-T-TLS", reason: "It shows the encryption." }] }),
+    ),
+  });
+  open(`${BASE}/requirements/SDS-1.2`);
+  const came = await screen.findByRole("region", { name: "How the result came about" });
+  await waitFor(() => {
+    expect(came.textContent).toContain("The AI’s judgementSatisfied");
+  });
+  expect(came.textContent).toContain("The fixed rulesNot evaluable (No answer yet)");
+  expect(came.textContent).toContain("One key is missing.");
+  expect(came.textContent).toContain("A person’s decisionNone yet");
+  const plan = screen.getByRole("region", { name: "What the AI would collect and test" });
+  expect(plan.textContent).toContain("Evidence SDS-EV-KEYREV from Key store.");
+  expect(plan.textContent).toContain(HOSTILE);
+  expect(plan.textContent).toContain("Test SDS-T-TLS.");
+  expect(plan.textContent).toContain("starts no test");
+  expect(plan.querySelector("img, a, button, [onerror]")).toBeNull();
+  await accessible();
+});
+
 it("says when the AI read an earlier version of the evidence", async () => {
   core("compliance_manager", { ...on(), ...EVIDENCE, ...DETAIL, ...said({ ...JUDGEMENT, current: false }, SECOND) });
   open(`${BASE}/requirements/SDS-1.2`);
