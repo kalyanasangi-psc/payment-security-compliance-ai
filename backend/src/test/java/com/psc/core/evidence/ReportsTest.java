@@ -419,6 +419,10 @@ class ReportsTest extends IntegrationTest {
       assertThat(value(test.path("fields"), "targets")).isEqualTo("Unknown");
       assertThat(value(test.path("fields"), "requirements")).startsWith("SDS-");
     }
+    assertThat(tests.valueStream().map(t -> value(t.path("fields"), "state")).toList())
+        .containsExactly("Needed, not planned yet", "Cannot be done");
+    // Nobody reviewed anything here.
+    assertThat(detail.path("content").toString()).doesNotContain("Closed after the internal");
   }
 
   /** Names people chose elsewhere must not make a claim on a page with our label (FR-REP-06). */
@@ -523,11 +527,42 @@ class ReportsTest extends IntegrationTest {
             + REQ
             + "'",
         assessmentId);
-    JsonNode fields =
-        finding(get(world.owner, make(world.manager, "compliance_gap_assessment")), REQ)
-            .path("fields");
-    assertThat(value(fields, "rationale"))
+    String id = make(world.manager, "compliance_gap_assessment");
+    JsonNode detail = get(world.owner, id);
+    assertThat(value(finding(detail, REQ).path("fields"), "rationale"))
         .isEqualTo("Written by AI: The log shows it.\nReviewer: Agreed.");
+    // One text of an AI is enough, also without a section of its own.
+    assertThat(detail.path("report").path("label").asString()).isEqualTo("ai_generated_draft");
+    String review = Json.read(ask(world.manager, id).body()).path("reviewId").asString();
+    assertThat(ok(world.manager2.browser().get("/api/v1/reviews/" + review)).path("details"))
+        .anyMatch(d -> "ai_generated_draft".equals(d.path("value").asString()));
+    // A type without such a text is none.
+    assertThat(
+            get(world.owner, make(world.manager, "scope_assessment"))
+                .path("report")
+                .path("label")
+                .asString())
+        .isEqualTo("internal_readiness");
+  }
+
+  /** Why something does not apply is often the AI's own text. */
+  @Test
+  void anApplicabilityReasonOfTheAiIsMarked() {
+    applicable();
+    Fixtures.asBefore(
+        "INSERT INTO psc.status_proposal (id, tenant_id, version_id, requirement_id, dimension,"
+            + " proposed_value, rationale, source, verdict, resulting_value, created_at)"
+            + " SELECT gen_random_uuid(), s.tenant_id, s.version_id, s.requirement_id,"
+            + " 'applicability', s.applicability, 'It stores data.', 'ai', 'allowed',"
+            + " s.applicability, now() + interval '1 second' FROM psc.requirement_status s"
+            + " JOIN psc.assessment_version v ON v.id = s.version_id"
+            + " WHERE v.assessment_id = ?::uuid AND s.requirement_id = '"
+            + REQ
+            + "'",
+        assessmentId);
+    JsonNode detail = get(world.owner, make(world.manager, "requirement_applicability_matrix"));
+    assertThat(detail.path("content").toString()).contains("Written by AI: It stores data.");
+    assertThat(detail.path("report").path("label").asString()).isEqualTo("ai_generated_draft");
   }
 
   /** Invisible characters cannot carry a claim or a card number past the checks. */

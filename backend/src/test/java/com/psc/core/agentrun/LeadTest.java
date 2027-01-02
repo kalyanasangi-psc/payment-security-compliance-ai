@@ -798,6 +798,20 @@ class LeadTest extends ToolListenerIntegrationTest {
       JsonNode progress = view(world.manager, assessment).path("progress");
       assertThat(progress.path("judged").asInt()).isZero();
       assertThat(progress.path("forPerson").findValuesAsString("reason")).contains("rejected");
+      assertThat(progress.path("withoutOpinion")).isEmpty();
+      // What a person said and a second one refused is not the AI's.
+      Fixtures.asBefore(
+          "UPDATE psc.status_proposal SET source = 'human' WHERE source = 'ai'"
+              + " AND dimension = 'finding' AND version_id = "
+              + VERSION,
+          assessment);
+      assertThat(
+              view(world.manager, assessment)
+                  .path("progress")
+                  .path("forPerson")
+                  .findValuesAsString("reason"))
+          .contains("person_open")
+          .doesNotContain("rejected");
       return;
     }
     HttpResponse<String> reasoned =

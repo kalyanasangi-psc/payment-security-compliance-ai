@@ -70,6 +70,13 @@ class ReportBuilder {
   /** No section of a pack is called so. */
   static final String AI_SECTION = "platform.ai-text";
 
+  private static final String WRITTEN_BY_AI = "Written by AI: ";
+
+  /**
+   * Among the limitations of every report with a text of an AI; the database looks for it (V53).
+   */
+  static final String HAS_AI_TEXT = "This report contains text that an AI wrote.";
+
   static final String AI_WROTE_IT =
       "An AI wrote the following text about the numbers and gaps of this report. Each number was put"
           + " in from the recorded results, with its meaning in brackets; the AI chose where it"
@@ -78,6 +85,18 @@ class ReportBuilder {
   private static final String TESTS_NOTE =
       "Only harmless tests are offered. They replace neither the scan of an approved vendor nor a"
           + " penetration test. What nobody has said yet is shown as unknown.";
+
+  /** As the portal says it. None of them says that a person judged the result. */
+  static final Map<String, String> STATES =
+      Map.of(
+          "not_needed", "Not needed",
+          "planned", "Needed, not planned yet",
+          "awaiting_authorization", "Planned, not permitted yet",
+          "authorized", "Permitted",
+          "running", "Running",
+          "pending_results", "Done; its result is being checked",
+          "completed", "Done; a person says what the result shows",
+          "blocked", "Cannot be done");
 
   private static final String NOT_COVERED =
       "None by this platform. Test reports from elsewhere are not compared yet.";
@@ -105,7 +124,7 @@ class ReportBuilder {
       ReportBasis basis,
       List<Map<String, Object>> statuses,
       Map<String, Conclusion> conclusions,
-      Map<String, String> reasons,
+      Map<String, Conclusion.Original> reasons,
       List<Reported> measures,
       List<EvidenceDirectory.Item> evidence,
       Map<UUID, String> people,
@@ -143,6 +162,14 @@ class ReportBuilder {
    * Changes with every change of what reports show: results, measures, scope, evidence that comes
    * or becomes too old, and a defect of the pack. The state of the assessment is no result.
    */
+  String fingerprint(VersionContext version, String reportType) {
+    String results = fingerprint(version);
+    // This one also shows the plan of the tests and where each stands.
+    return ReportTemplate.Type.SECURITY_TEST_REQUIREMENT.code().equals(reportType)
+        ? sha256(results + '\n' + tests.all(version))
+        : results;
+  }
+
   String fingerprint(VersionContext version) {
     UUID versionId = version.versionId();
     boolean defective = catalogue.version(version.packVersionId()).orElseThrow().defective();
@@ -162,11 +189,14 @@ class ReportBuilder {
         .forEach(e -> all.append('\n').append(e));
     outdated(versionId).forEach(b -> all.append('\n').append(b.get("message")));
     all.append('\n').append(defective);
+    return sha256(all.toString());
+  }
+
+  private static String sha256(String text) {
     try {
       return HexFormat.of()
           .formatHex(
-              MessageDigest.getInstance("SHA-256")
-                  .digest(all.toString().getBytes(StandardCharsets.UTF_8)));
+              MessageDigest.getInstance("SHA-256").digest(text.getBytes(StandardCharsets.UTF_8)));
     } catch (NoSuchAlgorithmException e) {
       throw new IllegalStateException(e);
     }
@@ -195,7 +225,7 @@ class ReportBuilder {
             now.toInstant().toString(),
             about(d, now),
             sections,
-            limitations(d));
+            limitations(d, sections.toString().contains(WRITTEN_BY_AI)));
     // The fixed texts are known only now: the parts above add to them.
     Set<String> fixed = d.fixed().stream().map(ReportBuilder::visible).collect(Collectors.toSet());
     ReportContent content = shown(made, fixed);
@@ -381,8 +411,11 @@ class ReportBuilder {
         .toList();
   }
 
-  private List<String> limitations(Data d) {
+  private List<String> limitations(Data d, boolean byAnAi) {
     List<String> all = new ArrayList<>();
+    if (byAnAi) {
+      all.add(HAS_AI_TEXT);
+    }
     all.add(
         "The report shows what was recorded when it was created. Later results need a new report.");
     all.add("A requirement without a finding is not thereby shown to be met.");
@@ -577,9 +610,13 @@ class ReportBuilder {
                     reference(d, id(s)),
                     Boolean.TRUE.equals(s.get("critical")) ? "Yes" : "No",
                     Words.of(String.valueOf(s.get("applicability"))),
-                    d.reasons().getOrDefault(id(s), "")))
+                    reason(d.reasons().get(id(s)))))
             .toList(),
         "The assessment has no requirements.");
+  }
+
+  private static String reason(Conclusion.Original reason) {
+    return reason == null ? "" : written(reason.source(), reason.rationale());
   }
 
   private Section scope(Part part, Data d) {
@@ -598,7 +635,7 @@ class ReportBuilder {
                 default -> throw new IllegalStateException("scope decision " + s.approvalState());
               },
               Words.of(s.source()),
-              s.justification()));
+              written(s.source(), s.justification())));
     }
     return table(
         part,
@@ -766,10 +803,8 @@ class ReportBuilder {
       fields.add(
           new Field(
               "requirements", "Requirements it is for", String.join(", ", t.requirementIds())));
-      fields.add(new Field("state", "State", Words.of(t.state())));
+      fields.add(new Field("state", "State", STATES.getOrDefault(t.state(), "Unknown")));
       for (RequiredTests.Attribute a : t.attributes()) {
-        // Words of the pack and addresses of the plan, no person's own text.
-        a.values().forEach(v -> d.fixed().add(v));
         String text =
             a.values().stream()
                 .map(v -> CODES.contains(a.name()) ? Words.of(v) : v)
@@ -794,7 +829,7 @@ class ReportBuilder {
   }
 
   private static String written(String source, String text) {
-    return ("ai".equals(source) ? "Written by AI: " : "") + text;
+    return ("ai".equals(source) ? WRITTEN_BY_AI : "") + text;
   }
 
   private Section measures(Part part, Data d) {

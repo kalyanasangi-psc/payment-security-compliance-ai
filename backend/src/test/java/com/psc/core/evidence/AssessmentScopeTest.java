@@ -227,6 +227,35 @@ class AssessmentScopeTest extends IntegrationTest {
         .isPositive();
   }
 
+  /** The security tests are not on their list, so the report about them is not either (TM-79). */
+  @Test
+  void theReportAboutTestsIsNotTheirs() {
+    HttpResponse<String> made = report(guest, w.other, "security_test_requirement");
+    assertThat(made.statusCode()).as(made.body()).isEqualTo(403);
+    assertThat(made.body()).contains("REPORT_TYPE_NOT_SHOWN");
+    String tests =
+        created(report(w.world.manager, w.other, "security_test_requirement"))
+            .path("reportId")
+            .asString();
+    String scope = created(report(guest, w.other, "scope_assessment")).path("reportId").asString();
+    assertThat(
+            ok(guest.browser().get("/api/v1/assessments/" + w.other + "/reports"))
+                .path("items")
+                .findValuesAsString("reportId"))
+        .contains(scope)
+        .doesNotContain(tests);
+    for (String path : List.of("", "/content?format=json")) {
+      assertThat(guest.browser().get("/api/v1/reports/" + tests + path).statusCode())
+          .isEqualTo(404);
+    }
+    assertThat(
+            guest
+                .browser()
+                .post("/api/v1/reports/" + tests + "/approval-requests", "{}")
+                .statusCode())
+        .isEqualTo(404);
+  }
+
   @Test
   void listsHoldOnlyTheirOwnAssessment() {
     created(report(w.world.manager, w.one, "scope_assessment"));
