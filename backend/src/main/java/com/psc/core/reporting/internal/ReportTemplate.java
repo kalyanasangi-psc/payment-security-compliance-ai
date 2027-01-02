@@ -118,9 +118,11 @@ record ReportTemplate(Type type, String templateId, List<String> formats, List<P
     // The tests are shown to fewer people than other results, and a name of the platform says who
     // wrote a section: a pack changes neither.
     if (parts.stream()
-        .anyMatch(p ->
-            p.source() == Source.TESTS && type != Type.SECURITY_TEST_REQUIREMENT
-                || p.sectionId().startsWith("platform."))) {
+            .anyMatch(p ->
+                p.source() == Source.TESTS && type != Type.SECURITY_TEST_REQUIREMENT
+                    || p.sectionId().startsWith("platform."))
+        || type == Type.SECURITY_TEST_REQUIREMENT
+            && parts.stream().noneMatch(p -> p.source() == Source.TESTS)) {
       throw unsupported();
     }
     return new ReportTemplate(type, template.path("templateId").asString(), formats, parts);

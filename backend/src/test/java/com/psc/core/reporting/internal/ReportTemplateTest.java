@@ -30,7 +30,8 @@ class ReportTemplateTest {
     "COMPLIANCE_GAP_ASSESSMENT, own, tests",
     "EXECUTIVE_MANAGEMENT, own, tests",
     "COMPLIANCE_GAP_ASSESSMENT, platform.ai-text, results",
-    "SECURITY_TEST_REQUIREMENT, platform.other, tests"
+    "SECURITY_TEST_REQUIREMENT, platform.other, tests",
+    "SECURITY_TEST_REQUIREMENT, own, results"
   })
   void isRefused(ReportTemplate.Type type, String sectionId, String source) {
     assertThatThrownBy(() -> of(type, sectionId, source))

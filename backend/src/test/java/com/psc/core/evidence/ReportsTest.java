@@ -559,20 +559,43 @@ class ReportsTest extends IntegrationTest {
   @Test
   void anApplicabilityReasonOfTheAiIsMarked() {
     applicable();
-    Fixtures.asBefore(
-        "INSERT INTO psc.status_proposal (id, tenant_id, version_id, requirement_id, dimension,"
-            + " proposed_value, rationale, source, verdict, resulting_value, created_at)"
-            + " SELECT gen_random_uuid(), s.tenant_id, s.version_id, s.requirement_id,"
-            + " 'applicability', s.applicability, 'It stores data.', 'ai', 'allowed',"
-            + " s.applicability, now() + interval '1 second' FROM psc.requirement_status s"
-            + " JOIN psc.assessment_version v ON v.id = s.version_id"
-            + " WHERE v.assessment_id = ?::uuid AND s.requirement_id = '"
-            + REQ
-            + "'",
-        assessmentId);
+    reason("It stores data.", "ai", 1);
     JsonNode detail = get(world.owner, make(world.manager, "requirement_applicability_matrix"));
     assertThat(detail.path("content").toString()).contains("Written by AI: It stores data.");
     assertThat(detail.path("report").path("label").asString()).isEqualTo("ai_generated_draft");
+  }
+
+  /** An approval repeats the approved reason; that does not make the reviewer its author. */
+  @Test
+  void anApprovedReasonOfTheAiStaysMarked() {
+    applicable();
+    reason("It stores data.", "ai", 1);
+    reason("It stores data.", "review", 2);
+    JsonNode detail = get(world.owner, make(world.manager, "requirement_applicability_matrix"));
+    assertThat(detail.path("content").toString()).contains("Written by AI: It stores data.");
+    assertThat(detail.path("report").path("label").asString()).isEqualTo("ai_generated_draft");
+    reason("I looked at the systems myself.", "review", 3);
+    detail = get(world.owner, make(world.manager, "requirement_applicability_matrix"));
+    assertThat(detail.path("content").toString())
+        .contains("I looked at the systems myself.")
+        .doesNotContain("Written by AI");
+  }
+
+  private void reason(String text, String source, int seconds) {
+    Fixtures.asBefore(
+        "INSERT INTO psc.status_proposal (id, tenant_id, version_id, requirement_id, dimension,"
+            + " proposed_value, rationale, source, author_id, verdict, resulting_value, created_at)"
+            + " SELECT gen_random_uuid(), s.tenant_id, s.version_id, s.requirement_id,"
+            + " 'applicability', s.applicability, ?, ?, ?::uuid, 'allowed', s.applicability,"
+            + " now() + make_interval(secs => ?) FROM psc.requirement_status s"
+            + " JOIN psc.assessment_version v ON v.id = s.version_id"
+            + " WHERE v.assessment_id = ?::uuid AND s.requirement_id = ?",
+        text,
+        source,
+        "review".equals(source) ? world.assessor.userId().toString() : null,
+        seconds,
+        assessmentId,
+        REQ);
   }
 
   /** Invisible characters cannot carry a claim or a card number past the checks. */
