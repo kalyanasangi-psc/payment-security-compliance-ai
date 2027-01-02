@@ -18,10 +18,10 @@ public interface Verifications {
   Optional<String> opinion(UUID versionId, String requirementId);
 
   /**
-   * Whether no usable second opinion on this proposal exists: none was given after it, or the
-   * latest one could not judge it. A person who approves it then says why.
+   * The second opinion on this proposal: {@code agree} or {@code disagree}. Empty if none was given
+   * after it, or if the latest one could not judge it.
    *
    * @param proposedAt when the AI made the proposal
    */
-  boolean withoutOpinion(UUID versionId, String requirementId, OffsetDateTime proposedAt);
+  Optional<String> opinionOn(UUID versionId, String requirementId, OffsetDateTime proposedAt);
 }

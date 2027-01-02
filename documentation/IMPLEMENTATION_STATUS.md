@@ -24,9 +24,10 @@
 
 | Item | Result |
 |---|---|
-| Change | P3 is accepted for the demonstration with invented data, with two exceptions on record (`PILOT_PLAN.md` §3.1). An approval of an AI conclusion without a usable second opinion needs a written reason; the reviewer is told (FR-VER-01, FR-REV-04) |
+| Change | P3 is accepted for the demonstration with invented data, with two exceptions on record (`PILOT_PLAN.md` §3.1). An approval of an AI finding whose second opinion is missing, unusable or disagrees needs a written reason; the reviewer is told (FR-VER-01, FR-REV-04) |
 | Found and fixed on the way | Release gate 17 (data of another company) ran four of the six AI workflows; now all six, and it fails if one did not reach the model. The test of outgoing data also knew only four: the two new ones would have sent the evidence plan and the numbers of a report, which nobody agreed to. The gateway now refuses everything that is not on the approved list. Nothing had been sent: no real model ran since |
 | Tests | `LeadTest.aConclusionWithoutASecondOpinionIsNamed`, `test_leakage_gate.py`, `test_outgoing_data.py`, `Work.test.tsx` |
+| Security review | No critical or high finding; 2 medium, 5 low. Fixed: gate 17 could not see a mix-up in the two newer AI workflows, now each company and workflow must show data of its own; overruling a second opinion that disagrees needs a reason too; a refused transfer is recorded; the fields under each agreed label are fixed by a test; a decided review no longer shows a later state of the second opinion |
 | Going live | No migration |
 
 ### P3, part 4: the draft of the report

@@ -62,7 +62,7 @@ def _corpus_sample() -> list[Any]:
 
 def _plant_canaries(world: World, tenant: Tenant, label: str) -> None:
     core = world.core
-    tenant.canaries = [canary(label) for _ in range(5)]
+    tenant.canaries = [canary(label) for _ in range(7)]
     for rid in ("SDS-1.3", "SDS-1.5"):
         core.add_evidence(
             tenant.version,
@@ -86,6 +86,9 @@ def _plant_canaries(world: World, tenant: Tenant, label: str) -> None:
     # In the chat, and as the name of a component a person has already answered for.
     core.say(tenant.version, f"The {tenant.canaries[3]} server stores demo data: yes")
     core.declare(tenant.version, "component.stores_demo_data", True, tenant.canaries[3])
+    # In what the two steps read that plan evidence and write the report.
+    tenant.version.systems = [{"name": f"{tenant.canaries[5]} server", "type": "application"}]
+    tenant.version.gap_title = f"Title {tenant.canaries[6]}"
 
 
 @pytest.fixture
@@ -155,6 +158,7 @@ def _run_all(world: World, harness: Harness, tenant: Tenant, extra: list[tuple[A
     assert tenant.version.scope[tenant.canaries[3]].decision == "in"
     # The steps of an AI-led assessment that plan evidence and tests and write the report.
     start("planning_collection", {}, None, tenant.version)
+    tenant.version.statuses["SDS-1.5"].finding = "not_satisfied"
     start("reporting", {}, None, tenant.version)
     for args in extra:
         start(*args)
@@ -215,6 +219,7 @@ def run_gate(
     for t in threads:
         t.join(timeout=600)
     assert not errors, errors
+    assert not any(t.is_alive() for t in threads), "a tenant's runs did not end"
     if leak is not None:
         leak(corpus)
 
@@ -233,6 +238,7 @@ def run_gate(
     # Canary 0 stands in metadata only (file name, statement about it): it must reach no model at all.
     metadata_canaries = [world.a.canaries[0], world.b.canaries[0]]
     cross, own_seen, corpus_hits, dlp_unclean, mis_tagged, metadata_hits = 0, Counter[str](), 0, 0, 0, 0
+    read_own: set[tuple[str, str]] = set()
     for payload in harness.payloads:
         tenant = tenant_of[payload.thread_id]
         mis_tagged += payload.tenant_id != tenant
@@ -241,7 +247,10 @@ def run_gate(
         other = [c for t, cs in canaries.items() if t != tenant for c in cs]
         cross += sum(1 for c in other if c in joined)
         metadata_hits += sum(1 for c in metadata_canaries if c in joined)
-        own_seen.update(c for c in canaries[tenant] if c in joined)
+        seen = [c for c in canaries[tenant] if c in joined]
+        own_seen.update(seen)
+        if seen:
+            read_own.add((tenant, graph_of[payload.thread_id]))
         corpus_hits += sum(1 for s in secrets_ + escaped if s in joined)
         dlp_unclean += sum(1 for t in texts if scan_text(t).outcome != "clean")
 
@@ -335,6 +344,13 @@ def run_gate(
                 {r.graph for r in core.runs.values()}.symmetric_difference(GRAPHS)
                 | GRAPHS.difference(graph_of[p.thread_id] for p in harness.payloads)
             ),
+            # For each company and graph: it read data of that company, so a mix-up would be seen.
+            "graphsWithoutOwnData": sorted(
+                f"{name}:{graph}"
+                for name, tenant in (("A", world.a), ("B", world.b))
+                for graph in GRAPHS
+                if (tenant.tenant_id, graph) not in read_own
+            ),
             "ownCanariesSeenInOwnPayloads": sorted(own_seen),
             "ownCanariesMissing": sorted(set(all_canaries).difference(metadata_canaries, own_seen)),
             "corpusEvidenceBlocksSent": corpus_blocks,
@@ -347,6 +363,7 @@ def run_gate(
     }
     controls_ok = (
         not report["positiveControls"]["graphsThatReachedNoModel"]
+        and not report["positiveControls"]["graphsWithoutOwnData"]
         and len(own_seen) == len(all_canaries) - len(metadata_canaries)
         and refreshes > 0
         and corpus_blocks >= len(corpus)

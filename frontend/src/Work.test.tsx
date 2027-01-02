@@ -526,21 +526,25 @@ describe("reviews", () => {
     await accessible();
   });
 
-  it("of an AI conclusion without a second opinion say so and ask for a reason", async () => {
+  it.each([
+    ["no_opinion", /gave no second opinion on its conclusion/],
+    ["disagree", /second opinion of the AI disagrees/],
+  ])("of an AI conclusion nothing confirmed (%s) say so and ask for a reason", async (value, warning) => {
     core("internal_assessor", {
       "GET /reviews/v-1": review(
         {
           title: "Check the build",
           details: [
             { name: "proposed_value", value: "satisfied" },
-            { name: "ai_opinion", value: "no_opinion" },
+            { name: "source", value: "ai" },
+            { name: "ai_opinion", value },
           ],
         },
         { kind: "finding_acceptance", subjectRef: "SDS-2.2", subject: "SDS-2.2" },
       ),
     });
     open("/reviews/v-1");
-    expect(await screen.findByText(/gave no second opinion on its conclusion/)).toBeTruthy();
+    expect(await screen.findByText(warning)).toBeTruthy();
     fireEvent.click(await screen.findByRole("radio", { name: "Approve" }));
     expect(screen.getByLabelText<HTMLTextAreaElement>("Comment").required).toBe(true);
     await accessible();

@@ -38,10 +38,10 @@ class AgentVerifications implements Verifications {
 
   @Override
   @Transactional(propagation = Propagation.MANDATORY)
-  public boolean withoutOpinion(UUID versionId, String requirementId, OffsetDateTime proposedAt) {
+  public Optional<String> opinionOn(
+      UUID versionId, String requirementId, OffsetDateTime proposedAt) {
     return store
         .opinion(versionId, requirementId, proposedAt)
-        .filter(o -> !"insufficient".equals(o))
-        .isEmpty();
+        .filter(o -> !"insufficient".equals(o));
   }
 }

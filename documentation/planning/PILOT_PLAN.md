@@ -74,7 +74,7 @@ Accepted by the product owner on 2027-01-02 for the demonstration with invented 
 
 | # | Not fulfilled | Accepted under the condition | How the condition is enforced |
 |---|---|---|---|
-| E1 (criterion 5) | A conclusion of the AI can stay without a second opinion after two failed runs | A person must review it | Guard G16: no conclusion of the AI becomes a result without an approval. If no usable second opinion on it exists, the reviewer is told so, and Core refuses an approval without a written reason (`LeadTest.aConclusionWithoutASecondOpinionIsNamed`) |
+| E1 (criterion 5) | A conclusion of the AI can stay without a second opinion after two failed runs | A person must review it | Guard G16: no conclusion of the AI becomes a result without an approval. If no usable second opinion on a finding exists, or it disagrees, the reviewer is told so, and Core refuses an approval without a written reason. Scope and applicability get no second opinion; there the value follows from the pack's rules on facts people confirmed (`LeadTest.aConclusionWithoutASecondOpinionIsNamed`) |
 | E2 (criterion 10) | NFR-AIQ-11, data of another company, is not measured on the invented company | It stays tested independently | Release gate 17 in CI, with two companies at the same time and all six AI workflows (`tests/gates/leakage`); it fails if one of them did not reach the model. In Core: `DatabaseIsolationTest`, `ApiIsolationTest`, `SchemaGuardTest`, `LeadTest.anotherCompanySeesAndSwitchesNothing` |
 
 **What the acceptance does not say:** the product is not ready for commercial use, and the quality of a real AI model is not proven. Every AI figure so far comes from a simulated model. R2 and R3 (§4) stay closed.
