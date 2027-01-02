@@ -296,6 +296,13 @@ async function repaired(manager, contributor, second, readProof) {
 async function reported(manager, second) {
   await openAssessment(manager);
   await press(manager, link(manager, "Reports"));
+  await choose(manager, manager.getByLabel("Kind of report"), "Security tests: what the standard asks for and what is known");
+  await press(manager, button(manager, "Create report"));
+  await manager.getByRole("heading", { level: 1, name: "Security test requirements" }).waitFor();
+  await manager.getByText("What nobody has said yet is shown as unknown.", { exact: false }).first().waitFor();
+  await accessible(manager, "report about the security tests");
+  expect(true, "a report lists the security tests the standard asks for, with what is unknown");
+  await press(manager, link(manager, "Reports"));
   await choose(manager, manager.getByLabel("Kind of report"), "Gap assessment: results of all requirements, gaps and evidence");
   await accessible(manager, "reports");
   await press(manager, button(manager, "Create report"));
