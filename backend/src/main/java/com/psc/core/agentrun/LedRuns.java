@@ -31,6 +31,12 @@ public interface LedRuns {
     WORKING,
     /** A limit of the company is reached. */
     NO_ROOM,
+    /** The money for the AI is used up; that changes slowly. */
+    NO_MONEY,
+    /**
+     * One run after the other ended early. No more is started until a person switches it on again.
+     */
+    KEEPS_FAILING,
     /** The AI service does not answer. */
     UNAVAILABLE,
     /** A run that somebody else started has to end first. */
@@ -63,7 +69,7 @@ public interface LedRuns {
   boolean available();
 
   /** Starts or continues the next run if one is due. Outside any transaction. */
-  Outcome proceed(UUID assessmentId, Work work);
+  Outcome proceed(UUID assessmentId, UUID versionId, Work work);
 
   Progress progress(UUID versionId);
 }

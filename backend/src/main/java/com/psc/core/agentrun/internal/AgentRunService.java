@@ -230,9 +230,6 @@ class AgentRunService {
     Map<String, String> input = prepared.input();
     Map<String, String> started = new LinkedHashMap<>(prepared.audit());
     started.put("graph", graph.code());
-    if (chosen != null) {
-      started.put("led", "true");
-    }
     started.put("threadId", threadId.toString());
     started.put("jti", token.jti());
     audit.record("startAgentRun", AuditOutcome.SUCCESS, "agent_run", runId.toString(), started);

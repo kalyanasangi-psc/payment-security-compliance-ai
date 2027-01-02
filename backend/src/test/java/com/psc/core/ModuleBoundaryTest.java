@@ -101,7 +101,8 @@ class ModuleBoundaryTest {
                       call.getTargetOwner()
                               .isEquivalentTo(
                                   com.psc.core.shared.security.TenantContextHolder.class)
-                          && List.of("bind", "callAs", "callInTenant").contains(call.getName())))
+                          && List.of("bind", "callAs", "callForAbsent", "callInTenant")
+                              .contains(call.getName())))
           .because("tenant context comes only from authenticated sessions (ADR-0008)");
 
   /**

@@ -328,6 +328,16 @@ class LeadTest extends ToolListenerIntegrationTest {
                 + progress.path("undetermined").asInt()
                 + progress.path("notApplicable").asInt())
         .isEqualTo(progress.path("total").asInt());
+    allMarkedAsLed(assessment, "startAgentRun", true);
+    allMarkedAsLed(assessment, "createEvidenceRequest", true);
+    assertThat(
+            Fixtures.count(
+                "SELECT count(*) FROM psc.audit_event WHERE action = 'transitionAssessmentLifecycle'"
+                    + " AND details ->> 'led' = 'true' AND subject_id IN (?, (SELECT id::text FROM"
+                    + " psc.assessment_version WHERE assessment_id = ?::uuid))",
+                assessment,
+                assessment))
+        .isPositive();
   }
 
   @Test
@@ -447,6 +457,66 @@ class LeadTest extends ToolListenerIntegrationTest {
         assessment);
     assertThat(look(assessment)).isEqualTo("ai_working");
     assertThat(input(assessment)).isEqualTo(first);
+  }
+
+  @Test
+  void afterFiveEarlyEndsInARowOnlyAPersonStartsItAgain() {
+    String assessment = world.createAssessment(world.manager);
+    allApplicable(assessment);
+    state(assessment, "validation");
+    ok(lead(world.manager, assessment, true));
+    for (int n = 0; n < 5; n++) {
+      assertThat(look(assessment)).as("run " + n).isEqualTo("ai_working");
+      end(
+          running(assessment, "validation_gaps"),
+          map("outcome", "failed", "stoppedBy", "model_unavailable"));
+      assertThat(look(assessment)).isIn("ai_unavailable", "ai_keeps_failing");
+      // The pause is over, whatever its length.
+      Fixtures.asBefore(
+          "UPDATE psc.agent_run SET segment_started_at = segment_started_at - interval '1 day',"
+              + " segment_ends_at = segment_ends_at - interval '1 day', ended_at = ended_at -"
+              + " interval '1 day' WHERE assessment_id = ?::uuid",
+          assessment);
+    }
+    assertThat(look(assessment)).isEqualTo("ai_keeps_failing");
+    assertThat(runs(assessment, "validation_gaps")).isEqualTo(5);
+    ok(lead(world.manager, assessment, false));
+    ok(lead(world.manager, assessment, true));
+    assertThat(look(assessment)).isEqualTo("ai_working");
+  }
+
+  @Test
+  void nothingUnjudgedIsPassedOverAfterTheValidation() {
+    String assessment = world.createAssessment(world.manager);
+    allApplicable(assessment);
+    state(assessment, "verification");
+    ok(lead(world.manager, assessment, true));
+    // Still due, for example because evidence came late: the AI looks at it now.
+    assertThat(settle(assessment)).isEqualTo("ai_working");
+    assertThat(runs(assessment, "validation_gaps")).isOne();
+    state(assessment, "gap_analysis");
+    assertThat(look(assessment)).isEqualTo("unassessed");
+    assertThat(LeadTicks.state(assessment)).isEqualTo("gap_analysis");
+  }
+
+  /** What Core did in somebody's name says so in the audit trail; what they did themselves not. */
+  private static void allMarkedAsLed(String assessment, String action, boolean led) {
+    String events =
+        " FROM psc.audit_event WHERE action = ? AND (subject_id = ? OR subject_id IN (SELECT id::text"
+            + " FROM psc.assessment_version WHERE assessment_id = ?::uuid UNION SELECT id::text FROM"
+            + " psc.agent_run WHERE assessment_id = ?::uuid UNION SELECT id::text FROM"
+            + " psc.evidence_request WHERE assessment_id = ?::uuid))";
+    Object[] of = {action, assessment, assessment, assessment, assessment};
+    assertThat(Fixtures.count("SELECT count(*)" + events, of)).as(action).isPositive();
+    assertThat(
+            Fixtures.count(
+                "SELECT count(*)"
+                    + events
+                    + " AND (details ->> 'led') IS DISTINCT FROM "
+                    + (led ? "'true'" : "'false'"),
+                of))
+        .as(action)
+        .isEqualTo(led ? 0 : Fixtures.count("SELECT count(*)" + events, of));
   }
 
   private static String input(String assessment) {
