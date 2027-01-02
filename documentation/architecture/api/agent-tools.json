@@ -3937,6 +3937,13 @@
               "type": "string",
               "pattern": "^(?![Aa][Rr][Nn]:)[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$"
             }
+          },
+          "stoppedBy": {
+            "enum": [
+              "spending_limit",
+              "model_unavailable"
+            ],
+            "description": "Only with outcome failed: the run ended for a reason that says nothing about its requirements. In an assessment Core leads they are tried again later."
           }
         },
         "additionalProperties": false

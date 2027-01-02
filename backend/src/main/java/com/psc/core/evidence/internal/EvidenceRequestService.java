@@ -20,6 +20,7 @@ import com.psc.core.shared.web.Cursors;
 import com.psc.core.shared.web.Page;
 import com.psc.core.transition.CoreTransitions;
 import com.psc.core.transition.EvidencePlans;
+import com.psc.core.transition.RequirementStatuses;
 import com.psc.core.transition.VersionLookup;
 import com.psc.core.transition.VersionLookup.VersionContext;
 import java.time.LocalDate;
@@ -112,6 +113,7 @@ class EvidenceRequestService {
   private final AuditLog audit;
   private final Outbox outbox;
   private final EvidencePlans plans;
+  private final RequirementStatuses statuses;
 
   EvidenceRequestService(
       EvidenceRequestStore store,
@@ -122,7 +124,8 @@ class EvidenceRequestService {
       Members members,
       AuditLog audit,
       Outbox outbox,
-      EvidencePlans plans) {
+      EvidencePlans plans,
+      RequirementStatuses statuses) {
     this.store = store;
     this.shared = shared;
     this.versions = versions;
@@ -132,6 +135,7 @@ class EvidenceRequestService {
     this.audit = audit;
     this.outbox = outbox;
     this.plans = plans;
+    this.statuses = statuses;
   }
 
   List<DefinitionView> definitions(UUID assessmentId) {
@@ -200,6 +204,59 @@ class EvidenceRequestService {
             .findFirst()
             .orElseThrow(() ->
                 refused("UNKNOWN_DEFINITION", "The compliance pack does not define this evidence"));
+    return ask(version, definition, ownerUserId, dueDate, despiteExisting, alsoFor, me);
+  }
+
+  /**
+   * Asks for what the plan names and nobody asked for, offered or recorded as missing, a few at a
+   * time; for an assessment Core leads. The one the plan names is asked, otherwise whoever had Core
+   * lead. Returns how many.
+   */
+  int askForPlanned(UUID assessmentId, int limit, LocalDate dueDate) {
+    UUID me = TenantContextHolder.require().userId().orElseThrow(ApiException::unauthorized);
+    VersionContext version = EvidenceService.visible(versions.current(assessmentId).orElse(null));
+    if (versions.lockShared(version.versionId())) {
+      throw ApiException.conflict("VERSION_IMMUTABLE", "The assessment version is closed");
+    }
+    plans.prepare(version.versionId());
+    Set<String> asked = store.everAsked(version.versionId());
+    Map<String, UUID> owners = store.plannedOwners(version.versionId());
+    Set<String> evidenced = store.evidenced(version.versionId());
+    // Nobody asked and that is fine: somebody recorded with a reason that it is missing.
+    Set<String> missing = store.notRequested(version.versionId());
+    missing.removeAll(statuses.evidenceNotRequested(version.versionId()));
+    Set<UUID> may = null;
+    int count = 0;
+    for (EvidenceDefinition definition : requestable(version)) {
+      if (count == limit) {
+        break;
+      }
+      if (asked.contains(definition.definitionId())
+          || definition.requirementIds().stream().anyMatch(evidenced::contains)
+          || missing.containsAll(definition.requirementIds())) {
+        continue;
+      }
+      if (may == null) {
+        may = mayDeliver(version);
+      }
+      UUID planned = owners.get(definition.definitionId());
+      UUID owner = planned != null && may.contains(planned) ? planned : me;
+      ask(version, definition, owner, dueDate, false, List.of(), me);
+      count++;
+    }
+    return count;
+  }
+
+  private Map<String, Object> ask(
+      VersionContext version,
+      EvidenceDefinition definition,
+      UUID ownerUserId,
+      LocalDate dueDate,
+      boolean despiteExisting,
+      List<Also> alsoFor,
+      UUID me) {
+    UUID assessmentId = version.assessmentId();
+    String definitionId = definition.definitionId();
     requireOwner(ownerUserId, version);
     requireDue(dueDate);
     // Sorted, like every writer of several requirement rows, so that none waits for another in a

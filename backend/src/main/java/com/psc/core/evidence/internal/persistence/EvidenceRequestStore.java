@@ -10,8 +10,12 @@ import java.sql.Types;
 import java.time.LocalDate;
 import java.time.OffsetDateTime;
 import java.util.Collection;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import org.springframework.dao.DataAccessException;
 import org.springframework.dao.DuplicateKeyException;
@@ -177,6 +181,53 @@ public class EvidenceRequestStore {
                 + " WHERE m.version_id = :v AND m.requirement_id = ANY (CAST(:r AS text[]))")
         .param("v", versionId)
         .param("r", requirementIds.toArray(String[]::new))
+        .query(Integer.class)
+        .single();
+  }
+
+  /** Definitions that somebody asked for in this version, whatever became of it. */
+  public Set<String> everAsked(UUID versionId) {
+    return ids(
+        "SELECT DISTINCT definition_id FROM evidence_request WHERE version_id = :v", versionId);
+  }
+
+  /** Requirements with accepted evidence. */
+  public Set<String> evidenced(UUID versionId) {
+    return ids(
+        "SELECT DISTINCT requirement_id FROM evidence_mapping WHERE version_id = :v", versionId);
+  }
+
+  /** Requirements for which evidence was neither requested nor received. */
+  public Set<String> notRequested(UUID versionId) {
+    return ids(
+        "SELECT requirement_id FROM requirement_status WHERE version_id = :v"
+            + " AND evidence_collection = 'not_requested'",
+        versionId);
+  }
+
+  private Set<String> ids(String sql, UUID versionId) {
+    return new HashSet<>(jdbc.sql(sql).param("v", versionId).query(String.class).list());
+  }
+
+  /** Whom the plan names for a definition; the first in its order. */
+  public Map<String, UUID> plannedOwners(UUID versionId) {
+    Map<String, UUID> owners = new HashMap<>();
+    jdbc.sql(
+            "SELECT definition_id, owner_user_id FROM evidence_plan_entry WHERE version_id = :v"
+                + " AND definition_id IS NOT NULL AND owner_user_id IS NOT NULL"
+                + " AND state = 'planned' ORDER BY ordinal, id")
+        .param("v", versionId)
+        .query((rs, n) -> owners.putIfAbsent(rs.getString(1), rs.getObject(2, UUID.class)))
+        .list();
+    return owners;
+  }
+
+  /** Requests nobody has answered: neither collected nor blocked with a reason. */
+  public int unanswered(UUID versionId) {
+    return jdbc.sql(
+            "SELECT count(*) FROM evidence_request WHERE version_id = :v"
+                + " AND status IN ('requested', 'partially_collected')")
+        .param("v", versionId)
         .query(Integer.class)
         .single();
   }

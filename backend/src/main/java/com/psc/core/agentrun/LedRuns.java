@@ -4,8 +4,8 @@ import java.util.List;
 import java.util.UUID;
 
 /**
- * AI runs Core starts by itself in an assessment it leads (ADR-0025 amendment 9), in the name of the
- * bound person and with the same checks as a run started by hand. Only for the orchestration
+ * AI runs Core starts by itself in an assessment it leads (ADR-0025 amendment 9), in the name of
+ * the bound person and with the same checks as a run started by hand. Only for the orchestration
  * module (ArchUnit).
  */
 public interface LedRuns {

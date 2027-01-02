@@ -351,6 +351,39 @@ class ModuleBoundaryTest {
           .haveFullyQualifiedName("com.psc.core.evidence.EvidenceRecords")
           .because("source ai is set only for calls made under a verified OBO token (1.6a)");
 
+  /**
+   * Work without a signed-in person, and AI runs nobody started by hand: only in an assessment a
+   * person had Core lead.
+   */
+  @ArchTest
+  static final ArchRule onlyTheOrchestrationWorksForAnAbsentPerson =
+      noClasses()
+          .that()
+          .resideOutsideOfPackage("com.psc.core.orchestration..")
+          .and()
+          .resideOutsideOfPackage("com.psc.core.identityaccess..")
+          .and()
+          .doNotHaveFullyQualifiedName("com.psc.core.agentrun.LedRuns")
+          .and()
+          .resideOutsideOfPackages("com.psc.core.agentrun.internal..")
+          .and()
+          .doNotHaveFullyQualifiedName("com.psc.core.assessment.internal.LedSteps")
+          .and()
+          .doNotHaveFullyQualifiedName("com.psc.core.evidence.internal.PlannedRequestsService")
+          .should()
+          .dependOnClassesThat()
+          .haveFullyQualifiedName("com.psc.core.identityaccess.PersonInAbsence")
+          .orShould()
+          .dependOnClassesThat()
+          .haveNameMatching("com\\.psc\\.core\\.agentrun\\.LedRuns.*")
+          .orShould()
+          .dependOnClassesThat()
+          .haveFullyQualifiedName("com.psc.core.assessment.AssessmentSteps")
+          .orShould()
+          .dependOnClassesThat()
+          .haveFullyQualifiedName("com.psc.core.evidence.PlannedRequests")
+          .because("Core acts for a person only where they switched that on (ADR-0025 am. 9)");
+
   private static ArchCondition<JavaClass> notDependOnOtherModulesInternals() {
     return new ArchCondition<>("not depend on another module's internal package") {
       @Override

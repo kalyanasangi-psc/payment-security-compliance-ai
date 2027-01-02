@@ -89,3 +89,9 @@ REVOKE ALL ON FUNCTION claim_led_assessment() FROM PUBLIC;
 REVOKE ALL ON FUNCTION led_assessment_person(uuid, uuid) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION claim_led_assessment() TO psc_app;
 GRANT EXECUTE ON FUNCTION led_assessment_person(uuid, uuid) TO psc_app;
+
+-- Why a run failed when that says nothing about its requirements: no money left, or no answer of the model. Core
+-- then waits and tries them again instead of leaving them to a person.
+ALTER TABLE agent_run ADD COLUMN stopped_by text
+  CHECK (stopped_by IS NULL OR (stopped_by IN ('spending_limit', 'model_unavailable') AND status = 'failed'));
+GRANT UPDATE (stopped_by) ON agent_run TO psc_app;

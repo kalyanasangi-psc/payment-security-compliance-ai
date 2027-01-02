@@ -994,6 +994,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/assessments/{assessmentId}/ai-lead": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                assessmentId: components["parameters"]["AssessmentId"];
+            };
+            cookie?: never;
+        };
+        /** @description Whether Core leads the current version, what it waits for and how far the judgement of the requirements has come (ADR-0025 amendment 9). */
+        get: operations["getAiLead"];
+        put?: never;
+        /** @description Switches AI-led on or off; off by default. Switched on, Core starts the AI runs, asks for the planned evidence and takes the next step when its conditions are met, in the name and with the present rights of the caller. Scope, "not applicable", test permission, critical results, acceptance and completion stay with people. Switching on what somebody else leads takes it over. 409 VERSION_IMMUTABLE for a closed version, 409 AI_NOT_CONNECTED without an AI service. */
+        post: operations["setAiLead"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/assessments/{assessmentId}/agent-runs/{runId}": {
         parameters: {
             query?: never;
@@ -3390,6 +3410,35 @@ export interface components {
             endReason: "reported" | "segment_lost" | null;
             /** @description Segments of this run whose AI worker was lost; a third loss fails the run */
             segmentsLost: number;
+        };
+        AiLead: {
+            /** @description Whether an AI service is connected. */
+            available: boolean;
+            led: boolean;
+            /** @description Whether Core works in the name of the caller. */
+            ledByMe: boolean;
+            /** Format: date-time */
+            since: string | null;
+            /** @description What it waits for; null before the first look. ai_working, limit_reached, ai_unavailable, other_run and retrying go on by themselves; conditions (see messages), discovery, evidence, reviews, unassessed, gaps_open, remediation, final_review and rights_missing need a person; ended. */
+            waiting: string | null;
+            /** @description The lifecycle state this concerns. */
+            waitingStep: string | null;
+            /** @description What the next step still needs. */
+            messages: string[];
+            /** @description Every requirement of the version is in exactly one of the numbers, which add up to total. */
+            progress: {
+                total: number;
+                /** @description By the AI or a person, whatever the result. */
+                judged: number;
+                /** @description The AI could not judge them. */
+                leftToPerson: number;
+                /** @description Applicable and not dealt with yet. */
+                waiting: number;
+                undetermined: number;
+                notApplicable: number;
+                /** @description The requirements left to a person. */
+                forPerson: string[];
+            };
         };
         AgentRunList: {
             items: {
@@ -7390,6 +7439,64 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
+        };
+    };
+    getAiLead: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                assessmentId: components["parameters"]["AssessmentId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description State */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AiLead"];
+                };
+            };
+            404: components["responses"]["NotFound"];
+        };
+    };
+    setAiLead: {
+        parameters: {
+            query?: never;
+            header: {
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+                "X-CSRF-Token": components["parameters"]["CsrfToken"];
+            };
+            path: {
+                assessmentId: components["parameters"]["AssessmentId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    led: boolean;
+                };
+            };
+        };
+        responses: {
+            /** @description State */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AiLead"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
         };
     };
     getAgentRun: {

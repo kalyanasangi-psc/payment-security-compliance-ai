@@ -17,6 +17,8 @@ public class RunBatchStore {
    *
    * @param handled the AI proposed something, or left it to a person and said so
    * @param judged it proposed a result
+   * @param saidBy source of the latest proposal of a finding, "" without one
+   * @param said its value, "" without one
    * @param tries how many runs were started for it
    * @param lastTry the last of them, or null
    */
@@ -27,16 +29,21 @@ public class RunBatchStore {
       boolean handled,
       boolean judged,
       String finding,
+      String saidBy,
+      String said,
       int tries,
       OffsetDateTime lastTry) {}
+
+  /** Not a run that no AI service took up, or that ended for lack of money or of a model. */
+  private static final String LOOKED =
+      " AND NOT (r.status = 'failed' AND (r.tool_calls = 0 OR r.stopped_by IS NOT NULL))";
 
   private static final String MINE =
       " FROM agent_run_requirement b JOIN agent_run r ON r.tenant_id = b.tenant_id"
           + " AND r.id = b.run_id WHERE b.tenant_id = s.tenant_id AND b.version_id = s.version_id"
           + " AND b.requirement_id = s.requirement_id AND r.graph = :g"
           + " AND r.created_at > c.changed"
-          // The AI service was not there: that says nothing about the requirement.
-          + " AND NOT (r.status = 'failed' AND r.tool_calls = 0)";
+          + LOOKED;
 
   private static final String SAID =
       "EXISTS (SELECT 1 FROM agent_tool_call t JOIN agent_run r ON r.tenant_id = t.tenant_id"
@@ -121,7 +128,8 @@ public class RunBatchStore {
                 + " AND (SELECT count(*) FROM agent_run r WHERE r.tenant_id = s.tenant_id"
                 + " AND r.version_id = s.version_id AND r.subject_requirement_id = s.requirement_id"
                 + " AND r.created_at > p.created_at"
-                + " AND NOT (r.status = 'failed' AND r.tool_calls = 0)) < :n ORDER BY s.ordinal")
+                + LOOKED
+                + ") < :n ORDER BY s.ordinal")
         .param("v", versionId)
         .param("n", tries)
         .query(String.class)
@@ -130,18 +138,38 @@ public class RunBatchStore {
 
   /** Whether people wrote or sent something no discovery run has looked at yet. */
   public boolean unread(UUID versionId, int tries) {
+    return news(
+        versionId,
+        "discovery",
+        tries,
+        "greatest((SELECT max(c.created_at) FROM chat_message c WHERE c.version_id = :v"
+            + " AND c.role = 'person'), (SELECT max(e.created_at) FROM evidence_version e"
+            + " JOIN evidence_mapping m ON m.tenant_id = e.tenant_id"
+            + " AND m.evidence_version_id = e.id WHERE m.version_id = :v))");
+  }
+
+  /** Whether no run has looked at the components since a person last stated a fact. */
+  public boolean unscoped(UUID versionId, int tries) {
+    return news(
+        versionId,
+        "scoping_applicability",
+        tries,
+        "coalesce((SELECT max(f.created_at) FROM customer_fact f WHERE f.version_id = :v"
+            + " AND f.recorded_by IS NOT NULL), '-infinity')");
+  }
+
+  /** True until one run started after {@code latest} completed, or so many ended otherwise. */
+  private boolean news(UUID versionId, String graph, int tries, String latest) {
     return jdbc.sql(
-            "SELECT n.latest IS NOT NULL AND (SELECT count(*) FROM agent_run r"
-                + " WHERE r.version_id = :v AND r.graph = 'discovery' AND r.created_at > n.latest"
-                + " AND NOT (r.status = 'failed' AND r.tool_calls = 0)"
-                + " AND (r.status <> 'failed' OR (SELECT count(*) FROM agent_run f WHERE"
-                + " f.version_id = :v AND f.graph = 'discovery' AND f.created_at > n.latest"
-                + " AND f.status = 'failed') >= :n)) = 0 FROM (SELECT greatest("
-                + " (SELECT max(c.created_at) FROM chat_message c WHERE c.version_id = :v"
-                + " AND c.role = 'person'), (SELECT max(e.created_at) FROM evidence_version e"
-                + " JOIN evidence_mapping m ON m.tenant_id = e.tenant_id"
-                + " AND m.evidence_version_id = e.id WHERE m.version_id = :v)) AS latest) n")
+            "SELECT coalesce((SELECT count(*) FILTER (WHERE r.status = 'completed') = 0"
+                + " AND count(*) < :n FROM agent_run r WHERE r.version_id = :v AND r.graph = :g"
+                + " AND r.created_at > n.latest"
+                + LOOKED
+                + ") AND n.latest IS NOT NULL, false) FROM (SELECT "
+                + latest
+                + " AS latest) n")
         .param("v", versionId)
+        .param("g", graph)
         .param("n", tries)
         .query(Boolean.class)
         .single();
@@ -149,10 +177,12 @@ public class RunBatchStore {
 
   private List<Progress> progress(UUID versionId, String graph, String changed, String handled) {
     return jdbc.sql(
-            "SELECT s.requirement_id, s.applicability, s.approval, s.finding, "
+            "SELECT s.requirement_id, s.applicability, s.approval, s.finding,"
+                + " coalesce(f.source, '') AS said_by, coalesce(f.proposed_value, '') AS said, "
                 + handled
                 + " AS handled, "
-                + SAID + " AND t.tool = 'save_draft_finding') AS judged, (SELECT count(*)"
+                + SAID
+                + " AND t.tool = 'save_draft_finding') AS judged, (SELECT count(*)"
                 + MINE
                 + ") AS tries,"
                 + " (SELECT max(r.created_at)"
@@ -160,7 +190,11 @@ public class RunBatchStore {
                 + ") AS last_try"
                 + " FROM requirement_status s CROSS JOIN LATERAL (SELECT coalesce(("
                 + changed
-                + "), '-infinity') AS changed) c WHERE s.version_id = :v ORDER BY s.ordinal")
+                + "), '-infinity') AS changed) c LEFT JOIN LATERAL (SELECT p.source,"
+                + " p.proposed_value FROM status_proposal p WHERE p.tenant_id = s.tenant_id"
+                + " AND p.version_id = s.version_id AND p.requirement_id = s.requirement_id"
+                + " AND p.dimension = 'finding' ORDER BY p.created_at DESC, p.id LIMIT 1) f"
+                + " ON true WHERE s.version_id = :v ORDER BY s.ordinal")
         .param("g", graph)
         .param("v", versionId)
         .query((rs, n) ->
@@ -171,6 +205,8 @@ public class RunBatchStore {
                 rs.getBoolean("handled"),
                 rs.getBoolean("judged"),
                 rs.getString("finding"),
+                rs.getString("said_by"),
+                rs.getString("said"),
                 rs.getInt("tries"),
                 rs.getObject("last_try", OffsetDateTime.class)))
         .list();

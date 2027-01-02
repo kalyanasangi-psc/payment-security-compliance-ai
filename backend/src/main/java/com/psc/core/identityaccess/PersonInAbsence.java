@@ -12,8 +12,8 @@ public interface PersonInAbsence {
 
   /**
    * Runs {@code work} as the person who switched the assessment to AI-led, with the membership,
-   * roles and products they have now. The tenant and the person come from the row the lease is
-   * for, never from the caller.
+   * roles and products they have now. The tenant and the person come from the row the lease is for,
+   * never from the caller.
    *
    * @param notAllowed runs instead, in the tenant but without a user, if the person lost the
    *     membership or one of the rights the work needs

@@ -306,6 +306,8 @@ class CompleteRunInput(_Strict):
     # Requirements that need human review but whose review request Core did not accept (contract
     # change agreed with Core, 1.6b): every one of them, unique, at most 1000; omitted when none.
     unreviewedRequirements: list[Identifier] | None = Field(default=None, max_length=1000)
+    # Only with failed: it says nothing about the requirements, Core may try them again later.
+    stoppedBy: Literal["spending_limit", "model_unavailable"] | None = None
 
     @field_validator("unreviewedRequirements")
     @classmethod

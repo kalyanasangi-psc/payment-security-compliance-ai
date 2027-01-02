@@ -30,6 +30,19 @@ class RunBatches {
 
   private static final Set<String> CONCLUDED = Set.of("satisfied", "not_satisfied");
 
+  /** Values of a finding that are no result. */
+  private static final Set<String> OPEN =
+      Set.of(
+          "not_assessed",
+          "assessment_in_progress",
+          "undetermined",
+          "blocked",
+          "specialist_review_required",
+          "assessor_review_required");
+
+  /** Sources of a proposal that are people. */
+  private static final Set<String> PEOPLE = Set.of("human", "review");
+
   private static final Set<String> APPLIES = Set.of("applicable", "conditionally_applicable");
 
   private final RunBatchStore store;
@@ -81,13 +94,18 @@ class RunBatches {
             .toList();
   }
 
-  /** A conclusion of the AI waits for an assessor, so one that stands is a person's. */
   private static boolean toJudge(Progress p) {
     return APPLIES.contains(p.applicability()) && !decided(p);
   }
 
+  /**
+   * A person gave the result that stands. A conclusion of the AI waits for an assessor, so one that
+   * stands is a person's too.
+   */
   private static boolean decided(Progress p) {
-    return "accepted".equals(p.approval()) || CONCLUDED.contains(p.finding());
+    return "accepted".equals(p.approval())
+        || CONCLUDED.contains(p.finding())
+        || (PEOPLE.contains(p.saidBy()) && !OPEN.contains(p.finding()));
   }
 
   /** How far the judgement has come: every requirement of the version is in exactly one number. */
@@ -103,9 +121,10 @@ class RunBatches {
         notApplicable++;
       } else if (!APPLIES.contains(p.applicability())) {
         undetermined++;
-      } else if (decided(p) || p.judged()) {
+      } else if (decided(p)
+          || (p.judged() && "ai".equals(p.saidBy()) && !OPEN.contains(p.said()))) {
         judged++;
-      } else if (p.handled() || p.tries() >= TRIES) {
+      } else if (p.handled() || p.tries() >= TRIES || PEOPLE.contains(p.saidBy())) {
         forPerson.add(p.requirementId());
       } else {
         waiting++;

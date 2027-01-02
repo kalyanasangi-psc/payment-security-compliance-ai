@@ -991,7 +991,12 @@ class Tools {
         ignored++;
       }
     }
-    if (!store.endSegment(c.run().id(), outcome, unreviewed)) {
+    JsonNode stoppedBy = c.input().path("stoppedBy");
+    if (stoppedBy.isString() && !"failed".equals(outcome)) {
+      throw ApiException.badRequest("INVALID_INPUT", "stoppedBy belongs to a failed run");
+    }
+    if (!store.endSegment(
+        c.run().id(), outcome, unreviewed, stoppedBy.isString() ? stoppedBy.asString() : null)) {
       throw ApiException.forbidden("FORBIDDEN", "The run is not active");
     }
     // Advisory only (SR-11): Core's own predicates decide lifecycle advancement.

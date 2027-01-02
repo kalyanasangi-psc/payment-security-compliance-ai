@@ -33,7 +33,7 @@ from psc_ai_orchestrator.core.models import (
     ValidateComplianceRuleInput,
 )
 from psc_ai_orchestrator.gateway.schemas import Justification
-from psc_ai_orchestrator.gateway.types import Data, GatewayError, Instruction, Part
+from psc_ai_orchestrator.gateway.types import ENDS_RUN, Data, GatewayError, Instruction, Part
 from psc_ai_orchestrator.graphs.common import (
     MAX_REQUIREMENTS,
     GraphState,
@@ -134,7 +134,7 @@ def _explain(
             requirement_id=requirement_id,
         )
     except GatewayError as e:
-        if e.code in ("BUDGET_EXCEEDED", "MODEL_UNAVAILABLE"):
+        if e.code in ENDS_RUN:
             raise RunStoppedError("failed", e.code) from None
         return None, e.code
     if requirement_id is not None:

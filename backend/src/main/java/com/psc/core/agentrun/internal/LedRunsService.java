@@ -1,5 +1,7 @@
 package com.psc.core.agentrun.internal;
 
+import com.psc.core.agentrun.AgentRuntime;
+import com.psc.core.agentrun.AgentRuntime.AgentRuntimeUnavailable;
 import com.psc.core.agentrun.LedRuns;
 import com.psc.core.agentrun.internal.persistence.AgentRunStore;
 import com.psc.core.agentrun.internal.persistence.AgentRunStore.Run;
@@ -9,6 +11,7 @@ import com.psc.core.shared.web.ApiException;
 import com.psc.core.transition.VersionLookup;
 import com.psc.core.transition.VersionLookup.VersionContext;
 import java.util.List;
+import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import org.slf4j.Logger;
@@ -49,7 +52,8 @@ class LedRunsService implements LedRuns {
   private final RunBatches batches;
   private final VersionLookup versions;
   private final TransactionTemplate transactions;
-  private final boolean connected;
+  private final AgentRuntime runtime;
+  private final boolean off;
 
   LedRunsService(
       AgentRunService runs,
@@ -58,7 +62,7 @@ class LedRunsService implements LedRuns {
       RunBatches batches,
       VersionLookup versions,
       PlatformTransactionManager transactionManager,
-      @Value("${psc.agent-runtime.url:}") String url,
+      AgentRuntime runtime,
       @Value("${psc.agent-runtime.mode:}") String mode) {
     this.runs = runs;
     this.store = store;
@@ -66,12 +70,21 @@ class LedRunsService implements LedRuns {
     this.batches = batches;
     this.versions = versions;
     this.transactions = new TransactionTemplate(transactionManager);
-    this.connected = mode.isBlank() ? !url.isBlank() : !"off".equals(mode);
+    this.runtime = runtime;
+    this.off = "off".equals(mode);
   }
 
   @Override
   public boolean available() {
-    return connected;
+    if (off) {
+      return false;
+    }
+    try {
+      // Known as soon as a service is configured; asks nothing of it.
+      return !runtime.certificateThumbprint().isBlank();
+    } catch (AgentRuntimeUnavailable e) {
+      return false;
+    }
   }
 
   @Override
@@ -113,6 +126,11 @@ class LedRunsService implements LedRuns {
         return goOn(assessmentId, run);
       }
     }
+    Optional<String> paused = store.paused(version.versionId(), graph.code());
+    if (paused.isPresent()) {
+      return new Next(
+          "spending_limit".equals(paused.get()) ? Outcome.NO_ROOM : Outcome.UNAVAILABLE, null);
+    }
     int atOnce = work == Work.SECOND_OPINION ? OPINIONS_AT_ONCE : 1;
     if (active.size() >= atOnce) {
       return new Next(Outcome.WORKING, null);
@@ -124,13 +142,16 @@ class LedRunsService implements LedRuns {
               : nothing(active);
       case SCOPING, VALIDATION -> {
         List<String> due = batches.due(graph, version.versionId());
-        yield due.isEmpty() ? nothing(active) : start(assessmentId, graph, null, due);
+        // Also without an open requirement: the same run looks at the components.
+        boolean components =
+            work == Work.SCOPING && batchStore.unscoped(version.versionId(), RunBatches.TRIES);
+        yield due.isEmpty() && !components
+            ? nothing(active)
+            : start(assessmentId, graph, null, due);
       }
       case SECOND_OPINION -> {
         List<String> due = batchStore.withoutOpinion(version.versionId(), RunBatches.TRIES);
-        yield due.isEmpty()
-            ? nothing(active)
-            : start(assessmentId, graph, due.get(0), List.of());
+        yield due.isEmpty() ? nothing(active) : start(assessmentId, graph, due.get(0), List.of());
       }
     };
   }

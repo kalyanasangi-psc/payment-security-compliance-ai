@@ -61,7 +61,7 @@ from psc_ai_orchestrator.core.models import (
     ValidateComplianceRuleInput,
 )
 from psc_ai_orchestrator.gateway.schemas import DraftFinding
-from psc_ai_orchestrator.gateway.types import Data, GatewayError, Instruction, Part
+from psc_ai_orchestrator.gateway.types import ENDS_RUN, Data, GatewayError, Instruction, Part
 from psc_ai_orchestrator.graphs.common import (
     MAX_REQUIREMENTS,
     Cursor,
@@ -267,7 +267,7 @@ def _draft(
             "draft_finding", parts, DraftFinding, step=step, requirement_id=requirement.requirementId
         )
     except GatewayError as e:
-        if e.code in ("BUDGET_EXCEEDED", "MODEL_UNAVAILABLE"):
+        if e.code in ENDS_RUN:
             raise RunStoppedError("failed", e.code) from None
         return None, e.code
     if response.withheld_units:

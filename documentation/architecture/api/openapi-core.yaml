@@ -1282,6 +1282,51 @@ paths:
         '409': { $ref: '#/components/responses/Conflict' }
         '429': { $ref: '#/components/responses/TooManyRequests' }
         '503': { description: AI runtime unavailable; no run recorded, content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+  /assessments/{assessmentId}/ai-lead:
+    parameters: [ { $ref: '#/components/parameters/AssessmentId' } ]
+    get:
+      tags: [assessments]
+      operationId: getAiLead
+      x-authz: { action: getAiLead, resource: assessments, listener: customer, scope: active-tenant + membership scope, stepUp: false, sod: 'none' }
+      description: Whether Core leads the current version, what it waits for and how far the judgement of the requirements has come (ADR-0025 amendment 9).
+      responses:
+        '200':
+          description: State
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AiLead' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    post:
+      tags: [assessments]
+      operationId: setAiLead
+      x-authz: { action: setAiLead, resource: assessments, listener: customer, scope: active-tenant + membership scope, stepUp: false, sod: 'Core works in the name of the caller, who is attributed on every AI proposal and may not accept its conclusions (G15)' }
+      description: >-
+        Switches AI-led on or off; off by default. Switched on, Core starts the AI runs, asks for the planned evidence
+        and takes the next step when its conditions are met, in the name and with the present rights of the caller.
+        Scope, "not applicable", test permission, critical results, acceptance and completion stay with people.
+        Switching on what somebody else leads takes it over. 409 VERSION_IMMUTABLE for a closed version, 409
+        AI_NOT_CONNECTED without an AI service.
+      parameters: [ { $ref: '#/components/parameters/IdempotencyKey' } , { $ref: '#/components/parameters/CsrfToken' } ]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [led]
+              properties:
+                led: { type: boolean }
+              additionalProperties: false
+      responses:
+        '200':
+          description: State
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AiLead' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
   /assessments/{assessmentId}/agent-runs/{runId}:
     parameters: [ { $ref: '#/components/parameters/AssessmentId' }, { $ref: '#/components/parameters/RunId' } ]
     get:
@@ -4495,6 +4540,37 @@ components:
           enum: [reported, segment_lost, null]
           description: 'Why the run is interrupted (ADR-0003 amendment 2): reported = the AI service ended the segment (a review wait or a limit); segment_lost = its AI worker was lost and the initiator may resume it (409 STOP_PENDING until the old segment is stopped; 409 PREVIOUS_SEGMENT_ACTIVE if the old worker is still running, the run stays resumable). Kept on a run that later failed or was cancelled; null while running.'
         segmentsLost: { type: integer, minimum: 0, maximum: 2, description: 'Segments of this run whose AI worker was lost; a third loss fails the run' }
+      additionalProperties: false
+    AiLead:
+      type: object
+      required: [available, led, ledByMe, since, waiting, waitingStep, messages, progress]
+      properties:
+        available: { type: boolean, description: Whether an AI service is connected. }
+        led: { type: boolean }
+        ledByMe: { type: boolean, description: Whether Core works in the name of the caller. }
+        since: { type: [string, 'null'], format: date-time }
+        waiting:
+          type: [string, 'null']
+          description: >-
+            What it waits for; null before the first look. ai_working, limit_reached, ai_unavailable, other_run and
+            retrying go on by themselves; conditions (see messages), discovery, evidence, reviews, unassessed, gaps_open,
+            remediation, final_review and rights_missing need a person; ended.
+          maxLength: 64
+        waitingStep: { type: [string, 'null'], maxLength: 64, description: The lifecycle state this concerns. }
+        messages: { type: array, maxItems: 20, items: { type: string, maxLength: 2000 }, description: What the next step still needs. }
+        progress:
+          type: object
+          description: Every requirement of the version is in exactly one of the numbers, which add up to total.
+          required: [total, judged, leftToPerson, waiting, undetermined, notApplicable, forPerson]
+          properties:
+            total: { type: integer, minimum: 0 }
+            judged: { type: integer, minimum: 0, description: 'By the AI or a person, whatever the result.' }
+            leftToPerson: { type: integer, minimum: 0, description: The AI could not judge them. }
+            waiting: { type: integer, minimum: 0, description: Applicable and not dealt with yet. }
+            undetermined: { type: integer, minimum: 0 }
+            notApplicable: { type: integer, minimum: 0 }
+            forPerson: { type: array, maxItems: 1000, items: { type: string, maxLength: 128 }, description: The requirements left to a person. }
+          additionalProperties: false
       additionalProperties: false
     AgentRunList:
       type: object

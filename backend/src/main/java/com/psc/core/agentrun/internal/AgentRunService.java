@@ -173,8 +173,7 @@ class AgentRunService {
    * starts the run, and it takes in what is next.
    */
   @Transactional(propagation = Propagation.MANDATORY)
-  Accepted start(
-      UUID assessmentId, String graphCode, String requirementId, List<String> chosen) {
+  Accepted start(UUID assessmentId, String graphCode, String requirementId, List<String> chosen) {
     TenantContext context = TenantContextHolder.require();
     UUID me = context.userId().orElseThrow(ApiException::unauthorized);
     UUID membership = context.membershipId().orElseThrow(ApiException::unauthorized);
