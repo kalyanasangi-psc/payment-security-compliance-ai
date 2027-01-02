@@ -3,7 +3,7 @@ import type { Schemas } from "../api/client";
 import { useLoad, useSubmit } from "../api/hooks";
 import { may, useMembership } from "../session";
 import { label } from "../ui/labels";
-import { Failure, Load, Reasons, SelectField, TextArea } from "../ui/parts";
+import { Failure, Load, OnlyFor, Reasons, SelectField, TextArea } from "../ui/parts";
 import { PasskeyForm } from "../ui/PasskeyForm";
 import { encodeId } from "./ids";
 
@@ -69,6 +69,9 @@ export function NextSteps({ assessment, changed }: { assessment: Summary; change
                 </div>
               ),
             )}
+            {!moves && p.nextSteps.some((step) => !step.completion && step.blocking.length === 0) && (
+              <OnlyFor action="transitionAssessmentLifecycle" what="start a step by hand" />
+            )}
             {error && <Failure error={error} />}
             {assessment.immutable && may(membership, "requestNewAssessmentVersion") && <NewVersion assessment={assessment} />}
             {p.cancellable && may(membership, "requestCompletion") && (
@@ -99,7 +102,14 @@ function Completion(props: {
       </>
     );
   }
-  if (!may(membership, "requestCompletion")) return <p>Ready for the completion.</p>;
+  if (!may(membership, "requestCompletion")) {
+    return (
+      <>
+        <p>Ready for the completion.</p>
+        <OnlyFor action="requestCompletion" what="complete the assessment" />
+      </>
+    );
+  }
   return (
     <PasskeyForm
       title="Complete the assessment"

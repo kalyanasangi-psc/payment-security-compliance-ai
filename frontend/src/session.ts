@@ -189,8 +189,13 @@ const ALLOWED = {
   ],
 } as const;
 
+export type Allowed = keyof typeof ALLOWED;
+
+/** Who can do it, to tell somebody who cannot. */
+export const rolesFor = (action: Allowed): readonly string[] => ALLOWED[action];
+
 /** What an outside assessor with access to single assessments may use of the list above. */
-const FOR_SINGLE_ASSESSMENTS: readonly (keyof typeof ALLOWED)[] = [
+const FOR_SINGLE_ASSESSMENTS: readonly Allowed[] = [
   "listAssessorNotes",
   "addAssessorNote",
   "listFieldwork",
@@ -210,7 +215,7 @@ const FOR_SINGLE_ASSESSMENTS: readonly (keyof typeof ALLOWED)[] = [
   "decideSharedEvidence",
 ];
 
-export function may(membership: Membership, action: keyof typeof ALLOWED): boolean {
+export function may(membership: Membership, action: Allowed): boolean {
   if (membership.singleAssessments && !FOR_SINGLE_ASSESSMENTS.includes(action)) return false;
   const roles: readonly string[] = ALLOWED[action];
   return membership.roles.some((role) => roles.includes(role));

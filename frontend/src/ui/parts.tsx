@@ -1,6 +1,8 @@
 import { useEffect, useId, useRef, type ReactNode } from "react";
 import type { ApiError, Schemas } from "../api/client";
 import type { Loaded, Pages } from "../api/hooks";
+import { type Allowed, rolesFor, useMembership } from "../session";
+import { label } from "./labels";
 import { known, reason } from "./reasons";
 
 /** The heading of a screen: names the browser tab and takes the focus after a change of screen. */
@@ -40,6 +42,17 @@ export function Failure({ error, retry }: { error: ApiError; retry?: () => void 
         </button>
       )}
     </div>
+  );
+}
+
+/** Instead of a button that is not for this person: who can do it, and as whom they are signed in. */
+export function OnlyFor({ action, what }: { action: Allowed; what: string }) {
+  const { roles } = useMembership();
+  const names = (codes: readonly string[]) => codes.map(label).join(", ");
+  return (
+    <p className="hint">
+      Only these roles can {what}: {names(rolesFor(action))}. You are signed in as: {names(roles)}.
+    </p>
   );
 }
 
