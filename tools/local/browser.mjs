@@ -441,6 +441,29 @@ async function aiHelps(manager) {
     await manager.getByRole("region", { name: "What the AI says" }).waitFor();
   }
   expect((await second.count()) === 1, "and gives a second opinion with its passages");
+  const steps = await manager.getByRole("region", { name: "How the result came about" }).innerText();
+  expect(steps.includes("The AI’s second opinion") && steps.includes("Result now"), "and one place shows how the result came about");
+  await accessible(manager, "how the result came about");
+}
+
+/** The manager lets the AI lead the last step: it writes its texts, Core makes the draft and waits for a person. */
+async function ledToTheDraft(manager) {
+  await openAssessment(manager);
+  await press(manager, link(manager, "AI help"));
+  const lead = manager.getByRole("region", { name: "Let the AI lead" });
+  await lead.getByText("Off.").waitFor();
+  await press(manager, button(manager, "Switch on"));
+  await lead.getByText(/The last decision is made by a person/).waitFor({ timeout: 90_000 });
+  await accessible(manager, "the AI leads");
+  expect((await lead.getByText("All together").count()) === 1, "the AI leads to the final review and waits for a person; every requirement is counted");
+  await press(manager, button(manager, "Switch off"));
+  await lead.getByText("Off.").waitFor();
+  await press(manager, link(manager, "Reports"));
+  await press(manager, link(manager, "Gap assessment"));
+  const written = manager.getByRole("region", { name: "Written by an AI" });
+  await written.waitFor();
+  expect((await written.innerText()).length > 100, "the draft was made by itself, with the texts of the AI marked as such");
+  await accessible(manager, "draft with texts of the AI");
 }
 
 /** The manager asks the contributor for one kind of evidence. */
@@ -609,9 +632,8 @@ async function concluded(browser, manager, assessor, contributor) {
 
   await openAssessment(manager);
   for (const state of ["Verification", "Gap analysis", "Reporting"]) await moveTo(manager, state);
+  await ledToTheDraft(manager);
   const report = await reported(manager, second);
-  await openAssessment(manager);
-  await moveTo(manager, "Final review");
   await openAssessment(second);
   for (const id of [/SDS-1\.2/, /SDS-1\.1/, /SDS-2\.3/]) {
     await requirement(second, id);
