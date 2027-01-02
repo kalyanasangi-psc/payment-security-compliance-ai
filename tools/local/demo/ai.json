@@ -1,1 +1,9 @@
-{ "draft_finding": { "judgeByText": true } }
+{
+  "draft_finding": {
+    "judgeByText": true,
+    "rationale": "Simulated for the demonstration: a fixed rule looked only at the first line of the evidence. An assessor has to read it and decide."
+  },
+  "verification_review": {
+    "reasons": "Simulated for the demonstration: this second opinion always agrees. It shows where a second opinion appears, not that it finds mistakes."
+  }
+}

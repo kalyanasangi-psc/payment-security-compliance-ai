@@ -54,7 +54,7 @@ try {
   await manager.getByLabel("Name of the assessment").fill(NAME);
   await manager.getByLabel("Product").selectOption({ label: "Ticket checkout" });
   await manager.getByLabel("Environment").selectOption({ label: "Production (Production)" });
-  await manager.getByLabel("Compliance pack").selectOption({ index: 1 });
+  await manager.getByLabel("Compliance pack").selectOption({ label: "Synthetic Demo Standard" });
   await button(manager, "Create assessment").click();
   await manager.getByRole("heading", { level: 1, name: NAME }).waitFor();
   await tab(manager, "AI help");
@@ -169,7 +169,7 @@ try {
 
   // 8. The AI judges the evidence and checks itself; only what people decide counts.
   await stopsFor(manager, /Decisions of a person are waiting/);
-  expect(true, "8. the AI judges the evidence, gives itself a second opinion and waits for people");
+  expect(true, "8. the simulated AI judges the evidence, adds a second opinion and waits for people");
 
   // The good result: an assessor reads the record, takes over what the AI found, and concludes.
   await tab(assessor, "Requirements");
@@ -199,6 +199,10 @@ try {
   }
   expect(true, "   an assessor reads the key review and records the requirement as satisfied");
 
+  await tab(assessor, "Requirements");
+  await assessor.getByRole("link", { name: /SDS-1\.1/ }).click();
+  await link(assessor, "2-database-encryption.txt").click();
+  await assessor.getByRole("region", { name: "Text of the file" }).getByText("The ticket database is not encrypted at rest.").waitFor();
   await decides(assessor, /Finding acceptance: SDS-1\.1/, "I read the record. The database is not encrypted.");
   expect(true, "   and confirms that the other one is not, with the passkey");
 

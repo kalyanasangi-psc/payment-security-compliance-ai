@@ -539,12 +539,12 @@ case $CMD in
   audit)
     need_docker
     running "$NAME-db" || die "start make $MAKE first; the check needs its database"
-    [[ -d $(seal_folder) ]] || die "nothing is sealed yet; the first seal comes a minute after make local"
+    [[ -d $(seal_folder) ]] || die "nothing is sealed yet; the first seal comes a minute after make $MAKE"
     if verify_audit "$(seal_folder)"; then
       echo "The audit is unchanged since it was sealed."
     else
       die "the audit does not match its seals, see above (UNBATCHED_BACKLOG alone: entries wait for their
-seal; start make local, wait two minutes and check again)"
+seal; start make $MAKE, wait two minutes and check again)"
     fi
     ;;
   stop)
