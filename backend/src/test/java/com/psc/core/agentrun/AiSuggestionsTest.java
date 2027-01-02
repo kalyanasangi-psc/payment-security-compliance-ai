@@ -687,12 +687,12 @@ class AiSuggestionsTest extends ToolListenerIntegrationTest {
 
   @Test
   void reportsOfModelCallsHaveTheirOwnLimit() {
+    // The last ten calls are kept for the end of the run.
+    Fixtures.exec("UPDATE psc.agent_run SET tool_calls = 490 WHERE id = ?", run.runId());
+    assertThat(call("get_applicable_requirements", map()).statusCode()).isEqualTo(429);
     // A run that used up its tools can still say what its last model call cost ...
     Fixtures.exec("UPDATE psc.agent_run SET tool_calls = 500 WHERE id = ?", run.runId());
     assertThat(call("record_ai_call", aCall()).statusCode()).isEqualTo(200);
-    assertThat(call("get_applicable_requirements", map()).statusCode()).isEqualTo(429);
-    // ... and from the kept calls a run can still end itself, with what it leaves open.
-    Fixtures.exec("UPDATE psc.agent_run SET tool_calls = 490 WHERE id = ?", run.runId());
     assertThat(call("get_applicable_requirements", map()).statusCode()).isEqualTo(429);
     // ... but not without end.
     Fixtures.exec("UPDATE psc.agent_run SET call_reports = 999 WHERE id = ?", run.runId());
