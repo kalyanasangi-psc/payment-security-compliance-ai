@@ -45,6 +45,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.function.Function;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 import org.springframework.stereotype.Component;
@@ -786,7 +787,7 @@ class Tools {
 
   // ---------- Evidence and tests ----------
 
-  private static final int MAX_COMPONENTS = 200;
+  private static final int MAX_COMPONENTS = 500;
 
   private Result planningBasis(Call c) {
     String requirementId = trackedRequirement(c, c.input().path("requirementId").asString());
@@ -868,28 +869,52 @@ class Tools {
               "reason",
               item.path("reason").asString()));
     }
+    requireTogether(items);
     UUID id = keep(c, requirementId, "evidence_plan", null, null, Map.of("items", items));
     return new Result(PLATFORM, Map.of("suggestionId", id.toString()), requirementId);
+  }
+
+  /** As people see them, one after the other: nothing prohibited is spread over several texts. */
+  private static void requireTogether(List<Map<String, Object>> items) {
+    List<String> all = new ArrayList<>();
+    for (Map<String, Object> item : items) {
+      if (item.get("components") instanceof List<?> names) {
+        names.forEach(n -> all.add(String.valueOf(n)));
+      }
+      all.add(String.valueOf(item.get("reason")));
+    }
+    if (DlpRuleset.packaged().prohibited(String.join(" ", all))
+        || DlpRuleset.packaged().prohibited(String.join("", all))) {
+      throw TextChecks.rejected(
+          "TEXT_PROHIBITED_DATA", "The texts together contain data the DLP rules prohibit");
+    }
   }
 
   /** Which tests the AI would plan. It makes no plan, names no target and starts nothing. */
   private Result remarkOnTests(Call c) {
     requireCurrentVersion(c);
     String requirementId = trackedRequirement(c, c.input().path("requirementId").asString());
-    Set<String> known =
+    Map<String, RequiredTests.RequiredTest> known =
         tests.of(c.version(), requirementId).stream()
-            .map(RequiredTests.RequiredTest::testId)
-            .collect(Collectors.toSet());
+            .collect(Collectors.toMap(RequiredTests.RequiredTest::testId, Function.identity()));
     List<Map<String, Object>> chosen = new ArrayList<>();
     for (JsonNode test : c.input().path("tests")) {
       String testId = test.path("testId").asString();
-      if (!known.remove(testId)) {
+      RequiredTests.RequiredTest asked = known.remove(testId);
+      if (asked == null) {
         throw TextChecks.rejected(
             "TEST_UNKNOWN", "Only tests the pack has for the requirement, and each once");
       }
       text.require(test.path("reason").asString());
-      chosen.add(Map.of("testId", testId, "reason", test.path("reason").asString()));
+      // Whether the standard asks for it and it can be done is said by Core, never by the AI.
+      chosen.add(
+          Map.of(
+              "testId", testId,
+              "reason", test.path("reason").asString(),
+              "needed", asked.needed(),
+              "available", asked.available()));
     }
+    requireTogether(chosen);
     UUID id = keep(c, requirementId, "test_plan", null, null, Map.of("tests", chosen));
     return new Result(PLATFORM, Map.of("suggestionId", id.toString()), requirementId);
   }
@@ -1176,6 +1201,10 @@ class Tools {
       UUID evidenceVersionId,
       String definitionId,
       Map<String, Object> content) {
+    String text = json.writeValueAsString(content);
+    if (text.getBytes(StandardCharsets.UTF_8).length > MAX_TEXT_BYTES) {
+      throw TextChecks.rejected("TEXT_TOO_LONG", "The suggestion is too long");
+    }
     return suggestions.insert(
         new NewSuggestion(
             c.version().versionId(),
@@ -1184,7 +1213,7 @@ class Tools {
             kind,
             evidenceVersionId,
             definitionId,
-            json.writeValueAsString(content)));
+            text));
   }
 
   /** What the model was given: the requirement's own evidence in its current versions. */

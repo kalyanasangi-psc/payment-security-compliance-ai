@@ -269,6 +269,12 @@ class HistoricalPreservationGateTest extends IntegrationTest {
     world.operator.withdraw(world.packId, oldVersion, OPERATOR);
     steps.add(compare("withdraw-pinned-version", baseline, snapshot(m, id, versionId)));
     assertThat(
+            ok(m.browser().get("/api/v1/assessments/" + id + "/requirements/SDS-1.1"))
+                .path("rules")
+                .isNull())
+        .as("the page of a requirement opens, and no rule is asked again")
+        .isTrue();
+    assertThat(
             Fixtures.text(
                 "SELECT state FROM psc.pack_version WHERE pack_id = ? AND pack_version = ?",
                 world.packId,

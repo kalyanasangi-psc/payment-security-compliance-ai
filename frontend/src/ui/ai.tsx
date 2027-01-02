@@ -162,7 +162,7 @@ export function AiPlan({ items }: { items: AiResult[] }) {
   return (
     <section className="panel ai" aria-labelledby="ai-plan">
       <h2 id="ai-plan">What the AI would collect and test</h2>
-      <p>Written by an AI. It plans nothing, asks nobody and starts no test.</p>
+      <p>Written by an AI on {new Date(items.find((i) => i.kind.endsWith("_plan"))?.createdAt ?? "").toLocaleString()}. It plans nothing, asks nobody and starts no test.</p>
       <ul>
         {evidence.map((e) => (
           <li key={e.definitionId}>
@@ -172,7 +172,9 @@ export function AiPlan({ items }: { items: AiResult[] }) {
         ))}
         {tests.map((t) => (
           <li key={t.testId}>
-            Test {t.testId}. <span className="written">{t.reason}</span>
+            Test {t.testId}
+            {!t.needed && " (the standard does not ask for it here)"}
+            {!t.available && " (cannot be done with this product)"}. <span className="written">{t.reason}</span>
           </li>
         ))}
       </ul>

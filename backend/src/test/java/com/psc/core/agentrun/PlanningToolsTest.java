@@ -14,7 +14,9 @@ import com.psc.core.support.AssessmentWorld;
 import com.psc.core.support.Fixtures;
 import com.psc.core.support.Json;
 import com.psc.core.support.OpenApiSchemas;
+import com.psc.core.support.PackFixtures;
 import com.psc.core.support.ReleaseGate;
+import com.psc.pack.validate.PackContent;
 import java.net.http.HttpResponse;
 import java.nio.file.Files;
 import java.util.List;
@@ -28,6 +30,7 @@ import org.junit.jupiter.api.TestInstance;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.node.ArrayNode;
 
 /**
  * What the AI says about the evidence and tests to plan (V51): only what the pack and the confirmed
@@ -53,15 +56,26 @@ class PlanningToolsTest extends ToolListenerIntegrationTest {
   private String assessment;
   private StartedRun run;
 
-  @BeforeAll
-  void world() throws Exception {
-    world = new AssessmentWorld(port, Files.createTempDirectory("psc-planning-packs"), "sds-1");
-    runtime.bindCertificate(AgentToolSupport.thumbprint(AI));
-    ai = new ToolClient(AI, listener.port());
+  private static PackContent twoTestsForOneRequirement(PackContent pack) {
+    return PackFixtures.edit(
+        PackFixtures.testable(pack),
+        "test-definitions.json",
+        file -> {
+          ((ArrayNode) file.at("/tests/1/applicableRequirements")).add(REQ);
+          return file;
+        });
   }
 
-  @BeforeEach
-  void aPlanningRun() {
+  @BeforeAll
+  void world() throws Exception {
+    world =
+        new AssessmentWorld(
+            port,
+            Files.createTempDirectory("psc-planning-packs"),
+            "sds-1",
+            PlanningToolsTest::twoTestsForOneRequirement);
+    runtime.bindCertificate(AgentToolSupport.thumbprint(AI));
+    ai = new ToolClient(AI, listener.port());
     // The first one describes the company's systems; then a database is added to them.
     world.createAssessment(world.manager);
     JsonNode versions =
@@ -85,8 +99,23 @@ class PlanningToolsTest extends ToolListenerIntegrationTest {
             "trustBoundaries",
             List.of()),
         true);
+  }
+
+  @BeforeEach
+  void aPlanningRun() {
     assessment = world.createAssessment(world.manager);
     AgentToolSupport.toScoping(world, assessment);
+    for (String component : List.of(AssessmentWorld.COMPONENT, DATABASE)) {
+      AssessmentWorld.created(
+          AssessmentWorld.scope(world.manager, assessment, component, "in", "It stores the data"));
+    }
+    AssessmentWorld.move(world.manager, assessment, "scope_review", "applicability");
+    for (String id : List.of("SDS-1.1", "SDS-1.2")) {
+      ok(
+          AssessmentWorld.propose(
+              world.manager, assessment, id, "applicability", "applicable", "It stores data"));
+    }
+    AssessmentWorld.move(world.manager, assessment, "planning"); // the plan is made here
     run = AgentToolSupport.start(runtime, world.manager, assessment, "planning_collection", null);
   }
 
@@ -164,7 +193,7 @@ class PlanningToolsTest extends ToolListenerIntegrationTest {
             .asString();
     long changes =
         Fixtures.count(
-            "SELECT count(*) FROM psc.status_history WHERE version_id = (SELECT id FROM"
+            "SELECT count(*) FROM psc.requirement_status_history WHERE version_id = (SELECT id FROM"
                 + " psc.assessment_version WHERE assessment_id = ?::uuid)",
             assessment);
     data("propose_evidence_requirements", evidence(ENC, DATABASE, "An earlier thought"));
@@ -181,6 +210,12 @@ class PlanningToolsTest extends ToolListenerIntegrationTest {
     assertThat(plan.at("/content/items/0/components/0").asString()).isEqualTo(DATABASE);
     assertThat(plan.at("/content/items/0/reason").asString())
         .isEqualTo("The records are kept there");
+    JsonNode tests =
+        said.valueStream()
+            .filter(s -> s.path("kind").asString().equals("test_plan"))
+            .findFirst()
+            .orElseThrow();
+    assertThat(tests.at("/content/tests/0/needed").isBoolean()).isTrue(); // said by Core
     for (String table : List.of("evidence_request", "security_test_plan")) {
       assertThat(
               Fixtures.count(
@@ -191,7 +226,7 @@ class PlanningToolsTest extends ToolListenerIntegrationTest {
     }
     assertThat(
             Fixtures.count(
-                "SELECT count(*) FROM psc.status_history WHERE version_id = (SELECT id FROM"
+                "SELECT count(*) FROM psc.requirement_status_history WHERE version_id = (SELECT id FROM"
                     + " psc.assessment_version WHERE assessment_id = ?::uuid)",
                 assessment))
         .isEqualTo(changes);
@@ -204,7 +239,7 @@ class PlanningToolsTest extends ToolListenerIntegrationTest {
     refused(evidence, evidence(ENC, "Another database", "Why"), 422, "COMPONENT_UNKNOWN");
     // It exists, but this evidence does not come from such a component.
     refused(evidence, evidence(ENC, AssessmentWorld.COMPONENT, "Why"), 422, "COMPONENT_UNKNOWN");
-    refused(evidence, evidence(ENC, DATABASE, "arn:aws:iam::123456789012:role/x"), 422, "code");
+    refused(evidence, evidence(ENC, DATABASE, "See https://example.test"), 422, "TEXT_LINK");
     refused("create_security_test_plan", tests("SDS-T-NONE"), 422, "TEST_UNKNOWN");
     String test =
         data("get_planning_basis", map("requirementId", REQ))
@@ -213,6 +248,18 @@ class PlanningToolsTest extends ToolListenerIntegrationTest {
             .path("testId")
             .asString();
     refused("create_security_test_plan", tests(test, test), 422, "TEST_UNKNOWN");
+    // Each text is fine; one after the other they are a card number.
+    refused(
+        "create_security_test_plan",
+        map(
+            "requirementId",
+            REQ,
+            "tests",
+            List.of(
+                map("testId", "SDS-T-TLS", "reason", "4111 1111"),
+                map("testId", "SDS-T-ATTACK", "reason", "1111 1111"))),
+        422,
+        "TEXT_PROHIBITED_DATA");
     assertThat(results().isEmpty()).isTrue();
   }
 

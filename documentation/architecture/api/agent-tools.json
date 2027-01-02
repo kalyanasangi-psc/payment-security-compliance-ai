@@ -2915,7 +2915,7 @@
           },
           "components": {
             "type": "array",
-            "maxItems": 200,
+            "maxItems": 500,
             "items": {
               "type": "object",
               "required": [
@@ -3033,7 +3033,7 @@
         "CONFLICT"
       ],
       "aiCallable": true,
-      "perRunLimit": null,
+      "perRunLimit": 100,
       "availability": "implemented"
     },
     {
@@ -3240,7 +3240,7 @@
         "CONFLICT"
       ],
       "aiCallable": true,
-      "perRunLimit": null,
+      "perRunLimit": 100,
       "availability": "implemented"
     },
     {

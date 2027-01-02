@@ -4637,9 +4637,11 @@ components:
                     description: Tests of the pack the AI would plan
                     items:
                       type: object
-                      required: [testId, reason]
+                      required: [testId, reason, needed, available]
                       properties:
                         testId: { type: string }
+                        needed: { type: boolean, description: The rules of the pack ask for it }
+                        available: { type: boolean, description: The platform can do it }
                         reason: { type: string }
                       additionalProperties: false
                   answers:
@@ -5949,8 +5951,10 @@ components:
               procedureTypes: { type: array, items: { type: string } }
             additionalProperties: false
         rules:
-          type: array
-          description: What the pack's fixed rules say now of the facts and answers people gave. They decide nothing alone.
+          type: [array, 'null']
+          description: >-
+            What the pack's fixed rules say today of the facts and answers people gave; they decide nothing alone. Null for
+            a closed version, a standard that can no longer be evaluated, and roles that may not read evidence.
           items:
             type: object
             required: [ruleId, ruleVersion, ruleType, result, reason]

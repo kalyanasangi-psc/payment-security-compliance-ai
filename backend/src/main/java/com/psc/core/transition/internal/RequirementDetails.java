@@ -32,6 +32,15 @@ class RequirementDetails {
   /** Shown entries of each list; older ones stay in the export of the version. */
   private static final int LATEST = 50;
 
+  /** As for the evidence itself. */
+  private static final Set<Role> SEE_EVIDENCE =
+      Set.of(
+          Role.COMPLIANCE_MANAGER,
+          Role.SECURITY_MANAGER,
+          Role.PRODUCT_OWNER,
+          Role.INTERNAL_ASSESSOR,
+          Role.EXTERNAL_ASSESSOR);
+
   /** Who sees who proposed something (M2 decision 3): the roles that decide reviews. */
   private static final Set<Role> SEE_PEOPLE =
       Set.of(
@@ -75,7 +84,7 @@ class RequirementDetails {
     View {
       status = java.util.Collections.unmodifiableMap(status);
       procedures = List.copyOf(procedures);
-      rules = List.copyOf(rules);
+      rules = rules == null ? null : List.copyOf(rules);
       proposals = List.copyOf(proposals);
       changes = List.copyOf(changes);
     }
@@ -98,6 +107,22 @@ class RequirementDetails {
     this.members = members;
     this.rules = rules;
     this.json = json;
+  }
+
+  /**
+   * What the rules say now, or null where that would mislead or cannot be asked: a closed version
+   * was decided on what held then, and a withdrawn standard is not evaluated any more. Only for
+   * those who may read the evidence the rules look at.
+   */
+  private List<RulePreviews.Preview> today(
+      VersionContext version, String requirementId, TenantContext me) {
+    PackCatalogue.PackVersion pack = catalogue.version(version.packVersionId()).orElseThrow();
+    return version.immutable()
+            || "withdrawn".equals(pack.state())
+            || !catalogue.entitled(pack.packId())
+            || !me.hasAnyRole(SEE_EVIDENCE)
+        ? null
+        : rules.preview(version, requirementId, Set.of());
   }
 
   /** The caller checked that the version is visible. */
@@ -125,7 +150,7 @@ class RequirementDetails {
         requirement.shortTitle(),
         catalogue.permittedText(version.packVersionId(), requirementId).orElse(null),
         requirement.procedures(),
-        rules.preview(version, requirementId, Set.of()),
+        today(version, requirementId, me),
         proposals.stream()
             .map(p ->
                 new ProposalView(

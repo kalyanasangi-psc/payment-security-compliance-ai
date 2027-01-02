@@ -295,12 +295,12 @@ class LeadEndToEndTest extends IntegrationTest {
         .isEqualTo(2);
     assertThat(
             Fixtures.text(
-                "SELECT status || ' ' || (content::text LIKE '%Written by an AI%')"
+                "SELECT report_type || ' ' || (content::text LIKE '%Written by an AI%')"
                     + " || ' ' || (content::text LIKE '%Gaps are recorded: 2 (Gaps).%')"
                     + " FROM psc.report WHERE assessment_id = ?::uuid",
                 assessment))
         .as(story)
-        .isEqualTo("draft true true");
+        .isEqualTo("compliance_gap_assessment true true");
   }
 
   /** What people decide at this point; false if there is nothing. */
@@ -322,6 +322,18 @@ class LeadEndToEndTest extends IntegrationTest {
     if ("gaps_open".equals(waiting)) {
       AssessmentWorld.move(world.manager, assessment, "reporting");
       decisions.add("report with open gaps");
+      return true;
+    }
+    String unconfirmed =
+        Fixtures.text(
+            "SELECT coalesce((SELECT component_ref FROM psc.scope_decision WHERE version_id = "
+                + VERSION
+                + " ORDER BY created_at DESC LIMIT 1), '-')",
+            assessment);
+    if ("conditions".equals(waiting) && "scope_review".equals(state) && !"-".equals(unconfirmed)) {
+      AssessmentWorld.created(
+          AssessmentWorld.scope(world.manager, assessment, unconfirmed, "in", "It stores data"));
+      decisions.add("in scope: " + unconfirmed);
       return true;
     }
     String review =
