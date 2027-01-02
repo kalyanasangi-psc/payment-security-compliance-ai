@@ -10,7 +10,7 @@ make demo
 
 Then open <http://localhost:5173> in Chrome. The demonstration has its own data. It never opens the data of `make local`, and refuses to start while that one runs. `make demo-stop` stops it, `make demo-reset` also deletes what you did in the demonstration. Start each meeting with fresh data.
 
-Sign in as the people below, each in a Chrome profile or window of its own; on the sign-in page you only choose a name. The product owner and the assessor each add a passkey under **My passkeys** before the meeting.
+Sign in as the people below, each in a Chrome profile or window of its own; on the sign-in page you only choose a name. The product owner and the assessor each add a passkey under **My passkeys**, within five minutes after signing in; do that before the meeting.
 
 | Person | Decides or does |
 |---|---|
