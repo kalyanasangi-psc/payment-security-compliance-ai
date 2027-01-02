@@ -45,12 +45,12 @@ class LedSteps implements AssessmentSteps {
 
   @Override
   @Transactional(propagation = Propagation.MANDATORY)
-  public void take(UUID assessmentId, String from, String to, String rationale) {
+  public void take(UUID assessmentId, UUID versionId, String from, String to, String rationale) {
     if (!ALLOWED.getOrDefault(from, Set.of()).contains(to)) {
       throw new IllegalStateException("not a step Core takes: " + from + " to " + to);
     }
     VersionRow row = store.lockCurrent(assessmentId).orElseThrow(ApiException::notFound);
-    if (!from.equals(row.lifecycleState())) {
+    if (!versionId.equals(row.versionId()) || !from.equals(row.lifecycleState())) {
       throw ApiException.conflict("STATE_CHANGED", "The assessment went on meanwhile");
     }
     assessments.transition(assessmentId, to, rationale, AssessmentService.etag(row));

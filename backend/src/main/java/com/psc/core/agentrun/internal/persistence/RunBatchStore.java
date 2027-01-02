@@ -143,7 +143,8 @@ public class RunBatchStore {
         "discovery",
         tries,
         "greatest((SELECT max(c.created_at) FROM chat_message c WHERE c.version_id = :v"
-            + " AND c.role = 'person'), (SELECT max(e.created_at) FROM evidence_version e"
+            + " AND c.role = 'person'), (SELECT max(greatest(e.created_at,"
+            + " m.created_at)) FROM evidence_version e"
             + " JOIN evidence_mapping m ON m.tenant_id = e.tenant_id"
             + " AND m.evidence_version_id = e.id WHERE m.version_id = :v))");
   }

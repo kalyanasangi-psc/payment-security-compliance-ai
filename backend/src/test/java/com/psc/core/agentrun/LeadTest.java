@@ -10,6 +10,8 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import com.psc.core.agentrun.AgentToolSupport.StartedRun;
 import com.psc.core.agentrun.AgentToolSupport.ToolClient;
 import com.psc.core.agentrun.internal.RecordingAgentRuntime;
+import com.psc.core.evidence.AgentEvidence;
+import com.psc.core.evidence.EvidenceIntake;
 import com.psc.core.identityaccess.internal.listener.ToolListener;
 import com.psc.core.orchestration.internal.LeadTicks;
 import com.psc.core.support.AssessmentWorld;
@@ -50,6 +52,7 @@ class LeadTest extends ToolListenerIntegrationTest {
   @Autowired private ToolListener listener;
   @Autowired private RecordingAgentRuntime runtime;
   @Autowired private ApplicationContext core;
+  @Autowired private EvidenceIntake intake;
 
   private AssessmentWorld world;
   private AssessmentWorld large;
@@ -313,7 +316,9 @@ class LeadTest extends ToolListenerIntegrationTest {
     assertThat(settle(assessment)).isEqualTo("reviews");
     assertThat(LeadTicks.state(assessment)).isEqualTo("verification");
     JsonNode progress = view(world.manager, assessment).path("progress");
-    assertThat(progress.path("forPerson").get(0).asString()).isEqualTo("SDS-1.1");
+    assertThat(progress.path("forPerson").get(0).path("requirementId").asString())
+        .isEqualTo("SDS-1.1");
+    assertThat(progress.path("forPerson").get(0).path("reason").asString()).isEqualTo("ai_asked");
     assertThat(
             progress.path("judged").asInt()
                 + progress.path("leftToPerson").asInt()
@@ -385,7 +390,7 @@ class LeadTest extends ToolListenerIntegrationTest {
     end(
         running(assessment, "validation_gaps"),
         map("outcome", "failed", "stoppedBy", "spending_limit"));
-    assertThat(look(assessment)).isEqualTo("limit_reached");
+    assertThat(look(assessment)).isEqualTo("money_limit");
     assertThat(runs(assessment, "validation_gaps")).isOne();
     assertThat(LeadTicks.state(assessment)).isEqualTo("validation");
 
@@ -489,7 +494,101 @@ class LeadTest extends ToolListenerIntegrationTest {
     look(assessment);
     JsonNode progress = view(world.manager, assessment).path("progress");
     assertThat(progress.path("leftToPerson").asInt()).isEqualTo(progress.path("total").asInt());
+    assertThat(progress.path("forPerson"))
+        .allSatisfy(p -> assertThat(p.path("reason").asString()).isEqualTo("not_finished"));
     assertThat(runs(assessment, "validation_gaps")).isEqualTo(2);
+  }
+
+  @Test
+  void aConclusionWithoutASecondOpinionIsNamed() {
+    String assessment = world.createAssessment(world.manager);
+    allApplicable(assessment);
+    UUID evidence =
+        AgentEvidence.readable(
+            intake,
+            world.tenant.id(),
+            world.owner,
+            assessment,
+            "{\"format\":\"zip\",\"units\":[{\"name\":\"record.txt\",\"format\":\"text\","
+                + "\"content\":\"No demo key was reviewed.\"}]}",
+            "SDS-1.1");
+    state(assessment, "validation");
+    ok(lead(world.manager, assessment, true));
+    assertThat(look(assessment)).isEqualTo("ai_working");
+    StartedRun run = running(assessment, "validation_gaps");
+    HttpResponse<String> judged =
+        ai.call(
+            "save_draft_finding",
+            run.token(),
+            run.threadId(),
+            UUID.randomUUID().toString(),
+            json(
+                map(
+                    "requirementId",
+                    "SDS-1.1",
+                    "proposedStatus",
+                    "not_satisfied",
+                    "rationale",
+                    "The record says that no key was looked at",
+                    "citations",
+                    List.of(
+                        map("kind", "catalogue", "ref", "SDS-1.1"),
+                        map("kind", "evidence", "ref", evidence.toString())),
+                    "quotes",
+                    List.of(
+                        map(
+                            "evidenceId",
+                            evidence.toString(),
+                            "quote",
+                            "No demo key was reviewed")),
+                    "evidenceRead",
+                    List.of(map("evidenceId", evidence.toString(), "evidenceVersion", 1)),
+                    "procedures",
+                    AgentToolSupport.procedures("SDS-1.1", "not_met", evidence))));
+    assertThat(judged.statusCode()).as(judged.body()).isEqualTo(200);
+    HttpResponse<String> left =
+        ai.call(
+            "request_human_review",
+            run.token(),
+            run.threadId(),
+            UUID.randomUUID().toString(),
+            json(map("subjectRef", "SDS-1.2", "reason", "No evidence was given for it")));
+    assertThat(left.statusCode()).as(left.body()).isEqualTo(200);
+    end(run, map("outcome", "completed"));
+    state(assessment, "verification");
+    for (int n = 0; n < 2; n++) {
+      assertThat(look(assessment)).as("try " + n).isEqualTo("ai_working");
+      assertThat(view(world.manager, assessment).path("progress").path("withoutOpinion")).isEmpty();
+      StartedRun opinion = running(assessment, "verification");
+      ai.call(
+          "get_assessment_state",
+          opinion.token(),
+          opinion.threadId(),
+          UUID.randomUUID().toString(),
+          json(map()));
+      end(opinion, map("outcome", "failed"));
+    }
+    // No third try: a person looks at it without one, and sees that it is missing.
+    assertThat(look(assessment)).isEqualTo("reviews");
+    assertThat(runs(assessment, "verification")).isEqualTo(2);
+    JsonNode missing = view(world.manager, assessment).path("progress").path("withoutOpinion");
+    assertThat(missing.valueStream().map(JsonNode::asString)).containsExactly("SDS-1.1");
+  }
+
+  @Test
+  void evidenceMappedAfterTheLastReadingIsRead() {
+    String assessment = world.createAssessment(world.manager);
+    AssessmentWorld.evidence(assessment, world.owner.userId());
+    ok(lead(world.manager, assessment, true));
+    assertThat(settle(assessment)).isEqualTo("ai_working");
+    done(assessment, "discovery");
+    assertThat(look(assessment)).isEqualTo("discovery");
+    Fixtures.asBefore(
+        "UPDATE psc.evidence_mapping SET created_at = now() WHERE version_id = " + VERSION,
+        assessment);
+    assertThat(look(assessment)).isEqualTo("ai_working");
+    assertThat(runs(assessment, "discovery")).isEqualTo(2);
+    done(assessment, "discovery");
   }
 
   @Test

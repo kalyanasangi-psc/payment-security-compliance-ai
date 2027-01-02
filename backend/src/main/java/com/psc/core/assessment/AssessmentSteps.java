@@ -10,8 +10,9 @@ import java.util.UUID;
 public interface AssessmentSteps {
 
   /**
-   * Takes a step from the state the caller saw; otherwise 409 or 412, as for a person. Inside the
+   * Takes a step of the version and from the state the caller saw; otherwise 409 or 412, as for a
+   * person. A new version that took its place is not led until a person says so. Inside the
    * caller's transaction.
    */
-  void take(UUID assessmentId, String from, String to, String rationale);
+  void take(UUID assessmentId, UUID versionId, String from, String to, String rationale);
 }
