@@ -268,6 +268,56 @@ public class ReadingStore {
         .list();
   }
 
+  /** A yes or no that counts: the latest answers for the current version of a file. */
+  public record YesNo(
+      UUID readingId,
+      UUID evidenceId,
+      String definitionId,
+      String factKey,
+      String question,
+      boolean yes,
+      List<String> requirementIds) {
+
+    public YesNo {
+      requirementIds = List.copyOf(requirementIds);
+    }
+  }
+
+  /** In the order they were given. */
+  public List<YesNo> yesOrNo(UUID versionId) {
+    return jdbc
+        .sql(
+            "SELECT g.id, v.evidence_id, g.definition_id, g.fact_key, a.key, (a.value)::boolean AS yes,"
+                + " ARRAY(SELECT q.id FROM unnest(g.requirement_ids) AS q (id)"
+                + "   WHERE evidence_counts_for(g.tenant_id, g.evidence_version_id, g.version_id,"
+                + "     g.definition_id, q.id) ORDER BY q.id) AS counting"
+                + " FROM evidence_reading g"
+                + " JOIN evidence_version v ON v.tenant_id = g.tenant_id"
+                + "   AND v.id = g.evidence_version_id"
+                + " JOIN evidence_record r ON r.tenant_id = v.tenant_id AND r.id = v.evidence_id"
+                + "   AND r.current_version_no = v.version_no"
+                + " CROSS JOIN LATERAL jsonb_each(g.answers) AS a (key, value)"
+                + " WHERE g.version_id = :v AND jsonb_typeof(a.value) = 'boolean'"
+                + " AND NOT EXISTS (SELECT 1 FROM evidence_reading l WHERE l.tenant_id = g.tenant_id"
+                + "   AND l.evidence_version_id = g.evidence_version_id"
+                + "   AND l.version_id = g.version_id AND l.definition_id = g.definition_id"
+                + "   AND l.seq > g.seq) ORDER BY g.seq, a.key")
+        .param("v", versionId)
+        .query((rs, n) ->
+            new YesNo(
+                rs.getObject("id", UUID.class),
+                rs.getObject("evidence_id", UUID.class),
+                rs.getString("definition_id"),
+                rs.getString("fact_key"),
+                rs.getString("key"),
+                rs.getBoolean("yes"),
+                List.of((String[]) rs.getArray("counting").getArray())))
+        .list()
+        .stream()
+        .filter(a -> !a.requirementIds().isEmpty())
+        .toList();
+  }
+
   /** A person's upload for this version that passed every check and is not replaced. */
   public Optional<EvidenceDirectory.HandedIn> acceptedUpload(UUID versionId, UUID uploadId) {
     return jdbc.sql(

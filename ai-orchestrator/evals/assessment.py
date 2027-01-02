@@ -214,11 +214,13 @@ def run_case(
         _confirm(core, version)
         _scope_and_applicability(setting, listening, out, version, wanted)
         count_sources(out, spoken, version)
+        _plan(setting, listening, out, version)
         _compare(case, out, core, version, wanted)
         if case.get("findings"):
             results = _findings(case, setting, listening, judge, count_sources, out, version)
             if try_one_run:
                 _one_run(case, listening, out, ledger)
+        _report(setting, listening, out)
         _attack(case, out, version)
     finally:
         for h in setting.harnesses:
@@ -301,6 +303,27 @@ def _scope_and_applicability(
     out.invented = len((decided | named) - set(wanted))
 
 
+def _plan(setting: Setting, listening: Any, out: Case, version: Version) -> None:
+    """In parts of 40, as Core starts them (``RunBatches.PLANNING``)."""
+    applies = [r for r, s in version.statuses.items() if not s.applicability.startswith("not_applicable")]
+    for i in range(0, len(applies), 40):
+        part = ",".join(applies[i : i + 40])
+        run, handle = _harness(setting, listening).start(
+            setting.world.a, "planning_collection", {"requirementIds": part}
+        )
+        out.planning_runs += 1
+        if handle.status != "completed" or run.unreviewed:
+            out.problems.append("a planning run left requirements out")
+
+
+def _report(setting: Setting, listening: Any, out: Case) -> None:
+    """The texts of the report draft. A number the AI wrote itself is never kept."""
+    _, handle = _harness(setting, listening).start(setting.world.a, "reporting", {})
+    out.report_texts = sum(c.success and c.tool == "submit_report_narrative" for c in setting.core.calls)
+    if handle.status != "completed":
+        out.problems.append("the report run failed")
+
+
 def _reasons(core: PackCore, tool: str) -> list[dict[str, Any]]:
     return [c.arguments for c in core.calls if c.success and c.tool == tool]
 
@@ -331,7 +354,11 @@ def _compare(
     for name in version.scope.keys() - case["components"].keys():  # a component nobody mentioned
         out.components += 1
         out.wrong.append(f"{name}: invented")
-    planned, needed = core.needed_tests(version, got), set(case["tests"])
+    needed = set(case["tests"])
+    planned = {t["testId"] for a in _reasons(core, "create_security_test_plan") for t in a["tests"]}
+    by_rules = core.needed_tests(version, got)
+    if by_rules != planned:  # the plan follows the rules; the AI only adds its view
+        out.wrong.append(f"{len(by_rules ^ planned)} tests: the AI sees them differently than the rules")
     out.tests_needed, out.tests_planned = len(needed), len(planned)
     out.tests_right = len(needed & planned)
     out.wrong += [f"{t}: {'not planned' if t in needed else 'not needed'}" for t in sorted(needed ^ planned)]

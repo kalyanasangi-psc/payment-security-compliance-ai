@@ -4,6 +4,7 @@ import com.psc.core.packregistry.PackCatalogue;
 import com.psc.core.shared.web.ApiException;
 import com.psc.core.testcatalogue.TestCatalogue;
 import com.psc.core.testcatalogue.TestCatalogue.CatalogueTest;
+import com.psc.core.testing.RequiredTests;
 import com.psc.core.testing.internal.persistence.TestJobStore;
 import com.psc.core.testing.internal.persistence.TestJobStore.Job;
 import com.psc.core.testing.internal.persistence.TestPlanStore;
@@ -37,7 +38,7 @@ import tools.jackson.databind.json.JsonMapper;
  */
 @Component
 @Transactional(propagation = Propagation.MANDATORY)
-class TestNeeds {
+class TestNeeds implements RequiredTests {
 
   /**
    * Where a needed test stands, from the least far on; a requirement is as far as its last test.
@@ -129,6 +130,33 @@ class TestNeeds {
 
   PlanContent read(String content) {
     return json.readValue(content, PlanContent.class);
+  }
+
+  @Override
+  public List<RequiredTest> of(VersionContext version, String requirementId) {
+    List<CatalogueTest> tests =
+        catalogue.tests(version.packVersionId()).stream()
+            .filter(t -> t.definition().requirementIds().contains(requirementId))
+            .toList();
+    if (tests.isEmpty()) {
+      return List.of();
+    }
+    String applicability =
+        statuses.export(version.versionId(), version.versionNo()).stream()
+            .filter(s -> requirementId.equals(s.get("requirementId")))
+            .map(s -> String.valueOf(s.get("applicability")))
+            .findFirst()
+            .orElse(null);
+    boolean needed = needsTest(version, requirementId, applicability);
+    return tests.stream()
+        .map(t ->
+            new RequiredTest(
+                t.testId(),
+                t.definition().objective(),
+                t.definition().methodology(),
+                needed,
+                t.unavailable() == null))
+        .toList();
   }
 
   /** Every test of the pack, in its order. */

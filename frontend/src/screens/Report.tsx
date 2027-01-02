@@ -115,7 +115,7 @@ function Fields({ of }: { of: Field[] }) {
 function Part({ section: s }: { section: Section }) {
   const id = `section-${s.sectionId}`;
   return (
-    <section aria-labelledby={id}>
+    <section aria-labelledby={id} className={s.sectionId === "platform.ai-text" ? "ai" : undefined}>
       <h2 id={id}>{s.title}</h2>
       {s.notes.map((n) => (
         <p key={n}>{n}</p>

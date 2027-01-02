@@ -3,7 +3,7 @@ import { Link, useParams } from "react-router";
 import type { Schemas } from "../api/client";
 import { useAll, useLoad, useSubmit } from "../api/hooks";
 import { may, useMembership } from "../session";
-import { AiOpinions, StartRun, useAi, useAiResults } from "../ui/ai";
+import { AiOpinions, AiPlan, StartRun, useAi, useAiResults } from "../ui/ai";
 import { label } from "../ui/labels";
 import { Failure, Load, Reasons, ScreenTitle, SelectField, TextArea } from "../ui/parts";
 import { Acceptance, EvidenceOf, Judgement } from "./Conclusion";
@@ -98,7 +98,7 @@ export function Requirement() {
           )}
           {reads && <EvidenceOf evidence={evidence} />}
           {reads && (
-            <AiOf assessmentId={id} requirementId={requirementId} evidence={evidence} open={open} />
+            <AiOf assessmentId={id} requirementId={requirementId} detail={r} evidence={evidence} open={open} />
           )}
           {open && may(membership, "proposeRequirementStatus") && (
             <>
@@ -139,9 +139,10 @@ export function Requirement() {
 }
 
 /** What the AI says about this requirement, and a second opinion on request. */
-function AiOf({ assessmentId, requirementId, evidence, open }: {
+function AiOf({ assessmentId, requirementId, detail, evidence, open }: {
   assessmentId: string;
   requirementId: string;
+  detail: Detail;
   evidence: ReturnType<typeof useEvidence>;
   open: boolean;
 }) {
@@ -156,6 +157,11 @@ function AiOf({ assessmentId, requirementId, evidence, open }: {
   return (
     <>
       <AiOpinions of={said} names={names} />
+      <AiPlan items={suggested} />
+      {/* Never "none" while it is loading or could not be loaded: that is said above. */}
+      {evidence.status === "ready" && said.status === "ready" && (
+        <CameAbout detail={detail} evidence={items} said={suggested} />
+      )}
       {waiting.length > 0 && (
         <p>
           The AI suggests answers for{" "}
@@ -185,6 +191,56 @@ function AiOf({ assessmentId, requirementId, evidence, open }: {
         />
       )}
     </>
+  );
+}
+
+const PEOPLE = ["human", "review"];
+
+/** Every step to the result in one place: what it rests on, what machines said, and what people decided. */
+function CameAbout({ detail, evidence, said }: {
+  detail: Detail;
+  evidence: Schemas["RequirementEvidence"]["items"];
+  said: Schemas["AiResultList"]["items"];
+}) {
+  const judged = said.find((s) => s.kind === "judgement");
+  const checked = said.find((s) => s.kind === "second_opinion");
+  const judgement = judged?.content;
+  const second = checked?.content;
+  const age = (s: typeof judged) => (s?.current === false ? " (about an earlier version of the evidence)" : "");
+  const rules = detail.rules?.filter((r) => r.ruleType === "evidence_sufficiency");
+  const person = detail.proposals.find((p) => p.dimension === "finding" && PEOPLE.includes(p.source));
+  const read = evidence.filter((e) => e.counts && e.readings.length > 0).length;
+  const steps: [string, string][] = [
+    ["Evidence", evidence.length === 0 ? "None yet" : `${evidence.length} received, ${read} with answers of a person`],
+    ["The AI’s judgement", judgement ? `${label(judgement.proposedStatus ?? "")}${age(judged)}` : "None"],
+    [
+      "The fixed rules today",
+      rules === undefined
+        ? "Not asked again: the assessment is closed, the standard is no longer in use, or your role may not read evidence. The history below shows what counted"
+        : rules.length === 0
+        ? "The standard has no such rule here"
+        : rules.map((r) => `${label(r.result)}${r.reason === null ? "" : ` (${r.reason})`}`).join("; "),
+    ],
+    ["The AI’s second opinion", second ? `${label(second.outcome ?? "")}${age(checked)}: ${second.reasons ?? ""}` : "None"],
+    [
+      "A person’s decision",
+      person ? `${label(person.resultingValue)}, ${new Date(person.createdAt).toLocaleString()}: ${person.rationale}` : "None yet",
+    ],
+    ["Independent check", label(detail.status.approval)],
+    ["Result now", label(detail.status.finding)],
+  ];
+  return (
+    <section aria-labelledby="came-about">
+      <h2 id="came-about">How the result came about</h2>
+      <dl>
+        {steps.map(([name, text]) => (
+          <div key={name} className="pair">
+            <dt>{name}</dt>
+            <dd className="written">{text}</dd>
+          </div>
+        ))}
+      </dl>
+    </section>
   );
 }
 

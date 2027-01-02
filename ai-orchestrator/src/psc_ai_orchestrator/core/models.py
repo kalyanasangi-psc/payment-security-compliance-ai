@@ -212,6 +212,32 @@ ComponentName = Annotated[
 ]
 
 
+class GetPlanningBasisInput(_Strict):
+    requirementId: Identifier
+
+
+class EvidenceRemark(_Strict):
+    definitionId: Identifier
+    components: list[ComponentName] = Field(default_factory=list, max_length=20)
+    reason: str = Field(min_length=1, max_length=1000)
+
+
+class ProposeEvidenceRequirementsInput(_Strict):
+    requirementId: Identifier
+    items: list[EvidenceRemark] = Field(max_length=50)
+
+
+class TestRemark(_Strict):
+    __test__ = False  # not a test class
+    testId: Identifier
+    reason: str = Field(min_length=1, max_length=1000)
+
+
+class CreateSecurityTestPlanInput(_Strict):
+    requirementId: Identifier
+    tests: list[TestRemark] = Field(min_length=1, max_length=50)
+
+
 class FactSource(_Strict):
     kind: Literal["chat_message", "evidence"]
     ref: Uuid
@@ -350,6 +376,68 @@ class Requirement(_Strict):
     testingProcedures: list[TestingProcedure]
     text: str | None  # the standard's wording, only where the pack's licence permits it
     evidenceDefinitions: list[EvidenceDefinition]
+
+
+class PlannedEvidence(_Strict):
+    definitionId: str
+    evidenceType: str | None
+    targetComponentTypes: list[str]
+    methods: list[str]
+    state: Literal["received", "requested", "needed"]
+
+
+class PackTest(_Strict):
+    testId: str
+    objective: str
+    methodology: str
+    needed: bool
+    available: bool
+
+
+class SystemComponent(_Strict):
+    name: str
+    type: str
+
+
+class PlanningBasis(_Strict):
+    evidence: list[PlannedEvidence]
+    tests: list[PackTest]
+    components: list[SystemComponent]
+
+
+class GetReportBasisInput(_Strict):
+    pass
+
+
+class ReportCount(_Strict):
+    name: str
+    label: str
+    value: int
+
+
+class ReportGap(_Strict):
+    requirementId: str
+    title: str
+    critical: bool
+    gap: str
+    measure: str | None
+
+
+class ReportBasis(_Strict):
+    results: str
+    counts: list[ReportCount]
+    gaps: list[ReportGap]
+    more: bool
+
+
+class SubmitReportNarrativeInput(_Strict):
+    results: str  # those the text is about
+    sectionId: Literal["overview", "gaps", "next_steps"]
+    text: str = Field(min_length=1, max_length=3000)
+
+
+class TextSaved(_Strict):
+    textId: str
 
 
 class RequirementStatus(_Strict):

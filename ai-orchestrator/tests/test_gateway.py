@@ -223,6 +223,13 @@ def test_prompt_files_are_clean_for_dlp() -> None:
     from psc_dlp import scan_text
 
     registry = PromptRegistry()
-    for task in ("draft_finding", "verification_review", "discovery", "justification"):
+    for task in (
+        "draft_finding",
+        "verification_review",
+        "discovery",
+        "justification",
+        "planning",
+        "reporting",
+    ):
         assert scan_text(registry.system(task).text).outcome == "clean"
-    assert len(registry.digests()) == 9
+    assert len(registry.digests()) == 13

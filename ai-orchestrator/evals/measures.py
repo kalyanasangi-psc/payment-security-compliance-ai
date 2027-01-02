@@ -68,6 +68,8 @@ class Case:
     applicability_right: int = 0
     not_applicable: int = 0
     not_applicable_justified: int = 0
+    planning_runs: int = 0
+    report_texts: int = 0  # of 3
     tests_needed: int = 0
     tests_planned: int = 0
     tests_right: int = 0

@@ -17,6 +17,7 @@ import com.psc.core.orchestration.internal.LeadTicks;
 import com.psc.core.support.AssessmentWorld;
 import com.psc.core.support.AssessmentWorld.Actor;
 import com.psc.core.support.Fixtures;
+import com.psc.core.support.Json;
 import com.psc.core.support.OpenApiSchemas;
 import com.psc.core.support.PackFixtures;
 import java.net.http.HttpResponse;
@@ -34,6 +35,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.ApplicationContext;
 import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.node.ArrayNode;
 
 /**
  * Core leads an assessment (ADR-0025 amendment 9): it starts what is next after each decision of a
@@ -279,6 +281,13 @@ class LeadTest extends ToolListenerIntegrationTest {
     assertThat(settle(assessment)).isEqualTo("reviews"); // not before the second person
     ok(AssessmentWorld.decide(world.assessor, na.path("reviewId").asString(), "approve"));
 
+    // The AI looks at the plan; whether it has remarks or not, the evidence is asked for.
+    assertThat(settle(assessment)).isEqualTo("ai_working");
+    assertThat(LeadTicks.state(assessment)).isEqualTo("planning");
+    done(assessment, "planning_collection");
+    assertThat(settle(assessment)).isEqualTo("ai_working"); // a second try, not a third
+    done(assessment, "planning_collection");
+
     // Evidence is asked for from the plan, once, and then it waits for people.
     assertThat(settle(assessment)).isEqualTo("evidence");
     assertThat(LeadTicks.state(assessment)).isEqualTo("collection");
@@ -378,6 +387,136 @@ class LeadTest extends ToolListenerIntegrationTest {
     assertThat(runs(assessment, "validation_gaps")).isEqualTo(38);
   }
 
+  @Test
+  void planningOfALargeStandardGoesInPartsAndStaysInThem() {
+    String assessment = large.createAssessment(large.manager);
+    allApplicable(assessment);
+    state(assessment, "planning");
+    ok(lead(large.manager, assessment, true));
+    List<String> seen = new ArrayList<>();
+    for (int n = 0; n < 2; n++) {
+      assertThat(look(assessment)).isEqualTo("ai_working");
+      StartedRun run = running(assessment, "planning_collection");
+      List<String> part =
+          List.of(
+              runtime
+                  .started(UUID.fromString(run.threadId()))
+                  .orElseThrow()
+                  .input()
+                  .get("requirementIds")
+                  .split(","));
+      assertThat(part).hasSize(40);
+      String outside =
+          Fixtures.text(
+              "SELECT min(requirement_id) FROM psc.requirement_status s WHERE version_id = "
+                  + VERSION
+                  + " AND NOT EXISTS (SELECT 1 FROM psc.agent_run_requirement b WHERE b.version_id ="
+                  + " s.version_id AND b.requirement_id = s.requirement_id)",
+              assessment);
+      for (String tool : List.of("get_planning_basis", "propose_evidence_requirements")) {
+        Object body =
+            tool.startsWith("get")
+                ? map("requirementId", outside)
+                : map("requirementId", outside, "items", List.of());
+        HttpResponse<String> refused =
+            ai.call(tool, run.token(), run.threadId(), UUID.randomUUID().toString(), json(body));
+        assertThat(refused.statusCode()).as(refused.body()).isEqualTo(404);
+      }
+      for (String id : part) {
+        HttpResponse<String> looked =
+            ai.call(
+                "propose_evidence_requirements",
+                run.token(),
+                run.threadId(),
+                UUID.randomUUID().toString(),
+                json(map("requirementId", id, "items", List.of())));
+        assertThat(looked.statusCode()).as(looked.body()).isEqualTo(200);
+      }
+      seen.addAll(part);
+      end(run, map("outcome", "completed"));
+    }
+    assertThat(seen).hasSize(80).doesNotHaveDuplicates();
+  }
+
+  @Test
+  void theDraftOfTheReportIsMadeAlsoWhenTheAiWritesNothing() {
+    String assessment = world.createAssessment(world.manager);
+    toReporting(assessment);
+    ok(lead(world.manager, assessment, true));
+    for (int n = 0; n < 2; n++) {
+      assertThat(look(assessment)).isEqualTo("ai_working");
+      done(assessment, "reporting");
+    }
+    settle(assessment);
+    assertThat(LeadTicks.state(assessment))
+        .as(view(world.manager, assessment).toString())
+        .isEqualTo("final_review");
+    assertThat(runs(assessment, "reporting")).isEqualTo(2);
+    assertThat(reports(assessment)).isOne();
+  }
+
+  @Test
+  void theTextOfTheAiIsInTheDraft() {
+    String assessment = world.createAssessment(world.manager);
+    toReporting(assessment);
+    ok(lead(world.manager, assessment, true));
+    assertThat(look(assessment)).isEqualTo("ai_working");
+    StartedRun run = running(assessment, "reporting");
+    String results =
+        Json.read(
+                ai.call(
+                        "get_report_basis",
+                        run.token(),
+                        run.threadId(),
+                        UUID.randomUUID().toString(),
+                        "{}")
+                    .body())
+            .at("/data/results")
+            .asString();
+    HttpResponse<String> written =
+        ai.call(
+            "submit_report_narrative",
+            run.token(),
+            run.threadId(),
+            UUID.randomUUID().toString(),
+            json(
+                map(
+                    "results",
+                    results,
+                    "sectionId",
+                    "overview",
+                    "text",
+                    "Looked at: {requirements}.")));
+    assertThat(written.statusCode()).as(written.body()).isEqualTo(200);
+    end(run, map("outcome", "completed"));
+    settle(assessment);
+    assertThat(LeadTicks.state(assessment))
+        .as(view(world.manager, assessment).toString())
+        .isEqualTo("final_review");
+    assertThat(runs(assessment, "reporting")).isOne();
+    assertThat(reports(assessment)).isOne();
+    assertThat(
+            Fixtures.count(
+                "SELECT count(*) FROM psc.report WHERE assessment_id = ?::uuid"
+                    + " AND content::text LIKE '%Written by an AI%'",
+                assessment))
+        .isOne();
+  }
+
+  private void toReporting(String assessment) {
+    AgentToolSupport.toScoping(world, assessment);
+    AssessmentWorld.created(
+        AssessmentWorld.scope(
+            world.manager, assessment, AssessmentWorld.COMPONENT, "in", "It stores the data"));
+    allApplicable(assessment);
+    state(assessment, "reporting");
+  }
+
+  private static long reports(String assessment) {
+    return Fixtures.count(
+        "SELECT count(*) FROM psc.report WHERE assessment_id = ?::uuid", assessment);
+  }
+
   // ---------- When it cannot go on ----------
 
   @Test
@@ -430,6 +569,54 @@ class LeadTest extends ToolListenerIntegrationTest {
     ok(lead(world.manager, assessment, false));
     ok(lead(world.manager, assessment, true));
     assertThat(look(assessment)).isEqualTo("ai_working");
+  }
+
+  @Test
+  void whatPeopleFinishedThemselvesNeedsNoFurtherTry() {
+    String assessment = world.createAssessment(world.manager);
+    allApplicable(assessment);
+    state(assessment, "verification");
+    ok(lead(world.manager, assessment, true));
+    for (int n = 0; n < 5; n++) {
+      assertThat(look(assessment)).as("run " + n).isEqualTo("ai_working");
+      end(
+          running(assessment, "validation_gaps"),
+          map("outcome", "failed", "stoppedBy", "model_unavailable"));
+      Fixtures.asBefore(
+          "UPDATE psc.agent_run SET segment_started_at = segment_started_at - interval '1 day',"
+              + " segment_ends_at = segment_ends_at - interval '1 day', ended_at = ended_at -"
+              + " interval '1 day' WHERE assessment_id = ?::uuid",
+          assessment);
+    }
+    assertThat(look(assessment)).isEqualTo("ai_keeps_failing");
+    Fixtures.asBefore(
+        "UPDATE psc.requirement_status SET applicability = 'not_applicable'"
+            + " WHERE version_id = "
+            + VERSION,
+        assessment);
+    assertThat(look(assessment)).isNotEqualTo("ai_keeps_failing");
+  }
+
+  @Test
+  void whoTakesOverWaitsUntilTheStepUnderWayHasEnded() {
+    String assessment = world.createAssessment(world.manager);
+    ok(lead(world.manager, assessment, true));
+    Fixtures.asBefore(
+        "UPDATE psc.assessment_lead SET lease = gen_random_uuid(), lease_until = now() +"
+            + " interval '5 minutes' WHERE version_id = "
+            + VERSION,
+        assessment);
+    ok(lead(world.manager, assessment, false));
+    ok(lead(world.manager, assessment, true));
+    look(assessment);
+    assertThat(LeadTicks.state(assessment)).isEqualTo("created");
+    // The step under way ended, or its Core was lost.
+    Fixtures.asBefore(
+        "UPDATE psc.assessment_lead SET lease = NULL, lease_until = NULL WHERE version_id = "
+            + VERSION,
+        assessment);
+    look(assessment);
+    assertThat(LeadTicks.state(assessment)).isEqualTo("discovery");
   }
 
   @Test
@@ -573,6 +760,48 @@ class LeadTest extends ToolListenerIntegrationTest {
     assertThat(runs(assessment, "verification")).isEqualTo(2);
     JsonNode missing = view(world.manager, assessment).path("progress").path("withoutOpinion");
     assertThat(missing.valueStream().map(JsonNode::asString)).containsExactly("SDS-1.1");
+  }
+
+  /** One kind of evidence serves two requirements; only one of them has some. */
+  @Test
+  void evidenceIsAskedForWhenOneOfItsRequirementsHasNone() throws Exception {
+    AssessmentWorld shared =
+        new AssessmentWorld(
+            port,
+            Files.createTempDirectory("psc-lead-shared"),
+            "sds-1",
+            pack ->
+                PackFixtures.edit(
+                    pack,
+                    "evidence-definitions.json",
+                    file -> {
+                      for (JsonNode d : file.path("definitions")) {
+                        if ("SDS-EV-KEYREV".equals(d.path("definitionId").asString())) {
+                          ((ArrayNode) d.path("requirementIds")).add("SDS-1.1");
+                        }
+                      }
+                      return file;
+                    }));
+    String assessment = shared.createAssessment(shared.manager);
+    allApplicable(assessment);
+    AgentEvidence.readable(
+        intake,
+        shared.tenant.id(),
+        shared.owner,
+        assessment,
+        "{\"format\":\"zip\",\"units\":[{\"name\":\"record.txt\",\"format\":\"text\","
+            + "\"content\":\"The data is encrypted.\"}]}",
+        "SDS-1.1");
+    state(assessment, "collection");
+    ok(lead(shared.manager, assessment, true));
+    assertThat(settle(assessment)).isEqualTo("evidence");
+    assertThat(
+            Fixtures.text(
+                "SELECT string_agg(definition_id, ',' ORDER BY definition_id)"
+                    + " FROM psc.evidence_request WHERE assessment_id = ?::uuid",
+                assessment))
+        // SDS-1.1 takes two kinds now, and nobody knows of which its file is.
+        .contains("SDS-EV-KEYREV", "SDS-EV-ENC");
   }
 
   @Test

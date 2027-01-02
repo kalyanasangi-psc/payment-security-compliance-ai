@@ -115,6 +115,7 @@ const DETAIL = {
       text: null,
       procedures: [],
       proposals: [],
+      rules: [],
       changes: [],
     },
   },
@@ -255,11 +256,61 @@ describe("what the AI says about a requirement", () => {
   });
 });
 
+it("shows in one place how the result came about, and what the AI would collect and test", async () => {
+  const detail = DETAIL[`GET ${ONE}`]?.json;
+  core("internal_assessor", {
+    ...on(),
+    ...EVIDENCE,
+    [`GET ${ONE}`]: {
+      json: {
+        ...detail,
+        rules: [
+          { ruleId: "R-1", ruleVersion: "1.0.0", ruleType: "evidence_sufficiency", result: "not_evaluable", reason: "No answer yet" },
+          { ruleId: "R-2", ruleVersion: "1.0.0", ruleType: "applicability", result: "applicable", reason: null },
+        ],
+      },
+    },
+    ...said(
+      JUDGEMENT,
+      SECOND,
+      result("evidence_plan", { items: [{ definitionId: "SDS-EV-KEYREV", components: ["Key store"], reason: HOSTILE }] }),
+      result("test_plan", { tests: [{ testId: "SDS-T-TLS", reason: "It shows the encryption.", needed: false, available: true }] }),
+    ),
+  });
+  open(`${BASE}/requirements/SDS-1.2`);
+  const came = await screen.findByRole("region", { name: "How the result came about" });
+  await waitFor(() => {
+    expect(came.textContent).toContain("The AI’s judgementSatisfied");
+  });
+  expect(came.textContent).toContain("The fixed rules todayNot evaluable (No answer yet)");
+  expect(came.textContent).toContain("One key is missing.");
+  expect(came.textContent).toContain("A person’s decisionNone yet");
+  const plan = screen.getByRole("region", { name: "What the AI would collect and test" });
+  expect(plan.textContent).toContain("Evidence SDS-EV-KEYREV from Key store.");
+  expect(plan.textContent).toContain(HOSTILE);
+  expect(plan.textContent).toContain("Test SDS-T-TLS (the standard does not ask for it here).");
+  expect(plan.textContent).toContain("starts no test");
+  expect(plan.querySelector("img, a, button, [onerror]")).toBeNull();
+  await accessible();
+});
+
 it("says when the AI read an earlier version of the evidence", async () => {
   core("compliance_manager", { ...on(), ...EVIDENCE, ...DETAIL, ...said({ ...JUDGEMENT, current: false }, SECOND) });
   open(`${BASE}/requirements/SDS-1.2`);
   await screen.findByRole("region", { name: "What the AI says" });
   expect(screen.getAllByText(/evidence was replaced after the AI read it/)).toHaveLength(1);
+  const came = await screen.findByRole("region", { name: "How the result came about" });
+  expect(came.textContent).toContain("Satisfied (about an earlier version of the evidence)");
+});
+
+it("does not say that there is nothing when it could not be loaded", async () => {
+  core("internal_assessor", { ...on(), ...EVIDENCE, ...DETAIL, [`GET ${ONE}/ai-results`]: { status: 500, json: {} } });
+  open(`${BASE}/requirements/SDS-1.2`);
+  await screen.findByRole("heading", { level: 1 });
+  await waitFor(() => {
+    expect(screen.getAllByRole("alert").length).toBeGreaterThan(0);
+  });
+  expect(screen.queryByRole("region", { name: "How the result came about" })).toBeNull();
 });
 
 describe("a suggested answer", () => {

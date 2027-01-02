@@ -9,6 +9,7 @@ import java.util.Comparator;
 import java.util.List;
 import java.util.Set;
 import java.util.UUID;
+import java.util.function.Predicate;
 import org.springframework.stereotype.Component;
 
 /**
@@ -24,6 +25,9 @@ class RunBatches {
 
   /** One requirement takes at most 5 calls of a scoping run. */
   static final int SCOPING = 40;
+
+  /** One requirement takes at most 4 calls of a planning run. */
+  static final int PLANNING = 40;
 
   /** What so many runs did not finish is left to a person. */
   static final int TRIES = 2;
@@ -81,20 +85,37 @@ class RunBatches {
                 .toList();
         yield open.size() <= SCOPING ? List.of() : part(open, SCOPING);
       }
+      case PLANNING_COLLECTION -> {
+        List<Progress> all =
+            store.planning(versionId).stream().filter(RunBatches::mayApply).toList();
+        yield all.size() <= PLANNING ? List.of() : part(all, PLANNING);
+      }
       default -> List.of();
     };
   }
 
   /** What is due in an assessment Core leads, as the next part; empty when nothing is. */
   List<String> due(Graph graph, UUID versionId) {
-    boolean scoping = graph == Graph.SCOPING_APPLICABILITY;
-    return (scoping ? store.scoping(versionId) : store.validation(versionId))
-        .stream()
-            .filter(p -> scoping ? "undetermined".equals(p.applicability()) : toJudge(p))
-            .filter(p -> !p.handled() && p.tries() < TRIES)
-            .limit(scoping ? SCOPING : VALIDATION)
-            .map(Progress::requirementId)
-            .toList();
+    return switch (graph) {
+      case SCOPING_APPLICABILITY ->
+          due(store.scoping(versionId), p -> "undetermined".equals(p.applicability()), SCOPING);
+      case PLANNING_COLLECTION -> due(store.planning(versionId), RunBatches::mayApply, PLANNING);
+      default -> due(store.validation(versionId), RunBatches::toJudge, VALIDATION);
+    };
+  }
+
+  /** As in the plan of tests: what is undecided stays needed until a person decides. */
+  private static boolean mayApply(Progress p) {
+    return !"not_applicable".equals(p.applicability());
+  }
+
+  private static List<String> due(List<Progress> all, Predicate<Progress> wanted, int atMost) {
+    return all.stream()
+        .filter(wanted)
+        .filter(p -> !p.handled() && p.tries() < TRIES)
+        .limit(atMost)
+        .map(Progress::requirementId)
+        .toList();
   }
 
   private static boolean toJudge(Progress p) {

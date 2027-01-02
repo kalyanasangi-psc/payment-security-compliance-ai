@@ -2801,49 +2801,207 @@
       "availability": "implemented"
     },
     {
-      "name": "propose_evidence_requirements",
+      "name": "get_planning_basis",
       "mapsTo": "propose_evidence_requirements",
-      "category": "propose",
-      "description": "Evidence requirements from pack definitions for gaps not covered by existing evidence",
+      "category": "read",
+      "description": "What is planned for one requirement: the evidence with its state, the pack's security tests and whether its rules ask for them, and the components of the confirmed architecture the evidence can come from",
       "permissions": [
         "evidence:plan"
       ],
-      "sideEffects": "creates evidence requirements",
+      "sideEffects": "none",
       "idempotent": true,
       "humanApprovalRequired": false,
       "timeoutMs": 10000,
       "inputSchema": {
         "type": "object",
         "required": [
-          "items"
+          "requirementId"
         ],
         "properties": {
-          "items": {
+          "requirementId": {
+            "type": "string",
+            "pattern": "^(?![Aa][Rr][Nn]:)[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$"
+          }
+        },
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "required": [
+          "evidence",
+          "tests",
+          "components"
+        ],
+        "properties": {
+          "evidence": {
             "type": "array",
             "items": {
               "type": "object",
               "required": [
                 "definitionId",
-                "requirementIds"
+                "evidenceType",
+                "targetComponentTypes",
+                "methods",
+                "state"
               ],
               "properties": {
                 "definitionId": {
                   "type": "string",
+                  "pattern": "^(?![Aa][Rr][Nn]:)[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$"
+                },
+                "evidenceType": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "maxLength": 64
+                },
+                "targetComponentTypes": {
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "maxLength": 64
+                  }
+                },
+                "methods": {
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "maxLength": 64
+                  }
+                },
+                "state": {
+                  "enum": [
+                    "received",
+                    "requested",
+                    "needed"
+                  ]
+                }
+              },
+              "additionalProperties": false
+            }
+          },
+          "tests": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "testId",
+                "objective",
+                "methodology",
+                "needed",
+                "available"
+              ],
+              "properties": {
+                "testId": {
+                  "type": "string",
+                  "pattern": "^(?![Aa][Rr][Nn]:)[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$"
+                },
+                "objective": {
+                  "type": "string"
+                },
+                "methodology": {
+                  "type": "string"
+                },
+                "needed": {
+                  "type": "boolean"
+                },
+                "available": {
+                  "type": "boolean"
+                }
+              },
+              "additionalProperties": false
+            }
+          },
+          "components": {
+            "type": "array",
+            "maxItems": 500,
+            "items": {
+              "type": "object",
+              "required": [
+                "name",
+                "type"
+              ],
+              "properties": {
+                "name": {
+                  "type": "string",
+                  "minLength": 1,
                   "maxLength": 128
                 },
-                "requirementIds": {
+                "type": {
+                  "type": "string",
+                  "maxLength": 64
+                }
+              },
+              "additionalProperties": false
+            }
+          }
+        },
+        "additionalProperties": false
+      },
+      "errors": [
+        "NOT_FOUND",
+        "FORBIDDEN",
+        "INVALID_INPUT",
+        "QUOTA_EXCEEDED",
+        "CONFLICT"
+      ],
+      "aiCallable": true,
+      "perRunLimit": null,
+      "availability": "implemented"
+    },
+    {
+      "name": "propose_evidence_requirements",
+      "mapsTo": "propose_evidence_requirements",
+      "category": "propose",
+      "description": "Say for the planned evidence of one requirement which components it should come from, and why. Only definitions of the plan and components of the confirmed architecture. Stored as the AI's remark next to the plan; a person changes the plan. An empty list says that there is nothing to add",
+      "permissions": [
+        "evidence:plan"
+      ],
+      "sideEffects": "stores a remark of the AI; the plan stays as it is",
+      "idempotent": true,
+      "humanApprovalRequired": false,
+      "timeoutMs": 10000,
+      "inputSchema": {
+        "type": "object",
+        "required": [
+          "requirementId",
+          "items"
+        ],
+        "properties": {
+          "requirementId": {
+            "type": "string",
+            "pattern": "^(?![Aa][Rr][Nn]:)[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$"
+          },
+          "items": {
+            "type": "array",
+            "maxItems": 50,
+            "items": {
+              "type": "object",
+              "required": [
+                "definitionId",
+                "components",
+                "reason"
+              ],
+              "properties": {
+                "definitionId": {
+                  "type": "string",
+                  "pattern": "^(?![Aa][Rr][Nn]:)[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$"
+                },
+                "components": {
                   "type": "array",
+                  "maxItems": 20,
+                  "uniqueItems": true,
                   "items": {
                     "type": "string",
+                    "minLength": 1,
                     "maxLength": 128
                   }
                 },
-                "targetComponentRefs": {
-                  "type": "array",
-                  "items": {
-                    "type": "string",
-                    "maxLength": 128
-                  }
+                "reason": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 1000
                 }
               },
               "additionalProperties": false
@@ -2855,26 +3013,28 @@
       "outputSchema": {
         "type": "object",
         "required": [
-          "created"
+          "suggestionId"
         ],
         "properties": {
-          "created": {
-            "type": "integer"
+          "suggestionId": {
+            "type": "string",
+            "format": "uuid"
           }
         },
         "additionalProperties": false
       },
       "errors": [
+        "GUARDRAIL_REJECTED",
+        "VERSION_IMMUTABLE",
         "NOT_FOUND",
         "FORBIDDEN",
         "INVALID_INPUT",
         "QUOTA_EXCEEDED",
-        "CONFLICT",
-        "TOOL_NOT_AVAILABLE"
+        "CONFLICT"
       ],
       "aiCallable": true,
-      "perRunLimit": null,
-      "availability": "not_available"
+      "perRunLimit": 100,
+      "availability": "implemented"
     },
     {
       "name": "request_collection",
@@ -3011,44 +3171,44 @@
       "name": "create_security_test_plan",
       "mapsTo": "create_security_test_plan",
       "category": "propose",
-      "description": "Plan using catalogue test ids and approved target ids only",
+      "description": "Say which security tests of the pack one requirement needs, and why. Stored as the AI's remark in the list of tests. It creates no plan, names no target and starts nothing: a person plans, and two people permit",
       "permissions": [
         "testing:plan"
       ],
-      "sideEffects": "creates draft plan",
+      "sideEffects": "stores a remark of the AI",
       "idempotent": true,
       "humanApprovalRequired": false,
       "timeoutMs": 10000,
       "inputSchema": {
         "type": "object",
         "required": [
+          "requirementId",
           "tests"
         ],
         "properties": {
+          "requirementId": {
+            "type": "string",
+            "pattern": "^(?![Aa][Rr][Nn]:)[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$"
+          },
           "tests": {
             "type": "array",
+            "minItems": 1,
+            "maxItems": 50,
             "items": {
               "type": "object",
               "required": [
                 "testId",
-                "targetIds",
-                "profileId"
+                "reason"
               ],
               "properties": {
                 "testId": {
                   "type": "string",
-                  "maxLength": 128
+                  "pattern": "^(?![Aa][Rr][Nn]:)[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$"
                 },
-                "targetIds": {
-                  "type": "array",
-                  "items": {
-                    "type": "string",
-                    "format": "uuid"
-                  }
-                },
-                "profileId": {
+                "reason": {
                   "type": "string",
-                  "maxLength": 128
+                  "minLength": 1,
+                  "maxLength": 1000
                 }
               },
               "additionalProperties": false
@@ -3060,10 +3220,10 @@
       "outputSchema": {
         "type": "object",
         "required": [
-          "testPlanId"
+          "suggestionId"
         ],
         "properties": {
-          "testPlanId": {
+          "suggestionId": {
             "type": "string",
             "format": "uuid"
           }
@@ -3071,18 +3231,17 @@
         "additionalProperties": false
       },
       "errors": [
-        "TARGET_NOT_PROVEN",
-        "TOOL_NOT_LICENSED",
-        "INVALID_INPUT",
+        "GUARDRAIL_REJECTED",
+        "VERSION_IMMUTABLE",
         "NOT_FOUND",
         "FORBIDDEN",
+        "INVALID_INPUT",
         "QUOTA_EXCEEDED",
-        "CONFLICT",
-        "TOOL_NOT_AVAILABLE"
+        "CONFLICT"
       ],
       "aiCallable": true,
-      "perRunLimit": null,
-      "availability": "not_available"
+      "perRunLimit": 100,
+      "availability": "implemented"
     },
     {
       "name": "request_test_approval",
@@ -4088,62 +4247,156 @@
       "availability": "implemented"
     },
     {
-      "name": "submit_report_narrative",
-      "mapsTo": "submit_report_narrative",
-      "category": "propose",
-      "description": "Narrative section for a draft report; Core sanitises (no images, no external references) and stores it as AI-generated draft text",
+      "name": "get_report_basis",
+      "mapsTo": "generate_compliance_report",
+      "category": "read",
+      "description": "The numbers of the results and the requirements with a gap, as the report shows them. No words of the customer",
       "permissions": [
         "report:generate"
       ],
-      "sideEffects": "stores narrative section",
+      "sideEffects": "none",
+      "idempotent": true,
+      "humanApprovalRequired": false,
+      "timeoutMs": 10000,
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "required": [
+          "results",
+          "counts",
+          "gaps",
+          "more"
+        ],
+        "properties": {
+          "results": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$",
+            "description": "Stands for exactly these results"
+          },
+          "counts": {
+            "type": "array",
+            "maxItems": 100,
+            "items": {
+              "type": "object",
+              "required": [
+                "name",
+                "label",
+                "value"
+              ],
+              "properties": {
+                "name": {
+                  "type": "string",
+                  "pattern": "^[a-z][a-z0-9_]{0,63}$"
+                },
+                "label": {
+                  "type": "string",
+                  "maxLength": 200
+                },
+                "value": {
+                  "type": "integer",
+                  "minimum": 0
+                }
+              },
+              "additionalProperties": false
+            }
+          },
+          "gaps": {
+            "type": "array",
+            "maxItems": 100,
+            "items": {
+              "type": "object",
+              "required": [
+                "requirementId",
+                "title",
+                "critical",
+                "gap",
+                "measure"
+              ],
+              "properties": {
+                "requirementId": {
+                  "type": "string",
+                  "pattern": "^(?![Aa][Rr][Nn]:)[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$"
+                },
+                "title": {
+                  "type": "string",
+                  "maxLength": 1000
+                },
+                "critical": {
+                  "type": "boolean"
+                },
+                "gap": {
+                  "type": "string",
+                  "maxLength": 200
+                },
+                "measure": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "maxLength": 200
+                }
+              },
+              "additionalProperties": false
+            }
+          },
+          "more": {
+            "type": "boolean",
+            "description": "There are gaps that are not listed"
+          }
+        },
+        "additionalProperties": false
+      },
+      "errors": [
+        "CONFLICT",
+        "FORBIDDEN",
+        "INVALID_INPUT",
+        "NOT_FOUND",
+        "QUOTA_EXCEEDED",
+        "VERSION_IMMUTABLE"
+      ],
+      "aiCallable": true,
+      "perRunLimit": null,
+      "availability": "implemented"
+    },
+    {
+      "name": "submit_report_narrative",
+      "mapsTo": "submit_report_narrative",
+      "category": "propose",
+      "description": "A short text about the results for the draft of the report, shown there as written by an AI. It states no number itself: the name of a count of get_report_basis in curly brackets stands for it, and Core puts the number in. Only requirements with a gap are named",
+      "permissions": [
+        "report:generate"
+      ],
+      "sideEffects": "stores a text; results stay as they are",
       "idempotent": true,
       "humanApprovalRequired": false,
       "timeoutMs": 10000,
       "inputSchema": {
         "type": "object",
         "required": [
-          "reportJobId",
+          "results",
           "sectionId",
-          "text",
-          "citations"
+          "text"
         ],
         "properties": {
-          "reportJobId": {
+          "results": {
             "type": "string",
-            "format": "uuid"
+            "pattern": "^[a-f0-9]{64}$"
           },
           "sectionId": {
-            "type": "string",
-            "maxLength": 128
+            "enum": [
+              "overview",
+              "gaps",
+              "next_steps"
+            ]
           },
           "text": {
             "type": "string",
-            "maxLength": 20000
-          },
-          "citations": {
-            "type": "array",
-            "items": {
-              "type": "object",
-              "required": [
-                "kind",
-                "ref"
-              ],
-              "properties": {
-                "kind": {
-                  "enum": [
-                    "evidence",
-                    "catalogue",
-                    "knowledge",
-                    "rule_evaluation"
-                  ]
-                },
-                "ref": {
-                  "type": "string",
-                  "maxLength": 256
-                }
-              },
-              "additionalProperties": false
-            }
+            "minLength": 1,
+            "maxLength": 3000
           }
         },
         "additionalProperties": false
@@ -4151,26 +4404,28 @@
       "outputSchema": {
         "type": "object",
         "required": [
-          "accepted"
+          "textId"
         ],
         "properties": {
-          "accepted": {
-            "type": "boolean"
+          "textId": {
+            "type": "string",
+            "format": "uuid"
           }
         },
         "additionalProperties": false
       },
       "errors": [
+        "GUARDRAIL_REJECTED",
+        "VERSION_IMMUTABLE",
         "NOT_FOUND",
         "FORBIDDEN",
         "INVALID_INPUT",
         "QUOTA_EXCEEDED",
-        "CONFLICT",
-        "TOOL_NOT_AVAILABLE"
+        "CONFLICT"
       ],
       "aiCallable": true,
-      "perRunLimit": 50,
-      "availability": "not_available"
+      "perRunLimit": 10,
+      "availability": "implemented"
     }
   ],
   "control": {

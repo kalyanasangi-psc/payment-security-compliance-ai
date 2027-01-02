@@ -78,11 +78,14 @@ enum Graph {
    * the calls a graph makes: scoping 0.4.0 no longer names a scope category (ADR-0033 amendment 6),
    * discovery 0.4.0 also proposes parts of the architecture, and scoping 0.5.0 and validation 0.4.0
    * take a part of a large standard and judge every testing procedure (ADR-0025 amendment 9).
+   * Planning 0.1.0 is new with them.
    */
   String version() {
     return switch (this) {
       case SCOPING_APPLICABILITY -> "0.5.0";
       case DISCOVERY, VALIDATION_GAPS -> "0.4.0";
+      case PLANNING_COLLECTION -> "0.1.0";
+      case REPORTING -> "0.1.0";
       default -> "0.3.0";
     };
   }

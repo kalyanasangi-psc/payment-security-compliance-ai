@@ -372,6 +372,7 @@ describe("requirements", () => {
     text: "Encryption keys are reviewed at least annually.",
     procedures: [{ procedureId: "SDS-1.2.a", procedureTypes: ["interview", "document_review"] }],
     proposals: [],
+    rules: [],
     changes: [],
     ...changes,
   });

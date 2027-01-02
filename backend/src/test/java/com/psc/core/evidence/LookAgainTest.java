@@ -90,6 +90,29 @@ class LookAgainTest extends IntegrationTest {
                         assessment))));
   }
 
+  private void performed(UUID evidence, boolean yes) {
+    created(
+        w.world
+            .assessor
+            .browser()
+            .post(
+                "/api/v1/evidence/records/" + evidence + "/readings",
+                json(
+                    Map.of(
+                        "evidenceVersion",
+                        1,
+                        "definitionId",
+                        KEYREV,
+                        "evidenceDate",
+                        TODAY.toString(),
+                        "procedureTypes",
+                        List.of("document_review"),
+                        "answers",
+                        Map.of("performed", yes),
+                        "assessmentId",
+                        w.one))));
+  }
+
   private JsonNode accepted(UUID evidence) {
     return ok(
         LinkedWorld.decide(
@@ -162,6 +185,28 @@ class LookAgainTest extends IntegrationTest {
     runs.aDayLater();
     assertThat(causes(w.other)).containsExactly("evidence_expired");
     assertThat(toldAbout(w.world.assessor, w.other)).isEqualTo(1);
+  }
+
+  @Test
+  void theSameQuestionAnsweredDifferentlyIsNamedUntilTheAnswersAgree() {
+    UUID first = w.evidence(intake);
+    UUID second = w.evidence(intake);
+    performed(first, true);
+    assertThat(causes(w.one)).isEmpty();
+    performed(second, false);
+    JsonNode before = requirement(w.world.manager, w.one, "SDS-1.2");
+    runs.aDayLater();
+    JsonNode hint = hints(w.world.assessor, w.one).get(0);
+    assertThat(causes(w.one)).containsExactly("answers_differ");
+    assertThat(hint.path("requirementIds").get(0).asString()).isEqualTo("SDS-1.2");
+    assertThat(hint.path("detail").asString()).endsWith("?");
+    assertThat(requirement(w.world.manager, w.one, "SDS-1.2"))
+        .as("a hint changes no result")
+        .isEqualTo(before);
+    assertThat(causes(w.other)).isEmpty();
+    // A person corrects one of them.
+    performed(second, true);
+    assertThat(causes(w.one)).isEmpty();
   }
 
   @Test

@@ -70,7 +70,7 @@ function Quotes({ of, names }: { of: { evidenceId: string; quote: string; page: 
   );
 }
 
-const PROCEDURES: Record<string, string> = { met: "met", not_met: "not met", not_shown: "not shown by the evidence" };
+const PROCEDURES: Record<string, string> = { met: "met", not_met: "not met", not_shown: "not shown by the evidence", not_judged: "not judged" };
 
 function Procedures({ of, names }: {
   of: { procedureId: string; result: string; reason: string; evidenceIds: string[] }[];
@@ -151,6 +151,34 @@ export function AiOpinions({ of, names = {} }: { of: Loaded<Schemas["AiResultLis
         );
       }}
     </Load>
+  );
+}
+
+/** What the AI would collect and test. Remarks: nothing is planned, asked for or started by them. */
+export function AiPlan({ items }: { items: AiResult[] }) {
+  const evidence = items.find((i) => i.kind === "evidence_plan")?.content.items ?? [];
+  const tests = items.find((i) => i.kind === "test_plan")?.content.tests ?? [];
+  if (evidence.length === 0 && tests.length === 0) return null;
+  return (
+    <section className="panel ai" aria-labelledby="ai-plan">
+      <h2 id="ai-plan">What the AI would collect and test</h2>
+      <p>Written by an AI on {new Date(items.find((i) => i.kind.endsWith("_plan"))?.createdAt ?? "").toLocaleString()}. It plans nothing, asks nobody and starts no test.</p>
+      <ul>
+        {evidence.map((e) => (
+          <li key={e.definitionId}>
+            Evidence {e.definitionId}
+            {e.components.length > 0 && ` from ${e.components.join(", ")}`}. <span className="written">{e.reason}</span>
+          </li>
+        ))}
+        {tests.map((t) => (
+          <li key={t.testId}>
+            Test {t.testId}
+            {!t.needed && " (the standard does not ask for it here)"}
+            {!t.available && " (cannot be done with this product)"}. <span className="written">{t.reason}</span>
+          </li>
+        ))}
+      </ul>
+    </section>
   );
 }
 

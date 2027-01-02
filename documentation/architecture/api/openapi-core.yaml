@@ -1196,7 +1196,7 @@ paths:
       x-authz: { action: listAiResults, resource: assessments, listener: customer, scope: active-tenant + membership scope, stepUp: false, sod: 'none' }
       description: >-
         What the AI said about a requirement: open suggestions for its current evidence and for a measure, and its latest
-        judgement and second opinion. Written by an AI and shown as plain text; none of it counts until a person decides.
+        judgement, second opinion and remarks on the evidence and tests to plan. Written by an AI and shown as plain text; none of it counts until a person decides.
         Every quote was looked up in the evidence by Core.
       responses:
         '200':
@@ -4633,15 +4633,38 @@ components:
             required: [suggestionId, kind, requirementId, evidenceId, evidenceVersion, definitionId, content, runId, current, startedByMe, createdAt]
             properties:
               suggestionId: { type: string, format: uuid }
-              kind: { enum: [answers, measure, judgement, second_opinion] }
+              kind: { enum: [answers, measure, judgement, second_opinion, evidence_plan, test_plan] }
               requirementId: { $ref: '../schemas/common.schema.json#/$defs/identifier' }
               evidenceId: { type: [string, 'null'], format: uuid, description: Only for answers. }
               evidenceVersion: { type: [integer, 'null'] }
               definitionId: { type: [string, 'null'] }
               content:
                 type: object
-                description: 'Per kind: answers (answers, evidenceDate); measure (recommendation, securityImpact, priority); judgement (proposedStatus, rationale, verdict, resultingValue, quotes, evidence read, guidance it cites); second_opinion (outcome, finding it is about, reasons, quotes, evidence read).'
+                description: 'Per kind: answers (answers, evidenceDate); measure (recommendation, securityImpact, priority); judgement (proposedStatus, rationale, verdict, resultingValue, quotes, evidence read, guidance it cites); second_opinion (outcome, finding it is about, reasons, quotes, evidence read); evidence_plan (items); test_plan (tests). The last two are remarks: they change no plan and start no test.'
                 properties:
+                  items:
+                    type: array
+                    description: Components the planned evidence can come from
+                    items:
+                      type: object
+                      required: [definitionId, components, reason]
+                      properties:
+                        definitionId: { type: string }
+                        components: { type: array, items: { type: string } }
+                        reason: { type: string }
+                      additionalProperties: false
+                  tests:
+                    type: array
+                    description: Tests of the pack the AI would plan
+                    items:
+                      type: object
+                      required: [testId, reason, needed, available]
+                      properties:
+                        testId: { type: string }
+                        needed: { type: boolean, description: The rules of the pack ask for it }
+                        available: { type: boolean, description: The platform can do it }
+                        reason: { type: string }
+                      additionalProperties: false
                   answers:
                     type: array
                     items:
@@ -4696,13 +4719,13 @@ components:
                   procedures:
                     type: array
                     maxItems: 50
-                    description: The judgement of every testing procedure of the requirement, in catalogue order; empty or absent where the AI reached no conclusion
+                    description: The judgement of every testing procedure of the requirement, in catalogue order; not_judged where the AI gave no usable answer, absent in older judgements
                     items:
                       type: object
                       required: [procedureId, result, evidenceIds, reason]
                       properties:
                         procedureId: { type: string }
-                        result: { enum: [met, not_met, not_shown] }
+                        result: { enum: [met, not_met, not_shown, not_judged] }
                         evidenceIds: { type: array, maxItems: 5, items: { type: string, format: uuid } }
                         reason: { type: string, maxLength: 500 }
                       additionalProperties: false
@@ -4904,10 +4927,10 @@ components:
             type: object
             required: [cause, subjectId, requirementIds, detail, since]
             properties:
-              cause: { enum: [evidence_expired, value_changed, standard_changed, shared_evidence_changed] }
-              subjectId: { type: string, format: uuid, description: The answers that expired, the collected evidence version, the new pack version or the offer. }
+              cause: { enum: [evidence_expired, value_changed, standard_changed, shared_evidence_changed, answers_differ] }
+              subjectId: { type: string, format: uuid, description: 'The answers that expired or differ from others, the collected evidence version, the new pack version or the offer.' }
               requirementIds: { type: array, minItems: 1, items: { $ref: '../schemas/common.schema.json#/$defs/identifier' } }
-              detail: { type: [string, 'null'], description: The title of the evidence or the new version of the standard. }
+              detail: { type: [string, 'null'], description: 'The title of the evidence, the question answered differently, or the new version of the standard.' }
               since: { type: string, format: date }
             additionalProperties: false
       additionalProperties: false
@@ -5934,7 +5957,7 @@ components:
       additionalProperties: false
     RequirementDetail:
       type: object
-      required: [status, title, text, procedures, proposals, changes]
+      required: [status, title, text, procedures, rules, proposals, changes]
       properties:
         status: { $ref: '../schemas/assessment.schema.json#/$defs/requirementStatus' }
         title: { type: string }
@@ -5947,6 +5970,21 @@ components:
             properties:
               procedureId: { type: string }
               procedureTypes: { type: array, items: { type: string } }
+            additionalProperties: false
+        rules:
+          type: [array, 'null']
+          description: >-
+            What the pack's fixed rules say today of the facts and answers people gave; they decide nothing alone. Null for
+            a closed version, a standard that can no longer be evaluated, and roles that may not read evidence.
+          items:
+            type: object
+            required: [ruleId, ruleVersion, ruleType, result, reason]
+            properties:
+              ruleId: { type: string }
+              ruleVersion: { type: string }
+              ruleType: { type: string }
+              result: { type: string, description: 'The outcome of the rule, or not_evaluable.' }
+              reason: { type: [string, 'null'], description: Why the answers support no outcome. }
             additionalProperties: false
         proposals:
           type: array

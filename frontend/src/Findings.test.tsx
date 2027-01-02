@@ -52,6 +52,7 @@ const requirement = (status: object, proposals: object[] = []) => ({
       text: null,
       procedures: [],
       proposals,
+      rules: [],
       changes: [],
     },
   },

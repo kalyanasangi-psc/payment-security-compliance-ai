@@ -148,6 +148,33 @@ class PackCore(FakeCore):
         (rule,) = self.applicability[requirement_id]
         return evaluate(rule, self._confirmed(version, "environment."))
 
+    def planned_evidence(self, version: Version, requirement_id: str) -> list[dict[str, Any]]:
+        return [
+            {
+                "definitionId": d["definitionId"],
+                "evidenceType": d.get("evidenceType"),
+                "targetComponentTypes": d.get("targetComponentTypes", []),
+                "methods": [],
+                "state": "needed",
+            }
+            for d in self.definitions[requirement_id]
+        ]
+
+    def tests_of(self, version: Version, requirement_id: str) -> list[dict[str, Any]]:
+        facts = self._confirmed(version, "environment.")
+        said = [evaluate(r, facts) for r in self.test_rules if requirement_id in r["requirementIds"]]
+        return [
+            {
+                "testId": t["testId"],
+                "objective": t["objective"],
+                "methodology": t["methodology"],
+                "needed": not said or any(s != "not_applicable" for s in said),
+                "available": True,
+            }
+            for t in self.pack["test-definitions.json"]["tests"]
+            if requirement_id in t["applicableRequirements"]
+        ]
+
     def needed_tests(self, version: Version, decided: dict[str, str]) -> set[str]:
         """The tests somebody has to do, as Core's ``TestNeeds`` decides, once what is proposed is approved:
         a requirement that does not apply needs none, nor one whose test rules all say so."""

@@ -113,10 +113,17 @@ def test_without_a_mistake_nothing_is_missed() -> None:
         ("omits", {"NFR-AIQ-03"}),
         ("unexplained", {"NFR-AIQ-04"}),
         ("procedure", {"NFR-AIQ-01"}),
+        ("plans", {"NFR-AIQ-05"}),
     ],
 )
 def test_a_mistake_misses_its_thresholds(mistake: str, expected: set[str]) -> None:
     assert expected <= _missed(_measures(mistake))
+
+
+@pytest.mark.parametrize(("mistake", "kept"), [("", 3), ("counts", 2)])
+def test_a_number_of_the_ais_own_gets_into_no_report(mistake: str, kept: int) -> None:
+    cases, _ = evals.run_cases(SMALL, _simulated(DATA, SMALL, mistake))
+    assert [(c.report_texts, c.problems) for c in cases] == [(kept, []), (kept, [])]
 
 
 def test_a_component_that_the_ai_left_out_is_missing_and_not_open() -> None:

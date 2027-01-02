@@ -6,11 +6,16 @@ import com.psc.core.agentrun.internal.persistence.AiRecordStore;
 import com.psc.core.agentrun.internal.persistence.AiRecordStore.NewSuggestion;
 import com.psc.core.agentrun.internal.persistence.RunBatchStore;
 import com.psc.core.architecture.ArchitectureProposals;
+import com.psc.core.architecture.Architectures;
+import com.psc.core.assessment.AssessmentFacts;
 import com.psc.core.assessment.ScopeProposals;
 import com.psc.core.discovery.Discovery;
 import com.psc.core.evidence.EvidenceRecords;
+import com.psc.core.evidence.PlannedEvidence;
+import com.psc.core.evidence.PlannedEvidence.Planned;
 import com.psc.core.identityaccess.OboCall;
 import com.psc.core.packregistry.PackCatalogue;
+import com.psc.core.reporting.ReportDrafts;
 import com.psc.core.retrieval.Retrieval;
 import com.psc.core.review.ReviewKind;
 import com.psc.core.review.ReviewTasks;
@@ -18,6 +23,7 @@ import com.psc.core.shared.dlp.DlpRuleset;
 import com.psc.core.shared.text.Quotes;
 import com.psc.core.shared.text.VisibleText;
 import com.psc.core.shared.web.ApiException;
+import com.psc.core.testing.RequiredTests;
 import com.psc.core.transition.AiProposals;
 import com.psc.core.transition.Dimension;
 import com.psc.core.transition.EvidenceFacts;
@@ -39,7 +45,9 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.function.Function;
 import java.util.regex.Pattern;
+import java.util.stream.Collectors;
 import org.springframework.stereotype.Component;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
@@ -106,6 +114,11 @@ class Tools {
   private final ReviewTasks reviews;
   private final Discovery discovery;
   private final ArchitectureProposals architectures;
+  private final AssessmentFacts assessments;
+  private final Architectures confirmed;
+  private final PlannedEvidence planned;
+  private final RequiredTests tests;
+  private final ReportDrafts drafts;
   private final AgentRunStore store;
   private final RunBatchStore batches;
   private final AiRecordStore suggestions;
@@ -125,6 +138,11 @@ class Tools {
       ReviewTasks reviews,
       Discovery discovery,
       ArchitectureProposals architectures,
+      AssessmentFacts assessments,
+      Architectures confirmed,
+      PlannedEvidence planned,
+      RequiredTests tests,
+      ReportDrafts drafts,
       AgentRunStore store,
       RunBatchStore batches,
       AiRecordStore suggestions,
@@ -142,6 +160,11 @@ class Tools {
     this.reviews = reviews;
     this.discovery = discovery;
     this.architectures = architectures;
+    this.assessments = assessments;
+    this.confirmed = confirmed;
+    this.planned = planned;
+    this.tests = tests;
+    this.drafts = drafts;
     this.store = store;
     this.batches = batches;
     this.suggestions = suggestions;
@@ -169,6 +192,14 @@ class Tools {
       case "save_customer_facts" -> saveFact(call);
       case "propose_architecture_version" -> proposeArchitecture(call);
       case "ask_clarification" -> ask(call);
+      case "get_planning_basis" -> planningBasis(call);
+      case "get_report_basis" -> {
+        requireCurrentVersion(call);
+        yield new Result(PLATFORM, drafts.basis(call.version()), null);
+      }
+      case "submit_report_narrative" -> reportText(call);
+      case "propose_evidence_requirements" -> remarkOnEvidence(call);
+      case "create_security_test_plan" -> remarkOnTests(call);
       case "post_assistant_message" -> postMessage(call);
       case "complete_run" -> completeRun(call);
       default -> throw new IllegalStateException("not an implemented tool: " + tool);
@@ -503,7 +534,7 @@ class Tools {
   /**
    * The judgement of every testing procedure of the pinned catalogue, in its order: none left out,
    * named twice or invented, and a conclusion only if it follows from them (FR-COV-01, ADR-0025
-   * amendment 9). Other proposals may come without.
+   * amendment 9). Without a conclusion they may be missing; then each is kept as not judged.
    */
   private List<Map<String, Object>> procedures(
       Call c, String requirementId, String proposed, Collection<UUID> cited, JsonNode given) {
@@ -513,8 +544,20 @@ class Tools {
             .requirement(c.version().packVersionId(), requirementId)
             .orElseThrow(ApiException::notFound)
             .procedures();
-    if (given.isEmpty() && (!conclusion || expected.isEmpty())) {
-      return List.of();
+    if (given.isEmpty() && !conclusion) {
+      // Accounted for, too: each is named as open.
+      return expected.stream()
+          .map(p ->
+              Map.<String, Object>of(
+                  "procedureId",
+                  p.procedureId(),
+                  "result",
+                  "not_judged",
+                  "evidenceIds",
+                  List.of(),
+                  "reason",
+                  "The AI gave no answer that can be used for this procedure"))
+          .toList();
     }
     Map<String, JsonNode> said = new LinkedHashMap<>();
     for (JsonNode p : given) {
@@ -752,6 +795,155 @@ class Tools {
     data.put("outcome", outcome);
     data.put("reviewId", reviewId == null ? null : reviewId.toString());
     return new Result(PLATFORM, data, requirementId);
+  }
+
+  // ---------- Evidence and tests ----------
+
+  private static final int MAX_COMPONENTS = 500;
+
+  private Result planningBasis(Call c) {
+    String requirementId = trackedRequirement(c, c.input().path("requirementId").asString());
+    List<Planned> evidenceOf = planned.of(c.version().versionId(), requirementId);
+    Map<String, Object> data = new LinkedHashMap<>();
+    data.put(
+        "evidence",
+        evidenceOf.stream()
+            .map(e -> {
+              Map<String, Object> item = new LinkedHashMap<>();
+              item.put("definitionId", e.definitionId());
+              item.put("evidenceType", e.evidenceType());
+              item.put("targetComponentTypes", e.targetComponentTypes());
+              item.put("methods", e.methods());
+              item.put("state", e.state());
+              return item;
+            })
+            .toList());
+    data.put("tests", tests.of(c.version(), requirementId));
+    data.put(
+        "components",
+        components(c).stream()
+            .filter(x -> evidenceOf.stream().anyMatch(e -> fits(e, x)))
+            .limit(MAX_COMPONENTS)
+            .map(x -> Map.of("name", x.name(), "type", x.type()))
+            .toList());
+    // The names of components are the customer's words.
+    return new Result(UNTRUSTED, data, requirementId);
+  }
+
+  private List<Architectures.Component> components(Call c) {
+    return assessments
+        .architecture(c.version().versionId())
+        .map(confirmed::components)
+        .orElse(List.of());
+  }
+
+  /** Evidence that names no kind of component can come from any. */
+  private static boolean fits(Planned evidence, Architectures.Component component) {
+    return evidence.targetComponentTypes().isEmpty()
+        || evidence.targetComponentTypes().contains(component.type());
+  }
+
+  /** What the AI says about the planned evidence. The plan itself is changed by people only. */
+  private Result remarkOnEvidence(Call c) {
+    requireCurrentVersion(c);
+    String requirementId = trackedRequirement(c, c.input().path("requirementId").asString());
+    Map<String, Planned> plan = new LinkedHashMap<>();
+    planned.of(c.version().versionId(), requirementId).forEach(p -> plan.put(p.definitionId(), p));
+    List<Architectures.Component> known = components(c);
+    List<Map<String, Object>> items = new ArrayList<>();
+    Set<String> said = new HashSet<>();
+    for (JsonNode item : c.input().path("items")) {
+      String definitionId = item.path("definitionId").asString();
+      Planned evidenceOf = plan.get(definitionId);
+      if (evidenceOf == null || !said.add(definitionId)) {
+        throw TextChecks.rejected(
+            "EVIDENCE_NOT_PLANNED", "Only evidence of the plan, and each kind of it once");
+      }
+      List<String> names = new ArrayList<>();
+      for (JsonNode name : item.path("components")) {
+        names.add(
+            known.stream()
+                .filter(x -> x.name().equals(name.asString()) && fits(evidenceOf, x))
+                .map(Architectures.Component::name)
+                .findFirst()
+                .orElseThrow(() ->
+                    TextChecks.rejected(
+                        "COMPONENT_UNKNOWN",
+                        "Only components of the confirmed architecture that fit the evidence")));
+      }
+      text.require(item.path("reason").asString());
+      items.add(
+          Map.of(
+              "definitionId",
+              definitionId,
+              "components",
+              names,
+              "reason",
+              item.path("reason").asString()));
+    }
+    requireTogether(items);
+    UUID id = keep(c, requirementId, "evidence_plan", null, null, Map.of("items", items));
+    return new Result(PLATFORM, Map.of("suggestionId", id.toString()), requirementId);
+  }
+
+  /** As people see them, one after the other: nothing prohibited is spread over several texts. */
+  private static void requireTogether(List<Map<String, Object>> items) {
+    List<String> all = new ArrayList<>();
+    for (Map<String, Object> item : items) {
+      if (item.get("components") instanceof List<?> names) {
+        names.forEach(n -> all.add(String.valueOf(n)));
+      }
+      all.add(String.valueOf(item.get("reason")));
+    }
+    if (DlpRuleset.packaged().prohibited(String.join(" ", all))
+        || DlpRuleset.packaged().prohibited(String.join("", all))) {
+      throw TextChecks.rejected(
+          "TEXT_PROHIBITED_DATA", "The texts together contain data the DLP rules prohibit");
+    }
+  }
+
+  /** Which tests the AI would plan. It makes no plan, names no target and starts nothing. */
+  private Result remarkOnTests(Call c) {
+    requireCurrentVersion(c);
+    String requirementId = trackedRequirement(c, c.input().path("requirementId").asString());
+    Map<String, RequiredTests.RequiredTest> known =
+        tests.of(c.version(), requirementId).stream()
+            .collect(Collectors.toMap(RequiredTests.RequiredTest::testId, Function.identity()));
+    List<Map<String, Object>> chosen = new ArrayList<>();
+    for (JsonNode test : c.input().path("tests")) {
+      String testId = test.path("testId").asString();
+      RequiredTests.RequiredTest asked = known.remove(testId);
+      if (asked == null) {
+        throw TextChecks.rejected(
+            "TEST_UNKNOWN", "Only tests the pack has for the requirement, and each once");
+      }
+      text.require(test.path("reason").asString());
+      // Whether the standard asks for it and it can be done is said by Core, never by the AI.
+      chosen.add(
+          Map.of(
+              "testId", testId,
+              "reason", test.path("reason").asString(),
+              "needed", asked.needed(),
+              "available", asked.available()));
+    }
+    requireTogether(chosen);
+    UUID id = keep(c, requirementId, "test_plan", null, null, Map.of("tests", chosen));
+    return new Result(PLATFORM, Map.of("suggestionId", id.toString()), requirementId);
+  }
+
+  /** A text for the draft of the report; its numbers are put in by the reporting module. */
+  private Result reportText(Call c) {
+    requireCurrentVersion(c);
+    String written = c.input().path("text").asString();
+    text.require(written);
+    UUID id =
+        drafts.keepText(
+            c.version(),
+            c.run().id(),
+            c.input().path("results").asString(),
+            c.input().path("sectionId").asString(),
+            written);
+    return new Result(PLATFORM, Map.of("textId", id.toString()), null);
   }
 
   // ---------- Chat and customer facts ----------
@@ -1021,6 +1213,10 @@ class Tools {
       UUID evidenceVersionId,
       String definitionId,
       Map<String, Object> content) {
+    String text = json.writeValueAsString(content);
+    if (text.getBytes(StandardCharsets.UTF_8).length > MAX_TEXT_BYTES) {
+      throw TextChecks.rejected("TEXT_TOO_LONG", "The suggestion is too long");
+    }
     return suggestions.insert(
         new NewSuggestion(
             c.version().versionId(),
@@ -1029,7 +1225,7 @@ class Tools {
             kind,
             evidenceVersionId,
             definitionId,
-            json.writeValueAsString(content)));
+            text));
   }
 
   /** What the model was given: the requirement's own evidence in its current versions. */

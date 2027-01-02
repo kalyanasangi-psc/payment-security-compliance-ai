@@ -1,5 +1,5 @@
-"""Graphs the AI service runs (ADR-0003 §3). Discovery, Scoping & Applicability,
-Validation & Gaps and Verification."""
+"""Graphs the AI service runs (ADR-0003 §3). Discovery, Scoping & Applicability, Planning & Collection,
+Validation & Gaps, Verification and Reporting."""
 
 from __future__ import annotations
 
@@ -11,7 +11,7 @@ from typing import Any
 from langgraph.graph import StateGraph
 
 from psc_ai_orchestrator import ids
-from psc_ai_orchestrator.graphs import discovery, scoping, validation_gaps, verification
+from psc_ai_orchestrator.graphs import discovery, planning, reporting, scoping, validation_gaps, verification
 from psc_ai_orchestrator.graphs.common import GraphState, RunContext
 
 MAX_INPUT_EVIDENCE = 100
@@ -96,6 +96,12 @@ def _verification_input(values: Mapping[str, str]) -> dict[str, Any]:
     return {"requirementId": requirement_id, "inputEvidence": _evidence_ids(values), **truncation}
 
 
+def _no_input(values: Mapping[str, str]) -> dict[str, Any]:
+    if values:
+        raise InputError("unexpected input key")
+    return {}
+
+
 @dataclass(frozen=True, slots=True)
 class GraphSpec:
     name: str
@@ -109,6 +115,12 @@ GRAPHS: dict[tuple[str, str], GraphSpec] = {
         discovery.NAME, discovery.VERSION, discovery.build, _discovery_input
     ),
     (scoping.NAME, scoping.VERSION): GraphSpec(scoping.NAME, scoping.VERSION, scoping.build, _scoping_input),
+    (planning.NAME, planning.VERSION): GraphSpec(
+        planning.NAME, planning.VERSION, planning.build, _scoping_input
+    ),
+    (reporting.NAME, reporting.VERSION): GraphSpec(
+        reporting.NAME, reporting.VERSION, reporting.build, _no_input
+    ),
     (validation_gaps.NAME, validation_gaps.VERSION): GraphSpec(
         validation_gaps.NAME, validation_gaps.VERSION, validation_gaps.build, _validation_input
     ),

@@ -12,12 +12,16 @@ import com.psc.core.packregistry.PackCatalogue;
 import com.psc.core.packregistry.PackCatalogue.PackVersion;
 import com.psc.core.packregistry.PackCatalogue.ReportBasis;
 import com.psc.core.packregistry.PackCatalogue.ReportedRequirement;
+import com.psc.core.reporting.ReportDrafts.Basis;
+import com.psc.core.reporting.ReportDrafts.Count;
+import com.psc.core.reporting.ReportDrafts.Gap;
 import com.psc.core.reporting.internal.ReportContent.Column;
 import com.psc.core.reporting.internal.ReportContent.Field;
 import com.psc.core.reporting.internal.ReportContent.Item;
 import com.psc.core.reporting.internal.ReportContent.Section;
 import com.psc.core.reporting.internal.ReportContent.Table;
 import com.psc.core.reporting.internal.ReportTemplate.Part;
+import com.psc.core.reporting.internal.ReportTemplate.Source;
 import com.psc.core.shared.dlp.DlpRuleset;
 import com.psc.core.shared.security.TenantContextHolder;
 import com.psc.core.shared.text.VisibleText;
@@ -42,6 +46,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.stream.Collector;
@@ -60,6 +65,16 @@ class ReportBuilder {
 
   /** What a name is replaced with when it makes a claim no report may make (G13). */
   static final String NAME_WITHHELD = "[Name not shown: it contains wording a report must not use]";
+
+  /** No section of a pack is called so. */
+  static final String AI_SECTION = "platform.ai-text";
+
+  static final String AI_WROTE_IT =
+      "An AI wrote the following text about the numbers and gaps of this report. Each number was put"
+          + " in from the recorded results, with its meaning in brackets; the AI chose where it"
+          + " stands. The text itself is no result; what counts are the sections after it.";
+
+  private static final int MAX_GAPS = 100;
 
   private static final DateTimeFormatter TIME =
       DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm 'UTC'", Locale.ROOT);
@@ -140,8 +155,16 @@ class ReportBuilder {
     return ReportTemplate.choose(type, catalogue.reportBasis(packVersionId).templates());
   }
 
-  ReportContent build(VersionContext version, ReportTemplate template, OffsetDateTime now) {
+  /**
+   * @param written what an AI wrote about exactly these results; shown in reports that have a
+   *     summary, before it and marked
+   */
+  ReportContent build(
+      VersionContext version, ReportTemplate template, OffsetDateTime now, List<String> written) {
     Data d = read(version);
+    List<Section> sections = new ArrayList<>();
+    byAnAi(template, written).ifPresent(sections::add);
+    template.parts().forEach(p -> sections.add(section(p, d)));
     ReportContent made =
         new ReportContent(
             "1.0",
@@ -150,13 +173,87 @@ class ReportBuilder {
             template.templateId(),
             now.toInstant().toString(),
             about(d, now),
-            template.parts().stream().map(p -> section(p, d)).toList(),
+            sections,
             limitations(d));
     // The fixed texts are known only now: the parts above add to them.
     Set<String> fixed = d.fixed().stream().map(ReportBuilder::visible).collect(Collectors.toSet());
     ReportContent content = shown(made, fixed);
     requireWording(content, fixed);
     return content;
+  }
+
+  private Optional<Section> byAnAi(ReportTemplate template, List<String> written) {
+    // Checked when it was written. One that the rules of today refuse stops no report.
+    List<String> texts = written.stream().filter(t -> guardrails.freeText(t).isEmpty()).toList();
+    boolean summary =
+        template.parts().stream()
+            .anyMatch(
+                p -> p.source() == Source.GAP_SUMMARY || p.source() == Source.MANAGEMENT_SUMMARY);
+    if (texts.isEmpty() || !summary) {
+      return Optional.empty();
+    }
+    List<String> notes = new ArrayList<>();
+    notes.add(AI_WROTE_IT);
+    texts.forEach(t -> notes.add(written("ai", t)));
+    return Optional.of(
+        new Section(AI_SECTION, "Written by an AI", notes, List.of(), null, List.of()));
+  }
+
+  /** What an AI may write about: numbers and gaps as the report shows them. */
+  Basis basis(VersionContext version) {
+    String about = fingerprint(version);
+    Data d = read(version);
+    List<Count> counts = new ArrayList<>();
+    counts.add(new Count("requirements", "Requirements in all", d.statuses().size()));
+    counts.add(
+        new Count("apply", "Apply", d.statuses().stream().filter(ReportBuilder::applies).count()));
+    counts.add(new Count("do_not_apply", "Do not apply", applicability(d, "not_applicable")));
+    Map<String, Long> results = new LinkedHashMap<>();
+    d.statuses().forEach(s -> results.merge(Words.result(s), 1L, Long::sum));
+    results.forEach((result, n) -> counts.add(new Count(slug("result", result), result, n)));
+    Map<GapClass, Integer> gaps = gaps(d);
+    counts.add(new Count("gaps", "Gaps", gaps.values().stream().mapToInt(Integer::intValue).sum()));
+    gaps.forEach(
+        (gap, n) -> counts.add(new Count("gap_" + gap.code(), "Gaps: " + Words.of(gap.code()), n)));
+    counts.add(
+        new Count(
+            "open_measures",
+            "Open measures",
+            d.measures().stream().filter(m -> !closed(m)).count()));
+    counts.add(
+        new Count(
+            "gaps_without_measure",
+            "Gaps without a measure",
+            d.statuses().stream()
+                .filter(s -> GapClass.of(s).isPresent() && measure(d, id(s)) == null)
+                .count()));
+    List<Gap> named =
+        d.statuses().stream()
+            .filter(s -> GapClass.of(s).isPresent())
+            .limit(MAX_GAPS)
+            .map(s -> {
+              Reported m = measure(d, id(s));
+              return new Gap(
+                  id(s),
+                  title(d, id(s)),
+                  Boolean.TRUE.equals(s.get("critical")),
+                  Words.of(GapClass.of(s).orElseThrow().code()),
+                  m == null ? null : Words.of(m.status()));
+            })
+            .toList();
+    if (!about.equals(fingerprint(version))) {
+      throw ReportDraftsService.changed();
+    }
+    return new Basis(
+        about,
+        counts,
+        named,
+        d.statuses().stream().filter(s -> GapClass.of(s).isPresent()).count() > named.size());
+  }
+
+  private static String slug(String before, String label) {
+    String name = before + "_" + label.toLowerCase(Locale.ROOT).replaceAll("[^a-z0-9]+", "_");
+    return name.substring(0, Math.min(name.length(), 64));
   }
 
   private Data read(VersionContext version) {

@@ -2,6 +2,7 @@ package com.psc.core.assessment.internal;
 
 import com.psc.core.assessment.AssessmentFacts;
 import com.psc.core.assessment.internal.persistence.AssessmentStore;
+import com.psc.core.assessment.internal.persistence.ProfileStore;
 import com.psc.core.identityaccess.AssessmentDirectory;
 import com.psc.core.packregistry.PackCatalogue;
 import com.psc.core.tenancy.ProductDirectory;
@@ -18,11 +19,23 @@ class AssessmentFactsService implements AssessmentFacts, AssessmentDirectory {
   private final AssessmentStore store;
   private final ProductDirectory products;
   private final PackCatalogue packs;
+  private final ProfileStore profiles;
 
-  AssessmentFactsService(AssessmentStore store, ProductDirectory products, PackCatalogue packs) {
+  AssessmentFactsService(
+      AssessmentStore store,
+      ProductDirectory products,
+      PackCatalogue packs,
+      ProfileStore profiles) {
     this.store = store;
     this.products = products;
     this.packs = packs;
+    this.profiles = profiles;
+  }
+
+  @Override
+  @Transactional(propagation = Propagation.MANDATORY)
+  public Optional<UUID> architecture(UUID versionId) {
+    return profiles.latest(versionId).map(ProfileStore.Profile::architectureId);
   }
 
   @Override

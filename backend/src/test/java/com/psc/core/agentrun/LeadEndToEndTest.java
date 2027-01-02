@@ -14,9 +14,12 @@ import com.psc.core.support.Faults;
 import com.psc.core.support.Fixtures;
 import com.psc.core.support.IntegrationTest;
 import com.psc.core.support.TestCa;
+import java.net.http.HttpResponse;
 import java.nio.file.Files;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Set;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.AfterEach;
@@ -30,6 +33,7 @@ import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.context.TestPropertySource;
+import tools.jackson.databind.JsonNode;
 
 /**
  * A led assessment with the real AI service, a simulated model and its checkpoints in PostgreSQL:
@@ -204,6 +208,174 @@ class LeadEndToEndTest extends IntegrationTest {
                     + " AND kind = 'finding_acceptance' AND status IN ('open', 'assigned')",
                 assessment))
         .isOne();
+  }
+
+  /**
+   * Exit criterion 10 of milestone P3: a document of an invented company, and then only decisions
+   * of people until the draft of the report is there. Nobody starts a run, takes a step that has no
+   * choice in it, asks for evidence or makes the report.
+   */
+  @Test
+  void fromADocumentToTheDraftOfTheReportPeopleOnlyDecide() throws Exception {
+    SERVICE.start("scripted", SCRIPT);
+    AssessmentWorld world =
+        new AssessmentWorld(port, Files.createTempDirectory("psc-lead-whole"), "sds-1");
+    String assessment = world.createAssessment(world.manager);
+    AgentEvidence.readable(
+        intake,
+        world.tenant.id(),
+        world.owner,
+        assessment,
+        "{\"format\":\"text\",\"units\":[{\"name\":\"a.txt\",\"format\":\"text\",\"content\":"
+            + "\"stores demo data: yes\\nmanages keys: yes\\n"
+            + "The demo key review was not performed.\"}]}",
+        "SDS-1.1",
+        "SDS-1.2");
+    // Only people name a system that belongs to it.
+    AssessmentWorld.created(
+        world
+            .manager
+            .browser()
+            .post(
+                "/api/v1/assessments/" + assessment + "/chat/messages",
+                "{\"text\":\"" + AssessmentWorld.COMPONENT + " stores demo data: yes\"}"));
+    ok(
+        world
+            .manager
+            .browser()
+            .post("/api/v1/assessments/" + assessment + "/ai-lead", "{\"led\":true}"));
+
+    List<String> decisions = new ArrayList<>();
+    Instant deadline = Instant.now().plus(Duration.ofSeconds(240));
+    String waiting = LeadTicks.look(core, assessment);
+    while (!"final_review".equals(waiting) && Instant.now().isBefore(deadline)) {
+      if (Set.of("ai_working", "retrying", "ai_unavailable").contains(waiting)) {
+        Thread.sleep(200);
+      } else if (!decide(world, assessment, waiting, decisions)) {
+        break; // nobody can decide anything: a mistake
+      }
+      waiting = LeadTicks.look(core, assessment);
+    }
+    String story =
+        LeadTicks.state(assessment)
+            + ", "
+            + world.manager.browser().get("/api/v1/assessments/" + assessment + "/ai-lead").body()
+            + "\n"
+            + String.join("\n", decisions)
+            + "\n"
+            + runs(assessment);
+    assertThat(waiting).as(story).isEqualTo("final_review");
+
+    for (String graph :
+        List.of(
+            "discovery",
+            "scoping_applicability",
+            "planning_collection",
+            "validation_gaps",
+            "verification",
+            "reporting")) {
+      assertThat(runs(assessment)).as(story).contains(graph + " completed");
+    }
+    // Every requirement has a result that a person accepted, and its second opinion.
+    assertThat(
+            Fixtures.text(
+                "SELECT string_agg(requirement_id || ' ' || finding, ', ' ORDER BY requirement_id)"
+                    + " FROM psc.requirement_status WHERE version_id = "
+                    + VERSION,
+                assessment))
+        .as(story)
+        .isEqualTo("SDS-1.1 not_satisfied, SDS-1.2 not_satisfied");
+    assertThat(
+            Fixtures.count(
+                "SELECT count(DISTINCT requirement_id) FROM psc.verification_result"
+                    + " WHERE version_id = "
+                    + VERSION,
+                assessment))
+        .as(story)
+        .isEqualTo(2);
+    assertThat(
+            Fixtures.text(
+                "SELECT report_type || ' ' || (content::text LIKE '%Written by an AI%')"
+                    + " || ' ' || (content::text LIKE '%Gaps are recorded: 2 (Gaps).%')"
+                    + " FROM psc.report WHERE assessment_id = ?::uuid",
+                assessment))
+        .as(story)
+        .isEqualTo("compliance_gap_assessment true true");
+    assertThat(
+            Fixtures.count(
+                "SELECT count(DISTINCT part) FROM psc.report_text WHERE version_id = " + VERSION,
+                assessment))
+        .as(story)
+        .isEqualTo(3);
+  }
+
+  /** What people decide at this point; false if there is nothing. */
+  private static boolean decide(
+      AssessmentWorld world, String assessment, String waiting, List<String> decisions) {
+    String base = "/api/v1/assessments/" + assessment;
+    String state = LeadTicks.state(assessment);
+    if ("discovery".equals(waiting)) {
+      // They say whether what the AI read is right, and then that the profile is complete.
+      JsonNode facts = ok(world.manager.browser().get(base + "/facts"));
+      confirm(world, assessment, null, facts.path("environment"), decisions);
+      for (JsonNode c : facts.path("components")) {
+        confirm(world, assessment, c.path("component").asString(), c.path("facts"), decisions);
+      }
+      AssessmentWorld.move(world.manager, assessment, "profile_confirmation");
+      decisions.add("profile complete");
+      return true;
+    }
+    if ("gaps_open".equals(waiting)) {
+      AssessmentWorld.move(world.manager, assessment, "reporting");
+      decisions.add("report with open gaps");
+      return true;
+    }
+    String unconfirmed =
+        Fixtures.text(
+            "SELECT coalesce((SELECT component_ref FROM psc.scope_decision WHERE version_id = "
+                + VERSION
+                + " ORDER BY created_at DESC LIMIT 1), '-')",
+            assessment);
+    if ("conditions".equals(waiting) && "scope_review".equals(state) && !"-".equals(unconfirmed)) {
+      AssessmentWorld.created(
+          AssessmentWorld.scope(world.manager, assessment, unconfirmed, "in", "It stores data"));
+      decisions.add("in scope: " + unconfirmed);
+      return true;
+    }
+    String review =
+        Fixtures.text(
+            "SELECT coalesce((SELECT kind || ' ' || id FROM psc.review_task WHERE assessment_id ="
+                + " ?::uuid AND status IN ('open', 'assigned') ORDER BY created_at LIMIT 1), '-')",
+            assessment);
+    if (!"-".equals(review)) {
+      String kind = review.split(" ")[0];
+      HttpResponse<String> decided =
+          AssessmentWorld.decide(
+              "profile_confirmation".equals(kind) ? world.owner : world.assessor,
+              review.split(" ")[1],
+              "approve");
+      decisions.add(state + ": " + kind + " " + decided.statusCode() + " " + decided.body());
+      return decided.statusCode() == 200;
+    }
+    decisions.add(state + ": waits for " + waiting);
+    return false;
+  }
+
+  private static void confirm(
+      AssessmentWorld world,
+      String assessment,
+      String component,
+      JsonNode facts,
+      List<String> decisions) {
+    for (JsonNode f : facts) {
+      if ("to_confirm".equals(f.path("state").asString())) {
+        String fact = f.path("fact").asString();
+        Object value = f.at("/candidates/0/value").asBoolean();
+        AssessmentWorld.created(
+            AssessmentWorld.fact(world.manager, assessment, fact, component, value));
+        decisions.add("confirmed " + fact + " of " + component + ": " + value);
+      }
+    }
   }
 
   private static String runs(String assessment) {

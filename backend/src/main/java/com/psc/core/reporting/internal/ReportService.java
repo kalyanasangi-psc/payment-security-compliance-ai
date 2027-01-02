@@ -10,6 +10,7 @@ import com.psc.core.reporting.internal.persistence.ReportStore;
 import com.psc.core.reporting.internal.persistence.ReportStore.NewReport;
 import com.psc.core.reporting.internal.persistence.ReportStore.Row;
 import com.psc.core.reporting.internal.persistence.ReportStore.SignOff;
+import com.psc.core.reporting.internal.persistence.ReportTextStore;
 import com.psc.core.review.ReviewKind;
 import com.psc.core.review.ReviewOutcomes;
 import com.psc.core.review.ReviewTasks;
@@ -162,6 +163,7 @@ class ReportService implements DraftReports {
   }
 
   private final ReportStore store;
+  private final ReportTextStore texts;
   private final ReportBuilder builder;
   private final VersionLookup versions;
   private final ReviewTasks reviews;
@@ -173,6 +175,7 @@ class ReportService implements DraftReports {
 
   ReportService(
       ReportStore store,
+      ReportTextStore texts,
       ReportBuilder builder,
       VersionLookup versions,
       ReviewTasks reviews,
@@ -182,6 +185,7 @@ class ReportService implements DraftReports {
       AuditLog audit,
       JsonMapper json) {
     this.store = store;
+    this.texts = texts;
     this.builder = builder;
     this.versions = versions;
     this.reviews = reviews;
@@ -201,10 +205,22 @@ class ReportService implements DraftReports {
         .isPresent();
   }
 
+  /** The gap assessment of the present results, if there is none yet. */
+  void makeDraft(UUID assessmentId, UUID versionId) {
+    VersionContext version = visible(versions.current(assessmentId).orElse(null));
+    if (version.versionId().equals(versionId) && !exists(versionId)) {
+      create(version, ReportTemplate.Type.COMPLIANCE_GAP_ASSESSMENT.code());
+    }
+  }
+
   /** Makes a report of the current version. Returns its id. */
   Map<String, Object> create(UUID assessmentId, String reportType) {
+    return create(visible(versions.current(assessmentId).orElse(null)), reportType);
+  }
+
+  private Map<String, Object> create(VersionContext version, String reportType) {
+    UUID assessmentId = version.assessmentId();
     UUID me = TenantContextHolder.require().userId().orElseThrow(ApiException::unauthorized);
-    VersionContext version = visible(versions.current(assessmentId).orElse(null));
     ReportTemplate.Type type =
         ReportTemplate.Type.of(reportType)
             .orElseThrow(
@@ -228,7 +244,12 @@ class ReportService implements DraftReports {
       throw ApiException.conflict(
           "REPORT_UNCHANGED", "There is a report of these results already; use that one");
     }
-    ReportContent content = builder.build(version, template, OffsetDateTime.now(ZoneOffset.UTC));
+    ReportContent content =
+        builder.build(
+            version,
+            template,
+            OffsetDateTime.now(ZoneOffset.UTC),
+            texts.about(version.versionId(), before));
     if (!before.equals(builder.fingerprint(version))) {
       throw ApiException.conflict(
           "RESULTS_CHANGED", "The results changed while the report was made; try again");

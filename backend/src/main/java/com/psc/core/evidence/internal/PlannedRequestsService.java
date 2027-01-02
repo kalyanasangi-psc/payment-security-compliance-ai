@@ -29,9 +29,9 @@ class PlannedRequestsService implements PlannedRequests {
   }
 
   @Override
-  public int ask(UUID assessmentId) {
+  public int ask(UUID assessmentId, UUID versionId) {
     return requests.askForPlanned(
-        assessmentId, AT_ONCE, LocalDate.now(ZoneOffset.UTC).plusDays(DAYS));
+        assessmentId, versionId, AT_ONCE, LocalDate.now(ZoneOffset.UTC).plusDays(DAYS));
   }
 
   @Override

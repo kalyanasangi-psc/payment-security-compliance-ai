@@ -8,6 +8,7 @@ import com.psc.core.agentrun.internal.persistence.AgentRunStore.Ended;
 import com.psc.core.agentrun.internal.persistence.AgentRunStore.Run;
 import com.psc.core.agentrun.internal.persistence.RunBatchStore;
 import com.psc.core.commercial.Quota;
+import com.psc.core.reporting.ReportDrafts;
 import com.psc.core.shared.security.TenantContext;
 import com.psc.core.shared.security.TenantContextHolder;
 import com.psc.core.shared.web.ApiException;
@@ -58,6 +59,7 @@ class LedRunsService implements LedRuns {
   private final RunBatchStore batchStore;
   private final RunBatches batches;
   private final VersionLookup versions;
+  private final ReportDrafts drafts;
   private final TransactionTemplate transactions;
   private final AgentRuntime runtime;
   private final boolean off;
@@ -68,6 +70,7 @@ class LedRunsService implements LedRuns {
       RunBatchStore batchStore,
       RunBatches batches,
       VersionLookup versions,
+      ReportDrafts drafts,
       PlatformTransactionManager transactionManager,
       AgentRuntime runtime,
       @Value("${psc.agent-runtime.mode:}") String mode) {
@@ -76,6 +79,7 @@ class LedRunsService implements LedRuns {
     this.batchStore = batchStore;
     this.batches = batches;
     this.versions = versions;
+    this.drafts = drafts;
     this.transactions = new TransactionTemplate(transactionManager);
     this.runtime = runtime;
     this.off = "off".equals(mode);
@@ -139,10 +143,6 @@ class LedRunsService implements LedRuns {
         return goOn(assessmentId, run);
       }
     }
-    Optional<Outcome> paused = paused(store.failedInARow(version.versionId(), graph.code()));
-    if (paused.isPresent()) {
-      return new Next(paused.get(), null);
-    }
     int atOnce = work == Work.SECOND_OPINION ? OPINIONS_AT_ONCE : 1;
     if (active.size() >= atOnce) {
       return new Next(Outcome.WORKING, null);
@@ -150,20 +150,23 @@ class LedRunsService implements LedRuns {
     return switch (work) {
       case DISCOVERY ->
           batchStore.unread(version.versionId(), RunBatches.TRIES)
-              ? start(assessmentId, graph, null, List.of())
+              ? start(version, graph, null, List.of())
               : nothing(active);
-      case SCOPING, VALIDATION -> {
+      case SCOPING, PLANNING, VALIDATION -> {
         List<String> due = batches.due(graph, version.versionId());
         // Also without an open requirement: the same run looks at the components.
         boolean components =
             work == Work.SCOPING && batchStore.unscoped(version.versionId(), RunBatches.TRIES);
-        yield due.isEmpty() && !components
-            ? nothing(active)
-            : start(assessmentId, graph, null, due);
+        yield due.isEmpty() && !components ? nothing(active) : start(version, graph, null, due);
       }
+      case REPORTING ->
+          drafts.described(version)
+                  || batchStore.reportTries(version.versionId()) >= RunBatches.TRIES
+              ? nothing(active)
+              : start(version, graph, null, List.of());
       case SECOND_OPINION -> {
         List<String> due = batchStore.withoutOpinion(version.versionId(), RunBatches.TRIES);
-        yield due.isEmpty() ? nothing(active) : start(assessmentId, graph, due.get(0), List.of());
+        yield due.isEmpty() ? nothing(active) : start(version, graph, due.get(0), List.of());
       }
     };
   }
@@ -189,8 +192,12 @@ class LedRunsService implements LedRuns {
         : Optional.empty();
   }
 
-  private Next start(UUID assessmentId, Graph graph, String requirementId, List<String> part) {
-    return new Next(null, runs.start(assessmentId, graph.code(), requirementId, part));
+  /** Only here, where a run is due: what people finished themselves needs no further try. */
+  private Next start(VersionContext version, Graph graph, String requirementId, List<String> part) {
+    return paused(store.failedInARow(version.versionId(), graph.code()))
+        .map(why -> new Next(why, null))
+        .orElseGet(() ->
+            new Next(null, runs.start(version.assessmentId(), graph.code(), requirementId, part)));
   }
 
   private static Next nothing(List<Run> active) {
@@ -218,8 +225,10 @@ class LedRunsService implements LedRuns {
     return switch (work) {
       case DISCOVERY -> Graph.DISCOVERY;
       case SCOPING -> Graph.SCOPING_APPLICABILITY;
+      case PLANNING -> Graph.PLANNING_COLLECTION;
       case VALIDATION -> Graph.VALIDATION_GAPS;
       case SECOND_OPINION -> Graph.VERIFICATION;
+      case REPORTING -> Graph.REPORTING;
     };
   }
 }

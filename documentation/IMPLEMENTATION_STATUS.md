@@ -20,6 +20,28 @@
 | 6 | LLD, OpenAPI skeleton, internal tool contracts, security architecture, threat model (`architecture/LLD.md`, `api/openapi-core.yaml` 58 operations, `api/agent-tools.json` + `INTERNAL_TOOL_CONTRACTS.md` 41 tools, `SECURITY_ARCHITECTURE.md`, `THREAT_MODEL.md` 50 threats) | Done (draft, pending independent security review and Checkpoint B). OpenAPI valid against OAS 3.1 meta-schema (Ajv; `$dynamicRef` neutralised, schema objects compiled strictly: 127/127); 222 refs resolve; no tenant parameters; 82 tool schemas compile; all 28 P12-S60 tools covered. |
 | 7 | RTM, roadmap, estimates, risk register, release gates, dev subagent specs, approval decisions (`requirements/REQUIREMENT_TRACEABILITY_MATRIX.csv` + `.md` 2,490/2,490 statements; `planning/` ROADMAP, ESTIMATES, RISK_REGISTER, RELEASE_GATES, TEST_STRATEGY, CUSTOMER_RESPONSIBILITY_MATRIX, DEV_SUBAGENTS, APPROVAL_DECISIONS) | Done (draft). **Checkpoint B package ready. Independent security review done 2026-11-30: 27 findings (1 Critical, 8 High) all resolved in design (`review/SECURITY_REVIEW.md`): ADR-0028…0030 added, 10 ADRs revised, OpenAPI v0.2 (74 operations), 44 agent tools, FRS v0.3 (193), threat model v0.2 (58 threats); re-validated; the five verify items confirmed against AWS docs and LangGraph source (ADR revisions applied). Ready for Checkpoint B decisions.** |
 
+### P3, part 4: the draft of the report
+
+| Item | Result |
+|---|---|
+| Change | In the step "reporting" the AI writes up to three short texts (overview, gaps, next steps), then Core makes the draft of the gap assessment and goes on to the final review (FR-REP-01). The report shows the texts in a section of their own, "Written by an AI" |
+| Limits | Results, lists and numbers come from the data only. The AI writes the name of a count, Core puts the number in and refuses any other digit, any requirement without a gap and any unknown name. A text belongs to exactly the results it was written about. Without a text the draft is made all the same. The list of refused words covers English and is never complete; the meaning next to each number is the safeguard |
+| Tests | `ReportTextTest`, `LeadTest`, `test_reporting.py`; `LeadEndToEndTest` takes an invented company from a document to the report draft, people only decide |
+| Measured, simulated AI | Large invented standard: 300 of 300 requirements accounted for, NFR-AIQ-01 to 10 and 12 met, 11 in its own tests. NFR-AIQ-13: about 767,000 tokens read and 65,000 written for the customer with 300 requirements. At the list price of Opus 5.5 ($4 and $20 per million) that is about $4.40 without the model's own thinking, retries and its real length of answers. This says nothing about the quality of a real model |
+| Security review | 2 high, 4 medium, 6 low, all fixed; a second review found the fixes sound and five small points, also fixed: a wrong table name stopped the step; a text names the results it was written about and is refused when they have changed; a count stands alone and Core writes its meaning next to it; number words, "all", "none" and judgements such as "satisfied" or "compliant" are refused; the finished text is checked again before it is stored |
+| Going live | V52 only adds a table |
+| Codex | Three reviews of the whole of P3 on 2027-01-02. Second one: 2 serious, 2 medium, all fixed (evidence asked for per requirement; requests and the draft only for the version that is led; older opinions of the AI named as such; nothing called "none" that could not be loaded). Third one: 1 serious, 2 medium, all fixed (every kind of evidence is asked for where a requirement takes several; two never work on one assessment when a colleague takes over; what people finished themselves goes on after failed runs). Eight of ten criteria fulfilled; the two others are explained in the pilot plan (P3-5, P3-10) |
+
+### P3, part 3: planning, differing answers, how a result came about
+
+| Item | Result |
+|---|---|
+| Change | New step of the AI (`planning_collection`): for each requirement that is not "not applicable" it says which components the planned evidence can come from and which tests of the standard it would run. The same question answered with yes and with no in different evidence is named in the overview. Each requirement shows in one place how its result came about: evidence, the AI, the fixed rules, second opinion, the person's decision (FR-VER-03) |
+| Limits | The AI's remarks change no plan, ask nobody and start no test. It can name only what the standard and the confirmed architecture contain. Only yes and no answers are compared |
+| Tests | `PlanningToolsTest`, `test_planning.py`, `LookAgainTest`, `Ai.test.tsx`, measurement of the test planning on the AI's own proposals |
+| Security review | 1 high, 2 medium, 6 low. Fixed: the database accepts a part of the standard for a planning run; a requirement's page opens also when its standard is withdrawn; the rules are shown as of today and not for closed versions; every differing question is named; each suggested test says whether the standard asks for it; texts are checked together; size limits; only readers of evidence see what the rules say of it. Left in B13: remarks are not marked as outdated after the architecture changes |
+| Going live | The earlier program runs with V51, which only allows more |
+
 ### P3, part 2: the AI leads an assessment
 
 | Item | Result |

@@ -108,6 +108,30 @@ public class RunBatchStore {
   }
 
   /**
+   * The same for the evidence plan: a run that saw a requirement says so, also without a remark.
+   */
+  public List<Progress> planning(UUID versionId) {
+    return progress(
+        versionId,
+        "planning_collection",
+        "SELECT NULL::timestamptz",
+        SAID + " AND t.tool = 'propose_evidence_requirements')");
+  }
+
+  /** How often the AI was started to write about the results since one last changed. */
+  public int reportTries(UUID versionId) {
+    return jdbc.sql(
+            "SELECT count(*) FROM agent_run r WHERE r.version_id = :v AND r.graph = 'reporting'"
+                + " AND r.created_at > coalesce((SELECT max(h.created_at) FROM"
+                + " requirement_status_history h"
+                + " WHERE h.tenant_id = r.tenant_id AND h.version_id = r.version_id), '-infinity')"
+                + LOOKED)
+        .param("v", versionId)
+        .query(Integer.class)
+        .single();
+  }
+
+  /**
    * Requirements whose latest result is a conclusion of the AI without a second opinion, apart from
    * those that two runs already tried to give one, and those that one is running for.
    */
