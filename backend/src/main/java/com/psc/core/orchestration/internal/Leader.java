@@ -5,6 +5,7 @@ import com.psc.core.orchestration.internal.persistence.LeadStore;
 import com.psc.core.orchestration.internal.persistence.LeadStore.Claim;
 import com.psc.core.shared.web.ApiException;
 import java.time.Duration;
+import java.util.NoSuchElementException;
 import java.util.Optional;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -14,6 +15,7 @@ import org.springframework.stereotype.Component;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.TransactionException;
 import org.springframework.transaction.support.TransactionTemplate;
+import tools.jackson.core.JacksonException;
 
 /**
  * Looks at the led assessments that are due, whoever waited longest first. Several Core instances
@@ -79,7 +81,13 @@ class Leader {
   private Wait look(Claim claim) {
     try {
       return steps.next(claim.versionId());
-    } catch (ApiException | DataAccessException | TransactionException | IllegalStateException e) {
+    } catch (ApiException
+        | DataAccessException
+        | TransactionException
+        | IllegalStateException
+        | IllegalArgumentException
+        | NoSuchElementException
+        | JacksonException e) {
       // One assessment that cannot go on stops no other. No text: it could quote content.
       LOG.warn(
           "A led assessment could not go on: {}",

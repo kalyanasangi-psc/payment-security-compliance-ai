@@ -59,7 +59,7 @@ class PersonInAbsenceAdapter implements PersonInAbsence {
             person.tenantId(), () -> transactions.execute(s -> present(person)));
     return Optional.of(
         context
-            .map(c -> TenantContextHolder.callAs(c, work))
+            .map(c -> TenantContextHolder.callForAbsent(c, work))
             .orElseGet(() -> TenantContextHolder.callInTenant(person.tenantId(), notAllowed)));
   }
 
