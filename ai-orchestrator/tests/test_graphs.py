@@ -10,6 +10,7 @@ import pytest
 from support.harness import Harness
 from support.world import World, build_world
 
+from psc_ai_orchestrator.gateway.types import GatewayError
 from psc_ai_orchestrator.graphs.common import Limits, check_state
 from psc_ai_orchestrator.runtime.runs import RunRefusedError
 
@@ -277,5 +278,28 @@ def test_verification_is_bound_to_its_subject_and_rules_override_an_agree(world:
         assert result["requirementId"] == "SDS-1.5" and result["outcome"] == "disagree"
         with pytest.raises(RunRefusedError):
             harness.start(world.a, "verification")  # no subject
+    finally:
+        harness.close()
+
+
+@pytest.mark.parametrize(
+    ("code", "said"), [("SPENDING_LIMIT", "spending_limit"), ("MODEL_UNAVAILABLE", "model_unavailable")]
+)
+def test_a_run_without_money_or_model_says_so_and_judges_nothing_more(
+    world: World, monkeypatch: pytest.MonkeyPatch, code: str, said: str
+) -> None:
+    harness = Harness(world)
+    try:
+
+        def refuse(*_: Any, **__: Any) -> Any:
+            raise GatewayError(code)
+
+        monkeypatch.setattr(harness.gateway, "complete", refuse)
+        run, handle = harness.start(world.a, "validation_gaps", _evidence(world))
+        ended = world.core.runs[run.thread_id]
+        assert handle.status == ended.status == "failed"
+        assert ended.stopped_by == said
+        # What the run did not reach is not handed to a person as if the AI had failed on it.
+        assert _calls(world, run.thread_id, "request_human_review") == []
     finally:
         harness.close()

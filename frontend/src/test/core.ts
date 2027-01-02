@@ -170,6 +170,17 @@ export function progress(state: string, ...nextSteps: object[]) {
   return { json: { state, cancellable: true, nextSteps, results: RESULTS, unreadEvidence: [] } };
 }
 export const step = (to: string, ...blocking: object[]) => ({ to, completion: to === "approved_readiness", blocking });
+/** Not led by the AI, as every assessment begins. */
+export const LEAD = {
+  available: true,
+  led: false,
+  ledByMe: false,
+  since: null,
+  waiting: null,
+  waitingStep: null,
+  messages: [],
+  progress: { total: 3, judged: 1, leftToPerson: 1, waiting: 1, undetermined: 0, notApplicable: 0, forPerson: [{ requirementId: "SDS-1.2", reason: "ai_asked" }], withoutOpinion: [] },
+};
 export const LISTS = {
   "GET /organizations": { json: { items: [{ organizationId: ORG, name: "Europe" }], nextCursor: null } },
   "GET /organizations?limit=200": { json: { items: [{ organizationId: ORG, name: "Europe" }], nextCursor: null } },
@@ -206,6 +217,7 @@ export const LISTS = {
   "GET /assessments/a-1/requirements/SDS-1.2/evidence": { json: { definitions: [], items: [] } },
   "GET /assessments/a-1/assessor-notes?requirementId=SDS-1.2": { json: { items: [], nextCursor: null } },
   "GET /ai-status": { json: { mode: "off" } },
+  "GET /assessments/a-1/ai-lead": { json: LEAD },
   "GET /assessments/a-1/requirements/SDS-1.2/ai-results": { json: { items: [] } },
   "GET /reviews": { json: { items: [], nextCursor: null } },
   "GET /me/webauthn/credentials": { json: [PASSKEY] },

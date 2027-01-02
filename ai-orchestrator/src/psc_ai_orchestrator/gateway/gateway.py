@@ -226,7 +226,8 @@ class Gateway:
             _LOG.error("no model call without the spending file: %s", type(e).__name__)
             reserved = None
         if reserved is None:
-            raise GatewayError("BUDGET_EXCEEDED")
+            full = self._ledger.run_full(request.thread_id, tokens)
+            raise GatewayError("BUDGET_EXCEEDED" if full else "SPENDING_LIMIT")
         return reserved
 
     @staticmethod

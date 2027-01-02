@@ -21,7 +21,7 @@ from collections import OrderedDict
 from collections.abc import Callable, Mapping
 from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass, field
-from typing import Any, Protocol
+from typing import Any, Literal, Protocol
 
 from cryptography.hazmat.primitives.asymmetric.ec import EllipticCurvePublicKey
 from langchain_core.runnables import RunnableConfig
@@ -47,6 +47,11 @@ from psc_ai_orchestrator.tokens import OboToken, TokenError, TokenStore
 
 _LOG = logging.getLogger(__name__)
 MAX_DECISION_ENTRIES = 16
+# What ends a run without a word about its requirements.
+_STOPPED_BY: dict[str, Literal["spending_limit", "model_unavailable"]] = {
+    "SPENDING_LIMIT": "spending_limit",
+    "MODEL_UNAVAILABLE": "model_unavailable",
+}
 MAX_ENDED = 256
 MAX_FUTURE_IAT = 60  # seconds of clock skew tolerated for a token's iat
 # The OBO token lifetime plus the skew margin: no start for the thread can carry a valid token later.
@@ -534,7 +539,7 @@ class RunManager:
             elif e.kind == "failed_reported":
                 self._finish(handle, execution, "failed", e.code, close=True)
             else:
-                self._report(handle, execution, "failed", f"complete|failed|{segment}")
+                self._report(handle, execution, "failed", f"complete|failed|{segment}", e.code)
                 self._finish(handle, execution, "failed", e.code, close=True)
         except RunNotActiveError as e:
             # Core says the run is not active for this segment (or this execution was stopped or
@@ -550,7 +555,7 @@ class RunManager:
             if e.status == 401:
                 self._finish(handle, execution, "awaiting_resume", "TOKEN_REFUSED", close=False)
             else:
-                self._report(handle, execution, "failed", f"complete|failed|{segment}")
+                self._report(handle, execution, "failed", f"complete|failed|{segment}", e.code)
                 self._finish(handle, execution, "failed", e.code, close=True)
         except CoreUnavailableError:
             self._finish(handle, execution, "awaiting_resume", "CORE_UNAVAILABLE", close=False)
@@ -559,7 +564,9 @@ class RunManager:
             self._report(handle, execution, "failed", f"complete|failed|{segment}")
             self._finish(handle, execution, "failed", "INTERNAL_ERROR", close=True)
 
-    def _report(self, handle: RunHandle, execution: Execution, outcome: str, step: str) -> None:
+    def _report(
+        self, handle: RunHandle, execution: Execution, outcome: str, step: str, code: str = ""
+    ) -> None:
         """Best effort ``complete_run`` when the graph could not end the segment itself. The
         unescalated requirements come from the last checkpoint, so none is lost at a limit."""
         unreviewed: list[str] = []
@@ -573,7 +580,11 @@ class RunManager:
             self._tools.call(
                 handle.thread_id,
                 "complete_run",
-                CompleteRunInput(outcome=outcome, unreviewedRequirements=unreviewed or None),  # type: ignore[arg-type]
+                CompleteRunInput(
+                    outcome=outcome,  # type: ignore[arg-type]
+                    unreviewedRequirements=unreviewed or None,
+                    stoppedBy=_STOPPED_BY.get(code) if outcome == "failed" else None,
+                ),
                 RunCompleted,
                 step=step,
                 segment=execution.segment,

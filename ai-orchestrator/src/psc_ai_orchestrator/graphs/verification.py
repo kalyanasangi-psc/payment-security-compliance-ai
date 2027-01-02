@@ -33,7 +33,7 @@ from psc_ai_orchestrator.core.models import (
     VerificationRecorded,
 )
 from psc_ai_orchestrator.gateway.schemas import VerificationReview
-from psc_ai_orchestrator.gateway.types import Data, GatewayError, Instruction
+from psc_ai_orchestrator.gateway.types import ENDS_RUN, Data, GatewayError, Instruction
 from psc_ai_orchestrator.graphs.common import (
     GraphState,
     RunContext,
@@ -163,7 +163,7 @@ def verify(state: GraphState, runtime: Runtime[RunContext]) -> dict[str, Any]:
                 last_error = {"code": e.code, "at": requirement_id}
                 outcome, reasons = "insufficient", REASONS["unread"]
             except GatewayError as e:
-                if e.code in ("BUDGET_EXCEEDED", "MODEL_UNAVAILABLE"):
+                if e.code in ENDS_RUN:
                     raise RunStoppedError("failed", e.code) from None
                 last_error = {"code": e.code, "at": requirement_id}
                 outcome, reasons = "insufficient", REASONS["model"]

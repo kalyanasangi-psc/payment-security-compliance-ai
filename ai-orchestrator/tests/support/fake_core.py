@@ -380,6 +380,7 @@ class Run:
     calls: int = 0
     subject_requirement_id: str | None = None
     unreviewed: list[str] = field(default_factory=list)
+    stopped_by: str | None = None
 
 
 @dataclass
@@ -1524,6 +1525,7 @@ class FakeCore:
                 raise FakeCoreError(403, "RUN_NOT_ACTIVE", "run_not_running")
             run.status = a["outcome"]
             run.unreviewed = list(a.get("unreviewedRequirements", []))
+            run.stopped_by = a.get("stoppedBy")
             return PLATFORM, {"runStatus": a["outcome"], "nextState": version.lifecycle_state}
         raise AssertionError(f"not an implemented tool: {tool}")
 

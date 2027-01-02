@@ -51,6 +51,7 @@ class SchedulerSeparationTest {
 
   private static final String DEFAULT = SchedulingConfig.DEFAULT;
   private static final String AGENT_RUN = "agentRunScheduler";
+  private static final String LEAD = "leadScheduler";
   private static final String AUDIT_BATCH = "auditBatchScheduler";
   private static final String ROLE_GUARD_SCHEDULER = "roleGuardScheduler";
   private static final String EVENTS = "eventScheduler";
@@ -108,6 +109,9 @@ class SchedulerSeparationTest {
   private static final String STATEMENTS =
       "com.psc.core.commercial.internal.StatementCloser.announce";
 
+  /** Assessments Core leads (V50); it waits for the AI service. */
+  private static final String AI_LEAD = "com.psc.core.orchestration.internal.Leader.run";
+
   private static final Map<String, String> DEFAULT_JOBS =
       Map.ofEntries(
           Map.entry(HOUSEKEEPING, DEFAULT),
@@ -119,6 +123,7 @@ class SchedulerSeparationTest {
           Map.entry(TEST_JOBS, DEFAULT),
           Map.entry(ROLE_GUARD, ROLE_GUARD_SCHEDULER),
           Map.entry(AGENT_RUN_EXPIRY, AGENT_RUN),
+          Map.entry(AI_LEAD, LEAD),
           Map.entry(OUTBOX_RELAY, EVENTS),
           Map.entry(EVENT_PURGE, EVENTS),
           Map.entry(EVENT_BACKLOG, EVENTS),
@@ -194,7 +199,7 @@ class SchedulerSeparationTest {
     @Test
     void unnamedJobsRunOnTheDefaultPoolAndAgentRunExpiryOnItsOwn() throws Exception {
       assertThat(context.getBeansOfType(TaskScheduler.class).keySet())
-          .containsExactlyInAnyOrder(DEFAULT, AGENT_RUN, ROLE_GUARD_SCHEDULER, EVENTS);
+          .containsExactlyInAnyOrder(DEFAULT, AGENT_RUN, LEAD, ROLE_GUARD_SCHEDULER, EVENTS);
       assertThat(routing(context)).isEqualTo(DEFAULT_JOBS);
       assertThat(scheduler(context, DEFAULT).getPoolSize()).isEqualTo(SchedulingConfig.POOL_SIZE);
       // The schedulers (also Executors) leave Boot's application task executor in place.
@@ -246,7 +251,8 @@ class SchedulerSeparationTest {
     @Test
     void batchingKeepsItsOwnSchedulerAndUnnamedJobsStayOnTheDefault() throws Exception {
       assertThat(context.getBeansOfType(TaskScheduler.class).keySet())
-          .containsExactlyInAnyOrder(DEFAULT, AGENT_RUN, AUDIT_BATCH, ROLE_GUARD_SCHEDULER, EVENTS);
+          .containsExactlyInAnyOrder(
+              DEFAULT, AGENT_RUN, LEAD, AUDIT_BATCH, ROLE_GUARD_SCHEDULER, EVENTS);
       Map<String, String> expected = new HashMap<>(DEFAULT_JOBS);
       expected.put(AUDIT_BATCH_JOB, AUDIT_BATCH);
       assertThat(routing(context)).isEqualTo(expected);

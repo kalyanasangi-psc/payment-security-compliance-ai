@@ -355,6 +355,9 @@ public enum Action {
       Access.ROLES,
       Set.of(COMPLIANCE_MANAGER, SECURITY_MANAGER, PRODUCT_OWNER, INTERNAL_ASSESSOR),
       false),
+  // P3: whoever has Core lead an assessment needs every right Core then uses (PersonInAbsence).
+  GET_AI_LEAD("getAiLead", Access.ROLES, Roles.RESULT_READERS, false),
+  SET_AI_LEAD("setAiLead", Access.ROLES, Set.of(COMPLIANCE_MANAGER), false),
   GET_AGENT_RUN("getAgentRun", Access.ROLES, Roles.TENANT, false),
   // M4: what the AI suggested (ADR-0018 amendment). Whoever may take over a suggestion may also
   // set it aside; the agent-run module checks that per kind.

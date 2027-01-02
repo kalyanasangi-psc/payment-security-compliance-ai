@@ -72,6 +72,10 @@ class BudgetLedger:
             if self._spend is not None and reserved.spend is not None:
                 self._spend.settle(reserved.spend, tokens, micros)
 
+    def run_full(self, thread_id: str, tokens: int) -> bool:
+        """Whether the run's own budget has no room, rather than the assessment's or the month's."""
+        return self.used(thread_id) + tokens > self._budgets.per_run_tokens
+
     def used(self, thread_id: str) -> int:
         with self._lock:
             return self._runs.get(thread_id, 0)

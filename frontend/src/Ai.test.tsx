@@ -1,7 +1,7 @@
 import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { forgetSession } from "./api/client";
-import { ORG, REQUIREMENT } from "./test/core";
+import { LEAD, ORG, REQUIREMENT } from "./test/core";
 import { accessible, click, core, fill, open } from "./test/page";
 
 const BASE = `/organizations/${ORG}/assessments/a-1`;
@@ -398,5 +398,72 @@ describe("a review of an AI result", () => {
     expect(panel.textContent).toContain("All keys were reviewed. (page 2)");
     expect(screen.getByRole("link", { name: "See the requirement" })).toBeTruthy();
     await accessible();
+  });
+});
+
+describe("the AI leads", () => {
+  const LEADS = "/assessments/a-1/ai-lead";
+  const led = (changes: object = {}) => ({
+    [`GET ${LEADS}`]: { json: { ...LEAD, led: true, ledByMe: true, since: "2027-01-02T10:00:00Z", waiting: "ai_working", ...changes } },
+  });
+  const section = async () => within(await screen.findByRole("region", { name: "Let the AI lead" }));
+
+  it("only after a compliance manager switched it on, and until they switch it off", async () => {
+    const calls = core("compliance_manager", { ...on(), ...runs(), [`POST ${LEADS}`]: { json: LEAD } });
+    open(`${BASE}/ai`);
+    const lead = await section();
+    expect(await lead.findByText("Off.")).toBeTruthy();
+    expect(lead.getByText(/you cannot accept its results yourself/)).toBeTruthy();
+    Object.assign(calls.routes, led());
+    click("Switch on");
+    expect(await lead.findByText("The AI is working. Nothing to do for you.")).toBeTruthy();
+    expect(lead.queryByRole("button", { name: "Switch on" })).toBeNull();
+    await accessible();
+    Object.assign(calls.routes, { [`GET ${LEADS}`]: { json: LEAD } });
+    click("Switch off");
+    expect(await lead.findByText("Off.")).toBeTruthy();
+    expect(calls.posts(LEADS).map((c) => c.body)).toEqual([{ led: true }, { led: false }]);
+  });
+
+  it("names what has no second opinion, and why something is left to a person", async () => {
+    const progress = { ...LEAD.progress, withoutOpinion: ["SDS-1.1"] };
+    core("compliance_manager", { ...on(), ...runs(), ...led({ waiting: "money_limit", progress }) });
+    open(`${BASE}/ai`);
+    const lead = await section();
+    expect(await lead.findByText(/The money for the AI is used up/)).toBeTruthy();
+    expect(lead.getByText("Without a second opinion (1)")).toBeTruthy();
+    expect(lead.getByText(/the AI found that a person has to judge it/)).toBeTruthy();
+  });
+
+  it("says what it waits for, as text, and where to go on", async () => {
+    core("compliance_manager", { ...on(), ...runs(), ...led({ waiting: "conditions", waitingStep: "scope_review", messages: [HOSTILE] }) });
+    open(`${BASE}/ai`);
+    const lead = await section();
+    expect(await lead.findByText(HOSTILE)).toBeTruthy();
+    expect(lead.getByRole("link", { name: "Go to the overview" }).getAttribute("href")).toBe(BASE);
+  });
+
+  it("accounts for every requirement and names those left to a person", async () => {
+    core("compliance_manager", { ...on(), ...runs(), ...led({ waiting: "unassessed" }) });
+    open(`${BASE}/ai`);
+    const lead = await section();
+    expect(await lead.findByText("All together")).toBeTruthy();
+    expect(lead.getByRole("link", { name: "SDS-1.2", hidden: true }).getAttribute("href")).toBe(`${BASE}/requirements/SDS-1.2`);
+  });
+
+  it("is taken over from a colleague, not switched on a second time", async () => {
+    core("compliance_manager", { ...on(), ...runs(), ...led({ ledByMe: false, waiting: "rights_missing" }) });
+    open(`${BASE}/ai`);
+    const lead = await section();
+    expect(await lead.findByRole("button", { name: "Take over in my name" })).toBeTruthy();
+    expect(lead.getByText(/may no longer do these steps/)).toBeTruthy();
+  });
+
+  it("offers others nothing to press", async () => {
+    core("readonly_auditor", { ...on(), ...runs(), ...led({ ledByMe: false }) });
+    open(`${BASE}/ai`);
+    const lead = await section();
+    expect(await lead.findByText("On")).toBeTruthy();
+    expect(lead.queryByRole("button")).toBeNull();
   });
 });

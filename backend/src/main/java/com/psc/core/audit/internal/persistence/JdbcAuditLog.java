@@ -98,8 +98,15 @@ class JdbcAuditLog implements AuditLog {
         .param("st", subjectType)
         .param("si", subjectId == null ? null : DlpRuleset.packaged().storableDetail(subjectId))
         .param("c", CorrelationId.current())
-        .param("d", toJson(details))
+        .param("d", toJson(TenantContextHolder.forAbsent() ? led(details) : details))
         .update();
+  }
+
+  /** What Core did in the name of a person is never shown as done by them (ADR-0025 am. 9). */
+  private static Map<String, String> led(Map<String, String> details) {
+    Map<String, String> marked = new TreeMap<>(details);
+    marked.put("led", "true");
+    return marked;
   }
 
   private static String bounded(String value) {

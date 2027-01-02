@@ -195,7 +195,8 @@ class SchemaGuardTest extends IntegrationTest {
   /**
    * psc_app updates agent runs through a fixed column set; since V20 that includes only the segment
    * acknowledgement (checked by the trigger), never the lost-segment columns; since V30 also the
-   * number of reported model calls, which only grows.
+   * number of reported model calls, which only grows; since V50 why a failed run ended, if that
+   * says nothing about its requirements.
    */
   @Test
   void appRoleUpdatesAgentRunsOnlyThroughKnownColumns() throws Exception {
@@ -212,7 +213,7 @@ class SchemaGuardTest extends IntegrationTest {
       assertThat(rs.getString(1))
           .isEqualTo(
               "call_reports,ended_at,row_version,segment_acknowledged_at,segment_ends_at,segment_no,"
-                  + "segment_started_at,status,tool_calls,unreviewed_requirements");
+                  + "segment_started_at,status,stopped_by,tool_calls,unreviewed_requirements");
     }
   }
 
@@ -454,6 +455,10 @@ class SchemaGuardTest extends IntegrationTest {
             // Security tests (V38): the same, and the numbers of jobs that were stopped.
             "claim_test_job",
             "test_job_tenant",
+            // Assessments Core leads (V50): a version id with its lease, and for the holder of the
+            // lease the tenant and the person who switched it on.
+            "claim_led_assessment",
+            "led_assessment_person",
             "withdrawn_test_jobs",
             "expire_test_jobs",
             "owe_upload_cleanup",

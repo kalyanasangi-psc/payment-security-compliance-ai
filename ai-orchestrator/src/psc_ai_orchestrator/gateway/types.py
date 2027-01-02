@@ -95,8 +95,13 @@ class GatewayStoppedError(Exception):
     amendment 2): not a model failure, so never a :class:`GatewayError` a graph would fall back on."""
 
 
+# No further call of this run can succeed: no room in its budget, no money, or no provider.
+ENDS_RUN = frozenset({"BUDGET_EXCEEDED", "SPENDING_LIMIT", "MODEL_UNAVAILABLE"})
+
+
 class GatewayError(Exception):
-    """A stable code: OUTPUT_INVALID, BUDGET_EXCEEDED, DLP_REFUSED, MODEL_REFUSED, MODEL_UNAVAILABLE."""
+    """A stable code: OUTPUT_INVALID, BUDGET_EXCEEDED (of the run), SPENDING_LIMIT (of the assessment or the
+    month), DLP_REFUSED, MODEL_REFUSED, MODEL_UNAVAILABLE."""
 
     def __init__(self, code: str) -> None:
         super().__init__(code)

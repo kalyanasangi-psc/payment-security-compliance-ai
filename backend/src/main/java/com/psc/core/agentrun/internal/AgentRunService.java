@@ -165,6 +165,15 @@ class AgentRunService {
 
   @Transactional(propagation = Propagation.MANDATORY)
   Accepted start(UUID assessmentId, String graphCode, String requirementId) {
+    return start(assessmentId, graphCode, requirementId, null);
+  }
+
+  /**
+   * As above with the part of the standard Core chose in an assessment it leads; null: a person
+   * starts the run, and it takes in what is next.
+   */
+  @Transactional(propagation = Propagation.MANDATORY)
+  Accepted start(UUID assessmentId, String graphCode, String requirementId, List<String> chosen) {
     TenantContext context = TenantContextHolder.require();
     UUID me = context.userId().orElseThrow(ApiException::unauthorized);
     UUID membership = context.membershipId().orElseThrow(ApiException::unauthorized);
@@ -200,7 +209,7 @@ class AgentRunService {
             requirementId,
             me,
             membership));
-    List<String> batch = batches.next(graph, version.versionId());
+    List<String> batch = chosen == null ? batches.next(graph, version.versionId()) : chosen;
     if (!batch.isEmpty()) {
       batchStore.insert(runId, version.versionId(), batch);
     }

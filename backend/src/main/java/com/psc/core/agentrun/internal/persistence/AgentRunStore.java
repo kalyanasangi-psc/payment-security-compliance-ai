@@ -6,6 +6,7 @@ import com.psc.core.shared.security.TenantContextHolder;
 import com.psc.core.shared.web.ApiException;
 import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.time.Duration;
 import java.time.OffsetDateTime;
 import java.util.Collection;
 import java.util.List;
@@ -143,6 +144,71 @@ public class AgentRunStore {
         .param("n", limit)
         .query((rs, n) -> run(rs))
         .list();
+  }
+
+  /** The running and interrupted runs of one graph, oldest first. */
+  public List<Run> active(UUID versionId, String graph) {
+    return jdbc.sql(
+            COLUMNS
+                + " WHERE version_id = :v AND graph = :g AND status IN ('running', 'interrupted')"
+                + " ORDER BY created_at, id")
+        .param("v", versionId)
+        .param("g", graph)
+        .query((rs, n) -> run(rs))
+        .list();
+  }
+
+  /**
+   * A run that ended without a word about its requirements.
+   *
+   * @param why {@code spending_limit} or {@code model_unavailable}
+   * @param said the AI service said so; otherwise it never took the run up
+   */
+  public record Ended(String why, boolean said, Duration ago) {}
+
+  /**
+   * The latest runs of this kind as far as they all ended so, newest first, since Core leads the
+   * version. Empty when the latest did its work or is going on.
+   */
+  public List<Ended> failedInARow(UUID versionId, String graph) {
+    return jdbc
+        .sql(
+            "SELECT r.status, r.stopped_by, r.tool_calls,"
+                + " coalesce(extract(epoch FROM now() - r.ended_at), 0)::bigint AS ago"
+                + " FROM agent_run r LEFT JOIN assessment_lead l ON l.tenant_id = r.tenant_id"
+                + " AND l.version_id = r.version_id WHERE r.version_id = :v AND r.graph = :g"
+                + " AND r.created_at > coalesce(l.since, '-infinity')"
+                + " ORDER BY r.created_at DESC, r.id LIMIT 50")
+        .param("v", versionId)
+        .param("g", graph)
+        .query((rs, n) -> {
+          String said = rs.getString("stopped_by");
+          boolean early =
+              "failed".equals(rs.getString("status"))
+                  && (said != null || rs.getInt("tool_calls") == 0);
+          return Optional.of(
+                  new Ended(
+                      said == null ? "model_unavailable" : said,
+                      said != null,
+                      Duration.ofSeconds(rs.getLong("ago"))))
+              .filter(e -> early);
+        })
+        .list()
+        .stream()
+        .takeWhile(Optional::isPresent)
+        .flatMap(Optional::stream)
+        .toList();
+  }
+
+  /** Whether Core leads the run's assessment for the person who started it. */
+  public boolean led(Run run) {
+    return jdbc.sql(
+            "SELECT EXISTS (SELECT 1 FROM assessment_lead l WHERE l.version_id = :v AND l.led"
+                + " AND l.user_id = :u)")
+        .param("v", run.versionId())
+        .param("u", run.initiatedBy())
+        .query(Boolean.class)
+        .single();
   }
 
   public Optional<Run> byThread(UUID threadId) {
@@ -362,17 +428,21 @@ public class AgentRunStore {
    * Ends a running segment as {@code to} and records the requirements it left without human review,
    * in one update (V14: the list changes only when a segment ends); false when the run was not
    * running.
+   *
+   * @param stoppedBy see {@link #failedInARow}; null for every other end
    */
-  public boolean endSegment(UUID runId, String to, List<String> unreviewed) {
+  public boolean endSegment(UUID runId, String to, List<String> unreviewed, String stoppedBy) {
     boolean ends = !"interrupted".equals(to);
     try {
       return jdbc.sql(
                   "UPDATE agent_run SET status = :to, row_version = row_version + 1,"
                       + " ended_at = CASE WHEN :ends THEN now() ELSE ended_at END,"
+                      + " stopped_by = :by,"
                       + " unreviewed_requirements = CAST(:unreviewed AS text[])"
                       + " WHERE id = :id AND status = 'running'")
               .param("to", to)
               .param("ends", ends)
+              .param("by", stoppedBy, java.sql.Types.VARCHAR)
               .param("id", runId)
               .param(
                   "unreviewed",

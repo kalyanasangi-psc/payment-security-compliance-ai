@@ -40,7 +40,7 @@ from psc_ai_orchestrator.core.models import (
     SaveCustomerFactsInput,
 )
 from psc_ai_orchestrator.gateway.schemas import DiscoveryNotes, FactFound
-from psc_ai_orchestrator.gateway.types import Data, GatewayError, Instruction, Part
+from psc_ai_orchestrator.gateway.types import ENDS_RUN, Data, GatewayError, Instruction, Part
 from psc_ai_orchestrator.graphs.common import (
     GraphState,
     RunContext,
@@ -287,7 +287,7 @@ def read(state: GraphState, runtime: Runtime[RunContext]) -> dict[str, Any]:
                 requirement_id=None,
             ).output
         except GatewayError as e:
-            if e.code in ("BUDGET_EXCEEDED", "MODEL_UNAVAILABLE"):
+            if e.code in ENDS_RUN:
                 raise RunStoppedError("failed", e.code) from None
             last_error = {"code": e.code, "at": "chat"}
         else:
