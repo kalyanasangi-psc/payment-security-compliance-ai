@@ -32,7 +32,7 @@ The files to paste or upload are in `tools/local/demo/files`.
 
 | # | Who | What you do | What to say |
 |---|---|---|---|
-| 1 | Manager | **Mossbridge Europe** → **New assessment**: name "Autumn review", product "Ticket checkout", environment "Production", compliance pack "Synthetic Demo Standard" (not the one with a 2). Then **AI help** → **Switch on** | The AI leads from step to step. It stops wherever a person has to decide |
+| 1 | Manager | **Mossbridge Europe** → **New assessment**: name "Autumn review", product "Ticket checkout", environment "Production", compliance pack "Synthetic Demo Standard 1 (test only)". Then **AI help** → **Switch on** | The AI leads from step to step. It stops wherever a person has to decide |
 | 2 | Manager | **Facts**: paste `1-our-environment.txt`, **Send**. Confirm the six notes. Then **Products and environments** → **Architecture of Production** → **Confirm this version** | The AI reads facts and systems from plain words. They count only once confirmed |
 | 3 | Manager, owner | **Overview** → **Continue with: Profile confirmation**. The owner opens **Reviews** and approves with the passkey | The person who asks never approves |
 | 4 | Manager | **Scope**: confirm that both components are in scope | The AI proposes; leaving something out would need evidence and a second person |

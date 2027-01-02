@@ -54,7 +54,7 @@ try {
   await manager.getByLabel("Name of the assessment").fill(NAME);
   await manager.getByLabel("Product").selectOption({ label: "Ticket checkout" });
   await manager.getByLabel("Environment").selectOption({ label: "Production (Production)" });
-  await manager.getByLabel("Compliance pack").selectOption({ label: "Synthetic Demo Standard" });
+  await manager.getByLabel("Compliance pack").selectOption({ label: "Synthetic Demo Standard 1 (test only)" });
   await button(manager, "Create assessment").click();
   await manager.getByRole("heading", { level: 1, name: NAME }).waitFor();
   await tab(manager, "AI help");

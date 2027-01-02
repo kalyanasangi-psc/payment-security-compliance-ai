@@ -20,6 +20,17 @@
 | 6 | LLD, OpenAPI skeleton, internal tool contracts, security architecture, threat model (`architecture/LLD.md`, `api/openapi-core.yaml` 58 operations, `api/agent-tools.json` + `INTERNAL_TOOL_CONTRACTS.md` 41 tools, `SECURITY_ARCHITECTURE.md`, `THREAT_MODEL.md` 50 threats) | Done (draft, pending independent security review and Checkpoint B). OpenAPI valid against OAS 3.1 meta-schema (Ajv; `$dynamicRef` neutralised, schema objects compiled strictly: 127/127); 222 refs resolve; no tenant parameters; 82 tool schemas compile; all 28 P12-S60 tools covered. |
 | 7 | RTM, roadmap, estimates, risk register, release gates, dev subagent specs, approval decisions (`requirements/REQUIREMENT_TRACEABILITY_MATRIX.csv` + `.md` 2,490/2,490 statements; `planning/` ROADMAP, ESTIMATES, RISK_REGISTER, RELEASE_GATES, TEST_STRATEGY, CUSTOMER_RESPONSIBILITY_MATRIX, DEV_SUBAGENTS, APPROVAL_DECISIONS) | Done (draft). **Checkpoint B package ready. Independent security review done 2026-11-30: 27 findings (1 Critical, 8 High) all resolved in design (`review/SECURITY_REVIEW.md`): ADR-0028…0030 added, 10 ADRs revised, OpenAPI v0.2 (74 operations), 44 agent tools, FRS v0.3 (193), threat model v0.2 (58 threats); re-validated; the five verify items confirmed against AWS docs and LangGraph source (ADR revisions applied). Ready for Checkpoint B decisions.** |
 
+### P4, part 3: the guided demonstration
+
+| Item | Result |
+|---|---|
+| Change | `make demo` starts an invented pilot company, Mossbridge Pay, with its own database, files and keys, always with the simulated AI. `tools/local/demo/GUIDE.md` leads the presenter in ten steps from the description to the reviewed report and names what is simulated and not proven; `FEEDBACK.md` is the form for the meeting. `make demo-check` goes through the same ten steps in Chrome on throw-away data |
+| Separation | It never opens the data of `make local` and refuses to start while that one runs, because both use the same ports |
+| Simulated AI | New option for the demonstration: it goes by the first line of a file. Its reasons and its second opinion say that they are simulated; the second opinion always agrees |
+| Three runs in a row | RUNS |
+| Not in the ten steps | Security tests: the one that the example needs is recorded as not permitted. The guide says so |
+| Security review | No critical or high finding; 1 medium, 4 low, all fixed (wording of the guide, how to stop and reset, the assessor reads the file before deciding) |
+
 ### P4, part 2: what the tests need, label of a draft, licences
 
 | Item | Result |
