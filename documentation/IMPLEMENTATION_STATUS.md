@@ -4,8 +4,8 @@
 |---|---|
 | Current phase | **Phase 0 complete → Phase 1 (Core Platform Foundation) authorised.** Phase 2 needs B-01/B-02; synthetic data only (CLAUDE.md §6). |
 | Architecture approval | **Granted 2026-11-30** by the product owner (Checkpoint B; `planning/APPROVAL_DECISIONS.md`) |
-| Last updated | 2027-01-01 |
-| Work now | P1 and P2 of the [pilot-first plan](planning/PILOT_PLAN.md); progress is kept there |
+| Last updated | 2027-01-02 |
+| Work now | P3 of the [pilot-first plan](planning/PILOT_PLAN.md); progress is kept there |
 
 ## Phase 0 progress
 
@@ -19,6 +19,16 @@
 | 5 | Pack framework/SDK spec, JSON Schemas, data model/ERD (`architecture/COMPLIANCE_PACK_FRAMEWORK.md`, `COMPLIANCE_PACK_SDK.md`, `DATA_MODEL.md`, `architecture/schemas/` 14 schemas + 19 examples, `compliance-packs/pci-dss/README.md` skeleton) | Done (draft, pending Checkpoint B). Schemas validated with Ajv 8.17.1: 14/14 meta-valid and compiling; 14/14 valid examples pass, 5/5 invalid rejected. 5 new Mermaid diagrams render. PCI DSS content BLOCKED (B-01). |
 | 6 | LLD, OpenAPI skeleton, internal tool contracts, security architecture, threat model (`architecture/LLD.md`, `api/openapi-core.yaml` 58 operations, `api/agent-tools.json` + `INTERNAL_TOOL_CONTRACTS.md` 41 tools, `SECURITY_ARCHITECTURE.md`, `THREAT_MODEL.md` 50 threats) | Done (draft, pending independent security review and Checkpoint B). OpenAPI valid against OAS 3.1 meta-schema (Ajv; `$dynamicRef` neutralised, schema objects compiled strictly: 127/127); 222 refs resolve; no tenant parameters; 82 tool schemas compile; all 28 P12-S60 tools covered. |
 | 7 | RTM, roadmap, estimates, risk register, release gates, dev subagent specs, approval decisions (`requirements/REQUIREMENT_TRACEABILITY_MATRIX.csv` + `.md` 2,490/2,490 statements; `planning/` ROADMAP, ESTIMATES, RISK_REGISTER, RELEASE_GATES, TEST_STRATEGY, CUSTOMER_RESPONSIBILITY_MATRIX, DEV_SUBAGENTS, APPROVAL_DECISIONS) | Done (draft). **Checkpoint B package ready. Independent security review done 2026-11-30: 27 findings (1 Critical, 8 High) all resolved in design (`review/SECURITY_REVIEW.md`): ADR-0028…0030 added, 10 ADRs revised, OpenAPI v0.2 (74 operations), 44 agent tools, FRS v0.3 (193), threat model v0.2 (58 threats); re-validated; the five verify items confirmed against AWS docs and LangGraph source (ADR revisions applied). Ready for Checkpoint B decisions.** |
+
+### P3, part 1: large standards and every testing procedure
+
+| Item | Result |
+|---|---|
+| Change | An AI run of a large standard gets a part of it: 8 requirements for judging evidence, 40 for scope. What no run has dealt with comes first (V49). A conclusion of the AI judges every testing procedure; Core refuses one that leaves a procedure out, does not follow from them, or calls an interview met because a document says so. The last 10 of 500 calls are kept, so a run at its limit says what it leaves open |
+| Limits | A person still starts each part; Core does that from part 2 on. Requirements with interviews or observations are never Satisfied by the AI alone. The new wording of the question to the AI is not measured with the real model (paid runs paused) |
+| Tests | `RunBatchesTest` on 300 invented requirements, `AiSuggestionsTest`, `ToolAbuseSuiteTest` (88 cases), `test_batches.py`, evaluations with the simulated model |
+| Security review | No critical finding. One high, fixed: when few requirements were left, a run took the whole standard again and could not reach them. Two medium, fixed: procedures resting on evidence the rules do not see; interviews called met |
+| Going live | The earlier program runs with V49, which only adds a table |
 
 ### P2, part 2: interviews, observations, drafts and all counters
 

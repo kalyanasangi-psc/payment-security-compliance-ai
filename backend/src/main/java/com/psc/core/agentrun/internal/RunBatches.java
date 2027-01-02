@@ -2,6 +2,7 @@ package com.psc.core.agentrun.internal;
 
 import com.psc.core.agentrun.internal.persistence.RunBatchStore;
 import com.psc.core.agentrun.internal.persistence.RunBatchStore.Progress;
+import com.psc.core.shared.web.ApiException;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Set;
@@ -31,32 +32,37 @@ class RunBatches {
   }
 
   /**
-   * The next part for a run, or none when one run takes in all that is left: first what no run has
-   * dealt with, then what was looked at longest ago, in the order of the catalogue.
+   * The next part for a run, or none when the run takes in the whole standard because it is small:
+   * first what no run has dealt with, then what was looked at longest ago, in the order of the
+   * catalogue. Never none because little is left, as the run would then start from the beginning.
    */
   List<String> next(Graph graph, UUID versionId) {
     return switch (graph) {
-      case VALIDATION_GAPS ->
-          part(
-              store.validation(versionId).stream()
-                  .filter(p -> APPLIES.contains(p.applicability()))
-                  .filter(p -> !"accepted".equals(p.approval()))
-                  .toList(),
-              VALIDATION);
-      case SCOPING_APPLICABILITY ->
-          part(
-              store.scoping(versionId).stream()
-                  .filter(p -> "undetermined".equals(p.applicability()))
-                  .toList(),
-              SCOPING);
+      case VALIDATION_GAPS -> {
+        List<Progress> all =
+            store.validation(versionId).stream()
+                .filter(p -> APPLIES.contains(p.applicability()))
+                .toList();
+        List<Progress> open = all.stream().filter(p -> !"accepted".equals(p.approval())).toList();
+        if (open.isEmpty() && !all.isEmpty()) {
+          throw ApiException.conflict(
+              "NOTHING_TO_ASSESS", "Every result is accepted; there is nothing left to assess");
+        }
+        yield all.size() <= VALIDATION ? List.of() : part(open, VALIDATION);
+      }
+      // Here the run itself leaves out what is decided.
+      case SCOPING_APPLICABILITY -> {
+        List<Progress> open =
+            store.scoping(versionId).stream()
+                .filter(p -> "undetermined".equals(p.applicability()))
+                .toList();
+        yield open.size() <= SCOPING ? List.of() : part(open, SCOPING);
+      }
       default -> List.of();
     };
   }
 
   private static List<String> part(List<Progress> open, int size) {
-    if (open.size() <= size) {
-      return List.of();
-    }
     return open.stream()
         .sorted(
             Comparator.comparing(Progress::handled)

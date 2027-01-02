@@ -72,7 +72,10 @@ function Quotes({ of, names }: { of: { evidenceId: string; quote: string; page: 
 
 const PROCEDURES: Record<string, string> = { met: "met", not_met: "not met", not_shown: "not shown by the evidence" };
 
-function Procedures({ of }: { of: { procedureId: string; result: string; reason: string }[] }) {
+function Procedures({ of, names }: {
+  of: { procedureId: string; result: string; reason: string; evidenceIds: string[] }[];
+  names: Record<string, string>;
+}) {
   if (of.length === 0) return null;
   return (
     <>
@@ -81,6 +84,9 @@ function Procedures({ of }: { of: { procedureId: string; result: string; reason:
         {of.map((p) => (
           <li key={p.procedureId}>
             {p.procedureId}: <strong>{PROCEDURES[p.result]}</strong>. <span className="written">{p.reason}</span>
+            {p.evidenceIds.length > 0 && (
+              <span className="hint"> Evidence: {p.evidenceIds.map((e) => names[e] ?? "see the requirement").join(", ")}</span>
+            )}
           </li>
         ))}
       </ul>
@@ -117,7 +123,7 @@ export function AiOpinions({ of, names = {} }: { of: Loaded<Schemas["AiResultLis
                   <p>After the platform&rsquo;s rules: {label(judgement.content.resultingValue ?? "")}</p>
                 )}
                 <p className="written">{judgement.content.rationale}</p>
-                <Procedures of={judgement.content.procedures ?? []} />
+                <Procedures of={judgement.content.procedures ?? []} names={names} />
                 <Quotes of={judgement.content.quotes ?? []} names={names} />
                 {(judgement.content.guidance ?? []).length > 0 && (
                   <p className="hint">

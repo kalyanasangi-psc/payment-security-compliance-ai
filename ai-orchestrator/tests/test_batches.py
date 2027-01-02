@@ -12,6 +12,7 @@ from support.world import World, build_world
 
 from psc_ai_orchestrator.graphs import InputError, _scoping_input, _validation_input
 from psc_ai_orchestrator.graphs.common import Limits
+from psc_ai_orchestrator.runtime.config import LimitsConfig
 
 RID = "SDS-1.3"
 
@@ -159,3 +160,33 @@ def test_nothing_is_concluded_while_a_procedure_is_open(
         assert _calls(world, run, "request_human_review")
     finally:
         harness.close()
+
+
+def test_what_a_document_says_of_an_interview_does_not_carry_it_out(
+    world: World, harness: Harness, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(
+        world.core,
+        "procedures",
+        lambda rid: [{"procedureId": f"{rid}.a", "procedureTypes": ["interview", "observation"]}],
+    )
+    run, _ = harness.start(
+        world.a, "validation_gaps", {"requirementIds": RID, "evidenceIds": _evidence(world)}
+    )
+    (saved,) = _calls(world, run, "save_draft_finding")
+    assert saved.arguments["proposedStatus"] == "insufficient_evidence"
+    assert [p["result"] for p in saved.arguments["procedures"]] == ["not_shown"]
+    assert _calls(world, run, "request_human_review")
+
+
+def test_evidence_a_procedure_rests_on_is_cited(world: World, harness: Harness) -> None:
+    run, _ = harness.start(
+        world.a, "validation_gaps", {"requirementIds": RID, "evidenceIds": _evidence(world)}
+    )
+    (saved,) = _calls(world, run, "save_draft_finding")
+    cited = {c["ref"] for c in saved.arguments["citations"] if c["kind"] == "evidence"}
+    assert {e for p in saved.arguments["procedures"] for e in p["evidenceIds"]} <= cited
+
+
+def test_the_service_stops_before_the_calls_core_keeps() -> None:
+    assert LimitsConfig().max_tool_calls == 490 == Limits().max_tool_calls

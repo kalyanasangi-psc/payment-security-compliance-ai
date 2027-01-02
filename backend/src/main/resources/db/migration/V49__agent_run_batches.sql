@@ -22,12 +22,12 @@ CREATE POLICY tenant_isolation ON agent_run_requirement
   USING (tenant_id = nullif(current_setting('app.tenant_id', true), '')::uuid)
   WITH CHECK (tenant_id = nullif(current_setting('app.tenant_id', true), '')::uuid);
 
--- Only for a new run of the same version: before its first tool call, by the person it was started for.
+-- Only with the run itself: in the transaction that starts it, for its version, by the person it was started for.
 CREATE FUNCTION check_agent_run_requirement_insert() RETURNS trigger LANGUAGE plpgsql
 SET search_path = psc, pg_temp AS $$
 BEGIN
   IF NOT EXISTS (SELECT 1 FROM agent_run r WHERE r.tenant_id = NEW.tenant_id AND r.id = NEW.run_id
-      AND r.version_id = NEW.version_id AND r.status = 'running' AND r.segment_no = 1 AND r.tool_calls = 0
+      AND r.version_id = NEW.version_id AND r.status = 'running' AND r.created_at = now()
       AND r.graph IN ('scoping_applicability', 'validation_gaps')
       AND r.initiated_by = nullif(current_setting('app.user_id', true), '')::uuid) THEN
     RAISE EXCEPTION 'psc:agent_run_requirement_invalid';
