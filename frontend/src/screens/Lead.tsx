@@ -99,6 +99,7 @@ function Switch({ now, path, open, changed }: { now: State; path: string; open: 
         </p>
       )}
       <Progress of={now.progress} />
+      {open && !now.led && !now.available && <p>It cannot be switched on: no AI service is connected.</p>}
       {!mine && open && !now.led && now.available && <OnlyFor action="setAiLead" what="switch this on" />}
       {mine && open && !now.led && now.available && (
         <>

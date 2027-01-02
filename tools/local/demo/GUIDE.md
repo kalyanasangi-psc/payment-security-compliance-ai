@@ -59,7 +59,7 @@ The next step of the AI takes up to half a minute. A page that shows old data is
 |---|---|
 | "Nothing was sent" at the passkey | Once more; the passkey belongs to the Chrome profile it was made in |
 | "This file was accepted as evidence for this product already" | The data is from an earlier showing: **Upload it again anyway** |
-| **Switch on** or **Continue with** is missing | Look at the top of the page: another person is signed in. Only the compliance manager switches the AI on. Sign in as the manager in their own Chrome profile; what was entered stays |
+| **Switch on** or **Continue with** is missing | Read what the page says there. "Only these roles can…": somebody else is signed in; sign in as the manager in their own Chrome profile, what was entered stays. "Missing for…": do what is listed first. **Switch off** is shown: the AI is on already |
 | The AI does not go on | **AI help** says what it waits for |
 | Anything else | Ctrl+C, `make demo-reset`, `make demo`, and add the passkeys again |
 

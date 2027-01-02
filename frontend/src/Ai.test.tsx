@@ -521,12 +521,13 @@ describe("the AI leads", () => {
     await accessible();
   });
 
-  it("sends nobody to a compliance manager while no AI service is connected", async () => {
-    core("product_owner", { ...on(), ...runs(), [`GET ${LEADS}`]: { json: { ...LEAD, available: false } } });
+  it.each(["product_owner", "compliance_manager"])("tells a %s that no AI service is connected, and sends them to nobody", async (role) => {
+    core(role, { ...on(), ...runs(), [`GET ${LEADS}`]: { json: { ...LEAD, available: false } } });
     open(`${BASE}/ai`);
     const lead = await section();
-    expect(await lead.findByText("Off.")).toBeTruthy();
+    expect(await lead.findByText(/no AI service is connected/)).toBeTruthy();
     expect(lead.queryByText(/Only these roles/)).toBeNull();
+    expect(lead.queryByRole("button")).toBeNull();
   });
 
   it("offers others nothing to press", async () => {

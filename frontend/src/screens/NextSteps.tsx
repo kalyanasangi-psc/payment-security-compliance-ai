@@ -64,13 +64,13 @@ export function NextSteps({ assessment, changed }: { assessment: Summary; change
                       </button>
                     </p>
                   ) : (
-                    <>
-                      <p>Ready for: {label(step.to)}</p>
-                      <OnlyFor action="transitionAssessmentLifecycle" what="start the next step" />
-                    </>
+                    <p>Ready for: {label(step.to)}</p>
                   )}
                 </div>
               ),
+            )}
+            {!moves && p.nextSteps.some((step) => !step.completion && step.blocking.length === 0) && (
+              <OnlyFor action="transitionAssessmentLifecycle" what="start a step by hand" />
             )}
             {error && <Failure error={error} />}
             {assessment.immutable && may(membership, "requestNewAssessmentVersion") && <NewVersion assessment={assessment} />}

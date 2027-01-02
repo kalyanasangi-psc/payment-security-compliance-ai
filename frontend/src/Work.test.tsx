@@ -88,16 +88,16 @@ describe("the next steps", () => {
     expect(screen.queryByRole("link", { name: "Reviews" })).toBeNull();
   });
 
-  it("tell a product owner who starts the next step", async () => {
+  it("tell a product owner once who starts a step", async () => {
     core("product_owner", {
-      ...inState("created"),
-      "GET /assessments/a-1/progress": progress("created", step("discovery")),
+      ...inState("scope_review"),
+      "GET /assessments/a-1/progress": progress("scope_review", step("scoping"), step("discovery")),
     });
     open(BASE);
     expect(await screen.findByText("Ready for: Discovery")).toBeTruthy();
     expect(
       screen.getByText(
-        "Only these roles can start the next step: Administrator, Compliance manager, Internal assessor. You are signed in as: Product owner.",
+        "Only these roles can start a step by hand: Administrator, Compliance manager, Internal assessor. You are signed in as: Product owner.",
       ),
     ).toBeTruthy();
     await accessible();
