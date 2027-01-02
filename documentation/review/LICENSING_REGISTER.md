@@ -72,7 +72,7 @@ Key question for every tool: **may we run it as part of a multi-tenant commercia
 ## 4. Actions
 
 1. Legal review of Nmap NPSL, Semgrep rules licence, Greenbone feed, Burp/Nessus service-provider terms and Terraform BUSL. These are the highest-impact items.
-2. Record the confirmed licence, version and review date per tool in the Security Tool Capability Registry (§41 "Licensing requirements").
+2. Record the confirmed licence, version and review date per tool in the Security Tool Capability Registry (§41 "Licensing requirements"). Since V53 the registry names the use (`own_practice_website` or `customer_systems`). Both tools that are on stand there for the practice website only, as approved with the M7 plan; the legal confirmation for customers' systems is still open.
 3. CI licence-compliance gate (§66) uses this register as its allowlist.
 
 ## 5. Development tooling and dependency licence policy (increment 1.1, 2026-11-30)

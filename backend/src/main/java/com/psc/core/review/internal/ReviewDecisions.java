@@ -403,7 +403,7 @@ class ReviewDecisions {
     }
     if (!hasAny(member, handler.deciders(row.kind()))
         || (handler.tenantWideOnly(row.kind()) && !member.tenantWide())
-        || !member.canAccess(row.productId(), row.assessmentId())) {
+        || !sees(member, row)) {
       return Optional.of(Refusal.NOT_ELIGIBLE);
     }
     return Optional.empty();
@@ -413,9 +413,17 @@ class ReviewDecisions {
     return Member.of(TenantContextHolder.require());
   }
 
+  private boolean sees(Member member, Row row) {
+    return member.canAccess(row.productId(), row.assessmentId())
+        && (member.assessmentIds().isEmpty()
+            || !json.readTree(row.payload())
+                .path(ReviewTasks.NOT_FOR_SINGLE_ASSESSMENTS)
+                .asBoolean(false));
+  }
+
   private Row visible(UUID reviewId, Member me) {
     Row row = store.find(reviewId).orElseThrow(ApiException::notFound);
-    if (!me.canAccess(row.productId(), row.assessmentId())) {
+    if (!sees(me, row)) {
       throw ApiException.notFound();
     }
     return row;
@@ -423,7 +431,7 @@ class ReviewDecisions {
 
   private Row lockVisible(UUID reviewId, Member me) {
     Row row = store.lock(reviewId).orElseThrow(ApiException::notFound);
-    if (!me.canAccess(row.productId(), row.assessmentId())) {
+    if (!sees(me, row)) {
       throw ApiException.notFound();
     }
     return row;

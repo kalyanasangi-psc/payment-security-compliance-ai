@@ -20,6 +20,18 @@
 | 6 | LLD, OpenAPI skeleton, internal tool contracts, security architecture, threat model (`architecture/LLD.md`, `api/openapi-core.yaml` 58 operations, `api/agent-tools.json` + `INTERNAL_TOOL_CONTRACTS.md` 41 tools, `SECURITY_ARCHITECTURE.md`, `THREAT_MODEL.md` 50 threats) | Done (draft, pending independent security review and Checkpoint B). OpenAPI valid against OAS 3.1 meta-schema (Ajv; `$dynamicRef` neutralised, schema objects compiled strictly: 127/127); 222 refs resolve; no tenant parameters; 82 tool schemas compile; all 28 P12-S60 tools covered. |
 | 7 | RTM, roadmap, estimates, risk register, release gates, dev subagent specs, approval decisions (`requirements/REQUIREMENT_TRACEABILITY_MATRIX.csv` + `.md` 2,490/2,490 statements; `planning/` ROADMAP, ESTIMATES, RISK_REGISTER, RELEASE_GATES, TEST_STRATEGY, CUSTOMER_RESPONSIBILITY_MATRIX, DEV_SUBAGENTS, APPROVAL_DECISIONS) | Done (draft). **Checkpoint B package ready. Independent security review done 2026-11-30: 27 findings (1 Critical, 8 High) all resolved in design (`review/SECURITY_REVIEW.md`): ADR-0028…0030 added, 10 ADRs revised, OpenAPI v0.2 (74 operations), 44 agent tools, FRS v0.3 (193), threat model v0.2 (58 threats); re-validated; the five verify items confirmed against AWS docs and LangGraph source (ADR revisions applied). Ready for Checkpoint B decisions.** |
 
+### P4, part 2: what the tests need, label of a draft, licences
+
+| Item | Result |
+|---|---|
+| Change | Each security test states all 14 attributes or "Unknown" (FR-STP-02); new report "Security test requirements" (FR-STP-01). A report with a text of the AI is labelled "AI-generated draft" until a person has reviewed it; the database derives the label itself (FR-REP-03). The database refuses a switched-on tool without a pinned version and a licence somebody looked at, for a named use (FR-TEST-02). No report file names anything from outside (FR-REP-07) |
+| Backlog B13 | A conclusion of the AI that a person rejected no longer counts as judged; the requirement is named for a person |
+| Migration | V53, additive |
+| Tests | `ReportsTest`, `ReportFilesTest`, `LeadTest`, `SecurityTestPlanTest`, `SecurityTests.test.tsx` |
+| Security review | No critical or high finding; 5 medium, 7 low. Fixed: one AI reason anywhere in a report makes it a draft, not only the section of its own; nobody signs off their own draft; the report no longer calls a finished test "closed after the internal review"; people limited to single assessments do not see the report about tests; licences are recorded for our practice website only, none for customers' systems; the reviewer sees the label; a changed test plan makes the report outdated; no paid second opinion for a rejected conclusion. Left: reports made before V53 keep their label |
+| Codex review | 1 high, 2 medium, fixed: a template of a pack cannot put the tests into another report type, where more people would see them; who wrote a text decides the label, not what the text says; section names of the platform are reserved. Second look: 1 high, 3 medium, fixed: whoever does not see the report about tests does not see its review either; 404 instead of 403; the portal offers neither this report nor a sign-off that would be refused. Third look: 2 medium, fixed: a reason of the AI stays marked after a person approved it; a report about tests without the tests is refused. Reports made before this change keep their label, as a report never changes |
+| Not done | Counting reports of others before new tests (FR-STP-03), rendering in a closed box: P5 |
+
 ### P4, part 1: the conditions of the acceptance of P3
 
 | Item | Result |

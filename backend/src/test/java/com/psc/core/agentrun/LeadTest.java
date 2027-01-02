@@ -31,6 +31,8 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestInstance;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.ApplicationContext;
@@ -498,9 +500,20 @@ class LeadTest extends ToolListenerIntegrationTest {
     assertThat(
             Fixtures.count(
                 "SELECT count(*) FROM psc.report WHERE assessment_id = ?::uuid"
-                    + " AND content::text LIKE '%Written by an AI%'",
+                    + " AND content::text LIKE '%Written by an AI%'"
+                    + " AND label = 'ai_generated_draft'",
                 assessment))
         .isOne();
+    // It is a draft until a second person has reviewed it.
+    String report =
+        Fixtures.text("SELECT id FROM psc.report WHERE assessment_id = ?::uuid", assessment);
+    HttpResponse<String> asked =
+        world.manager.browser().post("/api/v1/reports/" + report + "/approval-requests", "{}");
+    assertThat(asked.statusCode()).as(asked.body()).isEqualTo(202);
+    String review = Json.read(asked.body()).path("reviewId").asString();
+    AssessmentWorld.decide(world.owner, review, "approve", "Read and agreed.");
+    assertThat(Fixtures.text("SELECT label FROM psc.report WHERE id = ?::uuid", report))
+        .isEqualTo("customer_reviewed");
   }
 
   private void toReporting(String assessment) {
@@ -686,8 +699,9 @@ class LeadTest extends ToolListenerIntegrationTest {
     assertThat(runs(assessment, "validation_gaps")).isEqualTo(2);
   }
 
-  @Test
-  void aConclusionWithoutASecondOpinionIsNamed() {
+  @ParameterizedTest
+  @ValueSource(booleans = {true, false})
+  void aConclusionWithoutASecondOpinionIsNamed(boolean accepted) {
     String assessment = world.createAssessment(world.manager);
     allApplicable(assessment);
     UUID evidence =
@@ -774,6 +788,32 @@ class LeadTest extends ToolListenerIntegrationTest {
     assertThat(silent.statusCode()).as(silent.body()).isEqualTo(400);
     assertThat(silent.body()).contains("RATIONALE_REQUIRED");
     assertThat(finding(assessment)).isEqualTo("assessor_review_required");
+    if (!accepted) {
+      // A conclusion nobody accepts is no result: the requirement is a person's now.
+      assertThat(
+              AssessmentWorld.decide(world.assessor, review, "reject", "It is an old record")
+                  .statusCode())
+          .isEqualTo(200);
+      assertThat(look(assessment)).isEqualTo("reviews"); // the one of SDS-1.2
+      JsonNode progress = view(world.manager, assessment).path("progress");
+      assertThat(progress.path("judged").asInt()).isZero();
+      assertThat(progress.path("forPerson").findValuesAsString("reason")).contains("rejected");
+      assertThat(progress.path("withoutOpinion")).isEmpty();
+      // What a person said and a second one refused is not the AI's.
+      Fixtures.asBefore(
+          "UPDATE psc.status_proposal SET source = 'human' WHERE source = 'ai'"
+              + " AND dimension = 'finding' AND version_id = "
+              + VERSION,
+          assessment);
+      assertThat(
+              view(world.manager, assessment)
+                  .path("progress")
+                  .path("forPerson")
+                  .findValuesAsString("reason"))
+          .contains("person_open")
+          .doesNotContain("rejected");
+      return;
+    }
     HttpResponse<String> reasoned =
         AssessmentWorld.decide(world.assessor, review, "approve", "I read the record myself");
     assertThat(reasoned.statusCode()).as(reasoned.body()).isEqualTo(200);

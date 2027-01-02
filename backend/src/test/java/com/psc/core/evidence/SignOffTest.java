@@ -371,6 +371,53 @@ class SignOffTest extends IntegrationTest {
     assertThat(missing()).isEmpty();
   }
 
+  /** Whoever made a report with a text of the AI does not lift its label alone (FR-REP-03). */
+  @Test
+  void nobodySignsOffTheirOwnDraftWithAiText() {
+    String qualification = qualify(TODAY.plusDays(5));
+    declare();
+    Fixtures.asBefore(
+        "INSERT INTO psc.status_proposal (id, tenant_id, version_id, requirement_id, dimension,"
+            + " proposed_value, rationale, source, verdict, resulting_value, created_at)"
+            + " SELECT gen_random_uuid(), s.tenant_id, s.version_id, s.requirement_id,"
+            + " 'applicability', s.applicability, 'It stores data.', 'ai', 'allowed',"
+            + " s.applicability, now() + interval '1 second' FROM psc.requirement_status s"
+            + " JOIN psc.assessment_version v ON v.id = s.version_id"
+            + " WHERE v.assessment_id = ?::uuid AND s.requirement_id = 'SDS-1.1'",
+        assessment);
+    JsonNode own = matrix(guest);
+    assertThat(own.path("label").asString()).isEqualTo("ai_generated_draft");
+    assertThat(own.path("maySignOff").asBoolean(true)).isFalse();
+    assertThat(code(sign(guest, own))).isEqualTo("REPORT_OWN_DRAFT");
+    UUID report = UUID.fromString(own.path("reportId").asString());
+    assertThatThrownBy(() ->
+            LinkedWorld.execAs(
+                guest.userId(),
+                "WITH s AS (INSERT INTO psc.assessor_sign_off (id, tenant_id, report_id,"
+                    + " assessment_id, version_id, user_id, declaration_id, qualification_id,"
+                    + " qualification, qualified_until, sample, results_fingerprint,"
+                    + " content_sha256) SELECT gen_random_uuid(), r.tenant_id, r.id,"
+                    + " r.assessment_id, r.version_id, ?, d.id, q.id, q.qualification,"
+                    + " q.verified_until, q.sample, r.results_fingerprint, r.content_sha256"
+                    + " FROM psc.report r JOIN psc.independence_declaration d"
+                    + " ON d.version_id = r.version_id JOIN psc.assessor_qualification q"
+                    + " ON q.id = ?::uuid WHERE r.id = ? RETURNING 1)"
+                    + " SELECT count(*) FROM s",
+                guest.userId(),
+                qualification,
+                report))
+        .hasStackTraceContaining("psc:report_own_draft");
+    // Somebody else's is another matter.
+    JsonNode theirs = matrix(world.manager);
+    assertThat(read(guest, theirs).path("report").path("maySignOff").asBoolean(false)).isTrue();
+    created(sign(guest, theirs));
+  }
+
+  private JsonNode matrix(Actor by) {
+    return read(by, created(report(by, assessment, "requirement_applicability_matrix")))
+        .path("report");
+  }
+
   /** What completion would refuse is not signed off either. */
   @Test
   void anAcceptedResultWithoutSufficientEvidenceTodayIsOutdated() throws Exception {

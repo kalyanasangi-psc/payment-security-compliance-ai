@@ -209,6 +209,24 @@ public interface PackCatalogue {
   /** A way to run a test; {@code maxRequestsPerSecond} is 0 where the pack sets none. */
   record TestProfile(String profileId, boolean intrusive, int maxRequestsPerSecond) {}
 
+  /** What a test needs, in the pack's own codes and words; empty where the pack does not say. */
+  record TestConditions(
+      String networkPerspective,
+      String credentials,
+      List<String> prerequisites,
+      String automationFeasibility,
+      List<String> testerQualifications,
+      List<String> approvals,
+      String laboratoryInvolvement,
+      String retesting) {
+
+    public TestConditions {
+      prerequisites = List.copyOf(prerequisites);
+      testerQualifications = List.copyOf(testerQualifications);
+      approvals = List.copyOf(approvals);
+    }
+  }
+
   /** A security test the pack asks for ({@code security-test-definition.schema.json}). */
   record TestDefinition(
       String testId,
@@ -219,7 +237,8 @@ public interface PackCatalogue {
       List<TestProfile> profiles,
       String safetyClass,
       String frequency,
-      String limitations) {
+      String limitations,
+      TestConditions conditions) {
 
     public TestDefinition {
       requirementIds = List.copyOf(requirementIds);

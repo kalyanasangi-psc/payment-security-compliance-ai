@@ -488,18 +488,25 @@ public class StatusStore {
     return latest;
   }
 
-  public Map<String, String> applicabilityReasons(UUID versionId) {
-    Map<String, String> reasons = new HashMap<>();
+  public Map<String, Conclusion.Original> applicabilityReasons(UUID versionId) {
+    Map<String, Conclusion.Original> reasons = new HashMap<>();
     jdbc.sql(
-            "SELECT p.requirement_id, p.rationale FROM (SELECT DISTINCT ON (requirement_id)"
-                + " requirement_id, rationale, resulting_value FROM status_proposal"
+            // An approval repeats the approved reason: whoever wrote that stays its author.
+            "SELECT p.requirement_id, p.rationale, CASE WHEN p.source = 'review' AND 'ai' ="
+                + " (SELECT q.source FROM status_proposal q WHERE q.version_id = :v"
+                + " AND q.requirement_id = p.requirement_id AND q.dimension = 'applicability'"
+                + " AND q.source <> 'review' AND q.rationale = p.rationale"
+                + " AND q.created_at <= p.created_at ORDER BY q.created_at DESC, q.id LIMIT 1)"
+                + " THEN 'ai' ELSE p.source END"
+                + " FROM (SELECT DISTINCT ON (requirement_id) requirement_id, rationale, source,"
+                + " resulting_value, created_at FROM status_proposal"
                 + " WHERE version_id = :v AND dimension = 'applicability'"
                 + " ORDER BY requirement_id, created_at DESC, id) p JOIN requirement_status s"
                 + " ON s.version_id = :v AND s.requirement_id = p.requirement_id"
                 + " AND s.applicability = p.resulting_value")
         .param("v", versionId)
         .query(rs -> {
-          reasons.put(rs.getString(1), rs.getString(2));
+          reasons.put(rs.getString(1), new Conclusion.Original(rs.getString(2), rs.getString(3)));
         });
     return reasons;
   }

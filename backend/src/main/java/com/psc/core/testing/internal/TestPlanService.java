@@ -16,6 +16,7 @@ import com.psc.core.shared.security.Role;
 import com.psc.core.shared.security.TenantContext;
 import com.psc.core.shared.security.TenantContextHolder;
 import com.psc.core.shared.web.ApiException;
+import com.psc.core.testing.RequiredTests;
 import com.psc.core.testing.internal.PlanContent.Limits;
 import com.psc.core.testing.internal.PlanContent.PlannedTest;
 import com.psc.core.testing.internal.PlanContent.Window;
@@ -104,9 +105,11 @@ class TestPlanService {
       String state,
       String blockedCode,
       String blockedReason,
-      boolean inPlan) {
+      boolean inPlan,
+      List<RequiredTests.Attribute> attributes) {
 
     TestView {
+      attributes = List.copyOf(attributes);
       requirementIds = List.copyOf(requirementIds);
       profiles = List.copyOf(profiles);
     }
@@ -922,7 +925,8 @@ class TestPlanService {
         n.state().api(),
         !blocked ? null : byPerson ? n.block().code() : "tool_not_enabled",
         !blocked ? null : byPerson ? n.block().reason() : n.test().unavailable(),
-        plan != null && plan.contains(d.testId()));
+        plan != null && plan.contains(d.testId()),
+        TestNeeds.attributes(n, plan));
   }
 
   private PlanView view(Plan plan, VersionContext version) {

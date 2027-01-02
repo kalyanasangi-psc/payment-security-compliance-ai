@@ -2241,7 +2241,7 @@ export interface paths {
         };
         get: operations["listReports"];
         put?: never;
-        /** @description Makes a fixed copy of the current version's results. It never changes; later results need a new report. The sections come from the compliance pack's template, or from the platform's standard one. At most 20 an hour per assessment (429 REPORT_LIMIT), one at a time (409 REPORT_IN_PROGRESS). After 100 of one type and version only for results that no report shows yet (409 REPORT_UNCHANGED). Also possible for a closed version. */
+        /** @description Makes a fixed copy of the current version's results. It never changes; later results need a new report. The sections come from the compliance pack's template, or from the platform's standard one. At most 20 an hour per assessment (429 REPORT_LIMIT), one at a time (409 REPORT_IN_PROGRESS). After 100 of one type and version only for results that no report shows yet (409 REPORT_UNCHANGED). Also possible for a closed version. Somebody limited to single assessments does not get security_test_requirement (404), nor sees such a report or its review. */
         post: operations["generateReport"];
         delete?: never;
         options?: never;
@@ -2316,7 +2316,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** @description The outside assessor signs off exactly the results this report shows (FR-ASR-03). Needs a recorded qualification that is valid today for the standard, a declaration of independence for this version and a decided result for every requirement. Afterwards the label is `qualified_assessor_reviewed`. No certification. */
+        /** @description The outside assessor signs off exactly the results this report shows (FR-ASR-03). Needs a recorded qualification that is valid today for the standard, a declaration of independence for this version and a decided result for every requirement. Afterwards the label is `qualified_assessor_reviewed`. No certification. Not for a draft with text of an AI that the same person made (409 REPORT_OWN_DRAFT). */
         post: operations["signOffReport"];
         delete?: never;
         options?: never;
@@ -3440,10 +3440,10 @@ export interface components {
                 forPerson: {
                     requirementId: string;
                     /**
-                     * @description ai_asked: the AI found that a person has to judge it. not_finished: two runs ended before a result. person_open: a person dealt with it and left the result open.
+                     * @description ai_asked: the AI found that a person has to judge it. not_finished: two runs ended before a result. person_open: a person dealt with it and left the result open. rejected: a person did not accept the conclusion of the AI.
                      * @enum {string}
                      */
-                    reason: "ai_asked" | "not_finished" | "person_open";
+                    reason: "ai_asked" | "not_finished" | "person_open" | "rejected";
                 }[];
                 /** @description Conclusions of the AI for which two runs gave no second opinion. A person looks at them without one. */
                 withoutOpinion: string[];
@@ -4293,6 +4293,13 @@ export interface components {
             blockedCode: "tool_not_enabled" | "no_access" | "no_authorization" | "other" | null;
             blockedReason: string | null;
             inPlan: boolean;
+            /** @description What is stated of the test (FR-STP-02), always all 14 in this order */
+            attributes: {
+                /** @enum {unknown} */
+                name: "objective" | "targets" | "methodology" | "frequency" | "tools" | "network_perspective" | "credentials" | "prerequisites" | "automation_feasibility" | "tester_qualifications" | "existing_coverage" | "authorization" | "laboratory_involvement" | "retesting";
+                /** @description Codes or words of the pack; empty means unknown */
+                values: string[];
+            }[];
         };
         TestPlan: {
             /** Format: uuid */
@@ -4793,10 +4800,10 @@ export interface components {
             assessmentId: string;
             assessmentVersionNo: number;
             /** @enum {unknown} */
-            reportType: "compliance_gap_assessment" | "remediation_plan" | "requirement_applicability_matrix" | "scope_assessment" | "executive_management";
+            reportType: "compliance_gap_assessment" | "remediation_plan" | "requirement_applicability_matrix" | "scope_assessment" | "security_test_requirement" | "executive_management";
             title: string;
             /**
-             * @description internal_readiness, customer_reviewed or, after a sign-off, qualified_assessor_reviewed. The others do not occur yet.
+             * @description ai_generated_draft while it holds a text of the AI that nobody has reviewed; otherwise internal_readiness, customer_reviewed or, after a sign-off, qualified_assessor_reviewed. formally_approved does not occur yet.
              * @enum {unknown}
              */
             label: "ai_generated_draft" | "customer_reviewed" | "internal_readiness" | "qualified_assessor_reviewed" | "formally_approved";
@@ -4968,7 +4975,7 @@ export interface components {
         };
         ReportFile: {
             /** @enum {unknown} */
-            label: "internal_readiness" | "customer_reviewed" | "qualified_assessor_reviewed";
+            label: "ai_generated_draft" | "internal_readiness" | "customer_reviewed" | "qualified_assessor_reviewed";
             signOff: components["schemas"]["SignOff"] | null;
             statement: string;
             /** Format: uuid */
@@ -9906,7 +9913,7 @@ export interface operations {
             content: {
                 "application/json": {
                     /** @enum {unknown} */
-                    reportType: "compliance_gap_assessment" | "remediation_plan" | "requirement_applicability_matrix" | "scope_assessment" | "executive_management";
+                    reportType: "compliance_gap_assessment" | "remediation_plan" | "requirement_applicability_matrix" | "scope_assessment" | "security_test_requirement" | "executive_management";
                 };
             };
         };

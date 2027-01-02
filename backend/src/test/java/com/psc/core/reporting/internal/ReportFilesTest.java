@@ -18,9 +18,13 @@ import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
+import java.util.regex.Pattern;
 import java.util.zip.ZipInputStream;
 import javax.xml.parsers.DocumentBuilderFactory;
 import org.apache.pdfbox.Loader;
+import org.apache.pdfbox.cos.COSDictionary;
+import org.apache.pdfbox.cos.COSName;
+import org.apache.pdfbox.cos.COSStream;
 import org.apache.pdfbox.text.PDFTextStripper;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -105,6 +109,50 @@ class ReportFilesTest {
     }
     String sheets = parts(XlsxWriter.write(report));
     assertThat(sheets.split(ReportLabel.STATEMENT, -1)).hasSize(3 + 1);
+  }
+
+  /** Addresses in the texts stay words: no file names anything a viewer would load (FR-REP-07). */
+  @Test
+  void noFileLoadsAnythingFromOutside() throws Exception {
+    Printable report =
+        report(
+            "http://x.test/a.png <img src=\"http://x.test/b\"> =WEBSERVICE(\"http://x.test\")", 3);
+    String sheets = parts(XlsxWriter.write(report));
+    assertThat(sheets)
+        .contains("http://x.test/a.png", "<Relationship ")
+        .doesNotContain("TargetMode", "externalLink", "<hyperlink", "<drawing", "<img", "<f>");
+    var targets = Pattern.compile("<Relationship [^>]*Target=\"([^\"]*)\"").matcher(sheets);
+    assertThat(targets.results().map(m -> m.group(1)).toList())
+        .isNotEmpty()
+        .noneMatch(t -> t.contains("://"));
+    // Keys with which a PDF opens, starts, sends or loads something.
+    List<COSName> active =
+        List.of(
+            COSName.URI,
+            COSName.A,
+            COSName.AA,
+            COSName.JS,
+            COSName.JAVA_SCRIPT,
+            COSName.getPDFName("OpenAction"),
+            COSName.getPDFName("Launch"),
+            COSName.getPDFName("GoToR"),
+            COSName.getPDFName("SubmitForm"),
+            COSName.getPDFName("EmbeddedFiles"),
+            COSName.ANNOTS);
+    try (var document = Loader.loadPDF(PdfWriter.write(report))) {
+      int dictionaries = 0;
+      for (var key : document.getDocument().getXrefTable().keySet()) {
+        if (document.getDocument().getObjectFromPool(key).getObject() instanceof COSDictionary d) {
+          dictionaries++;
+          assertThat(d.keySet()).doesNotContainAnyElementsOf(active);
+          // The content of a stream is named here if it lies in a file outside.
+          if (d instanceof COSStream) {
+            assertThat(d.containsKey(COSName.F)).isFalse();
+          }
+        }
+      }
+      assertThat(dictionaries).isGreaterThan(3);
+    }
   }
 
   /** Nothing is lost at the end of a page or in a narrow column. */

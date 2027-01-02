@@ -84,7 +84,8 @@ class RunInputTest {
           }
 
           @Override
-          public Map<String, String> applicabilityReasons(UUID versionId) {
+          public Map<String, RequirementStatuses.Conclusion.Original> applicabilityReasons(
+              UUID versionId) {
             throw new UnsupportedOperationException();
           }
 

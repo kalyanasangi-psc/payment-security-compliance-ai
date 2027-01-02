@@ -9,6 +9,8 @@ import java.util.Locale;
  * is allowed to say so (B-02) and does not exist here.
  */
 enum ReportLabel {
+  /** Holds a text of the AI that no second person has reviewed yet. */
+  AI_GENERATED_DRAFT("AI-generated draft"),
   INTERNAL_READINESS("Internal readiness assessment"),
   CUSTOMER_REVIEWED("Customer-reviewed report"),
   QUALIFIED_ASSESSOR_REVIEWED("Qualified-assessor-reviewed report");

@@ -26,6 +26,7 @@ import com.psc.core.shared.dlp.DlpRuleset;
 import com.psc.core.shared.security.TenantContextHolder;
 import com.psc.core.shared.text.VisibleText;
 import com.psc.core.shared.web.ApiException;
+import com.psc.core.testing.RequiredTests;
 import com.psc.core.transition.Guardrails;
 import com.psc.core.transition.RequirementStatuses;
 import com.psc.core.transition.RequirementStatuses.Conclusion;
@@ -49,6 +50,7 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.stream.Collector;
 import java.util.stream.Collectors;
 import org.springframework.stereotype.Component;
@@ -69,10 +71,44 @@ class ReportBuilder {
   /** No section of a pack is called so. */
   static final String AI_SECTION = "platform.ai-text";
 
+  /**
+   * Among the limitations of every report with a text of an AI; the database looks for it (V53).
+   */
+  static final String HAS_AI_TEXT = "This report contains text that an AI wrote.";
+
   static final String AI_WROTE_IT =
       "An AI wrote the following text about the numbers and gaps of this report. Each number was put"
           + " in from the recorded results, with its meaning in brackets; the AI chose where it"
           + " stands. The text itself is no result; what counts are the sections after it.";
+
+  private static final String TESTS_NOTE =
+      "Only harmless tests are offered. They replace neither the scan of an approved vendor nor a"
+          + " penetration test. What nobody has said yet is shown as unknown.";
+
+  /** As the portal says it. None of them says that a person judged the result. */
+  static final Map<String, String> STATES =
+      Map.of(
+          "not_needed", "Not needed",
+          "planned", "Needed, not planned yet",
+          "awaiting_authorization", "Planned, not permitted yet",
+          "authorized", "Permitted",
+          "running", "Running",
+          "pending_results", "Done; its result is being checked",
+          "completed", "Done; a person says what the result shows",
+          "blocked", "Cannot be done");
+
+  private static final String NOT_COVERED =
+      "None by this platform. Test reports from elsewhere are not compared yet.";
+
+  /** Attributes of a test whose values are codes of the pack format. */
+  private static final Set<String> CODES =
+      Set.of(
+          "frequency",
+          "network_perspective",
+          "credentials",
+          "automation_feasibility",
+          "authorization",
+          "laboratory_involvement");
 
   private static final int MAX_GAPS = 100;
 
@@ -87,11 +123,12 @@ class ReportBuilder {
       ReportBasis basis,
       List<Map<String, Object>> statuses,
       Map<String, Conclusion> conclusions,
-      Map<String, String> reasons,
+      Map<String, Conclusion.Original> reasons,
       List<Reported> measures,
       List<EvidenceDirectory.Item> evidence,
       Map<UUID, String> people,
-      Set<String> fixed) {}
+      Set<String> fixed,
+      AtomicBoolean byAnAi) {}
 
   private final AssessmentFacts assessments;
   private final RequirementStatuses statuses;
@@ -100,6 +137,7 @@ class ReportBuilder {
   private final PackCatalogue catalogue;
   private final Members members;
   private final Guardrails guardrails;
+  private final RequiredTests tests;
 
   ReportBuilder(
       AssessmentFacts assessments,
@@ -108,7 +146,8 @@ class ReportBuilder {
       EvidenceDirectory evidence,
       PackCatalogue catalogue,
       Members members,
-      Guardrails guardrails) {
+      Guardrails guardrails,
+      RequiredTests tests) {
     this.assessments = assessments;
     this.statuses = statuses;
     this.remediations = remediations;
@@ -116,12 +155,21 @@ class ReportBuilder {
     this.catalogue = catalogue;
     this.members = members;
     this.guardrails = guardrails;
+    this.tests = tests;
   }
 
   /**
    * Changes with every change of what reports show: results, measures, scope, evidence that comes
    * or becomes too old, and a defect of the pack. The state of the assessment is no result.
    */
+  String fingerprint(VersionContext version, String reportType) {
+    String results = fingerprint(version);
+    // This one also shows the plan of the tests and where each stands.
+    return ReportTemplate.Type.SECURITY_TEST_REQUIREMENT.code().equals(reportType)
+        ? sha256(results + '\n' + tests.all(version))
+        : results;
+  }
+
   String fingerprint(VersionContext version) {
     UUID versionId = version.versionId();
     boolean defective = catalogue.version(version.packVersionId()).orElseThrow().defective();
@@ -141,11 +189,14 @@ class ReportBuilder {
         .forEach(e -> all.append('\n').append(e));
     outdated(versionId).forEach(b -> all.append('\n').append(b.get("message")));
     all.append('\n').append(defective);
+    return sha256(all.toString());
+  }
+
+  private static String sha256(String text) {
     try {
       return HexFormat.of()
           .formatHex(
-              MessageDigest.getInstance("SHA-256")
-                  .digest(all.toString().getBytes(StandardCharsets.UTF_8)));
+              MessageDigest.getInstance("SHA-256").digest(text.getBytes(StandardCharsets.UTF_8)));
     } catch (NoSuchAlgorithmException e) {
       throw new IllegalStateException(e);
     }
@@ -163,7 +214,7 @@ class ReportBuilder {
       VersionContext version, ReportTemplate template, OffsetDateTime now, List<String> written) {
     Data d = read(version);
     List<Section> sections = new ArrayList<>();
-    byAnAi(template, written).ifPresent(sections::add);
+    byAnAi(template, written, d).ifPresent(sections::add);
     template.parts().forEach(p -> sections.add(section(p, d)));
     ReportContent made =
         new ReportContent(
@@ -182,7 +233,7 @@ class ReportBuilder {
     return content;
   }
 
-  private Optional<Section> byAnAi(ReportTemplate template, List<String> written) {
+  private Optional<Section> byAnAi(ReportTemplate template, List<String> written, Data d) {
     // Checked when it was written. One that the rules of today refuse stops no report.
     List<String> texts = written.stream().filter(t -> guardrails.freeText(t).isEmpty()).toList();
     boolean summary =
@@ -194,7 +245,7 @@ class ReportBuilder {
     }
     List<String> notes = new ArrayList<>();
     notes.add(AI_WROTE_IT);
-    texts.forEach(t -> notes.add(written("ai", t)));
+    texts.forEach(t -> notes.add(written(d, "ai", t)));
     return Optional.of(
         new Section(AI_SECTION, "Written by an AI", notes, List.of(), null, List.of()));
   }
@@ -285,7 +336,8 @@ class ReportBuilder {
         measures,
         evidence.accepted(version.versionId()),
         members.emails(people),
-        fixed);
+        fixed,
+        new AtomicBoolean());
   }
 
   // ---------- In every report ----------
@@ -362,6 +414,9 @@ class ReportBuilder {
 
   private List<String> limitations(Data d) {
     List<String> all = new ArrayList<>();
+    if (d.byAnAi().get()) {
+      all.add(HAS_AI_TEXT);
+    }
     all.add(
         "The report shows what was recorded when it was created. Later results need a new report.");
     all.add("A requirement without a finding is not thereby shown to be met.");
@@ -429,6 +484,7 @@ class ReportBuilder {
       case APPLICABILITY -> applicability(part, d);
       case SCOPE -> scope(part, d);
       case EVIDENCE -> evidence(part, d);
+      case TESTS -> tests(part, d);
     };
   }
 
@@ -555,9 +611,13 @@ class ReportBuilder {
                     reference(d, id(s)),
                     Boolean.TRUE.equals(s.get("critical")) ? "Yes" : "No",
                     Words.of(String.valueOf(s.get("applicability"))),
-                    d.reasons().getOrDefault(id(s), "")))
+                    reason(d, d.reasons().get(id(s)))))
             .toList(),
         "The assessment has no requirements.");
+  }
+
+  private static String reason(Data d, Conclusion.Original reason) {
+    return reason == null ? "" : written(d, reason.source(), reason.rationale());
   }
 
   private Section scope(Part part, Data d) {
@@ -576,7 +636,7 @@ class ReportBuilder {
                 default -> throw new IllegalStateException("scope decision " + s.approvalState());
               },
               Words.of(s.source()),
-              s.justification()));
+              written(d, s.source(), s.justification())));
     }
     return table(
         part,
@@ -694,7 +754,7 @@ class ReportBuilder {
                     ? Words.NONE
                     : m.affectedComponents().stream().map(this::name).collect(joined(d))),
             new Field("evidence", "Evidence", Words.orNone(evidenceText)),
-            new Field("rationale", "Rationale", rationale(latest, conclusion)),
+            new Field("rationale", "Rationale", rationale(d, latest, conclusion)),
             new Field("status", "Result", Words.result(s) + " (" + Words.of(gap.code()) + ")"),
             new Field(
                 "security_impact", "Security impact", m == null ? Words.NONE : m.securityImpact()),
@@ -714,17 +774,17 @@ class ReportBuilder {
   }
 
   /** The reasons for the present result, who wrote them, and what was proposed but not allowed. */
-  private static String rationale(Conclusion latest, Conclusion standing) {
+  private static String rationale(Data d, Conclusion latest, Conclusion standing) {
     if (latest == null) {
       return "Nobody has recorded a conclusion yet";
     }
     if (standing == null) {
       return "The earlier conclusion no longer counts. Nobody has recorded a new one yet.";
     }
-    String text = written(standing.source(), standing.rationale());
+    String text = written(d, standing.source(), standing.rationale());
     if (standing.original() != null) {
       text =
-          written(standing.original().source(), standing.original().rationale())
+          written(d, standing.original().source(), standing.original().rationale())
               + "\nReviewer: "
               + standing.rationale();
     }
@@ -736,8 +796,46 @@ class ReportBuilder {
             + ". The rules do not allow that yet, so it is not the result.";
   }
 
-  private static String written(String source, String text) {
-    return ("ai".equals(source) ? "Written by AI: " : "") + text;
+  /** Each test with the requirements it comes from and its 14 attributes (FR-STP-01, FR-STP-02). */
+  private Section tests(Part part, Data d) {
+    List<Item> items = new ArrayList<>();
+    for (RequiredTests.StatedTest t : tests.all(d.version())) {
+      List<Field> fields = new ArrayList<>();
+      fields.add(
+          new Field(
+              "requirements", "Requirements it is for", String.join(", ", t.requirementIds())));
+      fields.add(new Field("state", "State", STATES.getOrDefault(t.state(), "Unknown")));
+      for (RequiredTests.Attribute a : t.attributes()) {
+        String text =
+            a.values().stream()
+                .map(v -> CODES.contains(a.name()) ? Words.of(v) : v)
+                .collect(joined(d));
+        fields.add(
+            new Field(
+                a.name(),
+                Words.of(a.name()),
+                "existing_coverage".equals(a.name()) && a.values().contains("none_by_platform")
+                    ? NOT_COVERED
+                    : text.isBlank() ? "Unknown" : text));
+      }
+      items.add(new Item(t.testId(), fields));
+    }
+    return new Section(
+        part.sectionId(),
+        part.title(),
+        List.of(items.isEmpty() ? "The standard asks for no security test." : TESTS_NOTE),
+        List.of(),
+        null,
+        items);
+  }
+
+  /** Says so where an AI wrote the text, and remembers that the report holds one. */
+  private static String written(Data d, String source, String text) {
+    if (!"ai".equals(source)) {
+      return text;
+    }
+    d.byAnAi().set(true);
+    return "Written by AI: " + text;
   }
 
   private Section measures(Part part, Data d) {

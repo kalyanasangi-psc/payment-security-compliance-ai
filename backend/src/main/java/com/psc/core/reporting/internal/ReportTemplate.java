@@ -31,7 +31,8 @@ record ReportTemplate(Type type, String templateId, List<String> formats, List<P
     MEASURES("Measures"),
     APPLICABILITY("Applicability of all requirements"),
     SCOPE("Scope decisions"),
-    EVIDENCE("Evidence");
+    EVIDENCE("Evidence"),
+    TESTS("Security tests the standard asks for");
 
     private final String title;
 
@@ -52,6 +53,7 @@ record ReportTemplate(Type type, String templateId, List<String> formats, List<P
     REMEDIATION_PLAN("Remediation plan", Source.MEASURES),
     REQUIREMENT_APPLICABILITY_MATRIX("Applicability matrix", Source.APPLICABILITY),
     SCOPE_ASSESSMENT("Scope", Source.SCOPE),
+    SECURITY_TEST_REQUIREMENT("Security test requirements", Source.TESTS),
     EXECUTIVE_MANAGEMENT("Management summary", Source.MANAGEMENT_SUMMARY, Source.SCOPE);
 
     private final String title;
@@ -102,10 +104,7 @@ record ReportTemplate(Type type, String templateId, List<String> formats, List<P
     if (formats.isEmpty()) {
       throw unsupported();
     }
-    return new ReportTemplate(
-        type,
-        template.path("templateId").asString(),
-        formats,
+    List<Part> parts =
         template
             .path("sections")
             .valueStream()
@@ -115,7 +114,18 @@ record ReportTemplate(Type type, String templateId, List<String> formats, List<P
                     s.path("title").path("en").asString(s.path("sectionId").asString()),
                     Source.of(s.path("dataSource").asString(""))
                         .orElseThrow(ReportTemplate::unsupported)))
-            .toList());
+            .toList();
+    // The tests are shown to fewer people than other results, and a name of the platform says who
+    // wrote a section: a pack changes neither.
+    if (parts.stream()
+            .anyMatch(p ->
+                p.source() == Source.TESTS && type != Type.SECURITY_TEST_REQUIREMENT
+                    || p.sectionId().startsWith("platform."))
+        || type == Type.SECURITY_TEST_REQUIREMENT
+            && parts.stream().noneMatch(p -> p.source() == Source.TESTS)) {
+      throw unsupported();
+    }
+    return new ReportTemplate(type, template.path("templateId").asString(), formats, parts);
   }
 
   private static ApiException unsupported() {

@@ -56,6 +56,7 @@ const REASONS: Record<State["progress"]["forPerson"][number]["reason"], string> 
   ai_asked: "the AI found that a person has to judge it",
   not_finished: "the AI came to no result in two tries",
   person_open: "a person left the result open",
+  rejected: "a person did not accept the AI's conclusion",
 };
 
 /** AI-led: a person switches on that the next step starts by itself whenever nothing waits for a person. */

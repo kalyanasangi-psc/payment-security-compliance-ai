@@ -75,7 +75,8 @@ public interface LedRuns {
    *
    * @param reason {@code ai_asked}: the AI found that a person has to judge it; {@code
    *     not_finished}: two runs ended before they came to a result; {@code person_open}: a person
-   *     dealt with it and left the result open
+   *     dealt with it and left the result open; {@code rejected}: a person did not accept the
+   *     conclusion of the AI
    */
   record ForPerson(String requirementId, String reason) {}
 

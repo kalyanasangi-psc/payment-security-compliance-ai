@@ -87,8 +87,8 @@ Accepted by the product owner on 2027-01-02 for the demonstration with invented 
 | 2 | An invented pilot company starts with one command and has its own data. The data of the local product is neither read nor changed | Open |
 | 3 | A guide leads the presenter from the start to the report draft and names what is simulated and what is not proven. A feedback form exists | Open |
 | 4 | Three complete runs of the guided demonstration in a row, each on fresh data, without an error | Open |
-| 5 | Each planned security test states its 14 attributes or "unknown" (FR-STP-02), a report lists the tests with the requirements they come from (FR-STP-01), and no tool without a confirmed licence can be switched on (FR-TEST-02) | Open |
-| 6 | A report draft with text of the AI carries the label "AI-generated draft" (FR-REP-03), and no report loads anything from outside (FR-REP-07) | Open |
+| 5 | Each planned security test states its 14 attributes or "unknown" (FR-STP-02), a report lists the tests with the requirements they come from (FR-STP-01), and no tool without a confirmed licence can be switched on (FR-TEST-02) | Done |
+| 6 | A report draft with text of the AI carries the label "AI-generated draft" (FR-REP-03), and no report loads anything from outside (FR-REP-07) | Done |
 | 7 | What could disturb a demonstration is corrected (A6, B13); the rest stays named in the backlog | Open |
 | 8 | The product owner's local acceptance test is passed and its findings are corrected (A4) | Waits for the product owner |
 

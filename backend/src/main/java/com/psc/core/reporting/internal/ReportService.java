@@ -162,6 +162,8 @@ class ReportService implements DraftReports {
     }
   }
 
+  private static final String TESTS = ReportTemplate.Type.SECURITY_TEST_REQUIREMENT.code();
+
   private final ReportStore store;
   private final ReportTextStore texts;
   private final ReportBuilder builder;
@@ -225,6 +227,9 @@ class ReportService implements DraftReports {
         ReportTemplate.Type.of(reportType)
             .orElseThrow(
                 () -> ApiException.badRequest("INVALID_REQUEST", "The report type is not known"));
+    if (!shownTo(type.code())) {
+      throw ApiException.notFound();
+    }
     // One at a time: the counts below stay true, and nobody waits with a database connection.
     if (!store.lock(assessmentId)) {
       throw ApiException.conflict(
@@ -238,7 +243,7 @@ class ReportService implements DraftReports {
     }
     ReportTemplate template = builder.template(type, version.packVersionId());
     // Several reads make a report; one that others changed in between would not agree with itself.
-    String before = builder.fingerprint(version);
+    String before = builder.fingerprint(version, type.code());
     if (store.count(version.versionId(), type.code()) >= OF_ONE_TYPE
         && store.exists(version.versionId(), type.code(), before)) {
       throw ApiException.conflict(
@@ -249,8 +254,8 @@ class ReportService implements DraftReports {
             version,
             template,
             OffsetDateTime.now(ZoneOffset.UTC),
-            texts.about(version.versionId(), before));
-    if (!before.equals(builder.fingerprint(version))) {
+            texts.about(version.versionId(), builder.fingerprint(version)));
+    if (!before.equals(builder.fingerprint(version, type.code()))) {
       throw ApiException.conflict(
           "RESULTS_CHANGED", "The results changed while the report was made; try again");
     }
@@ -271,7 +276,7 @@ class ReportService implements DraftReports {
             template.templateId(),
             type.title(),
             template.formats(),
-            ReportLabel.INTERNAL_READINESS.code(),
+            label(content).code(),
             text,
             sha256,
             before,
@@ -289,11 +294,23 @@ class ReportService implements DraftReports {
     return Map.of("reportId", id.toString());
   }
 
+  /** A text of the AI makes the report a draft until somebody has reviewed it (FR-REP-03). */
+  private static ReportLabel label(ReportContent content) {
+    return content.limitations().contains(ReportBuilder.HAS_AI_TEXT)
+        ? ReportLabel.AI_GENERATED_DRAFT
+        : ReportLabel.INTERNAL_READINESS;
+  }
+
   @Transactional(readOnly = true)
   public ReportList list(UUID assessmentId, Integer limit, String cursor) {
     visible(versions.current(assessmentId).orElse(null));
     int size = Cursors.limit(limit);
-    List<Row> rows = store.page(assessmentId, Cursors.decodeLong(cursor).orElse(null), size + 1);
+    List<Row> rows =
+        store.page(
+            assessmentId,
+            Cursors.decodeLong(cursor).orElse(null),
+            size + 1,
+            shownTo(TESTS) ? null : TESTS);
     String next = null;
     if (rows.size() > size) {
       rows = rows.subList(0, size);
@@ -370,7 +387,9 @@ class ReportService implements DraftReports {
                 "report",
                 reportId.toString(),
                 me,
-                Map.of()));
+                TESTS.equals(row.reportType())
+                    ? Map.of(ReviewTasks.NOT_FOR_SINGLE_ASSESSMENTS, true)
+                    : Map.of()));
     audit.record(
         "requestReportApproval",
         AuditOutcome.SUCCESS,
@@ -399,8 +418,13 @@ class ReportService implements DraftReports {
     if (row.label().equals(ReportLabel.QUALIFIED_ASSESSOR_REVIEWED.code())) {
       throw ApiException.conflict("REPORT_SIGNED_OFF", "The report has been signed off already");
     }
+    if (ownDraft(row, me, members.emails(new HashSet<>(List.of(row.createdBy(), me))))) {
+      throw ApiException.conflict(
+          "REPORT_OWN_DRAFT",
+          "The report contains text of an AI and you made it; somebody else has to review it first");
+    }
     if (!version.versionId().equals(row.versionId())
-        || !builder.fingerprint(version).equals(row.fingerprint())) {
+        || !builder.fingerprint(version, row.reportType()).equals(row.fingerprint())) {
       throw ApiException.conflict(
           "RESULTS_CHANGED", "The results have changed since the report was made; make a new one");
     }
@@ -417,6 +441,13 @@ class ReportService implements DraftReports {
     return Map.of("signOffId", id.toString());
   }
 
+  /** A draft with text of an AI that this person made, whichever of their accounts they used. */
+  private static boolean ownDraft(Row row, UUID me, Map<UUID, String> emails) {
+    String by = emails.get(row.createdBy());
+    return row.label().equals(ReportLabel.AI_GENERATED_DRAFT.code())
+        && (row.createdBy().equals(me) || by != null && by.equalsIgnoreCase(emails.get(me)));
+  }
+
   // ---------- For the review ----------
 
   UUID createdBy(UUID reportId) {
@@ -430,6 +461,7 @@ class ReportService implements DraftReports {
         row.title(),
         List.of(
             new ReviewOutcomes.Detail("report_type", row.reportType()),
+            new ReviewOutcomes.Detail("report_label", row.label()),
             new ReviewOutcomes.Detail("created_at", view.createdAt()),
             new ReviewOutcomes.Detail("created_by", view.createdBy()),
             new ReviewOutcomes.Detail(
@@ -473,10 +505,11 @@ class ReportService implements DraftReports {
     boolean assessor = TenantContextHolder.require().hasAnyRole(Set.of(Role.EXTERNAL_ASSESSOR));
     Map<UUID, SignOff> signed =
         store.signOffs(rows.stream().map(Row::id).collect(Collectors.toSet()));
-    Set<UUID> people = new HashSet<>();
+    UUID me = TenantContextHolder.require().userId().orElseThrow(ApiException::unauthorized);
+    Set<UUID> people = new HashSet<>(Set.of(me));
     signed.values().forEach(s -> people.add(s.userId()));
     Map<UUID, VersionContext> of = new HashMap<>();
-    Map<UUID, String> now = new HashMap<>();
+    Map<String, String> now = new HashMap<>();
     Map<UUID, Integer> latest = new HashMap<>();
     for (Row r : rows) {
       people.add(r.createdBy());
@@ -484,7 +517,9 @@ class ReportService implements DraftReports {
         people.add(r.approvedBy());
       }
       of.computeIfAbsent(r.versionId(), v -> versions.byId(v).orElseThrow());
-      now.computeIfAbsent(r.versionId(), v -> builder.fingerprint(of.get(v)));
+      now.computeIfAbsent(
+          r.versionId() + r.reportType(),
+          k -> builder.fingerprint(of.get(r.versionId()), r.reportType()));
       latest.computeIfAbsent(r.assessmentId(), a -> versions.current(a).orElseThrow().versionNo());
     }
     Map<UUID, String> emails = members.emails(people);
@@ -492,7 +527,7 @@ class ReportService implements DraftReports {
         .map(r -> {
           VersionContext version = of.get(r.versionId());
           Approval approval = approval(r, emails);
-          boolean changed = !now.get(r.versionId()).equals(r.fingerprint());
+          boolean changed = !now.get(r.versionId() + r.reportType()).equals(r.fingerprint());
           boolean earlier = version.versionNo() < latest.get(r.assessmentId());
           SignOff s = signed.get(r.id());
           return new ReportView(
@@ -519,7 +554,7 @@ class ReportService implements DraftReports {
                       s.qualifiedUntil().toString(),
                       s.sample(),
                       !changed && !earlier),
-              assessor && s == null && !changed && !earlier);
+              assessor && s == null && !changed && !earlier && !ownDraft(r, me, emails));
         })
         .toList();
   }
@@ -543,7 +578,15 @@ class ReportService implements DraftReports {
   private Row usable(UUID reportId) {
     Row row = store.find(reportId).orElseThrow(ApiException::notFound);
     visible(versions.byId(row.versionId()).orElse(null));
+    if (!shownTo(row.reportType())) {
+      throw ApiException.notFound();
+    }
     return row;
+  }
+
+  /** The plan of tests is not shown to somebody limited to single assessments (TM-79). */
+  private static boolean shownTo(String reportType) {
+    return !TESTS.equals(reportType) || !TenantContextHolder.require().limitedToAssessments();
   }
 
   private static VersionContext visible(VersionContext version) {

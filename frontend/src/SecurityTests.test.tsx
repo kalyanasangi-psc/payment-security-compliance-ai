@@ -25,6 +25,11 @@ const test = (changes: Partial<Schemas["RequiredTest"]> = {}): Schemas["Required
   blockedCode: null,
   blockedReason: null,
   inPlan: false,
+  attributes: [
+    { name: "frequency", values: ["on_demand"] },
+    { name: "credentials", values: [] },
+    { name: "existing_coverage", values: ["none_by_platform"] },
+  ],
   ...changes,
 });
 const needed = (mayPlan: boolean, ...items: object[]) => ({ json: { items, targets: [TARGET], mayPlan } });
@@ -159,6 +164,11 @@ describe("security tests of an assessment", () => {
     expect(await screen.findByText("Needed, not planned yet; done with: Own checks")).toBeTruthy();
     expect(screen.getByText("Nmap: The licence is not checked")).toBeTruthy();
     expect(screen.getByText(/replaces neither/)).toBeTruthy();
+    // What nobody has said about a test is named.
+    fireEvent.click(screen.getAllByText("What is known about this test")[0] as HTMLElement);
+    expect(screen.getAllByText("on demand")[0]).toBeTruthy();
+    expect(screen.getAllByText("Unknown")[0]).toBeTruthy();
+    expect(screen.getAllByText(/^None by this platform/)[0]).toBeTruthy();
     expect(screen.queryByText("Something else")).toBeNull();
     expect(await screen.findByText("There is no plan yet.")).toBeTruthy();
     // An auditor only reads.

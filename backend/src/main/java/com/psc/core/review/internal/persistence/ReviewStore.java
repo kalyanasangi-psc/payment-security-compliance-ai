@@ -164,6 +164,8 @@ public class ReviewStore {
                 + " AND (requested_by IS NULL OR requested_by <> :me)"
                 + " AND (:wide OR product_id = ANY(CAST(:p AS uuid[]))"
                 + "   OR assessment_id = ANY(CAST(:s AS uuid[])))"
+                + " AND (cardinality(CAST(:s AS uuid[])) = 0"
+                + "   OR payload->>:hidden IS DISTINCT FROM 'true')"
                 + " AND (CAST(:d AS timestamptz) IS NULL"
                 + "      OR (due_at, id) > (CAST(:d AS timestamptz), CAST(:a AS uuid)))"
                 + " ORDER BY due_at, id LIMIT :l")
@@ -172,6 +174,7 @@ public class ReviewStore {
         .param("wide", tenantWide)
         .param("p", products.toArray(UUID[]::new))
         .param("s", assessments.toArray(UUID[]::new))
+        .param("hidden", ReviewTasks.NOT_FOR_SINGLE_ASSESSMENTS)
         .param("d", afterDue)
         .param("a", afterId)
         .param("l", limit)

@@ -52,6 +52,56 @@ const CANNOT_SIGN: Record<NonNullable<Plan["signRefusal"]>, string> = {
   signed: "The plan is signed.",
 };
 
+const ATTRIBUTES: Record<Test["attributes"][number]["name"], string> = {
+  objective: "Goal",
+  targets: "Systems",
+  methodology: "Method",
+  frequency: "How often",
+  tools: "Tools",
+  network_perspective: "From which network",
+  credentials: "Access data needed",
+  prerequisites: "Needed beforehand",
+  automation_feasibility: "Can be automated",
+  tester_qualifications: "Qualification of the tester",
+  existing_coverage: "Done already",
+  authorization: "Permission needed",
+  laboratory_involvement: "Laboratory",
+  retesting: "Repeat",
+};
+const CODED = new Set<string>([
+  "frequency",
+  "network_perspective",
+  "credentials",
+  "automation_feasibility",
+  "authorization",
+  "laboratory_involvement",
+]);
+
+function said(a: Test["attributes"][number]): string {
+  if (a.values.includes("none_by_platform")) {
+    return "None by this platform. Test reports from elsewhere are not compared yet.";
+  }
+  if (a.values.length === 0) return "Unknown";
+  return a.values.map((v) => (CODED.has(a.name) ? v.replaceAll("_", " ") : v)).join("; ");
+}
+
+/** What is known about a test. What nobody has said is named as unknown (FR-STP-02). */
+function Known({ test }: { test: Test }) {
+  return (
+    <details>
+      <summary>What is known about this test</summary>
+      <dl>
+        {test.attributes.map((a) => (
+          <div key={a.name} className="pair">
+            <dt>{ATTRIBUTES[a.name]}</dt>
+            <dd>{said(a)}</dd>
+          </div>
+        ))}
+      </dl>
+    </details>
+  );
+}
+
 const BLOCKS = [
   { value: "no_access", text: "The system cannot be reached" },
   { value: "no_authorization", text: "The owner of the system does not permit it" },
@@ -139,6 +189,7 @@ function Needed({ tests, assessmentId, changed }: { tests: Tests; assessmentId: 
               {t.frequency !== "" && `, ${t.frequency}`}
               {t.limitations !== "" && `. ${t.limitations}`}
             </p>
+            <Known test={t} />
             {tests.mayPlan && t.state === "blocked" && t.blockedCode !== "tool_not_enabled" && (
               <Unblock test={t} assessmentId={assessmentId} changed={changed} />
             )}

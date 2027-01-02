@@ -3016,7 +3016,8 @@ paths:
         Makes a fixed copy of the current version's results. It never changes; later results need a new report. The
         sections come from the compliance pack's template, or from the platform's standard one. At most 20 an hour per
         assessment (429 REPORT_LIMIT), one at a time (409 REPORT_IN_PROGRESS). After 100 of one type and version only for
-        results that no report shows yet (409 REPORT_UNCHANGED). Also possible for a closed version.
+        results that no report shows yet (409 REPORT_UNCHANGED). Also possible for a closed version. Somebody limited to
+        single assessments does not get security_test_requirement (404), nor sees such a report or its review.
       parameters: [ { $ref: '#/components/parameters/IdempotencyKey' } , { $ref: '#/components/parameters/CsrfToken' } ]
       requestBody:
         required: true
@@ -3026,7 +3027,7 @@ paths:
               type: object
               required: [reportType]
               properties:
-                reportType: { enum: [compliance_gap_assessment, remediation_plan, requirement_applicability_matrix, scope_assessment, executive_management] }
+                reportType: { enum: [compliance_gap_assessment, remediation_plan, requirement_applicability_matrix, scope_assessment, security_test_requirement, executive_management] }
               additionalProperties: false
       responses:
         '201':
@@ -3104,7 +3105,8 @@ paths:
       description: >-
         The outside assessor signs off exactly the results this report shows (FR-ASR-03). Needs a recorded qualification
         that is valid today for the standard, a declaration of independence for this version and a decided result for
-        every requirement. Afterwards the label is `qualified_assessor_reviewed`. No certification.
+        every requirement. Afterwards the label is `qualified_assessor_reviewed`. No certification. Not for a draft with
+        text of an AI that the same person made (409 REPORT_OWN_DRAFT).
       parameters: [ { $ref: '#/components/parameters/IdempotencyKey' }, { $ref: '#/components/parameters/StepUpAssertion' }, { $ref: '#/components/parameters/CsrfToken' } ]
       requestBody:
         required: true
@@ -4581,10 +4583,11 @@ components:
                   requirementId: { type: string, maxLength: 128 }
                   reason:
                     type: string
-                    enum: [ai_asked, not_finished, person_open]
+                    enum: [ai_asked, not_finished, person_open, rejected]
                     description: >-
                       ai_asked: the AI found that a person has to judge it. not_finished: two runs ended before a
                       result. person_open: a person dealt with it and left the result open.
+                      rejected: a person did not accept the conclusion of the AI.
                 additionalProperties: false
             withoutOpinion:
               type: array
@@ -5454,7 +5457,7 @@ components:
       additionalProperties: false
     RequiredTest:
       type: object
-      required: [testId, objective, methodology, requirementIds, tool, toolName, profiles, frequency, limitations, state, blockedCode, blockedReason, inPlan]
+      required: [testId, objective, methodology, requirementIds, tool, toolName, profiles, frequency, limitations, state, blockedCode, blockedReason, inPlan, attributes]
       properties:
         testId: { type: string }
         objective: { type: string }
@@ -5478,6 +5481,18 @@ components:
         blockedCode: { enum: [tool_not_enabled, no_access, no_authorization, other, null] }
         blockedReason: { type: [string, 'null'] }
         inPlan: { type: boolean }
+        attributes:
+          type: array
+          description: What is stated of the test (FR-STP-02), always all 14 in this order
+          minItems: 14
+          maxItems: 14
+          items:
+            type: object
+            required: [name, values]
+            properties:
+              name: { enum: [objective, targets, methodology, frequency, tools, network_perspective, credentials, prerequisites, automation_feasibility, tester_qualifications, existing_coverage, authorization, laboratory_involvement, retesting] }
+              values: { type: array, items: { type: string }, description: Codes or words of the pack; empty means unknown }
+            additionalProperties: false
       additionalProperties: false
     TestPlan:
       type: object
@@ -6026,9 +6041,9 @@ components:
         reportId: { type: string, format: uuid }
         assessmentId: { type: string, format: uuid }
         assessmentVersionNo: { type: integer }
-        reportType: { enum: [compliance_gap_assessment, remediation_plan, requirement_applicability_matrix, scope_assessment, executive_management] }
+        reportType: { enum: [compliance_gap_assessment, remediation_plan, requirement_applicability_matrix, scope_assessment, security_test_requirement, executive_management] }
         title: { type: string }
-        label: { enum: [ai_generated_draft, customer_reviewed, internal_readiness, qualified_assessor_reviewed, formally_approved], description: 'internal_readiness, customer_reviewed or, after a sign-off, qualified_assessor_reviewed. The others do not occur yet.' }
+        label: { enum: [ai_generated_draft, customer_reviewed, internal_readiness, qualified_assessor_reviewed, formally_approved], description: 'ai_generated_draft while it holds a text of the AI that nobody has reviewed; otherwise internal_readiness, customer_reviewed or, after a sign-off, qualified_assessor_reviewed. formally_approved does not occur yet.' }
         formats: { type: array, minItems: 1, items: { enum: [pdf, xlsx, json] } }
         contentSha256: { type: string, pattern: '^[a-f0-9]{64}$' }
         createdAt: { type: string, format: date-time }
@@ -6210,7 +6225,7 @@ components:
       type: object
       required: [label, statement, reportId, approvedAt, signOff, contentSha256, content]
       properties:
-        label: { enum: [internal_readiness, customer_reviewed, qualified_assessor_reviewed] }
+        label: { enum: [ai_generated_draft, internal_readiness, customer_reviewed, qualified_assessor_reviewed] }
         signOff:
           anyOf: [ { $ref: '#/components/schemas/SignOff' }, { type: 'null' } ]
         statement: { type: string }

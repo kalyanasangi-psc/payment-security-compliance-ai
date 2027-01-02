@@ -16,6 +16,7 @@ import com.psc.core.support.Fixtures;
 import com.psc.core.support.IntegrationTest;
 import com.psc.core.support.Json;
 import com.psc.core.support.OpenApiSchemas;
+import com.psc.core.support.PackFixtures;
 import com.psc.core.support.Passkey;
 import com.psc.core.support.ReleaseGate;
 import java.io.ByteArrayInputStream;
@@ -63,6 +64,7 @@ class ReportsTest extends IntegrationTest {
           "remediation_plan",
           "requirement_applicability_matrix",
           "scope_assessment",
+          "security_test_requirement",
           "executive_management");
   private static final List<String> FINDING_FIELDS =
       List.of(
@@ -357,7 +359,9 @@ class ReportsTest extends IntegrationTest {
       String id = make(world.manager, type);
       JsonNode detail = get(world.owner, id);
       assertThat(detail.path("report").path("label").asString()).isEqualTo("internal_readiness");
-      assertThat(detail.path("content").path("templateId").asString()).startsWith("sds-");
+      // The pack has no template for the tests; then the platform's own order counts.
+      assertThat(detail.path("content").path("templateId").asString())
+          .startsWith("security_test_requirement".equals(type) ? "" : "sds-");
       assertThat(pdf(file(world.owner, id, "pdf"))).contains("Internal readiness assessment");
       assertThat(xlsx(file(world.owner, id, "xlsx"))).contains("Internal readiness assessment");
     }
@@ -374,6 +378,51 @@ class ReportsTest extends IntegrationTest {
     }
     assertThat(types).containsExactlyElementsOf(TYPES.reversed());
     assertThat(page.path("nextCursor").isNull()).isTrue();
+  }
+
+  /** Every test with its requirements and all 14 attributes; what nobody said is unknown. */
+  @Test
+  void theTestsOfTheStandardAreReported() throws Exception {
+    world = new AssessmentWorld(port, artifacts.resolve("tests"), "sds-1", PackFixtures::testable);
+    assessmentId = world.createAssessment(world.manager);
+    applicable();
+    JsonNode detail = get(world.owner, make(world.manager, "security_test_requirement"));
+    JsonNode tests = detail.path("content").path("sections").get(0).path("items");
+    // As many as the pack defines.
+    assertThat(tests.valueStream().map(t -> t.path("title").asString()).toList())
+        .containsExactly("SDS-T-TLS", "SDS-T-ATTACK");
+    for (JsonNode test : tests) {
+      List<String> names = new ArrayList<>();
+      test.path("fields")
+          .forEach(f -> {
+            names.add(f.path("name").asString());
+            assertThat(f.path("value").asString()).as(f.toString()).isNotBlank();
+          });
+      assertThat(names)
+          .containsExactly(
+              "requirements",
+              "state",
+              "objective",
+              "targets",
+              "methodology",
+              "frequency",
+              "tools",
+              "network_perspective",
+              "credentials",
+              "prerequisites",
+              "automation_feasibility",
+              "tester_qualifications",
+              "existing_coverage",
+              "authorization",
+              "laboratory_involvement",
+              "retesting");
+      assertThat(value(test.path("fields"), "targets")).isEqualTo("Unknown");
+      assertThat(value(test.path("fields"), "requirements")).startsWith("SDS-");
+    }
+    assertThat(tests.valueStream().map(t -> value(t.path("fields"), "state")).toList())
+        .containsExactly("Needed, not planned yet", "Cannot be done");
+    // Nobody reviewed anything here.
+    assertThat(detail.path("content").toString()).doesNotContain("Closed after the internal");
   }
 
   /** Names people chose elsewhere must not make a claim on a page with our label (FR-REP-06). */
@@ -478,11 +527,80 @@ class ReportsTest extends IntegrationTest {
             + REQ
             + "'",
         assessmentId);
-    JsonNode fields =
-        finding(get(world.owner, make(world.manager, "compliance_gap_assessment")), REQ)
-            .path("fields");
-    assertThat(value(fields, "rationale"))
+    String id = make(world.manager, "compliance_gap_assessment");
+    JsonNode detail = get(world.owner, id);
+    assertThat(value(finding(detail, REQ).path("fields"), "rationale"))
         .isEqualTo("Written by AI: The log shows it.\nReviewer: Agreed.");
+    // One text of an AI is enough, also without a section of its own.
+    assertThat(detail.path("report").path("label").asString()).isEqualTo("ai_generated_draft");
+    String review = Json.read(ask(world.manager, id).body()).path("reviewId").asString();
+    assertThat(ok(world.manager2.browser().get("/api/v1/reviews/" + review)).path("details"))
+        .anyMatch(d -> "ai_generated_draft".equals(d.path("value").asString()));
+    // A type without such a text is none.
+    assertThat(
+            get(world.owner, make(world.manager, "scope_assessment"))
+                .path("report")
+                .path("label")
+                .asString())
+        .isEqualTo("internal_readiness");
+  }
+
+  /** Who wrote a text decides, not what it says. */
+  @Test
+  void aPersonWhoQuotesTheAiMakesNoDraft() throws Exception {
+    applicable();
+    conclude("finding", "not_satisfied", read(false), "It said \"Written by AI: no log\".");
+    JsonNode detail = get(world.owner, make(world.manager, "compliance_gap_assessment"));
+    assertThat(detail.path("content").toString()).contains("Written by AI: no log");
+    assertThat(detail.path("report").path("label").asString()).isEqualTo("internal_readiness");
+  }
+
+  /** Why something does not apply is often the AI's own text. */
+  @Test
+  void anApplicabilityReasonOfTheAiIsMarked() {
+    applicable();
+    reason("It stores data.", "ai", 1);
+    JsonNode detail = get(world.owner, make(world.manager, "requirement_applicability_matrix"));
+    assertThat(detail.path("content").toString()).contains("Written by AI: It stores data.");
+    assertThat(detail.path("report").path("label").asString()).isEqualTo("ai_generated_draft");
+  }
+
+  /** An approval repeats the approved reason; that does not make the reviewer its author. */
+  @Test
+  void anApprovedReasonOfTheAiStaysMarked() {
+    applicable();
+    reason("It stores data.", "ai", 1);
+    reason("It stores data.", "review", 2);
+    JsonNode detail = get(world.owner, make(world.manager, "requirement_applicability_matrix"));
+    assertThat(detail.path("content").toString()).contains("Written by AI: It stores data.");
+    assertThat(detail.path("report").path("label").asString()).isEqualTo("ai_generated_draft");
+    // Who was approved counts, not who said the same before.
+    reason("It stores data.", "human", 3);
+    reason("It stores data.", "review", 4);
+    detail = get(world.owner, make(world.manager, "requirement_applicability_matrix"));
+    assertThat(detail.path("report").path("label").asString()).isEqualTo("internal_readiness");
+    reason("I looked at the systems myself.", "review", 5);
+    detail = get(world.owner, make(world.manager, "requirement_applicability_matrix"));
+    assertThat(detail.path("content").toString())
+        .contains("I looked at the systems myself.")
+        .doesNotContain("Written by AI");
+  }
+
+  private void reason(String text, String source, int seconds) {
+    Fixtures.asBefore(
+        "INSERT INTO psc.status_proposal (id, tenant_id, version_id, requirement_id, dimension,"
+            + " proposed_value, rationale, source, author_id, verdict, resulting_value, created_at)"
+            + " SELECT gen_random_uuid(), s.tenant_id, s.version_id, s.requirement_id,"
+            + " 'applicability', s.applicability, ?, ?, ?::uuid, 'allowed', s.applicability,"
+            + " now() + make_interval(secs => ?) FROM psc.requirement_status s"
+            + " JOIN psc.assessment_version v ON v.id = s.version_id"
+            + " WHERE v.assessment_id = ?::uuid AND s.requirement_id = ?",
+        text,
+        source,
+        !"ai".equals(source) ? world.assessor.userId().toString() : null,
+        seconds,
+        assessmentId,
+        REQ);
   }
 
   /** Invisible characters cannot carry a claim or a card number past the checks. */
@@ -814,7 +932,7 @@ class ReportsTest extends IntegrationTest {
                     + "'"))
         .hasMessageContaining("psc:report_invalid");
     // Without a label, or with a label it was not given, no report is stored.
-    for (String label : List.of("NULL", "'customer_reviewed'", "''")) {
+    for (String label : List.of("NULL", "'customer_reviewed'", "'ai_generated_draft'", "''")) {
       String insert =
           "INSERT INTO psc.report (id, tenant_id, assessment_id, version_id, report_type,"
               + " template_id, title, formats, label, content, content_sha256,"

@@ -31,6 +31,7 @@ public class RunBatchStore {
       String finding,
       String saidBy,
       String said,
+      boolean rejected,
       int tries,
       OffsetDateTime lastTry) {}
 
@@ -51,6 +52,12 @@ public class RunBatchStore {
           + " AND t.subject_ref = s.requirement_id AND t.outcome = 'success'"
           + " AND r.version_id = s.version_id AND r.graph = :g AND r.created_at > c.changed"
           + " AND s.requirement_id <> ALL (coalesce(r.unreviewed_requirements, '{}'))";
+
+  /** Whether a person did not accept this proposal. */
+  private static final String REJECTED =
+      " EXISTS (SELECT 1 FROM review_task k WHERE k.tenant_id = s.tenant_id"
+          + " AND k.version_id = s.version_id AND k.subject_ref = s.requirement_id"
+          + " AND k.decision = 'reject' AND k.payload ->> 'proposalId' = %s.id::text)";
 
   private final TenantJdbc jdbc;
 
@@ -138,11 +145,13 @@ public class RunBatchStore {
   public List<String> withoutOpinion(UUID versionId, int tries) {
     return jdbc.sql(
             "SELECT s.requirement_id FROM requirement_status s CROSS JOIN LATERAL (SELECT p.source,"
-                + " p.proposed_value, p.created_at FROM status_proposal p WHERE p.tenant_id ="
+                + " p.proposed_value, p.created_at, p.id FROM status_proposal p WHERE p.tenant_id ="
                 + " s.tenant_id AND p.version_id = s.version_id AND p.requirement_id ="
                 + " s.requirement_id AND p.dimension = 'finding' AND p.source <> 'review'"
                 + " ORDER BY p.created_at DESC, p.id LIMIT 1) p WHERE s.version_id = :v"
                 + " AND p.source = 'ai' AND p.proposed_value IN ('satisfied', 'not_satisfied')"
+                + " AND NOT "
+                + REJECTED.formatted("p")
                 + " AND NOT EXISTS (SELECT 1 FROM verification_result o WHERE o.tenant_id ="
                 + " s.tenant_id AND o.version_id = s.version_id AND o.requirement_id ="
                 + " s.requirement_id AND o.created_at > p.created_at)"
@@ -203,7 +212,9 @@ public class RunBatchStore {
   private List<Progress> progress(UUID versionId, String graph, String changed, String handled) {
     return jdbc.sql(
             "SELECT s.requirement_id, s.applicability, s.approval, s.finding,"
-                + " coalesce(f.source, '') AS said_by, coalesce(f.proposed_value, '') AS said, "
+                + " coalesce(f.source, '') AS said_by, coalesce(f.proposed_value, '') AS said,"
+                + REJECTED.formatted("f")
+                + " AS rejected, "
                 + handled
                 + " AS handled, "
                 + SAID
@@ -215,7 +226,7 @@ public class RunBatchStore {
                 + ") AS last_try"
                 + " FROM requirement_status s CROSS JOIN LATERAL (SELECT coalesce(("
                 + changed
-                + "), '-infinity') AS changed) c LEFT JOIN LATERAL (SELECT p.source,"
+                + "), '-infinity') AS changed) c LEFT JOIN LATERAL (SELECT p.id, p.source,"
                 + " p.proposed_value FROM status_proposal p WHERE p.tenant_id = s.tenant_id"
                 + " AND p.version_id = s.version_id AND p.requirement_id = s.requirement_id"
                 + " AND p.dimension = 'finding' ORDER BY p.created_at DESC, p.id LIMIT 1) f"
@@ -232,6 +243,7 @@ public class RunBatchStore {
                 rs.getString("finding"),
                 rs.getString("said_by"),
                 rs.getString("said"),
+                rs.getBoolean("rejected"),
                 rs.getInt("tries"),
                 rs.getObject("last_try", OffsetDateTime.class)))
         .list();

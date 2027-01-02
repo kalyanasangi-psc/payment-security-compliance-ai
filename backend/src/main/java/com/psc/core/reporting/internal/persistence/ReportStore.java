@@ -122,14 +122,16 @@ public class ReportStore {
   }
 
   /** Of every version of an assessment, newest first. */
-  public List<Row> page(UUID assessmentId, Long before, int limit) {
+  public List<Row> page(UUID assessmentId, Long before, int limit, String without) {
     return jdbc.sql(
             COLUMNS
                 + " WHERE assessment_id = :a AND (CAST(:b AS bigint) IS NULL OR seq < :b)"
+                + " AND report_type IS DISTINCT FROM CAST(:w AS text)"
                 + " ORDER BY seq DESC LIMIT :l")
         .param("a", assessmentId)
         .param("b", before)
         .param("l", limit)
+        .param("w", without)
         .query((rs, n) -> row(rs))
         .list();
   }
@@ -174,7 +176,8 @@ public class ReportStore {
   /** Marks a report as reviewed by the signed-in person; false when it already is. */
   public boolean approve(UUID id, String label, UUID by) {
     return jdbc.sql(
-                "UPDATE report SET label = CASE label WHEN 'internal_readiness' THEN :l ELSE label END,"
+                "UPDATE report SET label = CASE WHEN label IN ('internal_readiness',"
+                    + " 'ai_generated_draft') THEN :l ELSE label END,"
                     + " approved_by = :by, approved_at = now()"
                     + " WHERE id = :id AND approved_by IS NULL")
             .param("l", label)
