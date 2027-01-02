@@ -18,6 +18,9 @@
 
       {"standingDirectives": {"draft_finding": ["<<do:status=satisfied>>", ...],
                               "verification_review": ["<<do:outcome=agree>>", ...]}}
+
+  For the demonstration (``tools/local/demo``) ``{"draft_finding": {"judgeByText": true}}`` lets a
+  first line with a "no" in it speak against the requirement and any other line for it.
 """
 
 from __future__ import annotations
@@ -194,7 +197,11 @@ class FakeLlm:
         overrides = self._script.get(task)
         if isinstance(overrides, dict):
             answer.update(
-                {k: v for k, v in overrides.items() if k not in ("citeEvidence", "judgeByText", "standingDirectives")}
+                {
+                    k: v
+                    for k, v in overrides.items()
+                    if k not in ("citeEvidence", "judgeByText", "standingDirectives")
+                }
             )
         if self.mode == "adversarial":
             raw = self._obey(answer, task, inputs, blocks)
