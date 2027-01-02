@@ -29,7 +29,7 @@
 | Simulated AI | New option for the demonstration: it goes by the first line of a file. Its reasons and its second opinion say that they are simulated; the second opinion always agrees |
 | Three runs in a row | 2027-01-02, commit `f225e1e`, `demo-check` on a copy with other ports, fresh data each time: 21 of 21 checks in each run, 187 to 196 seconds. An earlier series stopped in its third run: the page of the AI still asked for a person when nothing was left to do. Corrected, with a test |
 | Codex review of P4 | Four rounds: 2 high, 9 medium, all fixed (details under part 2). In the last one Codex confirmed criteria 1 to 7 and agreed with the six changed rows of the architecture matrix |
-| Browser walk | WALK |
+| Browser walk | 195 checks passed on `6d4da8a`, with the new report about security tests. A run before that stopped once at a page that did not load within 15 seconds, while tests and a scan ran on the same computer |
 | Not in the ten steps | Security tests: the one that the example needs is recorded as not permitted. The guide says so |
 | Security review | No critical or high finding; 1 medium, 4 low, all fixed (wording of the guide, how to stop and reset, the assessor reads the file before deciding) |
 
