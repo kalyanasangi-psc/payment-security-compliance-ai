@@ -803,7 +803,7 @@ class SecurityTestPlanTest extends SecurityTestFlow {
     }
     assertThatThrownBy(() ->
             Fixtures.exec(
-                "UPDATE psc.security_tool SET licence_confirmed = true WHERE tool_id = 'nmap'"))
+                "UPDATE psc.security_tool SET licence_confirmed_for = 'customer_systems' WHERE tool_id = 'nmap'"))
         .hasStackTraceContaining("security_tool_licence_review_check");
   }
 }

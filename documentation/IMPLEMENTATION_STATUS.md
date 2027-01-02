@@ -24,10 +24,11 @@
 
 | Item | Result |
 |---|---|
-| Change | Each security test states all 14 attributes or "Unknown" (FR-STP-02); new report "Security test requirements" (FR-STP-01). A report with a text of the AI is labelled "AI-generated draft" until a person has reviewed it; the database derives the label itself (FR-REP-03). The database refuses a switched-on tool without a confirmed licence and a pinned version (FR-TEST-02). No report file names anything from outside (FR-REP-07) |
+| Change | Each security test states all 14 attributes or "Unknown" (FR-STP-02); new report "Security test requirements" (FR-STP-01). A report with a text of the AI is labelled "AI-generated draft" until a person has reviewed it; the database derives the label itself (FR-REP-03). The database refuses a switched-on tool without a pinned version and a licence somebody looked at, for a named use (FR-TEST-02). No report file names anything from outside (FR-REP-07) |
 | Backlog B13 | A conclusion of the AI that a person rejected no longer counts as judged; the requirement is named for a person |
 | Migration | V53, additive |
 | Tests | `ReportsTest`, `ReportFilesTest`, `LeadTest`, `SecurityTestPlanTest`, `SecurityTests.test.tsx` |
+| Security review | No critical or high finding; 5 medium, 7 low. Fixed: one AI reason anywhere in a report makes it a draft, not only the section of its own; nobody signs off their own draft; the report no longer calls a finished test "closed after the internal review"; people limited to single assessments do not see the report about tests; licences are recorded for our practice website only, none for customers' systems; the reviewer sees the label; a changed test plan makes the report outdated; no paid second opinion for a rejected conclusion. Left: reports made before V53 keep their label |
 | Not done | Counting reports of others before new tests (FR-STP-03), rendering in a closed box: P5 |
 
 ### P4, part 1: the conditions of the acceptance of P3

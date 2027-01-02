@@ -107,7 +107,7 @@ public interface RequirementStatuses {
   java.util.Set<UUID> conflicted(UUID versionId, String requirementId, String dimension);
 
   /** The reasons given for the present applicability per requirement id, where there are any. */
-  java.util.Map<String, String> applicabilityReasons(UUID versionId);
+  java.util.Map<String, Conclusion.Original> applicabilityReasons(UUID versionId);
 
   /** Every requirement status of a version in catalogue order ({@code requirementStatus}). */
   List<java.util.Map<String, Object>> export(UUID versionId, int versionNo);

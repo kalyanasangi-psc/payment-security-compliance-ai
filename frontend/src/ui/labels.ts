@@ -75,6 +75,7 @@ const NAMES: Record<string, string> = {
   customer_reviewed: "Customer-reviewed report",
   qualified_assessor_reviewed: "Qualified-assessor-reviewed report",
   report_type: "Kind of report",
+  report_label: "Label",
   compliance_gap_assessment: "Gap assessment",
   requirement_applicability_matrix: "Applicability matrix",
   scope_assessment: "Scope",

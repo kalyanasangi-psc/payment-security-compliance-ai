@@ -45,3 +45,9 @@
 - **AI.** What comes from a real system is not given to a real model, neither as text nor in search results; its source name is left out. Only invented data is approved for it (ADR-0004).
 
 **Consequences.** Local use is possible now. Before the first customer: proxy, GitHub App, own tasks for the collector. Alternative considered: start with the proxy (one more service, without use on one machine).
+
+**Amendment 3 · 2027-01-02 (milestone P4; carries out FR-REP-03 as approved with the pilot plan, for the product owner to confirm with the P4 report). The label of a draft.** Changes "Label" in amendment 1.
+
+- A new report is `ai_generated_draft` as soon as one text in it was written by an AI: a reason, a scope justification or the section "Written by an AI". Each such text says so, and the limitations of the report do too. Otherwise it is `internal_readiness`. The database derives the label from that sentence, so Core has to put it in; no table right can make up for a program that leaves it out.
+- The label ends with the customer's review by a second person, or with the sign-off of an outside assessor. Whoever made the draft cannot sign it off, whichever account they use.
+- The report "Security test requirements" is not shown to people limited to single assessments, as the test plan itself is not (TM-79).

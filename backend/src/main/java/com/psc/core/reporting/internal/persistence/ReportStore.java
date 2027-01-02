@@ -122,14 +122,16 @@ public class ReportStore {
   }
 
   /** Of every version of an assessment, newest first. */
-  public List<Row> page(UUID assessmentId, Long before, int limit) {
+  public List<Row> page(UUID assessmentId, Long before, int limit, String without) {
     return jdbc.sql(
             COLUMNS
                 + " WHERE assessment_id = :a AND (CAST(:b AS bigint) IS NULL OR seq < :b)"
+                + " AND report_type IS DISTINCT FROM CAST(:w AS text)"
                 + " ORDER BY seq DESC LIMIT :l")
         .param("a", assessmentId)
         .param("b", before)
         .param("l", limit)
+        .param("w", without)
         .query((rs, n) -> row(rs))
         .list();
   }

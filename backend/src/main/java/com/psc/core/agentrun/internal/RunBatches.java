@@ -150,7 +150,7 @@ class RunBatches {
         judged++;
       } else if (p.handled() || p.tries() >= TRIES || PEOPLE.contains(p.saidBy())) {
         String reason =
-            p.rejected()
+            p.rejected() && "ai".equals(p.saidBy())
                 ? "rejected"
                 : PEOPLE.contains(p.saidBy())
                     ? "person_open"

@@ -105,7 +105,7 @@ class RequirementStatusService implements RequirementStatuses, Guardrails {
 
   @Override
   @Transactional(propagation = Propagation.MANDATORY)
-  public Map<String, String> applicabilityReasons(UUID versionId) {
+  public Map<String, Conclusion.Original> applicabilityReasons(UUID versionId) {
     return store.applicabilityReasons(versionId);
   }
 

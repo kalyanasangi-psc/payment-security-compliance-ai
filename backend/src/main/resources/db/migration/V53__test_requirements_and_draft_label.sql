@@ -21,9 +21,10 @@ BEGIN
   IF NEW.created_by IS DISTINCT FROM nullif(current_setting('app.user_id', true), '')::uuid THEN
     RAISE EXCEPTION 'psc:actor_mismatch';
   END IF;
-  -- The label follows from the content: a section written by an AI makes it a draft.
-  IF NEW.label <> (CASE WHEN EXISTS (SELECT 1 FROM jsonb_array_elements(NEW.content::jsonb -> 'sections') s
-                                     WHERE s ->> 'sectionId' = 'platform.ai-text')
+  -- The label follows from the content, where Core says whether an AI wrote a part of it (ReportBuilder).
+  IF NEW.label <> (CASE WHEN NEW.content::jsonb -> 'limitations' ? 'This report contains text that an AI wrote.'
+                     OR EXISTS (SELECT 1 FROM jsonb_array_elements(NEW.content::jsonb -> 'sections') s
+                                WHERE s ->> 'sectionId' = 'platform.ai-text')
                    THEN 'ai_generated_draft' ELSE 'internal_readiness' END) THEN
     RAISE EXCEPTION 'psc:report_invalid';
   END IF;
@@ -61,14 +62,33 @@ BEGIN
   RETURN NEW;
 END $$;
 
+-- Nobody lifts the label of a draft they made themselves, whichever of their accounts they used.
+CREATE FUNCTION check_sign_off_of_draft() RETURNS trigger LANGUAGE plpgsql
+SET search_path = psc, pg_temp AS $$
+BEGIN
+  IF EXISTS (SELECT 1 FROM report r JOIN app_user a ON a.id = r.created_by
+             JOIN app_user b ON b.id = a.id OR lower(b.email) = lower(a.email)
+             WHERE r.tenant_id = NEW.tenant_id AND r.id = NEW.report_id AND r.label = 'ai_generated_draft'
+               AND b.id = NEW.user_id) THEN
+    RAISE EXCEPTION 'psc:report_own_draft';
+  END IF;
+  RETURN NEW;
+END $$;
+REVOKE EXECUTE ON FUNCTION check_sign_off_of_draft() FROM PUBLIC;
+CREATE TRIGGER assessor_sign_off_of_draft BEFORE INSERT ON assessor_sign_off
+  FOR EACH ROW EXECUTE FUNCTION check_sign_off_of_draft();
+
 -- ---------- Tools ----------
--- What LICENSING_REGISTER.md says: who may use the tool for others was checked, and when.
+-- For which use somebody looked at the licence, and when (LICENSING_REGISTER.md). Both tools that are on were
+-- approved by the product owner with milestone M7, for our own practice website only. No tool is confirmed for
+-- the systems of customers; that needs legal advice first.
 ALTER TABLE security_tool
-  ADD COLUMN licence_confirmed boolean NOT NULL DEFAULT false,
+  ADD COLUMN licence_confirmed_for text CHECK (licence_confirmed_for IN ('own_practice_website', 'customer_systems')),
   ADD COLUMN licence_reviewed_on date;
-UPDATE security_tool SET licence_confirmed = true, licence_reviewed_on = DATE '2026-12-30'
+UPDATE security_tool SET licence_confirmed_for = 'own_practice_website', licence_reviewed_on = DATE '2026-12-30'
   WHERE tool_id IN ('psc-web-check', 'zap');
 ALTER TABLE security_tool
-  ADD CONSTRAINT security_tool_licence_review_check CHECK (licence_confirmed = (licence_reviewed_on IS NOT NULL)),
+  ADD CONSTRAINT security_tool_licence_review_check
+    CHECK ((licence_confirmed_for IS NULL) = (licence_reviewed_on IS NULL)),
   ADD CONSTRAINT security_tool_enabled_licence_check
-    CHECK (NOT enabled OR (licence_confirmed AND version IS NOT NULL));
+    CHECK (NOT enabled OR (licence_confirmed_for IS NOT NULL AND version IS NOT NULL));
