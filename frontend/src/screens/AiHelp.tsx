@@ -5,6 +5,7 @@ import { may, useMembership } from "../session";
 import { StartRun, useAi, usePolling } from "../ui/ai";
 import { Failure, Load, ScreenTitle } from "../ui/parts";
 import { encodeId } from "./ids";
+import { Lead } from "./Lead";
 
 type Run = Schemas["AgentRunList"]["items"][number];
 
@@ -47,6 +48,7 @@ export function AiHelp() {
         </p>
       )}
       {!on && <p>The AI is switched off here.</p>}
+      {may(membership, "getAiLead") && <Lead assessmentId={id} open={on && open} />}
       {on && open && may(membership, "startAgentRun") && !working && (
         <>
           <p className="hint">Whoever starts the AI cannot accept its results. Ask a colleague to start it if you want to decide.</p>

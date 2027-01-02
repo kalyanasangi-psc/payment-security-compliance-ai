@@ -142,6 +142,15 @@ const ALLOWED = {
     "external_assessor",
     "readonly_auditor",
   ],
+  getAiLead: [
+    "compliance_manager",
+    "security_manager",
+    "product_owner",
+    "internal_assessor",
+    "external_assessor",
+    "readonly_auditor",
+  ],
+  setAiLead: ["compliance_manager"],
   startSecurityTest: ["compliance_manager", "security_manager", "security_tester"],
   decideReview: [
     "org_admin",
