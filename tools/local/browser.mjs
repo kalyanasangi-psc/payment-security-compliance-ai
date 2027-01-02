@@ -4,115 +4,11 @@
 // screens with axe, colour contrast included. Uses the Chrome installed here; downloads nothing.
 import { execFileSync } from "node:child_process";
 import { readdir, readFile } from "node:fs/promises";
-import { createRequire } from "node:module";
 import { homedir } from "node:os";
 import { join } from "node:path";
-
-const require = createRequire(new URL("../../frontend/package.json", import.meta.url));
-const { chromium } = require("playwright-core");
-const axe = require("axe-core");
-const PORTAL = "http://localhost:5173";
-
-function expect(condition, what) {
-  console.log(`${condition ? "ok   " : "FAIL "} browser: ${what}`);
-  if (!condition) throw new Error(what);
-}
-
-/** A person in a browser profile of their own, signed in through the sample sign-in page. */
-async function signIn(browser, idp, name) {
-  const context = await browser.newContext({ viewport: { width: 1100, height: 800 }, locale: "en-GB" });
-  const page = await context.newPage();
-  page.setDefaultTimeout(15_000);
-  page.problems = [];
-  page.on("console", (m) => {
-    // The portal finds out by a 401 that nobody is signed in yet.
-    if (m.type() === "error" && !m.text().includes("401")) page.problems.push(`${m.text()} ${m.location().url}`);
-  });
-  page.on("pageerror", (e) => page.problems.push(String(e)));
-  await page.goto(PORTAL);
-  await page.getByRole("link", { name: /sign in/i }).or(page.getByRole("button", { name: /sign in/i })).first().click();
-  await page.locator(`button[data-idp="${idp}"][data-name="${name}"]`).click();
-  await page.getByRole("heading", { level: 1, name: "Organisations" }).waitFor();
-  return page;
-}
-
-async function accessible(page, screen) {
-  await page.evaluate(axe.source);
-  const { violations } = await page.evaluate(() => globalThis.axe.run(document));
-  expect(violations.length === 0, `${screen}: no accessibility problem ${violations.map((v) => `${v.id} ${v.nodes[0].html}`).join("; ")}`);
-}
-
-/** Presses Tab until the element has the focus, as somebody without a mouse does. */
-async function reach(page, locator) {
-  await locator.waitFor();
-  for (let i = 0; i < 60; i++) {
-    if (await locator.evaluate((e) => e === document.activeElement)) return;
-    await page.keyboard.press("Tab");
-  }
-  throw new Error(`the keyboard does not reach ${locator}`);
-}
-
-async function press(page, locator, key = "Enter") {
-  await reach(page, locator);
-  await page.keyboard.press(key);
-}
-
-/** Chooses an option by typing its name. */
-async function choose(page, select, name) {
-  await reach(page, select);
-  await page.keyboard.type(name);
-  const chosen = await select.evaluate((e) => e.selectedOptions[0]?.text);
-  if (chosen !== name) throw new Error(`the keyboard chose ${chosen} instead of ${name}`);
-}
-
-/** Types a date, in days from today, as the date field of an English browser takes it. */
-async function type(page, field, days) {
-  const [year, month, day] = new Date(Date.now() + days * 86_400_000).toISOString().slice(0, 10).split("-");
-  await reach(page, field);
-  await page.keyboard.type(`${day}${month}${year}`);
-}
-
-const link = (page, name) => page.getByRole("link", { name, exact: true });
-const button = (page, name) => page.getByRole("button", { name, exact: true });
-
-async function openAssessment(page, name = "Check sds-1") {
-  await link(page, "Compliance AI Platform").click();
-  await link(page, "Blue River Europe").click();
-  await link(page, name).click();
-  await page.getByRole("heading", { level: 1, name }).waitFor();
-}
-
-/** Adds a passkey of Chrome's virtual security key, as a fingerprint reader would answer. */
-async function addPasskey(page) {
-  const session = await page.context().newCDPSession(page);
-  await session.send("WebAuthn.enable");
-  await session.send("WebAuthn.addVirtualAuthenticator", {
-    options: { protocol: "ctap2", transport: "internal", hasResidentKey: true, hasUserVerification: true, isUserVerified: true },
-  });
-  await link(page, "My passkeys").click();
-  await page.getByLabel("Name, for example “Work laptop”").fill("Sample key");
-  await button(page, "Add a passkey").click();
-  await page.getByText("The passkey was added.").waitFor();
-  await page.getByRole("rowheader", { name: "Sample key" }).waitFor();
-}
-
-/** Approves the review that waits for this person, with the passkey and without a mouse. */
-async function approve(page, name) {
-  await press(page, link(page, "Reviews"));
-  await press(page, page.getByRole("link", { name }));
-  await reach(page, page.getByRole("radio", { name: "Approve" }));
-  await page.keyboard.press("Space");
-  await accessible(page, `review: ${name}`);
-  await press(page, button(page, "Confirm with your passkey"));
-  await page.getByText("Your decision was saved.").waitFor();
-}
-
-/** Moves the assessment on and waits until the overview shows the new state. */
-async function moveTo(page, state) {
-  await link(page, "Overview").click();
-  await button(page, `Continue with: ${state}`).click();
-  await page.locator("dl").first().getByText(state, { exact: true }).waitFor();
-}
+import {
+  PORTAL, accessible, addPasskey, approve, button, choose, chromium, expect, link, moveTo, openAssessment, press, reach, signIn, type,
+} from "./steps.mjs";
 
 async function decideComponent(page, component, kind, decision, reason) {
   await page.getByLabel("Component", { exact: true }).fill(component);
@@ -399,6 +295,13 @@ async function repaired(manager, contributor, second, readProof) {
 /** A gap assessment is created, reviewed by a second person and downloaded, with the keyboard only. */
 async function reported(manager, second) {
   await openAssessment(manager);
+  await press(manager, link(manager, "Reports"));
+  await choose(manager, manager.getByLabel("Kind of report"), "Security tests: what the standard asks for and what is known");
+  await press(manager, button(manager, "Create report"));
+  await manager.getByRole("heading", { level: 1, name: "Security test requirements" }).waitFor();
+  await manager.getByText("What nobody has said yet is shown as unknown.", { exact: false }).first().waitFor();
+  await accessible(manager, "report about the security tests");
+  expect(true, "a report lists the security tests the standard asks for, with what is unknown");
   await press(manager, link(manager, "Reports"));
   await choose(manager, manager.getByLabel("Kind of report"), "Gap assessment: results of all requirements, gaps and evidence");
   await accessible(manager, "reports");

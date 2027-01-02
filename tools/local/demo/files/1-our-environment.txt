@@ -1,0 +1,10 @@
+Stores demo data: yes
+Manages keys: yes
+Changes software: no
+Public website: no
+ticket-database stores demo data: yes
+checkout-service stores demo data: yes
+The database is called ticket-database
+The service is called checkout-service
+checkout-service communicates with ticket-database
+Personal data flows from checkout-service to ticket-database

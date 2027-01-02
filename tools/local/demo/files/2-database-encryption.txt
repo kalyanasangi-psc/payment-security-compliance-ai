@@ -1,0 +1,3 @@
+The ticket database is not encrypted at rest.
+Exported on 2026-12-14 by the operations team of Mossbridge Pay.
+The disks of the checkout service are encrypted with AES-256.

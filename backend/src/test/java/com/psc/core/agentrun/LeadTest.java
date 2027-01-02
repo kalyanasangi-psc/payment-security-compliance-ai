@@ -266,6 +266,8 @@ class LeadTest extends ToolListenerIntegrationTest {
     AssessmentWorld.created(
         AssessmentWorld.scope(
             world.manager, assessment, AssessmentWorld.COMPONENT, "in", "It stores the data"));
+    // Nothing is left to do, also before Core has looked again.
+    assertThat(view(world.manager, assessment).path("waiting").asString()).isEqualTo("ai_working");
     assertThat(settle(assessment)).isEqualTo("conditions");
     assertThat(LeadTicks.state(assessment)).isEqualTo("applicability");
     ok(

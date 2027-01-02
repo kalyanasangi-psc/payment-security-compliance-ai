@@ -39,6 +39,7 @@ Then open <http://localhost:5173> in Chrome, Edge or Firefox and choose a sample
 | `make local-reset` | Deletes the local database, uploaded files and the local keys, after asking. Needed when a sample pack or an already applied migration changed |
 | `make local-check` | The same start with throw-away data, then a test through the portal's address |
 | `make local-audit` | Checks, while the product runs, that nobody changed the audit since it was sealed. It only reads. The seals are made every five minutes in `~/.local/state/psc-local/audit`; they show a change of the database, but do not protect against somebody who controls this computer |
+| `make demo`, `demo-stop`, `demo-reset`, `demo-check` | The guided demonstration: an invented pilot company with data of its own, always with the simulated AI. It uses the same ports, so stop `make local` first. Presenter's guide: [tools/local/demo/GUIDE.md](tools/local/demo/GUIDE.md) |
 
 - Enter synthetic data only. Keys, packs, uploaded evidence and logs are in `~/.local/state/psc-local`, outside the source; all checkouts on a machine share them and the database.
 - Safari does not keep the session over plain `http://localhost`.
