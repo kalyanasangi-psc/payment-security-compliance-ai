@@ -4,12 +4,16 @@ import com.psc.core.agentrun.AgentRuntime;
 import com.psc.core.agentrun.AgentRuntime.AgentRuntimeUnavailable;
 import com.psc.core.agentrun.LedRuns;
 import com.psc.core.agentrun.internal.persistence.AgentRunStore;
+import com.psc.core.agentrun.internal.persistence.AgentRunStore.Ended;
 import com.psc.core.agentrun.internal.persistence.AgentRunStore.Run;
 import com.psc.core.agentrun.internal.persistence.RunBatchStore;
+import com.psc.core.commercial.Quota;
+import com.psc.core.shared.security.TenantContext;
 import com.psc.core.shared.security.TenantContextHolder;
 import com.psc.core.shared.web.ApiException;
 import com.psc.core.transition.VersionLookup;
 import com.psc.core.transition.VersionLookup.VersionContext;
+import java.time.Duration;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
@@ -32,6 +36,9 @@ class LedRunsService implements LedRuns {
 
   /** A run that stopped at a limit goes on this often, then its rest gets a new run. */
   private static final int SEGMENTS = 4;
+
+  /** So many runs in a row that ended early by their own account. */
+  static final int GIVES_UP = 5;
 
   private static final Set<String> NO_ROOM_CODES = Set.of("QUOTA_EXCEEDED", "PLAN_ENDED");
 
@@ -93,9 +100,9 @@ class LedRunsService implements LedRuns {
   }
 
   @Override
-  public Outcome proceed(UUID assessmentId, Work work) {
+  public Outcome proceed(UUID assessmentId, UUID versionId, Work work) {
     try {
-      Next next = transactions.execute(s -> next(assessmentId, work));
+      Next next = transactions.execute(s -> next(assessmentId, versionId, work));
       if (next.accepted() == null) {
         return next.answer();
       }
@@ -104,7 +111,9 @@ class LedRunsService implements LedRuns {
       return Outcome.WORKING;
     } catch (ApiException e) {
       if (NO_ROOM_CODES.contains(e.code())) {
-        return Outcome.NO_ROOM;
+        return Quota.AI_COST.code().equals(e.properties().get("quota"))
+            ? Outcome.NO_MONEY
+            : Outcome.NO_ROOM;
       }
       if (TRY_LATER.contains(e.code())) {
         return Outcome.WORKING;
@@ -117,8 +126,12 @@ class LedRunsService implements LedRuns {
     }
   }
 
-  private Next next(UUID assessmentId, Work work) {
-    VersionContext version = versions.current(assessmentId).orElseThrow(ApiException::notFound);
+  private Next next(UUID assessmentId, UUID versionId, Work work) {
+    VersionContext version =
+        versions
+            .current(assessmentId)
+            .filter(v -> v.versionId().equals(versionId))
+            .orElseThrow(ApiException::notFound);
     Graph graph = graph(work);
     List<Run> active = store.active(version.versionId(), graph.code());
     for (Run run : active) {
@@ -126,10 +139,9 @@ class LedRunsService implements LedRuns {
         return goOn(assessmentId, run);
       }
     }
-    Optional<String> paused = store.paused(version.versionId(), graph.code());
+    Optional<Outcome> paused = paused(store.failedInARow(version.versionId(), graph.code()));
     if (paused.isPresent()) {
-      return new Next(
-          "spending_limit".equals(paused.get()) ? Outcome.NO_ROOM : Outcome.UNAVAILABLE, null);
+      return new Next(paused.get(), null);
     }
     int atOnce = work == Work.SECOND_OPINION ? OPINIONS_AT_ONCE : 1;
     if (active.size() >= atOnce) {
@@ -156,6 +168,27 @@ class LedRunsService implements LedRuns {
     };
   }
 
+  /**
+   * After a run that ended early, for lack of money or of a model, the next one waits longer each
+   * time. The AI service alone says why it ended, and each try may cost money: so the tries end.
+   */
+  private static Optional<Outcome> paused(List<Ended> failed) {
+    if (failed.isEmpty()) {
+      return Optional.empty();
+    }
+    boolean money = "spending_limit".equals(failed.get(0).why());
+    // A service that took up nothing used nothing: it may come back at any time.
+    if (failed.stream().filter(Ended::said).count() >= GIVES_UP) {
+      return Optional.of(Outcome.KEEPS_FAILING);
+    }
+    Duration pause =
+        (money ? Duration.ofMinutes(15) : Duration.ofMinutes(1))
+            .multipliedBy(1L << Math.min(failed.size() - 1, 4));
+    return failed.get(0).ago().compareTo(pause) < 0
+        ? Optional.of(money ? Outcome.NO_MONEY : Outcome.UNAVAILABLE)
+        : Optional.empty();
+  }
+
   private Next start(UUID assessmentId, Graph graph, String requirementId, List<String> part) {
     return new Next(null, runs.start(assessmentId, graph.code(), requirementId, part));
   }
@@ -169,7 +202,9 @@ class LedRunsService implements LedRuns {
    * one that keeps stopping ends, and what it did not finish is due once more.
    */
   private Next goOn(UUID assessmentId, Run run) {
-    if (!run.initiatedBy().equals(TenantContextHolder.require().userId().orElse(null))) {
+    TenantContext me = TenantContextHolder.require();
+    if (!run.initiatedBy().equals(me.userId().orElse(null))
+        || !run.membershipId().equals(me.membershipId().orElse(null))) {
       return new Next(Outcome.OTHER_RUN, null);
     }
     return new Next(

@@ -154,6 +154,6 @@ Answers that the product read itself are suggestions as well. The pack says whic
 - **Batches.** A validation run gets a fixed batch of requirements, small enough for its limits, which do not change. Which run has which requirement is stored. A requirement that two runs did not finish is left to a person. So every requirement is processed, waiting, or left to a person, and the three add up.
 - **Testing procedures.** A conclusive result of the AI judges every testing procedure of the requirement in the pinned catalogue. Core refuses one that leaves a procedure out or does not follow from them.
 - **Second opinion.** Each conclusive result of the AI gets a verification run by itself. It is shown to the person who decides and counts for nothing else (amendment 5).
-- **Pause.** No room under the limits for cost or runs, a failed run, or a decision of a person: the assessment waits and says for what.
+- **Pause.** No room under the limits for cost or runs, a failed run, or a decision of a person: the assessment waits and says for what. After five runs in a row that ended early by their own account, only a person starts the AI again, as each try may cost money.
 
 **Residual.** Core keeps working for a person who is not signed in. That is limited to the list above, to their present rights and to one assessment, and one switch ends it.

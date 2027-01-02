@@ -27,7 +27,7 @@
 | Change | A compliance manager switches "Let the AI lead" on for an assessment (`AI help`; off by default). Core then starts the AI runs one after the other, asks for the planned evidence, and takes each step whose conditions are met (V50). Every conclusion of the AI gets a second opinion by itself. The screen says what it waits for and accounts for every requirement |
 | Limits | It works in the name and with the present rights of whoever switched it on; they cannot accept its results. Scope, "not applicable", test permission, every result and the end stay with people. At a limit for money or runs it waits and goes on later. Two runs that did not finish a requirement leave it to a person. The report draft comes in part 4 |
 | Tests | `LeadTest` (300 invented requirements without a person in between), `LeadEndToEndTest` (real AI service with the simulated model, killed in the middle: one draft per requirement), `Ai.test.tsx` |
-| Security review | SECURITY_REVIEW_RESULT |
+| Security review | No critical or high finding; 3 medium and 7 low. Fixed: evidence that comes late is judged before the second opinions, and nothing unjudged is passed over; after five runs in a row that ended early only a person starts the AI again; every audit event of a led step says `led`; a replaced version is never touched; a colleague's or an earlier membership's run is not resumed. Left for the backlog (B13): L1, L2 (refusals of a limit are written to the audit each time), L4 (switching off lets a working run finish; the screen says so), L7 (no share per company while many are led) |
 | Going live | The earlier program runs with V50, which only adds |
 
 ### P3, part 1: large standards and every testing procedure

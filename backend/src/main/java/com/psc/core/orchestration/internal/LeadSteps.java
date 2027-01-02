@@ -86,11 +86,10 @@ class LeadSteps {
       case "testing_authorization" -> move(v, "pending_test_results");
       case "pending_test_results" -> move(v, "validation");
       case "validation" -> ai(v, Work.VALIDATION, () -> move(v, "verification"));
-      case "verification" -> ai(v, Work.SECOND_OPINION, () -> verified(v));
-      case "gap_analysis" ->
-          in(() -> statuses.counts(versionId)).outstandingGaps() == 0
-              ? move(v, "reporting")
-              : Wait.person("gaps_open", "reporting");
+      // Evidence that came after the validation is judged here: there is no step back to it.
+      case "verification" ->
+          ai(v, Work.VALIDATION, () -> ai(v, Work.SECOND_OPINION, () -> verified(v)));
+      case "gap_analysis" -> gaps(v);
       case "remediation" -> Wait.person("remediation", "validation");
       case "reporting" -> move(v, "final_review");
       case "final_review" -> Wait.person("final_review", null);
@@ -104,10 +103,12 @@ class LeadSteps {
     if (!runs.available()) {
       return Wait.later("ai_unavailable", state, Duration.ofMinutes(1));
     }
-    return switch (runs.proceed(v.assessmentId(), work)) {
+    return switch (runs.proceed(v.assessmentId(), v.versionId(), work)) {
       case NOTHING_LEFT -> then.get();
       case WORKING -> Wait.ai(state);
       case NO_ROOM -> Wait.later("limit_reached", state, Duration.ofMinutes(1));
+      case NO_MONEY -> Wait.later("limit_reached", state, Duration.ofMinutes(30));
+      case KEEPS_FAILING -> Wait.later("ai_keeps_failing", state, Duration.ofMinutes(5));
       case UNAVAILABLE -> Wait.later("ai_unavailable", state, Duration.ofSeconds(20));
       case OTHER_RUN -> Wait.person("other_run", state);
     };
@@ -115,7 +116,17 @@ class LeadSteps {
 
   /** Asks for what the plan names, a few at a time, then goes on. */
   private Wait askOr(VersionContext v, Supplier<Wait> then) {
-    return in(() -> requests.ask(v.assessmentId())) > 0 ? Wait.now(v.lifecycleState()) : then.get();
+    return in(() -> isCurrent(v) ? requests.ask(v.assessmentId()) : 0) > 0
+        ? Wait.now(v.lifecycleState())
+        : then.get();
+  }
+
+  /** Not for a version that a new one has just replaced. */
+  private boolean isCurrent(VersionContext v) {
+    return versions
+        .current(v.assessmentId())
+        .filter(c -> c.versionId().equals(v.versionId()))
+        .isPresent();
   }
 
   private Wait collected(VersionContext v) {
@@ -144,10 +155,22 @@ class LeadSteps {
     if (open(v, RESULTS)) {
       return Wait.person("reviews", "gap_analysis");
     }
-    Progress progress = in(() -> runs.progress(v.versionId()));
-    return progress.forPerson().isEmpty()
-        ? move(v, "gap_analysis")
-        : Wait.person("unassessed", "gap_analysis");
+    return complete(v) ? move(v, "gap_analysis") : Wait.person("unassessed", "gap_analysis");
+  }
+
+  private Wait gaps(VersionContext v) {
+    if (!complete(v)) {
+      return Wait.person("unassessed", "reporting");
+    }
+    return in(() -> statuses.counts(v.versionId())).outstandingGaps() == 0
+        ? move(v, "reporting")
+        : Wait.person("gaps_open", "reporting");
+  }
+
+  /** Every requirement has a result, or does not apply. */
+  private boolean complete(VersionContext v) {
+    Progress p = in(() -> runs.progress(v.versionId()));
+    return p.leftToPerson() == 0 && p.waiting() == 0 && p.undetermined() == 0;
   }
 
   private Wait move(VersionContext v, String to) {

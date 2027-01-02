@@ -16,6 +16,9 @@ const WAITS: Record<string, { text: ReactNode; to?: string; go?: string }> = {
     text: "A limit for the AI is reached: the money for this month or this assessment, or the number of runs at the same time. It goes on by itself when there is room again.",
   },
   ai_unavailable: { text: "The AI cannot be reached at the moment. It is tried again by itself." },
+  ai_keeps_failing: {
+    text: "The AI stopped several times in a row, so it is not started again by itself. Look at the runs below. Switching off and on again starts it anew.",
+  },
   retrying: { text: "The last step did not work. It is tried again by itself." },
   other_run: { text: "An AI run that a colleague started waits for that colleague. They continue or stop it below." },
   conditions: { text: "The next step needs something from a person first:", to: "..", go: "Go to the overview" },
@@ -106,6 +109,7 @@ function Switch({ now, path, open, changed }: { now: State; path: string; open: 
           Switch off
         </button>
       )}
+      {mine && now.led && <p className="hint">A run that is working then still finishes its part. You can stop it below.</p>}
       {change.error && <Failure error={change.error} />}
     </>
   );
