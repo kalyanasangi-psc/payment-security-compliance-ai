@@ -31,6 +31,7 @@ from psc_ai_orchestrator.gateway.types import (
     AdapterMessage,
     AdapterRequest,
     AdapterUnavailableError,
+    Data,
     GatewayError,
     GatewayRequest,
     GatewayResponse,
@@ -41,6 +42,22 @@ _LOG = logging.getLogger(__name__)
 T = TypeVar("T", bound=BaseModel)
 
 REPAIR_ATTEMPTS = 2
+# The data agreed for an outside provider (ADR-0004 amendment 2). Everything else stays here: guidance of a
+# pack, the evidence plan and the numbers and gaps of a report. A new label needs the owner's approval first.
+AGREED_OUTSIDE = frozenset(
+    {
+        "requirement",
+        "today",
+        "evidence",
+        "rule_results",
+        "requirement_status",
+        "questions",
+        "known_facts",
+        "chat_message",
+        "proposal",
+        "confirmed_facts",
+    }
+)
 UNAVAILABLE_ATTEMPTS = 3
 
 
@@ -102,6 +119,10 @@ class Gateway:
         a stopped execution spends no further model budget."""
         if TASK_SCHEMAS.get(request.task_type) is not output:
             raise GatewayError("OUTPUT_INVALID")
+        if not self.stays_here and any(
+            isinstance(p, Data) and p.label not in AGREED_OUTSIDE for p in request.parts
+        ):
+            raise GatewayError("NOT_AGREED")
         started = time.monotonic()
         system_prompt = self._prompts.system(request.task_type)
         if scan_text(system_prompt.text).outcome != "clean":

@@ -114,6 +114,9 @@ class TransitionReviewOutcomes implements ReviewOutcomes {
     if (task.kind() == ReviewKind.NOT_APPLICABLE_APPROVAL && !version.immutable()) {
       factsState(task, version).ifPresent(s -> details.add(new Detail("facts_state", s)));
     }
+    if (!version.immutable() && approvalNeedsReason(task)) {
+      details.add(new Detail("ai_opinion", "no_opinion"));
+    }
     if (task.kind() == ReviewKind.VERIFICATION_ESCALATION && !version.immutable()) {
       for (EvidenceFacts.Shown e : evidence.shown(task.versionId(), task.subjectRef())) {
         details.add(new Detail("evidence", e.file() + " (" + e.version() + ")"));
@@ -132,6 +135,7 @@ class TransitionReviewOutcomes implements ReviewOutcomes {
       }
       verifications
           .opinion(task.versionId(), task.subjectRef())
+          .filter(o -> !approvalNeedsReason(task))
           .ifPresent(o -> details.add(new Detail("ai_opinion", o)));
       details.add(
           new Detail(
@@ -167,6 +171,24 @@ class TransitionReviewOutcomes implements ReviewOutcomes {
       }
     }
     return new Subject(catalogue.titles(version.packVersionId()).get(task.subjectRef()), details);
+  }
+
+  /**
+   * A conclusion of the AI that no second opinion checked rests on the person alone (exception 1 of
+   * the acceptance of P3): the approval says what it rests on.
+   */
+  @Override
+  public boolean approvalNeedsReason(ReviewTasks.Task task) {
+    if (task.kind() != ReviewKind.FINDING_ACCEPTANCE
+        && task.kind() != ReviewKind.VERIFICATION_ESCALATION) {
+      return false;
+    }
+    String proposal = task.payload().path("proposalId").asString();
+    return !proposal.isEmpty()
+        && store
+            .proposedByAi(UUID.fromString(proposal))
+            .filter(at -> verifications.withoutOpinion(task.versionId(), task.subjectRef(), at))
+            .isPresent();
   }
 
   @Override

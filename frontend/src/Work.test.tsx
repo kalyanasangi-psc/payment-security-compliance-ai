@@ -526,6 +526,26 @@ describe("reviews", () => {
     await accessible();
   });
 
+  it("of an AI conclusion without a second opinion say so and ask for a reason", async () => {
+    core("internal_assessor", {
+      "GET /reviews/v-1": review(
+        {
+          title: "Check the build",
+          details: [
+            { name: "proposed_value", value: "satisfied" },
+            { name: "ai_opinion", value: "no_opinion" },
+          ],
+        },
+        { kind: "finding_acceptance", subjectRef: "SDS-2.2", subject: "SDS-2.2" },
+      ),
+    });
+    open("/reviews/v-1");
+    expect(await screen.findByText(/gave no second opinion on its conclusion/)).toBeTruthy();
+    fireEvent.click(await screen.findByRole("radio", { name: "Approve" }));
+    expect(screen.getByLabelText<HTMLTextAreaElement>("Comment").required).toBe(true);
+    await accessible();
+  });
+
   it("are listed with what is overdue", async () => {
     core("internal_assessor", { "GET /reviews": { json: { items: [TASK], nextCursor: null } } });
     open("/reviews");

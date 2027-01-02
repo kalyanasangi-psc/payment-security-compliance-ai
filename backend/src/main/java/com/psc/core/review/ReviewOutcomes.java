@@ -48,6 +48,13 @@ public interface ReviewOutcomes {
    */
   Subject describe(ReviewTasks.Task task);
 
+  /**
+   * Whether an approval of this task needs a written reason too; any other decision always does.
+   */
+  default boolean approvalNeedsReason(ReviewTasks.Task task) {
+    return false;
+  }
+
   /** Applies an approve or reject decision; refuses with an {@code ApiException} if not allowed. */
   void apply(ReviewTasks.Task task, boolean approve, String rationale, UUID decidedBy);
 }

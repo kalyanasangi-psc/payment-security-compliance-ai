@@ -760,6 +760,32 @@ class LeadTest extends ToolListenerIntegrationTest {
     assertThat(runs(assessment, "verification")).isEqualTo(2);
     JsonNode missing = view(world.manager, assessment).path("progress").path("withoutOpinion");
     assertThat(missing.valueStream().map(JsonNode::asString)).containsExactly("SDS-1.1");
+
+    // The result waits for a person, who sees that and has to say what the approval rests on.
+    assertThat(finding(assessment)).isEqualTo("assessor_review_required");
+    String review =
+        Fixtures.text(
+            "SELECT id::text FROM psc.review_task WHERE assessment_id = ?::uuid"
+                + " AND kind = 'finding_acceptance' AND status = 'open'",
+            assessment);
+    assertThat(ok(world.assessor.browser().get("/api/v1/reviews/" + review)).path("details"))
+        .anyMatch(d -> "no_opinion".equals(d.path("value").asString()));
+    HttpResponse<String> silent = AssessmentWorld.decide(world.assessor, review, "approve", null);
+    assertThat(silent.statusCode()).as(silent.body()).isEqualTo(400);
+    assertThat(silent.body()).contains("RATIONALE_REQUIRED");
+    assertThat(finding(assessment)).isEqualTo("assessor_review_required");
+    HttpResponse<String> reasoned =
+        AssessmentWorld.decide(world.assessor, review, "approve", "I read the record myself");
+    assertThat(reasoned.statusCode()).as(reasoned.body()).isEqualTo(200);
+    assertThat(finding(assessment)).isEqualTo("not_satisfied");
+  }
+
+  private static String finding(String assessment) {
+    return Fixtures.text(
+        "SELECT finding FROM psc.requirement_status WHERE requirement_id = 'SDS-1.1'"
+            + " AND version_id = "
+            + VERSION,
+        assessment);
   }
 
   /** One kind of evidence serves two requirements; only one of them has some. */

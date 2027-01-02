@@ -1,7 +1,7 @@
 """Release gate #17: tenant leakage and data at rest (plan 1.6b §4).
 
 Two synthetic tenants with canary strings in their evidence, rule output, chat and component names run
-all four graphs concurrently through one AI service (shared run manager, gateway and saver), with
+all six graphs concurrently through one AI service (shared run manager, gateway and saver), with
 short-lived tokens so that ``refresh_obo`` runs too. Checks:
 
 1. no model payload of one tenant carries the other tenant's canary (payload audit hook);
@@ -40,6 +40,16 @@ from psc_ai_orchestrator.gateway.render import data_blocks
 REPORT = Path(__file__).resolve().parents[3] / "build" / "leakage-gate-report.json"
 HEX_SCAN_MIN = 16  # shortest value also searched in the hex of binary checkpoint columns
 PER_CATEGORY = 7
+GRAPHS = frozenset(
+    {
+        "discovery",
+        "scoping_applicability",
+        "planning_collection",
+        "validation_gaps",
+        "verification",
+        "reporting",
+    }
+)
 TOKEN_LIFETIME = 100  # under the client's 120 s refresh margin: every run refreshes its token
 
 
@@ -143,6 +153,9 @@ def _run_all(world: World, harness: Harness, tenant: Tenant, extra: list[tuple[A
     core.declare(tenant.version, "environment.stores_demo_data", True)
     start("scoping_applicability", {}, None, tenant.version)
     assert tenant.version.scope[tenant.canaries[3]].decision == "in"
+    # The steps of an AI-led assessment that plan evidence and tests and write the report.
+    start("planning_collection", {}, None, tenant.version)
+    start("reporting", {}, None, tenant.version)
     for args in extra:
         start(*args)
 
@@ -205,6 +218,7 @@ def run_gate(
     if leak is not None:
         leak(corpus)
 
+    graph_of = {run.thread_id: run.graph for run in core.runs.values()}
     tenant_of = {run.thread_id: run.tenant_id for run in core.runs.values()}
     canaries = {world.a.tenant_id: world.a.canaries, world.b.tenant_id: world.b.canaries}
     all_canaries = world.a.canaries + world.b.canaries
@@ -317,6 +331,10 @@ def run_gate(
             "forbiddenValuesInTraceSink": hits("trace sink", trace),
         },
         "positiveControls": {
+            "graphsThatReachedNoModel": sorted(
+                {r.graph for r in core.runs.values()}.symmetric_difference(GRAPHS)
+                | GRAPHS.difference(graph_of[p.thread_id] for p in harness.payloads)
+            ),
             "ownCanariesSeenInOwnPayloads": sorted(own_seen),
             "ownCanariesMissing": sorted(set(all_canaries).difference(metadata_canaries, own_seen)),
             "corpusEvidenceBlocksSent": corpus_blocks,
@@ -328,7 +346,8 @@ def run_gate(
         },
     }
     controls_ok = (
-        len(own_seen) == len(all_canaries) - len(metadata_canaries)
+        not report["positiveControls"]["graphsThatReachedNoModel"]
+        and len(own_seen) == len(all_canaries) - len(metadata_canaries)
         and refreshes > 0
         and corpus_blocks >= len(corpus)
         and filtered_blocks == corpus_blocks

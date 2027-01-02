@@ -276,7 +276,7 @@ class ReviewDecisions {
       throw assignmentExpired();
     }
     requireEligible(me, row, "decideReview");
-    if (!"approve".equals(decision)) {
+    if (!"approve".equals(decision) || outcomes.get(row.kind()).approvalNeedsReason(task(row))) {
       Reasons.require(rationale); // before the passkey approval is used up (FR-REV-04)
     }
     List<Map<String, String>> wording = guardrails.freeText(rationale);

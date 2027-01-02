@@ -122,6 +122,8 @@ function AiReasons({ assessmentId, requirementId }: { assessmentId: string; requ
 }
 
 const UNKNOWN = "Somebody who is no longer known";
+/** No second opinion checked what the AI concluded: whoever approves it says why. */
+const unchecked = (r: Detail) => r.details.some((d) => d.name === "ai_opinion" && d.value === "no_opinion");
 const byAi = (r: Detail) => r.details.some((d) => d.name === "source" && d.value === "ai");
 
 function State({ detail: r }: { detail: Detail }) {
@@ -232,7 +234,13 @@ function Decide({ detail: r, done }: { detail: Detail; done: (text: string) => v
             </label>
           ))}
         </fieldset>
-        <TextArea label="Comment" required={decision !== "approve"} value={comment} onChange={setComment} />
+        {unchecked(r) && (
+          <p className="warning">
+            The AI gave no second opinion on its conclusion. Read the evidence yourself. If you approve, write down what
+            your approval rests on.
+          </p>
+        )}
+        <TextArea label="Comment" required={decision !== "approve" || unchecked(r)} value={comment} onChange={setComment} />
       </PasskeyForm>
     </>
   );
