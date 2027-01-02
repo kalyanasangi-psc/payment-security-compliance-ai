@@ -10,6 +10,12 @@ import tools.jackson.databind.JsonNode;
 public interface ReviewTasks {
 
   /**
+   * With {@code true} in a task's payload: somebody limited to single assessments neither sees nor
+   * decides the task, because they do not see its subject.
+   */
+  String NOT_FOR_SINGLE_ASSESSMENTS = "notForSingleAssessments";
+
+  /**
    * A task to raise.
    *
    * @param requestedBy user who asked for the decision; may not decide it (null: system-raised)

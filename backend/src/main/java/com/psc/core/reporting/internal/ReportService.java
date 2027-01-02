@@ -228,10 +228,7 @@ class ReportService implements DraftReports {
             .orElseThrow(
                 () -> ApiException.badRequest("INVALID_REQUEST", "The report type is not known"));
     if (!shownTo(type.code())) {
-      throw new ApiException(
-          HttpStatus.FORBIDDEN,
-          "REPORT_TYPE_NOT_SHOWN",
-          "Whoever is limited to single assessments does not see the security tests");
+      throw ApiException.notFound();
     }
     // One at a time: the counts below stay true, and nobody waits with a database connection.
     if (!store.lock(assessmentId)) {
@@ -390,7 +387,9 @@ class ReportService implements DraftReports {
                 "report",
                 reportId.toString(),
                 me,
-                Map.of()));
+                TESTS.equals(row.reportType())
+                    ? Map.of(ReviewTasks.NOT_FOR_SINGLE_ASSESSMENTS, true)
+                    : Map.of()));
     audit.record(
         "requestReportApproval",
         AuditOutcome.SUCCESS,
@@ -419,8 +418,7 @@ class ReportService implements DraftReports {
     if (row.label().equals(ReportLabel.QUALIFIED_ASSESSOR_REVIEWED.code())) {
       throw ApiException.conflict("REPORT_SIGNED_OFF", "The report has been signed off already");
     }
-    if (row.label().equals(ReportLabel.AI_GENERATED_DRAFT.code())
-        && sameEmail(row.createdBy(), me)) {
+    if (ownDraft(row, me, members.emails(new HashSet<>(List.of(row.createdBy(), me))))) {
       throw ApiException.conflict(
           "REPORT_OWN_DRAFT",
           "The report contains text of an AI and you made it; somebody else has to review it first");
@@ -443,13 +441,11 @@ class ReportService implements DraftReports {
     return Map.of("signOffId", id.toString());
   }
 
-  /** One person, whichever of their accounts they used. */
-  private boolean sameEmail(UUID one, UUID other) {
-    if (one.equals(other)) {
-      return true;
-    }
-    Map<UUID, String> emails = members.emails(Set.of(one, other));
-    return emails.get(one) != null && emails.get(one).equalsIgnoreCase(emails.get(other));
+  /** A draft with text of an AI that this person made, whichever of their accounts they used. */
+  private static boolean ownDraft(Row row, UUID me, Map<UUID, String> emails) {
+    String by = emails.get(row.createdBy());
+    return row.label().equals(ReportLabel.AI_GENERATED_DRAFT.code())
+        && (row.createdBy().equals(me) || by != null && by.equalsIgnoreCase(emails.get(me)));
   }
 
   // ---------- For the review ----------
@@ -509,7 +505,8 @@ class ReportService implements DraftReports {
     boolean assessor = TenantContextHolder.require().hasAnyRole(Set.of(Role.EXTERNAL_ASSESSOR));
     Map<UUID, SignOff> signed =
         store.signOffs(rows.stream().map(Row::id).collect(Collectors.toSet()));
-    Set<UUID> people = new HashSet<>();
+    UUID me = TenantContextHolder.require().userId().orElseThrow(ApiException::unauthorized);
+    Set<UUID> people = new HashSet<>(Set.of(me));
     signed.values().forEach(s -> people.add(s.userId()));
     Map<UUID, VersionContext> of = new HashMap<>();
     Map<String, String> now = new HashMap<>();
@@ -557,7 +554,7 @@ class ReportService implements DraftReports {
                       s.qualifiedUntil().toString(),
                       s.sample(),
                       !changed && !earlier),
-              assessor && s == null && !changed && !earlier);
+              assessor && s == null && !changed && !earlier && !ownDraft(r, me, emails));
         })
         .toList();
   }

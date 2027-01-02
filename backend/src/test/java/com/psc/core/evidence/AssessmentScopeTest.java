@@ -231,8 +231,7 @@ class AssessmentScopeTest extends IntegrationTest {
   @Test
   void theReportAboutTestsIsNotTheirs() {
     HttpResponse<String> made = report(guest, w.other, "security_test_requirement");
-    assertThat(made.statusCode()).as(made.body()).isEqualTo(403);
-    assertThat(made.body()).contains("REPORT_TYPE_NOT_SHOWN");
+    assertThat(made.statusCode()).as(made.body()).isEqualTo(404);
     String tests =
         created(report(w.world.manager, w.other, "security_test_requirement"))
             .path("reportId")
@@ -254,6 +253,14 @@ class AssessmentScopeTest extends IntegrationTest {
                 .post("/api/v1/reports/" + tests + "/approval-requests", "{}")
                 .statusCode())
         .isEqualTo(404);
+    // Nor do they learn of it from its review.
+    HttpResponse<String> asked =
+        w.world.manager.browser().post("/api/v1/reports/" + tests + "/approval-requests", "{}");
+    assertThat(asked.statusCode()).as(asked.body()).isEqualTo(202);
+    String review = Json.read(asked.body()).path("reviewId").asString();
+    ok(w.world.manager.browser().get("/api/v1/reviews/" + review));
+    assertThat(guest.browser().get("/api/v1/reviews/" + review).statusCode()).isEqualTo(404);
+    assertThat(ok(guest.browser().get("/api/v1/reviews")).path("items")).isEmpty();
   }
 
   @Test

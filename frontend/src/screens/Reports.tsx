@@ -91,6 +91,8 @@ export function since(report: Item): string {
 function Create({ id }: { id: string }) {
   const [type, setType] = useState("");
   const navigate = useNavigate();
+  const { singleAssessments } = useMembership();
+  const types = singleAssessments ? TYPES.filter((t) => t.value !== "security_test_requirement") : TYPES;
   const { submit, busy, error } = useSubmit<{ reportId: string }>(`/assessments/${id}/reports`, (created) => {
     void navigate(created.reportId);
   });
@@ -102,7 +104,7 @@ function Create({ id }: { id: string }) {
         if (!busy) void submit({ reportType: type });
       }}
     >
-      <SelectField label="Kind of report" value={type} options={TYPES} onChange={setType} />
+      <SelectField label="Kind of report" value={type} options={types} onChange={setType} />
       {error && <Failure error={error} />}
       <button type="submit" aria-disabled={busy}>
         {busy ? "Creating…" : "Create report"}

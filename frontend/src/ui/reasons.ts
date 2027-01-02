@@ -103,7 +103,6 @@ const TEXTS: Record<string, string> = {
   STANDARD_WITHDRAWN: "This version of the standard was withdrawn, or a defect was reported in it.",
   REPORT_CHANGED: "This is not the report you read. Load the page again.",
   REPORT_OWN_DRAFT: "This report contains text of the AI and you made it. Somebody else has to review it first.",
-  REPORT_TYPE_NOT_SHOWN: "Your access is limited to single assessments, which does not include the security tests.",
   REPORT_SIGNED_OFF: "This report is signed off already.",
   PLAN_ENDED: "The company's plan has ended, so nothing new can be started. What is there stays usable.",
   ONE_KIND_OF_SCOPE: "Access is limited either to products or to assessments, not to both.",
