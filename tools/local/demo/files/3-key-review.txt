@@ -1,0 +1,3 @@
+All encryption keys were reviewed by two people.
+The review took place on 2026-11-20 and covered 14 keys.
+Two keys were replaced because they were older than a year.

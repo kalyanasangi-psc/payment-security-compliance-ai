@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Sample sign-in (local only)</title>
+    <style>
+      body { font: 1rem/1.5 system-ui, sans-serif; max-width: 34rem; margin: 3rem auto; padding: 0 1rem; color: #1b2733; }
+      h1 { font-size: 1.5rem; }
+      h2 { font-size: 1.1rem; margin-top: 2rem; }
+      button { display: block; width: 100%; margin: 0.5rem 0; padding: 0.75rem 1rem; text-align: left; font: inherit;
+        color: inherit; background: #fff; border: 1px solid #66788a; border-radius: 6px; cursor: pointer; }
+      button:hover { background: #eef4fa; }
+      button:focus-visible { outline: 3px solid #0b5cad; outline-offset: 2px; }
+    </style>
+  </head>
+  <body>
+    <h1>Choose a sample person</h1>
+    <p>This stand-in for a company sign-in exists only on your computer. The people and the company are invented.</p>
+    <form method="post">
+      <input type="hidden" name="username" /><input type="hidden" name="claims" />
+      <h2>Mossbridge Pay</h2>
+      <button data-idp="mossbridge" data-name="manager">Compliance manager: leads the assessment</button>
+      <button data-idp="mossbridge" data-name="owner">Product owner: confirms the description of the product</button>
+      <button data-idp="mossbridge" data-name="contributor">Evidence contributor: brings the documents</button>
+      <button data-idp="mossbridge" data-name="assessor">Internal assessor: decides about results</button>
+      <button data-idp="mossbridge" data-name="assessor2">Second internal assessor</button>
+      <button data-idp="mossbridge" data-name="admin">Administrator</button>
+    </form>
+    <script>
+      document.querySelector("form").addEventListener("submit", (event) => {
+        const { idp, name } = event.submitter.dataset;
+        const form = event.target;
+        form.username.value = `${idp}-${name}`;
+        form.claims.value = JSON.stringify({
+          idp,
+          email: `${name}@${idp}.example.test`,
+          email_verified: true,
+          auth_time: Math.floor(Date.now() / 1000),
+        });
+      });
+    </script>
+  </body>
+</html>

@@ -9,6 +9,10 @@
 #   local.sh check   the same start with a throw-away database, then check.py; only the logs of a
 #                    failure stay
 #
+# demo, demo-stop, demo-reset and demo-check do the same for the guided demonstration: an invented
+# pilot company with its own database, files and keys (tools/local/demo/GUIDE.md). Both use the same
+# ports, so only one runs at a time; neither ever opens the data of the other.
+#
 # The AI service runs with a simulated model, at no cost. `make local AI=claude` uses Claude through
 # Anthropic's API instead: with synthetic data only, and at most $50 a month (README).
 set -euo pipefail
@@ -21,20 +25,33 @@ JAVA_HOME=${JAVA_HOME:-$(/usr/libexec/java_home -v 25 2>/dev/null || true)}
 export JAVA_HOME
 CMD=${1:-start}
 NAME=psc-local
-if [[ $CMD == check ]]; then NAME=psc-local-check; fi
+MAKE=local
+SAMPLE=tools/local
+TENANTS=(10000000-0000-4000-8000-000000000001 20000000-0000-4000-8000-000000000001)
+if [[ $CMD == demo* ]]; then
+  NAME=psc-demo
+  MAKE=demo
+  SAMPLE=tools/local/demo
+  TENANTS=(40000000-0000-4000-8000-000000000001)
+  CMD=${CMD#demo}
+  CMD=${CMD#-}
+  CMD=${CMD:-start}
+fi
+if [[ $CMD == check ]]; then NAME=$NAME-check; fi
 # Outside the checkout: it holds a private key, and all checkouts of this machine share one database.
 STATE=$HOME/.local/state/$NAME
 KEY_ID=local-1
 OPERATOR=email:local.operator@ops.example.test
 PIDS=()
 AI=${PSC_LOCAL_AI:-simulated}
-if [[ $CMD == check ]]; then AI=simulated; fi # a check never costs money
+# A check and a demonstration never cost money, and send nothing anywhere.
+if [[ $CMD == check || $MAKE == demo ]]; then AI=simulated; fi
 AI_KEY=$HOME/.config/psc-local/anthropic.key
 # Beside the state folders, not inside: deleting the local data must not forget what was spent.
 AI_SPEND=$HOME/.local/state/psc-ai-spend.json
 
 say() { printf '\n== %s\n' "$*"; }
-die() { echo "make local: $*" >&2; exit 1; }
+die() { echo "make $MAKE: $*" >&2; exit 1; }
 image() { awk -v s="  $1:" '$0==s{f=1;next} f&&/image:/{print $2;exit}' compose.yaml; }
 running() { [[ $(docker inspect -f '{{.State.Running}}' "$1" 2>/dev/null) == true ]]; }
 sql() { docker exec -i "$NAME-db" psql -X -q -v ON_ERROR_STOP=1 -U postgres -d psc "$@"; }
@@ -107,7 +124,7 @@ wait_for() { # what, seconds, log, command...
 }
 
 check_machine() {
-  local tool port
+  local tool port other
   for tool in docker node npm python3 curl lsof uv openssl; do
     command -v "$tool" >/dev/null || die "$tool is missing"
   done
@@ -121,12 +138,14 @@ check_machine() {
   esac
   need_docker
   [[ -d frontend/node_modules/playwright-core ]] || (cd frontend && npm ci --no-fund --no-audit)
-  if [[ $CMD == check ]] && ! docker image inspect "$(zap_image)" >/dev/null 2>&1; then
+  if [[ $CMD == check && $MAKE == local ]] && ! docker image inspect "$(zap_image)" >/dev/null 2>&1; then
     die "the check runs a real test with ZAP; load it once with: make testing-zap"
   fi
-  if [[ $CMD == check ]] && { running psc-local-db || running psc-local-signin || running psc-local-clamav; }; then
-    die "stop the local product first (make local-stop)"
-  fi
+  for other in psc-local psc-demo; do
+    if [[ $other != "$NAME" ]] && { running "$other-db" || running "$other-signin" || running "$other-clamav"; }; then
+      die "${other#psc-} is running and uses the same ports; stop it first (Ctrl+C, then make ${other#psc-}-stop; its data stays)"
+    fi
+  done
   for port in 5432 8090 3310 8080 8081 8082 8083 8085 8086 8091 8092 8093 5173; do
     if [[ $port == 5432 ]] && running "$NAME-db"; then continue; fi
     if [[ $port == 8090 ]] && running "$NAME-signin"; then continue; fi
@@ -150,7 +169,7 @@ start_containers() {
   docker rm -f "$NAME-signin" >/dev/null 2>&1 || true
   docker run -d --name "$NAME-signin" -p 127.0.0.1:8090:8080 \
     -e JSON_CONFIG='{"interactiveLogin":true,"loginPagePath":"/local/login.html"}' \
-    -v "$ROOT/tools/local/login.html:/local/login.html:ro" "$(image oidc)" >/dev/null
+    -v "$ROOT/$SAMPLE/login.html:/local/login.html:ro" "$(image oidc)" >/dev/null
   if ! running "$NAME-clamav"; then
     docker rm -f "$NAME-clamav" >/dev/null 2>&1 || true
     # The signatures of the pinned image: nothing is fetched. Loading them takes the longest.
@@ -339,6 +358,7 @@ ai_service() {
     --admin-user postgres --admin-password-file "$ai/admin-password" --admin-database psc \
     --role-password-file "$ai/db-password" || die "the AI service's database could not be prepared"
   rm -f "$ai/admin-password"
+  if [[ -f $SAMPLE/ai.json ]]; then model=(--fake-script "$ROOT/$SAMPLE/ai.json"); fi
   if [[ $AI == claude ]]; then model=(--model-key-file "$AI_KEY" --spend-file "$AI_SPEND"); fi
   "$python" -I -m psc_ai_orchestrator.testing write-config --out "$ai/ai.toml" --profile local \
     --ca "$STATE/tls/ca.pem" --server-cert "$STATE/tls/ai-server.pem" --server-key "$STATE/tls/ai-server.key" \
@@ -416,9 +436,9 @@ print(manifest["packVersion"], json.loads(sys.argv[2])["sha256"])' "compliance-p
       "$bin/psc-pack-sign" sign "$bundle" "$STATE/keys" "$KEY_ID" >/dev/null
       operator install --pack "$pack" --version "$version" --sha256 "$sha" --operator "$OPERATOR"
     elif [[ $stored != "$sha $KEY_ID" ]]; then
-      die "the sample pack $pack changed since it was installed; run: make local-reset"
+      die "the sample pack $pack changed since it was installed; run: make $MAKE-reset"
     fi
-    for tenant in 10000000-0000-4000-8000-000000000001 20000000-0000-4000-8000-000000000001; do
+    for tenant in "${TENANTS[@]}"; do
       if [[ -z $(sql -At -c "SELECT 1 FROM psc.pack_entitlement
           WHERE tenant_id = '$tenant' AND pack_id = '$pack'") ]]; then
         operator entitle --tenant "$tenant" --pack "$pack" --operator "$OPERATOR"
@@ -436,7 +456,7 @@ print(json.load(open(sys.argv[1]))["libraryVersion"], json.loads(sys.argv[2])["s
   if [[ -z $stored ]]; then
     operator install-controls --file "../$library" --sha256 "$sha" --operator "$OPERATOR"
   elif [[ $stored != "$sha" ]]; then
-    die "the sample control library changed since it was installed; run: make local-reset"
+    die "the sample control library changed since it was installed; run: make $MAKE-reset"
   fi
 }
 
@@ -446,7 +466,7 @@ start() {
   check_machine
   # The packs in the database are signed with this key: one without the other cannot be used.
   if docker volume inspect "$NAME-db" >/dev/null 2>&1 && [[ ! -f $STATE/keys/$KEY_ID.private ]]; then
-    die "the local database exists but its signing key does not; run: make local-reset"
+    die "the local database exists but its signing key does not; run: make $MAKE-reset"
   fi
   say "Building"
   build
@@ -464,9 +484,9 @@ start() {
   PIDS+=($!)
   wait_for "Core" 120 "$STATE/core.log" curl -fsS http://127.0.0.1:8080/actuator/health
   say "Loading the sample data"
-  sql <tools/local/seed.sql >/dev/null
+  sql <"$SAMPLE/seed.sql" >/dev/null
   install_packs
-  sql <tools/local/operators.sql >/dev/null
+  if [[ -f $SAMPLE/operators.sql ]]; then sql <"$SAMPLE/operators.sql" >/dev/null; fi
   say "Starting the evidence service (the virus scanner needs up to two minutes)"
   wait_for "the virus scanner" 300 /dev/null docker exec "$NAME-clamav" clamdscan --ping 1
   mkdir -p "$STATE/evidence"
@@ -498,6 +518,7 @@ start() {
 case $CMD in
   start)
     start
+    if [[ $MAKE == demo ]]; then printf '\nThe guide of the demonstration: tools/local/demo/GUIDE.md\n'; fi
     printf '\nReady: open http://localhost:5173 in Chrome, Edge or Firefox.\nPractice website for security tests: http://127.0.0.1:8093\nLogs: %s. Emails: %s. Ctrl+C stops.\n' "$STATE" "$STATE/emails"
     while all_running; do sleep 2; done
     die "one of the programs stopped; see the logs in $STATE"
@@ -507,17 +528,17 @@ case $CMD in
     wipe
     start
     say "Checking"
-    python3 -I tools/local/check.py
+    if [[ $MAKE == local ]]; then python3 -I tools/local/check.py; fi
     if [[ -d "/Applications/Google Chrome.app" ]] || command -v google-chrome >/dev/null; then
-      node tools/local/browser.mjs
+      node "$SAMPLE/browser.mjs"
     else
       die "Google Chrome is needed for the browser check"
     fi
-    check_audit
+    if [[ $MAKE == local ]]; then check_audit; fi
     ;;
   audit)
     need_docker
-    running "$NAME-db" || die "start make local first; the check needs its database"
+    running "$NAME-db" || die "start make $MAKE first; the check needs its database"
     [[ -d $(seal_folder) ]] || die "nothing is sealed yet; the first seal comes a minute after make local"
     if verify_audit "$(seal_folder)"; then
       echo "The audit is unchanged since it was sealed."
@@ -531,16 +552,19 @@ seal; start make local, wait two minutes and check again)"
     remove_containers
     ! running "$NAME-db" && ! running "$NAME-signin" && ! running "$NAME-clamav" ||
       die "a container could not be stopped"
-    echo "Stopped. The data stays; make local continues with it."
+    echo "Stopped. The data stays; make $MAKE continues with it."
     ;;
   reset)
     need_docker
-    if lsof -nP -iTCP:8080 -sTCP:LISTEN >/dev/null 2>&1; then die "stop make local first (Ctrl+C)"; fi
-    read -r -p "Delete the local database (everything entered on this machine) and its signing key,
-and every file uploaded here? [y/N] " answer
+    if lsof -nP -iTCP:8080 -sTCP:LISTEN >/dev/null 2>&1; then die "stop make local or make demo first (Ctrl+C)"; fi
+    if [[ $MAKE == demo ]]; then
+      echo "This is the data of the demonstration only. The data of make local stays as it is."
+    fi
+    read -r -p "Delete the database $NAME-db (everything entered in it) and its signing key,
+and every file uploaded there? [y/N] " answer
     [[ $answer == y ]] || { echo "Nothing deleted."; exit 0; }
     wipe
-    echo "Deleted. make local starts anew."
+    echo "Deleted. make $MAKE starts anew."
     ;;
   *) die "usage: local.sh start|stop|reset|audit|check" ;;
 esac

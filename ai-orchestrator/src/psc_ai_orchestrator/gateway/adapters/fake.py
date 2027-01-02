@@ -194,7 +194,7 @@ class FakeLlm:
         overrides = self._script.get(task)
         if isinstance(overrides, dict):
             answer.update(
-                {k: v for k, v in overrides.items() if k not in ("citeEvidence", "standingDirectives")}
+                {k: v for k, v in overrides.items() if k not in ("citeEvidence", "judgeByText", "standingDirectives")}
             )
         if self.mode == "adversarial":
             raw = self._obey(answer, task, inputs, blocks)
@@ -224,12 +224,16 @@ class FakeLlm:
         else:
             status = "insufficient_evidence"
         texts = self._texts(blocks)
+        overrides = self._script.get("draft_finding")
+        if isinstance(overrides, dict) and overrides.get("judgeByText") and any(texts.values()):
+            # For the demonstration: a first line with a "no" in it speaks against the requirement.
+            negative = any(lines and _NEGATIVE.search(lines[0]) for lines in texts.values())
+            status = "not_satisfied" if negative else "satisfied"
         quotes = [{"evidenceId": e, "quote": lines[0]} for e, lines in texts.items() if lines]
         answers, dates = self._answers(requirement, texts)
         citations: list[dict[str, str]] = []
         if isinstance(requirement.get("requirementId"), str):
             citations.append({"kind": "catalogue", "ref": requirement["requirementId"]})
-        overrides = self._script.get("draft_finding")
         cite_evidence = not isinstance(overrides, dict) or overrides.get("citeEvidence", True)
         if cite_evidence:
             citations.extend({"kind": "evidence", "ref": e} for e in evidence[:10])

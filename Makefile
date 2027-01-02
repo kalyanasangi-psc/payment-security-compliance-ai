@@ -27,7 +27,7 @@ SBOM_DIR := build/sbom
 CLAMAV_IMAGE = $(shell sed -n 's/^ *image: *\([^ ]*clamav[^ ]*@sha256:[0-9a-f]*\) *$$/\1/p' compose.yaml)
 DEMO_CLAMD_PORT ?= 13310
 
-.PHONY: help bootstrap ocr-check lint test packs infra-check iac-check db-settings-check secrets sast sca licences sbom docs-check ci parser-image parser-image-hashes clean audit-verify provenance-verify pipeline-demo local local-stop local-reset local-check local-audit ai-eval ai-eval-simulated testing-images testing-zap testing-check
+.PHONY: help bootstrap ocr-check lint test packs infra-check iac-check db-settings-check secrets sast sca licences sbom docs-check ci parser-image parser-image-hashes clean audit-verify provenance-verify pipeline-demo local local-stop local-reset local-check local-audit demo demo-stop demo-reset demo-check ai-eval ai-eval-simulated testing-images testing-zap testing-check
 
 help:
 	@echo "bootstrap  install hooks and dependencies"
@@ -244,6 +244,10 @@ local-reset:
 
 local-check:
 	@tools/local/local.sh check
+
+# The guided demonstration: an invented pilot company with data of its own (tools/local/demo/GUIDE.md).
+demo demo-stop demo-reset demo-check:
+	@tools/local/local.sh $@
 
 # Has anybody changed the audit of the local product since it was sealed? Only reads.
 local-audit:
