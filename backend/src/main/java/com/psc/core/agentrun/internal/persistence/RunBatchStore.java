@@ -16,6 +16,7 @@ public class RunBatchStore {
    * evidence, or for the scope the facts people confirmed).
    *
    * @param handled the AI proposed something, or left it to a person and said so
+   * @param judged it proposed a result
    * @param tries how many runs were started for it
    * @param lastTry the last of them, or null
    */
@@ -24,6 +25,8 @@ public class RunBatchStore {
       String applicability,
       String approval,
       boolean handled,
+      boolean judged,
+      String finding,
       int tries,
       OffsetDateTime lastTry) {}
 
@@ -31,7 +34,9 @@ public class RunBatchStore {
       " FROM agent_run_requirement b JOIN agent_run r ON r.tenant_id = b.tenant_id"
           + " AND r.id = b.run_id WHERE b.tenant_id = s.tenant_id AND b.version_id = s.version_id"
           + " AND b.requirement_id = s.requirement_id AND r.graph = :g"
-          + " AND r.created_at > c.changed";
+          + " AND r.created_at > c.changed"
+          // The AI service was not there: that says nothing about the requirement.
+          + " AND NOT (r.status = 'failed' AND r.tool_calls = 0)";
 
   private static final String SAID =
       "EXISTS (SELECT 1 FROM agent_tool_call t JOIN agent_run r ON r.tenant_id = t.tenant_id"
@@ -95,11 +100,59 @@ public class RunBatchStore {
             + " AND r.status = 'completed'))");
   }
 
+  /**
+   * Requirements whose latest result is a conclusion of the AI without a second opinion, apart from
+   * those that two runs already tried to give one, and those that one is running for.
+   */
+  public List<String> withoutOpinion(UUID versionId, int tries) {
+    return jdbc.sql(
+            "SELECT s.requirement_id FROM requirement_status s CROSS JOIN LATERAL (SELECT p.source,"
+                + " p.proposed_value, p.created_at FROM status_proposal p WHERE p.tenant_id ="
+                + " s.tenant_id AND p.version_id = s.version_id AND p.requirement_id ="
+                + " s.requirement_id AND p.dimension = 'finding' AND p.source <> 'review'"
+                + " ORDER BY p.created_at DESC, p.id LIMIT 1) p WHERE s.version_id = :v"
+                + " AND p.source = 'ai' AND p.proposed_value IN ('satisfied', 'not_satisfied')"
+                + " AND NOT EXISTS (SELECT 1 FROM verification_result o WHERE o.tenant_id ="
+                + " s.tenant_id AND o.version_id = s.version_id AND o.requirement_id ="
+                + " s.requirement_id AND o.created_at > p.created_at)"
+                + " AND NOT EXISTS (SELECT 1 FROM agent_run r WHERE r.tenant_id = s.tenant_id"
+                + " AND r.version_id = s.version_id AND r.subject_requirement_id = s.requirement_id"
+                + " AND r.status IN ('running', 'interrupted'))"
+                + " AND (SELECT count(*) FROM agent_run r WHERE r.tenant_id = s.tenant_id"
+                + " AND r.version_id = s.version_id AND r.subject_requirement_id = s.requirement_id"
+                + " AND r.created_at > p.created_at"
+                + " AND NOT (r.status = 'failed' AND r.tool_calls = 0)) < :n ORDER BY s.ordinal")
+        .param("v", versionId)
+        .param("n", tries)
+        .query(String.class)
+        .list();
+  }
+
+  /** Whether people wrote or sent something no discovery run has looked at yet. */
+  public boolean unread(UUID versionId, int tries) {
+    return jdbc.sql(
+            "SELECT n.latest IS NOT NULL AND (SELECT count(*) FROM agent_run r"
+                + " WHERE r.version_id = :v AND r.graph = 'discovery' AND r.created_at > n.latest"
+                + " AND NOT (r.status = 'failed' AND r.tool_calls = 0)"
+                + " AND (r.status <> 'failed' OR (SELECT count(*) FROM agent_run f WHERE"
+                + " f.version_id = :v AND f.graph = 'discovery' AND f.created_at > n.latest"
+                + " AND f.status = 'failed') >= :n)) = 0 FROM (SELECT greatest("
+                + " (SELECT max(c.created_at) FROM chat_message c WHERE c.version_id = :v"
+                + " AND c.role = 'person'), (SELECT max(e.created_at) FROM evidence_version e"
+                + " JOIN evidence_mapping m ON m.tenant_id = e.tenant_id"
+                + " AND m.evidence_version_id = e.id WHERE m.version_id = :v)) AS latest) n")
+        .param("v", versionId)
+        .param("n", tries)
+        .query(Boolean.class)
+        .single();
+  }
+
   private List<Progress> progress(UUID versionId, String graph, String changed, String handled) {
     return jdbc.sql(
-            "SELECT s.requirement_id, s.applicability, s.approval, "
+            "SELECT s.requirement_id, s.applicability, s.approval, s.finding, "
                 + handled
-                + " AS handled, (SELECT count(*)"
+                + " AS handled, "
+                + SAID + " AND t.tool = 'save_draft_finding') AS judged, (SELECT count(*)"
                 + MINE
                 + ") AS tries,"
                 + " (SELECT max(r.created_at)"
@@ -116,6 +169,8 @@ public class RunBatchStore {
                 rs.getString("applicability"),
                 rs.getString("approval"),
                 rs.getBoolean("handled"),
+                rs.getBoolean("judged"),
+                rs.getString("finding"),
                 rs.getInt("tries"),
                 rs.getObject("last_try", OffsetDateTime.class)))
         .list();

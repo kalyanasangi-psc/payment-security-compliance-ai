@@ -145,6 +145,29 @@ public class AgentRunStore {
         .list();
   }
 
+  /** The running and interrupted runs of one graph, oldest first. */
+  public List<Run> active(UUID versionId, String graph) {
+    return jdbc.sql(
+            COLUMNS
+                + " WHERE version_id = :v AND graph = :g AND status IN ('running', 'interrupted')"
+                + " ORDER BY created_at, id")
+        .param("v", versionId)
+        .param("g", graph)
+        .query((rs, n) -> run(rs))
+        .list();
+  }
+
+  /** Whether Core leads the run's assessment for the person who started it. */
+  public boolean led(Run run) {
+    return jdbc.sql(
+            "SELECT EXISTS (SELECT 1 FROM assessment_lead l WHERE l.version_id = :v AND l.led"
+                + " AND l.user_id = :u)")
+        .param("v", run.versionId())
+        .param("u", run.initiatedBy())
+        .query(Boolean.class)
+        .single();
+  }
+
   public Optional<Run> byThread(UUID threadId) {
     return jdbc.sql(COLUMNS + " WHERE thread_id = :th")
         .param("th", threadId)

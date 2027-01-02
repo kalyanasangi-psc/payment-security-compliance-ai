@@ -33,6 +33,8 @@ class AgentRunNotices implements NoticeSource {
         // The chat answers in place; its runs last seconds and nobody waits elsewhere.
         .filter(run -> !Graph.DISCOVERY.code().equals(run.graph()))
         .filter(run -> kind(run) != null)
+        // Core goes on by itself there; what waits for the person is a task or on the screen.
+        .filter(run -> !store.led(run))
         .map(run ->
             new Notice(
                 run.initiatedBy(),
