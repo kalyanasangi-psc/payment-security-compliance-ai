@@ -109,12 +109,17 @@ class LeadService {
                 .map(Condition::message)
                 .toList()
             : List.of();
+    String waiting = lead == null ? null : lead.waiting();
+    if (led && Wait.CONDITIONS.equals(waiting) && messages.isEmpty()) {
+      // Somebody has just done what was missing; Core notices it in a moment and goes on.
+      waiting = Wait.AI_WORKING;
+    }
     return new LeadView(
         runs.available(),
         led,
         led && TenantContextHolder.require().userId().filter(lead.userId()::equals).isPresent(),
         led ? lead.since().toInstant().toString() : null,
-        lead == null ? null : lead.waiting(),
+        waiting,
         led ? lead.waitingStep() : null,
         messages,
         runs.progress(version.versionId()));
