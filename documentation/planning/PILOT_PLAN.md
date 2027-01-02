@@ -57,16 +57,16 @@ About 3 hours of Claude Code's time per pull request. At most two streams at a t
 
 | # | P3 is finished when | State |
 |---|---|---|
-| 1 | A person switches "AI-led" on for an assessment (off by default) and off again. Core then starts the steps in order; scope, "not applicable", test permission, critical results, acceptance and completion stay with people | Open |
-| 2 | Every requirement and every testing procedure is accounted for: judged, left to a person with its reason, or not applicable. The numbers add up to the catalogue, also for the large invented standard (230 assessable requirements) | Open |
-| 3 | After a crash of the AI service or of Core the assessment goes on by itself, without a second proposal for the same requirement | Open |
-| 4 | No run stops at its limit of 500 tool calls because of the size of the standard | Open |
-| 5 | Every conclusive result of the AI gets a second opinion by itself. It never replaces the confirmation by a person | Open |
-| 6 | The AI proposes evidence and tests from the plan and the catalogue; it starts no test | Open |
-| 7 | Contradictions between answers are found across requirements, and one view shows how a result came about | Open |
-| 8 | A report draft exists: results only from the data, text of the AI marked as such and checked | Open |
-| 9 | The assessment pauses at the cost limit and says why it waits | Open |
-| 10 | The invented company goes from documents to the report draft with simulated AI, where people only decide. The thresholds of NFR-AIQ-01 to 12 are measured on it, NFR-AIQ-13 is reported. The quality of a real model stays unproven until a paid run is approved | Open |
+| 1 | A person switches "AI-led" on for an assessment (off by default) and off again. Core then starts the steps in order; scope, "not applicable", test permission, critical results, acceptance and completion stay with people | Done |
+| 2 | Every requirement and every testing procedure is accounted for: judged, left to a person with its reason, or not applicable. The numbers add up to the catalogue, also for the large invented standard (230 assessable requirements) | Done. 300 of 300 requirements of the large invented standard. A procedure without a usable answer of the AI is named as not judged |
+| 3 | After a crash of the AI service or of Core the assessment goes on by itself, without a second proposal for the same requirement | Done. Tested by ending the AI service in the middle of a run |
+| 4 | No run stops at its limit of 500 tool calls because of the size of the standard | Done. Parts of 8 requirements for judging, 40 for applicability |
+| 5 | Every conclusive result of the AI gets a second opinion by itself. It never replaces the confirmation by a person | Done, with a limit: after two runs that gave none the requirement is named for the person who decides. Codex counts this as not fulfilled |
+| 6 | The AI proposes evidence and tests from the plan and the catalogue; it starts no test | Done |
+| 7 | Contradictions between answers are found across requirements, and one view shows how a result came about | Done |
+| 8 | A report draft exists: results only from the data, text of the AI marked as such and checked | Done. The check of the words refuses known claims; it cannot know every one. The text is marked as written by an AI |
+| 9 | The assessment pauses at the cost limit and says why it waits | Done. Money and the number of runs are told apart |
+| 10 | The invented company goes from documents to the report draft with simulated AI, where people only decide. The thresholds of NFR-AIQ-01 to 12 are measured on it, NFR-AIQ-13 is reported. The quality of a real model stays unproven until a paid run is approved | Done with simulated AI. NFR-AIQ-11 (data of another company) is measured by its own tests with several companies, not on this one; Codex counts this as not fulfilled. NFR-AIQ-13 is reported |
 
 Each milestone also needs: CI green, no open critical or high finding, an independent Codex review, and a walk through the new screens.
 

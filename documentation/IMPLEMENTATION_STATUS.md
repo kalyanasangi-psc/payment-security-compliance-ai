@@ -30,6 +30,7 @@
 | Measured, simulated AI | Large invented standard: 300 of 300 requirements accounted for, NFR-AIQ-01 to 10 and 12 met, 11 in its own tests. NFR-AIQ-13: about 767,000 tokens read and 65,000 written for the customer with 300 requirements. At the list price of Opus 5.5 ($4 and $20 per million) that is about $4.40 without the model's own thinking, retries and its real length of answers. This says nothing about the quality of a real model |
 | Security review | 2 high, 4 medium, 6 low, all fixed; a second review found the fixes sound and five small points, also fixed: a wrong table name stopped the step; a text names the results it was written about and is refused when they have changed; a count stands alone and Core writes its meaning next to it; number words, "all", "none" and judgements such as "satisfied" or "compliant" are refused; the finished text is checked again before it is stored |
 | Going live | V52 only adds a table |
+| Codex | Two reviews of the whole of P3 on 2027-01-02. Second one: 2 serious, 2 medium, all fixed (evidence asked for per requirement; requests and the draft only for the version that is led; older opinions of the AI named as such; nothing called "none" that could not be loaded). Two criteria it counts as not fulfilled are explained in the pilot plan (P3-5, P3-10) |
 
 ### P3, part 3: planning, differing answers, how a result came about
 
