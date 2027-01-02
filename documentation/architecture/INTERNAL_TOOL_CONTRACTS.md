@@ -173,6 +173,7 @@ Only Core starts, resumes or cancels runs (ADR-0003). Core's client is `HttpAgen
   - `getAgentRun` shows the list as `unreviewedRequirements`, labelled AI-reported. `null` means the current segment has not reported: it is running, or it ended without an accepted `complete_run` (crash, refusal, expiry, cancellation). In that case every requirement of the run counts as unreviewed. An empty array means the segment reported none. The `complete_run` audit records `unreviewedCount` and `ignoredCount`.
   - Size: the tool request body limit (64 KiB) bounds the list in practice: 1000 ids of 128 characters do not fit, while 1000 PCI DSS ids (about 14 KB) do. A request that is too large ends the segment unreported (`null`).
   - The summary stays plain prose: Core text-checks it and drops it.
+- **Why a run failed (V50).** `complete_run` with the outcome `failed` may carry `stoppedBy`: `spending_limit` (the money of the month or of the assessment) or `model_unavailable`. Neither says anything about the requirements, so in an assessment that Core leads they are tried again later instead of being left to a person. With another outcome it is refused.
 - A success answer is `application/json`, at most 4 KiB, a JSON object whose `threadId` equals the request's. Further fields (for example `status`) are allowed and ignored by Core.
 
 **Errors.**
