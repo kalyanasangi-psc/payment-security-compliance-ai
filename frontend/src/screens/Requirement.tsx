@@ -210,7 +210,7 @@ function CameAbout({ detail, evidence, said }: {
     [
       "The fixed rules today",
       rules === undefined
-        ? "Not asked again: the assessment is closed, or the standard is no longer in use. The history below shows what counted"
+        ? "Not asked again: the assessment is closed, the standard is no longer in use, or your role may not read evidence. The history below shows what counted"
         : rules.length === 0
         ? "The standard has no such rule here"
         : rules.map((r) => `${label(r.result)}${r.reason === null ? "" : ` (${r.reason})`}`).join("; "),

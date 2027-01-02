@@ -2,6 +2,7 @@ package com.psc.core.reporting.internal;
 
 import com.psc.core.reporting.ReportDrafts;
 import com.psc.core.reporting.internal.persistence.ReportTextStore;
+import com.psc.core.shared.text.VisibleText;
 import com.psc.core.shared.web.ApiException;
 import com.psc.core.transition.Guardrails;
 import com.psc.core.transition.VersionLookup.VersionContext;
@@ -26,7 +27,7 @@ class ReportDraftsService implements ReportDrafts {
   private static final Pattern PLACE = Pattern.compile("\\{([^{}]*)\\}");
   // A count stands alone: joined to something it would make another number or an id.
   private static final Pattern ALONE =
-      Pattern.compile("(?<![^\\s(])\\{[^{}]*\\}(?=$|\\s|[.,;:!?)]+(?:$|\\s))");
+      Pattern.compile("(?<!\\S)\\{[^{}]*\\}(?=$|\\s|[.,;:!?)]+(?:$|\\s))");
   // Whatever reads as a number, and every letter that is not Latin: other scripts have numerals
   // too.
   private static final Pattern NUMBER =
@@ -36,11 +37,15 @@ class ReportDraftsService implements ReportDrafts {
       Pattern.compile(
           "\\b(?:zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|\\w+teen"
               + "|(?:twen|thir|for|fif|six|seven|eigh|nine)ty|hundreds?|thousands?|millions?|dozens?"
-              + "|half|halves|thirds?|quarters?|twice|percent\\w*|per\\s+cent|both|majority"
+              + "|couple|several|most|few|half|halves|thirds?|quarters?|twice|percent\\w*|per\\s+cent|both|majority"
               + "|all|every|everything|none|no|nothing|fully|completely|entirely"
               + "|compl(?:y|ies|ied|iant|iance)|conform\\w*|certif\\w*|satisf\\w*|fulfil\\w*"
-              + "|pass(?:es|ed)?|meets?|met|ready)\\b",
+              + "|pass(?:es|ed)?|meets?|met|ready|complete|secure|without)\\b",
           Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE);
+
+  private static final Pattern ROMAN = Pattern.compile("\\b[IVXLCDM]{2,}\\b");
+  // Brackets hold the meaning Core writes; a row of blanks would look like a new line.
+  private static final Pattern LAYOUT = Pattern.compile("[()\\[\\]]|[\\s\\p{Z}]{2,}");
 
   private final ReportBuilder builder;
   private final ReportService reports;
@@ -90,6 +95,9 @@ class ReportDraftsService implements ReportDrafts {
   static String filled(String text, Basis basis) {
     Map<String, Count> counts =
         basis.counts().stream().collect(Collectors.toMap(Count::name, Function.identity()));
+    if (LAYOUT.matcher(text).find()) {
+      throw refused("TEXT_LAYOUT", "No round or square brackets and no blanks in a row");
+    }
     String rest = ALONE.matcher(text).replaceAll(" ");
     if (rest.indexOf('{') >= 0 || rest.indexOf('}') >= 0) {
       throw refused(
@@ -110,13 +118,15 @@ class ReportDraftsService implements ReportDrafts {
               : "(?i:\\brequirement\\s)";
       rest = rest.replaceAll(before + Pattern.quote(id) + "(?![\\p{Alnum}_:-]|\\.\\p{Alnum})", " ");
     }
-    if (NUMBER.matcher(rest).find()) {
+    // Also as it looks: letters of another width or with accents read the same.
+    String looks = VisibleText.folded(rest);
+    if (NUMBER.matcher(rest).find() || NUMBER.matcher(looks).find()) {
       throw refused(
           "TEXT_NUMBER_NOT_FROM_DATA",
           "One line; a number is written as the name of a count in curly brackets, and only"
               + " requirements with a gap are named");
     }
-    if (WORDS.matcher(rest).find()) {
+    if (WORDS.matcher(rest).find() || WORDS.matcher(looks).find() || ROMAN.matcher(rest).find()) {
       throw refused(
           "TEXT_JUDGES", "No number in words, no \"all\" or \"none\", and no result of its own");
     }

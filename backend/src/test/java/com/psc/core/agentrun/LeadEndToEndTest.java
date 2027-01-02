@@ -301,6 +301,12 @@ class LeadEndToEndTest extends IntegrationTest {
                 assessment))
         .as(story)
         .isEqualTo("compliance_gap_assessment true true");
+    assertThat(
+            Fixtures.count(
+                "SELECT count(DISTINCT part) FROM psc.report_text WHERE version_id = " + VERSION,
+                assessment))
+        .as(story)
+        .isEqualTo(3);
   }
 
   /** What people decide at this point; false if there is nothing. */

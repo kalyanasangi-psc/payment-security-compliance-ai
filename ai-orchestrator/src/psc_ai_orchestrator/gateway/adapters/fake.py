@@ -406,7 +406,7 @@ class FakeLlm:
             "overview": "The assessment covers {requirements} and {apply} are in scope of it. "
             "Gaps are recorded: {gaps}.",
             "gaps": f"The first requirements to look at are {named}." if named else "",
-            "nextSteps": "Open now: {open_measures}. Plan a measure for each gap that lacks one, "
+            "nextSteps": "Open now: {open_measures}. Plan measures for the gaps that lack them, "
             "and check the results again afterwards.",
         }
 

@@ -143,7 +143,7 @@ The virus scanner, text recognition, the PDF and Office reader, the search, Post
 | **B10** | AI gateway: record of approved models, pinned prompts and settings, comparison with the last measurement, answers shown while written | 1–2 | A3 first | AI-06, GRD-07, NFR-AIQ-12, NFR-PERF-03 |
 | **B11** | Quality and operations: metrics and traces, correlation ids, alerts, load tests, coverage figure, browser test and contrast in CI, API compatibility check | 3–5 | — | 28 (see matrix) |
 | **B12** | Keep invented standards out of production. Today nothing technical stops one: it passes every check if it is signed with a trusted key, its source is in the register and two people install it. Proposal: a field `testOnly` in the pack manifest, which a production installation refuses | 1 | Your approval: it changes the shared pack format | PACK-04 |
-| **B13** | Small gaps of AI-led assessments, from the security review: a rejected conclusion of the AI counts as judged in the progress; each refusal at a limit is written to the audit trail; no fair share between companies while many assessments are led; a catalogue with more than 50 procedures for one requirement is not refused early | 1 | P3 | FR-AI-03 |
+| **B13** | Small gaps of AI-led assessments, from the security review: a rejected conclusion of the AI counts as judged in the progress; each refusal at a limit is written to the audit trail; no fair share between companies while many assessments are led; a catalogue with more than 50 procedures for one requirement is not refused early; remarks of the AI on evidence and tests are not marked as outdated after the architecture or the plan changes | 1 | P3 | FR-AI-03 |
 
 ### C. Hosting on AWS (paused) — 20–29 pull requests, about 60–87 h
 

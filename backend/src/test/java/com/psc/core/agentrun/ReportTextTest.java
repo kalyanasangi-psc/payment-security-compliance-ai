@@ -171,6 +171,9 @@ class ReportTextTest extends ToolListenerIntegrationTest {
     for (String judges :
         List.of(
             "Seven are open.",
+            "\uff21\uff4c\uff4c are open.",
+            "sev\u00e9n are open.",
+            "XII gaps are open.",
             "Half of them are open.",
             "{gaps} percent are open.",
             "All requirements are met.",
@@ -178,6 +181,8 @@ class ReportTextTest extends ToolListenerIntegrationTest {
             "{requirements} are satisfied.")) {
       wrong.put(judges, "TEXT_JUDGES");
     }
+    wrong.put("{gaps} (already repaired)", "TEXT_LAYOUT");
+    wrong.put("Open.          Limitations", "TEXT_LAYOUT");
     wrong.put("See https://example.test/x now.", "TEXT_LINK_OR_MARKUP");
     wrong.forEach((text, code) -> {
       HttpResponse<String> refused = write("overview", text);
