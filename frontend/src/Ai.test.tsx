@@ -274,7 +274,7 @@ it("shows in one place how the result came about, and what the AI would collect 
       JUDGEMENT,
       SECOND,
       result("evidence_plan", { items: [{ definitionId: "SDS-EV-KEYREV", components: ["Key store"], reason: HOSTILE }] }),
-      result("test_plan", { tests: [{ testId: "SDS-T-TLS", reason: "It shows the encryption." }] }),
+      result("test_plan", { tests: [{ testId: "SDS-T-TLS", reason: "It shows the encryption.", needed: false, available: true }] }),
     ),
   });
   open(`${BASE}/requirements/SDS-1.2`);
@@ -282,13 +282,13 @@ it("shows in one place how the result came about, and what the AI would collect 
   await waitFor(() => {
     expect(came.textContent).toContain("The AI’s judgementSatisfied");
   });
-  expect(came.textContent).toContain("The fixed rulesNot evaluable (No answer yet)");
+  expect(came.textContent).toContain("The fixed rules todayNot evaluable (No answer yet)");
   expect(came.textContent).toContain("One key is missing.");
   expect(came.textContent).toContain("A person’s decisionNone yet");
   const plan = screen.getByRole("region", { name: "What the AI would collect and test" });
   expect(plan.textContent).toContain("Evidence SDS-EV-KEYREV from Key store.");
   expect(plan.textContent).toContain(HOSTILE);
-  expect(plan.textContent).toContain("Test SDS-T-TLS.");
+  expect(plan.textContent).toContain("Test SDS-T-TLS (the standard does not ask for it here).");
   expect(plan.textContent).toContain("starts no test");
   expect(plan.querySelector("img, a, button, [onerror]")).toBeNull();
   await accessible();

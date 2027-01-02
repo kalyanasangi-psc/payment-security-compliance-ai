@@ -35,6 +35,7 @@ import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Function;
 import java.util.stream.Collectors;
+import java.util.stream.Stream;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
@@ -245,8 +246,13 @@ class LookAgainService {
   private static Hint together(Hint a, Hint b) {
     Set<String> ids = new TreeSet<>(a.requirementIds());
     ids.addAll(b.requirementIds());
-    String detail = a.detail() == null ? b.detail() : a.detail();
-    return new Hint(a.cause(), a.subjectId(), List.copyOf(ids), detail, null);
+    String detail =
+        Stream.of(a.detail(), b.detail())
+            .filter(Objects::nonNull)
+            .distinct()
+            .collect(Collectors.joining("; "));
+    return new Hint(
+        a.cause(), a.subjectId(), List.copyOf(ids), detail.isEmpty() ? null : detail, null);
   }
 
   /** The question in the words of the pack. */

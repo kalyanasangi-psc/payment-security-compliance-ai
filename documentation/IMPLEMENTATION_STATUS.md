@@ -27,8 +27,8 @@
 | Change | New step of the AI (`planning_collection`): for each requirement that is not "not applicable" it says which components the planned evidence can come from and which tests of the standard it would run. The same question answered with yes and with no in different evidence is named in the overview. Each requirement shows in one place how its result came about: evidence, the AI, the fixed rules, second opinion, the person's decision (FR-VER-03) |
 | Limits | The AI's remarks change no plan, ask nobody and start no test. It can name only what the standard and the confirmed architecture contain. Only yes and no answers are compared |
 | Tests | `PlanningToolsTest`, `test_planning.py`, `LookAgainTest`, `Ai.test.tsx`, measurement of the test planning on the AI's own proposals |
-| Security review | SECURITY_REVIEW_RESULT3 |
-| Going live | The earlier program runs with V51, which only widens two lists of allowed values |
+| Security review | 1 high, 2 medium, 6 low. Fixed: the database accepts a part of the standard for a planning run; a requirement's page opens also when its standard is withdrawn; the rules are shown as of today and not for closed versions; every differing question is named; each suggested test says whether the standard asks for it; texts are checked together; size limits; only readers of evidence see what the rules say of it. Left in B13: remarks are not marked as outdated after the architecture changes |
+| Going live | The earlier program runs with V51, which only allows more |
 
 ### P3, part 2: the AI leads an assessment
 

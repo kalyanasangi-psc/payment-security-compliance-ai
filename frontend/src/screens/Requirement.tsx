@@ -201,15 +201,17 @@ function CameAbout({ detail, evidence, said }: {
 }) {
   const judgement = said.find((s) => s.kind === "judgement")?.content;
   const second = said.find((s) => s.kind === "second_opinion")?.content;
-  const rules = detail.rules.filter((r) => r.ruleType === "evidence_sufficiency");
+  const rules = detail.rules?.filter((r) => r.ruleType === "evidence_sufficiency");
   const person = detail.proposals.find((p) => p.dimension === "finding" && PEOPLE.includes(p.source));
   const read = evidence.filter((e) => e.counts && e.readings.length > 0).length;
   const steps: [string, string][] = [
     ["Evidence", evidence.length === 0 ? "None yet" : `${evidence.length} received, ${read} with answers of a person`],
     ["The AI’s judgement", judgement ? label(judgement.proposedStatus ?? "") : "None"],
     [
-      "The fixed rules",
-      rules.length === 0
+      "The fixed rules today",
+      rules === undefined
+        ? "Not asked again: the assessment is closed, or the standard is no longer in use. The history below shows what counted"
+        : rules.length === 0
         ? "The standard has no such rule here"
         : rules.map((r) => `${label(r.result)}${r.reason === null ? "" : ` (${r.reason})`}`).join("; "),
     ],

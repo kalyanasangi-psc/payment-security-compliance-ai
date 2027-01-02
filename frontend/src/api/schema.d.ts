@@ -3484,6 +3484,10 @@ export interface components {
                     /** @description Tests of the pack the AI would plan */
                     tests?: {
                         testId: string;
+                        /** @description The rules of the pack ask for it */
+                        needed: boolean;
+                        /** @description The platform can do it */
+                        available: boolean;
                         reason: string;
                     }[];
                     answers?: {
@@ -4733,7 +4737,7 @@ export interface components {
                 procedureId: string;
                 procedureTypes: string[];
             }[];
-            /** @description What the pack's fixed rules say now of the facts and answers people gave. They decide nothing alone. */
+            /** @description What the pack's fixed rules say today of the facts and answers people gave; they decide nothing alone. Null for a closed version, a standard that can no longer be evaluated, and roles that may not read evidence. */
             rules: {
                 ruleId: string;
                 ruleVersion: string;
@@ -4742,7 +4746,7 @@ export interface components {
                 result: string;
                 /** @description Why the answers support no outcome. */
                 reason: string | null;
-            }[];
+            }[] | null;
             proposals: {
                 /** Format: uuid */
                 proposalId: string;

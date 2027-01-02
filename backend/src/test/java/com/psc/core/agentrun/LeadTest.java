@@ -280,6 +280,8 @@ class LeadTest extends ToolListenerIntegrationTest {
     assertThat(settle(assessment)).isEqualTo("ai_working");
     assertThat(LeadTicks.state(assessment)).isEqualTo("planning");
     done(assessment, "planning_collection");
+    assertThat(settle(assessment)).isEqualTo("ai_working"); // a second try, not a third
+    done(assessment, "planning_collection");
 
     // Evidence is asked for from the plan, once, and then it waits for people.
     assertThat(settle(assessment)).isEqualTo("evidence");
@@ -366,6 +368,57 @@ class LeadTest extends ToolListenerIntegrationTest {
     assertThat(progress.path("waiting").asInt()).isZero();
     look(assessment);
     assertThat(runs(assessment, "validation_gaps")).isEqualTo(38);
+  }
+
+  @Test
+  void planningOfALargeStandardGoesInPartsAndStaysInThem() {
+    String assessment = large.createAssessment(large.manager);
+    allApplicable(assessment);
+    state(assessment, "planning");
+    ok(lead(large.manager, assessment, true));
+    List<String> seen = new ArrayList<>();
+    for (int n = 0; n < 2; n++) {
+      assertThat(look(assessment)).isEqualTo("ai_working");
+      StartedRun run = running(assessment, "planning_collection");
+      List<String> part =
+          List.of(
+              runtime
+                  .started(UUID.fromString(run.threadId()))
+                  .orElseThrow()
+                  .input()
+                  .get("requirementIds")
+                  .split(","));
+      assertThat(part).hasSize(40);
+      String outside =
+          Fixtures.text(
+              "SELECT min(requirement_id) FROM psc.requirement_status s WHERE version_id = "
+                  + VERSION
+                  + " AND NOT EXISTS (SELECT 1 FROM psc.agent_run_requirement b WHERE b.version_id ="
+                  + " s.version_id AND b.requirement_id = s.requirement_id)",
+              assessment);
+      for (String tool : List.of("get_planning_basis", "propose_evidence_requirements")) {
+        Object body =
+            tool.startsWith("get")
+                ? map("requirementId", outside)
+                : map("requirementId", outside, "items", List.of());
+        HttpResponse<String> refused =
+            ai.call(tool, run.token(), run.threadId(), UUID.randomUUID().toString(), json(body));
+        assertThat(refused.statusCode()).as(refused.body()).isEqualTo(404);
+      }
+      for (String id : part) {
+        HttpResponse<String> looked =
+            ai.call(
+                "propose_evidence_requirements",
+                run.token(),
+                run.threadId(),
+                UUID.randomUUID().toString(),
+                json(map("requirementId", id, "items", List.of())));
+        assertThat(looked.statusCode()).as(looked.body()).isEqualTo(200);
+      }
+      seen.addAll(part);
+      end(run, map("outcome", "completed"));
+    }
+    assertThat(seen).hasSize(80).doesNotHaveDuplicates();
   }
 
   // ---------- When it cannot go on ----------
