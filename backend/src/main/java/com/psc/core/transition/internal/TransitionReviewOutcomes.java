@@ -20,6 +20,7 @@ import com.psc.core.transition.VersionLookup.VersionContext;
 import com.psc.core.transition.internal.guard.Proposal;
 import com.psc.core.transition.internal.guard.Source;
 import com.psc.core.transition.internal.persistence.StatusStore;
+import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -114,8 +115,9 @@ class TransitionReviewOutcomes implements ReviewOutcomes {
     if (task.kind() == ReviewKind.NOT_APPLICABLE_APPROVAL && !version.immutable()) {
       factsState(task, version).ifPresent(s -> details.add(new Detail("facts_state", s)));
     }
-    if (!version.immutable() && approvalNeedsReason(task)) {
-      details.add(new Detail("ai_opinion", "no_opinion"));
+    Optional<OffsetDateTime> byAi = concludedByAi(task);
+    if (!version.immutable() && byAi.isPresent()) {
+      details.add(new Detail("ai_opinion", opinionOn(task, byAi.get()).orElse("no_opinion")));
     }
     if (task.kind() == ReviewKind.VERIFICATION_ESCALATION && !version.immutable()) {
       for (EvidenceFacts.Shown e : evidence.shown(task.versionId(), task.subjectRef())) {
@@ -135,7 +137,7 @@ class TransitionReviewOutcomes implements ReviewOutcomes {
       }
       verifications
           .opinion(task.versionId(), task.subjectRef())
-          .filter(o -> !approvalNeedsReason(task))
+          .filter(o -> byAi.isEmpty())
           .ifPresent(o -> details.add(new Detail("ai_opinion", o)));
       details.add(
           new Detail(
@@ -179,16 +181,24 @@ class TransitionReviewOutcomes implements ReviewOutcomes {
    */
   @Override
   public boolean approvalNeedsReason(ReviewTasks.Task task) {
-    if (task.kind() != ReviewKind.FINDING_ACCEPTANCE
-        && task.kind() != ReviewKind.VERIFICATION_ESCALATION) {
-      return false;
-    }
+    return concludedByAi(task)
+        .filter(at -> !opinionOn(task, at).equals(Optional.of("agree")))
+        .isPresent();
+  }
+
+  private Optional<String> opinionOn(ReviewTasks.Task task, OffsetDateTime proposedAt) {
+    return verifications.opinionOn(task.versionId(), task.subjectRef(), proposedAt);
+  }
+
+  /** When the AI proposed the conclusion the task is about; empty for a person's. */
+  private Optional<OffsetDateTime> concludedByAi(ReviewTasks.Task task) {
     String proposal = task.payload().path("proposalId").asString();
-    return !proposal.isEmpty()
-        && store
-            .proposedByAi(UUID.fromString(proposal))
-            .filter(at -> verifications.withoutOpinion(task.versionId(), task.subjectRef(), at))
-            .isPresent();
+    boolean finding =
+        task.kind() == ReviewKind.FINDING_ACCEPTANCE
+            || task.kind() == ReviewKind.VERIFICATION_ESCALATION;
+    return finding && !proposal.isEmpty()
+        ? store.proposedByAi(UUID.fromString(proposal))
+        : Optional.empty();
   }
 
   @Override

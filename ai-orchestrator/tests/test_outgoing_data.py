@@ -29,6 +29,52 @@ READ_EVIDENCE = ("validation_gaps", "verification", "discovery")
 _UUID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
 
 
+# Under an agreed label exactly these fields leave. A new one is new data: see the list below.
+FIELDS: dict[str, set[str]] = {
+    "requirement": {
+        "definitionId",
+        "evidenceDefinitions",
+        "fact",
+        "packId",
+        "procedureId",
+        "procedureTypes",
+        "questions",
+        "requirementId",
+        "shortTitle",
+        "testingProcedures",
+        "text",
+        "title",
+        "type",
+        "validityDays",
+    },
+    "today": set(),
+    "rule_results": {"rationale", "result", "results", "ruleId", "ruleType", "ruleVersion"},
+    "evidence": {"evidenceId", "receivedAt", "text", "trustLevel"},
+    "requirement_status": {
+        "applicability",
+        "approval",
+        "critical",
+        "evidenceValidation",
+        "finding",
+        "packId",
+        "proposedFinding",
+        "requirementId",
+    },
+    "questions": {"fact", "text", "type"},
+    "known_facts": {"component", "components", "environment", "fact", "facts", "state", "value"},
+    "chat_message": {"messageId", "role", "text"},
+    "proposal": {"component", "requirement", "result"},
+    "confirmed_facts": {"answer", "question"},
+}
+
+
+def _fields(content: Any) -> set[str]:
+    """Names of all fields, at any depth."""
+    if isinstance(content, dict):
+        return set(content) | {f for v in content.values() for f in _fields(v)}
+    return {f for v in content for f in _fields(v)} if isinstance(content, list) else set()
+
+
 class Recorder:
     """Stands where the network is; answers with what the simulated model says."""
 
@@ -140,13 +186,17 @@ def test_only_the_agreed_data_leaves(world: World) -> None:
     assert not _UUID.search(text)  # short names, no ids at all
     for value in [*secret, pan, "Jane", "jane@", "Blue River", "Blue-River", "blue-river", ".pdf"]:
         assert value not in text, value
+    seen: dict[str, set[str]] = {}
     for request in sent:
         assert str(request.url) == f"{BASE_URL}/v1/messages"
         body: dict[str, Any] = json.loads(request.content)
         assert set(body) == {"model", "system", "messages", "max_tokens", "output_config"}
         assert "evidence" not in {label for label, _, _ in data_blocks(body["system"])}
         for message in body["messages"]:
-            assert {label for label, _, _ in data_blocks(message["content"])} <= AGREED_OUTSIDE
+            for label, _, content in data_blocks(message["content"]):
+                assert label in AGREED_OUTSIDE
+                seen.setdefault(label, set()).update(_fields(content))
+    assert seen == FIELDS
 
 
 def test_the_agreed_data_is_the_approved_list() -> None:
