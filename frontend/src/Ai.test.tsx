@@ -510,6 +510,25 @@ describe("the AI leads", () => {
     expect(lead.getByText(/may no longer do these steps/)).toBeTruthy();
   });
 
+  it("tells a product owner who can switch it on, and as whom they are signed in", async () => {
+    core("product_owner", { ...on(), ...runs() });
+    open(`${BASE}/ai`);
+    const lead = await section();
+    expect(
+      await lead.findByText("Only these roles can switch this on: Compliance manager. You are signed in as: Product owner."),
+    ).toBeTruthy();
+    expect(lead.queryByRole("button")).toBeNull();
+    await accessible();
+  });
+
+  it("sends nobody to a compliance manager while no AI service is connected", async () => {
+    core("product_owner", { ...on(), ...runs(), [`GET ${LEADS}`]: { json: { ...LEAD, available: false } } });
+    open(`${BASE}/ai`);
+    const lead = await section();
+    expect(await lead.findByText("Off.")).toBeTruthy();
+    expect(lead.queryByText(/Only these roles/)).toBeNull();
+  });
+
   it("offers others nothing to press", async () => {
     core("readonly_auditor", { ...on(), ...runs(), ...led({ ledByMe: false }) });
     open(`${BASE}/ai`);

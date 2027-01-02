@@ -10,7 +10,7 @@ make demo
 
 Then open <http://localhost:5173> in Chrome. The demonstration has its own data. It never opens the data of `make local`, and refuses to start while that one runs. To stop it, press Ctrl+C and then run `make demo-stop`; the data stays. Start each meeting with fresh data: Ctrl+C, `make demo-reset`, `make demo`, then add the passkeys again. The first start downloads software, so do it before the meeting.
 
-Sign in as the people below, each in a Chrome profile or window of its own; on the sign-in page you only choose a name. The product owner and the assessor each add a passkey under **My passkeys**, within five minutes after signing in; do that before the meeting.
+Sign in as the people below, each in a **Chrome profile of its own**; on the sign-in page you only choose a name. Tabs and windows of one profile share one sign-in: signing in as the next person there replaces the one before. The top of every page says as whom you are signed in, for example "Mossbridge Pay (invented), Compliance manager". The product owner and the assessor each add a passkey under **My passkeys**, within five minutes after signing in; do that before the meeting.
 
 | Person | Decides or does |
 |---|---|
@@ -59,6 +59,7 @@ The next step of the AI takes up to half a minute. A page that shows old data is
 |---|---|
 | "Nothing was sent" at the passkey | Once more; the passkey belongs to the Chrome profile it was made in |
 | "This file was accepted as evidence for this product already" | The data is from an earlier showing: **Upload it again anyway** |
+| **Switch on** or **Continue with** is missing | Look at the top of the page: another person is signed in. Only the compliance manager switches the AI on. Sign in as the manager in their own Chrome profile; what was entered stays |
 | The AI does not go on | **AI help** says what it waits for |
 | Anything else | Ctrl+C, `make demo-reset`, `make demo`, and add the passkeys again |
 

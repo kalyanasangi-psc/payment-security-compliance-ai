@@ -4,7 +4,7 @@ import type { Schemas } from "../api/client";
 import { useLoad, useSubmit } from "../api/hooks";
 import { may, useMembership } from "../session";
 import { usePolling } from "../ui/ai";
-import { Failure, Load } from "../ui/parts";
+import { Failure, Load, OnlyFor } from "../ui/parts";
 import { encodeId } from "./ids";
 
 type State = Schemas["AiLead"];
@@ -99,6 +99,7 @@ function Switch({ now, path, open, changed }: { now: State; path: string; open: 
         </p>
       )}
       <Progress of={now.progress} />
+      {!mine && open && !now.led && now.available && <OnlyFor action="setAiLead" what="switch this on" />}
       {mine && open && !now.led && now.available && (
         <>
           <p className="hint">It works in your name, so you cannot accept its results yourself. A colleague has to.</p>

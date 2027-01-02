@@ -88,6 +88,30 @@ describe("the next steps", () => {
     expect(screen.queryByRole("link", { name: "Reviews" })).toBeNull();
   });
 
+  it("tell a product owner who starts the next step", async () => {
+    core("product_owner", {
+      ...inState("created"),
+      "GET /assessments/a-1/progress": progress("created", step("discovery")),
+    });
+    open(BASE);
+    expect(await screen.findByText("Ready for: Discovery")).toBeTruthy();
+    expect(
+      screen.getByText(
+        "Only these roles can start the next step: Administrator, Compliance manager, Internal assessor. You are signed in as: Product owner.",
+      ),
+    ).toBeTruthy();
+    await accessible();
+  });
+
+  it("tell others who completes the assessment", async () => {
+    core("internal_assessor", {
+      ...inState("final_review"),
+      "GET /assessments/a-1/progress": progress("final_review", step("approved_readiness")),
+    });
+    open(BASE);
+    expect(await screen.findByText(/^Only these roles can complete the assessment: .*Compliance manager\./)).toBeTruthy();
+  });
+
   it("cancel only after a second look and with a reason", async () => {
     const calls = core("org_admin", { "POST /assessments/a-1/lifecycle-transitions": { json: ASSESSMENT } });
     open(BASE);
