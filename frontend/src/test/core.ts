@@ -179,7 +179,7 @@ export const LEAD = {
   waiting: null,
   waitingStep: null,
   messages: [],
-  progress: { total: 3, judged: 1, leftToPerson: 1, waiting: 1, undetermined: 0, notApplicable: 0, forPerson: ["SDS-1.2"] },
+  progress: { total: 3, judged: 1, leftToPerson: 1, waiting: 1, undetermined: 0, notApplicable: 0, forPerson: [{ requirementId: "SDS-1.2", reason: "ai_asked" }], withoutOpinion: [] },
 };
 export const LISTS = {
   "GET /organizations": { json: { items: [{ organizationId: ORG, name: "Europe" }], nextCursor: null } },

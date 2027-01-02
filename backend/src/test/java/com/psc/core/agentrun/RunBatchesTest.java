@@ -240,6 +240,24 @@ class RunBatchesTest extends ToolListenerIntegrationTest {
   }
 
   @Test
+  void whatIsAcceptedIsNotAssessedAgainInASmallStandardNeither() {
+    String assessment = world.createAssessment(world.manager);
+    List<String> all = catalogue(assessment);
+    Fixtures.asBefore(
+        "UPDATE psc.requirement_status SET applicability = CASE WHEN requirement_id = ANY"
+            + " (string_to_array(?, ',')) THEN 'applicable' ELSE 'not_applicable' END,"
+            + " approval = CASE WHEN requirement_id = ? THEN 'accepted' ELSE approval END"
+            + " WHERE version_id IN"
+            + " (SELECT id FROM psc.assessment_version WHERE assessment_id = ?::uuid)",
+        String.join(",", all.subList(0, 3)),
+        all.get(0),
+        assessment);
+    StartedRun run = start(assessment, "validation_gaps");
+    assertThat(part(run)).containsExactlyElementsOf(all.subList(1, 3));
+    done(run);
+  }
+
+  @Test
   void whatIsLeftOfALargeStandardStaysAPart() {
     String assessment = world.createAssessment(world.manager);
     allApplicable(assessment);

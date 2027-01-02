@@ -364,7 +364,7 @@ class ModuleBoundaryTest {
           .and()
           .resideOutsideOfPackage("com.psc.core.identityaccess..")
           .and()
-          .doNotHaveFullyQualifiedName("com.psc.core.agentrun.LedRuns")
+          .haveNameNotMatching("com\\.psc\\.core\\.agentrun\\.LedRuns(\\$.*)?")
           .and()
           .resideOutsideOfPackages("com.psc.core.agentrun.internal..")
           .and()

@@ -111,7 +111,7 @@ class LeadSteps {
       case NOTHING_LEFT -> then.get();
       case WORKING -> Wait.ai(state);
       case NO_ROOM -> Wait.later("limit_reached", state, Duration.ofMinutes(1));
-      case NO_MONEY -> Wait.later("limit_reached", state, Duration.ofMinutes(30));
+      case NO_MONEY -> Wait.later("money_limit", state, Duration.ofMinutes(30));
       case KEEPS_FAILING -> Wait.later("ai_keeps_failing", state, Duration.ofMinutes(5));
       case UNAVAILABLE -> Wait.later("ai_unavailable", state, Duration.ofSeconds(20));
       case OTHER_RUN -> Wait.person("other_run", state);
@@ -196,6 +196,7 @@ class LeadSteps {
       in(() -> {
         steps.take(
             v.assessmentId(),
+            v.versionId(),
             v.lifecycleState(),
             to,
             "AI-led: the conditions of this step are met");

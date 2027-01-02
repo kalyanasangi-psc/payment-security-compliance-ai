@@ -52,6 +52,7 @@ public interface LedRuns {
    * @param leftToPerson the AI could not judge them
    * @param waiting applicable and not dealt with yet
    * @param undetermined nobody has said whether they apply
+   * @param withoutOpinion conclusions of the AI for which two runs gave no second opinion
    */
   record Progress(
       int total,
@@ -60,12 +61,23 @@ public interface LedRuns {
       int waiting,
       int undetermined,
       int notApplicable,
-      List<String> forPerson) {
+      List<ForPerson> forPerson,
+      List<String> withoutOpinion) {
 
     public Progress {
       forPerson = List.copyOf(forPerson);
+      withoutOpinion = List.copyOf(withoutOpinion);
     }
   }
+
+  /**
+   * A requirement left to a person.
+   *
+   * @param reason {@code ai_asked}: the AI found that a person has to judge it; {@code
+   *     not_finished}: two runs ended before they came to a result; {@code person_open}: a person
+   *     dealt with it and left the result open
+   */
+  record ForPerson(String requirementId, String reason) {}
 
   /** False when no AI is connected. */
   boolean available();

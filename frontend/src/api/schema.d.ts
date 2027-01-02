@@ -3419,7 +3419,7 @@ export interface components {
             ledByMe: boolean;
             /** Format: date-time */
             since: string | null;
-            /** @description What it waits for; null before the first look. ai_working, limit_reached, ai_unavailable, other_run and retrying go on by themselves; conditions (see messages), discovery, evidence, reviews, unassessed, gaps_open, remediation, final_review and rights_missing need a person; ended. */
+            /** @description What it waits for; null before the first look. ai_working, limit_reached (runs at the same time), money_limit, ai_unavailable, other_run and retrying go on by themselves; conditions (see messages), discovery, evidence, reviews, unassessed, gaps_open, remediation, final_review and rights_missing need a person; ended. */
             waiting: string | null;
             /** @description The lifecycle state this concerns. */
             waitingStep: string | null;
@@ -3436,8 +3436,17 @@ export interface components {
                 waiting: number;
                 undetermined: number;
                 notApplicable: number;
-                /** @description The requirements left to a person. */
-                forPerson: string[];
+                /** @description The requirements left to a person, with the reason. */
+                forPerson: {
+                    requirementId: string;
+                    /**
+                     * @description ai_asked: the AI found that a person has to judge it. not_finished: two runs ended before a result. person_open: a person dealt with it and left the result open.
+                     * @enum {string}
+                     */
+                    reason: "ai_asked" | "not_finished" | "person_open";
+                }[];
+                /** @description Conclusions of the AI for which two runs gave no second opinion. A person looks at them without one. */
+                withoutOpinion: string[];
             };
         };
         AgentRunList: {

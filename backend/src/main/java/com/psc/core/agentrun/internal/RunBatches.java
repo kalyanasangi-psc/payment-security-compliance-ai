@@ -72,7 +72,10 @@ class RunBatches {
           throw ApiException.conflict(
               "NOTHING_TO_ASSESS", "Every result is accepted; there is nothing left to assess");
         }
-        yield all.size() <= VALIDATION ? List.of() : part(open, VALIDATION);
+        // What is accepted is not assessed again, in a small standard neither.
+        yield open.size() == all.size() && all.size() <= VALIDATION
+            ? List.of()
+            : part(open, VALIDATION);
       }
       // Here the run itself leaves out what is decided.
       case SCOPING_APPLICABILITY -> {
@@ -135,7 +138,7 @@ class RunBatches {
     int waiting = 0;
     int undetermined = 0;
     int notApplicable = 0;
-    List<String> forPerson = new ArrayList<>();
+    List<LedRuns.ForPerson> forPerson = new ArrayList<>();
     List<Progress> all = store.validation(versionId);
     for (Progress p : all) {
       if ("not_applicable".equals(p.applicability())) {
@@ -146,13 +149,25 @@ class RunBatches {
           || (p.judged() && "ai".equals(p.saidBy()) && !OPEN.contains(p.said()))) {
         judged++;
       } else if (p.handled() || p.tries() >= TRIES || PEOPLE.contains(p.saidBy())) {
-        forPerson.add(p.requirementId());
+        String reason =
+            PEOPLE.contains(p.saidBy()) ? "person_open" : p.handled() ? "ai_asked" : "not_finished";
+        forPerson.add(new LedRuns.ForPerson(p.requirementId(), reason));
       } else {
         waiting++;
       }
     }
+    List<String> withoutOpinion =
+        new ArrayList<>(store.withoutOpinion(versionId, Integer.MAX_VALUE));
+    withoutOpinion.removeAll(store.withoutOpinion(versionId, TRIES));
     return new LedRuns.Progress(
-        all.size(), judged, forPerson.size(), waiting, undetermined, notApplicable, forPerson);
+        all.size(),
+        judged,
+        forPerson.size(),
+        waiting,
+        undetermined,
+        notApplicable,
+        forPerson,
+        withoutOpinion);
   }
 
   private static List<String> part(List<Progress> open, int size) {

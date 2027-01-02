@@ -464,6 +464,16 @@ describe("the AI leads", () => {
     expect(calls.posts(LEADS).map((c) => c.body)).toEqual([{ led: true }, { led: false }]);
   });
 
+  it("names what has no second opinion, and why something is left to a person", async () => {
+    const progress = { ...LEAD.progress, withoutOpinion: ["SDS-1.1"] };
+    core("compliance_manager", { ...on(), ...runs(), ...led({ waiting: "money_limit", progress }) });
+    open(`${BASE}/ai`);
+    const lead = await section();
+    expect(await lead.findByText(/The money for the AI is used up/)).toBeTruthy();
+    expect(lead.getByText("Without a second opinion (1)")).toBeTruthy();
+    expect(lead.getByText(/the AI found that a person has to judge it/)).toBeTruthy();
+  });
+
   it("says what it waits for, as text, and where to go on", async () => {
     core("compliance_manager", { ...on(), ...runs(), ...led({ waiting: "conditions", waitingStep: "scope_review", messages: [HOSTILE] }) });
     open(`${BASE}/ai`);

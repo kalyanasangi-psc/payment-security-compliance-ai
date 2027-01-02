@@ -4552,7 +4552,8 @@ components:
         waiting:
           type: [string, 'null']
           description: >-
-            What it waits for; null before the first look. ai_working, limit_reached, ai_unavailable, other_run and
+            What it waits for; null before the first look. ai_working, limit_reached (runs at the same time), money_limit,
+            ai_unavailable, other_run and
             retrying go on by themselves; conditions (see messages), discovery, evidence, reviews, unassessed, gaps_open,
             remediation, final_review and rights_missing need a person; ended.
           maxLength: 64
@@ -4561,7 +4562,7 @@ components:
         progress:
           type: object
           description: Every requirement of the version is in exactly one of the numbers, which add up to total.
-          required: [total, judged, leftToPerson, waiting, undetermined, notApplicable, forPerson]
+          required: [total, judged, leftToPerson, waiting, undetermined, notApplicable, forPerson, withoutOpinion]
           properties:
             total: { type: integer, minimum: 0 }
             judged: { type: integer, minimum: 0, description: 'By the AI or a person, whatever the result.' }
@@ -4569,7 +4570,27 @@ components:
             waiting: { type: integer, minimum: 0, description: Applicable and not dealt with yet. }
             undetermined: { type: integer, minimum: 0 }
             notApplicable: { type: integer, minimum: 0 }
-            forPerson: { type: array, maxItems: 1000, items: { type: string, maxLength: 128 }, description: The requirements left to a person. }
+            forPerson:
+              type: array
+              maxItems: 1000
+              description: The requirements left to a person, with the reason.
+              items:
+                type: object
+                required: [requirementId, reason]
+                properties:
+                  requirementId: { type: string, maxLength: 128 }
+                  reason:
+                    type: string
+                    enum: [ai_asked, not_finished, person_open]
+                    description: >-
+                      ai_asked: the AI found that a person has to judge it. not_finished: two runs ended before a
+                      result. person_open: a person dealt with it and left the result open.
+                additionalProperties: false
+            withoutOpinion:
+              type: array
+              maxItems: 1000
+              description: Conclusions of the AI for which two runs gave no second opinion. A person looks at them without one.
+              items: { type: string, maxLength: 128 }
           additionalProperties: false
       additionalProperties: false
     AgentRunList:

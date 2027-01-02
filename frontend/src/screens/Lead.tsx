@@ -13,7 +13,10 @@ type State = Schemas["AiLead"];
 const WAITS: Record<string, { text: ReactNode; to?: string; go?: string }> = {
   ai_working: { text: "The AI is working. Nothing to do for you." },
   limit_reached: {
-    text: "A limit for the AI is reached: the money for this month or this assessment, or the number of runs at the same time. It goes on by itself when there is room again.",
+    text: "As many AI runs as allowed are working at the same time. It goes on by itself when one has ended.",
+  },
+  money_limit: {
+    text: "The money for the AI is used up, for this month or for this assessment. It is tried again by itself every half hour; a new month or a higher limit lets it go on.",
   },
   ai_unavailable: { text: "The AI cannot be reached at the moment. It is tried again by itself." },
   ai_keeps_failing: {
@@ -47,6 +50,12 @@ const WAITS: Record<string, { text: ReactNode; to?: string; go?: string }> = {
     text: "Whoever switched this on may no longer do these steps. A compliance manager can take it over.",
   },
   ended: { text: "This version is closed. There is nothing more to do." },
+};
+
+const REASONS: Record<State["progress"]["forPerson"][number]["reason"], string> = {
+  ai_asked: "the AI found that a person has to judge it",
+  not_finished: "the AI came to no result in two tries",
+  person_open: "a person left the result open",
 };
 
 /** AI-led: a person switches on that the next step starts by itself whenever nothing waits for a person. */
@@ -166,6 +175,19 @@ function Progress({ of }: { of: State["progress"] }) {
           <summary>Left to a person ({of.forPerson.length})</summary>
           <ul>
             {of.forPerson.map((r) => (
+              <li key={r.requirementId}>
+                <Link to={`../requirements/${encodeId(r.requirementId)}`}>{r.requirementId}</Link>: {REASONS[r.reason]}
+              </li>
+            ))}
+          </ul>
+        </details>
+      )}
+      {of.withoutOpinion.length > 0 && (
+        <details>
+          <summary>Without a second opinion ({of.withoutOpinion.length})</summary>
+          <p>Two tries gave none. Look at these results yourself with special care.</p>
+          <ul>
+            {of.withoutOpinion.map((r) => (
               <li key={r}>
                 <Link to={`../requirements/${encodeId(r)}`}>{r}</Link>
               </li>
