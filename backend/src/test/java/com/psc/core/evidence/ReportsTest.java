@@ -16,6 +16,7 @@ import com.psc.core.support.Fixtures;
 import com.psc.core.support.IntegrationTest;
 import com.psc.core.support.Json;
 import com.psc.core.support.OpenApiSchemas;
+import com.psc.core.support.PackFixtures;
 import com.psc.core.support.Passkey;
 import com.psc.core.support.ReleaseGate;
 import java.io.ByteArrayInputStream;
@@ -381,13 +382,15 @@ class ReportsTest extends IntegrationTest {
 
   /** Every test with its requirements and all 14 attributes; what nobody said is unknown. */
   @Test
-  void theTestsOfTheStandardAreReported() {
+  void theTestsOfTheStandardAreReported() throws Exception {
+    world = new AssessmentWorld(port, artifacts.resolve("tests"), "sds-1", PackFixtures::testable);
+    assessmentId = world.createAssessment(world.manager);
     applicable();
     JsonNode detail = get(world.owner, make(world.manager, "security_test_requirement"));
     JsonNode tests = detail.path("content").path("sections").get(0).path("items");
     // As many as the pack defines.
     assertThat(tests.valueStream().map(t -> t.path("title").asString()).toList())
-        .containsExactly("SDS-T-TLS", "SDS-T-WEB");
+        .containsExactly("SDS-T-TLS", "SDS-T-ATTACK");
     for (JsonNode test : tests) {
       List<String> names = new ArrayList<>();
       test.path("fields")

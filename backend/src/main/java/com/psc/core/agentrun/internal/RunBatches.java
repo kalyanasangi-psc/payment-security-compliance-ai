@@ -146,10 +146,7 @@ class RunBatches {
       } else if (!APPLIES.contains(p.applicability())) {
         undetermined++;
       } else if (decided(p)
-          || (p.judged()
-              && "ai".equals(p.saidBy())
-              && !OPEN.contains(p.said())
-              && !p.rejected())) {
+          || (p.judged() && "ai".equals(p.saidBy()) && !OPEN.contains(p.said()) && !p.rejected())) {
         judged++;
       } else if (p.handled() || p.tries() >= TRIES || PEOPLE.contains(p.saidBy())) {
         String reason =
