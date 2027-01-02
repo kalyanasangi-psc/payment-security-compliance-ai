@@ -265,7 +265,15 @@ def requirement_data(requirement: Requirement) -> list[Data]:
             "requirement",
             "platform",
             requirement.model_dump(
-                mode="json", include={"requirementId", "packId", "shortTitle", "text", "evidenceDefinitions"}
+                mode="json",
+                include={
+                    "requirementId",
+                    "packId",
+                    "shortTitle",
+                    "text",
+                    "testingProcedures",
+                    "evidenceDefinitions",
+                },
             ),
         ),
         Data("today", "platform", datetime.now(UTC).date().isoformat()),

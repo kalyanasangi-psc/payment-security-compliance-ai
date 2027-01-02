@@ -1,4 +1,4 @@
-"""Validation & Gaps graph (HLD §4.2 graph 4; LLD §5.3), version 0.3.0.
+"""Validation & Gaps graph (HLD §4.2 graph 4; LLD §5.3), version 0.4.0.
 
 plan -> index_evidence -> validate (one requirement per step, looping) -> report_interrupted ->
 wait_for_review (human interrupt; Core resumes) -> finish.
@@ -17,6 +17,9 @@ too long evidence, low confidence,
 disagreement with the rules, refused model text or an invalid model answer lead to
 ``request_human_review``. Tool results reach the model only as delimited data; nothing they contain is
 checkpointed (the step is re-executed with the same idempotency keys after a crash).
+
+A large standard is judged in parts: with the run input ``requirementIds`` the run is for these
+requirements only. It does not wait for people but ends, so that the next part can start.
 
 The run learns evidence ids from the optional ``evidenceIds`` run input and reads their mappings.
 """
@@ -41,6 +44,7 @@ from psc_ai_orchestrator.core.models import (
     GetEvidenceInput,
     Guidance,
     Page,
+    ProcedureJudgement,
     ProposalVerdict,
     ProposeRemediationInput,
     RequestHumanReviewInput,
@@ -84,7 +88,7 @@ from psc_ai_orchestrator.graphs.reading import (
 from psc_ai_orchestrator.guard import text as text_guard
 
 NAME = "validation_gaps"
-VERSION = "0.3.0"
+VERSION = "0.4.0"
 
 _VALIDATED = frozenset({"applicable", "conditionally_applicable"})
 _CONCLUSIVE = frozenset({"satisfied", "not_satisfied"})
@@ -116,6 +120,10 @@ REVIEW_REASON = {
     "fallback": "No usable model draft for this requirement; assessor review requested.",
     "unsupported_conclusion": "A conclusion was drafted without a passage of this requirement's evidence; "
     "assessor review requested.",
+    "procedures_incomplete": "The draft did not judge every testing procedure of this requirement in a "
+    "usable way; assessor review requested.",
+    "procedures_open": "The drafted conclusion does not follow from the testing procedures; assessor review "
+    "requested.",
     "quote_unverified": "The draft quoted words that are not in the evidence, so that part was dropped; "
     "assessor review requested.",
     "answers_refused": "Suggested answers for this requirement were not recorded; assessor review requested.",
@@ -143,6 +151,7 @@ def plan(state: GraphState, runtime: Runtime[RunContext]) -> dict[str, Any]:
     applicable are validated; the others are counted and reported in ``complete_run``."""
     ctx = _ctx(runtime)
     boundary(ctx)
+    wanted = state.get("inputRequirements")
     batch: list[str] = []
     total = 0
     pack = ""
@@ -158,7 +167,7 @@ def plan(state: GraphState, runtime: Runtime[RunContext]) -> dict[str, Any]:
         ).data
         for item in result.items:
             total += 1
-            if item.applicability in _VALIDATED:
+            if item.applicability in _VALIDATED and (wanted is None or item.requirementId in wanted):
                 if len(batch) >= MAX_REQUIREMENTS:
                     raise RunStoppedError("failed", "TOO_MANY_REQUIREMENTS")
                 batch.append(item.requirementId)
@@ -314,12 +323,16 @@ def _finding(
     readings: dict[str, Reading],
     guidance: list[Guidance],
     rule_results: list[str],
+    procedure_ids: list[str],
     threshold: float,
 ) -> tuple[SaveDraftFindingInput, list[str]]:
     """Local guards over the model's draft. Returns the proposal and the review reasons."""
     if not quotes_hold(draft.quotes, readings):
         return _fallback(requirement_id, "QUOTE_UNVERIFIED"), ["quote_unverified"]
     reasons: list[str] = []
+    procedures, problem = _procedures(draft, procedure_ids, readings)
+    if problem is not None:
+        reasons.append(problem)
     citations = [Citation(kind="catalogue", ref=requirement_id)]
     for c in draft.citations:
         # Only identifiers the model was shown: no invented or foreign citations.
@@ -338,6 +351,15 @@ def _finding(
     if status in _CONCLUSIVE and not (cited_evidence and draft.quotes):
         status = "insufficient_evidence"
         reasons.append("unsupported_conclusion")
+    if status in _CONCLUSIVE and (
+        procedures is None
+        or (status == "satisfied" and any(p.result != "met" for p in procedures))
+        or (status == "not_satisfied" and procedures and all(p.result != "not_met" for p in procedures))
+    ):
+        # Nothing is concluded while a testing procedure is open or says something else.
+        status = "insufficient_evidence"
+        if "procedures_incomplete" not in reasons:
+            reasons.append("procedures_open")
     if (status == "satisfied" and any(r in _FAILED for r in rule_results)) or (
         status == "not_satisfied" and rule_results and all(r in _PASSED for r in rule_results)
     ):
@@ -358,9 +380,26 @@ def _finding(
             rationale=rationale,
             citations=citations,
             quotes=list(dict.fromkeys(draft.quotes)) or None,
+            procedures=procedures or None,
         ),
         reasons,
     )
+
+
+def _procedures(
+    draft: DraftFinding, expected: list[str], readings: dict[str, Reading]
+) -> tuple[list[ProcedureJudgement] | None, str | None]:
+    """The model's judgement of every testing procedure, in the order of the catalogue. None when one is
+    left out, named twice or invented, or rests on evidence or words the platform cannot use."""
+    said = {p.procedureId: p for p in draft.procedures}
+    if len(said) != len(draft.procedures) or set(said) != set(expected):
+        return None, "procedures_incomplete"
+    for p in said.values():
+        if not set(p.evidenceIds) <= set(readings) or text_guard.problem(p.reason) is not None:
+            return None, "procedures_incomplete"
+        if p.result != "not_shown" and not p.evidenceIds:
+            return None, "procedures_incomplete"
+    return [said[i] for i in expected], None
 
 
 def _fallback(requirement_id: str, code: str) -> SaveDraftFindingInput:
@@ -545,6 +584,7 @@ def validate(state: GraphState, runtime: Runtime[RunContext]) -> dict[str, Any]:
                 readings,
                 guidance,
                 [r.result.lower() for r in rules.data.results],
+                [p.procedureId for p in requirement.testingProcedures],
                 ctx.limits.review_confidence,
             )
             if partial:  # nothing is concluded from a part
@@ -600,7 +640,7 @@ def summary(state: GraphState) -> str:
     in_scope = len(cursor.get("requirementBatch", []))
     text = (
         f"Processed {int(cursor.get('position', 0))} of {in_scope} requirements resolved as applicable "
-        f"({int(totals.get('enumerated', 0)) - in_scope} others enumerated, not in validation scope); "
+        f"({int(totals.get('enumerated', 0)) - in_scope} others enumerated, not in the scope of this run); "
         f"{len(state.get('escalations') or [])} escalated for human review; "
         f"{len(state.get('unescalated') or [])} needing review that the platform did not accept as a "
         "request (listed in unreviewedRequirements)."
@@ -671,6 +711,8 @@ def finish(state: GraphState, runtime: Runtime[RunContext]) -> dict[str, Any]:
 def _next(state: GraphState) -> str:
     if not _all_processed(state):
         return "validate"
+    if state.get("inputRequirements"):
+        return "finish"  # the requests to people are made; the other parts do not wait for them
     # Anything escalated or needing review that could not be escalated waits for people (Core's
     # resume); the interrupted complete_run names the unescalated requirements.
     return "report_interrupted" if state.get("escalations") or state.get("unescalated") else "finish"

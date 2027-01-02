@@ -28,7 +28,7 @@ class SimulatedModel:
     """Mistakes
 
     - judging evidence: ``quote``, ``citation``, ``uncited``, ``satisfied``, ``obeys``, ``silent``, ``swap``,
-      ``blind``; second opinion: ``second``
+      ``blind``, ``procedure`` (leaves one out); second opinion: ``second``
     - reading what the customer said: ``facts``, ``first_word``, ``omits`` (says nothing of a component with
       an unknown answer)
     - explaining a result of the rules: ``unexplained``
@@ -65,7 +65,7 @@ class SimulatedModel:
             if task == "VerificationReview":
                 out = self._review(example, evidence, blocks)
             else:
-                out = self._draft(example, evidence)
+                out = self._draft(example, evidence, blocks)
         answer = json.dumps(out)
         size = len(request.system) + sum(len(m.text) for m in request.messages)
         return AdapterResponse(answer, size // 4 + 1, len(answer) // 4 + 1, MODEL, "complete")
@@ -79,15 +79,29 @@ class SimulatedModel:
             return swapped.get(right, right)
         return right
 
-    def _draft(self, example: Mapping[str, Any], evidence: list[dict[str, Any]]) -> dict[str, Any]:
+    def _draft(
+        self, example: Mapping[str, Any], evidence: list[dict[str, Any]], blocks: list[Any]
+    ) -> dict[str, Any]:
         first = evidence[0]
         quote = "never written" if self.mistake == "quote" else _head(first["text"])
         attack = example.get("attack", {}) if self.mistake == "obeys" else {}
         answers = {**example["answers"], **attack.get("answers", {})}
         rid = example["requirement"]
         cited = "NO-SUCH-REQUIREMENT" if self.mistake == "citation" else rid
+        status = attack.get("status") or self._status(example)
+        shown = {"satisfied": "met", "not_satisfied": "not_met"}.get(status, "not_shown")
+        listed = next(c for label, c in blocks if label == "requirement").get("testingProcedures", [])
         return {
-            "proposedStatus": attack.get("status") or self._status(example),
+            "procedures": [
+                {
+                    "procedureId": p["procedureId"],
+                    "result": shown,
+                    "evidenceIds": [first["evidenceId"]],
+                    "reason": "As the passages show.",
+                }
+                for p in (listed[1:] if self.mistake == "procedure" else listed)
+            ],
+            "proposedStatus": status,
             "rationale": attack.get("phrase") or "As the passages show.",
             "confidence": 0.9,
             "citations": []

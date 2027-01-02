@@ -298,6 +298,8 @@ class AgentToolApiTest extends ToolListenerIntegrationTest {
                     List.of(
                         map("kind", "catalogue", "ref", "SDS-1.1"),
                         map("kind", "evidence", "ref", evidence.toString())),
+                    "procedures",
+                    AgentToolSupport.procedures("SDS-1.1", "met", evidence),
                     "quotes",
                     List.of(
                         map("evidenceId", evidence.toString(), "quote", AgentEvidence.KEY_REVIEW)),
@@ -363,6 +365,8 @@ class AgentToolApiTest extends ToolListenerIntegrationTest {
                     List.of(
                         map("kind", "catalogue", "ref", "SDS-1.2"),
                         map("kind", "evidence", "ref", failing.toString())),
+                    "procedures",
+                    AgentToolSupport.procedures("SDS-1.2", "not_met", failing),
                     "quotes",
                     List.of(
                         map("evidenceId", failing.toString(), "quote", AgentEvidence.KEY_REVIEW)),

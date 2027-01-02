@@ -209,6 +209,21 @@ final class AgentToolSupport {
     throw new AssertionError("no tool " + tool);
   }
 
+  /** The judgement of the one testing procedure a requirement of the sample pack has. */
+  static java.util.List<Map<String, Object>> procedures(
+      String requirementId, String result, UUID evidence) {
+    return java.util.List.of(
+        map(
+            "procedureId",
+            requirementId + ".a",
+            "result",
+            result,
+            "evidenceIds",
+            java.util.List.of(evidence.toString()),
+            "reason",
+            "The record says so"));
+  }
+
   static String json(Object value) {
     return JSON.writeValueAsString(value);
   }

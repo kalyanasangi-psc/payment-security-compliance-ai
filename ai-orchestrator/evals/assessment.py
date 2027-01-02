@@ -353,7 +353,6 @@ def _findings(
     scoped: Version,
 ) -> list[Result]:
     core, tenant = setting.core, setting.world.a
-    core.delivered_procedures.clear()  # those of scope and applicability
     results = []
     examples = planted_examples(case, datetime.now(UTC).date())
     applies = {r for r, s in scoped.statuses.items() if s.applicability == "applicable"}
@@ -376,9 +375,15 @@ def _findings(
                     p["procedureId"] for p in core.requirements[e["requirement"]]["testingProcedures"]
                 ]
                 out.procedures += len(expected)
-                out.procedures_delivered += len(
-                    set(expected) & set(core.delivered_procedures.get(e["requirement"], []))
-                )
+                judged = {
+                    p["procedureId"]
+                    for c in core.calls
+                    if c.success
+                    and c.tool == "save_draft_finding"
+                    and c.arguments["requirementId"] == e["requirement"]
+                    for p in c.arguments.get("procedures", [])
+                }
+                out.procedures_judged += len(set(expected) & judged)
             results.append(result)
     tenant.version = scoped
     return results

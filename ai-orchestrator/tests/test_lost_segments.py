@@ -47,7 +47,7 @@ def _start_held(harness: Harness, world: World) -> tuple[Any, threading.Event]:
     harness.manager.start(
         run.thread_id,
         "validation_gaps",
-        "0.3.0",
+        "0.4.0",
         world.a.version.version_id,
         _evidence(world),
         core.mint(run),
@@ -262,7 +262,7 @@ def test_a_stopped_execution_makes_no_core_call() -> None:
 def test_the_memory_saver_fences_old_segments() -> None:
     saver = MemoryCheckpointSaver()
     thread = str(uuid.uuid4())
-    saver.register_thread(thread, str(uuid.uuid4()), "validation_gaps", "0.3.0", str(uuid.uuid4()), 1)
+    saver.register_thread(thread, str(uuid.uuid4()), "validation_gaps", "0.4.0", str(uuid.uuid4()), 1)
     checkpoint = {
         "v": 4,
         "id": str(uuid.uuid1()),
@@ -375,14 +375,14 @@ def test_a_stop_of_a_queued_execution_cancels_it(world: World) -> None:
         single.start(
             first.thread_id,
             "validation_gaps",
-            "0.3.0",
+            "0.4.0",
             world.a.version.version_id,
             _evidence(world),
             core.mint(first),
         )
         second = core.create_run(world.b.version, "validation_gaps", world.b.manager)
         single.start(
-            second.thread_id, "validation_gaps", "0.3.0", world.b.version.version_id, {}, core.mint(second)
+            second.thread_id, "validation_gaps", "0.4.0", world.b.version.version_id, {}, core.mint(second)
         )
         time.sleep(0.2)
         assert single.stop(second.thread_id, 1) is True  # queued: cancelled, confirmed

@@ -67,7 +67,7 @@ print the same table for what they measure. `measures.py` holds the arithmetic, 
 
 | NFR-AIQ | Measured with |
 |---|---|
-| 01 | every requirement proposed or named as left to a person. **Met in part at best:** testing procedures reach the AI service, but are not shown to the model and are not part of its judgement (backlog B3) |
+| 01 | every requirement proposed or named as left to a person, and every testing procedure of the judged ones judged |
 | 03, 04 | chat and documents, a person confirms what the AI noted, then the pack's rules decide; compared with answers worked out by hand |
 | 05 | tests that are needed if the proposed applicability is approved, by the same rule as in Core |
 | 02, 06, 07 | the 60 examples and 230 planted pieces of evidence |

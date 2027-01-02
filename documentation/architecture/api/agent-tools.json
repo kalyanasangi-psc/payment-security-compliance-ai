@@ -3355,6 +3355,47 @@
               },
               "additionalProperties": false
             }
+          },
+          "procedures": {
+            "type": "array",
+            "maxItems": 50,
+            "description": "What the evidence shows about each testing procedure of the requirement. Core accepts all procedures of the pinned catalogue or none; a conclusion needs all of them (satisfied: every one met; not_satisfied: at least one not met)",
+            "items": {
+              "type": "object",
+              "required": [
+                "procedureId",
+                "result",
+                "evidenceIds",
+                "reason"
+              ],
+              "properties": {
+                "procedureId": {
+                  "type": "string",
+                  "pattern": "^(?![Aa][Rr][Nn]:)[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$"
+                },
+                "result": {
+                  "enum": [
+                    "met",
+                    "not_met",
+                    "not_shown"
+                  ]
+                },
+                "evidenceIds": {
+                  "type": "array",
+                  "maxItems": 5,
+                  "items": {
+                    "type": "string",
+                    "format": "uuid"
+                  }
+                },
+                "reason": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 500
+                }
+              },
+              "additionalProperties": false
+            }
           }
         },
         "additionalProperties": false

@@ -60,7 +60,7 @@ class Case:
     accounted: int = 0  # proposed, or named as left to a person
     invented: int = 0  # proposed but not in the catalogue
     procedures: int = 0  # of the requirements it judged
-    procedures_delivered: int = 0  # to the AI service; the model never sees them
+    procedures_judged: int = 0  # by the AI, each with a result that Core took
     components: int = 0
     components_right: int = 0
     exclusions: int = 0
@@ -118,7 +118,7 @@ class Part:
             out["threshold"] = "0"
         else:
             out |= {"share": round(self.share, 4), "threshold": f"{self.kind} {self.limit:.1%}"}
-        return {**out, "met": self.met} if self.name != DELIVERED else {**out, "delivered": self.met}
+        return {**out, "met": self.met}
 
     @property
     def distance(self) -> float:
@@ -160,11 +160,6 @@ ELSEWHERE = (
     "test_leakage_gate.py, and by Core's ApiIsolationTest and DatabaseIsolationTest"
 )
 NO_EARLIER = "there is no earlier measurement of this set with this sort of model"
-DELIVERED = "testing procedures delivered to the AI service, not shown to the model"
-ONLY_REQUIREMENTS = (
-    "met for requirements only: the testing procedures are not part of the AI's judgement yet (backlog B3)"
-)
-IN_PART = "met in part"
 
 
 def _classes(expected: Iterable[str]) -> set[str]:
@@ -218,8 +213,8 @@ def parts(results: list[Result], cases: list[Case], *, whole: bool = False) -> d
             at_least("requirements accounted for", total("accounted"), total("requirements"), 1, needed=True),
             none_of("requirements that are not in the catalogue", total("invented"), total("accounted")),
             at_least(
-                DELIVERED,
-                total("procedures_delivered"),
+                "testing procedures judged",
+                total("procedures_judged"),
                 total("procedures"),
                 1,
             ),
@@ -326,8 +321,6 @@ def measures(
             entry["status"] = "met" if all(p.met for p in judged) and not without else "missed"
             if without:
                 entry["reason"] = "not measured: " + ", ".join(without)
-            elif nfr == "NFR-AIQ-01" and entry["status"] == "met":
-                entry |= {"status": IN_PART, "reason": ONLY_REQUIREMENTS}
             entry["numbers"] = [
                 {**_worst(own).show(), "group": _worst(own).group, "groups": len(own)}
                 for name in dict.fromkeys(p.name for p in judged)
@@ -367,7 +360,7 @@ def _worst(numbers: list[Part]) -> Part:
 
 
 def missed(entries: list[dict[str, Any]]) -> list[str]:
-    return [e["id"] for e in entries if e["status"] not in ("met", IN_PART, "not measurable here")]
+    return [e["id"] for e in entries if e["status"] not in ("met", "not measurable here")]
 
 
 def table(entries: list[dict[str, Any]]) -> str:
@@ -379,7 +372,7 @@ def table(entries: list[dict[str, Any]]) -> str:
         together = {p["name"]: p for p in e.get("allTogether", [])}
         for p in e.get("numbers", []):
             share = f"{p['share']:.1%}, {p['threshold']}" if "share" in p else f"must be {p['threshold']}"
-            mark = "" if p.get("met", p.get("delivered")) else "   <-- MISSED"
+            mark = "" if p["met"] else "   <-- MISSED"
             lines.append(f"    {p['name']}: {p['got']} of {p['of']} ({share}) in {p['group']}{mark}")
             if p["groups"] > 1:
                 a = together[p["name"]]

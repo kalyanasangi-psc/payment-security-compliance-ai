@@ -170,7 +170,7 @@ def plant_control(saver: object, marker: str, in_checkpoint: str = "") -> str:
     import uuid as _uuid
 
     thread = str(_uuid.uuid4())
-    saver.register_thread(thread, str(_uuid.uuid4()), "validation_gaps", "0.3.0", str(_uuid.uuid4()))  # type: ignore[attr-defined]
+    saver.register_thread(thread, str(_uuid.uuid4()), "validation_gaps", "0.4.0", str(_uuid.uuid4()))  # type: ignore[attr-defined]
     checkpoint = {
         "v": 4,
         "id": str(_uuid.uuid1()),

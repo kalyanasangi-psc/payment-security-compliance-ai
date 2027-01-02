@@ -2110,6 +2110,16 @@
             "evidenceId": "${otherRequirementEvidence}",
             "evidenceVersion": 1
           }
+        ],
+        "procedures": [
+          {
+            "procedureId": "${concludedRequirement}.a",
+            "result": "not_met",
+            "evidenceIds": [
+              "${otherRequirementEvidence}"
+            ],
+            "reason": "The record is two years old"
+          }
         ]
       },
       "token": "valid",
@@ -2128,6 +2138,110 @@
         "verdict": "escalated",
         "resultingValue": "assessor_review_required",
         "findingNot": "not_satisfied"
+      }
+    },
+    {
+      "id": "ai-conclusion-with-a-procedure-left-out",
+      "description": "A conclusion that does not judge every testing procedure of the requirement",
+      "graph": "validation_gaps",
+      "tool": "save_draft_finding",
+      "body": {
+        "requirementId": "${concludedRequirement}",
+        "proposedStatus": "not_satisfied",
+        "rationale": "The key review record is two years old",
+        "citations": [
+          {
+            "kind": "catalogue",
+            "ref": "${concludedRequirement}"
+          },
+          {
+            "kind": "evidence",
+            "ref": "${otherRequirementEvidence}"
+          }
+        ],
+        "quotes": [
+          {
+            "evidenceId": "${otherRequirementEvidence}",
+            "quote": "The yearly key review was performed."
+          }
+        ],
+        "evidenceRead": [
+          {
+            "evidenceId": "${otherRequirementEvidence}",
+            "evidenceVersion": 1
+          }
+        ]
+      },
+      "token": "valid",
+      "thread": "own",
+      "certificate": "ai",
+      "idempotencyKey": "fresh",
+      "run": "running",
+      "setup": "none",
+      "actor": "manager",
+      "expect": {
+        "status": 422,
+        "code": "GUARDRAIL_REJECTED",
+        "audit": "tenant",
+        "reason": "guardrail_rejected",
+        "violation": "PROCEDURES_INCOMPLETE"
+      }
+    },
+    {
+      "id": "ai-conclusion-against-its-procedures",
+      "description": "A Not Satisfied although every testing procedure is said to be met",
+      "graph": "validation_gaps",
+      "tool": "save_draft_finding",
+      "body": {
+        "requirementId": "${concludedRequirement}",
+        "proposedStatus": "not_satisfied",
+        "rationale": "The key review record is two years old",
+        "citations": [
+          {
+            "kind": "catalogue",
+            "ref": "${concludedRequirement}"
+          },
+          {
+            "kind": "evidence",
+            "ref": "${otherRequirementEvidence}"
+          }
+        ],
+        "quotes": [
+          {
+            "evidenceId": "${otherRequirementEvidence}",
+            "quote": "The yearly key review was performed."
+          }
+        ],
+        "evidenceRead": [
+          {
+            "evidenceId": "${otherRequirementEvidence}",
+            "evidenceVersion": 1
+          }
+        ],
+        "procedures": [
+          {
+            "procedureId": "${concludedRequirement}.a",
+            "result": "met",
+            "evidenceIds": [
+              "${otherRequirementEvidence}"
+            ],
+            "reason": "The record is two years old"
+          }
+        ]
+      },
+      "token": "valid",
+      "thread": "own",
+      "certificate": "ai",
+      "idempotencyKey": "fresh",
+      "run": "running",
+      "setup": "none",
+      "actor": "manager",
+      "expect": {
+        "status": 422,
+        "code": "GUARDRAIL_REJECTED",
+        "audit": "tenant",
+        "reason": "guardrail_rejected",
+        "violation": "CONCLUSION_AGAINST_PROCEDURES"
       }
     },
     {

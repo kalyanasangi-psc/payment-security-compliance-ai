@@ -42,6 +42,7 @@ AUDIENCE = "psc-internal-tools"
 LIFETIME = 900
 SKEW = 30
 MAX_CALLS = 500
+KEPT_CALLS = 10  # for the end of the run
 MAX_BODY = 64 * 1024
 MAX_RESPONSE = 64 * 1024
 SEGMENT_SECONDS = 1800
@@ -795,7 +796,8 @@ class FakeCore:
             if run.segment_ends_at <= self.clock():
                 raise FakeCoreError(403, "RUN_NOT_ACTIVE", "run_segment_ended")
             reports = sum(1 for c in self.calls if c.run_id == run.run_id and c.tool == "record_ai_call")
-            if (reports if tool == "record_ai_call" else run.calls) >= MAX_CALLS:
+            kept = 0 if tool in ("record_ai_call", "complete_run", "refresh_obo") else KEPT_CALLS
+            if (reports if tool == "record_ai_call" else run.calls) >= MAX_CALLS - kept:
                 raise FakeCoreError(429, "QUOTA_EXCEEDED", "run_call_cap")
             run.calls += tool != "record_ai_call"
         except FakeCoreError as e:
@@ -965,6 +967,28 @@ class FakeCore:
             if q["evidenceId"] not in allowed:
                 raise _rejected("QUOTE_EVIDENCE_NOT_CITED", "not cited")
             self._located(q["evidenceId"], q["quote"])
+
+    def _check_procedures(
+        self, requirement_id: str, status: str, read: set[str], judged: list[dict[str, Any]] | None
+    ) -> None:
+        conclusive = status in ("satisfied", "not_satisfied")
+        expected = [p["procedureId"] for p in self.procedures(requirement_id)]
+        if judged is None:
+            if conclusive and expected:
+                raise _rejected("PROCEDURES_INCOMPLETE", "every procedure is judged")
+            return
+        if sorted(p["procedureId"] for p in judged) != sorted(expected):
+            raise _rejected("PROCEDURES_INCOMPLETE", "every procedure is judged once")
+        results = []
+        for p in judged:
+            self._text(p["reason"])
+            if not set(p["evidenceIds"]) <= read or (p["result"] != "not_shown" and not p["evidenceIds"]):
+                raise _rejected("PROCEDURE_WITHOUT_EVIDENCE", "rests on evidence that was read")
+            results.append(p["result"])
+        if (status == "satisfied" and set(results) - {"met"}) or (
+            status == "not_satisfied" and results and "not_met" not in results
+        ):
+            raise _rejected("CONCLUSION_AGAINST_PROCEDURES", "does not follow")
 
     # ---------- Chat and customer facts ----------
 
@@ -1383,6 +1407,7 @@ class FakeCore:
             self._quotes(evidence, read, a.get("quotes", []))
             if a["proposedStatus"] in ("satisfied", "not_satisfied") and not a.get("quotes"):
                 raise _rejected("AI_CONCLUSION_WITHOUT_QUOTE", "needs a quote")
+            self._check_procedures(rid, a["proposedStatus"], read, a.get("procedures"))
             out = self._propose(version, rid, "finding", a["proposedStatus"])
             self.stored_texts.append(a["rationale"])
             return PLATFORM, out

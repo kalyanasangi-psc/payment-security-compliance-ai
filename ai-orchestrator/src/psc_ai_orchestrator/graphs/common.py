@@ -53,10 +53,11 @@ MODEL_REQUESTABLE = frozenset(
 
 @dataclass(frozen=True, slots=True)
 class Limits:
-    """LLD §5.1, per run segment: node steps, tool calls (Core enforces 500 too), wall time."""
+    """LLD §5.1, per run segment: node steps, tool calls, wall time. Core allows a run 500 calls and keeps
+    the last 10 for its end, so a run that reaches the limit can still say so."""
 
     max_steps: int = 200
-    max_tool_calls: int = 500
+    max_tool_calls: int = 490
     segment_seconds: float = 30 * 60
     max_evidence_per_requirement: int = 5
     review_confidence: float = 0.7
@@ -315,6 +316,7 @@ class GraphState(TypedDict, total=False):
     assessmentVersionId: str
     graphVersion: str
     packId: str
+    inputRequirements: list[str]  # run input: the part of the standard this run is for; absent: all
     inputEvidence: list[str]  # evidence ids from the run input (identifiers only)
     truncatedEvidence: list[str]  # run input: requirements whose evidence Core had to cut
     truncationOverflow: bool  # run input: the cut list did not fit; later requirements count as cut

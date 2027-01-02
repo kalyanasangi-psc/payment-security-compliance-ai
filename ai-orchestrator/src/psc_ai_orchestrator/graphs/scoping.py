@@ -1,4 +1,4 @@
-"""Scoping & Applicability graph (HLD §4.2, FR-SCOPE-01 to 03, FR-APPL-01 to 04), version 0.4.0.
+"""Scoping & Applicability graph (HLD §4.2, FR-SCOPE-01 to 03, FR-APPL-01 to 04), version 0.5.0.
 
 plan -> applicability (one undetermined requirement per step, looping) -> components (all undecided
 components) -> finish.
@@ -49,7 +49,7 @@ from psc_ai_orchestrator.graphs.reading import read_requirement
 from psc_ai_orchestrator.guard import text as text_guard
 
 NAME = "scoping_applicability"
-VERSION = "0.4.0"
+VERSION = "0.5.0"
 
 Applicability = Literal["applicable", "conditionally_applicable", "not_applicable"]
 _LEAVES_OPEN = frozenset({"investigate", "not_applicable"})
@@ -71,6 +71,7 @@ def result_of(results: list[str]) -> Applicability | None:
 def plan(state: GraphState, runtime: Runtime[RunContext]) -> dict[str, Any]:
     ctx = runtime.context
     boundary(ctx)
+    wanted = state.get("inputRequirements")
     batch: list[str] = []
     total = 0
     pack = "none"
@@ -87,7 +88,7 @@ def plan(state: GraphState, runtime: Runtime[RunContext]) -> dict[str, Any]:
         for item in page.items:
             total += 1
             pack = item.packId
-            if item.applicability == "undetermined":
+            if item.applicability == "undetermined" and (wanted is None or item.requirementId in wanted):
                 batch.append(item.requirementId)
         cursor = page.nextCursor
         if cursor is None:

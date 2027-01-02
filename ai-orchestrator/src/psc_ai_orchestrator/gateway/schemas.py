@@ -15,6 +15,7 @@ from psc_ai_orchestrator.core.models import (
     Fact,
     FindingStatus,
     Identifier,
+    ProcedureJudgement,
     Quote,
     Uuid,
 )
@@ -65,6 +66,7 @@ class DraftFinding(BaseModel):
     quotes: list[Quote] = Field(default_factory=list, max_length=20)
     answers: list[Answer] = Field(default_factory=list, max_length=50)
     evidenceDates: list[EvidenceDate] = Field(default_factory=list, max_length=5)
+    procedures: list[ProcedureJudgement] = Field(default_factory=list, max_length=50)
     measure: Measure | None = None
     toolRequests: list[ToolRequest] = Field(default_factory=list, max_length=3)
 
