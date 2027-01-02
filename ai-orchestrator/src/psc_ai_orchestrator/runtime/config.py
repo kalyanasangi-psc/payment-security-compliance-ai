@@ -84,7 +84,8 @@ class Model(_Section):
 
 class LimitsConfig(_Section):
     max_steps: int = Field(default=200, ge=1, le=200)
-    max_tool_calls: int = Field(default=500, ge=1, le=500)
+    # Of Core's 500; the last 10 are for the end of the run.
+    max_tool_calls: int = Field(default=490, ge=1, le=490)
     segment_seconds: float = Field(default=1800.0, gt=0, le=1800.0)
     per_run_tokens: int = Field(default=200_000, ge=1)
     per_assessment_tokens: int = Field(default=2_000_000, ge=1)

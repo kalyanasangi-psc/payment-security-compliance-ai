@@ -57,6 +57,7 @@ from psc_ai_orchestrator.core.models import (
     SuggestedAnswer,
     SuggestedDate,
     SuggestionSaved,
+    TestingProcedure,
     ValidateComplianceRuleInput,
 )
 from psc_ai_orchestrator.gateway.schemas import DraftFinding
@@ -92,6 +93,8 @@ VERSION = "0.4.0"
 
 _VALIDATED = frozenset({"applicable", "conditionally_applicable"})
 _CONCLUSIVE = frozenset({"satisfied", "not_satisfied"})
+# What no document replaces.
+_BY_A_PERSON = frozenset({"interview", "observation"})
 _FAILED = frozenset({"false", "fail", "failed"})
 _PASSED = frozenset({"true", "pass", "passed"})
 
@@ -323,14 +326,14 @@ def _finding(
     readings: dict[str, Reading],
     guidance: list[Guidance],
     rule_results: list[str],
-    procedure_ids: list[str],
+    testing: list[TestingProcedure],
     threshold: float,
 ) -> tuple[SaveDraftFindingInput, list[str]]:
     """Local guards over the model's draft. Returns the proposal and the review reasons."""
     if not quotes_hold(draft.quotes, readings):
         return _fallback(requirement_id, "QUOTE_UNVERIFIED"), ["quote_unverified"]
     reasons: list[str] = []
-    procedures, problem = _procedures(draft, procedure_ids, readings)
+    procedures, problem = _procedures(draft, testing, readings)
     if problem is not None:
         reasons.append(problem)
     citations = [Citation(kind="catalogue", ref=requirement_id)]
@@ -341,10 +344,16 @@ def _finding(
         )
         if shown and c not in citations:
             citations.append(c)
-    for q in draft.quotes:  # quoted evidence is cited evidence
-        c = Citation(kind="evidence", ref=q.evidenceId)
+    # Evidence that is quoted, or that a procedure rests on, is cited: Core's rules then look at it too.
+    used = [q.evidenceId for q in draft.quotes]
+    used += [e for p in procedures or [] for e in p.evidenceIds]
+    for ref in dict.fromkeys(used):
+        c = Citation(kind="evidence", ref=ref)
         if c not in citations:
             citations.append(c)
+    citations = [c for c in citations if c.kind != "knowledge"] + [
+        c for c in citations if c.kind == "knowledge"
+    ]
     citations = citations[:20]
     status = draft.proposedStatus
     cited_evidence = any(c.kind == "evidence" for c in citations)
@@ -387,11 +396,12 @@ def _finding(
 
 
 def _procedures(
-    draft: DraftFinding, expected: list[str], readings: dict[str, Reading]
+    draft: DraftFinding, testing: list[TestingProcedure], readings: dict[str, Reading]
 ) -> tuple[list[ProcedureJudgement] | None, str | None]:
     """The model's judgement of every testing procedure, in the order of the catalogue. None when one is
     left out, named twice or invented, or rests on evidence or words the platform cannot use."""
     said = {p.procedureId: p for p in draft.procedures}
+    expected = [p.procedureId for p in testing]
     if len(said) != len(draft.procedures) or set(said) != set(expected):
         return None, "procedures_incomplete"
     for p in said.values():
@@ -399,7 +409,14 @@ def _procedures(
             return None, "procedures_incomplete"
         if p.result != "not_shown" and not p.evidenceIds:
             return None, "procedures_incomplete"
-    return [said[i] for i in expected], None
+    by_person = {p.procedureId for p in testing if set(p.procedureTypes) <= _BY_A_PERSON}
+    return [
+        # What a document says about an interview does not carry it out.
+        said[i].model_copy(update={"result": "not_shown"})
+        if i in by_person and said[i].result == "met"
+        else said[i]
+        for i in expected
+    ], None
 
 
 def _fallback(requirement_id: str, code: str) -> SaveDraftFindingInput:
@@ -584,7 +601,7 @@ def validate(state: GraphState, runtime: Runtime[RunContext]) -> dict[str, Any]:
                 readings,
                 guidance,
                 [r.result.lower() for r in rules.data.results],
-                [p.procedureId for p in requirement.testingProcedures],
+                requirement.testingProcedures,
                 ctx.limits.review_confidence,
             )
             if partial:  # nothing is concluded from a part

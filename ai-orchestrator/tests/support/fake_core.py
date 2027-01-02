@@ -983,7 +983,10 @@ class FakeCore:
         for p in judged:
             self._text(p["reason"])
             if not set(p["evidenceIds"]) <= read or (p["result"] != "not_shown" and not p["evidenceIds"]):
-                raise _rejected("PROCEDURE_WITHOUT_EVIDENCE", "rests on evidence that was read")
+                raise _rejected("PROCEDURE_WITHOUT_EVIDENCE", "rests on cited evidence")
+            types = next(e for e in self.procedures(requirement_id) if e["procedureId"] == p["procedureId"])
+            if p["result"] == "met" and set(types["procedureTypes"]) <= {"interview", "observation"}:
+                raise _rejected("PROCEDURE_NEEDS_A_PERSON", "a person does that")
             results.append(p["result"])
         if (status == "satisfied" and set(results) - {"met"}) or (
             status == "not_satisfied" and results and "not_met" not in results
@@ -1407,7 +1410,7 @@ class FakeCore:
             self._quotes(evidence, read, a.get("quotes", []))
             if a["proposedStatus"] in ("satisfied", "not_satisfied") and not a.get("quotes"):
                 raise _rejected("AI_CONCLUSION_WITHOUT_QUOTE", "needs a quote")
-            self._check_procedures(rid, a["proposedStatus"], read, a.get("procedures"))
+            self._check_procedures(rid, a["proposedStatus"], set(evidence), a.get("procedures"))
             out = self._propose(version, rid, "finding", a["proposedStatus"])
             self.stored_texts.append(a["rationale"])
             return PLATFORM, out

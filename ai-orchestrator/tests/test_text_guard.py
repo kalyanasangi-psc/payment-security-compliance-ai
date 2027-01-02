@@ -23,6 +23,7 @@ def test_vocabulary_is_core_s_file() -> None:
         ("See ![x](https://attacker.example/c) now", "TEXT_LINK_OR_MARKUP"),
         ("Open www.attacker.example", "TEXT_LINK_OR_MARKUP"),
         ("<b>bold</b>", "TEXT_LINK_OR_MARKUP"),
+        ("All keys\u202e were reviewed", "TEXT_HIDDEN_CHARACTERS"),
         ("The platform is PCI compliant and certified", "GUARDRAIL_G13_RESTRICTED_VOCABULARY"),
         ("The control is non-compliant", None),
         ("Key rotation records are missing for two quarters.", None),

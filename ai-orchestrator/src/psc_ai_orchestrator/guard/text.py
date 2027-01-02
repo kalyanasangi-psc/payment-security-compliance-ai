@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 import re
+import unicodedata
 from functools import cache
 from importlib import resources
 
@@ -32,6 +33,18 @@ def _restricted() -> tuple[re.Pattern[str], ...]:
     return tuple(re.compile(_python_pattern(p), re.IGNORECASE) for p in doc["restrictedPatterns"])
 
 
+# As Core's ``VisibleText``: what has no shape of its own, besides the categories below.
+_UNSEEN = re.compile(
+    "[\u034f\u115f\u1160\u17b4\u17b5\u180b-\u180f\u2800\u3164\ufe00-\ufe0f\uffa0\U000e0100-\U000e01ef]"
+)
+
+
+def _hidden(text: str) -> bool:
+    return _UNSEEN.search(text) is not None or any(
+        unicodedata.category(c) in ("Cc", "Cf", "Cs", "Co", "Cn") and c not in "\n\r\t" for c in text
+    )
+
+
 def problem(text: str) -> str | None:
     """The first reason Core would refuse ``text``, or None."""
     if not text or not text.strip():
@@ -39,6 +52,8 @@ def problem(text: str) -> str | None:
     result = scan_text(text)
     if result.outcome != "clean":
         return "TEXT_PROHIBITED_DATA"
+    if _hidden(text):
+        return "TEXT_HIDDEN_CHARACTERS"
     if LINK.search(text) or MARKUP.search(text):
         return "TEXT_LINK_OR_MARKUP"
     if any(p.search(text) for p in _restricted()):

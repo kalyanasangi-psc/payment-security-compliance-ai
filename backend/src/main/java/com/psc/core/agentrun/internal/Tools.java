@@ -30,6 +30,7 @@ import java.time.LocalDate;
 import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
 import java.util.Base64;
+import java.util.Collection;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -82,6 +83,9 @@ class Tools {
 
   /** What a tool runs with. */
   record Call(Run run, OboCall token, VersionContext version, JsonNode input) {}
+
+  /** What no document replaces: a procedure of only these kinds is not met by what the AI reads. */
+  private static final Set<String> BY_A_PERSON = Set.of("interview", "observation");
 
   private static final int DEFAULT_PAGE = 50;
 
@@ -461,7 +465,7 @@ class Tools {
           "AI_CONCLUSION_WITHOUT_QUOTE", "A conclusion must quote the evidence it rests on");
     }
     List<Map<String, Object>> procedures =
-        procedures(c, requirementId, proposed, read, in.path("procedures"));
+        procedures(c, requirementId, proposed, cited.evidence(), in.path("procedures"));
     AiProposals.Outcome outcome =
         proposals.propose(
             "saveDraftFinding",
@@ -502,11 +506,7 @@ class Tools {
    * amendment 9). Other proposals may come without.
    */
   private List<Map<String, Object>> procedures(
-      Call c,
-      String requirementId,
-      String proposed,
-      List<Map<String, Object>> read,
-      JsonNode given) {
+      Call c, String requirementId, String proposed, Collection<UUID> cited, JsonNode given) {
     boolean conclusion = "satisfied".equals(proposed) || "not_satisfied".equals(proposed);
     List<PackCatalogue.Procedure> expected =
         catalogue
@@ -535,7 +535,7 @@ class Tools {
       text.require(p.path("reason").asString());
       List<String> evidenceIds = new ArrayList<>();
       for (JsonNode id : p.path("evidenceIds")) {
-        if (!wasRead(read, UUID.fromString(id.asString()))) {
+        if (!cited.contains(UUID.fromString(id.asString()))) {
           throw withoutEvidence();
         }
         evidenceIds.add(id.asString());
@@ -543,6 +543,10 @@ class Tools {
       String result = p.path("result").asString();
       if (!"not_shown".equals(result) && evidenceIds.isEmpty()) {
         throw withoutEvidence();
+      }
+      if ("met".equals(result) && BY_A_PERSON.containsAll(procedure.procedureTypes())) {
+        throw TextChecks.rejected(
+            "PROCEDURE_NEEDS_A_PERSON", "An interview or observation is carried out by a person");
       }
       results.add(result);
       judged.add(
@@ -571,7 +575,7 @@ class Tools {
 
   private static ApiException withoutEvidence() {
     return TextChecks.rejected(
-        "PROCEDURE_WITHOUT_EVIDENCE", "A judged procedure rests on evidence named in evidenceRead");
+        "PROCEDURE_WITHOUT_EVIDENCE", "A judged procedure rests on evidence the finding cites");
   }
 
   /** Answers a person may take over as their own; until then they count for nothing. */

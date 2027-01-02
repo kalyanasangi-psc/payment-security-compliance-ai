@@ -9,6 +9,8 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import com.psc.core.agentrun.AgentToolSupport.StartedRun;
 import com.psc.core.agentrun.AgentToolSupport.ToolClient;
 import com.psc.core.agentrun.internal.RecordingAgentRuntime;
+import com.psc.core.evidence.AgentEvidence;
+import com.psc.core.evidence.EvidenceIntake;
 import com.psc.core.identityaccess.internal.listener.ToolListener;
 import com.psc.core.support.AssessmentWorld;
 import com.psc.core.support.Fixtures;
@@ -24,6 +26,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestInstance;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
+import tools.jackson.databind.JsonNode;
 
 /**
  * A large standard is dealt with in parts, each requirement exactly once (ADR-0025 amendment 9).
@@ -32,11 +35,17 @@ import org.springframework.beans.factory.annotation.Value;
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 class RunBatchesTest extends ToolListenerIntegrationTest {
 
+  private static final String QUOTE = "All demo keys were reviewed";
+  private static final String TEXT =
+      "{\"format\":\"zip\",\"units\":[{\"name\":\"record.txt\",\"format\":\"text\","
+          + "\"content\":\"Key review. All demo keys were reviewed.\"}]}";
+
   @Value("${local.server.port}")
   private int port;
 
   @Autowired private ToolListener listener;
   @Autowired private RecordingAgentRuntime runtime;
+  @Autowired private EvidenceIntake intake;
 
   private AssessmentWorld world;
   private ToolClient ai;
@@ -148,6 +157,74 @@ class RunBatchesTest extends ToolListenerIntegrationTest {
   }
 
   @Test
+  void anInterviewIsNotMetByWhatADocumentSays() {
+    String assessment = world.createAssessment(world.manager);
+    allApplicable(assessment);
+    JsonNode requirement =
+        world
+            .pack
+            .files()
+            .get("catalogue.json")
+            .path("requirements")
+            .valueStream()
+            .filter(r ->
+                catalogue(assessment).subList(0, 8).contains(r.path("requirementId").asString()))
+            .filter(r ->
+                r.path("testingProcedures")
+                    .valueStream()
+                    .anyMatch(p -> byPerson(p.path("procedureTypes"))))
+            .findFirst()
+            .orElseThrow();
+    String id = requirement.path("requirementId").asString();
+    UUID evidence =
+        AgentEvidence.readable(intake, world.tenant.id(), world.owner, assessment, TEXT, id);
+    StartedRun run = start(assessment, "validation_gaps");
+    HttpResponse<String> refused =
+        call(
+            run,
+            "save_draft_finding",
+            map(
+                "requirementId",
+                id,
+                "proposedStatus",
+                "satisfied",
+                "rationale",
+                "The record says that everybody was asked",
+                "citations",
+                List.of(
+                    map("kind", "catalogue", "ref", id),
+                    map("kind", "evidence", "ref", evidence.toString())),
+                "quotes",
+                List.of(map("evidenceId", evidence.toString(), "quote", QUOTE)),
+                "evidenceRead",
+                List.of(map("evidenceId", evidence.toString(), "evidenceVersion", 1)),
+                "procedures",
+                requirement
+                    .path("testingProcedures")
+                    .valueStream()
+                    .map(p ->
+                        map(
+                            "procedureId",
+                            p.path("procedureId").asString(),
+                            "result",
+                            "met",
+                            "evidenceIds",
+                            List.of(evidence.toString()),
+                            "reason",
+                            "The record says so"))
+                    .toList()));
+    assertThat(refused.statusCode()).as(refused.body()).isEqualTo(422);
+    assertThat(refused.body()).contains("PROCEDURE_NEEDS_A_PERSON");
+    AgentToolSupport.cancelIfActive(world.manager, assessment, run.runId());
+  }
+
+  private static boolean byPerson(JsonNode types) {
+    return types
+        .valueStream()
+        .allMatch(t -> List.of("interview", "observation").contains(t.asString()));
+  }
+
+  @Test
   void aSmallRemainderIsOneRunWithoutAPart() {
     String assessment = world.createAssessment(world.manager);
     Fixtures.asBefore(
@@ -160,6 +237,35 @@ class RunBatchesTest extends ToolListenerIntegrationTest {
     StartedRun run = start(assessment, "validation_gaps");
     assertThat(part(run)).isEmpty();
     done(run);
+  }
+
+  @Test
+  void whatIsLeftOfALargeStandardStaysAPart() {
+    String assessment = world.createAssessment(world.manager);
+    allApplicable(assessment);
+    String accept =
+        "UPDATE psc.requirement_status SET approval = 'accepted' WHERE version_id IN"
+            + " (SELECT id FROM psc.assessment_version WHERE assessment_id = ?::uuid)";
+    Fixtures.asBefore(
+        accept
+            + " AND ordinal NOT IN (SELECT ordinal FROM psc.requirement_status x"
+            + " WHERE x.version_id = requirement_status.version_id ORDER BY ordinal DESC LIMIT 3)",
+        assessment);
+    List<String> all = catalogue(assessment);
+    StartedRun run = start(assessment, "validation_gaps");
+    assertThat(part(run)).containsExactlyElementsOf(all.subList(297, 300));
+    done(run);
+
+    Fixtures.asBefore(accept, assessment);
+    HttpResponse<String> refused =
+        world
+            .manager
+            .browser()
+            .post(
+                "/api/v1/assessments/" + assessment + "/agent-runs",
+                "{\"graph\":\"validation_gaps\"}");
+    assertThat(refused.statusCode()).isEqualTo(409);
+    assertThat(refused.body()).contains("NOTHING_TO_ASSESS");
   }
 
   @Test

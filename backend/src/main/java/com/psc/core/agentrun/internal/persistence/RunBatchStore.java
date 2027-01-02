@@ -42,7 +42,7 @@ public class RunBatchStore {
       "EXISTS (SELECT 1 FROM agent_tool_call t JOIN agent_run r ON r.tenant_id = t.tenant_id"
           + " AND r.id = t.run_id WHERE t.tenant_id = s.tenant_id"
           + " AND t.subject_ref = s.requirement_id AND t.outcome = 'success'"
-          + " AND r.version_id = s.version_id AND r.graph = :g AND t.created_at > c.changed"
+          + " AND r.version_id = s.version_id AND r.graph = :g AND r.created_at > c.changed"
           + " AND s.requirement_id <> ALL (coalesce(r.unreviewed_requirements, '{}'))";
 
   private final TenantJdbc jdbc;
