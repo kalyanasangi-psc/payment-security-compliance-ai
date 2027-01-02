@@ -53,7 +53,7 @@ export function Review() {
                     <dd>{r.title}</dd>
                   </>
                 )}
-                {r.details.filter((d) => (d.name !== "source" || d.value !== "human") && !HIDDEN.includes(d.name)).map((d, i) => (
+                {r.details.filter((d) => (d.name !== "source" || d.value !== "human") && !HIDDEN.includes(d.name) && (d.name !== "ai_opinion" || r.decision === null)).map((d, i) => (
                   <div key={`${String(i)} ${d.name}`} className="pair">
                     <dt>{label(d.name)}</dt>
                     <dd className="written">{CODES.includes(d.name) ? label(d.value) : TIMES.includes(d.name) ? new Date(d.value).toLocaleString() : d.value}</dd>
@@ -122,6 +122,9 @@ function AiReasons({ assessmentId, requirementId }: { assessmentId: string; requ
 }
 
 const UNKNOWN = "Somebody who is no longer known";
+const opinion = (r: Detail) => r.details.find((d) => d.name === "ai_opinion")?.value;
+/** Nothing confirmed what the AI concluded: whoever approves it says why. Core asks for it as well. */
+const unconfirmed = (r: Detail) => opinion(r) === "no_opinion" || (byAi(r) && opinion(r) === "disagree");
 const byAi = (r: Detail) => r.details.some((d) => d.name === "source" && d.value === "ai");
 
 function State({ detail: r }: { detail: Detail }) {
@@ -232,7 +235,16 @@ function Decide({ detail: r, done }: { detail: Detail; done: (text: string) => v
             </label>
           ))}
         </fieldset>
-        <TextArea label="Comment" required={decision !== "approve"} value={comment} onChange={setComment} />
+        {unconfirmed(r) && (
+          <p className="warning">
+            {opinion(r) === "disagree"
+              ? "The second opinion of the AI disagrees with this conclusion."
+              : "The AI gave no second opinion on its conclusion."}{" "}
+            Read the evidence yourself. If you approve, write down what
+            your approval rests on.
+          </p>
+        )}
+        <TextArea label="Comment" required={decision !== "approve" || unconfirmed(r)} value={comment} onChange={setComment} />
       </PasskeyForm>
     </>
   );

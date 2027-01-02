@@ -601,9 +601,14 @@ public class AgentRunStore {
 
   /** The latest second opinion, unless evidence or answers came after it. */
   public Optional<String> opinion(UUID versionId, String requirementId) {
+    return opinion(versionId, requirementId, OffsetDateTime.parse("1970-01-01T00:00:00Z"));
+  }
+
+  /** The same, if it was given after this moment. */
+  public Optional<String> opinion(UUID versionId, String requirementId, OffsetDateTime after) {
     return jdbc.sql(
             "SELECT o.outcome FROM verification_result o WHERE o.version_id = :v"
-                + " AND o.requirement_id = :q"
+                + " AND o.requirement_id = :q AND o.created_at > :after"
                 + " AND NOT EXISTS (SELECT 1 FROM evidence_mapping m JOIN evidence_version e"
                 + "   ON e.tenant_id = m.tenant_id AND e.id = m.evidence_version_id"
                 + "   WHERE m.tenant_id = o.tenant_id AND m.version_id = o.version_id"
@@ -615,6 +620,7 @@ public class AgentRunStore {
                 + " ORDER BY o.created_at DESC, o.id LIMIT 1")
         .param("v", versionId)
         .param("q", requirementId)
+        .param("after", after)
         .query(String.class)
         .optional();
   }

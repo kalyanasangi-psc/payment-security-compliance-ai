@@ -577,6 +577,14 @@ public class StatusStore {
         .optional();
   }
 
+  /** When the AI made this proposal; empty if it came from somebody else. */
+  public Optional<OffsetDateTime> proposedByAi(UUID proposalId) {
+    return jdbc.sql("SELECT created_at FROM status_proposal WHERE id = :id AND source = 'ai'")
+        .param("id", proposalId)
+        .query(OffsetDateTime.class)
+        .optional();
+  }
+
   /** Requirements that are not applicable where the last proposal of that came from the AI. */
   public List<String> notApplicableByAi(UUID versionId) {
     return jdbc.sql(

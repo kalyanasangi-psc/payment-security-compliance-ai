@@ -101,7 +101,7 @@ ENDS_RUN = frozenset({"BUDGET_EXCEEDED", "SPENDING_LIMIT", "MODEL_UNAVAILABLE"})
 
 class GatewayError(Exception):
     """A stable code: OUTPUT_INVALID, BUDGET_EXCEEDED (of the run), SPENDING_LIMIT (of the assessment or the
-    month), DLP_REFUSED, MODEL_REFUSED, MODEL_UNAVAILABLE."""
+    month), DLP_REFUSED, MODEL_REFUSED, MODEL_UNAVAILABLE, NOT_AGREED (data that may not leave)."""
 
     def __init__(self, code: str) -> None:
         super().__init__(code)

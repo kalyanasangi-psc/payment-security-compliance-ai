@@ -31,6 +31,7 @@ from psc_ai_orchestrator.gateway.types import (
     AdapterMessage,
     AdapterRequest,
     AdapterUnavailableError,
+    Data,
     GatewayError,
     GatewayRequest,
     GatewayResponse,
@@ -41,6 +42,22 @@ _LOG = logging.getLogger(__name__)
 T = TypeVar("T", bound=BaseModel)
 
 REPAIR_ATTEMPTS = 2
+# The data agreed for an outside provider (ADR-0004 amendment 2). Everything else stays here: guidance of a
+# pack, the evidence plan and the numbers and gaps of a report. A new label needs the owner's approval first.
+AGREED_OUTSIDE = frozenset(
+    {
+        "requirement",
+        "today",
+        "evidence",
+        "rule_results",
+        "requirement_status",
+        "questions",
+        "known_facts",
+        "chat_message",
+        "proposal",
+        "confirmed_facts",
+    }
+)
 UNAVAILABLE_ATTEMPTS = 3
 
 
@@ -102,6 +119,11 @@ class Gateway:
         a stopped execution spends no further model budget."""
         if TASK_SCHEMAS.get(request.task_type) is not output:
             raise GatewayError("OUTPUT_INVALID")
+        if not self.stays_here and any(
+            isinstance(p, Data) and p.label not in AGREED_OUTSIDE for p in request.parts
+        ):
+            self._refused(request, observe)
+            raise GatewayError("NOT_AGREED")
         started = time.monotonic()
         system_prompt = self._prompts.system(request.task_type)
         if scan_text(system_prompt.text).outcome != "clean":
@@ -218,6 +240,31 @@ class Gateway:
             self._trace.record(record)
             if observe is not None:
                 observe(record)
+
+    def _refused(self, request: GatewayRequest, observe: Callable[[TraceRecord], None] | None) -> None:
+        """Data that is not agreed: nothing left, and the attempt is on record."""
+        kept = sorted({p.label for p in request.parts if isinstance(p, Data)} - AGREED_OUTSIDE)
+        _LOG.warning("not sent to an outside model: %s", ", ".join(kept))
+        prompt = self._prompts.system(request.task_type)
+        record = TraceRecord(
+            thread_id=request.thread_id,
+            assessment_version_id=request.assessment_version_id,
+            task_type=request.task_type,
+            prompt_version=prompt.ref,
+            prompt_digest=prompt.digest,
+            model=self._adapter.model_id,
+            model_version="",
+            usage_in=0,
+            usage_out=0,
+            attempts=0,
+            outcome="NOT_AGREED",
+            latency_ms=0,
+            withheld_units=0,
+            cost_micros=0,
+        )
+        self._trace.record(record)
+        if observe is not None:
+            observe(record)
 
     def _reserve(self, request: GatewayRequest, tokens: int, micros: int) -> Reserved:
         try:

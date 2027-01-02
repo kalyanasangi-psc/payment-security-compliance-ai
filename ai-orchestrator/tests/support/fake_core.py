@@ -362,6 +362,7 @@ class Version:
     facts: list[CustomerFact] = field(default_factory=list)
     guidance: list[dict[str, Any]] = field(default_factory=list)
     systems: list[dict[str, str]] = field(default_factory=list)  # name and type, confirmed by a person
+    gap_title: str = "-"  # of every gap in the basis of a report
     architecture: dict[str, Any] | None = None  # proposed by the AI, waits for a person
 
 
@@ -1050,7 +1051,13 @@ class FakeCore:
             "more": len(gaps) > 100,
             "counts": [{"name": n, "label": n, "value": v} for n, v in counts.items()],
             "gaps": [
-                {"requirementId": r, "title": "-", "critical": False, "gap": "-", "measure": None}
+                {
+                    "requirementId": r,
+                    "title": version.gap_title,
+                    "critical": False,
+                    "gap": "-",
+                    "measure": None,
+                }
                 for r in gaps[:100]
             ],
         }

@@ -1,5 +1,6 @@
 package com.psc.core.transition;
 
+import java.time.OffsetDateTime;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
@@ -15,4 +16,12 @@ public interface Verifications {
    * it was given on today's evidence and answers. It is shown and never counts.
    */
   Optional<String> opinion(UUID versionId, String requirementId);
+
+  /**
+   * The second opinion on this proposal: {@code agree} or {@code disagree}. Empty if none was given
+   * after it, or if the latest one could not judge it.
+   *
+   * @param proposedAt when the AI made the proposal
+   */
+  Optional<String> opinionOn(UUID versionId, String requirementId, OffsetDateTime proposedAt);
 }

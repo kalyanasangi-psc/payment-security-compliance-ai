@@ -114,6 +114,7 @@ const NAMES: Record<string, string> = {
   as_concluded: "The same as when the result was proposed",
   changed_since: "Changed since the result was proposed; it cannot be approved",
   ai_opinion: "Second opinion of the AI (does not count)",
+  no_opinion: "None. Nobody and nothing has checked this conclusion of the AI yet",
   agree: "Agrees",
   disagree: "Disagrees",
   test_plan_approval: "Permission for security tests",

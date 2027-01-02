@@ -345,3 +345,20 @@ def test_a_real_leak_fails_the_gate(name: str, setting: Setting, postgres: Postg
     assert {f["kind"] for f in report["found"]} == ({kind} if kind else set())
     repeated = pins[0] in json.dumps(report["found"])  # so that a failure does not print it either
     assert not repeated
+
+
+@pytest.mark.usefixtures("own_runs")
+@pytest.mark.parametrize(("field", "graph"), [("systems", "planning_collection"), ("gap_title", "reporting")])
+def test_mixed_up_data_of_the_later_steps_is_found(
+    setting: Setting, postgres: Postgres, field: str, graph: str
+) -> None:
+    """The plan of evidence or the gaps of a report come from the other company."""
+    world = setting[0]
+    a, b = world.a.version, world.b.version
+    mine, other = getattr(a, field), getattr(b, field)
+    setattr(a, field, other)
+    setattr(b, field, mine)
+    report = run_gate(setting, postgres)
+    assert report["results"]["crossTenantCanariesInPayloads"] > 0
+    assert report["positiveControls"]["graphsWithoutOwnData"] == [f"A:{graph}", f"B:{graph}"]
+    assert not report["passed"]

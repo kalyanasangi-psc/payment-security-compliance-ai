@@ -19,23 +19,60 @@ from support.world import World, build_world
 
 from psc_ai_orchestrator.gateway.adapters.anthropic_api import BASE_URL, AnthropicApi
 from psc_ai_orchestrator.gateway.adapters.fake import FakeLlm
+from psc_ai_orchestrator.gateway.gateway import AGREED_OUTSIDE
 from psc_ai_orchestrator.gateway.render import data_blocks
 from psc_ai_orchestrator.gateway.types import AdapterMessage, AdapterRequest
 
 RID = "SDS-1.3"
-BLOCKS = {
-    "requirement",
-    "today",
-    "evidence",
-    "rule_results",
-    "requirement_status",
-    "questions",
-    "known_facts",
-    "chat_message",
-    "proposal",
-    "confirmed_facts",
-}
+KEPT_HERE = ("planning_collection", "reporting")
+READ_EVIDENCE = ("validation_gaps", "verification", "discovery")
 _UUID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
+
+
+# Under an agreed label exactly these fields leave. A new one is new data: see the list below.
+FIELDS: dict[str, set[str]] = {
+    "requirement": {
+        "definitionId",
+        "evidenceDefinitions",
+        "fact",
+        "packId",
+        "procedureId",
+        "procedureTypes",
+        "questions",
+        "requirementId",
+        "shortTitle",
+        "testingProcedures",
+        "text",
+        "title",
+        "type",
+        "validityDays",
+    },
+    "today": set(),
+    "rule_results": {"rationale", "result", "results", "ruleId", "ruleType", "ruleVersion"},
+    "evidence": {"evidenceId", "receivedAt", "text", "trustLevel"},
+    "requirement_status": {
+        "applicability",
+        "approval",
+        "critical",
+        "evidenceValidation",
+        "finding",
+        "packId",
+        "proposedFinding",
+        "requirementId",
+    },
+    "questions": {"fact", "text", "type"},
+    "known_facts": {"component", "components", "environment", "fact", "facts", "state", "value"},
+    "chat_message": {"messageId", "role", "text"},
+    "proposal": {"component", "requirement", "result"},
+    "confirmed_facts": {"answer", "question"},
+}
+
+
+def _fields(content: Any) -> set[str]:
+    """Names of all fields, at any depth."""
+    if isinstance(content, dict):
+        return set(content) | {f for v in content.values() for f in _fields(v)}
+    return {f for v in content for f in _fields(v)} if isinstance(content, list) else set()
 
 
 class Recorder:
@@ -92,13 +129,20 @@ def _record(world: World) -> tuple[list[httpx2.Request], list[str]]:
             ("verification", RID),
             ("discovery", None),
             ("scoping_applicability", None),
+            ("planning_collection", None),
+            ("reporting", None),
         ):
             if graph == "scoping_applicability":
                 for status in tenant.version.statuses.values():
                     status.applicability, status.set_by = "undetermined", None
-            given = {} if graph == "scoping_applicability" else {"evidenceIds": evidence}
+            if graph == "reporting":  # it writes about gaps
+                next(iter(tenant.version.statuses.values())).finding = "not_satisfied"
+            given = {"evidenceIds": evidence} if graph in READ_EVIDENCE else {}
+            before = len(recorder.sent)
             run, handle = harness.start(tenant, graph, given, subject=subject)
             assert handle.status in ("completed", "interrupted")
+            # The evidence plan and the numbers of a report are not agreed: those two steps go on without.
+            assert (len(recorder.sent) > before) == (graph not in KEPT_HERE), graph
             secret += [run.run_id, run.thread_id, world.core.mint(run)]
     finally:
         harness.close()
@@ -142,10 +186,20 @@ def test_only_the_agreed_data_leaves(world: World) -> None:
     assert not _UUID.search(text)  # short names, no ids at all
     for value in [*secret, pan, "Jane", "jane@", "Blue River", "Blue-River", "blue-river", ".pdf"]:
         assert value not in text, value
+    seen: dict[str, set[str]] = {}
     for request in sent:
         assert str(request.url) == f"{BASE_URL}/v1/messages"
         body: dict[str, Any] = json.loads(request.content)
         assert set(body) == {"model", "system", "messages", "max_tokens", "output_config"}
         assert "evidence" not in {label for label, _, _ in data_blocks(body["system"])}
         for message in body["messages"]:
-            assert {label for label, _, _ in data_blocks(message["content"])} <= BLOCKS
+            for label, _, content in data_blocks(message["content"]):
+                assert label in AGREED_OUTSIDE
+                seen.setdefault(label, set()).update(_fields(content))
+    assert seen == FIELDS
+
+
+def test_the_agreed_data_is_the_approved_list() -> None:
+    """Changing it means new data leaves the platform: only after the owner's approval (ADR-0004)."""
+    approved = "requirement today evidence rule_results requirement_status questions known_facts chat_message"
+    assert {*approved.split(), "proposal", "confirmed_facts"} == AGREED_OUTSIDE

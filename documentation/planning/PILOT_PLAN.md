@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Status | **Approved 2027-01-01** by the product owner with five conditions (§2). P1 and P2 are finished (2027-01-02). P3 is released since 2027-01-02, with simulated AI only |
+| Status | **Approved 2027-01-01** by the product owner with five conditions (§2). P1 and P2 are finished (2027-01-02). P3 is **accepted for the demonstration with invented data** on 2027-01-02, with two exceptions (§3.1). P4 is released |
 | Backlog items | [`COVERAGE_ASSESSMENT.md`](../review/COVERAGE_ASSESSMENT.md) §7 |
 | Paused | AWS; paid AI calls |
 
@@ -67,6 +67,32 @@ About 3 hours of Claude Code's time per pull request. At most two streams at a t
 | 8 | A report draft exists: results only from the data, text of the AI marked as such and checked | Done. The check of the words refuses known claims; it cannot know every one. The text is marked as written by an AI |
 | 9 | The assessment pauses at the cost limit and says why it waits | Done. Money and the number of runs are told apart |
 | 10 | The invented company goes from documents to the report draft with simulated AI, where people only decide. The thresholds of NFR-AIQ-01 to 12 are measured on it, NFR-AIQ-13 is reported. The quality of a real model stays unproven until a paid run is approved | Done with simulated AI. NFR-AIQ-11 (data of another company) is measured by its own tests with several companies, not on this one; Codex counts this as not fulfilled. NFR-AIQ-13 is reported |
+
+### 3.1 Acceptance exceptions of P3
+
+Accepted by the product owner on 2027-01-02 for the demonstration with invented data only. They are open again for R2.
+
+| # | Not fulfilled | Accepted under the condition | How the condition is enforced |
+|---|---|---|---|
+| E1 (criterion 5) | A conclusion of the AI can stay without a second opinion after two failed runs | A person must review it | Guard G16: no conclusion of the AI becomes a result without an approval. If no usable second opinion on a finding exists, or it disagrees, the reviewer is told so, and Core refuses an approval without a written reason. Scope and applicability get no second opinion; there the value follows from the pack's rules on facts people confirmed (`LeadTest.aConclusionWithoutASecondOpinionIsNamed`) |
+| E2 (criterion 10) | NFR-AIQ-11, data of another company, is not measured on the invented company | It stays tested independently | Release gate 17 in CI, with two companies at the same time and all six AI workflows (`tests/gates/leakage`); it fails if one of them did not reach the model. In Core: `DatabaseIsolationTest`, `ApiIsolationTest`, `SchemaGuardTest`, `LeadTest.anotherCompanySeesAndSwitchesNothing` |
+
+**What the acceptance does not say:** the product is not ready for commercial use, and the quality of a real AI model is not proven. Every AI figure so far comes from a simulated model. R2 and R3 (§4) stay closed.
+
+**Before a paid run the product owner decides:** whether the evidence plan and the numbers and gaps of a report may go to the AI provider. They are not on the approved list (ADR-0004 amendment 2). Until then the AI gateway refuses to send them, and a real model writes no remarks on the plan and no text for the report.
+
+| # | P4 is finished when | State |
+|---|---|---|
+| 1 | Both conditions of §3.1 are enforced and tested | Done |
+| 2 | An invented pilot company starts with one command and has its own data. The data of the local product is neither read nor changed | Open |
+| 3 | A guide leads the presenter from the start to the report draft and names what is simulated and what is not proven. A feedback form exists | Open |
+| 4 | Three complete runs of the guided demonstration in a row, each on fresh data, without an error | Open |
+| 5 | Each planned security test states its 14 attributes or "unknown" (FR-STP-02), a report lists the tests with the requirements they come from (FR-STP-01), and no tool without a confirmed licence can be switched on (FR-TEST-02) | Open |
+| 6 | A report draft with text of the AI carries the label "AI-generated draft" (FR-REP-03), and no report loads anything from outside (FR-REP-07) | Open |
+| 7 | What could disturb a demonstration is corrected (A6, B13); the rest stays named in the backlog | Open |
+| 8 | The product owner's local acceptance test is passed and its findings are corrected (A4) | Waits for the product owner |
+
+Moved to P5, because a demonstration does not need it: existing test reports counted before new tests (FR-STP-03), Word, the other report types, official result terms, rendering in a closed box.
 
 Each milestone also needs: CI green, no open critical or high finding, an independent Codex review, and a walk through the new screens.
 

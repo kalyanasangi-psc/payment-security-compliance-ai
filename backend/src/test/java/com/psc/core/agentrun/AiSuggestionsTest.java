@@ -756,6 +756,19 @@ class AiSuggestionsTest extends ToolListenerIntegrationTest {
     JsonNode opinion = results(world.assessor).get(0);
     assertThat(opinion.path("kind").asString()).isEqualTo("second_opinion");
     assertThat(opinion.path("content").path("finding").asString()).isEqualTo("not_satisfied");
+    // Whoever accepts the conclusion against the second opinion sees it and has to say why.
+    String review =
+        Fixtures.text(
+            "SELECT id::text FROM psc.review_task WHERE assessment_id = ?::uuid"
+                + " AND kind = 'finding_acceptance' AND status = 'open'",
+            assessment);
+    assertThat(ok(world.assessor.browser().get("/api/v1/reviews/" + review)).path("details"))
+        .anyMatch(d ->
+            "ai_opinion".equals(d.path("name").asString())
+                && "disagree".equals(d.path("value").asString()));
+    HttpResponse<String> silent = AssessmentWorld.decide(world.assessor, review, "approve", null);
+    assertThat(silent.statusCode()).as(silent.body()).isEqualTo(400);
+    assertThat(silent.body()).contains("RATIONALE_REQUIRED");
     // A verification run suggests no answers.
     assertThat(call("save_answer_suggestion", answers(true, QUOTE)).statusCode()).isEqualTo(403);
   }
