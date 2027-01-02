@@ -16,7 +16,7 @@
 | P2 | Evidence plan and coverage | B2 | 3–4 |
 | P3 | AI-led assessment | B3, A3, part of B10 | 7–9 |
 | P4 | Guided demonstration ready | A4, A6, parts of B7, B8 | 4–5 |
-| P5 | Running it for customers | B4–B6, B9, B11, rest of B7, B8 | 13–19 |
+| P5 | Running it for customers ([plan](P5_PLAN.md), conditionally approved 2027-01-02, starts after P4 is accepted) | B4–B6, B9, B11, rest of B7, B8 | 26–32 |
 | P6 | PCI DSS pack | F1 | 5–9 |
 | P7 | Hosting, independent tests | C, G | 21–32 |
 
