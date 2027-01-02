@@ -104,10 +104,7 @@ record ReportTemplate(Type type, String templateId, List<String> formats, List<P
     if (formats.isEmpty()) {
       throw unsupported();
     }
-    return new ReportTemplate(
-        type,
-        template.path("templateId").asString(),
-        formats,
+    List<Part> parts =
         template
             .path("sections")
             .valueStream()
@@ -117,7 +114,16 @@ record ReportTemplate(Type type, String templateId, List<String> formats, List<P
                     s.path("title").path("en").asString(s.path("sectionId").asString()),
                     Source.of(s.path("dataSource").asString(""))
                         .orElseThrow(ReportTemplate::unsupported)))
-            .toList());
+            .toList();
+    // The tests are shown to fewer people than other results, and a name of the platform says who
+    // wrote a section: a pack changes neither.
+    if (parts.stream()
+        .anyMatch(p ->
+            p.source() == Source.TESTS && type != Type.SECURITY_TEST_REQUIREMENT
+                || p.sectionId().startsWith("platform."))) {
+      throw unsupported();
+    }
+    return new ReportTemplate(type, template.path("templateId").asString(), formats, parts);
   }
 
   private static ApiException unsupported() {
