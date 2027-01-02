@@ -31,7 +31,8 @@ record ReportTemplate(Type type, String templateId, List<String> formats, List<P
     MEASURES("Measures"),
     APPLICABILITY("Applicability of all requirements"),
     SCOPE("Scope decisions"),
-    EVIDENCE("Evidence");
+    EVIDENCE("Evidence"),
+    TESTS("Security tests the standard asks for");
 
     private final String title;
 
@@ -52,6 +53,7 @@ record ReportTemplate(Type type, String templateId, List<String> formats, List<P
     REMEDIATION_PLAN("Remediation plan", Source.MEASURES),
     REQUIREMENT_APPLICABILITY_MATRIX("Applicability matrix", Source.APPLICABILITY),
     SCOPE_ASSESSMENT("Scope", Source.SCOPE),
+    SECURITY_TEST_REQUIREMENT("Security test requirements", Source.TESTS),
     EXECUTIVE_MANAGEMENT("Management summary", Source.MANAGEMENT_SUMMARY, Source.SCOPE);
 
     private final String title;

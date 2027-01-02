@@ -3443,7 +3443,7 @@ export interface components {
                      * @description ai_asked: the AI found that a person has to judge it. not_finished: two runs ended before a result. person_open: a person dealt with it and left the result open.
                      * @enum {string}
                      */
-                    reason: "ai_asked" | "not_finished" | "person_open";
+                    reason: "ai_asked" | "not_finished" | "person_open" | "rejected";
                 }[];
                 /** @description Conclusions of the AI for which two runs gave no second opinion. A person looks at them without one. */
                 withoutOpinion: string[];
@@ -4293,6 +4293,13 @@ export interface components {
             blockedCode: "tool_not_enabled" | "no_access" | "no_authorization" | "other" | null;
             blockedReason: string | null;
             inPlan: boolean;
+            /** @description What is stated of the test (FR-STP-02), always all 14 in this order */
+            attributes: {
+                /** @enum {unknown} */
+                name: "objective" | "targets" | "methodology" | "frequency" | "tools" | "network_perspective" | "credentials" | "prerequisites" | "automation_feasibility" | "tester_qualifications" | "existing_coverage" | "authorization" | "laboratory_involvement" | "retesting";
+                /** @description Codes or words of the pack; empty means unknown */
+                values: string[];
+            }[];
         };
         TestPlan: {
             /** Format: uuid */
@@ -4793,10 +4800,10 @@ export interface components {
             assessmentId: string;
             assessmentVersionNo: number;
             /** @enum {unknown} */
-            reportType: "compliance_gap_assessment" | "remediation_plan" | "requirement_applicability_matrix" | "scope_assessment" | "executive_management";
+            reportType: "compliance_gap_assessment" | "remediation_plan" | "requirement_applicability_matrix" | "scope_assessment" | "security_test_requirement" | "executive_management";
             title: string;
             /**
-             * @description internal_readiness, customer_reviewed or, after a sign-off, qualified_assessor_reviewed. The others do not occur yet.
+             * @description ai_generated_draft while it holds a text of the AI that nobody has reviewed; otherwise internal_readiness, customer_reviewed or, after a sign-off, qualified_assessor_reviewed. formally_approved does not occur yet.
              * @enum {unknown}
              */
             label: "ai_generated_draft" | "customer_reviewed" | "internal_readiness" | "qualified_assessor_reviewed" | "formally_approved";
@@ -4968,7 +4975,7 @@ export interface components {
         };
         ReportFile: {
             /** @enum {unknown} */
-            label: "internal_readiness" | "customer_reviewed" | "qualified_assessor_reviewed";
+            label: "ai_generated_draft" | "internal_readiness" | "customer_reviewed" | "qualified_assessor_reviewed";
             signOff: components["schemas"]["SignOff"] | null;
             statement: string;
             /** Format: uuid */
@@ -9906,7 +9913,7 @@ export interface operations {
             content: {
                 "application/json": {
                     /** @enum {unknown} */
-                    reportType: "compliance_gap_assessment" | "remediation_plan" | "requirement_applicability_matrix" | "scope_assessment" | "executive_management";
+                    reportType: "compliance_gap_assessment" | "remediation_plan" | "requirement_applicability_matrix" | "scope_assessment" | "security_test_requirement" | "executive_management";
                 };
             };
         };

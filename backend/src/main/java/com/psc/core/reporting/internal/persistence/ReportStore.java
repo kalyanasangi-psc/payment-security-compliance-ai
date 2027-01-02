@@ -174,7 +174,8 @@ public class ReportStore {
   /** Marks a report as reviewed by the signed-in person; false when it already is. */
   public boolean approve(UUID id, String label, UUID by) {
     return jdbc.sql(
-                "UPDATE report SET label = CASE label WHEN 'internal_readiness' THEN :l ELSE label END,"
+                "UPDATE report SET label = CASE WHEN label IN ('internal_readiness',"
+                    + " 'ai_generated_draft') THEN :l ELSE label END,"
                     + " approved_by = :by, approved_at = now()"
                     + " WHERE id = :id AND approved_by IS NULL")
             .param("l", label)

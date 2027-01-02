@@ -271,7 +271,7 @@ class ReportService implements DraftReports {
             template.templateId(),
             type.title(),
             template.formats(),
-            ReportLabel.INTERNAL_READINESS.code(),
+            label(content).code(),
             text,
             sha256,
             before,
@@ -287,6 +287,13 @@ class ReportService implements DraftReports {
             "reportType", type.code(),
             "contentSha256", sha256));
     return Map.of("reportId", id.toString());
+  }
+
+  /** A text of the AI makes the report a draft until somebody has reviewed it (FR-REP-03). */
+  private static ReportLabel label(ReportContent content) {
+    return content.sections().stream().anyMatch(s -> ReportBuilder.AI_SECTION.equals(s.sectionId()))
+        ? ReportLabel.AI_GENERATED_DRAFT
+        : ReportLabel.INTERNAL_READINESS;
   }
 
   @Transactional(readOnly = true)

@@ -146,11 +146,18 @@ class RunBatches {
       } else if (!APPLIES.contains(p.applicability())) {
         undetermined++;
       } else if (decided(p)
-          || (p.judged() && "ai".equals(p.saidBy()) && !OPEN.contains(p.said()))) {
+          || (p.judged()
+              && "ai".equals(p.saidBy())
+              && !OPEN.contains(p.said())
+              && !p.rejected())) {
         judged++;
       } else if (p.handled() || p.tries() >= TRIES || PEOPLE.contains(p.saidBy())) {
         String reason =
-            PEOPLE.contains(p.saidBy()) ? "person_open" : p.handled() ? "ai_asked" : "not_finished";
+            p.rejected()
+                ? "rejected"
+                : PEOPLE.contains(p.saidBy())
+                    ? "person_open"
+                    : p.handled() ? "ai_asked" : "not_finished";
         forPerson.add(new LedRuns.ForPerson(p.requirementId(), reason));
       } else {
         waiting++;

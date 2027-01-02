@@ -159,6 +159,44 @@ class TestNeeds implements RequiredTests {
         .toList();
   }
 
+  @Override
+  public List<StatedTest> all(VersionContext version) {
+    PlanContent plan = store.planOf(version.versionId()).map(this::content).orElse(null);
+    return of(version).stream()
+        .map(n ->
+            new StatedTest(
+                n.test().testId(), n.requirementIds(), n.state().api(), attributes(n, plan)))
+        .toList();
+  }
+
+  /** The 14 attributes of FR-STP-02, always all of them and in this order. */
+  static List<Attribute> attributes(Need need, PlanContent plan) {
+    var d = need.test().definition();
+    var c = d.conditions();
+    boolean inPlan = plan != null && plan.contains(d.testId());
+    return List.of(
+        new Attribute("objective", List.of(d.objective())),
+        new Attribute("targets", inPlan ? plan.targets() : List.of()),
+        new Attribute("methodology", List.of(d.methodology())),
+        new Attribute("frequency", List.of(d.frequency())),
+        new Attribute(
+            "tools", need.test().tool() == null ? d.tools() : List.of(need.test().tool().name())),
+        new Attribute("network_perspective", List.of(c.networkPerspective())),
+        new Attribute("credentials", List.of(c.credentials())),
+        new Attribute("prerequisites", c.prerequisites()),
+        new Attribute("automation_feasibility", List.of(c.automationFeasibility())),
+        new Attribute("tester_qualifications", c.testerQualifications()),
+        // Reports of others are not compared with the need yet (FR-STP-03), which the text says.
+        new Attribute(
+            "existing_coverage",
+            need.done().isEmpty()
+                ? List.of("none_by_platform")
+                : need.done().stream().sorted().toList()),
+        new Attribute("authorization", c.approvals()),
+        new Attribute("laboratory_involvement", List.of(c.laboratoryInvolvement())),
+        new Attribute("retesting", List.of(c.retesting())));
+  }
+
   /** Every test of the pack, in its order. */
   List<Need> of(VersionContext version) {
     Map<String, String> applicability = new HashMap<>();

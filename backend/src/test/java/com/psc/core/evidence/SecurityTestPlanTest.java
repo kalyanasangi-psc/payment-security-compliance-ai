@@ -7,6 +7,7 @@ import static com.psc.core.support.AssessmentWorld.propose;
 import static com.psc.core.support.AssessmentWorld.task;
 import static com.psc.core.support.AssessmentWorld.transition;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.psc.core.support.AssessmentWorld;
 import com.psc.core.support.AssessmentWorld.Actor;
@@ -787,5 +788,22 @@ class SecurityTestPlanTest extends SecurityTestFlow {
     }
     assertThat(refusal(world.manager, "UPDATE psc.security_tool SET enabled = true"))
         .contains("permission denied");
+  }
+
+  /** A tool is switched on only with a confirmed licence and a version (FR-TEST-02). */
+  @Test
+  void noToolWithoutAConfirmedLicence() {
+    for (String tool : List.of("nmap", "testssl")) {
+      assertThatThrownBy(() ->
+              Fixtures.exec(
+                  "UPDATE psc.security_tool SET enabled = true, off_reason = NULL,"
+                      + " version = '1' WHERE tool_id = ?",
+                  tool))
+          .hasStackTraceContaining("security_tool_enabled_licence_check");
+    }
+    assertThatThrownBy(() ->
+            Fixtures.exec(
+                "UPDATE psc.security_tool SET licence_confirmed = true WHERE tool_id = 'nmap'"))
+        .hasStackTraceContaining("security_tool_licence_review_check");
   }
 }

@@ -63,6 +63,7 @@ class ReportsTest extends IntegrationTest {
           "remediation_plan",
           "requirement_applicability_matrix",
           "scope_assessment",
+          "security_test_requirement",
           "executive_management");
   private static final List<String> FINDING_FIELDS =
       List.of(
@@ -357,7 +358,9 @@ class ReportsTest extends IntegrationTest {
       String id = make(world.manager, type);
       JsonNode detail = get(world.owner, id);
       assertThat(detail.path("report").path("label").asString()).isEqualTo("internal_readiness");
-      assertThat(detail.path("content").path("templateId").asString()).startsWith("sds-");
+      // The pack has no template for the tests; then the platform's own order counts.
+      assertThat(detail.path("content").path("templateId").asString())
+          .startsWith("security_test_requirement".equals(type) ? "" : "sds-");
       assertThat(pdf(file(world.owner, id, "pdf"))).contains("Internal readiness assessment");
       assertThat(xlsx(file(world.owner, id, "xlsx"))).contains("Internal readiness assessment");
     }
@@ -374,6 +377,45 @@ class ReportsTest extends IntegrationTest {
     }
     assertThat(types).containsExactlyElementsOf(TYPES.reversed());
     assertThat(page.path("nextCursor").isNull()).isTrue();
+  }
+
+  /** Every test with its requirements and all 14 attributes; what nobody said is unknown. */
+  @Test
+  void theTestsOfTheStandardAreReported() {
+    applicable();
+    JsonNode detail = get(world.owner, make(world.manager, "security_test_requirement"));
+    JsonNode tests = detail.path("content").path("sections").get(0).path("items");
+    // As many as the pack defines.
+    assertThat(tests.valueStream().map(t -> t.path("title").asString()).toList())
+        .containsExactly("SDS-T-TLS", "SDS-T-WEB");
+    for (JsonNode test : tests) {
+      List<String> names = new ArrayList<>();
+      test.path("fields")
+          .forEach(f -> {
+            names.add(f.path("name").asString());
+            assertThat(f.path("value").asString()).as(f.toString()).isNotBlank();
+          });
+      assertThat(names)
+          .containsExactly(
+              "requirements",
+              "state",
+              "objective",
+              "targets",
+              "methodology",
+              "frequency",
+              "tools",
+              "network_perspective",
+              "credentials",
+              "prerequisites",
+              "automation_feasibility",
+              "tester_qualifications",
+              "existing_coverage",
+              "authorization",
+              "laboratory_involvement",
+              "retesting");
+      assertThat(value(test.path("fields"), "targets")).isEqualTo("Unknown");
+      assertThat(value(test.path("fields"), "requirements")).startsWith("SDS-");
+    }
   }
 
   /** Names people chose elsewhere must not make a claim on a page with our label (FR-REP-06). */
@@ -814,7 +856,7 @@ class ReportsTest extends IntegrationTest {
                     + "'"))
         .hasMessageContaining("psc:report_invalid");
     // Without a label, or with a label it was not given, no report is stored.
-    for (String label : List.of("NULL", "'customer_reviewed'", "''")) {
+    for (String label : List.of("NULL", "'customer_reviewed'", "'ai_generated_draft'", "''")) {
       String insert =
           "INSERT INTO psc.report (id, tenant_id, assessment_id, version_id, report_type,"
               + " template_id, title, formats, label, content, content_sha256,"

@@ -26,6 +26,7 @@ import com.psc.core.shared.dlp.DlpRuleset;
 import com.psc.core.shared.security.TenantContextHolder;
 import com.psc.core.shared.text.VisibleText;
 import com.psc.core.shared.web.ApiException;
+import com.psc.core.testing.RequiredTests;
 import com.psc.core.transition.Guardrails;
 import com.psc.core.transition.RequirementStatuses;
 import com.psc.core.transition.RequirementStatuses.Conclusion;
@@ -74,6 +75,23 @@ class ReportBuilder {
           + " in from the recorded results, with its meaning in brackets; the AI chose where it"
           + " stands. The text itself is no result; what counts are the sections after it.";
 
+  private static final String TESTS_NOTE =
+      "Only harmless tests are offered. They replace neither the scan of an approved vendor nor a"
+          + " penetration test. What nobody has said yet is shown as unknown.";
+
+  private static final String NOT_COVERED =
+      "None by this platform. Test reports from elsewhere are not compared yet.";
+
+  /** Attributes of a test whose values are codes of the pack format. */
+  private static final Set<String> CODES =
+      Set.of(
+          "frequency",
+          "network_perspective",
+          "credentials",
+          "automation_feasibility",
+          "authorization",
+          "laboratory_involvement");
+
   private static final int MAX_GAPS = 100;
 
   private static final DateTimeFormatter TIME =
@@ -100,6 +118,7 @@ class ReportBuilder {
   private final PackCatalogue catalogue;
   private final Members members;
   private final Guardrails guardrails;
+  private final RequiredTests tests;
 
   ReportBuilder(
       AssessmentFacts assessments,
@@ -108,7 +127,8 @@ class ReportBuilder {
       EvidenceDirectory evidence,
       PackCatalogue catalogue,
       Members members,
-      Guardrails guardrails) {
+      Guardrails guardrails,
+      RequiredTests tests) {
     this.assessments = assessments;
     this.statuses = statuses;
     this.remediations = remediations;
@@ -116,6 +136,7 @@ class ReportBuilder {
     this.catalogue = catalogue;
     this.members = members;
     this.guardrails = guardrails;
+    this.tests = tests;
   }
 
   /**
@@ -429,6 +450,7 @@ class ReportBuilder {
       case APPLICABILITY -> applicability(part, d);
       case SCOPE -> scope(part, d);
       case EVIDENCE -> evidence(part, d);
+      case TESTS -> tests(part, d);
     };
   }
 
@@ -734,6 +756,41 @@ class ReportBuilder {
             + "\nProposed was: "
             + Words.of(standing.proposedValue())
             + ". The rules do not allow that yet, so it is not the result.";
+  }
+
+  /** Each test with the requirements it comes from and its 14 attributes (FR-STP-01, FR-STP-02). */
+  private Section tests(Part part, Data d) {
+    List<Item> items = new ArrayList<>();
+    for (RequiredTests.StatedTest t : tests.all(d.version())) {
+      List<Field> fields = new ArrayList<>();
+      fields.add(
+          new Field(
+              "requirements", "Requirements it is for", String.join(", ", t.requirementIds())));
+      fields.add(new Field("state", "State", Words.of(t.state())));
+      for (RequiredTests.Attribute a : t.attributes()) {
+        // Words of the pack and addresses of the plan, no person's own text.
+        a.values().forEach(v -> d.fixed().add(v));
+        String text =
+            a.values().stream()
+                .map(v -> CODES.contains(a.name()) ? Words.of(v) : v)
+                .collect(joined(d));
+        fields.add(
+            new Field(
+                a.name(),
+                Words.of(a.name()),
+                "existing_coverage".equals(a.name()) && a.values().contains("none_by_platform")
+                    ? NOT_COVERED
+                    : text.isBlank() ? "Unknown" : text));
+      }
+      items.add(new Item(t.testId(), fields));
+    }
+    return new Section(
+        part.sectionId(),
+        part.title(),
+        List.of(items.isEmpty() ? "The standard asks for no security test." : TESTS_NOTE),
+        List.of(),
+        null,
+        items);
   }
 
   private static String written(String source, String text) {

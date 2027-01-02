@@ -194,7 +194,16 @@ public class PackQueries {
                     .toList(),
                 t.path("safetyClass").asString(""),
                 t.path("frequency").asString(""),
-                t.path("limitations").asString("")))
+                t.path("limitations").asString(""),
+                new PackCatalogue.TestConditions(
+                    t.path("networkPerspective").asString(""),
+                    t.path("requiredCredentials").asString(""),
+                    strings(t.path("prerequisites")),
+                    t.path("automationFeasibility").asString(""),
+                    strings(t.path("testerQualifications")),
+                    strings(t.path("approvalRequirements")),
+                    t.path("laboratoryInvolvement").asString(""),
+                    t.path("retesting").asString(""))))
         .toList();
   }
 

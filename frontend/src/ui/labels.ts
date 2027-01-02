@@ -69,6 +69,8 @@ const NAMES: Record<string, string> = {
   pack: "Compliance pack",
   remediation_closure: "Gap repaired",
   report_approval: "Review of a report",
+  ai_generated_draft: "AI-generated draft",
+  security_test_requirement: "Security test requirements",
   internal_readiness: "Internal readiness assessment",
   customer_reviewed: "Customer-reviewed report",
   qualified_assessor_reviewed: "Qualified-assessor-reviewed report",

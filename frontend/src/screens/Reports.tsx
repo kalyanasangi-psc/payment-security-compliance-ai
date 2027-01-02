@@ -14,6 +14,7 @@ const TYPES: { value: Item["reportType"]; text: string }[] = [
   { value: "remediation_plan", text: "Remediation plan: all measures" },
   { value: "requirement_applicability_matrix", text: "Applicability matrix: which requirements apply" },
   { value: "scope_assessment", text: "Scope: components in and out of scope" },
+  { value: "security_test_requirement", text: "Security tests: what the standard asks for and what is known" },
   { value: "executive_management", text: "Management summary" },
 ];
 

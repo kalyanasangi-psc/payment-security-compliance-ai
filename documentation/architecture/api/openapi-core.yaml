@@ -3026,7 +3026,7 @@ paths:
               type: object
               required: [reportType]
               properties:
-                reportType: { enum: [compliance_gap_assessment, remediation_plan, requirement_applicability_matrix, scope_assessment, executive_management] }
+                reportType: { enum: [compliance_gap_assessment, remediation_plan, requirement_applicability_matrix, scope_assessment, security_test_requirement, executive_management] }
               additionalProperties: false
       responses:
         '201':
@@ -4581,10 +4581,11 @@ components:
                   requirementId: { type: string, maxLength: 128 }
                   reason:
                     type: string
-                    enum: [ai_asked, not_finished, person_open]
+                    enum: [ai_asked, not_finished, person_open, rejected]
                     description: >-
                       ai_asked: the AI found that a person has to judge it. not_finished: two runs ended before a
                       result. person_open: a person dealt with it and left the result open.
+                      rejected: a person did not accept the conclusion of the AI.
                 additionalProperties: false
             withoutOpinion:
               type: array
@@ -5454,7 +5455,7 @@ components:
       additionalProperties: false
     RequiredTest:
       type: object
-      required: [testId, objective, methodology, requirementIds, tool, toolName, profiles, frequency, limitations, state, blockedCode, blockedReason, inPlan]
+      required: [testId, objective, methodology, requirementIds, tool, toolName, profiles, frequency, limitations, state, blockedCode, blockedReason, inPlan, attributes]
       properties:
         testId: { type: string }
         objective: { type: string }
@@ -5478,6 +5479,18 @@ components:
         blockedCode: { enum: [tool_not_enabled, no_access, no_authorization, other, null] }
         blockedReason: { type: [string, 'null'] }
         inPlan: { type: boolean }
+        attributes:
+          type: array
+          description: What is stated of the test (FR-STP-02), always all 14 in this order
+          minItems: 14
+          maxItems: 14
+          items:
+            type: object
+            required: [name, values]
+            properties:
+              name: { enum: [objective, targets, methodology, frequency, tools, network_perspective, credentials, prerequisites, automation_feasibility, tester_qualifications, existing_coverage, authorization, laboratory_involvement, retesting] }
+              values: { type: array, items: { type: string }, description: Codes or words of the pack; empty means unknown }
+            additionalProperties: false
       additionalProperties: false
     TestPlan:
       type: object
@@ -6026,9 +6039,9 @@ components:
         reportId: { type: string, format: uuid }
         assessmentId: { type: string, format: uuid }
         assessmentVersionNo: { type: integer }
-        reportType: { enum: [compliance_gap_assessment, remediation_plan, requirement_applicability_matrix, scope_assessment, executive_management] }
+        reportType: { enum: [compliance_gap_assessment, remediation_plan, requirement_applicability_matrix, scope_assessment, security_test_requirement, executive_management] }
         title: { type: string }
-        label: { enum: [ai_generated_draft, customer_reviewed, internal_readiness, qualified_assessor_reviewed, formally_approved], description: 'internal_readiness, customer_reviewed or, after a sign-off, qualified_assessor_reviewed. The others do not occur yet.' }
+        label: { enum: [ai_generated_draft, customer_reviewed, internal_readiness, qualified_assessor_reviewed, formally_approved], description: 'ai_generated_draft while it holds a text of the AI that nobody has reviewed; otherwise internal_readiness, customer_reviewed or, after a sign-off, qualified_assessor_reviewed. formally_approved does not occur yet.' }
         formats: { type: array, minItems: 1, items: { enum: [pdf, xlsx, json] } }
         contentSha256: { type: string, pattern: '^[a-f0-9]{64}$' }
         createdAt: { type: string, format: date-time }
@@ -6210,7 +6223,7 @@ components:
       type: object
       required: [label, statement, reportId, approvedAt, signOff, contentSha256, content]
       properties:
-        label: { enum: [internal_readiness, customer_reviewed, qualified_assessor_reviewed] }
+        label: { enum: [ai_generated_draft, internal_readiness, customer_reviewed, qualified_assessor_reviewed] }
         signOff:
           anyOf: [ { $ref: '#/components/schemas/SignOff' }, { type: 'null' } ]
         statement: { type: string }
