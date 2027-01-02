@@ -5,7 +5,7 @@
 | Current phase | **Phase 0 complete → Phase 1 (Core Platform Foundation) authorised.** Phase 2 needs B-01/B-02; synthetic data only (CLAUDE.md §6). |
 | Architecture approval | **Granted 2026-11-30** by the product owner (Checkpoint B; `planning/APPROVAL_DECISIONS.md`) |
 | Last updated | 2027-01-02 |
-| Work now | P4 of the [pilot-first plan](planning/PILOT_PLAN.md); progress is kept there |
+| Work now | P4 of the [pilot-first plan](planning/PILOT_PLAN.md); progress is kept there. Waits for the product owner's acceptance test. The [plan for P5](planning/P5_PLAN.md) is conditionally approved; P5 has not started |
 
 ## Phase 0 progress
 
